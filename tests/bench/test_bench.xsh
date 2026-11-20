@@ -16,6 +16,8 @@ test test_bench_selection [error] {
   let scenario = registry.select(all, "scenario", ["world-plan"], [], [], false)?
   let journeys = registry.select(all, "scenario", ["world-plan", "warm-rebuild", "root-compose"], [], [], false)?
   assert [w.name for w in journeys] == ["world-plan", "warm-rebuild", "root-compose"]
+  let new_journeys = registry.select(all, "scenario", ["mirror-publish", "profile-ready", "xinit-service-start"], [], [], false)?
+  assert [w.name for w in new_journeys] == ["mirror-publish", "profile-ready", "xinit-service-start"]
   let full = registry.select(all, "full", [], [], [], true)?
   assert [w.name for w in scenario] == ["world-plan"]
   assert [w.name for w in full if w.tier == 3] == ["package-build", "mirror-build", "installer-size", "profile-boot"]
