@@ -507,13 +507,14 @@ the publish command, excluding server startup and verification. Set
 `BENCH_MIRROR` to the built mirror executable.
 
 `profile-ready` starts the existing x86_64 tinyland profile with KVM and virgl
-and times QEMU startup to the `LAPUTA_TINYLAND_GHOSTTY_PROOF_READY` serial
-marker, observed by polling the serial log every 10 ms. `BENCH_PROFILE_IMAGE`
+using the profile proof’s QEMU argument builder and times QEMU startup to the
+`LAPUTA_TINYLAND_GHOSTTY_PROOF_READY` serial marker, observed by polling the serial log every 10 ms. `BENCH_PROFILE_IMAGE`
 selects the built profile's `current` directory.
 Each round terminates QEMU and verifies that its process group is gone.
-`xinit-service-start` runs the production scanner in a disposable `xsh-test`
-container, stops a notify service, then times a start request to the service's
-notification. It requires a new running, ready service with the notifier's PID
+`xinit-service-start` runs the production scanner in a disposable container
+using the locally built `xsh-test` image tagged with the first 16 hex digits of
+the XSH checkout’s `Dockerfile.test` SHA-256. It stops a notify service, then
+times a start request to the service’s notification. It requires a new running, ready service with the notifier's PID
 and checks scanner and container cleanup. It uses a private tmpfs and runs as
 root with only the CHOWN capability for the production control directory.
 

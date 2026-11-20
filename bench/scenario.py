@@ -68,16 +68,11 @@ def stop_group(proc):
 
 
 def boot(round_dir):
-    image = Path(os.environ['BENCH_PROFILE_IMAGE'])
-    cmd = ['qemu-system-x86_64', '-M', 'q35,accel=kvm', '-vga', 'none', '-cpu', 'host', '-smp', '2', '-m', '1536M',
-           '-kernel', str(image / 'vmlinuz'), '-append', 'earlyprintk=serial console=ttyS0 ignore_loglevel devtmpfs.mount=1 root=PARTUUID=33333333-3333-3333-3333-333333333333 rootfstype=ext4 rootwait rootdelay=2 rw init=/init loglevel=8 XSH_LINUX_REAL=1 XSH_UNIX_REAL=1 LAPUTA_QEMU_TINYLAND_GHOSTTY_PROOF=1',
-           '-drive', f'if=none,id=root,format=raw,file={image / "disk.img"},snapshot=on', '-device', 'virtio-blk-pci,drive=root',
-           '-netdev', 'user,id=net0', '-device', 'virtio-net-pci,netdev=net0', '-device', 'virtio-gpu-pci,xres=1280,yres=800',
-           '-device', 'virtio-gpu-gl-pci,xres=1280,yres=800', '-device', 'virtio-keyboard-pci', '-device', 'virtio-tablet-pci',
-           '-device', 'virtio-mouse-pci', '-display', 'egl-headless', '-serial', 'stdio', '-no-reboot']
+    image = Path(os.environ['BENCH_PROFILE_IMAGE']).resolve()
+    cmd = json.loads(subprocess.check_output([os.environ['BENCH_XSH'], 'bench/profile_argv.xsh', '--', str(image)], text=True))
     with (round_dir / 'console').open('w') as console, (round_dir / 'qemu.log').open('w') as err:
         start = time.monotonic_ns()
-        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=console, stderr=err, start_new_session=True)
+        proc = subprocess.Popen(cmd, cwd=round_dir, stdin=subprocess.DEVNULL, stdout=console, stderr=err, start_new_session=True)
         try:
             while time.monotonic_ns() - start < 180_000_000_000:
                 output = (round_dir / 'console').read_text(errors='replace')
@@ -171,15 +166,27 @@ def worker():
     signal.pause()
 
 
+def service_image(xsh_root):
+    dockerfile = xsh_root / 'Dockerfile.test'
+    if not dockerfile.is_file():
+        raise RuntimeError(f'missing XSH test image definition: {dockerfile}')
+    image = 'xsh-test:' + digest(dockerfile)[:16]
+    result = subprocess.run(['docker', 'image', 'inspect', image], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if result.returncode != 0:
+        raise RuntimeError(f'missing pinned XSH test image {image}; build it with make host-xsh')
+    return image
+
+
 def service(round_dir):
     root = Path.cwd()
     group = round_dir / 'group'
-    raw = subprocess.check_output(['docker', 'run', '--rm', '--entrypoint', 'cat', 'xsh-test', '/etc/group'], text=True)
+    image = service_image(Path(os.environ['BENCH_XSH_ROOT']))
+    raw = subprocess.check_output(['docker', 'run', '--rm', '--pull', 'never', '--entrypoint', 'cat', image, '/etc/group'], text=True)
     group.write_text(raw + '\nxinit-admin:x:1000:\n')
     name = f'laputa-bench-service-{os.getpid()}'
-    cmd = ['docker', 'run', '--rm', '--name', name, '--label', 'laputa.bench=xinit-service-start', '--network', 'none', '--user', '0:0', '--cap-drop', 'ALL', '--cap-add', 'CHOWN', '--read-only', '--pids-limit', '64', '--memory', '512m', '--cpus', '1', '--tmpfs', '/work:mode=0700',
+    cmd = ['docker', 'run', '--rm', '--pull', 'never', '--name', name, '--label', 'laputa.bench=xinit-service-start', '--network', 'none', '--user', '0:0', '--cap-drop', 'ALL', '--cap-add', 'CHOWN', '--read-only', '--pids-limit', '64', '--memory', '512m', '--cpus', '1', '--tmpfs', '/work:mode=0700',
            '--mount', f'type=bind,src={root},dst=/laputa,readonly', '--mount', f'type=bind,src={group.resolve()},dst=/etc/group,readonly',
-           '--mount', f'type=bind,src={Path(os.environ["BENCH_XSH"]).resolve().parent},dst=/tools,readonly', '--mount', f'type=bind,src={Path(os.environ["BENCH_XSH_ROOT"]).resolve()},dst=/xsh,readonly', '--entrypoint', 'python3', 'xsh-test', '/laputa/bench/scenario.py', 'service-guest']
+           '--mount', f'type=bind,src={Path(os.environ["BENCH_XSH"]).resolve().parent},dst=/tools,readonly', '--mount', f'type=bind,src={Path(os.environ["BENCH_XSH_ROOT"]).resolve()},dst=/xsh,readonly', '--entrypoint', 'python3', image, '/laputa/bench/scenario.py', 'service-guest']
     try:
         result = subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=90)
         (round_dir / 'service.log').write_text(result.stderr)

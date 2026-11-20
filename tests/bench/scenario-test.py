@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
+import subprocess
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('scenario', 'bench/scenario.py')
@@ -20,6 +21,18 @@ assert not scenario.service_oracle(before, after, 41)
 assert not scenario.service_oracle(dict(before, pid=9), after, 42)
 with tempfile.TemporaryDirectory(dir='.work/tmp') as tmp:
     store = Path(tmp)
+    (store / 'Dockerfile.test').write_text('test image')
+    expected_image = 'xsh-test:' + hashlib.sha256(b'test image').hexdigest()[:16]
+    with patch.object(scenario.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as inspect:
+        assert scenario.service_image(store) == expected_image
+        assert inspect.call_args.args[0] == ['docker', 'image', 'inspect', expected_image]
+    with patch.object(scenario.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)):
+        try:
+            scenario.service_image(store)
+        except RuntimeError as error:
+            assert expected_image in str(error)
+        else:
+            raise AssertionError('missing pinned image accepted')
     objects = {}
     nodes = []
     rows = []
