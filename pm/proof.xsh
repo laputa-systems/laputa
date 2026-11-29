@@ -17,14 +17,14 @@ type ArtifactProofDto = {
 export error ProofError = Failed(kind: Str, message: Str)
 
 ## Exported PM declaration `ensure`.
-export proc ensure(condition: Bool, kind: Str, message: Str) [error] {
+export proc ensure(condition: Bool, kind: Str, message: Str) [error] -> Result[Unit, Error] {
   guard condition else {
     return Err(ProofError.Failed(kind:, message:))
   }
 }
 
 ## Exported PM declaration `package_metadata`.
-export proc package_metadata(root: Path, name: Str) [fs, error] {
+export proc package_metadata(root: Path, name: Str) [fs, error] -> Result[Unit, Error] {
   let db = fp"{root}/var/lib/xsh-pm/packages/{name}/metadata.json"
   ensure(db.exists()?, f"proof-{name}", f"missing package metadata: {db}")
 }
@@ -61,7 +61,7 @@ proc package_dependency_map(root: Path) -> Result[Map[List[Str]]] {
 }
 
 ## Exported PM declaration `verify_package_elf_dependencies`.
-export proc verify_package_elf_dependencies(root: Path, name: Str) [fs, error] {
+export proc verify_package_elf_dependencies(root: Path, name: Str) [fs, error] -> Result[Unit, Error] {
   let providers = elfdeps.collect_library_providers(root)?
   let package_deps = package_dependency_map(root)?
   let allowed = elfdeps.runtime_dependency_closure(package_deps.get(name) ?? [], package_deps)
@@ -114,7 +114,7 @@ export proc readelf_tool() [fs, process, env, error] -> Result[Path, Error] {
 }
 
 ## Exported PM declaration `target_elf`.
-export proc target_elf(root: Path, rel: Path, name: Str) [fs, process, env, error] {
+export proc target_elf(root: Path, rel: Path, name: Str) [fs, process, env, error] -> Result[Unit, Error] {
   let path_value = fp"{root}/{rel}"
   ensure(path_value.exists()?, f"proof-{name}", f"missing ELF: {path_value}")
   let readelf = readelf_tool()?
@@ -182,7 +182,7 @@ export proc run_artifact_proof(root: Path, pkg: types.Package) [fs, process, env
 
 ## Writes the deterministic proof receipt that binds a proof input to one exact payload artifact.
 ## `payload_sha256` is the payload digest the caller already holds (staged or Store receipt).
-export proc write_artifact_receipt(path_value: Path, node: types.PlanNode, payload_sha256: Str) [fs, error] {
+export proc write_artifact_receipt(path_value: Path, node: types.PlanNode, payload_sha256: Str) [fs, error] -> Result[Unit, Error] {
   path_value.parent.mkdir()
   path_value.write(
     json.encode({
@@ -197,7 +197,7 @@ export proc write_artifact_receipt(path_value: Path, node: types.PlanNode, paylo
 }
 
 ## Verifies an immutable proof receipt against the exact node and payload digest it attests.
-export proc verify_artifact_receipt(path_value: Path, node: types.PlanNode, payload_sha256: Str) [fs, error] {
+export proc verify_artifact_receipt(path_value: Path, node: types.PlanNode, payload_sha256: Str) [fs, error] -> Result[Unit, Error] {
   let value = json.read(path_value)?.require(ArtifactProofDto)?
 
   if value.format != "laputa-package-proof-3" {

@@ -10,7 +10,7 @@ const GUEST_STORE_DEV = "/dev/vda"
 const GUEST_STORE_MNT = "/store"
 
 ## guest bootstrap say.
-export proc guest_bootstrap_say(ctx: GuestBootstrap, message: Str) [fs, error] {
+export proc guest_bootstrap_say(ctx: GuestBootstrap, message: Str) [fs, error] -> Result[Unit, Error] {
   p"/dev/console".write(bytes.from_text(f"{ctx.marker} {message}\n"))
 }
 
@@ -39,7 +39,7 @@ proc guest_bootstrap_insmod_one(ctx: GuestBootstrap, name: Str, phase: Str) {
 }
 
 ## guest bootstrap load drivers.
-export proc guest_bootstrap_load_drivers(ctx: GuestBootstrap, phase: Str) [fs, process, error] {
+export proc guest_bootstrap_load_drivers(ctx: GuestBootstrap, phase: Str) [fs, process, error] -> Result[Unit, Error] {
   for name in [
     "virtio_ring",
     "virtio",
@@ -135,7 +135,7 @@ export proc guest_bootstrap_read_phase(ctx: GuestBootstrap) [fs, error] -> Resul
 }
 
 ## guest bootstrap write phase.
-export proc guest_bootstrap_write_phase(ctx: GuestBootstrap, value: Str) [fs, error] {
+export proc guest_bootstrap_write_phase(ctx: GuestBootstrap, value: Str) [fs, error] -> Result[Unit, Error] {
   fp"{ctx.phase_file}".write(bytes.from_text(f"{value}\n"))
   fs.fsync(fp"{ctx.phase_file}")
   fs.fsync(fp"{GUEST_STORE_MNT}")

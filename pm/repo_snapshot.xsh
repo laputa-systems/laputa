@@ -58,7 +58,7 @@ export pure snapshot_u64_is_greater(left: Str, right: Str) -> Bool {
 }
 
 ## Signed indexes must bind every referenced artifact to a digest and a repository-relative path.
-export proc snapshot_validate_index(items: List[types.RemotePackage]) [error] {
+export proc snapshot_validate_index(items: List[types.RemotePackage]) [error] -> Result[Unit, Error] {
   var identities = []
   for item in items {
     let identity = f"{item.arch}/{item.name}"
@@ -254,7 +254,7 @@ export proc snapshot_read_accepted(paths: SnapshotStatePaths) [fs, error] -> Res
 }
 
 ## Persists the accepted snapshot floor after successful verification.
-export proc snapshot_persist_accepted(paths: SnapshotStatePaths, verified: VerifiedRepoSnapshot) [fs, error] {
+export proc snapshot_persist_accepted(paths: SnapshotStatePaths, verified: VerifiedRepoSnapshot) [fs, error] -> Result[Unit, Error] {
   paths.accepted.parent.mkdir()
   let held = fs.lock(fp"{paths.accepted}.lock", shared: false, nonblocking: true)?
   defer fs.unlock(held)

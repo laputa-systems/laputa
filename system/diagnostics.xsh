@@ -794,7 +794,7 @@ proc diagnostics_console(text: Str) {
 type Options = {help: Bool, phase: Str, store: Str, canary: Str}
 
 ## Collect, persist, and publish one diagnostics support bundle.
-export proc main(...argv: List[Str]) [fs, process, net, time, env, error] {
+export proc main(...argv: List[Str]) [fs, process, net, time, env, error] -> Result[Unit, Error] {
   let opts: Options = cli.applet(argv, {
     gnu: {status: 1},
     help: {form: "--help", default: false, stop: true},

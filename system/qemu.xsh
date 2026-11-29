@@ -291,7 +291,7 @@ export proc qemu_run_asterinas_reference(
   timeout_seconds: Int,
   poweroff_timeout_seconds: Int,
   proof: QemuReferenceProof = Laputa,
-) [fs, process, time, error] {
+) [fs, process, time, error] -> Result[Unit, Error] {
   guard timeout_seconds > 0 and timeout_seconds <= 3000 else { fail "qualification timeout must be between 1 and 3000 seconds" }
   guard poweroff_timeout_seconds > 0 else { fail "qualification poweroff timeout must be positive" }
   let argv = qemu_asterinas_reference_argv(value, input)?
@@ -419,7 +419,7 @@ proc qemu_qmp(operation: QmpOperation, socket: Path, deadline: Int) {
 export enum QemuControl { QemuStop, QemuContinue }
 
 ## Send one pause or resume command over the native Unix stream.
-export proc qemu_control(socket: Path, control: QemuControl) -> Result[Unit, Error] {
+export proc qemu_control(socket: Path, control: QemuControl) [net, process, time, error] -> Result[Unit, Error] {
   let command = match control { QemuStop => "stop", QemuContinue => "cont" }
   qmp.qmp_run(socket, [.QmpExecute(command, "{}", qmp.QmpMutation)], 5000)
 }
@@ -682,7 +682,7 @@ export proc boot_command_argv(
 }
 
 ## Run the profile's normal interactive session and return its real QEMU exit status.
-export proc boot(value: QemuConfig, profile: types.SystemProfile, outputs: build.ProfileOutputs) [fs, process, time, error] {
+export proc boot(value: QemuConfig, profile: types.SystemProfile, outputs: build.ProfileOutputs) [fs, process, time, error] -> Result[Unit, Error] {
   let generations = launcher.launcher_state(outputs.root)?
 
   if generations == null and (! outputs.kernel.exists() or ! outputs.disk.exists()) {

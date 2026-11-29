@@ -141,7 +141,7 @@ proc check_emoji_line(name: Str, found: List[Run], cluster_limit: Int) {
 ## Ghostty prints a magenta marker of 40 cells followed by six rows: Arabic,
 ## Devanagari, CJK, a ZWJ family with a party popper, and a row of hieroglyphs
 ## no installed font covers. The cell size comes from the marker itself.
-export proc check_terminal_text(image: Bytes) [error] {
+export proc check_terminal_text(image: Bytes) [error] -> Result[Unit, Error] {
   let screen = raster(image)?
   var x0 = -1
   var y0 = -1
@@ -185,7 +185,7 @@ export proc check_terminal_text(image: Bytes) [error] {
 
 ## Play draws five centered subtitle lines on a black frame, in the order the
 ## terminal prints them, and separates them by blank pixel rows.
-export proc check_player_text(image: Bytes) [error] {
+export proc check_player_text(image: Bytes) [error] -> Result[Unit, Error] {
   let screen = raster(image)?
   let left = screen.width / 4
   let right = screen.width * 3 / 4

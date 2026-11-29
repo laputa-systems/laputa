@@ -19,7 +19,7 @@ export const xsh_seed_binaries = ["xsh", "xshi", "xsht"]
 ## The XSH image whose toolchain and musl CRT objects every Linux XSH build links against.
 ## Each Dockerfile.test pins its own nightly and builds run offline, so the tag
 ## names the Dockerfile's digest; the Makefile's XSH_TEST_IMAGE derives the same tag.
-export proc xsh_seed_build_image(xsh_root: Path) -> Result[Str, Error] {
+export proc xsh_seed_build_image(xsh_root: Path) [error] -> Result[Str, Error] {
   let digest = hash.sha256(fp"{xsh_root}/Dockerfile.test")?.hex()
   f"xsh-test:{digest[..16]}"
 }
@@ -215,7 +215,7 @@ export pure xsh_seed_image_build_argv(docker: Path, image: Str, xsh_root: Path, 
 }
 
 ## Fetch the seed's networked inputs: the `xsh-test` image and the crate registry for XSH_ROOT's Cargo.lock.
-export proc xsh_seed_fetch(docker: Path, laputa_root: Path, xsh_root: Path, value: SeedArch) [fs, process, error] {
+export proc xsh_seed_fetch(docker: Path, laputa_root: Path, xsh_root: Path, value: SeedArch) [fs, process, error] -> Result[Unit, Error] {
   xsh_seed_require_checkout(xsh_root)
   let image = xsh_seed_build_image(xsh_root)?
 

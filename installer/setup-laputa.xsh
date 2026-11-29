@@ -615,7 +615,7 @@ proc run_installer(argv: List[Str]) {
 }
 
 ## The installer entry point.
-export proc main(...argv: List[Str]) [fs, process, time, env, error, io] {
+export proc main(...argv: List[Str]) [fs, process, time, env, error, io] -> Result[Unit, Error] {
   env ({XSH_LINUX_REAL: "1"}) {
     run_installer(argv)
   }

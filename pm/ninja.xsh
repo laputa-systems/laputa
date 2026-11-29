@@ -1,7 +1,7 @@
 ##! Generated Ninja manifest operations.
 
 ## Replace one command argument on every generated command line. Fails when none of `olds` appears, so a stale path cannot leave the original tool in place.
-export proc ninja_rewrite_command_arguments(text: Str, olds: List[Str], replacement: Str) -> Result[Str, Error] {
+export proc ninja_rewrite_command_arguments(text: Str, olds: List[Str], replacement: Str) [error] -> Result[Str, Error] {
   if replacement == "" or olds.is_empty() or "" in olds {
     return Err(error.failure("Ninja command arguments must not be empty"))?
   }

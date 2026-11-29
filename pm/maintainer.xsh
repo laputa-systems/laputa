@@ -19,7 +19,7 @@ proc maintainer_numeric_version(raw: Str) -> Result[Str, Error] {
 }
 
 ## Compare a stable GitHub release response with the current numeric recipe version.
-export proc maintainer_release_report(pkg: types.Package, source: Str, body: Str) -> Result[Str, Error] {
+export proc maintainer_release_report(pkg: types.Package, source: Str, body: Str) [error] -> Result[Str, Error] {
   let release = json.decode(body)?.require(MaintainerRelease)?
   if release.draft or release.prerelease {
     return Err(types.PmError.PackageContract(f"{source} returned a draft or prerelease"))
@@ -31,7 +31,7 @@ export proc maintainer_release_report(pkg: types.Package, source: Str, body: Str
 }
 
 ## Fetch the explicitly selected upstream GitHub repository release and report its source.
-export proc maintainer_outdated(pkg: types.Package, github_release: Str) {
+export proc maintainer_outdated(pkg: types.Package, github_release: Str) [net, error] -> Result[Unit, Error] {
   let parts = github_release.split("/")
   guard parts.len() == 2 and parts[0] != "" and parts[1] != "" else {
     return Err(types.PmError.Usage("--github-release requires OWNER/REPO"))
@@ -55,7 +55,7 @@ export proc maintainer_outdated(pkg: types.Package, github_release: Str) {
 }
 
 ## Render a target-specific replacement declaration only from a current plan and verified payload.
-export proc maintainer_filetree_diff(pkg: types.Package, repo_root: Path, value: types.BuildPlan, store_root: Path) -> Result[Str, Error] {
+export proc maintainer_filetree_diff(pkg: types.Package, repo_root: Path, value: types.BuildPlan, store_root: Path) [fs, error] -> Result[Str, Error] {
   guard pkg.kind == .Payload else {
     return Err(types.PmError.PackageContract(f"{pkg.name}: metapackage has no payload filetree"))
   }

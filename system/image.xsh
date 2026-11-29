@@ -190,7 +190,7 @@ export proc root_partition_guid() [error] -> Result[Bytes, Error] {
 }
 
 ## Verify the GPT signatures, root GUID, and partition bounds before publication.
-export proc verify_disk(image: Path, rootfs_bytes: Int) [fs, error] {
+export proc verify_disk(image: Path, rootfs_bytes: Int) [fs, error] -> Result[Unit, Error] {
   let metadata = image.metadata()?
   if metadata.size <= rootfs_bytes {
     return Err(ImageError.Failed(f"disk image is too small: {image}"))
@@ -220,7 +220,7 @@ export proc verify_disk(image: Path, rootfs_bytes: Int) [fs, error] {
 }
 
 ## Write and fully verify a GPT disk in a sibling temporary path before atomic publication.
-export proc write_disk(rootfs: Path, image: Path) [fs, error] {
+export proc write_disk(rootfs: Path, image: Path) [fs, error] -> Result[Unit, Error] {
   let rootfs_bytes = rootfs.metadata()?.size
   if rootfs_bytes <= 0 or rootfs_bytes % sector_size != 0 {
     return Err(ImageError.Failed(f"rootfs must be nonempty and sector aligned: {rootfs}"))

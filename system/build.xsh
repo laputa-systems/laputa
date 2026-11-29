@@ -50,7 +50,7 @@ export pure outputs(root: Path) -> ProfileOutputs {
 }
 
 ## Remove only generated outputs, preserving the immutable artifact-store volume.
-export proc clean(output_root: Path) [fs, error] {
+export proc clean(output_root: Path) [fs, error] -> Result[Unit, Error] {
   output_root.remove()
 }
 

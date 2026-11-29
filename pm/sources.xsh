@@ -369,7 +369,7 @@ proc stage_cargo_vendor(crates: List[ResolvedCrate], dest: Path) {
 }
 
 ## Exported PM declaration `verify_source_checksum`.
-export proc verify_source_checksum(source_path: Path, checksum: Str, kind: Str) [fs, error] {
+export proc verify_source_checksum(source_path: Path, checksum: Str, kind: Str) [fs, error] -> Result[Unit, Error] {
   return when checksum == "SKIP"
 
   if kind == "dir" or kind == "git" {
@@ -516,7 +516,7 @@ proc stage_resolved_source(
 ## Resolves every source the target architecture selects, then stages them into `src`.
 ## Resolution finishes first, so a missing cache entry (a vendored crate's
 ## included) fails before any extraction.
-export proc stage_package_sources(pkg: types.Package, src: Path) [fs, net, env, error] {
+export proc stage_package_sources(pkg: types.Package, src: Path) [fs, net, env, error] -> Result[Unit, Error] {
   let arch = util.machine_arch()?
   let build = util.build_arch()?
   let staged = collect {
@@ -541,7 +541,7 @@ export proc stage_package_sources(pkg: types.Package, src: Path) [fs, net, env, 
 }
 
 ## Exported PM declaration `prune_git_dirs`.
-export proc prune_git_dirs(src: Path) [fs, error] {
+export proc prune_git_dirs(src: Path) [fs, error] -> Result[Unit, Error] {
   let git_dirs = fs.walk(src, gitignore: false) |> where .kind == "dir" and .name == ".git"
 
   for entry in git_dirs {
@@ -550,12 +550,12 @@ export proc prune_git_dirs(src: Path) [fs, error] {
 }
 
 ## Exported PM declaration `prepare_source_tree`.
-export proc prepare_source_tree(pkg: types.Package, src: Path) [fs, process, env, error] {
+export proc prepare_source_tree(pkg: types.Package, src: Path) [fs, process, env, error] -> Result[Unit, Error] {
   recipe.call_prepare_sources(pkg, src)
 }
 
 ## Stages a package's sources and runs its `prepare_sources` hook.
-export proc prepare_package_source_tree(pkg: types.Package, src: Path) [fs, net, process, env, time, error] {
+export proc prepare_package_source_tree(pkg: types.Package, src: Path) [fs, net, process, env, time, error] -> Result[Unit, Error] {
   let stage_started = time.now()
   print --flush "pm-build-source-start" $pkg.name "stage"
   stage_package_sources(pkg, src)
@@ -636,7 +636,7 @@ export proc collect_checksum_updates(
 }
 
 ## Exported PM declaration `write_checksum_field`.
-export proc write_checksum_field(pkg: types.Package, field: Str, values: List[Str]) [fs, error] {
+export proc write_checksum_field(pkg: types.Package, field: Str, values: List[Str]) [fs, error] -> Result[Unit, Error] {
   let field_parts = field.split(":")
 
   if field_parts.len() != 2 or field_parts[0] != "upstream_sources" {
@@ -825,7 +825,7 @@ pure source_fetch_label(item: SourceFetchItem) -> Str {
 ## Downloads every item missing from the cache with at most four transfers in
 ## flight, verifies each sha256, and reports every dead URL and checksum
 ## mismatch together before failing.
-export proc fetch_sources(root: Path, items: List[SourceFetchItem]) [fs, net, time, error] {
+export proc fetch_sources(root: Path, items: List[SourceFetchItem]) [fs, net, time, error] -> Result[Unit, Error] {
   fp"{root}/sha256".mkdir()
 
   # par-map workers do not forward stdout, so progress goes to flushed stderr.

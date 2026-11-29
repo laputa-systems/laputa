@@ -1,7 +1,7 @@
 ##! Shared payload archive encoding and its process-scoped fingerprint.
 
 ## Writes a payload archive with PM's payload encoding.
-export proc create(tarball: Path, dest: Path, archive_paths: List[Path]) [fs, error] {
+export proc create(tarball: Path, dest: Path, archive_paths: List[Path]) [fs, error] -> Result[Unit, Error] {
   archive.create(tarball, dest, archive_paths, .Tar, compression: .Gzip, collision: .Replace)
 }
 

@@ -148,20 +148,20 @@ export proc command(value: DockerConfig, inner_argv: List[Str]) [fs, process, er
 }
 
 ## Reject an image whose architecture is not the configured native platform's.
-export proc require_image_architecture(platform: Str, architecture: Str) [error] {
+export proc require_image_architecture(platform: Str, architecture: Str) [error] -> Result[Unit, Error] {
   guard f"linux/{architecture}" == platform else {
     return Err(types.LaputaError.Docker(f"Docker runner reports {architecture}; native {platform} is required"))
   }
 }
 
 ## Reject Docker images that are not the native execution substrate.
-export proc verify_image_architecture(value: DockerConfig) [process, error] {
+export proc verify_image_architecture(value: DockerConfig) [process, error] -> Result[Unit, Error] {
   let output = run.text $value.docker image inspect --format "{{.Architecture}}" $value.image
   require_image_architecture(value.platform, output.trim())
 }
 
 ## Run a profile-owned Docker command only after the runner image proves it is native.
-export proc docker_run(value: DockerConfig, inner_argv: List[Str]) [fs, process, error] {
+export proc docker_run(value: DockerConfig, inner_argv: List[Str]) [fs, process, error] -> Result[Unit, Error] {
   verify_image_architecture(value)
   let status = process.run(command(value, inner_argv)?)?
 
@@ -188,12 +188,12 @@ export proc docker_run_logged(value: DockerConfig, inner_argv: List[Str], log: P
 }
 
 ## Run the sole profile PM-plan adapter through the checked native runner.
-export proc docker_plan(value: DockerConfig, profile: types.SystemProfile) [fs, process, error] {
+export proc docker_plan(value: DockerConfig, profile: types.SystemProfile) [fs, process, error] -> Result[Unit, Error] {
   docker_run(value, docker_pm_plan_argv(profile, value.arch))
 }
 
 ## Project one saved BuildPlan to its typed generation plan through the native runner.
-export proc docker_generation_plan(value: DockerConfig, profile: types.SystemProfile) [fs, process, error] {
+export proc docker_generation_plan(value: DockerConfig, profile: types.SystemProfile) [fs, process, error] -> Result[Unit, Error] {
   docker_run(value, docker_generation_plan_argv(profile))
 }
 
@@ -203,7 +203,7 @@ export proc docker_profile_build(
   profile: types.SystemProfile,
   jobs: Int,
   log: Path,
-) [fs, process, error] {
+) [fs, process, error] -> Result[Unit, Error] {
   guard jobs >= 1 else {
     return Err(types.LaputaError.Usage("laputa build jobs must be positive"))
   }

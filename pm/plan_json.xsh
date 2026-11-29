@@ -167,7 +167,7 @@ proc plan_json_from_dto(value: BuildPlanDto) -> Result[types.BuildPlan] {
 }
 
 ## Atomically writes a validated BuildPlan through its JSON DTO, never through internal tag unions.
-export proc write_plan(path_value: Path, value: types.BuildPlan) [fs, error] {
+export proc write_plan(path_value: Path, value: types.BuildPlan) [fs, error] -> Result[Unit, Error] {
   build_plan.validate(value)
   path_value.parent.mkdir()
   let dto = plan_json_write_dto(value)

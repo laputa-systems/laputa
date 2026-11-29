@@ -29,7 +29,7 @@ export proc try_fetch_repo_file(
 }
 
 ## Exported PM declaration `net_put_file`.
-export proc net_put_file(url: Str, source: Path, token: Str) [net, error] {
+export proc net_put_file(url: Str, source: Path, token: Str) [net, error] -> Result[Unit, Error] {
   let response = net.upload({
     method: "PUT",
     url: url,
@@ -45,7 +45,7 @@ export proc net_put_file(url: Str, source: Path, token: Str) [net, error] {
 }
 
 ## Exported PM declaration `upload_repo_file`.
-export proc upload_repo_file(repo: Str, rel: Path, source: Path, token: Str, _: Path) [fs, net, error] {
+export proc upload_repo_file(repo: Str, rel: Path, source: Path, token: Str, _: Path) [fs, net, error] -> Result[Unit, Error] {
   if util.is_file_url(repo) {
     let dest = util.repo_file_path(repo, rel)?
     dest.parent.mkdir()
@@ -349,7 +349,7 @@ export proc decode_remote_package(row: Record) [error] -> Result[types.RemotePac
 }
 
 ## Exported PM declaration `write_remote_index_cache`.
-export proc write_remote_index_cache(out: Path, index: List[types.RemotePackage]) [fs, error] {
+export proc write_remote_index_cache(out: Path, index: List[types.RemotePackage]) [fs, error] -> Result[Unit, Error] {
   out.mkdir()
   json.write(util.remote_index_cache_path(out), index)
 }

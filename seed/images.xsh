@@ -121,7 +121,7 @@ proc docker_step(docker: Path, argv: List[Str], cwd: Path, what: Str) {
 }
 
 ## Fetch the published base by digest.
-export proc fetch_host_tools(docker: Path, laputa_root: Path, value: xsh_seed.SeedArch) [fs, process, error] {
+export proc fetch_host_tools(docker: Path, laputa_root: Path, value: xsh_seed.SeedArch) [fs, process, error] -> Result[Unit, Error] {
   let image = host_tools_tag(laputa_root, value)?
   let tools = package_tools_image(laputa_root, value)?
   docker_step(docker, [docker.display(), "pull", "--platform", value.docker_platform, image], laputa_root, f"pulling {image}")

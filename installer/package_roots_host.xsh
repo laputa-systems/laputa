@@ -38,7 +38,7 @@ export proc prepare(
   jobs: Int,
   packages: Path,
   roots: InstallerRoots,
-) [fs, net, process, env, time, error] {
+) [fs, net, process, env, time, error] -> Result[Unit, Error] {
   guard jobs >= 1 else {
     return Err(InstallerPackageHostError.Failed("installer package jobs must be positive"))
   }

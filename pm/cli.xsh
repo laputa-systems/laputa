@@ -83,7 +83,7 @@ proc execution_repo_root() -> Result[Path] {
 }
 
 ## Resolve an explicit repository path or discover the enclosing complete repository.
-export proc pm_cli_resolve_repo_root(raw: Str) -> Result[Path, Error] {
+export proc pm_cli_resolve_repo_root(raw: Str) [fs, error] -> Result[Path, Error] {
   return repo_default_root()? when raw == ""
 
   path.absolute(fp"{raw}")?
@@ -150,14 +150,14 @@ proc selected_packages(repo_root: Path, names: List[Str]) -> Result[List[types.P
 }
 
 ## Execute the typed repo check command.
-export proc pm_cli_repo_check(args: PmRepoCheckArgs) {
+export proc pm_cli_repo_check(args: PmRepoCheckArgs) [fs, env, error] -> Result[Unit, Error] {
   let value = catalog.load(args.repo)?
   let edges = graph.edges(value, policy.aarch64_docker())?
   print "repo" "check" value.packages.len() "packages" edges.len() "edges"
 }
 
 ## Execute the typed repo plan command.
-export proc pm_cli_repo_plan(args: PmRepoPlanArgs) [fs, net, process, env, time, error] {
+export proc pm_cli_repo_plan(args: PmRepoPlanArgs) [fs, net, process, env, time, error] -> Result[Unit, Error] {
   if args.all == ! args.roots.is_empty() {
     return Err(types.PmError.Usage("pm repo plan requires exactly one of --all or one-or-more --root"))
   }
@@ -199,12 +199,12 @@ export proc pm_cli_repo_plan(args: PmRepoPlanArgs) [fs, net, process, env, time,
 }
 
 ## Execute the typed repo show command.
-export proc pm_cli_repo_show(args: PmRepoShowArgs) {
+export proc pm_cli_repo_show(args: PmRepoShowArgs) [fs, error] -> Result[Unit, Error] {
   print (pm_plan.render(pm_plan_json.read(args.input)?, false)?)
 }
 
 ## Execute the typed repo build command.
-export proc pm_cli_repo_build(args: PmRepoBuildArgs) {
+export proc pm_cli_repo_build(args: PmRepoBuildArgs) [fs, net, process, env, time, error] -> Result[Unit, Error] {
   let value = pm_plan_json.read(args.input)?
   if value.target == .X86_64LinuxMusl and (system.uname()?.sysname != "Linux" or util.host_arch()? != "x86_64") {
     return Err(types.PmError.PackageContract("repo build requires a native Linux x86_64 runner for x86_64-linux-musl"))
@@ -215,14 +215,14 @@ export proc pm_cli_repo_build(args: PmRepoBuildArgs) {
 }
 
 ## Execute the typed repo build node command.
-export proc pm_cli_repo_build_node(args: PmRepoBuildNodeArgs) {
+export proc pm_cli_repo_build_node(args: PmRepoBuildNodeArgs) [fs, net, process, env, time, error] -> Result[Unit, Error] {
   let value = pm_plan_json.read(args.input)?
   let receipt = pm_execute.build_plan_node(value, args.repo, args.store, remote.repo_url(), args.node)?
   print "repo" "build-node" $receipt.package_id $receipt.key
 }
 
 ## Execute the typed repo publish command.
-export proc pm_cli_repo_publish(args: PmRepoPublishArgs) {
+export proc pm_cli_repo_publish(args: PmRepoPublishArgs) [fs, net, env, time, error] -> Result[Unit, Error] {
   let value = pm_plan_json.read(args.input)?
   let snapshot = repo.snapshot(value, args.store)?
   let repo_url = remote.repo_url()
@@ -240,7 +240,7 @@ export proc pm_cli_repo_publish(args: PmRepoPublishArgs) {
 }
 
 ## Execute the typed repo publish-snapshot command.
-export proc pm_cli_repo_publish_snapshot(args: PmRepoPublishSnapshotArgs) {
+export proc pm_cli_repo_publish_snapshot(args: PmRepoPublishSnapshotArgs) [fs, net, env, time, error] -> Result[Unit, Error] {
   let repo_url = remote.repo_url()
 
   if repo_url == "" {
@@ -354,7 +354,7 @@ export proc pm_cli_sources_fetch(repo: Str, all: Bool, packages: List[Str], targ
 }
 
 ## Execute the typed root compose command.
-export proc pm_cli_root_compose(args: PmRootComposeArgs) {
+export proc pm_cli_root_compose(args: PmRootComposeArgs) [fs, process, error] -> Result[Unit, Error] {
   if args.runtime_roots.is_empty() {
     return Err(types.PmError.Usage("pm root compose requires one-or-more --runtime-root PACKAGE"))
   }
@@ -368,7 +368,7 @@ export proc pm_cli_root_compose(args: PmRootComposeArgs) {
 }
 
 ## Execute the typed root inspect command.
-export proc pm_cli_root_inspect(args: PmRootInspectArgs) {
+export proc pm_cli_root_inspect(args: PmRootInspectArgs) [fs, error] -> Result[Unit, Error] {
   let receipt = if args.input.is_file() {
     generation.read_generation_receipt_file(args.input)?
   } else {
@@ -380,7 +380,7 @@ export proc pm_cli_root_inspect(args: PmRootInspectArgs) {
 }
 
 ## Execute the typed store gc command.
-export proc pm_cli_store_gc(args: PmStoreGcArgs) {
+export proc pm_cli_store_gc(args: PmStoreGcArgs) [fs, error] -> Result[Unit, Error] {
   return Err(types.PmError.Usage("pm store gc needs at least one --keep PLAN")) when args.keep.is_empty()
 
   var keep = []
@@ -394,13 +394,13 @@ export proc pm_cli_store_gc(args: PmStoreGcArgs) {
 }
 
 ## Execute the typed store verify command.
-export proc pm_cli_store_verify(args: PmStoreVerifyArgs) {
+export proc pm_cli_store_verify(args: PmStoreVerifyArgs) [fs, error] -> Result[Unit, Error] {
   let receipts = store.verify_all(args.store)?
   print "store" "verify" receipts.len() "artifacts"
 }
 
 ## Execute the typed store extract command.
-export proc pm_cli_store_extract(args: PmStoreExtractArgs) {
+export proc pm_cli_store_extract(args: PmStoreExtractArgs) [fs, error] -> Result[Unit, Error] {
   pm_generation_adapter.generation_adapter_copy_manifest_file(
     args.input,
     args.store,
@@ -413,17 +413,17 @@ export proc pm_cli_store_extract(args: PmStoreExtractArgs) {
 
 
 ## Calculate checksums for the selected repository packages.
-export proc pm_cli_repo_checksum(args: PmRepoPackagesArgs) {
+export proc pm_cli_repo_checksum(args: PmRepoPackagesArgs) [fs, net, process, env, time, error] -> Result[Unit, Error] {
   command_repo_checksums(args, false)
 }
 
 ## Update checksums for the selected repository packages.
-export proc pm_cli_repo_update_checksums(args: PmRepoPackagesArgs) {
+export proc pm_cli_repo_update_checksums(args: PmRepoPackagesArgs) [fs, net, process, env, time, error] -> Result[Unit, Error] {
   command_repo_checksums(args, true)
 }
 
 ## Report redundant recipe defaults without rewriting executable recipes.
-export proc pm_cli_repo_lint(repo_root: Path) {
+export proc pm_cli_repo_lint(repo_root: Path) [fs, env, error] -> Result[Unit, Error] {
   let value = catalog.load(repo_root)?
   for pkg in value.packages {
     for field in recipe.redundant_defaults(fp"{repo_root}/{pkg.dir}")? {
@@ -433,7 +433,7 @@ export proc pm_cli_repo_lint(repo_root: Path) {
 }
 
 ## Report a selected recipe against an explicitly named GitHub release source.
-export proc pm_cli_repo_outdated(repo: Str, package: Str, github_release: Str) {
+export proc pm_cli_repo_outdated(repo: Str, package: Str, github_release: Str) [fs, net, env, error] -> Result[Unit, Error] {
   let repo_root = pm_cli_resolve_repo_root(repo)?
   let pkg = selected_packages(repo_root, [package])?[0]
   maintainer.maintainer_outdated(pkg, github_release)

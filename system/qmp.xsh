@@ -67,13 +67,13 @@ proc qmp_command(fd: Int, pending: Bytes, execute: Str, arguments: Any, id: Int,
 }
 
 ## Execute ordered steps on one Unix connection with a session deadline.
-export proc qmp_run(socket: Path, steps: List[QmpStep], timeout_ms: Int) -> Result[Unit, Error] {
+export proc qmp_run(socket: Path, steps: List[QmpStep], timeout_ms: Int) [net, process, time, error] -> Result[Unit, Error] {
   return Err(QmpError.Protocol("QMP timeout must be positive")) when timeout_ms <= 0
   qmp_run_until(socket, steps, time.monotonic()? + timeout_ms * 1000000)
 }
 
 ## Execute ordered steps before an absolute process-local monotonic deadline in nanoseconds.
-export proc qmp_run_until(socket: Path, steps: List[QmpStep], deadline: Int) -> Result[Unit, Error] {
+export proc qmp_run_until(socket: Path, steps: List[QmpStep], deadline: Int) [net, process, time, error] -> Result[Unit, Error] {
   let remaining = deadline - time.monotonic()?
   return Err(QmpError.Protocol("QMP deadline expired")) when remaining <= 0
   let fd = unix.connect_stream(socket, timeout: time.millis((remaining + 999999) / 1000000))?

@@ -314,7 +314,7 @@ proc generation_plan_from_dto(value: GenerationPlanDto) -> Result[types.Generati
 }
 
 ## Atomically writes the validated runtime-only generation plan as a durable JSON value.
-export proc write_generation_plan(path_value: Path, value: types.GenerationPlan) [fs, error] {
+export proc write_generation_plan(path_value: Path, value: types.GenerationPlan) [fs, error] -> Result[Unit, Error] {
   generation_validate_plan(value)
   path_value.parent.mkdir()
   path_value.write_atomic(json.encode(generation_plan_dto(value))? + "\n")
@@ -761,7 +761,7 @@ export proc compose_beneath(
 }
 
 ## Verifies that a completed generation still carries its exact immutable receipt.
-export proc verify_generation(output_root: Path, expected: types.GenerationReceipt) [fs, error] {
+export proc verify_generation(output_root: Path, expected: types.GenerationReceipt) [fs, error] -> Result[Unit, Error] {
   generation_validate_receipt(expected)
   let stored = read_generation_receipt(output_root)?
   pm_root.root_verify_generated_contents(output_root, expected.root_sha256)

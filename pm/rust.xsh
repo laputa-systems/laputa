@@ -1,7 +1,7 @@
 ##! Rust package build mechanics.
 
 ## Stages the Rust standard library while preserving checkout executable modes and symlink targets.
-export proc rust_stage_standard_library(source: Path, dest: Path) [fs, error] {
+export proc rust_stage_standard_library(source: Path, dest: Path) [fs, error] -> Result[Unit, Error] {
   dest.remove()
   dest.mkdir()
 

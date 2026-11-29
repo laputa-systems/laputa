@@ -468,7 +468,7 @@ proc dynamic_recipe_path(pkg: types.Package) -> Result[Path] {
 }
 
 ## Invokes the optional dynamic `prepare` procedure for a loaded package.
-export proc call_prepare(pkg: types.Package, src: Path) [fs, process, env, error] {
+export proc call_prepare(pkg: types.Package, src: Path) [fs, process, env, error] -> Result[Unit, Error] {
   let dynamic = load_recipe_procedures(dynamic_recipe_path(pkg)?)?
 
   return unless dynamic.get("prepare") is Ok(_)
@@ -493,7 +493,7 @@ export proc call_prepare(pkg: types.Package, src: Path) [fs, process, env, error
 }
 
 ## Invokes the required payload `build` procedure through the dynamic recipe boundary.
-export proc call_build(pkg: types.Package, src: Path, dest: Path) [fs, process, env, error] {
+export proc call_build(pkg: types.Package, src: Path, dest: Path) [fs, process, env, error] -> Result[Unit, Error] {
   return when pkg.kind == .Meta
 
   let dynamic = load_recipe_procedures(dynamic_recipe_path(pkg)?)?
@@ -522,7 +522,7 @@ export proc call_build(pkg: types.Package, src: Path, dest: Path) [fs, process, 
 }
 
 ## Invokes the optional dynamic `prepare_sources` procedure for a loaded package.
-export proc call_prepare_sources(pkg: types.Package, src: Path) [fs, process, env, error] {
+export proc call_prepare_sources(pkg: types.Package, src: Path) [fs, process, env, error] -> Result[Unit, Error] {
   let dynamic = load_recipe_procedures(dynamic_recipe_path(pkg)?)?
 
   if dynamic.get("prepare_sources") is Ok(_) {

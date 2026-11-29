@@ -24,7 +24,7 @@ export proc create_staging(publication: FsRoot, parent: Str, name: Str) [fs, err
 ## Creates every missing directory of canonical relative `path_value` beneath `root` with mode
 ## 0755, since a rooted `mkdir` ignores the umask; each existing component must already be a
 ## directory, never a symlink.
-export proc ensure_dir(root: FsRoot, path_value: Str) [fs, error] {
+export proc ensure_dir(root: FsRoot, path_value: Str) [fs, error] -> Result[Unit, Error] {
   var prefix = ""
 
   for component in path_value.split("/") {
@@ -80,7 +80,7 @@ proc tree_entries(root: FsRoot) -> Result[Tree] {
 
 ## Flushes every regular file and directory beneath `root`, children before their parents.
 ## A symlink is recorded by its directory's flush; any other special file is refused.
-export proc sync_tree(root: FsRoot) [fs, error] {
+export proc sync_tree(root: FsRoot) [fs, error] -> Result[Unit, Error] {
   let tree = tree_entries(root)?
 
   for leaf in tree.leaves {
@@ -98,7 +98,7 @@ export proc sync_tree(root: FsRoot) [fs, error] {
 
 ## Empties `staging` through its own descriptor, then unlinks its now-empty entry `staging_rel`
 ## beneath `publication`. A non-empty replacement at that name fails instead of being removed.
-export proc remove_staging(publication: FsRoot, staging_rel: Str, staging: FsRoot) [fs, error] {
+export proc remove_staging(publication: FsRoot, staging_rel: Str, staging: FsRoot) [fs, error] -> Result[Unit, Error] {
   let tree = tree_entries(staging)?
 
   for leaf in tree.leaves {

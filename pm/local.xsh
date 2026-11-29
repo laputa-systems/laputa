@@ -322,7 +322,7 @@ export proc write_package_metadata(
   arch: Str,
   item: types.BuiltPackage,
   executor: types.ExecutorProvenance,
-) [fs, error] {
+) [fs, error] -> Result[Unit, Error] {
   path_value.parent.mkdir()
   let manifest = collect_manifest_text(item.manifest)?
 
@@ -371,7 +371,7 @@ export proc write_package_db(
   pkg: types.Package,
   manifest: List[Path],
   etcsums: List[types.EtcSum],
-) [fs, error] {
+) [fs, error] -> Result[Unit, Error] {
   let db = util.package_db_path(root, pkg.name)
   db.mkdir()
   let manifest_text = collect_manifest_text(manifest)?
@@ -453,7 +453,7 @@ export proc load_built_package_from_dest(
 }
 
 ## Exported PM declaration `print_package_checksums`.
-export proc print_package_checksums(cache_root: Path, pkg: types.Package) [fs, net, env, error] {
+export proc print_package_checksums(cache_root: Path, pkg: types.Package) [fs, net, env, error] -> Result[Unit, Error] {
   let arch = util.machine_arch()?
   let generated = sources.generate_checksums_for(cache_root, pkg, arch)?
 
@@ -463,7 +463,7 @@ export proc print_package_checksums(cache_root: Path, pkg: types.Package) [fs, n
 }
 
 ## Exported PM declaration `update_package_checksums`.
-export proc update_package_checksums(cache_root: Path, pkg: types.Package) [fs, net, env, error] {
+export proc update_package_checksums(cache_root: Path, pkg: types.Package) [fs, net, env, error] -> Result[Unit, Error] {
   let updates = sources.collect_checksum_updates(cache_root, pkg)?
 
   for update in updates {

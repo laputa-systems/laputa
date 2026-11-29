@@ -110,7 +110,7 @@ proc container_prepare_overlay(profile: types.SystemProfile, work: Path) -> Resu
 ## CA package get factory trust state; the bytes are ordinary overlay inputs
 ## covered by the generation overlay digest, not post-receipt mutations.
 ## container_seed_overlay_trust_store.
-export proc container_seed_overlay_trust_store(overlay: Path, seed_bundle: Path, seed_policy: Path) [fs, error] {
+export proc container_seed_overlay_trust_store(overlay: Path, seed_bundle: Path, seed_policy: Path) [fs, error] -> Result[Unit, Error] {
   let generations = fp"{overlay}/var/lib/laputa/trust/generations/1"
   generations.mkdir()
   seed_bundle.copy(to: fp"{generations}/ca-certificates.crt", overwrite: true)

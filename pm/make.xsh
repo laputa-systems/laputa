@@ -245,7 +245,7 @@ export proc discover_sources(
 }
 
 ## Exported PM declaration `install_header_tree`.
-export proc install_header_tree(src_dir: Path, dest_dir: Path, exclude: List[Path] = []) [fs, error] {
+export proc install_header_tree(src_dir: Path, dest_dir: Path, exclude: List[Path] = []) [fs, error] -> Result[Unit, Error] {
   let source_root = path.absolute(src_dir)?
   dest_dir.mkdir()
 

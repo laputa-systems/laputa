@@ -122,7 +122,7 @@ proc seed_xsh_runners(root: Path, xsh: Path) {
 
 ## Seeds the explicitly selected XSH/PM substrate into an executor-local mutable work root.
 ## Completed package roots remain immutable; this function never targets a generation root.
-export proc seed_executor_substrate(root: Path) [fs, process, env, error] {
+export proc seed_executor_substrate(root: Path) [fs, process, env, error] -> Result[Unit, Error] {
   let xsh = xsh_runner()?
   seed_xsh_runners(root, xsh)
 
@@ -203,7 +203,7 @@ proc xsht_runner() -> Result[Path] {
 }
 
 ## Builds one prepared recipe into a deterministic payload tarball in executor-owned work.
-export proc build_prepared_package(pkg_dir: Path, src: Path, dest: Path, tarball: Path) [fs, process, env, error] {
+export proc build_prepared_package(pkg_dir: Path, src: Path, dest: Path, tarball: Path) [fs, process, env, error] -> Result[Unit, Error] {
   let packages = local.load_package_dirs([pkg_dir])?
   let pkg = packages[0]
 

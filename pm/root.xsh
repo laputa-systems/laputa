@@ -550,7 +550,7 @@ proc root_receipt_for_plan(value: types.RootPlan) -> Result[types.RootReceipt] {
 }
 
 ## Creates the missing parent directories of `path_value` beneath `output` without following symlinks.
-export proc root_ensure_parent(output: FsRoot, path_value: Str) [fs, error] {
+export proc root_ensure_parent(output: FsRoot, path_value: Str) [fs, error] -> Result[Unit, Error] {
   let parent = fp"{path_value}".parent.display()
   return when parent == "" or parent == "."
   confined.ensure_dir(output, parent)
@@ -835,7 +835,7 @@ proc root_verify_in(output: FsRoot, receipt: types.RootReceipt) {
 }
 
 ## Verifies the durable root receipt and every installed payload entry without consulting mutable package state.
-export proc verify(output: Path, receipt: types.RootReceipt) [fs, error] {
+export proc verify(output: Path, receipt: types.RootReceipt) [fs, error] -> Result[Unit, Error] {
   root_verify_in(fs.open_root(output)?, receipt)
 }
 
@@ -956,7 +956,7 @@ export proc root_index_manual_pages(output: FsRoot, receipt: types.RootReceipt) 
 }
 
 ## Verifies generated root contents against the root identity embedded in a generation receipt.
-export proc root_verify_generated_contents(output: Path, expected_sha256: Str) [fs, error] {
+export proc root_verify_generated_contents(output: Path, expected_sha256: Str) [fs, error] -> Result[Unit, Error] {
   let handle = fs.open_root(output)?
   let receipt = root_read_receipt_in(handle)?
   if receipt.root_sha256 != expected_sha256 {

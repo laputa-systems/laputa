@@ -33,7 +33,7 @@ export pure succeeded(proof: types.ProofMarkers, console: Str) -> Bool {
 }
 
 ## Fail closed when a console contains a kernel or guest-proof failure marker.
-export proc verify_console(proof: types.ProofMarkers, console: Str) [error] {
+export proc verify_console(proof: types.ProofMarkers, console: Str) [error] -> Result[Unit, Error] {
   let failed = failure_marker(proof, console)
 
   if failed != "" {

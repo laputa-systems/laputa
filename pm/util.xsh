@@ -355,7 +355,7 @@ export pure checkout_mode(kind: Str, mode: Int) -> Int {
 }
 
 ## Give every file and directory below `root`, and `root` itself, its checkout mode. Symlinks have no mode of their own.
-export proc normalize_checkout_tree(root: Path) [fs, error] {
+export proc normalize_checkout_tree(root: Path) [fs, error] -> Result[Unit, Error] {
   for entry in [{path: root, kind: "dir"}].extend(
     [
       {path: found.path, kind: found.kind}

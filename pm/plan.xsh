@@ -41,7 +41,7 @@ export proc artifact_key_for(
   package_id: Str,
   recipe_sha256: Str,
   dependencies: List[types.PlanDependency],
-) -> Result[Str, Error] {
+) [error] -> Result[Str, Error] {
   var lines = [
     "format\tlaputa-package-artifact-key-2",
     f"build-epoch\t{build_epoch}",
@@ -427,7 +427,7 @@ proc require_build_epoch(value: Int, label: Str) [error] {
 
 ## Rejects a plan resolved under a different `BUILD_EPOCH` than this PM's.
 ## Its artifact keys belong to another epoch, so executing it would mix epochs in one Store.
-export proc require_current_build_epoch(value: types.BuildPlan) [error] {
+export proc require_current_build_epoch(value: types.BuildPlan) [error] -> Result[Unit, Error] {
   guard value.build_epoch == build_policy.BUILD_EPOCH else {
     return Err(
       types.PmError.PackageContract(
@@ -651,7 +651,7 @@ export proc fingerprint(value: types.BuildPlan) [error] -> Result[Str, Error] {
 }
 
 ## Verifies every durable BuildPlan invariant, including the stored plan digest.
-export proc validate(value: types.BuildPlan) [error] {
+export proc validate(value: types.BuildPlan) [error] -> Result[Unit, Error] {
   validate_structure(value)
   let expected = fingerprint_unchecked(value)?
 
