@@ -1,3 +1,5 @@
+use archive
+use pm.sources as sources
 use pm.target as pm_target
 use pm.types
 
@@ -28,6 +30,209 @@ proc cross_cc(default_cc: Path, build_arch: Str, target_arch: Str) -> Result[Pat
 
   let build_root = build_root_path()?
   fp"{build_root}/usr/lib/llvm23/bin/clang-23"
+}
+
+proc repository_root() -> Result[Path] {
+  let module_path = (e"XSH_MODULE_PATH" ?? "").trim()
+  var candidates: List[Str] = if module_path != "" { module_path.split(":") } else { [] }
+  candidates += ["."]
+  for candidate in candidates {
+    let root = fp"{candidate}"
+    if fp"{root}/packages/musl/PKGBUILD.xsh".exists()? {
+      return root.resolve()?
+    }
+  }
+  Err(ScriptError.Failed(kind: "proof-musl", message: "cannot locate the Laputa repository root"))?
+}
+
+proc host_compiler() -> Result[Path] {
+  let host_path = (e"XSH_PM_PROOF_HOST_PATH" ?? "").trim()
+  for entry in host_path.split(":") {
+    if entry == "" {
+      continue
+    }
+    let candidate = fp"{entry}/cc"
+    if candidate.exists()? {
+      return candidate
+    }
+  }
+  process.which("cc")
+}
+
+proc compile_static_program(
+  cc: Path,
+  rootfs: Path,
+  source: Path,
+  program: Path,
+  triple: Str,
+) {
+  let lib_dir = fp"{rootfs}/usr/lib"
+  run $cc f"--target={triple}" f"--sysroot={rootfs}" "-static" "-nostdlib" \
+    fp"{lib_dir}/crt1.o" fp"{lib_dir}/crti.o" $source \
+    "-Wl,--wrap=sendto" "-Wl,--wrap=poll" "-Wl,--wrap=recvmsg" \
+    f"-L{lib_dir}" "-lc" fp"{lib_dir}/crtn.o" "-o" $program
+}
+
+proc write_floatscan_reference(text: Str, dir: Path, guarded: Bool) {
+  dir.mkdir(true)
+  fp"{dir}/stdio.h".write(
+    """#ifndef REF_STDIO_H
+#define REF_STDIO_H
+#include <stddef.h>
+typedef struct RefFile FILE;
+#define EOF (-1)
+#endif
+""",
+  )
+  fp"{dir}/shgetc.h".write(
+    """#ifndef REF_SHGETC_H
+#define REF_SHGETC_H
+#include "stdio.h"
+struct RefFile {
+  unsigned char *rpos, *rend, *buf, *shend;
+  long shlim, shcnt;
+};
+void __shlim(FILE *, long);
+int __shgetc(FILE *);
+int __uflow(FILE *);
+#define shcnt(f) ((f)->shcnt + ((f)->rpos - (f)->buf))
+#define shlim(f, lim) __shlim((f), (lim))
+#define shgetc(f) (((f)->rpos != (f)->shend) ? *(f)->rpos++ : __shgetc(f))
+#define shunget(f) ((f)->shlim>=0 ? (void)(f)->rpos-- : (void)0)
+#define sh_fromstring(f, s) ((f)->buf = (f)->rpos = (void *)(s), (f)->rend = (void*)-1)
+#endif
+""",
+  )
+  fp"{dir}/floatscan.h".write(
+    """#ifndef REF_FLOATSCAN_H
+#define REF_FLOATSCAN_H
+#include <stdint.h>
+#include "stdio.h"
+long double __floatscan(FILE *, int, int);
+uint32_t *guarded_mantissa(void);
+#endif
+""",
+  )
+  fp"{dir}/ref.c".write(
+    """#include <float.h>
+#include <signal.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include "shgetc.h"
+#include "floatscan.h"
+
+int snprintf(char *, size_t, const char *, ...);
+ssize_t write(int, const void *, size_t);
+
+void __shlim(FILE *f, long lim) {
+  f->shlim = lim;
+  f->shcnt = f->buf - f->rpos;
+  if (lim && f->rend - f->rpos > lim)
+    f->shend = f->rpos + lim;
+  else
+    f->shend = f->rend;
+}
+
+int __shgetc(FILE *f) {
+  int c;
+  long cnt = shcnt(f);
+  if (f->shlim && cnt >= f->shlim || (c = __uflow(f)) < 0) {
+    f->shcnt = f->buf - f->rpos + cnt;
+    f->shend = f->rpos;
+    f->shlim = -1;
+    return EOF;
+  }
+  cnt++;
+  if (f->shlim && f->rend - f->rpos > f->shlim - cnt)
+    f->shend = f->rpos + (f->shlim - cnt);
+  else
+    f->shend = f->rend;
+  f->shcnt = f->buf - f->rpos + cnt;
+  if (f->rpos <= f->buf) f->rpos[-1] = c;
+  return c;
+}
+
+int __uflow(FILE *f) {
+  (void)f;
+  return EOF;
+}
+
+#ifndef REF_ASAN
+static unsigned char *guard_base;
+static unsigned char *guard_data;
+
+uint32_t *guarded_mantissa(void) {
+  if (guard_data) return (uint32_t *)guard_data;
+  long page = sysconf(_SC_PAGESIZE);
+  if (page <= 0) _exit(90);
+  size_t data = 65536;
+  data = (data + (size_t)page - 1) & ~((size_t)page - 1);
+  size_t total = data + 2 * (size_t)page;
+  unsigned char *base = mmap(0, total, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (base == MAP_FAILED) _exit(91);
+  if (mprotect(base + page, data, PROT_READ | PROT_WRITE)) _exit(92);
+  guard_base = base;
+  guard_data = base + page;
+  return (uint32_t *)guard_data;
+}
+
+static void on_segv(int sig, siginfo_t *info, void *ctx) {
+  (void)sig;
+  (void)ctx;
+  unsigned char *addr = info->si_addr;
+  if (addr >= guard_base && addr < guard_data) _exit(42);
+  _exit(43);
+}
+#endif
+
+static long double ref_strtold(const char *s, char **end) {
+  FILE f;
+  sh_fromstring(&f, s);
+  shlim(&f, 0);
+  long double value = __floatscan(&f, 2, 1);
+  long cnt = shcnt(&f);
+  if (end) *end = cnt ? (char *)s + cnt : (char *)s;
+  return value;
+}
+
+int main(void) {
+#ifndef REF_ASAN
+  struct sigaction action;
+  memset(&action, 0, sizeof action);
+  action.sa_sigaction = on_segv;
+  action.sa_flags = SA_SIGINFO;
+  sigaction(SIGSEGV, &action, 0);
+#endif
+  const char *text = "710542735760100185871124267578125e-33";
+  char *end = 0;
+  long double value = ref_strtold(text, &end);
+  char buffer[128];
+  int n = snprintf(buffer, sizeof buffer, "%La %ld", value, (long)(end - text));
+  write(1, buffer, (size_t)n);
+  char newline = 10;
+  write(1, &newline, 1);
+  return 0;
+}
+""",
+  )
+  var source = text
+  if guarded {
+    let instrumented = source.replace("uint32_t x[KMAX];", with: "uint32_t *x = guarded_mantissa();")
+    ensure(instrumented != source, "proof-musl-floatscan", "could not instrument the reference mantissa buffer")
+    source = instrumented
+  }
+  fp"{dir}/floatscan.c".write(source)
+}
+
+proc compile_floatscan_reference(cc: Path, dir: Path, asan: Bool) {
+  if asan {
+    run $cc "-fsanitize=address" "-g" "-O1" f"-I{dir}" fp"{dir}/ref.c" fp"{dir}/floatscan.c" "-lm" "-o" fp"{dir}/ref"
+  } else {
+    run $cc "-g" "-O1" f"-I{dir}" fp"{dir}/ref.c" fp"{dir}/floatscan.c" "-lm" "-o" fp"{dir}/ref"
+  }
 }
 
 proc compile_program(
@@ -392,6 +597,167 @@ int main(void) {
 """,
     )
 
+    let floatscan_src = fp"{tmp}/floatscan.c"
+
+    floatscan_src.write(
+      """#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+struct Case { const char *input; const char *stop; long double expect; };
+#define C(s, stop, lit) { s, stop, lit##L }
+
+static const struct Case cases[] = {
+  C("710542735760100185871124267578125e-33", "", 710542735760100185871124267578125e-33),
+  C("710542735760100185871124267578124e-33", "", 710542735760100185871124267578124e-33),
+  C("710542735760100185871124267578126e-33", "", 710542735760100185871124267578126e-33),
+  C("7105427357601001858711242675781251e-34", "", 7105427357601001858711242675781251e-34),
+  C("7105427357601001858711242675781249e-34", "", 7105427357601001858711242675781249e-34),
+  C("7.10542735760100185871124267578125e-32", "", 7.10542735760100185871124267578125e-32),
+  C("0x1.6bcc41e9p-1", "", 0x1.6bcc41e9p-1),
+  C("-710542735760100185871124267578125e-33", "", -710542735760100185871124267578125e-33),
+  C("  710542735760100185871124267578125e-33tail", "tail", 710542735760100185871124267578125e-33),
+};
+
+int main(void) {
+  int failed = 0;
+  for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+    char *end = 0;
+    long double got = strtold(cases[i].input, &end);
+    const char *want_end = cases[i].input + strlen(cases[i].input) - strlen(cases[i].stop);
+    if (!(got == cases[i].expect) || end != want_end) {
+      printf("FAIL %zu: got %La end=%td want %La end=%td\\n", i, got,
+             (ptrdiff_t)(end - cases[i].input), cases[i].expect,
+             (ptrdiff_t)(want_end - cases[i].input));
+      failed++;
+    }
+  }
+  long double scanned = 0;
+  if (sscanf("710542735760100185871124267578125e-33", "%Lf", &scanned) != 1 ||
+      !(scanned == cases[0].expect)) {
+    printf("FAIL sscanf: %La\\n", scanned);
+    failed++;
+  }
+  printf("floatscan %s\\n", failed ? "FAILED" : "ok");
+  return failed != 0;
+}
+""",
+    )
+
+    let resolver_src = fp"{tmp}/resolver.c"
+
+    resolver_src.write(
+      """#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#define MAXNS 3
+struct address { int family; unsigned scopeid; uint8_t addr[16]; int sortkey; };
+struct resolvconf { struct address ns[MAXNS]; unsigned nns, attempts, ndots; unsigned timeout; };
+extern int __res_msend_rc(int, const unsigned char *const *, const int *, unsigned char *const *, int *, int, const struct resolvconf *);
+extern int __real_poll(struct pollfd *, nfds_t, int);
+
+static int sends;
+static unsigned char reply[512];
+static int reply_len;
+
+int __wrap_sendto(int fd, const void *buf, size_t len, int flags, const struct sockaddr *dest, socklen_t addrlen) {
+  (void)fd; (void)flags; (void)dest; (void)addrlen;
+  sends++;
+  if (sends >= 2 && !reply_len && len >= 12) {
+    memcpy(reply, buf, len);
+    reply[2] = 0x81; reply[3] = 0x80;
+    reply[6] = 0; reply[7] = 1;
+    reply[8] = reply[9] = reply[10] = reply[11] = 0;
+    reply_len = (int)len;
+  }
+  return (int)len;
+}
+
+int __wrap_poll(struct pollfd *fds, nfds_t nfds, int timeout) {
+  if (reply_len) {
+    for (nfds_t i = 0; i < nfds; i++) if (fds[i].fd >= 0 && (fds[i].events & POLLIN)) {
+      fds[i].revents = POLLIN;
+      return 1;
+    }
+  }
+  return __real_poll(fds, nfds, timeout);
+}
+
+ssize_t __wrap_recvmsg(int fd, struct msghdr *msg, int flags) {
+  (void)fd; (void)flags;
+  if (!reply_len) return -1;
+  struct sockaddr_in *peer = msg->msg_name;
+  memset(peer, 0, sizeof *peer);
+  peer->sin_family = AF_INET;
+  peer->sin_port = htons(53);
+  peer->sin_addr.s_addr = htonl(0x7f000001);
+  msg->msg_namelen = sizeof *peer;
+  if (msg->msg_iovlen < 1 || msg->msg_iov[0].iov_len < (size_t)reply_len) return -1;
+  memcpy(msg->msg_iov[0].iov_base, reply, reply_len);
+  return reply_len;
+}
+
+static double now(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+static int run(const struct resolvconf *conf, unsigned char *answer, int *alen) {
+  static const unsigned char query[] = {
+    0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    7, 'e','x','a','m','p','l','e', 3, 'c','o','m', 0, 0, 1, 0, 1,
+  };
+  const unsigned char *queries[1] = { query };
+  int qlens[1] = { sizeof query };
+  unsigned char *answers[1] = { answer };
+  return __res_msend_rc(1, queries, qlens, answers, alen, 512, conf);
+}
+
+int main(void) {
+  struct resolvconf conf;
+  memset(&conf, 0, sizeof conf);
+  conf.nns = 1;
+  conf.ns[0].family = AF_INET;
+  conf.ns[0].addr[0] = 127; conf.ns[0].addr[3] = 1;
+  conf.ndots = 1;
+
+  unsigned char answer[512];
+  int alen = 0;
+  conf.attempts = 0; conf.timeout = 5;
+  double start = now();
+  int zero = run(&conf, answer, &alen);
+  double zero_took = now() - start;
+  if (zero != -1 || sends != 0 || zero_took >= 1.0) {
+    printf("FAIL attempts:0 rc=%d sends=%d took=%.3f\\n", zero, sends, zero_took);
+    return 1;
+  }
+
+  sends = 0; reply_len = 0; alen = 0;
+  conf.attempts = 2; conf.timeout = 1;
+  start = now();
+  int retry = run(&conf, answer, &alen);
+  double retry_took = now() - start;
+  if (retry != 0 || sends != 2 || alen != reply_len || retry_took < 0.4 || retry_took > 3.0) {
+    printf("FAIL attempts:2 rc=%d sends=%d alen=%d reply=%d took=%.3f\\n", retry, sends, alen, reply_len, retry_took);
+    return 1;
+  }
+
+  printf("resolver ok: attempts:0 bounded %.3fs; attempts:2 retried %d times in %.3fs\\n",
+         zero_took, sends, retry_took);
+  return 0;
+}
+""",
+    )
+
     let syscalls = fp"{rootfs}/usr/include/bits/syscall.h".read_text()?
     ensure("#define __NR_openat" in syscalls and "#define SYS_openat" in syscalls, "proof-musl", "bits/syscall.h lacks __NR_* or SYS_* names")
 
@@ -417,6 +783,71 @@ int main(void) {
       print "musl ok: "${trimmed}
       run_regression(dynlinker, regcomp_prog, "proof-musl-regcomp")
       run_regression(dynlinker, iconv_prog, "proof-musl-gb18030")
+
+      let floatscan_prog = fp"{tmp}/floatscan-regression"
+      compile_program(cc, rootfs, floatscan_src, floatscan_prog, triple, dynlinker, build_arch, arch)
+      run_regression(dynlinker, floatscan_prog, "proof-musl-floatscan")
+
+      let resolver_prog = fp"{tmp}/resolver-regression"
+      compile_static_program(cc, rootfs, resolver_src, resolver_prog, triple)
+      let resolver_run = run.capture --text $resolver_prog
+      ensure(resolver_run.status.ok, "proof-musl-resolver", f"resolver regression failed:\n{resolver_run.stdout.trim()}\n{resolver_run.stderr.trim()}")
+      print resolver_run.stdout.trim()
+
+      let repo = repository_root()?
+      let cache = sources.source_cache_root(repo)?
+      let tarball = sources.source_cache_entry(cache, "d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a")
+      ensure(tarball.exists()?, "proof-musl-floatscan", f"missing musl source tarball: {tarball}")
+      let ref_source = fp"{tmp}/floatscan-source"
+      ref_source.mkdir(true)
+      archive.extract(tarball, ref_source, .Tar, strip_components: 1, collision: .Replace)
+      let vulnerable_text = fp"{ref_source}/src/internal/floatscan.c".read_text()?
+      let patched_line = "if ((a+i & MASK)==z) x[(z=(z+1 & MASK))-1] = 0;"
+      let fixed_line = "if ((a+i & MASK)==z) x[z] = 0, z = z+1 & MASK;"
+      let fixed_text = vulnerable_text.replace(patched_line, with: fixed_line)
+      ensure(fixed_text != vulnerable_text, "proof-musl-floatscan", "could not apply the floatscan fix to the reference source")
+      let host_cc = host_compiler()?
+      let ref_root = fp"{tmp}/floatscan-reference"
+
+      write_floatscan_reference(vulnerable_text, fp"{ref_root}/guard-vulnerable", true)
+      compile_floatscan_reference(host_cc, fp"{ref_root}/guard-vulnerable", false)
+      let guard_vuln_prog = fp"{ref_root}/guard-vulnerable/ref"
+      let guard_vuln = run.capture --text $guard_vuln_prog
+      ensure(!guard_vuln.status.ok, "proof-musl-floatscan", "guard-page reference accepted the out-of-bounds store")
+      ensure(guard_vuln.status.exited(), "proof-musl-floatscan", "guard-page reference was signaled instead of reaching its guard")
+      ensure(guard_vuln.status.exit_code()? == 42, "proof-musl-floatscan", f"guard-page reference exited {guard_vuln.status.exit_code()?} instead of hitting the guard")
+
+      write_floatscan_reference(fixed_text, fp"{ref_root}/guard-fixed", true)
+      compile_floatscan_reference(host_cc, fp"{ref_root}/guard-fixed", false)
+      let guard_fixed_prog = fp"{ref_root}/guard-fixed/ref"
+      let guard_fixed = run.capture --text $guard_fixed_prog
+      ensure(guard_fixed.status.ok, "proof-musl-floatscan", f"fixed guard-page reference failed:\n{guard_fixed.stderr.trim()}")
+      let guard_out = guard_fixed.stdout.trim()
+      ensure(guard_out.starts_with("0x") and guard_out.ends_with(" 37"), "proof-musl-floatscan", f"fixed guard-page reference printed {guard_out}")
+
+      let asan_probe_src = fp"{tmp}/asan-probe.c"
+      asan_probe_src.write("int main(void) { return 0; }\n")
+      let asan_probe = run.capture --text $host_cc "-fsanitize=address" $asan_probe_src "-o" fp"{tmp}/asan-probe"
+      if asan_probe.status.ok {
+        write_floatscan_reference(vulnerable_text, fp"{ref_root}/asan-vulnerable", false)
+        compile_floatscan_reference(host_cc, fp"{ref_root}/asan-vulnerable", true)
+        env ({ASAN_OPTIONS: "detect_leaks=0"}) {
+          let asan_vuln = run.capture --text fp"{ref_root}/asan-vulnerable/ref"
+          ensure(!asan_vuln.status.ok, "proof-musl-floatscan", "asan reference accepted the out-of-bounds store")
+          ensure("stack-buffer-underflow" in asan_vuln.stderr, "proof-musl-floatscan", f"asan reference did not report the out-of-bounds store:\n{asan_vuln.stderr.trim()}")
+        }
+        write_floatscan_reference(fixed_text, fp"{ref_root}/asan-fixed", false)
+        compile_floatscan_reference(host_cc, fp"{ref_root}/asan-fixed", true)
+        env ({ASAN_OPTIONS: "detect_leaks=0"}) {
+          let asan_fixed = run.capture --text fp"{ref_root}/asan-fixed/ref"
+          ensure(asan_fixed.status.ok, "proof-musl-floatscan", f"fixed asan reference failed:\n{asan_fixed.stderr.trim()}")
+          let asan_out = asan_fixed.stdout.trim()
+          ensure(asan_out == guard_out, "proof-musl-floatscan", f"asan and guard references disagree: {asan_out} != {guard_out}")
+        }
+        print "musl ok: floatscan reference (asan)"
+      } else {
+        print "musl ok: floatscan reference (guard page)"
+      }
     } else {
       print "musl ok: cross-built "${arch}
     }
