@@ -9,7 +9,7 @@ export const package_kind = "payload"
 export const ver = "1"
 
 ## Exported declaration `rel`.
-export const rel = "12"
+export const rel = "13"
 
 ## Exported declaration `deps`.
 export let deps = []
@@ -19,10 +19,10 @@ export let mkdeps_host = []
 
 ## The build installs the service modules, interface config, and the IPv6
 ## policy drop-in rc.boot loads from /usr/lib/sysctl.d. At runtime xinit runs
-## the services: net drives the xsh core applets ifup/ifdown for loopback,
-## dhcp-eth0 supervises dhcpc for the virtual Ethernet lease, and
-## wpa_supplicant provides Wi-Fi association for wireless interfaces.
-export const runtime_only_deps = ["wpa_supplicant", "xinit", "xsh"]
+## the services: net drives the xsh core applets ifup/ifdown for loopback and
+## dhcp-eth0 supervises dhcpc for the virtual Ethernet lease. A wireless
+## profile must add wpa_supplicant and a service of its own.
+export const runtime_only_deps = ["xinit", "xsh"]
 
 ## Exported declaration `upstream_sources`.
 export const upstream_sources = [

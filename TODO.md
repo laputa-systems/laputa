@@ -176,15 +176,6 @@ and its remaining limits.
 - **Fix with:** security
 - **Effort:** S
 
-### LAP-90 · P3 · laputa-net always depends on wpa_supplicant
-
-- **Area:** Closure
-- **Where:** `packages/laputa-net/PKGBUILD.xsh:24-25` (`runtime_only_deps = ["wpa_supplicant", "xinit", "xsh"]`)
-- **Problem:** Every root that installs laputa-net also installs wpa_supplicant, including `qemu-maintained`, whose virtio networking never associates with Wi-Fi. Wireless is outside the maintained VM scope (LAP-16), so the dependency adds closure, attack surface and build cost with no consumer in those profiles.
-- **Recommendation:** Make wpa_supplicant a profile-selected dependency of the wireless path only, and check that the maintained QEMU roots no longer contain it while a wireless-enabled profile still does.
-- **Fix with:** api-surface-and-module-boundaries
-- **Effort:** S
-
 ### LAP-93 · P3 · PM publication durability is proven only against process kill
 
 - **Area:** Package manager
