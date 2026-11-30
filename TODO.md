@@ -22,15 +22,6 @@ and its remaining limits.
 - **Fix with:** security, isolate-effects
 - **Effort:** M
 
-### LAP-87 · P2 · The musl regcomp and GB18030 backports are unproven on aarch64
-
-- **Area:** Security
-- **Where:** `packages/musl/PKGBUILD.xsh` (patches `musl-regcomp-int-overflow.patch` from musl 7813e911 and `musl-gb18030-iconv-decoder.patch` from 67219f01, `rel = "17"`); `packages/musl/proof.xsh`
-- **Problem:** Both CVE backports (CVE-2026-107891, CVE-2026-6042) are applied for every architecture and proven on x86_64: the GB18030 regression programs fail on unpatched 1.2.6 and pass patched, and the regcomp family passes patched. The regcomp overflow itself was not triggered, since it needs about 2^31 positions. The aarch64 musl build and the cross-compile of the proof programs have not run, because the x86_64 host has no aarch64 seed.
-- **Recommendation:** On the aarch64 host, run `make seed` and `make build PKGS=musl` and record the proof result here before closing.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-89 · P2 · A readiness timeout satisfies a required dependency
 
 - **Area:** Supervision
@@ -44,7 +35,7 @@ and its remaining limits.
 
 - **Area:** Security
 - **Where:** `packages/musl/PKGBUILD.xsh` (musl 1.2.6 `src/regex/regcomp.c`, TRE's recursive parse and position passes)
-- **Problem:** `regcomp()` on a pattern of 200,000 literal `a` characters (`REG_EXTENDED|REG_NOSUB`) segfaults under an 8 MiB stack with unpatched musl 1.2.6; 100,000 and 150,000 compile, and 300,000 returns `REG_ESPACE`. Upstream commit 7813e911 (the LAP-87 regcomp overflow fix) raises the stack limit, so with it 300,000 also segfaults. A program that compiles an untrusted regex can be crashed rather than handed an error. Reproduced on 2026-11-23 with static test programs linked against both builds; the recursing function was not identified, and both cases compile under `ulimit -s unlimited`.
+- **Problem:** `regcomp()` on a pattern of 200,000 literal `a` characters (`REG_EXTENDED|REG_NOSUB`) segfaults under an 8 MiB stack with unpatched musl 1.2.6; 100,000 and 150,000 compile, and 300,000 returns `REG_ESPACE`. Upstream commit 7813e911 (the regcomp integer-overflow fix) raises the stack limit, so with it 300,000 also segfaults. A program that compiles an untrusted regex can be crashed rather than handed an error. Reproduced on 2026-11-23 with static test programs linked against both builds; the recursing function was not identified, and both cases compile under `ulimit -s unlimited`.
 - **Recommendation:** Find the recursing pass, bound its depth so oversized patterns fail with `REG_ESPACE`, and carry it as a checksum-bound patch in a `laputa-systems` musl fork with an upstream draft. Keep a child-process regression for each length above.
 - **Fix with:** security, os-boundaries
 - **Effort:** M
@@ -66,15 +57,6 @@ and its remaining limits.
 - **Recommendation:** Copy `/opt/laputa` from the pinned owned-tools image into host-tools (the doas-rs pattern), keep a `cc` symlink to the owned clang, and keep `e2fsprogs`, `util-linux` and the other Alpine tools. For x86_64 and aarch64, build both layouts with `xsh seed/images.xsh -- build --arch ARCH --seed-root PATH --sources PATH`, publish host-tools and package-tools to `oci.17166969.xyz/laputa-host-tools` and `oci.17166969.xyz/laputa-package-tools`, record the published digests and the new `dockerfile_sha256` in `seed/images.lock`, then recompute `package_key_ARCH` with `xsh seed/images.xsh -- key --arch ARCH`. Verify `repomod lint --rule owned-tool-substitution` is clean for laputa and that `make fetch`/`seed-smoke` still pass on both architectures. Publication was approved by the owner on 2026-11-26; the work was deferred then and laputa is out of the Owned-tools-first campaign scope until this ticket is done.
 - **Fix with:** none
 - **Effort:** L
-
-### LAP-101 · P2 · musl floatscan and zero-attempt resolver fixes are unproven on aarch64
-
-- **Area:** Security
-- **Where:** `packages/musl/PKGBUILD.xsh` (1.2.6, `rel = 18`); `packages/musl/proof.xsh`; musl 1.2.6 `src/internal/floatscan.c:259` (`decfloat`), `src/network/resolvconf.c`, `src/network/res_msend.c`; upstream commits `dd856098ad76451718161f864158a38157d8b871` (2026-09-22) and `897937236ddbbf07ef41749a88812c594e5f69b4` (2026-09-07)
-- **Problem:** `decfloat` advanced its circular mantissa index and stored in one expression; when the index wrapped to zero it stored a zero at index -1, one word before the buffer. Upstream confirms triggering inputs for 80-bit (x86_64) and binary128 (aarch64) long double, so both Laputa targets were affected through `strtod`/`strtold`/`scanf`. Separately, `attempts:0` in resolv.conf made `res_msend` divide by zero. Both fixes are backported and the x86_64 proof now runs the unpatched and patched `floatscan.c` reference, checks bit-exact packaged `strtold`/`sscanf` results and end pointers around the reproducer, and runs `attempts:0` plus a two-attempt retry through the packaged resolver. The aarch64 build and proof have not run because no aarch64 host is available, the same host gap as LAP-87.
-- **Recommendation:** On the aarch64 host, run `make seed` and `make build PKGS=musl` and record the proof result here before closing. The package-tools executor has no ASan runtime, so the proof normally uses the guard-page reference; when the host `cc` supports ASan it also asserts the unpatched build reports a stack-buffer-underflow and the patched build is clean. Adding `libasan` to the executor image would make the ASan path unconditional, but that is coupled to LAP-94's deferred image rebuild.
-- **Fix with:** none
-- **Effort:** S
 
 ### LAP-105 · P2 · musl's stub resolver poisoning assumptions are unmeasured on the pinned 7.x kernel
 
@@ -190,7 +172,7 @@ and its remaining limits.
 - **Area:** Security
 - **Where:** `packages/musl/PKGBUILD.xsh` (`ver = "1.2.6"`); musl `src/passwd/getspnam_r.c` (`xatol`), `src/stdio/getdelim.c:74`, `src/time/__tz.c:262-322` (`scan_trans`); musl list threads of 2026-11-23 (getdelim), 2026-11-25 (shadow overflow), 2026-11-26 (single-transition TZif)
 - **Problem:** (1) The shadow parser accumulates numeric aging fields into a signed long without overflow checks: undefined behaviour and wrong values on oversized fields. doas-rs reads only `sp_pwdp`, so no authentication impact is shown. (2) `getdelim` compares high-bit delimiters (128-255) wrongly on its unbuffered path where `char` is signed. (3) For TZif files with exactly one transition, `scan_trans` takes the last-transition branch before the pre-transition branch, so timestamps before the transition get the footer rule instead of the initial type (RFC 9636). Real zones have this shape, for example Africa/Abidjan and America/Anguilla. All three patches were still under list review when filed.
-- **Recommendation:** When each patch is final upstream, backport it beside the existing musl backports with a regression in the musl package proof: `fgetspent` on valid, empty, maximal, overflowing and malformed fields; a buffered-versus-unbuffered `getdelim` comparison with a high-bit delimiter; `localtime_r` before, at and after the transition for every single-transition file in the packaged tzdata tree against an independent reference, with multi-transition zones as controls. Qualify on both architectures as for LAP-87.
+- **Recommendation:** When each patch is final upstream, backport it beside the existing musl backports with a regression in the musl package proof: `fgetspent` on valid, empty, maximal, overflowing and malformed fields; a buffered-versus-unbuffered `getdelim` comparison with a high-bit delimiter; `localtime_r` before, at and after the transition for every single-transition file in the packaged tzdata tree against an independent reference, with multi-transition zones as controls. Qualify on both architectures as for the musl proof.
 - **Fix with:** none
 - **Effort:** M
 
@@ -244,9 +226,18 @@ and its remaining limits.
 - **Area:** Security
 - **Where:** `packages/musl/PKGBUILD.xsh:13` (1.2.6), `:50-63` (existing patches); musl `src/regex/regcomp.c:1051` (`tre_ast_new_union` result unchecked), `:1067` (passed to `marksub`), `:759` (`node->submatch_id` dereference), and the unchecked `tre_ast_new_catenation` call above; musl list 2026-11-29 messages 5-14
 - **Problem:** A failed `tre_ast_new_union` leaves `nunion` NULL, `marksub` dereferences it at `node->submatch_id`, and `regcomp` terminates the process instead of returning `REG_ESPACE`; Felker also flagged the unchecked `tre_ast_new_catenation` one line above, which can misparse silently. The pinned 1.2.6 carries only the regcomp integer-overflow and GB18030 patches and is affected. Szabolcs Nagy posted `0001-regex-fix-missing-alloc-failure-checks-in-regcomp.patch` to the list on 2026-11-29 20:07, but it is not in 1.2.6 and its merge was not confirmable. This is a second `regcomp` crash path, distinct from LAP-91's stack exhaustion: it needs allocation failure rather than a long pattern, and no maintained service is shown to compile an attacker-controlled regex. Felker asked that no LLM-generated patch be sent to the list, so only the maintainer patch is in scope.
-- **Recommendation:** Wait for the list patch to merge, then backport it as a checksum-bound patch beside the two existing ones. Add a deterministic allocation-failure regression to the musl proof: in a child process with a bounded address space, compile a pattern sized to exhaust the remaining heap and assert `REG_ESPACE` and no signal, then verify ordinary alternation and grouping still compile and match. Run it on x86_64 and aarch64 as for LAP-87, and keep LAP-91's stack-depth case separate.
+- **Recommendation:** Wait for the list patch to merge, then backport it as a checksum-bound patch beside the two existing ones. Add a deterministic allocation-failure regression to the musl proof: in a child process with a bounded address space, compile a pattern sized to exhaust the remaining heap and assert `REG_ESPACE` and no signal, then verify ordinary alternation and grouping still compile and match. Run it on x86_64 and aarch64 like the other musl regressions, and keep LAP-91's stack-depth case separate.
 - **Fix with:** security
 - **Effort:** M
+
+### LAP-108 · P2 · The installed llvm-toolchain tree omits the compiler-rt builtins
+
+- **Area:** Build
+- **Where:** `packages/llvm-toolchain/PKGBUILD.xsh:51-177` (filetree), `:481-484` (driver links `libclang_rt.builtins-{arch}.a` when it exists under the sysroot), `:579` (build asserts the archive is present), `seed/images.lock`
+- **Problem:** The prebuilt LLVM source and the package tarball contain `usr/lib/llvm23/lib/clang/23/lib/linux/libclang_rt.builtins-{arch}.a`, but the installed file tree lists only `crtbeginS.o` and `crtendS.o` from that directory. Build roots and installed systems therefore lack the archive, and the `cc` wrapper's builtins link is skipped. On aarch64 this breaks every C link that needs the binary128 helpers: the musl floatscan regression failed with undefined `__eqtf2`, and the static resolver regression with `__floatunsitf`, `__fixtfsi` and `__divtf3`. x86_64 linked without them by luck. The musl proof now links the archive from the package-tools executor to qualify the backports, which hides the shipped gap from the proof.
+- **Recommendation:** Add the per-architecture archive to `filetree_aarch64` and `filetree_x86_64`, bump the release revision, rebuild and publish both package-tools images, and repin `seed/images.lock` and `dockerfile_sha256`. Then drop the executor-archive workaround from `packages/musl/proof.xsh` and rerun the musl proof on x86_64 and aarch64. This is coupled to LAP-94's deferred image rebuild.
+- **Fix with:** build
+- **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 

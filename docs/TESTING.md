@@ -62,8 +62,10 @@ table under `.out/verify/`; reserve it for an explicit full verification run.
 
 The aarch64 world builds, and its maintained profile, offline clock and
 installer proofs pass under HVF on macOS. `qemu-maintained` is the aarch64
-profile proof target; the Ghostty graph includes x86_64-only Play. See
-[QEMU](QEMU.md).
+profile proof target; the Ghostty graph includes x86_64-only Play. On
+2026-11-30 the same host built the aarch64 seed and ran `make build PKGS=musl`;
+the packaged regcomp, GB18030, floatscan and resolver regressions and the
+guard-page floatscan reference passed. See [QEMU](QEMU.md).
 
 The standalone Linux x86_64 Docker authority check uses a local image with
 an existing `/bin` and `/usr/lib/xsh/core`, plus a native static XSH seed
