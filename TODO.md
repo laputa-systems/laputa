@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 103
+Next: 105
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -75,6 +75,15 @@ and its remaining limits.
 - **Recommendation:** Backport both upstream commits as checksum-bound patches beside the existing two. Add to the musl package proof: the upstream floatscan reproducer under a sanitizer-instrumented reference build, bit-exact results and end pointers for that input and neighbouring rounding boundaries in the packaged libc, and a resolver run with `attempts:0` that fails bounded without terminating while normal retries still work. Qualify x86_64 and aarch64 separately, as for LAP-87.
 - **Fix with:** none
 - **Effort:** S
+
+### LAP-103 · P2 · Expat 2.8.5 is three security releases behind and lacks the strict-aliasing fix
+
+- **Area:** Security
+- **Where:** `packages/expat/PKGBUILD.xsh:11` (`ver`), `:25` (release tag in the source URL), `:54-78` (CMake paths and `libexpat.so.1.12.5` in `filetree`), `:108-116` (Release build, tools and tests off); `packages/expat/proof.xsh:42-53`; `profiles/qemu-tinyland-venus.xsh:62`; `profiles/qemu-tinyland-ghostty.xsh:59`
+- **Problem:** Upstream 2.11.0 (2026-11-23) is three security-bearing releases ahead of the 2.8.5 pin: 2.9.0 fixes CVE-2026-77214 in `XML_ParseBuffer`, 2.10.0 fixes CVE-2026-113351 (`XML_ParserReset` denial of service), CVE-2026-115506 (entity-expansion detection), CVE-2026-117610 (empty subparser parse) and CVE-2026-118370 (`storeAtts` signed overflow), and 2.11.0 fixes CVE-2026-124317 (unknown-encoding overread) and CVE-2026-134703 (isolated UTF-16 surrogates reaching handlers); 2.11.0's xmlwf symlink CVE-2026-128241 does not apply because `EXPAT_BUILD_TOOLS=OFF`. 2.11.0 also restores `-fno-strict-aliasing` because several known violations are invisible to `-Wstrict-aliasing=3` and can miscompile at `-O2/-O3`; this recipe builds Release with the owned Clang and adds no such flag. No shipped profile links expat: both graphical profiles forbid it, Mesa and mesa-venus pass `-Dexpat=disabled`, and the remaining consumers are the build-time scanner and the optional C fontconfig package, so reachable exposure is unproven. The proof accepts any 2.x version and one namespaced parse, so it cannot see the XML 1.0r5 name-character migration or the encoding fixes.
+- **Recommendation:** Bump `ver` to 2.11.0, the `R_2_8_5` tag and the sha256 (`expat-2.11.0.tar.xz` is `61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa`), move the four `expat-2.8.5` CMake paths to `expat-2.11.0` and the filetree binary to `usr/lib/libexpat.so.1.14.0` (SONAME 1 is unchanged), and keep docs, examples, fuzzers, tests and tools off. Confirm the Release build passes `-fno-strict-aliasing` and the installed library exposes one SONAME. Rebuild wayland-dev and diff its scanner output for every in-tree protocol XML, and rebuild C fontconfig. Extend the proof with the changed behaviors: `XML_ParseBuffer` length validation, `XML_ParserReset`, an initial empty subparser parse, malformed UTF-16 ending in an isolated high surrogate, quick billion-laughs rejection, and the U+00AA, U+00B5 and U+00BA name-character false positives. Keep the expat exclusion in both graphical profiles.
+- **Fix with:** security
+- **Effort:** M
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
@@ -237,6 +246,15 @@ and its remaining limits.
 - **Problem:** The musl proof and libc-test check selected cases, but nothing compares `strtof`/`strtod` against independent expected bit patterns at scale. The parse-number-fxx corpus (over five million inputs with expected binary16/32/64 bits) is where the musl decfloat out-of-bounds store was found, so it demonstrably finds real libc defects. It has no binary80 or binary128 expectations, and its expected values come from Go's parser.
 - **Recommendation:** Pin a corpus revision and select a subset covering hard decimal representations, subnormals, rounding ties, and overflow and underflow boundaries. A small C test linked against the packaged musl compares resulting bits, not formatted output, and runs in development qualification only. Keep libc-test. Classify any unsupported semantics explicitly.
 - **Fix with:** none
+- **Effort:** M
+
+### LAP-104 · P3 · Four Wayland recipes duplicate the DTD, scanner and Meson patch machinery
+
+- **Area:** Build
+- **Where:** `packages/wayland-libs-client/PKGBUILD.xsh:63-204` and `:207-219`; `packages/wayland-libs-server/PKGBUILD.xsh:63-204` and `:207-219`; `packages/wayland-libs-cursor/PKGBUILD.xsh:63-179` and `:181-194`; `packages/wayland-dev/PKGBUILD.xsh:143-229` and `:231-291`
+- **Problem:** `write_embedded_dtd`, `patch_python_generator` and `build_wayland` are copied per recipe instead of owned once. Client and server are byte-identical, cursor's `patch_python_generator` takes no native scanner and omits the cross-build Meson replacement, and dev inlines `build_wayland` in its own proc. The copies have already diverged on dependencies: `wayland-libs-server` is the only libs recipe with expat in `deps`, while upstream libwayland-server links ffi, rt and epoll and only the scanner links expat. Every Wayland bump, cross-build fix and new protocol consumer (dma-buf, explicit sync) must be repeated four times, and the duplicated code hides exactly this kind of drift.
+- **Recommendation:** Move the three procs into one shared package module imported by the four recipes, following the `packages/upstream_pins.xsh` precedent, and keep each recipe's filetree and payload trimming. Settle the drift while moving: rebuild one libs package and read DT_NEEDED to decide whether the scanner needs target expat as `mkdeps_target` or nothing rather than a runtime `deps` edge, and check cursor's build.ninja-only rewrite on a cross build. Accept identical installed manifests, identical generated protocol output for the packaged protocol XML, and an unchanged runtime dependency closure.
+- **Fix with:** deduplicate
 - **Effort:** M
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
