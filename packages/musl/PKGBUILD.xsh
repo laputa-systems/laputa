@@ -13,7 +13,7 @@ export const package_kind = "payload"
 export const ver = "1.2.6"
 
 ## Package release revision.
-export const rel = "17"
+export const rel = "18"
 
 ## Runtime package dependencies.
 export let deps = []
@@ -69,6 +69,32 @@ export const upstream_sources = [
       {
         arch: "all",
         sha256: "1d0be2e72b9d5bd16546b923aa8af861d271322f01644716a81823bec4065c99",
+      },
+    ],
+  },
+  {
+    source: p"patches/musl-floatscan-wrap.patch",
+    kind: "auto",
+    architectures: [
+      "all",
+    ],
+    checksums: [
+      {
+        arch: "all",
+        sha256: "304905f63bb287a83845b472bf23d067b049fd8f6bedbf975966a2e5ef12bd3c",
+      },
+    ],
+  },
+  {
+    source: p"patches/musl-resolv-zero-attempts.patch",
+    kind: "auto",
+    architectures: [
+      "all",
+    ],
+    checksums: [
+      {
+        arch: "all",
+        sha256: "e83b48367ddcc839e24c8feed923e2574faa653b36198a0d3f22b398a1c5a83a",
       },
     ],
   },
@@ -184,7 +210,7 @@ export proc build(dest: Path) [fs, process, env, error] {
   let arch = types.pm_target_arch(package_target)
   let triple = f"{arch}-linux-musl"
 
-  for patch_file in [p"musl-regcomp-int-overflow.patch", p"musl-gb18030-iconv-decoder.patch"] {
+  for patch_file in [p"musl-regcomp-int-overflow.patch", p"musl-gb18030-iconv-decoder.patch", p"musl-floatscan-wrap.patch", p"musl-resolv-zero-attempts.patch"] {
     let _ = patch.apply(p".", patch_file.read_text()?, 1)?
   }
 
