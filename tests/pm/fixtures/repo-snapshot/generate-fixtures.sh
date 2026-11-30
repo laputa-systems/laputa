@@ -37,6 +37,7 @@ sign_snapshot snapshot-gen2 2 index.json next-key 1994999500 2000000000
 sign_snapshot snapshot-gen2b 2 index2.json next-key 1994999500 2000000000
 sign_snapshot snapshot-gen1-wrongsigned 1 index.json wrong-key 1994999000 2000000000
 sign_snapshot snapshot-overlong 3 index.json signing-key 1994999000 2002775001
+sign_snapshot snapshot-extreme 18446744073709551615 index.json signing-key 1994999000 2000000000
 sign_snapshot snapshot-gen3-backdated 3 index.json next-key 1994998000 2000000000
 mkdir -p "$ROOT/snapshot-v1"
 cp "$ROOT/keys/signing-key.public.base64" "$ROOT/keys/legacy-key.public.base64"

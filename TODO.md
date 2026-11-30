@@ -203,15 +203,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-99 · P3 · A compromised signing key can exhaust the snapshot generation floor
-
-- **Area:** Security
-- **Where:** `pm/repo_snapshot.xsh:154-182`, `docs/PM.md:462-515`, `tests/integration/fixtures/repo-snapshot-publish.xsh`
-- **Problem:** Clients persist the highest accepted generation and key rotation never resets that floor, by design. A holder of a trusted key can publish a valid snapshot at an extreme generation; after revocation clients still hold that floor, so normal publication by the replacement key cannot advance and only out-of-band recovery restores updates. This is a documented trust-model limitation, but no test demonstrates it or pins the operator recovery boundary.
-- **Recommendation:** Add a signed-snapshot fixture test: accept a normal generation, accept an extreme valid generation, revoke the key, show that a normal generation from the replacement key is rejected, and record the exact operator recovery step in PM.md. Do not weaken rollback protection. If in-band recovery becomes a requirement, write an RFC for an authenticated repository epoch.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-100 · P3 · xinit lacks restart and shutdown race lifecycle tests
 
 - **Area:** Supervision

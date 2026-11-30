@@ -111,6 +111,38 @@ test test_snapshot_verify_accepts_rotation_window_and_rejects_superseded_keys [f
   expect_snapshot_rejected({...verify_input([key_bytes("next-key")?], null)?}, "signature is invalid")
 }
 
+test test_snapshot_extreme_generation_exhausts_the_floor_until_operator_reset [fs, error] { |ctx|
+  let state = repo_snapshot.snapshot_state_paths(test.temp_dir(ctx, name: "snapshot-extreme-floor")?, "https://example.invalid/repo")
+  let extreme = {
+    metadata: snapshot_bytes("snapshot-extreme", "metadata")?,
+    signature: snapshot_bytes("snapshot-extreme", "metadata.sig")?,
+    keys: [key_bytes("signing-key")?],
+    index_bytes: fixture("index.json").read_bytes()?,
+    accepted: null,
+    now_epoch_seconds: reference_now(),
+  }
+  let verified = repo_snapshot.snapshot_verify(extreme)?
+
+  assert verified.generation == "18446744073709551615"
+  repo_snapshot.snapshot_persist_accepted(state, verified)
+  let accepted = repo_snapshot.snapshot_read_accepted(state)?
+
+  let replacement = {
+    metadata: snapshot_bytes("snapshot-gen2", "metadata")?,
+    signature: snapshot_bytes("snapshot-gen2", "metadata.sig")?,
+    keys: [key_bytes("next-key")?],
+    index_bytes: fixture("index.json").read_bytes()?,
+    accepted: accepted,
+    now_epoch_seconds: reference_now(),
+  }
+  expect_snapshot_rejected(replacement, "generation rolls back the accepted snapshot")
+
+  state.accepted.remove()
+  let recovered = repo_snapshot.snapshot_verify({...replacement, accepted: null})?
+
+  assert recovered.generation == "2"
+}
+
 test test_snapshot_verify_rejects_wrong_signer_and_tampering [fs, error] { |_|
   let base = verify_input([key_bytes("signing-key")?], null)?
 

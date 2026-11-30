@@ -486,7 +486,15 @@ that file; PM does not guess a default. Re-applying a document with a different
 set replaces the file, so opening a rotation window lists both keys and
 revoking lists only the survivor. A document with no `repo-key` line leaves an
 existing file alone. First-boot application cannot reach a running consumer's
-accepted state, so it never resets the generation floor.
+accepted state, so it never resets the generation floor. If a trusted key is
+compromised and has published an extreme valid generation, the replacement key
+cannot advance the floor. The only supported recovery is an operator action:
+verify the repository contents and the new key set out of band, stop every
+consumer, delete the affected repository's accepted record at
+`$XSH_PM_REPO_STATE_DIR/accepted/<sha256 of the repository string>.json`,
+provision the replacement key file, and restart. That deletion discards rollback
+protection for the repository and must be recorded as an incident action; there
+is no automatic reset and no in-band recovery.
 
 The key ceremony mirrors the trust-update ceremony: generate the pair
 offline (`openssl genpkey -algorithm ed25519`), install only the raw
