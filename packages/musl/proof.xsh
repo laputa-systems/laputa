@@ -236,6 +236,14 @@ proc compile_floatscan_reference(cc: Path, dir: Path, asan: Bool) {
   }
 }
 
+proc executor_compiler_rt_builtins(arch: Str) -> List[Str] {
+  let builtins = fp"/usr/lib/llvm23/lib/clang/23/lib/linux/libclang_rt.builtins-{arch}.a"
+  if builtins.exists()? {
+    return [builtins.display()]
+  }
+  []
+}
+
 proc compile_program(
   cc: Path,
   rootfs: Path,
@@ -250,8 +258,9 @@ proc compile_program(
   let lib_dir = fp"{rootfs}/usr/lib"
 
   if build_arch == target_arch {
+    let builtins = executor_compiler_rt_builtins(target_arch)
     run $cc f"--target={triple}" f"--sysroot={rootfs}" "-dynamic" f"-I{include_dir}" f"-L{lib_dir}" \
-      f"-Wl,-rpath,{lib_dir}" f"-Wl,-dynamic-linker,{dynlinker}" $source "-o" $program
+      f"-Wl,-rpath,{lib_dir}" f"-Wl,-dynamic-linker,{dynlinker}" $source @builtins "-o" $program
     return
   }
 
