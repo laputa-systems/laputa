@@ -11,7 +11,7 @@ export const package_kind = "payload"
 export const ver = "23.1.5"
 
 ## Package release revision.
-export const rel = "1"
+export const rel = "2"
 
 ## Runtime package dependencies.
 export const deps = ["musl"]
@@ -47,8 +47,7 @@ export const upstream_sources = [
   },
 ]
 
-## Installed package file tree.
-export const filetree = [
+const filetree_common = [
   {
     path: p"usr",
     kind: "tree",
@@ -174,6 +173,22 @@ export const filetree = [
     kind: "binary",
   },
 ]
+
+## Installed package file tree.
+export let filetree = filetree_common
+
+## Aarch64 file tree, including the compiler-rt helpers that binary128
+## long double operations emit.
+export let filetree_aarch64 = filetree_common.push({
+  path: p"usr/lib/llvm23/lib/clang/23/lib/linux/libclang_rt.builtins-aarch64.a",
+  kind: "binary",
+})
+
+## X86_64 file tree, including the compiler-rt helpers the driver may link.
+export let filetree_x86_64 = filetree_common.push({
+  path: p"usr/lib/llvm23/lib/clang/23/lib/linux/libclang_rt.builtins-x86_64.a",
+  kind: "binary",
+})
 
 pure bool_literal(value: Bool) -> Str {
   return "true" when value
