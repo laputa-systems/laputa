@@ -98,6 +98,8 @@ proc supervised_network() -> Result[Str] {
   let resolv = p"/etc/resolv.conf".read_text()?
   guard "# Managed by dhcpc" in resolv else { fail "resolv.conf is not owned by dhcpc" }
   guard "nameserver" in resolv else { fail "resolv.conf names no server" }
+  let route = p"/proc/net/route".read_text()?.trim().replace("\n", with: ";")
+  p"/dev/console".write(f"LAPUTA_MAINTAINED_NETWORK route={route} lease={lease_summary()?}\n")
   p"/dev/console".write("LAPUTA_MAINTAINED_LOGGER_OK supervised syslog is running\n")
   p"/dev/console".write(f"LAPUTA_MAINTAINED_DHCP_OK lease is {leased} with a managed resolver\n")
   f"logger=running dhcp-eth0=running lease={leased}\n"
