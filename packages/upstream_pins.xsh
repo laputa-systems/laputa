@@ -15,7 +15,7 @@ export const rust_std_checksums = [
 ]
 
 ## The kernel release shared by the kernel, headers, and perf packages.
-export const linux_kernel_version = "7.2.9"
+export const linux_kernel_version = "7.2.15"
 
 ## The canonical source record for the pinned Linux kernel tarball.
 export let linux_kernel_source = {
@@ -25,7 +25,7 @@ export let linux_kernel_source = {
   checksums: [
     {
       arch: "all",
-      sha256: "b4c5dfbe51a364a6c7f03869200f88c8e1f77403539005f14b7fc6bc91b8d8ba",
+      sha256: "d0f6b1d7324c937ccaeb5c4ca7084bfcf71db2edb3e2d3a31f0ad83a681809ab",
     },
   ],
 }

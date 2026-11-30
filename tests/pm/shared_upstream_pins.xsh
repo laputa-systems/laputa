@@ -121,14 +121,14 @@ test test_kernel_source_record_and_release_are_shared_by_all_recipes [fs, env, e
   let perf_aarch64 = recipe.load_package_for_target(fp"{root}/packages/perf", types.Aarch64LinuxMusl)?
   let perf_x86_64 = recipe.load_package_for_target(fp"{root}/packages/perf", types.X86_64LinuxMusl)?
   let expected_kernel_source = {
-    source: "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.2.9.tar.xz",
+    source: "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.2.15.tar.xz",
     kind: "auto",
     architectures: ["all"],
-    checksums: [{arch: "all", sha256: "b4c5dfbe51a364a6c7f03869200f88c8e1f77403539005f14b7fc6bc91b8d8ba"}],
+    checksums: [{arch: "all", sha256: "d0f6b1d7324c937ccaeb5c4ca7084bfcf71db2edb3e2d3a31f0ad83a681809ab"}],
   }
 
   for pkg in [linux_aarch64, linux_x86_64, headers_aarch64, headers_x86_64, perf_aarch64, perf_x86_64] {
-    assert pkg.ver == "7.2.9"
+    assert pkg.ver == "7.2.15"
     assert json.encode(serialized_source(pkg.upstream_sources[0]))? == json.encode(expected_kernel_source)?
   }
 

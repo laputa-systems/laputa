@@ -28,7 +28,7 @@ export const mkdeps_host = ["llvm-toolchain", "linux-headers"]
 
 # Everything under files/generated/ is what the upstream build generates into
 # its output directory; each file stages into `build/` at the same relative
-# path. Regenerate on a host from a pristine linux-7.2.9 tree T with bison
+# path. Regenerate on a host from a pristine linux-7.2.15 tree T with bison
 # 3.8.2 and flex 2.6.4 (the Laputa versions): copy util/{parse-events,pmu,
 # expr}.{y,l} from T/tools/perf into util/ of an empty directory G, and in G run
 #   bison util/parse-events.y -d -o util/parse-events-bison.c -p parse_events_
