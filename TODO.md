@@ -194,15 +194,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-95 · P3 · e2fsck 1.47.2 is qualified only by its version banner
-
-- **Area:** System
-- **Where:** `packages/e2fsprogs/PKGBUILD.xsh` (`ver = "1.47.2"`), `packages/e2fsprogs/proof.xsh`, `system/rescue.xsh`; upstream v1.47.4 `tests/f_ea_inode_fast_symlink`, `tests/f_ea_zero_size`, `tests/f_ea_inode_disconnected`
-- **Problem:** The rescue checker is pinned at 1.47.2 and its package proof checks ELF compatibility and `-V` only. 1.47.2 wrongly reports a valid fast symlink with a large external xattr as corrupt, and does not check zero-sized external xattrs; 1.47.4 fixes both. A repair tool that modifies a valid filesystem is itself a recovery risk, and the rescue guest corruption cases do not cover these shapes.
-- **Recommendation:** Bump to 1.47.4, revalidating the vendored generated headers and source inventory. Import the three upstream fixture images and expected outcomes into development qualification, not the rescue image: run the packaged e2fsck on fresh copies, require `f_ea_inode_fast_symlink` to stay clean with status 0 on both passes and the two damaged images to repair (status 1) then check clean. Qualify the production `-f -p` invocation separately from upstream test options. Keep the existing rescue guest proofs.
-- **Fix with:** none
-- **Effort:** M
-
 ### LAP-96 · P3 · Three upstream musl correctness fixes are unapplied in 1.2.6
 
 - **Area:** Security

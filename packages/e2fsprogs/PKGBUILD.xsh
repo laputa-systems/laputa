@@ -8,7 +8,7 @@ export const name = "e2fsprogs"
 export const package_kind = "payload"
 
 ## Upstream e2fsprogs release.
-export const ver = "1.47.2"
+export const ver = "1.47.4"
 
 ## Package release.
 export const rel = "1"
@@ -33,7 +33,7 @@ export const upstream_sources = [
     checksums: [
       {
         arch: "all",
-        sha256: "08242e64ca0e8194d9c1caad49762b19209a06318199b63ce74ae4ef2d74e63c",
+        sha256: "fd5bf388cbdbe006a3d3b318d983b2948382440acc85a87f1e7d108653e8db0b",
       },
     ],
   },

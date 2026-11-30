@@ -18,7 +18,7 @@ proc main(root = p"/rootfs") [fs, process, env, error] {
   let banner = f"{version.stdout}{version.stderr}"
   proof.ensure(version.status.ok, "e2fsprogs-version", f"e2fsck -V failed: {banner.trim()}")
   proof.ensure(
-    "e2fsck 1.47.2 (1-Jan-2025)" in banner,
+    "e2fsck 1.47.4 (6-Mar-2025)" in banner,
     "e2fsprogs-version",
     f"unexpected version banner: {banner.trim()}",
   )
