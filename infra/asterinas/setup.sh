@@ -377,9 +377,16 @@ else
     fi
     [[ -f "$host_kache" && -x "$host_kache" ]] || fail 'required host kache executable is missing'
     host_kache="$(realpath "$host_kache")"
+    host_kache_engine="$(command -v kache-engine || true)"
+    if [[ -z "$host_kache_engine" ]]; then
+        host_kache_engine="$(dirname "$host_kache")/kache-engine"
+    fi
+    [[ -f "$host_kache_engine" && -x "$host_kache_engine" ]] || fail 'required host kache-engine executable is missing'
+    host_kache_engine="$(realpath "$host_kache_engine")"
     mkdir -p "$cache_dir/kache" "$repo_root/.work/tmp/asterinas-kache-runtime"
     docker run --rm --pull never --platform linux/amd64 --network none \
         --mount "type=bind,src=$host_kache,dst=/usr/local/bin/kache,readonly" \
+        --mount "type=bind,src=$host_kache_engine,dst=/usr/local/bin/kache-engine,readonly" \
         --entrypoint /usr/local/bin/kache "$dev_image_id" --version >/dev/null || \
         fail 'the host kache executable cannot run in the Asterinas dev image'
     osdk_key="$(printf '%s\n%s\n%s\n%s\n' \
@@ -392,6 +399,7 @@ else
             --mount "type=bind,src=$source_dir,dst=/src/asterinas,readonly" \
             --mount "type=bind,src=$cache_dir,dst=/work/asterinas" \
             --mount "type=bind,src=$host_kache,dst=/usr/local/bin/kache,readonly" \
+            --mount "type=bind,src=$host_kache_engine,dst=/usr/local/bin/kache-engine,readonly" \
             --mount "type=bind,src=$repo_root/.work/tmp,dst=/work/laputa-tmp" \
             --workdir /src/asterinas \
             --env CARGO_HOME=/work/asterinas/cargo \
@@ -414,6 +422,7 @@ else
         --mount "type=bind,src=$source_dir,dst=/src/asterinas,readonly" \
         --mount "type=bind,src=$cache_dir,dst=/work/asterinas" \
         --mount "type=bind,src=$host_kache,dst=/usr/local/bin/kache,readonly" \
+        --mount "type=bind,src=$host_kache_engine,dst=/usr/local/bin/kache-engine,readonly" \
         --mount "type=bind,src=$repo_root/.work/tmp,dst=/work/laputa-tmp" \
         --mount "type=bind,src=$source_dir/.cargo/config.toml,dst=/work/asterinas/cargo/config.toml,readonly" \
         --workdir /src/asterinas/kernel \
