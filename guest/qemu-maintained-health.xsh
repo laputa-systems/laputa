@@ -132,7 +132,7 @@ proc run_health() -> Result[Unit, Error] {
     services,
   }
   let encoded = json.encode(report)?
-  p"/run/laputa-health.json".write(encoded + "\n")
+  p"/run/laputa-health.json".write_atomic(encoded + "\n")
   p"/dev/console".write(f"LAPUTA_ACTIVATION_HEALTH {encoded}\n")
   let marker = boot_failed_id(cmdline)? |> boot_marker_line(id, serial, _, report.root_digest, report.profile, services)?
   var pre_lines = []
