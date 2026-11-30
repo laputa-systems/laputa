@@ -10,7 +10,8 @@ export type SeedEnvVar = {name: Str, value: Str}
 export error SeedError = Usage : Usage | Missing : NotFound | Failed : ProcessFailure
 
 const xsh_seed_manifest_format = "laputa-xsh-seed-1"
-const xsh_seed_features = "xsh/net xsh/ssh xsh/tools xsht/native-tests"
+const xsh_seed_features = "xsh/net xsh/ssh xsh/tools"
+const xsh_seed_test_tool_features = "xsht/native-tests"
 const xsh_seed_asterinas_shell_feature = "xshi/laputa-asterinas"
 
 ## The products a seed directory holds beside its manifest; `core` is the tarball's extracted tree.
@@ -83,15 +84,13 @@ export pure xsh_seed_rustflags_env(value: SeedArch) -> Result[SeedEnvVar, Error]
   }
 }
 
-## Construct the offline release build of the three XSH products inside `xsh-test`.
-export pure xsh_seed_cargo_build_argv(
+pure xsh_seed_docker_cargo_argv(
   docker: Path,
   image: Str,
   laputa_root: Path,
   xsh_root: Path,
   value: SeedArch,
   jobs: Int,
-  asterinas_shell: Bool,
 ) -> Result[List[Str], Error] {
   let rustflags = xsh_seed_rustflags_env(value)?
   [
@@ -130,12 +129,25 @@ export pure xsh_seed_cargo_build_argv(
     f"{jobs}",
     "--target",
     value.triple,
+  ]
+}
+
+## Construct the offline release build of the shipped XSH products inside `xsh-test`.
+export pure xsh_seed_cargo_build_argv(
+  docker: Path,
+  image: Str,
+  laputa_root: Path,
+  xsh_root: Path,
+  value: SeedArch,
+  jobs: Int,
+  asterinas_shell: Bool,
+) -> Result[List[Str], Error] {
+  var argv = xsh_seed_docker_cargo_argv(docker, image, laputa_root, xsh_root, value, jobs)?
+  argv += [
     "-p",
     "xsh",
     "-p",
     "xshi",
-    "-p",
-    "xsht",
     "--no-default-features",
     "--features",
     xsh_seed_features_for(asterinas_shell),
@@ -143,9 +155,30 @@ export pure xsh_seed_cargo_build_argv(
     "xsh",
     "--bin",
     "xshi",
+  ]
+  Ok(argv)
+}
+
+## Construct the offline build of the distribution test tool inside `xsh-test`.
+export pure xsh_seed_cargo_test_tool_argv(
+  docker: Path,
+  image: Str,
+  laputa_root: Path,
+  xsh_root: Path,
+  value: SeedArch,
+  jobs: Int,
+) -> Result[List[Str], Error] {
+  var argv = xsh_seed_docker_cargo_argv(docker, image, laputa_root, xsh_root, value, jobs)?
+  argv += [
+    "-p",
+    "xsht",
+    "--no-default-features",
+    "--features",
+    xsh_seed_test_tool_features,
     "--bin",
     "xsht",
   ]
+  Ok(argv)
 }
 
 ## Construct the networked crate fetch that fills `.cache/cargo/registry` for every target.
@@ -361,6 +394,12 @@ export proc xsh_seed_build(
     laputa_root,
     f"building the {value.arch} XSH seed",
   )
+  xsh_seed_run(
+    docker,
+    xsh_seed_cargo_test_tool_argv(docker, image, laputa_root, xsh_root, value, jobs)?,
+    laputa_root,
+    f"building the {value.arch} XSH distribution test tool",
+  )
 
   let out = xsh_seed_dir(laputa_root, value.arch)
   let manifest = xsh_seed_manifest_path(laputa_root, value.arch)
@@ -397,7 +436,7 @@ export proc xsh_seed_build(
     arch: value.arch,
     triple: value.triple,
     cargo_profile: "release, lto=false, incremental",
-    features: xsh_seed_features_for(asterinas_shell),
+    features: f"{xsh_seed_features_for(asterinas_shell)} {xsh_seed_test_tool_features}",
     xsh_commit: xsh_seed_git_text(xsh_root, ["rev-parse", "HEAD"])?,
     xsh_dirty: dirty,
     core_sources_sha256: core_digest,

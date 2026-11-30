@@ -194,17 +194,21 @@ need-host-xsh:
 # Host tools for a Linux host with only git, make, and Docker: static musl
 # xsh/xshi/xsht for the host architecture, built in XSH's `xsh-test` image
 # (XSH_ROOT's Dockerfile.test) with Docker Buildx, so no XSH or Rust is needed
-# to start. The cargo invocation is the seed build's
-# (seed/xsh_seed.xsh::xsh_seed_cargo_build_argv) for the host triple, with the
-# same target dir, crate registry, flags, and features: keep them identical,
-# so this build and `make seed` for the host arch share every compiled unit.
+# to start. The cargo invocations are the seed build's
+# (seed/xsh_seed.xsh::xsh_seed_cargo_build_argv and
+# xsh_seed_cargo_test_tool_argv) for the host triple, with the same target
+# dir, crate registry, flags, and features: keep them identical, so this build
+# and `make seed` for the host arch share every compiled unit. Shipped xsh and
+# xshi are built without native-test seams; xsht is the only product that
+# enables them, in its own invocation.
 # It is networked only while the image or XSH_ROOT's crates are missing; the
 # registry stamp is the one `make fetch` writes. Each Dockerfile.test pins its
 # own nightly and these builds run offline, so the tag names the Dockerfile's
 # digest (seed/xsh_seed.xsh::xsh_seed_build_image derives the same tag).
 SHA256 := $(if $(filter Darwin,$(HOST_OS)),shasum -a 256,sha256sum)
 XSH_TEST_IMAGE := xsh-test:$(if $(wildcard $(XSH_ROOT_ABS)/Dockerfile.test),$(shell $(SHA256) "$(XSH_ROOT_ABS)/Dockerfile.test" | cut -c 1-16),missing-dockerfile)
-XSH_SEED_FEATURES := xsh/net xsh/ssh xsh/tools xsht/native-tests
+XSH_SEED_FEATURES := xsh/net xsh/ssh xsh/tools
+XSH_SEED_TEST_TOOL_FEATURES := xsht/native-tests
 CARGO_REGISTRY := $(CURDIR)/.cache/cargo/registry
 CARGO_GIT := $(CURDIR)/.cache/cargo/git
 CARGO_REGISTRY_STAMP := $(CURDIR)/.cache/cargo/Cargo.lock.sha256
@@ -248,7 +252,12 @@ host-xsh:
 	    --mount type=bind,src=$(XSH_ROOT_ABS),dst=/work,readonly \
 	    --mount type=bind,src=$(XSH_CARGO_TARGET),dst=/target \
 	    $(XSH_TEST_IMAGE) cargo build --locked --offline --release -j $(CARGO_JOBS) --target $(HOST_TRIPLE) \
-	    -p xsh -p xshi -p xsht --no-default-features --features "$(XSH_SEED_FEATURES)" --bin xsh --bin xshi --bin xsht
+	    -p xsh -p xshi --no-default-features --features "$(XSH_SEED_FEATURES)" --bin xsh --bin xshi
+	$(HOST_CARGO_BUILD) \
+	    --mount type=bind,src=$(XSH_ROOT_ABS),dst=/work,readonly \
+	    --mount type=bind,src=$(XSH_CARGO_TARGET),dst=/target \
+	    $(XSH_TEST_IMAGE) cargo build --locked --offline --release -j $(CARGO_JOBS) --target $(HOST_TRIPLE) \
+	    -p xsht --no-default-features --features $(XSH_SEED_TEST_TOOL_FEATURES) --bin xsht
 	@for tool in xsh xshi xsht; do \
 	    cp "$(XSH_CARGO_TARGET)/$(HOST_TRIPLE)/release/$$tool" "$(HOST_TOOLS_DIR)/$$tool.tmp" && \
 	    chmod 755 "$(HOST_TOOLS_DIR)/$$tool.tmp" && mv -f "$(HOST_TOOLS_DIR)/$$tool.tmp" "$(HOST_TOOLS_DIR)/$$tool" || exit 1; \

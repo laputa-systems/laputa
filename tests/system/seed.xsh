@@ -39,6 +39,12 @@ test test_seed_build_is_an_offline_static_release_build_in_xsh_test [error] {
   assert "+crt-static" in rustflags[0]
   assert "__isoc23_sscanf=sscanf" in rustflags[0]
   assert ! ("xshi/laputa-asterinas" in argv.join(" "))
+  assert "xsht/native-tests" not in argv.join(" ")
+
+  let test_tool = xsh_seed.xsh_seed_cargo_test_tool_argv(p"docker", "xsh-test:0123456789abcdef", p"/work/laputa", p"/work/xsh", value, 4)?
+  assert "-p" in test_tool and "xsht" in test_tool
+  assert "xsht/native-tests" in test_tool
+  assert "xshi/laputa-asterinas" not in test_tool.join(" ")
 }
 
 test test_xshi_asterinas_feature_is_opt_in [error] {
@@ -355,7 +361,7 @@ test test_host_xsh_build_is_the_seed_cargo_build_for_the_host_arch [fs, process,
     let host_arch = f"HOST_ARCH={arch}"
     let dry_run = run.text make -n --no-print-directory host-xsh HOST_OS=Linux $host_arch $xsh_root_arg
     let commands = dry_run.replace("\\\n", with: " ").lines() |> where "cargo build" in .
-    assert commands.len() == 1
+    assert commands.len() == 2
     let made = split_at_image(commands[0].words(), image)
     assert ! made.cargo.is_empty()
     let made_docker = made.docker.join(" ")
@@ -382,6 +388,19 @@ test test_host_xsh_build_is_the_seed_cargo_build_for_the_host_arch [fs, process,
 
       index += 1
     }
+
+    let made_test_tool = split_at_image(commands[1].words(), image)
+    let test_tool_argv = xsh_seed.xsh_seed_cargo_test_tool_argv(
+      p"docker",
+      image,
+      laputa_root,
+      xsh_root,
+      xsh_seed.xsh_seed_arch(arch)?,
+      4,
+    )?
+    let test_tool = split_at_image([shell_word(item) for item in test_tool_argv].join(" ").words(), image)
+    assert made_test_tool.cargo == test_tool.cargo
+    assert ! test_tool.cargo.is_empty()
   }
 }
 
