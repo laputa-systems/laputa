@@ -204,13 +204,14 @@ int main(void) {
   memset(&action, 0, sizeof action);
   action.sa_sigaction = on_segv;
   action.sa_flags = SA_SIGINFO;
-  sigaction(SIGSEGV, &action, 0);
+  if (sigaction(SIGSEGV, &action, 0)) _exit(93);
 #endif
   const char *text = "710542735760100185871124267578125e-33";
   char *end = 0;
   long double value = ref_strtold(text, &end);
   char buffer[128];
   int n = snprintf(buffer, sizeof buffer, "%La %ld", value, (long)(end - text));
+  if (n < 0 || (size_t)n >= sizeof buffer) _exit(94);
   write(1, buffer, (size_t)n);
   char newline = 10;
   write(1, &newline, 1);
