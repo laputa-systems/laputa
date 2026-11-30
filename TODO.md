@@ -76,15 +76,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-103 · P2 · Expat 2.8.5 is three security releases behind and lacks the strict-aliasing fix
-
-- **Area:** Security
-- **Where:** `packages/expat/PKGBUILD.xsh:11` (`ver`), `:25` (release tag in the source URL), `:54-78` (CMake paths and `libexpat.so.1.12.5` in `filetree`), `:108-116` (Release build, tools and tests off); `packages/expat/proof.xsh:42-53`; `profiles/qemu-tinyland-venus.xsh:62`; `profiles/qemu-tinyland-ghostty.xsh:59`
-- **Problem:** Upstream 2.11.0 (2026-11-23) is three security-bearing releases ahead of the 2.8.5 pin: 2.9.0 fixes CVE-2026-77214 in `XML_ParseBuffer`, 2.10.0 fixes CVE-2026-113351 (`XML_ParserReset` denial of service), CVE-2026-115506 (entity-expansion detection), CVE-2026-117610 (empty subparser parse) and CVE-2026-118370 (`storeAtts` signed overflow), and 2.11.0 fixes CVE-2026-124317 (unknown-encoding overread) and CVE-2026-134703 (isolated UTF-16 surrogates reaching handlers); 2.11.0's xmlwf symlink CVE-2026-128241 does not apply because `EXPAT_BUILD_TOOLS=OFF`. 2.11.0 also restores `-fno-strict-aliasing` because several known violations are invisible to `-Wstrict-aliasing=3` and can miscompile at `-O2/-O3`; this recipe builds Release with the owned Clang and adds no such flag. No shipped profile links expat: both graphical profiles forbid it, Mesa and mesa-venus pass `-Dexpat=disabled`, and the remaining consumers are the build-time scanner and the optional C fontconfig package, so reachable exposure is unproven. The proof accepts any 2.x version and one namespaced parse, so it cannot see the XML 1.0r5 name-character migration or the encoding fixes.
-- **Recommendation:** Bump `ver` to 2.11.0, the `R_2_8_5` tag and the sha256 (`expat-2.11.0.tar.xz` is `61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa`), move the four `expat-2.8.5` CMake paths to `expat-2.11.0` and the filetree binary to `usr/lib/libexpat.so.1.14.0` (SONAME 1 is unchanged), and keep docs, examples, fuzzers, tests and tools off. Confirm the Release build passes `-fno-strict-aliasing` and the installed library exposes one SONAME. Rebuild wayland-dev and diff its scanner output for every in-tree protocol XML, and rebuild C fontconfig. Extend the proof with the changed behaviors: `XML_ParseBuffer` length validation, `XML_ParserReset`, an initial empty subparser parse, malformed UTF-16 ending in an isolated high surrogate, quick billion-laughs rejection, and the U+00AA, U+00B5 and U+00BA name-character false positives. Keep the expat exclusion in both graphical profiles.
-- **Fix with:** security
-- **Effort:** M
-
 ### LAP-105 · P2 · musl's stub resolver poisoning assumptions are unmeasured on the pinned 7.x kernel
 
 - **Area:** Security

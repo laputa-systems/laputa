@@ -8,7 +8,7 @@ export const name = "expat"
 export const package_kind = "payload"
 
 ## Exported declaration `ver`.
-export const ver = "2.8.5"
+export const ver = "2.11.0"
 
 ## Exported declaration `rel`.
 export const rel = "1"
@@ -22,7 +22,7 @@ export const mkdeps_host = ["llvm-toolchain", "cmake", "gluon"]
 ## Exported declaration `upstream_sources`.
 export const upstream_sources = [
   {
-    source: p"https://github.com/libexpat/libexpat/releases/download/R_2_8_5/expat-VERSION.tar.xz",
+    source: p"https://github.com/libexpat/libexpat/releases/download/R_2_11_0/expat-VERSION.tar.xz",
     kind: "auto",
     architectures: [
       "all",
@@ -30,7 +30,7 @@ export const upstream_sources = [
     checksums: [
       {
         arch: "all",
-        sha256: "1e727b8933ec51a77a9a9d9afcf8e688bce45d907c13e36ab7393fe36e703182",
+        sha256: "61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa",
       },
     ],
   },
@@ -51,19 +51,19 @@ export const filetree = [
     kind: "file",
   },
   {
-    path: p"usr/lib/cmake/expat-2.8.5/expat-config-version.cmake",
+    path: p"usr/lib/cmake/expat-2.11.0/expat-config-version.cmake",
     kind: "file",
   },
   {
-    path: p"usr/lib/cmake/expat-2.8.5/expat-config.cmake",
+    path: p"usr/lib/cmake/expat-2.11.0/expat-config.cmake",
     kind: "file",
   },
   {
-    path: p"usr/lib/cmake/expat-2.8.5/expat-release.cmake",
+    path: p"usr/lib/cmake/expat-2.11.0/expat-release.cmake",
     kind: "file",
   },
   {
-    path: p"usr/lib/cmake/expat-2.8.5/expat.cmake",
+    path: p"usr/lib/cmake/expat-2.11.0/expat.cmake",
     kind: "file",
   },
   {
@@ -75,7 +75,7 @@ export const filetree = [
     kind: "symlink",
   },
   {
-    path: p"usr/lib/libexpat.so.1.12.5",
+    path: p"usr/lib/libexpat.so.1.14.0",
     kind: "binary",
   },
   {
