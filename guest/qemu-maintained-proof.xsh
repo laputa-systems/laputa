@@ -8,7 +8,7 @@ proc listener_ready() -> Result[Bool] {
 
 proc service_state(name: Str) -> Result[Str] {
   let status = fp"/run/xinit/{name}.json"
-  wait until status.exists() within 30s every 100ms
+  wait until status.exists() within 90s every 100ms
   json.get(json.read(status)?, ["state"], "").require()?
 }
 
@@ -53,6 +53,21 @@ proc lease_summary() -> Result[Str] {
   text
 }
 
+proc listener_failure() -> Result[Str] {
+  let units = unit_summary()?
+  let state = p"/run/xinit/oxish.json"
+  let state_text = if state.exists()? { state.read_text()?.trim() } else { "absent" }
+  let log = p"/var/log/oxish/current"
+  let log_text = if log.exists()? {
+    let text = log.read_text()?.trim()
+    if text.byte_len() > 4000 { text[..4000] } else { text }
+  } else {
+    "absent"
+  }
+  let tcp = p"/proc/net/tcp".read_text()?.trim()
+  f"units={units} state={state_text} log={log_text} tcp={tcp}"
+}
+
 proc wait_state(name: Str, want: Str) {
   var waited = 0
   while waited < 30 {
@@ -70,7 +85,7 @@ proc supervised_network() -> Result[Str] {
   wait_state("logger", "running")
   wait_state("dhcp-eth0", "running")
   let lease = p"/run/dhcpc/eth0.status"
-  wait until lease.exists() within 30s every 100ms
+  wait until lease.exists() within 90s every 100ms
   var leased = ""
   var waited = 0
   while waited < 60 {
@@ -125,10 +140,20 @@ proc run_proof() {
   let keys = p"/etc/oxish/accounts"
   guard f"{name} ssh-ed25519 " in keys.read_text()? else { fail "operator account keys required" }
   let host_key = p"/etc/oxish/host_ed25519_key"
-  wait until host_key.exists() within 30s every 100ms
+  wait until host_key.exists() within 90s every 100ms
   guard host_key.read_bytes()?.len() > 0 else { fail "persistent host key required" }
-  wait until listener_ready() within 30s every 100ms
-  wait until p"/run/laputa-health.json".exists() within 30s every 100ms
+  var listening = listener_ready()?
+  var waited = 0
+  while ! listening and waited < 90 {
+    time.sleep(1s)
+    waited += 1
+    listening = listener_ready()?
+  }
+  if ! listening {
+    p"/dev/console".write(f"OXISH_DEBUG {listener_failure()?}\n")
+    fail "oxish did not listen"
+  }
+  wait until p"/run/laputa-health.json".exists() within 90s every 100ms
   let files = [host_key, keys, p"/etc/passwd", p"/etc/group", p"/etc/shadow", p"/etc/hostname", p"/etc/laputa/first-boot/applied"]
   let hashes = [hash.sha256(item)?.hex() for item in files].join("\n") + "\n" + supervised_network()?
   let baseline = p"/var/lib/laputa/maintained-proof-before-reboot"

@@ -169,7 +169,7 @@ export pure root_partuuid() -> Str {
 export pure kernel_cmdline(target: QemuTarget, mode: types.QemuMode, proof: types.ProofMarkers) -> Str {
   let base = f"{target.console} ignore_loglevel devtmpfs.mount=1 root=PARTUUID={root_partuuid()} rootfstype=ext4 rootwait rootdelay=2 rw init=/init loglevel=8 XSH_LINUX_REAL=1 XSH_UNIX_REAL=1"
 
-  return f"{base} {proof.cmdline_flag}=1" when mode == .Test
+  return f"{base} {proof.cmdline_flag}=1 LAPUTA_GENERATION_ID=current LAPUTA_BOOT_SERIAL=1" when mode == .Test
 
   base
 }

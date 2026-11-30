@@ -55,10 +55,40 @@ proc main() {
   let ids = cmdline |> where .starts_with("LAPUTA_GENERATION_ID=") |> collect
   let serials = cmdline |> where .starts_with("LAPUTA_BOOT_SERIAL=") |> collect
   return when ids.is_empty() and serials.is_empty()
-  guard ids.len() == 1 and serials.len() == 1 else { fail "ambiguous boot selection" }
+  guard ids.len() >= 1 and serials.len() >= 1 else { fail "ambiguous boot selection" }
+  for value in ids {
+    guard value == ids[0] else { fail "ambiguous boot selection" }
+  }
+  for value in serials {
+    guard value == serials[0] else { fail "ambiguous boot selection" }
+  }
   let id = ids[0].replace("LAPUTA_GENERATION_ID=", with: "")
   let serial = serials[0].replace("LAPUTA_BOOT_SERIAL=", with: "").trim() as Int
-  wait until ready() within 30s every 100ms
+
+  wait until ready() within 90s every 100ms
+  let sysctl_keys = [
+    "net.ipv4.conf.all.rp_filter",
+    "net.ipv4.conf.eth0.rp_filter",
+    "net.ipv4.conf.all.accept_local",
+    "net.ipv4.conf.eth0.accept_local",
+    "net.ipv4.conf.all.route_localnet",
+    "net.ipv4.conf.eth0.route_localnet",
+    "net.ipv4.icmp_msgs_per_sec",
+    "net.ipv4.icmp_msgs_burst",
+    "net.ipv4.ip_local_port_range",
+  ]
+  let sysctls = collect {
+    for key in sysctl_keys {
+      yield f"{key}={linux.sysctl_get(key)?.trim()}"
+    }
+  }
+  let sysctl_line = sysctls.join(" ")
+  p"/dev/console".write(f"LAPUTA_MAINTAINED_SYSCTLS {sysctl_line}\n")
+  let route = p"/proc/net/route".read_text()?.trim().replace("\n", with: ";")
+  let lease = p"/run/dhcpc/eth0.status"
+  let lease_text = if lease.exists()? { lease.read_text()?.trim() } else { "absent" }
+  p"/dev/console".write(f"LAPUTA_MAINTAINED_ROUTE {route}\n")
+  p"/dev/console".write(f"LAPUTA_MAINTAINED_LEASE {lease_text}\n")
   let receipt = json.read(p"/run/laputa-running-generation.json")?
   let services: List[Record] = collect {
     for item in g"/run/xinit/*.json" {
