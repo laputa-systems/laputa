@@ -65,12 +65,14 @@ proc compile_static_program(
   source: Path,
   program: Path,
   triple: Str,
+  arch: Str,
 ) {
   let lib_dir = fp"{rootfs}/usr/lib"
+  let builtins = executor_compiler_rt_builtins(arch)
   run $cc f"--target={triple}" f"--sysroot={rootfs}" "-static" "-nostdlib" \
     fp"{lib_dir}/crt1.o" fp"{lib_dir}/crti.o" $source \
     "-Wl,--wrap=sendto" "-Wl,--wrap=poll" "-Wl,--wrap=recvmsg" \
-    f"-L{lib_dir}" "-lc" fp"{lib_dir}/crtn.o" "-o" $program
+    f"-L{lib_dir}" "-lc" @builtins fp"{lib_dir}/crtn.o" "-o" $program
 }
 
 proc write_floatscan_reference(text: Str, dir: Path, guarded: Bool) {
@@ -799,7 +801,7 @@ int main(void) {
       run_regression(dynlinker, floatscan_prog, "proof-musl-floatscan")
 
       let resolver_prog = fp"{tmp}/resolver-regression"
-      compile_static_program(cc, rootfs, resolver_src, resolver_prog, triple)
+      compile_static_program(cc, rootfs, resolver_src, resolver_prog, triple, arch)
       let resolver_run = run.capture --text $resolver_prog
       ensure(resolver_run.status.ok, "proof-musl-resolver", f"resolver regression failed:\n{resolver_run.stdout.trim()}\n{resolver_run.stderr.trim()}")
       print resolver_run.stdout.trim()
