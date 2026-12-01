@@ -221,15 +221,6 @@ and its remaining limits.
 - **Fix with:** security
 - **Effort:** M
 
-### LAP-108 · P3 · The musl proof links the executor's compiler-rt instead of the proof root
-
-- **Area:** Build
-- **Where:** `packages/musl/proof.xsh` (`executor_compiler_rt_builtins`), `pm/execute.xsh:260-270` (proof root composed from runtime and proof artifacts), `packages/llvm-toolchain/PKGBUILD.xsh` (filetree, `rel = 2`), `seed/images.lock`
-- **Problem:** The aarch64 floatscan and resolver regression programs need the compiler-rt binary128 helpers; without them the links fail with `__eqtf2`, `__floatunsitf`, `__fixtfsi`, `__divtf3` and `__getf2`. `llvm-toolchain` is a host build dependency and is not part of the proof artifact closure, so the proof root carries no archive and the `cc` wrapper's sysroot link is skipped. The proof links the archive from the package-tools executor instead. The llvm-toolchain file tree now declares the per-architecture archive and the host-tools and package-tools images were rebuilt and repinned (final OCI generation `9ca1a5c4`), but that does not put the artifact in the proof root, so the proof still does not exercise the packaged copy. The llvm-toolchain payload itself has a runtime dependency on musl. Adding it directly to musl proof_deps would require the llvm-toolchain artifact before the musl artifact that llvm-toolchain needs.
-- **Recommendation:** Qualify the packaged compiler-rt archive through an acyclic artifact boundary, such as a separately buildable builtins artifact. Link the proof against that artifact and confirm x86_64 and aarch64 runs. Keep the executor-backed result identified as such until the proof root supplies the archive.
-- **Fix with:** build
-- **Effort:** S
-
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
 - **Area:** Build

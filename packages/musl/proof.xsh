@@ -65,14 +65,13 @@ proc compile_static_program(
   source: Path,
   program: Path,
   triple: Str,
-  arch: Str,
+  builtins: Path,
 ) {
   let lib_dir = fp"{rootfs}/usr/lib"
-  let builtins = executor_compiler_rt_builtins(arch)
   run $cc f"--target={triple}" f"--sysroot={rootfs}" "-static" "-nostdlib" \
     fp"{lib_dir}/crt1.o" fp"{lib_dir}/crti.o" $source \
     "-Wl,--wrap=sendto" "-Wl,--wrap=poll" "-Wl,--wrap=recvmsg" \
-    f"-L{lib_dir}" "-lc" @builtins fp"{lib_dir}/crtn.o" "-o" $program
+    f"-L{lib_dir}" "-lc" $builtins fp"{lib_dir}/crtn.o" "-o" $program
 }
 
 proc write_floatscan_reference(text: Str, dir: Path, guarded: Bool) {
@@ -230,21 +229,16 @@ int main(void) {
   fp"{dir}/floatscan.c".write(source)
 }
 
-proc compile_floatscan_reference(cc: Path, dir: Path, asan: Bool, arch: Str) {
-  let builtins = executor_compiler_rt_builtins(arch)
+proc compile_floatscan_reference(cc: Path, dir: Path, asan: Bool, builtins: Path) {
   if asan {
-    run $cc "-fsanitize=address" "-g" "-O1" f"-I{dir}" fp"{dir}/ref.c" fp"{dir}/floatscan.c" "-lm" @builtins "-o" fp"{dir}/ref"
+    run $cc "-fsanitize=address" "-g" "-O1" f"-I{dir}" fp"{dir}/ref.c" fp"{dir}/floatscan.c" "-lm" $builtins "-o" fp"{dir}/ref"
   } else {
-    run $cc "-g" "-O1" f"-I{dir}" fp"{dir}/ref.c" fp"{dir}/floatscan.c" "-lm" @builtins "-o" fp"{dir}/ref"
+    run $cc "-g" "-O1" f"-I{dir}" fp"{dir}/ref.c" fp"{dir}/floatscan.c" "-lm" $builtins "-o" fp"{dir}/ref"
   }
 }
 
-proc executor_compiler_rt_builtins(arch: Str) -> List[Str] {
-  let builtins = fp"/usr/lib/llvm23/lib/clang/23/lib/linux/libclang_rt.builtins-{arch}.a"
-  if builtins.exists()? {
-    return [builtins.display()]
-  }
-  []
+pure packaged_compiler_rt_builtins(rootfs: Path, arch: Str) -> Path {
+  fp"{rootfs}/usr/lib/libclang_rt.builtins-{arch}.a"
 }
 
 proc compile_program(
@@ -261,9 +255,9 @@ proc compile_program(
   let lib_dir = fp"{rootfs}/usr/lib"
 
   if build_arch == target_arch {
-    let builtins = executor_compiler_rt_builtins(target_arch)
+    let builtins = packaged_compiler_rt_builtins(rootfs, target_arch)
     run $cc f"--target={triple}" f"--sysroot={rootfs}" "-dynamic" f"-I{include_dir}" f"-L{lib_dir}" \
-      f"-Wl,-rpath,{lib_dir}" f"-Wl,-dynamic-linker,{dynlinker}" $source @builtins "-o" $program
+      f"-Wl,-rpath,{lib_dir}" f"-Wl,-dynamic-linker,{dynlinker}" $source $builtins "-o" $program
     return
   }
 
@@ -293,6 +287,10 @@ proc main(rootfs = p"/rootfs") [fs, process, env, error] -> Result[Unit, Error] 
   let ldso = f"ld-musl-{arch}.so.1"
   let default_cc = process.which("cc")?
   let cc = cross_cc(default_cc, build_arch, arch)?
+  let builtins = packaged_compiler_rt_builtins(rootfs, arch)
+  if build_arch == arch {
+    ensure(builtins.exists()? and builtins.is_file()?, "proof-musl", f"missing packaged compiler-rt builtins: {builtins}")
+  }
   let readelf = process.which("readelf")?
   tempdir tmp at fp"{rootfs}/var/tmp/proof-musl" {
     let hello_src = fp"{tmp}/hello.c"
@@ -802,7 +800,7 @@ int main(void) {
       run_regression(dynlinker, floatscan_prog, "proof-musl-floatscan")
 
       let resolver_prog = fp"{tmp}/resolver-regression"
-      compile_static_program(cc, rootfs, resolver_src, resolver_prog, triple, arch)
+      compile_static_program(cc, rootfs, resolver_src, resolver_prog, triple, builtins)
       let resolver_run = run.capture --text $resolver_prog
       ensure(resolver_run.status.ok, "proof-musl-resolver", f"resolver regression failed:\n{resolver_run.stdout.trim()}\n{resolver_run.stderr.trim()}")
       print resolver_run.stdout.trim()
@@ -823,7 +821,7 @@ int main(void) {
       let ref_root = fp"{tmp}/floatscan-reference"
 
       write_floatscan_reference(vulnerable_text, fp"{ref_root}/guard-vulnerable", true)
-      compile_floatscan_reference(host_cc, fp"{ref_root}/guard-vulnerable", false, arch)
+      compile_floatscan_reference(host_cc, fp"{ref_root}/guard-vulnerable", false, builtins)
       let guard_vuln_prog = fp"{ref_root}/guard-vulnerable/ref"
       let guard_vuln = run.capture --text $guard_vuln_prog
       ensure(!guard_vuln.status.ok, "proof-musl-floatscan", "guard-page reference accepted the out-of-bounds store")
@@ -831,7 +829,7 @@ int main(void) {
       ensure(guard_vuln.status.exit_code()? == 42, "proof-musl-floatscan", f"guard-page reference exited {guard_vuln.status.exit_code()?} instead of hitting the guard")
 
       write_floatscan_reference(fixed_text, fp"{ref_root}/guard-fixed", true)
-      compile_floatscan_reference(host_cc, fp"{ref_root}/guard-fixed", false, arch)
+      compile_floatscan_reference(host_cc, fp"{ref_root}/guard-fixed", false, builtins)
       let guard_fixed_prog = fp"{ref_root}/guard-fixed/ref"
       let guard_fixed = run.capture --text $guard_fixed_prog
       ensure(guard_fixed.status.ok, "proof-musl-floatscan", f"fixed guard-page reference failed:\n{guard_fixed.stderr.trim()}")
@@ -843,14 +841,14 @@ int main(void) {
       let asan_probe = run.capture --text $host_cc "-fsanitize=address" $asan_probe_src "-o" fp"{tmp}/asan-probe"
       if asan_probe.status.ok {
         write_floatscan_reference(vulnerable_text, fp"{ref_root}/asan-vulnerable", false)
-        compile_floatscan_reference(host_cc, fp"{ref_root}/asan-vulnerable", true, arch)
+        compile_floatscan_reference(host_cc, fp"{ref_root}/asan-vulnerable", true, builtins)
         env ({ASAN_OPTIONS: "detect_leaks=0"}) {
           let asan_vuln = run.capture --text fp"{ref_root}/asan-vulnerable/ref"
           ensure(!asan_vuln.status.ok, "proof-musl-floatscan", "asan reference accepted the out-of-bounds store")
           ensure("stack-buffer-underflow" in asan_vuln.stderr, "proof-musl-floatscan", f"asan reference did not report the out-of-bounds store:\n{asan_vuln.stderr.trim()}")
         }
         write_floatscan_reference(fixed_text, fp"{ref_root}/asan-fixed", false)
-        compile_floatscan_reference(host_cc, fp"{ref_root}/asan-fixed", true, arch)
+        compile_floatscan_reference(host_cc, fp"{ref_root}/asan-fixed", true, builtins)
         env ({ASAN_OPTIONS: "detect_leaks=0"}) {
           let asan_fixed = run.capture --text fp"{ref_root}/asan-fixed/ref"
           ensure(asan_fixed.status.ok, "proof-musl-floatscan", f"fixed asan reference failed:\n{asan_fixed.stderr.trim()}")
