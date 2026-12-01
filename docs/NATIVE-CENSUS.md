@@ -442,7 +442,7 @@ key set to the current one, and the local package-tools image digest unchanged.
   hidden.
 - ABI. `z_stream` and `gz_header` offsets and sizes, the integer type sizes,
   and 61 constants are identical between the two `zlib.h` files.
-- Differential, C zlib 1.4 as oracle (moved from 1.3.2 by LAP-88; the 1.3.2
+- Differential, C zlib 1.4 as oracle (moved from 1.3.2 by the zlib-rs qualification; the 1.3.2
   run was 15 groups, 56,501 checks, 0 failures): 16 groups, 56,540 checks, 0
   failures, 13 recorded divergences. Every level (-1 to 9) and strategy on nine
   inputs, each stream decoded by both libraries; window bits, memLevel, raw,
