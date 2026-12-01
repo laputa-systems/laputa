@@ -67,15 +67,6 @@ and its remaining limits.
 - **Fix with:** security
 - **Effort:** M
 
-### LAP-109 · P2 · Update libffi to 3.8.2 and qualify the packaged ABI
-
-- **Area:** Graphical runtime packages
-- **Where:** packages/libffi/PKGBUILD.xsh and packages/libffi/proof.xsh, with wayland-libs-client consumers in the maintained graphical profiles
-- **Problem:** Laputa pins libffi 3.8.0 and enables Linux static trampolines. The upstream 3.8.2 release includes security and correctness fixes for that configuration and for calling conventions on both supported architectures. The current proof exercises small calls and one closure. Exploitability in a maintained Laputa guest is unproven. Upstream release: https://github.com/libffi/libffi/releases/tag/v3.8.2.
-- **Recommendation:** Verify the released archive independently and update the shell-free recipe, generated headers, versioned library paths, and links. Preserve SONAME 8 and symbol versions. Qualify packaged calls and closures against compiler-generated C calls with stack-passed and over-aligned values on x86_64 and aarch64. Rebuild wayland-libs-client and check the maintained graphical profiles preserve their dependency exclusions.
-- **Fix with:** reference-parity
-- **Effort:** M
-
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
 - **Area:** Tests
