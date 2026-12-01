@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 108
+Next: 110
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -65,6 +65,15 @@ and its remaining limits.
 - **Problem:** The 2026-11-28 musl report shows `__res_msend_rc` sends every query from one unconnected UDP socket: it binds an ephemeral port and uses `sendto`, so a probe to the open port is answered while a probe to a closed port draws ICMP port-unreachable, and responses are checked against the server address only in user space. Linux 7.1 raised `net.ipv4.icmp_msgs_per_sec` and its burst to 10000 (commit 64db5933c7ad), which makes the port scan fit inside musl's 5 s lookup window; the Nankai testbed measured 20/20 successes in 3.1 s with the new defaults and 0/4 with the old. The maintained guest on Linux 7.2.15 now records `rp_filter=0`, `accept_local=0`, `route_localnet=0`, `icmp_msgs_per_sec=10000`, `icmp_msgs_burst=10000` and `ip_local_port_range=32768 60999`, so the kernel condition holds there too. Reachability remains unproven: the maintained qualification profile uses QEMU user networking with no `hostfwd`, which does not forward unsolicited packets to the guest, while a TAP or hardware deployment would expose the port to the LAN. The firewall accepts ICMP and established UDP. DNS cannot by itself authorize a snapshot generation or an SSH host, so the credible impact is availability and phishing, not authoritative compromise. The TxID is a deterministic function of `CLOCK_REALTIME` nanoseconds, so the experiment must measure the effective guess space rather than assume 16 random bits. No upstream fix exists; the thread ended with Felker asking for actual testing.
 - **Recommendation:** The user-networking half is recorded: the maintained proof binds `10.0.2.15/24` from server `10.0.2.2` with the default route through `10.0.2.2`, which is QEMU slirp and has no `hostfwd`, so unsolicited LAN probes cannot reach the guest. The TAP/bridged half is blocked on this host. `CapEff` is 0, `ioctl(TUNSETIFF)` returns `Operation not permitted` even though `/dev/net/tun` exists, `unshare -n` returns `Operation not permitted`, and `ip_unprivileged_port_start=1024`; there is also no second host to probe from. On a host with `CAP_NET_ADMIN` or a second machine, create the TAP/bridge, probe the guest's ephemeral port while a lookup is pending, send a forged answer carrying the configured server address with a matching question and TxID from a different source port, and repeat with a wrong TxID; assert which responses the stub accepts and whether a wrong TxID ends the lookup. Keep DHCP renewal, resolver restart, NTS sync, SSH host-key verification and signed snapshot fetches passing. If an exposed path accepts forged answers, qualify one mitigation: an upstream connected-socket change, dropping the guest's outgoing ICMP port-unreachable replies, or a local resolver; test asymmetric routing and TAP before any global `rp_filter` change. Add no production DNS daemon from this finding alone.
 - **Fix with:** security
+- **Effort:** M
+
+### LAP-109 · P2 · Update libffi to 3.8.2 and qualify the packaged ABI
+
+- **Area:** Graphical runtime packages
+- **Where:** packages/libffi/PKGBUILD.xsh and packages/libffi/proof.xsh, with wayland-libs-client consumers in the maintained graphical profiles
+- **Problem:** Laputa pins libffi 3.8.0 and enables Linux static trampolines. The upstream 3.8.2 release includes security and correctness fixes for that configuration and for calling conventions on both supported architectures. The current proof exercises small calls and one closure. Exploitability in a maintained Laputa guest is unproven. Upstream release: https://github.com/libffi/libffi/releases/tag/v3.8.2.
+- **Recommendation:** Verify the released archive independently and update the shell-free recipe, generated headers, versioned library paths, and links. Preserve SONAME 8 and symbol versions. Qualify packaged calls and closures against compiler-generated C calls with stack-passed and over-aligned values on x86_64 and aarch64. Rebuild wayland-libs-client and check the maintained graphical profiles preserve their dependency exclusions.
+- **Fix with:** reference-parity
 - **Effort:** M
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
