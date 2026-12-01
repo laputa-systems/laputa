@@ -239,12 +239,3 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-110 · P4 · Evaluate type-aware ABI comparison for the zlib-rs replacement
-
-- **Area:** Native library qualification
-- **Where:** qualification/zlib-rs and the ABI replacement gates in docs/NATIVE-CENSUS.md
-- **Problem:** SONAME, symbol versions and exported name checks do not reveal differences in C-visible layouts or parameter types. Libabigail abidiff uses ELF debug information for those checks and falls back to symbol comparison without it.
-- **Recommendation:** When LAP-92 resumes, compare debug-enabled zlib and zlib-rs libraries with host-side abidiff. First require it to catch a deliberate layout mismatch in a standalone fixture. Compare any findings with the existing symbol and differential gates before deciding whether to retain the check.
-- **Fix with:** reference-parity
-- **Effort:** S
-

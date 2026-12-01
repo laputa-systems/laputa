@@ -491,6 +491,17 @@ key set to the current one, and the local package-tools image digest unchanged.
   mandoc 1.14.6 additionally imports `gzdopen`, `gzread`, `gzerror`, `gzclose`
   and `zError`.
 
+**Type-aware host comparison.** Libabigail detected a deliberate
+structure-size change in a control with identical exported symbols. On
+debug-enabled x86_64 host builds of the two zlib providers it reported the
+two known missing exports and 74 changed function descriptions. The
+`get_crc_table` size report refers to the pointed-to types: C describes an
+element and Rust describes the 256-element array. Both return a pointer
+to the table. Libabigail treated the C and Rust stream pointer types as a
+substitution and left the Rust implementation's field layout unverified.
+Use this comparison as a diagnostic. The header comparison and behavioral
+differential remain the qualification checks.
+
 **Differences between zlib-rs and zlib 1.4.** `check.xsh` reports each as a
 `KNOWN DIVERGENCE`, matched against the exact recorded outcome of both
 libraries, and exits 0; they stay open until accepted or fixed in the fork. A
