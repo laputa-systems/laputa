@@ -181,13 +181,13 @@ export let filetree = filetree_common
 ## long double operations emit.
 export let filetree_aarch64 = filetree_common.push({
   path: p"usr/lib/llvm23/lib/clang/23/lib/linux/libclang_rt.builtins-aarch64.a",
-  kind: "binary",
+  kind: "file",
 })
 
 ## X86_64 file tree, including the compiler-rt helpers the driver may link.
 export let filetree_x86_64 = filetree_common.push({
   path: p"usr/lib/llvm23/lib/clang/23/lib/linux/libclang_rt.builtins-x86_64.a",
-  kind: "binary",
+  kind: "file",
 })
 
 pure bool_literal(value: Bool) -> Str {
