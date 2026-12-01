@@ -230,12 +230,12 @@ and its remaining limits.
 - **Fix with:** security
 - **Effort:** M
 
-### LAP-108 · P2 · The installed llvm-toolchain tree omits the compiler-rt builtins
+### LAP-108 · P3 · The musl proof links the executor's compiler-rt instead of the proof root
 
 - **Area:** Build
-- **Where:** `packages/llvm-toolchain/PKGBUILD.xsh:51-177` (filetree), `:481-484` (driver links `libclang_rt.builtins-{arch}.a` when it exists under the sysroot), `:579` (build asserts the archive is present), `seed/images.lock`
-- **Problem:** The prebuilt LLVM source and the package tarball contain `usr/lib/llvm23/lib/clang/23/lib/linux/libclang_rt.builtins-{arch}.a`, but the installed file tree lists only `crtbeginS.o` and `crtendS.o` from that directory. Build roots and installed systems therefore lack the archive, and the `cc` wrapper's builtins link is skipped. On aarch64 this breaks every C link that needs the binary128 helpers: the musl floatscan regression failed with undefined `__eqtf2`, and the static resolver regression with `__floatunsitf`, `__fixtfsi` and `__divtf3`. x86_64 linked without them by luck. The musl proof now links the archive from the package-tools executor to qualify the backports, which hides the shipped gap from the proof.
-- **Recommendation:** Add the per-architecture archive to `filetree_aarch64` and `filetree_x86_64`, bump the release revision, rebuild and publish both package-tools images, and repin `seed/images.lock` and `dockerfile_sha256`. Then drop the executor-archive workaround from `packages/musl/proof.xsh` and rerun the musl proof on x86_64 and aarch64. This is coupled to LAP-94's deferred image rebuild.
+- **Where:** `packages/musl/proof.xsh` (`executor_compiler_rt_builtins`), `pm/execute.xsh:260-270` (proof root composed from runtime and proof artifacts), `packages/llvm-toolchain/PKGBUILD.xsh` (filetree, `rel = 2`), `seed/images.lock`
+- **Problem:** The aarch64 floatscan and resolver regression programs need the compiler-rt binary128 helpers; without them the links fail with `__eqtf2`, `__floatunsitf`, `__fixtfsi`, `__divtf3` and `__getf2`. `llvm-toolchain` is a host build dependency and is not part of the proof artifact closure, so the proof root carries no archive and the `cc` wrapper's sysroot link is skipped. The proof links the archive from the package-tools executor instead. The llvm-toolchain file tree now declares the per-architecture archive and the host-tools and package-tools images were rebuilt and repinned (final OCI generation `9ca1a5c4`), but that does not put the artifact in the proof root, so the proof still does not exercise the packaged copy.
+- **Recommendation:** Add `llvm-toolchain` to the musl proof closure and link the archive from the proof root, or state explicitly that the proof borrows the executor toolchain. Then remove `executor_compiler_rt_builtins` and rerun the proof on x86_64 and aarch64.
 - **Fix with:** build
 - **Effort:** S
 
