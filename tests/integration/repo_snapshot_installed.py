@@ -1,3 +1,6 @@
+# /// script
+# dependencies = ["PyNaCl==1.6.2"]
+# ///
 import base64
 import hashlib
 import json
@@ -8,6 +11,9 @@ import socket
 import subprocess
 import sys
 import time
+from urllib.request import urlopen
+
+from nacl.signing import SigningKey
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import maintained_guest as guest
@@ -28,8 +34,10 @@ def free_port():
         return probe.getsockname()[1]
 
 
-def http(method, url, data=None):
+def http(method, url, data=None, *, if_match=None):
     argv = ["curl", "-sS", "--fail", "-X", method, url]
+    if if_match is not None:
+        argv += ["-H", f"If-Match: {if_match}"]
     if data is not None:
         argv += ["--data-binary", f"@{data}"]
     return subprocess.run(argv, check=True, capture_output=True).stdout
@@ -56,10 +64,8 @@ class Repository:
         self.data.mkdir(parents=True)
         self.port = free_port()
         self.url = f"http://127.0.0.1:{self.port}"
-        self.key = work / "signing.private"
-        subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", str(self.key)], check=True, capture_output=True)
-        der = subprocess.run(["openssl", "pkey", "-in", str(self.key), "-pubout", "-outform", "DER"], check=True, capture_output=True).stdout
-        self.public = der[-32:]
+        self.signing_key = SigningKey.generate()
+        self.public = bytes(self.signing_key.verify_key)
         self.key_file = work / "repo-snapshot-keys"
         self.key_file.write_bytes(self.public)
         self.process = subprocess.Popen(
@@ -82,8 +88,13 @@ class Repository:
     def put_index(self, version):
         body = work / f"index-{version}.json"
         body.write_text(index_rows(version))
-        http("PUT", f"{self.url}/index.json", body)
-        served = http("GET", f"{self.url}/index.json")
+        url = f"{self.url}/index.json"
+        with urlopen(url, timeout=10) as response:
+            etag = response.headers.get("ETag")
+        if not etag:
+            raise RuntimeError("mirror index response has no ETag")
+        http("PUT", url, body, if_match=etag)
+        served = http("GET", url)
         return hashlib.sha256(served).hexdigest()
 
     def snapshot_dir(self, generation, digest):
@@ -92,10 +103,9 @@ class Repository:
         now = int(time.time())
         text = (f"laputa-repo-snapshot-v2\ngeneration {generation}\nissued-at {now - 600}\n"
                 f"expires-at {now - 600 + LIFETIME}\nindex-sha256 {digest}\n")
-        (directory / "snapshot.json").write_text(text)
-        subprocess.run(["openssl", "pkeyutl", "-sign", "-inkey", str(self.key), "-rawin",
-                        "-in", str(directory / "snapshot.json"), "-out", str(directory / "snapshot.sig")],
-                       check=True, capture_output=True)
+        metadata = text.encode("utf-8")
+        (directory / "snapshot.json").write_bytes(metadata)
+        (directory / "snapshot.sig").write_bytes(self.signing_key.sign(metadata).signature)
         return directory
 
     def publish(self, generation, digest):

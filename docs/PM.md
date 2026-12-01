@@ -497,12 +497,12 @@ protection for the repository and must be recorded as an incident action; there
 is no automatic reset and no in-band recovery.
 
 The key ceremony mirrors the trust-update ceremony: generate the pair
-offline (`openssl genpkey -algorithm ed25519`), install only the raw
+offline with an Ed25519 signing tool, install only the raw
 32-byte public key on publishers and verifiers, compose `snapshot.json`
 with `repo_snapshot.snapshot_metadata_text({generation, issued_at, expires_at, index_sha256})`
 (generation = previous + 1, `issued-at` = publication time,
-`expires-at` = publication time + at most 90 days), and sign it offline
-(`openssl pkeyutl -sign -rawin`). Losing the signing key means
+`expires-at` = publication time + at most 90 days), and sign the exact metadata bytes offline. Store the raw
+64-byte Ed25519 signature in `snapshot.sig`. Losing the signing key means
 re-provisioning keys out of band and re-issuing snapshots; there is no
 in-band recovery. `repo publish-snapshot` pre-verifies the signature, the
 digest against the live remote index, and the generation advance before
@@ -578,7 +578,8 @@ guest CLI installation. `tests/pm/pm_repo_snapshot.xsh` additionally rejects
 missing, negative, expired, and floor-behind verification clocks without
 changing accepted state.
 
-`tests/integration/repo_snapshot_installed.py` runs the same fetch inside the
+`uv run --script tests/integration/repo_snapshot_installed.py` uses PyNaCl to sign fresh
+snapshots in memory and runs the same fetch inside the
 installed maintained image (the image's own `laputa-pm`, `guest/qemu-maintained-repo.xsh`
 selected by the `LAPUTA_REPO_DRILL` kernel token). A real `laputa-mirror` serves
 the repository on the host. The key set comes from a first-boot `repo-key` line
