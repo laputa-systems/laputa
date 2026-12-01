@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 110
+Next: 111
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -234,8 +234,8 @@ and its remaining limits.
 
 - **Area:** Build
 - **Where:** `packages/musl/proof.xsh` (`executor_compiler_rt_builtins`), `pm/execute.xsh:260-270` (proof root composed from runtime and proof artifacts), `packages/llvm-toolchain/PKGBUILD.xsh` (filetree, `rel = 2`), `seed/images.lock`
-- **Problem:** The aarch64 floatscan and resolver regression programs need the compiler-rt binary128 helpers; without them the links fail with `__eqtf2`, `__floatunsitf`, `__fixtfsi`, `__divtf3` and `__getf2`. `llvm-toolchain` is a host build dependency and is not part of the proof artifact closure, so the proof root carries no archive and the `cc` wrapper's sysroot link is skipped. The proof links the archive from the package-tools executor instead. The llvm-toolchain file tree now declares the per-architecture archive and the host-tools and package-tools images were rebuilt and repinned (final OCI generation `9ca1a5c4`), but that does not put the artifact in the proof root, so the proof still does not exercise the packaged copy.
-- **Recommendation:** Add `llvm-toolchain` to the musl proof closure and link the archive from the proof root, or state explicitly that the proof borrows the executor toolchain. Then remove `executor_compiler_rt_builtins` and rerun the proof on x86_64 and aarch64.
+- **Problem:** The aarch64 floatscan and resolver regression programs need the compiler-rt binary128 helpers; without them the links fail with `__eqtf2`, `__floatunsitf`, `__fixtfsi`, `__divtf3` and `__getf2`. `llvm-toolchain` is a host build dependency and is not part of the proof artifact closure, so the proof root carries no archive and the `cc` wrapper's sysroot link is skipped. The proof links the archive from the package-tools executor instead. The llvm-toolchain file tree now declares the per-architecture archive and the host-tools and package-tools images were rebuilt and repinned (final OCI generation `9ca1a5c4`), but that does not put the artifact in the proof root, so the proof still does not exercise the packaged copy. The llvm-toolchain payload itself has a runtime dependency on musl. Adding it directly to musl proof_deps would require the llvm-toolchain artifact before the musl artifact that llvm-toolchain needs.
+- **Recommendation:** Qualify the packaged compiler-rt archive through an acyclic artifact boundary, such as a separately buildable builtins artifact. Link the proof against that artifact and confirm x86_64 and aarch64 runs. Keep the executor-backed result identified as such until the proof root supplies the archive.
 - **Fix with:** build
 - **Effort:** S
 
@@ -246,5 +246,14 @@ and its remaining limits.
 - **Problem:** The recipe builds the 21 libpkgconf sources once shared and once static, installs both libraries plus headers and .pc metadata, and links four tools (pkgconf, bomtool, spdxtool, pccritic). A search of Laputa sources found no direct libpkgconf consumer beyond the recipe and its ABI proof, so the SDK and the duplicate compile may be dead build work. Build time only; the maintained profiles exclude pkgconf.
 - **Recommendation:** Inventory libpkgconf and extra-tool consumers across fetched sources and native dependencies. If there are none, compare a full-featured CLI-only build (not `Makefile.lite`, which changes sysroot and static-link semantics) against the current recipe on compile count, CPU time and output bytes, gated by the existing sysroot, private-dependency and static-link proof plus representative Mesa, Wayland and HarfBuzz builds. Consider importing upstream pkgconf fixture tests into the proof.
 - **Fix with:** none
+- **Effort:** S
+
+### LAP-110 · P4 · Evaluate type-aware ABI comparison for the zlib-rs replacement
+
+- **Area:** Native library qualification
+- **Where:** qualification/zlib-rs and the ABI replacement gates in docs/NATIVE-CENSUS.md
+- **Problem:** SONAME, symbol versions and exported name checks do not reveal differences in C-visible layouts or parameter types. Libabigail abidiff uses ELF debug information for those checks and falls back to symbol comparison without it.
+- **Recommendation:** When LAP-92 resumes, compare debug-enabled zlib and zlib-rs libraries with host-side abidiff. First require it to catch a deliberate layout mismatch in a standalone fixture. Compare any findings with the existing symbol and differential gates before deciding whether to retain the check.
+- **Fix with:** reference-parity
 - **Effort:** S
 
