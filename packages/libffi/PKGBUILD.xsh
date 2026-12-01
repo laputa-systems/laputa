@@ -11,7 +11,7 @@ export const name = "libffi"
 export const package_kind = "payload"
 
 ## Exported declaration `ver`.
-export const ver = "3.8.0"
+export const ver = "3.8.2"
 
 ## Exported declaration `rel`.
 export const rel = "1"
@@ -33,7 +33,7 @@ export const upstream_sources = [
     checksums: [
       {
         arch: "all",
-        sha256: "7da3e2d9a171eb0a038f592ecad3ff2bb2550f3496d87b3b29ad0cf4430c0db4",
+        sha256: "a699fda2b090c4b46cb79cf60c4dacfce480eb05742c0de66acf3af174a47f92",
       },
     ],
   },
@@ -60,7 +60,7 @@ export const filetree = [
     kind: "symlink",
   },
   {
-    path: p"usr/lib/libffi.so.8.5.0",
+    path: p"usr/lib/libffi.so.8.5.2",
     kind: "binary",
   },
   {
@@ -213,16 +213,16 @@ export proc build(dest: Path) [fs, process, env, error] {
     root: p".",
     sources: [fp"{src}" for src in srcs],
     out_dir: p"obj",
-    out: p"obj/libffi.so.8.5.0",
+    out: p"obj/libffi.so.8.5.2",
     soname: "libffi.so.8",
     ldflags: ["-Wl,--version-script,libffi.map"],
     deps: [],
   })
 
   make.run_tasks(libffi.tasks, make.jobs()?)
-  fs.install(libffi.output, fp"{dest}/usr/lib/libffi.so.8.5.0", 0o755, parents: true, overwrite: true)
-  fp"{dest}/usr/lib/libffi.so.8".symlink(to: p"libffi.so.8.5.0")
-  fp"{dest}/usr/lib/libffi.so".symlink(to: p"libffi.so.8.5.0")
+  fs.install(libffi.output, fp"{dest}/usr/lib/libffi.so.8.5.2", 0o755, parents: true, overwrite: true)
+  fp"{dest}/usr/lib/libffi.so.8".symlink(to: p"libffi.so.8.5.2")
+  fp"{dest}/usr/lib/libffi.so".symlink(to: p"libffi.so.8.5.2")
   fs.install(p"include/ffi.h", fp"{dest}/usr/include/ffi.h", 0o644, parents: true, overwrite: true)
   fs.install(p"include/ffitarget.h", fp"{dest}/usr/include/ffitarget.h", 0o644, parents: true, overwrite: true)
   fp"{dest}/usr/lib/pkgconfig".mkdir()
