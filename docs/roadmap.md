@@ -1205,7 +1205,6 @@ and the topic documents linked in each track.
 
 ## Later
 
-- LAP-88: qualify zlib on aarch64 when the host is available.
 - LAP-89 and LAP-80: correct readiness dependency and xinit authorization boundaries.
 - LAP-91: bound musl regular-expression compilation stack use.
 - LAP-86: resolve Asterinas netlink attribute compatibility.

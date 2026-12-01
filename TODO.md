@@ -44,7 +44,7 @@ and its remaining limits.
 
 - **Area:** Security
 - **Where:** `packages/zlib-rs/PKGBUILD.xsh`; `qualification/zlib-rs/differential.c` (known-divergence table); `docs/NATIVE-CENSUS.md` (zlib-rs differential); LAP-51 Track C
-- **Problem:** Against the zlib 1.4 oracle, zlib-rs segfaults when `gzwrite` writes a large buffer into a full nonblocking pipe (the CVE-2026-85091 path), aborts on repeated `deflatePrime` with memLevel 1, returns stale window bytes from `inflateBack` on corrupt streams (23 of 600 random and 216 of 600 mutated inputs), and, after a stalled `gzwrite`, stops writing or leaves more bytes in the file than it accepted (80,000 bytes after accepting 60,000 with flushes). The differential records each as a known divergence, so it passes. No shipped profile links zlib-rs today, so this blocks Track C's replacement of C zlib rather than exposing a running system. Found 2026-11-23 by the LAP-88 qualification on x86_64.
+- **Problem:** Against the zlib 1.4 oracle, zlib-rs segfaults when `gzwrite` writes a large buffer into a full nonblocking pipe (the CVE-2026-85091 path), aborts on repeated `deflatePrime` with memLevel 1, returns stale window bytes from `inflateBack` on corrupt streams (23 of 600 random and 216 of 600 mutated inputs), and, after a stalled `gzwrite`, stops writing or leaves more bytes in the file than it accepted (80,000 bytes after accepting 60,000 with flushes). The differential records each as a known divergence, so it passes. No shipped profile links zlib-rs today, so this blocks Track C's replacement of C zlib rather than exposing a running system. Found 2026-11-23 by the zlib-rs qualification on x86_64.
 - **Recommendation:** Fix each in a `laputa-systems` zlib-rs fork with an upstream draft, add the reproducing input to the differential as a required match, and remove its known-divergence entry. Track C must not ship zlib-rs while any of the four remain.
 - **Fix with:** security
 - **Effort:** M
@@ -147,15 +147,6 @@ and its remaining limits.
 - **Problem:** A legacy (non-strict) `RTM_NEWADDR` whose last attribute overruns the message gets `EINVAL` on Asterinas. Linux parses these requests with `NL_VALIDATE_LIBERAL`, warns about the leftover bytes and applies the attributes before them. The fork chose the stricter answer in `12249b0fe` and marked the `rtnl_ack` case Asterinas-only. Upstream's 2026 netlink framework had moved Asterinas to the Linux behavior; the 2026-11-21 rebase restored the fork's divergence with `LegacyChange` so the witness keeps passing.
 - **Recommendation:** Once the Linux backend can run again, record Linux's reply for the three malformed-attribute requests in `rtnl_ack` on both backends. If Linux acknowledges them, drop `LegacyChange`, change the case to expect the Linux reply (deleting the address it creates), and run it on both backends. Acceptance: `qualify.sh all --backend both` passes `network/rtnl_ack` with the malformed-attribute case run on both backends and the same result on each.
 - **Fix with:** reference-parity
-- **Effort:** S
-
-### LAP-88 · P3 · zlib 1.4 is unverified on aarch64
-
-- **Area:** Security
-- **Where:** `packages/zlib/PKGBUILD.xsh` (`ver = "1.4"`, architecture-neutral CMake build); `docs/NATIVE-CENSUS.md` (zlib gate evidence)
-- **Problem:** The C zlib reference is 1.4 and the x86_64 consumers (FreeType, libpng, mandoc, Play, `build-essential-native`) build and pass their proofs against it; the zlib-rs differential now uses it as oracle. The aarch64 build and proof of zlib 1.4 and of its consumers have not run: the host is x86_64 and `docs/DEVELOPMENT.md` says cross-architecture builds are unsupported. unproven: the aarch64 build, `zlib ok`, and `xsh qualification/zlib-rs/run.xsh -- aarch64`.
-- **Recommendation:** When an aarch64 build is supported, build and prove `zlib`, `libpng`, `freetype` and `mandoc` on aarch64 and run the zlib-rs gate there, then delete this item.
-- **Fix with:** security
 - **Effort:** S
 
 ### LAP-93 · P3 · PM publication durability is proven only against process kill
