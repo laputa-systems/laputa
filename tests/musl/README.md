@@ -1,9 +1,9 @@
 # Qualify packaged floating-point parsing
 
-Build the `musl` package with `make build PKGS=musl`. Extract its `payload.tar.gz` into an empty root. Set `ROOT` to that root's absolute path and `ARCH` to the native target, `x86_64` or `aarch64`. Use a Clang toolchain with LLD. Create `.work/tmp` before compiling.
+Build the `musl` package with `make build PKGS=musl`. Extract its `payload.tar.gz` into an empty root. Set `ROOT` to that root's absolute path and `ARCH` to the native target, `x86_64` or `aarch64`. Use Clang with the host mold linker. Create `.work/tmp` before compiling.
 
 ```sh
-clang --target="$ARCH-linux-musl" -fuse-ld=lld -nostdlib -static \
+clang --target="$ARCH-linux-musl" --ld-path="$(command -v mold)" -nostdlib -static \
   -fno-stack-protector -I "$ROOT/usr/include" \
   "$ROOT/usr/lib/crt1.o" "$ROOT/usr/lib/crti.o" tests/musl/qualify.c \
   -L "$ROOT/usr/lib" -lc "$ROOT/usr/lib/libclang_rt.builtins-$ARCH.a" \
