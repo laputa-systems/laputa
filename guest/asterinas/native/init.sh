@@ -21,7 +21,6 @@ trap 'exit 143' TERM
 while IFS= read -r native_environment; do
     export "$native_environment"
 done < /etc/xsh-native.env
-export PATH=/usr/local/bin:/root/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin
 export TARGET=x86_64-unknown-linux-musl
 export CARGO_TARGET_DIR=/work/target
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=/usr/local/bin/xsh-mold-linker
