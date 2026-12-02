@@ -46,6 +46,7 @@ for product in xsh xsht xshi xsh-test-helper; do
     cp "/inputs/products/$product" "/stage/rootfs/usr/bin/$product"
     ln -sfn "/usr/bin/$product" "/stage/rootfs/work/target/x86_64-unknown-linux-musl/verification/$product"
 done
+chroot /stage/rootfs /bin/sh -ec '[ /bin/xsh -ef /usr/bin/xsh ] || ln -sf /usr/bin/xsh /bin/xsh'
 cp /inputs/init /stage/rootfs/init
 cp /inputs/linker /stage/rootfs/usr/local/bin/xsh-mold-linker
 cp /inputs/mold /stage/rootfs/usr/local/bin/mold

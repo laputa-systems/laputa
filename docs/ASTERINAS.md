@@ -336,7 +336,8 @@ first.
 
 `infra/asterinas/build-native-fixture.sh` creates a separate 8 GiB ext2 image
 from an immutable `Dockerfile.test` image, a clean XSH checkout and matching
-verification products. It preserves the test image's Bash, Perl, compiler and
+verification products. The same interpreter is available at `/usr/bin/xsh` and
+at the core scripts' shebang path, `/bin/xsh`. The fixture preserves Bash, Perl, the compiler and
 helper environment. The fixture runs tests as UID and GID 1000, with cleared
 supplementary groups and one test worker. Each test command enters a new session
 through `setsid --wait`, which preserves its exit status. Root-only cases need
