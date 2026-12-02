@@ -20,15 +20,19 @@ proc main(root = p"/rootfs") [fs, process, env, error] {
   defer tmp.remove()
 
   fp"{tmp}/proof-libudev.c".write(
-    """#include <string.h>
+    """#include <stdio.h>
+#include <string.h>
 #include <libudev.h>
 
-int main(void) {
-  struct udev *udev = udev_new();
-  if (udev == NULL) return 1;
+static int null_device(struct udev *udev, const char *pattern) {
   struct udev_enumerate *e = udev_enumerate_new(udev);
-  if (e == NULL || udev_enumerate_add_match_subsystem(e, "mem") < 0) return 2;
-  if (udev_enumerate_scan_devices(e) < 0) return 3;
+  if (e == NULL) return -1;
+  if (udev_enumerate_add_match_subsystem(e, "mem") < 0 ||
+      (pattern != NULL && udev_enumerate_add_match_sysname(e, pattern) < 0) ||
+      udev_enumerate_scan_devices(e) < 0) {
+    udev_enumerate_unref(e);
+    return -1;
+  }
   int found = 0;
   struct udev_list_entry *entry;
   udev_list_entry_foreach(entry, udev_enumerate_get_list_entry(e)) {
@@ -40,8 +44,29 @@ int main(void) {
     udev_device_unref(dev);
   }
   udev_enumerate_unref(e);
+  return found;
+}
+
+int main(void) {
+  struct udev *udev = udev_new();
+  if (udev == NULL) return 1;
+  const struct { const char *pattern; int expected; } cases[] = {
+    { NULL, 1 },
+    { "null", 1 },
+    { "[m-o]ull", 1 },
+    { "[n-a]ull", 0 },
+    { "absent", 0 },
+  };
+  int failed = 0;
+  for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+    int found = null_device(udev, cases[i].pattern);
+    if (found != cases[i].expected) {
+      printf("pattern %s: found=%d expected=%d\\n", cases[i].pattern ? cases[i].pattern : "(none)", found, cases[i].expected);
+      failed = 1;
+    }
+  }
   udev_unref(udev);
-  return found ? 0 : 4;
+  return failed;
 }
 """,
   )
@@ -49,11 +74,12 @@ int main(void) {
   let binary = fp"{tmp}/proof-libudev"
   run $cc fp"{tmp}/proof-libudev.c" f"-I{root}/usr/include" f"-L{root}/usr/lib" "-ludev" "-o" $binary
 
+  let loader = fp"{root}/usr/lib/ld-musl-{pm_util.target_arch()?}.so.1"
   env ({
     LD_LIBRARY_PATH: fp"{root}/usr/lib".display(),
   }) {
-    run $binary
+    run $loader $binary
   }
 
-  print "libudev-zero ok: enumerated /dev/null through the mem subsystem"
+  print "libudev-zero ok: enumerated /dev/null with sysname filters"
 }
