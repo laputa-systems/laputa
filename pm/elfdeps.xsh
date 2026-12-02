@@ -24,22 +24,14 @@ pure musl_loader_soname(soname: Str) -> Bool {
   false
 }
 
-pure path_basename_text(path_value: Path) -> Str {
-  let text = path_value.display()
-  let parts = text.split("/")
-  parts.get(parts.len() - 1) ?? text
-}
-
-pure path_may_provide_library(rel_path: Path) -> Bool {
-  let text = rel_path.display()
-  (text.starts_with("lib/") or text.starts_with("usr/lib/")) and ".so" in path_basename_text(rel_path)
-}
-
 ## Exported PM declaration `elf_info_mentions_musl`.
 export pure elf_info_mentions_musl(needed: List[Str], interpreter: Str) -> Bool {
   return true when "ld-musl-" in interpreter
 
-  "libc.so" in needed
+  for name in needed {
+    return true when musl_loader_soname(name)
+  }
+  false
 }
 
 ## Exported PM declaration `runtime_dependency_closure`.
@@ -97,8 +89,9 @@ export pure missing_elf_runtime_dependencies_with_allowed(
       continue
     }
 
+    continue when musl_loader_soname(soname)
     guard let provider = providers.get(soname) else {
-      failures += [{pkg: pkg_name, file: fp"", soname, gap: .Unprovided}] unless musl_loader_soname(soname)
+      failures += [{pkg: pkg_name, file: fp"", soname, gap: .Unprovided}]
       continue
     }
 
@@ -110,60 +103,212 @@ export pure missing_elf_runtime_dependencies_with_allowed(
   failures
 }
 
-proc library_link_reaches_file(root: Path, link: Path) -> Result[Bool, Error] {
-  var current = link
-  for _ in range(8) {
-    return false unless current.exists()
-    return current.is_file()? unless current.is_symlink()
-    let target = current.readlink()?.display()
-    current = if target.starts_with("/") { fp"{root}{target}" } else { fp"{current.parent}/{target}" }
-  }
+type LibraryTarget = {path: Path, links: List[Path]}
 
-  false
-}
-
-## Exported PM declaration `collect_library_providers`.
-export proc collect_library_providers(root: Path) [fs, error] -> Result[Map[Str], Error] {
-  var providers: Map[Str] = {}
-  let packages_db = util.packages_db_path(root)
-
-  return providers unless packages_db.exists()
-
-  let entries = fs.children(packages_db)
-    |> where .kind == "dir"
-    |> sort-by .name
-
-  for entry in entries {
-    let manifest = local.load_manifest(entry.path)?
-
-    for rel_path in manifest {
-      let path_value = fp"{root}/{rel_path}"
-
-      if path_value.is_symlink() {
-        if path_may_provide_library(rel_path) and library_link_reaches_file(root, path_value) {
-          providers[path_basename_text(rel_path)] = entry.name
+proc library_target(root: Path, rel: Path) -> Result[LibraryTarget, Error] {
+  var current = rel.display()
+  var links: List[Path] = []
+  for _ in range(64) {
+    var parts_done: List[Str] = []
+    var changed = false
+    let parts = current.split("/")
+    for index in range(parts.len()) {
+      let part = parts[index]
+      continue when part == "" or part == "."
+      if part == ".." {
+        if ! parts_done.is_empty() {
+          parts_done = parts_done[..parts_done.len() - 1]
         }
         continue
       }
-
-      continue unless path_value.exists()
-      continue unless path_value.is_file()
-
-      if let Ok(info) = elf.inspect(path_value) {
-        if info.soname != "" {
-          providers[info.soname] = entry.name
-        } else if path_may_provide_library(rel_path) {
-          providers[path_basename_text(rel_path)] = entry.name
+      parts_done += [part]
+      let prefix = fp"{parts_done.join("/")}"
+      let path_value = fp"{root}/{prefix}"
+      return {path: fp"", links} unless path_value.exists()?
+      if path_value.is_symlink()? {
+        links += [prefix]
+        let target = path_value.readlink()?.display()
+        parts_done = parts_done[..parts_done.len() - 1]
+        var next = if target.starts_with("/") { target } else { f"{parts_done.join("/")}/{target}" }
+        for tail in range(index + 1, parts.len()) {
+          next = f"{next}/{parts[tail]}"
         }
-      } else {
-        if path_may_provide_library(rel_path) {
-          providers[path_basename_text(rel_path)] = entry.name
+        current = next
+        changed = true
+        break
+      }
+    }
+    return {path: fp"{parts_done.join("/")}", links} unless changed
+  }
+  {path: fp"", links}
+}
+
+## Exported PM declaration `collect_installed_path_owners`.
+export proc collect_installed_path_owners(root: Path) [fs, error] -> Result[Map[Str], Error] {
+  var providers: Map[Str] = {}
+  let packages_db = util.packages_db_path(root)
+  return providers unless packages_db.exists()
+  let entries = fs.children(packages_db) |> where .kind == "dir" |> sort-by .name
+  for entry in entries {
+    let manifest = local.load_manifest(entry.path)?
+    for rel_path in manifest {
+      let _ = library_target(root, rel_path)?
+      providers[rel_path.normalize().display()] = entry.name
+    }
+  }
+  providers
+}
+
+type ResolvedLibrary = {owner: Str, link_owners: List[Str], path: Path}
+type ResolvedScan = {libraries: Map[ResolvedLibrary], checked: Map[Bool]}
+type ElfWalk = {path: Path, inherited: List[Str], origin: Path}
+
+pure elf_search_paths(rel_path: Path, rpath: Str, runpath: Str) -> List[Str] {
+  let origin = f"/{rel_path.parent}"
+  let search_path = if runpath != "" { runpath } else { rpath }
+  let expanded = search_path.replace(r"${ORIGIN}", with: origin).replace(r"$ORIGIN", with: origin)
+  return [] when r"$" in expanded
+  expanded.replace("\n", with: ":").split(":")
+}
+
+type ElfLoadSegment = {offset: Int, size: Int, address: Int, memory_size: Int}
+
+proc loadable_program_headers(file: Path, class: Str, endian: Str) -> Result[Bool, Error] {
+  return false unless class == "ELF64" and endian == "little"
+  let length = fs.stat(file)?.size
+  return false when length < 64
+  let header = bytes.read_at(file, 0, 64)?
+  let phoff = bytes.unpack_le(header, 8, offset: 32)?
+  let phentsize = bytes.unpack_le(header, 2, offset: 54)?
+  let phnum = bytes.unpack_le(header, 2, offset: 56)?
+  return false when phoff < 0 or phentsize < 56 or phnum == 0
+  return false when phoff > length or phnum > (length - phoff) / phentsize
+  return false when phnum > 65536 / phentsize
+  let data = bytes.read_at(file, phoff, phnum * phentsize)?
+  var loads: List[ElfLoadSegment] = []
+  var dynamic: List[ElfLoadSegment] = []
+  for index in range(phnum) {
+    let offset = index * phentsize
+    let kind = bytes.unpack_le(data, 4, offset: offset)?
+    if kind == 1 {
+      let file_offset = bytes.unpack_le(data, 8, offset: offset + 8)?
+      let file_size = bytes.unpack_le(data, 8, offset: offset + 32)?
+      let memory_size = bytes.unpack_le(data, 8, offset: offset + 40)?
+      return false when file_offset < 0 or file_size < 0 or memory_size < file_size
+      return false when file_offset > length or file_size > length - file_offset
+      let address = bytes.unpack_le(data, 8, offset: offset + 16)?
+      return false when address < 0
+      loads += [{offset: file_offset, size: file_size, address, memory_size}]
+    } else if kind == 2 {
+      let file_offset = bytes.unpack_le(data, 8, offset: offset + 8)?
+      let address = bytes.unpack_le(data, 8, offset: offset + 16)?
+      let file_size = bytes.unpack_le(data, 8, offset: offset + 32)?
+      let memory_size = bytes.unpack_le(data, 8, offset: offset + 40)?
+      return false when file_offset < 0 or address < 0 or file_size < 16 or memory_size < file_size
+      return false when file_offset > length or file_size > length - file_offset
+      dynamic += [{offset: file_offset, size: file_size, address, memory_size}]
+    }
+  }
+  for segment in dynamic {
+    for load in loads {
+      continue when segment.offset < load.offset or segment.address < load.address
+      let file_delta = segment.offset - load.offset
+      let memory_delta = segment.address - load.address
+      continue when file_delta != memory_delta
+      continue when file_delta > load.size or memory_delta > load.memory_size
+      if segment.size <= load.size - file_delta and segment.memory_size <= load.memory_size - memory_delta {
+        return true
+      }
+    }
+  }
+  false
+}
+
+proc resolved_providers(root: Path, pkg_name: Str, allowed: Map[Bool], needed: List[Str], search_dirs: List[Str], class: Str, endian: Str, machine: Str, providers: Map[Str], previous_checks: Map[Bool]) -> Result[ResolvedScan, Error] {
+  var resolved: Map[ResolvedLibrary] = {}
+  var checked = previous_checks
+  var dirs = search_dirs
+  let config = fp"{root}/etc/ld-musl-{machine}.path"
+  if config.exists() {
+    dirs += config.read_text()?.replace("\n", with: ":").split(":")
+  } else {
+    dirs += ["/lib", "/usr/local/lib", "/usr/lib"]
+  }
+  for name in needed {
+    continue when "/" in name or musl_loader_soname(name)
+    var first_target = p""
+    var first_path = p""
+    for dir in dirs {
+      continue unless dir.starts_with("/")
+      let rel = fp"{dir}/{name}".strip_prefix(p"/")?.display()
+      let target = library_target(root, fp"{rel}")?
+      continue when target.path.display() == ""
+      let candidate = fp"{root}/{target.path}"
+      continue unless candidate.exists() and candidate.is_file()
+      continue when first_target.display() != "" and target.path != first_target
+      if let Ok(info) = elf.inspect(candidate) {
+        break when info.type == "not-elf"
+        break when info.class != class or info.endian != endian or info.machine != machine
+        let owner = providers.get(target.path.display()) ?? ""
+        var link_owners: List[Str] = []
+        var all_owned = owner != ""
+        for link in target.links {
+          let link_owner = providers.get(link.display()) ?? ""
+          if link_owner == "" {
+            all_owned = false
+          } else if link_owner != owner and link_owner not in link_owners {
+            link_owners += [link_owner]
+          }
+        }
+        let target_key = target.path.display()
+        if target_key not in checked {
+          checked[target_key] = info.type == "shared" and ! info.dynamic_tags.is_empty() and loadable_program_headers(candidate, info.class, info.endian)?
+        }
+        if all_owned and (checked.get(target_key) ?? false) {
+          var links_allowed = true
+          for link_owner in link_owners {
+            links_allowed = false when link_owner != pkg_name and ! (allowed.get(link_owner) ?? false)
+          }
+          if first_target.display() == "" or links_allowed {
+            let load_path = if first_target.display() == "" { fp"{rel}" } else { first_path }
+            resolved[name] = {owner, link_owners, path: load_path}
+          }
+          break when links_allowed
+          if first_target.display() == "" {
+            first_target = target.path
+            first_path = fp"{rel}"
+          }
+          continue
+        }
+        break
+      }
+      break
+    }
+  }
+  {libraries: resolved, checked}
+}
+
+pure resolved_failures(pkg_name: Str, allowed: Map[Bool], rel_path: Path, needed: List[Str], interpreter: Str, resolved: Map[ResolvedLibrary]) -> Result[List[ElfDependencyFailure], Error] {
+  var owners: Map[Str] = {}
+  for name in needed {
+    if name in resolved {
+      let item = resolved.get(name)?
+      owners[name] = item.owner
+    }
+  }
+  let missing = missing_elf_runtime_dependencies_with_allowed(pkg_name, allowed, needed, interpreter, owners)
+  var failures = [{pkg: failure.pkg, file: rel_path, soname: failure.soname, gap: failure.gap} for failure in missing]
+  for name in needed {
+    if name in resolved {
+      let item = resolved.get(name)?
+      for owner in item.link_owners {
+        if owner != pkg_name and ! (allowed.get(owner) ?? false) {
+          failures += [{pkg: pkg_name, file: rel_path, soname: name, gap: .Undeclared(owner)}]
         }
       }
     }
   }
-
-  providers
+  failures
 }
 
 ## Exported PM declaration `installed_file_elf_dependency_failures`.
@@ -172,25 +317,98 @@ export proc installed_file_elf_dependency_failures(
   allowed: Map[Bool],
   rel_path: Path,
   path_value: Path,
+  root: Path,
   providers: Map[Str],
 ) [fs, error] -> Result[List[ElfDependencyFailure], Error] {
   return [] when path_value.is_symlink()
-
   if let Ok(info) = elf.inspect(path_value) {
-    var failures = missing_elf_runtime_dependencies_with_allowed(
-      pkg_name,
-      allowed,
-      info.needed,
-      info.interpreter,
-      providers,
-    )
-
-    failures = [
-      {pkg: failure.pkg, file: rel_path, soname: failure.soname, gap: failure.gap}
-      for failure in failures
-    ]
-    failures
+    let resolved = resolved_providers(root, pkg_name, allowed, info.needed, elf_search_paths(rel_path, info.rpath, info.runpath), info.class, info.endian, info.machine, providers, {})?.libraries
+    resolved_failures(pkg_name, allowed, rel_path, info.needed, info.interpreter, resolved)
   } else {
     []
   }
+}
+
+## Returns installed owners for the direct dependencies of one ELF file.
+export proc installed_elf_providers(root: Path, rel_path: Path, providers: Map[Str]) [fs, error] -> Result[Map[Str], Error] {
+  var allowed: Map[Bool] = {}
+  for owner in providers.values() {
+    allowed[owner] = true
+  }
+  var owners: Map[Str] = {}
+  let target = library_target(root, rel_path)?
+  return owners when target.path.display() == ""
+  if let Ok(info) = elf.inspect(fp"{root}/{target.path}") {
+    let resolved = resolved_providers(root, "", allowed, info.needed, elf_search_paths(rel_path, info.rpath, info.runpath), info.class, info.endian, info.machine, providers, {})?.libraries
+    for name in info.needed {
+      if musl_loader_soname(name) {
+        owners[name] = "musl"
+      } else if name in resolved {
+        owners[name] = resolved.get(name)?.owner
+      }
+    }
+  }
+  owners
+}
+
+## Exported PM declaration `package_elf_dependency_failures`.
+export proc package_elf_dependency_failures(root: Path, pkg_name: Str, allowed: Map[Bool], manifest: List[Path], providers: Map[Str]) [fs, error] -> Result[List[ElfDependencyFailure], Error] {
+  var own: Map[Bool] = {}
+  var starts: List[Path] = []
+  var libraries: List[Path] = []
+  for rel in manifest {
+    let target = library_target(root, rel)?
+    continue when target.path.display() == ""
+    own[target.path.display()] = true
+    let file = fp"{root}/{target.path}"
+    continue unless file.is_file()
+    if let Ok(info) = elf.inspect(file) {
+      if info.type == "executable" or info.interpreter != "" {
+        starts += [target.path]
+      } else if info.type == "shared" {
+        libraries += [target.path]
+      }
+    }
+  }
+  var reached: Map[Bool] = {}
+  var checked: Map[Bool] = {}
+  var failures: List[ElfDependencyFailure] = []
+  var seen: Map[Bool] = {}
+  var pending: List[ElfWalk] = [{path: rel, inherited: [], origin: rel} for rel in starts]
+  var index = 0
+  var fallback = 0
+  while index < pending.len() or fallback < libraries.len() {
+    if index >= pending.len() {
+      let rel = libraries[fallback]
+      fallback += 1
+      continue when reached.get(rel.display()) ?? false
+      pending += [{path: rel, inherited: [], origin: rel}]
+    }
+    let walk = pending[index]
+    index += 1
+    let target = library_target(root, walk.path)?
+    continue when target.path.display() == ""
+    let visit = json.encode([walk.origin.display(), target.path.display()])?
+    continue when seen.get(visit) ?? false
+    seen[visit] = true
+    let file = fp"{root}/{target.path}"
+    continue unless file.is_file()
+    if let Ok(info) = elf.inspect(file) {
+      reached[target.path.display()] = true
+      let dirs = elf_search_paths(walk.path, info.rpath, info.runpath) + walk.inherited
+      let scan = resolved_providers(root, pkg_name, allowed, info.needed, dirs, info.class, info.endian, info.machine, providers, checked)?
+      checked = scan.checked
+      let resolved = scan.libraries
+      if own.get(target.path.display()) ?? false {
+        failures += resolved_failures(pkg_name, allowed, target.path, info.needed, info.interpreter, resolved)?
+      }
+      for name in info.needed {
+        if name in resolved {
+          let item = resolved.get(name)?
+          pending += [{path: item.path, inherited: dirs, origin: walk.origin}]
+        }
+      }
+    }
+  }
+  failures
 }

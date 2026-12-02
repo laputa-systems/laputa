@@ -375,9 +375,20 @@ take the build root's.
 
 Before a package's own proof runs, PM checks every ELF file it installs. Every
 `DT_NEEDED` name must be provided by the package itself or by its runtime
-closure. A provider is a library's SONAME, or a file or symlink name under
-`lib/` or `usr/lib/` that reaches a file in the root. Names musl's loader
-resolves to itself, such as `libc.musl-x86_64.so.1`, need only musl. No
+closure. A provider must be a compatible shared ELF file reachable by the
+requested filename in the consumer's RUNPATH or RPATH, or in musl's configured
+system paths (defaulting to `/lib`, `/usr/local/lib`, and `/usr/lib`). The
+runtime closure must include the owners of the target and every symlink used
+to reach it, including symlinked directories. An alternate closure-owned path
+may supply the same target when an unrelated package owns the first path's link.
+The verifier supports little-endian ELF64 for x86_64 and aarch64. It requires
+a bounded program header table and a nonempty dynamic segment contained in a
+file-backed load segment; the musl loader remains the authority on full ELF
+validity. `$ORIGIN` and `${ORIGIN}` refer to the consumer's directory. PM follows each
+package executable's dependencies and their inherited search paths. A shared
+object not reached by a package executable must resolve its dependencies using
+its own paths and the system paths. Relative search paths are not accepted,
+because their meaning depends on the process working directory. Names musl's loader resolves to itself, such as `libc.musl-x86_64.so.1`, need only musl. No
 `DT_NEEDED` entry may be a path, which only a link against a SONAME-less
 library by its build-time path produces.
 

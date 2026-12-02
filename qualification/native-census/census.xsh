@@ -90,9 +90,10 @@ proc census_binary(root: Path, spec: Binary, providers: Map[Str]) [fs, error] {
   let expected = spec.needed.join(" ")
   proof.ensure(actual == expected, kind, f"NEEDED is [{actual}], expected [{expected}]")
   proof.ensure(info.runpath == spec.runpath and info.rpath == "", kind, f"RUNPATH is {info.runpath} and RPATH is {info.rpath}")
+  let resolved = elfdeps.installed_elf_providers(root, fp"{spec.path}", providers)?
   for soname in info.needed {
     continue when soname.starts_with("libc.musl-")
-    let owner = providers.get(soname) ?? ""
+    let owner = resolved.get(soname) ?? ""
     proof.ensure(owner != "", kind, f"{soname} has no provider in the root")
     print f"  shared {soname} <- {owner}"
   }
@@ -123,7 +124,7 @@ cli main census(root: Path, spec: Path = p"qualification/native-census/component
     |> where .kind == "dir"
     |> sort-by .name
   let table = json.read(spec)?.require(Spec)?
-  let providers = elfdeps.collect_library_providers(root)?
+  let providers = elfdeps.collect_installed_path_owners(root)?
   var dependencies: Map[List[Str]] = {}
   var installed: Map[Int] = {}
   var elf_packages: Map[Int] = {}
@@ -141,8 +142,9 @@ cli main census(root: Path, spec: Path = p"qualification/native-census/component
       let info = elf.inspect(file_path)?
       continue when info.class == ""
       elf_count += 1
+      let library_owners = elfdeps.installed_elf_providers(root, rel, providers)?
       for soname in info.needed {
-        let owner = providers.get(soname) ?? ""
+        let owner = library_owners.get(soname) ?? ""
         linked_edges = linked_edges.add(f"{package.name} {owner}")
       }
       elf_packages[package.name] = (elf_packages.get(package.name) ?? 0) + 1
