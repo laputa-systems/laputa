@@ -769,6 +769,70 @@ int main(void) {
 """,
     )
 
+    let fnmatch_src = fp"{tmp}/fnmatch.c"
+    fnmatch_src.write(
+      """#include <fnmatch.h>
+#include <locale.h>
+#include <stdio.h>
+
+int main(void) {
+  if (!setlocale(LC_ALL, "C.UTF-8")) return 1;
+  if (fnmatch("[a-éĀ]", "Ā", 0)) return 2;
+  if (fnmatch("[z-a]", "z", 0) != FNM_NOMATCH) return 3;
+  const char invalid[] = { 'a', (char)255, 0 };
+  if (fnmatch("a", invalid, 0) != FNM_NOMATCH) return 4;
+  if (fnmatch("[a-z]", "m", 0)) return 6;
+  puts("fnmatch ok");
+  return 0;
+}
+""",
+    )
+
+    let timer_src = fp"{tmp}/timer.c"
+    timer_src.write(
+      """#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <time.h>
+#include <unistd.h>
+
+static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t condition = PTHREAD_COND_INITIALIZER;
+static int delivered;
+
+static void callback(union sigval value) {
+  pthread_mutex_lock(&mutex);
+  delivered = value.sival_int;
+  pthread_cond_signal(&condition);
+  pthread_mutex_unlock(&mutex);
+}
+
+int main(void) {
+  alarm(10);
+  struct sigevent event = { .sigev_notify = SIGEV_THREAD, .sigev_notify_function = callback, .sigev_value.sival_int = 42 };
+  timer_t timer;
+  if (timer_create(CLOCK_MONOTONIC, &event, &timer)) return 1;
+  struct itimerspec value = { .it_value = { .tv_nsec = 1000000 } };
+  if (timer_settime(timer, 0, &value, 0)) return 2;
+  struct timespec deadline;
+  if (clock_gettime(CLOCK_REALTIME, &deadline)) return 3;
+  deadline.tv_sec += 5;
+  pthread_mutex_lock(&mutex);
+  while (!delivered) {
+    if (pthread_cond_timedwait(&condition, &mutex, &deadline)) return 4;
+  }
+  int result = delivered;
+  pthread_mutex_unlock(&mutex);
+  if (result != 42 || timer_delete(timer)) return 5;
+  errno = 0;
+  if (timer_create((clockid_t)1234567, &event, &timer) != -1 || errno != EINVAL) return 6;
+  puts("timer create ok");
+  return 0;
+}
+""",
+    )
+
     let syscalls = fp"{rootfs}/usr/include/bits/syscall.h".read_text()?
     ensure("#define __NR_openat" in syscalls and "#define SYS_openat" in syscalls, "proof-musl", "bits/syscall.h lacks __NR_* or SYS_* names")
 
@@ -783,7 +847,14 @@ int main(void) {
     let iconv_prog = fp"{tmp}/gb18030"
     compile_program(cc, rootfs, iconv_src, iconv_prog, triple, dynlinker, build_arch, arch)
 
+    let fnmatch_prog = fp"{tmp}/fnmatch"
+    compile_program(cc, rootfs, fnmatch_src, fnmatch_prog, triple, dynlinker, build_arch, arch)
+    let timer_prog = fp"{tmp}/timer"
+    compile_program(cc, rootfs, timer_src, timer_prog, triple, dynlinker, build_arch, arch)
+
     if build_arch == arch {
+      run_regression(dynlinker, timer_prog, "proof-musl-timer")
+      run_regression(dynlinker, fnmatch_prog, "proof-musl-fnmatch")
       let out = run.text $dynlinker $hello
       let trimmed = out.trim()
 
