@@ -68,12 +68,12 @@ while IFS= read -r native_selection || [[ -n "$native_selection" ]]; do
     native_count=$((native_count + 1))
     native_arguments=()
     if [[ "$native_selection" != all ]]; then
-        native_arguments=(--exact "$native_selection")
+        native_arguments=(--exact-id "$native_selection")
     fi
     printf 'XSH_NATIVE_START %s\n' "$native_selection"
     set +e
     "${native_user[@]}" /usr/bin/xsht test --jobs 1 --nocapture --events-jsonl "$native_events/$native_count.jsonl" "${native_arguments[@]}" 2>&1 | tee "/run/xsh-native/$native_count.log"
-    native_status=${PIPESTATUS[0]}
+    native_status=$?
     set -e
     if (( native_status != 0 )) || ! awk '/^running [1-9][0-9]* tests$/ { found=1 } END { exit !found }' "/run/xsh-native/$native_count.log"; then
         native_failed=1

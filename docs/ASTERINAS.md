@@ -363,7 +363,9 @@ The default `/etc/xsh-native.selection` contains `all`. For a bounded probe,
 replace that file in the private image with exact IDs, one per line, using
 `debugfs`. Read it back and compare it with the requested list before boot.
 The guest executes every selection, rejects empty selections and reports failure
-if any test command fails or discovers no tests. Per-test timeouts stay unchanged.
+if any test command fails or discovers no tests. Explicit IDs use required-ID
+selection, so a skip makes that selection incomplete and the guest exits the
+qualification with a failure marker. Per-test timeouts stay unchanged.
 Each selection writes its XSHT lifecycle events to
 `/work/.work/tmp/native/results/N.jsonl` on the private guest disk, numbered
 from 1 in selection order. After shutdown, read a file with
