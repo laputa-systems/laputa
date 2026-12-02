@@ -364,6 +364,13 @@ replace that file in the private image with exact IDs, one per line, using
 `debugfs`. Read it back and compare it with the requested list before boot.
 The guest executes every selection, rejects empty selections and reports failure
 if any test command fails or discovers no tests. Per-test timeouts stay unchanged.
+Each selection writes its XSHT lifecycle events to
+`/work/.work/tmp/native/results/N.jsonl` on the private guest disk, numbered
+from 1 in selection order. After shutdown, read a file with
+`debugfs -R "cat /work/.work/tmp/native/results/1.jsonl" root.ext2`.
+The events carry case IDs, outcomes, skip reasons and the runner exit status
+even when a test writes binary data to the console. An interrupted file can
+lack its final summary.
 
 Pass `native-xsh` as the seventh argument to `infra/asterinas/run-test-vm.sh`.
 For a matched Linux guest, use `infra/asterinas/run-native-linux.xsh` with the

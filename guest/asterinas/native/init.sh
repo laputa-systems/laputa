@@ -59,6 +59,8 @@ native_user=(setsid --wait setpriv --reuid=1000 --regid=1000 --clear-groups env
 printf 'XSH_NATIVE_CONTEXT uid=1000 gid=1000 jobs=1\n'
 
 cd /work
+native_events=/work/.work/tmp/native/results
+"${native_user[@]}" mkdir -p "$native_events"
 native_failed=0
 native_count=0
 while IFS= read -r native_selection || [[ -n "$native_selection" ]]; do
@@ -70,7 +72,7 @@ while IFS= read -r native_selection || [[ -n "$native_selection" ]]; do
     fi
     printf 'XSH_NATIVE_START %s\n' "$native_selection"
     set +e
-    "${native_user[@]}" /usr/bin/xsht test --jobs 1 --nocapture "${native_arguments[@]}" 2>&1 | tee "/run/xsh-native/$native_count.log"
+    "${native_user[@]}" /usr/bin/xsht test --jobs 1 --nocapture --events-jsonl "$native_events/$native_count.jsonl" "${native_arguments[@]}" 2>&1 | tee "/run/xsh-native/$native_count.log"
     native_status=${PIPESTATUS[0]}
     set -e
     if (( native_status != 0 )) || ! awk '/^running [1-9][0-9]* tests$/ { found=1 } END { exit !found }' "/run/xsh-native/$native_count.log"; then
