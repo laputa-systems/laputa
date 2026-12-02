@@ -3,7 +3,10 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
+use graviola::hashing::{Hash, Sha256};
+use graviola::signing::ecdsa::{P256, SigningKey};
 use laputa_mirror::{jwt, s3};
+use rcgen::PublicKeyData;
 
 fn in_child() -> bool {
     std::env::var_os("LAPUTA_MIRROR_TLS_TEST_CHILD").is_some()
@@ -71,10 +74,49 @@ struct TestCa {
     server_key_der: Vec<u8>,
 }
 
+struct FixtureKey {
+    signing: SigningKey<P256>,
+    public: [u8; 65],
+}
+
+impl FixtureKey {
+    fn generate(params: &mut rcgen::CertificateParams) -> Self {
+        let signing = SigningKey::<P256>::generate().expect("fixture P-256 key");
+        let public = signing.private_key.public_key_uncompressed();
+        let key = Self { signing, public };
+        let digest = Sha256::hash(&public);
+        let mut serial = digest.as_ref()[..20].to_vec();
+        serial[0] &= 0x7f;
+        params.serial_number = Some(rcgen::SerialNumber::from_slice(&serial));
+        let key_id = Sha256::hash(&key.subject_public_key_info());
+        params.key_identifier_method = rcgen::KeyIdMethod::PreSpecified(key_id.as_ref()[..20].to_vec());
+        key
+    }
+}
+
+impl PublicKeyData for FixtureKey {
+    fn der_bytes(&self) -> &[u8] {
+        &self.public
+    }
+
+    fn algorithm(&self) -> &'static rcgen::SignatureAlgorithm {
+        &rcgen::PKCS_ECDSA_P256_SHA256
+    }
+}
+
+impl rcgen::SigningKey for FixtureKey {
+    fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, rcgen::Error> {
+        self.signing
+            .sign_asn1::<Sha256>(&[msg], &mut [0u8; 72])
+            .map(<[u8]>::to_vec)
+            .map_err(|_| rcgen::Error::RemoteKeyError)
+    }
+}
+
 fn test_ca() -> TestCa {
     use rcgen::{
         BasicConstraints, CertificateParams, CertifiedIssuer, DnType, ExtendedKeyUsagePurpose,
-        IsCa, KeyPair, KeyUsagePurpose,
+        IsCa, KeyUsagePurpose,
     };
 
     let mut ca_params = CertificateParams::new(vec![]).expect("CA params");
@@ -87,7 +129,7 @@ fn test_ca() -> TestCa {
         KeyUsagePurpose::KeyCertSign,
         KeyUsagePurpose::CrlSign,
     ];
-    let ca_key = KeyPair::generate().expect("CA key");
+    let ca_key = FixtureKey::generate(&mut ca_params);
     let ca = CertifiedIssuer::self_signed(ca_params, ca_key).expect("CA cert");
 
     let mut server_params =
@@ -99,7 +141,7 @@ fn test_ca() -> TestCa {
     server_params.is_ca = IsCa::NoCa;
     server_params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
     server_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-    let server_key = KeyPair::generate().expect("server key");
+    let server_key = FixtureKey::generate(&mut server_params);
     let server = server_params
         .signed_by(&server_key, &ca)
         .expect("server cert");
@@ -107,7 +149,7 @@ fn test_ca() -> TestCa {
     TestCa {
         root_pem: ca.pem(),
         server_der: server.der().to_vec(),
-        server_key_der: server_key.serialize_der(),
+        server_key_der: server_key.signing.to_pkcs8_der(&mut [0; 256]).expect("server PKCS#8").to_vec(),
     }
 }
 
@@ -500,7 +542,9 @@ fn updated_trust_observed_while_alive() {
 #[test]
 fn tls_dependency_closure() {
     let output = std::process::Command::new("cargo")
-        .args(["tree", "-e", "normal", "--prefix", "none", "--offline"])
+        .args([
+            "tree", "--locked", "-e", "normal,build,dev", "--prefix", "none", "--offline",
+        ])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
         .expect("cargo tree runs");
@@ -513,8 +557,22 @@ fn tls_dependency_closure() {
     let mut webpki = None;
     let mut saw_native_certs = false;
     let mut saw_tls_system = false;
+    let mut saw_graviola = false;
+    let mut saw_rustls_graviola = false;
     for line in tree.lines() {
         let name = line.split_whitespace().next().unwrap_or("");
+        assert!(
+            !matches!(name, "ring" | "aws-lc-rs" | "aws-lc-sys" | "openssl" | "openssl-sys" | "openssl-src"),
+            "unexpected cryptographic provider in mirror graph: {line}"
+        );
+        if matches!(name, "graviola" | "rustls-graviola") {
+            assert!(
+                line.contains("github.com/laputa-systems/graviola") && line.contains("bbb6286c"),
+                "mirror must use the owned Graviola revision: {line}"
+            );
+            saw_graviola |= name == "graviola";
+            saw_rustls_graviola |= name == "rustls-graviola";
+        }
         if name == "webpki-roots" {
             panic!("ordinary mirror TLS graph must not contain webpki-roots");
         }
@@ -547,6 +605,7 @@ fn tls_dependency_closure() {
     );
     assert!(saw_native_certs, "mirror uses system roots");
     assert!(saw_tls_system, "mirror uses the system trust crate");
+    assert!(saw_graviola && saw_rustls_graviola, "mirror uses the owned Graviola provider");
 }
 
 #[test]

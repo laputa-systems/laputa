@@ -24,11 +24,13 @@ async-io = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
-rcgen = "0.14"
+rcgen = { version = "0.14", default-features = false, features = ["pem"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
 rustls-graviola = "0.4"
 
 [patch.crates-io]
+graviola = { git = "https://github.com/laputa-systems/graviola", rev = "bbb6286c5bd312411a79feb165232b0b3a6b19fa" }
+rustls-graviola = { git = "https://github.com/laputa-systems/graviola", rev = "bbb6286c5bd312411a79feb165232b0b3a6b19fa" }
 h12tiny-client-normalize = { version = "=0.9.0", registry = "mycrates" }
 h12tiny-tls-system = { version = "=0.9.0", registry = "mycrates" }
 
