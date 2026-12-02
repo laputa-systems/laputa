@@ -185,12 +185,12 @@ and its remaining limits.
 - **Fix with:** lifecycle-concurrency
 - **Effort:** M
 
-### LAP-102 · P3 · libc float parsing has no independent bit-exact corpus
+### LAP-102 · P3 · Complete libc floating-point qualification
 
 - **Area:** Tests
-- **Where:** `packages/musl/proof.xsh`; external corpus `github.com/nigeltao/parse-number-fxx-test-data` (Apache-2.0)
-- **Problem:** The musl proof and libc-test check selected cases, but nothing compares `strtof`/`strtod` against independent expected bit patterns at scale. The parse-number-fxx corpus (over five million inputs with expected binary16/32/64 bits) is where the musl decfloat out-of-bounds store was found, so it demonstrably finds real libc defects. It has no binary80 or binary128 expectations, and its expected values come from Go's parser.
-- **Recommendation:** Pin a corpus revision and select a subset covering hard decimal representations, subnormals, rounding ties, and overflow and underflow boundaries. A small C test linked against the packaged musl compares resulting bits, not formatted output, and runs in development qualification only. Keep libc-test. Classify any unsupported semantics explicitly. Qualify errno independently of result bits for exact and inexact subnormals, zero, normal-boundary rounding, all rounding modes, and overflow. The upstream decimal underflow errno fix is backported and covered by selected regressions; its author notes that hexadecimal floating-point underflow handling is separate (https://www.openwall.com/lists/musl/2026/10/12/1, https://github.com/ifduyue/musl/commit/6426a515e042f32cb9f1d82ec9d0905e0c500d6c).
+- **Where:** `tests/musl/qualify.c`, `tests/musl/decimal-corpus.txt`; musl `src/internal/floatscan.c`
+- **Problem:** The independent binary32 and binary64 round-to-nearest decimal corpus covers 1,451 selected cases, not binary80 or binary128 and not all inputs. The separate strict semantics check reports two distinct gaps in the packaged libc: inexact hexadecimal subnormal conversions omit `ERANGE`, and directed rounding of tiny decimal inputs can return zero with the wrong sign. On native aarch64, some inexact decimal subnormals omit `ERANGE`, tiny directed conversions return the wrong magnitude, and directed overflow returns infinity instead of the largest finite value. The upstream decimal underflow errno fix does not address hexadecimal inputs. The exact normal-boundary errno policy depends on the choice of tininess detection. POSIX and ISO C differ on underflow errno.
+- **Recommendation:** Qualify the corpus and strict rounding and errno cases on both native architectures with `tests/musl/README.md`. Resolve the hexadecimal underflow errno, directed-rounding signed-zero, and additional aarch64 rounding and errno failures independently. Investigate compiler-rt binary128 helpers as a possible contributor before assigning their cause. Retain both checks and libc-test. Extend independent coverage to binary80 and binary128 only with an independent oracle, and classify normal-boundary errno against the chosen contract. Upstream notes the separate hexadecimal gap in [the decimal fix](https://github.com/ifduyue/musl/commit/6426a515e042f32cb9f1d82ec9d0905e0c500d6c).
 - **Fix with:** none
 - **Effort:** M
 
