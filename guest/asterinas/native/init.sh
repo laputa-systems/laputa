@@ -67,9 +67,11 @@ while IFS= read -r native_selection || [[ -n "$native_selection" ]]; do
     [[ -n "$native_selection" ]] || continue
     native_count=$((native_count + 1))
     native_arguments=()
-    if [[ "$native_selection" != all ]]; then
-        native_arguments=(--exact-id "$native_selection")
-    fi
+    case "$native_selection" in
+        all) ;;
+        batch) native_arguments=(--exact-ids-file /etc/xsh-native-batch.json) ;;
+        *) native_arguments=(--exact-id "$native_selection") ;;
+    esac
     printf 'XSH_NATIVE_START %s\n' "$native_selection"
     set +e
     "${native_user[@]}" /usr/bin/xsht test --jobs 1 --nocapture --events-jsonl "$native_events/$native_count.jsonl" "${native_arguments[@]}" 2>&1 | tee "/run/xsh-native/$native_count.log"

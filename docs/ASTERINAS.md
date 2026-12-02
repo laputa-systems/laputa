@@ -363,6 +363,10 @@ bundle's shared writable drive path for a native fixture.
 The default `/etc/xsh-native.selection` contains `all`. For a bounded probe,
 replace that file in the private image with exact IDs, one per line, using
 `debugfs`. Read it back and compare it with the requested list before boot.
+For one discovery pass over a batch, write `batch` on its own line in the
+selection file and place a JSON array of distinct exact case IDs in
+`/etc/xsh-native-batch.json`. Read back both files before boot. XSHT runs the
+specified IDs together and writes one lifecycle event file for the batch.
 The guest executes every selection, rejects empty selections and reports failure
 if any test command fails or discovers no tests. Explicit IDs use required-ID
 selection, so a skip makes that selection incomplete and the guest exits the
