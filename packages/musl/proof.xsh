@@ -656,6 +656,61 @@ int main(void) {
 """,
     )
 
+    let underflow_src = fp"{tmp}/underflow.c"
+    underflow_src.write(
+      """#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int double_case(const char *input, uint64_t expected, int expected_errno) {
+  char *end;
+  errno = 0;
+  double value = strtod(input, &end);
+  int error = errno;
+  uint64_t bits;
+  memcpy(&bits, &value, sizeof bits);
+  if (*end || bits != expected || error != expected_errno) {
+    printf("strtod %s: bits=%llx errno=%d\\n", input, (unsigned long long)bits, error);
+    return 1;
+  }
+  return 0;
+}
+
+static int float_case(const char *input, uint32_t expected, int expected_errno) {
+  char *end;
+  errno = 0;
+  float value = strtof(input, &end);
+  int error = errno;
+  uint32_t bits;
+  memcpy(&bits, &value, sizeof bits);
+  if (*end || bits != expected || error != expected_errno) {
+    printf("strtof %s: bits=%x errno=%d\\n", input, bits, error);
+    return 1;
+  }
+  return 0;
+}
+
+int main(void) {
+  int failures = 0;
+  failures += double_case("4.9406564584124654e-324", 1, ERANGE);
+  failures += double_case("5e-324", 1, ERANGE);
+  failures += double_case("1e-324", 0, ERANGE);
+  failures += double_case("2.2250738585072014e-308", UINT64_C(0x0010000000000000), 0);
+  failures += double_case("1e999", UINT64_C(0x7ff0000000000000), ERANGE);
+  failures += double_case("0", 0, 0);
+  failures += float_case("1.4012984e-45", 1, ERANGE);
+  failures += float_case("1.5e-45", 1, ERANGE);
+  failures += float_case("1e-46", 0, ERANGE);
+  failures += float_case("1e99", UINT32_C(0x7f800000), ERANGE);
+  if (failures) return 1;
+  puts("decimal underflow ok");
+  return 0;
+}
+""",
+    )
+
     let resolver_src = fp"{tmp}/resolver.c"
 
     resolver_src.write(
@@ -869,6 +924,9 @@ int main(void) {
       let floatscan_prog = fp"{tmp}/floatscan-regression"
       compile_program(cc, rootfs, floatscan_src, floatscan_prog, triple, dynlinker, build_arch, arch)
       run_regression(dynlinker, floatscan_prog, "proof-musl-floatscan")
+      let underflow_prog = fp"{tmp}/underflow"
+      compile_program(cc, rootfs, underflow_src, underflow_prog, triple, dynlinker, build_arch, arch)
+      run_regression(dynlinker, underflow_prog, "proof-musl-underflow")
 
       let resolver_prog = fp"{tmp}/resolver-regression"
       compile_static_program(cc, rootfs, resolver_src, resolver_prog, triple, builtins)

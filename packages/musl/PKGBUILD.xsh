@@ -124,6 +124,19 @@ export const upstream_sources = [
       },
     ],
   },
+  {
+    source: p"patches/musl-decimal-underflow-errno.patch",
+    kind: "auto",
+    architectures: [
+      "all",
+    ],
+    checksums: [
+      {
+        arch: "all",
+        sha256: "6542d307c82bd32e270e4c132e1dcbd4617a5397b6095e57b701251be54b8f5f",
+      },
+    ],
+  },
 ]
 
 const filetree_common = [
@@ -236,7 +249,7 @@ export proc build(dest: Path) [fs, process, env, error] {
   let arch = types.pm_target_arch(package_target)
   let triple = f"{arch}-linux-musl"
 
-  for patch_file in [p"musl-regcomp-int-overflow.patch", p"musl-gb18030-iconv-decoder.patch", p"musl-floatscan-wrap.patch", p"musl-resolv-zero-attempts.patch", p"musl-timer-create-thread.patch", p"musl-fnmatch-ranges-invalid.patch"] {
+  for patch_file in [p"musl-regcomp-int-overflow.patch", p"musl-gb18030-iconv-decoder.patch", p"musl-floatscan-wrap.patch", p"musl-resolv-zero-attempts.patch", p"musl-timer-create-thread.patch", p"musl-fnmatch-ranges-invalid.patch", p"musl-decimal-underflow-errno.patch"] {
     let _ = patch.apply(p".", patch_file.read_text()?, 1)?
   }
 
