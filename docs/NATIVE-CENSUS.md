@@ -37,6 +37,24 @@ xsh qualification/native-census/census.xsh -- census .out/census-root \
   --plan .out/census-plan.json
 ```
 
+On the x86_64 Ghostty and Play root built with musl 1.2.6-16, the PM census
+passed for all seven tracked binaries. Of 47 regular ELF files, 38 declared
+shared-library dependencies. For each of those files, host `lddtree` 1.27
+and the packaged musl loader resolved the same transitive set of files after
+following root-relative symlinks, including the musl loader and libc alias.
+The remaining nine files had no `DT_NEEDED` entries. To repeat the comparison
+for one object, set `ROOT` to the absolute composed root and `OBJECT` to its
+absolute guest path, then run both commands on native x86_64 Linux:
+
+```sh
+lddtree -l -R "$ROOT/" "$OBJECT"
+unshare -Ur chroot "$ROOT" /usr/lib/ld-musl-x86_64.so.1 --list "$OBJECT"
+```
+
+The first command includes the object itself and prints host-prefixed paths.
+The second uses the guest's loader search paths. Both cover startup
+dependencies; libraries opened later with `dlopen` need workload evidence.
+
 `make fetch` does not supply Play's release archive when it stops on the
 unrelated doas-rs source. Download it and store it under its SHA-256 in
 `.cache/sources/sha256/`.
