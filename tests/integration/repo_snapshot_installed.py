@@ -31,7 +31,7 @@ class Interrupted(BaseException):
 
 
 def run_owned(
-    argv: list[str], *, timeout: float, cwd: pathlib.Path | None = None,
+    argv: list[str | pathlib.Path], *, timeout: float, cwd: pathlib.Path | None = None,
     input: bytes | None = None, capture_output: bool = False,
 ) -> bytes | None:
     def interrupted(signum: int, frame: types.FrameType | None) -> None:
@@ -126,7 +126,7 @@ class Repository:
 
     def sign(self, metadata: bytes) -> tuple[bytes, bytes]:
         result = run_owned(
-            [str(self.signer)], input=self.seed + metadata, capture_output=True, timeout=30,
+            [self.signer], input=self.seed + metadata, capture_output=True, timeout=30,
         )
         if result is None or len(result) != 96:
             raise RuntimeError("fixture signer returned an invalid public key or signature")
@@ -202,7 +202,7 @@ def main():
     target = root / ".work/tmp/repo-snapshot-fixture-signer-target"
     run_owned(
         ["cargo", "build", "--locked", "-j", "1", "-p", "repo-snapshot-fixture-signer",
-         "--target-dir", str(target)], cwd=root / "mirror", timeout=900,
+         "--target-dir", target], cwd=root / "mirror", timeout=900,
     )
     repository = Repository(target / "debug/repo-snapshot-fixture-signer")
     try:
