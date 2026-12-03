@@ -459,7 +459,8 @@ The driver needs verification XSH and XSHT binaries, the checkout fixtures,
 writes logs and `summary.txt` under `.work/bench/`, including the checkout
 commit and dirty state, XSH checkout HEAD, binary hashes, host identity, and
 readiness output before and after each workload. A busy host makes a comparison
-inconclusive. The catalog workload checks the actual x86_64 recipe inventory;
+inconclusive. The catalog workload checks the x86_64-musl recipe names against
+`bench/catalog-x86_64-musl.txt`; update that inventory when recipes change.
 `pm-check` checks the PM source; `make-graph` exercises synthetic graph
 execution and reuse. Neither proves a real build.
 
