@@ -82,7 +82,7 @@ EOF
 chmod +x "$fixture/bin/xsh" "$fixture/bin/perf-gate-ready" "$fixture/bin/docker"
 export PATH="$fixture/bin:$PATH" BENCH_XSH="$fixture/bin/xsh" BENCH_STORE="$fixture/no-store/artifacts" MOCK_NO_STORE=1 MOCK_DOCKER_LOG="$fixture/docker-log"
 bash "$support" workload world-plan .work/bench/world > "$fixture/world-log"
-[[ $(rg -c 'oracle=passed' "$fixture/world-log") == 5 ]]
+[[ $(grep -c 'oracle=passed' "$fixture/world-log") == 5 ]]
 printf 'baselayout\nmissing\n' > "$fixture/repo/bench/catalog-x86_64-musl.txt"
 if bash "$support" workload world-plan .work/bench/mutated > "$fixture/world-mutated" 2>&1; then exit 1; fi
 if bash "$support" workload warm-rebuild .work/bench/world > "$fixture/warm-no-store" 2>&1; then exit 1; fi
@@ -93,10 +93,10 @@ printf '%s\n' '{"payload_sha256":"wrong"}' > "$fixture/store/v2/sha256/a/artifac
 printf 'payload\n' > "$fixture/store/v2/sha256/a/payload.tar.gz"
 : > "$MOCK_DOCKER_LOG"
 if bash "$support" workload warm-rebuild .work/bench/warm-stale > "$fixture/warm-stale" 2>&1; then exit 1; fi
-[[ $(rg -c '^run$' "$MOCK_DOCKER_LOG") == 1 ]]
+[[ $(grep -c '^run$' "$MOCK_DOCKER_LOG") == 1 ]]
 : > "$MOCK_DOCKER_LOG"
 if bash "$support" workload root-compose .work/bench/root-stale > "$fixture/root-stale" 2>&1; then exit 1; fi
-[[ $(rg -c '^run$' "$MOCK_DOCKER_LOG") == 1 ]]
+[[ $(grep -c '^run$' "$MOCK_DOCKER_LOG") == 1 ]]
 PATH=${PATH#*:}; export PATH
 unset BENCH_XSH BENCH_STORE MOCK_NO_STORE MOCK_DOCKER_LOG
 printf 'core.tar.xz\n' > "$fixture/seed/core.tar.xz"
