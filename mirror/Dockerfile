@@ -8,7 +8,7 @@ RUN mkdir -p /opt/llvm-musl \
     && tar xf /tmp/llvm.tar.xz -C /opt/llvm-musl --strip-components=1 \
     && rm /tmp/llvm.tar.xz
 
-ADD https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-musl/rustup-init /rustup-init
+ADD --checksum=sha256:d46bb3eedfccb24df2923cfaacc31a869dd11c275daf24c5f65aafc7b49541d9 https://github.com/laputa-systems/rustup/releases/download/fleet-c162cc6c7/rustup-init-x86_64-unknown-linux-musl /rustup-init
 RUN chmod +x /rustup-init \
     && /rustup-init -y --default-toolchain none \
     && rm /rustup-init
