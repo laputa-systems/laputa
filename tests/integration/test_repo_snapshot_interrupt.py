@@ -47,6 +47,7 @@ class FixtureInterruptTest(unittest.TestCase):
                     process.send_signal(sig)
                     _, stderr = process.communicate(timeout=10)
                     self.assertEqual(process.returncode, -sig, stderr.decode(errors="replace"))
+                    self.assertIn(b"snapshot fixture interrupted; child processes stopped", stderr)
                     deadline = time.monotonic() + 5
                     while time.monotonic() < deadline:
                         stat = pathlib.Path(f"/proc/{child_pid}/stat")

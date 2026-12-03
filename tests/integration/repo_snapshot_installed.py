@@ -229,5 +229,6 @@ if __name__ == "__main__":
     try:
         main()
     except Interrupted as exc:
+        print("snapshot fixture interrupted; child processes stopped", file=sys.stderr, flush=True)
         signal.signal(exc.signum, signal.SIG_DFL)
         os.kill(os.getpid(), exc.signum)
