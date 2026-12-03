@@ -11,7 +11,7 @@ import unittest
 
 class FixtureInterruptTest(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "linux", "requires Linux /proc process state")
-    def test_cargo_interrupt_stops_descendant_and_preserves_signal(self):
+    def test_cargo_interrupt_stops_descendant_and_preserves_signal(self) -> None:
         source = pathlib.Path(__file__).resolve().parent
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

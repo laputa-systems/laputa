@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import time
+import types
 from urllib.request import urlopen
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -25,12 +26,15 @@ LIFETIME = 30 * 24 * 3600
 
 
 class Interrupted(BaseException):
-    def __init__(self, signum):
+    def __init__(self, signum: int) -> None:
         self.signum = signum
 
 
-def run_owned(argv, *, timeout, cwd=None, input=None, capture_output=False):
-    def interrupted(signum, frame):
+def run_owned(
+    argv: list[str], *, timeout: float, cwd: pathlib.Path | None = None,
+    input: bytes | None = None, capture_output: bool = False,
+) -> bytes | None:
+    def interrupted(signum: int, frame: types.FrameType | None) -> None:
         raise Interrupted(signum)
 
     previous = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGINT, signal.SIGTERM)}
@@ -93,7 +97,7 @@ def index_rows(version):
 
 
 class Repository:
-    def __init__(self, signer):
+    def __init__(self, signer: pathlib.Path) -> None:
         self.data = work / "mirror-data"
         self.data.mkdir(parents=True)
         self.port = free_port()
@@ -120,11 +124,11 @@ class Repository:
         self.process.send_signal(signal.SIGTERM)
         self.process.wait(timeout=30)
 
-    def sign(self, metadata):
+    def sign(self, metadata: bytes) -> tuple[bytes, bytes]:
         result = run_owned(
             [str(self.signer)], input=self.seed + metadata, capture_output=True, timeout=30,
         )
-        if len(result) != 96:
+        if result is None or len(result) != 96:
             raise RuntimeError("fixture signer returned an invalid public key or signature")
         return result[:32], result[32:]
 
