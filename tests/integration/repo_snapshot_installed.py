@@ -1,9 +1,7 @@
-# /// script
-# dependencies = ["PyNaCl==1.6.2"]
-# ///
 import base64
 import hashlib
 import json
+import os
 import pathlib
 import shutil
 import signal
@@ -12,8 +10,6 @@ import subprocess
 import sys
 import time
 from urllib.request import urlopen
-
-from nacl.signing import SigningKey
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import maintained_guest as guest
@@ -59,13 +55,14 @@ def index_rows(version):
 
 
 class Repository:
-    def __init__(self):
+    def __init__(self, signer):
         self.data = work / "mirror-data"
         self.data.mkdir(parents=True)
         self.port = free_port()
         self.url = f"http://127.0.0.1:{self.port}"
-        self.signing_key = SigningKey.generate()
-        self.public = bytes(self.signing_key.verify_key)
+        self.signer = signer
+        self.seed = os.urandom(32)
+        self.public, _ = self.sign(b"")
         self.key_file = work / "repo-snapshot-keys"
         self.key_file.write_bytes(self.public)
         self.process = subprocess.Popen(
@@ -84,6 +81,14 @@ class Repository:
     def stop(self):
         self.process.send_signal(signal.SIGTERM)
         self.process.wait(timeout=30)
+
+    def sign(self, metadata):
+        result = subprocess.run(
+            [str(self.signer)], input=self.seed + metadata, capture_output=True, check=True,
+        ).stdout
+        if len(result) != 96:
+            raise RuntimeError("fixture signer returned an invalid public key or signature")
+        return result[:32], result[32:]
 
     def put_index(self, version):
         body = work / f"index-{version}.json"
@@ -105,7 +110,10 @@ class Repository:
                 f"expires-at {now - 600 + LIFETIME}\nindex-sha256 {digest}\n")
         metadata = text.encode("utf-8")
         (directory / "snapshot.json").write_bytes(metadata)
-        (directory / "snapshot.sig").write_bytes(self.signing_key.sign(metadata).signature)
+        public, signature = self.sign(metadata)
+        if public != self.public:
+            raise RuntimeError("fixture signer changed the repository identity")
+        (directory / "snapshot.sig").write_bytes(signature)
         return directory
 
     def publish(self, generation, digest):
@@ -149,7 +157,12 @@ def boot(repository, expect, serial):
 def main():
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
-    repository = Repository()
+    target = root / ".work/tmp/repo-snapshot-fixture-signer-target"
+    subprocess.run(
+        ["cargo", "build", "--locked", "-j", "1", "-p", "repo-snapshot-fixture-signer",
+         "--target-dir", str(target)], cwd=root / "mirror", check=True,
+    )
+    repository = Repository(target / "debug/repo-snapshot-fixture-signer")
     try:
         digest_one = repository.put_index("1")
         gen1 = repository.publish(1, digest_one)
