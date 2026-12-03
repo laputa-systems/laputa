@@ -466,10 +466,12 @@ execution and reuse. Neither proves a real build.
 
 The scenario workloads `tree-memory`, `artifact-sizes`, `world-plan`,
 `warm-rebuild`, `root-compose`, and `mirror-publish` require Docker, Git,
-Bash, jaq, sha256sum and the x86_64 seed and package artifacts. Before they
+Bash, jaq, sha256sum and the x86_64 seed. The artifact size, rebuild, compose,
+and mirror workloads also require package artifacts. Before they
 run, admission verifies that the seed manifest is clean, its XSH commit
 contains `XSH_COMMIT` in `infra/asterinas/inputs.lock`, and the four product
-hashes match. `artifact-sizes` and the timed workloads check selected package payload hashes
+hashes match. `artifact-sizes`, `warm-rebuild`, `root-compose`, and
+`mirror-publish` check selected package payload hashes
 as well. Missing or
 stale inputs fail; `BENCH_SEED` can point at another seed. The driver reports
 live process groups recorded by earlier benchmark runs and Docker containers
@@ -492,8 +494,9 @@ not a compressed transfer size. The installer ISO is excluded because it is
 not built in this setup. Different package artifact keys or image IDs represent
 different inputs and must be compared deliberately.
 
-`world-plan` times an offline plan of every package and checks the complete
-recipe inventory and identical plan digest in all five rounds. `warm-rebuild`
+`world-plan` times an offline plan of every x86_64-musl package without an
+artifact store and checks the frozen catalog inventory and identical plan digest
+in all five rounds. `warm-rebuild`
 times PM's build of the already-built baselayout and xsh closure, checks both
 artifact payload hashes before starting, and requires two reused artifacts with
 no build starts. Its store is mounted read-only. `root-compose` composes that

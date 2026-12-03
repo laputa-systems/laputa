@@ -47,6 +47,59 @@ if bash "$support" oracle 0 "$fixture/plan"; then exit 1; fi
 printf '%s\n' '{"nodes":[]}' > "$fixture/plan"
 if bash "$support" oracle 100 "$fixture/plan"; then exit 1; fi
 bash "$support" check tree-memory
+mkdir -p "$fixture/bin" "$fixture/core/core" "$fixture/repo/bench" "$fixture/repo/packages" "$fixture/repo/.work/bench/world" "$fixture/repo/.work/bench/mutated"
+tar -cJf "$fixture/seed/core.tar.xz" -C "$fixture/core" core
+cp "$support" "$fixture/repo/bench/support.sh"
+printf 'baselayout\nxsh\n' > "$fixture/repo/bench/catalog-x86_64-musl.txt"
+cat > "$fixture/bin/xsh" <<'EOF'
+#!/bin/sh
+printf '%s\n' fake-image
+EOF
+cat > "$fixture/bin/perf-gate-ready" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+cat > "$fixture/bin/docker" <<'EOF'
+#!/bin/sh
+set -eu
+printf 'run\n' >> "$MOCK_DOCKER_LOG"
+output=
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --mount)
+      case $2 in
+        *dst=/artifacts,*) [ "${MOCK_NO_STORE:-0}" != 1 ] || exit 1 ;;
+        *dst=/output) output=${2#type=bind,src=}; output=${output%,dst=/output} ;;
+      esac
+      shift 2 ;;
+    --output) file=${2#/output/}; shift 2 ;;
+    *) shift ;;
+  esac
+done
+[ -n "$output" ] && [ -n "${file:-}" ]
+printf '%s\n' '{"nodes":[{"name":"baselayout","artifact_key":"a"},{"name":"xsh","artifact_key":"b"}]}' > "$output/$file"
+EOF
+chmod +x "$fixture/bin/xsh" "$fixture/bin/perf-gate-ready" "$fixture/bin/docker"
+export PATH="$fixture/bin:$PATH" BENCH_XSH="$fixture/bin/xsh" BENCH_STORE="$fixture/no-store/artifacts" MOCK_NO_STORE=1 MOCK_DOCKER_LOG="$fixture/docker-log"
+bash "$support" workload world-plan .work/bench/world > "$fixture/world-log"
+[[ $(rg -c 'oracle=passed' "$fixture/world-log") == 5 ]]
+printf 'baselayout\nmissing\n' > "$fixture/repo/bench/catalog-x86_64-musl.txt"
+if bash "$support" workload world-plan .work/bench/mutated > "$fixture/world-mutated" 2>&1; then exit 1; fi
+if bash "$support" workload warm-rebuild .work/bench/world > "$fixture/warm-no-store" 2>&1; then exit 1; fi
+if bash "$support" workload root-compose .work/bench/world > "$fixture/root-no-store" 2>&1; then exit 1; fi
+export BENCH_STORE="$fixture/store" MOCK_NO_STORE=0
+mkdir -p "$fixture/store/v2/sha256/a" "$fixture/repo/.work/bench/warm-stale" "$fixture/repo/.work/bench/root-stale"
+printf '%s\n' '{"payload_sha256":"wrong"}' > "$fixture/store/v2/sha256/a/artifact.json"
+printf 'payload\n' > "$fixture/store/v2/sha256/a/payload.tar.gz"
+: > "$MOCK_DOCKER_LOG"
+if bash "$support" workload warm-rebuild .work/bench/warm-stale > "$fixture/warm-stale" 2>&1; then exit 1; fi
+[[ $(rg -c '^run$' "$MOCK_DOCKER_LOG") == 1 ]]
+: > "$MOCK_DOCKER_LOG"
+if bash "$support" workload root-compose .work/bench/root-stale > "$fixture/root-stale" 2>&1; then exit 1; fi
+[[ $(rg -c '^run$' "$MOCK_DOCKER_LOG") == 1 ]]
+PATH=${PATH#*:}; export PATH
+unset BENCH_XSH BENCH_STORE MOCK_NO_STORE MOCK_DOCKER_LOG
+printf 'core.tar.xz\n' > "$fixture/seed/core.tar.xz"
 for id in baselayout-1-1 musl-1.2.6-1 linux-headers-7.2.9-1; do
   dir="$fixture/repo/.out/artifacts/x86_64/v2/sha256/$(printf '%s' "$id" | sha256sum | cut -d' ' -f1)"
   mkdir -p "$dir"
