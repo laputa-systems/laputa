@@ -24,6 +24,44 @@ FAILED = "LAPUTA_REPO_INSTALLED_FAILED"
 LIFETIME = 30 * 24 * 3600
 
 
+class Interrupted(BaseException):
+    def __init__(self, signum):
+        self.signum = signum
+
+
+def run_owned(argv, *, timeout, cwd=None, input=None, capture_output=False):
+    def interrupted(signum, frame):
+        raise Interrupted(signum)
+
+    previous = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGINT, signal.SIGTERM)}
+    child = None
+    received = None
+    try:
+        child = subprocess.Popen(
+            argv, cwd=cwd, start_new_session=True,
+            stdin=subprocess.PIPE if input is not None else None,
+            stdout=subprocess.PIPE if capture_output else None,
+            stderr=subprocess.PIPE if capture_output else None,
+        )
+        stdout, stderr = child.communicate(input=input, timeout=timeout)
+        if child.returncode:
+            raise subprocess.CalledProcessError(child.returncode, argv, stdout, stderr)
+        return stdout
+    except Interrupted as exc:
+        received = exc.signum
+    finally:
+        if child is not None and (received is not None or sys.exc_info()[0] is not None):
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            child.wait()
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    if received is not None:
+        raise Interrupted(received)
+
+
 def free_port():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -83,9 +121,9 @@ class Repository:
         self.process.wait(timeout=30)
 
     def sign(self, metadata):
-        result = subprocess.run(
-            [str(self.signer)], input=self.seed + metadata, capture_output=True, check=True,
-        ).stdout
+        result = run_owned(
+            [str(self.signer)], input=self.seed + metadata, capture_output=True, timeout=30,
+        )
         if len(result) != 96:
             raise RuntimeError("fixture signer returned an invalid public key or signature")
         return result[:32], result[32:]
@@ -158,9 +196,9 @@ def main():
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     target = root / ".work/tmp/repo-snapshot-fixture-signer-target"
-    subprocess.run(
+    run_owned(
         ["cargo", "build", "--locked", "-j", "1", "-p", "repo-snapshot-fixture-signer",
-         "--target-dir", str(target)], cwd=root / "mirror", check=True,
+         "--target-dir", str(target)], cwd=root / "mirror", timeout=900,
     )
     repository = Repository(target / "debug/repo-snapshot-fixture-signer")
     try:
