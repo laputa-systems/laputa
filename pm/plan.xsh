@@ -55,7 +55,12 @@ export proc artifact_key_for(
   for dependency in dependencies {
     continue unless graph.edge_orders_builds(dependency.kind)
     lines += [
-      f"dependency\t{types.dependency_kind_text(dependency.kind)}\t{pm_digest.digest_canonical_field(dependency.name)}\t{pm_digest.digest_canonical_field(dependency.artifact_key)}",
+      pm_digest.digest_record([
+        "dependency",
+        types.dependency_kind_text(dependency.kind),
+        dependency.name,
+        dependency.artifact_key,
+      ]),
     ]
   }
 
@@ -64,7 +69,7 @@ export proc artifact_key_for(
 
 proc proof_key_for(package_id: Str, artifact_key: Str, proof_sha256: Str, dependencies: List[types.PlanDependency]) -> Result[Str] {
   let proof_dependencies = [
-    f"dependency\t{pm_digest.digest_canonical_field(dependency.name)}\t{pm_digest.digest_canonical_field(dependency.artifact_key)}"
+    pm_digest.digest_record(["dependency", dependency.name, dependency.artifact_key])
     for dependency in dependencies
     if dependency.kind == .Proof
   ]
@@ -624,12 +629,32 @@ proc fingerprint_unchecked(value: types.BuildPlan) -> Result[Str] {
 
   for node in value.nodes {
     lines += [
-      f"node\t{node.level}\t{pm_digest.digest_canonical_field(node.name)}\t{pm_digest.digest_canonical_field(node.ver)}\t{pm_digest.digest_canonical_field(node.rel)}\t{pm_digest.digest_canonical_field(node.package_id)}\t{pm_digest.digest_canonical_field(node.recipe_dir.display())}\t{pm_digest.digest_canonical_field(node.recipe_sha256)}\t{pm_digest.digest_canonical_field(node.proof_sha256)}\t{pm_digest.digest_canonical_field(node.artifact_key)}\t{pm_digest.digest_canonical_field(node.proof_key)}\t{types.plan_action_text(node.action)}\t{pm_digest.digest_canonical_field(types.plan_action_reason(node.action))}",
+      pm_digest.digest_record([
+        "node",
+        f"{node.level}",
+        node.name,
+        node.ver,
+        node.rel,
+        node.package_id,
+        node.recipe_dir.display(),
+        node.recipe_sha256,
+        node.proof_sha256,
+        node.artifact_key,
+        node.proof_key,
+        types.plan_action_text(node.action),
+        types.plan_action_reason(node.action),
+      ]),
     ]
 
     for dependency in node.dependencies {
       lines += [
-        f"dependency\t{pm_digest.digest_canonical_field(node.name)}\t{types.dependency_kind_text(dependency.kind)}\t{pm_digest.digest_canonical_field(dependency.name)}\t{pm_digest.digest_canonical_field(dependency.artifact_key)}",
+        pm_digest.digest_record([
+          "dependency",
+          node.name,
+          types.dependency_kind_text(dependency.kind),
+          dependency.name,
+          dependency.artifact_key,
+        ]),
       ]
     }
 
@@ -637,7 +662,15 @@ proc fingerprint_unchecked(value: types.BuildPlan) -> Result[Str] {
 
     if retrieval != null {
       lines += [
-        f"remote\t{pm_digest.digest_canonical_field(node.name)}\t{pm_digest.digest_canonical_field(retrieval.arch)}\t{pm_digest.digest_canonical_field(types.remote_payload_tarball(retrieval.payload))}\t{pm_digest.digest_canonical_field(types.remote_payload_sha256(retrieval.payload))}\t{pm_digest.digest_canonical_field(retrieval.metadata)}\t{pm_digest.digest_canonical_field(retrieval.metadata_sha256)}",
+        pm_digest.digest_record([
+          "remote",
+          node.name,
+          retrieval.arch,
+          types.remote_payload_tarball(retrieval.payload),
+          types.remote_payload_sha256(retrieval.payload),
+          retrieval.metadata,
+          retrieval.metadata_sha256,
+        ]),
       ]
     }
   }

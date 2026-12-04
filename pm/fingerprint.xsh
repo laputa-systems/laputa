@@ -159,7 +159,7 @@ export proc package_build_input_with_encoding(
 
   var lines = [
     "format\tlaputa-package-build-input-1",
-    f"package\t{pm_digest.digest_canonical_field(pkg.name)}\t{pm_digest.digest_canonical_field(pkg.ver)}\t{pm_digest.digest_canonical_field(pkg.rel)}",
+    pm_digest.digest_record(["package", pkg.name, pkg.ver, pkg.rel]),
     f"package-kind\t{types.package_kind_text(pkg.kind)}",
     f"target\t{types.target_text(target)}",
     f"nostrip\t{pkg.nostrip}",
@@ -192,7 +192,13 @@ export proc package_build_input_with_encoding(
   for source in pkg.upstream_sources {
     continue unless types.pm_target_arch(target) in source.architectures or "all" in source.architectures
     lines += [
-      f"source\t{pm_digest.digest_canonical_field(source.source.display())}\t{types.source_kind_text(source.kind)}\t{pm_digest.digest_canonical_field(applicable_checksum(source, target)?)}",
+      pm_digest.digest_record([
+        "source",
+        source.source.display(),
+        types.source_kind_text(source.kind),
+        applicable_checksum(source,
+        target)?,
+      ]),
     ]
   }
 

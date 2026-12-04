@@ -1,5 +1,6 @@
 ##! Behavior coverage for package fingerprints, artifact keys, and build-plan resolution.
 use pm.catalog
+use pm.digest as pm_digest
 use pm.fingerprint
 use pm.payload_archive
 use pm.plan
@@ -27,6 +28,12 @@ proc copied_executor(ctx: TestContext) -> Result[Path] {
 
 proc build_input(pkg: types.Package) -> Result[Str] {
   fingerprint.package_build_input(p".", pkg, types.Aarch64LinuxMusl)?
+}
+
+test test_canonical_record_preserves_field_boundaries {
+  assert pm_digest.digest_record([]) == ""
+  assert pm_digest.digest_record(["", "snow 雪", ""]) == "\tsnow 雪\t"
+  assert pm_digest.digest_record(["a\tb", "c\nd", "e\\f", "\\t"]) == "a\\tb\tc\\nd\te\\\\f\t\\\\t"
 }
 
 test test_payload_encoding_changes_payload_keys_but_not_metapackage_keys [fs, env, error] { |ctx|

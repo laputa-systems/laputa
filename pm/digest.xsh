@@ -10,6 +10,14 @@ export pure digest_canonical_field(value: Str) -> Str {
   value.replace("\\", with: "\\\\").replace("\t", with: "\\t").replace("\n", with: "\\n")
 }
 
+## Joins canonical fields with tabs, escaping record delimiters and backslashes.
+export pure digest_record(fields: List[Str]) -> Str {
+  if rx"[\\\t\n]".matches(fields.join("")) {
+    return [digest_canonical_field(field) for field in fields].join("\t")
+  }
+  fields.join("\t")
+}
+
 ## Hash sorted record lines with the durable final newline.
 export proc digest_sorted_lines(lines: List[Str]) [error] -> Result[Str, Error] {
   bytes.from_text((lines |> sort).join("\n") + "\n").sha256().hex()
