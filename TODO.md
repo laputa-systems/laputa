@@ -150,15 +150,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-100 · P3 · xinit lacks restart and shutdown race lifecycle tests
-
-- **Area:** Supervision
-- **Where:** `xinit/xinit.xsh`, `xinit/tests/`, `xinit/docs/INIT.md:245-263`, `xinit/docs/SUPERVISION.md`; Dinit v0.23.0 NEWS
-- **Problem:** Dinit 0.23.0 fixed duplicate-start, shutdown-ordering and restart-after-dependency-failure bugs found by its expanded tests. xinit has no recorded tests for the equivalent races, so the same defects could exist unnoticed: a provider restarting under an operational consumer, a stop request overlapping a scheduled restart, and shutdown while units are starting or in backoff.
-- **Recommendation:** Compare existing xinit coverage, then add lifecycle tests: a provider restart after the consumer is up keeps the no-blanket-cascade policy deterministic; a stop overlapping a scheduled restart leaves no duplicate instance; shutdown with units starting or in backoff reaps every owned process before filesystem shutdown. Keep the notify-byte framing and do not import failure propagation.
-- **Fix with:** lifecycle-concurrency
-- **Effort:** M
-
 ### LAP-102 · P3 · Complete libc floating-point qualification
 
 - **Area:** Tests

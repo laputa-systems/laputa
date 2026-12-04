@@ -14,7 +14,8 @@ import uuid
 
 SCRIPT = Path(__file__).resolve()
 ACTIONS = ("restart", "stop-start", "crash", "close-ready", "timeout-ready")
-REPLAY_ACTIONS = (*ACTIONS, "scanner-restart")
+REPLAY_ACTIONS = (*ACTIONS, "scanner-restart", "provider-crash", "crash-stop")
+CONTROL_GID = 124
 
 
 class ScenarioFailure(AssertionError):
@@ -120,9 +121,9 @@ export let service = {{
   targets: ["storm"],
   dependencies: {dependencies},
   readiness: "notify",
-  ready_timeout_ms: 150,
+  ready_timeout_ms: 2000,
   stop_timeout_ms: 50,
-  restart: {{mode: "always", delay_ms: 200, max_delay_ms: 800, stable_after_ms: 1000}},
+  restart: {{mode: "always", delay_ms: 1000, max_delay_ms: 2000, stable_after_ms: 1000}},
   logging: "off",
 }}
 
@@ -144,7 +145,7 @@ def configuration_checks(root, env):
         for malformed, field in (
             (valid.replace('  logging: "off",', '  logging: "off", typo: true,'), "typo"),
             (valid.replace('  logging: "off",', '  logging: "off", log: {mode: "append"},'), "logging"),
-            (valid.replace('  ready_timeout_ms: 150,', '  ready_timeout_ms: null,'), "ready_timeout_ms"),
+            (valid.replace('  ready_timeout_ms: 2000,', '  ready_timeout_ms: null,'), "ready_timeout_ms"),
         ):
             app.write_text(malformed)
             result = read_only("check", str(app))
@@ -179,7 +180,7 @@ def scenario(root, actions, shutdown_signal, boundary=None):
         (root / "readiness").write_text("timeout")
         for name in ("base", "app"):
             path = root / "services" / (name + ".xsh")
-            path.write_text(path.read_text().replace("ready_timeout_ms: 150", "ready_timeout_ms: 5000"))
+            path.write_text(path.read_text().replace("ready_timeout_ms: 2000", "ready_timeout_ms: 5000"))
     scanner_log = open(root / "scanner.log", "w+")
     def launch_scanner():
         return subprocess.Popen(["/tools/xsh", "/laputa/xinit/xinit.xsh", "--", "scan", "storm"],
@@ -203,6 +204,11 @@ def scenario(root, actions, shutdown_signal, boundary=None):
         else:
             wait_for(running, "initial ready services", scanner)
             assert all(state(root, name).get("ready") for name in ("base", "app"))
+        if boundary == "backoff":
+            pid = state(root, "app")["pid"]
+            os.kill(pid, signal.SIGKILL)
+            wait_for(lambda: state(root, "app").get("state") == "dead", "crash backoff before shutdown", scanner)
+            os.kill(scanner.pid, shutdown_signal)
         if boundary == "finish":
             (root / "hold-finish").write_text("app")
             pid = state(root, "app")["pid"]
@@ -229,6 +235,26 @@ def scenario(root, actions, shutdown_signal, boundary=None):
                 scanner = launch_scanner()
                 wait_for(lambda: running() and state(root, "base").get("pid") != old_base,
                          "fresh scanner clock origin", scanner)
+            elif action == "provider-crash":
+                provider = state(root, "base").get("pid")
+                assert provider in live_worker_groups(root), "provider crash target is not an owned worker"
+                os.kill(provider, signal.SIGKILL)
+                wait_for(lambda: state(root, "base").get("state") == "running"
+                         and state(root, "base").get("pid") not in (0, provider), "provider respawn", scanner)
+                assert state(root, "app").get("pid") == previous and state(root, "app").get("state") == "running", \
+                    "an operational consumer was cascaded by its provider's restart"
+            elif action == "crash-stop":
+                os.kill(previous, signal.SIGKILL)
+                wait_for(lambda: state(root, "app").get("state") == "dead", "crash backoff", scanner)
+                command("stop")
+                wait_for(lambda: state(root, "app").get("desired") == "down", "stop during backoff", scanner)
+                time.sleep(2.5)
+                assert state(root, "app").get("pid") == 0 and state(root, "app").get("state") != "running", \
+                    "a stop overlapping a scheduled restart was respawned"
+                starts = sum(line.startswith("start app ") for line in (root / "events").read_text().splitlines())
+                command("start")
+                wait_for(lambda: running() and state(root, "app").get("pid") != previous, "start after backoff stop", scanner)
+                assert sum(line.startswith("start app ") for line in (root / "events").read_text().splitlines()) == starts + 1
             elif action == "stop-start":
                 command("stop")
                 wait_for(lambda: state(root, "app").get("desired") == "down", "stop request", scanner)
@@ -237,8 +263,9 @@ def scenario(root, actions, shutdown_signal, boundary=None):
                 mode = {"close-ready": "close", "timeout-ready": "timeout"}.get(action, "ready")
                 (root / "readiness").write_text(mode)
                 command("restart")
-            wait_for(lambda: running() and state(root, "app").get("pid") != previous,
-                     "replacement after " + action, scanner)
+            if action != "provider-crash":
+                wait_for(lambda: running() and state(root, "app").get("pid") != previous,
+                         "replacement after " + action, scanner)
             if action == "crash":
                 assert state(root, "app").get("restarts") == before.get("restarts") + 1
             assert state(root, "app").get("ready") == (action not in ("close-ready", "timeout-ready"))
@@ -248,7 +275,7 @@ def scenario(root, actions, shutdown_signal, boundary=None):
             live = live_worker_groups(root)
             leaders = [pid for pid, info in live.items() if pid == info[2] and info[0] != "Z"]
             assert sorted(leaders) == sorted(state(root, name)["pid"] for name in ("base", "app")), live
-        if boundary != "finish":
+        if boundary not in ("finish", "backoff"):
             os.kill(scanner.pid, shutdown_signal)
         assert scanner.wait(timeout=6) == 0
         wait_for(lambda: not live_worker_groups(root), "all owned groups reaped")
@@ -266,6 +293,8 @@ def scenario(root, actions, shutdown_signal, boundary=None):
             assert not any(line.startswith("start app ") for line in events)
         elif boundary == "finish":
             assert "finish-return app" in events, "interruption skipped finish cleanup"
+        elif boundary == "backoff":
+            assert sum(line.startswith("start app ") for line in events) == 1, "shutdown during backoff respawned the unit"
         else:
             for name in ("base", "app"):
                 starts = sum(line.startswith("start " + name + " ") for line in events)
@@ -306,15 +335,16 @@ def scenario(root, actions, shutdown_signal, boundary=None):
 
 def guest(args):
     assert os.getpid() == 1, "signal storm requires its own disposable PID namespace"
-    root = Path("/laputa/.work/tmp/signal-storm-" + uuid.uuid4().hex)
+    assert os.getuid() == 0 and CONTROL_GID in os.getgroups(), "the root scanner needs its xinit-admin account fixture"
+    root = Path("/work/signal-storm-" + uuid.uuid4().hex)
     root.mkdir()
     try:
         if args.mode == "boundaries":
-            for boundary in ("spawn", "finish"):
+            for boundary in ("spawn", "finish", "backoff"):
                 for name, number in (("term", signal.SIGTERM), ("int", signal.SIGINT)):
                     print(f"boundary={boundary} signal={name}", flush=True)
                     scenario(root / (boundary + "-" + name), [], number, boundary)
-            print("PASS controlled spawn+finish TERM+INT", flush=True)
+            print("PASS controlled spawn+finish+backoff TERM+INT", flush=True)
         else:
             actions = random.Random(args.seed).choices(ACTIONS, k=args.steps) if args.replay is None else (args.replay.split(",") if args.replay else [])
             assert 0 <= len(actions) <= 16 and all(action in REPLAY_ACTIONS for action in actions), actions
@@ -328,8 +358,11 @@ def guest(args):
     shutil.rmtree(root)
 
 
-def docker_command(args, repo, name, entrypoint, argv, env=None):
-    command = ["docker", "run", "--rm", "--name", name, "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}", "--cap-drop", "ALL",
+def docker_command(args, repo, name, entrypoint, argv, env=None, accounts=None):
+    user = ["--user", "0:0", "--group-add", str(CONTROL_GID), "--tmpfs", "/work:rw,mode=1777",
+            "--mount", f"type=bind,src={accounts / 'passwd'},dst=/etc/passwd,readonly",
+            "--mount", f"type=bind,src={accounts / 'group'},dst=/etc/group,readonly"] if accounts else ["--user", f"{os.getuid()}:{os.getgid()}"]
+    command = ["docker", "run", "--rm", "--name", name, "--network", "none", *user, "--cap-drop", "ALL",
                "--read-only", "--pids-limit", "64", "--memory", "512m", "--cpus", "1",
                "--mount", f"type=bind,src={repo},dst=/laputa,readonly",
                "--mount", f"type=bind,src={repo / '.work/tmp'},dst=/laputa/.work/tmp",
@@ -434,8 +467,15 @@ def scanner_run(args, repo, replay, capture=False, timeout=180):
             "--steps", str(args.steps), "--mode", mode]
     if replay is not None:
         argv += ["--replay", replay]
-    command = docker_command(args, repo, name, "python3", argv)
-    return run_container(command, name, capture, timeout)
+    accounts = repo / ".work/tmp" / ("signal-storm-accounts-" + uuid.uuid4().hex[:10])
+    accounts.mkdir()
+    try:
+        (accounts / "passwd").write_text("root:x:0:0:root:/work:/bin/false\n")
+        (accounts / "group").write_text(f"root:x:0:\nxinit-admin:x:{CONTROL_GID}:root\n")
+        command = docker_command(args, repo, name, "python3", argv, accounts=accounts)
+        return run_container(command, name, capture, timeout)
+    finally:
+        shutil.rmtree(accounts)
 
 
 def failure_record(result):

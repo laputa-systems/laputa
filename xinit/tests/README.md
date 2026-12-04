@@ -11,10 +11,13 @@ python3 xinit/tests/fixtures/signal_storm.py \
 ```
 
 Missing Docker, the image, or the tools fails the command. `.work/` must already
-be ignored by Git. Sources and tools are read-only, and scratch uses `.work/tmp`.
-Containers run as the caller's UID/GID with no capabilities, a read-only root,
-no network, one CPU, 512 MiB, and a 64-process limit. Successful runs remove
-scratch. Failure diagnostics remain for inspection.
+be ignored by Git. Sources and tools are read-only. The scanner and boundary
+modes run as root with no capabilities, a member of a disposable `xinit-admin`
+group, because the production control plane is root:`xinit-admin`; their
+scenario directories live on a container tmpfs, and failures print the scanner
+log, events and process census. The PID 1 mode runs as the caller's UID/GID.
+Containers have a read-only root, no network, one CPU, 512 MiB, and a
+64-process limit.
 
 The scanner oracle runs as PID 1 in its disposable namespace. It starts the
 production scanner without native fakes or a test opt-in. Retired dry-run and
@@ -29,13 +32,24 @@ Final namespace census includes zombies and children that exited before writing
 an event. The scanner must reap every owned child before returning.
 
 A seed chooses restart, stop/start, leader crash, readiness-pipe closure, and
-readiness timeout actions. Each action waits for observable reconciliation.
+readiness timeout actions. Replays may also name `provider-crash`, which kills
+the provider beneath the running consumer and requires the consumer's process to
+survive its provider's respawn, and `crash-stop`, which stops the consumer during
+its crash backoff and requires no respawn until it is started again. Each action waits for observable reconciliation.
 Every sequence runs with both SIGTERM and SIGINT shutdown. Use `--steps N` for
 one to sixteen actions. Replay the printed action prefix directly:
 
 ```bash
 python3 xinit/tests/fixtures/signal_storm.py \
   --tools "$xinit_snapshot/bin" --xsh-root "$xinit_snapshot" --replay crash
+```
+
+Replay the restart and shutdown races:
+
+```bash
+python3 xinit/tests/fixtures/signal_storm.py \
+  --tools "$xinit_snapshot/bin" --xsh-root "$xinit_snapshot" \
+  --replay crash,stop-start,provider-crash,crash-stop,timeout-ready,restart
 ```
 
 Use the explicit scanner-restart replay to check a fresh process clock origin:
@@ -54,7 +68,9 @@ python3 xinit/tests/fixtures/signal_storm.py \
 ```
 
 The startup barrier leaves a dependent unstarted while its provider awaits
-readiness. Neither stop nor finish may run for that dependent. The finish barrier
+readiness. Neither stop nor finish may run for that dependent. The backoff
+barrier crashes the consumer and shuts the scanner down before its scheduled
+respawn; the unit must not start again and every owned group must be reaped. The finish barrier
 holds an actual hook, delivers SIGTERM or SIGINT, then releases the hook.
 Cleanup must complete before the scanner returns.
 

@@ -2092,7 +2092,7 @@ proc apply_one(unit: ServiceUnit, name: Str, desired: Str) -> Result[ServiceUnit
       return mark_unit_stopped(unit)?
     }
 
-    return {
+    let stopped: ServiceUnit = ServiceUnit(
       service: unit.service,
       desired: "down",
       state: "stopped",
@@ -2104,7 +2104,10 @@ proc apply_one(unit: ServiceUnit, name: Str, desired: Str) -> Result[ServiceUnit
       current_delay: unit.service.delay_ms,
       started_at: 0,
       notify_fd: -1,
-    }
+    )
+
+    write_status(unit_saved_status(stopped))
+    return stopped
   }
 
   if desired == "reload" {
@@ -2136,7 +2139,7 @@ proc apply_one(unit: ServiceUnit, name: Str, desired: Str) -> Result[ServiceUnit
 
   return unit when unit.state == "running" or unit.state == "starting"
 
-  {
+  let pending: ServiceUnit = ServiceUnit(
     service: unit.service,
     desired: "up",
     state: "pending",
@@ -2148,7 +2151,10 @@ proc apply_one(unit: ServiceUnit, name: Str, desired: Str) -> Result[ServiceUnit
     current_delay: unit.service.delay_ms,
     started_at: 0,
     notify_fd: -1,
-  }
+  )
+
+  write_status(unit_saved_status(pending))
+  pending
 }
 
 proc apply_request(units: List[ServiceUnit], name: Str, desired: Str) -> Result[List[ServiceUnit]] {
