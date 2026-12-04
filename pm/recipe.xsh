@@ -264,7 +264,7 @@ type ProofDependenciesModule = module {
 proc load_proof_dependencies(dir: Path, name: Str) -> Result[List[Str]] {
   let declaration = fp"{dir}/proof_deps.xsh"
   return [] unless declaration.exists()
-  let metadata = module.load(declaration)?.require(ProofDependenciesModule).context("package-proof-dependencies", declaration.display())?
+  let metadata = module.inspect(declaration)?.data.require(ProofDependenciesModule).context("package-proof-dependencies", declaration.display())?
   let dependencies = metadata.proof_deps
   validate_dependencies(name, "proof_deps", dependencies)
   dependencies
@@ -274,8 +274,12 @@ proc load_recipe_procedures(pkgbuild: Path) -> Result[RecipeProcedures] {
   module.load(pkgbuild)?.require(RecipeProcedures).context("package-load", pkgbuild.display())?
 }
 
-proc load_recipe_module(pkgbuild: Path) -> Result[RecipeModule] {
-  module.load(pkgbuild)?.require(RecipeModule).context("package-load", pkgbuild.display())?
+type RecipeInspection = {recipe: RecipeModule, declarations: List[Str]}
+
+proc load_recipe_module(pkgbuild: Path) -> Result[RecipeInspection] {
+  let snapshot = module.inspect(pkgbuild)?
+  let recipe = snapshot.data.require(RecipeModule).context("package-load", pkgbuild.display())?
+  {recipe, declarations: snapshot.declarations}
 }
 
 pure select_filetree(metadata: PackageMetadata, arch: Str) -> List[Record] {
@@ -293,8 +297,9 @@ proc is_production_recipe_directory(dir: Path) -> Bool {
 }
 
 proc decode_metadata(pkgbuild: Path) -> Result[PackageMetadata] {
-  let recipe = load_recipe_module(pkgbuild)?
-  let has_build = recipe.get("build") is Ok(_)
+  let snapshot = load_recipe_module(pkgbuild)?
+  let recipe = snapshot.recipe
+  let has_build = "build" in snapshot.declarations
   let has_filetree_aarch64 = recipe.get("filetree_aarch64") is Ok(_)
   let has_filetree_x86_64 = recipe.get("filetree_x86_64") is Ok(_)
   let has_package_kind = recipe.get("package_kind") is Ok(_)
@@ -339,7 +344,7 @@ proc decode_metadata(pkgbuild: Path) -> Result[PackageMetadata] {
 
 ## Reports explicit recipe declarations that equal the loader's defaults.
 export proc redundant_defaults(dir: Path) [fs, env, error] -> Result[List[Str], Error] {
-  let recipe = load_recipe_module(fp"{dir}/PKGBUILD.xsh")?
+  let recipe = load_recipe_module(fp"{dir}/PKGBUILD.xsh")?.recipe
   let diagnostics = collect {
     if let Ok(value) = recipe.get("name") {
       let name = value
