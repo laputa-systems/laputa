@@ -127,6 +127,14 @@ jaq '.xsh_commit = "0000000000000000000000000000000000000000"' "$fixture/seed/ma
 mv "$fixture/m" "$fixture/seed/manifest.json"
 if bash "$support" check tree-memory > "$fixture/stale-commit" 2>&1; then exit 1; fi
 rg -q 'stale seed commit' "$fixture/stale-commit"
+jaq --arg commit "$pin" '.xsh_commit = $commit' "$fixture/seed/manifest.json" > "$fixture/m"
+mv "$fixture/m" "$fixture/seed/manifest.json"
+printf '%s' "$id" > "$dir/payload.tar.gz"
+bash "$support" check artifact-sizes
+git -C "$fixture/xsh" -c user.name=test -c user.email=test@example.invalid commit -q --allow-empty -m candidate
+if bash "$support" check artifact-sizes > "$fixture/old-seed" 2>&1; then exit 1; fi
+rg -q "is not the intended candidate $(git -C "$fixture/xsh" rev-parse HEAD)" "$fixture/old-seed"
+BENCH_XSH_COMMIT=$pin bash "$support" check artifact-sizes
 setsid sleep 300 & child=$!
 printf '%s\n' "$child" > .work/bench/test.pid
 if bash "$support" check selection > "$fixture/child"; then exit 1; fi

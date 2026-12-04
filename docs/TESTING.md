@@ -469,8 +469,10 @@ The scenario workloads `tree-memory`, `artifact-sizes`, `world-plan`,
 Bash, jaq, sha256sum and the x86_64 seed. The artifact size, rebuild, compose,
 and mirror workloads also require package artifacts. Before they
 run, admission verifies that the seed manifest is clean, its XSH commit
-contains `XSH_COMMIT` in `infra/asterinas/inputs.lock`, and the four product
-hashes match. `artifact-sizes`, `warm-rebuild`, `root-compose`, and
+contains `XSH_COMMIT` in `infra/asterinas/inputs.lock`, the four product
+hashes match, and its XSH commit is exactly the intended candidate: the
+`BENCH_XSH_ROOT` checkout's HEAD, or `BENCH_XSH_COMMIT` when that is set. An older
+seed that merely descends from the pin cannot stand in for a newer candidate. `artifact-sizes`, `warm-rebuild`, `root-compose`, and
 `mirror-publish` check selected package payload hashes
 as well. Missing or
 stale inputs fail; `BENCH_SEED` can point at another seed. The driver reports

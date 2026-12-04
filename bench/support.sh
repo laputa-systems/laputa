@@ -66,13 +66,17 @@ root_oracle() {
   jaq -e --slurpfile plan "$plan" '([.artifacts[] | select(.payload) | .artifact_key] | sort) == ([$plan[0].nodes[].artifact_key] | sort) and ([.artifacts[].package_name] | sort) == ["baselayout", "xsh"] and (.entries | length > 0)' "$receipt" >/dev/null
 }
 seed_check() {
-  local manifest=$seed/manifest.json commit dirty pin name expected actual failed=0
+  local manifest=$seed/manifest.json commit dirty pin intended name expected actual failed=0
   if [[ ! -f $manifest ]]; then echo "preflight: missing seed manifest $manifest"; return 1; fi
   commit=$(jaq -er '.xsh_commit | strings' "$manifest") || return 1
   dirty=$(jaq -er '.xsh_dirty | tostring' "$manifest") || return 1
   pin=$(awk -F= '$1 == "XSH_COMMIT" {print $2}' infra/asterinas/inputs.lock)
   if [[ $dirty != false ]] || ! git -C "$xsh_root" merge-base --is-ancestor "$pin" "$commit"; then
     echo "preflight: stale seed commit=$commit dirty=$dirty pin=$pin"; failed=1
+  fi
+  intended=${BENCH_XSH_COMMIT:-$(git -C "$xsh_root" rev-parse HEAD)} || return 1
+  if [[ $commit != "$intended" ]]; then
+    echo "preflight: seed commit=$commit is not the intended candidate $intended"; failed=1
   fi
   for name in "${products[@]}"; do
     expected=$(jaq -er --arg name "$name" '.files[$name] | strings' "$manifest") || { echo "preflight: missing manifest entry $name"; failed=1; continue; }
