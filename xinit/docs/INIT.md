@@ -248,7 +248,8 @@ stalls the scanner, rescue or login; it must return promptly and is not run in a
 loop. The one-shot `xinit start` path, which has no scanner to protect, still
 waits for the hook. With `readiness: "notify"` the scanner passes a pipe whose fd
 number is in `NOTIFY_FD`; the unit is `starting` until the service writes any
-byte to it. On timeout the unit becomes `running` with `ready` false. `status`
+byte to it. On timeout the unit becomes `running` with `ready` false and the
+scanner prints `xinit-readiness-timeout: service=NAME timeout_ms=MS`. `status`
 and `list` report readiness.
 
 Four levels stay distinct, and only the first three are ever reported:
@@ -260,7 +261,9 @@ Four levels stay distinct, and only the first three are ever reported:
 | Configured | `status()` text such as `lease=bound` | The service's own state, read by its `status()` hook. |
 | Reachable | never | Nothing here checks that the Internet or a remote host is up. |
 
-`need` waits for `running`, which for a notify service is the readiness byte. A
+`need` waits until the provider is `running` and ready. A provider whose
+readiness timed out does not satisfy `need`, so a dependent that has not
+started stays pending; `uses` and `after` wait only for `running` or `stopped`. A
 service file named `logger`, `net`, `dns` or `firewall` is an ordinary service
 and takes precedence over the built-in facility of that name; without such a
 file the name resolves to nothing and gates nothing.

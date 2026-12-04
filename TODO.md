@@ -22,15 +22,6 @@ and its remaining limits.
 - **Fix with:** security, isolate-effects
 - **Effort:** M
 
-### LAP-89 · P2 · A readiness timeout satisfies a required dependency
-
-- **Area:** Supervision
-- **Where:** `xinit/xinit.xsh:1834-1847` (`gate_satisfied`), `xinit/docs/INIT.md:245-252`, `xinit/docs/SUPERVISION.md:56`
-- **Problem:** When a unit's `ready()` hook or notify byte does not arrive within `ready_timeout_ms`, the unit becomes `running` with `ready` false. `gate_satisfied` checks only `state == "running"` for `dependencies.need`, so a service that never became ready releases its dependents, which then start against a service that has said it cannot serve. The docs describe the promotion but not that it satisfies `need`. unproven: whether `need` is meant to require readiness is an owner decision.
-- **Recommendation:** Decide the contract. Either make `need` wait for `ready` and report a timed-out dependency as blocking, or state in INIT.md that `need` gates only on the process running and add a separate readiness-gated dependency kind. Add lifecycle tests where a needed service times out unready, and where a required provider fails while its consumer is starting: the consumer must never be reported initialized.
-- **Fix with:** lifecycle-concurrency, error-model
-- **Effort:** S
-
 ### LAP-91 · P2 · musl regcomp overflows the C stack on long literal patterns
 
 - **Area:** Security

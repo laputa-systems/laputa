@@ -1805,6 +1805,10 @@ proc advance_readiness(unit: ServiceUnit, now: Int) -> Result[ServiceUnit] {
     unix.notify_close(unit.notify_fd)
   }
 
+  if ! ready {
+    eprint --flush f"xinit-readiness-timeout: service={unit.service.name} timeout_ms={unit.service.ready_timeout_ms}"
+  }
+
   let running: ServiceUnit = ServiceUnit(
     service: unit.service,
     desired: unit.desired,
@@ -1831,11 +1835,17 @@ pure unit_state_of(units: List[ServiceUnit], name: Str) -> Str {
   ""
 }
 
+pure need_satisfied(units: List[ServiceUnit], name: Str) -> Bool {
+  for unit in units {
+    return unit.state == "running" and unit.ready when unit.service.name == name
+  }
+
+  true
+}
+
 pure gate_satisfied(units: List[ServiceUnit], service: Service) -> Bool {
   for dep in service.need {
-    let state = unit_state_of(units, dep)
-
-    return false when state != "" and state != "running"
+    return false when ! need_satisfied(units, dep)
   }
 
   for dep in service.uses.extend(service.after) {
