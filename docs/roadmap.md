@@ -9,6 +9,7 @@ This is the single plan for this repository: all current and future work, and th
 - Parked: Ghostty's libxkbcommon and OpenGL qualification until Ghostty returns to scope; zlib-rs promotion until LAP-92 and missing ABI are resolved.
 - Next slice: Track F's Tinyland `linux-dmabuf` import, then measure against the software path.
 - aarch64 guest and macOS runs are deferred pending the appropriate environment and scope.
+- Stabilization checkpoint (2026-12-04): consumer parity fails closed on reference failures (LAP-85); `need` waits for readiness (LAP-89); root control authorization ignores the test opt-in (LAP-80); the rescue guest decides through `system.rescue` (LAP-81); the lifecycle storm oracle runs against the root:`xinit-admin` control plane again and covers provider restarts, stops during backoff and shutdown in backoff (LAP-100); backups have a separate data scrub and corruption drill (LAP-106); Make reads the seed's XSH build constants and checks the mirror toolchain (LAP-83, self-hosting copy open); benchmark admission requires the intended XSH commit. Open: LAP-82 and LAP-104 need a world rebuild at current package keys for their installer and package proofs; LAP-93 needs a VM publication harness with `blkdebug` and guest `dm-log-writes`; LAP-97 needs disorderfs and FUSE tooling on the host; LAP-111 awaits mdevd-rs PR #38, then a pin update and the Tinyland guest proof.
 
 ## Charter
 
