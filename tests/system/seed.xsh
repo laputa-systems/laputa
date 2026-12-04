@@ -34,6 +34,7 @@ test test_seed_build_is_an_offline_static_release_build_in_xsh_test [error] {
   assert "type=bind,src=/work/xsh,dst=/work,readonly" in argv
   assert "type=bind,src=/work/laputa/.out/xsh-target,dst=/target" in argv
   assert "type=bind,src=/work/laputa/.cache/cargo/registry,dst=/root/.cargo/registry" in argv
+  assert "type=bind,src=/work/laputa/.cache/cargo/git,dst=/root/.cargo/git" in argv
   let rustflags = argv |> where .starts_with("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS=")
   assert rustflags.len() == 1
   assert "+crt-static" in rustflags[0]
@@ -51,6 +52,13 @@ test test_xshi_asterinas_feature_is_opt_in [error] {
   let value = xsh_seed.xsh_seed_arch("x86_64")?
   let argv = xsh_seed.xsh_seed_cargo_build_argv(p"docker", "xsh-test:0123456789abcdef", p"/work/laputa", p"/work/xsh", value, 4, true)?
   assert "xshi/laputa-asterinas" in argv.join(" ")
+}
+
+test test_seed_fetch_retains_cargo_git_checkouts [error] {
+  let value = xsh_seed.xsh_seed_arch("x86_64")?
+  let argv = xsh_seed.xsh_seed_cargo_fetch_argv(p"docker", "xsh-test:0123456789abcdef", p"/work/laputa", p"/work/xsh", value)
+  assert "type=bind,src=/work/laputa/.cache/cargo/registry,dst=/root/.cargo/registry" in argv
+  assert "type=bind,src=/work/laputa/.cache/cargo/git,dst=/root/.cargo/git" in argv
 }
 
 test test_seed_rejects_registry_cache_after_cargo_source_changes [fs, process, error] { |ctx|

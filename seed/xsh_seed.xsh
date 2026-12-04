@@ -58,6 +58,10 @@ pure xsh_seed_cargo_registry(laputa_root: Path) -> Path {
   fp"{laputa_root}/.cache/cargo/registry"
 }
 
+pure xsh_seed_cargo_git(laputa_root: Path) -> Path {
+  fp"{laputa_root}/.cache/cargo/git"
+}
+
 pure xsh_seed_registry_stamp(laputa_root: Path) -> Path {
   fp"{laputa_root}/.cache/cargo/Cargo.lock.sha256"
 }
@@ -104,6 +108,8 @@ pure xsh_seed_docker_cargo_argv(
     f"type=bind,src={xsh_seed_cargo_target(laputa_root)},dst=/target",
     "--mount",
     f"type=bind,src={xsh_seed_cargo_registry(laputa_root)},dst=/root/.cargo/registry",
+    "--mount",
+    f"type=bind,src={xsh_seed_cargo_git(laputa_root)},dst=/root/.cargo/git",
     "--workdir",
     "/work",
     "--env",
@@ -178,7 +184,7 @@ export pure xsh_seed_cargo_test_tool_argv(
   Ok(argv)
 }
 
-## Construct the networked crate fetch that fills `.cache/cargo/registry` for every target.
+## Construct the networked crate fetch that fills `.cache/cargo` for every target.
 export pure xsh_seed_cargo_fetch_argv(docker: Path, image: Str, laputa_root: Path, xsh_root: Path, value: SeedArch) -> List[Str] {
   [
     docker.display(),
@@ -190,6 +196,8 @@ export pure xsh_seed_cargo_fetch_argv(docker: Path, image: Str, laputa_root: Pat
     f"type=bind,src={xsh_root},dst=/work,readonly",
     "--mount",
     f"type=bind,src={xsh_seed_cargo_registry(laputa_root)},dst=/root/.cargo/registry",
+    "--mount",
+    f"type=bind,src={xsh_seed_cargo_git(laputa_root)},dst=/root/.cargo/git",
     "--workdir",
     "/work",
     image,
@@ -259,6 +267,7 @@ export proc xsh_seed_fetch(docker: Path, laputa_root: Path, xsh_root: Path, valu
   }
 
   xsh_seed_cargo_registry(laputa_root).mkdir()
+  xsh_seed_cargo_git(laputa_root).mkdir()
   xsh_seed_run(
     docker,
     xsh_seed_cargo_fetch_argv(docker, image, laputa_root, xsh_root, value),
