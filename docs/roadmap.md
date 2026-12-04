@@ -23,6 +23,7 @@ is bounded in [the font contract](FONT-STACK.md).
 | ID | Campaign | Owned files | Prerequisites | Acceptance command |
 |---|---|---|---|---|
 | LAP-51 F | Owned desktop | Tinyland upstream; `packages/mesa-venus/`, `system/`, `guest/` | Venus pilot; upstream Tinyland change first | `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus`, plus recovery and measured comparison; the new dma-buf gate command is not yet defined. |
+| LAP-111 | Owned desktop | mdevd-rs upstream, then `packages/mdevd-rs/` | Coldplug regression and real-kernel proof upstream | `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus` with the repaired mdevd-rs pin. |
 | LAP-92 / LAP-51 C | Owned desktop | zlib-rs fork; `qualification/zlib-rs/`, `packages/zlib-rs/` | Fix four candidate defects and missing ABI before promotion | `xsh qualification/zlib-rs/run.xsh -- x86_64` and aarch64 when available. |
 | LAP-51 D | Owned desktop | Play upstream; shared provider recipes | Qualified shared font baseline | Differential and final-pixel gates in [native census](NATIVE-CENSUS.md#replacement-gates); exact command not yet defined. |
 | R6, R1–R5, R7, R10 | Maintained VM | `system/`, `installer/`, `xinit/`, `pm/`, `tests/` | See track dependencies below | `python3 tests/integration/g2_lifecycle.py --xsh PATH/TO/xsh --bundle target/laputa/qemu-maintained/current`; see [QEMU](QEMU.md) for prerequisites and coverage. |

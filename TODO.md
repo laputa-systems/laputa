@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 111
+Next: 114
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -66,6 +66,25 @@ and its remaining limits.
 - **Recommendation:** The user-networking half is recorded: the maintained proof binds `10.0.2.15/24` from server `10.0.2.2` with the default route through `10.0.2.2`, which is QEMU slirp and has no `hostfwd`, so unsolicited LAN probes cannot reach the guest. The TAP/bridged half is blocked on this host. `CapEff` is 0, `ioctl(TUNSETIFF)` returns `Operation not permitted` even though `/dev/net/tun` exists, `unshare -n` returns `Operation not permitted`, and `ip_unprivileged_port_start=1024`; there is also no second host to probe from. On a host with `CAP_NET_ADMIN` or a second machine, create the TAP/bridge, probe the guest's ephemeral port while a lookup is pending, send a forged answer carrying the configured server address with a matching question and TxID from a different source port, and repeat with a wrong TxID; assert which responses the stub accepts and whether a wrong TxID ends the lookup. Keep DHCP renewal, resolver restart, NTS sync, SSH host-key verification and signed snapshot fetches passing. If an exposed path accepts forged answers, qualify one mitigation: an upstream connected-socket change, dropping the guest's outgoing ICMP port-unreachable replies, or a local resolver; test asymmetric routing and TAP before any global `rp_filter` change. Add no production DNS daemon from this finding alone.
 - **Fix with:** security
 - **Effort:** M
+
+### LAP-111 · P2 · Coldplug can wait for an event it never triggered
+
+- **Area:** Desktop
+- **Where:** LAP-51. `packages/mdevd-rs/PKGBUILD.xsh` pins `2c1543db81d1`. See `scan_subdir()` in [mdevd-coldplug.rs](https://github.com/laputa-systems/mdevd-rs/blob/c1e7d108c9075ee359a67dd1352b3477914ab567/src/bin/mdevd-coldplug.rs#L128) and `profiles/qemu-tinyland-venus/usr/lib/laputa/coldplug.xsh`.
+- **Problem:** The scanner can select a skipped directory entry as the completion target and counts failed writes as triggers. Synchronous coldplug can time out and block seatd and Tinyland startup. The defect is present at the packaged pin and component head. Impact on a qualified guest is unproven.
+- **Recommendation:** Fix target selection and trigger failure reporting in mdevd-rs first. Cover enumeration permutations with a valid device, hidden and non-device entries, and failed writes. Run the component's real-kernel proof, update Laputa's pin, and run `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus`. Evaluate `SYNTH_UUID` separately with interleaved unrelated events. A correlated final event alone leaves preceding delivery and device state unverified.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-112 · P2 · Package snapshots and trust releases depend on Ed25519 authorization
+
+- **Area:** Security
+- **Where:** `pm/repo_snapshot.xsh`, `trust/release.xsh`, `trust/update.xsh`, and `docs/CERTIFICATE-TRUST.md`.
+- **Problem:** Package snapshot keys and signatures use fixed Ed25519 encodings and any provisioned key can authorize a snapshot. Certificate-trust releases use one independently provisioned Ed25519 key. Migrating TLS leaves both authorization paths on Ed25519. A practical compromise is unproven.
+- **Recommendation:** Review independent provisioning, verifier-controlled cutover, rollback protection, and offline recovery before selecting the successor signature format and policy.
+- **Fix with:** architect
+- **Effort:** M
+- **Design:** [Draft RFC](docs/rfc/LAP-112-signing-migration.md)
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
@@ -181,7 +200,7 @@ and its remaining limits.
 - **Area:** Tests
 - **Where:** `tests/musl/qualify.c`, `tests/musl/decimal-corpus.txt`; musl `src/internal/floatscan.c`
 - **Problem:** The independent binary32 and binary64 round-to-nearest decimal corpus covers 1,451 selected cases, not binary80 or binary128 and not all inputs. The separate strict semantics check reports two distinct gaps in the packaged libc: inexact hexadecimal subnormal conversions omit `ERANGE`, and directed rounding of tiny decimal inputs can return zero with the wrong sign. On native aarch64, some inexact decimal subnormals omit `ERANGE`, tiny directed conversions return the wrong magnitude, and directed overflow returns infinity instead of the largest finite value. The upstream decimal underflow errno fix does not address hexadecimal inputs. The exact normal-boundary errno policy depends on the choice of tininess detection. POSIX and ISO C differ on underflow errno.
-- **Recommendation:** Qualify the corpus and strict rounding and errno cases on both native architectures with `tests/musl/README.md`. Resolve the hexadecimal underflow errno, directed-rounding signed-zero, and additional aarch64 rounding and errno failures independently. Investigate compiler-rt binary128 helpers as a possible contributor before assigning their cause. Retain both checks and libc-test. Extend independent coverage to binary80 and binary128 only with an independent oracle, and classify normal-boundary errno against the chosen contract. Upstream notes the separate hexadecimal gap in [the decimal fix](https://github.com/ifduyue/musl/commit/6426a515e042f32cb9f1d82ec9d0905e0c500d6c).
+- **Recommendation:** Qualify the corpus and strict rounding and errno cases on both native architectures with `tests/musl/README.md`. Resolve the hexadecimal underflow errno, directed-rounding signed-zero, and additional aarch64 rounding and errno failures independently. Investigate compiler-rt binary128 helpers as a possible contributor before assigning their cause. Retain both checks and libc-test. Extend independent coverage to binary80 and binary128 only with an independent oracle, and classify normal-boundary errno against the chosen contract. Upstream notes the separate hexadecimal gap in [the decimal fix](https://github.com/ifduyue/musl/commit/6426a515e042f32cb9f1d82ec9d0905e0c500d6c). Generate a small pinned MPFR corpus for binary80 and binary128 across all four rounding modes. Include midpoints, subnormals, signed zero, and overflow. Compare result bits separately from errno. Use TestFloat or SoftFloat for the binary128 arithmetic used by the conversion paths and verify the test links the packaged compiler-runtime archive.
 - **Fix with:** none
 - **Effort:** M
 
@@ -210,6 +229,15 @@ and its remaining limits.
 - **Problem:** A failed `tre_ast_new_union` leaves `nunion` NULL, `marksub` dereferences it at `node->submatch_id`, and `regcomp` terminates the process instead of returning `REG_ESPACE`; Felker also flagged the unchecked `tre_ast_new_catenation` one line above, which can misparse silently. The pinned 1.2.6 carries only the regcomp integer-overflow and GB18030 patches and is affected. Szabolcs Nagy posted `0001-regex-fix-missing-alloc-failure-checks-in-regcomp.patch` to the list on 2026-11-29 20:07, but it is not in 1.2.6 and its merge was not confirmable. This is a second `regcomp` crash path, distinct from LAP-91's stack exhaustion: it needs allocation failure rather than a long pattern, and no maintained service is shown to compile an attacker-controlled regex. Felker asked that no LLM-generated patch be sent to the list, so only the maintainer patch is in scope.
 - **Recommendation:** Wait for the list patch to merge, then backport it as a checksum-bound patch beside the two existing ones. Add a deterministic allocation-failure regression to the musl proof: in a child process with a bounded address space, compile a pattern sized to exhaust the remaining heap and assert `REG_ESPACE` and no signal, then verify ordinary alternation and grouping still compile and match. Run it on x86_64 and aarch64 like the other musl regressions, and keep LAP-91's stack-depth case separate.
 - **Fix with:** security
+- **Effort:** M
+
+### LAP-113 · P3 · musl formatted output has upstream correctness reports
+
+- **Area:** Libc
+- **Where:** `packages/musl/PKGBUILD.xsh`. See the musl reports on [floating-point output](https://www.openwall.com/lists/musl/2026/12/03/3) and [positional precision](https://www.openwall.com/lists/musl/2026/12/03/1).
+- **Problem:** The upstream reports cover a floating-point precision overflow, uninitialized positional precision state in narrow and wide output, and rejection of wide pointer output. The current pin predates the reports. Reachability in a maintained-profile consumer is unproven.
+- **Recommendation:** Review finalized upstream fixes together in the next libc maintenance batch. Verify defined overflow handling in a bounded child process, ordinary floating-point output, positional precision, and wide pointer output on both architectures. Reprioritize the overflow if a maintained-profile consumer makes it reachable.
+- **Fix with:** none
 - **Effort:** M
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
