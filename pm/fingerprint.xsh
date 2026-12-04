@@ -4,26 +4,23 @@ use pm.digest as pm_digest
 use types
 use util
 
-pure ignored_tree_path(rel: Path) -> Bool {
-  let key = rel.display()
+pure ignored_tree_path(key: Str) -> Bool {
   key == ".git" or key.starts_with(".git/") or key == ".work" or key.starts_with(".work/") or key == "work" or key.starts_with(
     "work/",
   )
 }
 
-pure package_input_path(rel: Path) -> Bool {
-  return false when ignored_tree_path(rel) or rel.name == "proof.xsh" or rel.name == "proof_deps.xsh"
+pure package_input_path(key: Str, name: Str) -> Bool {
+  return false when name == "proof.xsh" or name == "proof_deps.xsh"
 
-  let key = rel.display()
-  rel.name.ends_with(".xsh") or key == "files" or key.starts_with("files/") or key == "patches" or key.starts_with(
+  name.ends_with(".xsh") or key == "files" or key.starts_with("files/") or key == "patches" or key.starts_with(
     "patches/",
   )
 }
 
-proc tree_entry_line(root: Path, path_value: Path, prefix: Str) -> Result[Str] {
-  let rel = path_value.strip_prefix(root)?
-  let metadata = path_value.metadata()?
-  let label = pm_digest.digest_canonical_field(rel.display())
+proc tree_entry_line(metadata: FsEntry, rel: Str, prefix: Str) -> Result[Str] {
+  let path_value = metadata.path
+  let label = pm_digest.digest_canonical_field(rel)
   let mode = util.checkout_mode(metadata.kind, metadata.mode)
 
   match metadata.kind {
@@ -51,15 +48,23 @@ pure applicable_checksum(source: types.UpstreamSource, target: types.Target) -> 
   Err(types.PmError.PackageContract(f"{source.source} has no checksum for {arch}"))
 }
 
-proc declared_local_source_lines(pkg: types.Package, target: types.Target) -> Result[List[Str]] {
+type DeclaredSourceInputs = {local_lines: List[Str], repository_sources: List[Str]}
+
+proc declared_source_inputs(pkg: types.Package, target: types.Target) -> Result[DeclaredSourceInputs] {
   let arch = types.pm_target_arch(target)
-  let lines: List[Str] = collect {
+  var repository_sources: List[Str] = []
+  let local_lines: List[Str] = collect {
     for source in pkg.upstream_sources {
       continue unless arch in source.architectures or "all" in source.architectures
       let parsed = util.parse_source_line(source.source)?
       let expanded = util.expand_source(parsed.source, pkg, arch, arch)
 
-      continue when util.is_url_source(expanded) or expanded.starts_with("repository/") or expanded.starts_with("/")
+      if expanded.starts_with("repository/") {
+        repository_sources += [expanded]
+        continue
+      }
+
+      continue when util.is_url_source(expanded) or expanded.starts_with("/")
 
       let relative = util.ensure_relative_path(fp"{expanded}", f"{pkg.name} local source {expanded}")?
       let input = fp"{pkg.dir}/{relative}"
@@ -70,65 +75,60 @@ proc declared_local_source_lines(pkg: types.Package, target: types.Target) -> Re
 
       for item in paths {
         let rel = item.strip_prefix(pkg.dir)?
-        yield tree_entry_line(pkg.dir, item, "package-file")? unless ignored_tree_path(rel) or package_input_path(rel)
+        let label = rel.display()
+        yield tree_entry_line(item.metadata()?, label, "package-file")? unless ignored_tree_path(label) or package_input_path(label, rel.name)
       }
     }
   }
 
-  lines
+  {local_lines, repository_sources}
 }
 
-proc package_source_lines(pkg: types.Package, target: types.Target) -> Result[List[Str]] {
-  let declared = declared_local_source_lines(pkg, target)?
+proc package_source_lines(pkg: types.Package) -> Result[List[Str]] {
   let lines: List[Str] = collect {
     for entry in fs.walk(pkg.dir) |> sort-by .path {
       let rel = entry.path.strip_prefix(pkg.dir)?
-      continue when ignored_tree_path(rel)
+      let label = rel.display()
+      continue when ignored_tree_path(label)
 
       if entry.kind == "symlink" {
         let link_target = entry.path.readlink()?.display()
 
-        if util.pm_symlink_target_check(rel.display(), link_target, reject_empty: false) != .PmSymlinkValid {
+        if util.pm_symlink_target_check(label, link_target, reject_empty: false) != .PmSymlinkValid {
           return Err(
             types.PmError.PackageContract(f"{pkg.name}: recipe symlink {rel} -> {link_target} leaves the recipe directory"),
           )
         }
       }
 
-      yield tree_entry_line(pkg.dir, entry.path, "package-file")? when package_input_path(rel)
+      yield tree_entry_line(entry.path.metadata()?, label, "package-file")? when package_input_path(label, rel.name)
     }
   }
 
-  lines.extend(declared)
+  lines
 }
 
-proc repository_input_lines(repo_root: Path, pkg: types.Package, target: types.Target) -> Result[List[Str]] {
-  let arch = types.pm_target_arch(target)
+proc repository_input_lines(repo_root: Path, package_name: Str, sources: List[Str]) -> Result[List[Str]] {
   let lines: List[Str] = collect {
-    for source in pkg.upstream_sources {
-      continue unless arch in source.architectures or "all" in source.architectures
-      let parsed = util.parse_source_line(source.source)?
-      let expanded = util.expand_source(parsed.source, pkg, arch, arch)
-
-      continue unless expanded.starts_with("repository/")
+    for expanded in sources {
       let relative = fp"{expanded.replace("repository/", with: "")}".normalize()
       let _ = util.ensure_relative_path(relative, f"repository source {expanded}")?
       let input = fp"{repo_root}/{relative}"
 
       if ! input.exists() {
-        return Err(types.PmError.PackageContract(f"{pkg.name}: repository source {expanded} is missing"))
+        return Err(types.PmError.PackageContract(f"{package_name}: repository source {expanded} is missing"))
       }
 
       if input.is_dir() {
         for source_path in util.repository_source_paths(input)? {
-          let rel = source_path.strip_prefix(repo_root)?
+          let rel = source_path.strip_prefix(repo_root)?.display()
 
           if ! ignored_tree_path(rel) {
-            yield tree_entry_line(repo_root, source_path, "repository-input")?
+            yield tree_entry_line(source_path.metadata()?, rel, "repository-input")?
           }
         }
       } else {
-        yield tree_entry_line(repo_root, input, "repository-input")?
+        yield tree_entry_line(input.metadata()?, input.strip_prefix(repo_root)?.display(), "repository-input")?
       }
     }
   }
@@ -200,8 +200,10 @@ export proc package_build_input_with_encoding(
     lines += [f"filetree\t{pm_digest.digest_canonical_field(entry.path.display())}\t{types.file_kind_text(entry.kind)}"]
   }
 
-  lines += package_source_lines(pkg, target)?
-  lines += repository_input_lines(repo_root, pkg, target)?
+  let declared = declared_source_inputs(pkg, target)?
+  lines += package_source_lines(pkg)?
+  lines += declared.local_lines
+  lines += repository_input_lines(repo_root, pkg.name, declared.repository_sources)?
   pm_digest.digest_sorted_lines(lines)?
 }
 
@@ -243,13 +245,13 @@ export proc pm_tree(pm_root: Path) [fs, error] -> Result[Str, Error] {
     return Err(types.PmError.PackageContract(f"{pm_root} is not a PM source root"))
   }
 
-  var lines = ["format\tlaputa-pm-tree-1", tree_entry_line(pm_root, entrypoint, "pm")?]
+  var lines = ["format\tlaputa-pm-tree-1", tree_entry_line(entrypoint.metadata()?, "pm.xsh", "pm")?]
 
   for entry in fs.walk(modules) |> sort-by .path {
-    let rel = entry.path.strip_prefix(pm_root)?
+    let rel = entry.path.strip_prefix(pm_root)?.display()
 
     if ! ignored_tree_path(rel) and entry.kind != "dir" and entry.path.name.ends_with(".xsh") {
-      lines += [tree_entry_line(pm_root, entry.path, "pm")?]
+      lines += [tree_entry_line(entry.path.metadata()?, rel, "pm")?]
     }
   }
 
@@ -265,10 +267,10 @@ export proc core_tree(core_root: Path) [fs, error] -> Result[Str, Error] {
   var lines = ["format\tlaputa-core-tree-1"]
 
   for entry in fs.walk(core_root) |> sort-by .path {
-    let rel = entry.path.strip_prefix(core_root)?
+    let rel = entry.path.strip_prefix(core_root)?.display()
 
     if ! ignored_tree_path(rel) and rel != "" {
-      lines += [tree_entry_line(core_root, entry.path, "core")?]
+      lines += [tree_entry_line(entry.path.metadata()?, rel, "core")?]
     }
   }
 
