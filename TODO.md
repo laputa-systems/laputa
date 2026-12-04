@@ -105,12 +105,12 @@ and its remaining limits.
 - **Fix with:** single-source-of-truth
 - **Effort:** M
 
-### LAP-83 · P3 · Host XSH build features and rustflags are copied between Makefile and seed
+### LAP-83 · P3 · Self-hosting build copies the seed's musl rustflags and XSH features
 
 - **Area:** Build
-- **Where:** `Makefile:192-209`, `seed/xsh_seed.xsh:15-22,75-77`, `guest/self-hosting-build.xsh:24`, `Makefile:255-256`
-- **Problem:** The host XSH feature set, the static-musl rustflags (including the `__isoc23_*` aliases) and the `xsh-test:<Dockerfile.test digest>` tag are written in both the Makefile and `seed/xsh_seed.xsh`, with a third copy of the rustflags in the self-hosting build. The Makefile's comments say to keep them identical; nothing checks it. The mirror's rust-toolchain pin carries the same unchecked rule.
-- **Recommendation:** Make `seed/xsh_seed.xsh` the one owner and have the Makefile call it (or read its output) for the features, flags and tag; add a check for the toolchain pin.
+- **Where:** `guest/self-hosting-build.xsh:24-28` (`CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS`, `--features`), `seed/xsh_seed.xsh` (`xsh_seed_musl_rustflags`, `xsh_seed_features`)
+- **Problem:** The Makefile now reads the host XSH features and static-musl rustflags from `seed/xsh_seed.xsh`, and host-mirror refuses a mirror toolchain other than XSH_ROOT's. The guest self-hosting build still writes its own copy of the `__isoc23_*` aliases (in `-Wl,` form for its clang linker driver) and its own feature list, so a seed flag change does not reach the self-hosting proof.
+- **Recommendation:** Derive the self-hosting flags from the seed module's alias list and state the intentional feature difference (no ssh) where the self-hosting proof is defined; rerun the self-hosting proof.
 - **Fix with:** single-source-of-truth
 - **Effort:** S
 

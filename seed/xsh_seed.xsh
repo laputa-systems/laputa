@@ -13,6 +13,7 @@ const xsh_seed_manifest_format = "laputa-xsh-seed-1"
 const xsh_seed_features = "xsh/net xsh/ssh xsh/tools"
 const xsh_seed_test_tool_features = "xsht/native-tests"
 const xsh_seed_asterinas_shell_feature = "xshi/laputa-asterinas"
+const xsh_seed_musl_rustflags = "-C target-feature=+crt-static -C link-arg=--defsym=__isoc23_sscanf=sscanf -C link-arg=--defsym=__isoc23_strtol=strtol"
 
 ## The products a seed directory holds beside its manifest; `core` is the tarball's extracted tree.
 export const xsh_seed_binaries = ["xsh", "xshi", "xsht"]
@@ -71,11 +72,7 @@ proc xsh_seed_registry_key(xsh_root: Path) -> Result[Str] {
 ## These mirror XSH's `dev/targets.xsh::docker_test_env`; the `__isoc23_*`
 ## aliases match the CRT objects in the `xsh-test` image.
 export pure xsh_seed_rustflags_env(value: SeedArch) -> Result[SeedEnvVar, Error] {
-  let flags = [
-    "-C target-feature=+crt-static",
-    "-C link-arg=--defsym=__isoc23_sscanf=sscanf",
-    "-C link-arg=--defsym=__isoc23_strtol=strtol",
-  ].join(" ")
+  let flags = xsh_seed_musl_rustflags
 
   match value.triple {
     "x86_64-unknown-linux-musl" => {name: "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS", value: flags}

@@ -404,6 +404,24 @@ test test_host_xsh_build_is_the_seed_cargo_build_for_the_host_arch [fs, process,
   }
 }
 
+test test_host_mirror_refuses_a_toolchain_other_than_xsh_roots [fs, process, error] { |ctx|
+  let mirror_toolchain = p"mirror/rust-toolchain.toml".read_text()?
+  for accepted in [false, true] {
+    let xsh_root = test.temp_dir(ctx, name: "mirror-toolchain")?
+    let toolchain = if accepted { mirror_toolchain } else { "[toolchain]\nchannel = \"nightly-1999-01-01\"\n" }
+    fp"{xsh_root}/rust-toolchain.toml".write(toolchain)
+    let stdout = fp"{xsh_root}/stdout"
+    let stderr = fp"{xsh_root}/stderr"
+    let make = process.which("make")?
+    let argv = ["make", "--no-print-directory", "host-mirror", "HOST_OS=Linux", "HOST_DOCKER_RUN=false", f"XSH_ROOT={xsh_root}"]
+    let status = process.run(process.command_argv(make, argv, stdout:, stderr:, timeout: 30s))?
+    let errors = stderr.read_text()?
+    let refused = "is not XSH_ROOT's" in errors
+    assert refused != accepted, errors
+    assert ! status.ok, errors
+  }
+}
+
 test test_host_xsh_builds_the_xsh_test_image_with_buildkit_as_the_seed_fetch_does [fs, process, error] { |ctx|
   let xsh_root = test.temp_dir(ctx, name: "host-xsh-image")?
   fp"{xsh_root}/Dockerfile.test".write("FROM alpine\n")
