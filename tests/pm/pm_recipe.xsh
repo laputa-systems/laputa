@@ -418,6 +418,29 @@ export proc build(dest: Path) [fs, error] {{}}
   dir
 }
 
+test test_recipe_empty_filetree_override_wins_and_invalid_variant_exports_fail [fs, env, error] { |ctx|
+  let declaration = """export let filetree_x86_64 = []
+"""
+  let dir = write_default_recipe(ctx, declaration)?
+  let path_value = fp"{dir}/PKGBUILD.xsh"
+  let original = path_value.read_text()?.replace(
+    "export let filetree = []",
+    with: r"""export let filetree = [{path: p"usr/share/common", kind: "file"}]""",
+  )
+  path_value.write(original)?
+
+  let x86 = recipe.load_package_for_target(dir, types.X86_64LinuxMusl)?
+  let arm = recipe.load_package_for_target(dir, types.Aarch64LinuxMusl)?
+  assert x86.filetree == []
+  assert [entry.path.display() for entry in arm.filetree] == ["usr/share/common"]
+
+  path_value.write(original.replace(declaration, with: "export let filetree_x86_64 = 3\n"))?
+  match recipe.load_package_for_target(dir, types.Aarch64LinuxMusl) {
+    Ok(_) => test.fail("inactive target filetree export with an invalid type was accepted")
+    Err(problem) => assert "filetree_x86_64" in problem.message
+  }
+}
+
 test test_recipe_infers_identity_and_neutral_source_defaults [fs, env, error] { |ctx|
   let dir = write_default_recipe(ctx, "")?
   let pkg = recipe.load_package_for_target(dir, types.X86_64LinuxMusl)?
@@ -443,6 +466,21 @@ test test_recipe_reports_redundant_defaults_and_preserves_overrides [fs, env, er
   assert pkg.name == "override"
   assert pkg.rel == "2"
   assert recipe.redundant_defaults(dir)?.len() == 1
+}
+
+test test_recipe_rejects_overlapping_neutral_and_target_checksums [fs, env, error] { |ctx|
+  let dir = write_default_recipe(ctx, "")?
+  let path_value = fp"{dir}/PKGBUILD.xsh"
+  let original = path_value.read_text()?
+  path_value.write(original.replace(
+    r"""checksums: [{sha256: "SKIP"}]""",
+    with: r"""checksums: [{sha256: "SKIP"}, {arch: "x86_64", sha256: "SKIP"}]""",
+  ))?
+
+  match recipe.load_package_for_target(dir, types.Aarch64LinuxMusl) {
+    Ok(_) => test.fail("a source with overlapping neutral and target checksums was accepted")
+    Err(problem) => assert "needs exactly one x86_64 or all checksum" in problem.message
+  }
 }
 
 test test_recipe_reports_neutral_source_defaults_and_rejects_present_invalid_types [fs, env, error] { |ctx|
