@@ -1,6 +1,9 @@
 ##! XSH PM entrypoint for explicit typed package planning and execution.
 #!/usr/bin/env -S XSH_MODULE_PATH=.:/usr/lib/pm /bin/xsh
+# xsh: selected-cli
 use pm.cli as pm_cli
+use pm.repo_build_command as repo_build_cmd
+use pm.repo_plan_command as repo_plan_cmd
 use pm.types
 
 const PM_HELP = """usage: pm COMMAND [OPTIONS]
@@ -147,7 +150,7 @@ cli main repo plan(output: Path, repo = "", all = false, roots: List[Str] = [], 
     target: {form: "--target TARGET"},
   },
 } {
-  pm_cli.pm_cli_repo_plan({repo, all, roots, without, target, output})
+  repo_plan_cmd.pm_repo_plan_command({repo, all, roots, without, target, output})
 }
 
 cli main repo show(input: Path) with {
@@ -170,7 +173,7 @@ cli main repo build(input: Path, store: Path, jobs = cpu.count(), logs = "") wit
     logs: {form: "--logs DIR"},
   },
 } {
-  pm_cli.pm_cli_repo_build({input, store, jobs, logs: fp"{logs}"})
+  repo_build_cmd.pm_repo_build_command({input, store, jobs, logs: fp"{logs}"})
 }
 
 cli main repo build_node(input: Path, repo: Path, store: Path, node: Str) with {
