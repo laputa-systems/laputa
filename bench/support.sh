@@ -200,7 +200,7 @@ case $mode in
         store_abs=$(realpath "$store")
         docker_args+=(--mount "type=bind,src=$store_abs,dst=/artifacts,readonly")
       fi
-      docker_args+=(--workdir /repo --env XSH_PM_OFFLINE=1 --env XSH_MODULE_PATH=/repo:/modules/core "$image" /seed/xsh /repo/pm.xsh --)
+      docker_args+=(--workdir /repo --env XSH_PM_OFFLINE=1 --env XSH_HOST=/seed/xsh --env XSH_MODULE_PATH=/repo:/modules/core "$image" /seed/xsh /repo/pm.xsh --)
       if [[ $name == world-plan ]]; then
         expected_inventory=$root/bench/catalog-x86_64-musl.txt
       else
