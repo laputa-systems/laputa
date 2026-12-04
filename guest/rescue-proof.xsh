@@ -1,4 +1,5 @@
 #!/bin/xsh
+use system.rescue
 
 proc expected_status() -> Result[Int] {
   for token in p"/proc/cmdline".read_text()?.words() {
@@ -22,17 +23,29 @@ proc network_free() -> Result[Bool] {
   true
 }
 
+pure class_text(class: rescue.RescueClass) -> Str {
+  match class {
+    rescue.RescueClean => "clean"
+    rescue.RescueRepaired => "repaired"
+    rescue.RescueUnrecoverable => "unrecoverable"
+    rescue.RescueFailed => "failed"
+  }
+}
+
 proc run_proof() {
   let expected = expected_status()?
   guard mounted_read_only("/") else { fail "rescue root is not read-only" }
   guard network_free() else { fail "rescue guest has a network device" }
   p"/dev/console".write("LAPUTA_RESCUE_ISOLATED read-only root, no network\n")
   wait until p"/dev/vdb".exists() within 30s every 100ms
-  let status = process.run(process.command_argv(p"/usr/bin/e2fsck", ["e2fsck", "-f", "-p", "/dev/vdb"]))?
+  let argv = rescue.rescue_repair_argv(p"/usr/bin/e2fsck", p"/dev/vdb", rescue.RescueUnmounted)?
+  let status = process.run(process.command_argv(argv[0], argv))?
   let code = status.shell_code()?
   p"/dev/console".write(f"LAPUTA_RESCUE_RESULT {code}\n")
   guard code == expected else { fail f"expected e2fsck status {expected}, got {code}" }
-  if code == 0 or code == 1 or code == 2 {
+  let class = rescue.rescue_classify(code, rescue.RescueUnmounted)?
+  p"/dev/console".write(f"LAPUTA_RESCUE_CLASS {class_text(class)}\n")
+  if class == rescue.RescueClean or class == rescue.RescueRepaired {
     p"/run/repaired".mkdir()
     linux.mount(b"/dev/vdb", p"/run/repaired", fstype: "ext4", options: ["ro"])
     let actual = hash.sha256(p"/run/repaired/payload")?.hex()

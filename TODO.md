@@ -96,15 +96,6 @@ and its remaining limits.
 - **Effort:** L
 - **Design:** [Shared upstream rust-fontconfig](docs/rfc/LAP-52-rust-fontconfig.md)
 
-### LAP-81 · P3 · The rescue decision module has no production caller
-
-- **Area:** System
-- **Where:** `system/rescue.xsh:21,27,48` (`rescue_repair_argv`, `rescue_classify`, `rescue_plan`), `tests/system/rescue.xsh`, `tests/integration/fixtures/rescue-drill.xsh`, `guest/rescue-proof.xsh`
-- **Problem:** `system.rescue` is imported only by its unit test and the rescue-drill fixture. The fixture's header says it runs through the same `system.rescue` contract the production decision uses, but no production module imports it and `guest/rescue-proof.xsh` does not use it, so the tested decision is not the one a rescued system runs. `RescueUnmounted` and `RescueReadOnly` are constructed only in tests.
-- **Recommendation:** Either route the production rescue path through `system.rescue` and keep the drill, or delete the module and its tests and describe the actual rescue path. Decide which path is production first.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
 ### LAP-82 · P3 · Installer QEMU harnesses re-derive machine, CPU and kernel command line
 
 - **Area:** System
