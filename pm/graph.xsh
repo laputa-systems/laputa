@@ -75,6 +75,16 @@ pure direct_dependencies(name: Str, dependency_edges: List[types.DependencyEdge]
   util.pm_sorted_unique_names([edge.to for edge in dependency_edges if edge.from == name])
 }
 
+pure closure_dependencies(
+  dependency_edges: List[types.DependencyEdge],
+  kinds: List[types.DependencyKind],
+) -> Map[List[Str]] {
+  {
+    bucket.key: util.pm_sorted_unique_names([edge.to for edge in bucket.items])
+    for bucket in selected_edges(dependency_edges, kinds) |> group-by .from
+  }
+}
+
 pure index_in_path(trail: List[Str], name: Str) -> Int {
   var index = 0
 
@@ -133,12 +143,10 @@ pure find_cycle(selected_names: List[Str], dependency_edges: List[types.Dependen
 proc closure_from_edges(
   catalog: types.PackageCatalog,
   roots: List[Str],
-  kinds: List[types.DependencyKind],
-  dependency_edges: List[types.DependencyEdge],
+  dependencies: Map[List[Str]],
 ) [error] -> Result[List[Str]] {
   let local_names = {pkg.name: true for pkg in catalog.packages}
   let remote_names = {name: true for name in catalog.remote_names}
-  let kind_edges = selected_edges(dependency_edges, kinds)
   var pending = util.pm_sorted_unique_names(roots)
   var included: Map[Bool] = {}
   var index = 0
@@ -153,7 +161,7 @@ proc closure_from_edges(
     if ! (included.get(name) ?? false) {
       included[name] = true
 
-      for dependency in direct_dependencies(name, kind_edges) {
+      for dependency in dependencies.get(name) ?? [] {
         if ! (included.get(dependency) ?? false) {
           pending += [dependency]
         }
@@ -207,7 +215,8 @@ export proc closure(
   roots: List[Str],
   kinds: List[types.DependencyKind],
 ) [error] -> Result[List[Str], Error] {
-  closure_from_edges(catalog, roots, kinds, edges(catalog, policy.aarch64_docker())?)?
+  let dependencies = closure_dependencies(edges(catalog, policy.aarch64_docker())?, kinds)
+  closure_from_edges(catalog, roots, dependencies)?
 }
 
 ## Produces dependency-first lexical topological levels. Bootstrap seed edges are externally
@@ -284,7 +293,8 @@ export proc build_closure(
   roots: List[Str],
   value: types.BuildPolicy,
 ) [error] -> Result[List[Str], Error] {
-  closure_from_edges(catalog, roots, build_closure_kinds(), edges(catalog, value)?)?
+  let dependencies = closure_dependencies(edges(catalog, value)?, build_closure_kinds())
+  closure_from_edges(catalog, roots, dependencies)?
 }
 
 ## Returns, in name order, every local package whose `build_closure` contains none of
@@ -303,10 +313,10 @@ export proc packages_buildable_without(
     }
   }
 
-  let dependency_edges = edges(catalog, value)?
+  let dependencies = closure_dependencies(edges(catalog, value)?, build_closure_kinds())
   let selected: List[Str] = collect {
     for pkg in catalog.packages {
-      let package_closure = closure_from_edges(catalog, [pkg.name], build_closure_kinds(), dependency_edges)?
+      let package_closure = closure_from_edges(catalog, [pkg.name], dependencies)?
 
       yield pkg.name when [name for name in package_closure if name in excluded].is_empty()
     }
