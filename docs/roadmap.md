@@ -5,7 +5,7 @@ This is the single plan for this repository: all current and future work, and th
 ## Status
 
 - active: LAP-51 desktop, Tracks C, D and F; Venus needs dma-buf and recovery qualification.
-- Last integrated revision: `300a59cd635f0570972d353f401380f7fc9ab08e`; whole-integration green status is not established by the recorded zlib qualification.
+- Last integrated revision: `a38e98cf958ef8404eaecd29a24a41c435793a02` (stabilization checkpoint, with XSH `ac80e1354`); the stabilization commits ran their owning gates, not a whole-integration suite. The earlier `300a59cd` zlib qualification likewise does not establish whole-integration green status.
 - Parked: Ghostty's libxkbcommon and OpenGL qualification until Ghostty returns to scope; zlib-rs promotion until LAP-92 and missing ABI are resolved.
 - Next slice: Track F's Tinyland `linux-dmabuf` import, then measure against the software path.
 - aarch64 guest and macOS runs are deferred pending the appropriate environment and scope.
@@ -1207,11 +1207,9 @@ and the topic documents linked in each track.
 
 ## Later
 
-- LAP-89 and LAP-80: correct readiness dependency and xinit authorization boundaries.
 - LAP-91: bound musl regular-expression compilation stack use.
 - LAP-86: resolve Asterinas netlink attribute compatibility.
 - LAP-20: retire gnu-stubs when a source-built Rust toolchain is viable.
-- LAP-90: make wireless dependencies profile-selected.
-- LAP-81, LAP-82 and LAP-83: resolve rescue ownership and duplicated host configuration.
-- LAP-85: make Gluon consumer parity fail closed.
+- LAP-82: route the installer harnesses through `system/qemu.xsh`; needs the installer proof at current package keys.
+- LAP-83: derive the guest self-hosting build flags from the seed module.
 - LAP-16: hardware and wireless enablement remain outside scope.
