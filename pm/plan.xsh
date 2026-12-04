@@ -50,7 +50,7 @@ export proc artifact_key_for(
     f"recipe\t{pm_digest.digest_canonical_field(recipe_sha256)}",
   ]
 
-  for dependency in (dependencies |> sort-by(dependency_key)) {
+  for dependency in dependencies {
     continue unless graph.edge_orders_builds(dependency.kind)
     lines += [
       f"dependency\t{types.dependency_kind_text(dependency.kind)}\t{pm_digest.digest_canonical_field(dependency.name)}\t{pm_digest.digest_canonical_field(dependency.artifact_key)}",
@@ -63,7 +63,7 @@ export proc artifact_key_for(
 proc proof_key_for(package_id: Str, artifact_key: Str, proof_sha256: Str, dependencies: List[types.PlanDependency]) -> Result[Str] {
   let proof_dependencies = [
     f"dependency\t{pm_digest.digest_canonical_field(dependency.name)}\t{pm_digest.digest_canonical_field(dependency.artifact_key)}"
-    for dependency in dependencies |> sort-by(dependency_key)
+    for dependency in dependencies
     if dependency.kind == .Proof
   ]
   pm_digest.digest_sorted_lines(
@@ -342,7 +342,7 @@ export proc resolve(
           recipe_sha256,
           dependencies,
         )?
-        let local_proof_key = proof_key_for(package_id, local_artifact_key, proof_sha256, dependencies)?
+        let proof_key = proof_key_for(package_id, local_artifact_key, proof_sha256, dependencies)?
         let changed_dependencies = built_dependency_names(name, outgoing.get(name) ?? [], selected, actions)?
         let artifact_key = local_artifact_key
         var action: types.PlanAction = types.plan_action_build("new package")
@@ -368,7 +368,7 @@ export proc resolve(
               f"local release is above remote {util.version_id(candidate.ver, candidate.rel)}"
             }
             action = types.plan_action_build(reason)
-          } else if remote_is_exact(candidate, recipe_sha256, proof_sha256, local_artifact_key, local_proof_key) {
+          } else if remote_is_exact(candidate, recipe_sha256, proof_sha256, local_artifact_key, proof_key) {
             action = types.plan_action_reuse_remote("exact remote artifact")
             remote = candidate.retrieval
           } else if ! changed_dependencies.is_empty() {
@@ -380,7 +380,6 @@ export proc resolve(
           }
         }
 
-        let proof_key = proof_key_for(package_id, artifact_key, proof_sha256, dependencies)?
         let node = {
           name: pkg.name,
           ver: pkg.ver,
