@@ -482,6 +482,13 @@ processes or containers before retrying. The verification binaries' hashes and
 XSH HEAD are recorded, but their source freshness is not established by the
 seed check.
 
+
+### Post-stabilization seed baseline, 2026-12-04
+
+The measured x86_64 seed uses format `laputa-xsh-seed-1` and records XSH `ae9c0c31f4c6bb02a31f8cc1cf58c8aaac578176` with `xsh_dirty=false`. Product SHA-256 values are `5486eae1cbb5d703e8ec7e3770f1aee4b77adb842f5f6b5f62968027c2021054` for `xsh` (47.2 MiB), `1cd6a835cf624f53573a52cc608b02df881adac0d600e2f3e0b73ba015fee9c9` for `xshi` (563.3 KiB), `0c6a1fe47a772187d8c5ba9a21ec28f63f5ea51a5a8de6d67cc8a1ad45bb21ea` for `xsht` (56.4 MiB), and `8fe8ab74c4e4d38a33930d45408088c77d7052cd5f2959907ac80a362b0632fb` for `core.tar.xz` (977.9 KiB). The seed was built offline in the pinned package-tools image `sha256:ade6252b60b0b339cf47a2386cfcee2016952c9dc7a2aa249b8043fef751ace3`; all manifest hashes and the seed smoke output were verified.
+
+After the seed-dependent `xsh` artifact and current baselayout proof cache were built outside the measured window, the warm two-artifact rebuild reused both artifacts and started zero builds in every round. Five rounds took 260, 270, 250, 250 and 240 ms, a 250 ms median with a 30 ms range at 10 ms clock resolution. Host-wide readiness passed before and after; the workload-level busy flag was zero. Laputa was `2c1a87600d9ce4a924f30156e4f39e72afa47bb5`; XSH HEAD was the docs-descendant `5a0d1758fb01591a831698f5a8ff3d5cd88872c6`, while admission explicitly matched the seed to XSH `ae9c0c31f4c6bb02a31f8cc1cf58c8aaac578176`. The verification executables were the seed `xsh` and `xsht` above. This is a combined XSH/Laputa measurement, not a fixed-Laputa XSH comparison.
+
 `tree-memory` runs an offline baselayout package plan in the package-tools
 image pinned by digest in `seed/images.lock`. It extracts the hashed
 seed core archive inside the container and requires a plan containing
