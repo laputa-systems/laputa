@@ -169,6 +169,21 @@ proc plan_json_from_dto(value: BuildPlanDto) -> Result[types.BuildPlan] {
 ## Atomically writes a validated BuildPlan through its JSON DTO, never through internal tag unions.
 export proc write_plan(path_value: Path, value: types.BuildPlan) [fs, error] -> Result[Unit, Error] {
   build_plan.validate(value)
+  write_validated_plan(path_value, value)
+}
+
+## Validates once, atomically writes the BuildPlan, and returns its summary after the write succeeds.
+export proc write_plan_and_render(
+  path_value: Path,
+  value: types.BuildPlan,
+  colors: Bool,
+) [fs, error] -> Result[Str, Error] {
+  let summary = build_plan.render(value, colors)?
+  write_validated_plan(path_value, value)
+  summary
+}
+
+proc write_validated_plan(path_value: Path, value: types.BuildPlan) [fs, error] -> Result[Unit, Error] {
   path_value.parent.mkdir()
   let dto = plan_json_write_dto(value)
   path_value.write_atomic(json.encode(dto)? + "\n")

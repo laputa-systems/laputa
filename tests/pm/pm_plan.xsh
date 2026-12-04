@@ -617,7 +617,8 @@ test test_build_plan_json_round_trip_and_detects_corruption [fs, env, error] { |
   let path_value = fp"{test.temp_dir(ctx, name: "plan-json-out")?}/basic-aarch64.json"
   let repeat_path = fp"{test.temp_dir(ctx, name: "plan-json-repeat")?}/basic-aarch64.json"
   plan_json.write_plan(path_value, value)
-  plan_json.write_plan(repeat_path, value)
+  let summary = plan_json.write_plan_and_render(repeat_path, value, colors: false)?
+  assert summary == plan.render(value, colors: false)?
   assert plan_json.read(path_value)? == value
 
   let original = path_value.read_text()?
@@ -636,6 +637,26 @@ test test_build_plan_json_round_trip_and_detects_corruption [fs, env, error] { |
     Ok(_) => test.fail("corrupt plan digest unexpectedly loaded")
     Err(problem) => assert "digest does not match" in problem.message
   }
+}
+
+test test_write_and_render_plan_preserves_validation_and_write_errors [fs, env, error] { |ctx|
+  let value = resolve_plan(plan_catalog(ctx, "plan-write-render")?, ["app"], empty_remote_snapshot())?
+  let path_value = fp"{test.temp_dir(ctx, name: "plan-write-render-out")?}/plan.json"
+  plan_json.write_plan(path_value, value)
+  let original = path_value.read_text()?
+  let invalid = {...value, plan_sha256: "wrong"}
+  let bad_digest = types.PmError.PackageContract("build plan digest does not match its canonical inputs")
+  assert plan_json.write_plan(path_value, invalid) == Err(bad_digest)
+  assert plan.render(invalid, colors: false) == Err(bad_digest)
+  assert plan_json.write_plan_and_render(path_value, invalid, colors: false) == Err(bad_digest)
+  assert path_value.read_text()? == original
+
+  let directory = test.temp_dir(ctx, name: "plan-write-render-destination")?
+  let sentinel = fp"{directory}/existing"
+  sentinel.write("original")
+  assert plan_json.write_plan_and_render(directory, invalid, colors: false) == Err(bad_digest)
+  test.error_kind(plan_json.write_plan_and_render(directory, value, colors: false), "fs-write")
+  assert sentinel.read_text()? == "original"
 }
 
 test test_build_plan_json_rejects_partial_remote_archive_coordinates [fs, env, error] { |ctx|

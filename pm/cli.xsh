@@ -194,8 +194,7 @@ export proc pm_cli_repo_plan(args: PmRepoPlanArgs) [fs, net, process, env, time,
     all,
   )?
 
-  pm_plan_json.write_plan(args.output, value)
-  print (pm_plan.render(value, false)?)
+  print (pm_plan_json.write_plan_and_render(args.output, value, colors: false)?)
 }
 
 ## Execute the typed repo show command.
