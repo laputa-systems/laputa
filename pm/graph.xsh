@@ -224,25 +224,18 @@ export proc topological_levels(
     for edge in dependency_edges
     if edge_orders_execution(edge.kind) and (selected_map.get(edge.from) ?? false) and (selected_map.get(edge.to) ?? false)
   ]
-  var unresolved: Map[Int] = {}
-  var emitted: Map[Bool] = {}
-  for name in selected_names {
-    unresolved[name] = 0
-  }
+  let dependents = {entry.key: entry.items for entry in local_edges |> group-by .to}
+  var unresolved = {name: 0 for name in selected_names}
 
   for edge in local_edges {
-    unresolved[edge.from] = (unresolved.get(edge.from) ?? 0) + 1
+    unresolved[edge.from] += 1
   }
 
+  var ready = [name for name in selected_names if unresolved.get(name)? == 0]
   var emitted_count = 0
 
   let levels: List[List[Str]] = collect {
     while emitted_count < selected_names.len() {
-      var ready = [
-        name
-        for name in selected_names
-        if ! (emitted.get(name) ?? false) and (unresolved.get(name) ?? 0) == 0
-      ]
       if ready.is_empty() {
         let cycle = find_cycle(selected_names, local_edges)
         let rendered = if ! cycle.is_empty() { cycle.join(" -> ") } else { selected_names.join(", ") }
@@ -250,17 +243,18 @@ export proc topological_levels(
       }
 
       yield ready
-
-      for name in ready {
-        emitted[name] = true
-        emitted_count += 1
-
-        for edge in local_edges {
-          if edge.to == name {
-            unresolved[edge.from] = (unresolved.get(edge.from) ?? 0) - 1
+      emitted_count += ready.len()
+      let next = collect {
+        for name in ready {
+          for edge in dependents.get(name) ?? [] {
+            let remaining = unresolved.get(edge.from)? - 1
+            unresolved[edge.from] = remaining
+            yield edge.from when remaining == 0
           }
         }
       }
+
+      ready = next |> sort
     }
   }
 
