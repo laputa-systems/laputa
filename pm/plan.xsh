@@ -77,19 +77,19 @@ proc proof_key_for(package_id: Str, artifact_key: Str, proof_sha256: Str, depend
   )?
 }
 
-proc absolute_recipe_package(value: types.PackageCatalog, pkg: types.Package) [fs, error] -> Result[types.Package] {
-  let dir = if pkg.dir.starts_with(p"/") { pkg.dir } else { fp"{value.root}/{pkg.dir}" }
+proc absolute_recipe_package(repo_root: Path, pkg: types.Package) [fs, error] -> Result[types.Package] {
+  let dir = if pkg.dir.starts_with(p"/") { pkg.dir } else { fp"{repo_root}/{pkg.dir}" }
   {...pkg, dir}
 }
 
-proc durable_recipe_dir(value: types.PackageCatalog, pkg: types.Package) -> Result[Path] {
-  let durable = if pkg.dir.starts_with(p"/") { pkg.dir.relative_to(value.root) } else { pkg.dir }
+proc durable_recipe_dir(repo_root: Path, pkg: types.Package) -> Result[Path] {
+  let durable = if pkg.dir.starts_with(p"/") { pkg.dir.relative_to(repo_root) } else { pkg.dir }
   util.ensure_relative_path(durable, "plan recipe directory")?
 }
 
 proc recipe_build_inputs(value: types.PackageCatalog, target: types.Target) -> Result[Map[Str]] {
   {
-    pkg.name: pm_fingerprint.package_build_input(value.root, absolute_recipe_package(value, pkg)?, target)?
+    pkg.name: pm_fingerprint.package_build_input(value.root, absolute_recipe_package(value.root, pkg)?, target)?
     for pkg in value.packages
   }
 }
@@ -329,8 +329,8 @@ export proc resolve(
     for names in levels {
       for name in names {
         let pkg = packages.get(name)?
-        let source_pkg = absolute_recipe_package(value, pkg)?
-        let recipe_dir = durable_recipe_dir(value, pkg)?
+        let source_pkg = absolute_recipe_package(value.root, pkg)?
+        let recipe_dir = durable_recipe_dir(value.root, pkg)?
         let package_id = util.package_id(pkg.name, pkg.ver, pkg.rel)
         let dependencies = dependency_nodes(name, outgoing.get(name) ?? [], selected, keys)?
         let recipe_sha256 = recipe_inputs.get(name)?
