@@ -247,3 +247,35 @@ test test_removing_the_required_repository_is_rejected [error] {
   let value = json.remove(raw_config({})?, ["repository"])?
   assert backup.backup_config_from_json(value) is Err(_)
 }
+
+test test_shipped_scrub_job_reads_data_outside_the_quiesced_backup_window [fs, error] {
+  let backup_value = json.read(p"profiles/qemu-maintained/etc/laputa/timers/jobs.d/backup.json")?
+  let backup_job = timers.timer_job_from_json("backup", backup_value)?
+  let value = json.read(p"profiles/qemu-maintained/etc/laputa/timers/jobs.d/backup-scrub.json")?
+  let job = timers.timer_job_from_json("backup-scrub", value)?
+  assert job.schedule == "calendar"
+  assert job.argv == ["/usr/bin/xsh", "/usr/lib/laputa/backup.xsh", "scrub"]
+  assert job.overlap == "skip"
+  let backup_start = backup_job.hour * 60 + backup_job.minute
+  let scrub_start = job.hour * 60 + job.minute
+  assert scrub_start >= backup_start + backup_job.timeout_ms / MINUTE, "the scrub starts inside the backup window"
+}
+
+test test_scrub_receipt_binds_only_a_successful_read_of_the_current_snapshots [error] {
+  let config = backup.backup_config_from_json(raw_config({})?)?
+  assert backup.backup_scrub_path(config) == p"/mnt/backup/repo/laputa-backup-scrub.json"
+  let ok = backup.backup_scrub_from_json(json.decode(json.encode({format: "laputa-backup-scrub-1", created_wall_ms: BASE, ok: true, snapshot_ids: [ID_A, ID_B], failure: ""})?)?)?
+  assert backup.backup_scrub_bind(ok, [ID_B, ID_A]) is Ok(_)
+  assert backup.backup_scrub_bind(ok, [ID_A, ID_B, ID_C]) is Err(_)
+  assert backup.backup_scrub_bind(ok, [ID_A]) is Err(_)
+  let failed = backup.backup_scrub_from_json(json.decode(json.encode({format: "laputa-backup-scrub-1", created_wall_ms: BASE, ok: false, snapshot_ids: [ID_A, ID_B], failure: "pack data mismatch"})?)?)?
+  assert backup.backup_scrub_bind(failed, [ID_A, ID_B]) is Err(_)
+  for invalid in [
+    {format: "laputa-backup-scrub-1", created_wall_ms: BASE, ok: false, snapshot_ids: [ID_A], failure: ""},
+    {format: "laputa-backup-scrub-1", created_wall_ms: BASE, ok: true, snapshot_ids: [ID_A], failure: "late"},
+    {format: "laputa-backup-receipt-1", created_wall_ms: BASE, ok: true, snapshot_ids: [ID_A], failure: ""},
+    {format: "laputa-backup-scrub-1", created_wall_ms: BASE, ok: true, snapshot_ids: ["short"], failure: ""},
+  ] {
+    assert backup.backup_scrub_from_json(json.decode(json.encode(invalid)?)?) is Err(_)
+  }
+}

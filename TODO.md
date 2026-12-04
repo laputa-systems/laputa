@@ -168,15 +168,6 @@ and its remaining limits.
 - **Fix with:** deduplicate
 - **Effort:** M
 
-### LAP-106 · P3 · Nightly backup receipts never read retained pack data
-
-- **Area:** System
-- **Where:** `system/backup.xsh:544-557` (`rustic check` before `forget --prune`, then the receipt), `:262-280` (receipt builder); `tests/system/backup.xsh`; `tests/integration/restore_drill.py:42-44` (restic 0.18.1 pin); `guest/qemu-maintained-restore.xsh`; `packages/rustic/PKGBUILD.xsh:16`
-- **Problem:** `backup_run` takes `check.ok` from `rustic check`, which validates repository structure, indexes and referenced object membership but does not read pack contents, and it runs that check before `forget --prune`, so packs repacked by retention are never checked at all. A green receipt therefore cannot distinguish a structurally consistent repository from one whose retained pack data is corrupt, and the only full read is the manual restore drill, which builds and restores a fresh repository rather than the long-lived one. rustic_core 0.13.0 supports `check --read-data` and `--read-data-subset` (`all`, `n/m`, percent, size), and the drill already downloads restic 0.18.1 as an independent reader, so no new dependency is needed. Tests cover receipt binding, retention and blank-disk restore, but none corrupts a retained pack.
-- **Recommendation:** Add a scrub separate from the quiesced nightly window: full `rustic check --read-data` for a small repository, or successive `--read-data-subset n/m` runs with coverage recorded so a complete scrub is claimed only after every subset ran against an unchanged repository. Record a distinct scrub receipt instead of folding it into `check.ok`, and fail it when any pack cannot be read. Add a corruption drill: build a disposable repository with several snapshots that share and do not share data, flip a byte in a retained pack without changing its length, then assert `rustic check` passes, `rustic check --read-data` fails, `restic check --read-data` fails and restore fails; also assert a failed scrub cannot publish a successful receipt and that no recovery step prunes the remaining evidence.
-- **Fix with:** none
-- **Effort:** M
-
 ### LAP-107 · P3 · regcomp dereferences a failed allocation instead of returning REG_ESPACE
 
 - **Area:** Security

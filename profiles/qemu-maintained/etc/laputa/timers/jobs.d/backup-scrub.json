@@ -1,0 +1,10 @@
+{
+  "format": "laputa-timer-job-1",
+  "name": "backup-scrub",
+  "schedule": {"kind": "calendar", "hour": 5, "minute": 17},
+  "command": ["/usr/bin/xsh", "/usr/lib/laputa/backup.xsh", "scrub"],
+  "timeout_ms": 3600000,
+  "overlap": "skip",
+  "missed": "coalesce",
+  "retries": {"max": 1, "delay_ms": 600000}
+}
