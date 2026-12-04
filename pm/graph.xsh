@@ -313,14 +313,36 @@ export proc packages_buildable_without(
     }
   }
 
-  let dependencies = closure_dependencies(edges(catalog, value)?, build_closure_kinds())
-  let selected: List[Str] = collect {
-    for pkg in catalog.packages {
-      let package_closure = closure_from_edges(catalog, [pkg.name], dependencies)?
+  let kinds = build_closure_kinds()
+  let dependency_edges = edges(catalog, value)?
+  let build_edges = selected_edges(dependency_edges, kinds)
+  let remote_names = {name: true for name in catalog.remote_names}
+  let missing = [edge.to for edge in build_edges if edge.to not in local_names and edge.to not in remote_names]
 
-      yield pkg.name when [name for name in package_closure if name in excluded].is_empty()
+  if ! missing.is_empty() {
+    let dependencies = closure_dependencies(dependency_edges, kinds)
+    for pkg in catalog.packages {
+      let _ = closure_from_edges(catalog, [pkg.name], dependencies)?
     }
   }
 
-  util.pm_sorted_unique_names(selected)
+  let dependents = {
+    bucket.key: [edge.from for edge in bucket.items]
+    for bucket in build_edges |> group-by .to
+  }
+  var blocked = {name: true for name in excluded}
+  var pending = blocked.keys()
+  var index = 0
+
+  while index < pending.len() {
+    for dependent in dependents.get(pending[index]) ?? [] {
+      if dependent not in blocked {
+        blocked[dependent] = true
+        pending += [dependent]
+      }
+    }
+    index += 1
+  }
+
+  util.pm_sorted_unique_names([pkg.name for pkg in catalog.packages if pkg.name not in blocked])
 }
