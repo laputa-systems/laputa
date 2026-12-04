@@ -211,10 +211,17 @@ type ProofDependenciesModule = module {
   export let proof_deps: List[Str]
 }
 
-proc load_proof_dependencies(dir: Path, name: Str) -> Result[List[Str]] {
+type ModuleInspection = {data: Any, declarations: List[Str]}
+
+proc load_proof_dependencies(dir: Path, name: Str, inspections: Map[Path, ModuleInspection]) -> Result[List[Str]] {
   let declaration = fp"{dir}/proof_deps.xsh"
   return [] unless declaration.exists()
-  let metadata = module.load(declaration)?.require(ProofDependenciesModule).context("package-proof-dependencies", declaration.display())?
+  let checked = if let Ok(snapshot) = inspections.get(declaration) {
+    snapshot.data.require(ProofDependenciesModule)
+  } else {
+    module.load(declaration)?.require(ProofDependenciesModule)
+  }
+  let metadata = checked.context("package-proof-dependencies", declaration.display())?
   let dependencies = metadata.proof_deps
   validate_dependencies(name, "proof_deps", dependencies)
   dependencies
@@ -273,8 +280,11 @@ export proc redundant_defaults(dir: Path) [fs, env, error] -> Result[List[Str], 
   diagnostics
 }
 
-## Loads, decodes, and validates one package recipe into its typed metadata record.
-export proc load_package_for_target(dir: Path, target: types.Target) [fs, env, error] -> Result[types.Package, Error] {
+proc load_target_package(
+  dir: Path,
+  target: types.Target,
+  inspections: Map[Path, ModuleInspection],
+) [fs, env, error] -> Result[types.Package, Error] {
   let arch = types.pm_target_arch(target)
   if arch == "" {
     return Err(types.PmError.PackageContract("recipe target is unsupported"))
@@ -286,7 +296,12 @@ export proc load_package_for_target(dir: Path, target: types.Target) [fs, env, e
     return Err(types.PmError.PackageContract(f"{dir} does not contain PKGBUILD.xsh"))
   }
 
-  let recipe = load_recipe_module(pkgbuild).context("package-load", pkgbuild.display())?
+  let snapshot = inspections.get(pkgbuild)
+  let recipe = if let Ok(inspected) = snapshot {
+    inspected.data.require(RecipeModule).context("package-load", pkgbuild.display()).context("package-load", pkgbuild.display())?
+  } else {
+    load_recipe_module(pkgbuild).context("package-load", pkgbuild.display())?
+  }
   let name = recipe.get("name") ?? pkgbuild.parent.name
   let ver = recipe.ver
   let rel = recipe.get("rel") ?? initial_release
@@ -337,7 +352,8 @@ export proc load_package_for_target(dir: Path, target: types.Target) [fs, env, e
   let filetree = decode_filetree(name, raw_filetree)?
 
   if kind == .Payload {
-    guard recipe.get("build") is Ok(_) else {
+    let has_build_declaration = if let Ok(inspected) = snapshot { "build" in inspected.declarations } else { false }
+    guard has_build_declaration or recipe.get("build") is Ok(_) else {
       return Err(types.PmError.PackageContract(f"{name}: payload package must export build"))
     }
 
@@ -357,7 +373,7 @@ export proc load_package_for_target(dir: Path, target: types.Target) [fs, env, e
     architectures,
     deps,
     runtime_only_deps,
-    proof_deps: load_proof_dependencies(dir, name)?,
+    proof_deps: load_proof_dependencies(dir, name, inspections)?,
     mkdeps_host,
     mkdeps_target,
     upstream_sources,
@@ -365,6 +381,44 @@ export proc load_package_for_target(dir: Path, target: types.Target) [fs, env, e
     nostrip: recipe.get("nostrip") ?? false,
     source_mirror: recipe.get("source_mirror") ?? true,
   }
+}
+
+## Loads, decodes, and validates one package recipe into its typed metadata record.
+export proc load_package_for_target(dir: Path, target: types.Target) [fs, env, error] -> Result[types.Package, Error] {
+  load_target_package(dir, target, {})?
+}
+
+proc inspect_catalog_packages(dirs: List[Path]) -> Result[Map[Path, ModuleInspection]] {
+  let paths: List[Path] = collect {
+    for dir in dirs {
+      let pkgbuild = fp"{dir}/PKGBUILD.xsh"
+      continue unless pkgbuild.exists()?
+      yield pkgbuild
+
+      let proof_deps = fp"{dir}/proof_deps.xsh"
+      yield proof_deps when proof_deps.exists()?
+    }
+  }
+
+  var inspections: Map[Path, ModuleInspection] = {}
+  if let snapshots = module.inspect_batch(paths) {
+    for index, declaration in paths {
+      inspections[declaration] = snapshots[index]
+    }
+  }
+  inspections
+}
+
+## Loads each discovered recipe in directory order and validates typed metadata for target.
+export proc load_catalog_packages(dirs: List[Path], target: types.Target) [fs, env, error] -> Result[List[types.Package], Error] {
+  let inspections = inspect_catalog_packages(dirs) ?? {}
+  let packages: List[types.Package] = collect {
+    for dir in dirs {
+      continue unless fp"{dir}/PKGBUILD.xsh".exists()
+      yield load_target_package(dir, target, inspections)?
+    }
+  }
+  packages
 }
 
 ## Loads a recipe using the ambient target architecture for legacy PM callers.

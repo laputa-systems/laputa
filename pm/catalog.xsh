@@ -68,12 +68,10 @@ export proc load_for_target(root: Path, target: types.Target) [fs, env, error] -
   let arch = types.pm_target_arch(target)
   var excluded: Set[Str] = set.empty()
 
+  let dirs = [entry.path for entry in (fs.children(recipe_root)? |> sort-by .name) if entry.kind == "dir"]
+  let loaded = recipe.load_catalog_packages(dirs, target)?
   let packages: List[types.Package] = collect {
-    for entry in fs.children(recipe_root)? |> sort-by .name {
-      continue unless entry.kind == "dir"
-      continue unless fp"{entry.path}/PKGBUILD.xsh".exists()
-
-      let pkg = recipe.load_package_for_target(entry.path, target)?
+    for pkg in loaded {
 
       if arch not in pkg.architectures {
         excluded = excluded.add(pkg.name)

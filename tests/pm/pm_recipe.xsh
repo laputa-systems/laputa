@@ -403,6 +403,29 @@ test test_catalog_omits_a_package_outside_its_architectures_and_rejects_its_depe
   }
 }
 
+test test_catalog_initializer_can_create_a_later_recipe [fs, env, error] { |ctx|
+  let repo = test.temp_dir(ctx, name: "catalog-initializer-order")?
+  let creator = write_arch_recipe(repo, "a-creator", "[]", "")?
+  let created = write_arch_recipe(repo, "b-created", "[]", "")?
+  let target_recipe = fp"{created}/PKGBUILD.xsh"
+  let pending_recipe = fp"{created}/pending.xsh"
+  target_recipe.rename(to: pending_recipe)?
+  let creator_recipe = fp"{creator}/PKGBUILD.xsh"
+  creator_recipe.write(creator_recipe.read_text()? + f"""
+proc publish_later_recipe() [fs, error] {{
+  p"{pending_recipe}".rename(to: p"{target_recipe}")?
+}}
+
+## Publish the later recipe during initialization.
+export let published = publish_later_recipe()?
+""")?
+
+  let discovered = catalog.load_for_target(repo, types.X86_64LinuxMusl)?
+  assert catalog.package_names(discovered) == ["a-creator", "b-created"]
+  assert target_recipe.exists()?
+  assert ! pending_recipe.exists()?
+}
+
 proc write_default_recipe(ctx: TestContext, declarations: Str) -> Result[Path] {
   let dir = test.temp_dir(ctx, name: "default-payload")?
   let body = f"""export let ver = "1"
