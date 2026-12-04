@@ -183,6 +183,21 @@ export proc write_plan_and_render(
   summary
 }
 
+## Resolves a fresh plan, writes it atomically, and returns its summary after the write succeeds.
+export proc resolve_write_and_render_plan(
+  path_value: Path,
+  value: types.PackageCatalog,
+  snapshot: types.RemoteSnapshot,
+  policy: types.BuildPolicy,
+  roots: List[Str],
+  all: Bool,
+  colors: Bool,
+) [fs, error] -> Result[Str, Error] {
+  let resolved = build_plan.resolve_and_render_plan(value, snapshot, policy, roots, all, colors)?
+  write_validated_plan(path_value, resolved.plan)
+  resolved.summary
+}
+
 proc write_validated_plan(path_value: Path, value: types.BuildPlan) [fs, error] -> Result[Unit, Error] {
   path_value.parent.mkdir()
   let dto = plan_json_write_dto(value)

@@ -11,6 +11,8 @@ use util
 ## Proof edges order execution and enter proof identity, independently of payload keys.
 export const format = "laputa-build-plan-4"
 
+type RenderedPlan = {plan: types.BuildPlan, summary: Str}
+
 pure dependency_key(value: types.PlanDependency) -> Str {
   f"{types.dependency_kind_text(value.kind)}\t{value.name}"
 }
@@ -668,6 +670,23 @@ pure color(text: Str, code: Str, colors: Bool) -> Str {
 ## Renders a concise deterministic human view of a verified plan.
 export proc render(value: types.BuildPlan, colors: Bool) [error] -> Result[Str, Error] {
   validate(value)
+  render_summary(value, colors)
+}
+
+## Resolves and renders a fresh plan, validating the plan once during resolution.
+export proc resolve_and_render_plan(
+  value: types.PackageCatalog,
+  snapshot: types.RemoteSnapshot,
+  policy: types.BuildPolicy,
+  roots: List[Str],
+  all: Bool,
+  colors: Bool,
+) [fs, error] -> Result[RenderedPlan, Error] {
+  let plan = resolve(value, snapshot, policy, roots, all)?
+  {plan, summary: render_summary(plan, colors)}
+}
+
+pure render_summary(value: types.BuildPlan, colors: Bool) -> Str {
   var lines = [
     f"plan {value.plan_sha256}",
     f"target {types.target_text(value.target)}",

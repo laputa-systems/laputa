@@ -1,7 +1,6 @@
 ##! Implementation of the package manager's repo plan command.
 use catalog
 use graph
-use plan as pm_plan
 use plan_json as pm_plan_json
 use policy
 use remote
@@ -80,13 +79,13 @@ export proc pm_repo_plan_command(args: PmRepoPlanCommandArgs) [fs, net, process,
     }
   }
 
-  let value = pm_plan.resolve(
+  print (pm_plan_json.resolve_write_and_render_plan(
+    args.output,
     catalog_value,
     remote_snapshot_for_plan(cache_root, target)?,
     policy_value,
     roots,
     all,
-  )?
-
-  print (pm_plan_json.write_plan_and_render(args.output, value, colors: false)?)
+    colors: false,
+  )?)
 }
