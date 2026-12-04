@@ -235,7 +235,7 @@ proc copied_plan_repository(ctx: TestContext, name: Str) [fs, env, error] -> Res
   let root = test.temp_dir(ctx, name:)?
   let _ = fs.copy_tree(fixture("graph-catalog/packages"), fp"{root}/packages", parents: true, overwrite: true)?
   fp"{root}/pm".mkdir()
-  p"pm/proof.xsh".copy(to: fp"{root}/pm/proof.xsh", overwrite: true)
+  fixture("fingerprint-executor/pm/proof.xsh").copy(to: fp"{root}/pm/proof.xsh", overwrite: true)
   root
 }
 
