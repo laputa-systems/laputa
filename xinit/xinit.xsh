@@ -248,8 +248,12 @@ pure control_permitted(uid: Int, primary_gid: Int, member_gids: List[Int], group
   uid == 0 or primary_gid == group_gid or group_gid in member_gids
 }
 
+proc unprivileged_fixture() -> Result[Bool] {
+  test_mode()? and applet.current_euid() != 0
+}
+
 proc control_group_gid() -> Result[Int] {
-  if test_mode() {
+  if unprivileged_fixture()? {
     let dir = run_dir()?
     return dir.metadata()?.gid
   }
@@ -258,7 +262,7 @@ proc control_group_gid() -> Result[Int] {
 }
 
 proc control_owner_uid() -> Result[Int] {
-  return applet.current_euid() when test_mode()
+  return applet.current_euid() when unprivileged_fixture()?
 
   0
 }
@@ -266,7 +270,7 @@ proc control_owner_uid() -> Result[Int] {
 proc control_sender_permitted(uid: Int) -> Result[Bool] {
   return true when uid == 0
 
-  return applet.current_euid() == uid when test_mode()
+  return applet.current_euid() == uid when unprivileged_fixture()?
 
   let account = user.by_uid(uid)?
   control_permitted(uid, account.gid, user.groups(account.name)?, control_group_gid()?)

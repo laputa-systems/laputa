@@ -154,7 +154,9 @@ a nonmember must fail to queue. A member's queued restart must also succeed
 when the paused scanner's FIFO is full. Member stop/start, scanner TERM cleanup, and a
 second scanner generation using the retained run directory must also pass.
 The fixture checks FIFO ownership and cleanup, and checks the accepted request's
-kernel uid. Gated test flags remain inert without the test opt-in. The container
+kernel uid. Gated test flags remain inert without the test opt-in. A third
+generation runs the root scanner with `XINIT_TEST_ALLOW_NON_PID1=1` and must keep
+the same root:`xinit-admin` wake FIFO, member acceptance and nonmember refusal. The container
 has no network, a read-only root, and only the CHOWN, SETUID, and SETGID
 capabilities needed for its disposable account fixtures. `--scanner PATH` runs
 the same oracle against an explicit candidate for negative qualification.

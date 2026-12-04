@@ -116,7 +116,11 @@ oneshot remains a running logical unit until stopped. Signatures are in
 
 `XINIT_TEST_ALLOW_NON_PID1=1` is the only non-PID1 test opt-in. It enables test
 controls only when the process is not PID 1. Actual PID 1 ignores every test
-control, even when that opt-in is set. No environment variable installs XSH's
+control, even when that opt-in is set. Control-plane authorization is always
+root:`xinit-admin` for a process running as root, including the non-PID1
+production scanner, whatever the opt-in says. Only an unprivileged fixture
+process with the opt-in owns its control plane by its own euid and the run
+directory's group, because it cannot create root-owned directories. No environment variable installs XSH's
 native Unix or Linux fake providers.
 
 The remaining explicitly controlled fields are:
