@@ -114,7 +114,7 @@ pure x86_vdso_cflags() -> List[Str] {
 }
 
 pure x86_vdso_base(cc: Path) -> List[Str] {
-  let with_flags = [cc.display(), "-target", "x86_64-linux-gnu", "-Wno-unused-command-line-argument"].extend(
+  let with_flags = [cc.display(), "-target", "x86_64-linux", "-Wno-unused-command-line-argument"].extend(
     x86_vdso_cflags(),
   )
 
@@ -302,7 +302,7 @@ proc build_x86_vdso(cc: Path) {
 proc generate_x86_bounds_header(cc: Path) {
   p".xsh-kbuild/generated".mkdir()
   let asm_out = p".xsh-kbuild/generated/bounds.s"
-  let base = [cc.display(), "-target", "x86_64-linux-gnu", "-Wno-unused-command-line-argument", "-S"]
+  let base = [cc.display(), "-target", "x86_64-linux", "-Wno-unused-command-line-argument", "-S"]
   let with_flags = base.extend(x86_kbuild_cflags())
   let with_includes = with_flags.extend(x86_kbuild_includes())
 
@@ -325,7 +325,7 @@ proc generate_x86_asm_offsets_header(cc: Path) {
   p".xsh-kbuild".mkdir()
   p".xsh-kbuild/generated".mkdir()
   let asm_out = p".xsh-kbuild/generated/asm-offsets.s"
-  let base = [cc.display(), "-target", "x86_64-linux-gnu", "-Wno-unused-command-line-argument", "-S"]
+  let base = [cc.display(), "-target", "x86_64-linux", "-Wno-unused-command-line-argument", "-S"]
   let with_flags = base.extend(x86_kbuild_cflags())
   let with_includes = with_flags.extend(x86_kbuild_includes())
 
@@ -348,7 +348,7 @@ proc generate_x86_kvm_asm_offsets_header(cc: Path) {
   p".xsh-kbuild".mkdir()
   p".xsh-kbuild/generated".mkdir()
   let asm_out = p".xsh-kbuild/generated/kvm-asm-offsets.s"
-  let base = [cc.display(), "-target", "x86_64-linux-gnu", "-Wno-unused-command-line-argument", "-S"]
+  let base = [cc.display(), "-target", "x86_64-linux", "-Wno-unused-command-line-argument", "-S"]
   let with_flags = base.extend(x86_kbuild_cflags())
   let with_includes = [@with_flags, @x86_kbuild_includes(), "-I./arch/x86/kvm"]
 
@@ -370,7 +370,7 @@ proc generate_x86_kvm_asm_offsets_header(cc: Path) {
 proc generate_x86_rq_offsets_header(cc: Path) {
   p".xsh-kbuild/generated".mkdir()
   let asm_out = p".xsh-kbuild/generated/rq-offsets.s"
-  let base = [cc.display(), "-target", "x86_64-linux-gnu", "-Wno-unused-command-line-argument", "-S"]
+  let base = [cc.display(), "-target", "x86_64-linux", "-Wno-unused-command-line-argument", "-S"]
   let with_flags = base.extend(x86_kbuild_cflags())
   let with_includes = with_flags.extend(x86_kbuild_includes())
 
@@ -531,7 +531,7 @@ proc build_x86_realmode_payload(cc: Path) {
   let realmode_cflags = [
     cc.display(),
     "-target",
-    "x86_64-linux-gnu",
+    "x86_64-linux",
     "-std=gnu11",
     "-fms-extensions",
     "-m16",
@@ -747,7 +747,7 @@ export proc build_x86_64_scratch(cc: Path, srcarch: Str, ver: Str) [fs, process,
     plan,
     cc,
     srcarch,
-    "x86_64-linux-gnu",
+    "x86_64-linux",
     x86_kbuild_cflags(),
     x86_kbuild_includes(),
   )?

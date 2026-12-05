@@ -242,30 +242,16 @@ impl BuildTarget {
             TargetType::Executable => String::new(),
             TargetType::SharedLibrary
             | TargetType::SharedModule
-            | TargetType::StaticLibrary => {
-                if cfg!(target_os = "windows") {
-                    String::new()
-                } else {
-                    "lib".to_string()
-                }
-            }
+            | TargetType::StaticLibrary => "lib".to_string(),
             _ => String::new(),
         })
     }
 
     pub fn file_suffix(&self) -> String {
         self.name_suffix.clone().unwrap_or_else(|| match self.target_type {
-            TargetType::Executable => {
-                if cfg!(target_os = "windows") {
-                    "exe".to_string()
-                } else {
-                    String::new()
-                }
-            }
+            TargetType::Executable => String::new(),
             TargetType::SharedLibrary | TargetType::SharedModule => {
-                if cfg!(target_os = "windows") {
-                    "dll".to_string()
-                } else if cfg!(target_os = "macos") {
+                if cfg!(target_os = "macos") {
                     "dylib".to_string()
                 } else {
                     "so".to_string()

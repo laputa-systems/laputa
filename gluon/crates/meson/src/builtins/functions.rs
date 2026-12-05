@@ -983,34 +983,13 @@ fn compute_output_name(
 ) -> String {
     let prefix = name_prefix.unwrap_or_else(|| match target_type {
         TargetType::Executable => "",
-        TargetType::SharedLibrary | TargetType::SharedModule => {
-            if cfg!(target_os = "windows") {
-                ""
-            } else {
-                "lib"
-            }
-        }
-        TargetType::StaticLibrary => {
-            if cfg!(target_os = "windows") {
-                ""
-            } else {
-                "lib"
-            }
-        }
+        TargetType::SharedLibrary | TargetType::SharedModule | TargetType::StaticLibrary => "lib",
         _ => "",
     });
     let suffix = name_suffix.unwrap_or_else(|| match target_type {
-        TargetType::Executable => {
-            if cfg!(target_os = "windows") {
-                "exe"
-            } else {
-                ""
-            }
-        }
+        TargetType::Executable => "",
         TargetType::SharedLibrary | TargetType::SharedModule => {
-            if cfg!(target_os = "windows") {
-                "dll"
-            } else if cfg!(target_os = "macos") {
+            if cfg!(target_os = "macos") {
                 "dylib"
             } else {
                 "so"
@@ -1023,7 +1002,7 @@ fn compute_output_name(
         return format!("{}{}", prefix, name);
     }
     match target_type {
-        TargetType::SharedLibrary | TargetType::SharedModule if !cfg!(target_os = "windows") => {
+        TargetType::SharedLibrary | TargetType::SharedModule => {
             if cfg!(target_os = "macos") {
                 match soversion {
                     Some(version) => format!("{}{}.{}.{}", prefix, name, version, suffix),
@@ -3819,7 +3798,6 @@ fn builtin_import(_vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
         "i18n",
         "gnome",
         "pkgconfig",
-        "windows",
         "cmake",
         "qt4",
         "qt5",
