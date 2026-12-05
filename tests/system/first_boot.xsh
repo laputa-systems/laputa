@@ -295,7 +295,7 @@ test test_repo_keys_are_exact_distinct_and_bounded [fs, error] { |ctx|
   reject(ctx, "repo-short", repo_key_document([short]))
   let key = snapshot_key("signing-key")?
   reject(ctx, "repo-duplicate", repo_key_document([key, key]))
-  let keys = [snapshot_key("signing-key")?, snapshot_key("next-key")?, snapshot_key("wrong-key")?, snapshot_key("legacy-key")?]
+  let keys = [snapshot_key("signing-key")?, snapshot_key("next-key")?, snapshot_key("wrong-key")?, b"fedcba9876543210fedcba9876543210"]
   let root = prepare(ctx, name: "repo-limit")?
   first_boot.apply(root, repo_key_document(keys))
   assert fp"{root}/etc/laputa/repo-snapshot-keys".read_bytes()?.len() == 128
