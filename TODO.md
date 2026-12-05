@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 114
+Next: 117
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -185,6 +185,33 @@ and its remaining limits.
 - **Recommendation:** Review finalized upstream fixes together in the next libc maintenance batch. Verify defined overflow handling in a bounded child process, ordinary floating-point output, positional precision, and wide pointer output on both architectures. Reprioritize the overflow if a maintained-profile consumer makes it reachable.
 - **Fix with:** none
 - **Effort:** M
+
+### LAP-114 · P3 · A scrub that fails before its handled block leaves an earlier successful receipt standing
+
+- **Area:** System, backup
+- **Where:** system/backup.xsh `backup_scrub` (password, rustic and `snapshots-before-scrub` checks run before the block that replaces the receipt) and `backup_scrub_bind`; docs/BACKUP.md scrub section
+- **Problem:** `backup_scrub` lists the snapshots and writes its start log with `?` before the handled block that writes an `ok: false` receipt. A failure there (repository unreachable, missing password file, missing rustic) exits nonzero and leaves the previous `ok: true` receipt in place. `backup_scrub_bind` accepts any `ok` receipt whose snapshot IDs match the current listing, so when the repository returns unchanged, Monday's success still binds after Tuesday's failed attempt. docs/BACKUP.md says a failed verification replaces the receipt so an earlier success cannot stand. Source-read at 38956fe4, not executed. The timer records the nonzero exit, and no production caller of `backup_scrub_bind` was found, so no restore path is known to be affected.
+- **Recommendation:** Once the configuration is valid and the receipt directory is writable, publish a durable attempt-in-progress receipt before the first repository operation, and replace it with the success receipt only after the full read and the snapshot-set comparison pass. Keep the atomic replace and fsync. Extend the corruption drill: after a successful scrub, fail the first snapshot listing, remove the password file, kill the process mid-read and fail the receipt write; in each case the earlier success must not bind, and an unwritable receipt store must be reported as such, not as a verified failure.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-115 · P3 · Backup retries can run into the scrub window; only calendar spacing separates them
+
+- **Area:** System, backup, timers
+- **Where:** profiles/qemu-maintained/etc/laputa/timers/jobs.d/backup.json and backup-scrub.json; system/backup.xsh entry points; `test_shipped_scrub_job_reads_data_outside_the_quiesced_backup_window`
+- **Problem:** The backup starts at 03:47 UTC with a 60 minute timeout and two retries 5 minutes apart, so it can run until about 06:57. The scrub starts at 05:17. `overlap: "skip"` is per job, and missed-run coalescing and manual runs also ignore the calendar. The test proves only that the scrub starts after one backup attempt's timeout. rustic tolerates concurrent readers and writers through delayed pack deletion, so this is not a known corruption path; the cost is a scrub that reads a repository mid-backup, fails its own unchanged-snapshot check or reports transient errors, and a documented separation that nothing enforces.
+- **Recommendation:** Take one `fs.lock()` on a per-repository lock file in the `run`, `scrub` and `init` entry points and hold it across the repository operation, including the child process. Give the scrub a declared bound: wait up to it, then exit with an explicit busy outcome that the receipt and log record. No new scheduler or lock tool. Test with a backup retry still active when the scrub is due: the scrub waits or reports busy, succeeds after release, and a cancelled holder releases the lock without leaving a child that outlives it. Keep the corruption drill passing.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-116 · P3 · musl 1.2.6 nftw can leak a directory descriptor when the callback stops the walk
+
+- **Area:** Packages, musl
+- **Where:** packages/musl/PKGBUILD.xsh (1.2.6, seven local patches, none touching src/misc/nftw.c)
+- **Problem:** A report on the musl list (2026-12-03, confirmed 2026-12-04) shows `nftw()` returning without closing the directory it opened when the callback returns nonzero; the ancestor-cycle path returns early the same way. The packaged source has that pattern. No direct `nftw` caller was found in the distribution's own sources; third-party packages were not searched, and no upstream fix or CVE exists yet. Unverified on the packaged libc.
+- **Recommendation:** Watch for the upstream fix and carry it as a checksum-bound patch when it lands. Add a bounded regression against the packaged libc on both architectures: in a child with a low descriptor limit, stop a walk through a nonzero callback repeatedly and require the callback's value back and an unchanged descriptor count; add a cycle fixture if the second path is confirmed.
+- **Fix with:** none
+- **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
