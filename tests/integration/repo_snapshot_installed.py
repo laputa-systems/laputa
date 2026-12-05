@@ -1,9 +1,7 @@
-# /// script
-# dependencies = ["PyNaCl==1.6.2"]
-# ///
 import base64
 import hashlib
 import json
+import os
 import pathlib
 import shutil
 import signal
@@ -11,9 +9,8 @@ import socket
 import subprocess
 import sys
 import time
+import types
 from urllib.request import urlopen
-
-from nacl.signing import SigningKey
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import maintained_guest as guest
@@ -26,6 +23,47 @@ publish_fixture = root / "tests/integration/fixtures/repo-snapshot-publish.xsh"
 OK = "LAPUTA_REPO_INSTALLED_OK"
 FAILED = "LAPUTA_REPO_INSTALLED_FAILED"
 LIFETIME = 30 * 24 * 3600
+
+
+class Interrupted(BaseException):
+    def __init__(self, signum: int) -> None:
+        self.signum = signum
+
+
+def run_owned(
+    argv: list[str | pathlib.Path], *, timeout: float, cwd: pathlib.Path | None = None,
+    input: bytes | None = None, capture_output: bool = False,
+) -> bytes | None:
+    def interrupted(signum: int, frame: types.FrameType | None) -> None:
+        raise Interrupted(signum)
+
+    previous = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGINT, signal.SIGTERM)}
+    child = None
+    received = None
+    try:
+        child = subprocess.Popen(
+            argv, cwd=cwd, start_new_session=True,
+            stdin=subprocess.PIPE if input is not None else None,
+            stdout=subprocess.PIPE if capture_output else None,
+            stderr=subprocess.PIPE if capture_output else None,
+        )
+        stdout, stderr = child.communicate(input=input, timeout=timeout)
+        if child.returncode:
+            raise subprocess.CalledProcessError(child.returncode, argv, stdout, stderr)
+        return stdout
+    except Interrupted as exc:
+        received = exc.signum
+    finally:
+        if child is not None and (received is not None or sys.exc_info()[0] is not None):
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            child.wait()
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    if received is not None:
+        raise Interrupted(received)
 
 
 def free_port():
@@ -59,13 +97,14 @@ def index_rows(version):
 
 
 class Repository:
-    def __init__(self):
+    def __init__(self, signer: pathlib.Path) -> None:
         self.data = work / "mirror-data"
         self.data.mkdir(parents=True)
         self.port = free_port()
         self.url = f"http://127.0.0.1:{self.port}"
-        self.signing_key = SigningKey.generate()
-        self.public = bytes(self.signing_key.verify_key)
+        self.signer = signer
+        self.seed = os.urandom(32)
+        self.public, _ = self.sign(b"")
         self.key_file = work / "repo-snapshot-keys"
         self.key_file.write_bytes(self.public)
         self.process = subprocess.Popen(
@@ -84,6 +123,14 @@ class Repository:
     def stop(self):
         self.process.send_signal(signal.SIGTERM)
         self.process.wait(timeout=30)
+
+    def sign(self, metadata: bytes) -> tuple[bytes, bytes]:
+        result = run_owned(
+            [self.signer], input=self.seed + metadata, capture_output=True, timeout=30,
+        )
+        if result is None or len(result) != 96:
+            raise RuntimeError("fixture signer returned an invalid public key or signature")
+        return result[:32], result[32:]
 
     def put_index(self, version):
         body = work / f"index-{version}.json"
@@ -105,7 +152,10 @@ class Repository:
                 f"expires-at {now - 600 + LIFETIME}\nindex-sha256 {digest}\n")
         metadata = text.encode("utf-8")
         (directory / "snapshot.json").write_bytes(metadata)
-        (directory / "snapshot.sig").write_bytes(self.signing_key.sign(metadata).signature)
+        public, signature = self.sign(metadata)
+        if public != self.public:
+            raise RuntimeError("fixture signer changed the repository identity")
+        (directory / "snapshot.sig").write_bytes(signature)
         return directory
 
     def publish(self, generation, digest):
@@ -149,7 +199,12 @@ def boot(repository, expect, serial):
 def main():
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
-    repository = Repository()
+    target = root / ".work/tmp/repo-snapshot-fixture-signer-target"
+    run_owned(
+        ["cargo", "build", "--locked", "-j", "1", "-p", "repo-snapshot-fixture-signer",
+         "--target-dir", target], cwd=root / "mirror", timeout=900,
+    )
+    repository = Repository(target / "debug/repo-snapshot-fixture-signer")
     try:
         digest_one = repository.put_index("1")
         gen1 = repository.publish(1, digest_one)
@@ -175,4 +230,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Interrupted as exc:
+        print("snapshot fixture interrupted; child processes stopped", file=sys.stderr, flush=True)
+        signal.signal(exc.signum, signal.SIG_DFL)
+        os.kill(os.getpid(), exc.signum)

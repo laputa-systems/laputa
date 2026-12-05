@@ -589,8 +589,8 @@ guest CLI installation. `tests/pm/pm_repo_snapshot.xsh` additionally rejects
 missing, negative, expired, and floor-behind verification clocks without
 changing accepted state.
 
-`uv run --script tests/integration/repo_snapshot_installed.py` uses PyNaCl to sign fresh
-snapshots in memory and runs the same fetch inside the
+`uv run --script tests/integration/repo_snapshot_installed.py` builds a fixture-only
+Graviola signer to sign fresh snapshots and runs the same fetch inside the
 installed maintained image (the image's own `laputa-pm`, `guest/qemu-maintained-repo.xsh`
 selected by the `LAPUTA_REPO_DRILL` kernel token). A real `laputa-mirror` serves
 the repository on the host. The key set comes from a first-boot `repo-key` line
