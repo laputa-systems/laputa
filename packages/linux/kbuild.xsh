@@ -3386,7 +3386,7 @@ proc source_for_object(obj: Path) -> Result[Path] {
 
 pure is_x86_efi_stub(obj: Path, library: Bool, triple: Str) -> Bool {
   let key = path_key(obj)
-  triple == "x86_64-linux" and library and
+  triple == "x86_64-linux-gnu" and library and
     path_key(object_dir(obj)) == "drivers/firmware/efi/libstub" and key.ends_with(".stub.o")
 }
 
@@ -3610,7 +3610,7 @@ proc arch_local_compile_includes(args: List[Str], src: Path, triple: Str) -> Lis
   let dir = path_key(src.parent)
   var out_args = args
 
-  if triple == "x86_64-linux" {
+  if triple == "x86_64-linux-gnu" {
     out_args += ["-I./arch/x86/include/asm/trace"]
   }
 
@@ -3618,7 +3618,7 @@ proc arch_local_compile_includes(args: List[Str], src: Path, triple: Str) -> Lis
     out_args += ["-I./arch/x86/kvm"]
   }
 
-  if triple == "aarch64-linux" and (dir.starts_with("arch/arm64/kvm/hyp/") or dir == "arch/arm64/kvm/hyp" or dir == "arch/arm64/kvm") {
+  if triple == "aarch64-linux-gnu" and (dir.starts_with("arch/arm64/kvm/hyp/") or dir == "arch/arm64/kvm/hyp" or dir == "arch/arm64/kvm") {
     out_args += ["-I./arch/arm64/kvm/hyp/include"]
     out_args += ["-I./arch/arm64/kvm"]
   }
@@ -3650,7 +3650,7 @@ proc arch_local_compile_includes(args: List[Str], src: Path, triple: Str) -> Lis
 
   return out_args when dir != "lib/crypto" and dir != "lib/crc"
 
-  let local_arch = if triple == "x86_64-linux" { "x86" } else { "arm64" }
+  let local_arch = if triple == "x86_64-linux-gnu" { "x86" } else { "arm64" }
   out_args.push(f"-I./{dir}/{local_arch}")
 }
 
@@ -4036,7 +4036,7 @@ pure is_pi_object(obj: Path) -> Bool {
 pure archive_object_cflags_from_extra(cflags: List[Str], extra_flags: List[Str], obj: Path, triple: Str) -> List[Str] {
   let base = cflags.extend(extra_flags)
   if path_key(obj).starts_with("drivers/firmware/efi/libstub/") {
-    return efi_libstub_cflags_x86(base) when triple == "x86_64-linux"
+    return efi_libstub_cflags_x86(base) when triple == "x86_64-linux-gnu"
     return efi_libstub_cflags(base)
   }
 
@@ -4658,7 +4658,7 @@ proc generate_vmlinux_lds(cc: Path, out: Path) [fs, process, error] {
   run (
     $cc
     "-target"
-    "aarch64-linux"
+    "aarch64-linux-gnu"
     "-E"
     "-MMD"
     "-MP"
@@ -4697,7 +4697,7 @@ proc generate_vmlinux_lds_x86(cc: Path, out: Path) [fs, process, error] {
   run (
     $cc
     "-target"
-    "x86_64-linux"
+    "x86_64-linux-gnu"
     "-E"
     "-MMD"
     "-MP"
@@ -4985,7 +4985,7 @@ proc preprocess_x86_boot_lds(cc: Path, source: Path, out: Path, includes: List[S
   let argv = [
     cc.display(),
     "-target",
-    "x86_64-linux",
+    "x86_64-linux-gnu",
     "-Wno-unused-command-line-argument",
     "-D__ASSEMBLY__",
     "-DLINKER_SCRIPT",
@@ -5114,7 +5114,7 @@ proc build_x86_compressed_kernel(cc: Path, unstripped: Path, vmlinux: Path, efi_
   ] {
     let item_cflags = if item.asm { base_cflags.push("-D__ASSEMBLY__") } else { base_cflags }
     let item_defs = if item.asm { ["-D__DISABLE_EXPORTS"] } else { [] }
-    var task = compile_kbuild_task(cc, "x86_64-linux", item_cflags, item_defs, includes, item.source, item.object)
+    var task = compile_kbuild_task(cc, "x86_64-linux-gnu", item_cflags, item_defs, includes, item.source, item.object)
 
     if item.source == p"arch/x86/boot/compressed/piggy.S" {
       task = {...task, inputs: task.inputs.push(kernel_gz)}
@@ -5294,7 +5294,7 @@ proc build_x86_setup_image(cc: Path, jobs_count: Int) {
     # defaults to ASK_VGA, which stops a direct `-kernel` boot at a 30 s
     # video-mode prompt; upstream builds the setup with SVGA_MODE=NORMAL_VGA.
     let item_defs = if item.asm { ["-D__DISABLE_EXPORTS", "-D_SETUP", "-DSVGA_MODE=NORMAL_VGA"] } else { [] }
-    let item_triple = if item.asm { "i386-linux" } else { "x86_64-linux" }
+    let item_triple = if item.asm { "i386-linux-gnu" } else { "x86_64-linux-gnu" }
     let task = compile_kbuild_task(cc, item_triple, item_cflags, item_defs, includes, item.source, item.object)
     tasks += [task]
     objects += [item.object]
@@ -5364,7 +5364,7 @@ export proc build_scratch_x86_final(
 
   let export_task = compile_kbuild_task(
     cc,
-    "x86_64-linux",
+    "x86_64-linux-gnu",
     cflags,
     defs,
     includes,
@@ -5376,7 +5376,7 @@ export proc build_scratch_x86_final(
 
   let version_task = compile_kbuild_task(
     cc,
-    "x86_64-linux",
+    "x86_64-linux-gnu",
     cflags,
     defs,
     includes,
@@ -5395,7 +5395,7 @@ export proc build_scratch_x86_final(
 
     let compile_task = compile_kbuild_task(
       cc,
-      "x86_64-linux",
+      "x86_64-linux-gnu",
       efi_libstub_cflags_x86(cflags),
       defs,
       includes,
@@ -5417,7 +5417,7 @@ export proc build_scratch_x86_final(
 
   for obj in final_support_lib_sources() {
     let src = source_for_object(obj)?
-    let task = compile_kbuild_task(cc, "x86_64-linux", final_support_cflags(cflags, obj), defs, includes, src, obj)
+    let task = compile_kbuild_task(cc, "x86_64-linux-gnu", final_support_cflags(cflags, obj), defs, includes, src, obj)
     tasks += [task]
     support_objs += [obj]
     support_deps += [task.name]
@@ -5427,7 +5427,7 @@ export proc build_scratch_x86_final(
 
   let ubsan_task = compile_kbuild_task(
     cc,
-    "x86_64-linux",
+    "x86_64-linux-gnu",
     cflags.push("-fno-sanitize=undefined"),
     defs,
     includes,
@@ -5754,7 +5754,7 @@ export proc build_scratch_arm64_final(
 
   let export_task = compile_kbuild_task(
     cc,
-    "aarch64-linux",
+    "aarch64-linux-gnu",
     cflags,
     defs,
     includes,
@@ -5766,7 +5766,7 @@ export proc build_scratch_arm64_final(
 
   let version_task = compile_kbuild_task(
     cc,
-    "aarch64-linux",
+    "aarch64-linux-gnu",
     cflags,
     defs,
     includes,
@@ -5785,7 +5785,7 @@ export proc build_scratch_arm64_final(
 
     let compile_task = compile_kbuild_task(
       cc,
-      "aarch64-linux",
+      "aarch64-linux-gnu",
       efi_libstub_cflags(cflags),
       defs,
       includes,
@@ -5807,7 +5807,7 @@ export proc build_scratch_arm64_final(
 
   for obj in final_support_lib_sources() {
     let src = source_for_object(obj)?
-    let task = compile_kbuild_task(cc, "aarch64-linux", final_support_cflags(cflags, obj), defs, includes, src, obj)
+    let task = compile_kbuild_task(cc, "aarch64-linux-gnu", final_support_cflags(cflags, obj), defs, includes, src, obj)
     tasks += [task]
     support_objs += [obj]
     support_deps += [task.name]
@@ -5817,7 +5817,7 @@ export proc build_scratch_arm64_final(
 
   let ubsan_task = compile_kbuild_task(
     cc,
-    "aarch64-linux",
+    "aarch64-linux-gnu",
     cflags.push("-fno-sanitize=undefined"),
     defs,
     includes,
@@ -6129,7 +6129,7 @@ export proc prepare_archive_analysis(plan: KbuildPlan, triple: Str) [fs, env, ti
     p".",
     plan.dirs,
     config,
-    if triple == "x86_64-linux" {
+    if triple == "x86_64-linux-gnu" {
       "x86"
     } else {
       "arm64"

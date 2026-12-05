@@ -10,7 +10,7 @@ error PyramidStopError = Failed
 proc pyramid_plan_archives(plan: kbuild.KbuildPlan, cache: Path) -> Result[kbuild.BuiltinArchivePlan] {
   env ({XSH_LINUX_KBUILD_PLAN_CACHE_DIR: cache.display(), XSH_LINUX_KBUILD_COMPILE_FLAGS_CACHE_DIR: cache.display(),
     XSH_LINUX_KBUILD_TRUST_COMPILE_FLAGS_CACHE: "0"}) {
-    return kbuild.plan_builtin_archives(plan, p"/usr/bin/cc", "x86_64-linux", [], [], [])?
+    return kbuild.plan_builtin_archives(plan, p"/usr/bin/cc", "x86_64-linux-gnu", [], [], [])?
   }
 }
 
