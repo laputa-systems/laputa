@@ -47,6 +47,7 @@ Host-tool setup, the full target reference, and cleanup are in
 | Layout, ownership, identities, image boundaries | [Core infrastructure](docs/CORE-INFRASTRUCTURE.md) |
 | Recipes, source inputs, plans, store, roots, publication | [Package manager](docs/PM.md) |
 | Typed Makefile-style build graphs | [Make task graphs](docs/MAKE.md) |
+| Meson and Ninja build commands (vendored gluon, Laputa harness) | [Development](docs/DEVELOPMENT.md#meson-and-ninja-build-commands) |
 | Vision, scope, priorities, acceptance milestones | [Roadmap](docs/roadmap.md) |
 | Open work | [Laputa TODO](TODO.md), [joint-review TODOs in XSH](https://github.com/laputa-systems/xsh/blob/master/TODO.md) |
 | Focused tests and wider verification | [Testing](docs/TESTING.md) |

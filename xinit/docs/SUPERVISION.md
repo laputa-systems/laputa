@@ -53,7 +53,8 @@ pending -> starting -> running -> dead -> running ...
 - `pending`: not yet started; the first start waits for the dependency gate.
 - `starting`: spawned, waiting for a `readiness: "notify"` byte or for a
   `ready()` hook to answer true; the hook is evaluated once per scanner pass.
-- `running`: up (and ready, unless a notify timeout promoted it).
+- `running`: up (and ready, unless a readiness timeout promoted it; a promoted
+  unit does not satisfy a dependent's `need`).
 - `dead`: the child exited and a backoff respawn is scheduled. Callers see
   `dead` so they can tell a unit awaiting respawn from one that is up.
 - `finishing`: the service's `finish()` hook is running after its child

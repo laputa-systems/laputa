@@ -65,6 +65,9 @@ def compose_rescue_root(image):
     proof.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(root / "guest/rescue-proof.xsh", proof)
     proof.chmod(0o755)
+    decision = staging / "usr/lib/laputa/system/rescue.xsh"
+    decision.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(root / "system/rescue.xsh", decision)
     image.unlink(missing_ok=True)
     subprocess.run(["/sbin/mke2fs", "-q", "-F", "-t", "ext4", "-d", str(staging), str(image), "256M"], check=True)
     shutil.rmtree(staging)
@@ -143,8 +146,7 @@ def rescue_case(image, name, expected):
             child.send_signal(signal.SIGKILL)
             child.wait(timeout=60)
     assert "LAPUTA_RESCUE_ISOLATED" in text
-    classified = run_xsh(str(fixture), "--", "classify", str(expected)).strip()
-    assert classified == name, (classified, name)
+    assert f"LAPUTA_RESCUE_CLASS {name}\n" in text, f"guest did not classify the volume as {name}"
     after = host_check(disk)
     if name == "clean":
         assert before == 0 and after == 0, (before, after)

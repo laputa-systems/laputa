@@ -141,8 +141,9 @@ It boots the maintained kernel three times with `system.rescue.rescue_plan`'s dr
 the read-only root image, one detached 32-MiB ext4 fixture, and no network device.
 The guest checks that its root is read-only and that no network device exists before
 it runs `e2fsck -f -p`. Status 0 (clean), 1 (a superblock free-block count made wrong, now
-restored on disk) and 8 (zeroed superblock magic, left unchanged) are classified through
-`rescue_classify`, and the clean and repaired payloads must hash to the value below. Set
+restored on disk) and 8 (zeroed superblock magic, left unchanged) are classified in the
+guest through `system.rescue`'s `rescue_repair_argv` and `rescue_classify`, which the
+proof copies into the rescue root, and the clean and repaired payloads must hash to the value below. Set
 `LAPUTA_ARTIFACT_STORE` to the artifact `sha256` directory when it is not under the
 checkout's `.out`. The fixtures are synthetic.
 

@@ -10,6 +10,10 @@ export const BACKUP_CONFIG_PATH = p"/etc/laputa/backup.json"
 export const BACKUP_RUN_DIR = p"/run/laputa-backup"
 ## The receipt file name stored beside a repository.
 export const BACKUP_RECEIPT_NAME = "laputa-backup-receipt.json"
+## Format tag for data scrub receipts.
+export const BACKUP_SCRUB_FORMAT = "laputa-backup-scrub-1"
+## File name of the data scrub receipt, beside the backup receipt.
+export const BACKUP_SCRUB_RECEIPT_NAME = "laputa-backup-scrub.json"
 ## Maximum backup source paths.
 export const BACKUP_MAX_SOURCES = 16
 ## Maximum hook argv length.
@@ -24,9 +28,10 @@ export const BACKUP_DEFAULT_HOOK_TIMEOUT_MS = 60000
 export const BACKUP_RUSTIC = "/usr/bin/rustic"
 
 const BACKUP_SNAPSHOT_ID_RE = rx"^[0-9a-f]{64}$"
-const BACKUP_USAGE = """usage: backup [run|init] [--config PATH] [--help]
+const BACKUP_USAGE = """usage: backup [run|scrub|init] [--config PATH] [--help]
 
 run   quiesce, back up, check the repository, prune to retention, write a receipt
+scrub read every retained pack, write a scrub receipt that records the outcome
 init  initialize the configured repository (operator key ceremony is separate)
 """
 
@@ -59,6 +64,9 @@ export type BackupReceipt = {
   kept_snapshot_ids: List[Str],
   check: BackupCheck,
 }
+
+## The outcome of one full read of every retained pack. A successful scrub covers exactly the listed snapshots.
+export type BackupScrub = {format: Str, created_wall_ms: Int, ok: Bool, snapshot_ids: List[Str], failure: Str}
 
 type BackupOptions = {action: Str, config: Str, help: Bool}
 
@@ -327,6 +335,48 @@ export pure backup_receipt_from_json(value: Any) -> Result[BackupReceipt, Error]
   })
 }
 
+## The scrub receipt path for a configuration: beside its backup receipt.
+export pure backup_scrub_path(config: BackupConfig) -> Path {
+  fp"{fp"{config.receipt}".parent()}/{BACKUP_SCRUB_RECEIPT_NAME}"
+}
+
+## Validate and decode one scrub receipt.
+export pure backup_scrub_from_json(value: Any) -> Result[BackupScrub, Error] {
+  let format = json.get(value, ["format"], "").require(Str)?
+  guard format == BACKUP_SCRUB_FORMAT else {
+    return Err(error.failure(f"scrub receipt format must be {BACKUP_SCRUB_FORMAT}"))
+  }
+  let created_wall_ms = json.get(value, ["created_wall_ms"], 0).require(Int)?
+  guard created_wall_ms > 0 else {
+    return Err(error.failure("scrub receipt created_wall_ms must be positive"))
+  }
+  let ok = json.get(value, ["ok"], false).require(Bool)?
+  let snapshot_ids = json.get(value, ["snapshot_ids"], []).require(List[Str])?
+  for id in snapshot_ids {
+    guard backup_snapshot_id_ok(id) else {
+      return Err(error.failure("scrub receipt snapshot_ids holds an invalid id"))
+    }
+  }
+  let failure = json.get(value, ["failure"], "").require(Str)?
+  guard ok == (failure == "") else {
+    return Err(error.failure("scrub receipt must record a failure exactly when it did not succeed"))
+  }
+  Ok({format, created_wall_ms, ok, snapshot_ids, failure})
+}
+
+## Accept a scrub only as complete coverage of the snapshots a repository lists now.
+export pure backup_scrub_bind(scrub: BackupScrub, available: List[Str]) -> Result[Unit, Error] {
+  guard scrub.ok else {
+    return Err(error.failure(f"the last scrub failed: {scrub.failure}"))
+  }
+  let scrubbed = scrub.snapshot_ids |> sort
+  let listed = available |> sort
+  guard scrubbed == listed else {
+    return Err(error.failure("the repository changed after the last scrub; its data is unchecked"))
+  }
+  Ok()
+}
+
 ## Bind a receipt to the snapshots a repository lists.
 export pure backup_receipt_bind(receipt: BackupReceipt, available: List[Str]) -> Result[Unit, Error] {
   guard receipt.format == BACKUP_RECEIPT_FORMAT else {
@@ -382,7 +432,7 @@ pure backup_options(argv: List[Str]) -> Result[BackupOptions, Str] {
       continue
     }
     return Err(f"unknown option {word}") when word.starts_with("-")
-    guard ! saw_action and word in ["run", "init"] else {
+    guard ! saw_action and word in ["run", "scrub", "init"] else {
       return Err(f"unexpected argument {word}")
     }
     options.action = word
@@ -511,6 +561,51 @@ proc backup_write_receipt(config: BackupConfig, receipt: BackupReceipt) {
   fs.fsync(file.parent())
 }
 
+proc backup_write_scrub(config: BackupConfig, scrub: BackupScrub) {
+  let file = backup_scrub_path(config)
+  file.parent().mkdir()
+  let body = json.encode(scrub)? + "\n"
+  atomically replace file as next {
+    next.write(body, mode: 0o600)
+    fs.fsync(next)
+  }
+  fs.fsync(file.parent())
+}
+
+proc backup_scrub(config: BackupConfig) [fs, process, time, io, error] {
+  let job = e"LAPUTA_TIMER_NAME" ?? ""
+  guard fp"{config.password_file}".exists() else {
+    return Err(error.failure(f"backup password file is missing: {config.password_file}"))
+  }
+  guard fp"{config.rustic}".exists() else {
+    return Err(error.failure(f"rustic is missing: {config.rustic}"))
+  }
+  let before = backup_list_snapshots(config, "snapshots-before-scrub")?
+  backup_log(f"event=scrub-start job={job} repository={config.repository} snapshots={before.len()}")
+  let outcome = try {
+    let _ = backup_rustic(config, ["check", "--read-data"], "scrub")?
+    let after = backup_list_snapshots(config, "snapshots-after-scrub")?
+    let listed_after = after |> sort
+    let listed_before = before |> sort
+    guard listed_after == listed_before else {
+      fail "the repository changed during the scrub"
+    }
+  }
+  match outcome {
+    Ok(_) => {
+      backup_write_scrub(config, {format: BACKUP_SCRUB_FORMAT, created_wall_ms: time.now(), ok: true, snapshot_ids: before, failure: ""})
+      backup_log(f"event=scrub-finish job={job} outcome=ok snapshots={before.len()}")?
+      Ok()
+    }
+    Err(problem) => {
+      let failure = if problem.message == "" { "scrub failed" } else { problem.message }
+      backup_write_scrub(config, {format: BACKUP_SCRUB_FORMAT, created_wall_ms: time.now(), ok: false, snapshot_ids: before, failure})
+      backup_log(f"event=scrub-finish job={job} outcome=failed")?
+      Err(problem)
+    }
+  }
+}
+
 proc backup_init(config: BackupConfig) {
   let repository = fp"{config.repository}"
   let marker = fp"{repository}/config"
@@ -590,6 +685,7 @@ export proc backup_main(...argv: List[Str]) [fs, process, time, io, env, error] 
   let config = backup_read_config(parsed)?
   match parsed.action {
     "run" => backup_run(config),
+    "scrub" => backup_scrub(config),
     "init" => backup_init(config),
     else => Err(error.failure(f"unknown backup action {parsed.action}")),
   }

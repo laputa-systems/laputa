@@ -6,28 +6,6 @@ use util
 const initial_release = "1"
 const neutral_source_architecture = "all"
 
-type PackageMetadata = {
-  name: Str,
-  ver: Str,
-  rel: Str,
-  architectures: List[Str],
-  deps: List[Str],
-  runtime_only_deps: List[Str],
-  mkdeps_host: List[Str],
-  mkdeps_target: List[Str],
-  upstream_sources: List[Record],
-  filetree: List[Record],
-  filetree_aarch64: List[Record],
-  has_filetree_aarch64: Bool,
-  filetree_x86_64: List[Record],
-  has_filetree_x86_64: Bool,
-  has_build: Bool,
-  package_kind: Str,
-  has_package_kind: Bool,
-  nostrip: Bool,
-  source_mirror: Bool,
-}
-
 proc package_contract_error(pkg: Str, message: Str) [error] {
   return Err(types.PmError.PackageContract(f"{pkg}: {message}"))
 }
@@ -81,20 +59,6 @@ proc validate_dependencies(name: Str, label: Str, dependencies: List[Str]) {
     }
 
     seen = seen.add(dependency)
-  }
-}
-
-proc validate_runtime_only_dependencies(name: Str, metadata: PackageMetadata) {
-  validate_dependencies(name, "runtime_only_deps", metadata.runtime_only_deps)
-  let build_dependencies = [@metadata.deps, @metadata.mkdeps_host, @metadata.mkdeps_target]
-
-  for dependency in metadata.runtime_only_deps {
-    if dependency in build_dependencies {
-      return package_contract_error(
-        name,
-        f"runtime_only_deps entry {dependency} is also a build dependency; a package the build uses belongs in deps",
-      )
-    }
   }
 }
 
@@ -170,17 +134,11 @@ proc decode_upstream_source(name: Str, raw: Record) -> Result[types.UpstreamSour
     }
   }
 
+  let has_neutral_checksum = neutral_source_architecture in checksum_seen
   for target_arch in ["aarch64", "x86_64"] {
-    continue unless target_arch in architectures or "all" in architectures
-    var applicable_checksums = 0
-
-    for checksum in checksums {
-      if checksum.arch == target_arch or checksum.arch == "all" {
-        applicable_checksums += 1
-      }
-    }
-
-    if applicable_checksums != 1 {
+    continue unless target_arch in architectures or neutral_source_architecture in architectures
+    let has_target_checksum = target_arch in checksum_seen
+    if has_target_checksum == has_neutral_checksum {
       return Err(
         types.PmError.PackageContract(
           f"{name}: upstream source {source} needs exactly one {target_arch} or all checksum",
@@ -192,43 +150,35 @@ proc decode_upstream_source(name: Str, raw: Record) -> Result[types.UpstreamSour
   {source, kind, architectures, checksums}
 }
 
-proc decode_filetree_entry(name: Str, raw: Record) -> Result[types.FileTreeEntry] {
-  let path_value: Path = raw.get("path")?.require()?
-  let raw_kind: Str = raw.get("kind")?.require()?
-  let kind = types.parse_file_kind(raw_kind)?
-  let normalized = path_value.normalize()
-  let raw_path = path_value.display()
-
-  if raw_path == "" or normalized == "" or normalized == "." {
-    return Err(types.PmError.PackageContract(f"{name}: filetree path must be nonempty"))
-  }
-
-  if raw_path != normalized.display() or raw_path.starts_with("/") or raw_path == ".." or raw_path.starts_with("../") or "/../" in raw_path {
-    return Err(types.PmError.PackageContract(f"{name}: filetree path {raw_path} must be normalized and relative"))
-  }
-
-  {path: normalized, kind}
-}
-
 proc decode_upstream_sources(name: Str, raw_sources: List[Record]) -> Result[List[types.UpstreamSource]] {
-  var sources: List[types.UpstreamSource] = [decode_upstream_source(name, raw_source)? for raw_source in raw_sources]
-  sources
+  [decode_upstream_source(name, raw_source)? for raw_source in raw_sources]
 }
 
 proc decode_filetree(name: Str, raw_entries: List[Record]) -> Result[List[types.FileTreeEntry]] {
   var seen: Set[Str] = set.empty()
 
   let entries: List[types.FileTreeEntry] = collect {
-    for raw_entry in raw_entries {
-      let entry = decode_filetree_entry(name, raw_entry)?
-      let path_text = entry.path.display()
+    for raw in raw_entries {
+      let path_value: Path = raw.get("path")?.require()?
+      let raw_kind: Str = raw.get("kind")?.require()?
+      let kind = types.parse_file_kind(raw_kind)?
+      let normalized = path_value.normalize()
+      let raw_path = path_value.display()
 
-      if path_text in seen {
-        return Err(types.PmError.PackageContract(f"{name}: filetree repeats {path_text}"))
+      if raw_path == "" or normalized == "" or normalized == "." {
+        return Err(types.PmError.PackageContract(f"{name}: filetree path must be nonempty"))
       }
 
-      seen = seen.add(path_text)
-      yield entry
+      if path_value != normalized or raw_path.starts_with("/") or raw_path == ".." or raw_path.starts_with("../") or "/../" in raw_path {
+        return Err(types.PmError.PackageContract(f"{name}: filetree path {raw_path} must be normalized and relative"))
+      }
+
+      if raw_path in seen {
+        return Err(types.PmError.PackageContract(f"{name}: filetree repeats {raw_path}"))
+      }
+
+      seen = seen.add(raw_path)
+      yield {path: normalized, kind}
     }
   }
 
@@ -278,63 +228,8 @@ proc load_recipe_module(pkgbuild: Path) -> Result[RecipeModule] {
   module.load(pkgbuild)?.require(RecipeModule).context("package-load", pkgbuild.display())?
 }
 
-pure select_filetree(metadata: PackageMetadata, arch: Str) -> List[Record] {
-  if arch == "aarch64" and metadata.has_filetree_aarch64 {
-    return metadata.filetree_aarch64
-  }
-
-  return metadata.filetree_x86_64 when arch == "x86_64" and metadata.has_filetree_x86_64
-
-  metadata.filetree
-}
-
 proc is_production_recipe_directory(dir: Path) -> Bool {
   dir.parent.name == "repo"
-}
-
-proc decode_metadata(pkgbuild: Path) -> Result[PackageMetadata] {
-  let recipe = load_recipe_module(pkgbuild)?
-  let has_build = recipe.get("build") is Ok(_)
-  let has_filetree_aarch64 = recipe.get("filetree_aarch64") is Ok(_)
-  let has_filetree_x86_64 = recipe.get("filetree_x86_64") is Ok(_)
-  let has_package_kind = recipe.get("package_kind") is Ok(_)
-  let name = recipe.get("name") ?? pkgbuild.parent.name
-  let ver = recipe.ver
-  let rel = recipe.get("rel") ?? initial_release
-  let deps = recipe.deps
-  let mkdeps_host = recipe.mkdeps_host
-  let upstream_sources = recipe.upstream_sources
-  let filetree = recipe.filetree
-  let mkdeps_target: List[Str] = recipe.get("mkdeps_target") ?? []
-  let architectures = recipe.get("architectures") ?? ["aarch64", "x86_64"]
-  let runtime_only_deps: List[Str] = recipe.get("runtime_only_deps") ?? []
-  let filetree_aarch64: List[Record] = recipe.get("filetree_aarch64") ?? []
-  let filetree_x86_64: List[Record] = recipe.get("filetree_x86_64") ?? []
-  let package_kind = recipe.get("package_kind") ?? ""
-  let nostrip = recipe.get("nostrip") ?? false
-  let source_mirror = recipe.get("source_mirror") ?? true
-
-  {
-    name,
-    ver,
-    rel,
-    architectures,
-    deps,
-    runtime_only_deps,
-    mkdeps_host,
-    mkdeps_target,
-    upstream_sources,
-    filetree,
-    filetree_aarch64,
-    has_filetree_aarch64,
-    filetree_x86_64,
-    has_filetree_x86_64,
-    has_build,
-    package_kind,
-    has_package_kind,
-    nostrip,
-    source_mirror,
-  }
 }
 
 ## Reports explicit recipe declarations that equal the loader's defaults.
@@ -391,8 +286,15 @@ export proc load_package_for_target(dir: Path, target: types.Target) [fs, env, e
     return Err(types.PmError.PackageContract(f"{dir} does not contain PKGBUILD.xsh"))
   }
 
-  let metadata = decode_metadata(pkgbuild).context("package-load", pkgbuild.display())?
-  let {name, ver, rel, mkdeps_target, nostrip, source_mirror, ..} = metadata
+  let recipe = load_recipe_module(pkgbuild).context("package-load", pkgbuild.display())?
+  let name = recipe.get("name") ?? pkgbuild.parent.name
+  let ver = recipe.ver
+  let rel = recipe.get("rel") ?? initial_release
+  let architectures = recipe.get("architectures") ?? ["aarch64", "x86_64"]
+  let deps = recipe.deps
+  let mkdeps_host = recipe.mkdeps_host
+  let mkdeps_target: List[Str] = recipe.get("mkdeps_target") ?? []
+  let runtime_only_deps: List[Str] = recipe.get("runtime_only_deps") ?? []
 
   validate_package_name(name)
 
@@ -401,11 +303,19 @@ export proc load_package_for_target(dir: Path, target: types.Target) [fs, env, e
   }
 
   validate_positive_release(name, rel)
-  validate_package_architectures(name, metadata.architectures)
-  validate_dependencies(name, "deps", metadata.deps)
-  validate_dependencies(name, "mkdeps_host", metadata.mkdeps_host)
+  validate_package_architectures(name, architectures)
+  validate_dependencies(name, "deps", deps)
+  validate_dependencies(name, "mkdeps_host", mkdeps_host)
   validate_dependencies(name, "mkdeps_target", mkdeps_target)
-  validate_runtime_only_dependencies(name, metadata)
+  validate_dependencies(name, "runtime_only_deps", runtime_only_deps)
+
+  for dependency in runtime_only_deps {
+    if dependency in deps or dependency in mkdeps_host or dependency in mkdeps_target {
+      return Err(types.PmError.PackageContract(
+        f"{name}: runtime_only_deps entry {dependency} is also a build dependency; a package the build uses belongs in deps",
+      ))
+    }
+  }
 
   if is_production_recipe_directory(dir) and dir.name != name {
     return Err(
@@ -413,16 +323,21 @@ export proc load_package_for_target(dir: Path, target: types.Target) [fs, env, e
     )
   }
 
-  let kind = if metadata.has_package_kind {
-    types.parse_package_kind(metadata.package_kind)?
+  let kind = if let Ok(value) = recipe.get("package_kind") {
+    types.parse_package_kind(value)?
   } else {
     types.Payload
   }
-  let upstream_sources = decode_upstream_sources(name, metadata.upstream_sources)?
-  let filetree = decode_filetree(name, select_filetree(metadata, arch))?
+  let upstream_sources = decode_upstream_sources(name, recipe.upstream_sources)?
+  let raw_filetree = if arch == "aarch64" {
+    recipe.get("filetree_aarch64") ?? recipe.filetree
+  } else {
+    recipe.get("filetree_x86_64") ?? recipe.filetree
+  }
+  let filetree = decode_filetree(name, raw_filetree)?
 
   if kind == .Payload {
-    guard metadata.has_build else {
+    guard recipe.get("build") is Ok(_) else {
       return Err(types.PmError.PackageContract(f"{name}: payload package must export build"))
     }
 
@@ -439,16 +354,16 @@ export proc load_package_for_target(dir: Path, target: types.Target) [fs, env, e
     ver,
     rel,
     kind,
-    architectures: metadata.architectures,
-    deps: metadata.deps,
-    runtime_only_deps: metadata.runtime_only_deps,
+    architectures,
+    deps,
+    runtime_only_deps,
     proof_deps: load_proof_dependencies(dir, name)?,
-    mkdeps_host: metadata.mkdeps_host,
+    mkdeps_host,
     mkdeps_target,
     upstream_sources,
     filetree,
-    nostrip,
-    source_mirror,
+    nostrip: recipe.get("nostrip") ?? false,
+    source_mirror: recipe.get("source_mirror") ?? true,
   }
 }
 

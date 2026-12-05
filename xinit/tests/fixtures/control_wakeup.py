@@ -59,9 +59,14 @@ export let service = {
         else:
             assert result.returncode == 0 and "queued" in result.stdout, result
 
-    for generation in range(2):
+    for generation in range(3):
+        scanner_env = env
+        if generation == 2:
+            scanner_env = {key: value for key, value in env.items()
+                           if key not in ("XINIT_TEST_FAKE_PIDS", "XINIT_TEST_MAX_EVENTS")}
+            scanner_env["XINIT_TEST_ALLOW_NON_PID1"] = "1"
         with (root / f"scanner-{generation}.log").open("w+") as output:
-            scanner = subprocess.Popen(command + ["scan", "app"], env=env,
+            scanner = subprocess.Popen(command + ["scan", "app"], env=scanner_env,
                                        stdout=output, stderr=subprocess.STDOUT)
             try:
                 first = await_state(scanner, root, lambda state: state["state"] == "running"
@@ -108,7 +113,7 @@ export let service = {
                 output.seek(0)
                 evidence = output.read()
                 assert "uid=1001 verb=restart" in evidence, evidence
-                print(f"PASS generation={generation} root+member restart, nonmember refusal, full wake channel, stop/start, TERM cleanup", flush=True)
+                print(f"PASS generation={generation} opt-in={'XINIT_TEST_ALLOW_NON_PID1' in scanner_env} root+member restart, nonmember refusal, full wake channel, stop/start, TERM cleanup", flush=True)
             finally:
                 if scanner.poll() is None:
                     scanner.send_signal(signal.SIGCONT)

@@ -248,8 +248,12 @@ pure control_permitted(uid: Int, primary_gid: Int, member_gids: List[Int], group
   uid == 0 or primary_gid == group_gid or group_gid in member_gids
 }
 
+proc unprivileged_fixture() -> Result[Bool] {
+  test_mode()? and applet.current_euid() != 0
+}
+
 proc control_group_gid() -> Result[Int] {
-  if test_mode() {
+  if unprivileged_fixture()? {
     let dir = run_dir()?
     return dir.metadata()?.gid
   }
@@ -258,7 +262,7 @@ proc control_group_gid() -> Result[Int] {
 }
 
 proc control_owner_uid() -> Result[Int] {
-  return applet.current_euid() when test_mode()
+  return applet.current_euid() when unprivileged_fixture()?
 
   0
 }
@@ -266,7 +270,7 @@ proc control_owner_uid() -> Result[Int] {
 proc control_sender_permitted(uid: Int) -> Result[Bool] {
   return true when uid == 0
 
-  return applet.current_euid() == uid when test_mode()
+  return applet.current_euid() == uid when unprivileged_fixture()?
 
   let account = user.by_uid(uid)?
   control_permitted(uid, account.gid, user.groups(account.name)?, control_group_gid()?)
@@ -1805,6 +1809,10 @@ proc advance_readiness(unit: ServiceUnit, now: Int) -> Result[ServiceUnit] {
     unix.notify_close(unit.notify_fd)
   }
 
+  if ! ready {
+    eprint --flush f"xinit-readiness-timeout: service={unit.service.name} timeout_ms={unit.service.ready_timeout_ms}"
+  }
+
   let running: ServiceUnit = ServiceUnit(
     service: unit.service,
     desired: unit.desired,
@@ -1831,11 +1839,17 @@ pure unit_state_of(units: List[ServiceUnit], name: Str) -> Str {
   ""
 }
 
+pure need_satisfied(units: List[ServiceUnit], name: Str) -> Bool {
+  for unit in units {
+    return unit.state == "running" and unit.ready when unit.service.name == name
+  }
+
+  true
+}
+
 pure gate_satisfied(units: List[ServiceUnit], service: Service) -> Bool {
   for dep in service.need {
-    let state = unit_state_of(units, dep)
-
-    return false when state != "" and state != "running"
+    return false when ! need_satisfied(units, dep)
   }
 
   for dep in service.uses.extend(service.after) {
@@ -2078,7 +2092,7 @@ proc apply_one(unit: ServiceUnit, name: Str, desired: Str) -> Result[ServiceUnit
       return mark_unit_stopped(unit)?
     }
 
-    return {
+    let stopped: ServiceUnit = ServiceUnit(
       service: unit.service,
       desired: "down",
       state: "stopped",
@@ -2090,7 +2104,10 @@ proc apply_one(unit: ServiceUnit, name: Str, desired: Str) -> Result[ServiceUnit
       current_delay: unit.service.delay_ms,
       started_at: 0,
       notify_fd: -1,
-    }
+    )
+
+    write_status(unit_saved_status(stopped))
+    return stopped
   }
 
   if desired == "reload" {
@@ -2122,7 +2139,7 @@ proc apply_one(unit: ServiceUnit, name: Str, desired: Str) -> Result[ServiceUnit
 
   return unit when unit.state == "running" or unit.state == "starting"
 
-  {
+  let pending: ServiceUnit = ServiceUnit(
     service: unit.service,
     desired: "up",
     state: "pending",
@@ -2134,7 +2151,10 @@ proc apply_one(unit: ServiceUnit, name: Str, desired: Str) -> Result[ServiceUnit
     current_delay: unit.service.delay_ms,
     started_at: 0,
     notify_fd: -1,
-  }
+  )
+
+  write_status(unit_saved_status(pending))
+  pending
 }
 
 proc apply_request(units: List[ServiceUnit], name: Str, desired: Str) -> Result[List[ServiceUnit]] {

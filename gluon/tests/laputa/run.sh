@@ -4,7 +4,8 @@
 # and samu and once with gluon, and compares the installed trees (paths,
 # modes, symlink targets, and the bytes of every non-ELF file). gluon runs with GLUON_SHELL=forbid, so a generated
 # edge that needs a shell fails. A package listed in expected-fail must fail; any
-# other package must match. Usage: run.sh [PACKAGE...]; LAPUTA_SOURCE_CACHE
+# other package must match. A missing source or a failed reference stage fails
+# the run whatever the ledger says, and a run that completes no comparison fails. Usage: run.sh [PACKAGE...]; LAPUTA_SOURCE_CACHE
 # names the source cache when running from a worktree. REF_MESON and REF_NINJA
 # name the reference tools (default meson and samu on PATH); a native gluon
 # meson earlier on PATH is refused.
@@ -38,15 +39,16 @@ run_impl() {
   impl=$1 src=$2 out=$3; shift 3
   if [ "$impl" = ref ]; then m=$REF_MESON n=$REF_NINJA; else m=$MESON n=$NINJA; export GLUON_SHELL=forbid; fi
   b=$out/$impl-build d=$out/$impl-dest
-  ( cd "$out" && timeout 900 "$m" setup --prefix=/usr --libdir=lib "$@" "$b" "$src" ) > "$out/$impl-setup.log" 2>&1 || { echo setup; return; }
-  timeout 3600 "$n" -C "$b" > "$out/$impl-build.log" 2>&1 || { echo build; return; }
-  DESTDIR=$d timeout 900 "$m" install -C "$b" > "$out/$impl-install.log" 2>&1 || { echo install; return; }
+  ( cd "$out" && timeout 900 "$m" setup --prefix=/usr --libdir=lib "$@" "$b" "$src" ) > "$out/$impl-setup.log" 2>&1 || { echo "setup $?"; return; }
+  timeout 3600 "$n" -C "$b" > "$out/$impl-build.log" 2>&1 || { echo "build $?"; return; }
+  DESTDIR=$d timeout 900 "$m" install -C "$b" > "$out/$impl-install.log" 2>&1 || { echo "install $?"; return; }
   tree "$d" > "$out/$impl-tree.txt"
   echo ok
 }
 
-status=0
+status=0 selected=0 compared=0
 for pkg in $packages; do
+  selected=$((selected + 1))
   recipe=$LAPUTA/packages/$pkg/PKGBUILD.xsh
   sha=$(rg -o 'sha256: "[0-9a-f]{64}"' "$recipe" | head -1 | rg -o '[0-9a-f]{64}')
   archive=$SOURCES/sha256/$sha
@@ -56,18 +58,22 @@ for pkg in $packages; do
   tar -xf "$archive" -C "$out/src"
   src=$(fd -t d -d 1 . "$out/src" | head -1); src=${src%/}
   ref=$(run_impl ref "$src" "$out" $opts)
+  if [ "$ref" != ok ]; then
+    echo "FAIL $pkg: reference ${ref% *} failed with status ${ref#* } (see $out/ref-${ref% *}.log)"; status=1; continue
+  fi
   glu=$(run_impl glu "$src" "$out" $opts)
-  if [ "$ref" != ok ]; then verdict="reference $ref failed"
-  elif [ "$glu" != ok ]; then verdict="gluon $glu failed"
+  if [ "$glu" != ok ]; then verdict="gluon ${glu% *} failed with status ${glu#* }"
   elif diff "$out/ref-tree.txt" "$out/glu-tree.txt" > "$out/tree.diff"; then verdict=match
   else verdict="installed trees differ ($(rg -c '^[<>]' "$out/tree.diff") lines)"; fi
+  [ "$glu" = ok ] && compared=$((compared + 1))
   listed=$(rg -c "^$pkg\b" "$LEDGER" 2>/dev/null || echo 0)
   case "$verdict:$listed" in
     match:0) echo "PASS $pkg" ;;
     match:*) echo "UNEXPECTED PASS $pkg (remove it from expected-fail)"; status=1 ;;
-    "reference "*) echo "SKIP $pkg: $verdict (see $out/ref-*.log)" ;;
     *:0) echo "FAIL $pkg: $verdict (see $out)"; status=1 ;;
     *) echo "XFAIL $pkg: $verdict" ;;
   esac
 done
+echo "compared $compared of $selected selected packages"
+[ "$compared" -gt 0 ] || { echo "FAIL no package was compared"; status=1; }
 exit $status

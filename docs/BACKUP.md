@@ -166,6 +166,29 @@ retained set to be no larger than the policy and present in the repository, and
 the named snapshot to be inside that set. Only then does it run
 `rustic restore <snapshot_id> <blank-disk>`.
 
+## Data scrub
+
+The receipt's `check` is `rustic check`: it validates repository structure,
+indexes and blob membership, but reads no pack contents. The data scrub is a
+separate job, `/etc/laputa/timers/jobs.d/backup-scrub.json`, which runs
+`backup.xsh scrub` daily at 05:17 UTC, after the one-hour backup window and
+without quiescing services. It lists the snapshots, runs
+`rustic check --read-data` over every retained pack, lists them again and
+atomically writes `laputa-backup-scrub-1` beside the backup receipt as
+`laputa-backup-scrub.json`:
+
+```json
+{"format": "laputa-backup-scrub-1", "created_wall_ms": 1767225600000, "ok": true, "snapshot_ids": ["..."], "failure": ""}
+```
+
+A failed read, or a snapshot set that changed during the scrub, replaces the
+receipt with `ok: false` and the failure text and exits nonzero, so an earlier
+success cannot stand. A scrub covers only the snapshots it lists: once a backup
+or retention prune changes that set, `backup_scrub_bind` reports the data as
+unchecked until the next scrub. The scrub always reads all data; there is no
+subset mode, so no partial run can claim completeness. It never prunes or
+repairs, so a corrupt pack stays in place for inspection.
+
 ## Failure reporting
 
 The runner never retries by itself. A nonzero exit becomes the timer job's
@@ -177,6 +200,13 @@ cancelled failing backup stops advancing its failure counter.
 
 ## Verification
 
+- `tests/integration/backup_scrub_drill.py` builds a disposable repository in a
+  container with shared and unshared snapshot data, scrubs it, then flips one
+  byte in the pack holding the shared data without changing its length. The
+  structural `rustic check` still passes; `backup.xsh scrub`,
+  `rustic check --read-data` and restic 0.18.1 `check --read-data` fail, the
+  scrub receipt becomes `ok: false`, restoring a snapshot that uses the shared
+  data fails, the unshared snapshot restores, and the corrupt pack remains.
 - `tests/system/backup.xsh` checks the shipped job and configuration, retention
   decisions, receipt decoding and binding, snapshot JSON shapes, path overlap,
   and configuration rejection with the injected values.

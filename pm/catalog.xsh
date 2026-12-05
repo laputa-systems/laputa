@@ -85,12 +85,14 @@ export proc load_for_target(root: Path, target: types.Target) [fs, env, error] -
     }
   }
 
-  for pkg in packages {
-    for dependency in package_dependencies(pkg) {
-      if dependency in excluded {
-        return Err(
-          types.PmError.PackageContract(f"{pkg.name} depends on {dependency}, which does not exist for {arch}"),
-        )
+  if ! excluded.is_empty() {
+    for pkg in packages {
+      for dependency in package_dependencies(pkg) {
+        if dependency in excluded {
+          return Err(
+            types.PmError.PackageContract(f"{pkg.name} depends on {dependency}, which does not exist for {arch}"),
+          )
+        }
       }
     }
   }

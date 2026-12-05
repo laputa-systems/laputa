@@ -66,13 +66,17 @@ root_oracle() {
   jaq -e --slurpfile plan "$plan" '([.artifacts[] | select(.payload) | .artifact_key] | sort) == ([$plan[0].nodes[].artifact_key] | sort) and ([.artifacts[].package_name] | sort) == ["baselayout", "xsh"] and (.entries | length > 0)' "$receipt" >/dev/null
 }
 seed_check() {
-  local manifest=$seed/manifest.json commit dirty pin name expected actual failed=0
+  local manifest=$seed/manifest.json commit dirty pin intended name expected actual failed=0
   if [[ ! -f $manifest ]]; then echo "preflight: missing seed manifest $manifest"; return 1; fi
   commit=$(jaq -er '.xsh_commit | strings' "$manifest") || return 1
   dirty=$(jaq -er '.xsh_dirty | tostring' "$manifest") || return 1
   pin=$(awk -F= '$1 == "XSH_COMMIT" {print $2}' infra/asterinas/inputs.lock)
   if [[ $dirty != false ]] || ! git -C "$xsh_root" merge-base --is-ancestor "$pin" "$commit"; then
     echo "preflight: stale seed commit=$commit dirty=$dirty pin=$pin"; failed=1
+  fi
+  intended=${BENCH_XSH_COMMIT:-$(git -C "$xsh_root" rev-parse HEAD)} || return 1
+  if [[ $commit != "$intended" ]]; then
+    echo "preflight: seed commit=$commit is not the intended candidate $intended"; failed=1
   fi
   for name in "${products[@]}"; do
     expected=$(jaq -er --arg name "$name" '.files[$name] | strings' "$manifest") || { echo "preflight: missing manifest entry $name"; failed=1; continue; }
@@ -186,23 +190,29 @@ case $mode in
       docker image inspect --format 'image id={{.Id}} layers={{json .RootFS.Layers}}' "$image"
     elif [[ $name == world-plan || $name == warm-rebuild || $name == root-compose ]]; then
       seed_abs=$(realpath "$seed")
-      store=${BENCH_STORE:-.out/artifacts/x86_64}
-      store_abs=$(realpath "$store")
       mkdir -p "$run_dir/$name-journey/repo/.out/seed/x86_64" "$run_dir/$name-journey/modules" "$run_dir/$name-journey/output"
       journey=$(realpath "$run_dir/$name-journey")
       for path in "$root"/*; do ln -s "/source/${path##*/}" "$journey/repo/${path##*/}"; done
       tar -xJf "$seed/core.tar.xz" -C "$journey/modules"
-      docker_args=(run --rm --network none --label "laputa.bench=$name" --mount "type=bind,src=$root,dst=/source,readonly" --mount "type=bind,src=$journey/repo,dst=/repo,readonly" --mount "type=bind,src=$seed_abs,dst=/repo/.out/seed/x86_64,readonly" --mount "type=bind,src=$seed_abs,dst=/seed,readonly" --mount "type=bind,src=$store_abs,dst=/artifacts,readonly" --mount "type=bind,src=$journey/modules,dst=/modules,readonly" --mount "type=bind,src=$journey/output,dst=/output" --workdir /repo --env XSH_PM_OFFLINE=1 --env XSH_MODULE_PATH=/repo:/modules/core "$image" /seed/xsh /repo/pm.xsh --)
-      printf 'baselayout\nxsh\n' > "$journey/expected"
-      docker "${docker_args[@]}" repo plan --repo /repo --root baselayout --target x86_64-linux-musl --output /output/closure.json
+      docker_args=(run --rm --network none --label "laputa.bench=$name" --mount "type=bind,src=$root,dst=/source,readonly" --mount "type=bind,src=$journey/repo,dst=/repo,readonly" --mount "type=bind,src=$seed_abs,dst=/repo/.out/seed/x86_64,readonly" --mount "type=bind,src=$seed_abs,dst=/seed,readonly" --mount "type=bind,src=$journey/modules,dst=/modules,readonly" --mount "type=bind,src=$journey/output,dst=/output")
+      if [[ $name != world-plan ]]; then
+        store=${BENCH_STORE:-.out/artifacts/x86_64}
+        store_abs=$(realpath "$store")
+        docker_args+=(--mount "type=bind,src=$store_abs,dst=/artifacts,readonly")
+      fi
+      docker_args+=(--workdir /repo --env XSH_PM_OFFLINE=1 --env XSH_HOST=/seed/xsh --env XSH_MODULE_PATH=/repo:/modules/core "$image" /seed/xsh /repo/pm.xsh --)
+      if [[ $name == world-plan ]]; then
+        expected_inventory=$root/bench/catalog-x86_64-musl.txt
+      else
+        expected_inventory=$journey/expected
+        printf 'baselayout\nxsh\n' > "$expected_inventory"
+        docker "${docker_args[@]}" repo plan --repo /repo --root baselayout --target x86_64-linux-musl --output /output/closure.json
         plan_oracle "$journey/output/closure.json" "$journey/expected" >/dev/null
         while read -r key; do
           dir="$store_abs/v2/sha256/$key"
           expected=$(jaq -er '.payload_sha256' "$dir/artifact.json")
           actual=$(sha256sum "$dir/payload.tar.gz"); [[ ${actual%% *} == "$expected" ]]
         done < <(jaq -r '.nodes[].artifact_key' "$journey/output/closure.json")
-      if [[ $name == world-plan ]]; then
-        for recipe in packages/*/PKGBUILD.xsh; do basename "${recipe%/PKGBUILD.xsh}"; done | sort > "$journey/expected"
       fi
       busy=0; reference=-; samples=()
       for round in 1 2 3 4 5; do
@@ -219,7 +229,7 @@ case $mode in
         (( status == 0 )) || exit "$status"
         samples+=("$((end-start))")
         case $name in
-          world-plan) reference=$(plan_oracle "$journey/output/plan-$round.json" "$journey/expected" "$reference") ;;
+          world-plan) reference=$(plan_oracle "$journey/output/plan-$round.json" "$expected_inventory" "$reference") ;;
           warm-rebuild) build_oracle "$journey/output/closure.json" "$journey/round-$round.log" ;;
           root-compose) root_oracle "$journey/output/closure.json" "$journey/output/root-$round/var/lib/laputa/root.json" ;;
         esac

@@ -206,7 +206,10 @@ invalidate its build.
 
 `gluon/tests/laputa/run.sh` checks gluon against reference Meson and Ninja on
 every Meson package Laputa ships, from the cached upstream sources, by
-comparing installed trees.
+comparing installed trees. A missing source or a failed reference setup, build
+or install fails the run regardless of `expected-fail`, which lists only gluon
+divergences, and a run that compares no package fails.
+`gluon/tests/laputa/controls.sh` checks those rules against stub tools.
 
 ## Local bootstrap
 

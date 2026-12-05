@@ -5,10 +5,11 @@ This is the single plan for this repository: all current and future work, and th
 ## Status
 
 - active: LAP-51 desktop, Tracks C, D and F; Venus needs dma-buf and recovery qualification.
-- Last integrated revision: `300a59cd635f0570972d353f401380f7fc9ab08e`; whole-integration green status is not established by the recorded zlib qualification.
+- Last integrated revision: `2c1a87600d9ce4a924f30156e4f39e72afa47bb5` (post-stabilization benchmark repair); the exact XSH `ae9c0c31f4c6bb02a31f8cc1cf58c8aaac578176` seed and warm-rebuild baseline are recorded in [Testing](TESTING.md#post-stabilization-seed-baseline-2026-12-04). The stabilization commits ran their owning gates, not a whole-integration suite. The earlier `300a59cd` zlib qualification likewise does not establish whole-integration green status.
 - Parked: Ghostty's libxkbcommon and OpenGL qualification until Ghostty returns to scope; zlib-rs promotion until LAP-92 and missing ABI are resolved.
 - Next slice: Track F's Tinyland `linux-dmabuf` import, then measure against the software path.
 - aarch64 guest and macOS runs are deferred pending the appropriate environment and scope.
+- Stabilization checkpoint (2026-12-04): consumer parity fails closed on reference failures (LAP-85); `need` waits for readiness (LAP-89); root control authorization ignores the test opt-in (LAP-80); the rescue guest decides through `system.rescue` (LAP-81); the lifecycle storm oracle runs against the root:`xinit-admin` control plane again and covers provider restarts, stops during backoff and shutdown in backoff (LAP-100); backups have a separate data scrub and corruption drill (LAP-106); Make reads the seed's XSH build constants and checks the mirror toolchain (LAP-83, self-hosting copy open); benchmark admission requires the intended XSH commit, and the benchmark container selects the seed proof runner explicitly. Open: LAP-82 and LAP-104 need a world rebuild at current package keys for their installer and package proofs; LAP-93 needs a VM publication harness with `blkdebug` and guest `dm-log-writes`; LAP-97 needs disorderfs and FUSE tooling on the host; LAP-111 awaits mdevd-rs PR #38, then a pin update and the Tinyland guest proof.
 
 ## Charter
 
@@ -23,6 +24,7 @@ is bounded in [the font contract](FONT-STACK.md).
 | ID | Campaign | Owned files | Prerequisites | Acceptance command |
 |---|---|---|---|---|
 | LAP-51 F | Owned desktop | Tinyland upstream; `packages/mesa-venus/`, `system/`, `guest/` | Venus pilot; upstream Tinyland change first | `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus`, plus recovery and measured comparison; the new dma-buf gate command is not yet defined. |
+| LAP-111 | Owned desktop | mdevd-rs upstream, then `packages/mdevd-rs/` | Coldplug regression and real-kernel proof upstream | `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus` with the repaired mdevd-rs pin. |
 | LAP-92 / LAP-51 C | Owned desktop | zlib-rs fork; `qualification/zlib-rs/`, `packages/zlib-rs/` | Fix four candidate defects and missing ABI before promotion | `xsh qualification/zlib-rs/run.xsh -- x86_64` and aarch64 when available. |
 | LAP-51 D | Owned desktop | Play upstream; shared provider recipes | Qualified shared font baseline | Differential and final-pixel gates in [native census](NATIVE-CENSUS.md#replacement-gates); exact command not yet defined. |
 | R6, R1–R5, R7, R10 | Maintained VM | `system/`, `installer/`, `xinit/`, `pm/`, `tests/` | See track dependencies below | `python3 tests/integration/g2_lifecycle.py --xsh PATH/TO/xsh --bundle target/laputa/qemu-maintained/current`; see [QEMU](QEMU.md) for prerequisites and coverage. |
@@ -1205,11 +1207,9 @@ and the topic documents linked in each track.
 
 ## Later
 
-- LAP-89 and LAP-80: correct readiness dependency and xinit authorization boundaries.
 - LAP-91: bound musl regular-expression compilation stack use.
 - LAP-86: resolve Asterinas netlink attribute compatibility.
 - LAP-20: retire gnu-stubs when a source-built Rust toolchain is viable.
-- LAP-90: make wireless dependencies profile-selected.
-- LAP-81, LAP-82 and LAP-83: resolve rescue ownership and duplicated host configuration.
-- LAP-85: make Gluon consumer parity fail closed.
+- LAP-82: route the installer harnesses through `system/qemu.xsh`; needs the installer proof at current package keys.
+- LAP-83: derive the guest self-hosting build flags from the seed module.
 - LAP-16: hardware and wireless enablement remain outside scope.

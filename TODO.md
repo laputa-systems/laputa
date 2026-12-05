@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 111
+Next: 114
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -12,24 +12,6 @@ parallel managers or frameworks. [XSH's queue](https://github.com/laputa-systems
 owns shared substrate changes; peer IDs below identify coordination, not authority
 to modify another checkout. Owning topic documents record qualified behavior
 and its remaining limits.
-
-### LAP-80 · P2 · xinit's non-PID1 test opt-in changes control-plane authorization
-
-- **Area:** Init
-- **Where:** `xinit/xinit.xsh:137-139` (`test_mode`), `:252-269` (`control_group_gid`, `control_owner_uid`, `control_sender_permitted`), `:2385` (`scan_units` calls `unix.pid1_setup(..., allow_non_pid1: true)` ungated), `xinit/docs/INIT.md:115-135`
-- **Problem:** AGENTS.md requires that xinit test-only switches not change production behavior, and INIT.md says `XINIT_TEST_ALLOW_NON_PID1` enables test controls only. In code it also replaces the control-plane authorization: with the opt-in set and pid not 1, the control group is the run directory's gid instead of `xinit-admin`, the owner uid is the euid instead of 0, and any sender with the same euid is permitted. The gate is `pid != 1`, which holds for the scanner and every `xinit VERB` client, not only for fixtures. `scan_units` passes `allow_non_pid1: true` with no gate at all. The scanner inherits PID 1's environment, so no exploit was shown, but the invariant the guide states is not the one the code keeps.
-- **Recommendation:** Make the authorization functions independent of test mode and give fixtures a real `xinit-admin` group (or an injected owner and group in the fixture harness). Gate `scan_units`' `allow_non_pid1` on test mode, and add a test that a non-PID1 production scanner rejects a sender outside `xinit-admin` with the opt-in set.
-- **Fix with:** security, isolate-effects
-- **Effort:** M
-
-### LAP-89 · P2 · A readiness timeout satisfies a required dependency
-
-- **Area:** Supervision
-- **Where:** `xinit/xinit.xsh:1834-1847` (`gate_satisfied`), `xinit/docs/INIT.md:245-252`, `xinit/docs/SUPERVISION.md:56`
-- **Problem:** When a unit's `ready()` hook or notify byte does not arrive within `ready_timeout_ms`, the unit becomes `running` with `ready` false. `gate_satisfied` checks only `state == "running"` for `dependencies.need`, so a service that never became ready releases its dependents, which then start against a service that has said it cannot serve. The docs describe the promotion but not that it satisfies `need`. unproven: whether `need` is meant to require readiness is an owner decision.
-- **Recommendation:** Decide the contract. Either make `need` wait for `ready` and report a timed-out dependency as blocking, or state in INIT.md that `need` gates only on the process running and add a separate readiness-gated dependency kind. Add lifecycle tests where a needed service times out unready, and where a required provider fails while its consumer is starting: the consumer must never be reported initialized.
-- **Fix with:** lifecycle-concurrency, error-model
-- **Effort:** S
 
 ### LAP-91 · P2 · musl regcomp overflows the C stack on long literal patterns
 
@@ -67,6 +49,25 @@ and its remaining limits.
 - **Fix with:** security
 - **Effort:** M
 
+### LAP-111 · P2 · Coldplug can wait for an event it never triggered
+
+- **Area:** Desktop
+- **Where:** LAP-51. `packages/mdevd-rs/PKGBUILD.xsh` pins `2c1543db81d1`. See `scan_subdir()` in [mdevd-coldplug.rs](https://github.com/laputa-systems/mdevd-rs/blob/c1e7d108c9075ee359a67dd1352b3477914ab567/src/bin/mdevd-coldplug.rs#L128) and `profiles/qemu-tinyland-venus/usr/lib/laputa/coldplug.xsh`.
+- **Problem:** The scanner can select a skipped directory entry as the completion target and counts failed writes as triggers. Synchronous coldplug can time out and block seatd and Tinyland startup. The defect is present at the packaged pin and component head. Impact on a qualified guest is unproven.
+- **Recommendation:** Fix target selection and trigger failure reporting in mdevd-rs first. Cover enumeration permutations with a valid device, hidden and non-device entries, and failed writes. Run the component's real-kernel proof, update Laputa's pin, and run `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus`. Evaluate `SYNTH_UUID` separately with interleaved unrelated events. A correlated final event alone leaves preceding delivery and device state unverified.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-112 · P2 · Package snapshots and trust releases depend on Ed25519 authorization
+
+- **Area:** Security
+- **Where:** `pm/repo_snapshot.xsh`, `trust/release.xsh`, `trust/update.xsh`, and `docs/CERTIFICATE-TRUST.md`.
+- **Problem:** Package snapshot keys and signatures use fixed Ed25519 encodings and any provisioned key can authorize a snapshot. Certificate-trust releases use one independently provisioned Ed25519 key. Migrating TLS leaves both authorization paths on Ed25519. A practical compromise is unproven.
+- **Recommendation:** Review independent provisioning, verifier-controlled cutover, rollback protection, and offline recovery before selecting the successor signature format and policy.
+- **Fix with:** architect
+- **Effort:** M
+- **Design:** [Draft RFC](docs/rfc/LAP-112-signing-migration.md)
+
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
 - **Area:** Tests
@@ -95,15 +96,6 @@ and its remaining limits.
 - **Effort:** L
 - **Design:** [Shared upstream rust-fontconfig](docs/rfc/LAP-52-rust-fontconfig.md)
 
-### LAP-81 · P3 · The rescue decision module has no production caller
-
-- **Area:** System
-- **Where:** `system/rescue.xsh:21,27,48` (`rescue_repair_argv`, `rescue_classify`, `rescue_plan`), `tests/system/rescue.xsh`, `tests/integration/fixtures/rescue-drill.xsh`, `guest/rescue-proof.xsh`
-- **Problem:** `system.rescue` is imported only by its unit test and the rescue-drill fixture. The fixture's header says it runs through the same `system.rescue` contract the production decision uses, but no production module imports it and `guest/rescue-proof.xsh` does not use it, so the tested decision is not the one a rescued system runs. `RescueUnmounted` and `RescueReadOnly` are constructed only in tests.
-- **Recommendation:** Either route the production rescue path through `system.rescue` and keep the drill, or delete the module and its tests and describe the actual rescue path. Decide which path is production first.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
 ### LAP-82 · P3 · Installer QEMU harnesses re-derive machine, CPU and kernel command line
 
 - **Area:** System
@@ -113,31 +105,13 @@ and its remaining limits.
 - **Fix with:** single-source-of-truth
 - **Effort:** M
 
-### LAP-83 · P3 · Host XSH build features and rustflags are copied between Makefile and seed
+### LAP-83 · P3 · Self-hosting build copies the seed's musl rustflags and XSH features
 
 - **Area:** Build
-- **Where:** `Makefile:192-209`, `seed/xsh_seed.xsh:15-22,75-77`, `guest/self-hosting-build.xsh:24`, `Makefile:255-256`
-- **Problem:** The host XSH feature set, the static-musl rustflags (including the `__isoc23_*` aliases) and the `xsh-test:<Dockerfile.test digest>` tag are written in both the Makefile and `seed/xsh_seed.xsh`, with a third copy of the rustflags in the self-hosting build. The Makefile's comments say to keep them identical; nothing checks it. The mirror's rust-toolchain pin carries the same unchecked rule.
-- **Recommendation:** Make `seed/xsh_seed.xsh` the one owner and have the Makefile call it (or read its output) for the features, flags and tag; add a check for the toolchain pin.
+- **Where:** `guest/self-hosting-build.xsh:24-28` (`CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS`, `--features`), `seed/xsh_seed.xsh` (`xsh_seed_musl_rustflags`, `xsh_seed_features`)
+- **Problem:** The Makefile now reads the host XSH features and static-musl rustflags from `seed/xsh_seed.xsh`, and host-mirror refuses a mirror toolchain other than XSH_ROOT's. The guest self-hosting build still writes its own copy of the `__isoc23_*` aliases (in `-Wl,` form for its clang linker driver) and its own feature list, so a seed flag change does not reach the self-hosting proof.
+- **Recommendation:** Derive the self-hosting flags from the seed module's alias list and state the intentional feature difference (no ssh) where the self-hosting proof is defined; rerun the self-hosting proof.
 - **Fix with:** single-source-of-truth
-- **Effort:** S
-
-### LAP-84 · P3 · make lint covers a third of the tree and gates nothing
-
-- **Area:** Tooling
-- **Where:** `Makefile:110-115`
-- **Problem:** `make lint` runs `xsht lint` only on `pm.xsh pm system installer xinit`, so `guest/`, `seed/`, `trust/`, `xinfra/`, `profiles/`, the top-level scripts and `tests/` are never linted, and `make check` does not run it. Dead private code that xsht already flags (`guest/trust-guest.xsh:27 wait_for`, `guest/asterinas/device/entry.xsh:10 Node`) survived for that reason. Even that subset does not pass: on 2026-11-21 it reported 541 findings with the host xsht built from the pinned XSH and 654 with XSH master `aef945569` (`lint.redundant-propagation`, `unused-export` and `prefer-inferred-variant` lead), so `make lint` exits nonzero on every host, including a fresh newcomer capsule.
-- **Recommendation:** Lint the whole workspace from `xsht-config.ini` (plain `xsht lint`) in `make lint`, and clear its findings. The subset cannot be made to pass honestly: `lint.unused-export` resolves references only within the files it is given, so on the subset it reports exports used by unlinted roots, such as `installer/host.xsh` `installer_env_path`, which `build-installer-common.xsh` imports; the workspace run does not. On 2026-11-22 the workspace run with XSH verification `xsht` reported 3,834 findings and 157 notes in 584 files (lint.redundant-propagation 1,407, prefer-inferred-variant 405, prefer-inferred-private-effects 217, pattern-conditional 185, prefer-guard 134, path-display-sink 133, redundant-default 107, default-param-type 78). Fixing them by hand is a multi-session campaign; `xsht lint --fix --only RULE` makes scoped, rechecked edits for the mechanical rules but is an autofixer, which needs the owner's permission. Acceptance: `make lint` runs the workspace lint and exits 0 on a fresh checkout. Resolution: The owner-approved changes landed in `4a5731b9`, `519e0c8` and `d23d763`; `make lint` reported 0 findings and 157 notes, and `make check` and `make test` passed.
-- **Fix with:** none
-- **Effort:** S
-
-### LAP-85 · P3 · Gluon consumer parity succeeds when reference builds fail
-
-- **Area:** Tests
-- **Where:** `gluon/tests/laputa/run.sh:48,60-73`, `gluon/tests/laputa/expected-fail`, `docs/DEVELOPMENT.md`
-- **Problem:** The Laputa-owned consumer parity runner reports any reference setup, build or install failure as `SKIP` without setting its failure status. If the reference compiler or dependencies are broken for every selected package, the runner can exit zero without comparing any installed trees. The empty expected-fail ledger does not prevent this. GLU-32 covers the separate upstream fixture runner, not this consumer gate.
-- **Recommendation:** Make failed reference stages fail the qualification run before consulting candidate-divergence allowances. If a diagnostic mode permits missing-prerequisite skips, report it as partial coverage and prevent it from satisfying the qualification gate. Account for selected and completed comparisons, reject a run with none completed, and retain the reference stage, exit status and logs in the result. Acceptance: Focused harness controls make reference setup, build and install fail independently and require a nonzero qualification result, including when every selected package fails or a candidate divergence is listed. A matching positive fixture passes, a differing installed tree fails, and an explicitly partial diagnostic run cannot be reported as qualified. Keep the fix in Laputa's consumer harness; shared Gluon semantics and fixtures remain upstream-owned.
-- **Fix with:** test-audit, reference-parity
 - **Effort:** S
 
 ### LAP-86 · P3 · Asterinas rejects malformed trailing netlink attributes that Linux ignores
@@ -176,21 +150,12 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-100 · P3 · xinit lacks restart and shutdown race lifecycle tests
-
-- **Area:** Supervision
-- **Where:** `xinit/xinit.xsh`, `xinit/tests/`, `xinit/docs/INIT.md:245-263`, `xinit/docs/SUPERVISION.md`; Dinit v0.23.0 NEWS
-- **Problem:** Dinit 0.23.0 fixed duplicate-start, shutdown-ordering and restart-after-dependency-failure bugs found by its expanded tests. xinit has no recorded tests for the equivalent races, so the same defects could exist unnoticed: a provider restarting under an operational consumer, a stop request overlapping a scheduled restart, and shutdown while units are starting or in backoff.
-- **Recommendation:** Compare existing xinit coverage, then add lifecycle tests: a provider restart after the consumer is up keeps the no-blanket-cascade policy deterministic; a stop overlapping a scheduled restart leaves no duplicate instance; shutdown with units starting or in backoff reaps every owned process before filesystem shutdown. Keep the notify-byte framing and do not import failure propagation.
-- **Fix with:** lifecycle-concurrency
-- **Effort:** M
-
 ### LAP-102 · P3 · Complete libc floating-point qualification
 
 - **Area:** Tests
 - **Where:** `tests/musl/qualify.c`, `tests/musl/decimal-corpus.txt`; musl `src/internal/floatscan.c`
 - **Problem:** The independent binary32 and binary64 round-to-nearest decimal corpus covers 1,451 selected cases, not binary80 or binary128 and not all inputs. The separate strict semantics check reports two distinct gaps in the packaged libc: inexact hexadecimal subnormal conversions omit `ERANGE`, and directed rounding of tiny decimal inputs can return zero with the wrong sign. On native aarch64, some inexact decimal subnormals omit `ERANGE`, tiny directed conversions return the wrong magnitude, and directed overflow returns infinity instead of the largest finite value. The upstream decimal underflow errno fix does not address hexadecimal inputs. The exact normal-boundary errno policy depends on the choice of tininess detection. POSIX and ISO C differ on underflow errno.
-- **Recommendation:** Qualify the corpus and strict rounding and errno cases on both native architectures with `tests/musl/README.md`. Resolve the hexadecimal underflow errno, directed-rounding signed-zero, and additional aarch64 rounding and errno failures independently. Investigate compiler-rt binary128 helpers as a possible contributor before assigning their cause. Retain both checks and libc-test. Extend independent coverage to binary80 and binary128 only with an independent oracle, and classify normal-boundary errno against the chosen contract. Upstream notes the separate hexadecimal gap in [the decimal fix](https://github.com/ifduyue/musl/commit/6426a515e042f32cb9f1d82ec9d0905e0c500d6c).
+- **Recommendation:** Qualify the corpus and strict rounding and errno cases on both native architectures with `tests/musl/README.md`. Resolve the hexadecimal underflow errno, directed-rounding signed-zero, and additional aarch64 rounding and errno failures independently. Investigate compiler-rt binary128 helpers as a possible contributor before assigning their cause. Retain both checks and libc-test. Extend independent coverage to binary80 and binary128 only with an independent oracle, and classify normal-boundary errno against the chosen contract. Upstream notes the separate hexadecimal gap in [the decimal fix](https://github.com/ifduyue/musl/commit/6426a515e042f32cb9f1d82ec9d0905e0c500d6c). Generate a small pinned MPFR corpus for binary80 and binary128 across all four rounding modes. Include midpoints, subnormals, signed zero, and overflow. Compare result bits separately from errno. Use TestFloat or SoftFloat for the binary128 arithmetic used by the conversion paths and verify the test links the packaged compiler-runtime archive.
 - **Fix with:** none
 - **Effort:** M
 
@@ -203,15 +168,6 @@ and its remaining limits.
 - **Fix with:** deduplicate
 - **Effort:** M
 
-### LAP-106 · P3 · Nightly backup receipts never read retained pack data
-
-- **Area:** System
-- **Where:** `system/backup.xsh:544-557` (`rustic check` before `forget --prune`, then the receipt), `:262-280` (receipt builder); `tests/system/backup.xsh`; `tests/integration/restore_drill.py:42-44` (restic 0.18.1 pin); `guest/qemu-maintained-restore.xsh`; `packages/rustic/PKGBUILD.xsh:16`
-- **Problem:** `backup_run` takes `check.ok` from `rustic check`, which validates repository structure, indexes and referenced object membership but does not read pack contents, and it runs that check before `forget --prune`, so packs repacked by retention are never checked at all. A green receipt therefore cannot distinguish a structurally consistent repository from one whose retained pack data is corrupt, and the only full read is the manual restore drill, which builds and restores a fresh repository rather than the long-lived one. rustic_core 0.13.0 supports `check --read-data` and `--read-data-subset` (`all`, `n/m`, percent, size), and the drill already downloads restic 0.18.1 as an independent reader, so no new dependency is needed. Tests cover receipt binding, retention and blank-disk restore, but none corrupts a retained pack.
-- **Recommendation:** Add a scrub separate from the quiesced nightly window: full `rustic check --read-data` for a small repository, or successive `--read-data-subset n/m` runs with coverage recorded so a complete scrub is claimed only after every subset ran against an unchanged repository. Record a distinct scrub receipt instead of folding it into `check.ok`, and fail it when any pack cannot be read. Add a corruption drill: build a disposable repository with several snapshots that share and do not share data, flip a byte in a retained pack without changing its length, then assert `rustic check` passes, `rustic check --read-data` fails, `restic check --read-data` fails and restore fails; also assert a failed scrub cannot publish a successful receipt and that no recovery step prunes the remaining evidence.
-- **Fix with:** none
-- **Effort:** M
-
 ### LAP-107 · P3 · regcomp dereferences a failed allocation instead of returning REG_ESPACE
 
 - **Area:** Security
@@ -219,6 +175,15 @@ and its remaining limits.
 - **Problem:** A failed `tre_ast_new_union` leaves `nunion` NULL, `marksub` dereferences it at `node->submatch_id`, and `regcomp` terminates the process instead of returning `REG_ESPACE`; Felker also flagged the unchecked `tre_ast_new_catenation` one line above, which can misparse silently. The pinned 1.2.6 carries only the regcomp integer-overflow and GB18030 patches and is affected. Szabolcs Nagy posted `0001-regex-fix-missing-alloc-failure-checks-in-regcomp.patch` to the list on 2026-11-29 20:07, but it is not in 1.2.6 and its merge was not confirmable. This is a second `regcomp` crash path, distinct from LAP-91's stack exhaustion: it needs allocation failure rather than a long pattern, and no maintained service is shown to compile an attacker-controlled regex. Felker asked that no LLM-generated patch be sent to the list, so only the maintainer patch is in scope.
 - **Recommendation:** Wait for the list patch to merge, then backport it as a checksum-bound patch beside the two existing ones. Add a deterministic allocation-failure regression to the musl proof: in a child process with a bounded address space, compile a pattern sized to exhaust the remaining heap and assert `REG_ESPACE` and no signal, then verify ordinary alternation and grouping still compile and match. Run it on x86_64 and aarch64 like the other musl regressions, and keep LAP-91's stack-depth case separate.
 - **Fix with:** security
+- **Effort:** M
+
+### LAP-113 · P3 · musl formatted output has upstream correctness reports
+
+- **Area:** Libc
+- **Where:** `packages/musl/PKGBUILD.xsh`. See the musl reports on [floating-point output](https://www.openwall.com/lists/musl/2026/12/03/3) and [positional precision](https://www.openwall.com/lists/musl/2026/12/03/1).
+- **Problem:** The upstream reports cover a floating-point precision overflow, uninitialized positional precision state in narrow and wide output, and rejection of wide pointer output. The current pin predates the reports. Reachability in a maintained-profile consumer is unproven.
+- **Recommendation:** Review finalized upstream fixes together in the next libc maintenance batch. Verify defined overflow handling in a bounded child process, ordinary floating-point output, positional precision, and wide pointer output on both architectures. Reprioritize the overflow if a maintained-profile consumer makes it reachable.
+- **Fix with:** none
 - **Effort:** M
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer

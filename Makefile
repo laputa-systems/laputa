@@ -197,8 +197,10 @@ need-host-xsh:
 # to start. The cargo invocations are the seed build's
 # (seed/xsh_seed.xsh::xsh_seed_cargo_build_argv and
 # xsh_seed_cargo_test_tool_argv) for the host triple, with the same target
-# dir, crate registry, flags, and features: keep them identical, so this build
-# and `make seed` for the host arch share every compiled unit. Shipped xsh and
+# dir and crate registry. The features and musl rustflags are read from the
+# seed module's constants, so this build and `make seed` for the host arch
+# share every compiled unit; tests/system/seed.xsh compares both for each
+# architecture. Shipped xsh and
 # xshi are built without native-test seams; xsht is the only product that
 # enables them, in its own invocation.
 # It is networked only while the image or XSH_ROOT's crates are missing; the
@@ -207,15 +209,17 @@ need-host-xsh:
 # digest (seed/xsh_seed.xsh::xsh_seed_build_image derives the same tag).
 SHA256 := $(if $(filter Darwin,$(HOST_OS)),shasum -a 256,sha256sum)
 XSH_TEST_IMAGE := xsh-test:$(if $(wildcard $(XSH_ROOT_ABS)/Dockerfile.test),$(shell $(SHA256) "$(XSH_ROOT_ABS)/Dockerfile.test" | cut -c 1-16),missing-dockerfile)
-XSH_SEED_FEATURES := xsh/net xsh/ssh xsh/tools
-XSH_SEED_TEST_TOOL_FEATURES := xsht/native-tests
+XSH_SEED_SOURCE := $(CURDIR)/seed/xsh_seed.xsh
+xsh_seed_const = $(or $(shell sed -n 's/^const $(1) = "\(.*\)"$$/\1/p' "$(XSH_SEED_SOURCE)"),$(error $(XSH_SEED_SOURCE) defines no const $(1)))
+XSH_SEED_FEATURES := $(call xsh_seed_const,xsh_seed_features)
+XSH_SEED_TEST_TOOL_FEATURES := $(call xsh_seed_const,xsh_seed_test_tool_features)
 CARGO_REGISTRY := $(CURDIR)/.cache/cargo/registry
 CARGO_GIT := $(CURDIR)/.cache/cargo/git
 CARGO_REGISTRY_STAMP := $(CURDIR)/.cache/cargo/Cargo.lock.sha256
 XSH_CARGO_TARGET := $(CURDIR)/.out/xsh-target
 MIRROR_CARGO_TARGET := $(CURDIR)/.out/mirror-target
 HOST_RUSTFLAGS_VAR := CARGO_TARGET_$(if $(filter x86_64,$(HOST_ARCH)),X86_64,AARCH64)_UNKNOWN_LINUX_MUSL_RUSTFLAGS
-MUSL_RUSTFLAGS := -C target-feature=+crt-static -C link-arg=--defsym=__isoc23_sscanf=sscanf -C link-arg=--defsym=__isoc23_strtol=strtol
+MUSL_RUSTFLAGS := $(call xsh_seed_const,xsh_seed_musl_rustflags)
 HOST_DOCKER_RUN = docker run --rm --pull never --platform $(HOST_DOCKER_PLATFORM)
 HOST_CARGO_FETCH = $(HOST_DOCKER_RUN) \
 	--mount type=bind,src=$(CARGO_REGISTRY),dst=/root/.cargo/registry \
@@ -269,9 +273,13 @@ host-xsh:
 # from the crates `make fetch` stores. The toolchain file's channel is passed
 # as RUSTUP_TOOLCHAIN so offline rustup uses that installed nightly instead of
 # syncing the file's component list; mirror/rust-toolchain.toml must name the
-# nightly XSH's Dockerfile.test installs.
+# nightly XSH's Dockerfile.test installs, which is XSH_ROOT's rust-toolchain.toml
+# channel; host-mirror refuses a mismatch.
 MIRROR_TOOLCHAIN := $(shell sed -n 's/^channel *= *"\(.*\)"/\1/p' $(MIRROR)/rust-toolchain.toml)
+XSH_TOOLCHAIN := $(shell sed -n 's/^channel *= *"\(.*\)"/\1/p' "$(XSH_ROOT_ABS)/rust-toolchain.toml" 2>/dev/null)
 host-mirror:
+	@[ -n "$(MIRROR_TOOLCHAIN)" ] && [ "$(MIRROR_TOOLCHAIN)" = "$(XSH_TOOLCHAIN)" ] || \
+	    { echo "make host-mirror: $(MIRROR)/rust-toolchain.toml channel '$(MIRROR_TOOLCHAIN)' is not XSH_ROOT's '$(XSH_TOOLCHAIN)'" >&2; exit 1; }
 	mkdir -p "$(CARGO_GIT)" "$(MIRROR_CARGO_TARGET)" "$(HOST_TOOLS_DIR)"
 	$(HOST_CARGO_BUILD) --env RUSTUP_TOOLCHAIN=$(MIRROR_TOOLCHAIN) \
 	    --mount type=bind,src=$(CURDIR)/$(MIRROR),dst=/work,readonly \

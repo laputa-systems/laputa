@@ -13,6 +13,7 @@ const xsh_seed_manifest_format = "laputa-xsh-seed-1"
 const xsh_seed_features = "xsh/net xsh/ssh xsh/tools"
 const xsh_seed_test_tool_features = "xsht/native-tests"
 const xsh_seed_asterinas_shell_feature = "xshi/laputa-asterinas"
+const xsh_seed_musl_rustflags = "-C target-feature=+crt-static -C link-arg=--defsym=__isoc23_sscanf=sscanf -C link-arg=--defsym=__isoc23_strtol=strtol"
 
 ## The products a seed directory holds beside its manifest; `core` is the tarball's extracted tree.
 export const xsh_seed_binaries = ["xsh", "xshi", "xsht"]
@@ -57,6 +58,10 @@ pure xsh_seed_cargo_registry(laputa_root: Path) -> Path {
   fp"{laputa_root}/.cache/cargo/registry"
 }
 
+pure xsh_seed_cargo_git(laputa_root: Path) -> Path {
+  fp"{laputa_root}/.cache/cargo/git"
+}
+
 pure xsh_seed_registry_stamp(laputa_root: Path) -> Path {
   fp"{laputa_root}/.cache/cargo/Cargo.lock.sha256"
 }
@@ -71,11 +76,7 @@ proc xsh_seed_registry_key(xsh_root: Path) -> Result[Str] {
 ## These mirror XSH's `dev/targets.xsh::docker_test_env`; the `__isoc23_*`
 ## aliases match the CRT objects in the `xsh-test` image.
 export pure xsh_seed_rustflags_env(value: SeedArch) -> Result[SeedEnvVar, Error] {
-  let flags = [
-    "-C target-feature=+crt-static",
-    "-C link-arg=--defsym=__isoc23_sscanf=sscanf",
-    "-C link-arg=--defsym=__isoc23_strtol=strtol",
-  ].join(" ")
+  let flags = xsh_seed_musl_rustflags
 
   match value.triple {
     "x86_64-unknown-linux-musl" => {name: "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS", value: flags}
@@ -107,6 +108,8 @@ pure xsh_seed_docker_cargo_argv(
     f"type=bind,src={xsh_seed_cargo_target(laputa_root)},dst=/target",
     "--mount",
     f"type=bind,src={xsh_seed_cargo_registry(laputa_root)},dst=/root/.cargo/registry",
+    "--mount",
+    f"type=bind,src={xsh_seed_cargo_git(laputa_root)},dst=/root/.cargo/git",
     "--workdir",
     "/work",
     "--env",
@@ -181,7 +184,7 @@ export pure xsh_seed_cargo_test_tool_argv(
   Ok(argv)
 }
 
-## Construct the networked crate fetch that fills `.cache/cargo/registry` for every target.
+## Construct the networked crate fetch that fills `.cache/cargo` for every target.
 export pure xsh_seed_cargo_fetch_argv(docker: Path, image: Str, laputa_root: Path, xsh_root: Path, value: SeedArch) -> List[Str] {
   [
     docker.display(),
@@ -193,6 +196,8 @@ export pure xsh_seed_cargo_fetch_argv(docker: Path, image: Str, laputa_root: Pat
     f"type=bind,src={xsh_root},dst=/work,readonly",
     "--mount",
     f"type=bind,src={xsh_seed_cargo_registry(laputa_root)},dst=/root/.cargo/registry",
+    "--mount",
+    f"type=bind,src={xsh_seed_cargo_git(laputa_root)},dst=/root/.cargo/git",
     "--workdir",
     "/work",
     image,
@@ -262,6 +267,7 @@ export proc xsh_seed_fetch(docker: Path, laputa_root: Path, xsh_root: Path, valu
   }
 
   xsh_seed_cargo_registry(laputa_root).mkdir()
+  xsh_seed_cargo_git(laputa_root).mkdir()
   xsh_seed_run(
     docker,
     xsh_seed_cargo_fetch_argv(docker, image, laputa_root, xsh_root, value),

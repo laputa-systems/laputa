@@ -235,7 +235,7 @@ proc copied_plan_repository(ctx: TestContext, name: Str) [fs, env, error] -> Res
   let root = test.temp_dir(ctx, name:)?
   let _ = fs.copy_tree(fixture("graph-catalog/packages"), fp"{root}/packages", parents: true, overwrite: true)?
   fp"{root}/pm".mkdir()
-  p"pm/proof.xsh".copy(to: fp"{root}/pm/proof.xsh", overwrite: true)
+  fixture("fingerprint-executor/pm/proof.xsh").copy(to: fp"{root}/pm/proof.xsh", overwrite: true)
   root
 }
 
@@ -613,11 +613,21 @@ test test_build_plan_rebuilds_dependents_of_rebuilt_dependencies [fs, env, error
 }
 
 test test_build_plan_json_round_trip_and_detects_corruption [fs, env, error] { |ctx|
-  let value = resolve_plan(plan_catalog(ctx, "plan-json")?, ["app"], empty_remote_snapshot())?
+  let packages = plan_catalog(ctx, "plan-json")?
+  let value = resolve_plan(packages, ["app"], empty_remote_snapshot())?
   let path_value = fp"{test.temp_dir(ctx, name: "plan-json-out")?}/basic-aarch64.json"
   let repeat_path = fp"{test.temp_dir(ctx, name: "plan-json-repeat")?}/basic-aarch64.json"
   plan_json.write_plan(path_value, value)
-  plan_json.write_plan(repeat_path, value)
+  let summary = plan_json.resolve_write_and_render_plan(
+    repeat_path,
+    packages,
+    empty_remote_snapshot(),
+    policy.aarch64_docker(),
+    ["app"],
+    all: false,
+    colors: false,
+  )?
+  assert summary == plan.render(value, colors: false)?
   assert plan_json.read(path_value)? == value
 
   let original = path_value.read_text()?
@@ -636,6 +646,59 @@ test test_build_plan_json_round_trip_and_detects_corruption [fs, env, error] { |
     Ok(_) => test.fail("corrupt plan digest unexpectedly loaded")
     Err(problem) => assert "digest does not match" in problem.message
   }
+}
+
+test test_write_and_render_plan_preserves_validation_and_write_errors [fs, env, error] { |ctx|
+  let packages = plan_catalog(ctx, "plan-write-render")?
+  let snapshot = empty_remote_snapshot()
+  let build_policy = policy.aarch64_docker()
+  let value = resolve_plan(packages, ["app"], snapshot)?
+  let path_value = fp"{test.temp_dir(ctx, name: "plan-write-render-out")?}/plan.json"
+  plan_json.write_plan(path_value, value)
+  let original = path_value.read_text()?
+  let invalid = {...value, plan_sha256: "wrong"}
+  let bad_digest = types.PmError.PackageContract("build plan digest does not match its canonical inputs")
+  assert plan_json.write_plan(path_value, invalid) == Err(bad_digest)
+  assert plan.render(invalid, colors: false) == Err(bad_digest)
+  assert plan_json.write_plan_and_render(path_value, invalid, colors: false) == Err(bad_digest)
+  assert path_value.read_text()? == original
+
+  let directory = test.temp_dir(ctx, name: "plan-write-render-destination")?
+  let sentinel = fp"{directory}/existing"
+  sentinel.write("original")
+  assert plan_json.write_plan_and_render(directory, invalid, colors: false) == Err(bad_digest)
+  test.error_kind(plan_json.write_plan_and_render(directory, value, colors: false), "fs-write")
+  let invalid_snapshot = {...snapshot, target: types.X86_64LinuxMusl}
+  let bad_target = types.PmError.PackageContract("remote snapshot target does not match build policy")
+  assert plan_json.resolve_write_and_render_plan(
+    directory,
+    packages,
+    invalid_snapshot,
+    build_policy,
+    ["app"],
+    all: false,
+    colors: false,
+  ) == Err(bad_target)
+  let exact = exact_remote_snapshot(value)?
+  let compatible = exact.packages[0]
+  let broken = {...compatible, retrieval.metadata_sha256: ""}
+  let broken_snapshot = snapshot_replace(exact, compatible.name, broken)
+  let missing_hashes = types.PmError.PackageContract("remote retrieval hashes are required")
+  assert plan_json.resolve_write_and_render_plan(
+    path_value,
+    packages,
+    broken_snapshot,
+    build_policy,
+    ["app"],
+    all: false,
+    colors: false,
+  ) == Err(missing_hashes)
+  assert path_value.read_text()? == original
+  test.error_kind(
+    plan_json.resolve_write_and_render_plan(directory, packages, snapshot, build_policy, ["app"], all: false, colors: false),
+    "fs-write",
+  )
+  assert sentinel.read_text()? == "original"
 }
 
 test test_build_plan_json_rejects_partial_remote_archive_coordinates [fs, env, error] { |ctx|

@@ -193,15 +193,43 @@ test test_packages_buildable_without_drops_every_dependent_of_an_excluded_packag
   let runner = fixture_package("runner", [], [], [])
   let service = fixture_package("service", [], [], [], runtime_only_deps: ["headers"])
   let tool = fixture_package("tool", ["library"], [], [], runtime_only_deps: ["runner"])
-  let value = catalog.from_packages(p".", [kernel, builder, headers, library, runner, service, tool])?
+  let checker = {...fixture_package("checker", [], [], []), proof_deps: ["kernel"]}
+  let value = catalog.from_packages(p".", [kernel, builder, headers, library, runner, service, tool, checker])?
   let selected = graph.packages_buildable_without(value, ["kernel"], policy.aarch64_docker())?
   assert selected == ["builder", "library", "runner", "tool"]
   assert graph.packages_buildable_without(value, ["kernel", "builder"], policy.aarch64_docker())? == ["runner"]
+  let seeded = {
+    ...policy.aarch64_docker(),
+    bootstrap_seeds: [{package: "headers", dependency: "kernel", native_only: false, reason: "seeded"}],
+  }
+  assert graph.packages_buildable_without(value, ["kernel", "kernel"], seeded)? == [
+    "builder", "headers", "library", "runner", "service", "tool",
+  ]
 
   match graph.packages_buildable_without(value, ["absent"], policy.aarch64_docker()) {
     Ok(_) => test.fail("an unknown excluded package was accepted")
     Err(problem) => assert "excluded package absent is not in the catalog" in problem.message
   }
+}
+
+test test_packages_buildable_without_reports_the_first_unavailable_transitive_dependency [error] {
+  let app = fixture_package("app", ["tool"], [], [])
+  let tool = fixture_package("tool", ["missing-z", "missing-a"], [], [])
+  let seed = fixture_package("seed", [], [], [])
+  let value = types.PackageCatalog(root: p".", packages: [app, tool, seed], remote_names: [])
+  let expected = types.PmError.MissingDependency("graph root missing-a is unavailable")
+  assert graph.packages_buildable_without(value, ["seed"], policy.aarch64_docker()) == Err(expected)
+  let remote = {...value, remote_names: ["missing-z", "missing-a"]}
+  assert graph.packages_buildable_without(remote, ["seed"], policy.aarch64_docker())? == ["app", "tool"]
+}
+
+test test_packages_buildable_without_removes_runtime_only_cycles_reaching_an_excluded_package [error] {
+  let left = fixture_package("left", [], [], [], runtime_only_deps: ["right"])
+  let right = fixture_package("right", [], [], [], runtime_only_deps: ["left"])
+  let consumer = fixture_package("consumer", ["right"], [], [])
+  let independent = fixture_package("independent", [], [], [])
+  let value = catalog.from_packages(p".", [left, right, consumer, independent])?
+  assert graph.packages_buildable_without(value, ["left"], policy.aarch64_docker())? == ["independent"]
 }
 
 test test_proof_edges_select_and_order_tools_without_becoming_payload_or_runtime_inputs [error] {

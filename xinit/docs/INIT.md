@@ -116,7 +116,11 @@ oneshot remains a running logical unit until stopped. Signatures are in
 
 `XINIT_TEST_ALLOW_NON_PID1=1` is the only non-PID1 test opt-in. It enables test
 controls only when the process is not PID 1. Actual PID 1 ignores every test
-control, even when that opt-in is set. No environment variable installs XSH's
+control, even when that opt-in is set. Control-plane authorization is always
+root:`xinit-admin` for a process running as root, including the non-PID1
+production scanner, whatever the opt-in says. Only an unprivileged fixture
+process with the opt-in owns its control plane by its own euid and the run
+directory's group, because it cannot create root-owned directories. No environment variable installs XSH's
 native Unix or Linux fake providers.
 
 The remaining explicitly controlled fields are:
@@ -248,7 +252,8 @@ stalls the scanner, rescue or login; it must return promptly and is not run in a
 loop. The one-shot `xinit start` path, which has no scanner to protect, still
 waits for the hook. With `readiness: "notify"` the scanner passes a pipe whose fd
 number is in `NOTIFY_FD`; the unit is `starting` until the service writes any
-byte to it. On timeout the unit becomes `running` with `ready` false. `status`
+byte to it. On timeout the unit becomes `running` with `ready` false and the
+scanner prints `xinit-readiness-timeout: service=NAME timeout_ms=MS`. `status`
 and `list` report readiness.
 
 Four levels stay distinct, and only the first three are ever reported:
@@ -260,7 +265,9 @@ Four levels stay distinct, and only the first three are ever reported:
 | Configured | `status()` text such as `lease=bound` | The service's own state, read by its `status()` hook. |
 | Reachable | never | Nothing here checks that the Internet or a remote host is up. |
 
-`need` waits for `running`, which for a notify service is the readiness byte. A
+`need` waits until the provider is `running` and ready. A provider whose
+readiness timed out does not satisfy `need`, so a dependent that has not
+started stays pending; `uses` and `after` wait only for `running` or `stopped`. A
 service file named `logger`, `net`, `dns` or `firewall` is an ordinary service
 and takes precedence over the built-in facility of that name; without such a
 file the name resolves to nothing and gates nothing.

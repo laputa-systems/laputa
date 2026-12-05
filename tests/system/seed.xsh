@@ -34,6 +34,7 @@ test test_seed_build_is_an_offline_static_release_build_in_xsh_test [error] {
   assert "type=bind,src=/work/xsh,dst=/work,readonly" in argv
   assert "type=bind,src=/work/laputa/.out/xsh-target,dst=/target" in argv
   assert "type=bind,src=/work/laputa/.cache/cargo/registry,dst=/root/.cargo/registry" in argv
+  assert "type=bind,src=/work/laputa/.cache/cargo/git,dst=/root/.cargo/git" in argv
   let rustflags = argv |> where .starts_with("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS=")
   assert rustflags.len() == 1
   assert "+crt-static" in rustflags[0]
@@ -51,6 +52,13 @@ test test_xshi_asterinas_feature_is_opt_in [error] {
   let value = xsh_seed.xsh_seed_arch("x86_64")?
   let argv = xsh_seed.xsh_seed_cargo_build_argv(p"docker", "xsh-test:0123456789abcdef", p"/work/laputa", p"/work/xsh", value, 4, true)?
   assert "xshi/laputa-asterinas" in argv.join(" ")
+}
+
+test test_seed_fetch_retains_cargo_git_checkouts [error] {
+  let value = xsh_seed.xsh_seed_arch("x86_64")?
+  let argv = xsh_seed.xsh_seed_cargo_fetch_argv(p"docker", "xsh-test:0123456789abcdef", p"/work/laputa", p"/work/xsh", value)
+  assert "type=bind,src=/work/laputa/.cache/cargo/registry,dst=/root/.cargo/registry" in argv
+  assert "type=bind,src=/work/laputa/.cache/cargo/git,dst=/root/.cargo/git" in argv
 }
 
 test test_seed_rejects_registry_cache_after_cargo_source_changes [fs, process, error] { |ctx|
@@ -401,6 +409,24 @@ test test_host_xsh_build_is_the_seed_cargo_build_for_the_host_arch [fs, process,
     let test_tool = split_at_image([shell_word(item) for item in test_tool_argv].join(" ").words(), image)
     assert made_test_tool.cargo == test_tool.cargo
     assert ! test_tool.cargo.is_empty()
+  }
+}
+
+test test_host_mirror_refuses_a_toolchain_other_than_xsh_roots [fs, process, error] { |ctx|
+  let mirror_toolchain = p"mirror/rust-toolchain.toml".read_text()?
+  for accepted in [false, true] {
+    let xsh_root = test.temp_dir(ctx, name: "mirror-toolchain")?
+    let toolchain = if accepted { mirror_toolchain } else { "[toolchain]\nchannel = \"nightly-1999-01-01\"\n" }
+    fp"{xsh_root}/rust-toolchain.toml".write(toolchain)
+    let stdout = fp"{xsh_root}/stdout"
+    let stderr = fp"{xsh_root}/stderr"
+    let make = process.which("make")?
+    let argv = ["make", "--no-print-directory", "host-mirror", "HOST_OS=Linux", "HOST_DOCKER_RUN=false", f"XSH_ROOT={xsh_root}"]
+    let status = process.run(process.command_argv(make, argv, stdout:, stderr:, timeout: 30s))?
+    let errors = stderr.read_text()?
+    let refused = "is not XSH_ROOT's" in errors
+    assert refused != accepted, errors
+    assert ! status.ok, errors
   }
 }
 

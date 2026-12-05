@@ -11,6 +11,8 @@ use util
 ## Proof edges order execution and enter proof identity, independently of payload keys.
 export const format = "laputa-build-plan-4"
 
+type RenderedPlan = {plan: types.BuildPlan, summary: Str}
+
 pure dependency_key(value: types.PlanDependency) -> Str {
   f"{types.dependency_kind_text(value.kind)}\t{value.name}"
 }
@@ -50,7 +52,7 @@ export proc artifact_key_for(
     f"recipe\t{pm_digest.digest_canonical_field(recipe_sha256)}",
   ]
 
-  for dependency in (dependencies |> sort-by(dependency_key)) {
+  for dependency in dependencies {
     continue unless graph.edge_orders_builds(dependency.kind)
     lines += [
       f"dependency\t{types.dependency_kind_text(dependency.kind)}\t{pm_digest.digest_canonical_field(dependency.name)}\t{pm_digest.digest_canonical_field(dependency.artifact_key)}",
@@ -63,7 +65,7 @@ export proc artifact_key_for(
 proc proof_key_for(package_id: Str, artifact_key: Str, proof_sha256: Str, dependencies: List[types.PlanDependency]) -> Result[Str] {
   let proof_dependencies = [
     f"dependency\t{pm_digest.digest_canonical_field(dependency.name)}\t{pm_digest.digest_canonical_field(dependency.artifact_key)}"
-    for dependency in dependencies |> sort-by(dependency_key)
+    for dependency in dependencies
     if dependency.kind == .Proof
   ]
   pm_digest.digest_sorted_lines(
@@ -77,19 +79,19 @@ proc proof_key_for(package_id: Str, artifact_key: Str, proof_sha256: Str, depend
   )?
 }
 
-proc absolute_recipe_package(value: types.PackageCatalog, pkg: types.Package) [fs, error] -> Result[types.Package] {
-  let dir = if pkg.dir.starts_with(p"/") { pkg.dir } else { fp"{value.root}/{pkg.dir}" }
+proc absolute_recipe_package(repo_root: Path, pkg: types.Package) [fs, error] -> Result[types.Package] {
+  let dir = if pkg.dir.starts_with(p"/") { pkg.dir } else { fp"{repo_root}/{pkg.dir}" }
   {...pkg, dir}
 }
 
-proc durable_recipe_dir(value: types.PackageCatalog, pkg: types.Package) -> Result[Path] {
-  let durable = if pkg.dir.starts_with(p"/") { pkg.dir.relative_to(value.root) } else { pkg.dir }
+proc durable_recipe_dir(repo_root: Path, pkg: types.Package) -> Result[Path] {
+  let durable = if pkg.dir.starts_with(p"/") { pkg.dir.relative_to(repo_root) } else { pkg.dir }
   util.ensure_relative_path(durable, "plan recipe directory")?
 }
 
 proc recipe_build_inputs(value: types.PackageCatalog, target: types.Target) -> Result[Map[Str]] {
   {
-    pkg.name: pm_fingerprint.package_build_input(value.root, absolute_recipe_package(value, pkg)?, target)?
+    pkg.name: pm_fingerprint.package_build_input(value.root, absolute_recipe_package(value.root, pkg)?, target)?
     for pkg in value.packages
   }
 }
@@ -329,8 +331,8 @@ export proc resolve(
     for names in levels {
       for name in names {
         let pkg = packages.get(name)?
-        let source_pkg = absolute_recipe_package(value, pkg)?
-        let recipe_dir = durable_recipe_dir(value, pkg)?
+        let source_pkg = absolute_recipe_package(value.root, pkg)?
+        let recipe_dir = durable_recipe_dir(value.root, pkg)?
         let package_id = util.package_id(pkg.name, pkg.ver, pkg.rel)
         let dependencies = dependency_nodes(name, outgoing.get(name) ?? [], selected, keys)?
         let recipe_sha256 = recipe_inputs.get(name)?
@@ -342,7 +344,7 @@ export proc resolve(
           recipe_sha256,
           dependencies,
         )?
-        let local_proof_key = proof_key_for(package_id, local_artifact_key, proof_sha256, dependencies)?
+        let proof_key = proof_key_for(package_id, local_artifact_key, proof_sha256, dependencies)?
         let changed_dependencies = built_dependency_names(name, outgoing.get(name) ?? [], selected, actions)?
         let artifact_key = local_artifact_key
         var action: types.PlanAction = types.plan_action_build("new package")
@@ -368,7 +370,7 @@ export proc resolve(
               f"local release is above remote {util.version_id(candidate.ver, candidate.rel)}"
             }
             action = types.plan_action_build(reason)
-          } else if remote_is_exact(candidate, recipe_sha256, proof_sha256, local_artifact_key, local_proof_key) {
+          } else if remote_is_exact(candidate, recipe_sha256, proof_sha256, local_artifact_key, proof_key) {
             action = types.plan_action_reuse_remote("exact remote artifact")
             remote = candidate.retrieval
           } else if ! changed_dependencies.is_empty() {
@@ -380,7 +382,6 @@ export proc resolve(
           }
         }
 
-        let proof_key = proof_key_for(package_id, artifact_key, proof_sha256, dependencies)?
         let node = {
           name: pkg.name,
           ver: pkg.ver,
@@ -669,6 +670,23 @@ pure color(text: Str, code: Str, colors: Bool) -> Str {
 ## Renders a concise deterministic human view of a verified plan.
 export proc render(value: types.BuildPlan, colors: Bool) [error] -> Result[Str, Error] {
   validate(value)
+  render_summary(value, colors)
+}
+
+## Resolves and renders a fresh plan, validating the plan once during resolution.
+export proc resolve_and_render_plan(
+  value: types.PackageCatalog,
+  snapshot: types.RemoteSnapshot,
+  policy: types.BuildPolicy,
+  roots: List[Str],
+  all: Bool,
+  colors: Bool,
+) [fs, error] -> Result[RenderedPlan, Error] {
+  let plan = resolve(value, snapshot, policy, roots, all)?
+  {plan, summary: render_summary(plan, colors)}
+}
+
+pure render_summary(value: types.BuildPlan, colors: Bool) -> Str {
   var lines = [
     f"plan {value.plan_sha256}",
     f"target {types.target_text(value.target)}",

@@ -1789,13 +1789,14 @@ let dependent = {...service, need: ["base"]}
 let optional = {...service, uses: ["base"]}
 let ordered = {...service, after: ["base"]}
 for item in [
-  {state: "pending", required: false, tolerated: false},
-  {state: "starting", required: false, tolerated: false},
-  {state: "dead", required: false, tolerated: false},
-  {state: "running", required: true, tolerated: true},
-  {state: "stopped", required: false, tolerated: true},
+  {state: "pending", ready: false, required: false, tolerated: false},
+  {state: "starting", ready: false, required: false, tolerated: false},
+  {state: "dead", ready: false, required: false, tolerated: false},
+  {state: "running", ready: true, required: true, tolerated: true},
+  {state: "running", ready: false, required: false, tolerated: true},
+  {state: "stopped", ready: false, required: false, tolerated: true},
 ] {
-  let observed = [{...base, state: item.state}]
+  let observed = [{...base, state: item.state, ready: item.ready}]
   assert gate_satisfied(observed, dependent) == item.required
   assert gate_satisfied(observed, optional) == item.tolerated
   assert gate_satisfied(observed, ordered) == item.tolerated
@@ -2027,6 +2028,67 @@ export proc ready() [fs, process, env, time, error] -> Result[Bool, Error] {
   assert scan == ""
   let status = xinit_text(ctx, ["status", "never"], {XINIT_RUN_DIR: run_dir.display(), XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1"})?
   assert "never running" in status and "ready=false" in status, status
+}
+
+proc write_need_fixture(service_dir: Path, provider_ready: Bool) [fs, error] {
+  fp"{service_dir}/provider.xsh".write(f"""##! A provider whose readiness hook answers {provider_ready}.
+
+## The service declaration.
+export let service = {{
+  name: "provider",
+  kind: "longrun",
+  command: process.command_argv("provider", ["provider"]),
+  ready_timeout_ms: 0,
+  restart: {{mode: "never"}},
+}}
+
+## Fixed readiness answer.
+export proc ready() [fs, process, env, time, error] -> Result[Bool, Error] {{
+  {provider_ready}
+}}
+""")
+  fp"{service_dir}/consumer.xsh".write("""##! A consumer that needs the provider.
+
+## The service declaration.
+export let service = {
+  name: "consumer",
+  kind: "longrun",
+  command: process.command_argv("consumer", ["consumer"]),
+  dependencies: {need: ["provider"]},
+  restart: {mode: "never"},
+}
+""")
+}
+
+test test_a_provider_that_times_out_unready_keeps_its_needing_consumer_pending [fs, process, time, error] { |ctx|
+  for provider_ready in [false, true] {
+    let root = test.temp_dir(ctx, name: f"need-readiness-{provider_ready}")?
+    let service_dir = fp"{root}/services"
+    let run_dir = fp"{root}/run"
+    let log_root = fp"{root}/logs"
+    let unix_log = fp"{root}/unix.jsonl"
+    service_dir.mkdir()
+    write_need_fixture(service_dir, provider_ready)
+
+    test.unix_fake(ctx, {log: unix_log, event_kind: "poll"})
+    let scan = run_xinit(ctx, ["scan", "consumer"], scan_env(service_dir, run_dir, log_root, 4))?
+    assert scan.success, scan.stderr
+    test.unix_fake(ctx, {})
+    let status_env = {XINIT_RUN_DIR: run_dir.display(), XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1"}
+    let provider = xinit_text(ctx, ["status", "provider"], status_env)?
+    let consumer = xinit_text(ctx, ["status", "consumer"], status_env)?
+    let spawns = unix_log.read_text()?.split("spawn_process_group").len() - 1
+    assert "provider running" in provider and f"ready={provider_ready}" in provider, provider
+    if provider_ready {
+      assert "consumer running" in consumer, consumer
+      assert spawns == 2, f"{spawns}"
+      assert "xinit-readiness-timeout" not in scan.stderr, scan.stderr
+    } else {
+      assert "consumer running" not in consumer and "consumer starting" not in consumer, consumer
+      assert spawns == 1, f"{spawns}"
+      assert "xinit-readiness-timeout: service=provider timeout_ms=0" in scan.stderr, scan.stderr
+    }
+  }
 }
 
 test test_a_failing_status_hook_degrades_to_status_error_and_the_command_succeeds [fs, process, error] { |ctx|

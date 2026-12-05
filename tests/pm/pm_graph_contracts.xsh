@@ -13,6 +13,18 @@ test graph_levels_deduplicate_selection_and_ignore_external_edges [error] {
   assert graph.topological_levels([], edges)? == []
 }
 
+test graph_levels_wait_for_all_edge_kinds_and_order_ready_packages_lexically [error] {
+  let edges = [
+    {from: "zeta", to: "base", kind: types.BuildHost},
+    {from: "alpha", to: "helper", kind: types.BuildTarget},
+    {from: "alpha", to: "base", kind: types.Runtime},
+    {from: "alpha", to: "base", kind: types.Proof},
+    {from: "end", to: "alpha", kind: types.Runtime},
+  ]
+  let selected = ["zeta", "base", "end", "helper", "alpha"]
+  assert graph.topological_levels(selected, edges)? == [["base", "helper"], ["alpha", "zeta"], ["end"]]
+}
+
 test graph_cycle_retains_package_error_and_deterministic_path [error] {
   let edges = [
     {from: "beta", to: "alpha", kind: types.Runtime},
