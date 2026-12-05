@@ -286,13 +286,13 @@ test test_repo_plan_requires_explicit_selection_output_and_target [fs, process, 
       "--output",
       output.display(),
       "--target",
-      "sparc64-linux-musl",
+      "not-a-target",
     ],
     err,
   )?
   assert unsupported_target.ok == false
   let observed_output_7 = err.read_text()?
-  assert "unsupported target sparc64-linux-musl" in observed_output_7
+  assert "unsupported target not-a-target" in observed_output_7
 }
 
 test test_repo_plan_without_selects_packages_that_build_before_the_excluded_ones [fs, process, env, error] { |ctx|

@@ -75,7 +75,7 @@ pure native_kbuild_includes() -> List[Str] {
 proc write_native_asm_offsets(cc: Path) {
   let asm_out = p".xsh-kbuild/generated/asm-offsets.s"
   asm_out.parent.mkdir()
-  var argv = [cc.display(), "-target", "aarch64-linux-gnu", "-Wno-unused-command-line-argument"]
+  var argv = [cc.display(), "-target", "aarch64-linux", "-Wno-unused-command-line-argument"]
   argv = [@argv, @native_kbuild_cflags(), @native_kbuild_includes()]
   argv += ["-S", "-o", asm_out.display(), "arch/arm64/kernel/asm-offsets.c"]
   PKGBUILD_shared.run_native_command(argv)
@@ -85,7 +85,7 @@ proc write_native_asm_offsets(cc: Path) {
 proc write_native_hyp_constants(cc: Path) {
   let asm_out = p".xsh-kbuild/generated/hyp-constants.s"
   asm_out.parent.mkdir()
-  var argv = [cc.display(), "-target", "aarch64-linux-gnu", "-Wno-unused-command-line-argument"]
+  var argv = [cc.display(), "-target", "aarch64-linux", "-Wno-unused-command-line-argument"]
   argv = [@argv, @native_kbuild_cflags(), @native_kbuild_includes()]
   argv += ["-I./arch/arm64/kvm/hyp/include"]
   argv += ["-S", "-o", asm_out.display(), "arch/arm64/kvm/hyp/hyp-constants.c"]
@@ -100,7 +100,7 @@ pure native_vdso_cflags() -> List[Str] {
 }
 
 pure native_vdso_cc_base(cc: Path) -> List[Str] {
-  let with_flags = [cc.display(), "-target", "aarch64-linux-gnu", "-Wno-unused-command-line-argument"].extend(
+  let with_flags = [cc.display(), "-target", "aarch64-linux", "-Wno-unused-command-line-argument"].extend(
     native_vdso_cflags(),
   )
 
@@ -408,7 +408,7 @@ proc build_native_nvhe_helper(cc: Path) -> Result[Path] {
 
 proc preprocess_native_nvhe_linker_script(cc: Path, out: Path) {
   out.parent.mkdir()
-  var argv = [cc.display(), "-target", "aarch64-linux-gnu", "-Wno-unused-command-line-argument"]
+  var argv = [cc.display(), "-target", "aarch64-linux", "-Wno-unused-command-line-argument"]
   argv = [@argv, @native_nvhe_cflags(), @native_nvhe_includes()]
 
   argv += [
@@ -498,7 +498,7 @@ proc build_native_nvhe(cc: Path, jobs_count: Int) [fs, process, env, time, error
     object_tasks += [
       kbuild.compile_kbuild_task(
         cc,
-        "aarch64-linux-gnu",
+        "aarch64-linux",
         native_nvhe_cflags(),
         [],
         native_nvhe_includes(),
@@ -523,7 +523,7 @@ proc build_native_nvhe(cc: Path, jobs_count: Int) [fs, process, env, time, error
   final_tasks += [
     kbuild.compile_kbuild_task(
       cc,
-      "aarch64-linux-gnu",
+      "aarch64-linux",
       native_nvhe_cflags(),
       [],
       native_nvhe_includes(),
@@ -556,7 +556,7 @@ export proc build_scratch(cc: Path, srcarch: Str, ver: Str) [fs, process, env, t
       plan,
       cc,
       srcarch,
-      "aarch64-linux-gnu",
+      "aarch64-linux",
       native_kbuild_cflags(),
       native_kbuild_includes(),
     )?
@@ -621,7 +621,7 @@ export proc build_scratch(cc: Path, srcarch: Str, ver: Str) [fs, process, env, t
     plan,
     cc,
     srcarch,
-    "aarch64-linux-gnu",
+    "aarch64-linux",
     native_kbuild_cflags(),
     native_kbuild_includes(),
   )?
