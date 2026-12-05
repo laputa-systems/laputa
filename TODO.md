@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 117
+Next: 118
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -210,6 +210,15 @@ and its remaining limits.
 - **Where:** packages/musl/PKGBUILD.xsh (1.2.6, seven local patches, none touching src/misc/nftw.c)
 - **Problem:** A report on the musl list (2026-12-03, confirmed 2026-12-04) shows `nftw()` returning without closing the directory it opened when the callback returns nonzero; the ancestor-cycle path returns early the same way. The packaged source has that pattern. No direct `nftw` caller was found in the distribution's own sources; third-party packages were not searched, and no upstream fix or CVE exists yet. Unverified on the packaged libc.
 - **Recommendation:** Watch for the upstream fix and carry it as a checksum-bound patch when it lands. Add a bounded regression against the packaged libc on both architectures: in a child with a low descriptor limit, stop a walk through a nonzero callback repeatedly and require the callback's value back and an unchanged descriptor count; add a cycle fixture if the second path is confirmed.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-117 · P3 · Metadata construction and root verification read whole files to hash them
+
+- **Area:** Package manager, hashing, memory
+- **Where:** `pm/local.xsh` metadata construction and `pm/root.xsh` payload verification (`root.read_bytes(rel)` followed by a digest)
+- **Problem:** Both paths read a complete file through `FsRoot` and hash the bytes, so peak memory follows the largest file. Measured on a rewritten copy of the consumer with XSH's fingerprint harness (`dev/performance/fingerprint.py`, 2026-12-05, verification build): peak RSS 61 MiB for a 16 MiB file and 336 MiB for a 150 MiB file, against about 29 MiB at any size when the file is streamed. XSH master now has `FsRoot.read_chunks(path) -> Result[Stream[Bytes], Error]` (64 KiB chunks, same confinement as `read_bytes`, regular files only) and `hash.digest_stream(chunks, algorithm)` (XSH `487ddec75`); neither is in a released XSH yet.
+- **Recommendation:** After the pinned XSH carries both calls, replace each read-then-hash with `hash.digest_stream(root.read_chunks(rel)?, "sha256")?.hex()`. A read failure partway through returns an error and no digest, so keep the existing error handling around the call. Check that every digest is byte-identical on the existing fixtures and that a 150 MiB payload verifies in bounded memory. On many small files the streamed form costs about 3% more instructions than the whole-file read; the gain is memory, not time.
 - **Fix with:** none
 - **Effort:** S
 
