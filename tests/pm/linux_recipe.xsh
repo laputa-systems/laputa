@@ -211,6 +211,35 @@ test test_baselayout_build_materializes_empty_boot_mount_directories [fs, net, p
   }
 }
 
+test test_baselayout_build_links_the_merged_usr_layout [fs, net, process, env, time, error] { |ctx|
+  let pkg = recipe.load_package(p"packages/baselayout")?
+  let root = test.temp_dir(ctx, name: "baselayout-links")?
+  let source = fp"{root}/source"
+  let dest = fp"{root}/dest"
+  source.mkdir()
+  sources.stage_package_sources(pkg, source)
+  recipe.call_build(pkg, source, dest)
+
+  let expected = [
+    {path: "bin", target: "usr/bin"},
+    {path: "etc/mtab", target: "../proc/self/mounts"},
+    {path: "lib", target: "usr/lib"},
+    {path: "lib64", target: "usr/lib"},
+    {path: "sbin", target: "usr/bin"},
+    {path: "usr/lib64", target: "lib"},
+    {path: "usr/sbin", target: "bin"},
+    {path: "var/lock", target: "../run/lock"},
+    {path: "var/mail", target: "spool/mail"},
+    {path: "var/run", target: "../run"},
+  ]
+  let declared = [entry.path.display() for entry in pkg.filetree if entry.kind == .Symlink]
+  assert declared.len() == expected.len()
+  for link in expected {
+    assert link.path in declared
+    assert fp"{dest}/{link.path}".readlink()? == fp"{link.target}"
+  }
+}
+
 test test_laputa_net_hook_directories_are_empty_package_payload [fs, net, process, env, time, error] { |ctx|
   let pkg = recipe.load_package(p"packages/laputa-net")?
   let root = test.temp_dir(ctx, name: "laputa-net-hook-directories")?

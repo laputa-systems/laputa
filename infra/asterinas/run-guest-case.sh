@@ -23,6 +23,12 @@ staged="$result_dir/case"
 rm -rf "$staged"
 mkdir -p "$staged"
 cp -rL "$case_dir/." "$staged/"
+if [[ -f "$case_dir/shared-sources" ]]; then
+    while IFS= read -r shared; do
+        cp "$repo_root/$shared" "$staged/"
+    done < "$case_dir/shared-sources"
+    rm "$staged/shared-sources"
+fi
 bundle="$(realpath "$output/current")"
 dev_image="$(docker image inspect --format '{{.Id}}' "asterinas/dev:$(cat "$repo_root/asterinas/DOCKER_IMAGE_VERSION")")"
 memory_mib="$(jaq -r '."machine-config".mem_size_mib' "$bundle/firecracker.json")"

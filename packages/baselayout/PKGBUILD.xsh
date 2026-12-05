@@ -282,6 +282,21 @@ export proc build(dest: Path) [fs, error] {
 
   fp"{dest}/etc/shadow".chmod(0o600)
 
+  for link in [
+    {path: "bin", target: "usr/bin"},
+    {path: "etc/mtab", target: "../proc/self/mounts"},
+    {path: "lib", target: "usr/lib"},
+    {path: "lib64", target: "usr/lib"},
+    {path: "sbin", target: "usr/bin"},
+    {path: "usr/lib64", target: "lib"},
+    {path: "usr/sbin", target: "bin"},
+    {path: "var/lock", target: "../run/lock"},
+    {path: "var/mail", target: "spool/mail"},
+    {path: "var/run", target: "../run"},
+  ] {
+    fp"{dest}/{link.path}".symlink(to: fp"{link.target}")
+  }
+
   for keep in fs.walk(dest, hidden: true) |> where .kind == "file" and .name == ".keep" {
     keep.path.remove(missing_ok: false)
   }
