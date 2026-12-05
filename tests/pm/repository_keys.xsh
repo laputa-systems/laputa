@@ -106,9 +106,7 @@ test test_runtime_roots_compose_runtime_only_dependencies [fs, env, error] { |ct
   assert login == ["oxish", "xinit", "xsh"]
 
   let network = generation_names(generation.plan(value, ["laputa-net"], overlay)?)
-  for name in ["wpa_supplicant", "xinit", "xsh"] {
-    assert name in network
-  }
+  assert network == ["laputa-net", "xinit", "xsh"]
 
   assert "xkeyboard-config" in generation_names(generation.plan(value, ["tinyland"], overlay)?)
 }

@@ -92,8 +92,8 @@ endif
 PNPM_VERSION ?= 12.18.0
 PNPM_ROOT ?= target/pnpm
 
-.PHONY: check lint test test-components-integration test-pm mirror-bin test-system test-xinit test-linux verify store-gc clean distclean fetch fetch-seed seed seed-asterinas-shell seed-smoke \
-	need-xsh need-host-xsh host-xsh host-mirror fetch-mirror \
+.PHONY: check lint test test-ci test-components-integration test-pm mirror-bin test-system test-xinit test-linux verify store-gc clean distclean fetch fetch-seed seed seed-asterinas-shell seed-smoke \
+	need-xsh need-host-xsh host-xsh host-mirror fetch-mirror mirror-crates xsh-test-pull \
 	plan build publish root \
 	asterinas-setup asterinas-preflight asterinas-fetch asterinas-build \
 	asterinas-test asterinas-boot asterinas-clean asterinas-viability asterinas-shell \
@@ -115,6 +115,18 @@ lint: need-xsh
 	$(HOST_XSH_ENV) $(XSHT) lint
 
 test: test-pm test-system test-xinit test-linux
+
+# `make test` on a Linux host with only git, make, Docker, rg and jaq, such as
+# a hosted CI runner: the XSH commit infra/asterinas/inputs.lock pins, the
+# xsh-test image that commit's dev/images.lock publishes, host tools, and the
+# mirror's crates.
+test-ci:
+	@snapshot="$$(bash infra/asterinas/prepare-xsh.sh)" && \
+	    snapshot="$$(printf '%s\n' "$$snapshot" | sed -n 1p)" && test -d "$$snapshot" && \
+	    $(MAKE) --no-print-directory XSH_ROOT="$$snapshot" xsh-test-pull && \
+	    $(MAKE) --no-print-directory XSH_ROOT="$$snapshot" host-xsh && \
+	    $(MAKE) --no-print-directory XSH_ROOT="$$snapshot" mirror-crates && \
+	    $(MAKE) --no-print-directory XSH_ROOT="$$snapshot" test
 
 test-components-integration:
 	$(MAKE) test
@@ -268,6 +280,16 @@ host-xsh:
 	done
 	@echo "host tools $(HOST_TOOLS_DIR)"
 
+# The published xsh-test image XSH_ROOT's dev/images.lock names, tagged as the
+# image `make host-xsh` would build, when its Dockerfile.test digest matches.
+xsh-test-pull:
+	@lock="$(XSH_ROOT_ABS)/dev/images.lock"; \
+	    image="$$(sed -n 1p "$$lock")"; digest="$$(sed -n 2p "$$lock")"; \
+	    [ -n "$$image" ] && [ "$$digest" = "$$($(SHA256) "$(XSH_ROOT_ABS)/Dockerfile.test" | cut -d ' ' -f 1)" ] || \
+	        { echo "make xsh-test-pull: $$lock does not name the image for $(XSH_ROOT_ABS)/Dockerfile.test" >&2; exit 1; }; \
+	    docker image inspect $(XSH_TEST_IMAGE) >/dev/null 2>&1 || \
+	        { docker pull --platform $(HOST_DOCKER_PLATFORM) "$$image" && docker tag "$$image" $(XSH_TEST_IMAGE); }
+
 # The mirror for a host without a Rust toolchain: the same `xsh-test` image
 # and flags build a static laputa-mirror into .out/host/<host arch>/, offline
 # from the crates `make fetch` stores. The toolchain file's channel is passed
@@ -349,8 +371,14 @@ fetch: fetch-seed $(FETCH_HOST_MIRROR)
 
 # The mirror's crates for `make host-mirror`, in the image `fetch-seed` provides.
 fetch-mirror: fetch-seed
+	@$(MAKE) --no-print-directory mirror-crates
+
+# Cargo fetches the mirror's git dependencies itself: the git in the xsh-test
+# image of the XSH commit infra/asterinas/inputs.lock pins has no HTTPS
+# transport.
+mirror-crates:
 	mkdir -p "$(CARGO_REGISTRY)" "$(CARGO_GIT)"
-	$(HOST_CARGO_FETCH) --mount type=bind,src=$(CURDIR)/$(MIRROR),dst=/work,readonly $(XSH_TEST_IMAGE) cargo fetch --locked
+	$(HOST_CARGO_FETCH) --env CARGO_NET_GIT_FETCH_WITH_CLI=false --mount type=bind,src=$(CURDIR)/$(MIRROR),dst=/work,readonly $(XSH_TEST_IMAGE) cargo fetch --locked
 
 # The networked seed inputs: XSH's crates for XSH_ROOT's Cargo.lock in
 # .cache/cargo, the xsh-test image (XSH's Dockerfile.test), and the

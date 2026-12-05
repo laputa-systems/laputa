@@ -492,6 +492,8 @@ below carry behavior not stated elsewhere in this guide.
 | `make lint` | `xsht lint` over the workspace configured in `xsht-config.ini` (report only; never `--fix`) |
 | `make fetch` | pinned sources into `.cache/sources/sha256/` (`pm sources fetch`), XSH's crates, the `xsh-test` image, and the published build images |
 | `make fetch-mirror` | fetch the mirror's locked crates into the shared Cargo registry using the local `xsh-test` image |
+| `make mirror-crates` | the crate fetch of `make fetch-mirror` alone, without the seed inputs |
+| `make xsh-test-pull` | pull the `xsh-test` image that `XSH_ROOT`'s `dev/images.lock` publishes and tag it as the image `make host-xsh` would build; refuses a lock whose digest is not `Dockerfile.test`'s |
 | `make seed-asterinas-shell` | opt-in xshi integration seed; the pinned Asterinas backend builds its own seed |
 | `make seed-smoke` | the seed in package-tools with `--network none`: offline plan plus a PM subset |
 | `make mirror-build` | host `cargo build` for `mirror/`; needs a host Rust toolchain |
