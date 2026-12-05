@@ -12,6 +12,7 @@ make test-system   # tests/system, then tests/integration
 make test-xinit
 make test-linux    # the kernel recipe's Kbuild tests and linux-headers' headers_install tests
 make test          # all four
+make test-ci       # make test from a bare Linux host, against the locked XSH
 make test-components-integration # distribution suites and the canonical guest profile
 ```
 
@@ -49,6 +50,14 @@ harnesses belong in their upstream repositories. This repository verifies
 checksum-pinned package sources, artifact constraints, supervisor policy,
 and installed guest behavior. Land shared component changes upstream before
 updating recipe pins.
+
+`make test-ci` is the pull-request gate in `.github/workflows/ci.yml`. It needs
+only git, make, Docker, `rg` and `jaq` (the workflow installs the owned `rg` and
+`jaq` from `.github/tools.lock.json`). It checks out the XSH commit
+`infra/asterinas/inputs.lock` pins, pulls that commit's published `xsh-test`
+image, builds the host tools and fetches the mirror's crates, then runs
+`make test` with `XSH_ROOT` set to that checkout. The KVM, QEMU, Firecracker
+and profile proofs stay in their own targets.
 
 `make test-components-integration` runs `make test` and the canonical Ghostty
 profile. The profile needs the infrastructure described in [QEMU](QEMU.md)
