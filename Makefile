@@ -373,9 +373,12 @@ fetch: fetch-seed $(FETCH_HOST_MIRROR)
 fetch-mirror: fetch-seed
 	@$(MAKE) --no-print-directory mirror-crates
 
+# Cargo fetches the mirror's git dependencies itself: the git in the xsh-test
+# image of the XSH commit infra/asterinas/inputs.lock pins has no HTTPS
+# transport.
 mirror-crates:
 	mkdir -p "$(CARGO_REGISTRY)" "$(CARGO_GIT)"
-	$(HOST_CARGO_FETCH) --mount type=bind,src=$(CURDIR)/$(MIRROR),dst=/work,readonly $(XSH_TEST_IMAGE) cargo fetch --locked
+	$(HOST_CARGO_FETCH) --env CARGO_NET_GIT_FETCH_WITH_CLI=false --mount type=bind,src=$(CURDIR)/$(MIRROR),dst=/work,readonly $(XSH_TEST_IMAGE) cargo fetch --locked
 
 # The networked seed inputs: XSH's crates for XSH_ROOT's Cargo.lock in
 # .cache/cargo, the xsh-test image (XSH's Dockerfile.test), and the
