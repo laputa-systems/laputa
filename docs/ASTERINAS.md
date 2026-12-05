@@ -858,7 +858,10 @@ the runner rejects them.
 
 To run a guest case (a script and its helper programs) on either backend, run
 `bash infra/asterinas/run-guest-case.sh asterinas|linux CASE_DIR MODE RESULT_DIR`.
-The runner compiles each `.c` file in the case directory, places the files under
+A case that reuses a file kept elsewhere in the repository lists its
+repository-relative path, one per line, in the case's `shared-sources`; the runner
+copies each listed file into the staged case. The runner compiles each `.c` file in
+the staged case, places the files under
 `/usr/lib/asterinas/case`, and requires the guest's case start and finish
 markers. `ASTERINAS_EXTRA_PACKAGES="ntpd-rs"` adds packages to the generation
 for a build. With `LAPUTA_GUEST_NETWORK=tap` an Asterinas case runs inside a disposable
