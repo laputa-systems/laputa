@@ -5,8 +5,8 @@ trusted by production: production trusts only the provisioned key at
 `/etc/laputa/trust-update-key` and releases it verifies.
 
 - `keys/*.public.base64` — disposable Ed25519 verification keys. The matching
-  private halves are deliberately NOT committed; they exist only on the
-  offline fixture-generation machine. `rotation-key` is the rotated package
+  private seeds are deliberately NOT committed; they exist only in the
+  generator's scratch directory. `rotation-key` is the rotated package
   key for the LAP-41 rotation proof; it never signs releases under the
   superseded `signing-key`.
 - `release-b/`, `release-c/` — signed generations 2 and 3 over modified
@@ -28,10 +28,19 @@ trusted by production: production trusts only the provisioned key at
   Private `*.key` files ARE committed because the fixture servers need
   them at test time; they are random test-only keys with no production
   relationship. `chain-*.pem` files are server chains (end-entity plus
-  intermediates) for the fixture server.
+  intermediates) for the fixture server. `inter.spki-sha256` is the SHA-256
+  of the cross-signed intermediate's DER SubjectPublicKeyInfo, which the
+  release policies block.
 
-Regeneration is all-or-nothing: `generate-fixtures.sh` rotates signing keys,
-releases, and TLS PKI together, because release policies pin test SPKI
-hashes. Rerun it to refresh release expiries (releases expire at most 90
-days after generation). Never regenerate piecemeal and never commit a
-private *signing* key.
+`generate-fixtures.sh` makes the signing keys and signs every release with
+the Graviola fixture signer in `mirror/fixture-signing`; it rotates all three
+keys and rewrites every release together. Rerun it to refresh release
+expiries (releases expire at most 90 days after generation);
+`TRUST_FIXTURE_NOW=<unix time>` reproduces the metadata of an earlier run.
+Never commit a private *signing* seed.
+
+`generate-tls-pki.sh` regenerates `tls/` with the OpenSSL CLI. It is reference
+input, run by hand only to rotate the test PKI, because the Graviola fixture
+signer does not issue X.509 certificates. Release bundles embed the test
+roots and release policies pin `tls/inter.spki-sha256`, so run
+`generate-fixtures.sh` after it.
