@@ -104,9 +104,12 @@ treating these graphical results as production qualification.
 the host GPU instead of lavapipe, with no Ghostty, virgl, lavapipe or LLVM in
 the guest. Its proof passed on 2026-11-23 on Linux x86_64/KVM with the Play
 fixture and the five-line subtitle frame rendered by `Virtio-GPU Venus (AMD ...
-RADV)`, and the host screenshot showing Play's magenta frame. Tinyland has no
-`linux-dmabuf`, so presentation is a CPU copy into `wl_shm`
-(`MESA_VK_WSI_DEBUG=sw`). Measurements, host requirements and the
+RADV)`, and the host screenshot showing Play's magenta frame. Upstream Tinyland
+now implements linear `zwp_linux_dmabuf_v1` (v1–v4) import and non-blocking
+implicit fence waiting (`laputa-systems/tinyland#28`, pinned at `ac04390d038d`),
+but the `qemu-tinyland-venus` profile still retains `MESA_VK_WSI_DEBUG=sw`
+until dma-buf presentation and frame-time comparisons are qualified on a
+`/dev/dri`-capable host. Measurements, host requirements and the
 virglrenderer 1.3.0 null-pointer crash that the `mesa-venus` recipe patch
 avoids are in [QEMU](QEMU.md#venus-profile-experimental). The base
 `seed/images.lock` was stale, so the builds ran from a scratch copy whose
