@@ -16,7 +16,7 @@ export const package_kind = "payload"
 export const ver = "0.1.0"
 
 ## Package recipe export.
-export const rel = "3"
+export const rel = "4"
 
 ## Package recipe export.
 ## Both daemons link libc only.
@@ -32,7 +32,7 @@ export const runtime_only_deps = ["xinit"]
 ## The independent upstream commit and its locked crate set.
 export const upstream_sources = [
   {
-    source: p"https://github.com/laputa-systems/mdevd-rs/archive/2c1543db81d1bc27b9ffb9c654f62bdf2f8f8eb5.tar.gz",
+    source: p"https://github.com/laputa-systems/mdevd-rs/archive/b6e25475e2c4a75df9b8c12ec00acbad11231b5b.tar.gz",
     kind: "auto",
     architectures: [
       "all",
@@ -40,12 +40,12 @@ export const upstream_sources = [
     checksums: [
       {
         arch: "all",
-        sha256: "23637f98efcf10e6fe4376b56d0fb774994af43d64bff751b1ee6db953ae5c8c",
+        sha256: "45bb05e8af8c96e4438fcd696624178234ac06b157119e4676e971f85c85bd99",
       },
     ],
   },
   {
-    source: p"https://raw.githubusercontent.com/laputa-systems/mdevd-rs/2c1543db81d1bc27b9ffb9c654f62bdf2f8f8eb5/Cargo.lock => vendor",
+    source: p"https://raw.githubusercontent.com/laputa-systems/mdevd-rs/b6e25475e2c4a75df9b8c12ec00acbad11231b5b/Cargo.lock => vendor",
     kind: "cargo-vendor",
     architectures: [
       "all",
