@@ -179,7 +179,13 @@ The most direct feedback loop is to build XSH inside Laputa, use it to produce a
 successor system, and reduce discovered failures to ordinary regression tests.
 R10 connects the existing bounded self-hosting workflow to normal activation;
 R1/R2/R4/R5/R6 remain the operational consumers that give its abstractions
-purpose. No new language feature is justified solely by this roadmap, and no
+purpose. Keep one XSH-owned path for planning, rebuilding, staging, confirming,
+and rolling back. Fold duplicated shell or Python control flow, receipt parsing,
+and state transitions into that path as parity is proved. Keep a separate helper
+only at a real boundary such as bootstrap acquisition, QEMU/KVM, or a filesystem
+operation XSH cannot safely perform yet. For each slice, name what goes away and
+verify that isolation, signed receipts, locks, and rollback still hold. Do not add
+a second orchestrator or move a whole policy command into a native helper. No new language feature is justified solely by this roadmap, and no
 paused XSH campaign is resumed by it.
 
 ### Execution boundary and non-goals
