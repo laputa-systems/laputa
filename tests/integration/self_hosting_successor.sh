@@ -48,21 +48,21 @@ fi
 XSH_MODULE_PATH="$repository" "$xsh" "$repository/pm.xsh" -- store extract \
   "$successor_output/current/build-plan.json" --store "$input_root/inputs/artifacts-A" \
   --package linux --path boot/vmlinuz --output "$successor_output/selected-kernel"
-previous_generation=$(jaq -r '.generation_sha256' "$previous_output/current/generation.json")
-successor_generation=$(jaq -r '.generation_sha256' "$successor_output/current/generation.json")
+previous_generation=$(jaq -r '.generation_sha256' "$runtime_input/inputs/generation-A.json")
+successor_generation=$(jaq -r '.generation_sha256' "$runtime_input/inputs/generation-B.json")
 XSH_MODULE_PATH="$repository" "$xsh" "$repository/tests/system/fixtures/self-hosting-negative.xsh" -- \
   "$previous_output/current" "$successor_output/current" "$previous_generation" "$successor_generation" \
   "$successor_output/selected-kernel" "$tools_image"
 activate() {
   XSH_MODULE_PATH="$repository" "$xsh" "$repository/seed/self_hosting_activation.xsh" -- \
-    "$1" "$previous_output" "$2" "$successor_output/selected-kernel" "$tools_image"
+    "$1" "$previous_output" "$2" "$runtime_input/inputs/$3" "$successor_output/selected-kernel" "$tools_image"
 }
 if test ! -f "$previous_output/generations/activation.json"; then
-  activate install "$previous_output/current"
+  activate install "$previous_output/current" generation-A.json
 fi
 test "$(jaq -r '.current.id' "$previous_output/generations/activation.json")" = "$previous_generation"
 test "$(jaq -r '.pending' "$previous_output/generations/activation.json")" = null
-activate stage "$successor_output/current"
+activate stage "$successor_output/current" generation-B.json
 "${checksum[@]}" "$previous_output/output.ext4" "$previous_output/current/"{vmlinuz,rootfs.ext4,disk.img,generation.json} > "$work/preserved.sha256"
 for attempt in 1 2; do
   if "$repository/tests/integration/self_hosting.sh" fail-successor \
@@ -86,19 +86,19 @@ test "$(jaq -r '.last_operation' "$previous_output/generations/activation.json")
 "$repository/tests/integration/self_hosting.sh" "$previous_phase" \
   "$repository" "$runtime_input" "$previous_output" "$tools_image" "$xsh"
 cp "$previous_output/console.log" "$work/fallback-console.log"
-activate restage "$successor_output/current"
+activate restage "$successor_output/current" generation-B.json
 "$repository/tests/integration/self_hosting.sh" "$successor_phase" \
   "$repository" "$runtime_input" "$previous_output" "$tools_image" "$xsh"
 cp "$previous_output/console.log" "$work/successor-console.log"
-activate confirm "$successor_output/current"
+activate confirm "$successor_output/current" generation-B.json
 cp "$previous_output/generations/activation.json" "$work/confirmed-activation.json"
 test "$(jaq -r '.current.id' "$previous_output/generations/activation.json")" = "$successor_generation"
 test "$(jaq -r '.fallback.id' "$previous_output/generations/activation.json")" = "$previous_generation"
 test "$(jaq -r '.last_operation' "$previous_output/generations/activation.json")" = confirmed
-activate restage "$previous_output/current"
+activate restage "$previous_output/current" generation-A.json
 "$repository/tests/integration/self_hosting.sh" "$previous_phase" \
   "$repository" "$runtime_input" "$previous_output" "$tools_image" "$xsh"
 cp "$previous_output/console.log" "$work/rollback-console.log"
-activate confirm "$previous_output/current"
+activate confirm "$previous_output/current" generation-A.json
 "${checksum[@]}" -c "$work/preserved.sha256"
 printf 'successor output: %s\n' "$successor_output"

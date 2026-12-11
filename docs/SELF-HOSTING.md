@@ -137,17 +137,30 @@ B must report its expected running generation, differ from A, and have installed
 
 Two deliberate B health failures exhaust the normal attempt budget and select A. The driver checks A's receipt and seed runner hashes after fallback. It then restages B, verifies B's receipt, boot serial, runner hashes, and payload behavior, and calls the normal manual confirmation operation. Finally it stages and confirms A as an operator rollback. The driver compares A's bundle hashes and the mutable build-volume hash across the failed boots and rollback. Both root disks use the existing launcher's snapshot mode.
 
+For the portable receipt gate, run `xsht test tests/system/self_hosting.xsh`
+with the configured module path. The test pairs the frozen A receipt with the
+same generation identity and a different root digest. It checks that install,
+stage, restage, and confirm all refuse the mismatch before calling disk
+tools, publishing images, or changing the current/fallback record.
+This check does not boot a guest. The remaining integration step is the
+existing installed-tools A-to-B-to-A run below with the saved inputs on
+Linux x86-64/KVM.
+
 ## Rebuild selected packages with installed tools
 
 Use this shorter path to change the installed `baselayout` package without rebuilding XSH. Prepare the same declared tool root, Laputa snapshot, seed, artifact store, and source cache. Omit the XSH source and Cargo vendor copies. Keep `inputs/seed-A`, `inputs/artifacts-A`, `inputs/source-cache`, and `inputs/generation-A.json`. Use a saved disk-tools image containing both `debugfs` and `mkfs.ext4`; the package build image and disk-tools image may differ.
 
 Save A's `etc/os-release` as `inputs/previous-os-release`. Write the intended replacement to `inputs/development-os-release`. The two files must differ. The guest copies that declared edit into its disposable `packages/baselayout/files/rootfs/etc/os-release` source before invoking normal PM. Keep the repository's package sources unchanged on the host.
 
-Install A's verified bundle into the local activation store before building inside A:
+Install A's verified bundle into the local activation store before building
+inside A. Supply the saved expected receipt separately from the candidate
+bundle. Activation checks the full receipt, including the root digest, before
+inspecting disk contents or changing activation state:
 
 ```sh
 XSH_MODULE_PATH="$REPOSITORY" "$XSH" "$REPOSITORY/seed/self_hosting_activation.xsh" -- \
-  install "$OUTPUT_ROOT" "$OUTPUT_ROOT/current" "$OUTPUT_ROOT/current/vmlinuz" "$TOOLS_IMAGE"
+  install "$OUTPUT_ROOT" "$OUTPUT_ROOT/current" "$INPUT_ROOT/inputs/generation-A.json" \
+  "$OUTPUT_ROOT/current/vmlinuz" "$TOOLS_IMAGE"
 "$REPOSITORY/tests/integration/self_hosting.sh" compose-package \
   "$REPOSITORY" "$INPUT_ROOT" "$OUTPUT_ROOT" "$TOOLS_IMAGE" "$XSH"
 "$REPOSITORY/tests/integration/self_hosting_successor.sh" \
