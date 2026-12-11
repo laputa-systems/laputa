@@ -1,3 +1,5 @@
+use pm.generation
+use seed.self_hosting_verify as verify
 use system.activation
 use system.build
 use system.launcher
@@ -11,7 +13,21 @@ proc record_failed_pending(state: Path) {
   if record.pending != null { activation.activation_boot_failed(state) }
 }
 
-proc main(repository: Path, output_root: Path, completion_marker: Str) [fs, process, net, env, time, io, error] {
+proc main(
+  repository: Path,
+  output_root: Path,
+  completion_marker: Str,
+  expected_receipt: Path? = null,
+  tools_image: Str? = null,
+) [fs, process, net, env, time, io, error] {
+  if expected_receipt != null and ! fp"{output_root}/generations/{activation.ACTIVATION_RECORD_NAME}".exists() {
+    guard tools_image != null else { fail "self-hosting verification requires a disk-tools image" }
+    let expected = generation.read_generation_receipt_file(expected_receipt)?
+    verify.self_hosting_verify_bundle(
+      fp"{output_root}/current", expected.generation_sha256, fp"{output_root}/selected-kernel", tools_image, expected_receipt: expected,
+    )
+  }
+
   let declared = profile.load_system_profile("qemu-self-hosting", fp"{repository}/profiles")?
   let runtime_proof = completion_marker in ["LAPUTA_SELF_HOSTING_SUCCESSOR_BOOTED", "LAPUTA_SELF_HOSTING_PREVIOUS_BOOTED"]
   let intent = if runtime_proof { {...declared, qemu_memory: "4G"} } else { declared }
