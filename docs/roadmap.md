@@ -1090,7 +1090,7 @@ Move successor and phase-driver state assertions into the existing typed XSH act
 path and remove `jaq` from these drivers. Reuse `activation_status` and the boot
 supervisor rather than add a second orchestrator or one XSH call for every parse.
 Keep the outer lock holder and its descriptor lifetime, device/inode, alias and hardlink
-checks. Disk tooling and QEMU remain host boundaries. First prove wrong generation,
+checks. Disk tooling and QEMU remain host boundaries. The [typed successor draft](https://github.com/laputa-systems/laputa/tree/draft/r10-typed-successor) at `f1e1f93` is stacked on #22; it removes the `jaq` calls, passed 39 focused Linux tests, and preserved all three inherited lock descriptors through the XSH child. Rebase it after #22 settles and repeat the controls; no guest boot was run. First prove wrong generation,
 pending/attempt and malformed-state refusals in scratch along with lock inheritance.
 The installed-tools Linux KVM proof still requires deliberate B failures, fallback to A,
 B confirmation, A rollback, and unchanged original hashes. Do not count the portable
