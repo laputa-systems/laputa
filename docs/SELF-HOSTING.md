@@ -149,6 +149,38 @@ locks while the XSH successor checks typed activation progress. Pass the
 frozen XSH binary as the second argument to the host lock regression to
 exercise that inherited-descriptor hop without launching a guest.
 
+### Portable replay on Linux x86_64
+
+The checksum-verified XSH `087ac3551db12d6e4a313ee863e8dedfe0851216`
+distribution (musl `dist`, x86-64-v3, mimalloc) passed `xsht check` on the
+changed XSH files and `xsht test` on `tests/system/self_hosting.xsh` (3),
+`tests/system/activation.xsh` (26), `tests/pm/pm_generation.xsh` (10), and
+`tests/pm/pm_repo_snapshot.xsh` (32). The rollback case retained the admission
+policy. Comparing only the generation ID or dropping the attempt assertion
+each made its focused test fail. Bash syntax and the host-lock regression passed.
+`xsht lint seed/self_hosting*.xsh tests/system/self_hosting.xsh` exited 1 on
+both master and the replay, with 82 and 81 findings respectively and five notes
+each. Every replay finding and note also appears on master.
+
+The portable trace ran `self_hosting_successor.sh ... installed-tools`, actual
+PM kernel extraction, the XSH journey and its bundle checks, and the real
+`fail-successor` phase driver. A fixture supplied debugfs extraction results
+and stopped the phase at input normalization, ahead of formatting and QEMU.
+The stale-generation, mixed-root, mixed-disk, and altered-kernel controls
+were rejected. Independent attempts could not acquire any of the three locks.
+The original input, output, and disk FDs (9, 10, 11) survived into the phase.
+It took FD 12 for its separate runtime input and retained all three originals.
+The backing volume and A bundle hashes matched before and after the probe.
+
+A's saved receipt is supplied separately. B's expected receipt is copied from
+the extracted candidate under the outer locks and read once by the XSH journey.
+The local B snapshot provides intra-run consistency. It carries no independent
+provenance. Signed repository admission continues through the signed-snapshot
+interface. The KVM run below still needs the saved A bundle and receipt,
+installed seed, artifact and source caches, both os-release inputs, the pinned
+tool images, and a host with QEMU and writable KVM. Only the tracked workflow
+and a test copy of A's receipt were available in the portable workspace.
+
 ## Rebuild selected packages with installed tools
 
 Use this shorter path to change the installed `baselayout` package without rebuilding XSH. Prepare the same declared tool root, Laputa snapshot, seed, artifact store, and source cache. Omit the XSH source and Cargo vendor copies. Keep `inputs/seed-A`, `inputs/artifacts-A`, `inputs/source-cache`, and `inputs/generation-A.json`. Use a saved disk-tools image containing both `debugfs` and `mkfs.ext4`; the package build image and disk-tools image may differ.

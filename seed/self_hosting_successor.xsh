@@ -33,7 +33,7 @@ export proc self_hosting_expect_progress(state: Path, expected: SelfHostingExpec
   fail "self-hosting last operation differs" when expected.operation != null and record.last_operation != expected.operation
 }
 
-proc run_phase(journey: Journey, phase: Str) [process, error] -> Result[Bool, Error] {
+proc run_phase(journey: Journey, phase: Str) -> Result[Bool, Error] {
   let driver = fp"{journey.repository}/tests/integration/self_hosting.sh"
   let status = run.status $driver $phase $journey.repository $journey.runtime_input $journey.output $journey.image $journey.xsh ?
   status.ok
@@ -82,7 +82,7 @@ proc main(mode: Str, repository: Path, runtime_input: Path, output: Path, succes
   self_hosting_expect_progress(state, staged)
   let artifacts = [fp"{output}/output.ext4", @[fp"{previous}/{name}" for name in ["vmlinuz", "rootfs.ext4", "disk.img", "generation.json"]]]
   let frozen = preserved_hashes(artifacts)?
-  fp"{work}/preserved.sha256".write(frozen.join("\n") + "\n")
+  fp"{work}/preserved.sha256".write_lines(frozen)
   for attempt in [1, 2] {
     let status = run_phase(journey, "fail-successor")?
     fail "failed candidate unexpectedly passed" when status
