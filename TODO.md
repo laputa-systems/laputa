@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 118
+Next: 119
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -220,6 +220,15 @@ and its remaining limits.
 - **Problem:** Both paths read a complete file through `FsRoot` and hash the bytes, so peak memory follows the largest file. Measured on a rewritten copy of the consumer with XSH's fingerprint harness (`dev/performance/fingerprint.py`, 2026-12-05, verification build): peak RSS 61 MiB for a 16 MiB file and 336 MiB for a 150 MiB file, against about 29 MiB at any size when the file is streamed. XSH master now has `FsRoot.read_chunks(path) -> Result[Stream[Bytes], Error]` (64 KiB chunks, same confinement as `read_bytes`, regular files only) and `hash.digest_stream(chunks, algorithm)` (XSH `487ddec75`); neither is in a released XSH yet.
 - **Recommendation:** After the pinned XSH carries both calls, replace each read-then-hash with `hash.digest_stream(root.read_chunks(rel)?, "sha256")?.hex()`. A read failure partway through returns an error and no digest, so keep the existing error handling around the call. Check that every digest is byte-identical on the existing fixtures and that a 150 MiB payload verifies in bounded memory. On many small files the streamed form costs about 3% more instructions than the whole-file read; the gain is memory, not time.
 - **Fix with:** none
+- **Effort:** S
+
+### LAP-118 · P3 · QEMU rootfs sizing can choose a final ext4 group the formatter rejects
+
+- **Area:** System, images, laputa-fs
+- **Where:** `system/image.xsh:16-24` (rootfs_size_bytes), `system/image.xsh:55-92` (image_write_rootfs), `system/container_build.xsh:229-233`, `packages/laputa-fs/files/mkfs.ext4.xsh:805-828`, `installer/rootfs_size.xsh`, `tests/system/image.xsh:6-10`, `tests/pm/laputa_fs.xsh:56-84`
+- **Problem:** The QEMU rootfs calculator adds 25% and 64 MiB, rounds to MiB, and floors at 256 MiB, without accounting for the formatter's 128 MiB block groups and 516 metadata blocks per group. Its own unit test expects 257 MiB of payload to produce 386 MiB, leaving only 512 blocks in the last group; mkfs.ext4 rejects this geometry before writing. A local integer probe of the inspected source at 3ef1e24f also gives 154 MiB -> 257 MiB (256 tail blocks) and 155 MiB -> 258 MiB (512). The installer already pads short final groups; the QEMU image path does not. This is a source-confirmed contract mismatch, not a reproduced guest build failure; image_write_rootfs fails closed.
+- **Recommendation:** Share the existing installer geometry/padding rule with the growable QEMU rootfs path, preserving its minimum and capacity margin and leaving fixed-capacity partition sizing unchanged. Keep exact group boundaries and already sufficient tails unchanged; grow a short final group to at least 516 blocks (387 MiB for the existing 257 MiB fixture). Add boundary cases for 1 and 2 MiB tails across multiple groups, and a bounded test that passes the calculated size to the real XSH formatter, requires success, and independently checks the resulting filesystem with e2fsck -fn where available. Preserve existing invalid-size rejection and representative QEMU image/boot proofs. No new production dependency.
+- **Fix with:** single-source-of-truth
 - **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
