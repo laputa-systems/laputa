@@ -1096,8 +1096,15 @@ Move successor and phase-driver state assertions into the existing typed XSH act
 path and remove `jaq` from these drivers. Reuse `activation_status` and the boot
 supervisor rather than add a second orchestrator or one XSH call for every parse.
 Keep the outer lock holder and its descriptor lifetime, device/inode, alias and hardlink
-checks. Disk tooling and QEMU remain host boundaries. The [typed successor draft](https://github.com/laputa-systems/laputa/tree/draft/r10-typed-successor) at `f1e1f93` is stacked on #22; it removes the `jaq` calls, passed 39 focused Linux tests, and preserved all three inherited lock descriptors through the XSH child. Rebase it after #22 settles and repeat the controls; no guest boot was run. First prove wrong generation,
-pending/attempt and malformed-state refusals in scratch along with lock inheritance.
+checks. Disk tooling and QEMU remain host boundaries. The rebased
+[typed successor review](https://github.com/laputa-systems/laputa/blob/a18aba844c5458c7d2de5b693420ea36b5a6f539/docs/SELF-HOSTING.md#portable-replay-on-linux-x86_64)
+removes 13 `jaq` calls from the successor journey. On the exact review commit
+`a18aba84`, 71 focused Linux tests passed, including 32 signed snapshot tests.
+All three locks stayed held into the actual phase driver, and the receipt-mismatch
+and dropped-attempt controls caught deliberately weakened checks. Scoped lint still
+exits nonzero on the existing baseline, with zero candidate-only diagnostics.
+No full CI or guest was run. The next qualification needs the saved A bundle,
+installed seed, artifact and source caches, tool images, and writable Linux KVM.
 The installed-tools Linux KVM proof still requires deliberate B failures, fallback to A,
 B confirmation, A rollback, and unchanged original hashes. Do not count the portable
 checks as that boot proof.
