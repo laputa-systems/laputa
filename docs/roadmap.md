@@ -1085,6 +1085,17 @@ successor through R4/R5, and reboot with the same confirmation/fallback contract
 used for remotely supplied updates. Keep the compiler in Rust; this is
 distribution self-hosting, not language self-implementation.
 
+Sequence the next subtraction after [the complete-receipt admission change](https://github.com/laputa-systems/laputa/pull/22).
+Move successor and phase-driver state assertions into the existing typed XSH activation
+path and remove `jaq` from these drivers. Reuse `activation_status` and the boot
+supervisor rather than add a second orchestrator or one XSH call for every parse.
+Keep the outer lock holder and its descriptor lifetime, device/inode, alias and hardlink
+checks. Disk tooling and QEMU remain host boundaries. First prove wrong generation,
+pending/attempt and malformed-state refusals in scratch along with lock inheritance.
+The installed-tools Linux KVM proof still requires deliberate B failures, fallback to A,
+B confirmation, A rollback, and unchanged original hashes. Do not count the portable
+checks as that boot proof.
+
 The xsh package's seed products and package-tools' external host-tools base
 remain declared bootstrap boundaries. The current successor proof reuses the
 kernel artifact and is not a claim of complete source bootstrap, production
