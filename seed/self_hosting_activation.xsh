@@ -1,10 +1,19 @@
+##! Local bundle admission for the headless self-hosting journey.
 use pm.generation
+use pm.types as pm_types
 use seed.self_hosting_verify as verify
 use system.activation
 
-proc main(operation: Str, output: Path, bundle: Path, expected_receipt: Path, selected_kernel: Path, tools_image: Str) [fs, process, env, time, error] {
+## Admit a local development bundle through the existing activation policy.
+export proc self_hosting_activate(
+  operation: Str,
+  output: Path,
+  bundle: Path,
+  receipt: pm_types.GenerationReceipt,
+  selected_kernel: Path,
+  tools_image: Str,
+) [fs, process, env, time, error] -> Result[activation.ActivationRecord, Error] {
   let state = fp"{output}/generations"
-  let receipt = generation.read_generation_receipt_file(expected_receipt)?
   guard receipt.profile.name == "qemu-self-hosting" else { fail "local self-hosting admission requires the development profile" }
   let identity = receipt.generation_sha256
   let candidate = activation.GenerationReceipt(id: identity, kernel: "boot/vmlinuz", root_digest: identity)
@@ -27,6 +36,11 @@ proc main(operation: Str, output: Path, bundle: Path, expected_receipt: Path, se
   } else {
     fail "expected install, stage, restage, or confirm"
   }
-  print json.encode(activation.activation_status(state)?)?
+  activation.activation_status(state)?
+}
+
+proc main(operation: Str, output: Path, bundle: Path, expected_receipt: Path, selected_kernel: Path, tools_image: Str) [fs, process, env, time, error] {
+  let receipt = generation.read_generation_receipt_file(expected_receipt)?
+  print json.encode(self_hosting_activate(operation, output, bundle, receipt, selected_kernel, tools_image)?)?
 }
 

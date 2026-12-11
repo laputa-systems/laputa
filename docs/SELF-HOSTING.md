@@ -1,6 +1,6 @@
 # Run the headless self-hosting proof
 
-Use Linux x86_64 with writable KVM, QEMU, Docker, Python 3, jaq, flock, Git, Bash, and GNU tar. The saved disk-tools image must contain `/usr/sbin/debugfs` and `/sbin/mkfs.ext4`. Reserve 12 GiB and two CPUs for build phases. Runtime boot checks use 4 GiB and two CPUs. Rust uses two jobs.
+Use Linux x86_64 with writable KVM, QEMU, Docker, Python 3, flock, Git, Bash, and GNU tar. The saved disk-tools image must contain `/usr/sbin/debugfs` and `/sbin/mkfs.ext4`. Reserve 12 GiB and two CPUs for build phases. Runtime boot checks use 4 GiB and two CPUs. Rust uses two jobs.
 
 The closed C, Rust, and XSH cohort was qualified on 2026-11-14 with
 `nightly-2026-11-09` and compiler image
@@ -144,7 +144,10 @@ stage, restage, and confirm all refuse the mismatch before calling disk
 tools, publishing images, or changing the current/fallback record.
 This check does not boot a guest. The remaining integration step is the
 existing installed-tools A-to-B-to-A run below with the saved inputs on
-Linux x86-64/KVM.
+Linux x86-64/KVM. The same Bash adapter holds the input/output/backing-disk
+locks while the XSH successor checks typed activation progress. Pass the
+frozen XSH binary as the second argument to the host lock regression to
+exercise that inherited-descriptor hop without launching a guest.
 
 ## Rebuild selected packages with installed tools
 

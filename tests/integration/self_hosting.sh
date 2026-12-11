@@ -72,9 +72,9 @@ if test "$phase" = compile || test "$phase" = compose-package; then
 else
   test -f "$output_root/output.ext4"
 fi
-if test "$phase" = boot-successor && test ! -f "$output_root/generations/activation.json"; then
-  expected_generation=$(jaq -r '.generation_sha256' "$input_root/inputs/generation-B.json")
-  XSH_MODULE_PATH="$repository" "$xsh" "$repository/seed/self_hosting_verify.xsh" -- \
-    "$output_root/current" "$expected_generation" "$output_root/selected-kernel" "$tools_image"
+if test "$phase" = boot-successor; then
+  set -- "$input_root/inputs/generation-B.json" "$tools_image"
+else
+  set --
 fi
-XSH_MODULE_PATH="$repository" "$xsh" "$repository/seed/self_hosting_boot.xsh" -- "$repository" "$output_root" "$marker"
+XSH_MODULE_PATH="$repository" "$xsh" "$repository/seed/self_hosting_boot.xsh" -- "$repository" "$output_root" "$marker" "$@"
