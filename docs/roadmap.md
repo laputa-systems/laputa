@@ -1085,7 +1085,13 @@ successor through R4/R5, and reboot with the same confirmation/fallback contract
 used for remotely supplied updates. Keep the compiler in Rust; this is
 distribution self-hosting, not language self-implementation.
 
-Sequence the next subtraction after [the complete-receipt admission change](https://github.com/laputa-systems/laputa/pull/22).
+[Complete-receipt admission](https://github.com/laputa-systems/laputa/pull/22) merged
+as `4ade4ce7` after the [Linux CI test](https://github.com/laputa-systems/laputa/actions/runs/48846207425).
+The local entry point checks the separately supplied full receipt before disk or
+activation-state changes. In the successor runner the expected A receipt comes from
+the saved inputs; B's receipt is captured from the extracted successor and then held
+constant for the run. That capture is not independent provenance or production trust.
+The installed-tools KVM workflow is still unqualified at this revision.
 Move successor and phase-driver state assertions into the existing typed XSH activation
 path and remove `jaq` from these drivers. Reuse `activation_status` and the boot
 supervisor rather than add a second orchestrator or one XSH call for every parse.
