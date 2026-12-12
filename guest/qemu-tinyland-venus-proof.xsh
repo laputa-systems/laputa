@@ -203,8 +203,12 @@ proc main() [fs, process, time, error] {
   ), "runtime-attack")
   guest_granted_device_control(runtime)
   p"/run/tinyland-proof-prepared".write("ready\n")
-  let tinyland_pid = guest_wait_session(runtime, 0)?
+  let initial_pid = guest_wait_session(runtime, 0)?
   guest_tick("session-ready")
+  process.kill(initial_pid, signal: "KILL")
+  let tinyland_pid = guest_wait_session(runtime, initial_pid)?
+  if guest_process_alive(initial_pid) { guest_fail("compositor-crash", "old compositor survived") }
+  guest_console("LAPUTA_TINYLAND_VENUS_COMPOSITOR_RECOVERED")
 
   let session_log = fp"{runtime}/laputa-play-session.log".read_text()?
   for line in session_log.split("\n") {
