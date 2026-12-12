@@ -137,7 +137,6 @@ is native code a Rust replacement could plausibly remove.
 | `libdrm` | C | retained | DRM for Mesa |
 | `libffi` | C | retained | installed with the Wayland client |
 | `libpng` | C | replacement-candidate | FreeType PNG bitmaps |
-| `libudev-zero` | C | retained | `libudev.so.1` for lavapipe |
 | `libva` | C | retained-exception | VA-API for the FFmpeg runtime |
 | `libxkbcommon` | C | replacement-candidate | Ghostty keyboard translation |
 | `mesa` | C/C++ | retained-exception | EGL, virgl, lavapipe, static LLVM |
@@ -149,11 +148,9 @@ is native code a Rust replacement could plausibly remove.
 | `ghostty-custom`, `play` | Zig or Rust with static C/C++ | prebuilt-release | below |
 | `rust-fontconfig`, `tinyland`, `doas-rs`, `mdevd-rs`, `xsh` | Rust (xsh also static C) | rust | below |
 
-Declared dependencies that no ELF file in the root imports: `play` declares
-`libva`, which only the FFmpeg runtime links; `libdrm` declares `libudev-zero`
-and `libudev-zero` declares `hwdata`, neither imported by an ELF file;
-`libxkbcommon` declares `xkeyboard-config` as data. The root also plans, but
-does not install, 20 packages: `llvm-toolchain`, `llvm-static`, `cargo`,
+`play` declares `libva` for the FFmpeg runtime, which links it.
+`libxkbcommon` declares `xkeyboard-config` for its keyboard data. The earlier
+root plan had 20 build-only packages: `llvm-toolchain`, `llvm-static`, `cargo`,
 `cmake`, `muon`, `samurai`, `pkgconf`, `tic`, `linux-headers`, `gnu-stubs`,
 `expat`, `vulkan-headers`, `wayland-dev`, `wayland-protocols`,
 `wayland-libs-server`, `wayland-libs-cursor`, and the four optional font packs.
@@ -161,6 +158,20 @@ The set tracks the build-system transition: at `d4601fa` the Meson and Ninja
 packages still build through `muon` and `samurai`, and later revisions replace
 both with `gluon`, so the count falls to 19 without changing the installed
 root.
+
+### DRM device discovery
+
+Both graphical profiles use mdevd for coldplug and seatd for the compositor's
+DRM and input access. Ghostty's EGL driver and Mesa Venus enumerate nodes with
+libdrm and read DRM device metadata from sysfs. Play uses lavapipe in the
+Ghostty profile and the virtio Vulkan ICD in the Venus profile.
+
+In libdrm 2.4.134, `-Dudev=false` selects node creation through `mknod` in the
+legacy DRM open path. `drmGetDevices2` enumerates `/dev/dri` and inspects sysfs
+independently. Mesa 26.2.4 uses libudev for its optional Vulkan direct-display
+hotplug listener. Both Laputa profiles present through Wayland and exclude
+libudev. The package catalog retired `libudev-zero` and its USB ID database
+provider `hwdata`.
 
 ## Ghostty
 

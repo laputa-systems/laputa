@@ -69,6 +69,7 @@ test test_qemu_tinyland_ghostty_profile_has_exact_runtime_intent [fs, error] {
     "libpulse",
     "libwlroots",
     "libinput",
+    "libudev",
   ]
   assert value.qemu_gpu == .Virgl
   assert value.development

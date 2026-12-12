@@ -27,7 +27,6 @@ ghostty-custom
 gluon
 gnu-stubs
 harfbuzz
-hwdata
 iptables
 laputa-backup
 laputa-diagnostics
@@ -43,7 +42,6 @@ libevent
 libffi
 libnl3
 libpng
-libudev-zero
 libva
 libxkbcommon
 linux

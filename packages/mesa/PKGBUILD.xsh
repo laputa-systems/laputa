@@ -12,10 +12,10 @@ export const package_kind = "payload"
 export const ver = "26.2.4"
 
 ## Package recipe export.
-export const rel = "3"
+export const rel = "4"
 
 ## Package recipe export.
-export const deps = ["musl", "libdrm", "libudev-zero", "wayland-libs-client"]
+export const deps = ["musl", "libdrm", "wayland-libs-client"]
 
 ## Package recipe export.
 export const mkdeps_host = [
@@ -464,6 +464,11 @@ endif
 glslang_depfile = []
 glslang_quiet = []
 """,
+      },
+      {
+        old: "dep_libudev = dependency('libudev', required : false)",
+        new: """dep_libudev = dependency('libudev', required : false)
+message('libudev found: ' + dep_libudev.found().to_string())""",
       },
     ],
   )
