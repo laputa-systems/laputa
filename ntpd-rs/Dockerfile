@@ -3,7 +3,8 @@
 # Toolchain bump: edit .rust-toolchain/stable/rust-toolchain.toml; this image
 # reads the channel from it. Bump LLVM_* and RUSTUP_VERSION (plus their
 # checksums) separately.
-FROM alpine:3.24.1
+FROM oci.17166969.xyz/fleet/alpine@sha256:2d75a80170d9754876d0afe00242df944d95f78d69098c39b1651fcb5aa789c4
+ADD --checksum=sha256:720a05ea4b6dbac75d19bb8fd9540e5083a429f0023aeb2bb08f19f97a1eb8dd https://mirror.17166969.xyz/current/alpine/keys/stuff-078fd572.rsa.pub /etc/apk/keys/stuff-078fd572.rsa.pub
 COPY --from=oci.17166969.xyz/owned-tools@sha256:17b15658eaa48a259182d74f7b3cef5269a3f706f88a29ac07ce511db32ede1e /opt/laputa /opt/laputa
 ENV PATH=$PATH:/opt/laputa/bin
 
@@ -15,14 +16,16 @@ ARG RUSTUP_X86_64_SHA256=2ba97d668c06dc4b1884f2a3fa6f4cf14b9bd0c1db379af7e4f87a7
 ARG RUSTUP_AARCH64_SHA256=7fdbb23acf6495efee2e371580c52b365917551b4835090a225c44ac30915235
 
 RUN apk add --no-cache \
-    binutils \
-    bash \
-    file \
-    make \
-    strace \
-    musl-dev \
-    libgcc \
-    tzdata \
+    --repository=https://mirror.17166969.xyz/current/alpine/v3.24/main \
+    --repository=https://mirror.17166969.xyz/current/alpine/v3.24/community \
+    binutils=2.45.1-r1 \
+    bash=5.3.9-r1 \
+    file=5.47-r2 \
+    make=4.4.1-r4 \
+    strace=6.19-r1 \
+    musl-dev=1.2.6-r3 \
+    libgcc=15.2.0-r5 \
+    tzdata=2026f-r0 \
     zip
 
 # Rust links host proc-macros against -lgcc_s, which only gcc's package symlinks; the C

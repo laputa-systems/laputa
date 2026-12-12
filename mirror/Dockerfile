@@ -1,20 +1,15 @@
 # syntax=docker/dockerfile:1
-FROM alpine:3.24.1 AS builder
+# The fleet Alpine root ships no OpenSSL and already carries the libcurl runtime
+# libraries (brotli, c-ares, libidn2, libpsl, nghttp2, zlib, zstd) that the
+# Graviola curl companion links.
+FROM oci.17166969.xyz/fleet/alpine@sha256:2d75a80170d9754876d0afe00242df944d95f78d69098c39b1651fcb5aa789c4 AS builder
 
 ADD --checksum=sha256:720a05ea4b6dbac75d19bb8fd9540e5083a429f0023aeb2bb08f19f97a1eb8dd https://mirror.17166969.xyz/current/alpine/keys/stuff-078fd572.rsa.pub /etc/apk/keys/stuff-078fd572.rsa.pub
 RUN apk add --no-cache \
     --repository=https://mirror.17166969.xyz/current/alpine/v3.24/main \
     --repository=https://mirror.17166969.xyz/current/alpine/v3.24/community \
-    brotli-libs=1.2.1-r0 \
-    c-ares=1.34.9-r0 \
-    ca-certificates=20261020-r0 \
     libgcc=15.2.0-r5 \
-    libidn2=2.3.8-r0 \
-    libpsl=0.21.5-r3 \
-    musl-dev=1.2.6-r3 \
-    nghttp2-libs=1.70.0-r0 \
-    zlib=1.4-r0 \
-    zstd-libs=1.6.0-r1
+    musl-dev=1.2.6-r3
 
 ADD --checksum=sha256:c43f18f143cc17f49814b6c5dda8a1122d17b6bcdff9848b6f77e97b33026dfe https://github.com/laputa-systems/llvm-prebuilt-musl/releases/download/llvm-musl-23.1.5-dc0d9b9/clang+llvm-23.1.5-x86_64-linux-musl.tar.xz /tmp/llvm.tar.xz
 RUN mkdir -p /opt/llvm-musl \
