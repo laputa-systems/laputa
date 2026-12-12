@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 119
+Next: 122
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -73,7 +73,7 @@ and its remaining limits.
 - **Area:** Tests
 - **Where:** `system/qemu.xsh:1`, `packages/linux/files/config/aarch64/base-aarch64.fragment:1879`
 - **Problem:** The graphical proof covers neither sound nor wireless devices. WLAN is disabled in the kernel fragments, and QEMU does not exercise the installed audio tools.
-- **Recommendation:** Choose a supported device path, enable its kernel support, and verify the matching userspace against it.
+- **Recommendation:** When hardware work is admitted, qualify audio on the supported device path. Keep Wi-Fi deferred under the [roadmap decision](docs/roadmap.md#later). Confirm the Rust daemon's license coverage and obtain an independent protocol and crypto audit before adoption. Qualify it on supported hardware for the station and access-point roles now associated with `wpa_supplicant` and `hostapd`.
 - **Fix with:** reference-parity
 - **Effort:** M
 
@@ -230,6 +230,33 @@ and its remaining limits.
 - **Recommendation:** Share the existing installer geometry/padding rule with the growable QEMU rootfs path, preserving its minimum and capacity margin and leaving fixed-capacity partition sizing unchanged. Keep exact group boundaries and already sufficient tails unchanged; grow a short final group to at least 516 blocks (387 MiB for the existing 257 MiB fixture). Add boundary cases for 1 and 2 MiB tails across multiple groups, and a bounded test that passes the calculated size to the real XSH formatter, requires success, and independently checks the resulting filesystem with e2fsck -fn where available. Preserve existing invalid-size rejection and representative QEMU image/boot proofs. No new production dependency.
 - **Fix with:** single-source-of-truth
 - **Effort:** S
+
+### LAP-119 · P3 · Qualify direct PCM for Play
+
+- **Area:** Desktop audio
+- **Where:** [LAP-51](docs/rfc/LAP-51-c-free-userspace.md#keep-lower-confidence-projects-bounded), [native census](docs/NATIVE-CENSUS.md#providers)
+- **Problem:** Play currently uses alsa-lib. Laputa and Asterinas need a shared definition of the PCM and control operations Play actually uses.
+- **Recommendation:** Start the [Play backend change](https://github.com/joshuarli/play/blob/main/TODO.md#play-72--p3--qualify-direct-linux-pcm-output) on Linux. Qualify the narrow PCM/control ioctl subset on QEMU virtio-snd with the WAV audiodev output as the independent oracle, then run the same path on the same virtual device in Asterinas LC-51. Exclude `asound_uapi_raw`, `alsa-utils-minimal`, and `alsa-ucm-conf` from the direct-audio profile. The last two remain optional packages. Defer mixing until concurrent applications need it.
+- **Fix with:** reference-parity
+- **Effort:** M
+
+### LAP-120 · P3 · Check whether Mesa can drop libudev-zero
+
+- **Area:** Desktop graphics
+- **Where:** `packages/libdrm/PKGBUILD.xsh:20` and `:240`, `packages/mesa/PKGBUILD.xsh`, `packages/mesa-venus/PKGBUILD.xsh`, [native census](docs/NATIVE-CENSUS.md#providers)
+- **Problem:** The current graphical profile retains libudev-zero for lavapipe. Its required build and runtime operations have yet to be established.
+- **Recommendation:** Build libdrm with `-Dudev=false` (it currently sets `-Dudev=true` and lists libudev-zero as a build dependency). Then build the Mesa software profile with libudev unavailable. Trace device discovery, including libraries loaded through `dlopen`, and inspect both the ELF and runtime load closure of mesa-venus, whose recipe omits libudev-zero. Run the [Ghostty and Venus guest proofs](docs/QEMU.md#commands-and-outputs) for GPU selection, seat permissions, rendering, and compositor restart. Only then remove libudev-zero and hwdata if neither has another consumer. Consider [udevrs 0.5.0](https://crates.io/crates/udevrs/0.5.0) only for a remaining requirement.
+- **Fix with:** reference-parity
+- **Effort:** M
+
+### LAP-121 · P3 · Qualify rootless installer root population with mke2fs
+
+- **Area:** Installer storage
+- **Where:** [Installer components](docs/INSTALLER.md#components), `packages/e2fsprogs/PKGBUILD.xsh`
+- **Problem:** The XSH formatter writes a journal-less ext2-style root and its checker only validates the superblock. The retained e2fsprogs recipe currently packages `e2fsck`.
+- **Recommendation:** Qualify e2fsprogs' [`mke2fs -d`](https://man7.org/linux/man-pages/man8/mke2fs.8.html) on a regular image file populated rootlessly from the staged installer tree. Fix the hash seed, UUID, and filesystem and staged-tree timestamps for identical inputs. Verify reproducible images, root metadata, offline `e2fsck`, and installed boot, and check that the pinned tool builds and runs on macOS as well as Linux. Evaluate [ferrosys](https://github.com/gregordinary/ferrosys/tree/3733706b300414bf74384391df0aec77467a106b) only for disposable test images, using e2fsprogs as the independent oracle. Production roots use the qualified e2fsprogs path.
+- **Fix with:** reference-parity
+- **Effort:** M
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
