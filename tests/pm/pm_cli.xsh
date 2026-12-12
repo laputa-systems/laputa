@@ -362,6 +362,40 @@ test test_repo_plan_writes_and_show_renders_verified_fields [fs, process, env, e
   assert value.nodes[0].artifact_key in shown
 }
 
+test test_repo_plan_reports_first_package_fingerprint_failure_without_writing [fs, process, env, error] { |ctx|
+  let repository = copied_repository(ctx, "fingerprint-failures")?
+  let host_recipe = fp"{repository}/packages/host-tool/PKGBUILD.xsh"
+  let payload = host_recipe.read_text()?.replace("package_kind = \"meta\"", with: "package_kind = \"payload\"")
+  host_recipe.write(payload + "\n## Builds the fixture payload.\nexport proc build(dest: Path) [fs, error] { dest.mkdir()? }\n")
+  fixture("fingerprint-package/proof.xsh").copy(to: fp"{repository}/packages/host-tool/proof.xsh")
+
+  let first_tree = fp"{repository}/packages/runtime-lib/files"
+  let next_tree = fp"{repository}/packages/target-sdk/files"
+  first_tree.mkdir()
+  next_tree.mkdir()
+  for i in range(32) {
+    fp"{first_tree}/valid-{i}".write("contents\n")
+  }
+  let first = fp"{first_tree}/z-escape"
+  first.symlink(to: p"../../../escape")
+  fp"{next_tree}/escape".symlink(to: p"../../../escape")
+
+  let xsh = runner()?
+  let modules = module_root()?
+  let out = test.temp_path(ctx, name: "fingerprint-failures.json")
+  let stdout = test.temp_path(ctx, name: "fingerprint-failures.out")
+  let stderr = test.temp_path(ctx, name: "fingerprint-failures.err")
+  out.write("previous plan")
+  for name in ["runtime-lib", "target-sdk"] {
+    let status = run.status XSH_HOST=$xsh XSH_MODULE_PATH=$modules XSH_PM_REPO="" $xsh pm.xsh -- repo plan --repo $repository --all --target aarch64-linux-musl --output $out > $stdout 2> $stderr
+    assert status.exited_with(3)
+    assert f"{name}: recipe symlink" in stderr.read_text()?
+    assert stdout.read_text()? == ""
+    assert out.read_text()? == "previous plan"
+    first.remove() when name == "runtime-lib"
+  }
+}
+
 test test_repo_plan_records_x86_64_target_and_distinct_artifact_keys [fs, process, env, error] { |ctx|
   let root = copied_repository(ctx, "repo-x86-plan")?
   let arm_output = fp"{root}/out/arm-plan.json"

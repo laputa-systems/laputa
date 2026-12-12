@@ -2,6 +2,7 @@
 use catalog
 use fingerprint as pm_fingerprint
 use graph
+use payload_archive
 use pm.digest as pm_digest
 use policy as build_policy
 use types
@@ -77,8 +78,8 @@ proc proof_key_for(package_id: Str, artifact_key: Str, proof_sha256: Str, depend
   )?
 }
 
-proc absolute_recipe_package(value: types.PackageCatalog, pkg: types.Package) [fs, error] -> Result[types.Package] {
-  let dir = if pkg.dir.starts_with(p"/") { pkg.dir } else { fp"{value.root}/{pkg.dir}" }
+proc absolute_recipe_package(repo_root: Path, pkg: types.Package) [fs, error] -> Result[types.Package] {
+  let dir = if pkg.dir.starts_with(p"/") { pkg.dir } else { fp"{repo_root}/{pkg.dir}" }
   {...pkg, dir}
 }
 
@@ -87,11 +88,35 @@ proc durable_recipe_dir(value: types.PackageCatalog, pkg: types.Package) -> Resu
   util.ensure_relative_path(durable, "plan recipe directory")?
 }
 
+proc recipe_build_input(repo_root: Path, pkg: types.Package, target: types.Target, encoding: Str) -> Result[Str] {
+  pm_fingerprint.package_build_input_with_encoding(repo_root, absolute_recipe_package(repo_root, pkg)?, target, encoding)?
+}
+
 proc recipe_build_inputs(value: types.PackageCatalog, target: types.Target) -> Result[Map[Str]] {
-  {
-    pkg.name: pm_fingerprint.package_build_input(value.root, absolute_recipe_package(value, pkg)?, target)?
-    for pkg in value.packages
+  let repo_root = value.root
+  var encoding = ""
+  var prefix_count = 0
+  var inputs: Map[Str] = {}
+
+  for pkg in value.packages {
+    let source_pkg = absolute_recipe_package(repo_root, pkg)?
+    let needs_encoding = pkg.kind != .Meta
+    if needs_encoding {
+      encoding = payload_archive.encoding_fingerprint()?
+    }
+    inputs[pkg.name] = pm_fingerprint.package_build_input_with_encoding(repo_root, source_pkg, target, encoding)?
+    prefix_count += 1
+    break when needs_encoding
   }
+
+  let remaining = value.packages[prefix_count..]
+  let fingerprints = remaining |> par-map(jobs: 4) { |pkg|
+    recipe_build_input(repo_root, pkg, target, encoding)
+  } |> collect()
+  for index, fingerprint in fingerprints {
+    inputs[remaining[index].name] = fingerprint?
+  }
+  inputs
 }
 
 proc repository_fingerprint(target: types.Target, recipe_inputs: Map[Str]) -> Result[Str] {
@@ -329,7 +354,7 @@ export proc resolve(
     for names in levels {
       for name in names {
         let pkg = packages.get(name)?
-        let source_pkg = absolute_recipe_package(value, pkg)?
+        let source_pkg = absolute_recipe_package(value.root, pkg)?
         let recipe_dir = durable_recipe_dir(value, pkg)?
         let package_id = util.package_id(pkg.name, pkg.ver, pkg.rel)
         let dependencies = dependency_nodes(name, outgoing.get(name) ?? [], selected, keys)?
