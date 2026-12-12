@@ -207,6 +207,9 @@ research, subject to independent feature and crash qualification.
 A later VM-only PCM experiment may examine direct ALSA kernel access. It does
 not establish full device configuration, controls, or arbitrary-hardware audio.
 Physical audio and wireless work remain deferred.
+The [Wi-Fi decision](../roadmap.md#later) calls for a Rust userspace daemon
+for station and access-point roles. Remove `wpa_supplicant` from the C
+inventory once its audited and qualified Rust replacement ships.
 
 Retain narrowly configured Mesa and graphics enablement. Rusticl's OpenCL
 implementation does not replace that closure. Zeno, tiny-skia, resvg, and

@@ -73,7 +73,7 @@ and its remaining limits.
 - **Area:** Tests
 - **Where:** `system/qemu.xsh:1`, `packages/linux/files/config/aarch64/base-aarch64.fragment:1879`
 - **Problem:** The graphical proof covers neither sound nor wireless devices. WLAN is disabled in the kernel fragments, and QEMU does not exercise the installed audio tools.
-- **Recommendation:** Choose a supported device path, enable its kernel support, and verify the matching userspace against it.
+- **Recommendation:** When hardware work is admitted, qualify audio on the supported device path. Keep Wi-Fi deferred under the [roadmap decision](docs/roadmap.md#later). Confirm the Rust daemon's license coverage and obtain an independent protocol and crypto audit before adoption. Qualify it on supported hardware for the station and access-point roles now associated with `wpa_supplicant` and `hostapd`.
 - **Fix with:** reference-parity
 - **Effort:** M
 

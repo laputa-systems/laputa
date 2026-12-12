@@ -1242,4 +1242,13 @@ and the topic documents linked in each track.
 - LAP-20: retire gnu-stubs when a source-built Rust toolchain is viable.
 - LAP-82: route the installer harnesses through `system/qemu.xsh`; needs the installer proof at current package keys.
 - LAP-83: derive the guest self-hosting build flags from the seed module.
-- LAP-16: hardware and wireless enablement remain outside scope.
+- [LAP-16](../TODO.md#lap-16--p3--exercise-sound-and-wireless-device-support):
+  Wi-Fi remains deferred. When admitted, use a Rust userspace daemon for
+  station and access-point roles in place of `wpa_supplicant` and `hostapd`.
+  The candidate is the owned [laputa-systems/oxwifid fork](https://github.com/laputa-systems/oxwifid/tree/3d31255b3c098488b678a9d991d8d963bd673b4c).
+  Adoption requires confirmed license coverage, an independent audit of its
+  protocol and cryptographic code, and station and access-point qualification
+  on supported hardware. Upstream calls it experimental and reports no
+  independent review for production use. The public code uses Linux Wi-Fi
+  interfaces and contains no hardware-facing userspace driver. The main crate
+  declares MIT, the fuzz crate has no license field, and the tree has no license file.
