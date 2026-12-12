@@ -8,6 +8,7 @@ This is the single plan for this repository: all current and future work, and th
 - Last integrated revision: `2c1a87600d9ce4a924f30156e4f39e72afa47bb5` (post-stabilization benchmark repair); the exact XSH `ae9c0c31f4c6bb02a31f8cc1cf58c8aaac578176` seed and warm-rebuild baseline are recorded in [Testing](TESTING.md#post-stabilization-seed-baseline-2026-12-04). The stabilization commits ran their owning gates, not a whole-integration suite. The earlier `300a59cd` zlib qualification likewise does not establish whole-integration green status.
 - Parked: Ghostty's libxkbcommon and OpenGL qualification until Ghostty returns to scope; zlib-rs promotion until LAP-92 and missing ABI are resolved.
 - Next slice: Track F's Venus dma-buf guest qualification (`qemu-tinyland-venus` without `MESA_VK_WSI_DEBUG=sw`) and software-path measurement on a `/dev/dri`-capable host; upstream Tinyland `zwp_linux_dmabuf_v1` linear import and non-blocking implicit fence waiting (`laputa-systems/tinyland#28`, `ac04390d038d`) and `mdevd-rs#38` (`b6e25475e2c4`) are now pinned in Laputa.
+- Near-term desktop work includes the [Play direct PCM spike](../TODO.md#lap-119--p3--qualify-direct-pcm-for-play), starting on Linux.
 - aarch64 guest and macOS runs are deferred pending the appropriate environment and scope.
 - Stabilization checkpoint (2026-12-04): consumer parity fails closed on reference failures (LAP-85); `need` waits for readiness (LAP-89); root control authorization ignores the test opt-in (LAP-80); the rescue guest decides through `system.rescue` (LAP-81); the lifecycle storm oracle runs against the root:`xinit-admin` control plane again and covers provider restarts, stops during backoff and shutdown in backoff (LAP-100); backups have a separate data scrub and corruption drill (LAP-106); Make reads the seed's XSH build constants and checks the mirror toolchain (LAP-83, self-hosting copy open); benchmark admission requires the intended XSH commit, and the benchmark container selects the seed proof runner explicitly. Open: LAP-82 and LAP-104 need a world rebuild at current package keys for their installer and package proofs; LAP-93 needs a VM publication harness with `blkdebug` and guest `dm-log-writes`; LAP-97 needs disorderfs and FUSE tooling on the host; LAP-111 (`mdevd-rs#38`) is merged and pinned and awaits the real-kernel and Tinyland guest proofs.
 
@@ -42,6 +43,13 @@ The active pilots are zlib-rs, Play text and Venus; none changes a production de
 Play's text uses one distribution library after the HarfRust and Skrifa/Swash
 differential qualifies; Ghostty joins when back in scope. Keep
 `libwayland-client.so.0` while Mesa's Wayland platform consumes it.
+
+Qualify [direct PCM for Play](../TODO.md#lap-119--p3--qualify-direct-pcm-for-play)
+on Linux first with QEMU virtio-snd and the WAV audiodev output as the
+independent oracle. Run the same device and PCM/control subset under
+[Asterinas LC-51](https://github.com/laputa-systems/asterinas/blob/main/docs/roadmap.md#sequence)
+next. Keep `alsa-utils-minimal` and `alsa-ucm-conf` optional and outside the
+direct-audio profile. Add a mixer only when concurrent applications need one.
 
 ### Baseline
 
@@ -643,6 +651,13 @@ such as `e2fsprogs` over inventing a general repairing checker in XSH. Retain th
 native image creator only for its explicit, tested format. Do not silently
 replace package-owned command paths or describe a journal-less image as journaled.
 
+The [installer root](INSTALLER.md#components) is currently journal-less and
+its XSH checker validates only the superblock.
+[LAP-121](../TODO.md#lap-121--p3--qualify-rootless-installer-root-population-with-mke2fs)
+prefers rootless `mke2fs -d` from the retained e2fsprogs suite. Qualify image
+reproducibility and the macOS host build and run before adoption. Ferrosys
+is limited to disposable test images with e2fsprogs as the oracle.
+
 Define root versus mutable-state layout, supported filesystem features, offline
 check/repair behavior, and when a failed check leaves the volume read-only.
 Never automatically repair a mounted writable filesystem. The Asterinas backend
@@ -1167,6 +1182,16 @@ Deferred until R11 passes. Name one reference laptop; do not target laptops in
 general. Real-hardware enablement stays out of scope until the owner admits
 this track.
 
+Use [Sprout](https://github.com/edera-dev/sprout/tree/2e0c00c9d49c086969b3f76140cc36249fce465f)
+(Apache-2.0) for standalone UEFI boot at R12. Keep boot entries, counters,
+and EFI images on the FAT ESP. Sprout selects and loads the EFI image, counts
+attempts, and falls back to an eligible entry when attempts run out. Use a
+configuration that skips exhausted entries by default.
+Laputa owns generation construction, signing policy, health assessment,
+activation, and confirmation. Qualify selection, failed-attempt fallback,
+and successful confirmation on the reference laptop. This is R12 work,
+outside the VM lifecycle campaign.
+
 A desktop is mostly hardware and compatibility work, not service glue: GPU/KMS
 and Mesa, Wi-Fi firmware, suspend and resume, ACPI battery, backlight and lid
 events, PipeWire audio, Bluetooth, and display hotplug. Applications also
@@ -1253,15 +1278,10 @@ and the topic documents linked in each track.
   interfaces and contains no hardware-facing userspace driver. The main crate's
   MIT declaration grants a license for that package. The fork needs a matching
   license file, and the separate fuzz crate has no explicit license declaration.
-- [LAP-119](../TODO.md#lap-119--p3--qualify-direct-pcm-for-play) will evaluate
-  replacing alsa-lib in Play with direct PCM output. Define the PCM and control
-  ioctl subset together with
-  [Asterinas LC-51](https://github.com/laputa-systems/asterinas/blob/main/docs/roadmap.md#sequence).
-  Add a mixer only when concurrent applications need one.
 - [LAP-120](../TODO.md#lap-120--p3--check-whether-mesa-can-drop-libudev-zero)
-  will check whether the Mesa loader and lavapipe profile need libudev.
-  Remove libudev-zero if the profile qualifies without it. Consider udevrs
-  only if a dependency remains.
+  qualifies libdrm and the Mesa software profile without libudev, then traces
+  discovery and qualifies both graphics guests before removing unused
+  libudev-zero and hwdata. Consider udevrs only if a dependency remains.
 - Bluetooth and USB follow the
   [Asterinas userspace driver direction](https://github.com/laputa-systems/asterinas/blob/main/docs/roadmap.md#userspace-device-drivers).
   Keep both deferred until that interface is qualified and Laputa has a

@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 121
+Next: 122
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -236,16 +236,25 @@ and its remaining limits.
 - **Area:** Desktop audio
 - **Where:** [LAP-51](docs/rfc/LAP-51-c-free-userspace.md#keep-lower-confidence-projects-bounded), [native census](docs/NATIVE-CENSUS.md#providers)
 - **Problem:** Play currently uses alsa-lib. Laputa and Asterinas need a shared definition of the PCM and control operations Play actually uses.
-- **Recommendation:** With Asterinas LC-51, identify the narrow PCM/control ioctl subset for direct output and qualify the same Play path on Linux and in the Asterinas VM. Keep the bounded spike free of `asound_uapi_raw`. Defer mixing until concurrent applications need it.
+- **Recommendation:** Start the [Play backend change](https://github.com/joshuarli/play/blob/main/TODO.md#play-72--p3--qualify-direct-linux-pcm-output) on Linux. Qualify the narrow PCM/control ioctl subset on QEMU virtio-snd with the WAV audiodev output as the independent oracle, then run the same path on the same virtual device in Asterinas LC-51. Exclude `asound_uapi_raw`, `alsa-utils-minimal`, and `alsa-ucm-conf` from the direct-audio profile. The last two remain optional packages. Defer mixing until concurrent applications need it.
 - **Fix with:** reference-parity
 - **Effort:** M
 
 ### LAP-120 · P3 · Check whether Mesa can drop libudev-zero
 
 - **Area:** Desktop graphics
-- **Where:** `packages/mesa/PKGBUILD.xsh`, `packages/libdrm/PKGBUILD.xsh`, [native census](docs/NATIVE-CENSUS.md#providers)
+- **Where:** `packages/libdrm/PKGBUILD.xsh:20` and `:240`, `packages/mesa/PKGBUILD.xsh`, `packages/mesa-venus/PKGBUILD.xsh`, [native census](docs/NATIVE-CENSUS.md#providers)
 - **Problem:** The current graphical profile retains libudev-zero for lavapipe. Its required build and runtime operations have yet to be established.
-- **Recommendation:** Check the Mesa loader and the libdrm recipe, qualify the maintained graphics profile without libudev, and confirm the resulting ELF closure. If that passes, remove libudev-zero. Evaluate [udevrs 0.5.0](https://crates.io/crates/udevrs/0.5.0) only against a remaining requirement.
+- **Recommendation:** Build libdrm with `-Dudev=false` (it currently sets `-Dudev=true` and lists libudev-zero as a build dependency). Then build the Mesa software profile with libudev unavailable. Trace device discovery, including libraries loaded through `dlopen`, and inspect both the ELF and runtime load closure of mesa-venus, whose recipe omits libudev-zero. Run the [Ghostty and Venus guest proofs](docs/QEMU.md#commands-and-outputs) for GPU selection, seat permissions, rendering, and compositor restart. Only then remove libudev-zero and hwdata if neither has another consumer. Consider [udevrs 0.5.0](https://crates.io/crates/udevrs/0.5.0) only for a remaining requirement.
+- **Fix with:** reference-parity
+- **Effort:** M
+
+### LAP-121 · P3 · Qualify rootless installer root population with mke2fs
+
+- **Area:** Installer storage
+- **Where:** [Installer components](docs/INSTALLER.md#components), `packages/e2fsprogs/PKGBUILD.xsh`
+- **Problem:** The XSH formatter writes a journal-less ext2-style root and its checker only validates the superblock. The retained e2fsprogs recipe currently packages `e2fsck`.
+- **Recommendation:** Qualify e2fsprogs' [`mke2fs -d`](https://man7.org/linux/man-pages/man8/mke2fs.8.html) on a regular image file populated rootlessly from the staged installer tree. Fix the hash seed, UUID, and filesystem and staged-tree timestamps for identical inputs. Verify reproducible images, root metadata, offline `e2fsck`, and installed boot, and check that the pinned tool builds and runs on macOS as well as Linux. Evaluate [ferrosys](https://github.com/gregordinary/ferrosys/tree/3733706b300414bf74384391df0aec77467a106b) only for disposable test images, using e2fsprogs as the independent oracle. Production roots use the qualified e2fsprogs path.
 - **Fix with:** reference-parity
 - **Effort:** M
 
