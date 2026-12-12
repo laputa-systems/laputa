@@ -204,8 +204,10 @@ Do not put e2fsprogs replacement on the production roadmap. rust-fs-ext4's
 partial checker can inform disposable-image access, limited formatting, or
 research, subject to independent feature and crash qualification.
 
-A later VM-only PCM experiment may examine direct ALSA kernel access. It does
-not establish full device configuration, controls, or arbitrary-hardware audio.
+The [Play PCM spike](../../TODO.md#lap-119--p3--qualify-direct-pcm-for-play) will
+try direct ALSA output using only the PCM and control ioctls Play needs,
+with the same subset qualified under Asterinas LC-51. Keep a mixer out of
+the spike until concurrent applications need one.
 Physical audio and wireless work remain deferred.
 The [Wi-Fi decision](../roadmap.md#later) calls for a Rust userspace daemon
 for station and access-point roles. Remove `wpa_supplicant` from the C

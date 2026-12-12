@@ -1250,5 +1250,19 @@ and the topic documents linked in each track.
   protocol and cryptographic code, and station and access-point qualification
   on supported hardware. Upstream calls it experimental and reports no
   independent review for production use. The public code uses Linux Wi-Fi
-  interfaces and contains no hardware-facing userspace driver. The main crate
-  declares MIT, the fuzz crate has no license field, and the tree has no license file.
+  interfaces and contains no hardware-facing userspace driver. The main crate's
+  MIT declaration grants a license for that package. The fork needs a matching
+  license file, and the separate fuzz crate has no explicit license declaration.
+- [LAP-119](../TODO.md#lap-119--p3--qualify-direct-pcm-for-play) will evaluate
+  replacing alsa-lib in Play with direct PCM output. Define the PCM and control
+  ioctl subset together with
+  [Asterinas LC-51](https://github.com/laputa-systems/asterinas/blob/main/docs/roadmap.md#sequence).
+  Add a mixer only when concurrent applications need one.
+- [LAP-120](../TODO.md#lap-120--p3--check-whether-mesa-can-drop-libudev-zero)
+  will check whether the Mesa loader and lavapipe profile need libudev.
+  Remove libudev-zero if the profile qualifies without it. Consider udevrs
+  only if a dependency remains.
+- Bluetooth and USB follow the
+  [Asterinas userspace driver direction](https://github.com/laputa-systems/asterinas/blob/main/docs/roadmap.md#userspace-device-drivers).
+  Keep both deferred until that interface is qualified and Laputa has a
+  concrete workload. Use neither BlueZ nor D-Bus for these integrations.

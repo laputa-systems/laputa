@@ -130,14 +130,14 @@ is native code a Rust replacement could plausibly remove.
 
 | Package | Language | Disposition | Role |
 |---|---|---|---|
-| `alsa-lib` | C | retained | Play audio |
+| `alsa-lib` | C | retained | Play audio. [LAP-119](../TODO.md#lap-119--p3--qualify-direct-pcm-for-play) tracks the direct PCM spike. |
 | `ffmpeg` | C | retained-exception | FFmpeg runtime and CLI |
 | `freetype` | C | replacement-candidate | glyph rasterizer |
 | `harfbuzz` | C++ | replacement-candidate | shaper |
 | `libdrm` | C | retained | DRM for Mesa |
 | `libffi` | C | retained | installed with the Wayland client |
 | `libpng` | C | replacement-candidate | FreeType PNG bitmaps |
-| `libudev-zero` | C | retained | `libudev.so.1` for lavapipe |
+| `libudev-zero` | C | retained | `libudev.so.1` for lavapipe. [LAP-120](../TODO.md#lap-120--p3--check-whether-mesa-can-drop-libudev-zero) checks whether it can be removed. |
 | `libva` | C | retained-exception | VA-API for the FFmpeg runtime |
 | `libxkbcommon` | C | replacement-candidate | Ghostty keyboard translation |
 | `mesa` | C/C++ | retained-exception | EGL, virgl, lavapipe, static LLVM |

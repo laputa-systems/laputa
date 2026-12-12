@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 119
+Next: 121
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -230,6 +230,24 @@ and its remaining limits.
 - **Recommendation:** Share the existing installer geometry/padding rule with the growable QEMU rootfs path, preserving its minimum and capacity margin and leaving fixed-capacity partition sizing unchanged. Keep exact group boundaries and already sufficient tails unchanged; grow a short final group to at least 516 blocks (387 MiB for the existing 257 MiB fixture). Add boundary cases for 1 and 2 MiB tails across multiple groups, and a bounded test that passes the calculated size to the real XSH formatter, requires success, and independently checks the resulting filesystem with e2fsck -fn where available. Preserve existing invalid-size rejection and representative QEMU image/boot proofs. No new production dependency.
 - **Fix with:** single-source-of-truth
 - **Effort:** S
+
+### LAP-119 · P3 · Qualify direct PCM for Play
+
+- **Area:** Desktop audio
+- **Where:** [LAP-51](docs/rfc/LAP-51-c-free-userspace.md#keep-lower-confidence-projects-bounded), [native census](docs/NATIVE-CENSUS.md#providers)
+- **Problem:** Play currently uses alsa-lib. Laputa and Asterinas need a shared definition of the PCM and control operations Play actually uses.
+- **Recommendation:** With Asterinas LC-51, identify the narrow PCM/control ioctl subset for direct output and qualify the same Play path on Linux and in the Asterinas VM. Keep the bounded spike free of `asound_uapi_raw`. Defer mixing until concurrent applications need it.
+- **Fix with:** reference-parity
+- **Effort:** M
+
+### LAP-120 · P3 · Check whether Mesa can drop libudev-zero
+
+- **Area:** Desktop graphics
+- **Where:** `packages/mesa/PKGBUILD.xsh`, `packages/libdrm/PKGBUILD.xsh`, [native census](docs/NATIVE-CENSUS.md#providers)
+- **Problem:** The current graphical profile retains libudev-zero for lavapipe. Its required build and runtime operations have yet to be established.
+- **Recommendation:** Check the Mesa loader and the libdrm recipe, qualify the maintained graphics profile without libudev, and confirm the resulting ELF closure. If that passes, remove libudev-zero. Evaluate [udevrs 0.5.0](https://crates.io/crates/udevrs/0.5.0) only against a remaining requirement.
+- **Fix with:** reference-parity
+- **Effort:** M
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
