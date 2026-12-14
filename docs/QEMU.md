@@ -635,7 +635,7 @@ journald-compatible store is implied.
 
 `tests/system/diagnostics.xsh` covers redaction, retention, history, lease
 projection, bundle bounds, and write-failure preservation offline.
-`tests/integration/diagnostics_reboot.py` runs the installed service and collector
+`tests/integration/diagnostics_reboot.xsh` runs the installed service and collector
 in a maintained generation,
 kills QEMU twice while generation B is pending, and proves on the fallback
 boot that the persistent store names failed generation B with its service

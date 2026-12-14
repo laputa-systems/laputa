@@ -121,13 +121,13 @@ an OxiSH defect:
   fixed, and the installer's bare path literals in the boot hooks now use `p"..."`.
 
 `tests/system/remote_guest.xsh` runs the guest program as a script and covers
-refusals, bounded input and the staging contract. `tests/integration/remote_admin.py`
+refusals, bounded input and the staging contract. `tests/integration/remote_admin.xsh`
 boots the maintained x86_64 image headless under KVM, provisions an operator, an
 authorized key and a pinned OxiSH host key on the state disk, and runs
 `tests/integration/fixtures/remote-admin-drill.xsh` over a forwarded port:
 
 ```sh
-python3 tests/integration/remote_admin.py --xsh PATH/TO/xsh --oxish-keygen PATH/TO/oxish-keygen \
+xsh tests/integration/remote_admin.xsh --xsh PATH/TO/xsh --oxish-keygen PATH/TO/oxish-keygen \
   [--bundle target/laputa/qemu-maintained/current]
 ```
 

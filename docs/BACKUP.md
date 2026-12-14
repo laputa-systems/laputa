@@ -200,7 +200,7 @@ cancelled failing backup stops advancing its failure counter.
 
 ## Verification
 
-- `tests/integration/backup_scrub_drill.py` builds a disposable repository in a
+- `tests/integration/backup_scrub_drill.xsh` builds a disposable repository in a
   container with shared and unshared snapshot data, scrubs it, then flips one
   byte in the pack holding the shared data without changing its length. The
   structural `rustic check` still passes; `backup.xsh scrub`,
