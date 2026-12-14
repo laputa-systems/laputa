@@ -9,12 +9,11 @@ xsh_root=${BENCH_XSH_ROOT:?}
 root=$(pwd -P)
 package_names=(baselayout musl linux-headers)
 package_key() {
-  local name=$1 best= best_time=0 file id time
+  local name=$1 best='' newest='' file id
   for file in .out/artifacts/x86_64/v2/sha256/*/artifact.json; do
     id=$(jaq -r '.package_id' "$file") || continue
     [[ $id =~ ^$name-[0-9] ]] || continue
-    time=$(stat -c %Y "$file")
-    if (( time > best_time )); then best=${file%/artifact.json}; best=${best##*/}; best_time=$time; fi
+    if [[ -z $newest || $file -nt $newest ]]; then newest=$file; best=${file%/artifact.json}; best=${best##*/}; fi
   done
   [[ -n $best ]] && printf '%s\n' "$best"
 }
