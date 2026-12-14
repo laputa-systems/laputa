@@ -8,7 +8,7 @@ diff_dir="$scratch/tests/differential"
 mkdir -p "$scratch/bin" "$scratch/target/release" "$scratch/tests/upstream" \
   "$diff_dir/fixtures/meson" "$diff_dir/fixtures/ninja/one"
 cp "$root/tests/differential/"{run,references,symbols,test-symbols}.sh "$diff_dir/"
-cp "$root/tests/differential/normalize.py" "$diff_dir/"
+cp "$root/tests/differential/normalize.xsh" "$diff_dir/"
 cp "$root/tests/upstream/PINS" "$scratch/tests/upstream/"
 export MESON_PIN NINJA_PIN
 MESON_PIN=$(awk -F= '$1 == "MESON_VERSION" { print $2 }' "$scratch/tests/upstream/PINS")

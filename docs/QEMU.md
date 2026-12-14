@@ -23,8 +23,8 @@ split keeps both the guest's OpenGL 4.3 context and the host pixel proof.
 
 For aarch64, `qemu-maintained` is the profile proof target. The
 `qemu-tinyland-ghostty` graph includes x86_64-only Play. On 2026-11-20 on an
-M1 Max under HVF (QEMU 11.1), `maintained_guest.py --proof`,
-`maintained_ntp_offline.py` and `make installer-qemu-test ARCH=aarch64`
+M1 Max under HVF (QEMU 11.1), `maintained_guest.xsh --proof`,
+`maintained_ntp_offline.xsh` and `make installer-qemu-test ARCH=aarch64`
 passed against the aarch64 world, and a guest `perf record` took 17,610
 `task-clock` samples; HVF exposes the `armv8_pmuv3` driver but hardware cycle
 sampling was not established. On macOS the drivers format state images in
@@ -32,7 +32,7 @@ package-tools and give the offline guest a socket link with no peer instead of a
 tap. The `qemu-self-hosting` graph resolves on aarch64 and its 12 GiB request
 uses the HVF target's high memory; its build proof remains unqualified there.
 
-On the same host, `python3 tests/integration/maintained_ntp.py` passed with
+On the same host, `python3 tests/integration/maintained_ntp.py` (now `.xsh`) passed with
 QEMU user networking: the guest synchronized at stratum 2 with three NTS
 operators, restarted, then cut NTP and NTS egress. During the offline window
 the largest clock sample change and offset were both 1 ms. The controlled
@@ -139,8 +139,8 @@ QEMU exit as an error. The profile overlay digest is bound into the generated
 image so a guest proof cannot validate a different root generation.
 
 Run `$XSHT test tests/system/qemu.xsh` for typed dispatch and supervisor
-coverage. Run `XSH=/path/to/xsh python3 tests/system/qmp_client.py` for the local
-protocol cases. Python is a test-peer dependency, not a VM control dependency.
+coverage. Run `$XSHT test tests/system/qmp_client.xsh` for the local
+protocol cases; `XSH=/path/to/xsh` selects the runtime under test.
 
 Browsers, real hardware, IPv6, and Wi-Fi are outside this proof.
 
@@ -244,7 +244,7 @@ operation with a duration budget.
 The native supervisor covers readiness, input, VT switches, screenshots and
 pause/resume. Frames are limited to 1 MiB; replies match request IDs and events
 are skipped while awaiting replies. The peer cases in
-`tests/system/qmp_client.py` and the supervisor cases in `tests/system/qemu.xsh`
+`tests/system/qmp_client.xsh` and the supervisor cases in `tests/system/qemu.xsh`
 cover these contracts. `QemuConfig` contains only the QEMU executable and
 target; `qemu_config(target)` does not discover a Python helper.
 
@@ -256,7 +256,7 @@ target; `qemu_config(target)` does not discover a Python helper.
 | Lifetime | One bounded connection per operation, with ordered input steps, response IDs and an absolute deadline shared with the supervisor. |
 | Laputa source | The native client replaced the Python helper and its runtime dependency. |
 | Shared substrate | XSH adds the reusable Unix stream connection operation using its existing rustix dependency. That Rust host boundary is additional first-party source. |
-| Verification | Local protocol peers and supervisor fixtures remain Python test tooling. Linux x86_64/KVM provides the graphical proof; macOS and aarch64 runtime qualification remain separate. |
+| Verification | Local protocol peers and supervisor fixtures are XSH test tooling. Linux x86_64/KVM provides the graphical proof; macOS and aarch64 runtime qualification remain separate. |
 
 This removes the subprocess, duplicated transport selection and second protocol
 implementation. Source counts do not establish a speedup. XSH's distribution
@@ -289,7 +289,7 @@ unchanged and the interfaces file carries no `eth0` or `inet6` stanza, so no
 second client contends for the lease. IPv6 stays unsupported on this profile:
 no DHCPv6 or router-advertisement handling is configured or tested. Service
 declarations and the resolver split are pinned by
-`tests/system/maintained_services.xsh`. `tests/integration/maintained_guest.py`
+`tests/system/maintained_services.xsh`. `tests/integration/maintained_guest.xsh`
 drives the KVM proofs from a provisioned state disk (see below): a clean boot
 proves identity survival across reboot with logger and dhcp supervised, a
 bound lease, a managed resolver, and a boot-marker log count of two; a
@@ -297,7 +297,7 @@ fallback drill (two power cuts on a pending generation, then boot) proves the
 logs name the failed generation with its service history and no secrets,
 with a marker count of three and the activation record resting on the
 fallback with pending cleared and the failed generation named.
-`maintained_guest.py --firewall` boots fresh
+`maintained_guest.xsh --firewall` boots fresh
 state disks whose `/etc/nftables.conf` is absent or not valid nft syntax (`nfcrt` rejects it):
 the firewall oneshot must fail without becoming `running`, `oxish` must have no
 process and no ready listener, and the guest must not reach the identity proof. The guest then powers itself
@@ -449,7 +449,7 @@ before staging is rejected without changing the record and must be republished.
 Publication and verification belong to `system/activation.xsh`; the launcher
 consumes verified images for boot selection.
 
-Run `python3 tests/integration/activation_recovery.py` on Linux with `strace`,
+Run `xsh tests/integration/activation_recovery.xsh` on Linux with `strace`,
 `unshare`, `mount`, and `umount` installed and unprivileged user namespaces enabled.
 The test kills writers or injects ENOSPC at each record fsync boundary during
 staging, selection, confirmation, and policy updates. It also exercises concurrent staging and
@@ -461,7 +461,7 @@ full-filesystem behavior. They do not simulate power loss or filesystem write
 reordering. `LAPUTA_XSH` selects the host XSH when it is not
 `.out/host/x86_64/xsh`; the G2 drill passes the same binary there.
 
-Run `python3 tests/integration/activation_ssh.py XSH PORT KEY PIN` against a
+Run `xsh tests/integration/activation_ssh.xsh XSH PORT KEY PIN` against a
 disposable maintained guest with a `probe` account, a maintained generation
 receipt, and `LAPUTA_ACTIVATION_SSH_FIXTURE=1` on its kernel command line.
 Forward the guest SSH port to localhost and supply the client key and pinned
@@ -485,11 +485,11 @@ records separate VM filesystem publication cases.
 
 ### G2 integrated lifecycle
 
-`tests/integration/g2_lifecycle.py` runs roadmap G2 steps 1-6 on one installed
+`tests/integration/g2_lifecycle.xsh` runs roadmap G2 steps 1-6 on one installed
 x86_64/KVM VM:
 
 ```sh
-python3 tests/integration/g2_lifecycle.py --xsh PATH/TO/xsh \
+xsh tests/integration/g2_lifecycle.xsh --xsh PATH/TO/xsh \
   --bundle target/laputa/qemu-maintained/current \
   [--oxish-keygen PATH/TO/oxish-keygen] [--keep]
 ```
@@ -516,7 +516,7 @@ locked-password `probe` account whose first-boot record adds it to the reserved
 `/etc/oxish/accounts`, and checks that the immutable generation disk contains
 neither the operator's authorized public key nor the operator's private key
 body. It installs generation A from the bundle under policy revision 1, runs the
-existing `rescue_guest.py` for an independently composed rescue root
+existing `rescue_guest.xsh` for an independently composed rescue root
 (clean/repaired/unrecoverable disks), and boots A through the launcher. Over the
 verified native SSH path it checks the pinned
 host key, running receipt and health report, critical service states, the
@@ -528,8 +528,8 @@ pids, accepted-request log lines carrying the operator uid, readiness, and a
 rebound lease; a QMP `set_link` down/up breaks and restores SSH and requires a
 bound lease afterwards.
 
-The test then runs the existing `activation_recovery.py` and
-`activation_ssh.py` drills against the same run, stages generation B (the real
+The test then runs the existing `activation_recovery.xsh` and
+`activation_ssh.xsh` drills against the same run, stages generation B (the real
 kernel with a zeroed disk) under policy revision 2, flushes the guest
 filesystems as `probe`, quits QEMU, and boots B twice. B never reaches
 userspace; the host bounds each attempt and
@@ -543,7 +543,7 @@ and only then confirmed through `activation_confirm_guest_health`. A further C
 reboot shows the committed record and the retained four-entry history.
 
 The last stage closes step 6 by driving the R7 restore drill's functions from
-`restore_drill.py` against that same committed C. It reads the pre-restore
+`restore_drill.xsh` against that same committed C. It reads the pre-restore
 identity files, host key, staged home sentinel, running receipt, inspection
 record, and boot-marker history over verified SSH as the non-root `probe`
 operator, then flushes the guest filesystems and quits QEMU. `/etc/shadow` is
@@ -635,7 +635,7 @@ journald-compatible store is implied.
 
 `tests/system/diagnostics.xsh` covers redaction, retention, history, lease
 projection, bundle bounds, and write-failure preservation offline.
-`tests/integration/diagnostics_reboot.py` runs the installed service and collector
+`tests/integration/diagnostics_reboot.xsh` runs the installed service and collector
 in a maintained generation,
 kills QEMU twice while generation B is pending, and proves on the fallback
 boot that the persistent store names failed generation B with its service
@@ -666,7 +666,7 @@ with `rustic check` after it, prunes with `rustic forget --keep-last 3 --prune`,
 and writes `laputa-backup-receipt.json` beside the repository. The runner
 exits nonzero on any failed step, so the timer records the outcome and applies
 its bounded retries. See [backup](BACKUP.md) for the contract and key policy.
-The manual restore drill in `tests/integration/restore_drill.py` remains the
+The manual restore drill in `tests/integration/restore_drill.xsh` remains the
 primary restore proof.
 
 Job definitions are generation input under `/etc`; the maintained state disk
@@ -678,7 +678,7 @@ monotonic clock, calendar deadlines use UTC wall time, overlap is `skip` or
 full contract, including the clock-step and VM-pause behavior, is in
 [timers](TIMERS.md).
 
-`tests/integration/timers_guest.py` provisions a disposable state disk with a
+`tests/integration/timers_guest.xsh` provisions a disposable state disk with a
 three-second interval job, a calendar definition, and a failing job with two
 bounded retries, then boots the rebuilt `qemu-maintained` generation under KVM.
 It asserts: the shipped `daily-sync` next occurrence, interval runs, at most
@@ -696,7 +696,7 @@ unchanged. A guest whose clock instead advances across a pause is classified
 as a gap or wall step and coalesces in the same way; neither case can produce a
 burst.
 
-`tests/integration/backup_schedule.py` boots the same rebuilt generation twice
+`tests/integration/backup_schedule.xsh` boots the same rebuilt generation twice
 with an ext4 backup disk attached. A ten-second timer job runs the shipped
 backup runner against a fixture password and repository. A fixture writer
 appends to `/var/lib/backup-proof/writer.log`; the configured quiesce hook
@@ -761,7 +761,7 @@ assertion in the guest proof.
 `oxish` readiness requires a listening TCP socket owned by the supervised
 `oxish-server` child of the scanner at the configured address and port. Merely
 spawning the process does not satisfy readiness. The native Linux regression command is
-`python3 tests/integration/oxish_readiness.py PATH_TO_OXISH_BIN_DIR`, a directory
+`xsh tests/integration/oxish_readiness.xsh PATH_TO_OXISH_BIN_DIR`, a directory
 holding `oxish-server`, `oxish-session` and `oxish-keygen` (an unpacked release
 archive's `bin/`); it runs as an unprivileged account with `XSH_HOST` naming the host `xsh`.
 It verifies a real owned listener and a conflicting foreign listener, then stops
@@ -774,6 +774,7 @@ On 2026-11-14 the maintained guest drills ran, one VM at a time, against `oxish-
 0.1.0, laputa-systems/crabtables `38646b8f2f6e`). Host: Linux x86_64, KVM, QEMU 11.1.2; guest kernel
 `linux` 7.2.9; Laputa `98e9f542` plus the fixes listed below; XSH seed `befe5ced1`. Logs are under
 the worktree's `.work/logs/` and `target/laputa/qemu-maintained/`. All exit codes are 0.
+The `.py` drills named in this record are now the `.xsh` files of the same name under `tests/integration`.
 
 | Drill | Result |
 |---|---|

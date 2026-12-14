@@ -66,5 +66,5 @@ both offset directions and readiness before synchronization; it does not establi
 slew, NTS interoperability or reboot-policy parity.
 See [guest checks](../../docs/TESTING.md#run-the-disposable-ntp-guest).
 The `qemu-maintained` profile enables the service with the packaged configuration;
-`tests/integration/maintained_ntp.py` qualifies it (see [guest checks](../../docs/TESTING.md#run-the-disposable-ntp-guest)).
+`tests/integration/maintained_ntp.xsh` qualifies it (see [guest checks](../../docs/TESTING.md#run-the-disposable-ntp-guest)).
 aarch64 runtime qualification remains open.

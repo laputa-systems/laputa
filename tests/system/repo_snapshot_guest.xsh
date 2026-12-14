@@ -565,12 +565,12 @@ test signed_repo_key_rotation_and_recovery_survive_reboot [fs, process, env, tim
   let _ = guest_tool_or_skip("cpio")?
   let _ = guest_tool_or_skip("mke2fs")?
   let _ = guest_tool_or_skip("gzip")?
-  let python = guest_tool_or_skip("python3")?
   let work = test.temp_dir(ctx, name: "repo-rotate-work")?
   let port_file = fp"{work}/port"
   let fixture_root = path.absolute(p"tests/pm/fixtures/repo-snapshot")?
-  let server_script = path.absolute(p"tests/pm/fixtures/repo-snapshot/rotation_server.py")?
-  let server = spawn run $python $server_script $fixture_root $port_file ?
+  let server_script = path.absolute(p"tests/pm/fixtures/repo-snapshot/rotation_server.xsh")?
+  let modules = path.absolute(p".")?
+  let server = spawn run XSH_MODULE_PATH=$modules $xsh $server_script -- $fixture_root $port_file ?
   defer server.cancel(signal: "TERM", kill_after: 5s)
   let url = f"http://10.0.2.2:{wait_for_port(port_file)?}"
   let store = fp"{work}/rotation-store.ext4"
@@ -595,12 +595,12 @@ test signed_repo_fetch_survives_reboot_and_rejects_tamper_and_rollback [fs, proc
   let _ = guest_tool_or_skip("cpio")?
   let _ = guest_tool_or_skip("mke2fs")?
   let _ = guest_tool_or_skip("gzip")?
-  let python = guest_tool_or_skip("python3")?
   let work = test.temp_dir(ctx, name: "repo-guest-work")?
   let port_file = fp"{work}/port"
   let fixture_root = path.absolute(p"tests/pm/fixtures/repo-snapshot")?
-  let server_script = path.absolute(p"guest/repo-snapshot-server.py")?
-  let server = spawn run $python $server_script $fixture_root $port_file ?
+  let server_script = path.absolute(p"guest/repo-snapshot-server.xsh")?
+  let modules = path.absolute(p".")?
+  let server = spawn run XSH_MODULE_PATH=$modules $xsh $server_script -- $fixture_root $port_file ?
   defer server.cancel(signal: "TERM", kill_after: 5s)
   let port = wait_for_port(port_file)?
   let staging = stage_initramfs(ctx, xsh, modules_dir)?

@@ -80,13 +80,12 @@ test test_repository_staging_excludes_build_and_harness_outputs [fs, net, proces
   fp"{source}/.work/tmp".mkdir()
   fp"{source}/target/debug".mkdir()
   fp"{source}/target/debug/tool".write("stale executable\n")
-  let python = if let Ok(found) = process.which("python3") {
-    found
-  } else {
-    test.skip("python3 is unavailable to bind the fixture socket")
-    return
-  }
-  run $python "-c" "import os,socket,sys; os.chdir(sys.argv[1]); s=socket.socket(socket.AF_UNIX); s.bind('test.sock')" fp"{source}/.work/tmp"
+  let c = linux.net_constants()
+  let socket = linux.socket(c.AF_UNIX, c.SOCK_STREAM)?
+  let socket_dir = unix.open_fd(fp"{source}/.work/tmp")?
+  linux.bind(socket, {family: "unix", address: f"/proc/self/fd/{socket_dir}/test.sock"})
+  unix.close_fd(socket_dir)
+  unix.close_fd(socket)
   let dest = fp"{root}/staged"
   env ({XSH_PM_REPOSITORY_ROOT: root.display()}) {
     sources.stage_package_sources(url_package("repository/tool", "SKIP"), dest)
@@ -672,16 +671,12 @@ forked = {{ git = "https://github.com/example/fork", rev = "{revision}" }}
   assert fp"{src}/Cargo.lock".read_text()? == lockfile.read_text()?
 }
 
-test test_source_downloads_name_their_client_to_hosts_that_require_one [fs, net, process, time, error] { |ctx|
-  let python = if let Ok(found) = process.which("python3") {
-    found
-  } else {
-    test.skip("python3 is unavailable for the fixture HTTP server")
-    return
-  }
+test test_source_downloads_name_their_client_to_hosts_that_require_one [fs, net, process, env, time, error] { |ctx|
+  let xsh = runner()?
+  let modules = path.absolute(p".")?
   let root = test.temp_dir(ctx, name: "agent-download")?
   let port_file = fp"{root}/port"
-  let server = spawn run $python p"tests/pm/fixtures/sources/agent_server.py" $port_file ?
+  let server = spawn run XSH_MODULE_PATH=$modules $xsh p"tests/pm/fixtures/sources/agent_server.xsh" -- $port_file ?
   defer {
     let _ = process.kill(server.pid, signal: "KILL")
     let _ = process.wait_any([server])

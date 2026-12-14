@@ -13,6 +13,7 @@ TMPBASE="$ROOT/.work/tmp/diff"
 PIN_FILE="$ROOT/tests/upstream/PINS"
 GLUON_MESON="$ROOT/target/release/meson"
 GLUON_NINJA="$ROOT/target/release/ninja"
+XSH=${XSH:-xsh}
 
 export LC_ALL=C
 export TZ=UTC
@@ -29,7 +30,7 @@ ref_meson=$(reference_tool meson "$GLUON_MESON" "$meson_pin") || exit 1
 ref_ninja=$(reference_tool ninja "$GLUON_NINJA" "$ninja_pin") || exit 1
 printf 'reference meson %s (%s), ninja %s (%s)\n' "$meson_pin" "$ref_meson" "$ninja_pin" "$ref_ninja"
 
-if ! python3 "$DIFF_DIR/normalize.py" --selftest >/dev/null 2>&1; then
+if ! "$XSH" "$DIFF_DIR/normalize.xsh" -- --selftest >/dev/null 2>&1; then
   echo "error: normalize selftest failed" >&2
   exit 1
 fi
@@ -241,16 +242,22 @@ run_compare_meson() {
       printf 'FAIL %s install failed (both exit %s)\n' "$id" "$ref_install" >>"$TMPBASE/results.log"
       return 1
     fi
-    python3 "$DIFF_DIR/install_snapshot.py" "$ref_dest" >"$work/install_tree.txt"
-    python3 "$DIFF_DIR/install_snapshot.py" "$cand_dest" >"$work/cand_install_tree.txt"
+    if ! "$XSH" "$DIFF_DIR/install_snapshot.xsh" -- "$ref_dest" >"$work/install_tree.txt" ||
+       ! "$XSH" "$DIFF_DIR/install_snapshot.xsh" -- "$cand_dest" >"$work/cand_install_tree.txt"; then
+      printf 'FAIL %s could not snapshot the installed tree\n' "$id" >>"$TMPBASE/results.log"
+      return 1
+    fi
     if ! diff -q "$work/install_tree.txt" "$work/cand_install_tree.txt" >/dev/null 2>&1; then
       printf 'FAIL %s installed tree mismatch\n' "$id" >>"$TMPBASE/results.log"
       diff "$work/install_tree.txt" "$work/cand_install_tree.txt" >>"$TMPBASE/results.log" || true
       return 1
     fi
     if [ -f "$src/compare-install-ids" ]; then
-      python3 "$DIFF_DIR/install_ids.py" "$ref_dest" >"$work/install_ids.txt"
-      python3 "$DIFF_DIR/install_ids.py" "$cand_dest" >"$work/cand_install_ids.txt"
+      if ! "$XSH" "$DIFF_DIR/install_ids.xsh" -- "$ref_dest" >"$work/install_ids.txt" ||
+         ! "$XSH" "$DIFF_DIR/install_ids.xsh" -- "$cand_dest" >"$work/cand_install_ids.txt"; then
+        printf 'FAIL %s could not read installed library ids\n' "$id" >>"$TMPBASE/results.log"
+        return 1
+      fi
       if ! diff -q "$work/install_ids.txt" "$work/cand_install_ids.txt" >/dev/null 2>&1; then
         printf 'FAIL %s installed library ids mismatch\n' "$id" >>"$TMPBASE/results.log"
         diff "$work/install_ids.txt" "$work/cand_install_ids.txt" >>"$TMPBASE/results.log" || true

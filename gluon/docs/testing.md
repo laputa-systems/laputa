@@ -6,6 +6,11 @@ It rejects executables that match the gluon candidates and stops if the
 reference setup reports `oxidized-meson`. Put the pinned upstream tools
 first on `PATH` before running the corpus.
 
+The harness scripts are [XSH](https://github.com/laputa-systems/xsh) programs.
+`tests/differential/run.sh` runs them with `XSH`, which defaults to `xsh` on
+`PATH`. `make test` also runs `tests/benchmarks` with `XSHT`, which defaults to
+`xsht`.
+
 For successful Ninja fixtures, the harness compares file contents. After
 each successful Meson or Ninja build, the second Ninja invocation must
 exit successfully without executing an edge. `make test-ci` exercises

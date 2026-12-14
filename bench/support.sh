@@ -9,12 +9,11 @@ xsh_root=${BENCH_XSH_ROOT:?}
 root=$(pwd -P)
 package_names=(baselayout musl linux-headers)
 package_key() {
-  local name=$1 best= best_time=0 file id time
+  local name=$1 best='' newest='' file id
   for file in .out/artifacts/x86_64/v2/sha256/*/artifact.json; do
     id=$(jaq -r '.package_id' "$file") || continue
     [[ $id =~ ^$name-[0-9] ]] || continue
-    time=$(python3 -c 'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' "$file")
-    if (( time > best_time )); then best=${file%/artifact.json}; best=${best##*/}; best_time=$time; fi
+    if [[ -z $newest || $file -nt $newest ]]; then newest=$file; best=${file%/artifact.json}; best=${best##*/}; fi
   done
   [[ -n $best ]] && printf '%s\n' "$best"
 }
@@ -168,7 +167,7 @@ case $mode in
       for round in 1 2 3 4 5; do
         perf-gate-ready > "$journey/before-$round" 2>&1 || busy=1
         status=0
-        sample=$(python3 bench/scenario.py "$mode" "$journey/round-$round") || status=$?
+        sample=$("${BENCH_XSH:?}" bench/scenario.xsh -- "$mode" "$journey/round-$round") || status=$?
         perf-gate-ready -1 > "$journey/after-$round" 2>&1 || busy=1
         (( status == 0 )) || exit "$status"
         [[ $sample =~ ^[0-9]+$ ]] || exit 1

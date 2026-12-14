@@ -216,7 +216,7 @@ with session = remote.remote_connect(target)? {
 }
 ```
 
-`tests/integration/timers_guest.py` calls the same fixed program's `run`
+`tests/integration/timers_guest.xsh` calls the same fixed program's `run`
 operation through its virtio-serial agent, so the transport is the already
 qualified SSH path rather than a new protocol.
 
@@ -257,11 +257,11 @@ this is not a lossless event log.
   validation.
 - `tests/system/backup.xsh` checks the shipped backup job and configuration,
   the retention and receipt bindings, and the configuration boundaries.
-- `tests/integration/timers_guest.py` runs the rebuilt `qemu-maintained` image
+- `tests/integration/timers_guest.xsh` runs the rebuilt `qemu-maintained` image
   under KVM: a three-second interval job, a bounded-retry job, cancel/resume,
   a 20-second QMP pause, a cold boot of the same state disk with a coalesced catch-up, an xinit
   restart that reloads state, and the remote `run` path.
-- `tests/integration/backup_schedule.py` runs a timer interval job through the
+- `tests/integration/backup_schedule.xsh` runs a timer interval job through the
   shipped backup runner, observes quiescence, the repository check, keep-last
   pruning, a bounded failure in timer state, and a receipt-bound blank-disk
   restore with the restore-drill helpers.

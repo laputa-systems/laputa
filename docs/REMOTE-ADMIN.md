@@ -91,6 +91,7 @@ x86_64/KVM at Laputa `98e9f542` with the XSH seed built from `befe5ced1`, each p
 `diagnostics_reboot.py`, `backup_schedule.py`, `timers_guest.py` and
 `installer-qemu-test.xsh`. Per-drill results are in [QEMU](QEMU.md#oxish-and-nfcrt-guest-qualification).
 No Asterinas run exists for the login server.
+The `.py` drills named in this record are now the `.xsh` files of the same name under `tests/integration`.
 
 The first runs found three Laputa defects, fixed with regression tests where code was
 involved, and two behaviors of OxiSH that the drills had assumed away. Neither behavior is
@@ -121,13 +122,13 @@ an OxiSH defect:
   fixed, and the installer's bare path literals in the boot hooks now use `p"..."`.
 
 `tests/system/remote_guest.xsh` runs the guest program as a script and covers
-refusals, bounded input and the staging contract. `tests/integration/remote_admin.py`
+refusals, bounded input and the staging contract. `tests/integration/remote_admin.xsh`
 boots the maintained x86_64 image headless under KVM, provisions an operator, an
 authorized key and a pinned OxiSH host key on the state disk, and runs
 `tests/integration/fixtures/remote-admin-drill.xsh` over a forwarded port:
 
 ```sh
-python3 tests/integration/remote_admin.py --xsh PATH/TO/xsh --oxish-keygen PATH/TO/oxish-keygen \
+xsh tests/integration/remote_admin.xsh --xsh PATH/TO/xsh --oxish-keygen PATH/TO/oxish-keygen \
   [--bundle target/laputa/qemu-maintained/current]
 ```
 
@@ -145,7 +146,7 @@ collects diagnostics naming the dead service. It does not cover macOS or
 aarch64 clients, reboot identity, network loss, privilege delegation or
 activation of the staged candidate.
 
-`tests/integration/ssh_network_recovery.py` qualifies the same client over the
+`tests/integration/ssh_network_recovery.xsh` qualifies the same client over the
 network under test rather than a forwarded port. A scripted DHCPv4 server
 declares one address on a tap owned by an unprivileged user+network namespace,
 and the client connects to that address inside the namespace with the pinned
@@ -157,7 +158,7 @@ the packaged drop-in disables IPv6 autoconfiguration, no IPv6 address or route
 exists, and the status reports `ipv6=unsupported` explicitly. It does not add
 IPv6 support.
 
-`tests/integration/g2_lifecycle.py` reuses this library for the roadmap G2
+`tests/integration/g2_lifecycle.xsh` reuses this library for the roadmap G2
 inspect/run/stage/diagnose and link-loss work on the same maintained guest (see
 [maintained activation](QEMU.md#maintained-vm-activation)). Its supervised
 `xinit restart` calls run as the non-root `probe` operator; first boot adds that

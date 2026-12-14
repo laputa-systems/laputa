@@ -1,7 +1,9 @@
 set -eu
 repo=$PWD
 mkdir -p .work/tmp
-python3 tests/bench/scenario-test.py
+# xsht test succeeds when its filter matches no file.
+[[ -f tests/bench/scenario-test.xsh ]]
+"${BENCH_XSHT:-xsht}" test tests/bench/scenario-test.xsh
 fixture="$repo/.work/tmp/bench-test-$$"
 child=
 cleanup() {

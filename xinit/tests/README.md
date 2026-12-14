@@ -2,11 +2,12 @@
 
 Use the supplied fixed XSH snapshot and the existing `xsh-test` Docker image.
 The snapshot must contain `bin/xsh` and matching `core/` sources, including the
-optional module condition fix. Run from the Laputa checkout root:
+optional module condition fix. The same snapshot runs the driver on the host and
+inside the containers. Run from the Laputa checkout root:
 
 ```bash
 xinit_snapshot=/absolute/path/to/fixed-xsh
-python3 xinit/tests/fixtures/signal_storm.py \
+"$xinit_snapshot/bin/xsh" xinit/tests/fixtures/signal_storm.xsh -- \
   --tools "$xinit_snapshot/bin" --xsh-root "$xinit_snapshot" --seed 43
 ```
 
@@ -32,7 +33,8 @@ Final namespace census includes zombies and children that exited before writing
 an event. The scanner must reap every owned child before returning.
 
 A seed chooses restart, stop/start, leader crash, readiness-pipe closure, and
-readiness timeout actions. Replays may also name `provider-crash`, which kills
+readiness timeout actions. The choice is a Mersenne Twister sequence, so a seed
+names the same actions on every host. Replays may also name `provider-crash`, which kills
 the provider beneath the running consumer and requires the consumer's process to
 survive its provider's respawn, and `crash-stop`, which stops the consumer during
 its crash backoff and requires no respawn until it is started again. Each action waits for observable reconciliation.
@@ -40,14 +42,14 @@ Every sequence runs with both SIGTERM and SIGINT shutdown. Use `--steps N` for
 one to sixteen actions. Replay the printed action prefix directly:
 
 ```bash
-python3 xinit/tests/fixtures/signal_storm.py \
+"$xinit_snapshot/bin/xsh" xinit/tests/fixtures/signal_storm.xsh -- \
   --tools "$xinit_snapshot/bin" --xsh-root "$xinit_snapshot" --replay crash
 ```
 
 Replay the restart and shutdown races:
 
 ```bash
-python3 xinit/tests/fixtures/signal_storm.py \
+"$xinit_snapshot/bin/xsh" xinit/tests/fixtures/signal_storm.xsh -- \
   --tools "$xinit_snapshot/bin" --xsh-root "$xinit_snapshot" \
   --replay crash,stop-start,provider-crash,crash-stop,timeout-ready,restart
 ```
@@ -55,7 +57,7 @@ python3 xinit/tests/fixtures/signal_storm.py \
 Use the explicit scanner-restart replay to check a fresh process clock origin:
 
 ```bash
-python3 xinit/tests/fixtures/signal_storm.py \
+"$xinit_snapshot/bin/xsh" xinit/tests/fixtures/signal_storm.xsh -- \
   --tools "$xinit_snapshot/bin" --xsh-root "$xinit_snapshot" \
   --replay crash,scanner-restart,timeout-ready
 ```
@@ -63,7 +65,7 @@ python3 xinit/tests/fixtures/signal_storm.py \
 Interrupt scanner startup and a held finish hook at controlled barriers:
 
 ```bash
-python3 xinit/tests/fixtures/signal_storm.py \
+"$xinit_snapshot/bin/xsh" xinit/tests/fixtures/signal_storm.xsh -- \
   --tools "$xinit_snapshot/bin" --xsh-root "$xinit_snapshot" --mode boundaries
 ```
 
@@ -77,7 +79,7 @@ Cleanup must complete before the scanner returns.
 Verify the inittab engine as actual namespaced PID 1:
 
 ```bash
-python3 xinit/tests/fixtures/signal_storm.py \
+"$xinit_snapshot/bin/xsh" xinit/tests/fixtures/signal_storm.xsh -- \
   --tools "$xinit_snapshot/bin" --xsh-root "$xinit_snapshot" --mode pid1
 ```
 
@@ -90,7 +92,7 @@ without reboot capability. Actual PID 1 must ignore supplied test overrides.
 Reduce a failing action replay automatically:
 
 ```bash
-python3 xinit/tests/fixtures/signal_storm.py \
+"$xinit_snapshot/bin/xsh" xinit/tests/fixtures/signal_storm.xsh -- \
   --tools "$xinit_snapshot/bin" --xsh-root "$xinit_snapshot" \
   --mode shrink --replay restart,crash,stop-start
 ```
@@ -153,8 +155,8 @@ the surviving owned descendant. The native replay also rejects the original
 implementation and that empty-group repair.
 
 These Linux x86_64 proofs do not qualify scanner SIGKILL, disk power loss,
-Asterinas, or architecture parity. The Python oracle uses the standard library
-already in `xsh-test`; installed packages gain no Python dependency.
+Asterinas, or architecture parity. The drivers run on the mounted XSH tools;
+installed packages gain no dependency.
 
 ## Qualify nonroot control wakeups
 
@@ -162,7 +164,7 @@ Run the root scanner and an `xinit-admin` member in a disposable Linux container
 with matching XSH tools and `core/` in one seed directory:
 
 ```bash
-python3 xinit/tests/fixtures/control_wakeup.py --tools .out/seed/x86_64
+.out/seed/x86_64/xsh xinit/tests/fixtures/control_wakeup.xsh -- --tools .out/seed/x86_64
 ```
 
 Both root and member requests must restart a steady longrun within four seconds;
