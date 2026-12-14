@@ -549,6 +549,8 @@ root with only the CHOWN capability for the production control directory.
 These three workloads bracket each of five rounds with host readiness checks;
 their nanosecond metrics use the median and full range. For example:
 
+`bench/scenario.xsh`, run by `BENCH_XSH`, drives each round of these three
+workloads; inside the container the same script is also the notify service.
 ```sh
 BENCH_SEED=/path/to/.out/seed/x86_64 BENCH_STORE=/path/to/.out/artifacts/x86_64 \
   BENCH_MIRROR=/path/to/.out/host/x86_64/laputa-mirror \
