@@ -52,7 +52,7 @@ and its remaining limits.
 ### LAP-111 · P2 · Coldplug can wait for an event it never triggered
 
 - **Area:** Desktop
-- **Where:** LAP-51. `packages/mdevd-rs/PKGBUILD.xsh` now pins `b6e25475e2c4` (`rel = "4"`, merging [mdevd-rs#38](https://github.com/laputa-systems/mdevd-rs/pull/38)) and `profiles/qemu-tinyland-venus/usr/lib/laputa/coldplug.xsh`.
+- **Where:** LAP-51. `packages/mdevd-rs/PKGBUILD.xsh` now pins `b6e25475e2c4` (merging [mdevd-rs#38](https://github.com/laputa-systems/mdevd-rs/pull/38)) and `profiles/qemu-tinyland-venus/usr/lib/laputa/coldplug.xsh`.
 - **Problem:** Prior pin `2c1543db81d1` could select a skipped directory entry as the completion target and count failed writes as triggers, risking synchronous coldplug timeouts before seatd and Tinyland startup. The upstream fix landed in `mdevd-rs#38` with unit coverage for enumeration permutations and failed writes, and the Laputa pin is updated; real-kernel and guest qualification remain pending.
 - **Recommendation:** Run the component's real-kernel proof and `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus` on a `/dev/dri`-capable host with the updated pin. Evaluate `SYNTH_UUID` separately with interleaved unrelated events. A correlated final event alone leaves preceding delivery and device state unverified.
 - **Fix with:** none
