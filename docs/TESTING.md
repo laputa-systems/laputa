@@ -285,7 +285,7 @@ musl-linked `/sbin/e2fsck` with `libext2fs.so.2`, `libcom_err.so.2`,
 `/usr/lib`. It copies the checker and libraries into the disposable input disk.
 
 ```bash
-python3 tests/integration/storage_fault.py /absolute/path/to/vmlinuz /absolute/path/to/disk.img
+xsh tests/integration/storage_fault.xsh /absolute/path/to/vmlinuz /absolute/path/to/disk.img
 ```
 
 The runner kills each owned QEMU after a selected publication point and boots
