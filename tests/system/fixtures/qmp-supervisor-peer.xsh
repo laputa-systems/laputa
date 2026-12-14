@@ -134,6 +134,7 @@ proc main() [net, fs, process, io, error] {
   # reaches; QEMU stand-ins must die when the supervisor terminates them.
   process.set_signal_action("TERM", "default")
   fp"{root}/qemu-pid".write(f"{process.current_pid()?}")
+  fp"{root}/kernel-cmdline".write(argument_after("-append")?)
   let c = linux.net_constants()
   let server = linux.socket(c.AF_UNIX, c.SOCK_STREAM)?
   linux.bind(server, {family: "unix", address: socket_path[5..socket_path.byte_len()]})
