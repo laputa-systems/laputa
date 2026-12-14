@@ -28,6 +28,7 @@ GLUON_MESON="$ROOT/target/release/meson"
 GLUON_NINJA="$ROOT/target/release/ninja"
 export TMPDIR="$ROOT/.work/tmp"
 export NINJA_STATUS="[%f/%t] "
+XSH=${XSH:-xsh}
 mkdir -p "$TMPBASE"
 
 timed() {
@@ -78,17 +79,7 @@ observe() {
 }
 
 gen_graph() {
-  python3 - "$1" "$2" <<'PY'
-import sys, pathlib
-d = pathlib.Path(sys.argv[1]); n = int(sys.argv[2]); d.mkdir(parents=True, exist_ok=True)
-with (d/"build.ninja").open("w") as f:
-    f.write("rule noop\n  command = true\n")
-    for i in range(1, n+1):
-        f.write(f"build o{i}.o: noop\n")
-    f.write("default " + " ".join(f"o{i}.o" for i in range(1, n+1)) + "\n")
-    for i in range(1, n+1):
-        (d/f"o{i}.o").touch()
-PY
+  "$XSH" "$ROOT/tests/benchmarks/gen_graph.xsh" -- "$1" "$2"
 }
 
 require_file() {
@@ -157,5 +148,5 @@ if ! perf-gate-ready -1 >/dev/null 2>&1; then
   echo "verdict: inconclusive: perf gate deferred: host busy (-1 check)"
   exit 75
 fi
-python3 "$ROOT/tests/benchmarks/libdrm.py"
+"$XSH" "$ROOT/tests/benchmarks/libdrm.xsh"
 echo "benchmarks: corpus completed; see verdict above"
