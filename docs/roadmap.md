@@ -840,6 +840,28 @@ with no automatic migrations. Signed input delivery and TLS consumer distrust
 remain the separate R4 boundaries.
 See [maintained activation](QEMU.md#maintained-vm-activation) for the contracts.
 
+#### Agent-first preview and promotion
+
+Make an OS preview as cheap and disposable as a Git worktree. Reuse R6's
+development profile, R5's activation machinery and R10's one-package rebuild
+loop. Expose one typed XSH interface to humans and agents, locally and over
+SSH. Do not add a second deployment engine or put an agent runtime in PID 1.
+
+1. Preview one candidate in a disposable VM with a host-owned writable
+   overlay, synthetic state and no production credentials. Change one XSH
+   service, reject an unhealthy candidate without touching the maintained VM,
+   then promote the exact tested generation with separate authorization.
+   Use xinit to restart only the affected service when a reboot is unnecessary.
+2. Give activation a durable operation ID and an expected current generation.
+   After disconnect, the same ID returns the recorded outcome without repeating
+   the mutation. In the first kernel-change demo, lose SSH during activation of
+   a bad generation, have the host restore the known-good generation, then
+   reconnect and reconcile the same operation.
+3. Measure request-to-healthy and request-to-SSH-reconnect on the host-driven
+   direct-kernel path first. Asterinas [can later add a signed `kexec` path](https://github.com/laputa-systems/asterinas/blob/main/docs/roadmap.md#laputa-agent-workload-and-fast-kernel-handoff)
+   if it materially improves that loop. It does not preserve processes and
+   must not replace host-owned fallback or block this milestone.
+
 ### R6: Separate disposable development from long-lived VM policy
 
 Start this track alongside R1/R2: a secure, reachable first boot and useful SSH
