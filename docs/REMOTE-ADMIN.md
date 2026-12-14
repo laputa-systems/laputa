@@ -91,6 +91,7 @@ x86_64/KVM at Laputa `98e9f542` with the XSH seed built from `befe5ced1`, each p
 `diagnostics_reboot.py`, `backup_schedule.py`, `timers_guest.py` and
 `installer-qemu-test.xsh`. Per-drill results are in [QEMU](QEMU.md#oxish-and-nfcrt-guest-qualification).
 No Asterinas run exists for the login server.
+The `.py` drills named in this record are now the `.xsh` files of the same name under `tests/integration`.
 
 The first runs found three Laputa defects, fixed with regression tests where code was
 involved, and two behaviors of OxiSH that the drills had assumed away. Neither behavior is
@@ -157,7 +158,7 @@ the packaged drop-in disables IPv6 autoconfiguration, no IPv6 address or route
 exists, and the status reports `ipv6=unsupported` explicitly. It does not add
 IPv6 support.
 
-`tests/integration/g2_lifecycle.py` reuses this library for the roadmap G2
+`tests/integration/g2_lifecycle.xsh` reuses this library for the roadmap G2
 inspect/run/stage/diagnose and link-loss work on the same maintained guest (see
 [maintained activation](QEMU.md#maintained-vm-activation)). Its supervised
 `xinit restart` calls run as the non-root `probe` operator; first boot adds that

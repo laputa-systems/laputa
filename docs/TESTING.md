@@ -159,7 +159,7 @@ guest filesystem and xinit. A paused scanner is resumed even when the case fails
 
 ### Run the maintained clock drill
 
-`python3 tests/integration/maintained_ntp.py` needs the built `qemu-maintained` image,
+`xsh tests/integration/maintained_ntp.xsh` needs the built `qemu-maintained` image,
 KVM and outbound network access from the guest, and it never touches the host clock. The
 state disk is seeded with the ca-certificates trust store (the image's `/etc` and `/var`
 live on the state disk, so NTS has no roots without it). Boot one (`LAPUTA_NTP_DRILL=sync`)

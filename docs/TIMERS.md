@@ -261,7 +261,7 @@ this is not a lossless event log.
   under KVM: a three-second interval job, a bounded-retry job, cancel/resume,
   a 20-second QMP pause, a cold boot of the same state disk with a coalesced catch-up, an xinit
   restart that reloads state, and the remote `run` path.
-- `tests/integration/backup_schedule.py` runs a timer interval job through the
+- `tests/integration/backup_schedule.xsh` runs a timer interval job through the
   shipped backup runner, observes quiescence, the repository check, keep-last
   pruning, a bounded failure in timer state, and a receipt-bound blank-disk
   restore with the restore-drill helpers.
