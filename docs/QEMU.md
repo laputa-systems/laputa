@@ -678,7 +678,7 @@ monotonic clock, calendar deadlines use UTC wall time, overlap is `skip` or
 full contract, including the clock-step and VM-pause behavior, is in
 [timers](TIMERS.md).
 
-`tests/integration/timers_guest.py` provisions a disposable state disk with a
+`tests/integration/timers_guest.xsh` provisions a disposable state disk with a
 three-second interval job, a calendar definition, and a failing job with two
 bounded retries, then boots the rebuilt `qemu-maintained` generation under KVM.
 It asserts: the shipped `daily-sync` next occurrence, interval runs, at most

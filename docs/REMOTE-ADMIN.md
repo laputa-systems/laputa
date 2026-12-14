@@ -145,7 +145,7 @@ collects diagnostics naming the dead service. It does not cover macOS or
 aarch64 clients, reboot identity, network loss, privilege delegation or
 activation of the staged candidate.
 
-`tests/integration/ssh_network_recovery.py` qualifies the same client over the
+`tests/integration/ssh_network_recovery.xsh` qualifies the same client over the
 network under test rather than a forwarded port. A scripted DHCPv4 server
 declares one address on a tap owned by an unprivileged user+network namespace,
 and the client connects to that address inside the namespace with the pinned
