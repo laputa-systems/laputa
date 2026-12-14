@@ -842,7 +842,7 @@ See [maintained activation](QEMU.md#maintained-vm-activation) for the contracts.
 
 #### Crabc userspace preview
 
-Use the [P0 Crabc runtime slice](https://github.com/joshuarli/crabc/blob/main/docs/roadmap.md#consumer-owned-static-runtime-p0) once its static XSH artifact passes the paired Linux/Asterinas witnesses. Preview the exact artifact with the existing Laputa agent workload; keep current musl and rollback controls. This is downstream qualification only: no change to installed userspace, base image, or the C-free campaign's musl and allocator boundaries.
+Use the [P0 Crabc runtime slice](https://github.com/joshuarli/crabc/blob/main/docs/roadmap.md#consumer-owned-static-runtime-p0) once its static XSH artifact passes the paired Linux/Asterinas witnesses. Preview the exact artifact with the existing Laputa agent workload; keep current musl and rollback controls. Take the qualified XSH artifact with [Rustix using Crabc where practical](https://github.com/laputa-systems/xsh/blob/master/docs/roadmap.md#crabc-linked-xsh-on-asterinas); the raw Rustix build is a control. This is downstream qualification only: no change to installed userspace, base image, or the C-free campaign's musl and allocator boundaries.
 
 #### Agent-first preview and promotion
 
