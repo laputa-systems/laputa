@@ -43,3 +43,42 @@ test test_build_prepared_archives_every_empty_directory_recorded_in_metadata [fs
   archive.extract(payload, extracted, .Tar)
   assert fp"{extracted}/usr/share".is_dir()?
 }
+
+## Stage the same pair of declared outputs as the package walk sees.
+proc staged_mtab(dest: Path) [fs, error] {
+  fp"{dest}/etc".mkdir()
+  fp"{dest}/etc/mtab".symlink(to: p"../proc/self/mounts")
+}
+
+test test_declared_dangling_symlink_is_a_staged_package_output [fs, process, env, error] { |ctx|
+  let workspace = test.temp_dir(ctx, name: "staged-mtab")?
+  let pkg_dir = staged_fixture(workspace, "recipe-staged-symlink")?
+  let dest = fp"{workspace}/dest"
+  let payload = fp"{workspace}/payload.tar.gz"
+  let extracted = fp"{workspace}/extracted"
+  build.build_prepared_package(pkg_dir, workspace, dest, payload)
+  archive.extract(payload, extracted, .Tar)
+  assert fp"{extracted}/etc/mtab".readlink()? == p"../proc/self/mounts"
+  assert fp"{extracted}/etc/config".read_text()? == "configured"
+}
+
+test test_missing_declared_symlink_is_not_a_staged_package_output [fs, process, env, error] { |ctx|
+  let dest = test.temp_dir(ctx, name: "missing-mtab")?
+  let pkg = recipe.load_package(fixture("recipe-staged-symlink"))?
+  fp"{dest}/etc".mkdir()
+  fp"{dest}/etc/config".write("configured")?
+  match local.validate_and_strip_package(pkg, dest, [p"etc/config"]) {
+    Ok(_) => test.fail("missing declared symlink accepted")
+    Err(e) => assert "etc/mtab" in e.message
+  }
+}
+
+test test_missing_regular_file_is_not_a_staged_package_output [fs, process, env, error] { |ctx|
+  let dest = test.temp_dir(ctx, name: "missing-config")?
+  let pkg = recipe.load_package(fixture("recipe-staged-symlink"))?
+  staged_mtab(dest)
+  match local.validate_and_strip_package(pkg, dest, [p"etc/mtab"]) {
+    Ok(_) => test.fail("missing declared regular file accepted")
+    Err(e) => assert "etc/config" in e.message
+  }
+}
