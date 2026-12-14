@@ -840,6 +840,10 @@ with no automatic migrations. Signed input delivery and TLS consumer distrust
 remain the separate R4 boundaries.
 See [maintained activation](QEMU.md#maintained-vm-activation) for the contracts.
 
+#### Crabc userspace preview
+
+Use the [P0 Crabc runtime slice](https://github.com/joshuarli/crabc/blob/main/docs/roadmap.md#consumer-owned-static-runtime-p0) once its static XSH artifact passes the paired Linux/Asterinas witnesses. Preview the exact artifact with the existing Laputa agent workload; keep current musl and rollback controls. This is downstream qualification only: no change to installed userspace, base image, or the C-free campaign's musl and allocator boundaries.
+
 #### Agent-first preview and promotion
 
 Make an OS preview as cheap and disposable as a Git worktree. Reuse R6's
