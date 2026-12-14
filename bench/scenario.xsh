@@ -209,11 +209,7 @@ proc stop_scanner(scanner: ProcessHandle) {
     fail "scanner cleanup failed"
   }
 
-  let remaining = [
-    entry.name
-    for entry in fs.children(p"/proc")?
-    if entry.name != "1" and rx"^[0-9]+$".matches(entry.name)
-  ]
+  let remaining = [f"{entry.pid}" for entry in process.list()? if entry.pid != 1]
   fail f"container children remain: {remaining.join(",")}" unless remaining.is_empty()
 }
 
