@@ -139,8 +139,8 @@ QEMU exit as an error. The profile overlay digest is bound into the generated
 image so a guest proof cannot validate a different root generation.
 
 Run `$XSHT test tests/system/qemu.xsh` for typed dispatch and supervisor
-coverage. Run `XSH=/path/to/xsh python3 tests/system/qmp_client.py` for the local
-protocol cases. Python is a test-peer dependency, not a VM control dependency.
+coverage. Run `$XSHT test tests/system/qmp_client.xsh` for the local
+protocol cases; `XSH=/path/to/xsh` selects the runtime under test.
 
 Browsers, real hardware, IPv6, and Wi-Fi are outside this proof.
 
@@ -244,7 +244,7 @@ operation with a duration budget.
 The native supervisor covers readiness, input, VT switches, screenshots and
 pause/resume. Frames are limited to 1 MiB; replies match request IDs and events
 are skipped while awaiting replies. The peer cases in
-`tests/system/qmp_client.py` and the supervisor cases in `tests/system/qemu.xsh`
+`tests/system/qmp_client.xsh` and the supervisor cases in `tests/system/qemu.xsh`
 cover these contracts. `QemuConfig` contains only the QEMU executable and
 target; `qemu_config(target)` does not discover a Python helper.
 
@@ -256,7 +256,7 @@ target; `qemu_config(target)` does not discover a Python helper.
 | Lifetime | One bounded connection per operation, with ordered input steps, response IDs and an absolute deadline shared with the supervisor. |
 | Laputa source | The native client replaced the Python helper and its runtime dependency. |
 | Shared substrate | XSH adds the reusable Unix stream connection operation using its existing rustix dependency. That Rust host boundary is additional first-party source. |
-| Verification | Local protocol peers and supervisor fixtures remain Python test tooling. Linux x86_64/KVM provides the graphical proof; macOS and aarch64 runtime qualification remain separate. |
+| Verification | Local protocol peers and supervisor fixtures are XSH test tooling. Linux x86_64/KVM provides the graphical proof; macOS and aarch64 runtime qualification remain separate. |
 
 This removes the subprocess, duplicated transport selection and second protocol
 implementation. Source counts do not establish a speedup. XSH's distribution
