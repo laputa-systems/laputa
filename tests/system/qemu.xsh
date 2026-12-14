@@ -425,6 +425,14 @@ test test_qemu_supervisor_retries_safe_qmp_operations_and_injects_once [fs, proc
   assert qemu.screenshot_is_valid(fixture.outputs.screenshot)?
 }
 
+test test_qemu_supervisor_names_its_unactivated_boot_exactly_once [fs, process, net, time, error] { |ctx|
+  let fixture = supervisor_fixture(ctx)?
+  qemu.run_test(fixture.config, fixture_profile(), fixture.outputs)
+  let words = fp"{fixture.outputs.root}/kernel-cmdline".read_text()?.split(" ")
+  assert (words |> where .starts_with("LAPUTA_GENERATION_ID=") |> collect) == ["LAPUTA_GENERATION_ID=current"]
+  assert (words |> where .starts_with("LAPUTA_BOOT_SERIAL=") |> collect) == ["LAPUTA_BOOT_SERIAL=1"]
+}
+
 test test_qemu_supervisor_does_not_replay_input_and_reaps_qemu_after_disconnect [fs, process, net, time, error] { |ctx|
   let fixture = supervisor_fixture(ctx)?
   fp"{fixture.outputs.root}/disconnect-input".write("")

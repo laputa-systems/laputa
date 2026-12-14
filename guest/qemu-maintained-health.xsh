@@ -84,15 +84,7 @@ proc run_health() -> Result[Unit, Error] {
   let serials = cmdline |> where .starts_with("LAPUTA_BOOT_SERIAL=") |> collect
   return when ids.is_empty() and serials.is_empty()
   let cmdline_text = cmdline.join(" ")
-  let ids_text = ids.join(",")
-  let serials_text = serials.join(",")
-  guard ids.len() >= 1 and serials.len() >= 1 else { fail f"ambiguous boot selection cmdline={cmdline_text}" }
-  for value in ids {
-    guard value.trim() == ids[0].trim() else { fail f"ambiguous boot selection ids={ids_text}" }
-  }
-  for value in serials {
-    guard value.trim() == serials[0].trim() else { fail f"ambiguous boot selection serials={serials_text}" }
-  }
+  guard ids.len() == 1 and serials.len() == 1 else { fail f"ambiguous boot selection cmdline={cmdline_text}" }
   let id = ids[0].replace("LAPUTA_GENERATION_ID=", with: "")
   let serial = serials[0].replace("LAPUTA_BOOT_SERIAL=", with: "").trim() as Int
 

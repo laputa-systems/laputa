@@ -263,6 +263,38 @@ test test_launcher_state_follows_the_activation_record [fs, error] { |ctx|
   assert launcher.launcher_state(root)? == state
 }
 
+pure kernel_words(argv: List[Str], prefix: Str) -> List[Str] {
+  collect {
+    for index in range(argv.len() - 1) {
+      if argv[index] == "-append" {
+        yield @argv[index + 1].split(" ") |> where .starts_with(prefix) |> collect
+      }
+    }
+  }
+}
+
+test test_qemu_boot_command_names_one_selection_in_each_mode [fs, time, error] { |ctx|
+  let root = state_dir(ctx, "launcher-qemu-once")?
+  let state = fp"{root}/generations"
+  state.mkdir()
+  install_a(state)
+  stage_b(state)
+  fp"{root}/state.ext4".write("state", mode: 0o600)
+  let target = qemu.qemu_target("Linux", "x86_64")?
+  let config = qemu.QemuConfig(qemu: fp"{target.qemu_name}", target:)
+  let outputs = build.outputs(root)
+  var serial = 0
+  for mode in [types.Test, types.Interactive] {
+    let unactivated = qemu.boot_command_argv(config, maintained.profile, outputs, mode, null)?
+    assert kernel_words(unactivated, "LAPUTA_GENERATION_ID=") == []
+    assert kernel_words(unactivated, "LAPUTA_BOOT_SERIAL=") == []
+    let activated = qemu.boot_command_argv(config, maintained.profile, outputs, mode, state)?
+    serial += 1
+    assert kernel_words(activated, "LAPUTA_GENERATION_ID=") == ["LAPUTA_GENERATION_ID=b"]
+    assert kernel_words(activated, "LAPUTA_BOOT_SERIAL=") == [f"LAPUTA_BOOT_SERIAL={serial}"]
+  }
+}
+
 test test_qemu_boot_command_selects_pending_generation [fs, time, error] { |ctx|
   let state = state_dir(ctx, "launcher-qemu")?
   install_a(state)
