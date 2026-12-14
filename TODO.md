@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 122
+Next: 123
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -52,7 +52,7 @@ and its remaining limits.
 ### LAP-111 · P2 · Coldplug can wait for an event it never triggered
 
 - **Area:** Desktop
-- **Where:** LAP-51. `packages/mdevd-rs/PKGBUILD.xsh` now pins `b6e25475e2c4` (`rel = "4"`, merging [mdevd-rs#38](https://github.com/laputa-systems/mdevd-rs/pull/38)) and `profiles/qemu-tinyland-venus/usr/lib/laputa/coldplug.xsh`.
+- **Where:** LAP-51. `packages/mdevd-rs/PKGBUILD.xsh` now pins `b6e25475e2c4` (merging [mdevd-rs#38](https://github.com/laputa-systems/mdevd-rs/pull/38)) and `profiles/qemu-tinyland-venus/usr/lib/laputa/coldplug.xsh`.
 - **Problem:** Prior pin `2c1543db81d1` could select a skipped directory entry as the completion target and count failed writes as triggers, risking synchronous coldplug timeouts before seatd and Tinyland startup. The upstream fix landed in `mdevd-rs#38` with unit coverage for enumeration permutations and failed writes, and the Laputa pin is updated; real-kernel and guest qualification remain pending.
 - **Recommendation:** Run the component's real-kernel proof and `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus` on a `/dev/dri`-capable host with the updated pin. Evaluate `SYNTH_UUID` separately with interleaved unrelated events. A correlated final event alone leaves preceding delivery and device state unverified.
 - **Fix with:** none
@@ -257,6 +257,15 @@ and its remaining limits.
 - **Recommendation:** Qualify e2fsprogs' [`mke2fs -d`](https://man7.org/linux/man-pages/man8/mke2fs.8.html) on a regular image file populated rootlessly from the staged installer tree. Fix the hash seed, UUID, and filesystem and staged-tree timestamps for identical inputs. Verify reproducible images, root metadata, offline `e2fsck`, and installed boot, and check that the pinned tool builds and runs on macOS as well as Linux. Evaluate [ferrosys](https://github.com/gregordinary/ferrosys/tree/3733706b300414bf74384391df0aec77467a106b) only for disposable test images, using e2fsprogs as the independent oracle. Production roots use the qualified e2fsprogs path.
 - **Fix with:** reference-parity
 - **Effort:** M
+
+### LAP-122 · P3 · The mdev.conf input rules never match
+
+- **Area:** Devices
+- **Where:** `packages/baselayout/files/rootfs/etc/mdev.conf` and both `profiles/qemu-tinyland-*/etc/mdev.conf`.
+- **Problem:** The `(event[0-9]+)`, `(mouse[0-9]+)` and `mice` rules under `SUBSYSTEM=input` do not match device names such as `input/event0`, so input nodes stay `root:root` instead of `root:input` and membership of `input` grants nothing. The kiosk session still works because seatd opens input devices as root. Measured on 2026-12-14 with Linux 7.2.15, after coldplug and after a hot add, with `mdevd-rs` `b6e25475e2c4` linked both dynamically and statically. Rewriting the event rule as `input/event[0-9]+` gave the nodes gid 25.
+- **Recommendation:** Give the three rules `input/` paths, as the `dri/` rules have, and assert the node group in the Ghostty guest proof.
+- **Fix with:** none
+- **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 

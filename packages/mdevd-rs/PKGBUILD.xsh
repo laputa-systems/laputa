@@ -16,11 +16,14 @@ export const package_kind = "payload"
 export const ver = "0.1.0"
 
 ## Package recipe export.
-export const rel = "4"
+export const rel = "5"
 
 ## Package recipe export.
-## Both daemons link libc only.
-export const deps = ["musl"]
+## Both daemons are statically linked and load no shared library.
+export const deps: List[Str] = []
+
+## The static libc and CRT objects the daemons link.
+export const mkdeps_target = ["musl"]
 
 ## Package recipe export.
 export const mkdeps_host = ["cargo", "llvm-toolchain"]
@@ -119,11 +122,9 @@ export proc build(dest: Path) [fs, process, env, error] {
     pm_rust.rust_stage_standard_library(target_rustlib, staged_rustlib)
   }
 
-  # panic=abort keeps unwinding (and the libgcc runtime) out of the image.
-  # -crt-static selects the dynamic CRT (with an INTERP): the Laputa musl
-  # package ships libc.so but no libc.a, so a fully static Rust link has no
-  # static libc to close against.
-  let target_rustflags = f"-C panic=abort -C target-feature=-crt-static -C linker={cc} -L native={libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed"
+  # rustc links a musl target against the libc bundled with the toolchain unless
+  # link-self-contained is off; the daemons must link the patched musl package.
+  let target_rustflags = f"-C panic=abort -C target-feature=+crt-static -C link-self-contained=no -C linker={cc} -L native={libdir}"
   let host_rustflags = f"-C panic=abort -C target-feature=-crt-static -C linker={host_cc} -L native={host_libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed"
   let aarch64_rustflags = match target {
     types.Aarch64LinuxMusl => target_rustflags
