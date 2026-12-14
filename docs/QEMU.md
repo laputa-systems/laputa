@@ -761,7 +761,7 @@ assertion in the guest proof.
 `oxish` readiness requires a listening TCP socket owned by the supervised
 `oxish-server` child of the scanner at the configured address and port. Merely
 spawning the process does not satisfy readiness. The native Linux regression command is
-`python3 tests/integration/oxish_readiness.py PATH_TO_OXISH_BIN_DIR`, a directory
+`xsh tests/integration/oxish_readiness.xsh PATH_TO_OXISH_BIN_DIR`, a directory
 holding `oxish-server`, `oxish-session` and `oxish-keygen` (an unpacked release
 archive's `bin/`); it runs as an unprivileged account with `XSH_HOST` naming the host `xsh`.
 It verifies a real owned listener and a conflicting foreign listener, then stops
