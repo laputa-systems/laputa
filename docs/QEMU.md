@@ -188,10 +188,12 @@ The proof (`guest/qemu-tinyland-venus-proof.xsh`) keeps coldplug, the broker
 census, the runtime-directory attack, the granted-device negative control and
 session readiness, then requires the Venus device name and `libvulkan_virtio.so`
 from both the session Play and the fixture Play, rejects any lavapipe or
-llvmpipe name, and captures the `play-text` frame. The session client is Play
-holding a solid magenta frame, which satisfies the host's final screenshot
-marker. It does not repeat the crash, device-loss, broker-loss or scanner
-shutdown cases, and Ghostty is out of scope.
+llvmpipe name, and captures the `play-text` frame. The proof kills the first
+compositor after readiness and waits for a new brokered session before
+checking its Vulkan device and running the Play fixture. The session client
+holds a solid magenta frame for the host's final screenshot marker. Device
+loss, broker loss, scanner shutdown and Ghostty remain covered by the Ghostty
+profile.
 
 Measured 2026-11-23 on an AMD Ryzen 9 9950X host (RADV RAPHAEL_MENDOCINO),
 KVM, both profiles on the same host and QEMU:

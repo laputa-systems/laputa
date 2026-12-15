@@ -8,7 +8,6 @@
     {"package": "libdrm", "language": "C", "retention": "retained", "role": "Mesa and Vulkan driver DRM access"},
     {"package": "libffi", "language": "C", "retention": "retained", "role": "build and Wayland scanner dependency installed with the Wayland client"},
     {"package": "libpng", "language": "C", "retention": "replacement-candidate", "role": "FreeType PNG color bitmaps"},
-    {"package": "libudev-zero", "language": "C", "retention": "retained", "role": "libudev.so.1 for the Vulkan lavapipe driver"},
     {"package": "libva", "language": "C", "retention": "retained-exception", "role": "VA-API loaded by the FFmpeg runtime"},
     {"package": "libxkbcommon", "language": "C", "retention": "replacement-candidate", "role": "Ghostty keyboard translation"},
     {"package": "mesa", "language": "C/C++", "retention": "retained-exception", "role": "EGL, virgl, lavapipe; links LLVM statically; GPU drivers are out of scope"},
@@ -90,7 +89,7 @@
     {
       "package": "mesa",
       "path": "usr/lib/libvulkan_lvp.so",
-      "needed": ["librt.so", "libdrm.so.2", "libwayland-client.so.0", "libudev.so.1"],
+      "needed": ["librt.so", "libdrm.so.2", "libwayland-client.so.0"],
       "runpath": "",
       "components": [
         {"name": "LLVM", "language": "C++", "version": "23.1.5", "origin": "llvm-static package linked into lavapipe", "markers": ["LLVM version 23.1.5", "llvmpipe (LLVM 23.1.5"]},

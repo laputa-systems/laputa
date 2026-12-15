@@ -58,7 +58,7 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "fontconfig",
     "expat",
   ],
-  forbidden_sonames: ["libLLVM", "libclang", "libpython", "libgtk", "libpango", "libpipewire", "libpulse", "libwlroots", "libinput"],
+  forbidden_sonames: ["libLLVM", "libclang", "libpython", "libgtk", "libpango", "libpipewire", "libpulse", "libwlroots", "libinput", "libudev"],
   proof: {
     cmdline_flag: "LAPUTA_QEMU_TINYLAND_GHOSTTY_PROOF",
     ready_marker: "LAPUTA_TINYLAND_GHOSTTY_PROOF_READY",
