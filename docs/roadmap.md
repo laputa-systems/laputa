@@ -1304,10 +1304,6 @@ and the topic documents linked in each track.
   interfaces and contains no hardware-facing userspace driver. The main crate's
   MIT declaration grants a license for that package. The fork needs a matching
   license file, and the separate fuzz crate has no explicit license declaration.
-- [LAP-120](../TODO.md#lap-120--p3--check-whether-mesa-can-drop-libudev-zero)
-  qualifies libdrm and the Mesa software profile without libudev, then traces
-  discovery and qualifies both graphics guests before removing unused
-  libudev-zero and hwdata. Consider udevrs only if a dependency remains.
 - Bluetooth and USB follow the
   [Asterinas userspace driver direction](https://github.com/laputa-systems/asterinas/blob/main/docs/roadmap.md#userspace-device-drivers).
   Keep both deferred until that interface is qualified and Laputa has a

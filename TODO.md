@@ -230,15 +230,6 @@ and its remaining limits.
 - **Fix with:** reference-parity
 - **Effort:** M
 
-### LAP-120 · P3 · Check whether Mesa can drop libudev-zero
-
-- **Area:** Desktop graphics
-- **Where:** `packages/libdrm/PKGBUILD.xsh:20` and `:240`, `packages/mesa/PKGBUILD.xsh`, `packages/mesa-venus/PKGBUILD.xsh`, [native census](docs/NATIVE-CENSUS.md#providers)
-- **Problem:** The current graphical profile retains libudev-zero for lavapipe. Its required build and runtime operations have yet to be established.
-- **Recommendation:** Build libdrm with `-Dudev=false` (it currently sets `-Dudev=true` and lists libudev-zero as a build dependency). Then build the Mesa software profile with libudev unavailable. Trace device discovery, including libraries loaded through `dlopen`, and inspect both the ELF and runtime load closure of mesa-venus, whose recipe omits libudev-zero. Run the [Ghostty and Venus guest proofs](docs/QEMU.md#commands-and-outputs) for GPU selection, seat permissions, rendering, and compositor restart. Only then remove libudev-zero and hwdata if neither has another consumer. Consider [udevrs 0.5.0](https://crates.io/crates/udevrs/0.5.0) only for a remaining requirement.
-- **Fix with:** reference-parity
-- **Effort:** M
-
 ### LAP-121 · P3 · Qualify rootless installer root population with mke2fs
 
 - **Area:** Installer storage
