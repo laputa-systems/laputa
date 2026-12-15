@@ -134,7 +134,7 @@ detected memory and fails if the disk is too small.
 
 ## Detached rescue guest proof
 
-`tests/integration/rescue_guest.py` retains the proof. After `make build PKGS=e2fsprogs`,
+`tests/integration/rescue_guest.xsh` retains the proof. After `make build PKGS=e2fsprogs`,
 it composes a rescue root from the packaged `baselayout`, `musl`, `xsh`, `xinit` and
 `e2fsprogs` payloads and `guest/rescue-proof.xsh`, with no maintained-generation userspace.
 It boots the maintained kernel three times with `system.rescue.rescue_plan`'s drives:

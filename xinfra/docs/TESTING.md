@@ -94,7 +94,7 @@ uses `rc_sys=docker`; the VM fixture is a real guest whose PID 1 is OpenRC
 
 The Laputa xsh dialect is not part of the committed fixture suite: it needs a
 qemu-maintained generation and the lifecycle provisioning in
-`laputa/tests/integration/g2_lifecycle.py`. The qualified run and what it
+`laputa/tests/integration/g2_lifecycle.xsh`. The qualified run and what it
 covered are recorded in the [matrix](MATRIX.md).
 
 ## Cancellation boundaries

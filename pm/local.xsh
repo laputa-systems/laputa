@@ -169,9 +169,13 @@ export proc validate_and_strip_package(pkg: types.Package, dest: Path, manifest:
   }
 
   for entry in pkg.filetree {
+    continue when entry.kind == .Tree
     let key = entry.path.display()
+    let output = fp"{dest}/{entry.path}"
 
-    if entry.kind != .Tree and ! fp"{dest}/{entry.path}".exists() {
+    # Runtime mount targets need not exist when their link is packaged.
+    let present = if entry.kind == .Symlink { output.is_symlink()? } else { output.exists()? }
+    if ! present {
       return Err(types.PmError.PackageContract(f"{pkg.name} declares missing file {key}"))
     }
   }

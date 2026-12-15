@@ -130,7 +130,7 @@ is native code a Rust replacement could plausibly remove.
 
 | Package | Language | Disposition | Role |
 |---|---|---|---|
-| `alsa-lib` | C | retained | Play audio |
+| `alsa-lib` | C | retained | Play audio. [LAP-119](../TODO.md#lap-119--p3--qualify-direct-pcm-for-play) tracks the direct PCM spike. |
 | `ffmpeg` | C | retained-exception | FFmpeg runtime and CLI |
 | `freetype` | C | replacement-candidate | glyph rasterizer |
 | `harfbuzz` | C++ | replacement-candidate | shaper |
@@ -334,8 +334,9 @@ The clang 23.1.5 object in `.comment` is `usr/lib/crtbeginS.o` from the
 `llvm-toolchain` package (its other CRT objects and the musl CRT are clang
 23.1.0-rc2; rustc 1.99.0 supplies the Rust objects).
 
-**seatd, mdevd, doas.** Each has no `RUNPATH`. seatd and mdevd need only
-`libc.so`; doas needs `libcrypt.so` as well, both from musl. At `d4601fa`
+**seatd, mdevd, doas.** Each has no `RUNPATH`. seatd needs only `libc.so`;
+doas needs `libcrypt.so` as well, both from musl. mdevd is a static-PIE
+executable with no interpreter and no `DT_NEEDED` entry. At `d4601fa`
 seatd-rs also shipped `libseat.so.1` (25,120 bytes), the upstream C client cut
 from the pinned seatd release; it is gone from the current root.
 

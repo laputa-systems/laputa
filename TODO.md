@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 119
+Next: 123
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -43,7 +43,7 @@ and its remaining limits.
 ### LAP-105 · P2 · musl's stub resolver poisoning assumptions are unmeasured on the pinned 7.x kernel
 
 - **Area:** Security
-- **Where:** `packages/upstream_pins.xsh:18` (Linux 7.2.15); `packages/musl/PKGBUILD.xsh:13` (1.2.6); musl `src/network/res_msend.c:123-153` (one unconnected UDP socket, ephemeral bind) and `src/network/res_mkquery.c:37` (clock-derived TxID); `packages/laputa-net/dhcp-eth0.xsh:13` (`/etc/resolv.conf` owner); `packages/crabtables/nftables.conf:5-10`; `system/qemu.xsh:239-241` (user networking); `guest/qemu-maintained-health.xsh` (sysctl recording); `guest/qemu-maintained-proof.xsh`
+- **Where:** `packages/upstream_pins.xsh:18` (Linux 7.2.15); `packages/musl/PKGBUILD.xsh:13` (1.2.6); musl `src/network/res_msend.c:123-153` (one unconnected UDP socket, ephemeral bind) and `src/network/res_mkquery.c:37` (clock-derived TxID); `packages/laputa-net/dhcp-eth0.xsh:13` (`/etc/resolv.conf` owner); `packages/crabtables/nftables.conf:5-10`; `system/qemu.xsh:253-255` (user networking); `guest/qemu-maintained-health.xsh` (sysctl recording); `guest/qemu-maintained-proof.xsh`
 - **Problem:** The 2026-11-28 musl report shows `__res_msend_rc` sends every query from one unconnected UDP socket: it binds an ephemeral port and uses `sendto`, so a probe to the open port is answered while a probe to a closed port draws ICMP port-unreachable, and responses are checked against the server address only in user space. Linux 7.1 raised `net.ipv4.icmp_msgs_per_sec` and its burst to 10000 (commit 64db5933c7ad), which makes the port scan fit inside musl's 5 s lookup window; the Nankai testbed measured 20/20 successes in 3.1 s with the new defaults and 0/4 with the old. The maintained guest on Linux 7.2.15 now records `rp_filter=0`, `accept_local=0`, `route_localnet=0`, `icmp_msgs_per_sec=10000`, `icmp_msgs_burst=10000` and `ip_local_port_range=32768 60999`, so the kernel condition holds there too. Reachability remains unproven: the maintained qualification profile uses QEMU user networking with no `hostfwd`, which does not forward unsolicited packets to the guest, while a TAP or hardware deployment would expose the port to the LAN. The firewall accepts ICMP and established UDP. DNS cannot by itself authorize a snapshot generation or an SSH host, so the credible impact is availability and phishing, not authoritative compromise. The TxID is a deterministic function of `CLOCK_REALTIME` nanoseconds, so the experiment must measure the effective guess space rather than assume 16 random bits. No upstream fix exists; the thread ended with Felker asking for actual testing.
 - **Recommendation:** The user-networking half is recorded: the maintained proof binds `10.0.2.15/24` from server `10.0.2.2` with the default route through `10.0.2.2`, which is QEMU slirp and has no `hostfwd`, so unsolicited LAN probes cannot reach the guest. The TAP/bridged half is blocked on this host. `CapEff` is 0, `ioctl(TUNSETIFF)` returns `Operation not permitted` even though `/dev/net/tun` exists, `unshare -n` returns `Operation not permitted`, and `ip_unprivileged_port_start=1024`; there is also no second host to probe from. On a host with `CAP_NET_ADMIN` or a second machine, create the TAP/bridge, probe the guest's ephemeral port while a lookup is pending, send a forged answer carrying the configured server address with a matching question and TxID from a different source port, and repeat with a wrong TxID; assert which responses the stub accepts and whether a wrong TxID ends the lookup. Keep DHCP renewal, resolver restart, NTS sync, SSH host-key verification and signed snapshot fetches passing. If an exposed path accepts forged answers, qualify one mitigation: an upstream connected-socket change, dropping the guest's outgoing ICMP port-unreachable replies, or a local resolver; test asymmetric routing and TAP before any global `rp_filter` change. Add no production DNS daemon from this finding alone.
 - **Fix with:** security
@@ -52,7 +52,7 @@ and its remaining limits.
 ### LAP-111 · P2 · Coldplug can wait for an event it never triggered
 
 - **Area:** Desktop
-- **Where:** LAP-51. `packages/mdevd-rs/PKGBUILD.xsh` now pins `b6e25475e2c4` (`rel = "4"`, merging [mdevd-rs#38](https://github.com/laputa-systems/mdevd-rs/pull/38)) and `profiles/qemu-tinyland-venus/usr/lib/laputa/coldplug.xsh`.
+- **Where:** LAP-51. `packages/mdevd-rs/PKGBUILD.xsh` now pins `b6e25475e2c4` (merging [mdevd-rs#38](https://github.com/laputa-systems/mdevd-rs/pull/38)) and `profiles/qemu-tinyland-venus/usr/lib/laputa/coldplug.xsh`.
 - **Problem:** Prior pin `2c1543db81d1` could select a skipped directory entry as the completion target and count failed writes as triggers, risking synchronous coldplug timeouts before seatd and Tinyland startup. The upstream fix landed in `mdevd-rs#38` with unit coverage for enumeration permutations and failed writes, and the Laputa pin is updated; real-kernel and guest qualification remain pending.
 - **Recommendation:** Run the component's real-kernel proof and `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus` on a `/dev/dri`-capable host with the updated pin. Evaluate `SYNTH_UUID` separately with interleaved unrelated events. A correlated final event alone leaves preceding delivery and device state unverified.
 - **Fix with:** none
@@ -71,9 +71,9 @@ and its remaining limits.
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
 - **Area:** Tests
-- **Where:** `system/qemu.xsh:1`, `packages/linux/files/config/aarch64/base-aarch64.fragment:1879`
+- **Where:** `system/qemu.xsh:1`, `packages/linux/files/config/aarch64/base-aarch64.fragment:1885`, `packages/linux/files/config/x86_64/base-x86_64.fragment:2092`
 - **Problem:** The graphical proof covers neither sound nor wireless devices. WLAN is disabled in the kernel fragments, and QEMU does not exercise the installed audio tools.
-- **Recommendation:** Choose a supported device path, enable its kernel support, and verify the matching userspace against it.
+- **Recommendation:** When hardware work is admitted, qualify audio on the supported device path. Keep Wi-Fi deferred under the [roadmap decision](docs/roadmap.md#later). Confirm the owned oxwifid fork's license coverage and obtain an independent protocol and crypto audit before adoption. Qualify it on supported hardware for the station and access-point roles in place of the profile-selected `wpa_supplicant` and `hostapd`.
 - **Fix with:** reference-parity
 - **Effort:** M
 
@@ -81,25 +81,15 @@ and its remaining limits.
 
 - **Area:** Dependencies
 - **Where:** `packages/gnu-stubs/PKGBUILD.xsh`, `packages/cargo/PKGBUILD.xsh`
-- **Problem:** Laputa-built Rust packages no longer load libgcc_s.so.1: the cc wrapper links LLVM's static libunwind.a for `-static-libgcc`. Play 0.42.2 links its GCC runtime statically. One consumer still needs gnu-stubs at run time: the prebuilt upstream `cargo`, `rustc`, `rustdoc`, `rust-lld`, `rust-analyzer-proc-macro-srv` and `libstd-*.so` from static.rust-lang.org import `_Unwind_*` from libgcc_s.so.1, and Laputa cannot relink them. Builds also take gnu-stubs' empty crtbeginS.o and crtendS.o from cargo's closure.
+- **Problem:** Laputa-built Rust packages no longer load libgcc_s.so.1: the cc wrapper links LLVM's static libunwind.a for `-static-libgcc`. Play 0.43.2 links its GCC runtime statically. One consumer still needs gnu-stubs at run time: the prebuilt upstream `cargo`, `rustc`, `rustdoc`, `rust-lld`, `rust-analyzer-proc-macro-srv` and `libstd-*.so` from static.rust-lang.org import `_Unwind_*` from libgcc_s.so.1, and Laputa cannot relink them. Builds also take gnu-stubs' empty crtbeginS.o and crtendS.o from cargo's closure.
 - **Recommendation:** Fork the Rust toolchain build under laputa-systems and build cargo, rustc and the musl std from source against Laputa's musl with the `llvm-libunwind` std feature, so nothing imports libgcc_s. Retire libgcc_s.so.1 and the crt stubs once no recipe or prebuilt input needs them. Acceptance: No package's installed ELF files carry a libgcc_s NEEDED entry or a GCC runtime import, the PM ELF check reports no gnu-stubs provider, and Rust packages still build and pass their proofs with the source-built toolchain. Parked: The prebuilt `cargo`, `rustdoc`, `librustc_driver`, `libstd`, `rust-lld` and helper tools import libgcc_s; `rustc` does not. A source-built `cargo` needs an OpenSSL-compatible TLS library for curl, libgit2 and libssh2, and Laputa ships none: the routes are curl's rustls backend (needs `rustls-ffi`, which the rust source does not vendor, and drops ssh git), AWS-LC through `openssl-sys`, or a `cargo` without network TLS. Each adds work or a native dependency the owner does not want now, so gnu-stubs stays. The prebuilt 1.99.0 works as stage0 and Laputa's LLVM 23.1.5 as the external LLVM. The cargo proof skips its runtime check when `libgcc_s.so.1` is absent, so it must become a real run once gnu-stubs leaves its closure.
 - **Fix with:** reference-parity, dead-code-archaeology
 - **Effort:** L
 
-### LAP-52 · P3 · Share rust-fontconfig across Ghostty and Play
-
-- **Area:** Dependencies
-- **Where:** `packages/`, `docs/FONT-STACK.md`, `../ghostty/src/font/`, `../play/rust/player-overlay/src/text/linux.rs`
-- **Problem:** The canonical graphical stack still relies on C Fontconfig and Expat. Upstream rust-fontconfig has not been qualified as a shared discovery provider for both consumers.
-- **Recommendation:** After the shared native font stack and Play SRT/Core Text migrations pass, package pinned upstream rust-fontconfig as one versioned musl shared library. Adapt both consumers to its C API, retain shared FreeType and HarfBuzz, and qualify configuration, caching, fallback, rendered output, ABI, closure, and measured costs before removing the native provider. Acceptance: Both applications dynamically resolve the same Laputa library. International discovery and cluster-safe fallback pass real rendering and guest proofs. Native Fontconfig and unused Expat leave the canonical graphical closure. Preserve macOS and existing security gates. Report exact upstream and repository revisions, SONAME, features, results, and installed footprint. Evidence: See [shared font stack](docs/FONT-STACK.md#final-composed-root); aarch64 guest and macOS runs remain deferred.
-- **Fix with:** architect, reference-parity, benchmark-checklist
-- **Effort:** L
-- **Design:** [Shared upstream rust-fontconfig](docs/rfc/LAP-52-rust-fontconfig.md)
-
 ### LAP-82 · P3 · Installer QEMU harnesses re-derive machine, CPU and kernel command line
 
 - **Area:** System
-- **Where:** `installer-qemu-test.xsh:12,226-258,276,283,476`, `installer-qemu-manual.xsh:4,16,32,38,76-100`, `system/qemu.xsh:79-81,95-135,150-151,165`, `system/image.xsh:14`, `installer/setup-laputa.xsh:15`
+- **Where:** `installer-qemu-test.xsh:12,226-258,276,283,476`, `installer-qemu-manual.xsh:4,16,32,38,76-103`, `system/qemu.xsh:84-86,100-140,155-156,170`, `system/image.xsh:11`, `installer/setup-laputa.xsh:15`
 - **Problem:** AGENTS.md says `system/qemu.xsh` owns host QEMU mechanics, but both installer harnesses rebuild the per-arch machine, CPU, block, net and rng devices, the `QEMU_SYSTEM_*` lookup and the kernel command line body, and the root PARTUUID `33333333-...` is defined three times. A change to the boot command line or device set in `system/qemu.xsh` silently diverges from the installer proofs.
 - **Recommendation:** Have the installer harnesses call `system/qemu.xsh` for the target table, executable lookup and command line, and define each root PARTUUID once.
 - **Fix with:** single-source-of-truth
@@ -126,7 +116,7 @@ and its remaining limits.
 ### LAP-93 · P3 · PM publication durability is proven only against process kill
 
 - **Area:** Package manager
-- **Where:** `docs/PM.md` (filesystem authority limits, lines 713–731); PM artifact publication and verification entry points; QEMU guest qualification harness
+- **Where:** `docs/PM.md` (filesystem authority limits, lines 733–736 and 750–751); PM artifact publication and verification entry points; QEMU guest qualification harness
 - **Problem:** The PM contract fsyncs staged files and directories, publishes with a no-replace rename and fsyncs the destination parent, but the evidence is `strace` ordering plus process-kill recovery, which proves atomic visibility, not that the store survives a failed write, a failed flush or lost volatile writes. A missed or misordered sync would pass every current test.
 - **Recommendation:** For one artifact-publication transaction on a disposable ext4 store, inject write and flush failures with QEMU `blkdebug` (`write_aio`, `flush_to_os`, `flush_to_disk`) at each sync and rename boundary, and require that every recovered store holds either the complete verifiable artifact or no admitted artifact, keeps any prior valid artifact and lets interrupted staging be reclaimed. `blkdebug` proves error handling only, not ordering under lost volatile writes, so the negative control that drops one required sync must be detected through Linux `dm-log-writes` replay, which follows the error-injection pass. Extend to activation records and the trust floor only after both pass. Both stay host-side; nothing enters the installed generation.
 - **Fix with:** none
@@ -171,9 +161,9 @@ and its remaining limits.
 ### LAP-107 · P3 · regcomp dereferences a failed allocation instead of returning REG_ESPACE
 
 - **Area:** Security
-- **Where:** `packages/musl/PKGBUILD.xsh:13` (1.2.6), `:50-63` (existing patches); musl `src/regex/regcomp.c:1051` (`tre_ast_new_union` result unchecked), `:1067` (passed to `marksub`), `:759` (`node->submatch_id` dereference), and the unchecked `tre_ast_new_catenation` call above; musl list 2026-11-29 messages 5-14
-- **Problem:** A failed `tre_ast_new_union` leaves `nunion` NULL, `marksub` dereferences it at `node->submatch_id`, and `regcomp` terminates the process instead of returning `REG_ESPACE`; Felker also flagged the unchecked `tre_ast_new_catenation` one line above, which can misparse silently. The pinned 1.2.6 carries only the regcomp integer-overflow and GB18030 patches and is affected. Szabolcs Nagy posted `0001-regex-fix-missing-alloc-failure-checks-in-regcomp.patch` to the list on 2026-11-29 20:07, but it is not in 1.2.6 and its merge was not confirmable. This is a second `regcomp` crash path, distinct from LAP-91's stack exhaustion: it needs allocation failure rather than a long pattern, and no maintained service is shown to compile an attacker-controlled regex. Felker asked that no LLM-generated patch be sent to the list, so only the maintainer patch is in scope.
-- **Recommendation:** Wait for the list patch to merge, then backport it as a checksum-bound patch beside the two existing ones. Add a deterministic allocation-failure regression to the musl proof: in a child process with a bounded address space, compile a pattern sized to exhaust the remaining heap and assert `REG_ESPACE` and no signal, then verify ordinary alternation and grouping still compile and match. Run it on x86_64 and aarch64 like the other musl regressions, and keep LAP-91's stack-depth case separate.
+- **Where:** `packages/musl/PKGBUILD.xsh:13` (1.2.6), `:49-140` (existing patches); musl `src/regex/regcomp.c:1051` (`tre_ast_new_union` result unchecked), `:1067` (passed to `marksub`), `:759` (`node->submatch_id` dereference), and the unchecked `tre_ast_new_catenation` call above; musl list 2026-11-29 messages 5-14
+- **Problem:** A failed `tre_ast_new_union` leaves `nunion` NULL, `marksub` dereferences it at `node->submatch_id`, and `regcomp` terminates the process instead of returning `REG_ESPACE`; Felker also flagged the unchecked `tre_ast_new_catenation` one line above, which can misparse silently. The pinned 1.2.6 carries seven local patches (regcomp integer-overflow, GB18030 iconv decoder, floatscan wrap, resolv zero attempts, timer create thread, fnmatch ranges, and decimal underflow errno) and is affected. Szabolcs Nagy posted `0001-regex-fix-missing-alloc-failure-checks-in-regcomp.patch` to the list on 2026-11-29 20:07, but it is not in 1.2.6 and its merge was not confirmable. This is a second `regcomp` crash path, distinct from LAP-91's stack exhaustion: it needs allocation failure rather than a long pattern, and no maintained service is shown to compile an attacker-controlled regex. Felker asked that no LLM-generated patch be sent to the list, so only the maintainer patch is in scope.
+- **Recommendation:** Wait for the list patch to merge, then backport it as a checksum-bound patch beside the existing seven. Add a deterministic allocation-failure regression to the musl proof: in a child process with a bounded address space, compile a pattern sized to exhaust the remaining heap and assert `REG_ESPACE` and no signal, then verify ordinary alternation and grouping still compile and match. Run it on x86_64 and aarch64 like the other musl regressions, and keep LAP-91's stack-depth case separate.
 - **Fix with:** security
 - **Effort:** M
 
@@ -217,7 +207,7 @@ and its remaining limits.
 
 - **Area:** Package manager, hashing, memory
 - **Where:** `pm/local.xsh` metadata construction and `pm/root.xsh` payload verification (`root.read_bytes(rel)` followed by a digest)
-- **Problem:** Both paths read a complete file through `FsRoot` and hash the bytes, so peak memory follows the largest file. Measured on a rewritten copy of the consumer with XSH's fingerprint harness (`dev/performance/fingerprint.py`, 2026-12-05, verification build): peak RSS 61 MiB for a 16 MiB file and 336 MiB for a 150 MiB file, against about 29 MiB at any size when the file is streamed. XSH master now has `FsRoot.read_chunks(path) -> Result[Stream[Bytes], Error]` (64 KiB chunks, same confinement as `read_bytes`, regular files only) and `hash.digest_stream(chunks, algorithm)` (XSH `487ddec75`); neither is in a released XSH yet.
+- **Problem:** Both paths read a complete file through `FsRoot` and hash the bytes, so peak memory follows the largest file. Measured on a rewritten copy of the consumer with XSH's fingerprint harness (`dev/performance/fingerprint.py`, 2026-12-05, verification build): peak RSS 61 MiB for a 16 MiB file and 336 MiB for a 150 MiB file, against about 29 MiB at any size when the file is streamed. XSH master now has `FsRoot.read_chunks(path) -> Result[Stream[Bytes], Error]` (64 KiB chunks, same confinement as `read_bytes`, regular files only) and `hash.digest_stream(chunks, algorithm)` (XSH master `4abb084a`); neither is in a released XSH yet, and the pinned XSH `70790e88` predates them.
 - **Recommendation:** After the pinned XSH carries both calls, replace each read-then-hash with `hash.digest_stream(root.read_chunks(rel)?, "sha256")?.hex()`. A read failure partway through returns an error and no digest, so keep the existing error handling around the call. Check that every digest is byte-identical on the existing fixtures and that a 150 MiB payload verifies in bounded memory. On many small files the streamed form costs about 3% more instructions than the whole-file read; the gain is memory, not time.
 - **Fix with:** none
 - **Effort:** S
@@ -225,10 +215,46 @@ and its remaining limits.
 ### LAP-118 · P3 · QEMU rootfs sizing can choose a final ext4 group the formatter rejects
 
 - **Area:** System, images, laputa-fs
-- **Where:** `system/image.xsh:16-24` (rootfs_size_bytes), `system/image.xsh:55-92` (image_write_rootfs), `system/container_build.xsh:229-233`, `packages/laputa-fs/files/mkfs.ext4.xsh:805-828`, `installer/rootfs_size.xsh`, `tests/system/image.xsh:6-10`, `tests/pm/laputa_fs.xsh:56-84`
+- **Where:** `system/image.xsh:15-22` (rootfs_size_bytes), `system/image.xsh:56-92` (image_write_rootfs), `system/container_build.xsh:229-233`, `packages/laputa-fs/files/mkfs.ext4.xsh:805-828`, `installer/rootfs_size.xsh`, `tests/system/image.xsh:6-10`, `tests/pm/laputa_fs.xsh:58-84`
 - **Problem:** The QEMU rootfs calculator adds 25% and 64 MiB, rounds to MiB, and floors at 256 MiB, without accounting for the formatter's 128 MiB block groups and 516 metadata blocks per group. Its own unit test expects 257 MiB of payload to produce 386 MiB, leaving only 512 blocks in the last group; mkfs.ext4 rejects this geometry before writing. A local integer probe of the inspected source at 3ef1e24f also gives 154 MiB -> 257 MiB (256 tail blocks) and 155 MiB -> 258 MiB (512). The installer already pads short final groups; the QEMU image path does not. This is a source-confirmed contract mismatch, not a reproduced guest build failure; image_write_rootfs fails closed.
 - **Recommendation:** Share the existing installer geometry/padding rule with the growable QEMU rootfs path, preserving its minimum and capacity margin and leaving fixed-capacity partition sizing unchanged. Keep exact group boundaries and already sufficient tails unchanged; grow a short final group to at least 516 blocks (387 MiB for the existing 257 MiB fixture). Add boundary cases for 1 and 2 MiB tails across multiple groups, and a bounded test that passes the calculated size to the real XSH formatter, requires success, and independently checks the resulting filesystem with e2fsck -fn where available. Preserve existing invalid-size rejection and representative QEMU image/boot proofs. No new production dependency.
 - **Fix with:** single-source-of-truth
+- **Effort:** S
+
+### LAP-119 · P3 · Qualify direct PCM for Play
+
+- **Area:** Desktop audio
+- **Where:** [LAP-51](docs/rfc/LAP-51-c-free-userspace.md#keep-lower-confidence-projects-bounded), [native census](docs/NATIVE-CENSUS.md#providers)
+- **Problem:** Play currently uses alsa-lib. Laputa and Asterinas need a shared definition of the PCM and control operations Play actually uses.
+- **Recommendation:** Start the [Play backend change](https://github.com/joshuarli/play/blob/main/TODO.md#play-72--p3--qualify-direct-linux-pcm-output) on Linux. Qualify the narrow PCM/control ioctl subset on QEMU virtio-snd with the WAV audiodev output as the independent oracle, then run the same path on the same virtual device in Asterinas LC-51. Exclude `asound_uapi_raw`, `alsa-utils-minimal`, and `alsa-ucm-conf` from the direct-audio profile. The last two remain optional packages. Defer mixing until concurrent applications need it.
+- **Fix with:** reference-parity
+- **Effort:** M
+
+### LAP-120 · P3 · Check whether Mesa can drop libudev-zero
+
+- **Area:** Desktop graphics
+- **Where:** `packages/libdrm/PKGBUILD.xsh:20` and `:240`, `packages/mesa/PKGBUILD.xsh`, `packages/mesa-venus/PKGBUILD.xsh`, [native census](docs/NATIVE-CENSUS.md#providers)
+- **Problem:** The current graphical profile retains libudev-zero for lavapipe. Its required build and runtime operations have yet to be established.
+- **Recommendation:** Build libdrm with `-Dudev=false` (it currently sets `-Dudev=true` and lists libudev-zero as a build dependency). Then build the Mesa software profile with libudev unavailable. Trace device discovery, including libraries loaded through `dlopen`, and inspect both the ELF and runtime load closure of mesa-venus, whose recipe omits libudev-zero. Run the [Ghostty and Venus guest proofs](docs/QEMU.md#commands-and-outputs) for GPU selection, seat permissions, rendering, and compositor restart. Only then remove libudev-zero and hwdata if neither has another consumer. Consider [udevrs 0.5.0](https://crates.io/crates/udevrs/0.5.0) only for a remaining requirement.
+- **Fix with:** reference-parity
+- **Effort:** M
+
+### LAP-121 · P3 · Qualify rootless installer root population with mke2fs
+
+- **Area:** Installer storage
+- **Where:** [Installer components](docs/INSTALLER.md#components), `packages/e2fsprogs/PKGBUILD.xsh`
+- **Problem:** The XSH formatter writes a journal-less ext2-style root and its checker only validates the superblock. The retained e2fsprogs recipe currently packages `e2fsck`.
+- **Recommendation:** Qualify e2fsprogs' [`mke2fs -d`](https://man7.org/linux/man-pages/man8/mke2fs.8.html) on a regular image file populated rootlessly from the staged installer tree. Fix the hash seed, UUID, and filesystem and staged-tree timestamps for identical inputs. Verify reproducible images, root metadata, offline `e2fsck`, and installed boot, and check that the pinned tool builds and runs on macOS as well as Linux. Evaluate [ferrosys](https://github.com/gregordinary/ferrosys/tree/3733706b300414bf74384391df0aec77467a106b) only for disposable test images, using e2fsprogs as the independent oracle. Production roots use the qualified e2fsprogs path.
+- **Fix with:** reference-parity
+- **Effort:** M
+
+### LAP-122 · P3 · The mdev.conf input rules never match
+
+- **Area:** Devices
+- **Where:** `packages/baselayout/files/rootfs/etc/mdev.conf` and both `profiles/qemu-tinyland-*/etc/mdev.conf`.
+- **Problem:** The `(event[0-9]+)`, `(mouse[0-9]+)` and `mice` rules under `SUBSYSTEM=input` do not match device names such as `input/event0`, so input nodes stay `root:root` instead of `root:input` and membership of `input` grants nothing. The kiosk session still works because seatd opens input devices as root. Measured on 2026-12-14 with Linux 7.2.15, after coldplug and after a hot add, with `mdevd-rs` `b6e25475e2c4` linked both dynamically and statically. Rewriting the event rule as `input/event[0-9]+` gave the nodes gid 25.
+- **Recommendation:** Give the three rules `input/` paths, as the `dri/` rules have, and assert the node group in the Ghostty guest proof.
+- **Fix with:** none
 - **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer

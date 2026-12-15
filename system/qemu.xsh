@@ -169,9 +169,23 @@ export pure root_partuuid() -> Str {
 export pure kernel_cmdline(target: QemuTarget, mode: types.QemuMode, proof: types.ProofMarkers) -> Str {
   let base = f"{target.console} ignore_loglevel devtmpfs.mount=1 root=PARTUUID={root_partuuid()} rootfstype=ext4 rootwait rootdelay=2 rw init=/init loglevel=8 XSH_LINUX_REAL=1 XSH_UNIX_REAL=1"
 
-  return f"{base} {proof.cmdline_flag}=1 LAPUTA_GENERATION_ID=current LAPUTA_BOOT_SERIAL=1" when mode == .Test
+  return f"{base} {proof.cmdline_flag}=1" when mode == .Test
 
   base
+}
+
+pure boot_selection_words(id: Str, serial: Int) -> Str {
+  f"LAPUTA_GENERATION_ID={id} LAPUTA_BOOT_SERIAL={serial}"
+}
+
+pure append_kernel_words(argv: List[Str], words: Str) -> List[Str] {
+  var appended = argv
+  for index in range(appended.len() - 1) {
+    if appended[index] == "-append" {
+      appended[index + 1] += f" {words}"
+    }
+  }
+  appended
 }
 
 ## Resolve only the documented host-side QEMU configuration surface.
@@ -549,7 +563,7 @@ export proc run_test(
   outputs.screenshot.remove()
   let command = process.command_argv(
     value.qemu,
-    qemu_command_argv(value, profile, outputs, types.Test),
+    append_kernel_words(qemu_command_argv(value, profile, outputs, types.Test), boot_selection_words("current", 1)),
     stdout: outputs.console_log,
     stderr: outputs.qemu_log,
   )
@@ -645,7 +659,8 @@ export proc run_test(
   }
 }
 
-## QEMU argv for one boot. A profile generations directory selects that record's kernel and disk.
+## QEMU argv for one boot. A profile generations directory selects that record's kernel and disk
+## and names it on the kernel command line. Without one, the command line names no generation.
 export proc boot_command_argv(
   value: QemuConfig,
   profile: types.SystemProfile,
@@ -668,16 +683,9 @@ export proc boot_command_argv(
     argv
   } else {
     let image = launcher.launcher_select(generations)?
-    var selected = launcher.launcher_qemu_argv(argv, image)?
-    for index in range(selected.len() - 1) {
-      if selected[index] == "-append" {
-        selected[index + 1] += f" LAPUTA_GENERATION_ID={image.id} LAPUTA_BOOT_SERIAL={image.boot_serial}"
-        if image.failed != "" {
-          selected[index + 1] += f" LAPUTA_FAILED_GENERATION={image.failed}"
-        }
-      }
-    }
-    selected
+    let failed = if image.failed == "" { "" } else { f" LAPUTA_FAILED_GENERATION={image.failed}" }
+    let words = f"{boot_selection_words(image.id, image.boot_serial)}{failed}"
+    append_kernel_words(launcher.launcher_qemu_argv(argv, image)?, words)
   }
 }
 

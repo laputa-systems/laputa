@@ -1,5 +1,9 @@
 # Benchmarks
 
+The harness is written in [XSH](https://github.com/laputa-systems/xsh). `make`
+runs it with `XSH` and `XSHT`, which default to `xsh` and `xsht` on `PATH`;
+`tests/benchmarks/run.sh` uses `XSH` the same way.
+
 `make bench-list` lists workloads, tiers, areas and commands. `make bench`
 defaults to the Change ceiling. Set `BENCH_ARGS`, for example:
 
@@ -20,7 +24,7 @@ lockfile. Component measurements are diagnostic and do not establish a gate.
 
 | Workload | Tier / area | Purpose and requirements |
 | --- | --- | --- |
-| controls | Edit / harness | Selection, oracle and verdict tests; Python 3. |
+| controls | Edit / harness | Selection, oracle and verdict tests; XSH. |
 | engine, graph, state, meson, ninja | Change / respective crate | Synthetic component measurements; Cargo. |
 | cli-corpus | Scenario / cli | Setup, dry-run and rebuild corpus plus libdrm; pinned reference tools, compiler and release binaries. |
 | all-components | Full / components | Entire Rustybench workspace; Cargo. |
@@ -38,19 +42,21 @@ and reports medians of qualified samples. Each measurement is bracketed by
 inconclusive; its timings are discarded. Run just this workload with:
 
 ```
-python3 tests/benchmarks/libdrm.py
+xsh tests/benchmarks/libdrm.xsh
 ```
 
 A committed `tests/benchmarks/libdrm-anchor.json` records the accepted gluon
 median in seconds for each phase, fractional tolerance, commit, host and date.
-A matching host and a qualified run yield `within budget` or `regression` by
-comparing each median to its anchor plus tolerance. A missing or uncommitted
-anchor, different host, or busy gate yields `inconclusive` with a reason.
+The host is the kernel name, release and machine followed by the os-release ID
+and version. A matching host and a qualified run yield `within budget` or
+`regression` by comparing each median to its anchor plus tolerance. A missing or
+uncommitted anchor, different host, or busy gate yields `inconclusive` with a
+reason.
 Invalid committed anchors fail rather than passing. Capture on a quiet host
 from a clean accepted revision, review the generated file and commit it:
 
 ```
-python3 tests/benchmarks/libdrm.py --capture-anchor --tolerance 0.10
+xsh tests/benchmarks/libdrm.xsh -- --capture-anchor --tolerance 0.10
 ```
 
 The capture refuses dirty worktrees and unqualified runs. No anchor is supplied

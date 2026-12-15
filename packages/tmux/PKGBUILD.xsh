@@ -70,7 +70,7 @@ export const upstream_sources = [
     checksums: [
       {
         arch: "all",
-        sha256: "5d71569578c28039b24d7b0b55e30b4b34ed1ca6ca6be2afd43cad0c78a857e3",
+        sha256: "54deff271e298d5acf933b6cedf42e0be26103e47dd5c660456edccfac484c3e",
       },
     ],
   },

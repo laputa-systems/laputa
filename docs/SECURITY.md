@@ -29,5 +29,5 @@ because they are public verification keys.
 The baselayout payload and its tarball are covered by
 `tests/pm/linux_recipe.xsh`, the first-boot writer by
 `tests/system/first_boot.xsh`, and a booted guest and its restored state disk
-by `tests/integration/g2_lifecycle.py` through
+by `tests/integration/g2_lifecycle.xsh` through
 `stat -c %a:%U /etc/shadow`.

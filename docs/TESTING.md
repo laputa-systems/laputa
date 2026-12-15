@@ -107,8 +107,11 @@ UID before changing the runtime directory. It does not qualify clock steering.
 
 ### Run the DHCP lifecycle proof
 
-`python3 tests/integration/dhcp_lifecycle.py` needs the built `qemu-maintained` image and
-KVM. It owns one unprivileged user and network namespace, a tap, a scripted DHCPv4/DNS
+`xsh tests/integration/dhcp_lifecycle.xsh` needs the built `qemu-maintained` image, KVM
+and the host's iproute2 `ip`, which every tap drill uses to make its tap inside the namespace.
+Run it, and the other drills named `dhcp_lifecycle`, `ssh_network_recovery`, `backup_recovery`,
+`backup_schedule`, `timers_guest` and `maintained_ntp_offline`, from the checkout root with
+`XSH_MODULE_PATH="$PWD:$PWD/.out/seed/x86_64/core"`. It owns one unprivileged user and network namespace, a tap, a scripted DHCPv4/DNS
 server, and a virtio-serial control agent installed only on the disposable state disk, so
 lease expiry and link loss never cut the control channel. Pass `--xsh` and `--core` for
 the seed that built the image. It walks renewal, rebind, NAK, expiry, restart, link loss,
@@ -116,7 +119,7 @@ NIC reappearance, and pause/resume, then boots offline.
 
 ### Run the SSH network-recovery proof
 
-`python3 tests/integration/ssh_network_recovery.py` needs the same built image and
+`xsh tests/integration/ssh_network_recovery.xsh` needs the same built image and
 KVM, a seed `xsh` with the native SSH client, and `oxish-keygen` (pass
 `--oxish-keygen`, or let it extract one from `--artifact-store`). It owns one
 unprivileged user and network namespace, one tap, and a scripted DHCPv4 server
@@ -140,7 +143,7 @@ reports IPv6 as unsupported; it does not add IPv6 support.
 
 ### Run the backup recovery drill
 
-`python3 tests/integration/backup_recovery.py` needs the built `qemu-maintained` image and
+`xsh tests/integration/backup_recovery.xsh` needs the built `qemu-maintained` image and
 KVM, owns a user and network namespace and a tap with no DHCP server, and talks to the guest
 through the same virtio-serial agent style as the timers drill
 (`tests/integration/fixtures/backup_recovery_agent.xsh`, installed only on the disposable state
@@ -152,11 +155,11 @@ nothing. Pass `--xsh`, `--core` and `--bundle` for a seed other than `.out/seed/
 The same VM then interrupts jobs at six durable helper boundaries and pauses
 the scanner to exercise a failed release and its bounded retry. The helper
 copy must match the installed module byte for byte; these cases use the real
-guest filesystem and xinit. Scanner pause is paired with resume in `finally`.
+guest filesystem and xinit. A paused scanner is resumed even when the case fails.
 
 ### Run the maintained clock drill
 
-`python3 tests/integration/maintained_ntp.py` needs the built `qemu-maintained` image,
+`xsh tests/integration/maintained_ntp.xsh` needs the built `qemu-maintained` image,
 KVM and outbound network access from the guest, and it never touches the host clock. The
 state disk is seeded with the ca-certificates trust store (the image's `/etc` and `/var`
 live on the state disk, so NTS has no roots without it). Boot one (`LAPUTA_NTP_DRILL=sync`)
@@ -170,7 +173,7 @@ drill uses real operators, so a failure can be an operator outage; rerun before 
 
 ### Run the offline clock-readiness guest
 
-`python3 tests/integration/maintained_ntp_offline.py` needs the built `qemu-maintained`
+`xsh tests/integration/maintained_ntp_offline.xsh` needs the built `qemu-maintained`
 image and KVM but no outbound network. It owns a user and network namespace, a tap with no
 DHCP server, and the DHCP lifecycle control agent, so the guest has `eth0` without an
 address, default route or resolver and cannot reach any NTS-KE server. The disposable state
@@ -285,7 +288,7 @@ musl-linked `/sbin/e2fsck` with `libext2fs.so.2`, `libcom_err.so.2`,
 `/usr/lib`. It copies the checker and libraries into the disposable input disk.
 
 ```bash
-python3 tests/integration/storage_fault.py /absolute/path/to/vmlinuz /absolute/path/to/disk.img
+xsh tests/integration/storage_fault.xsh /absolute/path/to/vmlinuz /absolute/path/to/disk.img
 ```
 
 The runner kills each owned QEMU after a selected publication point and boots
@@ -546,6 +549,8 @@ times a start request to the service’s notification. It requires a new running
 and checks scanner and container cleanup. It uses a private tmpfs and runs as
 root with only the CHOWN capability for the production control directory.
 
+`bench/scenario.xsh`, run by `BENCH_XSH`, drives each round of these three
+workloads; inside the container the same script is also the notify service.
 These three workloads bracket each of five rounds with host readiness checks;
 their nanosecond metrics use the median and full range. For example:
 

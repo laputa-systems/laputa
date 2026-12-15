@@ -1,7 +1,7 @@
 # Backups
 
 R7 owns backup and restore for the maintained VM. The retained manual restore
-drill in `tests/integration/restore_drill.py` is the primary proof: it backs up
+drill in `tests/integration/restore_drill.xsh` is the primary proof: it backs up
 `/etc /home /var`, removes the first repository key, restores a blank disk,
 boots it, and checks identity, supervision, repository integrity, and the
 re-backup difference. The scheduled path described here reuses the same
@@ -200,7 +200,7 @@ cancelled failing backup stops advancing its failure counter.
 
 ## Verification
 
-- `tests/integration/backup_scrub_drill.py` builds a disposable repository in a
+- `tests/integration/backup_scrub_drill.xsh` builds a disposable repository in a
   container with shared and unshared snapshot data, scrubs it, then flips one
   byte in the pack holding the shared data without changing its length. The
   structural `rustic check` still passes; `backup.xsh scrub`,
@@ -210,14 +210,14 @@ cancelled failing backup stops advancing its failure counter.
 - `tests/system/backup.xsh` checks the shipped job and configuration, retention
   decisions, receipt decoding and binding, snapshot JSON shapes, path overlap,
   and configuration rejection with the injected values.
-- `tests/integration/backup_schedule.py` runs on a rebuilt `qemu-maintained`
+- `tests/integration/backup_schedule.xsh` runs on a rebuilt `qemu-maintained`
   bundle under KVM: a timer interval job invokes the shipped runner, the
   fixture application is stopped at the snapshot boundary, the repository is
   checked, pruning leaves exactly `keep_last` snapshots, a bounded failing
   backup is reported through timer state, and a second boot restores the
   receipt's snapshot onto a blank disk and verifies identity and the quiesced
   writer boundary.
-- `tests/integration/backup_recovery.py` proves the recovery described under
+- `tests/integration/backup_recovery.xsh` proves the recovery described under
   Quiescence on a rebuilt `qemu-maintained` bundle under KVM. Timer jobs run the
   shipped quiesce hook, with the shipped recovery flags read from
   `profiles/qemu-maintained/etc/laputa/backup.json`, over `logger` and `dhcp-eth0`
@@ -251,8 +251,8 @@ cancelled failing backup stops advancing its failure counter.
   bounded release to retain its record, resumes the scanner, and requires retry
   to complete within the fixture's declared policy. All twelve cases pass;
   evidence is in `.work/archive/backup-recovery-windows/recovery-windows-complete.log`.
-- `tests/integration/backup_schedule.py` passed on the same date with exit 0 in 103 s
+- `tests/integration/backup_schedule.py` (now `.xsh`) passed on the same date with exit 0 in 103 s
   (five scheduled runs, three snapshots kept, receipt-bound restore of the quiesced
-  state). `tests/integration/timers_guest.py` passed in 91 s.
-- `tests/integration/restore_drill.py` remains the primary manual restore
+  state). `tests/integration/timers_guest.py` (now `.xsh`) passed in 91 s.
+- `tests/integration/restore_drill.xsh` remains the primary manual restore
   proof, including the two-key and masterkey recovery checks.

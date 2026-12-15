@@ -18,17 +18,19 @@ type QmpReply = {value: Any, pending: Bytes}
 
 proc qmp_frame(fd: Int, pending: Bytes, deadline: Int) -> Result[QmpFrame, Error] {
   var buffer = pending
+  var scanned = 0
   loop {
     return Err(QmpError.Protocol("QMP deadline expired")) when time.monotonic()? >= deadline
-    let endings = regex.find_bytes("\n", buffer)?
+    let endings = regex.find_bytes("\n", buffer.slice(scanned))?
     if !endings.is_empty() {
-      let end = endings[0].start
+      let end = scanned + endings[0].start
       return Err(QmpError.Protocol("QMP frame exceeds 1 MiB")) when end > 1048576
       let message = json.decode(buffer.slice(0, end) as Str)?
       return Err(QmpError.Protocol("QMP deadline expired")) when time.monotonic()? >= deadline
       return {message, pending: buffer.slice(end + 1)}
     }
     return Err(QmpError.Protocol("QMP frame exceeds 1 MiB")) when buffer.len() > 1048576
+    scanned = buffer.len()
     qmp_wait(fd, "readable", deadline)
     let part = unix.read_fd(fd, 4096)?
     return Err(QmpError.Protocol("QMP socket closed")) when part.is_empty()
