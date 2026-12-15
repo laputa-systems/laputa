@@ -3,6 +3,10 @@
 Laputa is a Linux distribution built and managed in XSH. This monorepo owns
 its package manager, recipes, init, installer, system tooling, and mirror.
 
+For fleet-owned work, read the [Fleet Creed](https://github.com/laputa-systems/stuff/blob/main/docs/charter.md):
+**Own the stack. Kill needless machinery. Prove it where it runs.**
+
+
 The [roadmap](docs/roadmap.md) holds all current and future work; its Status is
 the resume point. Read it before planning feature or architecture work.
 [TODO](TODO.md) owns bounded
