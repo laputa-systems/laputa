@@ -4,6 +4,8 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+**Owner priority, 2026-12-16: integrated strategic workload.** Reuse R10 and existing native guest gates to qualify one isolated Laputa lifecycle with Forge-built, Crabc-linked XSH on Asterinas. Pin and prove exact component artifacts, no backend fallback, equivalent workload behavior, and rebuild/stage/confirm/rollback; measure cold and warm development-loop costs through Buildlib/Kache separately. Keep independent component checks and existing production approvals. This is an integration milestone, not a new OS feature campaign.
+
 - active: LAP-51 desktop, Tracks C, D and F; Venus needs dma-buf and recovery qualification.
 - Last integrated revision: `2c1a87600d9ce4a924f30156e4f39e72afa47bb5` (post-stabilization benchmark repair); the exact XSH `ae9c0c31f4c6bb02a31f8cc1cf58c8aaac578176` seed and warm-rebuild baseline are recorded in [Testing](TESTING.md#post-stabilization-seed-baseline-2026-12-04). The stabilization commits ran their owning gates, not a whole-integration suite. The earlier `300a59cd` zlib qualification likewise does not establish whole-integration green status.
 - Parked: Ghostty's libxkbcommon and OpenGL qualification until Ghostty returns to scope; zlib-rs promotion until LAP-92 and missing ABI are resolved.
