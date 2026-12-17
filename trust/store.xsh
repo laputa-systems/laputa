@@ -330,7 +330,8 @@ export proc trust_store_stage_candidate(
   policy: Bytes,
   metadata: Bytes,
   signature: Bytes,
-) [fs, process, time, error] -> Result[TrustStagedCandidate, Error] {
+  now_epoch_seconds: Int,
+) [fs, process, error] -> Result[TrustStagedCandidate, Error] {
   guard trust_policy.policy_u64_text_is_valid(generation) else {
     return Err(trust_store_fail(f"refusing to stage an invalid generation: {generation}"))
   }
@@ -361,8 +362,7 @@ export proc trust_store_stage_candidate(
 
   let staging_path = fp"{paths.store}/{staged}"
   staging_path.chmod(0o700)
-  let now_ms = time.now()
-  let token = f"{pid}-{now_ms}-{staged}"
+  let token = f"{pid}-{now_epoch_seconds}-{staged}"
   fp"{staging_path}/{TRUST_OWNER_NAME}".write(bytes.from_text(token), mode: 0o600)
   fp"{staging_path}/{TRUST_BUNDLE_NAME}".write(bundle, mode: 0o644)
   fp"{staging_path}/{TRUST_POLICY_NAME}".write(policy, mode: 0o644)

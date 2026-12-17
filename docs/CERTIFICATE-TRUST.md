@@ -318,7 +318,9 @@ acceptance characterization with enforcement regressions.
   rejection with zero mutation, monotonic accepted persistence, expired
   staged-adoption refusal with already-activated roll-forward preserved,
   torn-journal refusal, missing/negative/expired verification clocks, and
-  kill -9 at random points converging on re-run.
+  kill -9 at random points converging on re-run. In-process release checks use
+  a reference time one second after the signed fixture publication; the
+  production signed-floor rollback check also has a wall-clock test.
 - `tests/pm/trust_update_cli.xsh`: entrypoint wiring, usage errors,
   `--url` convergence with `--from`, trickle-download kill with no store
   mutation, killed-mid-transaction recovery, and an update that changes

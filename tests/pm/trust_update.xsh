@@ -9,6 +9,22 @@ proc fixture(name: Str) -> Path {
   fp"tests/pm/fixtures/trust-update/{name}"
 }
 
+proc reference_now() -> Result[Int, Error] {
+  trust_release.release_parse_metadata(fixture("release-b/metadata").read_bytes()?)?.issued_at + 1
+}
+
+proc update_from_dir(root: Path, source: Path) -> Result[Record, Error] {
+  trust_update.trust_update_from_dir_at(root, source, reference_now()?)
+}
+
+proc status(root: Path) -> Result[Record, Error] {
+  trust_update.trust_status_at(root, reference_now()?)
+}
+
+proc verify(root: Path, source: Path) -> Result[Record, Error] {
+  trust_update.trust_verify_at(root, source, reference_now()?)
+}
+
 proc key_bytes(name: Str) -> Result[Bytes] {
   fixture(f"keys/{name}.public.base64").read_text()?.trim().base64_decode()?
 }
@@ -100,7 +116,7 @@ proc assert_same_store_state(before: Record, after: Record, label: Str) {
 
 test trust_status_reports_uninitialized_system [fs, time, error] { |ctx|
   let root = test.temp_dir(ctx, name: "trust-status-empty")?
-  let status = trust_update.trust_status(root)?
+  let status = status(root)?
   assert status.initialized == false
 }
 
@@ -119,7 +135,7 @@ test trust_bootstrap_records_accepted_before_activation [fs, process, time, erro
   assert ! trust_store.trust_store_active_present(paths)?
   assert trust_store.trust_store_read_accepted(paths)? == "1"
   scratch.remove()
-  let applied = trust_update.trust_update_from_dir(root, source)?
+  let applied = update_from_dir(root, source)?
   assert applied.generation == "2"
   assert trust_store.trust_store_read_accepted(paths)? == "2"
 }
@@ -127,15 +143,15 @@ test trust_bootstrap_records_accepted_before_activation [fs, process, time, erro
 test trust_update_bootstraps_and_applies_release [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-happy", "signing-key")?
   let source = stage_release(ctx, "trust-update-happy-source", "release-b")?
-  let before = trust_update.trust_status(root)?
+  let before = status(root)?
   assert before.initialized == false
 
-  let applied = trust_update.trust_update_from_dir(root, source)?
+  let applied = update_from_dir(root, source)?
   assert applied.generation == "2"
   assert applied.bundle_sha256 == fixture("release-b/ca-certificates.crt").read_bytes()?.sha256().hex()
   assert applied.policy_sha256 == fixture("release-b/trust-policy").read_bytes()?.sha256().hex()
 
-  let after = trust_update.trust_status(root)?
+  let after = status(root)?
   assert after.generation == "2"
   assert after.accepted == "2"
   assert after.pending == "none"
@@ -148,11 +164,11 @@ test trust_update_bootstraps_and_applies_release [fs, process, time, error] { |c
 test trust_update_reapplies_identical_release_as_noop [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-resume", "signing-key")?
   let first = stage_release(ctx, "trust-update-resume-a", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, first)?
+  let _ = update_from_dir(root, first)?
   let second = stage_release(ctx, "trust-update-resume-b", "release-b")?
-  let resumed = trust_update.trust_update_from_dir(root, second)?
+  let resumed = update_from_dir(root, second)?
   assert resumed.generation == "2"
-  let status = trust_update.trust_status(root)?
+  let status = status(root)?
   assert status.generation == "2"
   assert status.pending == "none"
 }
@@ -160,14 +176,14 @@ test trust_update_reapplies_identical_release_as_noop [fs, process, time, error]
 test trust_update_rejects_stale_and_conflicting_releases [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-stale", "signing-key")?
   let release_b = stage_release(ctx, "trust-update-stale-b", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, release_b)?
+  let _ = update_from_dir(root, release_b)?
 
   let stale = stage_release(ctx, "trust-update-stale-a", "release-a-stale")?
-  expect_rejected(trust_update.trust_update_from_dir(root, stale), "does not advance", root, "2", "stale")
+  expect_rejected(update_from_dir(root, stale), "does not advance", root, "2", "stale")
 
   let conflict = stage_release(ctx, "trust-update-stale-conflict", "release-b")?
   fp"{conflict}/trust-policy".write(bytes.from_text("tampered policy\n"))
-  match trust_update.trust_update_from_dir(root, conflict) {
+  match update_from_dir(root, conflict) {
     Ok(_) => test.fail("conflicting release for the active generation was accepted"),
     Err(problem) => assert "conflicting trust policy for active generation" in problem.message
   }
@@ -178,12 +194,12 @@ test trust_update_rejects_stale_and_conflicting_releases [fs, process, time, err
 test trust_update_rejects_bad_signatures_and_keys [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-signer", "signing-key")?
   let wrong = stage_release(ctx, "trust-update-wrong", "release-b-wrongsigned")?
-  expect_rejected(trust_update.trust_update_from_dir(root, wrong), "signature is invalid", root, "1", "wrong-signer")
+  expect_rejected(update_from_dir(root, wrong), "signature is invalid", root, "1", "wrong-signer")
 
   let tampered = stage_release(ctx, "trust-update-tampered", "release-b")?
   let tampered_text = fp"{tampered}/metadata".read_text()?.replace("generation 2", with: "generation 9")
   fp"{tampered}/metadata".write(bytes.from_text(tampered_text))
-  match trust_update.trust_update_from_dir(root, tampered) {
+  match update_from_dir(root, tampered) {
     Ok(_) => test.fail("tampered metadata was accepted"),
     Err(problem) => assert "signature is invalid" in problem.message
   }
@@ -199,7 +215,7 @@ test trust_update_rejects_bad_signatures_and_keys [fs, process, time, error] { |
   fp"{unkeyed}/etc/ssl/certs/ca-certificates.crt".symlink(to: p"../../../var/lib/laputa/trust/active/ca-certificates.crt")
   fp"{unkeyed}/etc/laputa/trust-policy".symlink(to: p"../../var/lib/laputa/trust/active/trust-policy")
   let source = stage_release(ctx, "trust-update-unkeyed-source", "release-b")?
-  match trust_update.trust_update_from_dir(unkeyed, source) {
+  match update_from_dir(unkeyed, source) {
     Ok(_) => test.fail("unprovisioned trust update was accepted"),
     Err(problem) => assert "provisioned" in problem.message
   }
@@ -211,13 +227,13 @@ test trust_update_rejects_wrong_length_key [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-short-key", "signing-key")?
   fp"{root}/etc/laputa/trust-update-key".write(bytes.from_text("short"))
   let source = stage_release(ctx, "trust-update-short-key-source", "release-b")?
-  expect_rejected(trust_update.trust_update_from_dir(root, source), "exactly 32 raw Ed25519 bytes", root, "", "short-key")
+  expect_rejected(update_from_dir(root, source), "exactly 32 raw Ed25519 bytes", root, "", "short-key")
 }
 
 test trust_update_rejects_expired_and_overlong_releases [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-expiry", "signing-key")?
   let expired = stage_release(ctx, "trust-update-expired", "release-expired")?
-  expect_rejected(trust_update.trust_update_from_dir(root, expired), "has expired", root, "1", "expired")
+  expect_rejected(update_from_dir(root, expired), "has expired", root, "1", "expired")
 
   let far = fixture("release-too-far")
   let metadata = fp"{far}/metadata".read_bytes()?
@@ -300,7 +316,7 @@ test trust_update_rejects_unparseable_seed_bundle [fs, process, time, error] { |
   let root = stage_system(ctx, "trust-update-bad-seed", "signing-key")?
   fp"{root}/usr/share/laputa/trust/seed/ca-certificates.crt".write(bytes.from_text("not a bundle\n"))
   let source = stage_release(ctx, "trust-update-bad-seed-source", "release-b")?
-  match trust_update.trust_update_from_dir(root, source) {
+  match update_from_dir(root, source) {
     Ok(_) => test.fail("trust update bootstrapped from an unparseable seed bundle"),
     Err(problem) => assert "no certificates" in problem.message
   }
@@ -314,13 +330,13 @@ test trust_update_rejects_oversized_payloads [fs, process, time, error] { |ctx|
   var padding = ""
   for _ in range(33000) { padding += "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
   fp"{big_bundle}/ca-certificates.crt".write(bytes.from_text(fp"{big_bundle}/ca-certificates.crt".read_text()? + padding))
-  expect_rejected(trust_update.trust_update_from_dir(root, big_bundle), "release file exceeds its size bound", root, "", "oversized-bundle")
+  expect_rejected(update_from_dir(root, big_bundle), "release file exceeds its size bound", root, "", "oversized-bundle")
 
   let big_policy = stage_release(ctx, "trust-update-big-policy", "release-b")?
   var policy_padding = ""
   for _ in range(30000) { policy_padding += "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
   fp"{big_policy}/trust-policy".write(bytes.from_text(fp"{big_policy}/trust-policy".read_text()? + policy_padding))
-  expect_rejected(trust_update.trust_update_from_dir(root, big_policy), "release file exceeds its size bound", root, "", "oversized-policy")
+  expect_rejected(update_from_dir(root, big_policy), "release file exceeds its size bound", root, "", "oversized-policy")
 }
 
 test trust_update_rejects_malformed_releases [fs, process, env, time, error] { |ctx|
@@ -331,50 +347,50 @@ test trust_update_rejects_malformed_releases [fs, process, env, time, error] { |
   for _ in range(4097) { big += "x" }
   let oversized = stage_release(ctx, "trust-update-oversized", "release-b")?
   fp"{oversized}/metadata".write(bytes.from_text(big))
-  expect_rejected(trust_update.trust_update_from_dir(root, oversized), "release file exceeds its size bound", root, "", "oversized-metadata")
+  expect_rejected(update_from_dir(root, oversized), "release file exceeds its size bound", root, "", "oversized-metadata")
 
   let bad_bundle = stage_release(ctx, "trust-update-bad-bundle", "release-b")?
   fp"{bad_bundle}/ca-certificates.crt".write(bytes.from_text("not a bundle\n"))
-  expect_rejected(trust_update.trust_update_from_dir(root, bad_bundle), "root bundle digest", root, "1", "malformed-bundle")
+  expect_rejected(update_from_dir(root, bad_bundle), "root bundle digest", root, "1", "malformed-bundle")
 
   let bad_policy = stage_release(ctx, "trust-update-bad-policy", "release-b")?
   fp"{bad_policy}/trust-policy".write(bytes.from_text("laputa-trust-policy-v1\ngeneration 2\nunknown-field x\n"))
-  expect_rejected(trust_update.trust_update_from_dir(root, bad_policy), "unknown or malformed", root, "1", "malformed-policy")
+  expect_rejected(update_from_dir(root, bad_policy), "unknown or malformed", root, "1", "malformed-policy")
 
   let linked = stage_release(ctx, "trust-update-linked", "release-b")?
   let outside = test.temp_path(ctx, name: "trust-update-linked-outside")
   outside.write(bytes.from_text("not a release\n"))
   fp"{linked}/metadata".remove()
   fp"{linked}/metadata".symlink(to: outside)
-  expect_rejected(trust_update.trust_update_from_dir(root, linked), "not a regular file", root, "1", "symlinked-metadata")
+  expect_rejected(update_from_dir(root, linked), "not a regular file", root, "1", "symlinked-metadata")
 
   let duped = stage_release(ctx, "trust-update-duped", "release-b")?
   fp"{duped}/trust-policy".write(bytes.from_text("laputa-trust-policy-v1\ngeneration 2\nblocked-spki-sha256 0000000000000000000000000000000000000000000000000000000000000000\nblocked-spki-sha256 0000000000000000000000000000000000000000000000000000000000000000\n"))
-  expect_rejected(trust_update.trust_update_from_dir(root, duped), "repeats a blocked SPKI", root, "1", "duplicate-spki")
+  expect_rejected(update_from_dir(root, duped), "repeats a blocked SPKI", root, "1", "duplicate-spki")
 }
 
 test trust_update_rejects_digest_mismatches [fs, process, env, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-digests", "signing-key")?
   let bundle = stage_release(ctx, "trust-update-digest-bundle", "release-b")?
   fp"{bundle}/ca-certificates.crt".write(bytes.from_text(fp"{bundle}/ca-certificates.crt".read_text()? + "extra\n"))
-  expect_rejected(trust_update.trust_update_from_dir(root, bundle), "root bundle digest", root, "1", "bundle-digest")
+  expect_rejected(update_from_dir(root, bundle), "root bundle digest", root, "1", "bundle-digest")
 
   let policy = stage_release(ctx, "trust-update-digest-policy", "release-b")?
   fp"{policy}/trust-policy".write(bytes.from_text(fp"{policy}/trust-policy".read_text()? + "blocked-spki-sha256 0000000000000000000000000000000000000000000000000000000000000000\n"))
-  expect_rejected(trust_update.trust_update_from_dir(root, policy), "trust policy digest", root, "1", "policy-digest")
+  expect_rejected(update_from_dir(root, policy), "trust policy digest", root, "1", "policy-digest")
 
   let generation = stage_release(ctx, "trust-update-digest-generation", "release-b")?
   let other = stage_release(ctx, "trust-update-digest-other", "release-c")?
   fp"{generation}/trust-policy".write(fp"{other}/trust-policy".read_bytes()?)
-  expect_rejected(trust_update.trust_update_from_dir(root, generation), "does not match signed metadata", root, "1", "policy-generation")
+  expect_rejected(update_from_dir(root, generation), "does not match signed metadata", root, "1", "policy-generation")
 }
 
 test trust_update_advances_generations_and_removes_old_roots [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-advance", "signing-key")?
   let release_b = stage_release(ctx, "trust-update-advance-b", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, release_b)?
+  let _ = update_from_dir(root, release_b)?
   let release_c = stage_release(ctx, "trust-update-advance-c", "release-c")?
-  let applied = trust_update.trust_update_from_dir(root, release_c)?
+  let applied = update_from_dir(root, release_c)?
   assert applied.generation == "3"
 
   let bundle = active_bundle(root)?
@@ -382,7 +398,7 @@ test trust_update_advances_generations_and_removes_old_roots [fs, process, time,
   let policy = active_policy(root)?
   assert policy == fixture("release-c/trust-policy").read_bytes()?
 
-  let status = trust_update.trust_status(root)?
+  let status = status(root)?
   assert status.generation == "3"
   assert status.accepted == "3"
   assert status.pending == "none"
@@ -394,14 +410,14 @@ test trust_update_serializes_concurrent_attempts [fs, process, time, error] { |c
   let paths = trust_store.trust_store_paths(root)
   let held = trust_store.trust_store_take_lock(paths)?
 
-  match trust_update.trust_update_from_dir(root, source) {
+  match update_from_dir(root, source) {
     Ok(_) => test.fail("concurrent trust update was admitted"),
     Err(problem) => assert "another trust update holds the store lock" in problem.message
   }
 
   assert ! fp"{root}/var/lib/laputa/trust/generations".exists()?
   fs.unlock(held)
-  let applied = trust_update.trust_update_from_dir(root, source)?
+  let applied = update_from_dir(root, source)?
   assert applied.generation == "2"
 }
 
@@ -413,7 +429,7 @@ test trust_update_never_replaces_an_existing_generation [fs, process, time, erro
   fp"{blocker}/sentinel".write("foreign generation\n")
 
   let source = stage_release(ctx, "trust-update-conflict-source", "release-b")?
-  match trust_update.trust_update_from_dir(root, source) {
+  match update_from_dir(root, source) {
     Ok(_) => test.fail("trust update replaced an existing generation"),
     Err(problem) => assert "already installed; refusing to bootstrap seeds over it" in problem.message
   }
@@ -425,7 +441,7 @@ test trust_update_never_replaces_an_existing_generation [fs, process, time, erro
 
   blocker.remove()
   let release_c = stage_release(ctx, "trust-update-conflict-c", "release-c")?
-  match trust_update.trust_update_from_dir(root, release_c) {
+  match update_from_dir(root, release_c) {
     Ok(applied) => assert applied.generation == "3"
     Err(problem) => test.fail(f"update failed after removing the foreign generation: {problem.message}")
   }
@@ -436,11 +452,11 @@ test trust_update_never_replaces_an_existing_generation [fs, process, time, erro
 test trust_update_rejects_releases_behind_the_time_lower_bound [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-clock", "signing-key")?
   let source = stage_release(ctx, "trust-update-clock-source", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, source)?
+  let _ = update_from_dir(root, source)?
 
   let paths = trust_store.trust_store_paths(root)
-  trust_store.trust_store_persist_signed_floor(paths, time.now() / 1000 + 100000)
-  match trust_update.trust_update_from_dir(root, source) {
+  trust_store.trust_store_persist_signed_floor(paths, reference_now()? + 100000)
+  match update_from_dir(root, source) {
     Ok(_) => test.fail("trust update accepted a release behind the persisted time bound"),
     Err(problem) => assert "system clock reads behind" in problem.message
   }
@@ -451,14 +467,14 @@ test trust_update_rejects_releases_behind_the_time_lower_bound [fs, process, tim
 test trust_update_persists_a_monotonic_time_lower_bound [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-clock-persist", "signing-key")?
   let source = stage_release(ctx, "trust-update-clock-persist-source", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, source)?
+  let _ = update_from_dir(root, source)?
 
   let paths = trust_store.trust_store_paths(root)
   let first = trust_store.trust_store_read_signed_floor(paths)?
   let issued = fixture("release-b/metadata").read_text()?.split("\n")[2].split(" ")[1].parse_int_decimal()?
   assert first == issued
 
-  let _ = trust_update.trust_update_from_dir(root, source)?
+  let _ = update_from_dir(root, source)?
   let second = trust_store.trust_store_read_signed_floor(paths)?
   assert second == first
 }
@@ -466,7 +482,7 @@ test trust_update_persists_a_monotonic_time_lower_bound [fs, process, time, erro
 test trust_update_recovers_interrupted_staging [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-recover-stage", "signing-key")?
   let release_b = stage_release(ctx, "trust-update-recover-b", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, release_b)?
+  let _ = update_from_dir(root, release_b)?
 
   let paths = trust_store.trust_store_paths(root)
   let staging = "staging/candidate-3-orphan"
@@ -476,7 +492,7 @@ test trust_update_recovers_interrupted_staging [fs, process, time, error] { |ctx
   trust_store.trust_store_write_journal(paths, "staged", "3", staging, "orphan-token")
 
   let source = stage_release(ctx, "trust-update-recover-c", "release-c")?
-  let applied = trust_update.trust_update_from_dir(root, source)?
+  let applied = update_from_dir(root, source)?
   assert applied.generation == "3"
   assert ! fp"{paths.store}/{staging}".exists()?
   let journal = trust_store.trust_store_read_journal(paths)?
@@ -486,7 +502,7 @@ test trust_update_recovers_interrupted_staging [fs, process, time, error] { |ctx
 test trust_update_rolls_forward_a_committed_candidate [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-recover-commit", "signing-key")?
   let release_b = stage_release(ctx, "trust-update-recover-b", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, release_b)?
+  let _ = update_from_dir(root, release_b)?
 
   let paths = trust_store.trust_store_paths(root)
   let _ = key_bytes("signing-key")?
@@ -499,11 +515,12 @@ test trust_update_rolls_forward_a_committed_candidate [fs, process, time, error]
     policy,
     fixture("release-c/metadata").read_bytes()?,
     fixture("release-c/metadata.sig").read_bytes()?,
+    reference_now()?,
   )?
   trust_store.trust_store_write_journal(paths, "committed", "3", staged.path, staged.token)
   trust_store.trust_store_commit_generation(paths, staged.path, "3")
 
-  let applied = trust_update.trust_update_from_dir(root, stage_release(ctx, "trust-update-recover-c", "release-c")?)?
+  let applied = update_from_dir(root, stage_release(ctx, "trust-update-recover-c", "release-c")?)?
   assert applied.generation == "3"
   assert trust_store.trust_store_read_active(paths)? == "3"
   assert active_bundle(root)? == bundle
@@ -512,12 +529,12 @@ test trust_update_rolls_forward_a_committed_candidate [fs, process, time, error]
 test trust_update_refuses_unknown_journal_state [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-unknown", "signing-key")?
   let release_b = stage_release(ctx, "trust-update-unknown-b", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, release_b)?
+  let _ = update_from_dir(root, release_b)?
 
   let paths = trust_store.trust_store_paths(root)
   json.write(paths.journal, {format: "other", phase: 7})
   let source = stage_release(ctx, "trust-update-unknown-c", "release-c")?
-  match trust_update.trust_update_from_dir(root, source) {
+  match update_from_dir(root, source) {
     Ok(_) => test.fail("trust update proceeded with an unknown journal"),
     Err(problem) => assert "unreadable" in problem.message
   }
@@ -529,7 +546,7 @@ test trust_update_refuses_unknown_journal_state [fs, process, time, error] { |ct
 test trust_bootstrap_refuses_over_accepted_generation_without_mutation [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-bootstrap-downgrade", "signing-key")?
   let release_b = stage_release(ctx, "trust-bootstrap-downgrade-b", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, release_b)?
+  let _ = update_from_dir(root, release_b)?
   fp"{root}/var/lib/laputa/trust/active".remove()
 
   match trust_store.trust_store_bootstrap_from_seeds(root) {
@@ -544,7 +561,7 @@ test trust_bootstrap_refuses_over_accepted_generation_without_mutation [fs, proc
 test trust_bootstrap_refuses_dangling_active_without_mutation [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-bootstrap-dangling", "signing-key")?
   let release_b = stage_release(ctx, "trust-bootstrap-dangling-b", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, release_b)?
+  let _ = update_from_dir(root, release_b)?
   fp"{root}/var/lib/laputa/trust/active".remove()
   fp"{root}/var/lib/laputa/trust/active".symlink(to: p"generations/9")
 
@@ -560,11 +577,11 @@ test trust_bootstrap_refuses_dangling_active_without_mutation [fs, process, time
 test trust_update_repairs_lost_active_pointer_without_downgrade [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-repair", "signing-key")?
   let release_b = stage_release(ctx, "trust-update-repair-b", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, release_b)?
+  let _ = update_from_dir(root, release_b)?
   fp"{root}/var/lib/laputa/trust/active".remove()
 
   let release_c = stage_release(ctx, "trust-update-repair-c", "release-c")?
-  let applied = trust_update.trust_update_from_dir(root, release_c)?
+  let applied = update_from_dir(root, release_c)?
   assert applied.generation == "3"
   assert trust_store.trust_store_read_active(trust_store.trust_store_paths(root))? == "3"
   assert trust_store.trust_store_read_accepted(trust_store.trust_store_paths(root))? == "3"
@@ -574,7 +591,7 @@ test trust_status_reports_seed_provenance_after_bootstrap [fs, process, time, er
   let root = stage_system(ctx, "trust-status-seed", "signing-key")?
   let generation = trust_store.trust_store_bootstrap_from_seeds(root)?
   assert generation == "1"
-  let status = trust_update.trust_status(root)?
+  let status = status(root)?
   assert status.generation == "1"
   assert status.accepted == "1"
   assert status.provenance == "package-seed"
@@ -586,8 +603,8 @@ test trust_status_reports_signed_provenance_after_update [fs, process, time, err
   let root = stage_system(ctx, "trust-status-signed", "signing-key")?
   let _ = trust_store.trust_store_bootstrap_from_seeds(root)?
   let source = stage_release(ctx, "trust-status-signed-source", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, source)?
-  let status = trust_update.trust_status(root)?
+  let _ = update_from_dir(root, source)?
+  let status = status(root)?
   assert status.generation == "2"
   assert status.provenance == "signed-release"
   assert status.expires_at.require(Int)? > 0
@@ -596,7 +613,7 @@ test trust_status_reports_signed_provenance_after_update [fs, process, time, err
 test trust_update_adopts_orphaned_commit_after_staged_journal [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-adopt", "signing-key")?
   let release_b = stage_release(ctx, "trust-update-adopt-b", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, release_b)?
+  let _ = update_from_dir(root, release_b)?
 
   let paths = trust_store.trust_store_paths(root)
   let staged = trust_store.trust_store_stage_candidate(
@@ -606,11 +623,12 @@ test trust_update_adopts_orphaned_commit_after_staged_journal [fs, process, time
     fixture("release-c/trust-policy").read_bytes()?,
     fixture("release-c/metadata").read_bytes()?,
     fixture("release-c/metadata.sig").read_bytes()?,
+    reference_now()?,
   )?
   trust_store.trust_store_write_journal(paths, "staged", "3", staged.path, staged.token)
   trust_store.trust_store_commit_generation(paths, staged.path, "3")
 
-  let applied = trust_update.trust_update_from_dir(root, stage_release(ctx, "trust-update-adopt-c", "release-c")?)?
+  let applied = update_from_dir(root, stage_release(ctx, "trust-update-adopt-c", "release-c")?)?
   assert applied.generation == "3"
   assert trust_store.trust_store_read_active(paths)? == "3"
   assert trust_store.trust_store_read_accepted(paths)? == "3"
@@ -630,12 +648,13 @@ test trust_update_refuses_expired_commit_and_cleans_up [fs, process, time, error
     fixture("release-expired/trust-policy").read_bytes()?,
     fixture("release-expired/metadata").read_bytes()?,
     fixture("release-expired/metadata.sig").read_bytes()?,
+    reference_now()?,
   )?
   trust_store.trust_store_write_journal(paths, "committed", "2", staged.path, staged.token)
   trust_store.trust_store_commit_generation(paths, staged.path, "2")
 
   let source = stage_release(ctx, "trust-update-expired-commit-c", "release-c")?
-  match trust_update.trust_update_from_dir(root, source) {
+  match update_from_dir(root, source) {
     Ok(_) => test.fail("expired committed candidate was activated"),
     Err(problem) => assert "expired" in problem.message
   }
@@ -647,7 +666,7 @@ test trust_update_refuses_expired_commit_and_cleans_up [fs, process, time, error
   assert trust_store.trust_store_read_accepted(paths)? == "1"
 
   let followup = stage_release(ctx, "trust-update-expired-commit-retry", "release-c")?
-  let applied = trust_update.trust_update_from_dir(root, followup)?
+  let applied = update_from_dir(root, followup)?
   assert applied.generation == "3"
 }
 
@@ -663,13 +682,14 @@ test trust_update_rolls_forward_expired_active_without_bricking [fs, process, ti
     fixture("release-expired/trust-policy").read_bytes()?,
     fixture("release-expired/metadata").read_bytes()?,
     fixture("release-expired/metadata.sig").read_bytes()?,
+    reference_now()?,
   )?
   trust_store.trust_store_commit_generation(paths, staged.path, "2")
   trust_store.trust_store_flip_active(paths, "2")
   trust_store.trust_store_write_journal(paths, "activated", "2", "", staged.token)
 
   let source = stage_release(ctx, "trust-update-expired-active-c", "release-c")?
-  let applied = trust_update.trust_update_from_dir(root, source)?
+  let applied = update_from_dir(root, source)?
   assert applied.generation == "3"
   assert trust_store.trust_store_read_accepted(paths)? == "3"
   assert trust_store.trust_store_read_signed_floor(paths)? > 0
@@ -680,7 +700,7 @@ test trust_update_rolls_forward_expired_active_without_bricking [fs, process, ti
 test trust_update_finishes_flip_lagging_commit_journal [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-flip-lag", "signing-key")?
   let release_b = stage_release(ctx, "trust-update-flip-lag-b", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, release_b)?
+  let _ = update_from_dir(root, release_b)?
 
   let paths = trust_store.trust_store_paths(root)
   let staged = trust_store.trust_store_stage_candidate(
@@ -690,12 +710,13 @@ test trust_update_finishes_flip_lagging_commit_journal [fs, process, time, error
     fixture("release-c/trust-policy").read_bytes()?,
     fixture("release-c/metadata").read_bytes()?,
     fixture("release-c/metadata.sig").read_bytes()?,
+    reference_now()?,
   )?
   trust_store.trust_store_write_journal(paths, "committed", "3", staged.path, staged.token)
   trust_store.trust_store_commit_generation(paths, staged.path, "3")
   trust_store.trust_store_flip_active(paths, "3")
 
-  let applied = trust_update.trust_update_from_dir(root, stage_release(ctx, "trust-update-flip-lag-c", "release-c")?)?
+  let applied = update_from_dir(root, stage_release(ctx, "trust-update-flip-lag-c", "release-c")?)?
   assert applied.generation == "3"
   assert trust_store.trust_store_read_accepted(paths)? == "3"
   assert ! fp"{paths.store}/{staged.path}".exists()?
@@ -706,9 +727,9 @@ test trust_update_finishes_flip_lagging_commit_journal [fs, process, time, error
 test trust_update_rotates_keys_package_only [fs, process, env, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-rotation", "signing-key")?
   let release_b = stage_release(ctx, "trust-update-rotation-b", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, release_b)?
+  let _ = update_from_dir(root, release_b)?
   let release_c = stage_release(ctx, "trust-update-rotation-c", "release-c")?
-  let _ = trust_update.trust_update_from_dir(root, release_c)?
+  let _ = update_from_dir(root, release_c)?
   assert trust_store.trust_store_read_active(trust_store.trust_store_paths(root))? == "3"
 
   let names = collect {
@@ -728,7 +749,7 @@ test trust_update_rotates_keys_package_only [fs, process, env, time, error] { |c
   assert "generation 4" in release_text
 
   let early_rotated = stage_release(ctx, "trust-update-rotation-early", "release-d")?
-  expect_rejected(trust_update.trust_update_from_dir(root, early_rotated), "signature is invalid", root, "3", "rotated-before-package-update")
+  expect_rejected(update_from_dir(root, early_rotated), "signature is invalid", root, "3", "rotated-before-package-update")
 
   let pkg = recipe.load_package(p"packages/ca-certificates")?
   let package_root = test.temp_dir(ctx, name: "trust-update-rotation-package")?
@@ -759,37 +780,37 @@ test trust_update_rotates_keys_package_only [fs, process, env, time, error] { |c
   assert fp"{root}/usr/share/laputa/trust/seed/trust-policy".read_bytes()? == fixture("release-d/trust-policy").read_bytes()?
 
   let replay_old = stage_release(ctx, "trust-update-rotation-replay", "release-c")?
-  expect_rejected(trust_update.trust_update_from_dir(root, replay_old), "signature", root, "3", "superseded-resume")
+  expect_rejected(update_from_dir(root, replay_old), "signature", root, "3", "superseded-resume")
 
   let release_d = stage_release(ctx, "trust-update-rotation-d", "release-d")?
-  let checked = trust_update.trust_verify(root, release_d)?
+  let checked = verify(root, release_d)?
   assert checked.generation == "4"
-  let applied = trust_update.trust_update_from_dir(root, release_d)?
+  let applied = update_from_dir(root, release_d)?
   assert applied.generation == "4"
   assert applied.bundle_sha256 == fixture("release-d/ca-certificates.crt").read_bytes()?.sha256().hex()
   assert applied.policy_sha256 == fixture("release-d/trust-policy").read_bytes()?.sha256().hex()
   assert active_bundle(root)? == fixture("release-d/ca-certificates.crt").read_bytes()?
   assert active_policy(root)? == fixture("release-d/trust-policy").read_bytes()?
 
-  let after = trust_update.trust_status(root)?
+  let after = status(root)?
   assert after.generation == "4"
   assert after.accepted == "4"
   assert after.pending == "none"
   assert after.provenance == "signed-release"
 
   let superseded_c = stage_release(ctx, "trust-update-rotation-old-c", "release-c")?
-  expect_rejected(trust_update.trust_update_from_dir(root, superseded_c), "does not advance", root, "4", "superseded-c")
+  expect_rejected(update_from_dir(root, superseded_c), "does not advance", root, "4", "superseded-c")
   let superseded_b = stage_release(ctx, "trust-update-rotation-old-b", "release-b")?
-  expect_rejected(trust_update.trust_update_from_dir(root, superseded_b), "does not advance", root, "4", "superseded-b")
+  expect_rejected(update_from_dir(root, superseded_b), "does not advance", root, "4", "superseded-b")
   assert active_bundle(root)? == fixture("release-d/ca-certificates.crt").read_bytes()?
 }
 
 test trust_store_persist_accepted_is_monotonic [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-accepted-mono", "signing-key")?
   let release_b = stage_release(ctx, "trust-update-accepted-mono-b", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, release_b)?
+  let _ = update_from_dir(root, release_b)?
   let release_c = stage_release(ctx, "trust-update-accepted-mono-c", "release-c")?
-  let _ = trust_update.trust_update_from_dir(root, release_c)?
+  let _ = update_from_dir(root, release_c)?
 
   let paths = trust_store.trust_store_paths(root)
   assert trust_store.trust_store_read_accepted(paths)? == "3"
@@ -810,9 +831,9 @@ test trust_store_persist_accepted_is_monotonic [fs, process, time, error] { |ctx
 test trust_update_rejects_stale_staged_journal_without_mutation [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-stale-staged", "signing-key")?
   let release_b = stage_release(ctx, "trust-update-stale-staged-b", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, release_b)?
+  let _ = update_from_dir(root, release_b)?
   let release_c = stage_release(ctx, "trust-update-stale-staged-c", "release-c")?
-  let _ = trust_update.trust_update_from_dir(root, release_c)?
+  let _ = update_from_dir(root, release_c)?
 
   let paths = trust_store.trust_store_paths(root)
   let staging = "staging/candidate-2-stale"
@@ -822,7 +843,7 @@ test trust_update_rejects_stale_staged_journal_without_mutation [fs, process, ti
   let before = snapshot_store_state(paths)?
 
   let source = stage_release(ctx, "trust-update-stale-staged-new", "release-c")?
-  match trust_update.trust_update_from_dir(root, source) {
+  match update_from_dir(root, source) {
     Ok(_) => test.fail("stale generation-2 journal was recovered over accepted generation 3"),
     Err(problem) => assert "behind accepted generation" in problem.message
   }
@@ -836,9 +857,9 @@ test trust_update_rejects_stale_staged_journal_without_mutation [fs, process, ti
 test trust_update_rejects_stale_committed_journal_without_mutation [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-stale-committed", "signing-key")?
   let release_b = stage_release(ctx, "trust-update-stale-committed-b", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, release_b)?
+  let _ = update_from_dir(root, release_b)?
   let release_c = stage_release(ctx, "trust-update-stale-committed-c", "release-c")?
-  let _ = trust_update.trust_update_from_dir(root, release_c)?
+  let _ = update_from_dir(root, release_c)?
 
   let paths = trust_store.trust_store_paths(root)
   assert trust_store.trust_store_generation_dir(paths, "2").exists()?
@@ -846,7 +867,7 @@ test trust_update_rejects_stale_committed_journal_without_mutation [fs, process,
   let before = snapshot_store_state(paths)?
 
   let source = stage_release(ctx, "trust-update-stale-committed-new", "release-c")?
-  match trust_update.trust_update_from_dir(root, source) {
+  match update_from_dir(root, source) {
     Ok(_) => test.fail("stale generation-2 journal was recovered over accepted generation 3"),
     Err(problem) => assert "behind accepted generation" in problem.message
   }
@@ -868,12 +889,13 @@ test trust_update_refuses_expired_staged_adoption_without_activation [fs, proces
     fixture("release-expired/trust-policy").read_bytes()?,
     fixture("release-expired/metadata").read_bytes()?,
     fixture("release-expired/metadata.sig").read_bytes()?,
+    reference_now()?,
   )?
   trust_store.trust_store_write_journal(paths, "staged", "2", staged.path, staged.token)
   trust_store.trust_store_commit_generation(paths, staged.path, "2")
 
   let source = stage_release(ctx, "trust-update-expired-adopt-c", "release-c")?
-  match trust_update.trust_update_from_dir(root, source) {
+  match update_from_dir(root, source) {
     Ok(_) => test.fail("expired committed-but-never-activated release was adopted"),
     Err(problem) => assert "expired" in problem.message
   }
@@ -885,7 +907,7 @@ test trust_update_refuses_expired_staged_adoption_without_activation [fs, proces
   assert journal.present == false
 
   let followup = stage_release(ctx, "trust-update-expired-adopt-retry", "release-c")?
-  let applied = trust_update.trust_update_from_dir(root, followup)?
+  let applied = update_from_dir(root, followup)?
   assert applied.generation == "3"
   assert trust_store.trust_store_read_accepted(paths)? == "3"
 }
@@ -902,13 +924,14 @@ test trust_update_staged_adoption_preserves_activated_release_after_expiry [fs, 
     fixture("release-expired/trust-policy").read_bytes()?,
     fixture("release-expired/metadata").read_bytes()?,
     fixture("release-expired/metadata.sig").read_bytes()?,
+    reference_now()?,
   )?
   trust_store.trust_store_write_journal(paths, "staged", "2", staged.path, staged.token)
   trust_store.trust_store_commit_generation(paths, staged.path, "2")
   trust_store.trust_store_flip_active(paths, "2")
 
   let source = stage_release(ctx, "trust-update-adopted-expired-c", "release-c")?
-  let applied = trust_update.trust_update_from_dir(root, source)?
+  let applied = update_from_dir(root, source)?
   assert applied.generation == "3"
   assert trust_store.trust_store_read_active(paths)? == "3"
   assert trust_store.trust_store_read_accepted(paths)? == "3"
@@ -919,7 +942,7 @@ test trust_update_staged_adoption_preserves_activated_release_after_expiry [fs, 
 test trust_update_refuses_torn_journal_write_without_mutation [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-torn-journal", "signing-key")?
   let release_b = stage_release(ctx, "trust-update-torn-journal-b", "release-b")?
-  let _ = trust_update.trust_update_from_dir(root, release_b)?
+  let _ = update_from_dir(root, release_b)?
 
   let paths = trust_store.trust_store_paths(root)
   let before = snapshot_store_state(paths)?
@@ -928,7 +951,7 @@ test trust_update_refuses_torn_journal_write_without_mutation [fs, process, time
   paths.journal.write(torn)
 
   let source = stage_release(ctx, "trust-update-torn-journal-c", "release-c")?
-  match trust_update.trust_update_from_dir(root, source) {
+  match update_from_dir(root, source) {
     Ok(_) => test.fail("torn journal write was recovered"),
     Err(problem) => assert "unreadable" in problem.message
   }
@@ -945,7 +968,7 @@ test trust_update_rejects_legacy_wall_clock_floor [fs, process, time, error] { |
   let paths = trust_store.trust_store_paths(root)
   paths.lower_bound.write(bytes.from_text("1234567890\n"))
   let source = stage_release(ctx, "trust-update-legacy-floor-source", "release-b")?
-  match trust_update.trust_update_from_dir(root, source) {
+  match update_from_dir(root, source) {
     Ok(_) => test.fail("legacy wall-clock floor was accepted"),
     Err(problem) => assert "signed" in problem.message
   }
@@ -966,18 +989,19 @@ test trust_update_recovery_persists_signed_time_for_expired_active_release [fs, 
     fixture("release-expired/trust-policy").read_bytes()?,
     metadata,
     fixture("release-expired/metadata.sig").read_bytes()?,
+    reference_now()?,
   )?
   trust_store.trust_store_commit_generation(paths, staged.path, "2")
   trust_store.trust_store_flip_active(paths, "2")
   trust_store.trust_store_write_journal(paths, "activated", "2", "", staged.token)
   let source = stage_release(ctx, "trust-update-signed-recovery-source", "release-expired")?
-  match trust_update.trust_update_from_dir(root, source) {
+  match update_from_dir(root, source) {
     Ok(_) => test.fail("expired active release was reauthorized"),
     Err(problem) => assert "expired" in problem.message
   }
   assert trust_store.trust_store_read_accepted(paths)? == "2"
   assert trust_store.trust_store_read_signed_floor(paths)? == issued
-  assert issued < time.now() / 1000
+  assert issued < reference_now()?
 }
 
 test trust_release_rejects_legacy_v1_metadata [fs, error] {
@@ -1000,15 +1024,30 @@ test trust_update_rejects_future_issued_staged_adoption [fs, process, time, erro
     fixture("release-b/trust-policy").read_bytes()?,
     fixture("release-future/metadata").read_bytes()?,
     fixture("release-future/metadata.sig").read_bytes()?,
+    reference_now()?,
   )?
   trust_store.trust_store_write_journal(paths, "staged", "2", staged.path, staged.token)
   trust_store.trust_store_commit_generation(paths, staged.path, "2")
   let source = stage_release(ctx, "trust-update-future-adoption-source", "release-b")?
-  match trust_update.trust_update_from_dir(root, source) {
+  match update_from_dir(root, source) {
     Ok(_) => test.fail("future-issued staged release was activated"),
     Err(problem) => assert "future" in problem.message
   }
   assert trust_store.trust_store_read_active(paths)? == "1"
   assert trust_store.trust_store_read_accepted(paths)? == "1"
   assert trust_store.trust_store_read_signed_floor(paths)? == 0
+}
+
+test trust_update_uses_supplied_fixture_clock [fs, process, time, error] { |ctx|
+  let root = stage_system(ctx, "trust-update-fixture-clock", "signing-key")?
+  let source = stage_release(ctx, "trust-update-fixture-clock-source", "release-b")?
+  let issued = trust_release.release_parse_metadata(fp"{source}/metadata".read_bytes()?)?.issued_at
+  let expired_root = stage_system(ctx, "trust-update-fixture-expiry", "signing-key")?
+  let expires = trust_release.release_parse_metadata(fp"{source}/metadata".read_bytes()?)?.expires_at
+  match trust_update.trust_update_from_dir_at(expired_root, source, expires) {
+    Ok(_) => test.fail("expired release was accepted at its expiry"),
+    Err(problem) => assert "has expired" in problem.message
+  }
+  let applied = trust_update.trust_update_from_dir_at(root, source, issued + 1)?
+  assert applied.generation == "2"
 }

@@ -39,8 +39,7 @@ pure update_fail(message: Str) -> Error {
   TrustUpdateError.InvalidData(message)
 }
 
-proc trust_effective_now_seconds(paths: trust_store.TrustStorePaths) -> Result[Int, Error] {
-  let wall = time.now() / 1000
+proc trust_effective_now_seconds(paths: trust_store.TrustStorePaths, wall: Int) -> Result[Int, Error] {
   let floor = trust_store.trust_store_read_signed_floor(paths)?
   guard floor <= 0 or wall >= floor else {
     return Err(
@@ -223,6 +222,11 @@ proc trust_verify_committed_bookkeeping(
 
 ## Reports the installed trust state without changing it.
 export proc trust_status(system_root: Path) [fs, time, error] -> Result[Record, Error] {
+  trust_status_at(system_root, time.now() / 1000)
+}
+
+## Reports trust status at the supplied Unix time in seconds.
+export proc trust_status_at(system_root: Path, now: Int) [fs, error] -> Result[Record, Error] {
   let paths = trust_store.trust_store_paths(system_root)
   guard trust_store.trust_store_has_store(paths) else {
     print "trust status: uninitialized (no trust store; run trust update to bootstrap)"
@@ -292,7 +296,6 @@ export proc trust_status(system_root: Path) [fs, time, error] -> Result[Record, 
     }
   }
 
-  let now = time.now() / 1000
   var freshness = "seed (no signed expiry; apply a signed release)"
   var expires_at = 0
   if provenance == "signed-release" {
@@ -336,10 +339,15 @@ export proc trust_status(system_root: Path) [fs, time, error] -> Result[Record, 
 
 ## Verifies a release directory without changing installed state.
 export proc trust_verify(system_root: Path, source: Path) [fs, time, error] -> Result[Record, Error] {
+  trust_verify_at(system_root, source, time.now() / 1000)
+}
+
+## Verifies a release at the supplied Unix time in seconds.
+export proc trust_verify_at(system_root: Path, source: Path, wall: Int) [fs, error] -> Result[Record, Error] {
   let key = trust_key.trust_key_load(system_root)?
   let paths = trust_store.trust_store_paths(system_root)
   let release = trust_read_source_dir(source)?
-  let now = trust_effective_now_seconds(paths)?
+  let now = trust_effective_now_seconds(paths, wall)?
   let verified = trust_verify_candidate(paths, key, release, now)?
 
   print f"trust verify: release generation {verified.generation} is valid"
@@ -355,8 +363,13 @@ export proc trust_update_from_dir(
   system_root: Path,
   source: Path,
 ) [fs, process, time, error] -> Result[Record, Error] {
+  trust_update_from_dir_at(system_root, source, time.now() / 1000)
+}
+
+## Applies a release at the supplied Unix time in seconds.
+export proc trust_update_from_dir_at(system_root: Path, source: Path, wall: Int) [fs, process, time, error] -> Result[Record, Error] {
   let release = trust_read_source_dir(source)?
-  trust_apply_release(system_root, release)?
+  trust_apply_release(system_root, release, wall)?
 }
 
 ## Updates from a release published over HTTPS. Transport only; the detached
@@ -368,7 +381,7 @@ export proc trust_update_from_url(
   let work = fs.tempdir()?
   let work_path = work.host_path()?
   let release = trust_acquire_from_url(base_url, work_path)?
-  trust_apply_release(system_root, release)?
+  trust_apply_release(system_root, release, time.now() / 1000)?
 }
 
 proc trust_download_one(
@@ -595,6 +608,7 @@ proc trust_activate_release(
   verified: TrustVerifiedRelease,
   metadata: Bytes,
   signature: Bytes,
+  wall: Int,
 ) -> Result[Record, Error] {
   let generation = verified.generation
   let staged = trust_store.trust_store_stage_candidate(
@@ -604,6 +618,7 @@ proc trust_activate_release(
     verified.policy,
     metadata,
     signature,
+    wall,
   )?
   trust_store.trust_store_write_journal(paths, "staged", generation, staged.path, staged.token)
 
@@ -746,15 +761,16 @@ proc trust_repair_active_pointer(
 proc trust_apply_release(
   system_root: Path,
   release: TrustReleaseBytes,
+  wall: Int,
 ) -> Result[Record, Error] {
   let key = trust_key.trust_key_load(system_root)?
   let paths = trust_store.trust_store_paths(system_root)
   let lock = trust_store.trust_store_take_lock(paths)?
   defer fs.unlock(lock)
 
-  let recovery_now = trust_effective_now_seconds(paths)?
+  let recovery_now = trust_effective_now_seconds(paths, wall)?
   let _ = trust_recover(paths, key, recovery_now)?
-  let _ = trust_effective_now_seconds(paths)?
+  let _ = trust_effective_now_seconds(paths, wall)?
 
   match trust_store.trust_store_read_active(paths) {
     Ok(_) => {},
@@ -774,7 +790,7 @@ proc trust_apply_release(
   }
 
   let accepted = trust_reconcile_accepted(paths, key)?
-  let now_epoch_seconds = trust_effective_now_seconds(paths)?
+  let now_epoch_seconds = trust_effective_now_seconds(paths, wall)?
   let parsed = trust_release.release_parse_metadata(release.metadata)?
   let active = trust_store.trust_store_read_active(paths)?
   if parsed.generation == accepted and parsed.generation == active {
@@ -790,5 +806,5 @@ proc trust_apply_release(
   }
 
   let verified = trust_verify_candidate(paths, key, release, now_epoch_seconds)?
-  trust_activate_release(paths, verified, release.metadata, release.signature)?
+  trust_activate_release(paths, verified, release.metadata, release.signature, wall)?
 }
