@@ -4,6 +4,15 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+**Owner direction, 2026-12-17: system stabilization over desktop expansion.**
+Fix system defects, prove the lifecycle and qualify the integrated system before
+any further discretionary desktop work. Finish desktop slices already in flight;
+open no new desktop scope. Under [continuous foundational delivery](https://github.com/laputa-systems/stuff/blob/main/docs/roadmap.md#campaign-continuous-foundational-delivery-approved-2026-12-17),
+Laputa moves toward incremental qualification: rebuild and test changed package
+closures, reuse unchanged content-addressed artifacts, and keep full lifecycle
+proofs as a separate, slower gate. Laputa is a canary for XSH, Crabc and
+Asterinas candidates.
+
 **Owner priority, 2026-12-16: integrated strategic workload.** Reuse R10 and existing native guest gates to qualify one isolated Laputa lifecycle with Forge-built, Crabc-linked XSH on Asterinas. Pin and prove exact component artifacts, no backend fallback, equivalent workload behavior, and rebuild/stage/confirm/rollback; measure cold and warm development-loop costs through Buildlib/Kache separately. Keep independent component checks and existing production approvals. This is an integration milestone, not a new OS feature campaign.
 
 - active: LAP-51 desktop, Tracks C, D and F; Venus needs dma-buf and recovery qualification.
