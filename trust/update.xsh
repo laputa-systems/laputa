@@ -363,7 +363,8 @@ export proc trust_update_from_dir(
   system_root: Path,
   source: Path,
 ) [fs, process, time, error] -> Result[Record, Error] {
-  trust_update_from_dir_at(system_root, source, time.now() / 1000)
+  let release = trust_read_source_dir(source)?
+  trust_apply_release(system_root, release, time.now() / 1000)?
 }
 
 ## Applies a release at the supplied Unix time in seconds.
