@@ -39,8 +39,12 @@ expiries (releases expire at most 90 days after generation);
 `TRUST_FIXTURE_NOW=<unix time>` reproduces the metadata of an earlier run.
 Never commit a private *signing* seed.
 
-`generate-tls-pki.sh` regenerates `tls/` with the OpenSSL CLI. It is reference
-input, run by hand only to rotate the test PKI, because the Graviola fixture
-signer does not issue X.509 certificates. Release bundles embed the test
-roots and release policies pin `tls/inter.spki-sha256`, so run
-`generate-fixtures.sh` after it.
+To rotate the test PKI, run:
+
+```sh
+cargo test --manifest-path mirror/Cargo.toml --test trust_fixture_pki generate_trust_fixture_pki -- --ignored --exact
+sh tests/pm/fixtures/trust-update/generate-fixtures.sh
+```
+
+The first command uses rcgen and Graviola P-256 keys. The second regenerates
+the releases that embed the test roots and pin `tls/inter.spki-sha256`.

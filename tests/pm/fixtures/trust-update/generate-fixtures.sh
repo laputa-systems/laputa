@@ -10,7 +10,7 @@
 ## signatures land in the repository. Each run makes fresh keys.
 ##
 ## Releases embed the committed test roots from tls/ and block the SPKI hash in
-## tls/inter.spki-sha256; generate-tls-pki.sh owns those files. Releases expire
+## tls/inter.spki-sha256. Releases expire
 ## 80 days after NOW, the wall-clock time observed here; set TRUST_FIXTURE_NOW
 ## to a Unix time to reproduce earlier metadata byte for byte.
 ##
@@ -33,7 +33,7 @@ REL_D=$OUT/release-d
 TLS=$OUT/tls
 
 for file in ca-a.crt ca-b.crt inter.spki-sha256; do
-  [ -f "$TLS/$file" ] || { echo "missing tls/$file; run generate-tls-pki.sh first" >&2; exit 1; }
+  [ -f "$TLS/$file" ] || { echo "missing tls/$file; run cargo test --manifest-path mirror/Cargo.toml --test trust_fixture_pki generate_trust_fixture_pki -- --ignored --exact first" >&2; exit 1; }
 done
 BLOCKED_X=$(cat "$TLS/inter.spki-sha256")
 case $BLOCKED_X in

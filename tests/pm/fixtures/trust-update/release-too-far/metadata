@@ -1,6 +1,6 @@
 laputa-trust-release-v2
 generation 2
-issued-at 1797006678
-expires-at 1804869078
-root-bundle-sha256 ed6aa23f07bd3921e7a51bae41fcc941a5ca14bba6ee68d6fbb4115401b6fbc6
-trust-policy-sha256 e98317421edf5a43d99a18820a544cddf9c216c004eddf965874858ccafd29ef
+issued-at 1797514311
+expires-at 1805376711
+root-bundle-sha256 308387f3514cc656d8f5ec21b853beadaf4b0689a294e976470306ae77f0c909
+trust-policy-sha256 287e5160b45347becee1b8d46181d659d10e66a6fe69e045b4f8622d1a9b6459
