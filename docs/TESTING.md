@@ -64,7 +64,10 @@ the mirror's tracked files. A current stamp skips the image pull and the cargo
 builds, which are about twenty of the twenty-six minutes of a cold run. The
 workflow restores those files with `actions/cache` keyed by the XSH pin, the
 recipe files and `mirror/`; a changed XSH pin or Makefile costs one cold run per
-cache scope (the default branch, and each pull request before it merges). The KVM, QEMU, Firecracker
+cache scope (the default branch, and each pull request before it merges). A warm
+run prints `host tools current for` and `mirror current for` and skips the pull
+and both builds; a cold run prints the builds, and its job must succeed for the
+cache to be saved. The KVM, QEMU, Firecracker
 and profile proofs stay in their own targets.
 
 `make test-components-integration` runs `make test` and the canonical Ghostty
