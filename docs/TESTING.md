@@ -56,7 +56,18 @@ only git, make, Docker, `rg` and `jaq` (the workflow installs the owned `rg` and
 `jaq` from `.github/tools.lock.json`). It checks out the XSH commit
 `infra/asterinas/inputs.lock` pins, pulls that commit's published `xsh-test`
 image, builds the host tools and fetches the mirror's crates, then runs
-`make test` with `XSH_ROOT` set to that checkout. The KVM, QEMU, Firecracker
+`make test` with `XSH_ROOT` set to that checkout. The host tools are built by
+`make ci-host-tools` only when the digest recorded beside them in
+`.out/host/<arch>/` (`xsh.inputs`, `laputa-mirror.inputs`) differs: the XSH
+snapshot's source tree, the Makefile and `seed/xsh_seed.xsh` build recipe, and
+the mirror's tracked files. A current stamp skips the image pull and the cargo
+builds, which are about twenty of the twenty-six minutes of a cold run. The
+workflow restores those files with `actions/cache` keyed by the XSH pin, the
+recipe files and `mirror/`; a changed XSH pin or Makefile costs one cold run per
+cache scope (the default branch, and each pull request before it merges). A warm
+run prints `host tools current for` and `mirror current for` and skips the pull
+and both builds; a cold run prints the builds, and its job must succeed for the
+cache to be saved. The KVM, QEMU, Firecracker
 and profile proofs stay in their own targets.
 
 `make test-components-integration` runs `make test` and the canonical Ghostty
