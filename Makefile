@@ -92,7 +92,7 @@ endif
 PNPM_VERSION ?= 12.18.0
 PNPM_ROOT ?= target/pnpm
 
-.PHONY: check lint test test-ci test-components-integration test-pm mirror-bin test-system test-xinit test-linux verify store-gc clean distclean fetch fetch-seed seed seed-asterinas-shell seed-smoke \
+.PHONY: check lint test test-ci ci-pins ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux verify store-gc clean distclean fetch fetch-seed seed seed-asterinas-shell seed-smoke \
 	need-xsh need-host-xsh host-xsh host-mirror fetch-mirror mirror-crates xsh-test-pull \
 	plan build publish root \
 	asterinas-setup asterinas-preflight asterinas-fetch asterinas-build \
@@ -121,12 +121,53 @@ test: test-pm test-system test-xinit test-linux
 # xsh-test image that commit's dev/images.lock publishes, host tools, and the
 # mirror's crates.
 test-ci:
-	@snapshot="$$(bash infra/asterinas/prepare-xsh.sh)" && \
-	    snapshot="$$(printf '%s\n' "$$snapshot" | sed -n 1p)" && test -d "$$snapshot" && \
-	    $(MAKE) --no-print-directory XSH_ROOT="$$snapshot" xsh-test-pull && \
-	    $(MAKE) --no-print-directory XSH_ROOT="$$snapshot" host-xsh && \
-	    $(MAKE) --no-print-directory XSH_ROOT="$$snapshot" mirror-crates && \
-	    $(MAKE) --no-print-directory XSH_ROOT="$$snapshot" test
+	@prepared="$$(bash infra/asterinas/prepare-xsh.sh)" && \
+	    snapshot="$$(printf '%s\n' "$$prepared" | sed -n 1p)" && test -d "$$snapshot" && \
+	    inputs="$$(printf '%s\n' "$$prepared" | sed -n 2p)" && \
+	    $(MAKE) --no-print-directory XSH_ROOT="$$snapshot" XSH_INPUTS="$$inputs" ci-host-tools && \
+	    $(MAKE) --no-print-directory XSH_ROOT="$$snapshot" MIRROR_BIN_DEPS= test
+
+# The pinned XSH commit as a GitHub step output, for the host-tool cache keys.
+ci-pins:
+	@commit="$$(sed -n 's/^XSH_COMMIT=//p' infra/asterinas/inputs.lock)"; \
+	    case "$$commit" in \
+	        *[!0-9a-f]*|"") echo "make ci-pins: no XSH_COMMIT in infra/asterinas/inputs.lock" >&2; exit 1 ;; \
+	    esac; \
+	    [ "$$(printf '%s' "$$commit" | wc -c)" -eq 40 ] || { echo "make ci-pins: XSH_COMMIT is not a full commit id" >&2; exit 1; }; \
+	    echo "xsh=$$commit"
+
+# The host tools of test-ci, built only when their inputs changed. Compiling
+# xsh, xshi and xsht (and, after them, the mirror) in the xsh-test image takes
+# about twenty of the twenty-six minutes of a cold run, while a pinned XSH
+# commit changes rarely. Each product records the digest of everything that
+# determines it next to its binaries in .out/host/<arch>/: the snapshot's
+# source tree (XSH_INPUTS), the Makefile and seed constants that hold the build
+# recipe, and for the mirror its tracked files. A matching stamp and present
+# binaries skip the image pull and the build; anything else rebuilds. CI
+# persists these files with a cache keyed by the same inputs.
+ci-host-tools:
+	@test -n "$(XSH_INPUTS)" || { echo "make ci-host-tools: XSH_INPUTS (prepare-xsh.sh's source digest) is empty" >&2; exit 1; }
+	@dir="$(HOST_TOOLS_DIR)"; \
+	    recipe="$$(cat Makefile seed/xsh_seed.xsh | $(SHA256) | cut -d ' ' -f 1)"; \
+	    xsh_key="$(XSH_INPUTS):$$recipe"; \
+	    mirror_key="$$xsh_key:$$(git ls-files -s -- $(MIRROR) | $(SHA256) | cut -d ' ' -f 1)"; \
+	    current() { stamp="$$1"; key="$$2"; shift 2; [ "$$(cat "$$stamp" 2>/dev/null)" = "$$key" ] || return 1; \
+	        for tool in "$$@"; do [ -x "$$tool" ] || return 1; done; }; \
+	    xsh_stale=1; current "$$dir/xsh.inputs" "$$xsh_key" "$$dir/xsh" "$$dir/xshi" "$$dir/xsht" && xsh_stale=0; \
+	    mirror_stale=1; current "$$dir/laputa-mirror.inputs" "$$mirror_key" "$$dir/laputa-mirror" && mirror_stale=0; \
+	    if [ "$$xsh_stale" = 1 ] || [ "$$mirror_stale" = 1 ]; then \
+	        $(MAKE) --no-print-directory xsh-test-pull || exit 1; \
+	    fi; \
+	    if [ "$$xsh_stale" = 1 ]; then \
+	        rm -f "$$dir/xsh.inputs"; \
+	        $(MAKE) --no-print-directory host-xsh || exit 1; \
+	        printf '%s' "$$xsh_key" > "$$dir/xsh.inputs"; \
+	    else echo "host tools current for $$xsh_key"; fi; \
+	    if [ "$$mirror_stale" = 1 ]; then \
+	        rm -f "$$dir/laputa-mirror.inputs"; \
+	        $(MAKE) --no-print-directory mirror-crates host-mirror || exit 1; \
+	        printf '%s' "$$mirror_key" > "$$dir/laputa-mirror.inputs"; \
+	    else echo "mirror current for $$mirror_key"; fi
 
 test-components-integration:
 	$(MAKE) test

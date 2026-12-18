@@ -30,5 +30,29 @@ jobs:
         with:
           tools: rg jaq
           lock: .github/tools.lock.json
+      # make test-ci rebuilds the host tools (xsh, xshi, xsht, the mirror) only
+      # when the digest it records next to them differs, so these caches turn
+      # a roughly twenty-minute compile into a restore while the XSH pin, the
+      # Makefile build recipe and the mirror sources stay the same. A job that
+      # fails saves nothing.
+      - id: pins
+        name: pins
+        run: make --silent ci-pins >> "$GITHUB_OUTPUT"
+      - name: host tools cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            .out/host/x86_64/xsh
+            .out/host/x86_64/xshi
+            .out/host/x86_64/xsht
+            .out/host/x86_64/xsh.inputs
+          key: host-xsh-v1-linux-x86_64-${{ steps.pins.outputs.xsh }}-${{ hashFiles('Makefile', 'seed/xsh_seed.xsh') }}
+      - name: mirror cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            .out/host/x86_64/laputa-mirror
+            .out/host/x86_64/laputa-mirror.inputs
+          key: host-mirror-v1-linux-x86_64-${{ steps.pins.outputs.xsh }}-${{ hashFiles('Makefile', 'seed/xsh_seed.xsh', 'mirror/**') }}
       - name: test
         run: make test-ci
