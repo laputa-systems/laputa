@@ -198,7 +198,7 @@ export proc resolve_write_and_render_plan(
   resolved.summary
 }
 
-proc write_validated_plan(path_value: Path, value: types.BuildPlan) -> Result[Unit, Error] {
+proc write_validated_plan(path_value: Path, value: types.BuildPlan) {
   path_value.parent.mkdir()
   let dto = plan_json_write_dto(value)
   path_value.write_atomic(json.encode(dto)? + "\n")

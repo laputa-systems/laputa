@@ -78,7 +78,7 @@ proc wait_ready() {
   fail "oxish did not reach running"
 }
 
-proc run_health() -> Result[Unit, Error] {
+proc run_health() {
   let cmdline = p"/proc/cmdline".read_text()?.split(" ")
   let ids = cmdline |> where .starts_with("LAPUTA_GENERATION_ID=") |> collect
   let serials = cmdline |> where .starts_with("LAPUTA_BOOT_SERIAL=") |> collect
