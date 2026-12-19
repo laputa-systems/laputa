@@ -323,15 +323,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-134 · P3 · Cached QEMU disk images do not key on mkfs.ext4.xsh
-
-- **Area:** Build cache
-- **Where:** system/container_build.xsh (container_system_key); packages/laputa-fs/files/mkfs.ext4.xsh
-- **Problem:** container_system_key hashes the generation, the kernel and (since LAP-124) mkfs.vfat.xsh and fat-put.xsh, but not mkfs.ext4.xsh, which builds rootfs.ext4 from the checkout. A fix to mkfs.ext4.xsh keeps serving disk images built by the old formatter until something else changes the key.
-- **Recommendation:** Add the mkfs.ext4.xsh digest to container_system_key beside the ESP tools, and add a test that every checkout tool the system image build runs appears in the key.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-135 · P3 · disk.img and an installed disk share the root partition label and PARTUUID
 
 - **Area:** Boot
