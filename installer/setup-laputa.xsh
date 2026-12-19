@@ -3,18 +3,28 @@ use disk_selection
 use payload
 use phase
 use rootfs_size
+use system.efi
+use system.image as system_image
 
 error InstallerError = Failed(kind: Str, message: Str)
 
-type Layout = {esp_start: Int, esp_end: Int, swap_start: Int, swap_end: Int, root_start: Int, root_end: Int}
+## The sector bounds of the target's ESP, swap, and root partitions.
+export type Layout = {esp_start: Int, esp_end: Int, swap_start: Int, swap_end: Int, root_start: Int, root_end: Int}
+
+## One GPT partition entry the installer writes.
+export type PartitionEntry = {index: Int, start: Int, end: Int, size: Int, type: Str, uuid: Str, name: Str}
+
+## The GPT partition table the installer writes to a target disk.
+export type PartitionTable = {id: Str, label: Str, sector_size: Int, partitions: List[PartitionEntry]}
 
 type DiskParts = {esp: Path, swap: Path, root: Path, layout: Layout}
 
 const ESP_TYPE = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
 const SWAP_TYPE = "0657FD6D-A4AB-43C4-84E5-0933C84B4F4F"
 const LINUX_TYPE = "0FC63DAF-8483-4772-8E79-3D69D8477DE4"
-const TARGET_ROOT_PARTUUID = "33333333-3333-3333-3333-333333333333"
 const INCOMPLETE_ROOT_PARTUUID = "44444444-4444-4444-4444-444444444444"
+const ROOT_PARTITION_NAME = "LAPUTA_ROOT"
+const ROOT_PARTUUID_SOURCE = "/proc/sys/kernel/random/uuid"
 const PAYLOAD_DIR = "/usr/share/laputa-installer"
 const SECTOR_BYTES = 512
 const COPY_CHUNK_BYTES = 4194304
@@ -29,6 +39,29 @@ pure align_up(value: Int, alignment: Int) -> Int {
 
 pure is_disk_name(name: Str) -> Bool {
   ! name.starts_with("loop") and ! name.starts_with("ram") and ! name.starts_with("dm-")
+}
+
+# A fresh kernel-generated root PARTUUID for this target disk. The placeholder and the image's fixed identity are rejected so no installed target can share either.
+proc new_root_partuuid() -> Result[Str, Error] {
+  let source = fp"{ROOT_PARTUUID_SOURCE}"
+  guard source.exists() else {
+    return Err(InstallerError.Failed(kind: "random-source", message: f"{source} is missing"))
+  }
+
+  let generated = source.read_text()?.trim().lower()
+  guard generated != "" else {
+    return Err(InstallerError.Failed(kind: "root-partuuid", message: f"{source} is empty"))
+  }
+
+  guard generated != INCOMPLETE_ROOT_PARTUUID else {
+    return Err(InstallerError.Failed(kind: "root-partuuid", message: f"{source} returned the incomplete placeholder"))
+  }
+
+  guard generated != system_image.image_root_partuuid() else {
+    return Err(InstallerError.Failed(kind: "root-partuuid", message: f"{source} returned the image root PARTUUID"))
+  }
+
+  generated
 }
 
 pure partition_path(disk: Path, index: Int) -> Path {
@@ -157,7 +190,7 @@ proc wipe_and_partition(disk: Path, ci: Bool, image_bytes: Int) -> Result[DiskPa
 }
 
 # The GPT for LAYOUT. The root entry carries the identity the system boots by only in the final table; until then it carries a placeholder, so a disk whose install was interrupted never answers to the target root's PARTUUID.
-pure partition_table(layout: Layout, root_uuid: Str, root_name: Str) {
+pure partition_table(layout: Layout, root_uuid: Str, root_name: Str) -> PartitionTable {
   {
     id: "11111111-2222-3333-4444-555555555555",
     label: "gpt",
@@ -170,11 +203,26 @@ pure partition_table(layout: Layout, root_uuid: Str, root_name: Str) {
   }
 }
 
+## The final target partition table for LAYOUT, with its root entry named and addressed by ROOT_PARTUUID.
+export pure final_partition_table(layout: Layout, root_partuuid: Str) -> PartitionTable {
+  partition_table(layout, root_partuuid, ROOT_PARTITION_NAME)
+}
+
+## The command line that names ROOT_PARTUUID as the installed x86_64 loader's root.
+export pure installed_loader_cmdline(root_partuuid: Str) -> Str {
+  f"root=PARTUUID={root_partuuid}"
+}
+
+## Bundle STUB and KERNEL for an installed target whose root has ROOT_PARTUUID.
+export proc installed_loader_bundle(stub: Bytes, kernel: Bytes, root_partuuid: Str) [error] -> Result[Bytes, Error] {
+  efi.efi_bundle(stub, kernel, installed_loader_cmdline(root_partuuid))
+}
+
 proc elapsed_ms(since: Int) -> Result[Int, Error] {
   (time.monotonic()? - since) / 1000000
 }
 
-proc install_kernel_to_esp(esp: Path) {
+proc install_kernel_to_esp(esp: Path, root_partuuid: Str) {
   let mount_point = p"/mnt/esp"
   mount_point.mkdir()
   linux.mount(esp.bytes(), mount_point, fstype: "vfat")
@@ -186,6 +234,15 @@ proc install_kernel_to_esp(esp: Path) {
     if source.exists() {
       fs.install(source, fp"{mount_point}/EFI/BOOT/{name}", 0o644, parents: true, overwrite: true)
     }
+  }
+
+  let stub = fp"{PAYLOAD_DIR}/{payload.payload_efi_stub_path}"
+  if stub.exists() {
+    let kernel = fp"{PAYLOAD_DIR}/{payload.payload_efi_kernel_path}"
+    require_file(kernel)
+    let boot_dir = fp"{mount_point}/EFI/BOOT"
+    boot_dir.mkdir()
+    fp"{boot_dir}/BOOTX64.EFI".write(installed_loader_bundle(stub.read_bytes()?, kernel.read_bytes()?, root_partuuid)?)
   }
 }
 
@@ -224,7 +281,7 @@ proc copy_image(medium: Path, root: Path, length: Int) {
 }
 
 # Put the generation on the freshly partitioned disk: the image, the ESP, the grown filesystem and its receipt. The ESP format runs beside the image write.
-proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path) {
+proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, root_partuuid: Str) {
   let partition_started = time.monotonic()?
   wait_for(parts.esp)
   wait_for(parts.swap)
@@ -250,7 +307,7 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
     return Err(InstallerError.Failed(kind: "esp-format", message: "mkfs.vfat failed"))
   }
 
-  install_kernel_to_esp(parts.esp)
+  install_kernel_to_esp(parts.esp, root_partuuid)
   phase.phase_emit(.Esp, .Passed, elapsed_ms(esp_started)?, {bytes: 0, sha256: "", expected: ""})
 
   let grow_started = time.monotonic()?
@@ -286,6 +343,7 @@ proc discard_partition_table(disk: Path) {
 # Partition the disk, deploy the generation, and wait for the medium hash that ran beside it. Once the partition table is written, any failure invalidates it. The medium hash child is always waited for, so no child outlives a failure.
 proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest, medium: Path) {
   let started = time.monotonic()?
+  let root_partuuid = new_root_partuuid()?
   let parts = wipe_and_partition(disk, ci, manifest.image_bytes)?
   let medium_hash = spawn process.command_argv(
     p"/bin/xsh",
@@ -293,7 +351,7 @@ proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest,
     p"/",
   )?
 
-  let written = try { write_generation(disk, parts, manifest, medium)? }
+  let written = try { write_generation(disk, parts, manifest, medium, root_partuuid)? }
   let medium_status = wait medium_hash?
 
   match written {
@@ -309,7 +367,7 @@ proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest,
     return Err(InstallerError.Failed(kind: "medium-mismatch", message: "the install medium does not match its manifest"))
   }
 
-  let finalized = try { linux.write_partition_table(disk, partition_table(parts.layout, TARGET_ROOT_PARTUUID, "LAPUTA_ROOT"))? }
+  let finalized = try { linux.write_partition_table(disk, final_partition_table(parts.layout, root_partuuid))? }
 
   match finalized {
     Ok(_) => {}
@@ -372,7 +430,7 @@ proc run_installer(argv: List[Str]) {
 
   print_disks(disks)
 
-  if ci and disk_text == "" and disk_selection.ci_target_installed(p"/sys/block", disks, TARGET_ROOT_PARTUUID) {
+  if ci and disk_text == "" and disk_selection.ci_target_installed(p"/sys/block", disks) {
     phase.phase_write_line("Laputa CI target already installed.")
     return
   }

@@ -21,6 +21,12 @@ export pure payload_image_partuuid() -> Str {
   "66666666-6666-6666-6666-666666666666"
 }
 
+## The x86_64 EFI stub shipped in the installer payload, relative to the payload directory.
+export const payload_efi_stub_path = "esp/stubx64.efi"
+
+## The kernel shipped in the installer payload for the installed x86_64 loader, relative to the payload directory.
+export const payload_efi_kernel_path = "esp/vmlinuz"
+
 ## What the media carries: the profile's composed root filesystem image and the SHA-256 of its generation receipt.
 export type PayloadManifest = {
   format: Str,

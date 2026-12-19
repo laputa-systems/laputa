@@ -1,5 +1,8 @@
 ##! Unit coverage for the EFI stub bundle and the ESP sizing it is written into.
+use installer.setup-laputa as setup
+use system.container_build
 use system.efi
+use system.image
 
 # A minimal PE32+ image like lld-link writes: headers in the first 1 KiB, one 512-byte .text section at 0x1000.
 proc fixture_stub() -> Result[Bytes] {
@@ -78,6 +81,54 @@ test test_bundle_rejects_images_it_cannot_extend [error] {
 test test_esp_holds_the_loader_with_fat_room [error] {
   assert efi.efi_esp_bytes(1MiB) == 8MiB
   assert efi.efi_esp_bytes(10MiB + 1) == 13MiB
+}
+
+test test_disk_image_bundle_holds_its_root_partuuid [fs, error] {
+  let bundle = container_build.container_disk_loader(fixture_stub()?, bytes.from_text("MZ kernel image"))?
+  let expected = f"root=PARTUUID={image.image_root_partuuid()}"
+  let cmdline = section(bundle, 1)?
+
+  assert cmdline.name == bytes.concat([b".cmdline"])
+  assert cmdline.size == expected.byte_len() + 1
+  assert bundle[cmdline.raw_offset..cmdline.raw_offset + cmdline.size] == bytes.concat([bytes.from_text(expected), bytes.zero(1)?])
+
+  let source = p"system/container_build.xsh".read_text()?
+  let build = source.split("proc container_build_images")[1].split("\n}\n")[0]
+  assert "container_disk_loader(" in build, "container_build_images no longer uses the disk loader"
+  assert ! ("efi_bundle(" in build), "container_build_images bundles its disk without the PARTUUID loader"
+}
+
+test test_installed_loader_bundle_names_the_given_partuuid [error] {
+  let partuuid = "77777777-7777-4777-8777-777777777777"
+  let bundle = setup.installed_loader_bundle(fixture_stub()?, bytes.from_text("MZ kernel image"), partuuid)?
+  let expected = f"root=PARTUUID={partuuid}"
+  let cmdline = section(bundle, 1)?
+
+  assert cmdline.name == bytes.concat([b".cmdline"])
+  assert cmdline.size == expected.byte_len() + 1
+  assert bundle[cmdline.raw_offset..cmdline.raw_offset + cmdline.size] == bytes.concat([bytes.from_text(expected), bytes.zero(1)?])
+}
+
+test test_final_partition_table_uses_the_bundled_root_partuuid [fs, error] {
+  let partuuid = "88888888-8888-4888-8888-888888888888"
+  let bundle = setup.installed_loader_bundle(fixture_stub()?, bytes.from_text("MZ kernel image"), partuuid)?
+  let cmdline = section(bundle, 1)?
+  let expected = bytes.concat([bytes.from_text(f"root=PARTUUID={partuuid}"), bytes.zero(1)?])
+  assert bundle[cmdline.raw_offset..cmdline.raw_offset + cmdline.size] == expected
+
+  let layout = setup.Layout(esp_start: 2048, esp_end: 4095, swap_start: 4096, swap_end: 6143, root_start: 6144, root_end: 10239)
+  let table = setup.final_partition_table(layout, partuuid)
+  let root = table.partitions[2]
+  assert root.name == "LAPUTA_ROOT"
+  assert root.uuid == partuuid
+  assert bytes.from_text(f"root=PARTUUID={root.uuid}") in expected
+
+  let source = p"installer/setup-laputa.xsh".read_text()?
+  let install = source.split("proc install_generation")[1].split("\n}\n")[0]
+  assert "TARGET_ROOT_PARTUUID" not in source
+  assert [line for line in install.lines() if "new_root_partuuid(" in line].len() == 1
+  assert "write_generation(disk, parts, manifest, medium, root_partuuid)" in install
+  assert "final_partition_table(parts.layout, root_partuuid)" in install
 }
 
 # The stub keeps its line within COMMAND_LINE_SIZE minus a reserve for the kernel's built-in line, so that line must fit the reserve with its joining space.

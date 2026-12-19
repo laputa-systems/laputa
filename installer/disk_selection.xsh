@@ -14,11 +14,10 @@ export proc partition_device(sys_block: Path, partuuid: Str) [fs, error] -> Resu
   Err(error.failure(f"no partition has PARTUUID {partuuid}"))
 }
 
-## Report whether any disk has a partition with the target PARTUUID.
+## Report whether any disk has a partition named LAPUTA_ROOT, the finished target root.
 export proc ci_target_installed(
   sys_block: Path,
   disks: List[Path],
-  target_partuuid: Str,
 ) [fs, error] -> Result[Bool, Error] {
   for disk in disks {
     let block = fp"{sys_block}/{disk.name}"
@@ -28,7 +27,7 @@ export proc ci_target_installed(
         let uevent = fp"{block}/{entry.name}/uevent"
 
         if partition_marker.exists() and uevent.exists() {
-          return true when f"PARTUUID={target_partuuid}" in uevent.read_text()?
+          return true when "PARTNAME=LAPUTA_ROOT" in uevent.read_lines()?
         }
       }
     }
