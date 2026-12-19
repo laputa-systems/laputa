@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 129
+Next: 130
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -304,6 +304,16 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 - **Blocked by:** LAP-125
+
+### LAP-129 · P3 · The aarch64 installer has not been rebuilt or re-qualified since it started packaging e2fsprogs
+
+- **Area:** Installer
+- **Where:** packages/e2fsprogs/PKGBUILD.xsh (architectures now include aarch64, unbuilt); installer/package_roots_host.xsh (e2fsprogs in the installer root); docs/TESTING.md (aarch64 installer proof pending); laputa-systems/laputa#63
+- **Problem:** The LAP-123 installer change puts e2fsprogs (resize2fs) in the installer root. Its recipe now lists aarch64, but the aarch64 build was never run: planning needs the aarch64 XSH seed, and building it on threadripper would need arm64 emulation, which only macOS may run. The aarch64 installer image and installer-qemu-manual proof were qualified under HVF before this change and are unproven now.
+- **Recommendation:** On the macOS host, build the aarch64 seed and e2fsprogs, then rerun the aarch64 installer image build and the HVF installer proof, including the resize2fs grow and e2fsck checks the x86_64 proof runs.
+- **Fix with:** none
+- **Effort:** S
+- **Blocked by:** hardware: owner macOS laptop for arm64 builds and HVF
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
