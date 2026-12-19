@@ -28,7 +28,7 @@ proc run_e2fsck(
 }
 
 pure e2fsck_transcript(stdout: Str, stderr: Str, status: Int) -> Str {
-  var lines: List[Str] = []
+  var lines = []
 
   for text in [stdout, stderr] {
     for line in text.split("\n") {
@@ -103,7 +103,7 @@ proc main(...argv: List[Str]) [fs, net, process, env, time, error] -> Result[Uni
       }
     }
 
-    var repair_statuses: List[Int] = []
+    var repair_statuses = []
     for pass in [1, 2] {
       let out = fp"{work}/{name}.repair.{pass}.out"
       let err = fp"{work}/{name}.repair.{pass}.err"

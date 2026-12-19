@@ -107,9 +107,9 @@ type LibraryTarget = {path: Path, links: List[Path]}
 
 proc library_target(root: Path, rel: Path) -> Result[LibraryTarget, Error] {
   var current = rel.display()
-  var links: List[Path] = []
+  var links = []
   for _ in range(64) {
-    var parts_done: List[Str] = []
+    var parts_done = []
     var changed = false
     let parts = current.split("/")
     for index in range(parts.len()) {
@@ -250,7 +250,7 @@ proc resolved_providers(root: Path, pkg_name: Str, allowed: Map[Bool], needed: L
         break when info.type == "not-elf"
         break when info.class != class or info.endian != endian or info.machine != machine
         let owner = providers.get(target.path.display()) ?? ""
-        var link_owners: List[Str] = []
+        var link_owners = []
         var all_owned = owner != ""
         for link in target.links {
           let link_owner = providers.get(link.display()) ?? ""
@@ -354,8 +354,8 @@ export proc installed_elf_providers(root: Path, rel_path: Path, providers: Map[S
 ## Exported PM declaration `package_elf_dependency_failures`.
 export proc package_elf_dependency_failures(root: Path, pkg_name: Str, allowed: Map[Bool], manifest: List[Path], providers: Map[Str]) [fs, error] -> Result[List[ElfDependencyFailure], Error] {
   var own: Map[Bool] = {}
-  var starts: List[Path] = []
-  var libraries: List[Path] = []
+  var starts = []
+  var libraries = []
   for rel in manifest {
     let target = library_target(root, rel)?
     continue when target.path.display() == ""

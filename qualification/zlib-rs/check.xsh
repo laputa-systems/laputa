@@ -77,7 +77,7 @@ proc compile(cc: Path, root: Path, args: List[Str]) [fs, process, env, error] {
 }
 
 proc compare_abi(root: Path, sources: Path, work: Path, cc: Path) [fs, process, env, error] {
-  var reports: List[Str] = []
+  var reports = []
 
   for header_dir in [fp"{root}/usr/include", fp"{root}/usr/include/zlib-rs"] {
     let probe = fp"{work}/abi-{reports.len()}"
