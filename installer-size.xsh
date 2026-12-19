@@ -77,12 +77,9 @@ proc print_report(arch: Str, work: Path, iso: Path, kernel: Path) {
   print installer size report: $arch
   print_path_size("iso", iso)
   print_path_size("kernel", kernel)
-  print_path_size("target rootfs", fp"{work}/rootfs-target")
   print_path_size("installer rootfs", fp"{work}/rootfs-installer")
   print_path_size("tools rootfs", fp"{work}/rootfs-tools")
-  print_path_size("target root payload", fp"{work}/target-root.tar.gz")
   print_path_size("installer root image", fp"{work}/installer-root.ext4")
-  print_package_sizes("target rootfs", fp"{work}/rootfs-target")
   print_package_sizes("installer rootfs", fp"{work}/rootfs-installer")
 }
 

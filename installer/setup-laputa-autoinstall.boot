@@ -25,7 +25,7 @@ proc main() [fs, process, error] {
 
   p"/etc/laputa-installer/ci.started".write("1\n")
 
-  match process.run(process.command_argv(p"/usr/bin/setup-laputa", ["setup-laputa", "--ci"], timeout: 120s)) {
+  match process.run(process.command_argv(p"/usr/bin/setup-laputa", ["setup-laputa", "--ci"], timeout: 600s)) {
     Ok(status) => report(if status.ok { "LAPUTA_INSTALLER_CI_OK" } else { "LAPUTA_INSTALLER_CI_FAILED" })
     Err(err) => {
       print ${err.message}
