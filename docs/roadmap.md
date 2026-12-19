@@ -13,6 +13,22 @@ closures, reuse unchanged content-addressed artifacts, and keep full lifecycle
 proofs as a separate, slower gate. Laputa is a canary for XSH, Crabc and
 Asterinas candidates.
 
+**Owner amendment, 2026-12-19: Laputa Workstation installation and QA.** The
+2026-12-17 direction stands, with one narrow exception: installation,
+canonical-generation integration and QA speed are in scope now. The goal is
+one content-addressed generation that the installer deploys, the fast test
+guest boots, and the installed system runs. Concretely: the installer installs
+the canonical Tinyland profile; the ISO boots through UEFI firmware without
+QEMU kernel injection; and the harness runs most checks on a cached installed
+disk with disposable overlays, asserting over structured serial events and
+Tinyland IPC, with screenshots kept as failure evidence only. A full
+ISO-to-desktop install runs only for installer changes. Measure warm-path
+times on threadripper before adopting any budget as a gate. Omarchy
+(omacom/omarchy, omarchy-iso; MIT) is a design and test-scenario reference,
+not a code dependency: Hyprland, Quickshell, systemd and pacman stay out.
+Omarchy-derived desktop UX stays behind stabilization. Real hardware stays out
+of scope until the full QEMU installation contract passes.
+
 **Owner priority, 2026-12-16: integrated strategic workload.** Reuse R10 and existing native guest gates to qualify one isolated Laputa lifecycle with Forge-built, Crabc-linked XSH on Asterinas. Pin and prove exact component artifacts, no backend fallback, equivalent workload behavior, and rebuild/stage/confirm/rollback; measure cold and warm development-loop costs through Buildlib/Kache separately. Keep independent component checks and existing production approvals. This is an integration milestone, not a new OS feature campaign.
 
 - active: LAP-51 desktop, Tracks C, D and F; Venus needs dma-buf and recovery qualification.
