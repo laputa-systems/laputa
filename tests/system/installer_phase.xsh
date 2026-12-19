@@ -34,6 +34,11 @@ test test_console_noise_and_unknown_phases_are_not_reports [error] {
     Ok(_) => fail "an unknown phase must not parse"
     Err(_) => {}
   }
+
+  match phase.phase_parse("LAPUTA_INSTALL_PHASE {\"phase\":\"image\",\"status\":\"maybe\",\"ms\":1,\"bytes\":0,\"sha256\":\"\",\"expected\":\"\"}") {
+    Ok(_) => fail "an unknown status must not parse"
+    Err(_) => {}
+  }
 }
 
 test test_payload_manifest_round_trips_and_checks_its_format [fs, error] { |ctx|

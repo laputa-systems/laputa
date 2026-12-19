@@ -112,6 +112,10 @@ export pure phase_parse(line: Str) -> Result[PhaseReport, Error] {
   let body = json.decode(line.byte_slice(at + phase_marker.byte_len()).trim())?.require(Record)?
   let status: Str = body.get("status")?.require()?
 
+  guard status == phase_status_name(.Passed) or status == phase_status_name(.Failed) else {
+    return Err(error.failure(f"unknown install phase status {status}"))
+  }
+
   let reported = PhaseReport(
     phase: phase_from_name(body.get("phase")?.require()?)?,
     ok: status == phase_status_name(.Passed),

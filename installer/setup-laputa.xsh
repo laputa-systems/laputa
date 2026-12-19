@@ -229,17 +229,9 @@ proc copy_image(medium: Path, root: Path, length: Int) {
   }
 }
 
-# Write the partition table, then deploy the generation. The medium hash and the ESP format run beside the image write.
-proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest, medium: Path) {
-  let started = time.monotonic()?
-  let medium_hash = spawn process.command_argv(
-    p"/bin/xsh",
-    ["xsh", "/usr/lib/laputa-installer/verify-medium.xsh", "--", medium, f"{manifest.image_bytes}", manifest.image_sha256],
-    p"/",
-  )?
-
+# Put the generation on the freshly partitioned disk: the image, the ESP, the grown filesystem and its receipt. The ESP format runs beside the image write.
+proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path) {
   let partition_started = time.monotonic()?
-  let parts = wipe_and_partition(disk, ci, manifest.image_bytes)?
   wait_for(parts.esp)
   wait_for(parts.swap)
   wait_for(parts.root)
@@ -251,11 +243,14 @@ proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest,
   let esp_format = spawn process.command_argv(p"/usr/bin/mkfs.vfat", ["mkfs.vfat", "-n", "LAPUTA_ESP", parts.esp], p"/", {})?
 
   let image_started = time.monotonic()?
-  copy_image(medium, parts.root, manifest.image_bytes)?
-  linux.blockdev_flush(parts.root)
-  phase.phase_emit(.Image, .Passed, elapsed_ms(image_started)?, {bytes: manifest.image_bytes, sha256: "", expected: ""})
+  let copied = try {
+    copy_image(medium, parts.root, manifest.image_bytes)?
+    linux.blockdev_flush(parts.root)
+  }
 
   let esp_status = wait esp_format?
+  copied?
+  phase.phase_emit(.Image, .Passed, elapsed_ms(image_started)?, {bytes: manifest.image_bytes, sha256: "", expected: ""})
 
   guard esp_status.ok else {
     return Err(InstallerError.Failed(kind: "esp-format", message: "mkfs.vfat failed"))
@@ -272,23 +267,49 @@ proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest,
   let receipt_started = time.monotonic()?
   let receipt = verify_installed_receipt(parts.root, manifest)?
   phase.phase_emit(.Receipt, .Passed, elapsed_ms(receipt_started)?, {bytes: 0, sha256: receipt, expected: manifest.receipt_sha256})
+}
 
+# Invalidate both GPT headers, the primary at LBA 1 and the backup at the last LBA, so a failed install is never mistaken for a finished one. A failure to do so is reported, since the disk then still parses as partitioned.
+proc discard_partition_table(disk: Path) {
+  let sectors = fp"/sys/block/{disk.name}/size".read_text()?.trim() as Int
+  let discarded = try {
+    let _ = bytes.zero_at(disk, SECTOR_BYTES, SECTOR_BYTES)?
+    let _ = bytes.zero_at(disk, (sectors - 1) * SECTOR_BYTES, SECTOR_BYTES)?
+  }
+
+  match discarded {
+    Ok(_) => {}
+    Err(problem) => phase.phase_report_failure(f"setup-laputa: could not invalidate the partition table of {disk}: {problem.message}")
+  }
+}
+
+# Partition the disk, deploy the generation, and wait for the medium hash that ran beside it. Once the partition table is written, any failure invalidates it. The medium hash child is always waited for, so no child outlives a failure.
+proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest, medium: Path) {
+  let started = time.monotonic()?
+  let parts = wipe_and_partition(disk, ci, manifest.image_bytes)?
+  let medium_hash = spawn process.command_argv(
+    p"/bin/xsh",
+    ["xsh", "/usr/lib/laputa-installer/verify-medium.xsh", "--", medium, f"{manifest.image_bytes}", manifest.image_sha256],
+    p"/",
+  )?
+
+  let written = try { write_generation(disk, parts, manifest, medium)? }
   let medium_status = wait medium_hash?
 
+  match written {
+    Ok(_) => {}
+    Err(problem) => {
+      discard_partition_table(disk)
+      return Err(problem)
+    }
+  }
+
   guard medium_status.ok else {
+    discard_partition_table(disk)
     return Err(InstallerError.Failed(kind: "medium-mismatch", message: "the install medium does not match its manifest"))
   }
 
   phase.phase_emit(.Complete, .Passed, elapsed_ms(started)?, {bytes: manifest.image_bytes, sha256: manifest.image_sha256, expected: manifest.image_sha256})
-}
-
-# Invalidate the primary GPT header so a failed install is never mistaken for a finished one.
-proc discard_partition_table(disk: Path) {
-  let discarded = try { bytes.zero_at(disk, SECTOR_BYTES, SECTOR_BYTES)? }
-
-  match discarded {
-    Ok(_) | Err(_) => {}
-  }
 }
 
 proc install_to_disk(disk: Path, ci: Bool) {
@@ -297,15 +318,8 @@ proc install_to_disk(disk: Path, ci: Bool) {
   let manifest = payload.payload_read(fp"{PAYLOAD_DIR}/payload.json")?
   let medium = disk_selection.partition_device(p"/sys/block", payload.payload_image_partuuid())?
   phase.phase_write_line(f"Installing Laputa {manifest.profile} to {disk}")
-  let outcome = try { install_generation(disk, ci, manifest, medium)? }
-
-  match outcome {
-    Ok(_) => phase.phase_write_line("Laputa install complete. Remove installer media before booting the target disk.")
-    Err(problem) => {
-      discard_partition_table(disk)
-      return Err(problem)
-    }
-  }
+  install_generation(disk, ci, manifest, medium)?
+  phase.phase_write_line("Laputa install complete. Remove installer media before booting the target disk.")
 }
 
 proc run_installer(argv: List[Str]) {
