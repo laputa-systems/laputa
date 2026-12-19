@@ -331,10 +331,7 @@ export proc installed_file_elf_dependency_failures(
 
 ## Returns installed owners for the direct dependencies of one ELF file.
 export proc installed_elf_providers(root: Path, rel_path: Path, providers: Map[Str]) [fs, error] -> Result[Map[Str], Error] {
-  var allowed: Map[Bool] = {}
-  for owner in providers.values() {
-    allowed[owner] = true
-  }
+  var allowed: Map[Bool] = {owner: true for owner in providers.values()}
   var owners: Map[Str] = {}
   let target = library_target(root, rel_path)?
   return owners when target.path == ""
