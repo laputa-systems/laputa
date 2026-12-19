@@ -234,8 +234,8 @@ proc main(...argv: List[Str]) [fs, process, env, time, error] {
   defer vm.stop(guest)
   let watch_started = time.monotonic()?
   let failures = ["LAPUTA_INSTALLER_CI_FAILED", "Kernel panic", "not syncing", "Attempted to kill init"]
-  match vm.watch(guest, "LAPUTA_INSTALLER_CI_OK", failures, watch_started, watch_started + timeout_seconds * 1000000000) {
-    Ok(_) => {}
+  let seen = match vm.watch(guest, "LAPUTA_INSTALLER_CI_OK", failures, watch_started, watch_started + timeout_seconds * 1000000000) {
+    Ok(seen) => seen
     Err(vm.VmError.GuestFailed {marker}) => {
       print_failure_logs(installer_log, installer_qemu_log)
       print f"failure marker: {marker}"
@@ -254,7 +254,9 @@ proc main(...argv: List[Str]) [fs, process, env, time, error] {
       return Err(problem)
     }
   }
-  time.sleep(2s)
+  if seen.exited == null {
+    let _ = vm.wait_exit(guest, time.monotonic()? + 2000000000)
+  }
   if qemu.qemu_reports_failure(vm.qemu_log_text(installer_log, installer_qemu_log)?, ["Kernel panic", "not syncing", "Attempted to kill init"]) {
     print_failure_logs(installer_log, installer_qemu_log)
     return Err(InstallerQemuTestError.Failed(kind: "qemu", message: f"LAPUTA_INSTALLER_CI_OK was followed by a kernel panic"))
