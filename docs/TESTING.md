@@ -70,7 +70,9 @@ job also restores the newest cargo target directory (`.out/xsh-target`, which
 links to a directory named by the XSH source tree) of any earlier key and moves it
 into the current one, so cargo reuses its compiled dependencies instead of
 starting from nothing. Measured on hosted runners: a clean run takes about 20
-minutes, a run whose caches hit about 3 minutes; a job
+minutes, a run whose caches hit about 3 minutes, a run that changes a build
+command about 6 minutes and one that moves the XSH pin to a neighbouring commit
+about 7 minutes; a job
 must succeed for either cache to be saved, and each pull request saves its own
 until it merges.
 
