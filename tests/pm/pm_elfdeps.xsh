@@ -139,7 +139,7 @@ test test_elfdeps_resolves_loader_filenames_and_runpath [fs, process, env, error
     let program_count = bytes.unpack_le(image, 2, offset: 56)?
     for index in range(program_count) {
       let offset = program_offset + index * program_size
-      if bytes.unpack_le(image, 4, offset: offset)? == 2 {
+      if bytes.unpack_le(image, 4, offset:)? == 2 {
         let address = bytes.unpack_le(image, 8, offset: offset + 16)?
         let _ = bytes.write_at(wrong_arch, offset + 16, bytes.pack_le(address + 1, 8)?)?
       }

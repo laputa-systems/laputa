@@ -189,7 +189,7 @@ proc loadable_program_headers(file: Path, class: Str, endian: Str) -> Result[Boo
   var dynamic: List[ElfLoadSegment] = []
   for index in range(phnum) {
     let offset = index * phentsize
-    let kind = bytes.unpack_le(data, 4, offset: offset)?
+    let kind = bytes.unpack_le(data, 4, offset:)?
     if kind == 1 {
       let file_offset = bytes.unpack_le(data, 8, offset: offset + 8)?
       let file_size = bytes.unpack_le(data, 8, offset: offset + 32)?
