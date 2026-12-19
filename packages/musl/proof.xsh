@@ -1,5 +1,5 @@
 use archive
-use pm.sources as sources
+use pm.sources
 use pm.target as pm_target
 use pm.types
 
