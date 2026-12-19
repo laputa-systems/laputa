@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 123
+Next: 127
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -67,6 +67,34 @@ and its remaining limits.
 - **Fix with:** architect
 - **Effort:** M
 - **Design:** [Draft RFC](docs/rfc/LAP-112-signing-migration.md)
+
+### LAP-123 · P2 · Installer deploys a separately planned tarball, not the canonical generation
+
+- **Area:** Installer
+- **Where:** `installer/package_roots_host.xsh:10,136,141`, `seed/world.xsh:263-302`, `build-installer-image.xsh`, `installer/setup-laputa.xsh:364,454,493`, `system/container_build.xsh:229,274`, `system/image.xsh:57,223`
+- **Problem:** The installer and the profile build two different systems. The installer plans its roots against the mirror, deletes the generation receipt (`drop_generation_receipt`), packs the root as a gzip tar, extracts it at install time and writes hostname, fstab, passwd and interfaces afterwards. The profile composes a generation with `pm_generation.compose` and writes it as an ext4 image with its receipt. So the installed system is not the generation the profile proof qualified, and it has no receipt to roll back to. Measured on threadripper (busy host, 2026-12-19): `archive.create` of a 338 MB root takes 11.8 s and `mkfs.ext4.xsh -d` populate about 35 s, while writing a composed image to a GPT disk takes 0.3 s.
+- **Recommendation:** Make the profile build's composed `rootfs.ext4` and generation receipt the installer payload. `setup-laputa.xsh` writes that image to the root partition and grows it, and the configuration comes from the profile overlay. Delete the tar path, `drop_generation_receipt` and the parts of `write_target_config` the overlay covers. Overlap partitioning, ESP write and image write, hash the medium in the background before reboot, move non-essential setup to first boot, and print one `LAPUTA_INSTALL_PHASE {json}` line per phase. Growing ext4 needs `resize2fs`, which the retained e2fsprogs recipe does not package yet.
+- **Fix with:** delete
+- **Effort:** L
+
+### LAP-124 · P2 · Installer ISO and profile disk cannot boot from UEFI firmware
+
+- **Area:** Installer
+- **Where:** `build-installer-image.xsh` (`write_iso9660` :435, `write_iso_hybrid_gpt` :179), `system/image.xsh:223`, `packages/linux/files/config/x86_64/base-x86_64.fragment:433-434,466-468`, `system/qemu.xsh:218`
+- **Problem:** Every QEMU proof injects the kernel with `-kernel` and `-append`, so the firmware boot path is unproven. The installer ISO has no ESP or EFI boot entry, and the profile `disk.img` has no ESP. The kernel's built-in command line (`CONFIG_CMDLINE`) selects `root=PARTLABEL=LAPUTA_ROOT`, which is the installed root, not the ISO root `LAPUTA_INSTALLER_ROOT`, and it lacks the `XSH_LINUX_REAL=1 XSH_UNIX_REAL=1` environment the harness command lines pass. A scout boot on 2026-12-19 showed the rest works: OVMF loading the kernel from a FAT ESP as `EFI/BOOT/BOOTX64.EFI`, with no `-kernel`, reached userspace on a GPT root disk.
+- **Recommendation:** Give `write_disk` an optional ESP holding the kernel as `EFI/BOOT/BOOTX64.EFI`, and give the ISO's hybrid GPT an ESP. Firmware fallback boot passes no load options, so choose how the installer kernel finds its root (a second built-in command line, a loader that passes LoadOptions, or a UKI-style bundle), measure the choice and record it in `docs/INSTALLER.md`. Add the missing environment to the built-in command line. x86-64 first.
+- **Fix with:** architect
+- **Effort:** M
+
+### LAP-125 · P2 · QEMU proofs build and install from scratch on every run
+
+- **Area:** System
+- **Where:** `installer-qemu-test.xsh:449`, `system/qemu.xsh:218,230,551,693`, `guest/qemu-maintained-health.xsh:100-148`, `bench/anchors.tsv`, `docs/QEMU.md:796`
+- **Problem:** `installer-qemu-test` rebuilds the ISO and runs a full install every time (75 s recorded, excluding the world build), and the graphical proof checks screenshots in `run_test`. Nothing caches an installed disk, so every check pays install and image build time. The owner direction of 2026-12-19 puts most checks on a cached installed disk with overlays. Measured on threadripper (busy host): a qcow2 overlay is created in 15-84 ms and showed no boot cost over raw `snapshot=on`; UEFI adds about 2-5 s to the first guest marker. Recorded: profile ready in 23.6 s.
+- **Recommendation:** Add a fast harness beside `system/qemu.xsh` that installs a base disk once per generation key, promotes it after a clean shutdown, and runs each scenario on its own qcow2 overlay with a copied OVMF vars file. Assert on serial JSON markers in the `LAPUTA_BOOT_MARKER` style, xinit status JSON and QMP `query-blockstats`, and take screenshots only on failure. Add a make target, measure warm times before setting gates, and keep the full ISO-to-desktop install for installer changes.
+- **Fix with:** none
+- **Effort:** L
+- **Blocked by:** LAP-82
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
@@ -247,6 +275,16 @@ and its remaining limits.
 - **Recommendation:** Give the three rules `input/` paths, as the `dri/` rules have, and assert the node group in the Ghostty guest proof.
 - **Fix with:** none
 - **Effort:** S
+
+### LAP-126 · P3 · Installer QA covers only the happy path
+
+- **Area:** Installer
+- **Where:** `installer-qemu-test.xsh`, `system/qemu.xsh`; reference scenarios in omacom/omarchy-iso `test/integration.d/` (corrupt-image, boot, factory-reset, snapshot, try, slow-medium) and `test/upgrade-test` at 06a3ed48
+- **Problem:** The installer proof checks one successful install and an SSH smoke. Nothing tests a corrupted medium, a second boot, generation upgrade and rollback, or recovery through the rescue guest, so those paths can break unnoticed. Omarchy's ISO tests cover each of them with scenarios Laputa can reuse without its mechanisms (systemd, btrfs, xorriso, OCR).
+- **Recommendation:** On the overlay harness, add four scenarios: a flipped byte in the root image must fail medium verification and leave the target disk unchanged (find the offset from `system/image.xsh`, compare with `qemu-img compare`); a second boot reaches ready; activating a new pm generation and rolling back restores the previous receipt; and the rescue guest recovers an unbootable root. Assert on xinit state and serial markers.
+- **Fix with:** none
+- **Effort:** M
+- **Blocked by:** LAP-125
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 

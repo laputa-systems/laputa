@@ -28,6 +28,12 @@ times on threadripper before adopting any budget as a gate. Omarchy
 not a code dependency: Hyprland, Quickshell, systemd and pacman stay out.
 Omarchy-derived desktop UX stays behind stabilization. Real hardware stays out
 of scope until the full QEMU installation contract passes.
+The first slice is LAP-123 (the installer deploys the composed generation),
+LAP-124 (UEFI boot) and LAP-125 (the overlay harness, after LAP-82); LAP-126
+adds failure scenarios. LAP-123 and LAP-124 both change `system/image.xsh`,
+so they land in sequence. Proofs need a world rebuild first: on 2026-12-19, 36
+of the profile's 52 plan nodes were missing from the store at current keys,
+and `.out/mirror` dated from November 14.
 
 **Owner priority, 2026-12-16: integrated strategic workload.** Reuse R10 and existing native guest gates to qualify one isolated Laputa lifecycle with Forge-built, Crabc-linked XSH on Asterinas. Pin and prove exact component artifacts, no backend fallback, equivalent workload behavior, and rebuild/stage/confirm/rollback; measure cold and warm development-loop costs through Buildlib/Kache separately. Keep independent component checks and existing production approvals. This is an integration milestone, not a new OS feature campaign.
 
