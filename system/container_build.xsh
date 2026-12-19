@@ -265,8 +265,11 @@ proc container_system_key(build_plan: Path, generation_manifest: Path, profile: 
     return Err(ContainerBuildError.Failed("saved plan or generation manifest has an invalid system identity"))
   }
 
+  let laputa_fs = fp"{container_repo_root()}/packages/laputa-fs/files"
+  let esp_tools = f"mkfs.vfat\t{hash.sha256(fp"{laputa_fs}/mkfs.vfat.xsh")?.hex()}\nfat-put\t{hash.sha256(fp"{laputa_fs}/fat-put.xsh")?.hex()}\n"
+
   bytes.from_text(
-    f"laputa-qemu-system-1\ngeneration\t{generation_sha256}\nkernel\t{kernel_key}\nimage-format-epoch\t2\n",
+    f"laputa-qemu-system-1\ngeneration\t{generation_sha256}\nkernel\t{kernel_key}\nimage-format-epoch\t2\n{esp_tools}",
   )
     .sha256()
     .hex()
