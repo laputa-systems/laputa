@@ -15,10 +15,23 @@ test test_ci_target_installed_skips_non_partition_sysfs_entries [fs, error] { |c
 """,
   )
   fp"{block}/vda1/uevent".write(
-    """PARTUUID=33333333-3333-3333-3333-333333333333
+    """PARTNAME=LAPUTA_ROOT_INCOMPLETE
+PARTUUID=44444444-4444-4444-4444-444444444444
 """,
   )
 
-  assert disk_selection.ci_target_installed(root, [p"/dev/vda"], "33333333-3333-3333-3333-333333333333")? == true
-  assert disk_selection.ci_target_installed(root, [p"/dev/vda"], "44444444-4444-4444-4444-444444444444")? == false
+  assert disk_selection.ci_target_installed(root, [p"/dev/vda"])? == false
+
+  fp"{block}/vda1/uevent".write(
+    """X=PARTNAME=LAPUTA_ROOT
+""",
+  )
+  assert disk_selection.ci_target_installed(root, [p"/dev/vda"])? == false
+
+  fp"{block}/vda1/uevent".write(
+    """PARTNAME=LAPUTA_ROOT
+PARTUUID=33333333-3333-3333-3333-333333333333
+""",
+  )
+  assert disk_selection.ci_target_installed(root, [p"/dev/vda"])? == true
 }

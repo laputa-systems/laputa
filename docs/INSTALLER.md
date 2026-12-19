@@ -19,8 +19,9 @@ laputa-fs laputa-net e2fsprogs`). The profile build needs no mirror.
   `EFI/BOOT/BOOTX64.EFI` from an ESP, with no `-kernel` or `-append`. The
   ISO's hybrid GPT carries the installer ESP (`LAPUTA_INSTALLER_ESP`), and
   `write_disk` gives the profile's `disk.img` an ESP (`LAPUTA_ESP`) after
-  its root. The installer copies the installed loader to the target's ESP.
-  aarch64 still boots its kernel directly with `-kernel`/`-append`.
+  its root. On x86_64 the installer bundles the target's loader at install
+  time and writes it to the target's ESP; on aarch64 it copies the bare
+  kernel. aarch64 still boots its kernel directly with `-kernel`/`-append`.
 - UEFI fallback boot passes no `LoadOptions`, so the loader on each ESP is a
   bundle: the owned `laputa-efi-stub` package's `stubx64.efi` (about 3.5 KB of
   C) with the profile's kernel and a command line appended as `.linux` and
@@ -29,12 +30,17 @@ laputa-fs laputa-net e2fsprogs`). The profile build needs no mirror.
 - The kernel's built-in command line names `root=PARTLABEL=LAPUTA_ROOT`, the
   installed target's root, and sets `XSH_LINUX_REAL=1 XSH_UNIX_REAL=1`. On
   x86_64 a loader's arguments append to it, and the last `root=` wins. The
-  installed-disk and `disk.img` bundles carry an empty `.cmdline`, so the
-  built-in line alone selects their root. The ISO bundle carries the installer
-  command line (`payload_installer_kernel_cmdline` in `installer/payload.xsh`),
-  whose `root=PARTUUID=` names the ISO's embedded installer root. The
-  installer root's label is `LAPUTA_INSTALLER_ROOT`, so the built-in line
-  alone never boots the media.
+  `disk.img` bundle carries the fixed image root identity
+  `root=PARTUUID=<image_root_partuuid()>` (`system/image.xsh`), so it selects
+  its own root beside an installed disk. Each installed x86_64 disk gets a fresh
+  random version-4 root `PARTUUID` from the target's
+  `/proc/sys/kernel/random/uuid`, and its loader is bundled at install time with
+  `root=PARTUUID=<that PARTUUID>`. The ISO bundle carries the installer command
+  line (`payload_installer_kernel_cmdline` in `installer/payload.xsh`), whose
+  `root=PARTUUID=` names the ISO's embedded installer root. The installer
+  root's label is `LAPUTA_INSTALLER_ROOT`, so the built-in line alone never
+  boots the media. aarch64 has no EFI stub: its installed loader stays the bare
+  kernel and the built-in `PARTLABEL=LAPUTA_ROOT` line still selects the root.
 - The VM host adds kernel words through SMBIOS type 11 OEM strings. The stub
   appends the words of each string that starts with `laputa.cmdline-extra=`.
   `system/qemu.xsh` passes the profile proof flag and boot selection this
@@ -66,11 +72,12 @@ fallback-booted kernel its command line were compared:
 | A loader that reads the kernel and a command line file from the ESP and passes `LoadOptions` | `fat-put` writes one file. The loader needs device paths, file I/O, and two ESP files kept in step. | Rejected |
 | A UKI-style bundle: a stub with the kernel and command line as PE sections | One file per ESP, so `fat-put` stays single-file. The command line is fixed when the image is built, beside the image it names. The stub is owned C built with the packaged `llvm-toolchain`. | Chosen |
 
-The installed disk could boot the plain kernel as `BOOTX64.EFI`, because the
-built-in line already names `LAPUTA_ROOT`. It uses an empty-`.cmdline` bundle
-instead, so SMBIOS extras reach it and the profile proof can gate on
-`/proc/cmdline`. systemd-stub was not considered: it is an external
-dependency many times the size of the stub.
+The installed disk uses a bundle whose `.cmdline` names that disk's fresh root
+`PARTUUID`, bundled at install time; it also lets SMBIOS extras reach the
+kernel and the profile proof gate on `/proc/cmdline`. On aarch64 there is no
+stub, so the installed loader remains the bare kernel and the built-in
+`PARTLABEL=LAPUTA_ROOT` line selects the root. systemd-stub was not considered:
+it is an external dependency many times the size of the stub.
 
 Measured on 2026-12-19 on the shared x86_64 host (24 CPUs, heavily loaded),
 inside an 8-CPU slot:
@@ -133,9 +140,12 @@ manual harness is aarch64-only and receives `MIRROR_URL` as
   hash (`verify-medium.xsh`), and the autoinstall and static-network boot hooks.
   Disk discovery, swap metadata, and IPv4 setup are native XSH; there are no
   installer C helpers. `/etc/laputa-installer/ci` enables the CI hook.
-  `build-installer-image.xsh` installs these files into the installer root and
-  adds a serial `xshi` respawn entry to `/etc/inittab`. The installer programs
-  live in `/usr/lib/laputa-installer` behind a `/usr/bin/setup-laputa` wrapper.
+  `build-installer-image.xsh` installs these files into the installer root,
+  ships `system/efi.xsh` and its `system/image.xsh` import under
+  `/usr/lib/laputa-installer/system` with `XSH_MODULE_PATH` naming that
+  directory, and adds a serial `xshi` respawn entry to `/etc/inittab`. The
+  installer programs live in `/usr/lib/laputa-installer` behind a
+  `/usr/bin/setup-laputa` wrapper.
 - `laputa-fs` provides `mkfs.vfat`, `mkfs.ext4`, and `fsck.ext4`
   (`packages/laputa-fs/files/`). `mkfs.vfat` writes the tiny FAT16 ESP.
   `mkfs.ext4` is XSH, supports only the installer profile, and writes a
@@ -158,8 +168,10 @@ tools root is `xsh laputa-fs`. Installer files are overlaid after composition.
 
 `build-installer-image.xsh` assembles the image from those roots and the
 profile bundle (`target/laputa/PROFILE/current`): sparse files via
-`Path.truncate`, the EFI fallback loaders, the payload manifest, and an installer
-root sized from its contents (override with `LAPUTA_INSTALLER_ROOT_MB`;
+`Path.truncate`, the media's EFI fallback loader, the installer payload files
+(the manifest plus, on x86_64, the EFI stub and kernel to bundle at install
+time, or on aarch64 the bare installed loader), and an installer root sized
+from its contents (override with `LAPUTA_INSTALLER_ROOT_MB`;
 `installer/rootfs_size.xsh` accounts for per-group metadata) formatted through
 `laputa-fs`. It writes the hybrid ISO/GPT with XSH byte APIs: the ISO9660 view
 exposes the selected kernel. The GPT view has the installer ext4 root,
@@ -175,22 +187,28 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
 
 1. Lists disks with `linux.block_devices`, blank disks first.
 2. In CI mode, takes the first disk with no partitions (QEMU's `vda`/`vdb`
-   order is not assumed) and treats the install as complete if the
-   deterministic target root `PARTUUID` already exists
-   (`installer/disk_selection.xsh`). Otherwise it prompts unless `--disk` or
-   `--auto` is given.
-3. Writes a GPT with ESP, swap, and root via `linux.write_partition_table` and
-   runs `linux.mkswap`. The root entry carries a placeholder PARTUUID, so a disk
-   whose install is interrupted never answers to the target root. Then starts
-   hashing the `LAPUTA_PAYLOAD` partition in the background against the
-   manifest.
+   order is not assumed) and treats the install as complete when a partition
+   has the finished root name `PARTNAME=LAPUTA_ROOT` in its uevent
+   (`installer/disk_selection.xsh`), so `LAPUTA_ROOT_INCOMPLETE` does not
+   match. Otherwise it prompts unless `--disk` or `--auto` is given.
+3. Generates a fresh version-4 target root `PARTUUID` from the kernel's
+   `/proc/sys/kernel/random/uuid`, rejecting the placeholder and the image root
+   identity, then writes a GPT with ESP, swap, and root via
+   `linux.write_partition_table` and runs `linux.mkswap`. The root entry carries
+   a placeholder PARTUUID, so a disk whose install is interrupted never answers
+   to the target root. Then starts hashing the `LAPUTA_PAYLOAD` partition in the
+   background against the manifest.
 4. Formats the ESP in the background while it copies the payload image onto the
-   root partition, then installs the fallback EFI loader on the ESP.
+   root partition, then writes the fallback EFI loader on the ESP: on x86_64 it
+   bundles the payload's stub and kernel with `root=PARTUUID=<target PARTUUID>`
+   as `EFI/BOOT/BOOTX64.EFI`; on aarch64 it copies the bare kernel as
+   `EFI/BOOT/BOOTAA64.EFI`.
 5. Grows the written filesystem to its partition with `resize2fs` (a failure is
    an install failure), mounts it read-only, and checks that
    `/var/lib/laputa/generation.json` is the receipt the manifest names.
 6. Waits for the medium hash, which must match, then rewrites the GPT with the
-   target root PARTUUID as its last step and asks for installer removal.
+   same target root PARTUUID it bundled as its last step and asks for installer
+   removal.
 
 The installer writes nothing into the installed root: hostname, accounts,
 inittab, trust state, and fstab are the generation's and its overlay's. Swap
@@ -203,9 +221,9 @@ when it finishes: `phase` (`partition`, `medium`, `esp`, `image`, `grow`,
 `sha256` and `expected` it measured (zero or empty when a phase has none). The
 medium hash and the ESP format overlap the image write, so lines arrive in
 completion order. A failure after the partition table is written zeroes both GPT headers, and the
-target root PARTUUID is written only after every check passed, so the disk is
-never mistaken for an installed target; the console reports it
-when that cannot be done.
+fresh target root PARTUUID (the one bundled into the ESP loader) is written
+only after every check passed, so the disk is never mistaken for an installed
+target; the console reports it when that cannot be done.
 
 CI mode forces an 8M swap partition so the 128M disk fits. Normal mode uses 2x
 detected memory and fails if the disk is too small for the payload image.

@@ -3,6 +3,12 @@
 ## The payload manifest's format name.
 export const payload_format = "laputa-installer-payload-1"
 
+## The x86_64 EFI stub shipped in the installer payload, relative to the payload directory.
+export const payload_efi_stub_path = "esp/stubx64.efi"
+
+## The kernel shipped in the installer payload for the installed x86_64 loader, relative to the payload directory.
+export const payload_efi_kernel_path = "esp/vmlinuz"
+
 ## The GPT partition GUID of the installer's own root filesystem on the media.
 export pure payload_installer_root_partuuid() -> Str {
   "55555555-5555-5555-5555-555555555555"
