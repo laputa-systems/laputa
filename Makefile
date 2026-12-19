@@ -92,8 +92,8 @@ endif
 PNPM_VERSION ?= 12.18.0
 PNPM_ROOT ?= target/pnpm
 
-.PHONY: check lint test test-ci ci-pins ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux verify store-gc clean distclean fetch fetch-seed seed seed-asterinas-shell seed-smoke \
-	need-xsh need-host-xsh host-xsh host-mirror fetch-mirror mirror-crates xsh-test-pull \
+.PHONY: check lint test test-ci test-shard ci-tools ci-pins ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux verify store-gc clean distclean fetch fetch-seed seed seed-asterinas-shell seed-smoke \
+	need-xsh need-host-xsh host-xsh host-xsh-image host-xsh-core host-xsht host-mirror fetch-mirror mirror-crates xsh-test-pull \
 	plan build publish root \
 	asterinas-setup asterinas-preflight asterinas-fetch asterinas-build \
 	asterinas-test asterinas-boot asterinas-clean asterinas-viability asterinas-shell \
@@ -114,60 +114,91 @@ check: need-xsh
 lint: need-xsh
 	$(HOST_XSH_ENV) $(XSHT) lint
 
-test: test-pm test-system test-xinit test-linux
+# The suites of `make test`, each `make test-UNIT`. They are the units `make
+# test-ci SHARD=INDEX/COUNT` divides between CI jobs; ci/timings.json weights
+# them (and tests/system/ci_shards.xsh holds the two lists equal).
+TEST_UNITS := pm system xinit linux
+test: $(addprefix test-,$(TEST_UNITS))
 
 # `make test` on a Linux host with only git, make, Docker, rg and jaq, such as
 # a hosted CI runner: the XSH commit infra/asterinas/inputs.lock pins, the
 # xsh-test image that commit's dev/images.lock publishes, host tools, and the
-# mirror's crates.
-test-ci:
-	@prepared="$$(bash infra/asterinas/prepare-xsh.sh)" && \
+# mirror's crates. With SHARD=INDEX/COUNT it runs one slice of the suites that
+# ci/shards.xsh plans, and records what ran under SHARD_RECORDS.
+CI_PREPARE = prepared="$$(bash infra/asterinas/prepare-xsh.sh)" && \
 	    snapshot="$$(printf '%s\n' "$$prepared" | sed -n 1p)" && test -d "$$snapshot" && \
-	    inputs="$$(printf '%s\n' "$$prepared" | sed -n 2p)" && \
-	    $(MAKE) --no-print-directory XSH_ROOT="$$snapshot" XSH_INPUTS="$$inputs" ci-host-tools && \
-	    $(MAKE) --no-print-directory XSH_ROOT="$$snapshot" MIRROR_BIN_DEPS= test
+	    inputs="$$(printf '%s\n' "$$prepared" | sed -n 2p)"
+CI_SNAPSHOT_MAKE = $(MAKE) --no-print-directory XSH_ROOT="$$snapshot" XSH_INPUTS="$$inputs"
+SHARD ?=
+SHARD_RECORDS ?= .out/ci-shard
+test-ci:
+	@$(CI_PREPARE) && \
+	    $(CI_SNAPSHOT_MAKE) ci-host-tools && \
+	    $(CI_SNAPSHOT_MAKE) MIRROR_BIN_DEPS= $(if $(SHARD),test-shard,test)
 
-# The pinned XSH commit as a GitHub step output, for the host-tool cache keys.
+# The host tools CI_TOOLS names (xsh, xsht, mirror), for the jobs that build
+# them in parallel and cache them for the test jobs.
+ci-tools:
+	@$(CI_PREPARE) && $(CI_SNAPSHOT_MAKE) ci-host-tools
+
+test-shard: need-xsh
+	@test -n "$(SHARD)" || { echo "make test-shard: SHARD=INDEX/COUNT is required" >&2; exit 2; }
+	$(HOST_XSH_ENV) $(XSH) ci/shards.xsh -- run $(SHARD) $(SHARD_RECORDS) $(MAKE) --no-print-directory XSH_ROOT="$(XSH_ROOT_ABS)" MIRROR_BIN_DEPS=
+
+# The cache keys of the host tools as GitHub step outputs, one per product
+# (CI_TOOLS names): the pinned XSH commit, the digest of the build recipe, and
+# for the mirror the digest of its tracked files. ci-host-tools stamps each
+# product with the same digests.
+CI_RECIPE_DIGEST = $$(cat Makefile seed/xsh_seed.xsh | $(SHA256) | cut -d ' ' -f 1)
+CI_MIRROR_DIGEST = $$(git ls-files -s -- $(MIRROR) | $(SHA256) | cut -d ' ' -f 1)
 ci-pins:
 	@commit="$$(sed -n 's/^XSH_COMMIT=//p' infra/asterinas/inputs.lock)"; \
 	    case "$$commit" in \
 	        *[!0-9a-f]*|"") echo "make ci-pins: no XSH_COMMIT in infra/asterinas/inputs.lock" >&2; exit 1 ;; \
 	    esac; \
 	    [ "$$(printf '%s' "$$commit" | wc -c)" -eq 40 ] || { echo "make ci-pins: XSH_COMMIT is not a full commit id" >&2; exit 1; }; \
-	    echo "xsh=$$commit"
+	    key="$(HOST_OS)-$(HOST_ARCH)-$$commit-$(CI_RECIPE_DIGEST)"; \
+	    echo "xsh=host-xsh-v2-$$key"; \
+	    echo "xsht=host-xsht-v2-$$key"; \
+	    echo "mirror=host-mirror-v2-$$key-$(CI_MIRROR_DIGEST)"
 
 # The host tools of test-ci, built only when their inputs changed. Compiling
-# xsh, xshi and xsht (and, after them, the mirror) in the xsh-test image takes
+# xsh and xshi, xsht and (after them) the mirror in the xsh-test image takes
 # about twenty of the twenty-six minutes of a cold run, while a pinned XSH
 # commit changes rarely. Each product records the digest of everything that
 # determines it next to its binaries in .out/host/<arch>/: the snapshot's
 # source tree (XSH_INPUTS), the Makefile and seed constants that hold the build
 # recipe, and for the mirror its tracked files. A matching stamp and present
 # binaries skip the image pull and the build; anything else rebuilds. CI
-# persists these files with a cache keyed by the same inputs.
+# persists these files with one cache per product, keyed by the same inputs,
+# and builds the products in separate jobs (CI_TOOLS=xsh, xsht or mirror).
+CI_TOOLS ?= xsh xsht mirror
 ci-host-tools:
 	@test -n "$(XSH_INPUTS)" || { echo "make ci-host-tools: XSH_INPUTS (prepare-xsh.sh's source digest) is empty" >&2; exit 1; }
 	@dir="$(HOST_TOOLS_DIR)"; \
-	    recipe="$$(cat Makefile seed/xsh_seed.xsh | $(SHA256) | cut -d ' ' -f 1)"; \
-	    xsh_key="$(XSH_INPUTS):$$recipe"; \
-	    mirror_key="$$xsh_key:$$(git ls-files -s -- $(MIRROR) | $(SHA256) | cut -d ' ' -f 1)"; \
-	    current() { stamp="$$1"; key="$$2"; shift 2; [ "$$(cat "$$stamp" 2>/dev/null)" = "$$key" ] || return 1; \
-	        for tool in "$$@"; do [ -x "$$tool" ] || return 1; done; }; \
-	    xsh_stale=1; current "$$dir/xsh.inputs" "$$xsh_key" "$$dir/xsh" "$$dir/xshi" "$$dir/xsht" && xsh_stale=0; \
-	    mirror_stale=1; current "$$dir/laputa-mirror.inputs" "$$mirror_key" "$$dir/laputa-mirror" && mirror_stale=0; \
-	    if [ "$$xsh_stale" = 1 ] || [ "$$mirror_stale" = 1 ]; then \
-	        $(MAKE) --no-print-directory xsh-test-pull || exit 1; \
-	    fi; \
-	    if [ "$$xsh_stale" = 1 ]; then \
-	        rm -f "$$dir/xsh.inputs"; \
-	        $(MAKE) --no-print-directory host-xsh || exit 1; \
-	        printf '%s' "$$xsh_key" > "$$dir/xsh.inputs"; \
-	    else echo "host tools current for $$xsh_key"; fi; \
-	    if [ "$$mirror_stale" = 1 ]; then \
-	        rm -f "$$dir/laputa-mirror.inputs"; \
-	        $(MAKE) --no-print-directory mirror-crates host-mirror || exit 1; \
-	        printf '%s' "$$mirror_key" > "$$dir/laputa-mirror.inputs"; \
-	    else echo "mirror current for $$mirror_key"; fi
+	    xsh_key="$(XSH_INPUTS):$(CI_RECIPE_DIGEST)"; \
+	    mirror_key="$$xsh_key:$(CI_MIRROR_DIGEST)"; \
+	    select() { \
+	        case "$$1" in \
+	            xsh) stamp="$$dir/xsh.inputs"; key="$$xsh_key"; tools="$$dir/xsh $$dir/xshi"; build="host-xsh-core" ;; \
+	            xsht) stamp="$$dir/xsht.inputs"; key="$$xsh_key"; tools="$$dir/xsht"; build="host-xsht" ;; \
+	            mirror) stamp="$$dir/laputa-mirror.inputs"; key="$$mirror_key"; tools="$$dir/laputa-mirror"; build="mirror-crates host-mirror" ;; \
+	            *) echo "make ci-host-tools: unknown tool '$$1' (xsh, xsht or mirror)" >&2; return 1 ;; \
+	        esac; }; \
+	    stale=""; \
+	    for name in $(CI_TOOLS); do \
+	        select "$$name" || exit 1; \
+	        current=1; [ "$$(cat "$$stamp" 2>/dev/null)" = "$$key" ] || current=0; \
+	        for tool in $$tools; do [ -x "$$tool" ] || current=0; done; \
+	        if [ "$$current" = 1 ]; then echo "$$name current for $$key"; else stale="$$stale $$name"; fi; \
+	    done; \
+	    if [ -n "$$stale" ]; then $(MAKE) --no-print-directory xsh-test-pull || exit 1; fi; \
+	    for name in $$stale; do \
+	        select "$$name"; \
+	        rm -f "$$stamp"; \
+	        $(MAKE) --no-print-directory $$build || exit 1; \
+	        printf '%s' "$$key" > "$$stamp"; \
+	    done
 
 test-components-integration:
 	$(MAKE) test
@@ -288,7 +319,12 @@ HOST_CARGO_BUILD = $(HOST_DOCKER_RUN) --network none \
 	--env CARGO_PROFILE_RELEASE_INCREMENTAL=true \
 	--env "$(HOST_RUSTFLAGS_VAR)=$(MUSL_RUSTFLAGS)"
 
-host-xsh:
+# `host-xsh` is its three steps in order: the image and crates, then xsh and
+# xshi, then xsht. CI builds the last two in separate jobs.
+host-xsh: host-xsh-core host-xsht
+	@echo "host tools $(HOST_TOOLS_DIR)"
+
+host-xsh-image:
 	@case "$(HOST_OS)/$(HOST_ARCH)" in Linux/aarch64|Linux/x86_64|Darwin/aarch64) ;; \
 	    *) echo "make host-xsh: unsupported host $(HOST_OS)/$(HOST_ARCH)" >&2; exit 1 ;; esac
 	@test -f "$(XSH_ROOT_ABS)/Dockerfile.test" -a -f "$(XSH_ROOT_ABS)/Cargo.lock" -a -f "$(XSH_ROOT_ABS)/.cargo/config.toml" || \
@@ -305,21 +341,26 @@ host-xsh:
 	            $(XSH_TEST_IMAGE) cargo fetch --locked && \
 	        printf '%s' "$$lock" > "$(CARGO_REGISTRY_STAMP)"; \
 	    fi
+
+host-xsh-core: host-xsh-image
 	$(HOST_CARGO_BUILD) \
 	    --mount type=bind,src=$(XSH_ROOT_ABS),dst=/work,readonly \
 	    --mount type=bind,src=$(XSH_CARGO_TARGET),dst=/target \
 	    $(XSH_TEST_IMAGE) cargo build --locked --offline --release -j $(CARGO_JOBS) --target $(HOST_TRIPLE) \
 	    -p xsh -p xshi --no-default-features --features "$(XSH_SEED_FEATURES)" --bin xsh --bin xshi
+	@for tool in xsh xshi; do \
+	    cp "$(XSH_CARGO_TARGET)/$(HOST_TRIPLE)/release/$$tool" "$(HOST_TOOLS_DIR)/$$tool.tmp" && \
+	    chmod 755 "$(HOST_TOOLS_DIR)/$$tool.tmp" && mv -f "$(HOST_TOOLS_DIR)/$$tool.tmp" "$(HOST_TOOLS_DIR)/$$tool" || exit 1; \
+	done
+
+host-xsht: host-xsh-image
 	$(HOST_CARGO_BUILD) \
 	    --mount type=bind,src=$(XSH_ROOT_ABS),dst=/work,readonly \
 	    --mount type=bind,src=$(XSH_CARGO_TARGET),dst=/target \
 	    $(XSH_TEST_IMAGE) cargo build --locked --offline --release -j $(CARGO_JOBS) --target $(HOST_TRIPLE) \
 	    -p xsht --no-default-features --features $(XSH_SEED_TEST_TOOL_FEATURES) --bin xsht
-	@for tool in xsh xshi xsht; do \
-	    cp "$(XSH_CARGO_TARGET)/$(HOST_TRIPLE)/release/$$tool" "$(HOST_TOOLS_DIR)/$$tool.tmp" && \
-	    chmod 755 "$(HOST_TOOLS_DIR)/$$tool.tmp" && mv -f "$(HOST_TOOLS_DIR)/$$tool.tmp" "$(HOST_TOOLS_DIR)/$$tool" || exit 1; \
-	done
-	@echo "host tools $(HOST_TOOLS_DIR)"
+	@cp "$(XSH_CARGO_TARGET)/$(HOST_TRIPLE)/release/xsht" "$(HOST_TOOLS_DIR)/xsht.tmp" && \
+	    chmod 755 "$(HOST_TOOLS_DIR)/xsht.tmp" && mv -f "$(HOST_TOOLS_DIR)/xsht.tmp" "$(HOST_TOOLS_DIR)/xsht"
 
 # The published xsh-test image XSH_ROOT's dev/images.lock names, tagged as the
 # image `make host-xsh` would build, when its Dockerfile.test digest matches.
