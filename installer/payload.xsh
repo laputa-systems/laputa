@@ -8,6 +8,14 @@ export pure payload_installer_root_partuuid() -> Str {
   "55555555-5555-5555-5555-555555555555"
 }
 
+## The kernel command line that boots the installer root, with the console on the serial UART QEMU's machine model provides and the screen.
+export pure payload_installer_kernel_cmdline(arch: Str) -> Str {
+  let console = if arch == "x86_64" { "console=ttyS0 console=tty0" } else { "console=ttyAMA0 console=tty0" }
+  let video = if arch == "x86_64" { "vga=normal " } else { "" }
+  let loglevel = if arch == "x86_64" { "7" } else { "4" }
+  f"root=PARTUUID={payload_installer_root_partuuid()} rootfstype=ext4 rootwait rootdelay=2 rw {console} {video}loglevel={loglevel} devtmpfs.mount=1 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1"
+}
+
 ## The GPT partition GUID of the raw generation image on the media.
 export pure payload_image_partuuid() -> Str {
   "66666666-6666-6666-6666-666666666666"

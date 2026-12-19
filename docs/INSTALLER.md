@@ -15,21 +15,35 @@ laputa-fs laputa-net e2fsprogs`). The profile build needs no mirror.
 
 ## Boot model
 
-- The image carries an ESP with `EFI/BOOT/BOOTAA64.EFI` or `BOOTX64.EFI`, but
-  the harness boots the packaged kernel directly with `-kernel`/`-append`. UEFI
-  fallback boot does not provide kernel `LoadOptions`, so standalone media boot
-  needs a tiny EFI loader that passes them, a real bootloader, or a kernel
-  default command line. There is no bootloader yet.
-- The harness selects the installer root and the installed target by
-  deterministic `PARTUUID=` (the installer root's is the ISO's embedded GPT
-  root partition). Native `xinit` is `/init`; there is no early userspace shim.
+- Every x86_64 boot the proof runs is a firmware boot: OVMF loads
+  `EFI/BOOT/BOOTX64.EFI` from an ESP, with no `-kernel` or `-append`. The
+  ISO's hybrid GPT carries the installer ESP (`LAPUTA_INSTALLER_ESP`), and
+  `write_disk` gives the profile's `disk.img` an ESP (`LAPUTA_ESP`) after
+  its root. The installer copies the installed loader to the target's ESP.
+  aarch64 still boots its kernel directly with `-kernel`/`-append`.
+- UEFI fallback boot passes no `LoadOptions`, so the loader on each ESP is a
+  bundle: the owned `laputa-efi-stub` package's `stubx64.efi` (about 3.5 KB of
+  C) with the profile's kernel and a command line appended as `.linux` and
+  `.cmdline` PE sections (`system/efi.xsh`). The stub loads the `.linux`
+  image from memory and starts it with `.cmdline` as its `LoadOptions`.
+- The kernel's built-in command line names `root=PARTLABEL=LAPUTA_ROOT`, the
+  installed target's root, and sets `XSH_LINUX_REAL=1 XSH_UNIX_REAL=1`. On
+  x86_64 a loader's arguments append to it, and the last `root=` wins. The
+  installed-disk and `disk.img` bundles carry an empty `.cmdline`, so the
+  built-in line alone selects their root. The ISO bundle carries the installer
+  command line (`payload_installer_kernel_cmdline` in `installer/payload.xsh`),
+  whose `root=PARTUUID=` names the ISO's embedded installer root. The
+  installer root's label is `LAPUTA_INSTALLER_ROOT`, so the built-in line
+  alone never boots the media.
+- The VM host adds kernel words through SMBIOS type 11 OEM strings. The stub
+  appends the words of each string that starts with `laputa.cmdline-extra=`.
+  `system/qemu.xsh` passes the profile proof flag and boot selection this
+  way (`-smbios type=11,value=laputa.cmdline-extra=...`), so firmware boots
+  keep the proofs that gate on `/proc/cmdline`.
+- Native `xinit` is `/init`; there is no early userspace shim.
 - Root boot without an initramfs needs the kernel's built-in default cpio to
   seed `/dev/console`, `/dev/null`, and `/dev/root`. It is a kernel build
   input, not a QEMU `-initrd`.
-- Both kernels carry a built-in command line naming
-  `root=PARTLABEL=LAPUTA_ROOT`, the installed target's root. A bootloader's
-  arguments append to it on x86_64 and replace it on aarch64. The installer
-  root is `LAPUTA_INSTALLER_ROOT`, so the built-in line does not boot the media.
 - The installer boots the profile's own kernel (`vmlinuz` of the profile bundle);
   `LAPUTA_INSTALLER_KERNEL_SOURCE` overrides only the booted kernel file.
 - The installed system is the profile's generation: its contents come only from
@@ -38,6 +52,40 @@ laputa-fs laputa-net e2fsprogs`). The profile build needs no mirror.
   filesystem is receipt-identical, not byte-identical, to `rootfs.ext4`:
   `resize2fs` rewrites its metadata when it grows the image. Only the image
   builder runs on the host's XSH (`XSH_HOST`).
+
+## Firmware boot decision
+
+UEFI fallback boot runs `EFI/BOOT/BOOTX64.EFI` with no `LoadOptions`. The
+installer media and the installed disk boot the same kernel but need different
+roots, and the proofs need host-supplied kernel words. Three ways to give a
+fallback-booted kernel its command line were compared:
+
+| Option | Fit with the existing code | Outcome |
+| --- | --- | --- |
+| A second built-in command line: a kernel build per root | The ISO would stop booting the profile's own kernel, the `linux` package would encode the installer's PARTUUID, each build costs about 9 minutes (554 s in the world rebuild below), and the proof flag would need yet another kernel. | Rejected |
+| A loader that reads the kernel and a command line file from the ESP and passes `LoadOptions` | `fat-put` writes one file. The loader needs device paths, file I/O, and two ESP files kept in step. | Rejected |
+| A UKI-style bundle: a stub with the kernel and command line as PE sections | One file per ESP, so `fat-put` stays single-file. The command line is fixed when the image is built, beside the image it names. The stub is owned C built with the packaged `llvm-toolchain`. | Chosen |
+
+The installed disk could boot the plain kernel as `BOOTX64.EFI`, because the
+built-in line already names `LAPUTA_ROOT`. It uses an empty-`.cmdline` bundle
+instead, so SMBIOS extras reach it and the profile proof can gate on
+`/proc/cmdline`. systemd-stub was not considered: it is an external
+dependency many times the size of the stub.
+
+Measured on 2026-12-19 on the shared x86_64 host (24 CPUs, heavily loaded),
+inside an 8-CPU slot:
+
+- The stub is 3,584 bytes. A bundle adds 4,096 bytes to the 9,831,424-byte
+  kernel, so the 16 MiB CI target ESP fits it. The media ESP is 12 MiB.
+- Bundling takes about 28 ms; writing a 12 MiB ESP with `mkfs.vfat` and
+  `fat-put` about 2 s. The installer's `esp` phase took 1,595 ms.
+- Boot to the profile ready marker, `disk.img`, three alternating rounds:
+  direct kernel 29.7, 29.1, and 27.0 s; firmware 28.2, 29.3, and 29.3 s. The
+  difference is within the host's noise.
+- `make installer-qemu-test` took 97.4 s: image build 24.7 s, install 14.1 s,
+  installed disk ready 30.0 s, and `disk.img` ready 27.4 s. The
+  direct-kernel proof took 60 to 74 s on this host and did not boot
+  `disk.img`; without that boot the firmware run took 70 s.
 
 ## Entry points
 
@@ -51,7 +99,7 @@ manual harness is aarch64-only and receives `MIRROR_URL` as
   other installer targets depend on it, and a warm profile build is a no-op.
 - `make installer-image` builds the CI ISO at
   `target/laputa-installer-ARCH/laputa-installer-ARCH.iso` and extracts the
-  matching kernel for direct boot.
+  matching kernel, which aarch64 boots directly.
 - `make installer-qemu-test` boots the ISO with a blank virtio disk sized from
   the profile's root image plus 256 MiB of growth (`LAPUTA_INSTALLER_GROWTH_MB`)
   and waits for `LAPUTA_INSTALLER_CI_OK`. It then requires one successful
@@ -59,10 +107,15 @@ manual harness is aarch64-only and receives `MIRROR_URL` as
   back from the installed root to equal the SHA-256 of the profile's
   `generation.json`, runs the packaged `e2fsck -fn` on the grown root
   partition, and boots the installed disk through `system/qemu.xsh` with the
-  profile's proof flag until the profile's ready marker. The boot is on a
-  `snapshot=on` drive, so the installed disk is left as installed. It ends with a
-  `LAPUTA_INSTALLER_TIMING {json}` line (image build, install, boot to ready).
-  x86_64 runs under KVM. Logs: `target/laputa-installer-ARCH-qemu/qemu-installer.log`
+  profile's proof flag until the profile's ready marker. On x86_64 every boot
+  is a firmware boot through OVMF (`edk2-x86_64-code.fd` and
+  `edk2-i386-vars.fd` from QEMU's `share/qemu`), and the profile's `disk.img`
+  boots the same way after the installed disk. It prints each QEMU command
+  line (`installer qemu argv:`, `installed disk qemu argv:`, `profile disk qemu
+  argv:`). The disk boots are on `snapshot=on` drives, so the installed disk is
+  left as installed. It ends with a `LAPUTA_INSTALLER_TIMING {json}` line:
+  `boot` (`firmware` or `kernel`), `build_ms`, `install_ms`, `ready_ms`,
+  `disk_ready_ms` (0 on a kernel boot), and `total_ms`. x86_64 runs under KVM. Logs: `target/laputa-installer-ARCH-qemu/qemu-installer.log`
   and the profile console log `console.log` beside it.
 - `make installer-qemu-manual` is aarch64-only regardless of `ARCH`. It builds a
   non-CI image under `target/laputa-installer/` and starts QEMU with stdio
@@ -105,12 +158,13 @@ tools root is `xsh laputa-fs`. Installer files are overlaid after composition.
 
 `build-installer-image.xsh` assembles the image from those roots and the
 profile bundle (`target/laputa/PROFILE/current`): sparse files via
-`Path.truncate`, the EFI fallback kernel, the payload manifest, and an installer
+`Path.truncate`, the EFI fallback loaders, the payload manifest, and an installer
 root sized from its contents (override with `LAPUTA_INSTALLER_ROOT_MB`;
 `installer/rootfs_size.xsh` accounts for per-group metadata) formatted through
 `laputa-fs`. It writes the hybrid ISO/GPT with XSH byte APIs: the ISO9660 view
-exposes the selected kernel, and the GPT view two partitions, the installer ext4
-root and `LAPUTA_PAYLOAD`, which holds the profile's `rootfs.ext4` unchanged and
+exposes the selected kernel. The GPT view has the installer ext4 root,
+`LAPUTA_PAYLOAD`, and, when the profile carries `laputa-efi-stub`, the installer
+ESP. `LAPUTA_PAYLOAD` holds the profile's `rootfs.ext4` unchanged and
 unwrapped, with no archive step. The manifest in the installer root
 (`/usr/share/laputa-installer/payload.json`) records the profile, the image's
 size and SHA-256, and the SHA-256 of the profile's `generation.json`.
@@ -131,7 +185,7 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
    hashing the `LAPUTA_PAYLOAD` partition in the background against the
    manifest.
 4. Formats the ESP in the background while it copies the payload image onto the
-   root partition, then installs the fallback EFI kernel files on the ESP.
+   root partition, then installs the fallback EFI loader on the ESP.
 5. Grows the written filesystem to its partition with `resize2fs` (a failure is
    an install failure), mounts it read-only, and checks that
    `/var/lib/laputa/generation.json` is the receipt the manifest names.
@@ -158,8 +212,14 @@ detected memory and fails if the disk is too small for the payload image.
 
 ## Known limits
 
-- Standalone firmware boot of the ISO is untested; the proof uses direct kernel
-  boot. The proof runs on QEMU `pc` with KVM (x86_64). The aarch64 installer is
+- Firmware boot is proved on x86_64 OVMF only, with QEMU `pc` and KVM for the
+  installer and `q35` for the installed disk. aarch64 boots its kernel directly.
+  The ISO has no El Torito boot record, so it boots from a disk, not as optical
+  media.
+- Nothing on the installed system mounts its ESP (no fstab entry), so no
+  kernel update reaches the loader there.
+- The stub appends SMBIOS OEM strings to the command line unauthenticated.
+  Secure Boot would need that path gated or removed. The aarch64 installer is
   pending macOS qualification: `e2fsprogs` is enabled for aarch64 but has not been
   planned or built, because that needs the arm64 seed, which this host cannot
   produce without emulation; see [verification limits](TESTING.md).

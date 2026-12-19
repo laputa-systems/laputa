@@ -517,3 +517,44 @@ test test_self_hosting_runtime_output_is_readonly_at_the_block_device [error] {
   assert "if=none,id=output,format=raw,file=/output,readonly=on" in readonly
   assert !("if=none,id=output,format=raw,file=/output" in readonly)
 }
+
+test test_firmware_boot_passes_no_kernel_and_carries_kernel_words_in_smbios [error] {
+  let config = fixture_qemu("Linux", "x86_64")?
+  let outputs = build.outputs(p"target/laputa/qemu-fixture")
+  let firmware = {code: p"/usr/share/qemu/edk2-x86_64-code.fd", vars: p"/usr/share/qemu/edk2-i386-vars.fd"}
+  let argv = qemu.qemu_command_argv(config, fixture_profile(), outputs, types.Test, qemu.Firmware(firmware))
+  assert ! ("-kernel" in argv) and ! ("-append" in argv), "no kernel injection"
+  assert "if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/qemu/edk2-x86_64-code.fd" in argv, "code flash"
+  assert "if=pflash,format=raw,unit=1,snapshot=on,file=/usr/share/qemu/edk2-i386-vars.fd" in argv, "disposable variable store"
+  assert "type=11,value=laputa.cmdline-extra=LAPUTA_QEMU_FIXTURE_PROOF=1" in argv, "proof flag"
+  assert "virtio-blk-pci,drive=root,bootindex=0" in argv, "root disk boots first"
+
+  let selected = qemu.append_kernel_words(argv, "LAPUTA_GENERATION_ID=current LAPUTA_BOOT_SERIAL=1")
+  assert "type=11,value=laputa.cmdline-extra=LAPUTA_QEMU_FIXTURE_PROOF=1 LAPUTA_GENERATION_ID=current LAPUTA_BOOT_SERIAL=1" in selected
+
+  let interactive = qemu.qemu_command_argv(config, fixture_profile(), outputs, types.Interactive, qemu.Firmware(firmware))
+  assert "type=11,value=laputa.cmdline-extra=a,,b" in qemu.append_kernel_words(interactive, "a,b"), "commas escaped"
+}
+
+test test_firmware_is_found_beside_the_qemu_binary_on_x86_64_only [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "qemu-firmware")?
+  fp"{root}/bin".mkdir()
+  fp"{root}/share/qemu".mkdir()
+  let x86 = {...fixture_qemu("Linux", "x86_64")?, qemu: fp"{root}/bin/qemu-system-x86_64"}
+
+  match qemu.qemu_firmware(x86) {
+    Ok(_) => test.fail("missing firmware was accepted")
+    Err(_) => {}
+  }
+
+  fp"{root}/share/qemu/edk2-x86_64-code.fd".write("code")
+  fp"{root}/share/qemu/edk2-i386-vars.fd".write("vars")
+  let found = qemu.qemu_firmware(x86)?
+  assert found.code == fp"{root}/share/qemu/edk2-x86_64-code.fd"
+  assert found.vars == fp"{root}/share/qemu/edk2-i386-vars.fd"
+
+  match qemu.qemu_firmware({...fixture_qemu("Linux", "aarch64")?, qemu: fp"{root}/bin/qemu-system-aarch64"}) {
+    Ok(_) => test.fail("aarch64 has no EFI stub to boot")
+    Err(_) => {}
+  }
+}
