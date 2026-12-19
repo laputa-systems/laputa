@@ -91,3 +91,8 @@ jobs:
       - name: test
         if: steps.paths.outputs.test == 'true'
         run: make test-ci
+      # The build container runs as root, so the cache action cannot read the
+      # target directory it just wrote until the runner user owns it.
+      - name: own the target directory
+        if: steps.paths.outputs.test == 'true' && steps.host-tools.outputs.cache-hit != 'true'
+        run: sudo chown -R "$(id -u):$(id -g)" .out/asterinas-firecracker/xsh-targets

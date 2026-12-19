@@ -296,7 +296,7 @@ HOST_CARGO_BUILD = $(HOST_DOCKER_RUN) --network none \
 	--workdir /work \
 	--env CARGO_TARGET_DIR=/target \
 	--env CARGO_NET_OFFLINE=true \
-	--env CARGO_TERM_COLOR=never \
+	--env CARGO_TERM_COLOR=always \
 	--env CARGO_PROFILE_RELEASE_LTO=false \
 	--env CARGO_PROFILE_RELEASE_INCREMENTAL=true \
 	--env "$(HOST_RUSTFLAGS_VAR)=$(MUSL_RUSTFLAGS)"
