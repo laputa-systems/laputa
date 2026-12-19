@@ -87,15 +87,15 @@ and its remaining limits.
 - **Fix with:** architect
 - **Effort:** M
 
-### LAP-130 · P2 · Kernel updates never reach the installed ESP loader because nothing mounts the ESP
+### LAP-130 · P2 · Installed systems have no upgrade path, so their kernel never changes
 
 - **Area:** Installer
-- **Where:** build-installer-image.xsh (build_loaders, installed-loader.efi); installer ESP copy; system fstab/mount policy
-- **Problem:** Since LAP-124 the installed system boots firmware through EFI/BOOT/BOOTX64.EFI, a stub bundle of the kernel written once at install time. The installed system does not mount the ESP, so a generation that ships a new kernel keeps booting the installed kernel: upgrades silently run the old kernel against new modules.
-- **Recommendation:** Mount the ESP on installed systems and rewrite the stub bundle when a generation with a different kernel is activated. The rewritten bundle must keep the disk's own `root=PARTUUID=` words from LAP-135, and an interrupted rewrite must leave a bootable loader. Prove it in installer-qemu-test by activating a generation with a changed kernel and checking the booted kernel release.
-- **Fix with:** none
-- **Effort:** M
-- **Blocked by:** LAP-135
+- **Where:** installer/setup-laputa.xsh (`installed_loader_bundle`); system/profile.xsh (the kernel package is not a root package); system/efi.xsh; packages/baselayout (`etc/fstab`)
+- **Problem:** The installer writes the kernel into `EFI/BOOT/BOOTX64.EFI` once. Nothing can replace it: the installed root holds no kernel image, the generation activation code runs only on the host for managed VM images, and the installed system neither mounts its ESP nor ships `system/efi.xsh`. A security fix in the kernel therefore needs a reinstall. The kernel is built without modules, so there is no module mismatch.
+- **Recommendation:** First decide how an installed disk receives and rolls back a generation; the ESP rewrite is one step of that. Then mount the ESP, and replace the loader by writing, syncing and renaming a new bundle that keeps the disk's own `root=PARTUUID=` words. An interrupted rewrite must leave a bootable loader. Prove it in a guest that activates a generation with another kernel and checks the booted release.
+- **Fix with:** architect
+- **Effort:** L
+- **Blocked by:** owner decision on the upgrade model for installed disks
 
 ### LAP-137 · P2 · xinit inittab policy test sweeps a hardcoded session id and flakes
 
@@ -324,14 +324,15 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-135 · P3 · disk.img and an installed disk share the root partition label and PARTUUID
+### LAP-135 · P3 · No test boots a machine with both disk.img and an installed disk
 
 - **Area:** Boot
-- **Where:** build-installer-image.xsh; kernel built-in root= (PARTLABEL=LAPUTA_ROOT, PARTUUID 3333…)
-- **Problem:** LAP-124 made disk.img bootable from firmware. Its root partition and an installed root use the same PARTLABEL and constant PARTUUID, so booting disk.img from USB on a machine with an installed disk mounts whichever root the kernel probes first.
-- **Recommendation:** Give each install a fresh root PARTUUID, bundle the installed loader on the target with that value on its command line, and test a VM with both disks attached. Today both bundles have an empty command line, so the kernel's built-in `root=PARTLABEL=LAPUTA_ROOT` selects the root. `disk.img` is a reproducible build output that drills boot directly, so it keeps the fixed value, defined only in `system/image.xsh`, and names it in its own bundle.
+- **Where:** installer-qemu-test.xsh; installer/setup-laputa.xsh; system/image.xsh
+- **Problem:** Each install now gets its own root PARTUUID and a loader that names it, while `disk.img` keeps a fixed one. Unit tests cover the command lines, but no guest has both disks attached, which is the case that used to mount the wrong root.
+- **Recommendation:** Add it as a scenario on the cached installed disk from LAP-125: attach both disks, boot each in turn, and check the mounted root.
 - **Fix with:** none
 - **Effort:** S
+- **Blocked by:** LAP-125
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
