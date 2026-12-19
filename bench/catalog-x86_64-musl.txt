@@ -30,6 +30,7 @@ harfbuzz
 iptables
 laputa-backup
 laputa-diagnostics
+laputa-efi-stub
 laputa-fs
 laputa-net
 laputa-pm

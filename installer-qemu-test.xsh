@@ -5,8 +5,13 @@ use installer.phase
 use system.build as system_build
 use system.profile as system_profile
 use system.qemu
+use system.types
 
 error InstallerQemuTestError = Failed(kind: Str, message: Str)
+
+const rejected_extra_word = "init=/laputa-rejected-extra"
+
+const stub_dropped_word_line = "laputa stub: dropped an SMBIOS word that is not LAPUTA_NAME=value"
 
 const LARGE_GROW_BYTES = 25769803776
 
@@ -178,24 +183,29 @@ pure qemu_console_args(log: Path) -> List[Str] {
   ["-display", "none", "-serial", f"file:{log}", "-monitor", "none"]
 }
 
-pure installer_cmdline_default(arch: Str) -> Str {
-  let console = if arch == "x86_64" { "console=ttyS0 console=tty0" } else { "console=ttyAMA0 console=tty0" }
-  let video = if arch == "x86_64" { "vga=normal " } else { "" }
-  let loglevel = if arch == "x86_64" { "7" } else { "4" }
-  f"root=PARTUUID={payload.payload_installer_root_partuuid()} rootfstype=ext4 rootwait rootdelay=2 rw {console} {video}loglevel={loglevel} devtmpfs.mount=1 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1"
+# x86-64 boots the media through UEFI firmware from its ESP; aarch64, which has no EFI stub yet, still has QEMU inject the kernel and the installer command line. The firmware boot offers the stub a word it must drop: if the stub took it, the installer would have no init and never report.
+pure installer_kernel_args(kernel_boot: qemu.QemuKernelBoot, arch: Str, installer_kernel: Path) -> List[Str] {
+  match kernel_boot {
+    qemu.DirectKernel => ["-kernel", installer_kernel.display(), "-append", payload.payload_installer_kernel_cmdline(arch)]
+    qemu.Firmware(firmware) => qemu.qemu_firmware_argv(firmware, rejected_extra_word)
+  }
 }
 
 pure qemu_installer_args(
   arch: Str,
   target: qemu.QemuTarget,
   qemu_name: Str,
+  kernel_boot: qemu.QemuKernelBoot,
   installer_kernel: Path,
-  installer_cmdline: Str,
   installer_iso: Path,
   target_image: Path,
   installer_log: Path,
 ) -> List[Str] {
   let base = if arch == "aarch64" { [qemu_name, "-M", target.machine] } else { [qemu_name, "-M", qemu_machine(arch)].extend(qemu_accel_args(arch)) }
+  let boot_order = match kernel_boot {
+    qemu.DirectKernel => ""
+    qemu.Firmware(_) => ",bootindex=0"
+  }
 
   let with_devices = base.extend(
     [
@@ -207,14 +217,11 @@ pure qemu_installer_args(
       "rng-random,filename=/dev/urandom,id=rng0",
       "-device",
       qemu_rng_device(arch),
-      "-kernel",
-      installer_kernel.display(),
-      "-append",
-      installer_cmdline,
+      @installer_kernel_args(kernel_boot, arch, installer_kernel),
       "-drive",
       f"if=none,id=installer,format=raw,file={installer_iso}",
       "-device",
-      qemu_block_device(arch, "installer"),
+      f"{qemu_block_device(arch, "installer")}{boot_order}",
       "-drive",
       f"if=none,id=target,format=raw,file={target_image}",
       "-device",
@@ -351,11 +358,6 @@ proc main(...argv: List[Str]) [fs, process, env, time, error] {
   let target_image = host.installer_env_path("LAPUTA_INSTALLER_TARGET_IMAGE", fp"{work}/laputa-target.img")?
   let installer_log = host.installer_env_path("LAPUTA_INSTALLER_QEMU_LOG", fp"{work}/qemu-installer.log")?
 
-  let installer_cmdline = host.installer_env_value("LAPUTA_KERNEL_CMDLINE", installer_cmdline_default(arch)) |> host.installer_env_value(
-    "LAPUTA_INSTALLER_KERNEL_CMDLINE",
-    _,
-  )
-
   let qemu_name = if arch == "x86_64" {
     host.installer_env_value("QEMU_SYSTEM_X86_64", "qemu-system-x86_64")
   } else {
@@ -367,6 +369,8 @@ proc main(...argv: List[Str]) [fs, process, env, time, error] {
     return Err(InstallerQemuTestError.Failed(kind: "arch", message: f"installer guest {arch} does not match host {host_target.arch}"))
   }
   let qemu_path = command_path(qemu_name)?
+  let qemu_config = {...qemu.qemu_config(host_target)?, qemu: qemu_path}
+  let kernel_boot = if arch == "x86_64" { qemu.Firmware(qemu.qemu_firmware(qemu_config)?) } else { qemu.DirectKernel }
   let kill = command_path("kill")?
   let tail = command_path("tail")?
   let xsh = host.installer_env_path("XSH_HOST", process.which("xsh")?)?
@@ -393,18 +397,12 @@ proc main(...argv: List[Str]) [fs, process, env, time, error] {
 
   let install_started = time.monotonic()?
 
+  let installer_argv = qemu_installer_args(arch, host_target, qemu_name, kernel_boot, installer_kernel, installer_iso, target_image, installer_log)
+  print "installer qemu argv:" installer_argv.join(" ")
+
   let installer = spawn process.command_argv(
     qemu_path,
-    qemu_installer_args(
-      arch,
-      host_target,
-      qemu_name,
-      installer_kernel,
-      installer_cmdline,
-      installer_iso,
-      target_image,
-      installer_log,
-    ),
+    installer_argv,
     cwd: root,
     env: {},
     stderr: p"/dev/null",
@@ -427,18 +425,40 @@ proc main(...argv: List[Str]) [fs, process, env, time, error] {
   let receipt_sha256 = hash.sha256(outputs.generation)?.hex()
   let reports = installer_phase_reports(installer_log)?
   check_phase_reports(reports, receipt_sha256)
+  match kernel_boot {
+    qemu.DirectKernel => {}
+    qemu.Firmware(_) => {
+      guard stub_dropped_word_line in installer_log.read_text()? else {
+        return Err(InstallerQemuTestError.Failed(kind: "stub", message: f"the EFI stub did not report dropping {rejected_extra_word}"))
+      }
+    }
+  }
   check_installed_filesystem(work, arch, target_image)
   check_large_grow(work, arch, outputs.rootfs)
 
   let boot_outputs = {...system_build.outputs(work), disk: target_image, kernel: outputs.kernel}
-  let ready_ms = qemu.run_until_ready(qemu.qemu_config(host_target)?, profile, boot_outputs, timeout_seconds)?
+  print "installed disk qemu argv:" qemu.qemu_command_argv(qemu_config, profile, boot_outputs, types.Test, kernel_boot).join(" ")
+  let ready_ms = qemu.run_until_ready(qemu_config, profile, boot_outputs, timeout_seconds, kernel_boot)?
+
+  # The profile's own disk image boots the same way the installed disk does.
+  let disk_ready_ms = match kernel_boot {
+    qemu.DirectKernel => 0
+    qemu.Firmware(_) => {
+      print "profile disk qemu argv:" qemu.qemu_command_argv(qemu_config, profile, outputs, types.Test, kernel_boot).join(" ")
+      qemu.run_until_ready(qemu_config, profile, outputs, timeout_seconds, kernel_boot)?
+    }
+  }
   let total_ms = (time.monotonic()? - total_started) / 1000000
 
   print "installer phases:"
   for report in reports {
     print f"  {phase.phase_name(report.phase)} {report.ms} ms"
   }
-  let timing = json.encode({profile: profile_name, build_ms, install_ms, ready_ms, total_ms, receipt_sha256})?
+  let boot = match kernel_boot {
+    qemu.DirectKernel => "kernel"
+    qemu.Firmware(_) => "firmware"
+  }
+  let timing = json.encode({profile: profile_name, boot, build_ms, install_ms, ready_ms, disk_ready_ms, total_ms, receipt_sha256})?
   print "LAPUTA_INSTALLER_TIMING" $timing
   print "installer qemu logs:" $installer_log $boot_outputs.console_log
 }

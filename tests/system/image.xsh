@@ -27,6 +27,31 @@ test test_gpt_disk_is_written_atomically_with_expected_root_partition [fs, error
   assert image.image_root_partuuid() == "33333333-3333-3333-3333-333333333333"
 }
 
+test test_gpt_disk_places_an_esp_after_the_root [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "image-esp")?
+  let rootfs = fp"{root}/rootfs.ext4"
+  let esp = fp"{root}/esp.img"
+  let disk = fp"{root}/disk.img"
+  rootfs.write(bytes.zero(4096)?)
+  esp.write(bytes.concat([b"ESP-PAYLOAD", bytes.zero(1013)?]))
+  image.write_disk(rootfs, disk, esp:)
+  image.verify_disk(disk, 4096)
+
+  let entry = bytes.read_at(disk, 2 * 512 + 128, 128)?
+  let esp_start = bytes.unpack_le(entry, 8, offset: 32)?
+  assert entry[..16] == image.image_esp_partition_type_guid()?
+  assert esp_start == 4096
+  assert bytes.unpack_le(entry, 8, offset: 40)? == esp_start + 1
+  assert bytes.read_at(disk, esp_start * 512, 11)? == b"ESP-PAYLOAD"
+
+  let corrupt = bytes.write_at(disk, 2 * 512 + 128, image.image_linux_partition_type_guid()?)?
+  let _ = corrupt
+  match image.verify_disk(disk, 4096) {
+    Ok(_) => test.fail("an ESP entry with the Linux type passed verification")
+    Err(_) => {}
+  }
+}
+
 test test_kernel_manifest_path_is_relative_existing_and_nonempty [fs, error] { |ctx|
   let root = test.temp_dir(ctx, name: "kernel-source")?
   fp"{root}/boot".mkdir()

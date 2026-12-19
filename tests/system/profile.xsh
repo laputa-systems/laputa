@@ -23,6 +23,7 @@ test test_qemu_tinyland_ghostty_profile_has_exact_runtime_intent [fs, error] {
     "font-ttf-noto-sans-devanagari",
     "font-ttc-noto-sans-cjk",
     "font-ttf-noto-color-emoji",
+    "laputa-efi-stub",
   ]
   assert value.kernel_package == "linux"
   assert ! (value.kernel_package in value.package_roots)

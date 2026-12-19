@@ -27,7 +27,7 @@ proc dir_entry(name: Str, attr: Int, cluster: Int, size: Int) -> Result[Bytes] {
     [
       fixed_name(name)?,
       bytes.from_ints([attr])?,
-      bytes.zero(9)?,
+      bytes.zero(8)?,
       le16(cluster / 65536 % 65536)?,
       le16(0)?,
       le16(0)?,
@@ -126,7 +126,7 @@ proc main(...argv: List[Str]) [fs, error] {
     image,
     data_offset,
     efi_cluster,
-    dir_block(efi_cluster, efi_cluster, [dir_entry("BOOT       ", 16, boot_cluster, 0)?], cluster_size)?,
+    dir_block(efi_cluster, 0, [dir_entry("BOOT       ", 16, boot_cluster, 0)?], cluster_size)?,
     cluster_size,
   )
 

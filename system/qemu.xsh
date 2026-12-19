@@ -1,5 +1,6 @@
 ##! Structured QEMU construction and supervision for the QEMU profiles.
 use system.build
+use system.efi
 use system.image
 use system.launcher
 use system.proof
@@ -174,15 +175,67 @@ export pure kernel_cmdline(target: QemuTarget, mode: types.QemuMode, proof: type
   base
 }
 
+## The UEFI firmware QEMU installs beside its binary: the read-only code flash and the variable-store template.
+export type QemuFirmware = {code: Path, vars: Path}
+
+## How the guest kernel starts: QEMU injects it with -kernel and -append, or UEFI firmware boots the disk's ESP and the EFI stub there reads the extra kernel words from an SMBIOS OEM string.
+export enum QemuKernelBoot { DirectKernel, Firmware(QemuFirmware) }
+
+## Resolve the firmware QEMU ships under share/qemu beside the bin directory that holds the QEMU binary. Only x86-64 has an EFI stub to boot.
+export proc qemu_firmware(value: QemuConfig) [fs, error] -> Result[QemuFirmware, Error] {
+  guard value.target.arch == "x86_64" else {
+    return Err(types.LaputaError.Profile(f"firmware boot is not supported on {value.target.arch}"))
+  }
+
+  let share = fp"{value.qemu.parent.parent}/share/qemu"
+  let firmware = QemuFirmware(code: fp"{share}/edk2-x86_64-code.fd", vars: fp"{share}/edk2-i386-vars.fd")
+
+  for image in [firmware.code, firmware.vars] {
+    guard image.exists() and image.is_file() else {
+      return Err(types.LaputaError.Profile(f"QEMU UEFI firmware is missing: {image}"))
+    }
+  }
+
+  firmware
+}
+
+# QEMU option values escape a literal comma by doubling it.
+pure qemu_option_value(text: Str) -> Str {
+  text.replace(",", with: ",,")
+}
+
+## The firmware flash drives and the SMBIOS OEM string that carries WORDS to the EFI stub. The variable store opens with snapshot=on, so the template stays unwritten.
+export pure qemu_firmware_argv(firmware: QemuFirmware, words: Str) -> List[Str] {
+  [
+    "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={qemu_option_value(firmware.code.display())}",
+    "-drive", f"if=pflash,format=raw,unit=1,snapshot=on,file={qemu_option_value(firmware.vars.display())}",
+    "-smbios", f"type=11,value={efi.efi_cmdline_extra_prefix}{qemu_option_value(words)}",
+  ]
+}
+
+## The kernel words a firmware boot adds to the disk's bundled command line: the proof flag in test mode.
+export pure firmware_kernel_words(mode: types.QemuMode, proof: types.ProofMarkers) -> Str {
+  return f"{proof.cmdline_flag}=1" when mode == .Test
+
+  ""
+}
+
 pure boot_selection_words(id: Str, serial: Int) -> Str {
   f"LAPUTA_GENERATION_ID={id} LAPUTA_BOOT_SERIAL={serial}"
 }
 
-pure append_kernel_words(argv: List[Str], words: Str) -> List[Str] {
+## Add WORDS to the kernel command line an argv passes, whether through -append or the firmware OEM string.
+export pure append_kernel_words(argv: List[Str], words: Str) -> List[Str] {
+  let firmware_value = f"type=11,value={efi.efi_cmdline_extra_prefix}"
   var appended = argv
   for index in range(appended.len() - 1) {
     if appended[index] == "-append" {
       appended[index + 1] += f" {words}"
+    }
+
+    if appended[index] == "-smbios" and appended[index + 1].starts_with(firmware_value) {
+      let separator = if appended[index + 1] == firmware_value { "" } else { " " }
+      appended[index + 1] += f"{separator}{qemu_option_value(words)}"
     }
   }
   appended
@@ -220,6 +273,7 @@ export pure qemu_command_argv(
   profile: types.SystemProfile,
   outputs: build.ProfileOutputs,
   mode: types.QemuMode,
+  kernel_boot: QemuKernelBoot = DirectKernel,
 ) -> List[Str] {
   let target = value.target
   let display: List[Str] = match profile.qemu_gpu {
@@ -227,7 +281,15 @@ export pure qemu_command_argv(
     types.Virgl => if mode == .Test { ["-display", "egl-headless"] } else { target.gl_interactive_display }
     types.Venus(_) => if mode == .Test { ["-display", "egl-headless"] } else { target.gl_interactive_display }
   }
-  let root_drive = ["-drive", f"if=none,id=root,format=raw,file={outputs.disk},snapshot=on", "-device", f"{target.block_device},drive=root"]
+  let kernel_args = match kernel_boot {
+    DirectKernel => ["-kernel", outputs.kernel.display(), "-append", kernel_cmdline(target, mode, profile.proof)]
+    Firmware(firmware) => qemu_firmware_argv(firmware, firmware_kernel_words(mode, profile.proof))
+  }
+  let boot_order = match kernel_boot {
+    DirectKernel => ""
+    Firmware(_) => ",bootindex=0"
+  }
+  let root_drive = ["-drive", f"if=none,id=root,format=raw,file={outputs.disk},snapshot=on", "-device", f"{target.block_device},drive=root{boot_order}"]
   let state_drive = if profile.development { [] } else {
     ["-drive", f"if=none,id=state,format=raw,file={outputs.root}/state.ext4", "-device", f"{target.block_device},drive=state"]
   }
@@ -245,10 +307,7 @@ export pure qemu_command_argv(
     f"{profile.qemu_smp}",
     "-m",
     profile.qemu_memory,
-    "-kernel",
-    outputs.kernel.display(),
-    "-append",
-    kernel_cmdline(target, mode, profile.proof),
+    @kernel_args,
     @disks,
     "-netdev",
     "user,id=net0",
@@ -665,8 +724,14 @@ export proc run_until_ready(
   profile: types.SystemProfile,
   outputs: build.ProfileOutputs,
   timeout_seconds: Int,
+  kernel_boot: QemuKernelBoot = DirectKernel,
 ) [fs, process, time, error] -> Result[Int, Error] {
-  if ! outputs.kernel.exists() or ! outputs.disk.exists() {
+  let kernel_missing = match kernel_boot {
+    DirectKernel => ! outputs.kernel.exists()?
+    Firmware(_) => false
+  }
+
+  if kernel_missing or ! outputs.disk.exists() {
     return Err(types.LaputaError.Profile(f"{profile.name} image is missing; run laputa build first"))
   }
 
@@ -675,7 +740,7 @@ export proc run_until_ready(
   outputs.qmp_socket.remove()
   let launched = spawn process.command_argv(
     value.qemu,
-    append_kernel_words(qemu_command_argv(value, profile, outputs, types.Test), boot_selection_words("current", 1)),
+    append_kernel_words(qemu_command_argv(value, profile, outputs, types.Test, kernel_boot), boot_selection_words("current", 1)),
     stdout: outputs.console_log,
     stderr: outputs.qemu_log,
   )?

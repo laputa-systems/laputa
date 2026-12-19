@@ -5,6 +5,7 @@ use pm.plan_json as pm_plan_json
 use pm.types as pm_types
 use pm.util as pm_util
 use system.container_output
+use system.efi
 use system.image
 use system.profile as system_profile
 use system.types
@@ -226,9 +227,24 @@ proc container_extract_kernel(build_plan: Path, profile: types.SystemProfile, ou
   }
 }
 
-proc container_build_images(root: Path, rootfs: Path, disk: Path) {
+# A generation that carries the EFI stub boots from firmware: its disk gets an ESP holding the kernel bundled behind the stub, with no command line of its own, so the kernel's built-in line selects the root.
+proc container_build_images(work: Path, root: Path) {
+  let rootfs = container_work_rootfs(work)
+  let disk = container_work_disk(work)
   image.image_write_rootfs(root, p"/src/laputa/packages/laputa-fs/files/mkfs.ext4.xsh", rootfs)
-  image.write_disk(rootfs, disk)
+  let stub = fp"{root}/{efi.efi_stub_path}"
+
+  if stub.exists() {
+    let loader = fp"{work}/bootx64.efi"
+    let esp = fp"{work}/esp.img"
+    loader.write(efi.efi_bundle(stub.read_bytes()?, container_work_kernel(work).read_bytes()?, "")?)
+    let laputa_fs = fp"{container_repo_root()}/packages/laputa-fs/files"
+    efi.efi_write_esp({xsh: p"/bin/xsh", mkfs_vfat: fp"{laputa_fs}/mkfs.vfat.xsh", fat_put: fp"{laputa_fs}/fat-put.xsh"}, loader, esp)
+    image.write_disk(rootfs, disk, esp:)
+  } else {
+    image.write_disk(rootfs, disk)
+  }
+
   image.verify_disk(disk, rootfs.metadata()?.size)
 }
 
@@ -249,25 +265,31 @@ proc container_system_key(build_plan: Path, generation_manifest: Path, profile: 
     return Err(ContainerBuildError.Failed("saved plan or generation manifest has an invalid system identity"))
   }
 
+  let laputa_fs = fp"{container_repo_root()}/packages/laputa-fs/files"
+  let esp_tools = f"mkfs.vfat\t{hash.sha256(fp"{laputa_fs}/mkfs.vfat.xsh")?.hex()}\nfat-put\t{hash.sha256(fp"{laputa_fs}/fat-put.xsh")?.hex()}\n"
+
   bytes.from_text(
-    f"laputa-qemu-system-1\ngeneration\t{generation_sha256}\nkernel\t{kernel_key}\nimage-format-epoch\t1\n",
+    f"laputa-qemu-system-1\ngeneration\t{generation_sha256}\nkernel\t{kernel_key}\nimage-format-epoch\t2\n{esp_tools}",
   )
     .sha256()
     .hex()
 }
 
-proc container_publish_execution(work: Path, profile: types.SystemProfile) {
+# The bundle carries the generation's EFI stub, when it has one, so the installer image can bundle the same kernel for its own medium.
+proc container_publish_execution(work: Path, root: Path, profile: types.SystemProfile) {
   let key = container_system_key(container_work_build_plan(work), container_work_generation_manifest(work), profile)?
+  let stub = fp"{root}/{efi.efi_stub_path}"
+  let files = [
+    {name: "build-plan.json", source: container_work_build_plan(work)},
+    {name: "generation.json", source: container_work_generation_manifest(work)},
+    {name: "vmlinuz", source: container_work_kernel(work)},
+    {name: "rootfs.ext4", source: container_work_rootfs(work)},
+    {name: "disk.img", source: container_work_disk(work)},
+  ]
   container_output.publish_bundle(
     container_output_root(),
     key,
-    [
-      {name: "build-plan.json", source: container_work_build_plan(work)},
-      {name: "generation.json", source: container_work_generation_manifest(work)},
-      {name: "vmlinuz", source: container_work_kernel(work)},
-      {name: "rootfs.ext4", source: container_work_rootfs(work)},
-      {name: "disk.img", source: container_work_disk(work)},
-    ],
+    if stub.exists() { [@files, {name: "stubx64.efi", source: stub}] } else { files },
   )
 }
 
@@ -305,8 +327,8 @@ proc container_execute_profile(profile: types.SystemProfile, jobs: Int) {
   embedded_manifest.copy(to: container_work_generation_manifest(work))
   container_require_no_forbidden_sonames(root, profile)
   container_extract_kernel(build_plan, profile, container_work_kernel(work))
-  container_build_images(root, container_work_rootfs(work), container_work_disk(work))
-  container_publish_execution(work, profile)
+  container_build_images(work, root)
+  container_publish_execution(work, root, profile)
 }
 
 proc main(...argv: List[Str]) [fs, net, process, env, time, error] {

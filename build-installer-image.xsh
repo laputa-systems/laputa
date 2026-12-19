@@ -4,12 +4,15 @@ use installer.package_roots_host
 use installer.payload
 use installer.rootfs_size
 use system.build as system_build
+use system.efi
 use system.image as system_image
 
-# The GUID byte of each partition the media's hybrid GPT carries: the installer root and the raw generation image. payload.xsh spells the same GUIDs as text.
+# The GUID byte of each partition the media's hybrid GPT carries: the installer root and the raw generation image, which payload.xsh spells as text, and the media's ESP.
 const installer_root_guid_byte = 85
 
 const image_guid_byte = 102
+
+const esp_guid_byte = 119
 
 proc run_xsh_tool(root: Path, xsh: Path, tool: Path, argv: List[Str]) [fs, process, env, error] {
   host.installer_run_argv(
@@ -156,7 +159,7 @@ proc installer_root_size_mb(rootfs: Path, override_mb: Str) -> Result[Int] {
   rootfs_size.image_size_mib(rootfs_size.tree_blocks(rootfs)?)
 }
 
-type IsoPartition = {guid: Bytes, start_lba: Int, end_lba: Int, name: Str}
+type IsoPartition = {type_guid: Bytes, guid: Bytes, start_lba: Int, end_lba: Int, name: Str}
 
 proc write_iso_hybrid_gpt(image: Path, total_sectors: Int, partitions: List[IsoPartition]) {
   let entry_count = 8
@@ -167,12 +170,11 @@ proc write_iso_hybrid_gpt(image: Path, total_sectors: Int, partitions: List[IsoP
   let primary_entries_lba = 2
   let backup_entries_lba = total_sectors - entry_sectors - 1
 
-  let root_type = system_image.image_linux_partition_type_guid()?
   let disk_guid = bytes.zero(16)?
 
   let encoded: List[Bytes] = collect {
     for part in partitions {
-      yield system_image.image_gpt_entry(root_type, part.guid, part.start_lba, part.end_lba, part.name)?
+      yield system_image.image_gpt_entry(part.type_guid, part.guid, part.start_lba, part.end_lba, part.name)?
     }
   }
 
@@ -461,32 +463,33 @@ proc write_iso9660(image: Path, volume_id: Str, inputs: List[IsoInput]) {
   }
 }
 
-proc build_installer_iso(work: Path, iso: Path, kernel: Path, arch: Str, generation_image: Path) {
+# A partition of the media's hybrid GPT, filled from SOURCE: its GPT type, partition GUID byte, and name.
+type IsoPayload = {source: Path, type_guid: Bytes, guid_byte: Int, name: Str}
+
+# Lay the payloads out after the ISO9660 view, each on a 1 MiB boundary, copy them in, and describe them in the hybrid GPT.
+proc build_installer_iso(iso: Path, kernel: Path, arch: Str, payloads: List[IsoPayload]) {
   let iso_arch = if arch == "aarch64" { "AARCH64" } else { "X86_64" }
-  let installer_root = fp"{work}/installer-root.ext4"
   write_iso9660(iso, f"LAPUTA_{iso_arch}", [{source: kernel, name: "KERNEL;1"}])
-  let base_size = iso.metadata()?.size
-  let root_size = installer_root.metadata()?.size
-  let image_size = generation_image.metadata()?.size
-  let root_start_lba = ceil_div(base_size, 1MiB) * 2048
-  let root_sectors = ceil_div(root_size, 512)
-  let root_end_lba = root_start_lba + root_sectors - 1
-  let image_start_lba = ceil_div(root_end_lba + 1, 2048) * 2048
-  let image_sectors = ceil_div(image_size, 512)
-  let image_end_lba = image_start_lba + image_sectors - 1
-  let total_sectors = image_end_lba + 4
+  var next_lba = ceil_div(iso.metadata()?.size, 1MiB) * 2048
+
+  let partitions: List[IsoPartition] = collect {
+    for payload in payloads {
+      let end_lba = next_lba + ceil_div(payload.source.metadata()?.size, 512) - 1
+      yield {type_guid: payload.type_guid, guid: repeated_byte(payload.guid_byte, 16)?, start_lba: next_lba, end_lba, name: payload.name}
+      next_lba = ceil_div(end_lba + 1, 2048) * 2048
+    }
+  }
+
+  let total_sectors = partitions[-1].end_lba + 4
   iso.truncate(total_sectors * 512)
 
-  for part in [
-    {source: installer_root, size: root_size, start_lba: root_start_lba},
-    {source: generation_image, size: image_size, start_lba: image_start_lba},
-  ] {
+  for index in range(payloads.len()) {
     let copied = bytes.copy_file(
-      part.source,
+      payloads[index].source,
       iso,
       source_offset: 0,
-      dest_offset: part.start_lba * 512,
-      length: part.size,
+      dest_offset: partitions[index].start_lba * 512,
+      length: payloads[index].source.metadata()?.size,
       create: false,
       truncate: false,
     )?
@@ -494,18 +497,11 @@ proc build_installer_iso(work: Path, iso: Path, kernel: Path, arch: Str, generat
     let _ = copied
   }
 
-  write_iso_hybrid_gpt(
-    iso,
-    total_sectors,
-    [
-      {guid: repeated_byte(installer_root_guid_byte, 16)?, start_lba: root_start_lba, end_lba: root_end_lba, name: "LAPUTA_INSTALLER_ROOT"},
-      {guid: repeated_byte(image_guid_byte, 16)?, start_lba: image_start_lba, end_lba: image_end_lba, name: "LAPUTA_PAYLOAD"},
-    ],
-  )
+  write_iso_hybrid_gpt(iso, total_sectors, partitions)
 }
 
-# What the profile build published: the composed root filesystem image, its generation receipt, and the kernel it boots.
-type ProfileBundle = {profile: Str, rootfs: Path, receipt: Path, kernel: Path}
+# What the profile build published: the composed root filesystem image, its generation receipt, the kernel it boots, and the EFI stub when the generation boots from firmware.
+type ProfileBundle = {profile: Str, rootfs: Path, receipt: Path, kernel: Path, efi_stub: Path?}
 
 proc profile_bundle(root: Path, profile: Str) -> Result[ProfileBundle, Error] {
   let outputs = system_build.outputs(fp"{root}/target/laputa/{profile}")
@@ -516,7 +512,34 @@ proc profile_bundle(root: Path, profile: Str) -> Result[ProfileBundle, Error] {
     }
   }
 
-  ProfileBundle(profile:, rootfs: outputs.rootfs, receipt: outputs.generation, kernel: outputs.kernel)
+  let efi_stub = if outputs.efi_stub.exists() { outputs.efi_stub } else { null }
+  ProfileBundle(profile:, rootfs: outputs.rootfs, receipt: outputs.generation, kernel: outputs.kernel, efi_stub:)
+}
+
+# The firmware fallback loader the installer copies to the installed ESP, and the media's own ESP partition. With the profile's EFI stub, both bundle the kernel behind it: the installed loader with no command line, so the kernel's built-in line selects the installed root, and the media's with the line that selects the installer root. x86_64 media boot only through firmware, so a profile without the stub cannot make them. aarch64 has no stub yet: its installed loader is the bare kernel and its media have no ESP.
+type InstallerLoaders = {installed: Path, media: List[IsoPayload]}
+
+proc build_loaders(work: Path, arch: Str, kernel: Path, stub: Path?, fat_tools: efi.EfiFatTools) -> Result[InstallerLoaders, Error] {
+  let installed = fp"{work}/installed-loader.efi"
+
+  if arch == "aarch64" {
+    kernel.copy(to: installed, overwrite: true)
+    return InstallerLoaders(installed:, media: [])
+  }
+
+  guard stub != null else {
+    fail f"the profile bundle has no stubx64.efi: {arch} installer media boot through UEFI firmware, so the profile must carry laputa-efi-stub"
+  }
+
+  let stub_bytes = stub.read_bytes()?
+  let kernel_bytes = kernel.read_bytes()?
+  installed.write(efi.efi_bundle(stub_bytes, kernel_bytes, "")?)
+  let media_loader = fp"{work}/media-loader.efi"
+  let media_esp = fp"{work}/media-esp.img"
+  media_loader.write(efi.efi_bundle(stub_bytes, kernel_bytes, payload.payload_installer_kernel_cmdline(arch))?)
+  efi.efi_write_esp(fat_tools, media_loader, media_esp)
+  let esp = {source: media_esp, type_guid: system_image.image_esp_partition_type_guid()?, guid_byte: esp_guid_byte, name: "LAPUTA_INSTALLER_ESP"}
+  InstallerLoaders(installed:, media: [esp])
 }
 
 proc build_filesystems(
@@ -525,7 +548,7 @@ proc build_filesystems(
   xsh: Path,
   arch: Str,
   target_esp_mb: Str,
-  boot_kernel: Path,
+  installed_loader: Path,
   installer_root_mb_override: Str,
   installer_ci: Str,
   bundle: ProfileBundle,
@@ -535,7 +558,7 @@ proc build_filesystems(
   fp"{share}/esp/EFI/BOOT".mkdir()
   fp"{work}/rootfs-installer/etc/laputa-installer".mkdir()
   fp"{work}/rootfs-installer/etc/laputa-installer/target-esp-mb".write(target_esp_mb)
-  boot_kernel.copy(to: fp"{share}/esp/EFI/BOOT/{efi_boot}", overwrite: true)
+  installed_loader.copy(to: fp"{share}/esp/EFI/BOOT/{efi_boot}", overwrite: true)
 
   payload.payload_write(
     fp"{share}/payload.json",
@@ -628,8 +651,19 @@ proc build_host() {
   }
 
   boot_kernel.copy(to: kernel, overwrite: true)
-  build_filesystems(root, work, xsh, arch, target_esp_mb, boot_kernel, installer_root_mb, installer_ci, bundle)
-  build_installer_iso(work, iso, kernel, arch, bundle.rootfs)
+  let loaders = build_loaders(work, arch, boot_kernel, bundle.efi_stub, {xsh, mkfs_vfat: fp"{roots.tools}/usr/bin/mkfs.vfat", fat_put: fp"{roots.tools}/usr/lib/laputa-fs/fat-put"})?
+  build_filesystems(root, work, xsh, arch, target_esp_mb, loaders.installed, installer_root_mb, installer_ci, bundle)
+  let linux_type = system_image.image_linux_partition_type_guid()?
+  build_installer_iso(
+    iso,
+    kernel,
+    arch,
+    [
+      {source: fp"{work}/installer-root.ext4", type_guid: linux_type, guid_byte: installer_root_guid_byte, name: "LAPUTA_INSTALLER_ROOT"},
+      {source: bundle.rootfs, type_guid: linux_type, guid_byte: image_guid_byte, name: "LAPUTA_PAYLOAD"},
+      @loaders.media,
+    ],
+  )
 
   io.write_stdout(f"""{iso}
 """)
