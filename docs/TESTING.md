@@ -52,29 +52,31 @@ and installed guest behavior. Land shared component changes upstream before
 updating recipe pins.
 
 `make test-ci` is the pull-request gate in `.github/workflows/ci.yml`. It needs
-only git, make, Docker, `rg` and `jaq` (the workflow installs the owned `rg` and
-`jaq` from `.github/tools.lock.json`). It checks out the XSH commit
-`infra/asterinas/inputs.lock` pins, pulls that commit's published `xsh-test`
-image, builds the host tools and fetches the mirror's crates, then runs
-`make test` with `XSH_ROOT` set to that checkout.
+only git, make, Docker, curl, tar with xz, `rg` and `jaq` (the workflow installs
+the owned `rg` and `jaq` from `.github/tools.lock.json`). The host tools are the
+published XSH release `release-<XSH_COMMIT>`, where `infra/asterinas/inputs.lock`
+names the commit: `ci/xsh-release` downloads the archive for the host and checks it
+against `ci/xsh-release.sums`, the release's `SHA256SUMS`, then checks that the
+installed `xsh` reports that commit. `make host-xsh`, the CI path filter and
+`make test-ci` all run that script, so nothing compiles XSH and a clean download
+takes about two seconds. `sh ci/xsh-release pin COMMIT` moves the pin: it rewrites
+`XSH_COMMIT` and the sums together, and the tests read both. `make test-ci` also
+checks out the pinned commit's source (`infra/asterinas/prepare-xsh.sh`, a shallow
+fetch of a few seconds) because two inputs exist only there: `core/`, whose
+`tests/support` modules the DHCP fixtures import and no release ships, and the
+`xsh-test` image that commit's `dev/images.lock` publishes, in which the mirror
+builds. It then runs `make test` with `XSH_ROOT` set to that checkout.
 
-The host tools are built by `make ci-host-tools` only when the digest recorded
-beside them in `.out/host/<arch>/` (`xsh.inputs`, `laputa-mirror.inputs`) differs:
-the XSH snapshot's source tree, the commands its build runs as `make -n` expands
-them (so an edit elsewhere in the Makefile does not count), and for the mirror its
-tracked files. A current stamp skips the image pull and the cargo builds, which are
-about twenty of the twenty-six minutes of a clean run. The workflow restores those
-files with `actions/cache` under the keys `make ci-pins` prints from the same
-digests. When the key misses (a new XSH pin, or a change to a build command), the
-job also restores the newest cargo target directory (`.out/xsh-target`, which
-links to a directory named by the XSH source tree) of any earlier key and moves it
-into the current one, so cargo reuses its compiled dependencies instead of
-starting from nothing. Measured on hosted runners: a clean run takes about 20
-minutes, a run whose caches hit about 3 minutes, a run that changes a build
-command about 6 minutes and one that moves the XSH pin to a neighbouring commit
-about 7 minutes; a job
-must succeed for either cache to be saved, and each pull request saves its own
-until it merges.
+The mirror is the one product still compiled, by `make ci-host-tools`, and only
+when the digest recorded beside it in `.out/host/<arch>/laputa-mirror.inputs` differs:
+its tracked files and the commands its build runs as `make -n` expands them, which
+name the `xsh-test` image (the digest of `Dockerfile.test`) and the toolchain. So an
+edit elsewhere in the Makefile or an XSH pin move that leaves the image alone does not
+count. A current stamp skips the image pull and the cargo build. The workflow restores
+the mirror with `actions/cache` under the key `make ci-pins` prints from the same
+digest; a job must succeed for it to be saved, and each pull request saves its own
+until it merges. Measured on hosted runners: see the pull request that introduced
+`ci/xsh-release` for the clean, warm and pin-move times.
 
 `ci/changes.xsh` runs first and decides from the change whether any suite can
 notice it. `ci/skipped-paths.txt` lists the only paths that do not run the tests:
@@ -84,8 +86,8 @@ file runs everything. A pull request is diffed against its merge base; a push to
 master only against the commit it replaced, when that commit is the push's parent
 and this workflow's push run on it passed. The job still runs and reports `test`
 when it skips the tests. Add a line to the table only after checking that no suite
-reads the file. The pinned launcher `ci/xsh-run` (a copy of XSH's
-`dev/bootstrap/xsh-run`) runs the script before any host tool exists.
+reads the file. The job runs the script on the XSH release `ci/xsh-release`
+installs, before any other host tool exists.
 
 The KVM, QEMU, Firecracker and profile proofs stay in their own targets.
 

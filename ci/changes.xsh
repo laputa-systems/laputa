@@ -1,7 +1,7 @@
 ##! Decides whether a change can affect the CI job's tests at all.
 ##!
-##!     sh ci/xsh-run TARGET ci/xsh-runtime.lock ci/changes.xsh -- paths TABLE PATH...
-##!     sh ci/xsh-run TARGET ci/xsh-runtime.lock ci/changes.xsh -- ci TABLE REPOSITORY WORKFLOW
+##!     .out/host/ARCH/xsh ci/changes.xsh -- paths TABLE PATH...
+##!     .out/host/ARCH/xsh ci/changes.xsh -- ci TABLE REPOSITORY WORKFLOW
 ##!
 ##! TABLE is the one checked-in list of globs for the paths that no suite reads
 ##! (ci/skipped-paths.txt). Each mode prints `test=true` or `test=false` for
@@ -19,8 +19,8 @@
 ##! changed runs everything. The lookup needs `gh` and GH_TOKEN with actions: read.
 ##!
 ##! Adapted from laputa-systems/stuff xsh/ci/path_filter.xsh at a5981240, reduced to
-##! one group and no aggregate job because this workflow has one job. It runs on the
-##! pinned runtime of ci/xsh-runtime.lock; its tests run on the XSH that make test uses.
+##! one group and no aggregate job because this workflow has one job. It runs on the XSH
+##! release that `sh ci/xsh-release fetch` installs, the one make test uses.
 
 ## A workflow run as GitHub lists it.
 export type RunRow = {path: Str, status: Str, conclusion: Str?, run_number: Int, run_attempt: Int}

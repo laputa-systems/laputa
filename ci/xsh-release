@@ -1,0 +1,138 @@
+#!/bin/sh
+# Acquire the pinned XSH release: xsh, xshi and xsht for this host, checked against
+# the digests in ci/xsh-release.sums.
+#
+#     sh ci/xsh-release fetch [DIR]   download, verify and install into DIR
+#                                     (default .out/host/<host arch>)
+#     sh ci/xsh-release pin COMMIT    pin COMMIT: write infra/asterinas/inputs.lock's
+#                                     XSH_COMMIT and the release's SHA256SUMS
+#
+# The release is release-<XSH_COMMIT> of laputa-systems/xsh. infra/asterinas/inputs.lock
+# names the commit and ci/xsh-release.sums holds the release's SHA256SUMS verbatim, so
+# a pin move is one command and nothing else names the tag or a digest. make host-xsh
+# and the CI paths step run this same script; nothing compiles XSH from source here.
+set -eu
+fail() { printf 'xsh-release: %s\n' "$*" >&2; exit 1; }
+
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+lock=$root/infra/asterinas/inputs.lock
+sums=$root/ci/xsh-release.sums
+repository=laputa-systems/xsh
+
+full_commit() {
+    case "$1" in
+        *[!0-9a-f]*|'') return 1 ;;
+    esac
+    [ "${#1}" -eq 40 ]
+}
+
+pinned_commit() {
+    commit=$(sed -n 's/^XSH_COMMIT=//p' "$lock")
+    full_commit "$commit" || fail "XSH_COMMIT in $lock must be a full commit id"
+    printf '%s\n' "$commit"
+}
+
+if command -v sha256sum >/dev/null 2>&1; then
+    sha256() { sha256sum "$1" | cut -d ' ' -f 1; }
+elif command -v shasum >/dev/null 2>&1; then
+    sha256() { shasum -a 256 "$1" | cut -d ' ' -f 1; }
+else
+    fail 'need sha256sum or shasum'
+fi
+
+download() {
+    curl -sS --fail --location --connect-timeout 10 --retry 3 --retry-connrefused \
+        --max-time 300 --proto '=https' --proto-redir '=https' --output "$2" "$1"
+}
+
+host_triple() {
+    case "$(uname -s)/$(uname -m)" in
+        Linux/x86_64|Linux/amd64) echo x86_64-unknown-linux-musl ;;
+        Linux/aarch64|Linux/arm64) echo aarch64-unknown-linux-musl ;;
+        Darwin/arm64|Darwin/aarch64) echo aarch64-apple-darwin ;;
+        *) fail "no XSH release for $(uname -s)/$(uname -m)" ;;
+    esac
+}
+
+host_arch() {
+    case "$(uname -m)" in
+        arm64|aarch64) echo aarch64 ;;
+        *) echo x86_64 ;;
+    esac
+}
+
+# The digest the committed sums record for one asset of the pinned release.
+expected_digest() {
+    digest=$(awk -v name="$1" '$2 == name { print $1 }' "$sums")
+    [ "${#digest}" -eq 64 ] && case "$digest" in *[!0-9a-f]*) false ;; esac ||
+        fail "$sums has no digest for $1; run: sh ci/xsh-release pin $commit"
+    printf '%s\n' "$digest"
+}
+
+fetch_asset() {
+    name=$1
+    want=$(expected_digest "$name")
+    download "https://github.com/$repository/releases/download/release-$commit/$name" "$stage/$name"
+    got=$(sha256 "$stage/$name")
+    [ "$got" = "$want" ] || fail "$name has SHA-256 $got; $sums pins $want"
+}
+
+fetch() {
+    commit=$(pinned_commit)
+    triple=$(host_triple)
+    dir=${1:-$root/.out/host/$(host_arch)}
+    platform=xsh-release-$commit-$triple.tar.xz
+    key=$(expected_digest "$platform")
+    if [ "$(cat "$dir/xsh-release.stamp" 2>/dev/null || true)" = "$key" ] &&
+        [ -x "$dir/xsh" ] && [ -x "$dir/xshi" ] && [ -x "$dir/xsht" ]; then
+        echo "xsh release-$commit current in $dir"
+        return 0
+    fi
+    mkdir -p "$dir"
+    stage=$(mktemp -d "$dir/.xsh-release.XXXXXXXX")
+    trap 'rm -rf "$stage"' 0
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    fetch_asset "$platform"
+    mkdir "$stage/tools"
+    tar -xJf "$stage/$platform" -C "$stage/tools"
+    for tool in xsh xshi xsht; do
+        [ -f "$stage/tools/$tool" ] && [ -x "$stage/tools/$tool" ] || fail "$platform has no executable $tool"
+    done
+    reported=$("$stage/tools/xsh" --version) || fail 'the downloaded xsh does not run'
+    case "$reported" in
+        *"($commit)"*) ;;
+        *) fail "the downloaded xsh reports '$reported', not commit $commit" ;;
+    esac
+    rm -f "$dir/xsh-release.stamp"
+    for tool in xsh xshi xsht; do
+        mv -f "$stage/tools/$tool" "$dir/$tool"
+    done
+    printf '%s\n' "$key" > "$dir/xsh-release.stamp"
+    echo "xsh release-$commit installed in $dir"
+}
+
+pin() {
+    commit=$1
+    full_commit "$commit" || fail 'pin needs a full 40-digit commit id'
+    stage=$(mktemp -d "${TMPDIR:-/tmp}/xsh-release-pin.XXXXXXXX")
+    trap 'rm -rf "$stage"' 0
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    download "https://github.com/$repository/releases/download/release-$commit/SHA256SUMS" "$stage/SHA256SUMS" ||
+        fail "release-$commit is not published at github.com/$repository"
+    for triple in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do
+        grep -q "  xsh-release-$commit-$triple.tar.xz\$" "$stage/SHA256SUMS" || fail "SHA256SUMS lists no $triple archive"
+    done
+    cp "$stage/SHA256SUMS" "$sums"
+    sed -i.bak "s/^XSH_COMMIT=.*/XSH_COMMIT=$commit/" "$lock" && rm -f "$lock.bak"
+    echo "pinned release-$commit"
+}
+
+case "${1:-}" in
+    fetch) [ "$#" -le 2 ] || fail 'usage: fetch [DIR]'; fetch "${2:-}" ;;
+    pin) [ "$#" -eq 2 ] || fail 'usage: pin COMMIT'; pin "$2" ;;
+    *) fail 'usage: ci/xsh-release fetch [DIR] | pin COMMIT' ;;
+esac
