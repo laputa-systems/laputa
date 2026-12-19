@@ -1,11 +1,17 @@
 # Laputa Installer
 
 A compact aarch64 or x86_64 hybrid ISO, written directly by XSH, that installs
-a barebones Laputa system and is exercised under QEMU. Package roots come from
-the local mirror, like `make root`'s, so build and publish the world first
-(`make build`, `make mirror`, `make publish`). The canonical `qemu-tinyland-ghostty` profile
-([QEMU](QEMU.md)) shares none of this: not the package roots, not the image
-policy.
+the composed generation of one profile ([QEMU](QEMU.md)) and is exercised under
+QEMU. The generation is the profile build's own: its `rootfs.ext4` image and
+receipt are the payload, the installer writes that image to the root partition and
+grows it, and the installed system's configuration is the profile overlay. The
+installer plans no system of its own. `INSTALLER_PROFILE` selects the profile:
+`qemu-tinyland-ghostty` on x86_64 and `qemu-maintained` on aarch64.
+
+The installer's own root (the environment that runs `setup-laputa`) comes from
+the local mirror, like `make root`'s, so build and publish its packages first
+(`make build`, `make mirror`, `make publish` for `baselayout xsh xinit
+laputa-fs laputa-net e2fsprogs`). The profile build needs no mirror.
 
 ## Boot model
 
@@ -24,13 +30,14 @@ policy.
   `root=PARTLABEL=LAPUTA_ROOT`, the installed target's root. A bootloader's
   arguments append to it on x86_64 and replace it on aarch64. The installer
   root is `LAPUTA_INSTALLER_ROOT`, so the built-in line does not boot the media.
-- The kernel package is `linux` unless `LAPUTA_INSTALLER_KERNEL_PACKAGE` names
-  another; `LAPUTA_INSTALLER_KERNEL_SOURCE` overrides only the booted kernel
-  file.
-- Target rootfs contents come only from PM packages. `xinit` installs
-  `xinit/xinit.xsh` as `/usr/bin/xinit` with `/init` linking to it, and `xsh`
-  installs the local seed (`make seed`). Only the image builder runs on the
-  host's XSH (`XSH_HOST`).
+- The installer boots the profile's own kernel (`vmlinuz` of the profile bundle);
+  `LAPUTA_INSTALLER_KERNEL_SOURCE` overrides only the booted kernel file.
+- The installed system is the profile's generation: its contents come only from
+  PM packages and the profile overlay, and its receipt
+  `/var/lib/laputa/generation.json` is the one the profile build wrote. The
+  filesystem is receipt-identical, not byte-identical, to `rootfs.ext4`:
+  `resize2fs` rewrites its metadata when it grows the image. Only the image
+  builder runs on the host's XSH (`XSH_HOST`).
 
 ## Entry points
 
@@ -40,64 +47,73 @@ manual harness is aarch64-only and receives `MIRROR_URL` as
 `build-installer-image.xsh`, `installer-qemu-test.xsh`, and
 `installer-qemu-manual.xsh`.
 
+- `make installer-profile` builds `INSTALLER_PROFILE` through `laputa build`; the
+  other installer targets depend on it, and a warm profile build is a no-op.
 - `make installer-image` builds the CI ISO at
   `target/laputa-installer-ARCH/laputa-installer-ARCH.iso` and extracts the
   matching kernel for direct boot.
 - `make installer-qemu-test` boots the ISO with a blank virtio disk sized from
-  the target root, waits for `LAPUTA_INSTALLER_CI_OK`, then boots the installed
-  disk with a QEMU-only OxiSH and key overlay (`/etc/oxish/accounts`). The host SSHes as `pazu`
-  through user-mode port forwarding, checks `xinit status oxish`, and runs
-  `xsh --help`. The `xsh` package supplies `/usr/bin/xsh-login`, which
-  runs `-c SOURCE` with `xsh`; the default seed's `xshi` is the documented
-  stub, so there is no interactive login shell. x86_64 runs under KVM. Logs:
-  `target/laputa-installer-ARCH-qemu/qemu-installer.log` and `qemu-target.log`.
-  If `target/laputa-installer/local-linux-aarch64.Image` (or
-  `local-linux-x86_64.bzImage`) exists, it is used as
-  `LAPUTA_INSTALLER_KERNEL_SOURCE`.
+  the profile's root image plus 256 MiB of growth (`LAPUTA_INSTALLER_GROWTH_MB`)
+  and waits for `LAPUTA_INSTALLER_CI_OK`. It then requires one successful
+  `LAPUTA_INSTALL_PHASE` line per phase, requires the receipt the installer read
+  back from the installed root to equal the SHA-256 of the profile's
+  `generation.json`, runs the packaged `e2fsck -fn` on the grown root
+  partition, and boots the installed disk through `system/qemu.xsh` with the
+  profile's proof flag until the profile's ready marker. The boot is on a
+  `snapshot=on` drive, so the installed disk is left as installed. It ends with a
+  `LAPUTA_INSTALLER_TIMING {json}` line (image build, install, boot to ready).
+  x86_64 runs under KVM. Logs: `target/laputa-installer-ARCH-qemu/qemu-installer.log`
+  and the profile console log `console.log` beside it.
 - `make installer-qemu-manual` is aarch64-only regardless of `ARCH`. It builds a
   non-CI image under `target/laputa-installer/` and starts QEMU with stdio
   serial and no monitor, so `^C` interrupts QEMU. In the guest run
   `setup-laputa` (`setup-laputa --ci` for a CI-sized disk). The target sets the
-  XSH module path and passes `MIRROR_URL` to the image builder. The aarch64
-  packages must be published to the running mirror.
+  XSH module path and passes `MIRROR_URL` and `INSTALLER_PROFILE` to the image
+  builder. The aarch64 installer packages must be published to the running
+  mirror, and `e2fsprogs` is enabled for aarch64 but unqualified there, so the aarch64
+  installer is pending macOS qualification.
 
 ## Components
 
-- `installer/` holds `setup-laputa.xsh` and the autoinstall and static-network
-  boot hooks. Disk discovery, swap metadata, and IPv4 setup are native XSH;
-  there are no installer C helpers. `/etc/laputa-installer/ci` enables the CI
-  hook. `build-installer-image.xsh` installs these files into the installer and
-  target roots and adds a serial `xshi` respawn entry to `/etc/inittab`. The
-  installer programs live in `/usr/lib/laputa-installer` behind a
-  `/usr/bin/setup-laputa` wrapper, which resolves `trust.*` from laputa-pm's
-  `/usr/lib/pm` because `/usr/bin/trust` is the trust command.
-- `laputa-pm` installs PM into `/usr/lib/pm` with a `/usr/bin/pm` wrapper. PM has
-  no default remote; `XSH_PM_REPO` names one.
+- `installer/` holds `setup-laputa.xsh`, the console and phase reporting
+  (`phase.xsh`), the payload manifest (`payload.xsh`), the background medium
+  hash (`verify-medium.xsh`), and the autoinstall and static-network boot hooks.
+  Disk discovery, swap metadata, and IPv4 setup are native XSH; there are no
+  installer C helpers. `/etc/laputa-installer/ci` enables the CI hook.
+  `build-installer-image.xsh` installs these files into the installer root and
+  adds a serial `xshi` respawn entry to `/etc/inittab`. The installer programs
+  live in `/usr/lib/laputa-installer` behind a `/usr/bin/setup-laputa` wrapper.
 - `laputa-fs` provides `mkfs.vfat`, `mkfs.ext4`, and `fsck.ext4`
   (`packages/laputa-fs/files/`). `mkfs.vfat` writes the tiny FAT16 ESP.
   `mkfs.ext4` is XSH, supports only the installer profile, and writes a
-  journal-less ext2-style 4K-block root the kernel ext4 driver mounts. It
+  journal-less ext2-style 4K-block root the kernel ext4 driver mounts; the image
+  builders use it for the installer root and for every profile root. It
   normalizes ownership to root and mtimes to a fixed timestamp so image builds
-  are reproducible. `fsck.ext4` only checks the superblock. Repair is `e2fsck` from e2fsprogs, on a detached or read-only volume.
+  are reproducible. `fsck.ext4` only checks the superblock.
+- `e2fsprogs` provides `e2fsck` and `resize2fs`. The installer runs `resize2fs`
+  on the written image, offline, to fill the root partition. Repair is `e2fsck`,
+  on a detached or read-only volume.
 
-`installer/package_roots_host.xsh` plans the union of the requested roots
+`installer/package_roots_host.xsh` plans the installer and image-tools roots
 against the mirror on the host, requires every node to be an exact mirror
 artifact, imports them into a fresh store under the work tree's `packages/`,
-and composes target, installer, and image-tools roots from that one plan.
-Composition is file extraction on the host; no container writes into the work
-tree. The target root adds the kernel, `doas-rs`, and `ca-certificates` (the
-trust seeds the installer bootstraps from), the installer and tools
-roots add `laputa-fs`, and the QEMU test adds `oxish` to the target. Installer
-files are overlaid after composition, so image roots carry no PM generation
-receipts. `LAPUTA_INSTALLER_JOBS` sets import concurrency (default 4).
+and composes both roots from that one plan. Composition is file extraction on
+the host; no container writes into the work tree. The installer root is
+`baselayout xsh xinit laputa-fs laputa-net e2fsprogs` with their closure, and the
+tools root is `xsh laputa-fs`. Installer files are overlaid after composition.
+`LAPUTA_INSTALLER_JOBS` sets import concurrency (default 4).
 
-`build-installer-image.xsh` assembles the image from those roots: sparse files
-via `Path.truncate`, a compact target-root tarball, the EFI fallback kernel,
-and an installer root sized from its contents (override with
-`LAPUTA_INSTALLER_ROOT_MB`; `installer/rootfs_size.xsh` accounts for per-group
-metadata) formatted through `laputa-fs`. It writes the hybrid ISO/GPT with XSH
-byte APIs: the ISO9660 view exposes the selected kernel, the GPT view the
-installer ext4 root.
+`build-installer-image.xsh` assembles the image from those roots and the
+profile bundle (`target/laputa/PROFILE/current`): sparse files via
+`Path.truncate`, the EFI fallback kernel, the payload manifest, and an installer
+root sized from its contents (override with `LAPUTA_INSTALLER_ROOT_MB`;
+`installer/rootfs_size.xsh` accounts for per-group metadata) formatted through
+`laputa-fs`. It writes the hybrid ISO/GPT with XSH byte APIs: the ISO9660 view
+exposes the selected kernel, and the GPT view two partitions, the installer ext4
+root and `LAPUTA_PAYLOAD`, which holds the profile's `rootfs.ext4` unchanged and
+unwrapped, with no archive step. The manifest in the installer root
+(`/usr/share/laputa-installer/payload.json`) records the profile, the image's
+size and SHA-256, and the SHA-256 of the profile's `generation.json`.
 
 ## Install flow
 
@@ -109,25 +125,49 @@ installer ext4 root.
    deterministic target root `PARTUUID` already exists
    (`installer/disk_selection.xsh`). Otherwise it prompts unless `--disk` or
    `--auto` is given.
-3. Writes a GPT with ESP, swap, and root via `linux.write_partition_table`,
-   formats ESP and root with `mkfs.vfat` and `mkfs.ext4`, and runs
-   `linux.mkswap`.
-4. Extracts the target-root tarball, installs the fallback EFI kernel files on
-   the ESP, and writes hostname, fstab, static networking, the `pazu` user,
-   passwordless wheel doas, and autologin on the serial console and `tty1`.
-5. Unmounts and asks for installer removal.
+3. Writes a GPT with ESP, swap, and root via `linux.write_partition_table` and
+   runs `linux.mkswap`. The root entry carries a placeholder PARTUUID, so a disk
+   whose install is interrupted never answers to the target root. Then starts
+   hashing the `LAPUTA_PAYLOAD` partition in the background against the
+   manifest.
+4. Formats the ESP in the background while it copies the payload image onto the
+   root partition, then installs the fallback EFI kernel files on the ESP.
+5. Grows the written filesystem to its partition with `resize2fs` (a failure is
+   an install failure), mounts it read-only, and checks that
+   `/var/lib/laputa/generation.json` is the receipt the manifest names.
+6. Waits for the medium hash, which must match, then rewrites the GPT with the
+   target root PARTUUID as its last step and asks for installer removal.
+
+The installer writes nothing into the installed root: hostname, accounts,
+inittab, trust state, and fstab are the generation's and its overlay's. Swap
+activation and the ESP mount are not part of the generation yet; the installer
+formats both partitions and leaves first-boot activation to the system.
+
+Each phase prints one `LAPUTA_INSTALL_PHASE {json}` line on the serial console
+when it finishes: `phase` (`partition`, `medium`, `esp`, `image`, `grow`,
+`receipt`, `complete`), `status` (`ok` or `failed`), `ms`, and the `bytes`,
+`sha256` and `expected` it measured (zero or empty when a phase has none). The
+medium hash and the ESP format overlap the image write, so lines arrive in
+completion order. A failure after the partition table is written zeroes both GPT headers, and the
+target root PARTUUID is written only after every check passed, so the disk is
+never mistaken for an installed target; the console reports it
+when that cannot be done.
 
 CI mode forces an 8M swap partition so the 128M disk fits. Normal mode uses 2x
-detected memory and fails if the disk is too small.
+detected memory and fails if the disk is too small for the payload image.
 
 ## Known limits
 
 - Standalone firmware boot of the ISO is untested; the proof uses direct kernel
-  boot. The harness covers QEMU `virt` (aarch64) and `pc` with KVM (x86_64); see
-  [verification limits](TESTING.md) for the aarch64 gap.
-- Networking runs `ifup -a` when `/usr/bin/ifup` exists; otherwise the boot hook
-  parses `/etc/network/interfaces` for static IPv4 only. The installed system
-  inherits the installer's address, netmask, and gateway where available.
+  boot. The proof runs on QEMU `pc` with KVM (x86_64). The aarch64 installer is
+  pending macOS qualification: `e2fsprogs` is enabled for aarch64 but has not been
+  planned or built, because that needs the arm64 seed, which this host cannot
+  produce without emulation; see [verification limits](TESTING.md).
+- The installer hashes the payload partition on the medium, not a readback of the
+  target; the receipt check covers the written filesystem.
+- Networking in the installer runs `ifup -a` when `/usr/bin/ifup` exists;
+  otherwise the boot hook parses `/etc/network/interfaces` for static IPv4 only.
+  The installed system's network comes from its generation.
 - The CI test reads console markers written to `ttyAMA0` or `ttyS0`, whichever
   exists, so it does not depend on the kernel's default console. There is no
   richer guest-control protocol.

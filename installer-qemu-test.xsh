@@ -1,9 +1,18 @@
 #!/bin/xsh
 use installer.host
-use installer.rootfs_size
+use installer.payload
+use installer.phase
+use system.build as system_build
+use system.profile as system_profile
 use system.qemu
 
 error InstallerQemuTestError = Failed(kind: Str, message: Str)
+
+const LARGE_GROW_BYTES = 25769803776
+
+pure ceil_div(value: Int, divisor: Int) -> Int {
+  (value + divisor - 1) / divisor
+}
 
 proc env_int(name: Str, fallback: Int) -> Result[Int] {
   host.installer_env_value(name, f"{fallback}") as Int
@@ -84,7 +93,6 @@ proc wait_for_marker(
   log: Path,
   ok: Str,
   failed: Str,
-  keep_running: Bool,
   timeout_seconds: Int,
   cwd: Path,
 ) {
@@ -99,8 +107,6 @@ proc wait_for_marker(
         terminate_if_live(pid)
         return Err(InstallerQemuTestError.Failed(kind: "qemu", message: f"{ok} was followed by a kernel panic"))
       }
-
-      return when keep_running
 
       terminate_if_live(pid)
       return
@@ -124,103 +130,6 @@ proc wait_for_marker(
 
   dump_tail(tail, log, 120)
   return Err(InstallerQemuTestError.Failed(kind: "qemu-exit", message: f"qemu exited before {ok}"))
-}
-
-pure ssh_args(ssh_key: Path, port: Int, known_hosts: Path, remote_command: Str) -> List[Str] {
-  [
-    "-i",
-    ssh_key.display(),
-    "-p",
-    f"{port}",
-    "-o",
-    "BatchMode=yes",
-    "-o",
-    "ConnectTimeout=2",
-    "-o",
-    "StrictHostKeyChecking=no",
-    "-o",
-    f"UserKnownHostsFile={known_hosts}",
-    "-o",
-    "GlobalKnownHostsFile=/dev/null",
-    "-o",
-    "LogLevel=ERROR",
-    "-o",
-    "KexAlgorithms=curve25519-sha256",
-    "-o",
-    "HostKeyAlgorithms=ssh-ed25519",
-    "-o",
-    "PubkeyAcceptedAlgorithms=ssh-ed25519",
-    "pazu@127.0.0.1",
-    remote_command,
-  ]
-}
-
-proc ssh_guest(ssh_client: Path, ssh_key: Path, port: Int, known_hosts: Path, remote_command: Str) -> Result[Str] {
-  let argv = ssh_args(ssh_key, port, known_hosts, remote_command)
-  return run.text $ssh_client @argv
-}
-
-proc wait_for_ssh(
-  pid: Int,
-  kill: Path,
-  tail: Path,
-  ssh_client: Path,
-  ssh_key: Path,
-  port: Int,
-  known_hosts: Path,
-  target_log: Path,
-  timeout_seconds: Int,
-  cwd: Path,
-) {
-  var elapsed = 0
-
-  while process_live(kill, pid, cwd) {
-    if let Ok(output) = ssh_guest(ssh_client, ssh_key, port, known_hosts, "print \"LAPUTA_SSH_OK\"") {
-      return when output.trim() == "LAPUTA_SSH_OK"
-    }
-
-    if elapsed >= timeout_seconds {
-      dump_tail(tail, target_log, 160)
-      return Err(InstallerQemuTestError.Failed(kind: "ssh-timeout", message: "timed out waiting for target ssh"))
-    }
-
-    time.sleep(1s)
-    elapsed += 1
-  }
-
-  dump_tail(tail, target_log, 160)
-  return Err(InstallerQemuTestError.Failed(kind: "qemu-exit", message: "qemu exited before target ssh was ready"))
-}
-
-proc assert_ssh_smoke(
-  pid: Int,
-  kill: Path,
-  tail: Path,
-  ssh_client: Path,
-  ssh_key: Path,
-  port: Int,
-  known_hosts: Path,
-  target_log: Path,
-  timeout_seconds: Int,
-  cwd: Path,
-) {
-  wait_for_ssh(pid, kill, tail, ssh_client, ssh_key, port, known_hosts, target_log, timeout_seconds, cwd)
-
-  # xinit status uses signal-0 liveness which gets EPERM across UIDs
-  # (SSH user is pazu, oxish-server runs as root). Use doas.
-  let status = ssh_guest(ssh_client, ssh_key, port, known_hosts, "run /usr/bin/doas /usr/bin/xinit status oxish ?")?
-
-  if ! ("oxish running" in status) {
-    print $status
-    return Err(InstallerQemuTestError.Failed(kind: "ssh-oxish", message: "oxish status assertion failed"))
-  }
-
-  let result = ssh_guest(ssh_client, ssh_key, port, known_hosts, "run /bin/xsh --help ?")?
-
-  if ! ("xsh 0.0.1" in result) {
-    print $result
-    return Err(InstallerQemuTestError.Failed(kind: "ssh-xsh", message: "xsh help assertion failed"))
-  }
 }
 
 pure qemu_machine(arch: Str) -> Str {
@@ -273,14 +182,7 @@ pure installer_cmdline_default(arch: Str) -> Str {
   let console = if arch == "x86_64" { "console=ttyS0 console=tty0" } else { "console=ttyAMA0 console=tty0" }
   let video = if arch == "x86_64" { "vga=normal " } else { "" }
   let loglevel = if arch == "x86_64" { "7" } else { "4" }
-  f"root=PARTUUID=55555555-5555-5555-5555-555555555555 rootfstype=ext4 rootwait rootdelay=2 rw {console} {video}loglevel={loglevel} devtmpfs.mount=1 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1"
-}
-
-pure target_cmdline_default(arch: Str) -> Str {
-  let console = if arch == "x86_64" { "console=ttyS0 console=tty0" } else { "console=ttyAMA0 console=tty0" }
-  let video = if arch == "x86_64" { "vga=normal " } else { "" }
-  let loglevel = if arch == "x86_64" { "7" } else { "4" }
-  f"root=PARTUUID=33333333-3333-3333-3333-333333333333 rootfstype=ext4 rootwait rootdelay=2 rw {console} {video}loglevel={loglevel} devtmpfs.mount=1 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1"
+  f"root=PARTUUID={payload.payload_installer_root_partuuid()} rootfstype=ext4 rootwait rootdelay=2 rw {console} {video}loglevel={loglevel} devtmpfs.mount=1 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1"
 }
 
 pure qemu_installer_args(
@@ -327,98 +229,18 @@ pure qemu_installer_args(
   with_devices.extend(qemu_console_args(installer_log))
 }
 
-pure qemu_target_args(
-  arch: Str,
-  target: qemu.QemuTarget,
-  qemu_name: Str,
-  installer_kernel: Path,
-  target_cmdline: Str,
-  target_image: Path,
-  target_log: Path,
-  port: Int,
-) -> List[Str] {
-  let base = if arch == "aarch64" { [qemu_name, "-M", target.machine] } else { [qemu_name, "-M", qemu_machine(arch)].extend(qemu_accel_args(arch)) }
-
-  let with_devices = base.extend(
-    [
-      "-cpu",
-      if arch == "aarch64" { target.cpu } else { qemu_cpu(arch) },
-      "-m",
-      qemu_memory(arch),
-      "-object",
-      "rng-random,filename=/dev/urandom,id=rng0",
-      "-device",
-      qemu_rng_device(arch),
-      "-kernel",
-      installer_kernel.display(),
-      "-append",
-      target_cmdline,
-      "-drive",
-      f"if=none,id=target,format=raw,file={target_image}",
-      "-device",
-      qemu_block_device(arch, "target"),
-      "-netdev",
-      f"user,id=net0,hostfwd=tcp:127.0.0.1:{port}-:22",
-      "-device",
-      qemu_net_device(arch),
-    ],
-  )
-
-  with_devices.extend(qemu_console_args(target_log))
-}
 
 ## The CI target disk: the 1 MiB GPT lead, the ESP, the 8 MiB CI swap, the root
-## filesystem, and the 1 MiB tail and alignment the installer reserves.
-pure target_disk_mib(esp_mib: Int, root_mib: Int) -> Int {
-  1 + esp_mib + 8 + root_mib + 2
+## filesystem image with room to grow, and the 1 MiB tail and alignment the
+## installer reserves.
+pure target_disk_mib(esp_mib: Int, image_mib: Int, growth_mib: Int) -> Int {
+  1 + esp_mib + 8 + image_mib + growth_mib + 2
 }
 
 proc clean_build_state(work: Path) {
-  for name in [
-    "rootfs-target",
-    "rootfs-installer",
-    "rootfs-tools",
-    "pm-work-target-base",
-    "pm-work-target-runtime",
-    "pm-work-target-tools",
-    "pm-work-installer-base",
-    "pm-work-installer-tools",
-    "pm-work-tools",
-  ] {
+  for name in ["rootfs-installer", "rootfs-tools", "packages"] {
     fp"{work}/{name}".remove()
   }
-
-  for name in [
-    "pm-out-target-base",
-    "pm-out-target-runtime",
-    "pm-out-target-tools",
-    "pm-out-installer-base",
-    "pm-out-installer-tools",
-    "pm-out-tools",
-  ] {
-    let out = fp"{work}/{name}"
-
-    if out.exists() {
-      for entry in fs.children(out)? {
-        if entry.name != "remote-cache" {
-          entry.path.remove(missing_ok: false)
-        }
-      }
-    }
-  }
-}
-
-proc kernel_source_env(root: Path, arch: Str) -> Result[Str] {
-  let configured = host.installer_env_value("LAPUTA_INSTALLER_KERNEL_SOURCE", "")
-
-  return configured when configured != ""
-
-  let local_name = if arch == "x86_64" { "local-linux-x86_64.bzImage" } else { "local-linux-aarch64.Image" }
-  let local_kernel = fp"{root}/target/laputa-installer/{local_name}"
-
-  return local_kernel.display() when local_kernel.exists()
-
-  ""
 }
 
 proc build_installer(
@@ -427,23 +249,89 @@ proc build_installer(
   work: Path,
   installer_iso: Path,
   installer_kernel: Path,
-  ssh_pubkey: Path,
+  profile_name: Str,
   xsh: Path,
 ) {
-  let kernel_package = host.installer_env_value("LAPUTA_INSTALLER_KERNEL_PACKAGE", "linux")
+  let kernel_source = host.installer_env_value("LAPUTA_INSTALLER_KERNEL_SOURCE", "")
 
-  let kernel_source = kernel_source_env(root, arch)?
   let build_env = host.installer_build_environment(
-    purpose: host.installer_qemu_smoke_build_purpose(ssh_pubkey, kernel_package),
+    purpose: host.installer_qemu_proof_build_purpose(),
     xsh:,
     root:,
     work:,
     installer_iso:,
     installer_kernel:,
+    profile: profile_name,
     kernel_source: if kernel_source == "" { null } else { kernel_source },
   )
 
   host.installer_run_argv(xsh, ["xsh", fp"{root}/build-installer-common.xsh".display(), "--", arch], root, build_env)
+}
+
+# The console lines the installer printed, each one parsed.
+proc installer_phase_reports(log: Path) -> Result[List[phase.PhaseReport]] {
+  let lines = log.read_text()?.replace("\r", with: "").lines()
+  [phase.phase_parse(line)? for line in lines if phase.phase_is_report(line)]
+}
+
+# The installer reports each phase once, every one succeeded, and the receipt it read back from the installed root is the profile's.
+proc check_phase_reports(reports: List[phase.PhaseReport], receipt_sha256: Str) {
+  for expected in phase.phase_all() {
+    let seen = [report for report in reports if report.phase == expected]
+
+    guard seen.len() == 1 else {
+      return Err(InstallerQemuTestError.Failed(kind: "phase", message: f"expected one report for each install phase, saw {seen.len()} for {phase.phase_name(expected)}"))
+    }
+
+    guard seen[0].ok else {
+      return Err(InstallerQemuTestError.Failed(kind: "phase", message: f"install phase {phase.phase_name(expected)} failed"))
+    }
+
+    if expected == .Receipt and seen[0].detail.sha256 != receipt_sha256 {
+      return Err(InstallerQemuTestError.Failed(kind: "receipt", message: f"installed receipt {seen[0].detail.sha256} is not the profile's {receipt_sha256}"))
+    }
+  }
+}
+
+# Check the grown root filesystem read-only with the packaged e2fsck, on the partition the installer wrote, in the target disk image.
+proc check_installed_filesystem(work: Path, arch: Str, target_image: Path) {
+  let entry = bytes.read_at(target_image, 2 * 512 + 2 * 128, 128)?
+  let root_start = bytes.unpack_le(entry, 8, offset: 32)? * 512
+  check_clean(work, arch, f"{target_image}?offset={root_start}", "the grown root filesystem is not clean")
+}
+
+# The installer's e2fsck, run through the installer root's musl loader, must find the filesystem at TARGET clean.
+proc check_clean(work: Path, arch: Str, target: Str, failure: Str) {
+  let loader = fp"{work}/rootfs-installer/usr/lib/ld-musl-{arch}.so.1"
+  let e2fsck = fp"{work}/rootfs-installer/usr/bin/e2fsck"
+  ensure_file(loader, "e2fsck-loader")
+  ensure_file(e2fsck, "e2fsck")
+  let checked = run.capture --text $loader $e2fsck "-fn" $target
+  print $checked.stdout
+
+  guard checked.status.ok else {
+    print $checked.stderr
+    return Err(InstallerQemuTestError.Failed(kind: "e2fsck", message: failure))
+  }
+}
+
+# Grow a copy of the profile image far past the proof disk's 256 MiB with the packaged resize2fs. The image has no reserved GDT blocks and its groups are 128 MiB, so a large grow moves metadata in every group, which the install proof's small grow does not.
+proc check_large_grow(work: Path, arch: Str, rootfs: Path) {
+  let loader = fp"{work}/rootfs-installer/usr/lib/ld-musl-{arch}.so.1"
+  let resize2fs = fp"{work}/rootfs-installer/usr/bin/resize2fs"
+  ensure_file(resize2fs, "resize2fs")
+  let copy = fp"{work}/large-grow.ext4"
+  rootfs.copy(to: copy, overwrite: true)
+  defer copy.remove()
+  copy.truncate(LARGE_GROW_BYTES)
+  let grown = run.capture --text $loader $resize2fs $copy
+
+  guard grown.status.ok else {
+    print $grown.stderr
+    return Err(InstallerQemuTestError.Failed(kind: "resize2fs", message: f"resize2fs could not grow the profile image to {LARGE_GROW_BYTES} bytes"))
+  }
+
+  check_clean(work, arch, copy.display(), "the profile image grown to 24 GiB is not clean")
 }
 
 proc main(...argv: List[Str]) [fs, process, env, time, error] {
@@ -453,22 +341,18 @@ proc main(...argv: List[Str]) [fs, process, env, time, error] {
     )
   }
 
+  let total_started = time.monotonic()?
   let root = host.installer_env_path("LAPUTA_ROOT", fs.cwd()?)?
   let arch = host.installer_env_value("LAPUTA_INSTALLER_ARCH", "aarch64") |> host.installer_arch(_)?
+  let profile_name = host.installer_profile()?
   let work = host.installer_env_path("LAPUTA_INSTALLER_WORK", fp"{root}/target/laputa-installer-{arch}-qemu")?
   let installer_iso = host.installer_env_path("LAPUTA_INSTALLER_ISO", fp"{work}/laputa-installer-{arch}.iso")?
   let installer_kernel = host.installer_env_path("LAPUTA_INSTALLER_KERNEL", fp"{work}/laputa-installer-{arch}.vmlinuz")?
   let target_image = host.installer_env_path("LAPUTA_INSTALLER_TARGET_IMAGE", fp"{work}/laputa-target.img")?
   let installer_log = host.installer_env_path("LAPUTA_INSTALLER_QEMU_LOG", fp"{work}/qemu-installer.log")?
-  let target_log = host.installer_env_path("LAPUTA_TARGET_QEMU_LOG", fp"{work}/qemu-target.log")?
 
   let installer_cmdline = host.installer_env_value("LAPUTA_KERNEL_CMDLINE", installer_cmdline_default(arch)) |> host.installer_env_value(
     "LAPUTA_INSTALLER_KERNEL_CMDLINE",
-    _,
-  )
-
-  let target_cmdline = host.installer_env_value("LAPUTA_KERNEL_CMDLINE", target_cmdline_default(arch)) |> host.installer_env_value(
-    "LAPUTA_TARGET_KERNEL_CMDLINE",
     _,
   )
 
@@ -482,52 +366,35 @@ proc main(...argv: List[Str]) [fs, process, env, time, error] {
   guard arch == host_target.arch else {
     return Err(InstallerQemuTestError.Failed(kind: "arch", message: f"installer guest {arch} does not match host {host_target.arch}"))
   }
-  let qemu = command_path(qemu_name)?
-  let ssh_client = host.installer_env_value("SSH", "ssh") |> command_path(_)?
-  let ssh_keygen = host.installer_env_value("SSH_KEYGEN", "ssh-keygen") |> command_path(_)?
+  let qemu_path = command_path(qemu_name)?
   let kill = command_path("kill")?
   let tail = command_path("tail")?
   let xsh = host.installer_env_path("XSH_HOST", process.which("xsh")?)?
-  let target_ssh_port = env_int("LAPUTA_TARGET_SSH_PORT", 10022)?
-  let ssh_key = host.installer_env_path("LAPUTA_TARGET_SSH_KEY", fp"{work}/qemu-smoke-ed25519")?
-  let ssh_known_hosts = fp"{work}/qemu-smoke-known-hosts"
-  let timeout_seconds = env_int("LAPUTA_INSTALLER_QEMU_TIMEOUT", 180)?
+  let timeout_seconds = env_int("LAPUTA_INSTALLER_QEMU_TIMEOUT", 600)?
+  let growth_mib = env_int("LAPUTA_INSTALLER_GROWTH_MB", 256)?
+  let profile = system_profile.load_system_profile(profile_name, fp"{root}/profiles")?
+  let outputs = system_build.outputs(fp"{root}/target/laputa/{profile_name}")
+  ensure_file(outputs.rootfs, "profile-rootfs")
+  ensure_file(outputs.generation, "profile-receipt")
   ensure_dir(work)
   clean_build_state(work)
-  ssh_key.remove()
-  fp"{ssh_key}.pub".remove()
-  ssh_known_hosts.remove()
 
-  host.installer_run_argv(
-    ssh_keygen,
-    [
-      "ssh-keygen",
-      "-q",
-      "-t",
-      "ed25519",
-      "-N",
-      "",
-      "-C",
-      "laputa-qemu-smoke",
-      "-f",
-      ssh_key.display(),
-    ],
-    root,
-  )
-
-  build_installer(root, arch, work, installer_iso, installer_kernel, fp"{ssh_key}.pub", xsh)
+  let build_started = time.monotonic()?
+  build_installer(root, arch, work, installer_iso, installer_kernel, profile_name, xsh)
+  let build_ms = (time.monotonic()? - build_started) / 1000000
   ensure_file(installer_iso, "installer-iso")
   ensure_file(installer_kernel, "installer-kernel")
   target_image.remove()
   installer_log.remove()
-  target_log.remove()
   let target_esp_mib = host.installer_env_value("LAPUTA_TARGET_ESP_MB", "16") as Int
-  let target_root_mib = rootfs_size.image_size_mib(rootfs_size.tree_blocks(fp"{work}/rootfs-target")?)
+  let image_mib = ceil_div(outputs.rootfs.metadata()?.size, 1MiB)
   target_image.write("")
-  target_image.truncate(target_disk_mib(target_esp_mib, target_root_mib) * 1MiB)
+  target_image.truncate(target_disk_mib(target_esp_mib, image_mib, growth_mib) * 1MiB)
+
+  let install_started = time.monotonic()?
 
   let installer = spawn process.command_argv(
-    qemu,
+    qemu_path,
     qemu_installer_args(
       arch,
       host_target,
@@ -552,48 +419,26 @@ proc main(...argv: List[Str]) [fs, process, env, time, error] {
     installer_log,
     "LAPUTA_INSTALLER_CI_OK",
     "LAPUTA_INSTALLER_CI_FAILED",
-    false,
     timeout_seconds,
     root,
   )
 
-  time.sleep(3s)
+  let install_ms = (time.monotonic()? - install_started) / 1000000
+  let receipt_sha256 = hash.sha256(outputs.generation)?.hex()
+  let reports = installer_phase_reports(installer_log)?
+  check_phase_reports(reports, receipt_sha256)
+  check_installed_filesystem(work, arch, target_image)
+  check_large_grow(work, arch, outputs.rootfs)
 
-  let target = spawn process.command_argv(
-    qemu,
-    qemu_target_args(arch, host_target, qemu_name, installer_kernel, target_cmdline, target_image, target_log, target_ssh_port),
-    cwd: root,
-    env: {},
-    stderr: p"/dev/null",
-  )?
+  let boot_outputs = {...system_build.outputs(work), disk: target_image, kernel: outputs.kernel}
+  let ready_ms = qemu.run_until_ready(qemu.qemu_config(host_target)?, profile, boot_outputs, timeout_seconds)?
+  let total_ms = (time.monotonic()? - total_started) / 1000000
 
-  defer terminate_if_live(target.pid)
-
-  wait_for_marker(
-    target.pid,
-    kill,
-    tail,
-    target_log,
-    "LAPUTA_TARGET_CI_OK",
-    "LAPUTA_TARGET_CI_FAILED",
-    true,
-    timeout_seconds,
-    root,
-  )
-
-  assert_ssh_smoke(
-    target.pid,
-    kill,
-    tail,
-    ssh_client,
-    ssh_key,
-    target_ssh_port,
-    ssh_known_hosts,
-    target_log,
-    timeout_seconds,
-    root,
-  )
-
-  terminate_if_live(target.pid)
-  print "installer qemu logs:" $installer_log $target_log
+  print "installer phases:"
+  for report in reports {
+    print f"  {phase.phase_name(report.phase)} {report.ms} ms"
+  }
+  let timing = json.encode({profile: profile_name, build_ms, install_ms, ready_ms, total_ms, receipt_sha256})?
+  print "LAPUTA_INSTALLER_TIMING" $timing
+  print "installer qemu logs:" $installer_log $boot_outputs.console_log
 }

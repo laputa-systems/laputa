@@ -1,5 +1,6 @@
-##! Build e2fsck from e2fsprogs with the package task graph and no shell.
+##! Build e2fsck and resize2fs from e2fsprogs with the package task graph and no shell.
 use pm.make
+use pm.util as pm_util
 
 ## Package name.
 export const name = "e2fsprogs"
@@ -19,8 +20,8 @@ export const deps = ["musl"]
 ## clang and the kernel ioctl headers used by the ext2 libraries.
 export const mkdeps_host = ["llvm-toolchain", "linux-headers"]
 
-## The generated types headers are LP64 little-endian, so this recipe is x86_64 only.
-export const architectures = ["x86_64"]
+## The vendored generated headers describe an LP64 little-endian target, which both architectures are.
+export const architectures = ["x86_64", "aarch64"]
 
 ## Upstream tarball. Generated tables and config.h are vendored under files/.
 export const upstream_sources = [
@@ -39,8 +40,8 @@ export const upstream_sources = [
   },
 ]
 
-## The repair tool. fsck.ext4 stays the laputa-fs superblock checker.
-export const filetree = [{path: p"usr/bin/e2fsck", kind: "binary"}]
+## The repair tool and the offline grower the installer runs on a written image. fsck.ext4 stays the laputa-fs superblock checker.
+export const filetree = [{path: p"usr/bin/e2fsck", kind: "binary"}, {path: p"usr/bin/resize2fs", kind: "binary"}]
 
 const com_err_stems = "error_message et_name init_et com_err com_right"
 
@@ -52,7 +53,9 @@ const blkid_stems = "cache dev devname devno getsize llseek probe read resolve s
 
 const support_stems = "cstring mkquota plausible profile parse_qtype print_fs_flags profile_helpers prof_err quotaio quotaio_v2 quotaio_tree dict devname"
 
-const ext2fs_stems = "ext2_err bb_compat inode_io write_bb_file test_io alloc alloc_sb alloc_stats alloc_tables atexit badblocks bb_inode bitmaps bitops blkmap64_ba blkmap64_rb blknum block bmap check_desc closefs crc16 crc32c csum dblist dblist_dir dirblock dirhash dir_iterate expanddir ext_attr extent fallocate fileio finddev flushb freefs gen_bitmap gen_bitmap64 get_num_dirs get_pathname getenv getsize getsectsize hashmap i_block icount ind_block initialize inline inline_data inode io_manager ismounted link llseek lookup mkdir mkjournal mmp namei native newdir nls_utf8 openfs orphan progress punch qcow2 read_bb read_bb_file res_gdt rw_bitmaps sha512 swapfs symlink undo_io unix_io sparse_io unlink valid_blk version rbtree"
+const ext2fs_stems = "ext2_err bb_compat inode_io write_bb_file test_io alloc alloc_sb alloc_stats alloc_tables atexit badblocks bb_inode bitmaps bitops blkmap64_ba blkmap64_rb blknum block bmap check_desc closefs crc16 crc32c csum dblist dblist_dir dirblock dirhash dir_iterate dupfs expanddir ext_attr extent fallocate fileio finddev flushb freefs gen_bitmap gen_bitmap64 get_num_dirs get_pathname getenv getsize getsectsize hashmap i_block icount ind_block initialize inline inline_data inode io_manager ismounted link llseek lookup mkdir mkjournal mmp namei native newdir nls_utf8 openfs orphan progress punch qcow2 read_bb read_bb_file res_gdt rw_bitmaps sha512 swapfs symlink undo_io unix_io sparse_io unlink valid_blk version rbtree"
+
+const resize_stems = "extent resize2fs main online sim_progress resource_track"
 
 const e2fsck_stems = "unix e2fsck super pass1 pass1b pass2 pass3 pass4 pass5 journal badblocks util dirinfo dx_dirinfo ehandler problem message quota recovery region revoke ea_refcount rehash logfile sigcatcher readahead extents encrypted_files"
 
@@ -101,11 +104,10 @@ proc static_library(
   })
 }
 
-## Compile and install e2fsck. The recipe never runs configure, make, or a shell.
+## Compile and install e2fsck and resize2fs. The recipe never runs configure, make, or a shell.
 export proc build(dest: Path) [fs, process, env, error] {
   let cc = process.which("cc")?
-  let os = system.uname()?
-  let triple = f"{os.machine}-linux-musl"
+  let triple = f"{pm_util.target_arch()?}-linux-musl"
   var kr = ""
 
   if let Ok(v) = e"LAPUTA_ROOT" {
@@ -143,6 +145,21 @@ export proc build(dest: Path) [fs, process, env, error] {
     deps: lib_deps,
   })
 
+  let resize2fs = make.c_program({
+    cc,
+    triple,
+    cflags,
+    defs,
+    includes: includes.push("-Iresize"),
+    root: p"resize",
+    sources: c_sources(resize_stems),
+    out_dir: p"obj/resize",
+    out: p"obj/resize2fs-bin",
+    libs,
+    ldflags: [f"-L{kr}/usr/lib", "-pthread", "-ldl", "-lpthread"],
+    deps: lib_deps,
+  })
+
   make.run_tasks(
     [
       @support.tasks,
@@ -152,8 +169,10 @@ export proc build(dest: Path) [fs, process, env, error] {
       @uuid.tasks,
       @e2p.tasks,
       @e2fsck.tasks,
+      @resize2fs.tasks,
     ],
     make.jobs()?,
   )
   fs.install(e2fsck.output, fp"{dest}/usr/bin/e2fsck", 0o755, parents: true, overwrite: true)
+  fs.install(resize2fs.output, fp"{dest}/usr/bin/resize2fs", 0o755, parents: true, overwrite: true)
 }

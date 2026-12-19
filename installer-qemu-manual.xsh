@@ -1,5 +1,6 @@
 #!/bin/xsh
 use installer.host
+use installer.payload
 
 proc parse_size(value: Str) -> Result[Int] {
   let trimmed = value.trim()
@@ -29,7 +30,7 @@ proc main() [fs, process, env, error] {
 
   let kernel_cmdline = host.installer_env_value(
     "LAPUTA_KERNEL_CMDLINE",
-    "root=PARTUUID=55555555-5555-5555-5555-555555555555 rootfstype=ext4 rootwait rootdelay=2 rw console=ttyAMA0 console=tty0 loglevel=4 devtmpfs.mount=1 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1",
+    f"root=PARTUUID={payload.payload_installer_root_partuuid()} rootfstype=ext4 rootwait rootdelay=2 rw console=ttyAMA0 console=tty0 loglevel=4 devtmpfs.mount=1 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1",
   ) |> host.installer_env_value(
     "LAPUTA_INSTALLER_KERNEL_CMDLINE",
     _,
@@ -38,16 +39,7 @@ proc main() [fs, process, env, error] {
   let qemu_name = host.installer_env_value("QEMU_SYSTEM_AARCH64", "qemu-system-aarch64")
   let qemu = command_path(qemu_name)?
   let xsh = host.installer_env_path("XSH_HOST", process.which("xsh")?)?
-  let kernel_source_raw = host.installer_env_value("LAPUTA_INSTALLER_KERNEL_SOURCE", "")
-  let local_kernel = fp"{root}/target/laputa-installer/local-linux-aarch64.Image"
-
-  let kernel_source = if kernel_source_raw != "" {
-    kernel_source_raw
-  } else if local_kernel.exists() {
-    local_kernel.display()
-  } else {
-    ""
-  }
+  let kernel_source = host.installer_env_value("LAPUTA_INSTALLER_KERNEL_SOURCE", "")
 
   let build_env = host.installer_build_environment(
     purpose: host.installer_manual_build_purpose(),
@@ -56,6 +48,7 @@ proc main() [fs, process, env, error] {
     work:,
     installer_iso:,
     installer_kernel:,
+    profile: host.installer_profile()?,
     kernel_source: if kernel_source == "" { null } else { kernel_source },
   )
 

@@ -794,6 +794,7 @@ The `.py` drills named in this record are now the `.xsh` files of the same name 
 | `timers_guest.py` | `PASS timers guest`: interval, retries, cancellation, pause, reboot, restart, remote status, 91 s |
 | `backup_recovery.py` | `PASS backup recovery`: four loss cases and a later operator stop, see [backup](BACKUP.md#verification) and `.work/logs/resume-backup-recovery-final.log` |
 | `installer-qemu-test.xsh` (x86_64, KVM, local mirror) | installer and installed target boot; `LAPUTA_TARGET_CI_OK`; SSH as `pazu` shows `oxish running` and `xsh --help`; 75 s |
+| `installer-qemu-test.xsh` (x86_64, KVM, local mirror; 2026-12-19, generation installer) | installs the `qemu-tinyland-ghostty` generation image, one `LAPUTA_INSTALL_PHASE` line per phase, the installed receipt equals the profile's, the grown root and a copy of the profile image grown to 24 GiB pass `e2fsck`, and the installed system reaches the profile ready marker; about 60 s on a busy host (22 s image build, 11 s install VM, 27 s installed boot) |
 
 The shipped ruleset admits TCP 22 under `policy drop`: every SSH drill above reaches the guest through
 it. `nfcrt` loaded the same `/etc/nftables.conf` that `nft` did and the drills required no change to it.

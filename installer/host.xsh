@@ -24,17 +24,28 @@ export pure installer_arch(arch: Str) -> Result[Str, Error] {
   fail f"unsupported installer arch {arch}"
 }
 
+## The profile whose composed generation the installer deploys, which `make` passes as LAPUTA_INSTALLER_PROFILE.
+export proc installer_profile() [env, error] -> Result[Str, Error] {
+  let profile = installer_env_value("LAPUTA_INSTALLER_PROFILE", "")
+
+  guard profile != "" else {
+    fail "LAPUTA_INSTALLER_PROFILE names the profile the installer deploys; run through make (INSTALLER_PROFILE)"
+  }
+
+  profile
+}
+
 ## Selects the caller-specific values in the installer image build environment.
-export enum InstallerBuildPurpose { Manual, QemuSmoke(Path, Str) }
+export enum InstallerBuildPurpose { Manual, QemuProof }
 
 ## Select the manual installer image build environment.
 export pure installer_manual_build_purpose() -> InstallerBuildPurpose {
   Manual
 }
 
-## Select the QEMU smoke image build environment.
-export pure installer_qemu_smoke_build_purpose(authorized_key: Path, kernel_package: Str) -> InstallerBuildPurpose {
-  QemuSmoke(authorized_key, kernel_package)
+## Select the QEMU proof image build environment.
+export pure installer_qemu_proof_build_purpose() -> InstallerBuildPurpose {
+  QemuProof
 }
 
 ## Build the environment passed to either installer image builder.
@@ -45,6 +56,7 @@ export pure installer_build_environment(
   work: Path,
   installer_iso: Path,
   installer_kernel: Path,
+  profile: Str,
   kernel_source: Str?,
 ) -> Record {
   let shared = {
@@ -53,34 +65,18 @@ export pure installer_build_environment(
     LAPUTA_INSTALLER_WORK: work.display(),
     LAPUTA_INSTALLER_ISO: installer_iso.display(),
     LAPUTA_INSTALLER_KERNEL: installer_kernel.display(),
+    LAPUTA_INSTALLER_PROFILE: profile,
   }
 
-  match purpose {
-    Manual => {
-      if kernel_source == null {
-        {...shared, LAPUTA_INSTALLER_CI: "0"}
-      } else {
-        {...shared, LAPUTA_INSTALLER_CI: "0", LAPUTA_INSTALLER_KERNEL_SOURCE: kernel_source}
-      }
-    }
-    QemuSmoke(authorized_key, kernel_package) => {
-      if kernel_source == null {
-        {
-          ...shared,
-          LAPUTA_INSTALLER_QEMU_SMOKE: "1",
-          LAPUTA_INSTALLER_QEMU_AUTHORIZED_KEY: authorized_key.display(),
-          LAPUTA_INSTALLER_KERNEL_PACKAGE: kernel_package,
-        }
-      } else {
-        {
-          ...shared,
-          LAPUTA_INSTALLER_QEMU_SMOKE: "1",
-          LAPUTA_INSTALLER_QEMU_AUTHORIZED_KEY: authorized_key.display(),
-          LAPUTA_INSTALLER_KERNEL_PACKAGE: kernel_package,
-          LAPUTA_INSTALLER_KERNEL_SOURCE: kernel_source,
-        }
-      }
-    }
+  let ci = match purpose {
+    Manual => "0"
+    QemuProof => "1"
+  }
+
+  if kernel_source == null {
+    {...shared, LAPUTA_INSTALLER_CI: ci}
+  } else {
+    {...shared, LAPUTA_INSTALLER_CI: ci, LAPUTA_INSTALLER_KERNEL_SOURCE: kernel_source}
   }
 }
 
