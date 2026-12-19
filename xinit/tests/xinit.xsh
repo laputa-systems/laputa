@@ -1652,9 +1652,14 @@ test test_inittab_policy_is_typed_and_does_not_read_legacy_test_overrides [fs, p
   let inittab = fp"{root}/inittab"
   let unix_log = fp"{root}/unix.jsonl"
   inittab.write("::respawn:/usr/bin/daemon\n")
-  test.unix_fake(ctx, {log: unix_log, event_kind: "child", pid: 1000})
+  # The fake child's pid is not a real session: XINIT_TEST_FAKE_PIDS keeps xinit from sweeping it,
+  # so the test never touches a session it does not own. test_fake_pids_never_sweep_a_session
+  # proves that guard against a real session.
+  let fake_child_pid = 1000
+  test.unix_fake(ctx, {log: unix_log, event_kind: "child", pid: fake_child_pid})
   let result = run_xinit(ctx, [inittab.display(), "--launch-limit", "1", "--respawn-delay-ms", "0"], {
     XINIT_TEST_ALLOW_NON_PID1: "1",
+    XINIT_TEST_FAKE_PIDS: "1",
     XINIT_TEST_EXIT_WHEN_IDLE: "1",
     XSH_INIT_TEST_MAX_RESPAWNS: "invalid",
     XSH_INIT_TEST_RESPAWN_DELAY_MS: "invalid",
@@ -2735,6 +2740,22 @@ let _ = unix.shutdown_process_groups([outsider.pid], 0ms, 1s)?
 assert sweep_session(leader.pid)?.is_empty()
 """
   let result = test.run_xsh(ctx, source, [], [], {XINIT_RUN_DIR: root}, name: "session-sweep.xsh")?
+  assert result.success, result.stderr
+}
+
+test test_fake_pids_never_sweep_a_session [fs, process, time, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "fake-pids-sweep")?
+  let source = xinit_policy_source()? + """
+unix.pid1_setup([], subreaper: true, allow_non_pid1: true)
+let witness = unix.spawn_process_group(process.command_argv("sleep", ["sleep", "300"]), new_session: true)?
+assert witness.pid in live_session_groups(witness.pid)?
+let swept = sweep_session(witness.pid)?
+let alive = witness.pid in live_session_groups(witness.pid)?
+let _ = unix.shutdown_process_groups([witness.pid], 0ms, 1s)?
+assert swept.is_empty()
+assert alive, "a fake-pid sweep killed a session it does not own"
+"""
+  let result = test.run_xsh(ctx, source, [], [], {XINIT_RUN_DIR: root, XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1"}, name: "fake-pids-sweep.xsh")?
   assert result.success, result.stderr
 }
 
