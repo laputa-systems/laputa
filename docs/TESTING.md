@@ -80,8 +80,10 @@ POSIX deployment scripts; on Linux it runs Cargo offline in `xsh-test`.
 `make verify` is the full host proof from a clean build, with logs and a timing
 table under `.out/verify/`; reserve it for an explicit full verification run.
 
-The aarch64 world builds, and its maintained profile, offline clock and
-installer proofs pass under HVF on macOS. `qemu-maintained` is the aarch64
+The aarch64 world builds, and its maintained profile and offline clock proofs
+pass under HVF on macOS. The installer now deploys the composed generation and
+needs `resize2fs` from `e2fsprogs`, which builds for x86_64 only, so its
+aarch64 proof is pending macOS qualification. `qemu-maintained` is the aarch64
 profile proof target; the Ghostty graph includes x86_64-only Play. On
 2026-11-30 the same host built the aarch64 seed and ran `make build PKGS=musl`;
 the packaged regcomp, GB18030, floatscan and resolver regressions and the
