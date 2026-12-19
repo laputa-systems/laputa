@@ -12,6 +12,7 @@ use vmlib.vm
 export const guest_poweroff_timeout_seconds = 60
 const capture_request_prefix = "LAPUTA_PROOF_SCREENSHOT "
 const capture_name = rx"^[a-z]+(-[a-z]+)*$"
+const reference_poll_nanoseconds = 200000000
 
 ## Whether a disposable qualification guest has a virtio network device and
 ## which existing host TAP device it uses.
@@ -288,7 +289,7 @@ export proc qemu_run_asterinas_reference(
       if completed { fail "qualification guest did not power off after its completion marker" }
       fail "qualification guest timed out"
     }
-    match vm.wait_exit(guest, time.monotonic()? + (if left < 200000000 { left } else { 200000000 })) {
+    match vm.wait_exit(guest, time.monotonic()? + (if left < reference_poll_nanoseconds { left } else { reference_poll_nanoseconds })) {
       Ok(status) => {
         let final = vm.qemu_log_text(console_log, qemu_log)?
         if reports_failure(final, failures) { fail "qualification guest reported failure" }
