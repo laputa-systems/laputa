@@ -90,6 +90,10 @@ pure kernel_console_words(target: vm.QemuTarget) -> Str {
   }
 }
 
+pure user_net_argv() -> List[Str] {
+  ["-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0"]
+}
+
 # The display an interactive guest shows on: Cocoa under the macOS accelerator, otherwise GTK with GL for a GL guest and none for a 2D guest.
 pure interactive_display(target: vm.QemuTarget, gl: Bool) -> List[Str] {
   if "accel=hvf" in target.machine {
@@ -211,10 +215,7 @@ export pure qemu_command_argv(
     profile.qemu_memory,
     @kernel_args,
     @disks,
-    "-netdev",
-    "user,id=net0",
-    "-device",
-    "virtio-net-pci,netdev=net0",
+    @user_net_argv(),
     @gpu_args(profile),
     "-device",
     "virtio-keyboard-pci",
@@ -245,12 +246,66 @@ export pure qemu_self_hosting_disks_argv(target: vm.QemuTarget, inputs: Path, ou
   ]
 }
 
-pure reports_failure(output: Str, failures: List[Str]) -> Bool {
+## Whether OUTPUT contains any of FAILURES.
+export pure qemu_reports_failure(output: Str, failures: List[Str]) -> Bool {
   for marker in failures {
     return true when marker in output
   }
 
   false
+}
+
+## Where an installer guest's serial console goes: a log file for the headless CI proof, or the caller's stdio for the manual harness.
+export enum QemuInstallerConsole { SerialFile(Path), SerialStdio }
+
+pure installer_target(host: vm.QemuTarget) -> vm.QemuTarget {
+  return {...host, machine: "pc", machine_args: ["-accel", "kvm"], cpu: "max"} when host.arch == "x86_64"
+
+  host
+}
+
+## Construct an installer guest's QEMU argv: the boot kernel or UEFI firmware, the installer ISO, and a blank target disk on the host target. x86_64 installer firmware boots keep the pc board under KVM and the max CPU model without q35's -vga none; other targets use the host target unchanged. FIRMWARE_WORDS goes into the SMBIOS OEM string for a firmware boot; KERNEL_CMDLINE goes onto -append for a direct kernel boot.
+export pure qemu_installer_argv(
+  value: vm.QemuConfig,
+  kernel_boot: QemuKernelBoot,
+  kernel_cmdline: Str,
+  firmware_words: Str,
+  memory: Str,
+  installer_kernel: Path,
+  installer_iso: Path,
+  target_image: Path,
+  console: QemuInstallerConsole,
+) -> List[Str] {
+  let target = installer_target(value.target)
+  let kernel_args: List[Str] = match kernel_boot {
+    DirectKernel => ["-kernel", installer_kernel.display(), "-append", kernel_cmdline]
+    Firmware(firmware) => qemu_firmware_argv(firmware, firmware_words)
+  }
+  let boot_order = match kernel_boot {
+    DirectKernel => ""
+    Firmware(_) => ",bootindex=0"
+  }
+  let random: List[Str] = match console {
+    SerialFile(_) => ["-object", "rng-random,filename=/dev/urandom,id=rng0", "-device", "virtio-rng-pci,rng=rng0"]
+    SerialStdio => []
+  }
+  let graphics: List[Str] = match console {
+    SerialFile(_) => []
+    SerialStdio => ["-nographic"]
+  }
+  let serial: List[Str] = match console {
+    SerialFile(log) => ["-display", "none", "-serial", f"file:{log}", "-monitor", "none"]
+    SerialStdio => ["-serial", "stdio", "-monitor", "none"]
+  }
+  let base = [value.qemu.display(), "-M", target.machine, @target.machine_args, "-cpu", target.cpu, "-m", memory].extend(random).extend(graphics)
+  base.extend(kernel_args).extend(
+    [
+      "-drive", f"if=none,id=installer,format=raw,file={installer_iso}",
+      "-device", f"{target.block_device},drive=installer{boot_order}",
+      "-drive", f"if=none,id=target,format=raw,file={target_image}",
+      "-device", f"{target.block_device},drive=target",
+    ],
+  ).extend(user_net_argv()).extend(serial)
 }
 
 ## Run the disposable qualification guest until it powers off after its completion marker, or the deadline.
@@ -286,7 +341,7 @@ export proc qemu_run_asterinas_reference(
     Err(vm.VmError.Deadline {phase: _}) => { fail "qualification guest did not power off after its completion marker" }
     Err(problem) => { return Err(problem) }
   })
-  if reports_failure(vm.qemu_log_text(console_log, qemu_log)?, failures) { fail "qualification guest reported failure" }
+  if qemu_reports_failure(vm.qemu_log_text(console_log, qemu_log)?, failures) { fail "qualification guest reported failure" }
   guard status.ok else { fail "qualification guest powered off with a failing QEMU status" }
 }
 

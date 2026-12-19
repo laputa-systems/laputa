@@ -97,10 +97,14 @@ inside an 8-CPU slot:
 ## Entry points
 
 `ARCH` defaults to the host's and `MIRROR_URL` to the loopback mirror. The
-manual harness is aarch64-only and receives `MIRROR_URL` as
-`LAPUTA_REPO_URL`. Variables are read in `build-installer-common.xsh`,
-`build-installer-image.xsh`, `installer-qemu-test.xsh`, and
-`installer-qemu-manual.xsh`.
+installer QEMU harnesses take the host target and QEMU executable from
+`vmlib.vm`'s `vm.host_target`/`vm.qemu_config`, build their command lines in
+`system/qemu.xsh`, and supervise the installer guest with `vm.start`,
+`vm.watch` and `vm.stop`; failures print the tails of the serial console and
+QEMU logs. The manual harness is aarch64-only, requires an aarch64 host, and
+receives `MIRROR_URL` as `LAPUTA_REPO_URL`. Variables are read in
+`build-installer-common.xsh`, `build-installer-image.xsh`,
+`installer-qemu-test.xsh`, and `installer-qemu-manual.xsh`.
 
 - `make installer-profile` builds `INSTALLER_PROFILE` through `laputa build`; the
   other installer targets depend on it, and a warm profile build is a no-op.
@@ -122,13 +126,21 @@ manual harness is aarch64-only and receives `MIRROR_URL` as
   argv:`). The disk boots are on `snapshot=on` drives, so the installed disk is
   left as installed. It ends with a `LAPUTA_INSTALLER_TIMING {json}` line:
   `boot` (`firmware` or `kernel`), `build_ms`, `install_ms`, `ready_ms`,
-  `disk_ready_ms` (0 on a kernel boot), and `total_ms`. x86_64 runs under KVM. Logs: `target/laputa-installer-ARCH-qemu/qemu-installer.log`
-  and the profile console log `console.log` beside it.
-- `make installer-qemu-manual` is aarch64-only regardless of `ARCH`. It builds a
-  non-CI image under `target/laputa-installer/` and starts QEMU with stdio
-  serial and no monitor, so `^C` interrupts QEMU. In the guest run
-  `setup-laputa` (`setup-laputa --ci` for a CI-sized disk). The target sets the
-  XSH module path and passes `MIRROR_URL` and `INSTALLER_PROFILE` to the image
+  `disk_ready_ms` (0 on a kernel boot), and `total_ms`. x86_64 runs under KVM.
+  The installer guest keeps `pc` under KVM and `-cpu max` through the
+  installer shim in `system/qemu.xsh`; the installed disk and profile disk
+  boot through the host target's `q35` with `-cpu host`. Logs:
+  `target/laputa-installer-ARCH-qemu/qemu-installer.log` (serial console) and
+  `qemu-installer-qemu.log` (QEMU diagnostics), plus the profile's
+  `console.log` and `qemu.log` under `target/laputa/INSTALLER_PROFILE/`.
+- `make installer-qemu-manual` is aarch64-only and requires an aarch64 host
+  regardless of `ARCH`. It builds a non-CI image under
+  `target/laputa-installer/`, boots the kernel directly with the
+  `payload_installer_kernel_cmdline` body (overridable by
+  `LAPUTA_KERNEL_CMDLINE` or `LAPUTA_INSTALLER_KERNEL_CMDLINE`), and starts
+  QEMU with stdio serial and no monitor, so `^C` interrupts QEMU. In the guest
+  run `setup-laputa` (`setup-laputa --ci` for a CI-sized disk). The target sets
+  the XSH module path and passes `MIRROR_URL` and `INSTALLER_PROFILE` to the image
   builder. The aarch64 installer packages must be published to the running
   mirror, and `e2fsprogs` is enabled for aarch64 but unqualified there, so the aarch64
   installer is pending macOS qualification.
@@ -230,8 +242,9 @@ detected memory and fails if the disk is too small for the payload image.
 
 ## Known limits
 
-- Firmware boot is proved on x86_64 OVMF only, with QEMU `pc` and KVM for the
-  installer and `q35` for the installed disk. aarch64 boots its kernel directly.
+- Firmware boot is proved on x86_64 OVMF only, with QEMU `pc`, KVM and
+  `-cpu max` for the installer (`system/qemu.xsh`'s installer shim) and `q35`
+  with `-cpu host` for the installed disk. aarch64 boots its kernel directly.
   The ISO has no El Torito boot record, so it boots from a disk, not as optical
   media.
 - Nothing on the installed system mounts its ESP (no fstab entry), so no

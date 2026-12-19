@@ -31,8 +31,8 @@ of scope until the full QEMU installation contract passes.
 LAP-123 (the installer deploys the composed generation) and LAP-124 (UEFI boot)
 have landed. Two lanes follow, and they meet at the installer proof:
 
-- **VM harness:** adopt Buildlib's `vm.xsh` (`feat/vm-module`), then LAP-82,
-  then LAP-125, then the failure scenarios of LAP-126. The shared module owns
+- **VM harness:** Buildlib's `vm.xsh` supervises the profile and installer guests.
+  Next is LAP-125, then the failure scenarios of LAP-126. The shared module owns
   supervision, overlays, QMP and cleanup under the
   [fleet contract](https://github.com/laputa-systems/stuff/blob/main/docs/vm-foundation.md).
   Laputa owns the machine shape, the base-disk key and promotion rule, and every
@@ -55,7 +55,7 @@ and `.out/mirror` dated from November 14.
 - Next slice: Track F's Venus dma-buf guest qualification (`qemu-tinyland-venus` without `MESA_VK_WSI_DEBUG=sw`) and software-path measurement on a `/dev/dri`-capable host; upstream Tinyland `zwp_linux_dmabuf_v1` linear import and non-blocking implicit fence waiting (`laputa-systems/tinyland#28`, `ac04390d038d`) and `mdevd-rs#38` (`b6e25475e2c4`) are now pinned in Laputa.
 - Near-term desktop work includes the [Play direct PCM spike](../TODO.md#lap-119--p3--qualify-direct-pcm-for-play), starting on Linux.
 - aarch64 guest and macOS runs are deferred pending the appropriate environment and scope.
-- Stabilization checkpoint (2026-12-04): consumer parity fails closed on reference failures (LAP-85); `need` waits for readiness (LAP-89); root control authorization ignores the test opt-in (LAP-80); the rescue guest decides through `system.rescue` (LAP-81); the lifecycle storm oracle runs against the root:`xinit-admin` control plane again and covers provider restarts, stops during backoff and shutdown in backoff (LAP-100); backups have a separate data scrub and corruption drill (LAP-106); Make reads the seed's XSH build constants and checks the mirror toolchain (LAP-83, self-hosting copy open); benchmark admission requires the intended XSH commit, and the benchmark container selects the seed proof runner explicitly. Open: LAP-82 and LAP-104 need a world rebuild at current package keys for their installer and package proofs; LAP-93 needs a VM publication harness with `blkdebug` and guest `dm-log-writes`; LAP-97 needs disorderfs and FUSE tooling on the host; LAP-111 (`mdevd-rs#38`) is merged and pinned and awaits the real-kernel and Tinyland guest proofs.
+- Stabilization checkpoint (2026-12-04): consumer parity fails closed on reference failures (LAP-85); `need` waits for readiness (LAP-89); root control authorization ignores the test opt-in (LAP-80); the rescue guest decides through `system.rescue` (LAP-81); the lifecycle storm oracle runs against the root:`xinit-admin` control plane again and covers provider restarts, stops during backoff and shutdown in backoff (LAP-100); backups have a separate data scrub and corruption drill (LAP-106); Make reads the seed's XSH build constants and checks the mirror toolchain (LAP-83, self-hosting copy open); benchmark admission requires the intended XSH commit, and the benchmark container selects the seed proof runner explicitly. Open: LAP-104 needs a world rebuild at current package keys for its package proof; LAP-93 needs a VM publication harness with `blkdebug` and guest `dm-log-writes`; LAP-97 needs disorderfs and FUSE tooling on the host; LAP-111 (`mdevd-rs#38`) is merged and pinned and awaits the real-kernel and Tinyland guest proofs.
 
 ## Charter
 
@@ -1336,7 +1336,6 @@ and the topic documents linked in each track.
 - LAP-91: bound musl regular-expression compilation stack use.
 - LAP-86: resolve Asterinas netlink attribute compatibility.
 - LAP-20: retire gnu-stubs when a source-built Rust toolchain is viable.
-- LAP-82: route the installer harnesses through `system/qemu.xsh`; needs the installer proof at current package keys.
 - LAP-83: derive the guest self-hosting build flags from the seed module.
 - [LAP-16](../TODO.md#lap-16--p3--exercise-sound-and-wireless-device-support):
   Wi-Fi remains deferred. When admitted, use a Rust userspace daemon for

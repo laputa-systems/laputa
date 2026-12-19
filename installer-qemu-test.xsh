@@ -24,12 +24,6 @@ proc env_int(name: Str, fallback: Int) -> Result[Int] {
   host.installer_env_value(name, f"{fallback}") as Int
 }
 
-proc command_path(name: Str) -> Result[Path] {
-  return fp"{name}" when "/" in name
-
-  process.which(name)?
-}
-
 proc ensure_dir(path_value: Path) {
   return when path_value.exists()
 
@@ -42,130 +36,27 @@ proc ensure_file(path_value: Path, kind: Str) {
   return Err(InstallerQemuTestError.Failed(kind:, message: f"missing {path_value}"))
 }
 
-proc process_live(kill: Path, pid: Int, cwd: Path) -> Result[Bool] {
-  let status = process.run(process.command_argv(kill, ["kill", "-0", f"{pid}"], cwd, {}))?
-  status.ok
-}
-
-proc terminate_if_live(pid: Int) {
-  guard pid > 0 else {
-    return
-  }
-
-  match process.kill(pid, signal: "TERM") {
-    Ok(_) | Err(_) => {}
-  }
-}
-
-proc dump_tail(tail: Path, log: Path, lines: Int) {
+proc print_log_tail(log: Path, lines: Int) {
   guard log.exists() else {
     return
   }
 
-  if let Ok(out) = try run.text $tail "-n" $lines $log {
-    if out != "" {
-      print $out
+  match log.read_text() {
+    Ok(text) => {
+      let all = text.replace("\r", with: "").lines()
+      let kept = if all.len() <= lines { all } else { all[all.len() - lines..] }
+      print f"--- {log} tail ---"
+      print kept.join("\n")
+    }
+    Err(_) => {
+      print f"--- {log} (unreadable) ---"
     }
   }
 }
 
-proc has_line_marker(log: Path, marker: Str) -> Result[Bool] {
-  guard log.exists() else {
-    return false
-  }
-
-  let body = log.read_text()?.replace("\r", with: "")
-
-  for line in body.lines() {
-    return true when line.trim() == marker
-  }
-
-  false
-}
-
-proc has_panic(log: Path) -> Result[Bool] {
-  guard log.exists() else {
-    return false
-  }
-
-  let body = log.read_text()?
-  "Kernel panic" in body or "not syncing" in body or "Attempted to kill init" in body
-}
-
-proc wait_for_marker(
-  pid: Int,
-  kill: Path,
-  tail: Path,
-  log: Path,
-  ok: Str,
-  failed: Str,
-  timeout_seconds: Int,
-  cwd: Path,
-) {
-  var elapsed = 0
-
-  while process_live(kill, pid, cwd) {
-    if has_line_marker(log, ok) {
-      time.sleep(2s)
-
-      if has_panic(log) {
-        dump_tail(tail, log, 120)
-        terminate_if_live(pid)
-        return Err(InstallerQemuTestError.Failed(kind: "qemu", message: f"{ok} was followed by a kernel panic"))
-      }
-
-      terminate_if_live(pid)
-      return
-    }
-
-    if has_line_marker(log, failed) or has_panic(log) {
-      dump_tail(tail, log, 120)
-      terminate_if_live(pid)
-      return Err(InstallerQemuTestError.Failed(kind: "qemu", message: f"failed while waiting for {ok}"))
-    }
-
-    if elapsed >= timeout_seconds {
-      dump_tail(tail, log, 120)
-      terminate_if_live(pid)
-      return Err(InstallerQemuTestError.Failed(kind: "qemu-timeout", message: f"timed out waiting for {ok}"))
-    }
-
-    time.sleep(1s)
-    elapsed += 1
-  }
-
-  dump_tail(tail, log, 120)
-  return Err(InstallerQemuTestError.Failed(kind: "qemu-exit", message: f"qemu exited before {ok}"))
-}
-
-pure qemu_machine(arch: Str) -> Str {
-  return "pc" when arch == "x86_64"
-
-  "virt"
-}
-
-pure qemu_cpu(arch: Str) -> Str {
-  return "max" when arch == "x86_64"
-
-  "neoverse-n2"
-}
-
-pure qemu_block_device(arch: Str, drive: Str) -> Str {
-  return f"virtio-blk-pci,drive={drive}" when arch == "x86_64"
-
-  f"virtio-blk-device,drive={drive}"
-}
-
-pure qemu_net_device(arch: Str) -> Str {
-  return "virtio-net-pci,netdev=net0" when arch == "x86_64"
-
-  "virtio-net-device,netdev=net0"
-}
-
-pure qemu_rng_device(arch: Str) -> Str {
-  return "virtio-rng-pci,rng=rng0" when arch == "x86_64"
-
-  "virtio-rng-device,rng=rng0"
+proc print_failure_logs(console_log: Path, qemu_log: Path) {
+  print_log_tail(console_log, 120)
+  print_log_tail(qemu_log, 120)
 }
 
 pure qemu_memory(arch: Str) -> Str {
@@ -173,70 +64,6 @@ pure qemu_memory(arch: Str) -> Str {
 
   "256M"
 }
-
-pure qemu_accel_args(arch: Str) -> List[Str] {
-  return ["-accel", "kvm"] when arch == "x86_64"
-
-  []
-}
-
-pure qemu_console_args(log: Path) -> List[Str] {
-  ["-display", "none", "-serial", f"file:{log}", "-monitor", "none"]
-}
-
-# x86-64 boots the media through UEFI firmware from its ESP; aarch64, which has no EFI stub yet, still has QEMU inject the kernel and the installer command line. The firmware boot offers the stub a word it must drop: if the stub took it, the installer would have no init and never report.
-pure installer_kernel_args(kernel_boot: qemu.QemuKernelBoot, arch: Str, installer_kernel: Path) -> List[Str] {
-  match kernel_boot {
-    qemu.DirectKernel => ["-kernel", installer_kernel.display(), "-append", payload.payload_installer_kernel_cmdline(arch)]
-    qemu.Firmware(firmware) => qemu.qemu_firmware_argv(firmware, rejected_extra_word)
-  }
-}
-
-pure qemu_installer_args(
-  arch: Str,
-  target: vm.QemuTarget,
-  qemu_name: Str,
-  kernel_boot: qemu.QemuKernelBoot,
-  installer_kernel: Path,
-  installer_iso: Path,
-  target_image: Path,
-  installer_log: Path,
-) -> List[Str] {
-  let base = if arch == "aarch64" { [qemu_name, "-M", target.machine] } else { [qemu_name, "-M", qemu_machine(arch)].extend(qemu_accel_args(arch)) }
-  let boot_order = match kernel_boot {
-    qemu.DirectKernel => ""
-    qemu.Firmware(_) => ",bootindex=0"
-  }
-
-  let with_devices = base.extend(
-    [
-      "-cpu",
-      if arch == "aarch64" { target.cpu } else { qemu_cpu(arch) },
-      "-m",
-      qemu_memory(arch),
-      "-object",
-      "rng-random,filename=/dev/urandom,id=rng0",
-      "-device",
-      qemu_rng_device(arch),
-      @installer_kernel_args(kernel_boot, arch, installer_kernel),
-      "-drive",
-      f"if=none,id=installer,format=raw,file={installer_iso}",
-      "-device",
-      f"{qemu_block_device(arch, "installer")}{boot_order}",
-      "-drive",
-      f"if=none,id=target,format=raw,file={target_image}",
-      "-device",
-      qemu_block_device(arch, "target"),
-      "-netdev",
-      "user,id=net0",
-      "-device",
-      qemu_net_device(arch),
-    ],
-  )
-
-  with_devices.extend(qemu_console_args(installer_log))
-}
-
 
 ## The CI target disk: the 1 MiB GPT lead, the ESP, the 8 MiB CI swap, the root
 ## filesystem image with room to grow, and the 1 MiB tail and alignment the
@@ -358,22 +185,14 @@ proc main(...argv: List[Str]) [fs, process, env, time, error] {
   let installer_kernel = host.installer_env_path("LAPUTA_INSTALLER_KERNEL", fp"{work}/laputa-installer-{arch}.vmlinuz")?
   let target_image = host.installer_env_path("LAPUTA_INSTALLER_TARGET_IMAGE", fp"{work}/laputa-target.img")?
   let installer_log = host.installer_env_path("LAPUTA_INSTALLER_QEMU_LOG", fp"{work}/qemu-installer.log")?
-
-  let qemu_name = if arch == "x86_64" {
-    host.installer_env_value("QEMU_SYSTEM_X86_64", "qemu-system-x86_64")
-  } else {
-    host.installer_env_value("QEMU_SYSTEM_AARCH64", "qemu-system-aarch64")
-  }
+  let installer_qemu_log = fp"{work}/qemu-installer-qemu.log"
 
   let host_target = vm.host_target()?
   guard arch == host_target.arch else {
     return Err(InstallerQemuTestError.Failed(kind: "arch", message: f"installer guest {arch} does not match host {host_target.arch}"))
   }
-  let qemu_path = command_path(qemu_name)?
-  let qemu_config = {...vm.qemu_config(host_target)?, qemu: qemu_path}
+  let qemu_config = vm.qemu_config(host_target)?
   let kernel_boot = if arch == "x86_64" { qemu.Firmware(vm.firmware(qemu_config)?) } else { qemu.DirectKernel }
-  let kill = command_path("kill")?
-  let tail = command_path("tail")?
   let xsh = host.installer_env_path("XSH_HOST", process.which("xsh")?)?
   let timeout_seconds = env_int("LAPUTA_INSTALLER_QEMU_TIMEOUT", 600)?
   let growth_mib = env_int("LAPUTA_INSTALLER_GROWTH_MB", 256)?
@@ -398,29 +217,51 @@ proc main(...argv: List[Str]) [fs, process, env, time, error] {
 
   let install_started = time.monotonic()?
 
-  let installer_argv = qemu_installer_args(arch, host_target, qemu_name, kernel_boot, installer_kernel, installer_iso, target_image, installer_log)
+  let installer_argv = qemu.qemu_installer_argv(
+    qemu_config,
+    kernel_boot,
+    payload.payload_installer_kernel_cmdline(arch),
+    rejected_extra_word,
+    qemu_memory(arch),
+    installer_kernel,
+    installer_iso,
+    target_image,
+    qemu.SerialFile(installer_log),
+  )
   print "installer qemu argv:" installer_argv.join(" ")
 
-  let installer = spawn process.command_argv(
-    qemu_path,
-    installer_argv,
-    cwd: root,
-    env: {},
-    stderr: p"/dev/null",
-  )?
-
-  defer terminate_if_live(installer.pid)
-
-  wait_for_marker(
-    installer.pid,
-    kill,
-    tail,
-    installer_log,
-    "LAPUTA_INSTALLER_CI_OK",
-    "LAPUTA_INSTALLER_CI_FAILED",
-    timeout_seconds,
-    root,
-  )
+  let guest = vm.start(qemu_config.qemu, installer_argv, installer_log, installer_qemu_log)?
+  defer vm.stop(guest)
+  let watch_started = time.monotonic()?
+  let failures = ["LAPUTA_INSTALLER_CI_FAILED", "Kernel panic", "not syncing", "Attempted to kill init"]
+  let seen = match vm.watch(guest, "LAPUTA_INSTALLER_CI_OK", failures, watch_started, watch_started + timeout_seconds * 1000000000) {
+    Ok(seen) => seen
+    Err(vm.VmError.GuestFailed {marker}) => {
+      print_failure_logs(installer_log, installer_qemu_log)
+      print f"failure marker: {marker}"
+      return Err(InstallerQemuTestError.Failed(kind: "qemu", message: f"failed while waiting for LAPUTA_INSTALLER_CI_OK"))
+    }
+    Err(vm.VmError.Deadline {phase: _}) => {
+      print_failure_logs(installer_log, installer_qemu_log)
+      return Err(InstallerQemuTestError.Failed(kind: "qemu-timeout", message: f"timed out waiting for LAPUTA_INSTALLER_CI_OK"))
+    }
+    Err(vm.VmError.Exited {phase: _, status: _}) => {
+      print_failure_logs(installer_log, installer_qemu_log)
+      return Err(InstallerQemuTestError.Failed(kind: "qemu-exit", message: f"qemu exited before LAPUTA_INSTALLER_CI_OK"))
+    }
+    Err(problem) => {
+      print_failure_logs(installer_log, installer_qemu_log)
+      return Err(problem)
+    }
+  }
+  if seen.exited == null {
+    let _ = vm.wait_exit(guest, time.monotonic()? + 2000000000)
+  }
+  if qemu.qemu_reports_failure(vm.qemu_log_text(installer_log, installer_qemu_log)?, ["Kernel panic", "not syncing", "Attempted to kill init"]) {
+    print_failure_logs(installer_log, installer_qemu_log)
+    return Err(InstallerQemuTestError.Failed(kind: "qemu", message: f"LAPUTA_INSTALLER_CI_OK was followed by a kernel panic"))
+  }
+  vm.stop(guest)
 
   let install_ms = (time.monotonic()? - install_started) / 1000000
   let receipt_sha256 = hash.sha256(outputs.generation)?.hex()
@@ -461,5 +302,5 @@ proc main(...argv: List[Str]) [fs, process, env, time, error] {
   }
   let timing = json.encode({profile: profile_name, boot, build_ms, install_ms, ready_ms, disk_ready_ms, total_ms, receipt_sha256})?
   print "LAPUTA_INSTALLER_TIMING" $timing
-  print "installer qemu logs:" $installer_log $boot_outputs.console_log
+  print "installer qemu logs:" $installer_log $installer_qemu_log $boot_outputs.console_log $boot_outputs.qemu_log
 }
