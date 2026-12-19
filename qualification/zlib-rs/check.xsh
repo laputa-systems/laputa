@@ -25,9 +25,7 @@ proc dynamic_entries(readelf: Path, library: Path, tag: Str) [fs, process, env, 
   let listing = run.text $readelf "-d" "-W" $library
   let entries = collect {
     for line in listing.lines() {
-      if f"({tag})" in line {
-        yield line.split("[")[1].replace("]", with: "")
-      }
+      yield line.split("[")[1].replace("]", with: "") when f"({tag})" in line
     }
   }
 
