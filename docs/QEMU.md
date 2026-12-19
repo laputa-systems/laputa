@@ -89,7 +89,10 @@ qemu-tinyland-ghostty --jobs 4`).
   artifact store. `make clean` removes checkout-local build outputs.
 
 Each bundle `builds/<system-key>/` contains `build-plan.json`,
-`generation.json`, `disk.img`, `rootfs.ext4`, and `vmlinuz`. `current` is an
+`generation.json`, `disk.img`, `rootfs.ext4`, and `vmlinuz`, plus
+`stubx64.efi` when the profile carries `laputa-efi-stub`. Then `disk.img` also
+has an ESP whose fallback loader is that stub bundled with the kernel
+([firmware boot](INSTALLER.md#boot-model)). `current` is an
 atomic symlink to one complete bundle. `console.log`, `qemu.log`, and
 `screenshot.ppm` are proof outputs at the profile root. Image construction
 stages generation and rootfs data on the container's Linux filesystem; only a

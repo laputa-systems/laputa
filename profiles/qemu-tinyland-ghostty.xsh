@@ -23,6 +23,7 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "font-ttf-noto-sans-devanagari",
     "font-ttc-noto-sans-cjk",
     "font-ttf-noto-color-emoji",
+    "laputa-efi-stub",
   ],
   kernel_package: "linux",
   kernel_path: p"boot/vmlinuz",

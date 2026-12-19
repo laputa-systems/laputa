@@ -189,7 +189,17 @@ export proc root_partition_guid() [error] -> Result[Bytes, Error] {
   bytes.from_ints([51, 51, 51, 51, 51, 51, 51, 51, 51, 51, 51, 51, 51, 51, 51, 51])
 }
 
-## Verify the GPT signatures, root GUID, and partition bounds before publication.
+## Return the EFI system partition type GUID in GPT byte order.
+export proc image_esp_partition_type_guid() [error] -> Result[Bytes, Error] {
+  bytes.from_ints([40, 115, 42, 193, 31, 248, 210, 17, 186, 75, 0, 160, 201, 62, 201, 59])
+}
+
+## Return the ESP partition GUID in GPT byte order, the one the installer gives the installed ESP.
+export proc esp_partition_guid() [error] -> Result[Bytes, Error] {
+  bytes.from_ints([17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17])
+}
+
+## Verify the GPT signatures, root GUID, partition bounds, and the ESP entry when there is one, before publication.
 export proc verify_disk(image: Path, rootfs_bytes: Int) [fs, error] -> Result[Unit, Error] {
   let metadata = image.metadata()?
   if metadata.size <= rootfs_bytes {
@@ -217,25 +227,47 @@ export proc verify_disk(image: Path, rootfs_bytes: Int) [fs, error] -> Result[Un
   if start != root_start_lba or end < start or (end - start + 1) * sector_size < rootfs_bytes {
     return Err(ImageError.Failed(f"{image} has invalid root partition bounds"))
   }
+
+  let esp = bytes.read_at(image, 2 * sector_size + 128, 128)?
+  return when esp == bytes.zero(128)?
+
+  let esp_start = bytes.unpack_le(esp, 8, offset: 32)?
+  let esp_end = bytes.unpack_le(esp, 8, offset: 40)?
+  if esp[..16] != image_esp_partition_type_guid()? or esp[16..32] != esp_partition_guid()? or esp_start <= end or esp_end < esp_start or (esp_end + 1) * sector_size > metadata.size {
+    return Err(ImageError.Failed(f"{image} has an invalid ESP entry"))
+  }
 }
 
-## Write and fully verify a GPT disk in a sibling temporary path before atomic publication.
-export proc write_disk(rootfs: Path, image: Path) [fs, error] -> Result[Unit, Error] {
+## Write and fully verify a GPT disk in a sibling temporary path before atomic publication. With ESP, a FAT image, the disk gets an EFI system partition after the root.
+export proc write_disk(rootfs: Path, image: Path, esp: Path? = null) [fs, error] -> Result[Unit, Error] {
   let rootfs_bytes = rootfs.metadata()?.size
   if rootfs_bytes <= 0 or rootfs_bytes % sector_size != 0 {
     return Err(ImageError.Failed(f"rootfs must be nonempty and sector aligned: {rootfs}"))
   }
 
+  let esp_bytes = if esp == null { 0 } else { esp.metadata()?.size }
+  if esp_bytes % sector_size != 0 {
+    return Err(ImageError.Failed("ESP image must be sector aligned"))
+  }
+
   let rootfs_sectors = rootfs_bytes / sector_size
+  let esp_sectors = esp_bytes / sector_size
   let entry_count = 128
   let entry_size = 128
   let entry_sectors = 32
-  let total_sectors = rootfs_sectors + 65536
+  let root_end = root_start_lba + rootfs_sectors - 1
+  let esp_start = (root_end + root_start_lba) / root_start_lba * root_start_lba
+  let esp_end = esp_start + esp_sectors - 1
+  let total_sectors = if esp_sectors == 0 { rootfs_sectors + 65536 } else { esp_end + 1 + 65536 - root_start_lba }
   let first_usable = 2 + entry_sectors
   let last_usable = total_sectors - entry_sectors - 2
-  let root_end = root_start_lba + rootfs_sectors - 1
-  if root_end > last_usable {
+  if root_end > last_usable or esp_end > last_usable {
     return Err(ImageError.Failed("root filesystem does not fit GPT disk layout"))
+  }
+
+  let partitions = [image_gpt_entry(image_linux_partition_type_guid()?, root_partition_guid()?, root_start_lba, root_end, "LAPUTA_ROOT")?]
+  let entries_used = if esp_sectors == 0 { partitions } else {
+    [@partitions, image_gpt_entry(image_esp_partition_type_guid()?, esp_partition_guid()?, esp_start, esp_end, "LAPUTA_ESP")?]
   }
 
   let backup_entries_lba = total_sectors - entry_sectors - 1
@@ -243,12 +275,7 @@ export proc write_disk(rootfs: Path, image: Path) [fs, error] -> Result[Unit, Er
   atomically replace image as tmp {
     tmp.write(b"")
     tmp.truncate(total_sectors * sector_size)
-    let entries = bytes.concat(
-      [
-        image_gpt_entry(image_linux_partition_type_guid()?, root_partition_guid()?, root_start_lba, root_end, "LAPUTA_ROOT")?,
-        bytes.zero(entry_count * entry_size - entry_size)?,
-      ],
-    )
+    let entries = bytes.concat([@entries_used, bytes.zero(entry_count * entry_size - entries_used.len() * entry_size)?])
     let entries_crc = hash.crc32(entries)
     let disk_guid = bytes.zero(16)?
     let primary_header = image_gpt_header(
@@ -287,6 +314,17 @@ export proc write_disk(rootfs: Path, image: Path) [fs, error] -> Result[Unit, Er
       create: false,
       truncate: false,
     )?
+    if esp != null {
+      let _ = bytes.copy_file(
+        esp,
+        tmp,
+        source_offset: 0,
+        dest_offset: esp_start * sector_size,
+        length: esp_bytes,
+        create: false,
+        truncate: false,
+      )?
+    }
     fs.fsync(tmp)
     verify_disk(tmp, rootfs_bytes)
   }
