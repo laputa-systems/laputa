@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 128
+Next: 129
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -104,6 +104,16 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** L
 - **Blocked by:** LAP-82
+
+### LAP-128 · P2 · The installer cannot install a non-development profile because nothing creates its state partition
+
+- **Area:** Installer
+- **Where:** profiles/qemu-maintained.xsh:51 (`development: false`); system/qemu.xsh:231-233 (attaches `{outputs.root}/state.ext4` for non-development profiles); installer/installer-qemu-test.xsh `run_until_ready`; installer/setup-laputa.xsh (no state partition)
+- **Problem:** After the installer switched to deploying the composed generation, a profile with `development: false`, such as aarch64's default `INSTALLER_PROFILE=qemu-maintained`, expects a `state.ext4` beside its root. The installer writes only the root and the ESP, and `run_until_ready` boots the installed disk with `outputs.root` set to the work directory, where no `state.ext4` exists. So the installed system lacks the state the profile proof gives it, and installing a maintained profile fails or boots without persistent state.
+- **Recommendation:** Decide the installed state layout (a third GPT partition the generation's fstab mounts, created and formatted by setup-laputa) and attach it in the installed-disk proof, or have the installer build reject non-development profiles with a clear error until state is designed. Prove it with the maintained profile on x86_64.
+- **Fix with:** architect
+- **Effort:** M
+- **Blocked by:** LAP-123
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
