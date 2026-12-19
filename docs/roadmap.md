@@ -795,8 +795,8 @@ post-install scripts. The host-side atomic `current` bundle pointer is a useful
 foundation, not evidence of guest activation or boot fallback.
 
 Bind installer/profile overlays into the generation identity and retain an
-honest installed receipt; the installer currently removes receipts after
-overlaying roots. Separate immutable payload from `/etc` policy, secrets,
+honest installed receipt; the installer deploys the profile's composed
+generation image and checks its receipt (`installer-qemu-test`). Separate immutable payload from `/etc` policy, secrets,
 identities, and mutable application data. Define configuration conflicts and
 state migrations before promising that switching binaries rolls back a machine.
 

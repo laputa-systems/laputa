@@ -1,9 +1,15 @@
 #!/bin/xsh
 use installer.host
 use installer.package_roots_host
+use installer.payload
 use installer.rootfs_size
+use system.build as system_build
 use system.image as system_image
 
+# The GUID byte of each partition the media's hybrid GPT carries: the installer root and the raw generation image. payload.xsh spells the same GUIDs as text.
+const installer_root_guid_byte = 85
+
+const image_guid_byte = 102
 
 proc run_xsh_tool(root: Path, xsh: Path, tool: Path, argv: List[Str]) [fs, process, env, error] {
   host.installer_run_argv(
@@ -55,7 +61,7 @@ pure serial_console(arch: Str) -> Str {
 proc install_installer_tools(root: Path, rootfs: Path, arch: Str) [fs, env, error] {
   let installer_root = fp"{root}/installer"
 
-  for name in ["setup-laputa.xsh", "disk_selection.xsh", "rootfs_size.xsh"] {
+  for name in ["setup-laputa.xsh", "disk_selection.xsh", "rootfs_size.xsh", "phase.xsh", "payload.xsh", "verify-medium.xsh"] {
     fs.install(
       fp"{installer_root}/{name}",
       fp"{rootfs}/usr/lib/laputa-installer/{name}",
@@ -80,7 +86,6 @@ proc main(...argv: List[Str]) [process, env, error] {
       p"/bin/xsh",
       forwarded,
       p"/",
-      {XSH_MODULE_PATH: "/usr/lib/pm"},
     ),
   )?
 
@@ -107,14 +112,6 @@ main(@args)?
   )
 
   fs.install(
-    fp"{installer_root}/laputa-ci-smoke.boot",
-    fp"{rootfs}/usr/lib/init/rc.d/laputa-ci-smoke.boot",
-    0o755,
-    parents: true,
-    overwrite: true,
-  )
-
-  fs.install(
     fp"{installer_root}/setup-laputa-autoinstall.boot",
     fp"{rootfs}/usr/lib/init/rc.d/setup-laputa-autoinstall.boot",
     0o755,
@@ -133,24 +130,7 @@ pure efi_boot_filename(arch: Str) -> Result[Str] {
   Err(error.failure(f"unsupported installer EFI arch {arch}"))
 }
 
-proc drop_generation_receipt(rootfs: Path) {
-  fp"{rootfs}/var/lib/laputa/generation.json".remove()
-  fp"{rootfs}/var/lib/laputa/root.json".remove()
-}
-
-proc overlay_composed_roots(root: Path, roots: package_roots_host.InstallerRoots, arch: Str) {
-  for rootfs in [roots.target, roots.installer, roots.tools] {
-    drop_generation_receipt(rootfs)
-  }
-
-  ensure_dev_dirs(roots.target)
-  install_installer_tools(root, roots.target, arch)
-  ensure_dev_dirs(roots.installer)
-  install_installer_tools(root, roots.installer, arch)
-}
-
 proc prune_runtime_root(rootfs: Path, arch: Str) {
-  fp"{rootfs}/boot/vmlinuz-7.2.9".remove()
   fp"{rootfs}/usr/include".remove()
   fp"{rootfs}/usr/lib/libc.a".remove()
   fp"{rootfs}/usr/lib/libclang_rt.builtins-{arch}.a".remove()
@@ -176,7 +156,9 @@ proc installer_root_size_mb(rootfs: Path, override_mb: Str) -> Result[Int] {
   rootfs_size.image_size_mib(rootfs_size.tree_blocks(rootfs)?)
 }
 
-proc write_iso_hybrid_gpt(image: Path, total_sectors: Int, root_start_lba: Int, root_end_lba: Int) {
+type IsoPartition = {guid: Bytes, start_lba: Int, end_lba: Int, name: Str}
+
+proc write_iso_hybrid_gpt(image: Path, total_sectors: Int, partitions: List[IsoPartition]) {
   let entry_count = 8
   let entry_size = 128
   let entry_sectors = ceil_div(entry_count * entry_size, 512)
@@ -188,34 +170,13 @@ proc write_iso_hybrid_gpt(image: Path, total_sectors: Int, root_start_lba: Int, 
   let root_type = system_image.image_linux_partition_type_guid()?
   let disk_guid = bytes.zero(16)?
 
-  let root_guid = bytes.from_ints(
-    [
-      85,
-      85,
-      85,
-      85,
-      85,
-      85,
-      85,
-      85,
-      85,
-      85,
-      85,
-      85,
-      85,
-      85,
-      85,
-      85,
-    ],
-  )?
+  let encoded: List[Bytes] = collect {
+    for part in partitions {
+      yield system_image.image_gpt_entry(root_type, part.guid, part.start_lba, part.end_lba, part.name)?
+    }
+  }
 
-  let entries = bytes.concat(
-    [
-      system_image.image_gpt_entry(root_type, root_guid, root_start_lba, root_end_lba, "LAPUTA_INSTALLER_ROOT")?,
-      bytes.zero(entry_count * entry_size - entry_size)?,
-    ],
-  )
-
+  let entries = bytes.concat([@encoded, bytes.zero(entry_count * entry_size - encoded.len() * entry_size)?])
   let entries_crc = hash.crc32(entries)
 
   let primary_header = system_image.image_gpt_header(
@@ -500,30 +461,62 @@ proc write_iso9660(image: Path, volume_id: Str, inputs: List[IsoInput]) {
   }
 }
 
-proc build_installer_iso(work: Path, iso: Path, kernel: Path, arch: Str) {
+proc build_installer_iso(work: Path, iso: Path, kernel: Path, arch: Str, generation_image: Path) {
   let iso_arch = if arch == "aarch64" { "AARCH64" } else { "X86_64" }
   let installer_root = fp"{work}/installer-root.ext4"
   write_iso9660(iso, f"LAPUTA_{iso_arch}", [{source: kernel, name: "KERNEL;1"}])
   let base_size = iso.metadata()?.size
   let root_size = installer_root.metadata()?.size
+  let image_size = generation_image.metadata()?.size
   let root_start_lba = ceil_div(base_size, 1MiB) * 2048
   let root_sectors = ceil_div(root_size, 512)
   let root_end_lba = root_start_lba + root_sectors - 1
-  let total_sectors = root_end_lba + 4
+  let image_start_lba = ceil_div(root_end_lba + 1, 2048) * 2048
+  let image_sectors = ceil_div(image_size, 512)
+  let image_end_lba = image_start_lba + image_sectors - 1
+  let total_sectors = image_end_lba + 4
   iso.truncate(total_sectors * 512)
 
-  let copied = bytes.copy_file(
-    installer_root,
-    iso,
-    source_offset: 0,
-    dest_offset: root_start_lba * 512,
-    length: root_size,
-    create: false,
-    truncate: false,
-  )?
+  for part in [
+    {source: installer_root, size: root_size, start_lba: root_start_lba},
+    {source: generation_image, size: image_size, start_lba: image_start_lba},
+  ] {
+    let copied = bytes.copy_file(
+      part.source,
+      iso,
+      source_offset: 0,
+      dest_offset: part.start_lba * 512,
+      length: part.size,
+      create: false,
+      truncate: false,
+    )?
 
-  let _ = copied
-  write_iso_hybrid_gpt(iso, total_sectors, root_start_lba, root_end_lba)
+    let _ = copied
+  }
+
+  write_iso_hybrid_gpt(
+    iso,
+    total_sectors,
+    [
+      {guid: repeated_byte(installer_root_guid_byte, 16)?, start_lba: root_start_lba, end_lba: root_end_lba, name: "LAPUTA_INSTALLER_ROOT"},
+      {guid: repeated_byte(image_guid_byte, 16)?, start_lba: image_start_lba, end_lba: image_end_lba, name: "LAPUTA_PAYLOAD"},
+    ],
+  )
+}
+
+# What the profile build published: the composed root filesystem image, its generation receipt, and the kernel it boots.
+type ProfileBundle = {profile: Str, rootfs: Path, receipt: Path, kernel: Path}
+
+proc profile_bundle(root: Path, profile: Str) -> Result[ProfileBundle, Error] {
+  let outputs = system_build.outputs(fp"{root}/target/laputa/{profile}")
+
+  for artifact in [outputs.rootfs, outputs.generation, outputs.kernel] {
+    guard artifact.exists() and artifact.is_file() else {
+      fail f"{artifact} is missing; run `laputa build {profile}` (make installer-profile) first"
+    }
+  }
+
+  ProfileBundle(profile:, rootfs: outputs.rootfs, receipt: outputs.generation, kernel: outputs.kernel)
 }
 
 proc build_filesystems(
@@ -535,30 +528,24 @@ proc build_filesystems(
   boot_kernel: Path,
   installer_root_mb_override: Str,
   installer_ci: Str,
+  bundle: ProfileBundle,
 ) {
   let efi_boot = efi_boot_filename(arch)?
-  fp"{work}/rootfs-installer/usr/share/laputa-installer".mkdir()
-  fp"{work}/rootfs-installer/usr/share/laputa-installer/esp/EFI/BOOT".mkdir()
+  let share = fp"{work}/rootfs-installer/usr/share/laputa-installer"
+  fp"{share}/esp/EFI/BOOT".mkdir()
   fp"{work}/rootfs-installer/etc/laputa-installer".mkdir()
   fp"{work}/rootfs-installer/etc/laputa-installer/target-esp-mb".write(target_esp_mb)
+  boot_kernel.copy(to: fp"{share}/esp/EFI/BOOT/{efi_boot}", overwrite: true)
 
-  boot_kernel.copy(
-    to: fp"{work}/rootfs-installer/usr/share/laputa-installer/esp/EFI/BOOT/{efi_boot}",
-    overwrite: true,
-  )
-
-  archive.create(
-    fp"{work}/target-root.tar.gz",
-    fp"{work}/rootfs-target",
-    [p"."],
-    .Tar,
-    compression: .Gzip,
-    collision: .Replace,
-  )
-
-  fp"{work}/target-root.tar.gz".copy(
-    to: fp"{work}/rootfs-installer/usr/share/laputa-installer/target-root.tar.gz",
-    overwrite: true,
+  payload.payload_write(
+    fp"{share}/payload.json",
+    {
+      format: payload.payload_format,
+      profile: bundle.profile,
+      image_bytes: bundle.rootfs.metadata()?.size,
+      image_sha256: hash.sha256(bundle.rootfs)?.hex(),
+      receipt_sha256: hash.sha256(bundle.receipt)?.hex(),
+    },
   )
 
   if installer_ci == "1" {
@@ -599,16 +586,14 @@ proc build_host() {
   let kernel = host.installer_env_path("LAPUTA_INSTALLER_KERNEL", fp"{work}/laputa-installer-{arch}.vmlinuz")?
   let kernel_source_raw = host.installer_env_value("LAPUTA_INSTALLER_KERNEL_SOURCE", "")
   let repo_url = host.installer_env_value("LAPUTA_REPO_URL", "http://127.0.0.1:3000")
-  let linux_package_name = host.installer_env_value("LAPUTA_INSTALLER_KERNEL_PACKAGE", "linux")
+  let profile = host.installer_profile()?
   let xsh = host.installer_env_path("XSH_HOST", process.which("xsh")?)?
-  let qemu_smoke = host.installer_env_value("LAPUTA_INSTALLER_QEMU_SMOKE", "0")
-  let qemu_authorized_key = host.installer_env_value("LAPUTA_INSTALLER_QEMU_AUTHORIZED_KEY", "")
   let target_esp_mb = host.installer_env_value("LAPUTA_TARGET_ESP_MB", "16")
   let installer_root_mb = host.installer_env_value("LAPUTA_INSTALLER_ROOT_MB", "")
   let installer_ci = host.installer_env_value("LAPUTA_INSTALLER_CI", "1")
+  let bundle = profile_bundle(root, profile)?
 
   let roots = package_roots_host.InstallerRoots(
-    target: fp"{work}/rootfs-target",
     installer: fp"{work}/rootfs-installer",
     tools: fp"{work}/rootfs-tools",
   )
@@ -616,16 +601,11 @@ proc build_host() {
 
   for path_value in [
     fp"{work}/packages",
-    roots.target,
     roots.installer,
     roots.tools,
     fp"{work}/esp",
     fp"{work}/laputa-installer-{arch}.img",
     fp"{work}/laputa-installer-manual-{arch}.img",
-    fp"{work}/target-root.tar.gz",
-    fp"{work}/target-root.ext4",
-    fp"{work}/target-esp.vfat",
-    fp"{work}/linux-kernel",
   ] {
     path_value.remove()
   }
@@ -634,41 +614,22 @@ proc build_host() {
     root,
     arch,
     repo_url,
-    linux_package_name,
-    qemu_smoke == "1",
     host.installer_env_value("LAPUTA_INSTALLER_JOBS", "4") as Int,
     fp"{work}/packages",
     roots,
   )
-  overlay_composed_roots(root, roots, arch)
-
-  if qemu_smoke == "1" {
-    if qemu_authorized_key == "" {
-      fail "LAPUTA_INSTALLER_QEMU_AUTHORIZED_KEY is required when smoke mode is enabled"
-    }
-
-    let key_path = fp"{qemu_authorized_key}"
-
-    if ! key_path.exists() {
-      fail f"missing {key_path}"
-    }
-
-    fp"{work}/rootfs-target/etc/laputa-installer".mkdir()
-    key_path.copy(to: fp"{work}/rootfs-target/etc/laputa-installer/qemu-smoke-authorized-key.pub", overwrite: true)
-  }
-
-  prune_runtime_root(roots.target, arch)
+  ensure_dev_dirs(roots.installer)
+  install_installer_tools(root, roots.installer, arch)
   prune_runtime_root(roots.installer, arch)
-  let packaged_kernel = fp"{work}/rootfs-target/boot/vmlinuz"
-  let boot_kernel = if kernel_source_raw == "" { packaged_kernel } else { fp"{kernel_source_raw}" }
+  let boot_kernel = if kernel_source_raw == "" { bundle.kernel } else { fp"{kernel_source_raw}" }
 
   if ! boot_kernel.exists() {
     fail f"missing installer kernel source {boot_kernel}"
   }
 
   boot_kernel.copy(to: kernel, overwrite: true)
-  build_filesystems(root, work, xsh, arch, target_esp_mb, boot_kernel, installer_root_mb, installer_ci)
-  build_installer_iso(work, iso, kernel, arch)
+  build_filesystems(root, work, xsh, arch, target_esp_mb, boot_kernel, installer_root_mb, installer_ci, bundle)
+  build_installer_iso(work, iso, kernel, arch, bundle.rootfs)
 
   io.write_stdout(f"""{iso}
 """)

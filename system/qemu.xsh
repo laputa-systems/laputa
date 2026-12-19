@@ -659,6 +659,52 @@ export proc run_test(
   }
 }
 
+## Boot the profile's image headless and return the milliseconds until the guest prints the profile's ready marker. The root disk is attached with `snapshot=on`, so the image on disk is the same afterwards. A failure marker, a kernel panic, an early QEMU exit and the deadline are errors.
+export proc run_until_ready(
+  value: QemuConfig,
+  profile: types.SystemProfile,
+  outputs: build.ProfileOutputs,
+  timeout_seconds: Int,
+) [fs, process, time, error] -> Result[Int, Error] {
+  if ! outputs.kernel.exists() or ! outputs.disk.exists() {
+    return Err(types.LaputaError.Profile(f"{profile.name} image is missing; run laputa build first"))
+  }
+
+  outputs.console_log.remove()
+  outputs.qemu_log.remove()
+  outputs.qmp_socket.remove()
+  let launched = spawn process.command_argv(
+    value.qemu,
+    append_kernel_words(qemu_command_argv(value, profile, outputs, types.Test), boot_selection_words("current", 1)),
+    stdout: outputs.console_log,
+    stderr: outputs.qemu_log,
+  )?
+  defer qemu_stop(launched)
+  let started = time.monotonic()?
+  let deadline = started + timeout_seconds * 1000000000
+
+  while qemu_process_live(launched.pid) {
+    let log_text = qemu_log_text(outputs.console_log, outputs.qemu_log)?
+    let failed = proof.failure_marker(profile.proof, log_text)
+
+    if failed != "" {
+      return Err(types.LaputaError.Profile(f"{profile.name} guest reported {failed}; inspect {qemu_output_locations(outputs)}"))
+    }
+
+    if profile.proof.ready_marker in log_text {
+      return (time.monotonic()? - started) / 1000000
+    }
+
+    if time.monotonic()? >= deadline {
+      return Err(types.LaputaError.Profile(f"timed out waiting for {profile.name} to be ready; inspect {qemu_output_locations(outputs)}"))
+    }
+
+    time.sleep(100ms)
+  }
+
+  Err(types.LaputaError.Profile(f"QEMU exited before {profile.name} was ready; inspect {qemu_output_locations(outputs)}"))
+}
+
 ## QEMU argv for one boot. A profile generations directory selects that record's kernel and disk
 ## and names it on the kernel command line. Without one, the command line names no generation.
 export proc boot_command_argv(

@@ -1,10 +1,10 @@
 use installer.package_roots_host
 
-test test_smoke_target_carries_the_firewall_that_oxish_needs {
-  let production = package_roots_host.installer_target_roots("linux", false)
-  let smoke = package_roots_host.installer_target_roots("linux", true)
+test test_installer_root_carries_the_filesystem_grower_and_no_target_system {
+  let roots = package_roots_host.installer_roots()
 
-  assert "oxish" not in production
-  assert "crabtables" not in production
-  assert smoke == [@production, "oxish", "crabtables"]
+  assert "e2fsprogs" in roots
+  assert "laputa-fs" in roots
+  assert "linux" not in roots
+  assert "oxish" not in roots
 }

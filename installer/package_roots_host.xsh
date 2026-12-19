@@ -1,23 +1,14 @@
-##! Compose the installer's target, installer, and tools roots from the local mirror.
+##! Compose the installer and tools roots from the local mirror.
 use seed.world
 
 error InstallerPackageHostError = Failed : InvalidData
 
-## Where `prepare` composes the installer's three roots.
-export type InstallerRoots = {target: Path, installer: Path, tools: Path}
+## Where `prepare` composes the installer's two roots.
+export type InstallerRoots = {installer: Path, tools: Path}
 
-## The target root's packages. The `oxish` service needs the `firewall` oneshot, so the smoke target carries `crabtables` with it.
-export pure installer_target_roots(kernel_package: Str, smoke: Bool) -> List[Str] {
-  var roots = ["baselayout", "doas-rs", "xsh", "xinit", "laputa-pm", "laputa-net", "ca-certificates", kernel_package]
-  if smoke {
-    roots += ["oxish", "crabtables"]
-  }
-
-  roots
-}
-
-pure installer_roots() -> List[Str] {
-  ["baselayout", "xsh", "xinit", "laputa-pm", "laputa-fs", "laputa-net"]
+## The installer root's packages. `e2fsprogs` carries the `resize2fs` that grows the written generation image to its partition.
+export pure installer_roots() -> List[Str] {
+  ["baselayout", "xsh", "xinit", "laputa-fs", "laputa-net", "e2fsprogs"]
 }
 
 pure tools_roots() -> List[Str] {
@@ -33,8 +24,6 @@ export proc prepare(
   root: Path,
   arch: Str,
   repo_url: Str,
-  kernel_package: Str,
-  smoke: Bool,
   jobs: Int,
   packages: Path,
   roots: InstallerRoots,
@@ -58,7 +47,7 @@ export proc prepare(
   let store = fp"{packages}/store"
   var plan_roots = []
 
-  for name in [@installer_target_roots(kernel_package, smoke), @installer_roots(), @tools_roots()] {
+  for name in [@installer_roots(), @tools_roots()] {
     if name not in plan_roots {
       plan_roots += [name]
     }
@@ -74,7 +63,6 @@ export proc prepare(
   world.require_mirror_plan(plan, repo_url)
   world.host_pm_build(repo_url, input: plan, store:, jobs:)
 
-  compose(repo_url, plan, store, roots.target, installer_target_roots(kernel_package, smoke))
   compose(repo_url, plan, store, roots.installer, installer_roots())
   compose(repo_url, plan, store, roots.tools, tools_roots())
 }

@@ -99,7 +99,7 @@ PNPM_ROOT ?= target/pnpm
 	asterinas-test asterinas-boot asterinas-clean asterinas-viability asterinas-shell \
 	profile-plan profile-build profile-test profile-boot profile-clean \
 	test-pm-native test-pm-docker xsh-native update-checksums \
-	installer-image installer-qemu-test \
+	installer-profile installer-image installer-qemu-test \
 	installer-qemu-manual \
 	mirror mirror-build mirror-test mirror-frontend mirror-demo mirror-build-x86_64-musl deploy-mirror deploy-mirror-fresh preflight-mirror mirror-clean
 
@@ -503,18 +503,27 @@ test-pm-docker: need-xsh
 update-checksums: need-xsh
 	@printf '%s\n' $(PKGDIRS) | xargs -n 1 -P $(UPDATE_CHECKSUM_JOBS) sh -c 'pkg="$$1"; name="$${pkg#packages/}"; XSH_MODULE_PATH="$(CURDIR)" $(XSH) pm.xsh -- repo update-checksums --repo . "$$name"' sh
 
-# Installer workflows are not part of the canonical profile lifecycle.
-# Both import ARCH's installer roots from the local mirror, so they need
-# `make mirror` running and `make publish` done; the QEMU proof builds its own
-# smoke-mode image, then installs and boots it (KVM on x86_64).
-installer-image: need-xsh
-	$(HOST_XSH_ENV) LAPUTA_REPO_URL="$(MIRROR_URL)" $(XSH_HOST) build-installer-common.xsh -- $(ARCH)
+# The installer deploys the composed generation of INSTALLER_PROFILE: its
+# root filesystem image and receipt come from that profile's build, and
+# everything else the installed system needs comes from the profile overlay.
+# The installer's own root imports ARCH's installer roots from the local
+# mirror, so the image targets need `make mirror` running and `make publish`
+# done for those roots; the QEMU proof builds the image, installs it, checks
+# the grown filesystem, and boots the installed disk (KVM on x86_64).
+INSTALLER_PROFILE ?= $(if $(filter aarch64,$(ARCH)),qemu-maintained,qemu-tinyland-ghostty)
+INSTALLER_ENV = LAPUTA_REPO_URL="$(MIRROR_URL)" LAPUTA_INSTALLER_PROFILE="$(INSTALLER_PROFILE)"
 
-installer-qemu-test: need-xsh
-	$(HOST_XSH_ENV) LAPUTA_REPO_URL="$(MIRROR_URL)" LAPUTA_INSTALLER_ARCH=$(ARCH) $(XSH_HOST) installer-qemu-test.xsh
+installer-profile: need-xsh
+	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build $(INSTALLER_PROFILE)
 
-installer-qemu-manual: need-xsh
-	$(HOST_XSH_ENV) LAPUTA_REPO_URL="$(MIRROR_URL)" $(XSH_HOST) installer-qemu-manual.xsh
+installer-image: need-xsh installer-profile
+	$(HOST_XSH_ENV) $(INSTALLER_ENV) $(XSH_HOST) build-installer-common.xsh -- $(ARCH)
+
+installer-qemu-test: need-xsh installer-profile
+	$(HOST_XSH_ENV) $(INSTALLER_ENV) LAPUTA_INSTALLER_ARCH=$(ARCH) $(XSH_HOST) installer-qemu-test.xsh
+
+installer-qemu-manual: need-xsh installer-profile
+	$(HOST_XSH_ENV) $(INSTALLER_ENV) $(XSH_HOST) installer-qemu-manual.xsh
 
 # The mirror is a host tool; cargo must run inside mirror/ so its
 # rust-toolchain.toml applies.
