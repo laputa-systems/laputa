@@ -135,4 +135,3 @@ assets used by the mirror.
 `demo` using the printed authorization, sign in, create a token, then use the printed `curl` commands to try an
 unauthenticated request and an authorized publish. Demo data disappears when
 the process exits.
-

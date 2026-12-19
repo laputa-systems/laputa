@@ -44,4 +44,3 @@ test test_a_download_that_differs_from_the_sums_installs_nothing [fs, process, e
     assert ! fp"{destination}/{tool}".exists()?, f"{tool} was installed from a download the sums do not match"
   }
 }
-

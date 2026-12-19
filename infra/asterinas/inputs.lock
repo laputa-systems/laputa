@@ -8,4 +8,4 @@ FIRECRACKER_BINARY_SHA256=99ad0f5cd0514a88aad0e9ae8cfdb3cc3b4ab9d190e1194602406c
 # XSH_COMMIT is also the release the host tools come from (release-<commit>, checked
 # against ci/xsh-release.sums); move both with: sh ci/xsh-release pin COMMIT
 XSH_REPOSITORY=https://github.com/laputa-systems/xsh.git
-XSH_COMMIT=ff38e7a980805b22fc862a8274a4b05925682141
+XSH_COMMIT=50bcdcc51ee65cb8fbb4c5edc61b4c97367a336a
