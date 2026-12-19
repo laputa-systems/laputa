@@ -38,7 +38,7 @@ proc repository_root() -> Result[Path] {
   candidates += ["."]
   for candidate in candidates {
     let root = fp"{candidate}"
-    if fp"{root}/packages/musl/PKGBUILD.xsh".exists()? {
+    if fp"{root}/packages/musl/PKGBUILD.xsh".exists() {
       return root.resolve()?
     }
   }
@@ -52,7 +52,7 @@ proc host_compiler() -> Result[Path] {
       continue
     }
     let candidate = fp"{entry}/cc"
-    if candidate.exists()? {
+    if candidate.exists() {
       return candidate
     }
   }

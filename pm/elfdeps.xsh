@@ -124,8 +124,8 @@ proc library_target(root: Path, rel: Path) -> Result[LibraryTarget, Error] {
       parts_done += [part]
       let prefix = fp"{parts_done.join("/")}"
       let path_value = fp"{root}/{prefix}"
-      return {path: fp"", links} unless path_value.exists()?
-      if path_value.is_symlink()? {
+      return {path: fp"", links} unless path_value.exists()
+      if path_value.is_symlink() {
         links += [prefix]
         let target = path_value.readlink()?.display()
         parts_done = parts_done[..parts_done.len() - 1]

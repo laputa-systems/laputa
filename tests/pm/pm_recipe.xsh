@@ -427,14 +427,14 @@ test test_recipe_empty_filetree_override_wins_and_invalid_variant_exports_fail [
     "export let filetree = []",
     with: r"""export let filetree = [{path: p"usr/share/common", kind: "file"}]""",
   )
-  path_value.write(original)?
+  path_value.write(original)
 
   let x86 = recipe.load_package_for_target(dir, types.X86_64LinuxMusl)?
   let arm = recipe.load_package_for_target(dir, types.Aarch64LinuxMusl)?
   assert x86.filetree == []
   assert [entry.path.display() for entry in arm.filetree] == ["usr/share/common"]
 
-  path_value.write(original.replace(declaration, with: "export let filetree_x86_64 = 3\n"))?
+  path_value.write(original.replace(declaration, with: "export let filetree_x86_64 = 3\n"))
   match recipe.load_package_for_target(dir, types.Aarch64LinuxMusl) {
     Ok(_) => test.fail("inactive target filetree export with an invalid type was accepted")
     Err(problem) => assert "filetree_x86_64" in problem.message
@@ -475,7 +475,7 @@ test test_recipe_rejects_overlapping_neutral_and_target_checksums [fs, env, erro
   path_value.write(original.replace(
     r"""checksums: [{sha256: "SKIP"}]""",
     with: r"""checksums: [{sha256: "SKIP"}, {arch: "x86_64", sha256: "SKIP"}]""",
-  ))?
+  ))
 
   match recipe.load_package_for_target(dir, types.Aarch64LinuxMusl) {
     Ok(_) => test.fail("a source with overlapping neutral and target checksums was accepted")
