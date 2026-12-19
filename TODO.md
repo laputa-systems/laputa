@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 139
+Next: 140
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -73,7 +73,7 @@ and its remaining limits.
 - **Area:** System
 - **Where:** `installer-qemu-test.xsh:449`, `system/qemu.xsh:218,230,551,693`, `guest/qemu-maintained-health.xsh:100-148`, `bench/anchors.tsv`, `docs/QEMU.md:796`
 - **Problem:** `installer-qemu-test` rebuilds the ISO and runs a full install every time (75 s recorded, excluding the world build), and the graphical proof checks screenshots in `run_test`. Nothing caches an installed disk, so every check pays install and image build time. The owner direction of 2026-12-19 puts most checks on a cached installed disk with overlays. Measured on threadripper (busy host): a qcow2 overlay is created in 15-84 ms and showed no boot cost over raw `snapshot=on`; UEFI adds about 2-5 s to the first guest marker. Recorded: profile ready in 23.6 s.
-- **Recommendation:** Add a fast harness beside `system/qemu.xsh` that installs a base disk once per generation key, promotes it after a clean shutdown, and runs each scenario on its own qcow2 overlay with a copied OVMF vars file. Assert on serial JSON markers in the `LAPUTA_BOOT_MARKER` style, xinit status JSON and QMP `query-blockstats`, and take screenshots only on failure. Add a make target, measure warm times before setting gates, and keep the full ISO-to-desktop install for installer changes.
+- **Recommendation:** Install a base disk once per key, promote it by rename only after a clean shutdown, and run each scenario on its own qcow2 overlay with a copied OVMF vars file. The key covers the generation receipt, the installer image and the disk shape, so an installer change reinstalls. Use `vmlib.vm` for overlays, supervision, deadlines and QMP, and add no second supervisor. The key, the promotion rule and every assertion stay in Laputa. Assert on serial JSON markers in the `LAPUTA_BOOT_MARKER` style, xinit status JSON and QMP `query-blockstats`, and take screenshots only on failure. Add a make target and keep the full ISO-to-desktop install for installer changes. Accept it when two scenarios run at once from one base, the base disk and its vars file are unchanged afterward, an interrupted install publishes no base, and cold and warm times are recorded. Set no time gate before those measurements.
 - **Fix with:** none
 - **Effort:** L
 - **Blocked by:** LAP-82
@@ -92,9 +92,10 @@ and its remaining limits.
 - **Area:** Installer
 - **Where:** build-installer-image.xsh (build_loaders, installed-loader.efi); installer ESP copy; system fstab/mount policy
 - **Problem:** Since LAP-124 the installed system boots firmware through EFI/BOOT/BOOTX64.EFI, a stub bundle of the kernel written once at install time. The installed system does not mount the ESP, so a generation that ships a new kernel keeps booting the installed kernel: upgrades silently run the old kernel against new modules.
-- **Recommendation:** Mount the ESP on installed systems and rewrite the stub bundle when a generation with a different kernel is activated; prove it in installer-qemu-test by activating a generation with a changed kernel and checking the booted kernel release.
+- **Recommendation:** Mount the ESP on installed systems and rewrite the stub bundle when a generation with a different kernel is activated. The rewritten bundle must keep the disk's own `root=PARTUUID=` words from LAP-135, and an interrupted rewrite must leave a bootable loader. Prove it in installer-qemu-test by activating a generation with a changed kernel and checking the booted kernel release.
 - **Fix with:** none
 - **Effort:** M
+- **Blocked by:** LAP-135
 
 ### LAP-137 · P2 · xinit inittab policy test sweeps a hardcoded session id and flakes
 
@@ -128,7 +129,7 @@ and its remaining limits.
 - **Area:** System
 - **Where:** `installer-qemu-test.xsh:12,226-258,276,283,476`, `installer-qemu-manual.xsh:4,16,32,38,76-103`, `system/qemu.xsh:84-86,100-140,155-156,170`, `system/image.xsh:11`, `installer/setup-laputa.xsh:15`
 - **Problem:** AGENTS.md says `system/qemu.xsh` owns host QEMU mechanics, but both installer harnesses rebuild the per-arch machine, CPU, block, net and rng devices, the `QEMU_SYSTEM_*` lookup and the kernel command line body, and the root PARTUUID `33333333-...` is defined three times. A change to the boot command line or device set in `system/qemu.xsh` silently diverges from the installer proofs.
-- **Recommendation:** Have the installer harnesses call `system/qemu.xsh` for the target table, executable lookup and command line, and define each root PARTUUID once.
+- **Recommendation:** Do this as the second step of the shared `vm.xsh` adoption, after `feat/vm-module` merges. The harnesses call `system/qemu.xsh` for the target table, executable lookup and command line. Their own supervision loop (`process_live`, `terminate_if_live`, `dump_tail`, `wait_for_marker` and its one-second poll) is deleted for `vm.start`, `vm.watch`, `vm.wait_exit` and `vm.stop`. LAP-135 owns the root PARTUUID definitions.
 - **Fix with:** single-source-of-truth
 - **Effort:** M
 
@@ -328,7 +329,7 @@ and its remaining limits.
 - **Area:** Boot
 - **Where:** build-installer-image.xsh; kernel built-in root= (PARTLABEL=LAPUTA_ROOT, PARTUUID 3333…)
 - **Problem:** LAP-124 made disk.img bootable from firmware. Its root partition and an installed root use the same PARTLABEL and constant PARTUUID, so booting disk.img from USB on a machine with an installed disk mounts whichever root the kernel probes first.
-- **Recommendation:** Give each written disk a unique root PARTUUID and pass it on that disk's bundle command line, as the ISO already does with 5555…, and test a VM with both disks attached.
+- **Recommendation:** Give each install a fresh root PARTUUID, bundle the installed loader on the target with that value on its command line, and test a VM with both disks attached. Today both bundles have an empty command line, so the kernel's built-in `root=PARTLABEL=LAPUTA_ROOT` selects the root. `disk.img` is a reproducible build output that drills boot directly, so it keeps the fixed value, defined only in `system/image.xsh`, and names it in its own bundle.
 - **Fix with:** none
 - **Effort:** S
 
@@ -339,6 +340,15 @@ and its remaining limits.
 - **Problem:** The recipe builds the 21 libpkgconf sources once shared and once static, installs both libraries plus headers and .pc metadata, and links four tools (pkgconf, bomtool, spdxtool, pccritic). A search of Laputa sources found no direct libpkgconf consumer beyond the recipe and its ABI proof, so the SDK and the duplicate compile may be dead build work. Build time only; the maintained profiles exclude pkgconf.
 - **Recommendation:** Inventory libpkgconf and extra-tool consumers across fetched sources and native dependencies. If there are none, compare a full-featured CLI-only build (not `Makefile.lite`, which changes sysroot and static-link semantics) against the current recipe on compile count, CPU time and output bytes, gated by the existing sysroot, private-dependency and static-link proof plus representative Mesa, Wayland and HarfBuzz builds. Consider importing upstream pkgconf fixture tests into the proof.
 - **Fix with:** none
+- **Effort:** S
+
+### LAP-139 · P3 · Boot time to profile ready has no phase breakdown
+
+- **Area:** Boot
+- **Where:** `guest/qemu-maintained-health.xsh:113-142`, `system/proof.xsh:22-110`, `system/diagnostics.xsh:787-816`, `bench/anchors.tsv:10`
+- **Problem:** `profile-ready` records one number, 23.6 s on 2026-11-20 against a 7 s target. It does not show how much is firmware, kernel, xinit services or the desktop session, so there is nothing to aim a fix at.
+- **Recommendation:** Reuse the clocks that exist. Report `boottime_ns` at the first userspace step, at each service's ready transition and at the profile marker, and take firmware time as the host's time to the marker minus the guest's. Extend the existing boot marker and diagnostics records and the `profile-ready` benchmark; add no new service or trace format. Fix the largest phase only after the breakdown is recorded on a quiet host.
+- **Fix with:** make-it-fast
 - **Effort:** S
 
 ### LAP-133 · P4 · fat-put writes only a single file into a FAT image

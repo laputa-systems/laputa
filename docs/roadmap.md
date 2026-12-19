@@ -28,10 +28,22 @@ times on threadripper before adopting any budget as a gate. Omarchy
 not a code dependency: Hyprland, Quickshell, systemd and pacman stay out.
 Omarchy-derived desktop UX stays behind stabilization. Real hardware stays out
 of scope until the full QEMU installation contract passes.
-The first slice is LAP-123 (the installer deploys the composed generation),
-LAP-124 (UEFI boot) and LAP-125 (the overlay harness, after LAP-82); LAP-126
-adds failure scenarios. LAP-123 and LAP-124 both change `system/image.xsh`,
-so they land in sequence. Proofs need a world rebuild first: on 2026-12-19, 36
+LAP-123 (the installer deploys the composed generation) and LAP-124 (UEFI boot)
+have landed. Two lanes follow, and they meet at the installer proof:
+
+- **VM harness:** adopt Buildlib's `vm.xsh` (`feat/vm-module`), then LAP-82,
+  then LAP-125, then the failure scenarios of LAP-126. The shared module owns
+  supervision, overlays, QMP and cleanup under the
+  [fleet contract](https://github.com/laputa-systems/stuff/blob/main/docs/vm-foundation.md).
+  Laputa owns the machine shape, the base-disk key and promotion rule, and every
+  installation, generation, graphical and lifecycle assertion.
+- **Boot media:** LAP-135, then LAP-130. Both decide the installed loader's
+  `root=` words, so they run in sequence. They need no part of the VM harness
+  until their final QEMU proof.
+
+LAP-139 measures boot phases and can land at any point. Headless compositor
+and Wayland conformance tests stay in Tinyland; Laputa adds no second headless
+harness. Proofs need a world rebuild first: on 2026-12-19, 36
 of the profile's 52 plan nodes were missing from the store at current keys,
 and `.out/mirror` dated from November 14.
 
