@@ -45,7 +45,7 @@ test test_build_prepared_archives_every_empty_directory_recorded_in_metadata [fs
 }
 
 ## Stage the same pair of declared outputs as the package walk sees.
-proc staged_mtab(dest: Path) [fs, error] {
+proc staged_mtab(dest: Path) {
   fp"{dest}/etc".mkdir()
   fp"{dest}/etc/mtab".symlink(to: p"../proc/self/mounts")
 }

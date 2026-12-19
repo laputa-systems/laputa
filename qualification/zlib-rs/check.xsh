@@ -34,7 +34,7 @@ proc dynamic_entries(readelf: Path, library: Path, tag: Str) [fs, process, env, 
   entries |> sort
 }
 
-proc compare_interface(root: Path, oracle: Path, candidate: Path) [fs, process, env, error] {
+proc compare_interface(root: Path, oracle: Path, candidate: Path) {
   let readelf = proof.readelf_tool()?
   let oracle_soname = dynamic_entries(readelf, oracle, "SONAME")?
   let candidate_soname = dynamic_entries(readelf, candidate, "SONAME")?
@@ -76,7 +76,7 @@ proc compile(cc: Path, root: Path, args: List[Str]) [fs, process, env, error] {
   }
 }
 
-proc compare_abi(root: Path, sources: Path, work: Path, cc: Path) [fs, process, env, error] {
+proc compare_abi(root: Path, sources: Path, work: Path, cc: Path) {
   var reports = []
 
   for header_dir in [fp"{root}/usr/include", fp"{root}/usr/include/zlib-rs"] {

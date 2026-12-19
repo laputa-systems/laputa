@@ -2030,7 +2030,7 @@ export proc ready() [fs, process, env, time, error] -> Result[Bool, Error] {
   assert "never running" in status and "ready=false" in status, status
 }
 
-proc write_need_fixture(service_dir: Path, provider_ready: Bool) [fs, error] {
+proc write_need_fixture(service_dir: Path, provider_ready: Bool) {
   fp"{service_dir}/provider.xsh".write(f"""##! A provider whose readiness hook answers {provider_ready}.
 
 ## The service declaration.

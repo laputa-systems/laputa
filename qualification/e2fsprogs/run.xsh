@@ -15,7 +15,7 @@ proc run_e2fsck(
   cwd: Path,
   stdout: Path,
   stderr: Path,
-) [process, error] -> Result[Int, Error] {
+) -> Result[Int, Error] {
   let status = process.run(
     process.command_argv(loader, [loader.display(), e2fsck.display(), @args], cwd, stdout:, stderr:),
   )?
@@ -41,7 +41,7 @@ pure e2fsck_transcript(stdout: Str, stderr: Str, status: Int) -> Str {
   lines.join("\n").trim() + f"\nExit status is {status}\n"
 }
 
-proc decompress(gzip: Path, source: Path, destination: Path, cwd: Path) [process, error] {
+proc decompress(gzip: Path, source: Path, destination: Path, cwd: Path) {
   let status = process.run(process.command_argv(gzip, [gzip.display(), "-dc", source.display()], cwd, stdout: destination))?
   guard status.ok else {
     return Err(error.failure(f"gzip failed for {source}"))?
