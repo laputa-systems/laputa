@@ -261,9 +261,9 @@ routes = [{gateway = "192.0.2.1", metric = 100}, {gateway = "198.51.100.1", metr
     Ok(_) => assert false, "YAML unknown field accepted"
     Err(problem) => assert "at extra: unexpected field" in problem.message, problem.message
   }
-  match codec.decode("toml", toml_text.replace("up = true", with: "up = 1979-05-27T07:32:00Z")) {
-    Ok(_) => assert false, "TOML calendar value accepted"
-    Err(problem) => test.error_kind(problem, "CodecError.UnsupportedValue")
+  match codec.decode("toml", toml_text.replace("up = true", with: "up = 1979-05-27T07:32:00Z"))?.require_exact(policy.NetworkPlanInput) {
+    Ok(_) => assert false, "TOML calendar value became a Bool"
+    Err(problem) => assert "expected Bool, found Str" in problem.message, problem.message
   }
 }
 

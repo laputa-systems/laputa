@@ -42,8 +42,8 @@ it is absent; `sudo apt-get install cargo python3 clang binutils` runs them
 too. The XSH trust policy test also needs `docker pull debian:stable-slim`. Run as
 root, the three tests that make a directory read-only skip, because root
 writes through it. You don't need a Rust toolchain or a pre-built XSH. `make
-host-xsh` builds static XSH binaries and `make mirror` builds the mirror, both
-in XSH's own build image.
+host-xsh` downloads the pinned XSH release's static binaries (no compiling) and
+`make mirror` builds the mirror in XSH's own build image.
 
 The x86_64 compiler wrapper defaults to `-march=x86-64-v3`
 (`packages/llvm-toolchain/PKGBUILD.xsh::default_march`). Native package proofs
@@ -61,9 +61,15 @@ VM host requirements belong to [QEMU](QEMU.md#host-requirements),
 
 XSH is a separate checkout at `XSH_ROOT` (default `../xsh`). The Makefile
 takes host tools from `$XSH_ROOT/target/release/` when that build exists, and
-on Linux otherwise from the static binaries `make host-xsh` writes to
-`.out/host/<arch>/`. Override the directory with `XSH_BIN_DIR`. The ordinary
-Make targets use this checkout; the Asterinas targets build from the locked
+otherwise from the XSH release that `make host-xsh` writes to
+`.out/host/<arch>/`. That release is `release-$XSH_COMMIT` of
+`laputa-systems/xsh`, with `XSH_COMMIT` from `infra/asterinas/inputs.lock`;
+`ci/xsh-release` downloads it and checks the archive against `ci/xsh-release.sums`,
+the release's `SHA256SUMS`. `sh ci/xsh-release pin COMMIT` moves the pin: it
+rewrites `XSH_COMMIT` and the sums together. `make test-ci`, the CI path filter and
+`make host-xsh` run this one script. Override the directory with `XSH_BIN_DIR`.
+The ordinary Make targets use this checkout for `core/` (XSH's modules and test
+support, which no release ships); the Asterinas targets build from the locked
 XSH commit in their managed source snapshot. Make targets set
 `XSH_MODULE_PATH` to this Laputa checkout, which PM needs to load recipes and
 spawn runners. Set it yourself when you run XSH directly:
@@ -111,7 +117,7 @@ A moved checkout keeps the relative `.out/xsh-target` cache link usable, and
 the seed build removes an obsolete dangling link before creating its target.
 
 `make seed` builds `XSH_ROOT` with the release profile inside `xsh-test`,
-reusing the cargo target `.out/xsh-target`, which `make host-xsh` shares.
+reusing the cargo target `.out/xsh-target`.
 `.out/seed/<arch>/manifest.json` records each product's sha256 and the XSH
 commit and dirty flag. The `laputa-package-tools` image adds only the LLVM seed
 from the source cache. Containers mount the seed at `/bin/{xsh,xshi,xsht}` and
@@ -220,7 +226,7 @@ divergences, and a run that compares no package fails.
 git clone https://github.com/laputa-systems/laputa.git
 git clone https://github.com/laputa-systems/xsh.git    # beside laputa: ../xsh
 cd laputa
-make host-xsh        # networked once: xsh-test image, XSH crates; then static xsh/xshi/xsht in .out/host/<arch>/
+make host-xsh        # networked: the pinned XSH release's static xsh/xshi/xsht in .out/host/<arch>/
 make fetch           # the networked step: pinned sources, crates, and published build images
 make seed            # offline: the XSH seed in .out/seed/<arch>/
 make mirror &        # http://127.0.0.1:3000, data in .out/mirror (the first run builds the mirror)
@@ -232,8 +238,8 @@ kill %1              # stop the mirror
 
 To check a fresh checkout without building the world, stop after the seed and
 run the tests: `make host-xsh fetch seed test`. On a fresh Ubuntu 24.04
-container with 8 CPUs (2026-11-22), `make host-xsh` took 11 to 20 minutes,
-`make fetch` 1 to 9 minutes for about 1 GB of sources and 931 crates, `make
+container with 8 CPUs (2026-11-22), building the host tools from source took 11
+to 20 minutes; `make host-xsh` now downloads them in a few seconds. `make fetch` 1 to 9 minutes for about 1 GB of sources and 931 crates, `make
 seed` under a minute and `make test` about 3 minutes; it passes as root and as
 an unprivileged user with umask 002. `make lint` runs the full workspace lint and passes.
 
@@ -310,7 +316,7 @@ mounts (`/output`, the store at `/artifacts`, and the Kbuild cache) to the host
 user that started the build. So the world, the store, and profile outputs
 under `.out/` and `target/` belong to you after every run, failed or not.
 
-The cargo builds in `xsh-test` (`make host-xsh`, `make seed`, the mirror) still
+The cargo builds in `xsh-test` (`make seed`, the mirror) still
 leave root-owned target directories, so `make clean` and `make root` delete
 derived state from a container on Linux and no `sudo` is needed.
 
@@ -490,14 +496,15 @@ below carry behavior not stated elsewhere in this guide.
 
 | Command | Does |
 |---|---|
-| `make host-xsh` | static musl `xsh`/`xshi`/`xsht` for the host arch in `.out/host/<arch>/`, built in XSH's `xsh-test` image with plain Docker; shares the seed's cargo target |
-| `make ci-host-tools` | what `make test-ci` runs for the host tools: `xsh-test-pull`, `host-xsh` and `mirror-crates` + `host-mirror`, each only when the digest in `.out/host/<arch>/*.inputs` (needs `XSH_ROOT` and `XSH_INPUTS`, the snapshot digest `infra/asterinas/prepare-xsh.sh` prints second) is missing or differs |
+| `make host-xsh` | the pinned XSH release's static musl `xsh`/`xshi`/`xsht` for the host arch in `.out/host/<arch>/`, downloaded and checked by `ci/xsh-release`; a current install is a stamp comparison |
+| `make ci-host-tools` | what `make test-ci` runs for the host tools: `host-xsh`, then `xsh-test-pull`, `mirror-crates` and `host-mirror` only when the digest in `.out/host/<arch>/laputa-mirror.inputs` (the mirror's tracked files and build commands, which name the `xsh-test` image; needs `XSH_ROOT`) is missing or differs |
+| `make xsh-test-image` | build the `xsh-test` image from `XSH_ROOT`'s `Dockerfile.test` with Docker Buildx unless it exists (`make fetch` and `xsh-test-pull` provide it too; `host-mirror` needs it and names these targets when it is missing) |
 | `make check` | `xsht check` over the tree, plus XSH scripts without a `.xsh` name, found by their `#!/bin/xsh` shebang |
 | `make lint` | `xsht lint` over the workspace configured in `xsht-config.ini` (report only; never `--fix`) |
 | `make fetch` | pinned sources into `.cache/sources/sha256/` (`pm sources fetch`), XSH's crates, the `xsh-test` image, and the published build images |
 | `make fetch-mirror` | fetch the mirror's locked crates into the shared Cargo registry using the local `xsh-test` image |
 | `make mirror-crates` | the crate fetch of `make fetch-mirror` alone, without the seed inputs |
-| `make xsh-test-pull` | pull the `xsh-test` image that `XSH_ROOT`'s `dev/images.lock` publishes and tag it as the image `make host-xsh` would build; refuses a lock whose digest is not `Dockerfile.test`'s |
+| `make xsh-test-pull` | pull the `xsh-test` image that `XSH_ROOT`'s `dev/images.lock` publishes and tag it as the image `make xsh-test-image` would build; refuses a lock whose digest is not `Dockerfile.test`'s |
 | `make seed-asterinas-shell` | opt-in xshi integration seed; the pinned Asterinas backend builds its own seed |
 | `make seed-smoke` | the seed in package-tools with `--network none`: offline plan plus a PM subset |
 | `make mirror-build` | host `cargo build` for `mirror/`; needs a host Rust toolchain |

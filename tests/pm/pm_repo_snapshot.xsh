@@ -427,6 +427,7 @@ pure snapshot_response(url: Str, body: Bytes) -> NetResponse {
     url,
     effective_url: url,
     redirect_count: 0,
+    truncated: false,
     body,
   }
 }
@@ -467,6 +468,7 @@ test test_verified_fetch_rejects_missing_snapshot [fs, net, env, time, error] { 
     url: f"{repo}/snapshot.json",
     effective_url: f"{repo}/snapshot.json",
     redirect_count: 0,
+    truncated: false,
     body: b"",
   }
   test.mock(ctx, "net.request", {url: f"{repo}/snapshot.json"}, Ok(missing))

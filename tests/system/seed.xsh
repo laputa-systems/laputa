@@ -340,78 +340,6 @@ test test_world_containers_are_offline_with_a_read_only_checkout [error] {
   assert "1000" in argv
 }
 
-pure shell_word(item: Str) -> Str {
-  if " " in item { f"\"{item}\"" } else { item }
-}
-
-type ImageSplit = {docker: List[Str], cargo: List[Str]}
-
-pure split_at_image(words: List[Str], image: Str) -> ImageSplit {
-  var index = 0
-
-  while index < words.len() {
-    return {docker: words[..index], cargo: words[index + 1..]} when words[index] == image
-
-    index += 1
-  }
-
-  {docker: words, cargo: []}
-}
-
-test test_host_xsh_build_is_the_seed_cargo_build_for_the_host_arch [fs, process, error] { |ctx|
-  let laputa_root = fs.cwd()?
-  let xsh_root = test.temp_dir(ctx, name: "host-xsh-parity")?
-  fp"{xsh_root}/Dockerfile.test".write("FROM alpine\n")
-  let image = xsh_seed.xsh_seed_build_image(xsh_root)?
-  let xsh_root_arg = f"XSH_ROOT={xsh_root}"
-
-  for arch in ["aarch64", "x86_64"] {
-    let host_arch = f"HOST_ARCH={arch}"
-    let dry_run = run.text make -n --no-print-directory host-xsh HOST_OS=Linux $host_arch $xsh_root_arg
-    let commands = dry_run.replace("\\\n", with: " ").lines() |> where "cargo build" in .
-    assert commands.len() == 2
-    let made = split_at_image(commands[0].words(), image)
-    assert ! made.cargo.is_empty()
-    let made_docker = made.docker.join(" ")
-
-    let seed_argv = xsh_seed.xsh_seed_cargo_build_argv(
-      p"docker",
-      image,
-      laputa_root,
-      xsh_root,
-      xsh_seed.xsh_seed_arch(arch)?,
-      4,
-      false,
-    )?
-    let seed = split_at_image([shell_word(item) for item in seed_argv].join(" ").words(), image)
-    assert made.cargo == seed.cargo
-    assert ! seed.cargo.is_empty()
-
-    let seed_options = split_at_image(seed_argv, image).docker
-    var index = 0
-    while index + 1 < seed_options.len() {
-      if seed_options[index] in ["--env", "--mount", "--platform", "--network"] {
-        assert f"{seed_options[index]} {shell_word(seed_options[index + 1])}" in made_docker
-      }
-
-      index += 1
-    }
-
-    let made_test_tool = split_at_image(commands[1].words(), image)
-    let test_tool_argv = xsh_seed.xsh_seed_cargo_test_tool_argv(
-      p"docker",
-      image,
-      laputa_root,
-      xsh_root,
-      xsh_seed.xsh_seed_arch(arch)?,
-      4,
-    )?
-    let test_tool = split_at_image([shell_word(item) for item in test_tool_argv].join(" ").words(), image)
-    assert made_test_tool.cargo == test_tool.cargo
-    assert ! test_tool.cargo.is_empty()
-  }
-}
-
 test test_host_mirror_refuses_a_toolchain_other_than_xsh_roots [fs, process, error] { |ctx|
   let mirror_toolchain = p"mirror/rust-toolchain.toml".read_text()?
   for accepted in [false, true] {
@@ -430,15 +358,15 @@ test test_host_mirror_refuses_a_toolchain_other_than_xsh_roots [fs, process, err
   }
 }
 
-test test_host_xsh_builds_the_xsh_test_image_with_buildkit_as_the_seed_fetch_does [fs, process, error] { |ctx|
-  let xsh_root = test.temp_dir(ctx, name: "host-xsh-image")?
+test test_xsh_test_image_is_built_with_buildkit_as_the_seed_fetch_does [fs, process, error] { |ctx|
+  let xsh_root = test.temp_dir(ctx, name: "xsh-test-image")?
   fp"{xsh_root}/Dockerfile.test".write("FROM alpine\n")
   let image = xsh_seed.xsh_seed_build_image(xsh_root)?
   let xsh_root_arg = f"XSH_ROOT={xsh_root}"
 
   for arch in ["aarch64", "x86_64"] {
     let host_arch = f"HOST_ARCH={arch}"
-    let dry_run = run.text make -n --no-print-directory host-xsh HOST_OS=Linux $host_arch $xsh_root_arg
+    let dry_run = run.text make -n --no-print-directory xsh-test-image HOST_OS=Linux $host_arch $xsh_root_arg
     let builds = dry_run.replace("\\\n", with: " ").lines() |> where "--tag" in .
     assert builds.len() == 1, dry_run
     let seed_argv = xsh_seed.xsh_seed_image_build_argv(p"docker", image, xsh_root, xsh_seed.xsh_seed_arch(arch)?)

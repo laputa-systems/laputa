@@ -424,7 +424,7 @@ test test_append_logs_and_log_none [fs, process, time, error] { |ctx|
 
   write_demo_service(
     fp"{service_dir}/demo.xsh",
-    "process.command_argv(\"/bin/sh\", [\"-c\", \"printf service-out; printf service-err >&2\"])",
+    "process.command_argv(\"/bin/sh\", [\"sh\", \"-c\", \"printf service-out; printf service-err >&2\"])",
     "never",
     false,
     0,

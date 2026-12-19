@@ -164,6 +164,7 @@ proc cut_at(paths: trust_store.TrustStorePaths, key: Bytes, phase: Str) [fs, pro
     verified.trust_policy,
     release.metadata,
     release.signature,
+    time.now() / 1000,
   )?
   trust_store.trust_store_write_journal(paths, "staged", "3", staged.path, staged.token)?
   if phase == "staged" {

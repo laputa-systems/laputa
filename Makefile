@@ -5,10 +5,11 @@
 # runtime, and those resolve `pm.*` imports only through XSH_MODULE_PATH,
 # which xsht-config.ini cannot provide.
 #
-# A Linux host needs no Rust toolchain: when XSH_ROOT has no release build,
-# the host tools are the static musl binaries `make host-xsh` builds in XSH's
-# own `xsh-test` image under .out/host/<host arch>/, and `make mirror` runs a
-# mirror built the same way.
+# When XSH_ROOT has no release build, the host tools are the published XSH
+# release that infra/asterinas/inputs.lock pins (ci/xsh-release), downloaded and
+# checked by `make host-xsh` into .out/host/<host arch>/: nothing compiles XSH
+# here. XSH_ROOT still supplies the module tree (core/, which includes the test
+# support modules no release ships) and the `xsh-test` image the mirror builds in.
 
 XSH_ROOT ?= ../xsh
 XSH_ROOT_ABS := $(abspath $(XSH_ROOT))
@@ -41,13 +42,9 @@ MIRROR_BIN = $(CURDIR)/$(MIRROR)/target/debug/laputa-mirror
 endif
 
 XSH_RELEASE_DIR := $(XSH_ROOT_ABS)/target/release
-ifeq ($(HOST_OS),Linux)
 # Only a complete release build counts: a partial one (say, cargo built xsh and
 # xsht for docs) would run PM's runners against a missing xshi.
 XSH_BIN_DIR ?= $(if $(and $(wildcard $(XSH_RELEASE_DIR)/xsh),$(wildcard $(XSH_RELEASE_DIR)/xshi),$(wildcard $(XSH_RELEASE_DIR)/xsht)),$(XSH_RELEASE_DIR),$(HOST_TOOLS_DIR))
-else
-XSH_BIN_DIR ?= $(XSH_RELEASE_DIR)
-endif
 XSH ?= $(XSH_BIN_DIR)/xsh
 XSHT ?= $(XSH_BIN_DIR)/xsht
 XSH_HOST ?= $(XSH)
@@ -93,7 +90,7 @@ PNPM_VERSION ?= 12.18.0
 PNPM_ROOT ?= target/pnpm
 
 .PHONY: check lint test test-ci ci-pins ci-keys ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux verify store-gc clean distclean fetch fetch-seed seed seed-asterinas-shell seed-smoke \
-	need-xsh need-host-xsh host-xsh host-mirror fetch-mirror mirror-crates xsh-test-pull \
+	need-xsh need-host-xsh host-xsh host-mirror fetch-mirror mirror-crates xsh-test-pull xsh-test-image \
 	plan build publish root \
 	asterinas-setup asterinas-preflight asterinas-fetch asterinas-build \
 	asterinas-test asterinas-boot asterinas-clean asterinas-viability asterinas-shell \
@@ -116,70 +113,49 @@ lint: need-xsh
 
 test: test-pm test-system test-xinit test-linux
 
-# `make test` on a Linux host with only git, make, Docker, rg and jaq, such as
-# a hosted CI runner: the XSH commit infra/asterinas/inputs.lock pins, the
-# xsh-test image that commit's dev/images.lock publishes, host tools, and the
-# mirror's crates.
+# `make test` on a Linux host with only git, make, Docker, curl, tar, xz, rg and jaq, such
+# as a hosted CI runner: the XSH release infra/asterinas/inputs.lock pins (host tools,
+# no compiling), the XSH commit's source snapshot for the xsh-test image the mirror
+# builds in, and the mirror's crates.
 CI_PREPARE = prepared="$$(bash infra/asterinas/prepare-xsh.sh)" && \
-	    snapshot="$$(printf '%s\n' "$$prepared" | sed -n 1p)" && test -d "$$snapshot" && \
-	    inputs="$$(printf '%s\n' "$$prepared" | sed -n 2p)"
-CI_SNAPSHOT_MAKE = $(MAKE) --no-print-directory XSH_ROOT="$$snapshot" XSH_INPUTS="$$inputs"
+	    snapshot="$$(printf '%s\n' "$$prepared" | sed -n 1p)" && test -d "$$snapshot"
+CI_SNAPSHOT_MAKE = $(MAKE) --no-print-directory XSH_ROOT="$$snapshot"
 test-ci:
 	@$(CI_PREPARE) && \
 	    $(CI_SNAPSHOT_MAKE) ci-host-tools && \
 	    $(CI_SNAPSHOT_MAKE) MIRROR_BIN_DEPS= test
 
-# What decides each host product apart from its sources: the commands its build runs,
-# as make expands them for the pinned snapshot (XSH_ROOT) and the seed constants. The
-# stamps of ci-host-tools and the CI cache keys use these digests, so an edit to any
-# other part of this Makefile no longer rebuilds the host tools.
-CI_XSH_DIGEST = $$($(MAKE) -n --no-print-directory host-xsh | $(SHA256) | cut -d ' ' -f 1)
+# What decides the mirror apart from its tracked files: the commands its build runs, as
+# make expands them for the snapshot (XSH_ROOT), which name the xsh-test image (the
+# digest of its Dockerfile.test) and the toolchain. The stamp of ci-host-tools and the
+# CI cache key use this digest, so neither an edit to another part of this Makefile nor
+# an XSH pin move that leaves the image alone rebuilds the mirror.
 CI_MIRROR_DIGEST = $$({ $(MAKE) -n --no-print-directory mirror-crates host-mirror; git ls-files -s -- $(MIRROR); } | $(SHA256) | cut -d ' ' -f 1)
 
-# The cache keys of the host tools and of the cargo target directory that makes a changed
-# key an incremental build, as GitHub step outputs. `target-prefix` is the restore key
-# that falls back to the newest target directory of any earlier key.
+# The cache key of the mirror, as a GitHub step output.
 ci-pins:
 	@$(CI_PREPARE) && $(CI_SNAPSHOT_MAKE) ci-keys
 
 ci-keys:
-	@key="$(HOST_OS)-$(HOST_ARCH)-$(XSH_INPUTS)-$(CI_XSH_DIGEST)"; \
-	    echo "xsh=host-xsh-v3-$$key"; \
-	    echo "mirror=host-mirror-v3-$(HOST_OS)-$(HOST_ARCH)-$(XSH_INPUTS)-$(CI_MIRROR_DIGEST)"; \
-	    echo "target=host-target-v2-$$key"; \
-	    echo "target-prefix=host-target-v2-$(HOST_OS)-$(HOST_ARCH)-"
+	@echo "mirror=host-mirror-v4-$(HOST_OS)-$(HOST_ARCH)-$(CI_MIRROR_DIGEST)"
 
-# The host tools of test-ci, built only when their inputs changed. Compiling
-# xsh, xshi and xsht (and, after them, the mirror) in the xsh-test image takes
-# about twenty of the twenty-six minutes of a cold run, while a pinned XSH
-# commit changes rarely. Each product records the digest of everything that
-# determines it next to its binaries in .out/host/<arch>/: the snapshot's
-# source tree (XSH_INPUTS), the Makefile and seed constants that hold the build
-# recipe, and for the mirror its tracked files. A matching stamp and present
-# binaries skip the image pull and the build; anything else rebuilds. CI
-# persists these files with a cache keyed by the same inputs.
-ci-host-tools:
-	@test -n "$(XSH_INPUTS)" || { echo "make ci-host-tools: XSH_INPUTS (prepare-xsh.sh's source digest) is empty" >&2; exit 1; }
+# The host tools of test-ci: the pinned XSH release, which `make host-xsh` downloads and
+# verifies in a couple of seconds, and the mirror, which compiles in the xsh-test image
+# (about two minutes) and is built only when its inputs changed. The mirror records the
+# digest of everything that determines it next to its binary in .out/host/<arch>/; a
+# matching stamp and a present binary skip the image pull and the build. CI persists
+# the mirror with a cache keyed by the same digest.
+ci-host-tools: host-xsh
 	@dir="$(HOST_TOOLS_DIR)"; \
-	    xsh_key="$(XSH_INPUTS):$(CI_XSH_DIGEST)"; \
-	    mirror_key="$(XSH_INPUTS):$(CI_MIRROR_DIGEST)"; \
-	    current() { stamp="$$1"; key="$$2"; shift 2; [ "$$(cat "$$stamp" 2>/dev/null)" = "$$key" ] || return 1; \
-	        for tool in "$$@"; do [ -x "$$tool" ] || return 1; done; }; \
-	    xsh_stale=1; current "$$dir/xsh.inputs" "$$xsh_key" "$$dir/xsh" "$$dir/xshi" "$$dir/xsht" && xsh_stale=0; \
-	    mirror_stale=1; current "$$dir/laputa-mirror.inputs" "$$mirror_key" "$$dir/laputa-mirror" && mirror_stale=0; \
-	    if [ "$$xsh_stale" = 1 ] || [ "$$mirror_stale" = 1 ]; then \
+	    mirror_key="$(CI_MIRROR_DIGEST)"; \
+	    if [ "$$(cat "$$dir/laputa-mirror.inputs" 2>/dev/null)" = "$$mirror_key" ] && [ -x "$$dir/laputa-mirror" ]; then \
+	        echo "mirror current for $$mirror_key"; \
+	    else \
 	        $(MAKE) --no-print-directory xsh-test-pull || exit 1; \
-	    fi; \
-	    if [ "$$xsh_stale" = 1 ]; then \
-	        rm -f "$$dir/xsh.inputs"; \
-	        $(MAKE) --no-print-directory host-xsh || exit 1; \
-	        printf '%s' "$$xsh_key" > "$$dir/xsh.inputs"; \
-	    else echo "host tools current for $$xsh_key"; fi; \
-	    if [ "$$mirror_stale" = 1 ]; then \
 	        rm -f "$$dir/laputa-mirror.inputs"; \
 	        $(MAKE) --no-print-directory mirror-crates host-mirror || exit 1; \
 	        printf '%s' "$$mirror_key" > "$$dir/laputa-mirror.inputs"; \
-	    else echo "mirror current for $$mirror_key"; fi
+	    fi
 
 test-components-integration:
 	$(MAKE) test
@@ -253,35 +229,20 @@ need-xsh: need-host-xsh
 need-host-xsh:
 	@for tool in "$(XSH)" "$(XSHT)"; do \
 	    command -v "$$tool" >/dev/null || { \
-	        echo "no host XSH at $$tool: run \`make host-xsh\` (Linux), or build $(XSH_ROOT_ABS) with cargo build --release" >&2; exit 1; }; \
+	        echo "no host XSH at $$tool: run \`make host-xsh\`, or build $(XSH_ROOT_ABS) with cargo build --release" >&2; exit 1; }; \
 	done
 
-# Host tools for a Linux host with only git, make, and Docker: static musl
-# xsh/xshi/xsht for the host architecture, built in XSH's `xsh-test` image
-# (XSH_ROOT's Dockerfile.test) with Docker Buildx, so no XSH or Rust is needed
-# to start. The cargo invocations are the seed build's
-# (seed/xsh_seed.xsh::xsh_seed_cargo_build_argv and
-# xsh_seed_cargo_test_tool_argv) for the host triple, with the same target
-# dir and crate registry. The features and musl rustflags are read from the
-# seed module's constants, so this build and `make seed` for the host arch
-# share every compiled unit; tests/system/seed.xsh compares both for each
-# architecture. Shipped xsh and
-# xshi are built without native-test seams; xsht is the only product that
-# enables them, in its own invocation.
-# It is networked only while the image or XSH_ROOT's crates are missing; the
-# registry stamp is the one `make fetch` writes. Each Dockerfile.test pins its
-# own nightly and these builds run offline, so the tag names the Dockerfile's
-# digest (seed/xsh_seed.xsh::xsh_seed_build_image derives the same tag).
+# The cargo builds that remain are the mirror's and run in the `xsh-test` image of
+# XSH_ROOT's Dockerfile.test. They are networked only while the image or the
+# mirror's crates are missing. Each Dockerfile.test pins its own nightly and these
+# builds run offline, so the tag names the Dockerfile's digest
+# (seed/xsh_seed.xsh::xsh_seed_build_image derives the same tag).
 SHA256 := $(if $(filter Darwin,$(HOST_OS)),shasum -a 256,sha256sum)
 XSH_TEST_IMAGE := xsh-test:$(if $(wildcard $(XSH_ROOT_ABS)/Dockerfile.test),$(shell $(SHA256) "$(XSH_ROOT_ABS)/Dockerfile.test" | cut -c 1-16),missing-dockerfile)
 XSH_SEED_SOURCE := $(CURDIR)/seed/xsh_seed.xsh
 xsh_seed_const = $(or $(shell sed -n 's/^const $(1) = "\(.*\)"$$/\1/p' "$(XSH_SEED_SOURCE)"),$(error $(XSH_SEED_SOURCE) defines no const $(1)))
-XSH_SEED_FEATURES := $(call xsh_seed_const,xsh_seed_features)
-XSH_SEED_TEST_TOOL_FEATURES := $(call xsh_seed_const,xsh_seed_test_tool_features)
 CARGO_REGISTRY := $(CURDIR)/.cache/cargo/registry
 CARGO_GIT := $(CURDIR)/.cache/cargo/git
-CARGO_REGISTRY_STAMP := $(CURDIR)/.cache/cargo/Cargo.lock.sha256
-XSH_CARGO_TARGET := $(CURDIR)/.out/xsh-target
 MIRROR_CARGO_TARGET := $(CURDIR)/.out/mirror-target
 HOST_RUSTFLAGS_VAR := CARGO_TARGET_$(if $(filter x86_64,$(HOST_ARCH)),X86_64,AARCH64)_UNKNOWN_LINUX_MUSL_RUSTFLAGS
 MUSL_RUSTFLAGS := $(call xsh_seed_const,xsh_seed_musl_rustflags)
@@ -300,41 +261,31 @@ HOST_CARGO_BUILD = $(HOST_DOCKER_RUN) --network none \
 	--env CARGO_PROFILE_RELEASE_INCREMENTAL=true \
 	--env "$(HOST_RUSTFLAGS_VAR)=$(MUSL_RUSTFLAGS)"
 
+# Host tools: the published XSH release infra/asterinas/inputs.lock pins, as ci/xsh-release
+# downloads it and checks it against ci/xsh-release.sums. xsh, xshi and xsht for the
+# host land in .out/host/<host arch>/. A current install costs a stamp comparison;
+# nothing compiles XSH, and no Rust or Docker is needed. Move the pin with
+# `sh ci/xsh-release pin COMMIT`.
 host-xsh:
 	@case "$(HOST_OS)/$(HOST_ARCH)" in Linux/aarch64|Linux/x86_64|Darwin/aarch64) ;; \
 	    *) echo "make host-xsh: unsupported host $(HOST_OS)/$(HOST_ARCH)" >&2; exit 1 ;; esac
-	@test -f "$(XSH_ROOT_ABS)/Dockerfile.test" -a -f "$(XSH_ROOT_ABS)/Cargo.lock" -a -f "$(XSH_ROOT_ABS)/.cargo/config.toml" || \
-	    { echo "make host-xsh: XSH_ROOT=$(XSH_ROOT_ABS) is not an XSH checkout" >&2; exit 1; }
+	sh ci/xsh-release fetch "$(HOST_TOOLS_DIR)"
+
+# The `xsh-test` image of XSH_ROOT's Dockerfile.test, built with Docker Buildx unless it
+# exists: the toolchain and musl CRT objects every Linux build here links against. Each
+# Dockerfile.test pins its own nightly and the builds run offline, so the tag names the
+# Dockerfile's digest (seed/xsh_seed.xsh::xsh_seed_build_image derives the same tag, and
+# builds with the same command).
+xsh-test-image:
+	@test -f "$(XSH_ROOT_ABS)/Dockerfile.test" || \
+	    { echo "make xsh-test-image: XSH_ROOT=$(XSH_ROOT_ABS) is not an XSH checkout" >&2; exit 1; }
 	@docker image inspect $(XSH_TEST_IMAGE) >/dev/null 2>&1 || docker buildx version >/dev/null 2>&1 || \
-	    { echo "make host-xsh: building $(XSH_TEST_IMAGE) needs Docker Buildx (Ubuntu and Debian: apt-get install docker-buildx)" >&2; exit 1; }
+	    { echo "make xsh-test-image: building $(XSH_TEST_IMAGE) needs Docker Buildx (Ubuntu and Debian: apt-get install docker-buildx)" >&2; exit 1; }
 	docker image inspect $(XSH_TEST_IMAGE) >/dev/null 2>&1 || \
 	    docker buildx build --load --platform $(HOST_DOCKER_PLATFORM) --tag $(XSH_TEST_IMAGE) --file "$(XSH_ROOT_ABS)/Dockerfile.test" "$(XSH_ROOT_ABS)"
-	mkdir -p "$(CARGO_REGISTRY)" "$(CARGO_GIT)" "$(XSH_CARGO_TARGET)" "$(HOST_TOOLS_DIR)"
-	@lock="$$($(SHA256) "$(XSH_ROOT_ABS)/Cargo.lock" | cut -d ' ' -f 1):$$($(SHA256) "$(XSH_ROOT_ABS)/.cargo/config.toml" | cut -d ' ' -f 1)"; \
-	    if [ "$$(cat "$(CARGO_REGISTRY_STAMP)" 2>/dev/null)" != "$$lock" ]; then \
-	        echo "fetching XSH crates for $(XSH_ROOT_ABS)/Cargo.lock"; \
-	        $(HOST_CARGO_FETCH) --mount type=bind,src=$(XSH_ROOT_ABS),dst=/work,readonly \
-	            $(XSH_TEST_IMAGE) cargo fetch --locked && \
-	        printf '%s' "$$lock" > "$(CARGO_REGISTRY_STAMP)"; \
-	    fi
-	$(HOST_CARGO_BUILD) \
-	    --mount type=bind,src=$(XSH_ROOT_ABS),dst=/work,readonly \
-	    --mount type=bind,src=$(XSH_CARGO_TARGET),dst=/target \
-	    $(XSH_TEST_IMAGE) cargo build --locked --offline --release -j $(CARGO_JOBS) --target $(HOST_TRIPLE) \
-	    -p xsh -p xshi --no-default-features --features "$(XSH_SEED_FEATURES)" --bin xsh --bin xshi
-	$(HOST_CARGO_BUILD) \
-	    --mount type=bind,src=$(XSH_ROOT_ABS),dst=/work,readonly \
-	    --mount type=bind,src=$(XSH_CARGO_TARGET),dst=/target \
-	    $(XSH_TEST_IMAGE) cargo build --locked --offline --release -j $(CARGO_JOBS) --target $(HOST_TRIPLE) \
-	    -p xsht --no-default-features --features $(XSH_SEED_TEST_TOOL_FEATURES) --bin xsht
-	@for tool in xsh xshi xsht; do \
-	    cp "$(XSH_CARGO_TARGET)/$(HOST_TRIPLE)/release/$$tool" "$(HOST_TOOLS_DIR)/$$tool.tmp" && \
-	    chmod 755 "$(HOST_TOOLS_DIR)/$$tool.tmp" && mv -f "$(HOST_TOOLS_DIR)/$$tool.tmp" "$(HOST_TOOLS_DIR)/$$tool" || exit 1; \
-	done
-	@echo "host tools $(HOST_TOOLS_DIR)"
 
 # The published xsh-test image XSH_ROOT's dev/images.lock names, tagged as the
-# image `make host-xsh` would build, when its Dockerfile.test digest matches.
+# image `make xsh-test-image` would build, when its Dockerfile.test digest matches.
 xsh-test-pull:
 	@lock="$(XSH_ROOT_ABS)/dev/images.lock"; \
 	    image="$$(sed -n 1p "$$lock")"; digest="$$(sed -n 2p "$$lock")"; \
@@ -355,6 +306,8 @@ XSH_TOOLCHAIN := $(shell sed -n 's/^channel *= *"\(.*\)"/\1/p' "$(XSH_ROOT_ABS)/
 host-mirror:
 	@[ -n "$(MIRROR_TOOLCHAIN)" ] && [ "$(MIRROR_TOOLCHAIN)" = "$(XSH_TOOLCHAIN)" ] || \
 	    { echo "make host-mirror: $(MIRROR)/rust-toolchain.toml channel '$(MIRROR_TOOLCHAIN)' is not XSH_ROOT's '$(XSH_TOOLCHAIN)'" >&2; exit 1; }
+	@docker image inspect $(XSH_TEST_IMAGE) >/dev/null 2>&1 || \
+	    { echo "make host-mirror: image $(XSH_TEST_IMAGE) is missing; run make xsh-test-pull (the published image) or make xsh-test-image (a local build)" >&2; exit 1; }
 	mkdir -p "$(CARGO_GIT)" "$(MIRROR_CARGO_TARGET)" "$(HOST_TOOLS_DIR)"
 	$(HOST_CARGO_BUILD) --env RUSTUP_TOOLCHAIN=$(MIRROR_TOOLCHAIN) \
 	    --mount type=bind,src=$(CURDIR)/$(MIRROR),dst=/work,readonly \

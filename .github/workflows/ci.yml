@@ -39,32 +39,22 @@ jobs:
         env:
           CHANGES_BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
-        run: sh ci/xsh-run x86_64-unknown-linux-musl ci/xsh-runtime.lock ci/changes.xsh -- ci ci/skipped-paths.txt "$GITHUB_REPOSITORY" .github/workflows/ci.yml >> "$GITHUB_OUTPUT"
+        run: |
+          sh ci/xsh-release fetch .out/host/x86_64 >&2
+          .out/host/x86_64/xsh ci/changes.xsh -- ci ci/skipped-paths.txt "$GITHUB_REPOSITORY" .github/workflows/ci.yml >> "$GITHUB_OUTPUT"
       - if: steps.paths.outputs.test == 'true'
         uses: laputa-systems/buildlib/setup@v0.15.0
         with:
           tools: rg jaq
           lock: .github/tools.lock.json
-      # make test-ci rebuilds the host tools (xsh, xshi, xsht, the mirror) only when
-      # the digest it records next to them differs. The keys hold the XSH source tree
-      # and the digest of the commands each build runs (make ci-pins), so they change
-      # when a build input does and not when the rest of the Makefile does. A job that
-      # fails saves nothing.
+      # make test-ci downloads the pinned XSH release (xsh, xshi, xsht and core, checked
+      # against ci/xsh-release.sums, in seconds) and rebuilds only the mirror, and only when
+      # the digest it records next to the binary differs. The key holds that digest
+      # (make ci-pins). A job that fails saves nothing.
       - id: pins
         name: pins
         if: steps.paths.outputs.test == 'true'
         run: make --silent ci-pins >> "$GITHUB_OUTPUT"
-      - id: host-tools
-        name: host tools cache
-        if: steps.paths.outputs.test == 'true'
-        uses: actions/cache@v6.1.0
-        with:
-          path: |
-            .out/host/x86_64/xsh
-            .out/host/x86_64/xshi
-            .out/host/x86_64/xsht
-            .out/host/x86_64/xsh.inputs
-          key: ${{ steps.pins.outputs.xsh }}
       - name: mirror cache
         if: steps.paths.outputs.test == 'true'
         uses: actions/cache@v6.1.0
@@ -73,26 +63,6 @@ jobs:
             .out/host/x86_64/laputa-mirror
             .out/host/x86_64/laputa-mirror.inputs
           key: ${{ steps.pins.outputs.mirror }}
-      # When the key above misses, cargo rebuilds xsh and xsht in the newest target
-      # directory of an earlier key, so a changed recipe compiles only what changed
-      # instead of the roughly twenty minutes of a clean build. The directory is named
-      # by the XSH source tree (.out/xsh-target links to it), so a restore from an
-      # earlier tree is moved into the current one.
-      - name: cargo target cache
-        if: steps.paths.outputs.test == 'true' && steps.host-tools.outputs.cache-hit != 'true'
-        uses: actions/cache@v6.1.0
-        with:
-          path: .out/asterinas-firecracker/xsh-targets
-          key: ${{ steps.pins.outputs.target }}
-          restore-keys: ${{ steps.pins.outputs.target-prefix }}
-      - name: adopt the restored target directory
-        if: steps.paths.outputs.test == 'true' && steps.host-tools.outputs.cache-hit != 'true'
-        run: for old in .out/asterinas-firecracker/xsh-targets/*/; do [ "$(readlink -f "$old")" = "$(readlink -f .out/xsh-target)" ] || { cp -a "$old." .out/xsh-target/ && rm -rf "$old"; }; done
       - name: test
         if: steps.paths.outputs.test == 'true'
         run: make test-ci
-      # The build container runs as root, so the cache action cannot read the
-      # target directory it just wrote until the runner user owns it.
-      - name: own the target directory
-        if: steps.paths.outputs.test == 'true' && steps.host-tools.outputs.cache-hit != 'true'
-        run: sudo chown -R "$(id -u):$(id -g)" .out/asterinas-firecracker/xsh-targets
