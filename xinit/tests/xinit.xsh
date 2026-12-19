@@ -1652,9 +1652,6 @@ test test_inittab_policy_is_typed_and_does_not_read_legacy_test_overrides [fs, p
   let inittab = fp"{root}/inittab"
   let unix_log = fp"{root}/unix.jsonl"
   inittab.write("::respawn:/usr/bin/daemon\n")
-  # The fake child's pid is not a real session: XINIT_TEST_FAKE_PIDS keeps xinit from sweeping it,
-  # so the test never touches a session it does not own. test_fake_pids_never_sweep_a_session
-  # proves that guard against a real session.
   let fake_child_pid = 1000
   test.unix_fake(ctx, {log: unix_log, event_kind: "child", pid: fake_child_pid})
   let result = run_xinit(ctx, [inittab.display(), "--launch-limit", "1", "--respawn-delay-ms", "0"], {
