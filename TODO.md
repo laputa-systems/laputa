@@ -341,15 +341,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-138 · P3 · make lint reports 84 findings on the XSH 50bcdcc5 pin
-
-- **Area:** Lint
-- **Where:** make lint; xinit/, pm/ and other modules; docs/DEVELOPMENT.md (claims lint passes)
-- **Problem:** After #66 moved the XSH pin from 70790e88 to 50bcdcc5, make lint reports 84 findings, 5 of them shadowing errors; the largest classes are redundant-propagation (25), needless-annotation (8), path-display-equality (8) and prefer-inferred-private-effects (8). make lint is not part of make test or CI, so nothing catches it, and docs/DEVELOPMENT.md says lint passes.
-- **Recommendation:** Fix the findings one rule per commit (ignore lint.prefer-inferred-variant rewrites, XSH-532), then run make lint in CI or in make check so it stays clean.
-- **Fix with:** none
-- **Effort:** M
-
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
 - **Area:** Build
