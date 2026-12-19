@@ -28,15 +28,12 @@ proc run_e2fsck(
 }
 
 pure e2fsck_transcript(stdout: Str, stderr: Str, status: Int) -> Str {
-  var lines = []
-
-  for text in [stdout, stderr] {
-    for line in text.split("\n") {
-      if ! line.starts_with("e2fsck ") {
-        lines += [line]
-      }
-    }
-  }
+  var lines = [
+    line
+    for text in [stdout, stderr]
+    for line in text.split("\n")
+    if ! line.starts_with("e2fsck ")
+  ]
 
   lines.join("\n").trim() + f"\nExit status is {status}\n"
 }
