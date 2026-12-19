@@ -11,7 +11,7 @@ make test-pm
 make test-system   # tests/system, then tests/integration
 make test-xinit
 make test-linux    # the kernel recipe's Kbuild tests and linux-headers' headers_install tests
-make test          # all four (TEST_UNITS in the Makefile)
+make test          # all four
 make test-ci       # make test from a bare Linux host, against the locked XSH
 make test-components-integration # distribution suites and the canonical guest profile
 ```
@@ -51,7 +51,7 @@ checksum-pinned package sources, artifact constraints, supervisor policy,
 and installed guest behavior. Land shared component changes upstream before
 updating recipe pins.
 
-`make test-ci` is what `.github/workflows/ci.yml` runs, split across jobs. It needs
+`make test-ci` is the pull-request gate in `.github/workflows/ci.yml`. It needs
 only git, make, Docker, `rg` and `jaq` (the workflow installs the owned `rg` and
 `jaq` from `.github/tools.lock.json`). It checks out the XSH commit
 `infra/asterinas/inputs.lock` pins, pulls that commit's published `xsh-test`
@@ -59,34 +59,30 @@ image, builds the host tools and fetches the mirror's crates, then runs
 `make test` with `XSH_ROOT` set to that checkout.
 
 The host tools are built by `make ci-host-tools` only when the digest recorded
-beside them in `.out/host/<arch>/` (`xsh.inputs`, `xsht.inputs`,
-`laputa-mirror.inputs`) differs: the XSH snapshot's source tree, the Makefile
-and `seed/xsh_seed.xsh` build recipe, and the mirror's tracked files. A current
-stamp skips the image pull and the cargo builds, which are about twenty of the
-twenty-six minutes of an unsplit cold run. In CI the three products (`xsh` with
-`xshi`, `xsht`, the mirror) are built by the three `tools` jobs
-(`make ci-tools CI_TOOLS=...`), each saved in its own `actions/cache` entry whose
-key `make ci-pins` prints from the XSH pin, the recipe files and `mirror/`. A
-cold run compiles them in parallel; a warm run finds each entry and builds
-nothing. A changed XSH pin or Makefile costs one cold run per cache scope (the
-default branch, and each pull request before it merges); a `tools` job must
-succeed for its cache to be saved.
+beside them in `.out/host/<arch>/` (`xsh.inputs`, `laputa-mirror.inputs`) differs:
+the XSH snapshot's source tree, the commands its build runs as `make -n` expands
+them (so an edit elsewhere in the Makefile does not count), and for the mirror its
+tracked files. A current stamp skips the image pull and the cargo builds, which are
+about twenty of the twenty-six minutes of a clean run. The workflow restores those
+files with `actions/cache` under the keys `make ci-pins` prints from the same
+digests. When the key misses (a new XSH pin, or a change to a build command), the
+job also restores the newest cargo target directory (`.out/xsh-target`) of any
+earlier key, so cargo rebuilds incrementally from it instead of from nothing; a job
+must succeed for either cache to be saved, and each pull request saves its own
+until it merges.
 
-The `shard` jobs restore the three caches and run `make test-ci SHARD=INDEX/COUNT`,
-which runs `make test-UNIT` for the units `ci/shards.xsh` assigns to that shard.
-The units are the suites in `TEST_UNITS` in the Makefile (`pm`, `system`,
-`xinit`, `linux`) and `ci/timings.json` holds the milliseconds recorded for each;
-the partition packs the heaviest suite first into the lightest shard, so every job
-derives the same split. Each shard records what it ran and uploads it. The
-`test` job, the check that gates a change, runs after them even when they fail:
-it fails unless the `tools` and `shard` jobs succeeded, and then
-`xsh ci/shards.xsh -- verify` fails unless the records show that every suite ran
-once, in its planned shard, and passed (`tests/system/ci_shards.xsh` covers each
-way it can fail). Add a suite by adding it to `TEST_UNITS` and `ci/timings.json`;
-refresh the weights from the verify output when a suite's time changes
-(`xsh ci/shards.xsh -- timings RECORD_DIR...`). `make test-ci` with no `SHARD`
-runs every suite in one job, as before. The KVM, QEMU, Firecracker
-and profile proofs stay in their own targets.
+`ci/changes.xsh` runs first and decides from the change whether any suite can
+notice it. `ci/skipped-paths.txt` lists the only paths that do not run the tests:
+markdown that no suite opens (`TODO.md`, `README.md`, `AGENTS.md`, `docs/*.md`
+and the xinit documents). A path it does not list runs the tests, so a new kind of
+file runs everything. A pull request is diffed against its merge base; a push to
+master only against the commit it replaced, when that commit is the push's parent
+and this workflow's push run on it passed. The job still runs and reports `test`
+when it skips the tests. Add a line to the table only after checking that no suite
+reads the file. The pinned launcher `ci/xsh-run` (a copy of XSH's
+`dev/bootstrap/xsh-run`) runs the script before any host tool exists.
+
+The KVM, QEMU, Firecracker and profile proofs stay in their own targets.
 
 `make test-components-integration` runs `make test` and the canonical Ghostty
 profile. The profile needs the infrastructure described in [QEMU](QEMU.md)

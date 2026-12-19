@@ -1,0 +1,18 @@
+# The paths that no suite of the ci workflow reads, one glob per line (ci/changes.xsh reads
+# this file; .github/workflows/ci.yml runs the tests unless every path a change touches
+# matches). * matches any run of characters, / included. A path that matches no line runs
+# the tests, so a new kind of file runs everything until a line below names it.
+#
+# Each line below was checked against what make test reads: the xsht suites under tests/,
+# xinit/tests, packages/linux/tests and packages/linux-headers/tests, the Asterinas host
+# scripts, and the pm, system, installer and seed modules they run. None opens a Laputa
+# document; the only markdown they name is a fixture they write themselves
+# (tests/system/asterinas_host.sh) or a package payload name (tests/pm/oxish_recipe.xsh).
+# Markdown inside packages/ and mirror/ stays a test input: recipes fingerprint their
+# directories and the mirror's tracked files key its build.
+TODO.md
+README.md
+AGENTS.md
+docs/*.md
+xinit/README.md
+xinit/docs/*.md
