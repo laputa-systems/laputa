@@ -97,15 +97,6 @@ and its remaining limits.
 - **Effort:** L
 - **Blocked by:** owner decision on the upgrade model for installed disks
 
-### LAP-137 · P2 · xinit inittab policy test sweeps a hardcoded session id and flakes
-
-- **Area:** Tests
-- **Where:** xinit/tests/xinit.xsh:1650 (test_inittab_policy_is_typed_and_does_not_read_legacy_test_overrides); xinit/xinit.xsh:212 sweep_session, called at :561 and :627
-- **Problem:** The test uses literal session id 1000. On a CI runner where session 1000 holds unrelated process groups, sweep_session fails with xinit-cleanup: session 1000 kept starting process groups (seen once during the LAP-127 runs). A flaky test in the single CI job forces reruns of the whole job.
-- **Recommendation:** Run the test in a session the test creates (or inject the session id) so it never sweeps a session it does not own.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
 - **Area:** Tests
