@@ -121,3 +121,45 @@ test test_ext4_applies_explicit_inode_owners_and_rejects_invalid_paths [fs, proc
   assert !process.run(process.command_argv(xsh, args))?.ok
   assert hash.sha256(image)?.hex() == before
 }
+
+pure cluster_byte(data_offset: Int, cluster_size: Int, cluster: Int) -> Int {
+  data_offset + (cluster - 2) * cluster_size
+}
+
+proc fat_tool(tool: Str, argv: List[Str]) {
+  let xsh = runner()?
+  let status = process.run(process.command_argv(xsh, [xsh, f"packages/laputa-fs/files/{tool}", "--", @argv]))?
+  assert status.ok, f"{tool} failed"
+}
+
+test test_fat_put_writes_32_byte_entries_that_reach_the_fallback_loader [fs, process, env, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "laputa-fs-fat-put")?
+  let image = fp"{root}/esp.img"
+  let loader = fp"{root}/loader.efi"
+  let data = bytes.concat([b"MZ loader", bytes.zero(1500)?, b"tail"])
+  loader.write(data)
+  image.write(b"")
+  image.truncate(4MiB)
+  fat_tool("mkfs.vfat.xsh", ["-n", "LAPUTA_ESP", image.display()])
+  fat_tool("fat-put.xsh", [image.display(), loader.display(), "EFI/BOOT/BOOTX64.EFI"])
+
+  let boot = bytes.read_at(image, 0, 512)?
+  let cluster_size = bytes.unpack_le(boot, 1, offset: 13)? * 512
+  let fat_sectors = bytes.unpack_le(boot, 2, offset: 22)?
+  let root_offset = (bytes.unpack_le(boot, 2, offset: 14)? + 2 * fat_sectors) * 512
+  let data_offset = root_offset + bytes.unpack_le(boot, 2, offset: 17)? * 32
+
+  let efi = bytes.read_at(image, root_offset, 32)?
+  assert efi[..11] == b"EFI        " and bytes.unpack_le(efi, 1, offset: 11)? == 16
+  let efi_cluster = bytes.unpack_le(efi, 2, offset: 26)?
+
+  let efi_dir = bytes.read_at(image, cluster_byte(data_offset, cluster_size, efi_cluster), 96)?
+  assert efi_dir[32..43] == b"..         " and bytes.unpack_le(efi_dir, 2, offset: 58)? == 0
+  assert efi_dir[64..75] == b"BOOT       "
+  let boot_cluster = bytes.unpack_le(efi_dir, 2, offset: 90)?
+
+  let entry = bytes.read_at(image, cluster_byte(data_offset, cluster_size, boot_cluster) + 64, 32)?
+  assert entry[..11] == b"BOOTX64 EFI" and bytes.unpack_le(entry, 1, offset: 11)? == 32
+  assert bytes.unpack_le(entry, 4, offset: 28)? == data.len()
+  assert bytes.read_at(image, cluster_byte(data_offset, cluster_size, bytes.unpack_le(entry, 2, offset: 26)?), data.len())? == data
+}
