@@ -1,6 +1,8 @@
 /* Laputa EFI stub: boots the Linux kernel carried in its own .linux PE
  * section with the command line in its .cmdline section, followed by any
- * SMBIOS type 11 OEM string that starts with "laputa.cmdline-extra=".
+ * LAPUTA_NAME=value word of each SMBIOS type 11 OEM string that starts with
+ * "laputa.cmdline-extra=". Other words are dropped, so an OEM string cannot
+ * set root=, init=, or any other kernel parameter.
  *
  * Firmware fallback boot (EFI/BOOT/BOOTX64.EFI) passes no load options, so a
  * bare kernel sees only its built-in command line. The stub supplies the
@@ -22,6 +24,15 @@ typedef void *EFI_HANDLE;
 #define EFI_OUT_OF_RESOURCES (EFI_ERROR_BIT | 9)
 #define EFI_NOT_FOUND (EFI_ERROR_BIT | 14)
 #define EFI_LOADER_DATA 2
+
+/* x86 COMMAND_LINE_SIZE, NUL included. The kernel joins its built-in
+ * CONFIG_CMDLINE, a space, and these load options into one buffer of that
+ * size and silently truncates the tail, so the stub keeps its own line
+ * within what is left after reserving room for the built-in line. The system
+ * tests hold CONFIG_CMDLINE under BUILTIN_LINE_RESERVE. */
+#define KERNEL_LINE_SIZE 2048
+#define BUILTIN_LINE_RESERVE 256
+#define LINE_CAPACITY (KERNEL_LINE_SIZE - BUILTIN_LINE_RESERVE)
 
 typedef struct {
   u32 data1;
@@ -48,7 +59,7 @@ typedef struct {
   void *raise_tpl, *restore_tpl;
   void *allocate_pages, *free_pages, *get_memory_map;
   EFI_STATUS (*allocate_pool)(u32 type, UINTN size, void **buffer);
-  void *free_pool;
+  EFI_STATUS (*free_pool)(void *buffer);
   void *create_event, *set_timer, *wait_for_event, *signal_event, *close_event, *check_event;
   void *install_protocol_interface, *reinstall_protocol_interface, *uninstall_protocol_interface;
   EFI_STATUS (*handle_protocol)(EFI_HANDLE handle, EFI_GUID *protocol, void **interface);
@@ -185,28 +196,51 @@ static Section smbios_table(EFI_SYSTEM_TABLE *st) {
   return none;
 }
 
-/* Append the words of every laputa.cmdline-extra= OEM string. Returns the
- * new length, or -1 when the line would not fit. */
+/* A word an OEM string may add: LAPUTA_[A-Z0-9_]+= followed by a value. */
+static int accepted_word(const u8 *word, UINTN n) {
+  static const char prefix[] = "LAPUTA_";
+  UINTN i = 0;
+  for (; i < sizeof(prefix) - 1; i++) if (i >= n || word[i] != (u8)prefix[i]) return 0;
+  UINTN name_start = i;
+  while (i < n && ((word[i] >= 'A' && word[i] <= 'Z') || (word[i] >= '0' && word[i] <= '9') || word[i] == '_')) i++;
+  return i > name_start && i < n && word[i] == '=';
+}
+
+/* Append the accepted words of every laputa.cmdline-extra= OEM string and
+ * report each dropped one. Returns the new length, or -1 when the line would
+ * not fit in CAPACITY bytes with its NUL. */
 static long append_extras(EFI_SYSTEM_TABLE *st, char *line, long length, long capacity) {
   Section table = smbios_table(st);
+  if (!table.data) return length;
   const u8 *p = table.data, *end = table.data + table.size;
-  int prefix_length = sizeof(extra_prefix) - 1;
-  while (p && p + 4 <= end) {
+  UINTN prefix_length = sizeof(extra_prefix) - 1;
+  while (p + 4 <= end) {
     u8 type = p[0], formatted = p[1];
+    if (type == 127 || formatted < 4 || p + formatted > end) break;
     const u8 *strings = p + formatted, *next = strings;
     while (next + 1 < end && (next[0] || next[1])) next++;
+    if (next + 1 >= end) break;
     next += 2;
-    if (type == 127 || formatted < 4) break;
     if (type == 11) {
       for (const u8 *s = strings; s < next - 1 && *s;) {
         UINTN n = 0;
-        while (s[n]) n++;
-        int match = n >= (UINTN)prefix_length;
-        for (int j = 0; match && j < prefix_length; j++) match = s[j] == (u8)extra_prefix[j];
-        if (match) {
-          if (length + 1 + (long)(n - prefix_length) >= capacity) return -1;
-          if (length) line[length++] = ' ';
-          for (UINTN j = prefix_length; j < n; j++) line[length++] = (char)s[j];
+        while (s + n < next && s[n]) n++;
+        int match = n >= prefix_length;
+        for (UINTN j = 0; match && j < prefix_length; j++) match = s[j] == (u8)extra_prefix[j];
+        for (UINTN w = prefix_length; match && w < n;) {
+          while (w < n && s[w] == ' ') w++;
+          UINTN word_end = w;
+          while (word_end < n && s[word_end] != ' ') word_end++;
+          if (word_end > w) {
+            if (!accepted_word(s + w, word_end - w)) {
+              say(st, "laputa stub: dropped an SMBIOS word that is not LAPUTA_NAME=value");
+            } else {
+              if (length + 1 + (long)(word_end - w) >= capacity) return -1;
+              if (length) line[length++] = ' ';
+              for (UINTN j = w; j < word_end; j++) line[length++] = (char)s[j];
+            }
+          }
+          w = word_end;
         }
         s += n + 1;
       }
@@ -229,14 +263,18 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st) {
     return EFI_NOT_FOUND;
   }
 
-  static char line[4096];
+  static char line[LINE_CAPACITY];
   long length = 0;
-  for (UINTN i = 0; i < cmdline.size && cmdline.data[i] && length < (long)sizeof(line) - 1; i++) {
+  for (UINTN i = 0; i < cmdline.size && cmdline.data[i]; i++) {
+    if (length >= (long)sizeof(line) - 1) {
+      length = -1;
+      break;
+    }
     char c = (char)cmdline.data[i];
     line[length++] = c == '\n' ? ' ' : c;
   }
-  while (length && line[length - 1] == ' ') length--;
-  length = append_extras(st, line, length, sizeof(line));
+  while (length > 0 && line[length - 1] == ' ') length--;
+  if (length >= 0) length = append_extras(st, line, length, sizeof(line));
   if (length < 0) {
     say(st, "laputa stub: command line too long");
     return EFI_OUT_OF_RESOURCES;
@@ -252,14 +290,21 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st) {
   status = bs->load_image(0, image, self->file_path, (void *)kernel.data, kernel.size, &linux);
   if (status) {
     say(st, "laputa stub: the firmware could not load the kernel");
+    bs->free_pool(options);
     return status;
   }
 
   EFI_LOADED_IMAGE *child;
   status = bs->handle_protocol(linux, &loaded_image_guid, (void **)&child);
-  if (status) return status;
+  if (status) {
+    bs->free_pool(options);
+    return status;
+  }
   child->device_handle = self->device_handle;
   child->load_options = options;
   child->load_options_size = (u32)((length + 1) * 2);
-  return bs->start_image(linux, 0, 0);
+  status = bs->start_image(linux, 0, 0);
+  say(st, "laputa stub: the kernel returned to the firmware");
+  bs->free_pool(options);
+  return status;
 }

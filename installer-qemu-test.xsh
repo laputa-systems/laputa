@@ -9,6 +9,10 @@ use system.types
 
 error InstallerQemuTestError = Failed(kind: Str, message: Str)
 
+const rejected_extra_word = "init=/laputa-rejected-extra"
+
+const stub_dropped_word_line = "laputa stub: dropped an SMBIOS word that is not LAPUTA_NAME=value"
+
 const LARGE_GROW_BYTES = 25769803776
 
 pure ceil_div(value: Int, divisor: Int) -> Int {
@@ -179,11 +183,11 @@ pure qemu_console_args(log: Path) -> List[Str] {
   ["-display", "none", "-serial", f"file:{log}", "-monitor", "none"]
 }
 
-# x86-64 boots the media through UEFI firmware from its ESP; aarch64, which has no EFI stub yet, still has QEMU inject the kernel and the installer command line.
+# x86-64 boots the media through UEFI firmware from its ESP; aarch64, which has no EFI stub yet, still has QEMU inject the kernel and the installer command line. The firmware boot offers the stub a word it must drop: if the stub took it, the installer would have no init and never report.
 pure installer_kernel_args(kernel_boot: qemu.QemuKernelBoot, arch: Str, installer_kernel: Path) -> List[Str] {
   match kernel_boot {
     qemu.DirectKernel => ["-kernel", installer_kernel.display(), "-append", payload.payload_installer_kernel_cmdline(arch)]
-    qemu.Firmware(firmware) => qemu.qemu_firmware_argv(firmware, "")
+    qemu.Firmware(firmware) => qemu.qemu_firmware_argv(firmware, rejected_extra_word)
   }
 }
 
@@ -421,6 +425,14 @@ proc main(...argv: List[Str]) [fs, process, env, time, error] {
   let receipt_sha256 = hash.sha256(outputs.generation)?.hex()
   let reports = installer_phase_reports(installer_log)?
   check_phase_reports(reports, receipt_sha256)
+  match kernel_boot {
+    qemu.DirectKernel => {}
+    qemu.Firmware(_) => {
+      guard stub_dropped_word_line in installer_log.read_text()? else {
+        return Err(InstallerQemuTestError.Failed(kind: "stub", message: f"the EFI stub did not report dropping {rejected_extra_word}"))
+      }
+    }
+  }
   check_installed_filesystem(work, arch, target_image)
   check_large_grow(work, arch, outputs.rootfs)
 

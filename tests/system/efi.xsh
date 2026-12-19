@@ -79,3 +79,16 @@ test test_esp_holds_the_loader_with_fat_room [error] {
   assert efi.efi_esp_bytes(1MiB) == 8MiB
   assert efi.efi_esp_bytes(10MiB + 1) == 13MiB
 }
+
+# The stub keeps its line within COMMAND_LINE_SIZE minus a reserve for the kernel's built-in line, so that line must fit the reserve with its joining space.
+test test_builtin_command_line_fits_the_stub_reserve [fs, error] {
+  let stub = p"packages/laputa-efi-stub/files/stub.c".read_text()?
+  let reserve_line = [line for line in stub.lines() if line.starts_with("#define BUILTIN_LINE_RESERVE ")]
+  assert reserve_line.len() == 1, "stub.c defines BUILTIN_LINE_RESERVE once"
+  let reserve = reserve_line[0].split(" ")[-1] as Int
+  let fragment = p"packages/linux/files/config/x86_64/base-x86_64.fragment".read_text()?
+  let builtin = [line for line in fragment.lines() if line.starts_with("CONFIG_CMDLINE=\"")]
+  assert builtin.len() == 1, "the x86_64 fragment sets CONFIG_CMDLINE once"
+  let value_length = builtin[0].count_chars() - "CONFIG_CMDLINE=\"\"".count_chars()
+  assert value_length + 1 < reserve, f"CONFIG_CMDLINE is {value_length} characters; the stub reserves {reserve}"
+}
