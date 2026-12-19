@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 130
+Next: 138
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -18,7 +18,7 @@ and its remaining limits.
 - **Area:** CI
 - **Where:** .github/workflows/ci.yml:19 (`test`, `make test-ci`, timeout 120); Makefile `test-ci`; laputa-systems/stuff STUF-225; fleet/ci snapshot 2026-12-12..19
 - **Problem:** Owner priority 2026-12-18: CI optimization is P0, with a fleet target of about 8 minutes at p90 for the bottleneck job and about 90 s of warm serial setup per shard. In the 2026-12-12..19 snapshot Laputa's only CI job, `ci / test`, took 1,603 s at p90 (584 runner-minutes in seven days), so every push and pull request waits about 27 minutes for its one verdict.
-- **Recommendation:** Measure where `make test-ci` spends its time with usr ci-campaign, cut warm setup first (pinned tool and store restore), then split the suites across parallel jobs balanced by recorded duration, with a check that every suite runs exactly once and an always() aggregator under the existing check name. Keep every check that runs today.
+- **Recommendation:** PR #60 brought warm runs to about 172 s, docs-only changes to 6 s and changed-recipe runs to 6–7 min with a cargo target cache. What remains is the clean build of xsh, xshi and xsht (about 20 min) after a cache miss or eviction. Remove it by consuming released XSH binaries for the host tools (an XSH repin to a published release) instead of compiling them, then measure the p90 over a week of master runs before closing.
 - **Fix with:** optimize-ci
 - **Effort:** M
 
@@ -77,15 +77,6 @@ and its remaining limits.
 - **Effort:** M
 - **Design:** [Draft RFC](docs/rfc/LAP-112-signing-migration.md)
 
-### LAP-124 · P2 · Installer ISO and profile disk cannot boot from UEFI firmware
-
-- **Area:** Installer
-- **Where:** `build-installer-image.xsh` (`write_iso9660` :435, `write_iso_hybrid_gpt` :179), `system/image.xsh:223`, `packages/linux/files/config/x86_64/base-x86_64.fragment:433-434,466-468`, `system/qemu.xsh:218`
-- **Problem:** Every QEMU proof injects the kernel with `-kernel` and `-append`, so the firmware boot path is unproven. The installer ISO has no ESP or EFI boot entry, and the profile `disk.img` has no ESP. The kernel's built-in command line (`CONFIG_CMDLINE`) selects `root=PARTLABEL=LAPUTA_ROOT`, which is the installed root, not the ISO root `LAPUTA_INSTALLER_ROOT`, and it lacks the `XSH_LINUX_REAL=1 XSH_UNIX_REAL=1` environment the harness command lines pass. A scout boot on 2026-12-19 showed the rest works: OVMF loading the kernel from a FAT ESP as `EFI/BOOT/BOOTX64.EFI`, with no `-kernel`, reached userspace on a GPT root disk.
-- **Recommendation:** Give `write_disk` an optional ESP holding the kernel as `EFI/BOOT/BOOTX64.EFI`, and give the ISO's hybrid GPT an ESP. Firmware fallback boot passes no load options, so choose how the installer kernel finds its root (a second built-in command line, a loader that passes LoadOptions, or a UKI-style bundle), measure the choice and record it in `docs/INSTALLER.md`. Add the missing environment to the built-in command line. x86-64 first.
-- **Fix with:** architect
-- **Effort:** M
-
 ### LAP-125 · P2 · QEMU proofs build and install from scratch on every run
 
 - **Area:** System
@@ -104,6 +95,24 @@ and its remaining limits.
 - **Recommendation:** Decide the installed state layout (a third GPT partition the generation's fstab mounts, created and formatted by setup-laputa) and attach it in the installed-disk proof, or have the installer build reject non-development profiles with a clear error until state is designed. Prove it with the maintained profile on x86_64.
 - **Fix with:** architect
 - **Effort:** M
+
+### LAP-130 · P2 · Kernel updates never reach the installed ESP loader because nothing mounts the ESP
+
+- **Area:** Installer
+- **Where:** build-installer-image.xsh (build_loaders, installed-loader.efi); installer ESP copy; system fstab/mount policy
+- **Problem:** Since LAP-124 the installed system boots firmware through EFI/BOOT/BOOTX64.EFI, a stub bundle of the kernel written once at install time. The installed system does not mount the ESP, so a generation that ships a new kernel keeps booting the installed kernel: upgrades silently run the old kernel against new modules.
+- **Recommendation:** Mount the ESP on installed systems and rewrite the stub bundle when a generation with a different kernel is activated; prove it in installer-qemu-test by activating a generation with a changed kernel and checking the booted kernel release.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-137 · P2 · xinit inittab policy test sweeps a hardcoded session id and flakes
+
+- **Area:** Tests
+- **Where:** xinit/tests/xinit.xsh:1650 (test_inittab_policy_is_typed_and_does_not_read_legacy_test_overrides); xinit/xinit.xsh:212 sweep_session, called at :561 and :627
+- **Problem:** The test uses literal session id 1000. On a CI runner where session 1000 holds unrelated process groups, sweep_session fails with xinit-cleanup: session 1000 kept starting process groups (seen once during the LAP-127 runs). A flaky test in the single CI job forces reruns of the whole job.
+- **Recommendation:** Run the test in a session the test creates (or inject the session id) so it never sweeps a session it does not own.
+- **Fix with:** none
+- **Effort:** S
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
@@ -305,12 +314,66 @@ and its remaining limits.
 - **Effort:** S
 - **Blocked by:** hardware: owner macOS laptop for arm64 builds and HVF
 
+### LAP-131 · P3 · The installer ISO has no El Torito boot record
+
+- **Area:** Installer
+- **Where:** build-installer-image.xsh (ISO layout); system/iso writer
+- **Problem:** The ISO boots only as a hybrid GPT disk through its ESP partition. Firmware that boots optical media through El Torito, and tools that write the ISO to a CD or present it as one (some BMC virtual media), find no boot record.
+- **Recommendation:** Add an El Torito UEFI boot catalog entry pointing at the existing ESP image and boot the ISO as a CD-ROM in installer-qemu-test.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-132 · P3 · SMBIOS cmdline extras are unauthenticated and must be gated before Secure Boot
+
+- **Area:** Boot security
+- **Where:** packages/laputa-efi-stub/files/stub.c (append_extras)
+- **Problem:** The stub appends LAPUTA_NAME=value words from SMBIOS type 11 OEM strings. The filter keeps them off root=/init=, but anything with access to firmware OEM strings (a hypervisor, or vendor DMI tools from root on bare metal) can still set LAPUTA_* switches that persist across reinstall. Under Secure Boot this would be an unmeasured input to a signed loader.
+- **Recommendation:** Before enabling Secure Boot, drop SMBIOS extras when Secure Boot is on (or measure them into a TPM PCR), and list the LAPUTA_* words that are allowed on production boots.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-134 · P3 · Cached QEMU disk images do not key on mkfs.ext4.xsh
+
+- **Area:** Build cache
+- **Where:** system/container_build.xsh (container_system_key); packages/laputa-fs/files/mkfs.ext4.xsh
+- **Problem:** container_system_key hashes the generation, the kernel and (since LAP-124) mkfs.vfat.xsh and fat-put.xsh, but not mkfs.ext4.xsh, which builds rootfs.ext4 from the checkout. A fix to mkfs.ext4.xsh keeps serving disk images built by the old formatter until something else changes the key.
+- **Recommendation:** Add the mkfs.ext4.xsh digest to container_system_key beside the ESP tools, and add a test that every checkout tool the system image build runs appears in the key.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-135 · P3 · disk.img and an installed disk share the root partition label and PARTUUID
+
+- **Area:** Boot
+- **Where:** build-installer-image.xsh; kernel built-in root= (PARTLABEL=LAPUTA_ROOT, PARTUUID 3333…)
+- **Problem:** LAP-124 made disk.img bootable from firmware. Its root partition and an installed root use the same PARTLABEL and constant PARTUUID, so booting disk.img from USB on a machine with an installed disk mounts whichever root the kernel probes first.
+- **Recommendation:** Give each written disk a unique root PARTUUID and pass it on that disk's bundle command line, as the ISO already does with 5555…, and test a VM with both disks attached.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-136 · P3 · trust_guest power-cut recovery test fails on the threadripper host
+
+- **Area:** Tests
+- **Where:** tests/system/trust_guest.xsh:601 (trust_guest_power_cut_at_every_journal_fsync_recovers_forward), assertion at :438
+- **Problem:** The test fails every run on this host, also on origin/master before LAP-124: guest reported failure before PREPARE_OK generation=2. It boots the host's Alpine kernel (7.2.9), and the sibling trust_guest test passes. Cause unproven: a host-kernel difference or a real recovery bug.
+- **Recommendation:** Rerun it with the pinned Laputa kernel instead of the host kernel; if it passes, make the test use the pinned kernel, otherwise root-cause the generation-2 prepare failure.
+- **Fix with:** none
+- **Effort:** S
+
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
 - **Area:** Build
 - **Where:** `packages/pkgconf/PKGBUILD.xsh:177-310`, `packages/pkgconf/proof.xsh`
 - **Problem:** The recipe builds the 21 libpkgconf sources once shared and once static, installs both libraries plus headers and .pc metadata, and links four tools (pkgconf, bomtool, spdxtool, pccritic). A search of Laputa sources found no direct libpkgconf consumer beyond the recipe and its ABI proof, so the SDK and the duplicate compile may be dead build work. Build time only; the maintained profiles exclude pkgconf.
 - **Recommendation:** Inventory libpkgconf and extra-tool consumers across fetched sources and native dependencies. If there are none, compare a full-featured CLI-only build (not `Makefile.lite`, which changes sysroot and static-link semantics) against the current recipe on compile count, CPU time and output bytes, gated by the existing sysroot, private-dependency and static-link proof plus representative Mesa, Wayland and HarfBuzz builds. Consider importing upstream pkgconf fixture tests into the proof.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-133 · P4 · fat-put writes only a single file into a FAT image
+
+- **Area:** Filesystem tools
+- **Where:** packages/laputa-fs/files/fat-put.xsh
+- **Problem:** fat-put creates the EFI/BOOT directory chain and one file. A second loader, a config file or the kernel-update path in the ESP need more files, which today means rebuilding the image.
+- **Recommendation:** Let fat-put add several files in one run, with the 32-byte entry and '..' cluster tests extended to a directory holding two files.
 - **Fix with:** none
 - **Effort:** S
 
