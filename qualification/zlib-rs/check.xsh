@@ -32,7 +32,7 @@ proc dynamic_entries(readelf: Path, library: Path, tag: Str) [fs, process, env, 
   entries |> sort
 }
 
-proc compare_interface(root: Path, oracle: Path, candidate: Path) {
+proc compare_interface(oracle: Path, candidate: Path) {
   let readelf = proof.readelf_tool()?
   let oracle_soname = dynamic_entries(readelf, oracle, "SONAME")?
   let candidate_soname = dynamic_entries(readelf, candidate, "SONAME")?
@@ -102,7 +102,7 @@ proc main(root = p"/rootfs") [fs, process, env, error] {
   proof.ensure(oracle.exists()? and candidate.exists()?, "zlib-rs-qualify", "root needs usr/lib/libz.so.1 and usr/lib/zlib-rs/libz.so.1")
   let sources = fp"{fs.cwd()?}/qualification/zlib-rs"
   let cc = process.which("cc")?
-  compare_interface(root, oracle, candidate)
+  compare_interface(oracle, candidate)
 
   tempdir work at fp"{e"TMPDIR" ?? "/tmp"}/zlib-rs-qualify" {
     compare_abi(root, sources, work, cc)
