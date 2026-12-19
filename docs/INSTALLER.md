@@ -32,10 +32,12 @@ laputa-fs laputa-net e2fsprogs`). The profile build needs no mirror.
   root is `LAPUTA_INSTALLER_ROOT`, so the built-in line does not boot the media.
 - The installer boots the profile's own kernel (`vmlinuz` of the profile bundle);
   `LAPUTA_INSTALLER_KERNEL_SOURCE` overrides only the booted kernel file.
-- The installed system is the profile's generation byte for byte: its contents
-  come only from PM packages and the profile overlay, and its receipt
-  `/var/lib/laputa/generation.json` is the one the profile build wrote. Only the
-  image builder runs on the host's XSH (`XSH_HOST`).
+- The installed system is the profile's generation: its contents come only from
+  PM packages and the profile overlay, and its receipt
+  `/var/lib/laputa/generation.json` is the one the profile build wrote. The
+  filesystem is receipt-identical, not byte-identical, to `rootfs.ext4`:
+  `resize2fs` rewrites its metadata when it grows the image. Only the image
+  builder runs on the host's XSH (`XSH_HOST`).
 
 ## Entry points
 
@@ -68,8 +70,8 @@ manual harness is aarch64-only and receives `MIRROR_URL` as
   `setup-laputa` (`setup-laputa --ci` for a CI-sized disk). The target sets the
   XSH module path and passes `MIRROR_URL` and `INSTALLER_PROFILE` to the image
   builder. The aarch64 installer packages must be published to the running
-  mirror, and `e2fsprogs` is x86_64-only until its recipe is qualified on
-  aarch64, so the aarch64 installer is pending macOS qualification.
+  mirror, and `e2fsprogs` is enabled for aarch64 but unqualified there, so the aarch64
+  installer is pending macOS qualification.
 
 ## Components
 
@@ -123,15 +125,18 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
    deterministic target root `PARTUUID` already exists
    (`installer/disk_selection.xsh`). Otherwise it prompts unless `--disk` or
    `--auto` is given.
-3. Starts hashing the `LAPUTA_PAYLOAD` partition in the background against the
-   manifest, then writes a GPT with ESP, swap, and root via
-   `linux.write_partition_table` and runs `linux.mkswap`.
+3. Writes a GPT with ESP, swap, and root via `linux.write_partition_table` and
+   runs `linux.mkswap`. The root entry carries a placeholder PARTUUID, so a disk
+   whose install is interrupted never answers to the target root. Then starts
+   hashing the `LAPUTA_PAYLOAD` partition in the background against the
+   manifest.
 4. Formats the ESP in the background while it copies the payload image onto the
    root partition, then installs the fallback EFI kernel files on the ESP.
-5. Grows the written filesystem to its partition with `resize2fs`, mounts it
-   read-only, and checks that `/var/lib/laputa/generation.json` is the receipt
-   the manifest names.
-6. Waits for the medium hash, which must match, and asks for installer removal.
+5. Grows the written filesystem to its partition with `resize2fs` (a failure is
+   an install failure), mounts it read-only, and checks that
+   `/var/lib/laputa/generation.json` is the receipt the manifest names.
+6. Waits for the medium hash, which must match, then rewrites the GPT with the
+   target root PARTUUID as its last step and asks for installer removal.
 
 The installer writes nothing into the installed root: hostname, accounts,
 inittab, trust state, and fstab are the generation's and its overlay's. Swap
@@ -143,8 +148,9 @@ when it finishes: `phase` (`partition`, `medium`, `esp`, `image`, `grow`,
 `receipt`, `complete`), `status` (`ok` or `failed`), `ms`, and the `bytes`,
 `sha256` and `expected` it measured (zero or empty when a phase has none). The
 medium hash and the ESP format overlap the image write, so lines arrive in
-completion order. A failure after the partition table is written zeroes both GPT headers, so
-the disk is never mistaken for an installed target; the console reports it
+completion order. A failure after the partition table is written zeroes both GPT headers, and the
+target root PARTUUID is written only after every check passed, so the disk is
+never mistaken for an installed target; the console reports it
 when that cannot be done.
 
 CI mode forces an 8M swap partition so the 128M disk fits. Normal mode uses 2x
@@ -154,8 +160,9 @@ detected memory and fails if the disk is too small for the payload image.
 
 - Standalone firmware boot of the ISO is untested; the proof uses direct kernel
   boot. The proof runs on QEMU `pc` with KVM (x86_64). The aarch64 installer is
-  pending macOS qualification, and its plan fails until `e2fsprogs` builds for
-  aarch64; see [verification limits](TESTING.md).
+  pending macOS qualification: `e2fsprogs` is enabled for aarch64 but has not been
+  planned or built, because that needs the arm64 seed, which this host cannot
+  produce without emulation; see [verification limits](TESTING.md).
 - The installer hashes the payload partition on the medium, not a readback of the
   target; the receipt check covers the written filesystem.
 - Networking in the installer runs `ifup -a` when `/usr/bin/ifup` exists;
