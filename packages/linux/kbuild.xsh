@@ -6547,21 +6547,16 @@ proc archive_analysis_process_pool(
 
   let temporary_dir = e"TMPDIR" ?? "/tmp"
   return Err(ScriptError.Failed(kind: "kbuild-archive-tmpdir", message: "TMPDIR must not be empty")) when temporary_dir == ""
-  let prefix = f"{temporary_dir}/xsh-kbuild-archive-analysis-{time.now()}"
+  let scratch = fs.tempdir_in(fp"{temporary_dir}")?.host_path()?
+  defer scratch.remove()
   var handles = []
   var output_paths = []
-  var input_paths = []
-  defer {
-    for temp_path in [@input_paths, @output_paths] {
-      temp_path.remove()
-    }
-  }
 
   for index in range(worker_count) {
     let start = index * item_count / worker_count
     let end = (index + 1) * item_count / worker_count
-    let input_path = fp"{prefix}-input-{index}.json"
-    let output_path = fp"{prefix}-output-{index}.json"
+    let input_path = fp"{scratch}/input-{index}.json"
+    let output_path = fp"{scratch}/output-{index}.json"
     json.write(
       input_path,
       ArchiveAnalysisInput(
@@ -6574,7 +6569,6 @@ proc archive_analysis_process_pool(
         includes:,
       ),
     )
-    input_paths += [input_path]
     output_paths += [output_path]
 
     let command = process.command_argv(
