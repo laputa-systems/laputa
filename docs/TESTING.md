@@ -52,14 +52,15 @@ and installed guest behavior. Land shared component changes upstream before
 updating recipe pins.
 
 `make test-ci` is the pull-request gate in `.github/workflows/ci.yml`. It needs
-only git, make, Docker, curl, tar with xz, `rg` and `jaq` (the workflow installs
+only git, make, Docker, curl, tar with xz, unzip, `rg` and `jaq` (the workflow installs
 the owned `rg` and `jaq` from `.github/tools.lock.json`). The host tools are the
 published XSH release `release-<XSH_COMMIT>`, where `infra/asterinas/inputs.lock`
 names the commit: `ci/xsh-release` downloads the archive for the host and checks it
 against `ci/xsh-release.sums`, the release's `SHA256SUMS`, then checks that the
 installed `xsh` reports that commit. `make host-xsh`, the CI path filter and
 `make test-ci` all run that script, so nothing compiles XSH and a clean download
-takes about two seconds. `sh ci/xsh-release pin COMMIT` moves the pin: it rewrites
+takes about two seconds. The script also installs Buildlib's `vm.xsh` into `vmlib/` from the
+archive `ci/vm-module.lock` pins, which `system/qemu.xsh` imports. `sh ci/xsh-release pin COMMIT` moves the pin: it rewrites
 `XSH_COMMIT` and the sums together, and the tests read both. `make test-ci` also
 checks out the pinned commit's source (`infra/asterinas/prepare-xsh.sh`, a shallow
 fetch of a few seconds) because two inputs exist only there: `core/`, whose

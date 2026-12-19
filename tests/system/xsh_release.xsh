@@ -1,4 +1,6 @@
-##! The host tools are one published XSH release: infra/asterinas/inputs.lock names the commit, ci/xsh-release.sums holds the release's SHA256SUMS, and ci/xsh-release refuses what does not match.
+##! The host tools are one published XSH release: infra/asterinas/inputs.lock names the commit, ci/xsh-release.sums holds the release's SHA256SUMS, and ci/xsh-release refuses what does not match. The vm module is a pinned Buildlib archive: ci/vm-module.lock names it, and ci/xsh-release installs only a vm.xsh that matches.
+
+const fixture_module = "export const fixture = 1\n"
 
 proc pinned_commit() -> Result[Str, Error] {
   let pins = p"infra/asterinas/inputs.lock".read_lines()? |> where .starts_with("XSH_COMMIT=")
@@ -42,5 +44,90 @@ test test_a_download_that_differs_from_the_sums_installs_nothing [fs, process, e
   assert "has SHA-256" in stderr.read_text()?, stderr.read_text()?
   for tool in ["xsh", "xshi", "xsht", "xsh-release.stamp"] {
     assert ! fp"{destination}/{tool}".exists()?, f"{tool} was installed from a download the sums do not match"
+  }
+}
+
+test test_the_vm_lock_pins_an_https_archive_and_vm_xsh [fs, error] {
+  let rows = p"ci/vm-module.lock".read_lines()? |> where . != ""
+  let archives = rows |> where .starts_with("archive ") |> collect
+  let modules = rows |> where .starts_with("module vm.xsh ") |> collect
+  assert archives.len() == 1 and modules.len() == 1, "ci/vm-module.lock needs one archive row and one vm.xsh row"
+  let archive = archives[0].words()
+  assert archive.len() == 4 and archive[1].starts_with("https://"), archives[0]
+  assert archive[2] as Int > 0, archives[0]
+  assert archive[3].byte_len() == 64 and modules[0].words()[2].byte_len() == 64, "not a SHA-256"
+}
+
+type Release = {root: Path, archive: Path}
+
+# A tree holding only the script and a pin, so that its root is the scratch directory.
+proc release_tree(ctx: TestContext, name: Str, pin: Str) -> Result[Release, Error] {
+  let root = test.temp_dir(ctx, name:)?
+  fp"{root}/ci".mkdir()
+  fp"{root}/ci/xsh-release".write(p"ci/xsh-release".read_text()?, mode: 0o755)
+  fp"{root}/ci/vm-module.lock".write(pin)
+  {root, archive: p"tests/system/fixtures/vm-module/buildlib-xsh.zip"}
+}
+
+pure vm_pin(size: Int, archive: Str, module: Str) -> Str {
+  f"archive https://example.invalid/buildlib-xsh.zip {size} {archive}\nmodule vm.xsh {module}\n"
+}
+
+proc matching_pin(archive: Path) -> Result[Str, Error] {
+  let bytes_of_archive = archive.read_bytes()?
+  vm_pin(bytes_of_archive.len(), bytes_of_archive.sha256().hex(), bytes.from_text(fixture_module).sha256().hex())
+}
+
+# Run `sh ci/xsh-release vmlib [ZIP]` in the tree, with a curl that cannot be reached.
+proc install_vm(tree: Release, zip: Path?) -> Result[Str, Error] {
+  let bin = fp"{tree.root}/bin"
+  bin.mkdir()
+  fp"{bin}/curl".write("#!/bin/sh\necho curl was run >&2\nexit 7\n", mode: 0o755)
+  let stderr = fp"{tree.root}/stderr"
+  let tail = if let path = zip { [path.display()] } else { [] }
+  let command = process.command_argv(
+    p"/bin/sh",
+    [p"/bin/sh", fp"{tree.root}/ci/xsh-release", p"vmlib", @tail],
+    p".",
+    {PATH: f"{bin}:/usr/bin:/bin"},
+    b"",
+    fp"{tree.root}/stdout",
+    stderr,
+    timeout: 30s,
+  )
+  let status = process.run(command)?
+  if status.ok { "" } else { stderr.read_text()? }
+}
+
+proc assert_vm_installed(tree: Release, installed: Bool) {
+  let module = fp"{tree.root}/vmlib/vm.xsh"
+  assert module.exists()? == installed, f"vmlib/vm.xsh installed is not {installed}"
+  if installed { assert module.read_text()? == fixture_module }
+  assert fp"{tree.root}/vmlib".glob(".stage*")?.is_empty(), "a staging directory remains in vmlib"
+}
+
+test test_a_matching_archive_installs_vm_xsh_and_a_current_install_needs_no_download [fs, process, error] { |ctx|
+  let archive = p"tests/system/fixtures/vm-module/buildlib-xsh.zip"
+  let tree = release_tree(ctx, "vmlib-match", matching_pin(archive)?)?
+  assert install_vm(tree, archive)? == ""
+  assert_vm_installed(tree, true)
+  assert install_vm(tree, null)? == "", "a current vm.xsh was fetched again"
+}
+
+test test_an_archive_that_differs_from_the_pin_installs_nothing [fs, process, error] { |ctx|
+  let archive = p"tests/system/fixtures/vm-module/buildlib-xsh.zip"
+  let size = archive.read_bytes()?.len()
+  let digest = archive.read_bytes()?.sha256().hex()
+  let module = bytes.from_text(fixture_module).sha256().hex()
+  let wrong = "0".repeat(64)?
+  for case in [
+    {name: "size", pin: vm_pin(size + 1, digest, module), message: "bytes"},
+    {name: "archive", pin: vm_pin(size, wrong, module), message: "has SHA-256"},
+    {name: "module", pin: vm_pin(size, digest, wrong), message: "vm.xsh has SHA-256"},
+  ] {
+    let tree = release_tree(ctx, f"vmlib-{case.name}", case.pin)?
+    let failure = install_vm(tree, archive)?
+    assert case.message in failure, failure
+    assert_vm_installed(tree, false)
   }
 }

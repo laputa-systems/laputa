@@ -95,7 +95,7 @@ PNPM_VERSION ?= 12.18.0
 PNPM_ROOT ?= target/pnpm
 
 .PHONY: check lint test test-ci ci-pins ci-keys ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux verify store-gc clean distclean fetch fetch-seed seed seed-asterinas-shell seed-smoke \
-	need-xsh need-host-xsh host-xsh host-mirror fetch-mirror mirror-crates xsh-test-pull xsh-test-image \
+	need-xsh need-host-xsh host-xsh vmlib host-mirror fetch-mirror mirror-crates xsh-test-pull xsh-test-image \
 	plan build publish root \
 	asterinas-setup asterinas-preflight asterinas-fetch asterinas-build \
 	asterinas-test asterinas-boot asterinas-clean asterinas-viability asterinas-shell \
@@ -223,7 +223,7 @@ distclean: clean
 
 # Every target that runs host XSH names this first, so a fresh Linux host
 # learns to run `make host-xsh` instead of failing on a missing binary.
-need-xsh: need-host-xsh
+need-xsh: need-host-xsh vmlib
 	@if [ -f ".out/seed/$(ARCH)/manifest.json" ]; then \
 	    locked="$$(bash seed/locked-xsh.sh "$(CURDIR)")" || exit 1; \
 	    commit="$$( $(HOST_XSH_ENV) $(XSH) seed/manifest-commit.xsh -- ".out/seed/$(ARCH)/manifest.json" )" || exit 1; \
@@ -275,6 +275,12 @@ host-xsh:
 	@case "$(HOST_OS)/$(HOST_ARCH)" in Linux/aarch64|Linux/x86_64|Darwin/aarch64) ;; \
 	    *) echo "make host-xsh: unsupported host $(HOST_OS)/$(HOST_ARCH)" >&2; exit 1 ;; esac
 	sh ci/xsh-release fetch "$(HOST_TOOLS_DIR)"
+
+# vmlib/vm.xsh, the pinned Buildlib module system/qemu.xsh imports as vmlib.vm. host-xsh
+# installs it with the host tools; this target covers a host XSH built elsewhere, and a
+# current install costs one digest comparison.
+vmlib:
+	sh ci/xsh-release vmlib
 
 # The `xsh-test` image of XSH_ROOT's Dockerfile.test, built with Docker Buildx unless it
 # exists: the toolchain and musl CRT objects every Linux build here links against. Each
@@ -580,10 +586,10 @@ TIER ?= change
 FULL ?= 0
 
 .PHONY: bench bench-check bench-list
-bench:
+bench: vmlib
 	@test -x "$(BENCH_XSH)" || { printf '%s\n' "preflight: missing verification xsh $(BENCH_XSH); set XSH_ROOT= to the XSH checkout with built verification binaries; affected: selected workloads; nothing ran" >&2; exit 1; }
 	@BENCH_XSH_ROOT="$(BENCH_XSH_ROOT)" BENCH_XSH="$(BENCH_XSH)" BENCH_XSHT="$(BENCH_XSHT)" XSH_MODULE_PATH="$(CURDIR):$(BENCH_XSH_ROOT)/core" "$(BENCH_XSH)" bench/bench.xsh -- $(if $(filter 1,$(DRY_RUN)),dry,run) "$(TIER)" "$(WORKLOADS)" "$(AREAS)" "$(SKIP)" "$(FULL)" "$(BENCH_XSHT)"
-bench-check:
+bench-check: vmlib
 	@test -x "$(BENCH_XSH)" || { printf '%s\n' "preflight: missing verification xsh $(BENCH_XSH); set XSH_ROOT= to the XSH checkout with built verification binaries; affected: selected workloads; nothing ran" >&2; exit 1; }
 	@BENCH_XSH_ROOT="$(BENCH_XSH_ROOT)" BENCH_XSH="$(BENCH_XSH)" BENCH_XSHT="$(BENCH_XSHT)" XSH_MODULE_PATH="$(CURDIR):$(BENCH_XSH_ROOT)/core" "$(BENCH_XSH)" bench/bench.xsh -- check "$(TIER)" "$(WORKLOADS)" "$(AREAS)" "$(SKIP)" "$(FULL)" "$(BENCH_XSHT)"
 bench-list:

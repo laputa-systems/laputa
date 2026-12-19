@@ -1,16 +1,23 @@
 #!/bin/sh
 # Acquire the pinned XSH release: xsh, xshi and xsht for this host, checked against
-# the digests in ci/xsh-release.sums.
+# the digests in ci/xsh-release.sums, and the pinned Buildlib module vm.xsh, checked
+# against ci/vm-module.lock.
 #
-#     sh ci/xsh-release fetch [DIR]   download, verify and install into DIR
-#                                     (default .out/host/<host arch>)
+#     sh ci/xsh-release fetch [DIR]   download, verify and install the tools into DIR
+#                                     (default .out/host/<host arch>), then vmlib
+#     sh ci/xsh-release vmlib [ZIP]   install vm.xsh into vmlib/ at the root, from the
+#                                     pinned release or from the already downloaded ZIP,
+#                                     which must match the pin; needs unzip
 #     sh ci/xsh-release pin COMMIT    pin COMMIT: write infra/asterinas/inputs.lock's
 #                                     XSH_COMMIT and the release's SHA256SUMS
 #
 # The release is release-<XSH_COMMIT> of laputa-systems/xsh. infra/asterinas/inputs.lock
 # names the commit and ci/xsh-release.sums holds the release's SHA256SUMS verbatim, so
-# a pin move is one command and nothing else names the tag or a digest. make host-xsh
-# and the CI paths step run this same script; nothing compiles XSH from source here.
+# a pin move is one command and nothing else names the tag or a digest. ci/vm-module.lock
+# holds the archive and vm.xsh rows that Buildlib's scripts/package_xsh.py --url prints
+# for its release, verbatim; system/qemu.xsh imports the result as vmlib.vm. make host-xsh,
+# every make target that runs host XSH and the CI paths step run this same script; nothing
+# compiles XSH from source here.
 set -eu
 fail() { printf 'xsh-release: %s\n' "$*" >&2; exit 1; }
 
@@ -18,6 +25,14 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 lock=$root/infra/asterinas/inputs.lock
 sums=$root/ci/xsh-release.sums
 repository=laputa-systems/xsh
+vm_lock=$root/ci/vm-module.lock
+vm_dir=$root/vmlib
+
+stage=
+trap 'rm -rf "$stage"' 0
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 full_commit() {
     case "$1" in
@@ -61,11 +76,15 @@ host_arch() {
     esac
 }
 
+is_sha256() {
+    [ "${#1}" -eq 64 ] || return 1
+    case "$1" in *[!0-9a-f]*) return 1 ;; esac
+}
+
 # The digest the committed sums record for one asset of the pinned release.
 expected_digest() {
     digest=$(awk -v name="$1" '$2 == name { print $1 }' "$sums")
-    [ "${#digest}" -eq 64 ] && case "$digest" in *[!0-9a-f]*) false ;; esac ||
-        fail "$sums has no digest for $1; run: sh ci/xsh-release pin $commit"
+    is_sha256 "$digest" || fail "$sums has no digest for $1; run: sh ci/xsh-release pin $commit"
     printf '%s\n' "$digest"
 }
 
@@ -77,7 +96,7 @@ fetch_asset() {
     [ "$got" = "$want" ] || fail "$name has SHA-256 $got; $sums pins $want"
 }
 
-fetch() {
+fetch_xsh() {
     commit=$(pinned_commit)
     triple=$(host_triple)
     dir=${1:-$root/.out/host/$(host_arch)}
@@ -90,10 +109,6 @@ fetch() {
     fi
     mkdir -p "$dir"
     stage=$(mktemp -d "$dir/.xsh-release.XXXXXXXX")
-    trap 'rm -rf "$stage"' 0
-    trap 'exit 129' HUP
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
     fetch_asset "$platform"
     mkdir "$stage/tools"
     tar -xJf "$stage/$platform" -C "$stage/tools"
@@ -110,17 +125,54 @@ fetch() {
         mv -f "$stage/tools/$tool" "$dir/$tool"
     done
     printf '%s\n' "$key" > "$dir/xsh-release.stamp"
+    rm -rf "$stage"
     echo "xsh release-$commit installed in $dir"
+}
+
+# The pin: `archive URL SIZE SHA256` and `module vm.xsh SHA256` rows.
+vm_pin() {
+    vm_url='' vm_size='' vm_archive='' vm_module=''
+    while read -r kind first second third _; do
+        case "$kind/$first" in
+            archive/*) vm_url=$first vm_size=$second vm_archive=$third ;;
+            module/vm.xsh) vm_module=$second ;;
+        esac
+    done < "$vm_lock"
+    case "$vm_size" in ''|*[!0-9]*) fail "$vm_lock has no archive row: archive URL SIZE SHA256" ;; esac
+    is_sha256 "$vm_archive" || fail "$vm_lock has no archive SHA-256"
+    is_sha256 "$vm_module" || fail "$vm_lock has no vm.xsh SHA-256"
+}
+
+# Install vm.xsh from the pinned archive, downloaded unless ARCHIVE names one that is
+# already here. Either way the archive's size and SHA-256 and the module's SHA-256 must
+# match the pin before anything lands in vmlib/.
+vmlib() {
+    vm_pin
+    if [ -z "${1:-}" ] && [ -f "$vm_dir/vm.xsh" ] && [ "$(sha256 "$vm_dir/vm.xsh")" = "$vm_module" ]; then
+        echo "vmlib/vm.xsh current"
+        return 0
+    fi
+    command -v unzip >/dev/null 2>&1 || fail 'need unzip'
+    mkdir -p "$vm_dir"
+    stage=$(mktemp -d "$vm_dir/.stage.XXXXXXXX")
+    archive=${1:-$stage/buildlib-xsh.zip}
+    [ -n "${1:-}" ] || download "$vm_url" "$archive"
+    size=$(wc -c < "$archive")
+    [ "$((size))" = "$vm_size" ] || fail "$archive is not the $vm_size bytes $vm_lock pins"
+    got=$(sha256 "$archive")
+    [ "$got" = "$vm_archive" ] || fail "$archive has SHA-256 $got; $vm_lock pins $vm_archive"
+    unzip -p "$archive" vm.xsh > "$stage/vm.xsh" 2>/dev/null || fail "$archive has no vm.xsh"
+    got=$(sha256 "$stage/vm.xsh")
+    [ "$got" = "$vm_module" ] || fail "vm.xsh has SHA-256 $got; $vm_lock pins $vm_module"
+    mv -f "$stage/vm.xsh" "$vm_dir/vm.xsh"
+    rm -rf "$stage"
+    echo "vmlib/vm.xsh installed"
 }
 
 pin() {
     commit=$1
     full_commit "$commit" || fail 'pin needs a full 40-digit commit id'
     stage=$(mktemp -d "${TMPDIR:-/tmp}/xsh-release-pin.XXXXXXXX")
-    trap 'rm -rf "$stage"' 0
-    trap 'exit 129' HUP
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
     download "https://github.com/$repository/releases/download/release-$commit/SHA256SUMS" "$stage/SHA256SUMS" ||
         fail "release-$commit is not published at github.com/$repository"
     for triple in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do
@@ -132,7 +184,8 @@ pin() {
 }
 
 case "${1:-}" in
-    fetch) [ "$#" -le 2 ] || fail 'usage: fetch [DIR]'; fetch "${2:-}" ;;
+    fetch) [ "$#" -le 2 ] || fail 'usage: fetch [DIR]'; fetch_xsh "${2:-}"; vmlib ;;
+    vmlib) [ "$#" -le 2 ] || fail 'usage: vmlib [ZIP]'; vmlib "${2:-}" ;;
     pin) [ "$#" -eq 2 ] || fail 'usage: pin COMMIT'; pin "$2" ;;
-    *) fail 'usage: ci/xsh-release fetch [DIR] | pin COMMIT' ;;
+    *) fail 'usage: ci/xsh-release fetch [DIR] | vmlib [ZIP] | pin COMMIT' ;;
 esac

@@ -19,7 +19,7 @@ enablement is out of scope, including hardware-related TODO entries.
 
 The root `Makefile` is the entry point; `ARCH` defaults to the host.
 
-- Bootstrap: `make host-xsh` (Linux), `make fetch`, `make seed`.
+- Bootstrap: `make host-xsh` (Linux; it also installs `vmlib/vm.xsh`, Buildlib's QEMU supervision module), `make fetch`, `make seed`.
 - Packages: `make plan`, `make build [PKGS=… | STOP=pre-cmake]`.
 - Mirror and roots: `make mirror`, `make publish`, `make root PKGS="…"`.
 - Check: `make check`; focused tests: `$XSHT test tests/pm/pm_plan.xsh`.
