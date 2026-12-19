@@ -252,7 +252,12 @@ proc container_extract_kernel(build_plan: Path, profile: types.SystemProfile, ou
   }
 }
 
-# A generation that carries the EFI stub boots from firmware: its disk gets an ESP holding the kernel bundled behind the stub, with no command line of its own, so the kernel's built-in line selects the root.
+## Bundle STUB and KERNEL into the fallback loader for a generation disk image, naming the image root's fixed PARTUUID.
+export proc container_disk_loader(stub: Bytes, kernel: Bytes) [error] -> Result[Bytes, Error] {
+  efi.efi_bundle(stub, kernel, image.image_root_cmdline())
+}
+
+# A generation that carries the EFI stub boots from firmware: its disk gets an ESP holding the kernel bundled behind the stub, with the image root's fixed PARTUUID on its command line, so the image selects its own root beside another disk.
 proc container_build_images(work: Path, root: Path) {
   let rootfs = container_work_rootfs(work)
   let disk = container_work_disk(work)
@@ -262,7 +267,7 @@ proc container_build_images(work: Path, root: Path) {
   if stub.exists() {
     let loader = fp"{work}/bootx64.efi"
     let esp = fp"{work}/esp.img"
-    loader.write(efi.efi_bundle(stub.read_bytes()?, container_work_kernel(work).read_bytes()?, "")?)
+    loader.write(container_disk_loader(stub.read_bytes()?, container_work_kernel(work).read_bytes()?)?)
     let tool_root = container_repo_root()
     efi.efi_write_esp({xsh: p"/bin/xsh", mkfs_vfat: container_tool_mkfs_vfat(tool_root), fat_put: container_tool_fat_put(tool_root)}, loader, esp)
     image.write_disk(rootfs, disk, esp:)
@@ -302,7 +307,7 @@ export proc container_system_key(
   }
 
   bytes.from_text(
-    f"laputa-qemu-system-1\ngeneration\t{generation_sha256}\nkernel\t{kernel_key}\nimage-format-epoch\t2\n{tool_digests}",
+    f"laputa-qemu-system-1\ngeneration\t{generation_sha256}\nkernel\t{kernel_key}\nimage-format-epoch\t3\n{tool_digests}",
   )
     .sha256()
     .hex()

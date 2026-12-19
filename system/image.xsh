@@ -6,9 +6,14 @@ const sector_size = 512
 
 const root_start_lba = 2048
 
-## Return the root partition UUID shared by GPT and the ARM kernel command line.
+## Return the fixed root partition UUID shared by the image GPT and the x86_64 disk image loader command line.
 export pure image_root_partuuid() -> Str {
   "33333333-3333-3333-3333-333333333333"
+}
+
+## Return the kernel command line that selects the image root by its fixed PARTUUID.
+export pure image_root_cmdline() -> Str {
+  f"root=PARTUUID={image_root_partuuid()}"
 }
 
 ## Calculate a graphical rootfs size from used bytes, rounded to MiB with a 256-MiB floor.

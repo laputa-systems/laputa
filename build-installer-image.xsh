@@ -74,6 +74,16 @@ proc install_installer_tools(root: Path, rootfs: Path, arch: Str) [fs, env, erro
     )
   }
 
+  for name in ["efi.xsh", "image.xsh"] {
+    fs.install(
+      fp"{root}/system/{name}",
+      fp"{rootfs}/usr/lib/laputa-installer/system/{name}",
+      0o644,
+      parents: true,
+      overwrite: true,
+    )
+  }
+
   let shells = fp"{rootfs}/etc/shells"
   let listed = shells.read_text()?
   shells.write(listed + "/usr/bin/xsh-login\n") unless "/usr/bin/xsh-login" in listed.lines()
@@ -89,6 +99,7 @@ proc main(...argv: List[Str]) [process, env, error] {
       p"/bin/xsh",
       forwarded,
       p"/",
+      {XSH_MODULE_PATH: "/usr/lib/laputa-installer"},
     ),
   )?
 
@@ -516,15 +527,14 @@ proc profile_bundle(root: Path, profile: Str) -> Result[ProfileBundle, Error] {
   ProfileBundle(profile:, rootfs: outputs.rootfs, receipt: outputs.generation, kernel: outputs.kernel, efi_stub:)
 }
 
-# The firmware fallback loader the installer copies to the installed ESP, and the media's own ESP partition. With the profile's EFI stub, both bundle the kernel behind it: the installed loader with no command line, so the kernel's built-in line selects the installed root, and the media's with the line that selects the installer root. x86_64 media boot only through firmware, so a profile without the stub cannot make them. aarch64 has no stub yet: its installed loader is the bare kernel and its media have no ESP.
-type InstallerLoaders = {installed: Path, media: List[IsoPayload]}
+# What the installer ships for the installed target's ESP, and the media's own ESP partition. On x86_64 the payload carries the stub and kernel separately, so the target's loader is bundled at install time with the target root's PARTUUID; the media bundles the stub with the line that selects the installer root. x86_64 media boot only through firmware, so a profile without the stub cannot make them. aarch64 has no stub yet: its installed loader is the bare kernel and its media have no ESP.
+enum InstalledLoader { BareKernel(Path), StubKernel(Path, Path) }
+
+type InstallerLoaders = {installed: InstalledLoader, media: List[IsoPayload]}
 
 proc build_loaders(work: Path, arch: Str, kernel: Path, stub: Path?, fat_tools: efi.EfiFatTools) -> Result[InstallerLoaders, Error] {
-  let installed = fp"{work}/installed-loader.efi"
-
   if arch == "aarch64" {
-    kernel.copy(to: installed, overwrite: true)
-    return InstallerLoaders(installed:, media: [])
+    return InstallerLoaders(.BareKernel(kernel), [])
   }
 
   guard stub != null else {
@@ -533,13 +543,12 @@ proc build_loaders(work: Path, arch: Str, kernel: Path, stub: Path?, fat_tools: 
 
   let stub_bytes = stub.read_bytes()?
   let kernel_bytes = kernel.read_bytes()?
-  installed.write(efi.efi_bundle(stub_bytes, kernel_bytes, "")?)
   let media_loader = fp"{work}/media-loader.efi"
   let media_esp = fp"{work}/media-esp.img"
   media_loader.write(efi.efi_bundle(stub_bytes, kernel_bytes, payload.payload_installer_kernel_cmdline(arch))?)
   efi.efi_write_esp(fat_tools, media_loader, media_esp)
   let esp = {source: media_esp, type_guid: system_image.image_esp_partition_type_guid()?, guid_byte: esp_guid_byte, name: "LAPUTA_INSTALLER_ESP"}
-  InstallerLoaders(installed:, media: [esp])
+  InstallerLoaders(.StubKernel(stub, kernel), [esp])
 }
 
 proc build_filesystems(
@@ -548,17 +557,25 @@ proc build_filesystems(
   xsh: Path,
   arch: Str,
   target_esp_mb: Str,
-  installed_loader: Path,
+  loaders: InstallerLoaders,
   installer_root_mb_override: Str,
   installer_ci: Str,
   bundle: ProfileBundle,
 ) {
-  let efi_boot = efi_boot_filename(arch)?
   let share = fp"{work}/rootfs-installer/usr/share/laputa-installer"
-  fp"{share}/esp/EFI/BOOT".mkdir()
+  fp"{share}/esp".mkdir()
   fp"{work}/rootfs-installer/etc/laputa-installer".mkdir()
   fp"{work}/rootfs-installer/etc/laputa-installer/target-esp-mb".write(target_esp_mb)
-  installed_loader.copy(to: fp"{share}/esp/EFI/BOOT/{efi_boot}", overwrite: true)
+  match loaders.installed {
+    BareKernel(kernel) => {
+      fp"{share}/esp/EFI/BOOT".mkdir()
+      kernel.copy(to: fp"{share}/esp/EFI/BOOT/{efi_boot_filename(arch)?}", overwrite: true)
+    }
+    StubKernel(stub, kernel) => {
+      stub.copy(to: fp"{share}/{payload.payload_efi_stub_path}", overwrite: true)
+      kernel.copy(to: fp"{share}/{payload.payload_efi_kernel_path}", overwrite: true)
+    }
+  }
 
   payload.payload_write(
     fp"{share}/payload.json",
@@ -652,7 +669,7 @@ proc build_host() {
 
   boot_kernel.copy(to: kernel, overwrite: true)
   let loaders = build_loaders(work, arch, boot_kernel, bundle.efi_stub, {xsh, mkfs_vfat: fp"{roots.tools}/usr/bin/mkfs.vfat", fat_put: fp"{roots.tools}/usr/lib/laputa-fs/fat-put"})?
-  build_filesystems(root, work, xsh, arch, target_esp_mb, loaders.installed, installer_root_mb, installer_ci, bundle)
+  build_filesystems(root, work, xsh, arch, target_esp_mb, loaders, installer_root_mb, installer_ci, bundle)
   let linux_type = system_image.image_linux_partition_type_guid()?
   build_installer_iso(
     iso,
