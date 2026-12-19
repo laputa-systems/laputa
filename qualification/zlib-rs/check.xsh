@@ -81,7 +81,7 @@ proc compare_abi(root: Path, sources: Path, work: Path, cc: Path) {
     let probe = fp"{work}/abi-{reports.len()}"
     compile(cc, root, [fp"{sources}/abi.c".display(), f"-I{header_dir}", "-o", probe.display()])
     let text = run.text $probe
-    reports = reports.push(text)
+    reports += [text]
   }
 
   let only_oracle = [line for line in reports[0].lines() if line not in reports[1].lines()]
