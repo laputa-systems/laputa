@@ -3,6 +3,7 @@ use system.build
 use system.profile
 use system.qemu
 use system.types
+use vmlib.vm
 
 pure complete_marker(console: Str, marker: Str) -> Bool {
   let lines = console.split("\n")
@@ -28,7 +29,7 @@ proc live_proof_complete(paths: build.ProfileOutputs) -> Result[Bool, Error] {
 proc qualify(repository: Path, output: Path) {
   let base = profile.load_system_profile("qemu-self-hosting", fp"{repository}/profiles")?
   let intent = {...base, qemu_smp: 2, qemu_memory: "4G"}
-  let config = qemu.qemu_config(qemu.host_qemu_target()?)?
+  let config = vm.qemu_config(vm.host_target()?)?
   let paths = {...build.outputs(output), qmp_socket: p"qmp.sock"}
   var argv = qemu.qemu_command_argv(config, intent, paths, types.Test)
   var index = 0
@@ -45,7 +46,7 @@ proc qualify(repository: Path, output: Path) {
   while true {
     let ended = process.wait_timeout([child], timeout: 100ms)?
     assert ended == null, "guest exited before the live-network proof completed"
-    let log = qemu.qemu_log_text(paths.console_log, paths.qemu_log)?
+    let log = vm.qemu_log_text(paths.console_log, paths.qemu_log)?
     assert "LAPUTA_SELF_HOSTING_FAILED" not in log and "Kernel panic" not in log, "live-network guest failed"
     if live_proof_complete(paths)? {
       print "NETWORK_LIVE_KVM_HOST_OK"

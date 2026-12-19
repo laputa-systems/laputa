@@ -12,7 +12,7 @@ macOS, KVM on Linux).
 | `pm.xsh`, `pm/` | package manager CLI and modules |
 | `packages/<name>/` | recipes (`PKGBUILD.xsh`), package proofs, package files |
 | `system/`, `laputa.xsh` | typed profile CLI: Docker adapter, image construction, QEMU proof |
-| `profiles/`, `guest/` | profile data and guest proof payload; QMP is native in `system/qmp.xsh` |
+| `profiles/`, `guest/` | profile data and guest proof payload; QMP is native in Buildlib's `vm.xsh`, installed at `vmlib/vm.xsh` (`ci/vm-module.lock`) |
 | `infra/asterinas/`, `guest/asterinas/` | pinned Asterinas/Firecracker backend, Laputa guest proof, and serial shell |
 | `installer/`, `build-installer-*.xsh`, `installer-*.xsh` | aarch64 and x86_64 installer image and its QEMU harness (separate from the profile CLI) |
 | `xinit/` | `xinit.xsh`, Laputa's pure-XSH PID 1 and service manager, with tests and docs |

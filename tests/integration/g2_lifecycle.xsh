@@ -31,7 +31,7 @@
 ##! PM generation_sha256 is the publisher identity the guest reports back.
 use maintained_guest
 use restore_drill
-use system.qmp
+use vmlib.vm
 
 const critical_services = ["dhcp-eth0", "logger", "oxish"]
 const operator = "probe"
@@ -320,11 +320,11 @@ proc qmp_socket(work: Path) -> Path {
 }
 
 proc set_link(work: Path, up: Bool) {
-  qmp.qmp_run(qmp_socket(work), [.QmpExecute("set_link", json.encode({name: "nic0", up: up})?, qmp.QmpMutation)], 30000)
+  vm.qmp_run(qmp_socket(work), [.QmpExecute("set_link", json.encode({name: "nic0", up: up})?, vm.QmpMutation)], 30000)
 }
 
 proc qmp_quit(work: Path) {
-  let _ = qmp.qmp_run(qmp_socket(work), [.QmpExecute("quit", "{}", qmp.QmpMutation)], 30000)
+  let _ = vm.qmp_run(qmp_socket(work), [.QmpExecute("quit", "{}", vm.QmpMutation)], 30000)
 }
 
 proc service_state(session: Session, name: Str) -> Result[ServiceStatus?] {

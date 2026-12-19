@@ -5,6 +5,7 @@ use system.profile
 use system.qemu
 use system.self_hosting
 use system.types
+use vmlib.vm
 
 proc record_failed_pending(state: Path) {
   let record = activation.activation_status(state)?
@@ -15,7 +16,7 @@ proc main(repository: Path, output_root: Path, completion_marker: Str) [fs, proc
   let declared = profile.load_system_profile("qemu-self-hosting", fp"{repository}/profiles")?
   let runtime_proof = completion_marker in ["LAPUTA_SELF_HOSTING_SUCCESSOR_BOOTED", "LAPUTA_SELF_HOSTING_PREVIOUS_BOOTED"]
   let intent = if runtime_proof { {...declared, qemu_memory: "4G"} } else { declared }
-  let config = qemu.qemu_config(qemu.host_qemu_target()?)?
+  let config = vm.qemu_config(vm.host_target()?)?
   let outputs = build.outputs(output_root)
   outputs.console_log.remove()
   outputs.qemu_log.remove()
@@ -48,17 +49,17 @@ proc main(repository: Path, output_root: Path, completion_marker: Str) [fs, proc
   while true {
     let completed = process.wait_timeout([child], timeout: 50ms)?
     fail "QEMU exited before completing the guest proof" when completed != null
-    let log = qemu.qemu_log_text(outputs.console_log, outputs.qemu_log)?
+    let log = vm.qemu_log_text(outputs.console_log, outputs.qemu_log)?
     if "LAPUTA_SELF_HOSTING_FAILED" in log or "Kernel panic" in log {
       fail f"guest failed; inspect {outputs.console_log} and {outputs.qemu_log}"
     }
     if ! paused and "LAP27_PAUSE_READY" in log {
-      qemu.qemu_control(outputs.qmp_socket, qemu.QemuStop)
+      vm.qemu_control(outputs.qmp_socket, vm.QemuStop)
       print "LAP27_HOST_PAUSED"
       io.flush_stdout()
-      fail "guest resume marker preceded the QMP stop acknowledgment" when "LAP27_RESUME_OBSERVED" in qemu.qemu_log_text(outputs.console_log, outputs.qemu_log)?
+      fail "guest resume marker preceded the QMP stop acknowledgment" when "LAP27_RESUME_OBSERVED" in vm.qemu_log_text(outputs.console_log, outputs.qemu_log)?
       time.sleep(3s)
-      qemu.qemu_control(outputs.qmp_socket, qemu.QemuContinue)
+      vm.qemu_control(outputs.qmp_socket, vm.QemuContinue)
       print "LAP27_HOST_RESUMED"
       io.flush_stdout()
       paused = true

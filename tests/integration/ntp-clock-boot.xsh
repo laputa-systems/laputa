@@ -2,13 +2,14 @@ use system.build
 use system.profile
 use system.qemu
 use system.types
+use vmlib.vm
 
 proc main(repository: Path, output: Path, socket: Path, mode: Str) [fs, process, net, env, time, error] {
   assert output.normalize().starts_with(fp"{repository}/.work".normalize())
   assert "/.work/" in socket.normalize().display()
   let intent = profile.load_system_profile("qemu-self-hosting", fp"{repository}/profiles")?
   assert intent.qemu_smp == 2 and intent.qemu_memory == "4G"
-  let config = qemu.qemu_config(qemu.host_qemu_target()?)?
+  let config = vm.qemu_config(vm.host_target()?)?
   let paths = {...build.outputs(output), qmp_socket: socket}
   paths.console_log.remove()
   paths.qemu_log.remove()
@@ -30,13 +31,13 @@ proc main(repository: Path, output: Path, socket: Path, mode: Str) [fs, process,
   while true {
     let completed = process.wait_timeout([child], timeout: 50ms)?
     fail "QEMU exited before the guest proof" when completed != null
-    let log = qemu.qemu_log_text(paths.console_log, paths.qemu_log)?
+    let log = vm.qemu_log_text(paths.console_log, paths.qemu_log)?
     fail f"guest failed; inspect {paths.console_log}" when "LAPUTA_SELF_HOSTING_FAILED" in log or "Kernel panic" in log
     if ! paused and "NTP_PAUSE_READY" in log {
-      qemu.qemu_control(socket, qemu.QemuStop)?
-      fail "guest resumed before the QMP stop acknowledgment" when "NTP_RESUME_OBSERVED" in qemu.qemu_log_text(paths.console_log, paths.qemu_log)?
+      vm.qemu_control(socket, vm.QemuStop)?
+      fail "guest resumed before the QMP stop acknowledgment" when "NTP_RESUME_OBSERVED" in vm.qemu_log_text(paths.console_log, paths.qemu_log)?
       time.sleep(3s)
-      qemu.qemu_control(socket, qemu.QemuContinue)?
+      vm.qemu_control(socket, vm.QemuContinue)?
       paused = true
     }
     if "LAPUTA_NTP_GUEST_OK" in log {

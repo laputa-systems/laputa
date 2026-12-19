@@ -1,5 +1,6 @@
 #!/bin/xsh --
 use system.qemu
+use vmlib.vm
 
 pure guest_failed(output: Str) -> Bool {
   "LAPUTA_ASTERINAS_TEST_FAILED" in output
@@ -45,8 +46,8 @@ cli main(
   if kind == "firecracker" {
     argv = [firecracker, "--no-api", "--config-file", config]
   } else {
-    let target = qemu.host_qemu_target()?
-    let value = qemu.qemu_config(target)?
+    let target = vm.host_target()?
+    let value = vm.qemu_config(target)?
     let input = qemu.QemuAsterinasReference(
       kernel: fp"{kernel}",
       initramfs: fp"{initramfs}",

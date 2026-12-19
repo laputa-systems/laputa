@@ -124,6 +124,10 @@ proc serve(conn: Int, root: Path) [net, fs, process, io, error] {
 }
 
 proc main() [net, fs, process, io, error] {
+  if args.len() == 2 and args[0] == "-run-with" and args[1] == "help" {
+    print "  exit-with-parent=<bool (on/off)>"
+    return
+  }
   let socket_path = argument_after("-qmp")?.split(",")[0]
   let root = fp"{argument_after("-kernel")?}".parent.parent
   if fp"{root}/startup-exit".exists()? {
