@@ -12,7 +12,6 @@ use vmlib.vm
 export const guest_poweroff_timeout_seconds = 60
 const capture_request_prefix = "LAPUTA_PROOF_SCREENSHOT "
 const capture_name = rx"^[a-z]+(-[a-z]+)*$"
-const reference_poll_nanoseconds = 200000000
 
 ## Whether a disposable qualification guest has a virtio network device and
 ## which existing host TAP device it uses.
@@ -274,33 +273,21 @@ export proc qemu_run_asterinas_reference(
   let failures = [markers.failure, "LAPUTA_ASTERINAS_TEST_FAILED", "Kernel panic", "Uncaught panic"]
   let guest = vm.start(value.qemu, argv, console_log, qemu_log)?
   defer vm.stop(guest)
-  var deadline = time.monotonic()? + timeout_seconds * 1000000000
-  var completed = false
-  # vm.watch would take the QEMU status when it saw the exit, and the poweroff check needs it.
-  loop {
-    let output = vm.qemu_log_text(console_log, qemu_log)?
-    if reports_failure(output, failures) { fail "qualification guest reported failure" }
-    if markers.success in output and !completed {
-      completed = true
-      deadline = time.monotonic()? + poweroff_timeout_seconds * 1000000000
-    }
-    let left = deadline - time.monotonic()?
-    if left <= 0 {
-      if completed { fail "qualification guest did not power off after its completion marker" }
-      fail "qualification guest timed out"
-    }
-    match vm.wait_exit(guest, time.monotonic()? + (if left < reference_poll_nanoseconds { left } else { reference_poll_nanoseconds })) {
-      Ok(status) => {
-        let final = vm.qemu_log_text(console_log, qemu_log)?
-        if reports_failure(final, failures) { fail "qualification guest reported failure" }
-        guard markers.success in final else { fail "qualification guest exited before its completion marker" }
-        guard status.ok else { fail "qualification guest powered off with a failing QEMU status" }
-        return
-      }
-      Err(vm.VmError.Deadline {phase: _}) => {}
-      Err(problem) => return Err(problem)
-    }
+  let started = time.monotonic()?
+  let seen = match vm.watch(guest, markers.success, failures, started, started + timeout_seconds * 1000000000) {
+    Ok(ready) => ready
+    Err(vm.VmError.GuestFailed {marker: _}) => { fail "qualification guest reported failure" }
+    Err(vm.VmError.Deadline {phase: _}) => { fail "qualification guest timed out" }
+    Err(vm.VmError.Exited {phase: _, status: _}) => { fail "qualification guest exited before its completion marker" }
+    Err(problem) => { return Err(problem) }
   }
+  let status = seen.exited ?? (match vm.wait_exit(guest, time.monotonic()? + poweroff_timeout_seconds * 1000000000) {
+    Ok(done) => done
+    Err(vm.VmError.Deadline {phase: _}) => { fail "qualification guest did not power off after its completion marker" }
+    Err(problem) => { return Err(problem) }
+  })
+  if reports_failure(vm.qemu_log_text(console_log, qemu_log)?, failures) { fail "qualification guest reported failure" }
+  guard status.ok else { fail "qualification guest powered off with a failing QEMU status" }
 }
 
 pure qmp_mode(operation: QmpOperation) -> Str {
@@ -481,7 +468,7 @@ pure failure_markers(profile: types.SystemProfile) -> List[Str] {
 
 # Name the profile and its logs on a failed wait. Any other failure passes through.
 pure profile_watch(
-  result: Result[Int, Error],
+  result: Result[vm.Ready, Error],
   watching: Watching,
   profile: types.SystemProfile,
   outputs: build.ProfileOutputs,
@@ -505,7 +492,8 @@ pure profile_watch(
         if proving { f"QEMU exited before {name} proof; inspect {logs}" } else { f"QEMU exited before {name} was ready; inspect {logs}" },
       ),
     )
-    else => result
+    Err(problem) => Err(problem)
+    Ok(seen) => Ok(seen.elapsed_ms)
   }
 }
 
