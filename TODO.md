@@ -77,15 +77,6 @@ and its remaining limits.
 - **Effort:** M
 - **Design:** [Draft RFC](docs/rfc/LAP-112-signing-migration.md)
 
-### LAP-123 · P2 · Installer deploys a separately planned tarball, not the canonical generation
-
-- **Area:** Installer
-- **Where:** `installer/package_roots_host.xsh:10,136,141`, `seed/world.xsh:263-302`, `build-installer-image.xsh`, `installer/setup-laputa.xsh:364,454,493`, `system/container_build.xsh:229,274`, `system/image.xsh:57,223`
-- **Problem:** The installer and the profile build two different systems. The installer plans its roots against the mirror, deletes the generation receipt (`drop_generation_receipt`), packs the root as a gzip tar, extracts it at install time and writes hostname, fstab, passwd and interfaces afterwards. The profile composes a generation with `pm_generation.compose` and writes it as an ext4 image with its receipt. So the installed system is not the generation the profile proof qualified, and it has no receipt to roll back to. Measured on threadripper (busy host, 2026-12-19): `archive.create` of a 338 MB root takes 11.8 s and `mkfs.ext4.xsh -d` populate about 35 s, while writing a composed image to a GPT disk takes 0.3 s.
-- **Recommendation:** Make the profile build's composed `rootfs.ext4` and generation receipt the installer payload. `setup-laputa.xsh` writes that image to the root partition and grows it, and the configuration comes from the profile overlay. Delete the tar path, `drop_generation_receipt` and the parts of `write_target_config` the overlay covers. Overlap partitioning, ESP write and image write, hash the medium in the background before reboot, move non-essential setup to first boot, and print one `LAPUTA_INSTALL_PHASE {json}` line per phase. Growing ext4 needs `resize2fs`, which the retained e2fsprogs recipe does not package yet.
-- **Fix with:** delete
-- **Effort:** L
-
 ### LAP-124 · P2 · Installer ISO and profile disk cannot boot from UEFI firmware
 
 - **Area:** Installer
@@ -113,7 +104,6 @@ and its remaining limits.
 - **Recommendation:** Decide the installed state layout (a third GPT partition the generation's fstab mounts, created and formatted by setup-laputa) and attach it in the installed-disk proof, or have the installer build reject non-development profiles with a clear error until state is designed. Prove it with the maintained profile on x86_64.
 - **Fix with:** architect
 - **Effort:** M
-- **Blocked by:** LAP-123
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
