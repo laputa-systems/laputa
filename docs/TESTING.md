@@ -56,19 +56,38 @@ only git, make, Docker, `rg` and `jaq` (the workflow installs the owned `rg` and
 `jaq` from `.github/tools.lock.json`). It checks out the XSH commit
 `infra/asterinas/inputs.lock` pins, pulls that commit's published `xsh-test`
 image, builds the host tools and fetches the mirror's crates, then runs
-`make test` with `XSH_ROOT` set to that checkout. The host tools are built by
-`make ci-host-tools` only when the digest recorded beside them in
-`.out/host/<arch>/` (`xsh.inputs`, `laputa-mirror.inputs`) differs: the XSH
-snapshot's source tree, the Makefile and `seed/xsh_seed.xsh` build recipe, and
-the mirror's tracked files. A current stamp skips the image pull and the cargo
-builds, which are about twenty of the twenty-six minutes of a cold run. The
-workflow restores those files with `actions/cache` keyed by the XSH pin, the
-recipe files and `mirror/`; a changed XSH pin or Makefile costs one cold run per
-cache scope (the default branch, and each pull request before it merges). A warm
-run prints `host tools current for` and `mirror current for` and skips the pull
-and both builds; a cold run prints the builds, and its job must succeed for the
-cache to be saved. The KVM, QEMU, Firecracker
-and profile proofs stay in their own targets.
+`make test` with `XSH_ROOT` set to that checkout.
+
+The host tools are built by `make ci-host-tools` only when the digest recorded
+beside them in `.out/host/<arch>/` (`xsh.inputs`, `laputa-mirror.inputs`) differs:
+the XSH snapshot's source tree, the commands its build runs as `make -n` expands
+them (so an edit elsewhere in the Makefile does not count), and for the mirror its
+tracked files. A current stamp skips the image pull and the cargo builds, which are
+about twenty of the twenty-six minutes of a clean run. The workflow restores those
+files with `actions/cache` under the keys `make ci-pins` prints from the same
+digests. When the key misses (a new XSH pin, or a change to a build command), the
+job also restores the newest cargo target directory (`.out/xsh-target`, which
+links to a directory named by the XSH source tree) of any earlier key and moves it
+into the current one, so cargo reuses its compiled dependencies instead of
+starting from nothing. Measured on hosted runners: a clean run takes about 20
+minutes, a run whose caches hit about 3 minutes, a run that changes a build
+command about 6 minutes and one that moves the XSH pin to a neighbouring commit
+about 7 minutes; a job
+must succeed for either cache to be saved, and each pull request saves its own
+until it merges.
+
+`ci/changes.xsh` runs first and decides from the change whether any suite can
+notice it. `ci/skipped-paths.txt` lists the only paths that do not run the tests:
+markdown that no suite opens (`TODO.md`, `README.md`, `AGENTS.md`, `docs/*.md`
+and the xinit documents). A path it does not list runs the tests, so a new kind of
+file runs everything. A pull request is diffed against its merge base; a push to
+master only against the commit it replaced, when that commit is the push's parent
+and this workflow's push run on it passed. The job still runs and reports `test`
+when it skips the tests. Add a line to the table only after checking that no suite
+reads the file. The pinned launcher `ci/xsh-run` (a copy of XSH's
+`dev/bootstrap/xsh-run`) runs the script before any host tool exists.
+
+The KVM, QEMU, Firecracker and profile proofs stay in their own targets.
 
 `make test-components-integration` runs `make test` and the canonical Ghostty
 profile. The profile needs the infrastructure described in [QEMU](QEMU.md)
