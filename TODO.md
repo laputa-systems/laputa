@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 127
+Next: 128
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -12,6 +12,15 @@ parallel managers or frameworks. [XSH's queue](https://github.com/laputa-systems
 owns shared substrate changes; peer IDs below identify coordination, not authority
 to modify another checkout. Owning topic documents record qualified behavior
 and its remaining limits.
+
+### LAP-127 · P0 · Laputa's one CI job takes 27 minutes at p90
+
+- **Area:** CI
+- **Where:** .github/workflows/ci.yml:19 (`test`, `make test-ci`, timeout 120); Makefile `test-ci`; laputa-systems/stuff STUF-225; fleet/ci snapshot 2026-12-12..19
+- **Problem:** Owner priority 2026-12-18: CI optimization is P0, with a fleet target of about 8 minutes at p90 for the bottleneck job and about 90 s of warm serial setup per shard. In the 2026-12-12..19 snapshot Laputa's only CI job, `ci / test`, took 1,603 s at p90 (584 runner-minutes in seven days), so every push and pull request waits about 27 minutes for its one verdict.
+- **Recommendation:** Measure where `make test-ci` spends its time with usr ci-campaign, cut warm setup first (pinned tool and store restore), then split the suites across parallel jobs balanced by recorded duration, with a check that every suite runs exactly once and an always() aggregator under the existing check name. Keep every check that runs today.
+- **Fix with:** optimize-ci
+- **Effort:** M
 
 ### LAP-91 · P2 · musl regcomp overflows the C stack on long literal patterns
 
