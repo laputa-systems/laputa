@@ -644,3 +644,4 @@ and after each measurement. No stale performance threshold was identified in
 these harnesses; missing budgets are gaps rather than passes. The highest risks
 are missing representative end-to-end comparisons and accepted anchors, followed
 by weak gluon oracles.
+
