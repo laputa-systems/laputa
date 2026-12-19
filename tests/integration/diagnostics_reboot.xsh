@@ -25,6 +25,7 @@ use system.activation
 use system.build
 use system.qemu
 use system.types as types
+use vmlib.vm
 use profiles.qemu-maintained as maintained
 
 proc receipt(id: Str) -> activation.GenerationReceipt {
@@ -45,8 +46,8 @@ proc main(operation: Str, state_text: Str, outputs_text: Str, image_text: Str) [
     activation.activation_stage(state, receipt("b"))?
     print "acknowledged"
   } else if operation == "argv" {
-    let target = qemu.host_qemu_target()?
-    let config = qemu.qemu_config(target)?
+    let target = vm.host_target()?
+    let config = vm.qemu_config(target)?
     let argv = qemu.boot_command_argv(config, maintained.profile, outputs, types.Test, state)?
     print json.encode({argv})?
   } else if operation == "status" {

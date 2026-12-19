@@ -7,6 +7,7 @@ use system.build
 use system.launcher
 use system.qemu
 use system.types
+use vmlib.vm
 use profiles.qemu-maintained as maintained
 
 proc receipt(id: Str) -> activation.GenerationReceipt {
@@ -33,16 +34,16 @@ proc main(operation: Str, directory: Str = "") {
     activation.activation_stage(state, receipt("b"))
     print "acknowledged"
   } else if operation == "argv" {
-    let target = qemu.host_qemu_target()?
-    let config = qemu.qemu_config(target)?
+    let target = vm.host_target()?
+    let config = vm.qemu_config(target)?
     let profile = maintained.profile
     let outputs = build.outputs(p"target/laputa/qemu-maintained")
     let argv = qemu.boot_command_argv(config, profile, outputs, types.Test, state)?
     let encoded = json.encode({argv})?
     print $encoded
   } else if operation == "argv-plain" {
-    let target = qemu.host_qemu_target()?
-    let config = qemu.qemu_config(target)?
+    let target = vm.host_target()?
+    let config = vm.qemu_config(target)?
     let profile = maintained.profile
     let outputs = build.outputs(p"target/laputa/qemu-maintained")
     let argv = qemu.boot_command_argv(config, profile, outputs, types.Test, null)?

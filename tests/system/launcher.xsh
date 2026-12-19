@@ -5,6 +5,7 @@ use system.build
 use system.launcher
 use system.qemu
 use system.types
+use vmlib.vm
 
 proc sha256_text(text: Str) -> Str {
   bytes.from_text(text).sha256().hex()
@@ -113,8 +114,8 @@ test test_missing_maintained_state_does_not_consume_an_attempt [fs, time, error]
   install_a(state)
   stage_b(state)
   let before = record_text(state)?
-  let target = qemu.qemu_target("Linux", "x86_64")?
-  let config = qemu.QemuConfig(qemu: fp"{target.qemu_name}", target:)
+  let target = vm.qemu_target("Linux", "x86_64")?
+  let config = vm.QemuConfig(qemu: fp"{target.qemu_name}", target:)
   let outputs = build.outputs(root)
   match qemu.boot_command_argv(config, maintained.profile, outputs, types.Test, state) {
     Ok(_) => assert false
@@ -280,8 +281,8 @@ test test_qemu_boot_command_names_one_selection_in_each_mode [fs, time, error] {
   install_a(state)
   stage_b(state)
   fp"{root}/state.ext4".write("state", mode: 0o600)
-  let target = qemu.qemu_target("Linux", "x86_64")?
-  let config = qemu.QemuConfig(qemu: fp"{target.qemu_name}", target:)
+  let target = vm.qemu_target("Linux", "x86_64")?
+  let config = vm.QemuConfig(qemu: fp"{target.qemu_name}", target:)
   let outputs = build.outputs(root)
   var serial = 0
   for mode in [types.Test, types.Interactive] {
@@ -300,8 +301,8 @@ test test_qemu_boot_command_selects_pending_generation [fs, time, error] { |ctx|
   install_a(state)
   stage_b(state)
   fp"{state}/images/a".remove()
-  let target = qemu.qemu_target("Linux", "x86_64")?
-  let config = qemu.QemuConfig(qemu: fp"{target.qemu_name}", target:)
+  let target = vm.qemu_target("Linux", "x86_64")?
+  let config = vm.QemuConfig(qemu: fp"{target.qemu_name}", target:)
   let profile = types.SystemProfile(
     name: "qemu-tinyland-ghostty", package_roots: ["baselayout"], kernel_package: "linux", kernel_path: p"boot/vmlinuz",
     qemu_smp: 2, qemu_memory: "1536M", qemu_width: 1280, qemu_height: 800,
@@ -324,8 +325,8 @@ test test_qemu_boot_command_names_the_failed_generation [fs, time, error] { |ctx
   stage_b(state)
   let _ = launcher.launcher_select(state)?
   let _ = launcher.launcher_select(state)?
-  let target = qemu.qemu_target("Linux", "x86_64")?
-  let config = qemu.QemuConfig(qemu: fp"{target.qemu_name}", target:)
+  let target = vm.qemu_target("Linux", "x86_64")?
+  let config = vm.QemuConfig(qemu: fp"{target.qemu_name}", target:)
   let profile = types.SystemProfile(
     name: "qemu-tinyland-ghostty", package_roots: ["baselayout"], kernel_package: "linux", kernel_path: p"boot/vmlinuz",
     qemu_smp: 2, qemu_memory: "1536M", qemu_width: 1280, qemu_height: 800,

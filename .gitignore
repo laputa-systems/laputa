@@ -1,5 +1,6 @@
 # Derived state and fetched inputs.
 .out/
+vmlib/
 .work/
 .cache/
 target/

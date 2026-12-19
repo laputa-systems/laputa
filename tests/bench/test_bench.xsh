@@ -3,6 +3,7 @@ use profiles.qemu-tinyland-ghostty as tinyland
 use system.build
 use system.qemu
 use system.types
+use vmlib.vm
 
 test test_bench_selection [error] {
   let all = registry.workloads("xsht")
@@ -37,8 +38,8 @@ test test_bench_measurement_contracts [process, error] {
 test test_profile_argv_matches_proof_builder [fs, process, env, error] { |ctx|
   let root = test.temp_dir(ctx, name: "profile-argv")?
   let image = fp"{root}/profile image"
-  let target = qemu.host_qemu_target()?
-  let config = qemu.qemu_config(target)?
+  let target = vm.host_target()?
+  let config = vm.qemu_config(target)?
   let outputs = build.outputs(p".")
   let selected = {...outputs, disk: fp"{image}/disk.img", kernel: fp"{image}/vmlinuz", qmp_socket: p"qmp.sock"}
   let expected = qemu.qemu_command_argv(config, tinyland.profile, selected, types.Test)

@@ -9,9 +9,10 @@ it does not assemble a filesystem from a handwritten package list.
 
 The profile CLI runs natively on the host, builds the image in Docker for the
 host's architecture, and boots it with hardware acceleration: HVF on macOS
-aarch64, KVM on Linux aarch64 and x86_64. `qemu_target` in `system/qemu.xsh`
-owns the machine, console, block device, and display per host; the profile
-holds only system intent. On x86_64 `-vga none` makes the virtio GPU the only
+aarch64, KVM on Linux aarch64 and x86_64. `qemu_target` in Buildlib's `vm.xsh`
+(installed at `vmlib/vm.xsh` from `ci/vm-module.lock`) owns the machine, serial device
+and block device per host, and `system/qemu.xsh` the display and the kernel console words
+built from them; the profile holds only system intent. On x86_64 `-vga none` makes the virtio GPU the only
 display, so QMP's screendump captures the compositor and not q35's VGA text
 console.
 
@@ -117,7 +118,7 @@ requests. Input injection is a separate one-shot operation and cannot be passed
 to the retry path. The profile's `proof.input_mode` selects the keys:
 `ProofPlain` types a lowercase line, and `ProofModifiers` drives Caps Lock,
 Shift, and a bare modifier press and expects `LAPUTA!` from the reader. If an input event loses its response, the supervisor reports an indeterminate
-outcome and does not retry. Both supported host platforms use `system/qmp.xsh`
+outcome and does not retry. Both supported host platforms use `vm.xsh`'s QMP client
 over `unix.connect_stream`; QMP control requires no Python process.
 The `laputa plan` profile digest includes this mode, so profile plan identities
 change when the selected host input behavior changes.
@@ -138,7 +139,9 @@ Readiness and screenshot retry up to 20 times with 250 ms between attempts.
 The supervisor owns the 180 s proof timeout, TERM/KILL escalation, final
 console-marker scan, and screenshot check. QMP attempts and retry delays share
 the proof deadline. The supervisor reports an early
-QEMU exit as an error. The profile overlay digest is bound into the generated
+QEMU exit as an error. `vm.start` appends `-run-with exit-with-parent=on` to every
+launch, so QEMU ends with its supervisor even when KILL takes the supervisor, and it refuses
+a QEMU whose `-run-with help` lacks that option; a fake QEMU in a test answers the probe. The profile overlay digest is bound into the generated
 image so a guest proof cannot validate a different root generation.
 
 Run `$XSHT test tests/system/qemu.xsh` for typed dispatch and supervisor
@@ -250,8 +253,8 @@ The native supervisor covers readiness, input, VT switches, screenshots and
 pause/resume. Frames are limited to 1 MiB; replies match request IDs and events
 are skipped while awaiting replies. The peer cases in
 `tests/system/qmp_client.xsh` and the supervisor cases in `tests/system/qemu.xsh`
-cover these contracts. `QemuConfig` contains only the QEMU executable and
-target; `qemu_config(target)` does not discover a Python helper.
+cover these contracts. `vm.QemuConfig` contains only the QEMU executable and
+target; `vm.qemu_config(target)` does not discover a Python helper.
 
 | Boundary | Native implementation |
 |---|---|

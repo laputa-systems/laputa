@@ -6,6 +6,7 @@ use system.build as system_build
 use system.profile as system_profile
 use system.qemu
 use system.types
+use vmlib.vm
 
 error InstallerQemuTestError = Failed(kind: Str, message: Str)
 
@@ -193,7 +194,7 @@ pure installer_kernel_args(kernel_boot: qemu.QemuKernelBoot, arch: Str, installe
 
 pure qemu_installer_args(
   arch: Str,
-  target: qemu.QemuTarget,
+  target: vm.QemuTarget,
   qemu_name: Str,
   kernel_boot: qemu.QemuKernelBoot,
   installer_kernel: Path,
@@ -364,13 +365,13 @@ proc main(...argv: List[Str]) [fs, process, env, time, error] {
     host.installer_env_value("QEMU_SYSTEM_AARCH64", "qemu-system-aarch64")
   }
 
-  let host_target = qemu.host_qemu_target()?
+  let host_target = vm.host_target()?
   guard arch == host_target.arch else {
     return Err(InstallerQemuTestError.Failed(kind: "arch", message: f"installer guest {arch} does not match host {host_target.arch}"))
   }
   let qemu_path = command_path(qemu_name)?
-  let qemu_config = {...qemu.qemu_config(host_target)?, qemu: qemu_path}
-  let kernel_boot = if arch == "x86_64" { qemu.Firmware(qemu.qemu_firmware(qemu_config)?) } else { qemu.DirectKernel }
+  let qemu_config = {...vm.qemu_config(host_target)?, qemu: qemu_path}
+  let kernel_boot = if arch == "x86_64" { qemu.Firmware(vm.firmware(qemu_config)?) } else { qemu.DirectKernel }
   let kill = command_path("kill")?
   let tail = command_path("tail")?
   let xsh = host.installer_env_path("XSH_HOST", process.which("xsh")?)?

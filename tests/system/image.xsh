@@ -2,6 +2,7 @@
 use system.image
 use system.qemu
 use system.types
+use vmlib.vm
 
 test test_rootfs_size_has_expected_margin_rounding_and_floor [error] {
   assert image.rootfs_size_bytes(0) == 256MiB
@@ -68,7 +69,7 @@ test test_kernel_manifest_path_is_relative_existing_and_nonempty [fs, error] { |
 
 test test_gpt_partuuid_matches_the_qemu_kernel_command_line [error] {
   assert f"root=PARTUUID={image.image_root_partuuid()}" in qemu.kernel_cmdline(
-    qemu.qemu_target("Linux", "x86_64")?,
+    vm.qemu_target("Linux", "x86_64")?,
     types.Test,
     {cmdline_flag: "IMAGE_PROOF", ready_marker: "", success_marker: "", failure_marker: "", input_mode: types.ProofPlain},
   )

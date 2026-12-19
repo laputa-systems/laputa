@@ -1,8 +1,8 @@
 ##! Host harness shared by the maintained-guest QEMU drills: one unprivileged
 ##! user and network namespace, a tap per guest, the virtio-serial control agent,
 ##! QMP, state-disk staging, and the scripted DHCP and DNS server.
-use system.qmp
 use system.timers
+use vmlib.vm
 
 ## The MAC address given to the guest's virtio-net device.
 export const GUEST_MAC = "02:00:00:00:00:01"
@@ -325,14 +325,14 @@ export proc delete_tap(name: Str) [process, env, error] {
 
 ## Run one QMP command.
 export proc qmp_execute(socket: Path, execute: Str, arguments: Any = {}) [net, process, time, error] {
-  qmp.qmp_run(socket, [.QmpExecute(execute, json.encode(arguments)?, qmp.QmpMutation)], 10000)
+  vm.qmp_run(socket, [.QmpExecute(execute, json.encode(arguments)?, vm.QmpMutation)], 10000)
 }
 
 ## Wait until the guest's QMP socket completes a handshake.
 export proc qmp_connect(socket: Path) [net, process, time, error] {
   let deadline = deadline_after(10)?
   loop {
-    let attempt = qmp.qmp_run(socket, [], 10000)
+    let attempt = vm.qmp_run(socket, [], 10000)
     match attempt {
       Ok(_) => break
       Err(problem) => {

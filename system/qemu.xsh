@@ -4,33 +4,14 @@ use system.efi
 use system.image
 use system.launcher
 use system.proof
-use system.qmp
 use system.text_pixels
 use system.types
+use vmlib.vm
 
 ## Seconds a qualification guest has to power off after it prints its completion marker.
 export const guest_poweroff_timeout_seconds = 60
 const capture_request_prefix = "LAPUTA_PROOF_SCREENSHOT "
 const capture_name = rx"^[a-z]+(-[a-z]+)*$"
-
-## The host half of a QEMU invocation, which the profile does not choose: the
-## guest machine with its hardware accelerator and board options, the CPU
-## model, the serial console arguments, the root disk transport, and the
-## interactive displays for 2D and virgl guests.
-export type QemuTarget = {
-  arch: Str,
-  qemu_name: Str,
-  machine: Str,
-  machine_args: List[Str],
-  cpu: Str,
-  console: Str,
-  block_device: Str,
-  interactive_display: List[Str],
-  gl_interactive_display: List[Str],
-}
-
-## The host executable and target used by a QEMU invocation.
-export type QemuConfig = {qemu: Path, target: QemuTarget}
 
 ## Whether a disposable qualification guest has a virtio network device and
 ## which existing host TAP device it uses.
@@ -49,7 +30,7 @@ export enum QemuReferenceDataDisk { NoDataDisk, DataDisk(Path) }
 export type QemuAsterinasReference = {kernel: Path, initramfs: Path, disk: Path, memory_mib: Int, data_disk: QemuReferenceDataDisk, network: QemuReferenceNetwork, control: QemuReferenceControl}
 
 ## Construct the headless qualification guest without host networking.
-export pure qemu_asterinas_reference_argv(value: QemuConfig, input: QemuAsterinasReference) -> Result[List[Str], Error] {
+export pure qemu_asterinas_reference_argv(value: vm.QemuConfig, input: QemuAsterinasReference) -> Result[List[Str], Error] {
   let target = value.target
   guard target.arch == "x86_64" and target.machine == "q35,accel=kvm" and (input.memory_mib == 1024 or input.memory_mib == 4096) else {
     return Err(types.LaputaError.Profile("qualification guest requires Linux x86_64 KVM and 1024 or 4096 MiB"))
@@ -95,121 +76,49 @@ enum QmpOperation { QmpReady, QmpInput, QmpInputModified, QmpScreenshot(Path) }
 enum QmpRetryOperation { QmpRetryReady, QmpRetryScreenshot(Path) }
 error QmpFailure = OutcomeIndeterminate(operation: QmpOperation)
 
-## The QEMU target for a host: the guest is the host's architecture, so the
-## image runs under HVF on macOS and KVM on Linux.
-export pure qemu_target(os: Str, arch: Str) -> Result[QemuTarget, Error] {
-  let arm_console = "earlycon=pl011,mmio,0x09000000 keep_bootcon console=ttyAMA0"
-
-  if os == "Darwin" and arch == "aarch64" {
-    return {
-      arch,
-      qemu_name: "qemu-system-aarch64",
-      machine: "virt,accel=hvf,highmem=on",
-      machine_args: [],
-      cpu: "host",
-      console: arm_console,
-      block_device: "virtio-blk-device",
-      interactive_display: ["-display", "cocoa,zoom-to-fit=on,show-cursor=on"],
-      gl_interactive_display: ["-display", "cocoa,zoom-to-fit=on,show-cursor=on"],
-    }
-  }
-
-  if os == "Linux" and arch == "aarch64" {
-    return {
-      arch,
-      qemu_name: "qemu-system-aarch64",
-      machine: "virt,accel=kvm",
-      machine_args: [],
-      cpu: "host",
-      console: arm_console,
-      block_device: "virtio-blk-device",
-      interactive_display: [],
-      gl_interactive_display: ["-display", "gtk,gl=on"],
-    }
-  }
-
-  if os == "Linux" and arch == "x86_64" {
-    return {
-      arch,
-      qemu_name: "qemu-system-x86_64",
-      machine: "q35,accel=kvm",
-      machine_args: ["-vga", "none"],
-      cpu: "host",
-      console: "earlyprintk=serial console=ttyS0",
-      block_device: "virtio-blk-pci",
-      interactive_display: [],
-      gl_interactive_display: ["-display", "gtk,gl=on"],
-    }
-  }
-
-  Err(
-    types.LaputaError.Profile(
-      f"no QEMU target for {os} {arch}; profiles run natively on macOS aarch64 or Linux aarch64/x86_64",
-    ),
-  )
-}
-
-## The running host's QEMU target.
-export proc host_qemu_target() [env, error] -> Result[QemuTarget, Error] {
-  let os = system.uname()?
-  let arch = match os.machine {
-    "arm64" | "aarch64" => "aarch64",
-    "amd64" | "x86_64" => "x86_64",
-    other => other,
-  }
-
-  qemu_target(os.sysname, arch)?
-}
-
 ## Return the stable root PARTUUID written by Laputa's GPT image module.
 export pure root_partuuid() -> Str {
   image.image_root_partuuid()
 }
 
+# The kernel words that put the console on the target's serial device. An aarch64 guest also needs its PL011 early console.
+pure kernel_console_words(target: vm.QemuTarget) -> Str {
+  if target.arch == "aarch64" {
+    f"earlycon=pl011,mmio,0x09000000 keep_bootcon console={target.console}"
+  } else {
+    f"earlyprintk=serial console={target.console}"
+  }
+}
+
+# The display an interactive guest shows on: Cocoa under the macOS accelerator, otherwise GTK with GL for a GL guest and none for a 2D guest.
+pure interactive_display(target: vm.QemuTarget, gl: Bool) -> List[Str] {
+  if "accel=hvf" in target.machine {
+    ["-display", "cocoa,zoom-to-fit=on,show-cursor=on"]
+  } else if gl {
+    ["-display", "gtk,gl=on"]
+  } else {
+    []
+  }
+}
+
 ## Build the serial-console kernel command line for a host target and profile mode.
-export pure kernel_cmdline(target: QemuTarget, mode: types.QemuMode, proof: types.ProofMarkers) -> Str {
-  let base = f"{target.console} ignore_loglevel devtmpfs.mount=1 root=PARTUUID={root_partuuid()} rootfstype=ext4 rootwait rootdelay=2 rw init=/init loglevel=8 XSH_LINUX_REAL=1 XSH_UNIX_REAL=1"
+export pure kernel_cmdline(target: vm.QemuTarget, mode: types.QemuMode, proof: types.ProofMarkers) -> Str {
+  let base = f"{kernel_console_words(target)} ignore_loglevel devtmpfs.mount=1 root=PARTUUID={root_partuuid()} rootfstype=ext4 rootwait rootdelay=2 rw init=/init loglevel=8 XSH_LINUX_REAL=1 XSH_UNIX_REAL=1"
 
   return f"{base} {proof.cmdline_flag}=1" when mode == .Test
 
   base
 }
 
-## The UEFI firmware QEMU installs beside its binary: the read-only code flash and the variable-store template.
-export type QemuFirmware = {code: Path, vars: Path}
-
 ## How the guest kernel starts: QEMU injects it with -kernel and -append, or UEFI firmware boots the disk's ESP and the EFI stub there reads the extra kernel words from an SMBIOS OEM string.
-export enum QemuKernelBoot { DirectKernel, Firmware(QemuFirmware) }
-
-## Resolve the firmware QEMU ships under share/qemu beside the bin directory that holds the QEMU binary. Only x86-64 has an EFI stub to boot.
-export proc qemu_firmware(value: QemuConfig) [fs, error] -> Result[QemuFirmware, Error] {
-  guard value.target.arch == "x86_64" else {
-    return Err(types.LaputaError.Profile(f"firmware boot is not supported on {value.target.arch}"))
-  }
-
-  let share = fp"{value.qemu.parent.parent}/share/qemu"
-  let firmware = QemuFirmware(code: fp"{share}/edk2-x86_64-code.fd", vars: fp"{share}/edk2-i386-vars.fd")
-
-  for image in [firmware.code, firmware.vars] {
-    guard image.exists() and image.is_file() else {
-      return Err(types.LaputaError.Profile(f"QEMU UEFI firmware is missing: {image}"))
-    }
-  }
-
-  firmware
-}
-
-# QEMU option values escape a literal comma by doubling it.
-pure qemu_option_value(text: Str) -> Str {
-  text.replace(",", with: ",,")
-}
+export enum QemuKernelBoot { DirectKernel, Firmware(vm.Firmware) }
 
 ## The firmware flash drives and the SMBIOS OEM string that carries WORDS to the EFI stub. The variable store opens with snapshot=on, so the template stays unwritten.
-export pure qemu_firmware_argv(firmware: QemuFirmware, words: Str) -> List[Str] {
+export pure qemu_firmware_argv(firmware: vm.Firmware, words: Str) -> List[Str] {
   [
-    "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={qemu_option_value(firmware.code.display())}",
-    "-drive", f"if=pflash,format=raw,unit=1,snapshot=on,file={qemu_option_value(firmware.vars.display())}",
-    "-smbios", f"type=11,value={efi.efi_cmdline_extra_prefix}{qemu_option_value(words)}",
+    "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={vm.qemu_option_value(firmware.code.display())}",
+    "-drive", f"if=pflash,format=raw,unit=1,snapshot=on,file={vm.qemu_option_value(firmware.vars.display())}",
+    "-smbios", f"type=11,value={efi.efi_cmdline_extra_prefix}{vm.qemu_option_value(words)}",
   ]
 }
 
@@ -235,17 +144,10 @@ export pure append_kernel_words(argv: List[Str], words: Str) -> List[Str] {
 
     if appended[index] == "-smbios" and appended[index + 1].starts_with(firmware_value) {
       let separator = if appended[index + 1] == firmware_value { "" } else { " " }
-      appended[index + 1] += f"{separator}{qemu_option_value(words)}"
+      appended[index + 1] += f"{separator}{vm.qemu_option_value(words)}"
     }
   }
   appended
-}
-
-## Resolve only the documented host-side QEMU configuration surface.
-export proc qemu_config(target: QemuTarget) [process, env, error] -> Result[QemuConfig, Error] {
-  let raw_qemu = (env.get(f"QEMU_SYSTEM_{target.arch.upper()}") ?? "").trim()
-  let qemu = if raw_qemu == "" { process.which(target.qemu_name)? } else { fp"{raw_qemu}" }
-  {qemu, target}
 }
 
 # A virgl profile gets a 2D scanout device first so card0 stays host-readable:
@@ -269,7 +171,7 @@ pure gpu_args(profile: types.SystemProfile) -> List[Str] {
 
 ## Construct an exact QEMU argv without a shell command boundary.
 export pure qemu_command_argv(
-  value: QemuConfig,
+  value: vm.QemuConfig,
   profile: types.SystemProfile,
   outputs: build.ProfileOutputs,
   mode: types.QemuMode,
@@ -277,9 +179,9 @@ export pure qemu_command_argv(
 ) -> List[Str] {
   let target = value.target
   let display: List[Str] = match profile.qemu_gpu {
-    types.Virtio2d => if mode == .Test { ["-display", "none"] } else { target.interactive_display }
-    types.Virgl => if mode == .Test { ["-display", "egl-headless"] } else { target.gl_interactive_display }
-    types.Venus(_) => if mode == .Test { ["-display", "egl-headless"] } else { target.gl_interactive_display }
+    types.Virtio2d => if mode == .Test { ["-display", "none"] } else { interactive_display(target, false) }
+    types.Virgl => if mode == .Test { ["-display", "egl-headless"] } else { interactive_display(target, true) }
+    types.Venus(_) => if mode == .Test { ["-display", "egl-headless"] } else { interactive_display(target, true) }
   }
   let kernel_args = match kernel_boot {
     DirectKernel => ["-kernel", outputs.kernel.display(), "-append", kernel_cmdline(target, mode, profile.proof)]
@@ -333,7 +235,7 @@ export pure qemu_command_argv(
 export enum QemuSelfHostingOutput { BuildOutput, InspectOutput }
 
 ## Attach declared inputs and an output disk with explicit build or inspection authority.
-export pure qemu_self_hosting_disks_argv(target: QemuTarget, inputs: Path, output: Path, output_access: QemuSelfHostingOutput = BuildOutput) -> List[Str] {
+export pure qemu_self_hosting_disks_argv(target: vm.QemuTarget, inputs: Path, output: Path, output_access: QemuSelfHostingOutput = BuildOutput) -> List[Str] {
   let access = if output_access == InspectOutput { ",readonly=on" } else { "" }
   [
     "-drive", f"if=none,id=inputs,format=raw,file={inputs},readonly=on",
@@ -343,13 +245,9 @@ export pure qemu_self_hosting_disks_argv(target: QemuTarget, inputs: Path, outpu
   ]
 }
 
-proc qemu_stop(launched: ProcessHandle) [process, error] {
-  launched.cancel(signal: "TERM", kill_after: 5s)
-}
-
-proc qemu_process_live(pid: Int) -> Result[Bool] {
-  for entry in process.list()? |> where .pid == pid {
-    return entry.status != "Z"
+pure reports_failure(output: Str, failures: List[Str]) -> Bool {
+  for marker in failures {
+    return true when marker in output
   }
 
   false
@@ -357,7 +255,7 @@ proc qemu_process_live(pid: Int) -> Result[Bool] {
 
 ## Run the disposable qualification guest until it powers off after its completion marker, or the deadline.
 export proc qemu_run_asterinas_reference(
-  value: QemuConfig,
+  value: vm.QemuConfig,
   input: QemuAsterinasReference,
   console_log: Path,
   qemu_log: Path,
@@ -372,33 +270,23 @@ export proc qemu_run_asterinas_reference(
     Laputa => {success: "LAPUTA_ASTERINAS_TEST_OK", failure: "LAPUTA_ASTERINAS_TEST_FAILED"},
     NativeXsh => {success: "XSH_NATIVE_RESULT pass", failure: "XSH_NATIVE_RESULT fail"},
   }
-  console_log.remove()
-  qemu_log.remove()
-  let launched = spawn process.command_argv(value.qemu, argv, stdout: console_log, stderr: qemu_log)?
-  defer qemu_stop(launched)
-  var deadline = time.monotonic()? + timeout_seconds * 1000000000
-  var completed = false
-  while qemu_process_live(launched.pid) {
-    let output = qemu_log_text(console_log, qemu_log)?
-    if markers.failure in output or "LAPUTA_ASTERINAS_TEST_FAILED" in output or "Kernel panic" in output or "Uncaught panic" in output {
-      fail "qualification guest reported failure"
-    }
-    if markers.success in output and !completed {
-      completed = true
-      deadline = time.monotonic()? + poweroff_timeout_seconds * 1000000000
-    }
-    if time.monotonic()? >= deadline {
-      if completed { fail "qualification guest did not power off after its completion marker" }
-      fail "qualification guest timed out"
-    }
-    time.sleep(200ms)
+  let failures = [markers.failure, "LAPUTA_ASTERINAS_TEST_FAILED", "Kernel panic", "Uncaught panic"]
+  let guest = vm.start(value.qemu, argv, console_log, qemu_log)?
+  defer vm.stop(guest)
+  let started = time.monotonic()?
+  let seen = match vm.watch(guest, markers.success, failures, started, started + timeout_seconds * 1000000000) {
+    Ok(ready) => ready
+    Err(vm.VmError.GuestFailed {marker: _}) => { fail "qualification guest reported failure" }
+    Err(vm.VmError.Deadline {phase: _}) => { fail "qualification guest timed out" }
+    Err(vm.VmError.Exited {phase: _, status: _}) => { fail "qualification guest exited before its completion marker" }
+    Err(problem) => { return Err(problem) }
   }
-  let status = wait launched?
-  let output = qemu_log_text(console_log, qemu_log)?
-  if markers.failure in output or "LAPUTA_ASTERINAS_TEST_FAILED" in output or "Kernel panic" in output or "Uncaught panic" in output {
-    fail "qualification guest reported failure"
-  }
-  guard markers.success in output else { fail "qualification guest exited before its completion marker" }
+  let status = seen.exited ?? (match vm.wait_exit(guest, time.monotonic()? + poweroff_timeout_seconds * 1000000000) {
+    Ok(done) => done
+    Err(vm.VmError.Deadline {phase: _}) => { fail "qualification guest did not power off after its completion marker" }
+    Err(problem) => { return Err(problem) }
+  })
+  if reports_failure(vm.qemu_log_text(console_log, qemu_log)?, failures) { fail "qualification guest reported failure" }
   guard status.ok else { fail "qualification guest powered off with a failing QEMU status" }
 }
 
@@ -418,26 +306,14 @@ pure qmp_retry_operation(operation: QmpRetryOperation) -> QmpOperation {
   }
 }
 
-type QemuQmpKey = {type: Str, data: Str}
-type QemuQmpKeyData = {key: QemuQmpKey, down: Bool}
-type QemuQmpKeyEvent = {type: Str, data: QemuQmpKeyData}
-
-proc qmp_key_step(keys: List[Str], down: Bool) -> Result[qmp.QmpStep, Error] {
-  let events: List[QemuQmpKeyEvent] = [
-    {type: "key", data: {key: {type: "qcode", data: key}, down}}
-    for key in keys
-  ]
-  Ok(.QmpExecute("input-send-event", json.encode({events})?, qmp.QmpMutation))
-}
-
-proc qmp_steps(operation: QmpOperation) -> Result[List[qmp.QmpStep], Error] {
+proc qmp_steps(operation: QmpOperation) -> Result[List[vm.QmpStep], Error] {
   match operation {
     QmpReady => Ok([]),
-    QmpScreenshot(output) => Ok([.QmpExecute("screendump", json.encode({filename: output.display()})?, qmp.QmpReadOnly)]),
+    QmpScreenshot(output) => Ok([.QmpExecute("screendump", json.encode({filename: output.display()})?, vm.QmpReadOnly)]),
     QmpInput => {
-      let steps: List[qmp.QmpStep] = collect {
+      let steps: List[vm.QmpStep] = collect {
         for key in ["l", "a", "p", "u", "t", "a", "ret"] {
-          yield @[qmp_key_step([key], true)?, .QmpDelay(40), qmp_key_step([key], false)?, .QmpDelay(40)]
+          yield @[vm.key_step([key], true)?, .QmpDelay(40), vm.key_step([key], false)?, .QmpDelay(40)]
         }
 
         for pair in [
@@ -446,15 +322,15 @@ proc qmp_steps(operation: QmpOperation) -> Result[List[qmp.QmpStep], Error] {
           {key: "d", down: false},
           {key: "ctrl", down: false},
         ] {
-          yield qmp_key_step([pair.key], pair.down)?
+          yield vm.key_step([pair.key], pair.down)?
         }
       }
       Ok(steps)
     },
     QmpInputModified => {
-      let steps: List[qmp.QmpStep] = collect {
+      let steps: List[vm.QmpStep] = collect {
         for key in ["caps_lock", "l", "a", "p", "u", "t", "a", "caps_lock"] {
-          yield @[qmp_key_step([key], true)?, .QmpDelay(40), qmp_key_step([key], false)?, .QmpDelay(40)]
+          yield @[vm.key_step([key], true)?, .QmpDelay(40), vm.key_step([key], false)?, .QmpDelay(40)]
         }
 
         for pair in [
@@ -463,14 +339,14 @@ proc qmp_steps(operation: QmpOperation) -> Result[List[qmp.QmpStep], Error] {
           {key: "1", down: false},
           {key: "shift", down: false},
         ] {
-          yield @[qmp_key_step([pair.key], pair.down)?, .QmpDelay(40)]
+          yield @[vm.key_step([pair.key], pair.down)?, .QmpDelay(40)]
         }
 
         for pair in [{key: "shift", down: true}, {key: "shift", down: false}] {
-          yield @[qmp_key_step([pair.key], pair.down)?, .QmpDelay(40)]
+          yield @[vm.key_step([pair.key], pair.down)?, .QmpDelay(40)]
         }
 
-        yield @[qmp_key_step(["ret"], true)?, .QmpDelay(40), qmp_key_step(["ret"], false)?]
+        yield @[vm.key_step(["ret"], true)?, .QmpDelay(40), vm.key_step(["ret"], false)?]
       }
       Ok(steps)
     },
@@ -481,20 +357,11 @@ proc qemu_qmp(operation: QmpOperation, socket: Path, deadline: Int) {
   let now = time.monotonic()?
   return Err(types.LaputaError.Docker("QMP proof deadline expired")) when now >= deadline
   let limit = if deadline < now + 60000000000 { deadline } else { now + 60000000000 }
-  match qmp.qmp_run_until(socket, qmp_steps(operation)?, limit) {
+  match vm.qmp_run_until(socket, qmp_steps(operation)?, limit) {
     Ok(_) => Ok(),
-    Err(qmp.QmpError.Indeterminate {operation: _}) => Err(QmpFailure.OutcomeIndeterminate(operation)),
+    Err(vm.QmpError.Indeterminate {operation: _}) => Err(QmpFailure.OutcomeIndeterminate(operation)),
     Err(problem) => Err(problem),
   }
-}
-
-## Pause or resume a disposable guest without retrying an unknown outcome.
-export enum QemuControl { QemuStop, QemuContinue }
-
-## Send one pause or resume command over the native Unix stream.
-export proc qemu_control(socket: Path, control: QemuControl) [net, process, time, error] -> Result[Unit, Error] {
-  let command = match control { QemuStop => "stop", QemuContinue => "cont" }
-  qmp.qmp_run(socket, [.QmpExecute(command, "{}", qmp.QmpMutation)], 5000)
 }
 
 proc qemu_qmp_retry(operation: QmpRetryOperation, socket: Path, deadline: Int) {
@@ -515,20 +382,6 @@ proc qemu_qmp_retry(operation: QmpRetryOperation, socket: Path, deadline: Int) {
   }
 
   return Err(types.LaputaError.Docker(f"QMP {qmp_mode(qmp_operation)} operation did not become ready"))
-}
-
-## Combine QEMU's serial console and stderr log before scanning proof markers:
-## fatal QEMU diagnostics can be emitted on stderr rather than serial.
-export proc qemu_log_text(console_log: Path, qemu_log: Path) [fs, error] -> Result[Str, Error] {
-  let console = if console_log.exists() { console_log.read_text()? } else { "" }
-  let qemu = if qemu_log.exists() { qemu_log.read_text()? } else { "" }
-  f"""{console}
-{qemu}"""
-}
-
-## A screenshot is proof evidence only when QMP wrote nonempty image bytes.
-export proc screenshot_is_valid(path_value: Path) [fs, error] -> Result[Bool, Error] {
-  path_value.exists()? and path_value.is_file()? and path_value.metadata()?.size > 0
 }
 
 pure ppm_data_offset(image: Bytes) -> Int {
@@ -591,7 +444,7 @@ pure requested_captures(console: Str) -> List[Str] {
 }
 
 proc verify_capture(name: Str, screenshot: Path, outputs: build.ProfileOutputs) {
-  guard screenshot_is_valid(screenshot) else {
+  guard vm.screenshot_is_valid(screenshot) else {
     return Err(types.LaputaError.Profile(f"QMP did not create a nonempty {name} screenshot; inspect {qemu_output_locations(outputs)}"))
   }
   match name {
@@ -606,9 +459,47 @@ export pure capture_path(outputs: build.ProfileOutputs, name: Str) -> Path {
   fp"{outputs.root}/screenshot-{name}.ppm"
 }
 
+# Which of the two profile waits a supervision failure came from.
+enum Watching { WatchProof, WatchReady }
+
+pure failure_markers(profile: types.SystemProfile) -> List[Str] {
+  [@proof.failure_markers, profile.proof.failure_marker]
+}
+
+# Name the profile and its logs on a failed wait. Any other failure passes through.
+pure profile_watch(
+  result: Result[vm.Ready, Error],
+  watching: Watching,
+  profile: types.SystemProfile,
+  outputs: build.ProfileOutputs,
+) -> Result[Int, Error] {
+  let logs = qemu_output_locations(outputs)
+  let name = profile.name
+  let proving = watching == WatchProof
+  match result {
+    Err(vm.VmError.GuestFailed {marker}) => Err(
+      types.LaputaError.Profile(
+        if proving { f"QEMU proof failed with {marker}; inspect {logs}" } else { f"{name} guest reported {marker}; inspect {logs}" },
+      ),
+    )
+    Err(vm.VmError.Deadline {phase: _}) => Err(
+      types.LaputaError.Profile(
+        if proving { f"timed out waiting for {name} proof; inspect {logs}" } else { f"timed out waiting for {name} to be ready; inspect {logs}" },
+      ),
+    )
+    Err(vm.VmError.Exited {phase: _}) => Err(
+      types.LaputaError.Profile(
+        if proving { f"QEMU exited before {name} proof; inspect {logs}" } else { f"QEMU exited before {name} was ready; inspect {logs}" },
+      ),
+    )
+    Err(problem) => Err(problem)
+    Ok(seen) => Ok(seen.elapsed_ms)
+  }
+}
+
 ## Run a bounded headless proof, inject input through QMP, and validate its output.
 export proc run_test(
-  value: QemuConfig,
+  value: vm.QemuConfig,
   profile: types.SystemProfile,
   outputs: build.ProfileOutputs,
 ) [fs, process, net, time, error] {
@@ -616,46 +507,36 @@ export proc run_test(
     return Err(types.LaputaError.Profile(f"{profile.name} image is missing; run laputa build first"))
   }
 
-  outputs.console_log.remove()
-  outputs.qemu_log.remove()
   outputs.qmp_socket.remove()
   outputs.screenshot.remove()
-  let command = process.command_argv(
+  let guest = vm.start(
     value.qemu,
     append_kernel_words(qemu_command_argv(value, profile, outputs, types.Test), boot_selection_words("current", 1)),
-    stdout: outputs.console_log,
-    stderr: outputs.qemu_log,
-  )
-  let launched = spawn command?
-  defer qemu_stop(launched)
-  let deadline = time.monotonic()? + 180000000000
-  var injected = false
-  var screenshot_taken = false
+    outputs.console_log,
+    outputs.qemu_log,
+  )?
+  defer vm.stop(guest)
+  let started = time.monotonic()?
+  let deadline = started + 180000000000
+  let failures = failure_markers(profile)
+  let _ = profile_watch(vm.watch(guest, profile.proof.ready_marker, failures, started, deadline), WatchProof, profile, outputs)?
+  qemu_qmp_retry(QmpRetryReady, outputs.qmp_socket, deadline)
+  let input_operation = match profile.proof.input_mode {
+    types.ProofPlain => QmpInput
+    types.ProofModifiers => QmpInputModified
+  }
+  qemu_qmp(input_operation, outputs.qmp_socket, deadline)
+
   var captured: List[Str] = []
-
-  while qemu_process_live(launched.pid) {
-    if time.monotonic()? >= deadline {
-      return Err(types.LaputaError.Profile(f"timed out waiting for {profile.name} proof; inspect {qemu_output_locations(outputs)}"))
-    }
-    let log_text = qemu_log_text(outputs.console_log, outputs.qemu_log)?
-    let failed = proof.failure_marker(profile.proof, log_text)
-    if failed != "" {
-      return Err(
-        types.LaputaError.Profile(f"QEMU proof failed with {failed}; inspect {qemu_output_locations(outputs)}"),
-      )
+  loop {
+    let now = time.monotonic()?
+    let seen = vm.watch(guest, profile.proof.success_marker, failures, started, if deadline < now + 1000000000 { deadline } else { now + 1000000000 })
+    let ticked = seen is Err(vm.VmError.Deadline {phase: _}) and time.monotonic()? < deadline
+    if ! ticked {
+      let _ = profile_watch(seen, WatchProof, profile, outputs)?
     }
 
-    if ! injected and outputs.qmp_socket.exists() and profile.proof.ready_marker in log_text {
-      qemu_qmp_retry(QmpRetryReady, outputs.qmp_socket, deadline)
-      let input_operation = match profile.proof.input_mode {
-        types.ProofPlain => QmpInput
-        types.ProofModifiers => QmpInputModified
-      }
-      qemu_qmp(input_operation, outputs.qmp_socket, deadline)
-      injected = true
-    }
-
-    for name in requested_captures(log_text) {
+    for name in requested_captures(vm.qemu_log_text(outputs.console_log, outputs.qemu_log)?) {
       if ! (name in captured) {
         qemu_qmp_retry(QmpRetryScreenshot(capture_path(outputs, name)), outputs.qmp_socket, deadline)
         captured = [@captured, name]
@@ -663,64 +544,33 @@ export proc run_test(
       }
     }
 
-    if proof.succeeded(profile.proof, log_text) {
-      if ! screenshot_taken {
-        qemu_qmp_retry(QmpRetryScreenshot(outputs.screenshot), outputs.qmp_socket, deadline)
-        if ! screenshot_is_valid(outputs.screenshot) {
-          return Err(
-            types.LaputaError.Profile(f"QMP did not create a nonempty screenshot; inspect {qemu_output_locations(outputs)}"),
-          )
-        }
-        if ! screenshot_has_visual_marker(outputs.screenshot) {
-          return Err(
-            types.LaputaError.Profile(
-              f"QMP screenshot does not contain the terminal visual marker; inspect {qemu_output_locations(outputs)}",
-            ),
-          )
-        }
-
-        screenshot_taken = true
-      }
-
-      if time.monotonic()? >= deadline {
-        return Err(types.LaputaError.Profile(f"timed out waiting for {profile.name} proof; inspect {qemu_output_locations(outputs)}"))
-      }
-      qemu_stop(launched)
-      let final_log = qemu_log_text(outputs.console_log, outputs.qemu_log)?
-      proof.verify_console(profile.proof, final_log)
-
-      print f"laputa test {profile.name}: ok"
-      return
-    }
-
-    let remaining_ms = (deadline - time.monotonic()?) / 1000000
-    if remaining_ms <= 0 {
-      return Err(
-        types.LaputaError.Profile(f"timed out waiting for {profile.name} proof; inspect {qemu_output_locations(outputs)}"),
-      )
-    }
-
-    let pause_ms = if remaining_ms < 1000 { remaining_ms } else { 1000 }
-    time.sleep(time.millis(pause_ms))
+    break when ! ticked
   }
 
-  let _ = wait launched?
-  let final_log = qemu_log_text(outputs.console_log, outputs.qemu_log)?
-  match proof.verify_console(profile.proof, final_log) {
-    Ok(_) => return Err(
+  qemu_qmp_retry(QmpRetryScreenshot(outputs.screenshot), outputs.qmp_socket, deadline)
+  if ! vm.screenshot_is_valid(outputs.screenshot) {
+    return Err(types.LaputaError.Profile(f"QMP did not create a nonempty screenshot; inspect {qemu_output_locations(outputs)}"))
+  }
+  if ! screenshot_has_visual_marker(outputs.screenshot) {
+    return Err(
       types.LaputaError.Profile(
-        f"QEMU exited after guest proof before supervisor completion; inspect {qemu_output_locations(outputs)}",
+        f"QMP screenshot does not contain the terminal visual marker; inspect {qemu_output_locations(outputs)}",
       ),
     )
-    Err(_) => return Err(
-      types.LaputaError.Profile(f"QEMU exited before {profile.name} proof; inspect {qemu_output_locations(outputs)}"),
-    )
   }
+
+  if time.monotonic()? >= deadline {
+    return Err(types.LaputaError.Profile(f"timed out waiting for {profile.name} proof; inspect {qemu_output_locations(outputs)}"))
+  }
+  vm.stop(guest)
+  proof.verify_console(profile.proof, vm.qemu_log_text(outputs.console_log, outputs.qemu_log)?)
+
+  print f"laputa test {profile.name}: ok"
 }
 
 ## Boot the profile's image headless and return the milliseconds until the guest prints the profile's ready marker. The root disk is attached with `snapshot=on`, so the image on disk is the same afterwards. A failure marker, a kernel panic, an early QEMU exit and the deadline are errors.
 export proc run_until_ready(
-  value: QemuConfig,
+  value: vm.QemuConfig,
   profile: types.SystemProfile,
   outputs: build.ProfileOutputs,
   timeout_seconds: Int,
@@ -735,45 +585,27 @@ export proc run_until_ready(
     return Err(types.LaputaError.Profile(f"{profile.name} image is missing; run laputa build first"))
   }
 
-  outputs.console_log.remove()
-  outputs.qemu_log.remove()
   outputs.qmp_socket.remove()
-  let launched = spawn process.command_argv(
+  let guest = vm.start(
     value.qemu,
     append_kernel_words(qemu_command_argv(value, profile, outputs, types.Test, kernel_boot), boot_selection_words("current", 1)),
-    stdout: outputs.console_log,
-    stderr: outputs.qemu_log,
+    outputs.console_log,
+    outputs.qemu_log,
   )?
-  defer qemu_stop(launched)
+  defer vm.stop(guest)
   let started = time.monotonic()?
-  let deadline = started + timeout_seconds * 1000000000
-
-  while qemu_process_live(launched.pid) {
-    let log_text = qemu_log_text(outputs.console_log, outputs.qemu_log)?
-    let failed = proof.failure_marker(profile.proof, log_text)
-
-    if failed != "" {
-      return Err(types.LaputaError.Profile(f"{profile.name} guest reported {failed}; inspect {qemu_output_locations(outputs)}"))
-    }
-
-    if profile.proof.ready_marker in log_text {
-      return (time.monotonic()? - started) / 1000000
-    }
-
-    if time.monotonic()? >= deadline {
-      return Err(types.LaputaError.Profile(f"timed out waiting for {profile.name} to be ready; inspect {qemu_output_locations(outputs)}"))
-    }
-
-    time.sleep(100ms)
-  }
-
-  Err(types.LaputaError.Profile(f"QEMU exited before {profile.name} was ready; inspect {qemu_output_locations(outputs)}"))
+  profile_watch(
+    vm.watch(guest, profile.proof.ready_marker, failure_markers(profile), started, started + timeout_seconds * 1000000000),
+    WatchReady,
+    profile,
+    outputs,
+  )
 }
 
 ## QEMU argv for one boot. A profile generations directory selects that record's kernel and disk
 ## and names it on the kernel command line. Without one, the command line names no generation.
 export proc boot_command_argv(
-  value: QemuConfig,
+  value: vm.QemuConfig,
   profile: types.SystemProfile,
   outputs: build.ProfileOutputs,
   mode: types.QemuMode,
@@ -801,7 +633,7 @@ export proc boot_command_argv(
 }
 
 ## Run the profile's normal interactive session and return its real QEMU exit status.
-export proc boot(value: QemuConfig, profile: types.SystemProfile, outputs: build.ProfileOutputs) [fs, process, time, error] -> Result[Unit, Error] {
+export proc boot(value: vm.QemuConfig, profile: types.SystemProfile, outputs: build.ProfileOutputs) [fs, process, time, error] -> Result[Unit, Error] {
   let generations = launcher.launcher_state(outputs.root)?
 
   if generations == null and (! outputs.kernel.exists() or ! outputs.disk.exists()) {

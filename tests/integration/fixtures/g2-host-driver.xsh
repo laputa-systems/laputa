@@ -5,6 +5,7 @@ use system.build
 use system.launcher
 use system.qemu
 use system.types
+use vmlib.vm
 use profiles.qemu-maintained as maintained
 
 proc receipt(id: Str, digest: Str) -> activation.GenerationReceipt {
@@ -47,14 +48,14 @@ proc main(...argv: List[Str]) [fs, process, env, time, error] {
     print json.encode(summary(activation.activation_status(state)?))?
   } else if operation == "argv" {
     let outputs_root = Path(argv[2])
-    let target = qemu.host_qemu_target()?
-    let config = qemu.qemu_config(target)?
+    let target = vm.host_target()?
+    let config = vm.qemu_config(target)?
     let outputs = build.outputs(outputs_root)
     print json.encode({argv: qemu.boot_command_argv(config, maintained.profile, outputs, types.Test, state)?})?
   } else if operation == "argv-plain" {
     let outputs_root = Path(argv[2])
-    let target = qemu.host_qemu_target()?
-    let config = qemu.qemu_config(target)?
+    let target = vm.host_target()?
+    let config = vm.qemu_config(target)?
     let outputs = build.outputs(outputs_root)
     print json.encode({argv: qemu.boot_command_argv(config, maintained.profile, outputs, types.Test, null)?})?
   } else if operation == "confirm" {

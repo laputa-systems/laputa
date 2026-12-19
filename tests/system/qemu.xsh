@@ -3,9 +3,10 @@ use system.build
 use system.proof
 use system.qemu
 use system.types
+use vmlib.vm
 
 type SupervisorFixture = {
-  config: qemu.QemuConfig,
+  config: vm.QemuConfig,
   outputs: build.ProfileOutputs,
   qemu_pid: Path,
 }
@@ -40,12 +41,17 @@ pure fixture_profile() -> types.SystemProfile {
   }
 }
 
-proc fixture_qemu(os: Str, arch: Str) -> Result[qemu.QemuConfig] {
-  let target = qemu.qemu_target(os, arch)?
+# A shell stand-in for QEMU. It answers the `-run-with help` probe that vm.start makes before it launches anything.
+pure sh_qemu(body: Str) -> Str {
+  f"#!/bin/sh\ncase \"$*\" in *'-run-with help') printf '  exit-with-parent=<bool (on/off)>\\n'; exit 0;; esac\n{body}"
+}
+
+proc fixture_qemu(os: Str, arch: Str) -> Result[vm.QemuConfig] {
+  let target = vm.qemu_target(os, arch)?
   {qemu: fp"{target.qemu_name}", target}
 }
 
-proc command_pair(config: qemu.QemuConfig) [error] -> Result[List[List[Str]]] {
+proc command_pair(config: vm.QemuConfig) [error] -> Result[List[List[Str]]] {
   let outputs = build.outputs(p"target/laputa/qemu-fixture")
   [
     qemu.qemu_command_argv(config, fixture_profile(), outputs, types.Test),
@@ -133,8 +139,8 @@ test test_qemu_qualification_attaches_a_second_disk_after_the_root_disk [error] 
 test test_qemu_qualification_rejects_a_guest_without_completion [fs, process, time, error] { |ctx|
   let root = test.temp_dir(ctx, name: "qemu-qualification")?
   let fake = fp"{root}/qemu"
-  fake.write("#!/bin/sh\nprintf 'incomplete guest output\\n'\n", mode: 0o755)
-  let config = qemu.QemuConfig(fake, qemu.qemu_target("Linux", "x86_64")?)
+  fake.write(sh_qemu("printf 'incomplete guest output\\n'\n"), mode: 0o755)
+  let config = vm.QemuConfig(fake, vm.qemu_target("Linux", "x86_64")?)
   let input = qemu.QemuAsterinasReference(kernel: fp"{root}/kernel", initramfs: fp"{root}/init", disk: fp"{root}/disk", memory_mib: 1024, data_disk: qemu.NoDataDisk, network: qemu.NoNetwork, control: qemu.NoControl)
   match qemu.qemu_run_asterinas_reference(config, input, fp"{root}/console", fp"{root}/qemu-log", 5, 2) {
     Ok(_) => fail "accepted a guest without its completion marker"
@@ -146,8 +152,8 @@ test test_qemu_qualification_stops_a_guest_after_failure [fs, process, time, err
   let root = test.temp_dir(ctx, name: "qemu-qualification-failure")?
   let fake = fp"{root}/qemu"
   let pid_file = fp"{root}/pid"
-  fake.write(f"#!/bin/sh\nprintf '%s' $$ > '{pid_file}'\nprintf 'LAPUTA_ASTERINAS_TEST_FAILED\\n'\nexec sleep 30\n", mode: 0o755)
-  let config = qemu.QemuConfig(fake, qemu.qemu_target("Linux", "x86_64")?)
+  fake.write(sh_qemu(f"printf '%s' $$ > '{pid_file}'\nprintf 'LAPUTA_ASTERINAS_TEST_FAILED\\n'\nexec sleep 30\n"), mode: 0o755)
+  let config = vm.QemuConfig(fake, vm.qemu_target("Linux", "x86_64")?)
   let input = qemu.QemuAsterinasReference(kernel: fp"{root}/kernel", initramfs: fp"{root}/init", disk: fp"{root}/disk", memory_mib: 1024, data_disk: qemu.NoDataDisk, network: qemu.NoNetwork, control: qemu.NoControl)
   match qemu.qemu_run_asterinas_reference(config, input, fp"{root}/console", fp"{root}/qemu-log", 5, 2) {
     Ok(_) => fail "accepted a failed guest"
@@ -159,10 +165,10 @@ test test_qemu_qualification_stops_a_guest_after_failure [fs, process, time, err
   }
 }
 
-proc fake_qualification_qemu(root: Path, script: Str) [fs, process, error] -> Result[qemu.QemuConfig] {
+proc fake_qualification_qemu(root: Path, script: Str) [fs, process, error] -> Result[vm.QemuConfig] {
   let fake = fp"{root}/qemu"
   fake.write(script, mode: 0o755)
-  qemu.QemuConfig(fake, qemu.qemu_target("Linux", "x86_64")?)
+  vm.QemuConfig(fake, vm.qemu_target("Linux", "x86_64")?)
 }
 
 pure qualification_input(root: Path) -> qemu.QemuAsterinasReference {
@@ -171,14 +177,14 @@ pure qualification_input(root: Path) -> qemu.QemuAsterinasReference {
 
 test test_qemu_qualification_accepts_a_guest_that_powers_off_after_completion [fs, process, time, error] { |ctx|
   let root = test.temp_dir(ctx, name: "qemu-qualification-poweroff")?
-  let config = fake_qualification_qemu(root, "#!/bin/sh\nprintf 'LAPUTA_ASTERINAS_TEST_OK\\n'\nexit 0\n")?
+  let config = fake_qualification_qemu(root, sh_qemu("printf 'LAPUTA_ASTERINAS_TEST_OK\\n'\nexit 0\n"))?
   qemu.qemu_run_asterinas_reference(config, qualification_input(root), fp"{root}/console", fp"{root}/qemu-log", 5, 2)
 }
 
 test test_qemu_qualification_rejects_a_guest_that_stays_up_after_completion [fs, process, time, error] { |ctx|
   let root = test.temp_dir(ctx, name: "qemu-qualification-stalled")?
   let pid_file = fp"{root}/pid"
-  let config = fake_qualification_qemu(root, f"#!/bin/sh\nprintf '%s' $$ > '{pid_file}'\nprintf 'LAPUTA_ASTERINAS_TEST_OK\\n'\nexec sleep 30\n")?
+  let config = fake_qualification_qemu(root, sh_qemu(f"printf '%s' $$ > '{pid_file}'\nprintf 'LAPUTA_ASTERINAS_TEST_OK\\n'\nexec sleep 30\n"))?
   match qemu.qemu_run_asterinas_reference(config, qualification_input(root), fp"{root}/console", fp"{root}/qemu-log", 5, 1) {
     Ok(_) => fail "accepted a guest that never powered off"
     Err(problem) => assert "did not power off" in problem.message
@@ -191,7 +197,7 @@ test test_qemu_qualification_rejects_a_guest_that_stays_up_after_completion [fs,
 
 test test_qemu_qualification_rejects_a_guest_that_exits_with_failure_after_completion [fs, process, time, error] { |ctx|
   let root = test.temp_dir(ctx, name: "qemu-qualification-status")?
-  let config = fake_qualification_qemu(root, "#!/bin/sh\nprintf 'LAPUTA_ASTERINAS_TEST_OK\\n'\nexit 3\n")?
+  let config = fake_qualification_qemu(root, sh_qemu("printf 'LAPUTA_ASTERINAS_TEST_OK\\n'\nexit 3\n"))?
   match qemu.qemu_run_asterinas_reference(config, qualification_input(root), fp"{root}/console", fp"{root}/qemu-log", 5, 2) {
     Ok(_) => fail "accepted a guest whose QEMU exited with a failure status"
     Err(_) => {}
@@ -200,13 +206,13 @@ test test_qemu_qualification_rejects_a_guest_that_exits_with_failure_after_compl
 
 test test_qemu_qualification_keeps_native_and_laputa_completion_separate [fs, process, time, error] { |ctx|
   let root = test.temp_dir(ctx, name: "qemu-native-proof")?
-  let native = fake_qualification_qemu(root, "#!/bin/sh\nprintf 'XSH_NATIVE_RESULT pass\\n'\nexit 0\n")?
+  let native = fake_qualification_qemu(root, sh_qemu("printf 'XSH_NATIVE_RESULT pass\\n'\nexit 0\n"))?
   qemu.qemu_run_asterinas_reference(native, qualification_input(root), fp"{root}/console", fp"{root}/qemu-log", 5, 2, proof: qemu.NativeXsh)
   match qemu.qemu_run_asterinas_reference(native, qualification_input(root), fp"{root}/console", fp"{root}/qemu-log", 5, 2) {
     Ok(_) => fail "accepted native test completion as the maintained Laputa proof"
     Err(problem) => assert "before its completion marker" in problem.message
   }
-  let laputa = fake_qualification_qemu(root, "#!/bin/sh\nprintf 'LAPUTA_ASTERINAS_TEST_OK\\n'\nexit 0\n")?
+  let laputa = fake_qualification_qemu(root, sh_qemu("printf 'LAPUTA_ASTERINAS_TEST_OK\\n'\nexit 0\n"))?
   match qemu.qemu_run_asterinas_reference(laputa, qualification_input(root), fp"{root}/console", fp"{root}/qemu-log", 5, 2, proof: qemu.NativeXsh) {
     Ok(_) => fail "accepted maintained Laputa completion as native test completion"
     Err(problem) => assert "before its completion marker" in problem.message
@@ -215,7 +221,7 @@ test test_qemu_qualification_keeps_native_and_laputa_completion_separate [fs, pr
 
 test test_qemu_native_qualification_rejects_failure_before_a_success_marker [fs, process, time, error] { |ctx|
   let root = test.temp_dir(ctx, name: "qemu-native-failure")?
-  let config = fake_qualification_qemu(root, "#!/bin/sh\nprintf 'XSH_NATIVE_RESULT fail status=1\\nXSH_NATIVE_RESULT pass\\n'\nexit 0\n")?
+  let config = fake_qualification_qemu(root, sh_qemu("printf 'XSH_NATIVE_RESULT fail status=1\\nXSH_NATIVE_RESULT pass\\n'\nexit 0\n"))?
   match qemu.qemu_run_asterinas_reference(config, qualification_input(root), fp"{root}/console", fp"{root}/qemu-log", 5, 2, proof: qemu.NativeXsh) {
     Ok(_) => fail "accepted native qualification failure"
     Err(problem) => assert "reported failure" in problem.message
@@ -305,12 +311,12 @@ test test_virgl_profile_selects_the_gl_device_and_a_gl_display [error] {
 }
 
 test test_qemu_target_runs_on_linux_aarch64_under_kvm_and_rejects_other_hosts [error] {
-  let target = qemu.qemu_target("Linux", "aarch64")?
+  let target = vm.qemu_target("Linux", "aarch64")?
   assert target.machine == "virt,accel=kvm"
   assert target.block_device == "virtio-blk-device"
 
   for host in [["Darwin", "x86_64"], ["FreeBSD", "x86_64"]] {
-    match qemu.qemu_target(host[0], host[1]) {
+    match vm.qemu_target(host[0], host[1]) {
       Ok(_) => test.fail(f"{host[0]} {host[1]} unexpectedly has a QEMU target")
       Err(_) => {}
     }
@@ -380,8 +386,8 @@ proc qmp_retry_input(socket: Path) -> Result[Unit] {
   assert "QmpRetryOperation" in result.stderr, result.stderr
 }
 
-proc supervisor_fixture(ctx: TestContext) -> Result[SupervisorFixture] {
-  let root = test.temp_dir(ctx, name: "qemu-supervisor")?
+proc supervisor_fixture(ctx: TestContext, name = "qemu-supervisor") -> Result[SupervisorFixture] {
+  let root = test.temp_dir(ctx, name:)?
   let outputs = build.outputs(root)
   let bundle = fp"{outputs.builds}/fixture"
   bundle.mkdir()
@@ -392,7 +398,7 @@ proc supervisor_fixture(ctx: TestContext) -> Result[SupervisorFixture] {
   let peer = p"tests/system/fixtures/qmp-supervisor-peer.xsh".read_text()?
   fake_qemu.write(f"#!{ctx.xsh_bin}\n{peer}", mode: 0o755)
   {
-    config: {qemu: fake_qemu, target: qemu.qemu_target("Linux", "x86_64")?},
+    config: {qemu: fake_qemu, target: vm.qemu_target("Linux", "x86_64")?},
     outputs,
     qemu_pid: fp"{root}/qemu-pid",
   }
@@ -402,14 +408,14 @@ test test_screenshot_evidence_must_be_nonempty [fs, error] { |ctx|
   let root = test.temp_dir(ctx, name: "qemu-screenshot")?
   let screenshot = fp"{root}/screenshot.ppm"
   screenshot.write("")
-  assert ! qemu.screenshot_is_valid(screenshot)?
+  assert ! vm.screenshot_is_valid(screenshot)?
   screenshot.write(
     """P6
 1 1
 255
 X""",
   )
-  assert qemu.screenshot_is_valid(screenshot)?
+  assert vm.screenshot_is_valid(screenshot)?
 }
 
 test test_qemu_supervisor_retries_safe_qmp_operations_and_injects_once [fs, process, net, time, error] { |ctx|
@@ -422,7 +428,7 @@ test test_qemu_supervisor_retries_safe_qmp_operations_and_injects_once [fs, proc
   assert events.len() == 18
   assert "l" in events[0] and "ret" in events[12]
   assert fp"{fixture.outputs.root}/screenshot-requests".read_lines()? == [fixture.outputs.screenshot.display(), fixture.outputs.screenshot.display()]
-  assert qemu.screenshot_is_valid(fixture.outputs.screenshot)?
+  assert vm.screenshot_is_valid(fixture.outputs.screenshot)?
 }
 
 test test_qemu_supervisor_names_its_unactivated_boot_exactly_once [fs, process, net, time, error] { |ctx|
@@ -454,7 +460,7 @@ test test_qemu_supervisor_rejects_capture_after_foot_reader_exits [fs, process, 
     Ok(_) => test.fail("supervisor accepted a screenshot without the live foot marker")
     Err(problem) => assert "visual marker" in problem.message, problem.message
   }
-  assert qemu.screenshot_is_valid(fixture.outputs.screenshot)?
+  assert vm.screenshot_is_valid(fixture.outputs.screenshot)?
 }
 
 test test_qemu_supervisor_rescans_final_qemu_log_after_screenshot [fs, process, net, time, error] { |ctx|
@@ -464,7 +470,7 @@ test test_qemu_supervisor_rescans_final_qemu_log_after_screenshot [fs, process, 
     Ok(_) => test.fail("supervisor accepted QEMU fatal marker written with screenshot")
     Err(_) => {}
   }
-  assert qemu.screenshot_is_valid(fixture.outputs.screenshot)?
+  assert vm.screenshot_is_valid(fixture.outputs.screenshot)?
 }
 
 test test_generation_overlay_binds_guest_proof_after_run_mount [fs, error] {
@@ -488,6 +494,27 @@ test test_generation_overlay_binds_guest_proof_after_run_mount [fs, error] {
   assert "/usr/bin/tinyland" in session
   assert "/usr/bin/ghostty-custom" in session
   assert "/usr/lib/laputa/tinyland-ghostty-read.xsh" in session
+}
+
+test test_ready_wait_ends_with_the_guest_in_every_way_a_boot_can_end [fs, process, time, error] { |ctx|
+  let stays_up = "exec sleep 30\n"
+  for case in [
+    {name: "ready", body: f"printf 'LAPUTA_FIXTURE_PROOF_READY\\n'\n{stays_up}", message: ""},
+    {name: "failed", body: f"printf 'Kernel panic - not syncing\\n'\n{stays_up}", message: "qemu-fixture guest reported Kernel panic"},
+    {name: "exited", body: "exit 1\n", message: "QEMU exited before qemu-fixture was ready"},
+    {name: "stalled", body: stays_up, message: "timed out waiting for qemu-fixture to be ready"},
+  ] {
+    let fixture = supervisor_fixture(ctx, f"qemu-ready-{case.name}")?
+    fixture.config.qemu.write(sh_qemu(f"printf '%s' $$ > '{fixture.qemu_pid}'\n{case.body}"), mode: 0o755)
+    match qemu.run_until_ready(fixture.config, fixture_profile(), fixture.outputs, 1) {
+      Ok(milliseconds) => assert case.message == "" and milliseconds < 1000, f"{case.name}: {milliseconds} ms"
+      Err(problem) => assert case.message != "" and case.message in problem.message, f"{case.name}: {problem.message}"
+    }
+    let pid = fixture.qemu_pid.read_text()?.trim() as Int
+    for entry in process.list()? {
+      assert entry.pid != pid, f"{case.name}: QEMU process {pid} remained"
+    }
+  }
 }
 
 test test_qemu_supervisor_reports_qemu_that_exits_at_startup [fs, process, net, time, error] { |ctx|
@@ -536,25 +563,30 @@ test test_firmware_boot_passes_no_kernel_and_carries_kernel_words_in_smbios [err
   assert "type=11,value=laputa.cmdline-extra=a,,b" in qemu.append_kernel_words(interactive, "a,b"), "commas escaped"
 }
 
-test test_firmware_is_found_beside_the_qemu_binary_on_x86_64_only [fs, error] { |ctx|
+test test_firmware_is_found_beside_the_qemu_binary [fs, error] { |ctx|
   let root = test.temp_dir(ctx, name: "qemu-firmware")?
   fp"{root}/bin".mkdir()
   fp"{root}/share/qemu".mkdir()
   let x86 = {...fixture_qemu("Linux", "x86_64")?, qemu: fp"{root}/bin/qemu-system-x86_64"}
 
-  match qemu.qemu_firmware(x86) {
+  match vm.firmware(x86) {
     Ok(_) => test.fail("missing firmware was accepted")
     Err(_) => {}
   }
 
   fp"{root}/share/qemu/edk2-x86_64-code.fd".write("code")
   fp"{root}/share/qemu/edk2-i386-vars.fd".write("vars")
-  let found = qemu.qemu_firmware(x86)?
+  let found = vm.firmware(x86)?
   assert found.code == fp"{root}/share/qemu/edk2-x86_64-code.fd"
   assert found.vars == fp"{root}/share/qemu/edk2-i386-vars.fd"
 
-  match qemu.qemu_firmware({...fixture_qemu("Linux", "aarch64")?, qemu: fp"{root}/bin/qemu-system-aarch64"}) {
-    Ok(_) => test.fail("aarch64 has no EFI stub to boot")
+  let arm = {...fixture_qemu("Linux", "aarch64")?, qemu: fp"{root}/bin/qemu-system-aarch64"}
+  match vm.firmware(arm) {
+    Ok(_) => test.fail("the x86_64 images were accepted for aarch64")
     Err(_) => {}
   }
+
+  fp"{root}/share/qemu/edk2-aarch64-code.fd".write("code")
+  fp"{root}/share/qemu/edk2-arm-vars.fd".write("vars")
+  assert vm.firmware(arm)?.code == fp"{root}/share/qemu/edk2-aarch64-code.fd"
 }
