@@ -116,8 +116,8 @@ proc assert_same_store_state(before: Record, after: Record, label: Str) {
 
 test trust_status_reports_uninitialized_system [fs, time, error] { |ctx|
   let root = test.temp_dir(ctx, name: "trust-status-empty")?
-  let status = status(root)?
-  assert status.initialized == false
+  let current = status(root)?
+  assert current.initialized == false
 }
 
 test trust_bootstrap_records_accepted_before_activation [fs, process, time, error] { |ctx|
@@ -168,9 +168,9 @@ test trust_update_reapplies_identical_release_as_noop [fs, process, time, error]
   let second = stage_release(ctx, "trust-update-resume-b", "release-b")?
   let resumed = update_from_dir(root, second)?
   assert resumed.generation == "2"
-  let status = status(root)?
-  assert status.generation == "2"
-  assert status.pending == "none"
+  let current = status(root)?
+  assert current.generation == "2"
+  assert current.pending == "none"
 }
 
 test trust_update_rejects_stale_and_conflicting_releases [fs, process, time, error] { |ctx|
@@ -398,10 +398,10 @@ test trust_update_advances_generations_and_removes_old_roots [fs, process, time,
   let policy = active_policy(root)?
   assert policy == fixture("release-c/trust-policy").read_bytes()?
 
-  let status = status(root)?
-  assert status.generation == "3"
-  assert status.accepted == "3"
-  assert status.pending == "none"
+  let current = status(root)?
+  assert current.generation == "3"
+  assert current.accepted == "3"
+  assert current.pending == "none"
 }
 
 test trust_update_serializes_concurrent_attempts [fs, process, time, error] { |ctx|
@@ -591,12 +591,12 @@ test trust_status_reports_seed_provenance_after_bootstrap [fs, process, time, er
   let root = stage_system(ctx, "trust-status-seed", "signing-key")?
   let generation = trust_store.trust_store_bootstrap_from_seeds(root)?
   assert generation == "1"
-  let status = status(root)?
-  assert status.generation == "1"
-  assert status.accepted == "1"
-  assert status.provenance == "package-seed"
-  assert status.pending == "none"
-  assert status.freshness == "seed (no signed expiry; apply a signed release)"
+  let current = status(root)?
+  assert current.generation == "1"
+  assert current.accepted == "1"
+  assert current.provenance == "package-seed"
+  assert current.pending == "none"
+  assert current.freshness == "seed (no signed expiry; apply a signed release)"
 }
 
 test trust_status_reports_signed_provenance_after_update [fs, process, time, error] { |ctx|
@@ -604,10 +604,10 @@ test trust_status_reports_signed_provenance_after_update [fs, process, time, err
   let _ = trust_store.trust_store_bootstrap_from_seeds(root)?
   let source = stage_release(ctx, "trust-status-signed-source", "release-b")?
   let _ = update_from_dir(root, source)?
-  let status = status(root)?
-  assert status.generation == "2"
-  assert status.provenance == "signed-release"
-  assert status.expires_at.require(Int)? > 0
+  let current = status(root)?
+  assert current.generation == "2"
+  assert current.provenance == "signed-release"
+  assert current.expires_at.require(Int)? > 0
 }
 
 test trust_update_adopts_orphaned_commit_after_staged_journal [fs, process, time, error] { |ctx|
