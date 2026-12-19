@@ -1,5 +1,6 @@
 ##! Build e2fsck and resize2fs from e2fsprogs with the package task graph and no shell.
 use pm.make
+use pm.util as pm_util
 
 ## Package name.
 export const name = "e2fsprogs"
@@ -19,8 +20,8 @@ export const deps = ["musl"]
 ## clang and the kernel ioctl headers used by the ext2 libraries.
 export const mkdeps_host = ["llvm-toolchain", "linux-headers"]
 
-## The generated types headers are LP64 little-endian, so this recipe is x86_64 only.
-export const architectures = ["x86_64"]
+## The vendored generated headers describe an LP64 little-endian target, which both architectures are.
+export const architectures = ["x86_64", "aarch64"]
 
 ## Upstream tarball. Generated tables and config.h are vendored under files/.
 export const upstream_sources = [
@@ -106,8 +107,7 @@ proc static_library(
 ## Compile and install e2fsck and resize2fs. The recipe never runs configure, make, or a shell.
 export proc build(dest: Path) [fs, process, env, error] {
   let cc = process.which("cc")?
-  let os = system.uname()?
-  let triple = f"{os.machine}-linux-musl"
+  let triple = f"{pm_util.target_arch()?}-linux-musl"
   var kr = ""
 
   if let Ok(v) = e"LAPUTA_ROOT" {
