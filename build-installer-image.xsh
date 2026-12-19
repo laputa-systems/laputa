@@ -561,12 +561,12 @@ proc build_filesystems(
   bundle: ProfileBundle,
 ) {
   let share = fp"{work}/rootfs-installer/usr/share/laputa-installer"
-  fp"{share}/esp".mkdir(parents: true)
+  fp"{share}/esp".mkdir()
   fp"{work}/rootfs-installer/etc/laputa-installer".mkdir()
   fp"{work}/rootfs-installer/etc/laputa-installer/target-esp-mb".write(target_esp_mb)
   let installed_bare = loaders.installed_bare
   if installed_bare != null {
-    fp"{share}/esp/EFI/BOOT".mkdir(parents: true)
+    fp"{share}/esp/EFI/BOOT".mkdir()
     installed_bare.copy(to: fp"{share}/esp/EFI/BOOT/{efi_boot_filename(arch)?}", overwrite: true)
   } else {
     let installed_stub = loaders.installed_stub
