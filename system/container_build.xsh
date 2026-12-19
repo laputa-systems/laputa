@@ -40,6 +40,31 @@ pure container_repo_root() -> Path {
   p"/src/laputa"
 }
 
+# The checkout tools the image build runs. `container_image_tools` lists every one, the system key hashes that list, and the build reaches each only through these accessors, so a tool the build runs cannot be left out of the key.
+pure container_tool_mkfs_ext4(root: Path) -> Path {
+  fp"{root}/packages/laputa-fs/files/mkfs.ext4.xsh"
+}
+
+pure container_tool_mkfs_vfat(root: Path) -> Path {
+  fp"{root}/packages/laputa-fs/files/mkfs.vfat.xsh"
+}
+
+pure container_tool_fat_put(root: Path) -> Path {
+  fp"{root}/packages/laputa-fs/files/fat-put.xsh"
+}
+
+## A checkout tool the image build runs, by the name the system key records it under.
+export type ImageTool = {name: Str, path: Path}
+
+## Every checkout tool the image build runs; the system key hashes each, so changing one rebuilds the cached disk images.
+export pure container_image_tools(root: Path) -> List[ImageTool] {
+  [
+    {name: "mkfs.ext4", path: container_tool_mkfs_ext4(root)},
+    {name: "mkfs.vfat", path: container_tool_mkfs_vfat(root)},
+    {name: "fat-put", path: container_tool_fat_put(root)},
+  ]
+}
+
 # `/output` is a host bind mount and may be case-folding (notably on macOS),
 # while the target ext4 generation is case-sensitive.  Keep every mutable root,
 # generation, and image path beneath the container-local temporary workspace;
@@ -231,15 +256,15 @@ proc container_extract_kernel(build_plan: Path, profile: types.SystemProfile, ou
 proc container_build_images(work: Path, root: Path) {
   let rootfs = container_work_rootfs(work)
   let disk = container_work_disk(work)
-  image.image_write_rootfs(root, p"/src/laputa/packages/laputa-fs/files/mkfs.ext4.xsh", rootfs)
+  image.image_write_rootfs(root, container_tool_mkfs_ext4(container_repo_root()), rootfs)
   let stub = fp"{root}/{efi.efi_stub_path}"
 
   if stub.exists() {
     let loader = fp"{work}/bootx64.efi"
     let esp = fp"{work}/esp.img"
     loader.write(efi.efi_bundle(stub.read_bytes()?, container_work_kernel(work).read_bytes()?, "")?)
-    let laputa_fs = fp"{container_repo_root()}/packages/laputa-fs/files"
-    efi.efi_write_esp({xsh: p"/bin/xsh", mkfs_vfat: fp"{laputa_fs}/mkfs.vfat.xsh", fat_put: fp"{laputa_fs}/fat-put.xsh"}, loader, esp)
+    let tool_root = container_repo_root()
+    efi.efi_write_esp({xsh: p"/bin/xsh", mkfs_vfat: container_tool_mkfs_vfat(tool_root), fat_put: container_tool_fat_put(tool_root)}, loader, esp)
     image.write_disk(rootfs, disk, esp:)
   } else {
     image.write_disk(rootfs, disk)
@@ -248,7 +273,13 @@ proc container_build_images(work: Path, root: Path) {
   image.verify_disk(disk, rootfs.metadata()?.size)
 }
 
-proc container_system_key(build_plan: Path, generation_manifest: Path, profile: types.SystemProfile) -> Result[Str] {
+## The cache key of one system bundle: its generation, kernel and image format, plus the digest of each checkout tool the image build runs from `repo_root`.
+export proc container_system_key(
+  build_plan: Path,
+  generation_manifest: Path,
+  profile: types.SystemProfile,
+  repo_root: Path,
+) [fs, error] -> Result[Str, Error] {
   let manifest = json.read(generation_manifest)?.require(Record)?
   let generation_sha256: Str = manifest.get("generation_sha256")?.require()?
   let plan_value = json.read(build_plan)?.require(Record)?
@@ -265,11 +296,13 @@ proc container_system_key(build_plan: Path, generation_manifest: Path, profile: 
     return Err(ContainerBuildError.Failed("saved plan or generation manifest has an invalid system identity"))
   }
 
-  let laputa_fs = fp"{container_repo_root()}/packages/laputa-fs/files"
-  let esp_tools = f"mkfs.vfat\t{hash.sha256(fp"{laputa_fs}/mkfs.vfat.xsh")?.hex()}\nfat-put\t{hash.sha256(fp"{laputa_fs}/fat-put.xsh")?.hex()}\n"
+  var tool_digests = ""
+  for tool in container_image_tools(repo_root) {
+    tool_digests = f"{tool_digests}{tool.name}\t{hash.sha256(tool.path)?.hex()}\n"
+  }
 
   bytes.from_text(
-    f"laputa-qemu-system-1\ngeneration\t{generation_sha256}\nkernel\t{kernel_key}\nimage-format-epoch\t2\n{esp_tools}",
+    f"laputa-qemu-system-1\ngeneration\t{generation_sha256}\nkernel\t{kernel_key}\nimage-format-epoch\t2\n{tool_digests}",
   )
     .sha256()
     .hex()
@@ -277,7 +310,7 @@ proc container_system_key(build_plan: Path, generation_manifest: Path, profile: 
 
 # The bundle carries the generation's EFI stub, when it has one, so the installer image can bundle the same kernel for its own medium.
 proc container_publish_execution(work: Path, root: Path, profile: types.SystemProfile) {
-  let key = container_system_key(container_work_build_plan(work), container_work_generation_manifest(work), profile)?
+  let key = container_system_key(container_work_build_plan(work), container_work_generation_manifest(work), profile, container_repo_root())?
   let stub = fp"{root}/{efi.efi_stub_path}"
   let files = [
     {name: "build-plan.json", source: container_work_build_plan(work)},
