@@ -228,19 +228,18 @@ proc install_kernel_to_esp(esp: Path, root_partuuid: Str) {
   linux.mount(esp.bytes(), mount_point, fstype: "vfat")
   defer linux.umount(mount_point)
 
-  for name in ["BOOTAA64.EFI", "BOOTX64.EFI"] {
-    let source = fp"{PAYLOAD_DIR}/esp/EFI/BOOT/{name}"
-
-    if source.exists() {
-      fs.install(source, fp"{mount_point}/EFI/BOOT/{name}", 0o644, parents: true, overwrite: true)
-    }
+  let boot_dir = fp"{mount_point}/EFI/BOOT"
+  let bare = fp"{PAYLOAD_DIR}/esp/EFI/BOOT/BOOTAA64.EFI"
+  let stub = fp"{PAYLOAD_DIR}/{payload.payload_efi_stub_path}"
+  guard bare.exists() or stub.exists() else {
+    return Err(InstallerError.Failed(kind: "installed-loader", message: f"payload has neither {bare} nor {stub}"))
   }
 
-  let stub = fp"{PAYLOAD_DIR}/{payload.payload_efi_stub_path}"
-  if stub.exists() {
+  if bare.exists() {
+    fs.install(bare, fp"{boot_dir}/BOOTAA64.EFI", 0o644, parents: true, overwrite: true)
+  } else {
     let kernel = fp"{PAYLOAD_DIR}/{payload.payload_efi_kernel_path}"
     require_file(kernel)
-    let boot_dir = fp"{mount_point}/EFI/BOOT"
     boot_dir.mkdir()
     fp"{boot_dir}/BOOTX64.EFI".write(installed_loader_bundle(stub.read_bytes()?, kernel.read_bytes()?, root_partuuid)?)
   }

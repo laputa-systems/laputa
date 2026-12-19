@@ -528,11 +528,13 @@ proc profile_bundle(root: Path, profile: Str) -> Result[ProfileBundle, Error] {
 }
 
 # What the installer ships for the installed target's ESP, and the media's own ESP partition. On x86_64 the payload carries the stub and kernel separately, so the target's loader is bundled at install time with the target root's PARTUUID; the media bundles the stub with the line that selects the installer root. x86_64 media boot only through firmware, so a profile without the stub cannot make them. aarch64 has no stub yet: its installed loader is the bare kernel and its media have no ESP.
-type InstallerLoaders = {installed_bare: Path?, installed_stub: Path?, installed_kernel: Path, media: List[IsoPayload]}
+enum InstalledLoader { BareKernel(Path), StubKernel(Path, Path) }
+
+type InstallerLoaders = {installed: InstalledLoader, media: List[IsoPayload]}
 
 proc build_loaders(work: Path, arch: Str, kernel: Path, stub: Path?, fat_tools: efi.EfiFatTools) -> Result[InstallerLoaders, Error] {
   if arch == "aarch64" {
-    return InstallerLoaders(installed_bare: kernel, installed_stub: null, installed_kernel: kernel, media: [])
+    return InstallerLoaders(.BareKernel(kernel), [])
   }
 
   guard stub != null else {
@@ -546,7 +548,7 @@ proc build_loaders(work: Path, arch: Str, kernel: Path, stub: Path?, fat_tools: 
   media_loader.write(efi.efi_bundle(stub_bytes, kernel_bytes, payload.payload_installer_kernel_cmdline(arch))?)
   efi.efi_write_esp(fat_tools, media_loader, media_esp)
   let esp = {source: media_esp, type_guid: system_image.image_esp_partition_type_guid()?, guid_byte: esp_guid_byte, name: "LAPUTA_INSTALLER_ESP"}
-  InstallerLoaders(installed_bare: null, installed_stub: stub, installed_kernel: kernel, media: [esp])
+  InstallerLoaders(.StubKernel(stub, kernel), [esp])
 }
 
 proc build_filesystems(
@@ -564,18 +566,15 @@ proc build_filesystems(
   fp"{share}/esp".mkdir()
   fp"{work}/rootfs-installer/etc/laputa-installer".mkdir()
   fp"{work}/rootfs-installer/etc/laputa-installer/target-esp-mb".write(target_esp_mb)
-  let installed_bare = loaders.installed_bare
-  if installed_bare != null {
-    fp"{share}/esp/EFI/BOOT".mkdir()
-    installed_bare.copy(to: fp"{share}/esp/EFI/BOOT/{efi_boot_filename(arch)?}", overwrite: true)
-  } else {
-    let installed_stub = loaders.installed_stub
-    guard installed_stub != null else {
-      fail "installed loader payload has neither a bare loader nor a stub"
+  match loaders.installed {
+    BareKernel(kernel) => {
+      fp"{share}/esp/EFI/BOOT".mkdir()
+      kernel.copy(to: fp"{share}/esp/EFI/BOOT/{efi_boot_filename(arch)?}", overwrite: true)
     }
-
-    installed_stub.copy(to: fp"{share}/{payload.payload_efi_stub_path}", overwrite: true)
-    loaders.installed_kernel.copy(to: fp"{share}/{payload.payload_efi_kernel_path}", overwrite: true)
+    StubKernel(stub, kernel) => {
+      stub.copy(to: fp"{share}/{payload.payload_efi_stub_path}", overwrite: true)
+      kernel.copy(to: fp"{share}/{payload.payload_efi_kernel_path}", overwrite: true)
+    }
   }
 
   payload.payload_write(
