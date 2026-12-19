@@ -10,11 +10,11 @@ test test_catalog_inventory_rejects_changes [fs, process, env, error] { |ctx|
   let errors = fp"{root}/errors"
   let command = process.command_argv(xsh, [xsh, f"{checkout}/bench/catalog.xsh"], cwd: root, stdout: output, stderr: errors)
 
-  inventory.write(names.join("\n") + "\n")
+  inventory.write_lines(names)
   assert process.run(command)?.ok
   assert f"validated {names.len()} packages including baselayout" in output.read_text()?
 
-  inventory.write([name for name in names if name != "baselayout"].join("\n") + "\n")
+  inventory.write_lines([name for name in names if name != "baselayout"])
   assert !process.run(command)?.ok
   assert "extra=baselayout" in errors.read_text()?
 
