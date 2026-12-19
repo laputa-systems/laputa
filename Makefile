@@ -146,8 +146,8 @@ ci-keys:
 	@key="$(HOST_OS)-$(HOST_ARCH)-$(XSH_INPUTS)-$(CI_XSH_DIGEST)"; \
 	    echo "xsh=host-xsh-v3-$$key"; \
 	    echo "mirror=host-mirror-v3-$(HOST_OS)-$(HOST_ARCH)-$(XSH_INPUTS)-$(CI_MIRROR_DIGEST)"; \
-	    echo "target=host-target-v1-$$key"; \
-	    echo "target-prefix=host-target-v1-$(HOST_OS)-$(HOST_ARCH)-"
+	    echo "target=host-target-v2-$$key"; \
+	    echo "target-prefix=host-target-v2-$(HOST_OS)-$(HOST_ARCH)-"
 
 # The host tools of test-ci, built only when their inputs changed. Compiling
 # xsh, xshi and xsht (and, after them, the mirror) in the xsh-test image takes

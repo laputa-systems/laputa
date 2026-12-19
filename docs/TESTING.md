@@ -66,8 +66,10 @@ tracked files. A current stamp skips the image pull and the cargo builds, which 
 about twenty of the twenty-six minutes of a clean run. The workflow restores those
 files with `actions/cache` under the keys `make ci-pins` prints from the same
 digests. When the key misses (a new XSH pin, or a change to a build command), the
-job also restores the newest cargo target directory (`.out/xsh-target`) of any
-earlier key, so cargo rebuilds incrementally from it instead of from nothing; a job
+job also restores the newest cargo target directory (`.out/xsh-target`, which
+links to a directory named by the XSH source tree) of any earlier key and moves it
+into the current one, so cargo reuses its compiled dependencies instead of
+starting from nothing; a job
 must succeed for either cache to be saved, and each pull request saves its own
 until it merges.
 
