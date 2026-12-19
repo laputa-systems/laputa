@@ -76,7 +76,7 @@ and its remaining limits.
 - **Recommendation:** Install a base disk once per key, promote it by rename only after a clean shutdown, and run each scenario on its own qcow2 overlay with a copied OVMF vars file. The key covers the generation receipt, the installer image and the disk shape, so an installer change reinstalls. Use `vmlib.vm` for overlays, supervision, deadlines and QMP, and add no second supervisor. The key, the promotion rule and every assertion stay in Laputa. Assert on serial JSON markers in the `LAPUTA_BOOT_MARKER` style, xinit status JSON and QMP `query-blockstats`, and take screenshots only on failure. Add a make target and keep the full ISO-to-desktop install for installer changes. Accept it when two scenarios run at once from one base, the base disk and its vars file are unchanged afterward, an interrupted install publishes no base, and cold and warm times are recorded. Set no time gate before those measurements.
 - **Fix with:** none
 - **Effort:** L
-- **Blocked by:** LAP-82
+- **Blocked by:** none
 
 ### LAP-128 · P2 · The installer cannot install a non-development profile because nothing creates its state partition
 
@@ -123,15 +123,6 @@ and its remaining limits.
 - **Recommendation:** Fork the Rust toolchain build under laputa-systems and build cargo, rustc and the musl std from source against Laputa's musl with the `llvm-libunwind` std feature, so nothing imports libgcc_s. Retire libgcc_s.so.1 and the crt stubs once no recipe or prebuilt input needs them. Acceptance: No package's installed ELF files carry a libgcc_s NEEDED entry or a GCC runtime import, the PM ELF check reports no gnu-stubs provider, and Rust packages still build and pass their proofs with the source-built toolchain. Parked: The prebuilt `cargo`, `rustdoc`, `librustc_driver`, `libstd`, `rust-lld` and helper tools import libgcc_s; `rustc` does not. A source-built `cargo` needs an OpenSSL-compatible TLS library for curl, libgit2 and libssh2, and Laputa ships none: the routes are curl's rustls backend (needs `rustls-ffi`, which the rust source does not vendor, and drops ssh git), AWS-LC through `openssl-sys`, or a `cargo` without network TLS. Each adds work or a native dependency the owner does not want now, so gnu-stubs stays. The prebuilt 1.99.0 works as stage0 and Laputa's LLVM 23.1.5 as the external LLVM. The cargo proof skips its runtime check when `libgcc_s.so.1` is absent, so it must become a real run once gnu-stubs leaves its closure.
 - **Fix with:** reference-parity, dead-code-archaeology
 - **Effort:** L
-
-### LAP-82 · P3 · Installer QEMU harnesses re-derive machine, CPU and kernel command line
-
-- **Area:** System
-- **Where:** `installer-qemu-test.xsh:12,226-258,276,283,476`, `installer-qemu-manual.xsh:4,16,32,38,76-103`, `system/qemu.xsh:84-86,100-140,155-156,170`, `system/image.xsh:11`, `installer/setup-laputa.xsh:15`
-- **Problem:** AGENTS.md says `system/qemu.xsh` owns host QEMU mechanics, but both installer harnesses rebuild the per-arch machine, CPU, block, net and rng devices, the `QEMU_SYSTEM_*` lookup and the kernel command line body, and the root PARTUUID `33333333-...` is defined three times. A change to the boot command line or device set in `system/qemu.xsh` silently diverges from the installer proofs.
-- **Recommendation:** Do this as the second step of the shared `vm.xsh` adoption, after `feat/vm-module` merges. The harnesses call `system/qemu.xsh` for the target table, executable lookup and command line. Their own supervision loop (`process_live`, `terminate_if_live`, `dump_tail`, `wait_for_marker` and its one-second poll) is deleted for `vm.start`, `vm.watch`, `vm.wait_exit` and `vm.stop`. LAP-135 owns the root PARTUUID definitions.
-- **Fix with:** single-source-of-truth
-- **Effort:** M
 
 ### LAP-83 · P3 · Self-hosting build copies the seed's musl rustflags and XSH features
 

@@ -1,6 +1,8 @@
 #!/bin/xsh
 use installer.host
 use installer.payload
+use system.qemu
+use vmlib.vm
 
 proc parse_size(value: Str) -> Result[Int] {
   let trimmed = value.trim()
@@ -14,13 +16,8 @@ proc parse_size(value: Str) -> Result[Int] {
   trimmed as Int
 }
 
-proc command_path(name: Str) -> Result[Path] {
-  return fp"{name}" when "/" in name
-
-  process.which(name)?
-}
-
 proc main() [fs, process, env, error] {
+  let arch = "aarch64"
   let root = host.installer_env_path("LAPUTA_ROOT", fs.cwd()?)?
   let work = host.installer_env_path("LAPUTA_INSTALLER_WORK", fp"{root}/target/laputa-installer")?
   let installer_iso = host.installer_env_path("LAPUTA_INSTALLER_ISO", fp"{work}/laputa-installer-manual-aarch64.iso")?
@@ -30,14 +27,17 @@ proc main() [fs, process, env, error] {
 
   let kernel_cmdline = host.installer_env_value(
     "LAPUTA_KERNEL_CMDLINE",
-    f"root=PARTUUID={payload.payload_installer_root_partuuid()} rootfstype=ext4 rootwait rootdelay=2 rw console=ttyAMA0 console=tty0 loglevel=4 devtmpfs.mount=1 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1",
+    payload.payload_installer_kernel_cmdline(arch),
   ) |> host.installer_env_value(
     "LAPUTA_INSTALLER_KERNEL_CMDLINE",
     _,
   )
 
-  let qemu_name = host.installer_env_value("QEMU_SYSTEM_AARCH64", "qemu-system-aarch64")
-  let qemu = command_path(qemu_name)?
+  let host_target = vm.host_target()?
+  guard host_target.arch == arch else {
+    fail f"installer-qemu-manual boots the {arch} installer image; host is {host_target.arch}"
+  }
+  let qemu_config = vm.qemu_config(host_target)?
   let xsh = host.installer_env_path("XSH_HOST", process.which("xsh")?)?
   let kernel_source = host.installer_env_value("LAPUTA_INSTALLER_KERNEL_SOURCE", "")
 
@@ -63,38 +63,16 @@ proc main() [fs, process, env, error] {
   print "inside the installer, run: setup-laputa"
   print "CI-sized disk run: setup-laputa --ci"
 
-  host.installer_run_argv(
-    qemu,
-    [
-      qemu_name,
-      "-M",
-      "virt",
-      "-cpu",
-      "neoverse-n2",
-      "-m",
-      "256M",
-      "-nographic",
-      "-kernel",
-      installer_kernel.display(),
-      "-append",
-      kernel_cmdline,
-      "-drive",
-      f"if=none,id=installer,format=raw,file={installer_iso}",
-      "-device",
-      "virtio-blk-device,drive=installer",
-      "-drive",
-      f"if=none,id=target,format=raw,file={target_image}",
-      "-device",
-      "virtio-blk-device,drive=target",
-      "-netdev",
-      "user,id=net0",
-      "-device",
-      "virtio-net-device,netdev=net0",
-      "-serial",
-      "stdio",
-      "-monitor",
-      "none",
-    ],
-    root,
+  let manual_argv = qemu.qemu_installer_argv(
+    qemu_config,
+    qemu.DirectKernel,
+    kernel_cmdline,
+    "",
+    "256M",
+    installer_kernel,
+    installer_iso,
+    target_image,
+    qemu.SerialStdio,
   )
+  host.installer_run_argv(qemu_config.qemu, manual_argv, root)
 }

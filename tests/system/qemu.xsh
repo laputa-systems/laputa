@@ -563,6 +563,66 @@ test test_firmware_boot_passes_no_kernel_and_carries_kernel_words_in_smbios [err
   assert "type=11,value=laputa.cmdline-extra=a,,b" in qemu.append_kernel_words(interactive, "a,b"), "commas escaped"
 }
 
+test test_installer_argv_keeps_x86_64_firmware_boot [error] {
+  let config = fixture_qemu("Linux", "x86_64")?
+  let firmware = {code: p"/usr/share/qemu/edk2-x86_64-code.fd", vars: p"/usr/share/qemu/edk2-i386-vars.fd"}
+  let argv = qemu.qemu_installer_argv(
+    config,
+    qemu.Firmware(firmware),
+    "",
+    "init=/laputa-rejected-extra",
+    "512M",
+    p"/work/installer.vmlinuz",
+    p"/work/installer.iso",
+    p"/work/target.img",
+    qemu.SerialFile(p"/work/qemu-installer.log"),
+  )
+  assert argv == [
+    "qemu-system-x86_64",
+    "-M", "pc", "-accel", "kvm",
+    "-cpu", "max",
+    "-m", "512M",
+    "-object", "rng-random,filename=/dev/urandom,id=rng0",
+    "-device", "virtio-rng-pci,rng=rng0",
+    "-drive", "if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/qemu/edk2-x86_64-code.fd",
+    "-drive", "if=pflash,format=raw,unit=1,snapshot=on,file=/usr/share/qemu/edk2-i386-vars.fd",
+    "-smbios", "type=11,value=laputa.cmdline-extra=init=/laputa-rejected-extra",
+    "-drive", "if=none,id=installer,format=raw,file=/work/installer.iso",
+    "-device", "virtio-blk-pci,drive=installer,bootindex=0",
+    "-drive", "if=none,id=target,format=raw,file=/work/target.img",
+    "-device", "virtio-blk-pci,drive=target",
+    "-netdev", "user,id=net0",
+    "-device", "virtio-net-pci,netdev=net0",
+    "-display", "none",
+    "-serial", "file:/work/qemu-installer.log",
+    "-monitor", "none",
+  ]
+}
+
+test test_installer_argv_uses_the_aarch64_host_target [error] {
+  let config = fixture_qemu("Linux", "aarch64")?
+  let argv = qemu.qemu_installer_argv(
+    config,
+    qemu.DirectKernel,
+    "console=ttyAMA0",
+    "",
+    "256M",
+    p"/work/installer.vmlinuz",
+    p"/work/installer.iso",
+    p"/work/target.img",
+    qemu.SerialFile(p"/work/qemu-installer.log"),
+  )
+  assert argv[0] == "qemu-system-aarch64", argv[0]
+  assert "virt,accel=kvm" in argv, "machine"
+  assert "host" in argv, "cpu"
+  assert "if=none,id=installer,format=raw,file=/work/installer.iso" in argv, "installer iso"
+  assert "virtio-blk-device,drive=installer" in argv, "block device"
+  assert "virtio-net-pci,netdev=net0" in argv, "net device"
+  assert "-kernel" in argv and "/work/installer.vmlinuz" in argv, "direct kernel"
+  assert "-append" in argv and "console=ttyAMA0" in argv, "direct cmdline"
+  assert ! ("-smbios" in argv), "no firmware smbios"
+}
+
 test test_firmware_is_found_beside_the_qemu_binary [fs, error] { |ctx|
   let root = test.temp_dir(ctx, name: "qemu-firmware")?
   fp"{root}/bin".mkdir()
