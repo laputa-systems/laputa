@@ -75,8 +75,11 @@ edit elsewhere in the Makefile or an XSH pin move that leaves the image alone do
 count. A current stamp skips the image pull and the cargo build. The workflow restores
 the mirror with `actions/cache` under the key `make ci-pins` prints from the same
 digest; a job must succeed for it to be saved, and each pull request saves its own
-until it merges. Measured on hosted runners: see the pull request that introduced
-`ci/xsh-release` for the clean, warm and pin-move times.
+until it merges. Measured on hosted runners (2026-12-19, pull request 66): a run with
+every cache cold takes about 4m45s (it was about 25 minutes), a warm run about 2m30s, a
+change to the mirror's inputs about 4m, and a move of the XSH pin to the previous
+release about 2m30s, because that image did not change. A change that only touches
+documents no suite reads takes about 6 seconds.
 
 `ci/changes.xsh` runs first and decides from the change whether any suite can
 notice it. `ci/skipped-paths.txt` lists the only paths that do not run the tests:
