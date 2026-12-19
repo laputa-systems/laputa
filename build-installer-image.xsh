@@ -516,15 +516,19 @@ proc profile_bundle(root: Path, profile: Str) -> Result[ProfileBundle, Error] {
   ProfileBundle(profile:, rootfs: outputs.rootfs, receipt: outputs.generation, kernel: outputs.kernel, efi_stub:)
 }
 
-# The firmware fallback loader the installer copies to the installed ESP, and the media's own ESP partition. With the profile's EFI stub, both bundle the kernel behind it: the installed loader with no command line, so the kernel's built-in line selects the installed root, and the media's with the line that selects the installer root. Without a stub the installed loader is the bare kernel and the media has no ESP.
+# The firmware fallback loader the installer copies to the installed ESP, and the media's own ESP partition. With the profile's EFI stub, both bundle the kernel behind it: the installed loader with no command line, so the kernel's built-in line selects the installed root, and the media's with the line that selects the installer root. x86_64 media boot only through firmware, so a profile without the stub cannot make them. aarch64 has no stub yet: its installed loader is the bare kernel and its media have no ESP.
 type InstallerLoaders = {installed: Path, media: List[IsoPayload]}
 
 proc build_loaders(work: Path, arch: Str, kernel: Path, stub: Path?, fat_tools: efi.EfiFatTools) -> Result[InstallerLoaders, Error] {
   let installed = fp"{work}/installed-loader.efi"
 
-  if stub == null {
+  if arch == "aarch64" {
     kernel.copy(to: installed, overwrite: true)
     return InstallerLoaders(installed:, media: [])
+  }
+
+  guard stub != null else {
+    fail f"the profile bundle has no stubx64.efi: {arch} installer media boot through UEFI firmware, so the profile must carry laputa-efi-stub"
   }
 
   let stub_bytes = stub.read_bytes()?
