@@ -490,8 +490,9 @@ below carry behavior not stated elsewhere in this guide.
 
 | Command | Does |
 |---|---|
-| `make host-xsh` | static musl `xsh`/`xshi`/`xsht` for the host arch in `.out/host/<arch>/`, built in XSH's `xsh-test` image with plain Docker; shares the seed's cargo target |
-| `make ci-host-tools` | what `make test-ci` runs for the host tools: `xsh-test-pull`, `host-xsh` and `mirror-crates` + `host-mirror`, each only when the digest in `.out/host/<arch>/*.inputs` (needs `XSH_ROOT` and `XSH_INPUTS`, the snapshot digest `infra/asterinas/prepare-xsh.sh` prints second) is missing or differs |
+| `make host-xsh` | static musl `xsh`/`xshi`/`xsht` for the host arch in `.out/host/<arch>/`, built in XSH's `xsh-test` image with plain Docker; shares the seed's cargo target. It is `host-xsh-core` (`xsh`, `xshi`) then `host-xsht`, which CI builds in separate jobs |
+| `make ci-host-tools` | what `make test-ci` runs for the host tools named by `CI_TOOLS` (default `xsh xsht mirror`): `xsh-test-pull`, then `host-xsh-core`, `host-xsht` and `mirror-crates` + `host-mirror`, each only when the digest in `.out/host/<arch>/*.inputs` (needs `XSH_ROOT` and `XSH_INPUTS`, the snapshot digest `infra/asterinas/prepare-xsh.sh` prints second) is missing or differs; `make ci-tools` supplies both |
+| `make test-ci SHARD=I/N` | one slice of `make test`: the suites `ci/shards.xsh` assigns to shard I of N by the times in `ci/timings.json`, recorded under `SHARD_RECORDS` ([testing](TESTING.md)) |
 | `make check` | `xsht check` over the tree, plus XSH scripts without a `.xsh` name, found by their `#!/bin/xsh` shebang |
 | `make lint` | `xsht lint` over the workspace configured in `xsht-config.ini` (report only; never `--fix`) |
 | `make fetch` | pinned sources into `.cache/sources/sha256/` (`pm sources fetch`), XSH's crates, the `xsh-test` image, and the published build images |
