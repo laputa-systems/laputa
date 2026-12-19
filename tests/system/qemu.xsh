@@ -563,7 +563,7 @@ test test_firmware_boot_passes_no_kernel_and_carries_kernel_words_in_smbios [err
   assert "type=11,value=laputa.cmdline-extra=a,,b" in qemu.append_kernel_words(interactive, "a,b"), "commas escaped"
 }
 
-test test_firmware_is_found_beside_the_qemu_binary_on_x86_64_only [fs, error] { |ctx|
+test test_firmware_is_found_beside_the_qemu_binary [fs, error] { |ctx|
   let root = test.temp_dir(ctx, name: "qemu-firmware")?
   fp"{root}/bin".mkdir()
   fp"{root}/share/qemu".mkdir()
@@ -580,8 +580,13 @@ test test_firmware_is_found_beside_the_qemu_binary_on_x86_64_only [fs, error] { 
   assert found.code == fp"{root}/share/qemu/edk2-x86_64-code.fd"
   assert found.vars == fp"{root}/share/qemu/edk2-i386-vars.fd"
 
-  match vm.firmware({...fixture_qemu("Linux", "aarch64")?, qemu: fp"{root}/bin/qemu-system-aarch64"}) {
-    Ok(_) => test.fail("aarch64 has no EFI stub to boot")
+  let arm = {...fixture_qemu("Linux", "aarch64")?, qemu: fp"{root}/bin/qemu-system-aarch64"}
+  match vm.firmware(arm) {
+    Ok(_) => test.fail("the x86_64 images were accepted for aarch64")
     Err(_) => {}
   }
+
+  fp"{root}/share/qemu/edk2-aarch64-code.fd".write("code")
+  fp"{root}/share/qemu/edk2-arm-vars.fd".write("vars")
+  assert vm.firmware(arm)?.code == fp"{root}/share/qemu/edk2-aarch64-code.fd"
 }
