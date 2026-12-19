@@ -6,12 +6,15 @@ use rootfs_size
 
 error InstallerError = Failed(kind: Str, message: Str)
 
-type DiskParts = {esp: Path, swap: Path, root: Path}
+type Layout = {esp_start: Int, esp_end: Int, swap_start: Int, swap_end: Int, root_start: Int, root_end: Int}
+
+type DiskParts = {esp: Path, swap: Path, root: Path, layout: Layout}
 
 const ESP_TYPE = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
 const SWAP_TYPE = "0657FD6D-A4AB-43C4-84E5-0933C84B4F4F"
 const LINUX_TYPE = "0FC63DAF-8483-4772-8E79-3D69D8477DE4"
 const TARGET_ROOT_PARTUUID = "33333333-3333-3333-3333-333333333333"
+const INCOMPLETE_ROOT_PARTUUID = "44444444-4444-4444-4444-444444444444"
 const PAYLOAD_DIR = "/usr/share/laputa-installer"
 const SECTOR_BYTES = 512
 const COPY_CHUNK_BYTES = 4194304
@@ -45,19 +48,6 @@ proc require_file(path_value: Path) {
     return Err(InstallerError.Failed(kind: "missing-file", message: path_value.display()))
   }
 }
-
-proc run_argv(target: Path, argv: List[Str]) [fs, process, error] {
-  let status = process.run(process.command_argv(target, argv, p"/", {}))?
-
-  return when status.ok
-
-  if status.exited() {
-    exit status.exit_code()?
-  }
-
-  return Err(InstallerError.Failed(kind: "command-signaled", message: argv[0]))
-}
-
 
 proc list_disks() -> Result[List[Path]] {
   var blank = []
@@ -161,19 +151,23 @@ proc wipe_and_partition(disk: Path, ci: Bool, image_bytes: Int) -> Result[DiskPa
     return Err(InstallerError.Failed(kind: "disk-too-small", message: f"{disk} is too small for Laputa"))
   }
 
-  let table = {
+  let layout = Layout(esp_start:, esp_end:, swap_start:, swap_end:, root_start:, root_end:)
+  linux.write_partition_table(disk, partition_table(layout, INCOMPLETE_ROOT_PARTUUID, "LAPUTA_ROOT_INCOMPLETE"))
+  DiskParts(esp: partition_path(disk, 1), swap: partition_path(disk, 2), root: partition_path(disk, 3), layout:)
+}
+
+# The GPT for LAYOUT. The root entry carries the identity the system boots by only in the final table; until then it carries a placeholder, so a disk whose install was interrupted never answers to the target root's PARTUUID.
+pure partition_table(layout: Layout, root_uuid: Str, root_name: Str) {
+  {
     id: "11111111-2222-3333-4444-555555555555",
     label: "gpt",
-    sector_size: sector_size,
+    sector_size: SECTOR_BYTES,
     partitions: [
-      {index: 1, start: esp_start, end: esp_end, size: esp_end - esp_start + 1, type: ESP_TYPE, uuid: "11111111-1111-1111-1111-111111111111", name: "LAPUTA_ESP"},
-      {index: 2, start: swap_start, end: swap_end, size: swap_end - swap_start + 1, type: SWAP_TYPE, uuid: "22222222-2222-2222-2222-222222222222", name: "LAPUTA_SWAP"},
-      {index: 3, start: root_start, end: root_end, size: root_sectors, type: LINUX_TYPE, uuid: TARGET_ROOT_PARTUUID, name: "LAPUTA_ROOT"},
+      {index: 1, start: layout.esp_start, end: layout.esp_end, size: layout.esp_end - layout.esp_start + 1, type: ESP_TYPE, uuid: "11111111-1111-1111-1111-111111111111", name: "LAPUTA_ESP"},
+      {index: 2, start: layout.swap_start, end: layout.swap_end, size: layout.swap_end - layout.swap_start + 1, type: SWAP_TYPE, uuid: "22222222-2222-2222-2222-222222222222", name: "LAPUTA_SWAP"},
+      {index: 3, start: layout.root_start, end: layout.root_end, size: layout.root_end - layout.root_start + 1, type: LINUX_TYPE, uuid: root_uuid, name: root_name},
     ],
   }
-
-  linux.write_partition_table(disk, table)
-  DiskParts(esp: partition_path(disk, 1), swap: partition_path(disk, 2), root: partition_path(disk, 3))
 }
 
 proc elapsed_ms(since: Int) -> Result[Int, Error] {
@@ -260,7 +254,12 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
   phase.phase_emit(.Esp, .Passed, elapsed_ms(esp_started)?, {bytes: 0, sha256: "", expected: ""})
 
   let grow_started = time.monotonic()?
-  run_argv(p"/usr/bin/resize2fs", ["resize2fs", parts.root.display()])
+  let grown = process.run(process.command_argv(p"/usr/bin/resize2fs", ["resize2fs", parts.root], p"/", {}))?
+
+  guard grown.ok else {
+    return Err(InstallerError.Failed(kind: "grow", message: f"resize2fs failed on {parts.root}"))
+  }
+
   linux.blockdev_flush(parts.root)
   phase.phase_emit(.Grow, .Passed, elapsed_ms(grow_started)?, {bytes: fp"/sys/block/{disk.name}/{parts.root.name}/size".read_text()?.trim() as Int * SECTOR_BYTES, sha256: "", expected: ""})
 
@@ -275,6 +274,7 @@ proc discard_partition_table(disk: Path) {
   let discarded = try {
     let _ = bytes.zero_at(disk, SECTOR_BYTES, SECTOR_BYTES)?
     let _ = bytes.zero_at(disk, (sectors - 1) * SECTOR_BYTES, SECTOR_BYTES)?
+    linux.blockdev_flush(disk)
   }
 
   match discarded {
@@ -307,6 +307,16 @@ proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest,
   guard medium_status.ok else {
     discard_partition_table(disk)
     return Err(InstallerError.Failed(kind: "medium-mismatch", message: "the install medium does not match its manifest"))
+  }
+
+  let finalized = try { linux.write_partition_table(disk, partition_table(parts.layout, TARGET_ROOT_PARTUUID, "LAPUTA_ROOT"))? }
+
+  match finalized {
+    Ok(_) => {}
+    Err(problem) => {
+      discard_partition_table(disk)
+      return Err(problem)
+    }
   }
 
   phase.phase_emit(.Complete, .Passed, elapsed_ms(started)?, {bytes: manifest.image_bytes, sha256: manifest.image_sha256, expected: manifest.image_sha256})

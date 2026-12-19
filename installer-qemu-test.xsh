@@ -8,6 +8,8 @@ use system.qemu
 
 error InstallerQemuTestError = Failed(kind: Str, message: Str)
 
+const LARGE_GROW_BYTES = 25769803776
+
 pure ceil_div(value: Int, divisor: Int) -> Int {
   (value + divisor - 1) / divisor
 }
@@ -295,17 +297,41 @@ proc check_phase_reports(reports: List[phase.PhaseReport], receipt_sha256: Str) 
 proc check_installed_filesystem(work: Path, arch: Str, target_image: Path) {
   let entry = bytes.read_at(target_image, 2 * 512 + 2 * 128, 128)?
   let root_start = bytes.unpack_le(entry, 8, offset: 32)? * 512
+  check_clean(work, arch, f"{target_image}?offset={root_start}", "the grown root filesystem is not clean")
+}
+
+# The installer's e2fsck, run through the installer root's musl loader, must find the filesystem at TARGET clean.
+proc check_clean(work: Path, arch: Str, target: Str, failure: Str) {
   let loader = fp"{work}/rootfs-installer/usr/lib/ld-musl-{arch}.so.1"
   let e2fsck = fp"{work}/rootfs-installer/usr/bin/e2fsck"
   ensure_file(loader, "e2fsck-loader")
   ensure_file(e2fsck, "e2fsck")
-  let checked = run.capture --text $loader $e2fsck "-fn" f"{target_image}?offset={root_start}"
+  let checked = run.capture --text $loader $e2fsck "-fn" $target
   print $checked.stdout
 
   guard checked.status.ok else {
     print $checked.stderr
-    return Err(InstallerQemuTestError.Failed(kind: "e2fsck", message: "the grown root filesystem is not clean"))
+    return Err(InstallerQemuTestError.Failed(kind: "e2fsck", message: failure))
   }
+}
+
+# Grow a copy of the profile image far past the proof disk's 256 MiB with the packaged resize2fs. The image has no reserved GDT blocks and its groups are 128 MiB, so a large grow moves metadata in every group, which the install proof's small grow does not.
+proc check_large_grow(work: Path, arch: Str, rootfs: Path) {
+  let loader = fp"{work}/rootfs-installer/usr/lib/ld-musl-{arch}.so.1"
+  let resize2fs = fp"{work}/rootfs-installer/usr/bin/resize2fs"
+  ensure_file(resize2fs, "resize2fs")
+  let copy = fp"{work}/large-grow.ext4"
+  rootfs.copy(to: copy, overwrite: true)
+  defer copy.remove()
+  copy.truncate(LARGE_GROW_BYTES)
+  let grown = run.capture --text $loader $resize2fs $copy
+
+  guard grown.status.ok else {
+    print $grown.stderr
+    return Err(InstallerQemuTestError.Failed(kind: "resize2fs", message: f"resize2fs could not grow the profile image to {LARGE_GROW_BYTES} bytes"))
+  }
+
+  check_clean(work, arch, copy.display(), "the profile image grown to 24 GiB is not clean")
 }
 
 proc main(...argv: List[Str]) [fs, process, env, time, error] {
@@ -402,6 +428,7 @@ proc main(...argv: List[Str]) [fs, process, env, time, error] {
   let reports = installer_phase_reports(installer_log)?
   check_phase_reports(reports, receipt_sha256)
   check_installed_filesystem(work, arch, target_image)
+  check_large_grow(work, arch, outputs.rootfs)
 
   let boot_outputs = {...system_build.outputs(work), disk: target_image, kernel: outputs.kernel}
   let ready_ms = qemu.run_until_ready(qemu.qemu_config(host_target)?, profile, boot_outputs, timeout_seconds)?
