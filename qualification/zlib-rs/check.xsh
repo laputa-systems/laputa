@@ -25,16 +25,14 @@ proc dynamic_entries(readelf: Path, library: Path, tag: Str) [fs, process, env, 
   let listing = run.text $readelf "-d" "-W" $library
   let entries = collect {
     for line in listing.lines() {
-      if f"({tag})" in line {
-        yield line.split("[")[1].replace("]", with: "")
-      }
+      yield line.split("[")[1].replace("]", with: "") when f"({tag})" in line
     }
   }
 
   entries |> sort
 }
 
-proc compare_interface(root: Path, oracle: Path, candidate: Path) [fs, process, env, error] {
+proc compare_interface(oracle: Path, candidate: Path) {
   let readelf = proof.readelf_tool()?
   let oracle_soname = dynamic_entries(readelf, oracle, "SONAME")?
   let candidate_soname = dynamic_entries(readelf, candidate, "SONAME")?
@@ -76,14 +74,14 @@ proc compile(cc: Path, root: Path, args: List[Str]) [fs, process, env, error] {
   }
 }
 
-proc compare_abi(root: Path, sources: Path, work: Path, cc: Path) [fs, process, env, error] {
-  var reports: List[Str] = []
+proc compare_abi(root: Path, sources: Path, work: Path, cc: Path) {
+  var reports = []
 
   for header_dir in [fp"{root}/usr/include", fp"{root}/usr/include/zlib-rs"] {
     let probe = fp"{work}/abi-{reports.len()}"
     compile(cc, root, [fp"{sources}/abi.c".display(), f"-I{header_dir}", "-o", probe.display()])
     let text = run.text $probe
-    reports = reports.push(text)
+    reports += [text]
   }
 
   let only_oracle = [line for line in reports[0].lines() if line not in reports[1].lines()]
@@ -104,7 +102,7 @@ proc main(root = p"/rootfs") [fs, process, env, error] {
   proof.ensure(oracle.exists()? and candidate.exists()?, "zlib-rs-qualify", "root needs usr/lib/libz.so.1 and usr/lib/zlib-rs/libz.so.1")
   let sources = fp"{fs.cwd()?}/qualification/zlib-rs"
   let cc = process.which("cc")?
-  compare_interface(root, oracle, candidate)
+  compare_interface(oracle, candidate)
 
   tempdir work at fp"{e"TMPDIR" ?? "/tmp"}/zlib-rs-qualify" {
     compare_abi(root, sources, work, cc)

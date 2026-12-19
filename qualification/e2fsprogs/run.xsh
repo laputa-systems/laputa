@@ -15,9 +15,9 @@ proc run_e2fsck(
   cwd: Path,
   stdout: Path,
   stderr: Path,
-) [process, error] -> Result[Int, Error] {
+) -> Result[Int, Error] {
   let status = process.run(
-    process.command_argv(loader, [loader.display(), e2fsck.display(), @args], cwd, stdout:, stderr:),
+    process.command_argv(loader, [loader, e2fsck, @args], cwd, stdout:, stderr:),
   )?
 
   guard status.exited() else {
@@ -28,21 +28,18 @@ proc run_e2fsck(
 }
 
 pure e2fsck_transcript(stdout: Str, stderr: Str, status: Int) -> Str {
-  var lines: List[Str] = []
-
-  for text in [stdout, stderr] {
-    for line in text.split("\n") {
-      if ! line.starts_with("e2fsck ") {
-        lines += [line]
-      }
-    }
-  }
+  var lines = [
+    line
+    for text in [stdout, stderr]
+    for line in text.split("\n")
+    if ! line.starts_with("e2fsck ")
+  ]
 
   lines.join("\n").trim() + f"\nExit status is {status}\n"
 }
 
-proc decompress(gzip: Path, source: Path, destination: Path, cwd: Path) [process, error] {
-  let status = process.run(process.command_argv(gzip, [gzip.display(), "-dc", source.display()], cwd, stdout: destination))?
+proc decompress(gzip: Path, source: Path, destination: Path, cwd: Path) {
+  let status = process.run(process.command_argv(gzip, [gzip, "-dc", source], cwd, stdout: destination))?
   guard status.ok else {
     return Err(error.failure(f"gzip failed for {source}"))?
   }
@@ -103,29 +100,30 @@ proc main(...argv: List[Str]) [fs, net, process, env, time, error] -> Result[Uni
       }
     }
 
-    var repair_statuses: List[Int] = []
-    for pass in [1, 2] {
-      let out = fp"{work}/{name}.repair.{pass}.out"
-      let err = fp"{work}/{name}.repair.{pass}.err"
-      let repair_result = env ({LD_LIBRARY_PATH: fp"{root}/usr/lib".display()}) {
-        run_e2fsck(
-          loader,
-          e2fsck,
-          ["-yf", "-N", "test_filesys", repair_image.display()],
-          work,
-          out,
-          err,
-        )
-      }
-      let repair_status = repair_result?
-      let status = repair_status?
-      repair_statuses += [status]
+    let repair_statuses = collect {
+      for pass in [1, 2] {
+        let out = fp"{work}/{name}.repair.{pass}.out"
+        let err = fp"{work}/{name}.repair.{pass}.err"
+        let repair_result = env ({LD_LIBRARY_PATH: fp"{root}/usr/lib".display()}) {
+          run_e2fsck(
+            loader,
+            e2fsck,
+            ["-yf", "-N", "test_filesys", repair_image.display()],
+            work,
+            out,
+            err,
+          )
+        }
+        let repair_status = repair_result?
+        let status = repair_status?
+        yield status
 
-      let expected = fp"{fixtures}/{name}/expect.{pass}".read_text()?
-      let actual = e2fsck_transcript(out.read_text()?, err.read_text()?, status)
+        let expected = fp"{fixtures}/{name}/expect.{pass}".read_text()?
+        let actual = e2fsck_transcript(out.read_text()?, err.read_text()?, status)
 
-      guard actual == expected else {
-        return Err(error.failure(f"{name} repair pass {pass} differs from expect.{pass}:\n{actual}"))?
+        guard actual == expected else {
+          return Err(error.failure(f"{name} repair pass {pass} differs from expect.{pass}:\n{actual}"))?
+        }
       }
     }
 

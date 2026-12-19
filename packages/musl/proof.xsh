@@ -1,5 +1,5 @@
 use archive
-use pm.sources as sources
+use pm.sources
 use pm.target as pm_target
 use pm.types
 
@@ -38,9 +38,7 @@ proc repository_root() -> Result[Path] {
   candidates += ["."]
   for candidate in candidates {
     let root = fp"{candidate}"
-    if fp"{root}/packages/musl/PKGBUILD.xsh".exists()? {
-      return root.resolve()?
-    }
+    return root.resolve()? when fp"{root}/packages/musl/PKGBUILD.xsh".exists()
   }
   Err(ScriptError.Failed(kind: "proof-musl", message: "cannot locate the Laputa repository root"))?
 }
@@ -48,13 +46,9 @@ proc repository_root() -> Result[Path] {
 proc host_compiler() -> Result[Path] {
   let host_path = (e"XSH_PM_PROOF_HOST_PATH" ?? "").trim()
   for entry in host_path.split(":") {
-    if entry == "" {
-      continue
-    }
+    continue when entry == ""
     let candidate = fp"{entry}/cc"
-    if candidate.exists()? {
-      return candidate
-    }
+    return candidate when candidate.exists()
   }
   process.which("cc")
 }

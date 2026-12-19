@@ -16,7 +16,7 @@ proc main(...argv: List[Str]) [fs, net, process, env, time, error] {
   var build_args = ["build", "--arch", arch]
 
   for name in gate_packages {
-    build_args = build_args.extend(["--package", name])
+    build_args += ["--package", name]
   }
 
   world.world_command(laputa_root, world.parse_world_args(build_args)?)

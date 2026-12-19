@@ -62,7 +62,7 @@ proc ready_failure() -> Result[Str] {
     }
   }
   let log = p"/var/log/oxish/current"
-  let text = if log.exists()? { log.read_text()?.trim() } else { "absent" }
+  let text = if log.exists() { log.read_text()?.trim() } else { "absent" }
   let unit_line = units.join(" ")
   f"units={unit_line} log={text}"
 }
@@ -70,7 +70,7 @@ proc ready_failure() -> Result[Str] {
 proc wait_ready() {
   var waited = 0
   while waited < 90 {
-    return when ready()?
+    return when ready()
     time.sleep(1s)
     waited += 1
   }
@@ -78,7 +78,7 @@ proc wait_ready() {
   fail "oxish did not reach running"
 }
 
-proc run_health() -> Result[Unit, Error] {
+proc run_health() {
   let cmdline = p"/proc/cmdline".read_text()?.split(" ")
   let ids = cmdline |> where .starts_with("LAPUTA_GENERATION_ID=") |> collect
   let serials = cmdline |> where .starts_with("LAPUTA_BOOT_SERIAL=") |> collect

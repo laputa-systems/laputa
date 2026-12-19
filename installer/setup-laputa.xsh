@@ -238,7 +238,7 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
 
   let image_started = time.monotonic()?
   let copied = try {
-    copy_image(medium, parts.root, manifest.image_bytes)?
+    copy_image(medium, parts.root, manifest.image_bytes)
     linux.blockdev_flush(parts.root)
   }
 
@@ -328,7 +328,7 @@ proc install_to_disk(disk: Path, ci: Bool) {
   let manifest = payload.payload_read(fp"{PAYLOAD_DIR}/payload.json")?
   let medium = disk_selection.partition_device(p"/sys/block", payload.payload_image_partuuid())?
   phase.phase_write_line(f"Installing Laputa {manifest.profile} to {disk}")
-  install_generation(disk, ci, manifest, medium)?
+  install_generation(disk, ci, manifest, medium)
   phase.phase_write_line("Laputa install complete. Remove installer media before booting the target disk.")
 }
 

@@ -45,7 +45,7 @@ test test_build_prepared_archives_every_empty_directory_recorded_in_metadata [fs
 }
 
 ## Stage the same pair of declared outputs as the package walk sees.
-proc staged_mtab(dest: Path) [fs, error] {
+proc staged_mtab(dest: Path) {
   fp"{dest}/etc".mkdir()
   fp"{dest}/etc/mtab".symlink(to: p"../proc/self/mounts")
 }
@@ -66,7 +66,7 @@ test test_missing_declared_symlink_is_not_a_staged_package_output [fs, process, 
   let dest = test.temp_dir(ctx, name: "missing-mtab")?
   let pkg = recipe.load_package(fixture("recipe-staged-symlink"))?
   fp"{dest}/etc".mkdir()
-  fp"{dest}/etc/config".write("configured")?
+  fp"{dest}/etc/config".write("configured")
   match local.validate_and_strip_package(pkg, dest, [p"etc/config"]) {
     Ok(_) => test.fail("missing declared symlink accepted")
     Err(e) => assert "etc/mtab" in e.message

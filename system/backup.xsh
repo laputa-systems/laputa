@@ -594,13 +594,13 @@ proc backup_scrub(config: BackupConfig) [fs, process, time, io, error] {
   match outcome {
     Ok(_) => {
       backup_write_scrub(config, {format: BACKUP_SCRUB_FORMAT, created_wall_ms: time.now(), ok: true, snapshot_ids: before, failure: ""})
-      backup_log(f"event=scrub-finish job={job} outcome=ok snapshots={before.len()}")?
+      backup_log(f"event=scrub-finish job={job} outcome=ok snapshots={before.len()}")
       Ok()
     }
     Err(problem) => {
       let failure = if problem.message == "" { "scrub failed" } else { problem.message }
       backup_write_scrub(config, {format: BACKUP_SCRUB_FORMAT, created_wall_ms: time.now(), ok: false, snapshot_ids: before, failure})
-      backup_log(f"event=scrub-finish job={job} outcome=failed")?
+      backup_log(f"event=scrub-finish job={job} outcome=failed")
       Err(problem)
     }
   }

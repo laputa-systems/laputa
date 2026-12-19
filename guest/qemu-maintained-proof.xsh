@@ -56,9 +56,9 @@ proc lease_summary() -> Result[Str] {
 proc listener_failure() -> Result[Str] {
   let units = unit_summary()?
   let state = p"/run/xinit/oxish.json"
-  let state_text = if state.exists()? { state.read_text()?.trim() } else { "absent" }
+  let state_text = if state.exists() { state.read_text()?.trim() } else { "absent" }
   let log = p"/var/log/oxish/current"
-  let log_text = if log.exists()? {
+  let log_text = if log.exists() {
     let text = log.read_text()?.trim()
     if text.byte_len() > 4000 { text[..4000] } else { text }
   } else {

@@ -241,7 +241,7 @@ run the tests: `make host-xsh fetch seed test`. On a fresh Ubuntu 24.04
 container with 8 CPUs (2026-11-22), building the host tools from source took 11
 to 20 minutes; `make host-xsh` now downloads them in a few seconds. `make fetch` 1 to 9 minutes for about 1 GB of sources and 931 crates, `make
 seed` under a minute and `make test` about 3 minutes; it passes as root and as
-an unprivileged user with umask 002. `make lint` runs the full workspace lint and passes.
+an unprivileged user with umask 002. `make lint` runs the full workspace lint and reports only the `lint.prefer-inferred-variant` warnings tracked by XSH-532.
 
 PM has no default remote; these make targets use the loopback mirror.
 

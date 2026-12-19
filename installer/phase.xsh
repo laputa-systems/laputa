@@ -117,10 +117,10 @@ export pure phase_parse(line: Str) -> Result[PhaseReport, Error] {
   }
 
   let reported = PhaseReport(
-    phase: phase_from_name(body.get("phase")?.require()?)?,
-    ok: status == phase_status_name(.Passed),
-    ms: body.get("ms")?.require()?,
-    detail: {
+    phase_from_name(body.get("phase")?.require()?)?,
+    status == phase_status_name(.Passed),
+    body.get("ms")?.require()?,
+    {
       bytes: body.get("bytes")?.require()?,
       sha256: body.get("sha256")?.require()?,
       expected: body.get("expected")?.require()?,

@@ -11,7 +11,12 @@
 # here. XSH_ROOT still supplies the module tree (core/, which includes the test
 # support modules no release ships) and the `xsh-test` image the mirror builds in.
 
-XSH_ROOT ?= ../xsh
+# A linked git worktree's `../xsh` is not beside its checkout; the shared
+# checkout sits beside the main repository root. Fall back to that when the
+# worktree has no `../xsh` of its own, so host-XSH targets resolve core/.
+GIT_COMMON_DIR := $(shell git -C "$(CURDIR)" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+MAIN_CHECKOUT := $(if $(GIT_COMMON_DIR),$(abspath $(GIT_COMMON_DIR)/..))
+XSH_ROOT ?= $(if $(wildcard ../xsh/core),../xsh,$(if $(and $(MAIN_CHECKOUT),$(wildcard $(MAIN_CHECKOUT)/../xsh/core)),$(MAIN_CHECKOUT)/../xsh,../xsh))
 XSH_ROOT_ABS := $(abspath $(XSH_ROOT))
 ASTERINAS_LOCAL ?= 0
 export ASTERINAS_LOCAL

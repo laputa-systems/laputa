@@ -107,9 +107,9 @@ type LibraryTarget = {path: Path, links: List[Path]}
 
 proc library_target(root: Path, rel: Path) -> Result[LibraryTarget, Error] {
   var current = rel.display()
-  var links: List[Path] = []
+  var links = []
   for _ in range(64) {
-    var parts_done: List[Str] = []
+    var parts_done = []
     var changed = false
     let parts = current.split("/")
     for index in range(parts.len()) {
@@ -124,8 +124,8 @@ proc library_target(root: Path, rel: Path) -> Result[LibraryTarget, Error] {
       parts_done += [part]
       let prefix = fp"{parts_done.join("/")}"
       let path_value = fp"{root}/{prefix}"
-      return {path: fp"", links} unless path_value.exists()?
-      if path_value.is_symlink()? {
+      return {path: fp"", links} unless path_value.exists()
+      if path_value.is_symlink() {
         links += [prefix]
         let target = path_value.readlink()?.display()
         parts_done = parts_done[..parts_done.len() - 1]
@@ -189,7 +189,7 @@ proc loadable_program_headers(file: Path, class: Str, endian: Str) -> Result[Boo
   var dynamic: List[ElfLoadSegment] = []
   for index in range(phnum) {
     let offset = index * phentsize
-    let kind = bytes.unpack_le(data, 4, offset: offset)?
+    let kind = bytes.unpack_le(data, 4, offset:)?
     if kind == 1 {
       let file_offset = bytes.unpack_le(data, 8, offset: offset + 8)?
       let file_size = bytes.unpack_le(data, 8, offset: offset + 32)?
@@ -242,15 +242,15 @@ proc resolved_providers(root: Path, pkg_name: Str, allowed: Map[Bool], needed: L
       continue unless dir.starts_with("/")
       let rel = fp"{dir}/{name}".strip_prefix(p"/")?.display()
       let target = library_target(root, fp"{rel}")?
-      continue when target.path.display() == ""
+      continue when target.path == ""
       let candidate = fp"{root}/{target.path}"
       continue unless candidate.exists() and candidate.is_file()
-      continue when first_target.display() != "" and target.path != first_target
+      continue when first_target != "" and target.path != first_target
       if let Ok(info) = elf.inspect(candidate) {
         break when info.type == "not-elf"
         break when info.class != class or info.endian != endian or info.machine != machine
         let owner = providers.get(target.path.display()) ?? ""
-        var link_owners: List[Str] = []
+        var link_owners = []
         var all_owned = owner != ""
         for link in target.links {
           let link_owner = providers.get(link.display()) ?? ""
@@ -269,12 +269,12 @@ proc resolved_providers(root: Path, pkg_name: Str, allowed: Map[Bool], needed: L
           for link_owner in link_owners {
             links_allowed = false when link_owner != pkg_name and ! (allowed.get(link_owner) ?? false)
           }
-          if first_target.display() == "" or links_allowed {
-            let load_path = if first_target.display() == "" { fp"{rel}" } else { first_path }
+          if first_target == "" or links_allowed {
+            let load_path = if first_target == "" { fp"{rel}" } else { first_path }
             resolved[name] = {owner, link_owners, path: load_path}
           }
           break when links_allowed
-          if first_target.display() == "" {
+          if first_target == "" {
             first_target = target.path
             first_path = fp"{rel}"
           }
@@ -331,13 +331,10 @@ export proc installed_file_elf_dependency_failures(
 
 ## Returns installed owners for the direct dependencies of one ELF file.
 export proc installed_elf_providers(root: Path, rel_path: Path, providers: Map[Str]) [fs, error] -> Result[Map[Str], Error] {
-  var allowed: Map[Bool] = {}
-  for owner in providers.values() {
-    allowed[owner] = true
-  }
+  var allowed = {owner: true for owner in providers.values()}
   var owners: Map[Str] = {}
   let target = library_target(root, rel_path)?
-  return owners when target.path.display() == ""
+  return owners when target.path == ""
   if let Ok(info) = elf.inspect(fp"{root}/{target.path}") {
     let resolved = resolved_providers(root, "", allowed, info.needed, elf_search_paths(rel_path, info.rpath, info.runpath), info.class, info.endian, info.machine, providers, {})?.libraries
     for name in info.needed {
@@ -354,11 +351,11 @@ export proc installed_elf_providers(root: Path, rel_path: Path, providers: Map[S
 ## Exported PM declaration `package_elf_dependency_failures`.
 export proc package_elf_dependency_failures(root: Path, pkg_name: Str, allowed: Map[Bool], manifest: List[Path], providers: Map[Str]) [fs, error] -> Result[List[ElfDependencyFailure], Error] {
   var own: Map[Bool] = {}
-  var starts: List[Path] = []
-  var libraries: List[Path] = []
+  var starts = []
+  var libraries = []
   for rel in manifest {
     let target = library_target(root, rel)?
-    continue when target.path.display() == ""
+    continue when target.path == ""
     own[target.path.display()] = true
     let file = fp"{root}/{target.path}"
     continue unless file.is_file()
@@ -387,7 +384,7 @@ export proc package_elf_dependency_failures(root: Path, pkg_name: Str, allowed: 
     let walk = pending[index]
     index += 1
     let target = library_target(root, walk.path)?
-    continue when target.path.display() == ""
+    continue when target.path == ""
     let visit = json.encode([walk.origin.display(), target.path.display()])?
     continue when seen.get(visit) ?? false
     seen[visit] = true
