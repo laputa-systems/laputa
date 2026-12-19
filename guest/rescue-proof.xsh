@@ -39,7 +39,7 @@ proc run_proof() {
   p"/dev/console".write("LAPUTA_RESCUE_ISOLATED read-only root, no network\n")
   wait until p"/dev/vdb".exists() within 30s every 100ms
   let argv = rescue.rescue_repair_argv(p"/usr/bin/e2fsck", p"/dev/vdb", rescue.RescueUnmounted)?
-  let status = process.run(process.command_argv(argv[0], argv))?
+  let status = run.status @argv ?
   let code = status.shell_code()?
   p"/dev/console".write(f"LAPUTA_RESCUE_RESULT {code}\n")
   guard code == expected else { fail f"expected e2fsck status {expected}, got {code}" }
