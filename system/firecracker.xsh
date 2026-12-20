@@ -2,8 +2,15 @@
 ##!
 ##! The module owns the pinned Firecracker binary's API dance, serial console
 ##! redirection, per-run socket, and parent-death signal. It adds no network
-##! device and never snapshots guest state. It is a Laputa-local helper for the
-##! opt-in trust_guest experiment, not a general VM backend.
+##! device. It is a Laputa-local helper for the opt-in trust_guest experiment,
+##! not a general VM backend.
+##!
+##! A guest launched interactively takes lines on its serial console. A guest
+##! that has reached its readiness barrier, with no per-run state, can be
+##! snapshotted once and restored many times. Each restore is a fresh process
+##! and API socket over its own writable disk; the snapshot files are only
+##! read, and the restored guest still has the identity and random pool it had
+##! at the barrier until its own code replaces them.
 
 const FIRECRACKER_BINARY = ".out/asterinas-firecracker/bin/firecracker"
 const API_SOCKET_NAME = "firecracker.sock"
@@ -25,6 +32,14 @@ export type FirecrackerProcess = {
   serial_log: Path,
   firecracker_log: Path,
   run_dir: Path,
+}
+
+## A launched or restored Firecracker process, its API socket and its serial
+## input. `input_fd` is -1 unless the guest was started interactively.
+export type FirecrackerSession = {
+  process: FirecrackerProcess,
+  api: Path,
+  input_fd: Int,
 }
 
 ## A Firecracker launch or API failure.
@@ -77,7 +92,7 @@ proc response_body_offset(head: Str) -> Int {
   length
 }
 
-proc api_request(endpoint: Path, method: Str, route: Str, body: Str) {
+proc api_request(endpoint: Path, method: Str, route: Str, body: Str, timeout_ms = 5000) {
   let fd = unix.connect_stream(endpoint, 2s)?
   defer unix.close_fd(fd)
   let body_bytes = bytes.from_text(body)
@@ -85,7 +100,7 @@ proc api_request(endpoint: Path, method: Str, route: Str, body: Str) {
   send_all(fd, bytes.concat([bytes.from_text(request), body_bytes]))
   var received = b""
   while received.len() <= 65536 {
-    let ready = unix.poll_fd(fd, ["readable"], 5000)?
+    let ready = unix.poll_fd(fd, ["readable"], timeout_ms)?
     guard "readable" in ready or "hangup" in ready else {
       return Err(FirecrackerError.Failed(f"{method} {route}: timed out waiting for the Firecracker API response"))
     }
@@ -141,20 +156,52 @@ proc wait_for_api(endpoint: Path, pid: Int, timeout_ms: Int) {
   Err(FirecrackerError.Failed("Firecracker API socket did not accept connections within 5s"))
 }
 
-## Boot one direct-kernel guest under Firecracker over a fresh per-run API socket.
-export proc firecracker_launch(guest: FirecrackerGuest) [fs, process, env, net, io, time, error] -> Result[FirecrackerProcess, Error] {
-  guard guest.vcpu_count >= 1 and guest.memory_mib >= 64 else {
-    return Err(FirecrackerError.Failed(f"Firecracker needs explicit vCPU and memory bounds, found vcpu_count={guest.vcpu_count} memory_mib={guest.memory_mib}"))
+## A restored guest with the milliseconds each restore phase took, in the order
+## they ran.
+export type FirecrackerRestored = {
+  session: FirecrackerSession,
+  timings: FirecrackerRestoreTimings,
+}
+
+## Per-phase milliseconds of one restore.
+export type FirecrackerRestoreTimings = {
+  spawn_ms: Float,
+  load_ms: Float,
+  swap_ms: Float,
+  resume_ms: Float,
+}
+
+proc elapsed_ms(from_ns: Int) [time, error] -> Result[Float, Error] {
+  (time.monotonic()? - from_ns).float() / 1000000.0
+}
+
+proc kill_quietly(pid: Int) [process] {
+  match process.kill(pid, signal: "KILL") {
+    Ok(_) | Err(_) => {},
   }
-  guard guest.kernel.exists() and guest.initramfs.exists() and guest.disk.exists() else {
-    return Err(FirecrackerError.Failed("Firecracker guest needs an existing kernel, initramfs, and writable disk"))
+}
+
+proc open_serial_input(fifo: Path, pid: Int) [process, time, error] -> Result[Int, Error] {
+  var waited = 0
+  while waited < 5000 {
+    if let Ok(fd) = unix.open_fd(fifo, write: true, nonblock: true) {
+      return Ok(fd)
+    }
+    guard process_alive(pid)? else {
+      return Err(FirecrackerError.Failed("Firecracker exited before it opened its serial input"))
+    }
+
+    time.sleep(1ms)
+    waited += 1
   }
+
+  Err(FirecrackerError.Failed("Firecracker did not open its serial input within 5s"))
+}
+
+proc spawn_vmm(run_dir_in: Path, interactive: Bool) [fs, process, env, net, io, time, error] -> Result[FirecrackerSession, Error] {
   let binary = firecracker_path()?
   let setpriv = process.which("setpriv")?
-  let kernel = guest.kernel.resolve()?
-  let initramfs = guest.initramfs.resolve()?
-  let disk = guest.disk.resolve()?
-  let planned_run_dir = path.absolute(guest.run_dir)?
+  let planned_run_dir = path.absolute(run_dir_in)?
   planned_run_dir.mkdir()
   let run_dir = planned_run_dir.resolve()?
   let socket_path = fp"{run_dir}/{API_SOCKET_NAME}"
@@ -165,8 +212,9 @@ export proc firecracker_launch(guest: FirecrackerGuest) [fs, process, env, net, 
   let serial_log = fp"{run_dir}/serial.log"
   let firecracker_log = fp"{run_dir}/firecracker.log"
   let stderr_log = fp"{run_dir}/firecracker.stderr.log"
+  let serial_input = fp"{run_dir}/serial.in"
   let guest_id = f"laputa{hash.sha256(run_dir.bytes()).hex().byte_slice(0, 16)}"
-  let argv = [
+  let vmm = [
     setpriv.display(),
     "--pdeathsig", "KILL",
     "--",
@@ -177,19 +225,74 @@ export proc firecracker_launch(guest: FirecrackerGuest) [fs, process, env, net, 
     "--log-path", firecracker_log.display(),
     "--level", "Warning",
   ]
-  let spawned = process.spawn(process.command_argv(setpriv, argv, run_dir, stdout: serial_log, stderr: stderr_log))?
+  var target = setpriv
+  var argv = vmm
+  if interactive {
+    fs.mkfifo(serial_input, 0o600)?
+    let shell = process.which("sh")?
+    target = shell
+    argv = ["sh", "-c", "fifo=$1; shift; exec \"$@\" < \"$fifo\"", "sh", serial_input.display()] + vmm
+  }
+  let spawned = process.spawn(process.command_argv(target, argv, run_dir, stdout: serial_log, stderr: stderr_log))?
   let pid = spawned.pid
   let endpoint = fp"/proc/{pid}/cwd/{API_SOCKET_NAME}"
+  var input_fd = -1
+  if interactive {
+    match open_serial_input(serial_input, pid) {
+      Ok(fd) => input_fd = fd,
+      Err(problem) => {
+        kill_quietly(pid)
+        return Err(problem)
+      },
+    }
+  }
   match wait_for_api(endpoint, pid, 5000) {
     Ok(_) => {},
     Err(problem) => {
-      match process.kill(pid, signal: "KILL") {
-        Ok(_) | Err(_) => {},
+      kill_quietly(pid)
+      if input_fd >= 0 {
+        unix.close_fd(input_fd)
       }
       return Err(problem)
     },
   }
 
+  Ok({
+    process: {pid: pid, serial_log: serial_log, firecracker_log: firecracker_log, run_dir: run_dir},
+    api: endpoint,
+    input_fd: input_fd,
+  })
+}
+
+proc check_guest(guest: FirecrackerGuest) [fs, error] {
+  guard guest.vcpu_count >= 1 and guest.memory_mib >= 64 else {
+    return Err(FirecrackerError.Failed(f"Firecracker needs explicit vCPU and memory bounds, found vcpu_count={guest.vcpu_count} memory_mib={guest.memory_mib}"))
+  }
+  guard guest.kernel.exists() and guest.initramfs.exists() and guest.disk.exists() else {
+    return Err(FirecrackerError.Failed("Firecracker guest needs an existing kernel, initramfs, and writable disk"))
+  }
+}
+
+proc boot(guest: FirecrackerGuest, interactive: Bool) [fs, process, env, net, io, time, error] -> Result[FirecrackerSession, Error] {
+  check_guest(guest)?
+  let kernel = guest.kernel.resolve()?
+  let initramfs = guest.initramfs.resolve()?
+  let disk = guest.disk.resolve()?
+  let session = spawn_vmm(guest.run_dir, interactive)?
+  let configured = configure_and_start(session.api, guest, kernel, initramfs, disk)
+  match configured {
+    Ok(_) => Ok(session),
+    Err(problem) => {
+      kill_quietly(session.process.pid)
+      if session.input_fd >= 0 {
+        unix.close_fd(session.input_fd)
+      }
+      Err(problem)
+    },
+  }
+}
+
+proc configure_and_start(endpoint: Path, guest: FirecrackerGuest, kernel: Path, initramfs: Path, disk: Path) [net, process, time, error] {
   let machine = json.encode({vcpu_count: guest.vcpu_count, mem_size_mib: guest.memory_mib})?
   api_request(endpoint, "PUT", "/boot-source", json.encode({
     kernel_image_path: kernel.display(),
@@ -204,5 +307,106 @@ export proc firecracker_launch(guest: FirecrackerGuest) [fs, process, env, net, 
     is_read_only: false,
   })?)
   api_request(endpoint, "PUT", "/actions", json.encode({action_type: "InstanceStart"})?)
-  Ok({pid: pid, serial_log: serial_log, firecracker_log: firecracker_log, run_dir: run_dir})
+}
+
+## Boot one direct-kernel guest under Firecracker over a fresh per-run API socket.
+export proc firecracker_launch(guest: FirecrackerGuest) [fs, process, env, net, io, time, error] -> Result[FirecrackerProcess, Error] {
+  Ok(boot(guest, false)?.process)
+}
+
+## Boot a guest whose serial console also takes lines from the caller, as for a
+## readiness barrier. The caller ends it with firecracker_stop.
+export proc firecracker_launch_interactive(guest: FirecrackerGuest) [fs, process, env, net, io, time, error] -> Result[FirecrackerSession, Error] {
+  boot(guest, true)
+}
+
+## Write one line to the guest's serial console.
+export proc firecracker_send(session: FirecrackerSession, line: Str) [net, process, time, error] {
+  guard session.input_fd >= 0 else {
+    return Err(FirecrackerError.Failed("Firecracker session has no serial input"))
+  }
+
+  let payload = bytes.from_text(f"{line}\n")
+  var offset = 0
+  while offset < payload.len() {
+    let ready = unix.poll_fd(session.input_fd, ["writable"], 5000)?
+    guard "writable" in ready else {
+      return Err(FirecrackerError.Failed("Firecracker serial input accepted no bytes within 5s"))
+    }
+
+    let written = unix.write_fd(session.input_fd, payload[offset..])?
+    guard written > 0 else {
+      return Err(FirecrackerError.Failed("Firecracker serial input accepted no bytes"))
+    }
+    offset += written
+  }
+}
+
+## Kill the guest's process and close its serial input. Safe on an exited guest.
+export proc firecracker_stop(session: FirecrackerSession) [process, error] {
+  kill_quietly(session.process.pid)
+  if session.input_fd >= 0 {
+    match unix.close_fd(session.input_fd) {
+      Ok(_) | Err(_) => {},
+    }
+  }
+}
+
+## Pause a booted guest and write its device state and memory. The guest keeps
+## running paused; stop it afterwards. Writing the memory of a 1 GiB guest takes
+## about a second.
+export proc firecracker_snapshot(session: FirecrackerSession, state: Path, memory: Path) [fs, net, process, time, error] {
+  api_request(session.api, "PATCH", "/vm", json.encode({state: "Paused"})?)
+  api_request(session.api, "PUT", "/snapshot/create", json.encode({
+    snapshot_type: "Full",
+    snapshot_path: path.absolute(state)?.display(),
+    mem_file_path: path.absolute(memory)?.display(),
+  })?, 60000)
+}
+
+## Restore a snapshot into a fresh process, point its one block device at `disk`
+## before the guest runs, and resume it. The snapshot files are mapped
+## privately and never written. The disk must have the size of the one the
+## snapshot was taken with.
+export proc firecracker_restore(
+  run_dir: Path,
+  state: Path,
+  memory: Path,
+  disk: Path,
+) [fs, process, env, net, io, time, error] -> Result[FirecrackerRestored, Error] {
+  guard disk.exists() else {
+    return Err(FirecrackerError.Failed(f"Firecracker restore needs its writable disk at {disk}"))
+  }
+  let started = time.monotonic()?
+  let session = spawn_vmm(run_dir, true)?
+  let spawn_ms = elapsed_ms(started)?
+  let restored = restore_into(session, state, memory, disk)
+  match restored {
+    Ok(timings) => Ok({session: session, timings: {spawn_ms: spawn_ms, load_ms: timings.load_ms, swap_ms: timings.swap_ms, resume_ms: timings.resume_ms}}),
+    Err(problem) => {
+      firecracker_stop(session)
+      Err(problem)
+    },
+  }
+}
+
+proc restore_into(session: FirecrackerSession, state: Path, memory: Path, disk: Path) [fs, net, process, time, error] -> Result[FirecrackerRestoreTimings, Error] {
+  let load_at = time.monotonic()?
+  api_request(session.api, "PUT", "/snapshot/load", json.encode({
+    snapshot_path: path.absolute(state)?.display(),
+    mem_backend: {backend_path: path.absolute(memory)?.display(), backend_type: "File"},
+    enable_diff_snapshots: false,
+    resume_vm: false,
+  })?, 30000)
+  let load_ms = elapsed_ms(load_at)?
+  let swap_at = time.monotonic()?
+  api_request(session.api, "PATCH", "/drives/store", json.encode({
+    drive_id: "store",
+    path_on_host: disk.resolve()?.display(),
+  })?)
+  let swap_ms = elapsed_ms(swap_at)?
+  let resume_at = time.monotonic()?
+  api_request(session.api, "PATCH", "/vm", json.encode({state: "Resumed"})?)
+  let resume_ms = elapsed_ms(resume_at)?
+  Ok({spawn_ms: 0.0, load_ms: load_ms, swap_ms: swap_ms, resume_ms: resume_ms})
 }
