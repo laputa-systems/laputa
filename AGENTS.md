@@ -40,6 +40,7 @@ Host-tool setup, the full target reference, and cleanup are in
 - Document regeneration beside generated package inputs; expose XSH applets only as needed.
 - Use the typed profile CLI; stage container builds locally and publish complete outputs atomically.
 - `system/qemu.xsh` owns host QEMU mechanics; profiles hold system intent.
+- Linux x86_64/aarch64 is Tier 1, Asterinas a strategic Tier 1 target and macOS arm64 a Tier 2 build host that never constrains the Linux workflow; see [platforms](docs/CORE-INFRASTRUCTURE.md#platforms).
 - Fix required Asterinas syscalls in the pinned fork with kernel tests, without userspace workarounds or skips.
 - xinit must own process groups, use auditable signals, and avoid order-dependent global state.
 - xinit test-only switches must not change production behavior.
