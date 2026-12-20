@@ -68,16 +68,6 @@ and its remaining limits.
 - **Effort:** M
 - **Design:** [Draft RFC](docs/rfc/LAP-112-signing-migration.md)
 
-### LAP-125 · P2 · QEMU proofs build and install from scratch on every run
-
-- **Area:** System
-- **Where:** `installer-qemu-test.xsh:449`, `system/qemu.xsh:218,230,551,693`, `guest/qemu-maintained-health.xsh:100-148`, `bench/anchors.tsv`, `docs/QEMU.md:796`
-- **Problem:** `installer-qemu-test` rebuilds the ISO and runs a full install every time (75 s recorded, excluding the world build), and the graphical proof checks screenshots in `run_test`. Nothing caches an installed disk, so every check pays install and image build time. The owner direction of 2026-12-19 puts most checks on a cached installed disk with overlays. Measured on threadripper (busy host): a qcow2 overlay is created in 15-84 ms and showed no boot cost over raw `snapshot=on`; UEFI adds about 2-5 s to the first guest marker. Recorded: profile ready in 23.6 s.
-- **Recommendation:** Install a base disk once per key, promote it by rename only after a clean shutdown, and run each scenario on its own qcow2 overlay with a copied OVMF vars file. The key covers the generation receipt, the installer image and the disk shape, so an installer change reinstalls. Use `vmlib.vm` for overlays, supervision, deadlines and QMP, and add no second supervisor. The key, the promotion rule and every assertion stay in Laputa. Assert on serial JSON markers in the `LAPUTA_BOOT_MARKER` style, xinit status JSON and QMP `query-blockstats`, and take screenshots only on failure. Add a make target and keep the full ISO-to-desktop install for installer changes. Accept it when two scenarios run at once from one base, the base disk and its vars file are unchanged afterward, an interrupted install publishes no base, and cold and warm times are recorded. Set no time gate before those measurements.
-- **Fix with:** none
-- **Effort:** L
-- **Blocked by:** none
-
 ### LAP-128 · P2 · The installer cannot install a non-development profile because nothing creates its state partition
 
 - **Area:** Installer
@@ -276,7 +266,6 @@ and its remaining limits.
 - **Recommendation:** On the overlay harness, add four scenarios: a flipped byte in the root image must fail medium verification and leave the target disk unchanged (find the offset from `system/image.xsh`, compare with `qemu-img compare`); a second boot reaches ready; activating a new pm generation and rolling back restores the previous receipt; and the rescue guest recovers an unbootable root. Assert on xinit state and serial markers.
 - **Fix with:** none
 - **Effort:** M
-- **Blocked by:** LAP-125
 
 ### LAP-129 · P3 · The aarch64 installer has not been rebuilt or re-qualified since it started packaging e2fsprogs
 
@@ -311,10 +300,9 @@ and its remaining limits.
 - **Area:** Boot
 - **Where:** installer-qemu-test.xsh; installer/setup-laputa.xsh; system/image.xsh
 - **Problem:** Each install now gets its own root PARTUUID and a loader that names it, while `disk.img` keeps a fixed one. Unit tests cover the command lines, but no guest has both disks attached, which is the case that used to mount the wrong root.
-- **Recommendation:** Add it as a scenario on the cached installed disk from LAP-125: attach both disks, boot each in turn, and check the mounted root.
+- **Recommendation:** Add it as a scenario on the cached installed disk: attach both disks, boot each in turn, and check the mounted root.
 - **Fix with:** none
 - **Effort:** S
-- **Blocked by:** LAP-125
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 

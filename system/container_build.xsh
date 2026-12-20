@@ -108,6 +108,7 @@ proc container_prepare_overlay(profile: types.SystemProfile, work: Path) -> Resu
 
   let _ = fs.copy_tree(source, overlay, parents: true, overwrite: true)?
   fs.install(guest_proof, fp"{overlay}/usr/lib/laputa/{profile.name}-proof.xsh", 0o755, parents: true, overwrite: true)
+  fs.install(fp"{container_repo_root()}/system/guest_boot_probe.xsh", fp"{overlay}/usr/lib/init/rc.d/00-laputa-guest-boot-probe.boot", 0o755, parents: true, overwrite: true)
   if profile.name == "qemu-maintained" {
     fs.install(fp"{container_repo_root()}/guest/qemu-maintained-health.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-health.xsh", 0o755, parents: true, overwrite: true)
     fs.install(fp"{container_repo_root()}/guest/qemu-maintained-restore.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-restore.xsh", 0o755, parents: true, overwrite: true)

@@ -32,7 +32,7 @@ LAP-123 (the installer deploys the composed generation) and LAP-124 (UEFI boot)
 have landed. Two lanes follow, and they meet at the installer proof:
 
 - **VM harness:** Buildlib's `vm.xsh` supervises the profile and installer guests.
-  Next is LAP-125, then the failure scenarios of LAP-126. The shared module owns
+  Next are the failure scenarios of LAP-126. The shared module owns
   supervision, overlays, QMP and cleanup under the
   [fleet contract](https://github.com/laputa-systems/stuff/blob/main/docs/vm-foundation.md).
   Laputa owns the machine shape, the base-disk key and promotion rule, and every

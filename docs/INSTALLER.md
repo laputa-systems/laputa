@@ -104,7 +104,7 @@ installer QEMU harnesses take the host target and QEMU executable from
 QEMU logs. The manual harness is aarch64-only, requires an aarch64 host, and
 receives `MIRROR_URL` as `LAPUTA_REPO_URL`. Variables are read in
 `build-installer-common.xsh`, `build-installer-image.xsh`,
-`installer-qemu-test.xsh`, and `installer-qemu-manual.xsh`.
+`installer-qemu-test.xsh`, `installer-disk-test.xsh`, and `installer-qemu-manual.xsh`.
 
 - `make installer-profile` builds `INSTALLER_PROFILE` through `laputa build`; the
   other installer targets depend on it, and a warm profile build is a no-op.
@@ -133,6 +133,31 @@ receives `MIRROR_URL` as `LAPUTA_REPO_URL`. Variables are read in
   `target/laputa-installer-ARCH-qemu/qemu-installer.log` (serial console) and
   `qemu-installer-qemu.log` (QEMU diagnostics), plus the profile's
   `console.log` and `qemu.log` under `target/laputa/INSTALLER_PROFILE/`.
+- `make installer-disk-test` is the cached installed-disk proof for x86_64
+  firmware boots. It builds the installer ISO through the same shared
+  `system/installer_proof.xsh` build and install checks as
+  `installer-qemu-test`, then keys one base under
+  `target/laputa-installer-ARCH-qemu/bases/<key>/` by the generation receipt,
+  installer ISO and kernel SHA-256 values, and the target disk shape. A cold
+  miss installs into a `.staging-*` directory beside the bases, converts the
+  installed raw target to `base.qcow2`, seals it by booting an overlay of the
+  staged base to the `LAPUTA_BOOT_MARKER` and `LAPUTA_BOOT_PROBE_READY`
+  markers, requests PID 1 poweroff, and requires the clean `reboot: Power down`
+  exit. Only then does it atomically rename staging to the base directory; an
+  interrupted install or an uncleaned shutdown leaves no accepted base. The
+  base and vars file are hashed against the manifest before and after the
+  scenarios. The parent writes a plan and runs two scenario children at once,
+  each on its own `qemu-img`-created qcow2 overlays through `vmlib.vm.overlay`
+  and its own copy of the OVMF vars template: `boot` boots the installed base
+  through OVMF to the profile ready marker, and `both` attaches the installed
+  base and the profile's `disk.img` together and boots each first in turn. Each
+  boot asserts the serial `LAPUTA_BOOT_MARKER` identity and mounted root device
+  and argument, plus QMP `query-blockstats` read bytes and operations for the
+  root disk (and the installed read above the secondary in `both`); screenshots
+  are captured only on failure. The proof prints `LAPUTA_INSTALLER_BASE` with
+  the unchanged base hashes and `LAPUTA_INSTALLER_TIMING` with `cold_ms` and
+  `warm_ms`; no time gate is applied. Logs are under
+  `target/laputa-installer-ARCH-qemu/scenarios/`.
 - `make installer-qemu-manual` is aarch64-only and requires an aarch64 host
   regardless of `ARCH`. It builds a non-CI image under
   `target/laputa-installer/`, boots the kernel directly with the
