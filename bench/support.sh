@@ -173,6 +173,23 @@ case $mode in
         [[ $sample =~ ^[0-9]+$ ]] || exit 1
         samples+=("$sample")
         echo "round=$round duration_ns=$sample oracle=passed"
+        if [[ $name == profile-ready ]]; then
+          phases="$journey/round-$round/phases.json"
+          [[ -f $phases ]] || { echo "phases: missing $phases"; exit 1; }
+          read -r total fw kernel svc session services <<< "$(jaq -r '[
+            .total_ns,
+            .firmware_ns,
+            .kernel_to_userspace_ns,
+            .service_ready_ns,
+            .session_ns,
+            ([.service_ready_boottime_ns[] | "\(.name):\(.boottime_ns)"] | join(","))
+          ] | @tsv' "$phases")"
+          [[ $total =~ ^[0-9]+$ && $fw =~ ^[0-9]+$ && $kernel =~ ^[0-9]+$ && $svc =~ ^[0-9]+$ && $session =~ ^[0-9]+$ ]] || { echo "phases: malformed $phases"; exit 1; }
+          sum=$((fw + kernel + svc + session))
+          diff=$((sum > total ? sum - total : total - sum))
+          (( diff * 20 <= total )) || { echo "phases: sum=$sum differs from total=$total by more than 5%"; exit 1; }
+          echo "phases round=$round firmware_ns=$fw kernel_to_userspace_ns=$kernel service_ready_ns=$svc session_ns=$session total_ns=$total service_ready=$services"
+        fi
       done
       mapfile -t sorted < <(printf '%s\n' "${samples[@]}" | sort -n)
       spread=$((sorted[4]-sorted[0]))

@@ -3,6 +3,16 @@
 ## Status facts the service oracle reads; absent fields read as false or zero.
 export type ServiceState = {pid: Int, wanted_down: Bool, running: Bool, ready: Bool}
 
+## One guest service ready transition on CLOCK_BOOTTIME.
+export type ServiceReadyTiming = {name: Str, boottime_ns: Int}
+
+## Guest boot clock readings parsed from the profile proof's timing lines.
+export type BootTimings = {
+  first_userspace_boottime_ns: Int,
+  profile_marker_boottime_ns: Int,
+  service_ready_boottime_ns: List[ServiceReadyTiming],
+}
+
 type PlanNode = {artifact_key: Str, proof_key: Str}
 
 type Plan = {nodes: List[PlanNode]}
@@ -33,6 +43,53 @@ export pure boot_failed(console: Bytes) -> Bool {
 ## The serial console shows the proof succeeded and did not fail.
 export pure boot_oracle(console: Bytes) -> Bool {
   printed(console, "LAPUTA_TINYLAND_GHOSTTY_PROOF_READY") and ! boot_failed(console)
+}
+
+pure boottime_ns_field(words: List[Str]) -> Int {
+  for word in words {
+    if word.starts_with("boottime_ns=") {
+      return word.replace("boottime_ns=", with: "").parse_int() ?? -1
+    }
+  }
+  -1
+}
+
+## Parse the guest boot-clock phase lines the profile proof writes.
+export pure boot_timings(console: Bytes) -> BootTimings {
+  var first_userspace = 0
+  var profile_marker = 0
+  var services: List[ServiceReadyTiming] = []
+  let text = console.utf8() ?? ""
+  for line in text.lines() {
+    if line.starts_with("LAPUTA_TINYLAND_T ") {
+      let words = line.split(" ")
+      continue when words.len() < 2
+      let label = words[1]
+      let stamp = boottime_ns_field(words[2..])
+      continue when stamp < 0
+      if label == "first-userspace" and first_userspace == 0 {
+        first_userspace = stamp
+      } else if label.starts_with("service-ready-") {
+        let name = label.replace("service-ready-", with: "")
+        if name != "" and [entry for entry in services if entry.name == name].is_empty() {
+          services += [{name, boottime_ns: stamp}]
+        }
+      } else if label == "profile-ready" {
+        profile_marker = stamp
+      }
+    } else if line.starts_with("LAPUTA_TINYLAND_GHOSTTY_PROOF_READY") {
+      let words = line.split(" ")
+      let stamp = boottime_ns_field(words[1..])
+      if stamp > 0 {
+        profile_marker = stamp
+      }
+    }
+  }
+  {
+    first_userspace_boottime_ns: first_userspace,
+    profile_marker_boottime_ns: profile_marker,
+    service_ready_boottime_ns: services,
+  }
 }
 
 ## Read the oracle fields from a decoded xinit status document.

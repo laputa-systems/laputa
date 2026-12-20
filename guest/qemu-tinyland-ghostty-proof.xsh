@@ -12,13 +12,36 @@ proc guest_console(message: Str) [fs, error] {
   )
 }
 
-# Phase timing for lifecycle recovery claims: boot-relative seconds from the
-# guest clock, logged raw and parsed on the host.
-proc guest_tick(label: Str) {
+# Phase timing for lifecycle recovery claims: boot-relative seconds and
+# boottime_ns from the guest clock, logged raw and parsed on the host.
+proc guest_tick_boottime(label: Str, boottime_ns: Int) {
   if let Ok(text) = p"/proc/uptime".read_text() {
-    guest_console(f"LAPUTA_TINYLAND_T {label} uptime={text.trim()}")
+    guest_console(f"LAPUTA_TINYLAND_T {label} uptime={text.trim()} boottime_ns={boottime_ns}")
   } else {
-    guest_console(f"LAPUTA_TINYLAND_T {label} uptime=unknown")
+    guest_console(f"LAPUTA_TINYLAND_T {label} uptime=unknown boottime_ns={boottime_ns}")
+  }
+}
+
+proc guest_tick(label: Str) {
+  let boottime_ns = match time.boottime() {
+    Ok(value) => value
+    Err(_) => -1
+  }
+  guest_tick_boottime(label, boottime_ns)
+}
+
+proc first_userspace_boottime_ns() -> Int {
+  let probe = p"/run/laputa-boot-probe.json"
+  if probe.exists() {
+    if let Ok(value) = json.read(probe) {
+      if let Ok(recorded) = json.get(value, ["first_userspace_boottime_ns"], 0).require(Int) {
+        return recorded when recorded > 0
+      }
+    }
+  }
+  match time.boottime() {
+    Ok(value) => value
+    Err(_) => 0
   }
 }
 
@@ -103,7 +126,12 @@ proc guest_wait_unit(name: Str, previous: Int, ready: Bool) -> Result[Int, Error
         let pid = json.get(status, ["pid"], 0).require(Int)?
         let state = json.get(status, ["state"], "").require(Str)?
         let is_ready = json.get(status, ["ready"], false).require(Bool)?
-        return pid when state == "running" and (! ready or is_ready) and pid != previous
+        if state == "running" and (! ready or is_ready) and pid != previous {
+          if previous < 0 {
+            guest_tick(f"service-ready-{name}")
+          }
+          return pid
+        }
       }
     }
     time.sleep(1s)
@@ -224,10 +252,12 @@ proc guest_granted_device_control(runtime: Path) {
 }
 
 proc main() [fs, process, time, error] {
+  guest_tick_boottime("first-userspace", first_userspace_boottime_ns())
   guest_tick("start")
   let mdevd_pid = guest_wait_unit("mdevd", -1, true)?
   let _ = guest_wait_unit("coldplug", -1, true)?
   let seatd_pid = guest_wait_unit("seatd", -1, true)?
+  let _ = guest_wait_unit("tinyland", -1, true)?
   guest_require_broker_census(mdevd_pid, seatd_pid)
   guest_console("LAPUTA_TINYLAND_COLDPLUG_COMPLETE")
   guest_run_required(process.command_argv(p"/usr/bin/xsh", ["xsh", "/usr/lib/laputa/doas-qualification.xsh"], stdout: p"/dev/console", stderr: p"/dev/console"), "doas-qualification")
@@ -340,7 +370,12 @@ proc main() [fs, process, time, error] {
   guest_require_broker_census(shutdown_mdevd, shutdown_seatd)
   guest_console("LAPUTA_TINYLAND_SCANNER_SHUTDOWN_REAPED")
 
-  guest_console("LAPUTA_TINYLAND_GHOSTTY_PROOF_READY")
+  let profile_marker_boottime_ns = match time.boottime() {
+    Ok(value) => value
+    Err(_) => 0
+  }
+  guest_tick_boottime("profile-ready", profile_marker_boottime_ns)
+  guest_console(f"LAPUTA_TINYLAND_GHOSTTY_PROOF_READY boottime_ns={profile_marker_boottime_ns}")
   var waited = 0
   while ! fp"{runtime}/laputa-ghostty-input.txt".exists() {
     if waited >= 90 {

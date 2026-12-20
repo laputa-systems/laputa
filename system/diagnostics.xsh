@@ -77,6 +77,16 @@ export type DiagnosticClock = {boot_id: Str, boottime_ns: Int, wall_ns: Int}
 ## One named service observation.
 export type ServiceState = {name: Str, state: Str, restarts: Int}
 
+## One service's ready transition on the guest boot clock.
+export type ServiceReadyTiming = {name: Str, boottime_ns: Int}
+
+## Guest boot-clock readings for boot phases.
+export type BootTimings = {
+  first_userspace_boottime_ns: Int,
+  service_ready_boottime_ns: List[ServiceReadyTiming],
+  profile_marker_boottime_ns: Int?,
+}
+
 ## The lease fields safe to persist: no client identifier, server id, or raw file.
 export type LeaseState = {state: Str, address: Str, prefix: Int?}
 
@@ -91,6 +101,7 @@ export type BootHistoryEntry = {
   profile: Str,
   root_digest: Str,
   services: List[ServiceState],
+  timings: BootTimings,
 }
 
 ## One persisted diagnostic record. `key` makes a repeated collection idempotent.
@@ -128,6 +139,7 @@ export type CollectResult = {
   history: List[BootHistoryEntry],
   boot: DiagnosticEvent,
   services: List[ServiceState],
+  timings: BootTimings,
 }
 
 ## One collected system-report section.
@@ -251,6 +263,24 @@ pure diagnostics_services(value: Any) -> List[ServiceState] {
   }
 }
 
+## Read optional boot-phase timings from a boot marker or health report.
+export pure diagnostics_timings(value: Any) -> BootTimings {
+  let first_userspace = diagnostics_json_int(value, ["timings", "first_userspace_boottime_ns"], 0)
+  let marker_raw = json.get(value, ["timings", "profile_marker_boottime_ns"], null).require(Int) ?? -1
+  let profile_marker = if marker_raw >= 0 { marker_raw } else { null }
+  let services: List[ServiceReadyTiming] = collect {
+    if let Ok(items) = json.get(value, ["timings", "service_ready_boottime_ns"], []).require(List[Any]) {
+      for item in items {
+        let name = diagnostics_json_str(item, ["name"], "")
+        let boottime_ns = diagnostics_json_int(item, ["boottime_ns"], -1)
+        continue when name == "" or boottime_ns < 0
+        yield {name, boottime_ns}
+      }
+    }
+  }
+  {first_userspace_boottime_ns: first_userspace, service_ready_boottime_ns: services, profile_marker_boottime_ns: profile_marker}
+}
+
 ## Reduce boot-marker JSON lines to the newest bounded activation history.
 export pure diagnostics_boot_history(lines: List[Str], limit: Int) -> BootHistory {
   var entries: List[BootHistoryEntry] = []
@@ -272,6 +302,7 @@ export pure diagnostics_boot_history(lines: List[Str], limit: Int) -> BootHistor
           profile: diagnostics_json_str(value, ["profile"], ""),
           root_digest: diagnostics_json_str(value, ["root_digest"], ""),
           services: diagnostics_services(value),
+          timings: diagnostics_timings(value),
         }]
       }
     } else {
@@ -448,6 +479,13 @@ export proc diagnostics_collect(
   }
   let profile = diagnostics_json_str(receipt, ["profile"], diagnostics_json_str(health, ["profile"], ""))
   let root_digest = diagnostics_json_str(receipt, ["generation_sha256"], diagnostics_json_str(health, ["root_digest"], ""))
+  let timings = if health != null {
+    diagnostics_timings(health)
+  } else if ! history.entries.is_empty() {
+    history.entries[-1].timings
+  } else {
+    diagnostics_timings(null)
+  }
 
   var services: List[ServiceState] = []
   if sources.service_dir.exists() {
@@ -479,7 +517,7 @@ export proc diagnostics_collect(
     }
   }
 
-  let boot_detail = f"profile={profile} root_digest={root_digest} services={services.len()} markers={history.entries.len()} lease={lease.state}"
+  let boot_detail = f"profile={profile} root_digest={root_digest} services={services.len()} markers={history.entries.len()} lease={lease.state} first_userspace_boottime_ns={timings.first_userspace_boottime_ns} profile_marker_boottime_ns={timings.profile_marker_boottime_ns ?? 0}"
   var fresh = [
     diagnostics_event(f"boot|{clock.boot_id}", clock, generation, serial, failed, "boot", boot_detail),
   ]
@@ -572,6 +610,7 @@ export proc diagnostics_collect(
     history: history.entries,
     boot: fresh[0],
     services,
+    timings,
   })
 }
 
@@ -813,7 +852,8 @@ export proc main(...argv: List[Str]) [fs, process, net, time, env, error] -> Res
   let canary = diagnostics_canary(opts.canary)?
   let {boot: {generation_id: generation, boot_serial: serial, failed_generation: failed, ..}, ..} = collected
   let service_text = collected.services |> map f"{.name}={.state}" |> collect |> join(",")
-  diagnostics_console(f"LAPUTA_DIAGNOSTICS_BOOT phase={opts.phase} generation={generation} serial={serial} failed={failed} boot_id={clock.boot_id} boottime_ns={clock.boottime_ns} wall_ns={clock.wall_ns} services={service_text} markers={collected.history.len()}")
+  let ready_text = collected.timings.service_ready_boottime_ns |> map f"{.name}:{.boottime_ns}" |> collect |> join(",")
+  diagnostics_console(f"LAPUTA_DIAGNOSTICS_BOOT phase={opts.phase} generation={generation} serial={serial} failed={failed} boot_id={clock.boot_id} boottime_ns={clock.boottime_ns} wall_ns={clock.wall_ns} services={service_text} first_userspace_boottime_ns={collected.timings.first_userspace_boottime_ns} profile_marker_boottime_ns={collected.timings.profile_marker_boottime_ns ?? 0} service_ready_boottime_ns={ready_text} markers={collected.history.len()}")
   diagnostics_console(f"LAPUTA_DIAGNOSTICS_PERSISTED phase={opts.phase} existing={collected.existing} appended={collected.appended} total={collected.total} bytes={collected.bytes}")
   if ! collected.degraded.is_empty() {
     diagnostics_console(f"LAPUTA_DIAGNOSTICS_DEGRADED phase={opts.phase} reasons={collected.degraded.join(",")} preserved=1")
