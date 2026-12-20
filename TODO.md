@@ -87,6 +87,15 @@ and its remaining limits.
 - **Effort:** L
 - **Blocked by:** owner decision on the upgrade model for installed disks
 
+### LAP-142 · P2 · trust_update_killed_mid_transaction_recovers_cleanly fails intermittently
+
+- **Area:** Tests · PM trust
+- **Where:** `tests/pm/trust_update_cli.xsh` (`trust_update_killed_mid_transaction_recovers_cleanly`)
+- **Problem:** Master run 50650071855 (b5dcc71c, 2026-12-20) failed it at kill point 5: `fs-read: .../trust-update-kill-5-1/var/lib/laputa/trust/generations/1/ca-certificates.crt: No such file or directory`, after a `BrokenPipeError: [Errno 32] Broken pipe` from the fixture. The rerun of the same commit passed. Either recovery can leave generation 1 without its bundle when the kill lands at that point, which is a real defect, or the fixture races its own kill.
+- **Recommendation:** Reproduce by looping kill point 5, decide which side owns the missing file, and fix recovery or the fixture; keep the loop as a regression.
+- **Fix with:** root-cause
+- **Effort:** S
+
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
 - **Area:** Tests
