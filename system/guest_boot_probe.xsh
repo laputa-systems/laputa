@@ -1,5 +1,20 @@
 #!/bin/xsh
 
+## Record the first userspace step for boot-phase timing. The file lives in
+## /run on every boot, so later proof markers can report boottime_ns without a
+## new service or trace format.
+proc record_first_userspace() -> Result[Unit, Error] {
+  let path_value = p"/run/laputa-boot-probe.json"
+  guard ! path_value.exists() else { return Ok() }
+  let boot_id = p"/proc/sys/kernel/random/boot_id".read_text()?.trim()
+  let encoded = json.encode({
+    boot_id,
+    first_userspace_boottime_ns: time.boottime()?,
+  })?
+  path_value.write_atomic(encoded + "\n")
+  Ok()
+}
+
 proc probe() -> Result[Unit, Error] {
   let cmdline = p"/proc/cmdline".read_text()?.trim()
   guard "LAPUTA_INSTALLED_DISK_PROBE=1" in cmdline.split(" ") else {
@@ -59,6 +74,12 @@ proc probe() -> Result[Unit, Error] {
 }
 
 proc main() {
+  match record_first_userspace() {
+    Ok(_) => {}
+    Err(problem) => {
+      p"/dev/console".write(f"LAPUTA_GUEST_BOOT_PROBE_FAILED {problem.message}\n")
+    }
+  }
   match probe() {
     Ok(_) => {}
     Err(problem) => {

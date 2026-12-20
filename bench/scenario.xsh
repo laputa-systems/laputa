@@ -74,7 +74,42 @@ proc boot(round_dir: Path) -> Result[Int] {
     new_session: true,
   )
   let guest = spawn command?
-  let outcome = try { await_marker(console, guest.pid, start)? }
+  let outcome = try {
+    let elapsed = await_marker(console, guest.pid, start)?
+    let timings = scenario_lib.boot_timings(console.read_bytes()?)
+    guard timings.first_userspace_boottime_ns > 0 and timings.profile_marker_boottime_ns > 0 else {
+      fail f"guest emitted no boot phase timings: {json.encode(timings)?}"
+    }
+    guard ! timings.service_ready_boottime_ns.is_empty() else {
+      fail "guest emitted no service ready timings"
+    }
+    var last_ready = 0
+    for service in timings.service_ready_boottime_ns {
+      if service.boottime_ns > last_ready {
+        last_ready = service.boottime_ns
+      }
+    }
+    guard last_ready >= timings.first_userspace_boottime_ns and timings.profile_marker_boottime_ns >= last_ready else {
+      fail f"guest boot phase timings are out of order: {json.encode(timings)?}"
+    }
+    let firmware_ns = elapsed - timings.profile_marker_boottime_ns
+    guard firmware_ns >= 0 else {
+      fail f"guest marker boottime exceeds host elapsed time: elapsed={elapsed} timings={json.encode(timings)?}"
+    }
+    let phases = {
+      total_ns: elapsed,
+      firmware_ns,
+      kernel_to_userspace_ns: timings.first_userspace_boottime_ns,
+      service_ready_ns: last_ready - timings.first_userspace_boottime_ns,
+      session_ns: timings.profile_marker_boottime_ns - last_ready,
+      first_userspace_boottime_ns: timings.first_userspace_boottime_ns,
+      last_service_ready_boottime_ns: last_ready,
+      profile_marker_boottime_ns: timings.profile_marker_boottime_ns,
+      service_ready_boottime_ns: timings.service_ready_boottime_ns,
+    }
+    fp"{round_dir}/phases.json".write(json.encode(phases)? + "\n")
+    elapsed
+  }
   settle(outcome, try { scenario_lib.stop_group(guest.pid) })
 }
 

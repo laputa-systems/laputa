@@ -1,5 +1,8 @@
 #!/bin/xsh
 
+type ServiceReady = {name: Str, boottime_ns: Int}
+type BootTimings = {first_userspace_boottime_ns: Int, service_ready_boottime_ns: List[ServiceReady]}
+
 proc ready() -> Result[Bool] {
   let status = p"/run/xinit/oxish.json"
   return false unless status.exists()
@@ -19,8 +22,9 @@ proc boot_failed_id(words: List[Str]) -> Result[Str, Error] {
   found
 }
 
-## Render one boot marker line. Only generation identity, service states, and
-## digests enter the marker; secrets never do because no secret file is read.
+## Render one boot marker line. Only generation identity, service states,
+## and digests enter the marker; secrets never do because no secret file is
+## read.
 proc boot_marker_line(id: Str, serial: Int, failed: Str, root_digest: Str, profile: Str, services: List[Record]) -> Result[Str, Error] {
   json.encode({
     format: "laputa-boot-marker-1",
@@ -67,12 +71,47 @@ proc ready_failure() -> Result[Str] {
   f"units={unit_line} log={text}"
 }
 
-proc wait_ready() {
-  var waited = 0
-  while waited < 90 {
-    return when ready()
-    time.sleep(1s)
-    waited += 1
+## The first userspace boottime the rc.d hook recorded, or this process's
+## boottime for a guest built before the hook.
+proc first_userspace_boottime_ns() -> Result[Int, Error] {
+  let probe = p"/run/laputa-boot-probe.json"
+  if probe.exists() {
+    let value = json.read(probe)?
+    let recorded = json.get(value, ["first_userspace_boottime_ns"], 0).require(Int)?
+    return Ok(recorded) when recorded > 0
+  }
+  time.boottime()?
+}
+
+proc observe_ready_services(seen: List[ServiceReady]) -> Result[List[ServiceReady], Error] {
+  var entries = seen
+  for item in g"/run/xinit/*.json" {
+    if let Ok(value) = json.read(item) {
+      let name = json.get(value, ["name"], "").require(Str)?
+      continue when name == ""
+      let state = json.get(value, ["state"], "").require(Str)?
+      let is_ready = json.get(value, ["ready"], false).require(Bool)?
+      continue when state != "running" or ! is_ready
+      var found = false
+      for entry in entries {
+        if entry.name == name { found = true }
+      }
+      if ! found {
+        entries += [ServiceReady(name:, boottime_ns: time.boottime()?)]
+      }
+    }
+  }
+  entries
+}
+
+proc wait_ready() -> Result[List[ServiceReady], Error] {
+  var seen: List[ServiceReady] = []
+  var ticks = 0
+  while ticks < 900 {
+    seen = observe_ready_services(seen)?
+    return seen when ready()
+    time.sleep(100ms)
+    ticks += 1
   }
   p"/dev/console".write(f"LAPUTA_MAINTAINED_READY_FAILED {ready_failure()?}\n")
   fail "oxish did not reach running"
@@ -88,7 +127,9 @@ proc run_health() {
   let id = ids[0].replace("LAPUTA_GENERATION_ID=", with: "")
   let serial = serials[0].replace("LAPUTA_BOOT_SERIAL=", with: "").trim() as Int
 
-  wait_ready()
+  let first_userspace_boottime_ns = first_userspace_boottime_ns()?
+  let service_ready_boottime_ns = wait_ready()?
+  let timings = BootTimings(first_userspace_boottime_ns:, service_ready_boottime_ns:)
   let sysctl_keys = [
     "net.ipv4.conf.all.rp_filter",
     "net.ipv4.conf.eth0.rp_filter",
@@ -122,6 +163,7 @@ proc run_health() {
     root_digest: json.get(receipt, ["generation_sha256"], "").require(Str)?,
     profile: json.get(receipt, ["profile"], "").require(Str)?,
     services,
+    timings,
   }
   let encoded = json.encode(report)?
   p"/run/laputa-health.json".write_atomic(encoded + "\n")

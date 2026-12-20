@@ -313,15 +313,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-139 · P3 · Boot time to profile ready has no phase breakdown
-
-- **Area:** Boot
-- **Where:** `guest/qemu-maintained-health.xsh:113-142`, `system/proof.xsh:22-110`, `system/diagnostics.xsh:787-816`, `bench/anchors.tsv:10`
-- **Problem:** `profile-ready` records one number, 23.6 s on 2026-11-20 against a 7 s target. It does not show how much is firmware, kernel, xinit services or the desktop session, so there is nothing to aim a fix at.
-- **Recommendation:** Reuse the clocks that exist. Report `boottime_ns` at the first userspace step, at each service's ready transition and at the profile marker, and take firmware time as the host's time to the marker minus the guest's. Extend the existing boot marker and diagnostics records and the `profile-ready` benchmark; add no new service or trace format. Fix the largest phase only after the breakdown is recorded on a quiet host.
-- **Fix with:** make-it-fast
-- **Effort:** S
-
 ### LAP-133 · P4 · fat-put writes only a single file into a FAT image
 
 - **Area:** Filesystem tools
