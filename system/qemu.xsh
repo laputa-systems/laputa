@@ -75,7 +75,6 @@ export pure qemu_asterinas_reference_argv(value: vm.QemuConfig, input: QemuAster
 enum QmpOperation { QmpReady, QmpInput, QmpInputModified, QmpScreenshot(Path) }
 enum QmpRetryOperation { QmpRetryReady, QmpRetryScreenshot(Path) }
 error QmpFailure = OutcomeIndeterminate(operation: QmpOperation)
-error QmpQueryError = Failed(message: Str)
 
 ## How a profile root disk is attached: a raw image with `snapshot=on`, or an already-created QCOW2 overlay.
 export enum QemuDiskStorage { SnapshotRaw, Qcow2Overlay }
@@ -446,84 +445,9 @@ proc qmp_steps(operation: QmpOperation) -> Result[List[vm.QmpStep], Error] {
   }
 }
 
-proc qemu_qmp_wait(fd: Int, event: Str, deadline: Int) {
-  let remaining = deadline - time.monotonic()?
-  return Err(QmpQueryError.Failed("QMP deadline expired")) when remaining <= 0
-  let ready = unix.poll_fd(fd, [event], timeout_ms: (remaining + 999999) / 1000000)?
-  if ! (event in ready) { return Err(QmpQueryError.Failed("QMP socket unavailable or timed out")) }
-}
-
-type QmpQueryFrame = {message: Any, pending: Bytes}
-
-type QmpQueryReply = {value: Any, pending: Bytes}
-
-proc qmp_query_frame(fd: Int, pending: Bytes, deadline: Int) -> Result[QmpQueryFrame, Error] {
-  var buffer = pending
-  var scanned = 0
-  loop {
-    return Err(QmpQueryError.Failed("QMP deadline expired")) when time.monotonic()? >= deadline
-    let endings = regex.find_bytes("\n", buffer.slice(scanned))?
-    if ! endings.is_empty() {
-      let end = scanned + endings[0].start
-      return Err(QmpQueryError.Failed("QMP frame exceeds 1 MiB")) when end > 1048576
-      let message = json.decode(buffer.slice(0, end) as Str)?
-      return Err(QmpQueryError.Failed("QMP deadline expired")) when time.monotonic()? >= deadline
-      return Ok({message, pending: buffer.slice(end + 1)})
-    }
-
-    return Err(QmpQueryError.Failed("QMP frame exceeds 1 MiB")) when buffer.len() > 1048576
-    scanned = buffer.len()
-    qemu_qmp_wait(fd, "readable", deadline)?
-    let part = unix.read_fd(fd, 4096)?
-    return Err(QmpQueryError.Failed("QMP socket closed")) when part.is_empty()
-    buffer = bytes.concat([buffer, part])
-  }
-}
-
-proc qmp_query_send(fd: Int, payload: Bytes, deadline: Int) {
-  var offset = 0
-  while offset < payload.len() {
-    qemu_qmp_wait(fd, "writable", deadline)?
-    let written = unix.write_fd(fd, payload.slice(offset))?
-    return Err(QmpQueryError.Failed("QMP socket closed while writing")) when written == 0
-    offset += written
-  }
-}
-
-proc qmp_query_command(
-  fd: Int,
-  pending: Bytes,
-  execute: Str,
-  arguments: Any,
-  id: Int,
-  deadline: Int,
-) -> Result[QmpQueryReply, Error] {
-  let request = json.encode({execute, arguments, id})? + "\n"
-  qmp_query_send(fd, bytes.from_text(request), deadline)?
-  var buffer = pending
-  loop {
-    let frame = qmp_query_frame(fd, buffer, deadline)?
-    buffer = frame.pending
-    let message = frame.message
-    continue when json.get(message, ["event"], null) != null
-    if json.get(message, ["id"], null) != id { return Err(QmpQueryError.Failed("unexpected QMP response id")) }
-    let failure = json.get(message, ["error"], null)
-    return Err(QmpQueryError.Failed(json.encode(failure)?)) when failure != null
-    return Ok({value: json.get(message, ["return"])?, pending: buffer})
-  }
-}
-
 ## Query a running guest's block statistics over QMP and return one row per block backend.
 export proc qmp_query_blockstats(socket: Path, timeout_ms: Int) [net, process, time, error] -> Result[List[QmpBlockStats], Error] {
-  guard timeout_ms > 0 else { fail "QMP timeout must be positive" }
-  let deadline = time.monotonic()? + timeout_ms * 1000000
-  let fd = unix.connect_stream(socket, timeout: time.millis(timeout_ms))?
-  defer unix.close_fd(fd)
-  let greeting = qmp_query_frame(fd, b"", deadline)?
-  let _ = json.get(greeting.message, ["QMP"])?.require(Record)?
-  let capabilities = qmp_query_command(fd, greeting.pending, "qmp_capabilities", {}, 1, deadline)?
-  let reply = qmp_query_command(fd, capabilities.pending, "query-blockstats", {}, 2, deadline)?
-  let rows = reply.value.require(List[Record])?
+  let rows = vm.qmp_query(socket, "query-blockstats", {}, timeout_ms)?.require(List[Record])?
   var stats: List[QmpBlockStats] = []
   for row in rows {
     let raw_stats = json.get(row, ["stats"], null).require(Record)?

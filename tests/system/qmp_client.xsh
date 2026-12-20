@@ -209,6 +209,35 @@ test test_rejected_command_is_not_indeterminate [fs, net, process, env, time, er
   assert "Indeterminate" not in result.stderr
 }
 
+test test_blockstats_decodes_one_row_per_backend_past_events [fs, net, process, env, time, error] { |ctx|
+  let session = start(ctx, "blockstats")?
+  send_text(session.conn, "{\"QMP\":{}}\n")
+  let capability = read_request(session.conn)?
+  send_text(session.conn, returned(capability.id))
+  let request = read_request(session.conn)?
+  assert request.execute == "query-blockstats"
+  let root = "{\"device\":\"root\",\"stats\":{\"rd_bytes\":4096,\"wr_bytes\":512,\"rd_operations\":2,\"wr_operations\":1}}"
+  let data = "{\"node-name\":\"data0\",\"stats\":{\"wr_bytes\":8192,\"wr_operations\":3}}"
+  send_text(session.conn, "{\"event\":\"BLOCK_IO_ERROR\"}\n" + f"""{{"return":[{root},{data}],"id":{request.id}}}
+""")
+  let result = finish(session)?
+  assert result.status == 0, result.stderr
+  assert result.stdout.lines() == ["root||4096|512|2|1", "|data0|0|8192|0|3"], result.stdout
+}
+
+test test_blockstats_error_reply_reports_qemu_description [fs, net, process, env, time, error] { |ctx|
+  let session = start(ctx, "blockstats")?
+  send_text(session.conn, "{\"QMP\":{}}\n")
+  let capability = read_request(session.conn)?
+  send_text(session.conn, returned(capability.id))
+  let request = read_request(session.conn)?
+  send_text(session.conn, refused(request.id, "no block layer"))
+  let result = finish(session)?
+  assert result.status != 0
+  assert "Rejected" in result.stderr, result.stderr
+  assert "no block layer" in result.stderr, result.stderr
+}
+
 test test_lost_mutation_reply_is_indeterminate [fs, net, process, env, time, error] { |ctx|
   let session = start(ctx, "mutation")?
   let _ = negotiate(session.conn)?

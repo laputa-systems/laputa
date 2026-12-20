@@ -304,15 +304,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-140 · P3 · The installer proof carries its own QMP client for query-blockstats
-
-- **Area:** Boot · VM supervision
-- **Where:** system/qemu.xsh (qmp_query_frame, qmp_query_send, qmp_query_command, qmp_query_blockstats); buildlib src/buildlib/xsh/vm.xsh
-- **Problem:** The two-disk installer scenario needs the reply of `query-blockstats`, but buildlib's `vm.qmp_run` returns no reply value, so Laputa copies QMP framing, capability negotiation and reply matching from vmlib. Two QMP clients diverge on deadlines, frame limits and event handling, which the shared VM module exists to prevent.
-- **Recommendation:** Add a reply-returning QMP query to buildlib's `vm.xsh` with its tests, release it, then make `qmp_query_blockstats` a thin decoder over it and delete the copied framing.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-139 · P3 · Boot time to profile ready has no phase breakdown
 
 - **Area:** Boot
