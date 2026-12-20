@@ -313,6 +313,15 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
+### LAP-141 · P3 · The desktop session takes most of profile-ready's boot time
+
+- **Area:** Boot
+- **Where:** `guest/qemu-tinyland-ghostty-proof.xsh` (session phase after the last service is ready); `bench/scenario.xsh` (`phases.json`); `bench/anchors.tsv:10`
+- **Problem:** The phase breakdown from LAP-139, on a busy Threadripper (load 14 to 20), put profile-ready at 23.5 s: firmware 0.46 s, kernel to first userspace 7.56 s, service ready 1.04 s and the desktop session 14.45 s, against a 7 s target.
+- **Recommendation:** Rerun `make bench TIER=scenario WORKLOADS=profile-ready` on a quiet host to confirm the split, then cut the largest phase first. Use the `LAPUTA_TINYLAND_T` ticks inside the session to see where its 14 s go before changing anything.
+- **Fix with:** make-it-fast
+- **Effort:** M
+
 ### LAP-133 · P4 · fat-put writes only a single file into a FAT image
 
 - **Area:** Filesystem tools
