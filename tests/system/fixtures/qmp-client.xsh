@@ -1,3 +1,4 @@
+use system.qemu
 use vmlib.vm
 
 proc main(...args: List[Str]) [process, net, time, io, error] {
@@ -9,6 +10,12 @@ proc main(...args: List[Str]) [process, net, time, io, error] {
     }
     assert io.stdin_line()? == "release"
     print "caught"
+    return
+  }
+  if args[1] == "blockstats" {
+    for row in qemu.qmp_query_blockstats(Path(args[0]), 2000)? {
+      print f"{row.device}|{row.node_name}|{row.rd_bytes}|{row.wr_bytes}|{row.rd_operations}|{row.wr_operations}"
+    }
     return
   }
   if args[1] == "stop" or args[1] == "cont" {
