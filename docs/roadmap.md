@@ -37,9 +37,9 @@ have landed. Two lanes follow, and they meet at the installer proof:
   [fleet contract](https://github.com/laputa-systems/stuff/blob/main/docs/vm-foundation.md).
   Laputa owns the machine shape, the base-disk key and promotion rule, and every
   installation, generation, graphical and lifecycle assertion.
-- **Boot media:** LAP-135, then LAP-130. Both decide the installed loader's
-  `root=` words, so they run in sequence. They need no part of the VM harness
-  until their final QEMU proof.
+- **Boot media:** LAP-130. It decides the installed loader's `root=` words;
+  the two-disk scenario of `make installer-qemu-test` checks them. LAP-140
+  moves the proof's QMP query into buildlib's `vm.xsh`.
 
 LAP-139 measures boot phases and can land at any point. Headless compositor
 and Wayland conformance tests stay in Tinyland; Laputa adds no second headless
