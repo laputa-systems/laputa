@@ -111,6 +111,25 @@ supplies each phase its own writable disk copy. The guest assertions are
 unchanged; under Firecracker the guest exits by reboot because this host kernel
 has no working ACPI poweroff on Firecracker.
 
+`LAPUTA_VM_BACKEND=firecracker-restore` (`make test-firecracker-restore`) runs the same
+proof with every boot a restore. The test boots the proof's initramfs once to a readiness
+barrier, where the guest has loaded its drivers but not `virtio_blk`, mounted nothing and
+holds no per-run state, then snapshots it with a placeholder disk. Each guest launch is a
+fresh Firecracker process that loads the snapshot, points the drive at that run's own
+disk, resumes, and sends `RUN <mode> <seed>` on the serial console; `<seed>` is 32 host
+random bytes. The guest mixes the seed into its random pool, writes a new `/etc/machine-id`
+from it, and only then loads `virtio_blk` and mounts the disk. The snapshot files are mapped
+privately and never written, and the guest has no network device: it asserts that `lo` is the
+only interface. The guest runs no SSH server and has no NIC or vsock, so it has no host keys,
+MAC or CID to refresh. `firecracker_restores_share_no_writable_state_or_identity` restores two
+guests at once from one snapshot and checks that their machine-ids and random draws differ, that
+each sees only its own token on its disk and in memory, that each raw disk holds only its own
+token, and that the snapshot files, placeholder and base disk are byte-identical afterward.
+`firecracker_restore_timing` is opt-in through `LAPUTA_FC_BENCH_OUT=FILE` (and
+`LAPUTA_FC_BENCH_ROUNDS`, default 7): it interleaves cold boot, restore and restore with the
+snapshot evicted from the page cache, and writes one JSON row per round with the phase times,
+host load and PSS. Wait loops in this file poll every 25 ms.
+
 `make test-components-integration` runs `make test` and the canonical Ghostty
 profile. The profile needs the infrastructure described in [QEMU](QEMU.md)
 and [Tinyland](TINYLAND.md). This distribution integration gate is separate

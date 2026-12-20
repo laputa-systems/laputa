@@ -97,7 +97,7 @@ PNPM_ROOT ?= target/pnpm
 .PHONY: check lint test test-ci ci-pins ci-keys ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux verify store-gc clean distclean fetch fetch-seed seed seed-asterinas-shell seed-smoke \
 	need-xsh need-host-xsh host-xsh vmlib host-mirror fetch-mirror mirror-crates xsh-test-pull xsh-test-image \
 	plan build publish root \
-	firecracker-fetch test-trust-guest-qemu test-firecracker-proof test-firecracker \
+	firecracker-fetch test-trust-guest-qemu test-firecracker-proof test-firecracker test-firecracker-restore \
 	asterinas-setup asterinas-preflight asterinas-fetch asterinas-build \
 	asterinas-test asterinas-boot asterinas-clean asterinas-viability asterinas-shell \
 	profile-plan profile-build profile-test profile-boot profile-clean \
@@ -190,6 +190,12 @@ test-firecracker-proof: need-xsh firecracker-fetch
 
 test-firecracker: test-firecracker-proof
 	$(HOST_XSH_ENV) $(XSHT) test --jobs 1 --timeout 60s tests/system/firecracker_parent_death.xsh
+
+# The same proof, with every boot a restore of one snapshot taken at the
+# guest's readiness barrier, and the witness that two restores share nothing.
+test-firecracker-restore: need-xsh firecracker-fetch
+	LAPUTA_VM_BACKEND=firecracker-restore $(HOST_XSH_ENV) $(XSHT) test --jobs 1 --timeout 240s --exact-id $(TRUST_DIRECT_PROOF)
+	LAPUTA_VM_BACKEND=firecracker-restore $(HOST_XSH_ENV) $(XSHT) test --jobs 1 --timeout 240s --exact-id tests/system/trust_guest.xsh::firecracker_restores_share_no_writable_state_or_identity
 
 test-system: need-xsh
 	$(HOST_XSH_ENV) $(XSHT) test tests/system

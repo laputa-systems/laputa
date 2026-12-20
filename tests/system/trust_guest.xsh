@@ -70,7 +70,7 @@ proc insmod_one(name: Str, phase: Str) [fs, process, error] {
   }
 }
 
-proc load_drivers(phase: Str) [fs, process, error] {
+proc load_drivers(phase: Str, skip: Str) [fs, process, error] {
   for name in [
     "virtio_ring",
     "virtio",
@@ -86,7 +86,9 @@ proc load_drivers(phase: Str) [fs, process, error] {
     "jbd2",
     "ext4",
   ] {
-    insmod_one(name, phase)?
+    if name != skip {
+      insmod_one(name, phase)?
+    }
   }
 }
 
@@ -229,16 +231,9 @@ proc recover(paths: trust_store.TrustStorePaths) [fs, process, time, error] {
   exit_guest()?
 }
 
-proc main() [fs, process, time, error, io] {
-  p"/proc".mkdir(parents: true)
-  p"/sys".mkdir(parents: true)
-  linux.mount(bytes.from_text("devtmpfs"), p"/dev", fstype: "devtmpfs")?
-  linux.mount(bytes.from_text("proc"), p"/proc", fstype: "proc")?
-  linux.mount(bytes.from_text("sysfs"), p"/sys", fstype: "sysfs")?
-  load_drivers("boot")?
+proc run_mode(mode: Str, seed: Bytes) [fs, process, time, error, io] {
   mount_store("boot")?
   fp"/store/trust".mkdir(parents: true)?
-  let mode = cmdline_value("trust_mode")?
   let paths = trust_store.trust_store_paths(p"/")
   let key = p"/etc/laputa/trust-update-key".read_bytes()?
   say(f"BOOT mode={mode}")?
@@ -250,7 +245,104 @@ proc main() [fs, process, time, error, io] {
     recover(paths)?
     return
   }
+  if mode == "witness" {
+    witness(seed)?
+    return
+  }
   cut_at(paths, key, mode)?
+}
+
+proc urandom_bytes(count: Int) [net, process, error] -> Result[Bytes, Error] {
+  let fd = unix.open_fd(p"/dev/urandom")?
+  defer unix.close_fd(fd)
+  unix.read_fd(fd, count)
+}
+
+proc reseed(seed: Bytes) [net, process, error] {
+  let fd = unix.open_fd(p"/dev/urandom", write: true)?
+  defer unix.close_fd(fd)
+  let _ = unix.write_fd(fd, seed)?
+}
+
+proc interface_names() [fs, error] -> Result[Str, Error] {
+  var names = []
+  for entry in fs.children(p"/sys/class/net")? {
+    names += [entry.name]
+  }
+  names.join(",")
+}
+
+proc establish_identity(seed: Bytes) [fs, net, process, time, error] {
+  reseed(seed)?
+  let fresh = urandom_bytes(16)?
+  let machine_id = hash.sha256(bytes.concat([bytes.from_text("laputa-machine-id:"), seed, fresh])).hex().byte_slice(0, 32)
+  p"/etc".mkdir(parents: true)
+  p"/etc/machine-id".write(bytes.from_text(f"{machine_id}\\n"))?
+  let boot_id = p"/proc/sys/kernel/random/boot_id".read_text()?.trim()
+  say(f"IDENT machine_id={machine_id} boot_id={boot_id} rng={fresh.base64()} net={interface_names()?} clock={time.now()}")?
+}
+
+proc witness(seed: Bytes) [fs, process, time, error] {
+  let token = hash.sha256(seed).hex()
+  fp"/store/witness".mkdir(parents: true)?
+  fp"/store/witness/{token}".write(bytes.from_text(token))?
+  fp"/run-token-{token}".write(bytes.from_text(token))?
+  fs.sync()?
+  var store_names = []
+  for entry in fs.children(p"/store/witness")? {
+    store_names += [entry.name]
+  }
+  var memory_names = []
+  for entry in fs.children(p"/")? {
+    if entry.name.starts_with("run-token-") {
+      memory_names += [entry.name]
+    }
+  }
+  say(f"WITNESS store={store_names.join(",")} memory={memory_names.join(",")}")?
+  cut_here("witness")?
+}
+
+proc stdin_command() [io, error] -> Result[Str, Error] {
+  loop {
+    let line = io.stdin_line()?.trim()
+    if line != "" {
+      return Ok(line)
+    }
+  }
+}
+
+proc barrier() [fs, net, process, time, error, io] {
+  load_drivers("barrier", "virtio_blk")?
+  say("BARRIER_READY")?
+  loop {
+    let fields = stdin_command()?.split(" ")
+    if fields[0] == "PING" and fields.len() == 2 {
+      say(f"PONG {fields[1]} boot_id={p"/proc/sys/kernel/random/boot_id".read_text()?.trim()} rng={urandom_bytes(16)?.base64()}")?
+    } else if fields[0] == "RUN" and fields.len() == 3 {
+      let seed = fields[2].base64_decode()?
+      establish_identity(seed)?
+      insmod_one("virtio_blk", "run")?
+      run_mode(fields[1], seed)?
+      return
+    } else {
+      fail_phase("barrier", f"unknown command {fields[0]}")?
+    }
+  }
+}
+
+proc main() [fs, net, process, time, error, io] {
+  p"/proc".mkdir(parents: true)
+  p"/sys".mkdir(parents: true)
+  linux.mount(bytes.from_text("devtmpfs"), p"/dev", fstype: "devtmpfs")?
+  linux.mount(bytes.from_text("proc"), p"/proc", fstype: "proc")?
+  linux.mount(bytes.from_text("sysfs"), p"/sys", fstype: "sysfs")?
+  let mode = cmdline_value("trust_mode")?
+  if mode == "barrier" {
+    barrier()?
+    return
+  }
+  load_drivers("boot", "")?
+  run_mode(mode, b"")?
 }
 
 main()?
@@ -444,9 +536,11 @@ proc build_store_disk(path_value: Path, size_mb: Int) [fs, process, error] {
   assert status.ok, "mke2fs could not format the guest store disk"
 }
 
+const POLLS_PER_ATTEMPT = 80
+
 proc wait_for_marker(log: Path, marker: Str, attempts: Int) -> Result[Str, Error] {
   var tries = 0
-  while tries < attempts {
+  while tries < attempts * POLLS_PER_ATTEMPT {
     if log.exists() {
       let text = log.read_text()?
       return text when marker in text
@@ -456,7 +550,7 @@ proc wait_for_marker(log: Path, marker: Str, attempts: Int) -> Result[Str, Error
       }
     }
 
-    time.sleep(2s)
+    time.sleep(25ms)
     tries += 1
   }
 
@@ -475,12 +569,12 @@ proc guest_alive(pid: Int) -> Result[Bool, Error] {
 
 proc wait_for_exit(pid: Int, attempts: Int) {
   var tries = 0
-  while tries < attempts {
+  while tries < attempts * POLLS_PER_ATTEMPT {
     guard guest_alive(pid) else {
       return
     }
 
-    time.sleep(2s)
+    time.sleep(25ms)
     tries += 1
   }
 
@@ -546,14 +640,61 @@ proc stop_server(server: GuestTlsServer) [process, error] {
 
 type GuestBoot = {pid: Int, log: Path}
 
+enum GuestBackend: Str {
+  Qemu = "qemu",
+  Firecracker = "firecracker",
+  FirecrackerRestore = "firecracker-restore",
+}
+
 error GuestBackendError = InvalidBackend(value: Str)
 
-proc guest_backend() [env, error] -> Result[Str, Error] {
+proc guest_backend() [env, error] -> Result[GuestBackend, Error] {
   let backend = (e"LAPUTA_VM_BACKEND" ?? "qemu").trim()
-  guard backend == "qemu" or backend == "firecracker" else {
-    return Err(GuestBackendError.InvalidBackend(value: backend))
+  match backend.require(GuestBackend) {
+    Ok(found) => Ok(found),
+    Err(_) => Err(GuestBackendError.InvalidBackend(value: backend)),
   }
-  Ok(backend)
+}
+
+const GUEST_STORE_MB = 64
+
+pure firecracker_boot_args(url: Str, mode: Str) -> Str {
+  f"console=ttyS0 earlyprintk=serial devtmpfs.mount=1 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1 trust_url={url} trust_mode={mode} trust_exit=reboot reboot=k panic=1 i8042.noaux i8042.nomux i8042.dumbkbd swiotlb=noforce pci"
+}
+
+## The barrier snapshot of an initramfs lives beside it, so every launch that
+## names the initramfs finds the one snapshot made for it.
+pure barrier_dir(initramfs: Path) -> Path {
+  fp"{initramfs}.barrier"
+}
+
+proc host_entropy(count: Int) [net, process, error] -> Result[Bytes, Error] {
+  let fd = unix.open_fd(p"/dev/urandom")?
+  defer unix.close_fd(fd)
+  unix.read_fd(fd, count)
+}
+
+## Boot the guest to its readiness barrier, with a placeholder disk and no per-run
+## state, and snapshot it. Returns the milliseconds the boot and snapshot took.
+proc create_barrier(kernel: Path, initramfs: Path) [fs, process, env, net, io, time, error] -> Result[Float, Error] {
+  let started = time.monotonic()?
+  let dir = barrier_dir(initramfs)
+  dir.mkdir(parents: true)
+  let placeholder = fp"{dir}/placeholder.raw"
+  placeholder.write(bytes.zero(GUEST_STORE_MB * 1024 * 1024)?)
+  let source = firecracker.firecracker_launch_interactive({
+    kernel: kernel,
+    initramfs: initramfs,
+    disk: placeholder,
+    boot_args: firecracker_boot_args("https://unused.invalid/", "barrier"),
+    run_dir: fp"{dir}/source",
+    vcpu_count: 2,
+    memory_mib: 1024,
+  })?
+  defer firecracker.firecracker_stop(source)
+  let _ = wait_for_marker(source.process.serial_log, "BARRIER_READY", 50)?
+  firecracker.firecracker_snapshot(source, fp"{dir}/state", fp"{dir}/memory")?
+  (time.monotonic()? - started).float() / 1000000.0
 }
 
 proc launch_guest(
@@ -567,12 +708,29 @@ proc launch_guest(
 ) -> Result[GuestBoot, Error] {
   let dir = test.temp_dir(ctx, name:)?
   let log = fp"{dir}/serial.log"
-  if guest_backend()? == "firecracker" {
+  let backend = guest_backend()?
+  if backend == .FirecrackerRestore {
+    let barrier = barrier_dir(initramfs)
+    let seed = host_entropy(32)?
+    let restored = firecracker.firecracker_restore(dir, fp"{barrier}/state", fp"{barrier}/memory", store)?
+    let sent = firecracker.firecracker_send(restored.session, f"RUN {mode} {seed.base64()}")
+    match sent {
+      Ok(_) => {},
+      Err(problem) => {
+        firecracker.firecracker_stop(restored.session)
+        return Err(problem)
+      },
+    }
+    unix.close_fd(restored.session.input_fd)?
+    return {pid: restored.session.process.pid, log: restored.session.process.serial_log}
+  }
+
+  if backend == .Firecracker {
     let boot = firecracker.firecracker_launch({
       kernel: kernel,
       initramfs: initramfs,
       disk: store,
-      boot_args: f"console=ttyS0 earlyprintk=serial devtmpfs.mount=1 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1 trust_url={url} trust_mode={mode} trust_exit=reboot reboot=k panic=1 i8042.noaux i8042.nomux i8042.dumbkbd swiotlb=noforce pci",
+      boot_args: firecracker_boot_args(url, mode),
       run_dir: dir,
       vcpu_count: 2,
       memory_mib: 1024,
@@ -653,7 +811,10 @@ test trust_guest_power_cut_at_every_journal_fsync_recovers_forward [fs, process,
   let initramfs = fp"{work}/initramfs.cpio"
   build_initramfs(staging, initramfs)
   let base = fp"{work}/base.ext4"
-  build_store_disk(base, 64)
+  build_store_disk(base, GUEST_STORE_MB)
+  if guest_backend()? == .FirecrackerRestore {
+    let _ = create_barrier(kernel, initramfs)?
+  }
 
   let prepared = marker_boot(ctx, "trust-cut-prepare", kernel, initramfs, base, "prepare", "PREPARE_OK generation=2")?
   wait_for_exit(prepared.pid, 50)
@@ -790,4 +951,303 @@ test trust_guest_rejects_stale_journal_without_mutation [fs, process, env, net, 
   let final = boot.log.read_text()?
   assert "LAPUTA_TRUST_GUEST FAIL" not in final
   assert "ENTRY phase=1 active=2 journal=false" in final
+}
+
+const BENCH_ROUND_ENV = "LAPUTA_FC_BENCH_OUT"
+
+proc restore_backend_or_skip() [env, error] {
+  guard guest_backend()? == .FirecrackerRestore else {
+    test.skip("Firecracker snapshot proofs run with LAPUTA_VM_BACKEND=firecracker-restore")
+    return
+  }
+}
+
+proc cut_guest_initramfs(ctx: TestContext, name: Str) [fs, process, env, error] -> Result[Path, Error] {
+  let modules_dir = guest_modules_dir()?
+  let xsh = guest_xsh()?
+  let _ = guest_tool_or_skip("cpio")?
+  let _ = guest_tool_or_skip("mke2fs")?
+  let _ = guest_tool_or_skip("gzip")?
+  let work = test.temp_dir(ctx, name: f"{name}-work")?
+  let staging = stage_initramfs(ctx, f"{name}-root", xsh, modules_dir, main_script: TRUST_CUT_GUEST)?
+  let initramfs = fp"{work}/initramfs.cpio"
+  build_initramfs(staging, initramfs)
+  initramfs
+}
+
+proc line_field(text: Str, marker: Str, key: Str) -> Str {
+  for line in text.split("\n") {
+    guard marker in line else {
+      continue
+    }
+
+    for field in line.trim().split(" ") {
+      if field.starts_with(f"{key}=") {
+        return field.byte_slice(key.byte_len() + 1, field.byte_len())
+      }
+    }
+  }
+
+  ""
+}
+
+proc file_sha256(path_value: Path) -> Result[Str, Error] {
+  hash.digest_file(path_value, "sha256")?.hex()
+}
+
+error GuestWaitError = Timeout(what: Str)
+
+proc wait_text(log: Path, needle: Str, limit_ms: Int) [fs, time, error] -> Result[Int, Error] {
+  let started = time.monotonic()?
+  while (time.monotonic()? - started) / 1000000 < limit_ms {
+    if log.exists() and needle in log.read_text()? {
+      return Ok(time.monotonic()?)
+    }
+
+    time.sleep(1ms)
+  }
+
+  Err(GuestWaitError.Timeout(f"timed out waiting for {needle}"))
+}
+
+test firecracker_restores_share_no_writable_state_or_identity [fs, process, env, net, io, time, error] { |ctx|
+  restore_backend_or_skip()?
+  guest_file_or_skip(p"/dev/kvm", "KVM")
+  let kernel = guest_kernel()?
+  let initramfs = cut_guest_initramfs(ctx, "firecracker-isolation")?
+  let work = test.temp_dir(ctx, name: "firecracker-isolation-disks")?
+  let base = fp"{work}/base.ext4"
+  build_store_disk(base, GUEST_STORE_MB)
+  let _ = create_barrier(kernel, initramfs)?
+  let barrier = barrier_dir(initramfs)
+  let barrier_files = ["state", "memory", "placeholder.raw"]
+  var inputs = []
+  for name in barrier_files {
+    inputs += [file_sha256(fp"{barrier}/{name}")?]
+  }
+  let base_digest = file_sha256(base)?
+  let disk_a = fp"{work}/run-a.ext4"
+  let disk_b = fp"{work}/run-b.ext4"
+  base.copy(to: disk_a, overwrite: true)
+  base.copy(to: disk_b, overwrite: true)
+
+  let a = launch_guest(ctx, "firecracker-isolation-a", kernel, initramfs, disk_a, "-", "witness")?
+  defer stop_guest(a.pid)
+  let b = launch_guest(ctx, "firecracker-isolation-b", kernel, initramfs, disk_b, "-", "witness")?
+  defer stop_guest(b.pid)
+  assert guest_alive(a.pid)? and guest_alive(b.pid)?, "both restored guests must be alive at once"
+  let log_a = wait_for_marker(a.log, "CUT witness", 50)?
+  let log_b = wait_for_marker(b.log, "CUT witness", 50)?
+  assert "LAPUTA_TRUST_CUT FAIL" not in log_a and "LAPUTA_TRUST_CUT FAIL" not in log_b
+
+  let machine_a = line_field(log_a, "IDENT", "machine_id")
+  let machine_b = line_field(log_b, "IDENT", "machine_id")
+  assert machine_a.byte_len() == 32 and machine_b.byte_len() == 32
+  assert machine_a != machine_b, "restores from one snapshot got one machine-id"
+  assert line_field(log_a, "IDENT", "rng") != line_field(log_b, "IDENT", "rng"), "restores from one snapshot drew one random stream"
+  assert line_field(log_a, "IDENT", "net") == "lo" and line_field(log_b, "IDENT", "net") == "lo", "a restored guest has a network interface"
+
+  let store_a = line_field(log_a, "WITNESS", "store")
+  let store_b = line_field(log_b, "WITNESS", "store")
+  let memory_a = line_field(log_a, "WITNESS", "memory")
+  let memory_b = line_field(log_b, "WITNESS", "memory")
+  assert store_a.byte_len() == 64 and store_b.byte_len() == 64 and store_a != store_b, "each restore must see only its own token on its disk"
+  assert memory_a == f"run-token-{store_a}" and memory_b == f"run-token-{store_b}", "each restore must see only its own token in guest memory"
+
+  stop_guest(a.pid)
+  stop_guest(b.pid)
+  wait_for_exit(a.pid, 30)
+  wait_for_exit(b.pid, 30)
+  let raw_a = disk_a.read_bytes()?
+  let raw_b = disk_b.read_bytes()?
+  assert bytes.from_text(store_a) in raw_a and bytes.from_text(store_b) not in raw_a, "disk A does not hold exactly its own token"
+  assert bytes.from_text(store_b) in raw_b and bytes.from_text(store_a) not in raw_b, "disk B does not hold exactly its own token"
+  assert file_sha256(disk_a)? != file_sha256(disk_b)?
+  assert file_sha256(base)? == base_digest, "the base disk changed"
+  for i in range(barrier_files.len()) {
+    assert file_sha256(fp"{barrier}/{barrier_files[i]}")? == inputs[i], f"the barrier {barrier_files[i]} changed"
+  }
+}
+
+proc proc_number(path_value: Path, key: Str) [fs, error] -> Result[Float, Error] {
+  for line in path_value.read_text()?.split("\n") {
+    guard line.starts_with(key) else {
+      continue
+    }
+
+    for field in line.byte_slice(key.byte_len(), line.byte_len()).split(" ") {
+      if field != "" {
+        return Ok(field.parse_float()?)
+      }
+    }
+  }
+
+  Ok(0.0)
+}
+
+enum BenchArm: Str {
+  Cold = "cold",
+  Restore = "restore",
+  RestoreEvicted = "restore-evicted",
+}
+
+pure arm_name(arm: BenchArm) -> Str {
+  match arm {
+    Cold => "cold",
+    Restore => "restore",
+    RestoreEvicted => "restore-evicted",
+  }
+}
+
+type BenchRound = {
+  round: Int,
+  arm: BenchArm,
+  load1: Float,
+  mem_available_mib: Float,
+  disk_ms: Float,
+  spawn_ms: Float,
+  load_ms: Float,
+  swap_ms: Float,
+  resume_ms: Float,
+  ready_ms: Float,
+  first_pong_ms: Float,
+  rtt_ms: Float,
+  work_ms: Float,
+  pong_rng: Str,
+  pong_boot_id: Str,
+  pss_mib: Float,
+}
+
+proc ms_between(from_ns: Int, to_ns: Int) -> Float {
+  (to_ns - from_ns).float() / 1000000.0
+}
+
+proc evict(path_value: Path) [fs, process, error] {
+  let fd = unix.open_fd(path_value)?
+  defer unix.close_fd(fd)
+  unix.fadvise(fd, 0, 0, "dontneed")?
+}
+
+proc bench_arm(
+  round: Int,
+  arm: BenchArm,
+  kernel: Path,
+  initramfs: Path,
+  base: Path,
+  dir: Path,
+) [fs, process, env, net, io, time, error] -> Result[BenchRound, Error] {
+  let load1 = proc_number(p"/proc/loadavg", "")? 
+  let mem = proc_number(p"/proc/meminfo", "MemAvailable:")? / 1024.0
+  let disk = fp"{dir}/{arm_name(arm)}-{round}.ext4"
+  let disk_at = time.monotonic()?
+  base.copy(to: disk, overwrite: true)
+  let disk_ms = ms_between(disk_at, time.monotonic()?)
+  let barrier = barrier_dir(initramfs)
+  var spawn_ms = 0.0
+  var load_ms = 0.0
+  var swap_ms = 0.0
+  var resume_ms = 0.0
+  if arm == .RestoreEvicted {
+    fs.sync()?
+    evict(fp"{barrier}/memory")?
+    evict(fp"{barrier}/state")?
+  }
+  let started = time.monotonic()?
+  var session = {process: {pid: 0, serial_log: p"/nonexistent", firecracker_log: p"/nonexistent", run_dir: p"/nonexistent"}, api: p"/nonexistent", input_fd: -1}
+  var ready_at = 0
+  if arm == .Cold {
+    session = firecracker.firecracker_launch_interactive({
+      kernel: kernel,
+      initramfs: initramfs,
+      disk: disk,
+      boot_args: firecracker_boot_args("https://unused.invalid/", "barrier"),
+      run_dir: fp"{dir}/{arm_name(arm)}-{round}",
+      vcpu_count: 2,
+      memory_mib: 1024,
+    })?
+  } else {
+    let restored = firecracker.firecracker_restore(fp"{dir}/{arm_name(arm)}-{round}", fp"{barrier}/state", fp"{barrier}/memory", disk)?
+    session = restored.session
+    spawn_ms = restored.timings.spawn_ms
+    load_ms = restored.timings.load_ms
+    swap_ms = restored.timings.swap_ms
+    resume_ms = restored.timings.resume_ms
+  }
+  defer firecracker.firecracker_stop(session)
+  let log = session.process.serial_log
+  if arm == .Cold {
+    ready_at = wait_text(log, "BARRIER_READY", 30000)?
+  }
+  firecracker.firecracker_send(session, "PING a")?
+  let first_pong_at = wait_text(log, "PONG a", 30000)?
+  if arm != .Cold {
+    ready_at = first_pong_at
+  }
+  let second_at = time.monotonic()?
+  firecracker.firecracker_send(session, "PING b")?
+  let second_pong_at = wait_text(log, "PONG b", 30000)?
+  let pong = log.read_text()?
+  let seed = host_entropy(32)?
+  let work_at = time.monotonic()?
+  firecracker.firecracker_send(session, f"RUN prepare {seed.base64()}")?
+  let done_at = wait_text(log, "PREPARE_OK generation=2", 60000)?
+  let pss_mib = proc_number(fp"/proc/{session.process.pid}/smaps_rollup", "Pss:")? / 1024.0
+  Ok({
+    round: round,
+    arm: arm,
+    load1: load1,
+    mem_available_mib: mem,
+    disk_ms: disk_ms,
+    spawn_ms: spawn_ms,
+    load_ms: load_ms,
+    swap_ms: swap_ms,
+    resume_ms: resume_ms,
+    ready_ms: ms_between(started, ready_at),
+    first_pong_ms: ms_between(started, first_pong_at),
+    rtt_ms: ms_between(second_at, second_pong_at),
+    work_ms: ms_between(work_at, done_at),
+    pong_rng: line_field(pong, "PONG a", "rng"),
+    pong_boot_id: line_field(pong, "PONG a", "boot_id"),
+    pss_mib: pss_mib,
+  })
+}
+
+## Interleaved cold boot, restore with the snapshot cached, and restore with it evicted
+## from the page cache. Rows go to the file named by ${BENCH_ROUND_ENV}, one JSON object per line.
+test firecracker_restore_timing [fs, process, env, net, io, time, error] { |ctx|
+  restore_backend_or_skip()?
+  let out = (e"LAPUTA_FC_BENCH_OUT" ?? "").trim()
+  guard out != "" else {
+    test.skip("set LAPUTA_FC_BENCH_OUT to a file to record the Firecracker restore timing rounds")
+    return
+  }
+  let rounds = (e"LAPUTA_FC_BENCH_ROUNDS" ?? "7").trim().parse_int_decimal()?
+  guest_file_or_skip(p"/dev/kvm", "KVM")
+  let kernel = guest_kernel()?
+  let initramfs = cut_guest_initramfs(ctx, "firecracker-timing")?
+  let work = test.temp_dir(ctx, name: "firecracker-timing-disks")?
+  let base = fp"{work}/base.ext4"
+  build_store_disk(base, GUEST_STORE_MB)
+  let create_ms = create_barrier(kernel, initramfs)?
+  let memory_file = fp"{barrier_dir(initramfs)}/memory"
+  var memory_data = 0
+  for range in fs.data_ranges(memory_file)? {
+    memory_data += range.length
+  }
+  var rows = [json.encode({
+    barrier_create_ms: create_ms,
+    memory_file_mib: memory_file.metadata()?.size / 1048576,
+    memory_data_mib: memory_data / 1048576,
+    state_kib: fp"{barrier_dir(initramfs)}/state".metadata()?.size / 1024,
+  })?]
+  for round in range(rounds) {
+    var order: List[BenchArm] = [Cold, Restore, RestoreEvicted]
+    if round % 2 == 1 {
+      order = [RestoreEvicted, Restore, Cold]
+    }
+    for arm in order {
+      rows += [json.encode(bench_arm(round, arm, kernel, initramfs, base, work)?)?]
+    }
+  }
+  fp"{out}".write(bytes.from_text(rows.join("\n") + "\n"))
 }
