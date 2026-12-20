@@ -95,6 +95,22 @@ installs, before any other host tool exists.
 
 The KVM, QEMU, Firecracker and profile proofs stay in their own targets.
 
+## Experimental direct-kernel Firecracker path
+
+The offline `trust_guest_power_cut_at_every_journal_fsync_recovers_forward` proof
+runs under QEMU by default (`make test-trust-guest-qemu`) and under the pinned
+Firecracker v1.17.0 binary when `LAPUTA_VM_BACKEND=firecracker` is set
+(`make test-firecracker-proof`). `make firecracker-fetch` downloads only the
+binary pinned by `infra/asterinas/inputs.lock` into
+`.out/asterinas-firecracker/bin/firecracker`; `make test-firecracker` also runs
+the parent-death witness in `tests/system/firecracker_parent_death.xsh`. The
+Firecracker driver is `system/firecracker.xsh`: it attaches no network device,
+bounds the VM to the proof's 2 vCPU / 1024 MiB, and gives each boot a fresh
+API socket, run directory, guest identity, and parent-death signal; the proof
+supplies each phase its own writable disk copy. The guest assertions are
+unchanged; under Firecracker the guest exits by reboot because this host kernel
+has no working ACPI poweroff on Firecracker.
+
 `make test-components-integration` runs `make test` and the canonical Ghostty
 profile. The profile needs the infrastructure described in [QEMU](QEMU.md)
 and [Tinyland](TINYLAND.md). This distribution integration gate is separate

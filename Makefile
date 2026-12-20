@@ -97,6 +97,7 @@ PNPM_ROOT ?= target/pnpm
 .PHONY: check lint test test-ci ci-pins ci-keys ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux verify store-gc clean distclean fetch fetch-seed seed seed-asterinas-shell seed-smoke \
 	need-xsh need-host-xsh host-xsh vmlib host-mirror fetch-mirror mirror-crates xsh-test-pull xsh-test-image \
 	plan build publish root \
+	firecracker-fetch test-trust-guest-qemu test-firecracker-proof test-firecracker \
 	asterinas-setup asterinas-preflight asterinas-fetch asterinas-build \
 	asterinas-test asterinas-boot asterinas-clean asterinas-viability asterinas-shell \
 	profile-plan profile-build profile-test profile-boot profile-clean \
@@ -174,6 +175,22 @@ mirror-bin:
 	cd $(MIRROR) && $(CARGO) build -j $(CARGO_JOBS) --locked --bin laputa-mirror
 
 # `xsht test` takes one filter per run.
+TRUST_DIRECT_PROOF = tests/system/trust_guest.xsh::trust_guest_power_cut_at_every_journal_fsync_recovers_forward
+
+# Experimental opt-in direct-kernel proof: QEMU stays the default; Firecracker
+# runs the same offline proof with no network device.
+test-trust-guest-qemu: need-xsh
+	$(HOST_XSH_ENV) $(XSHT) test --jobs 1 --timeout 240s --exact-id $(TRUST_DIRECT_PROOF)
+
+firecracker-fetch:
+	sh infra/asterinas/fetch-firecracker.sh
+
+test-firecracker-proof: need-xsh firecracker-fetch
+	LAPUTA_VM_BACKEND=firecracker $(HOST_XSH_ENV) $(XSHT) test --jobs 1 --timeout 240s --exact-id $(TRUST_DIRECT_PROOF)
+
+test-firecracker: test-firecracker-proof
+	$(HOST_XSH_ENV) $(XSHT) test --jobs 1 --timeout 60s tests/system/firecracker_parent_death.xsh
+
 test-system: need-xsh
 	$(HOST_XSH_ENV) $(XSHT) test tests/system
 	$(HOST_XSH_ENV) $(XSHT) test tests/integration
