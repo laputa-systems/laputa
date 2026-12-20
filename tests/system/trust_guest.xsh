@@ -6,7 +6,11 @@
 ##! serial console carries the verdict: every assertion below reads markers
 ##! the guest printed, including the exact bundle and policy digests the host
 ##! recomputes from fixtures. Missing KVM, kernel, modules, or image tools
-##! skip the test instead of faking the proof.
+##! skip the test instead of faking the proof. Set LAPUTA_VM_BACKEND=firecracker
+##! to boot the same guest under the pinned Firecracker binary without a network
+##! device; assertions are unchanged and QEMU remains the default.
+
+use system.firecracker
 
 const GUEST_KERNEL_CANDIDATES = ["/boot/vmlinuz-stable", "/boot/vmlinuz-lts"]
 const GUEST_QEMU_NAME = "qemu-system-x86_64"
@@ -123,6 +127,18 @@ proc cut_here(phase: Str) [fs, time, error] {
   }
 }
 
+proc exit_guest() [fs, process, error] {
+  let requested = match cmdline_value("trust_exit") {
+    Ok(value) => value,
+    Err(_) => "poweroff",
+  }
+  if requested == "reboot" {
+    linux.reboot()?
+  } else {
+    linux.poweroff()?
+  }
+}
+
 proc prepare(paths: trust_store.TrustStorePaths) [fs, process, time, error] {
   let before = trust_update.trust_status(p"/")?
   guard before.initialized.require(Bool)? == false else {
@@ -136,7 +152,7 @@ proc prepare(paths: trust_store.TrustStorePaths) [fs, process, time, error] {
     return fail_phase("prepare", "generation 2 is not active after preparation")
   }
   say("PREPARE_OK generation=2")?
-  linux.poweroff()?
+  exit_guest()?
 }
 
 proc cut_at(paths: trust_store.TrustStorePaths, key: Bytes, phase: Str) [fs, process, time, error] {
@@ -210,7 +226,7 @@ proc recover(paths: trust_store.TrustStorePaths) [fs, process, time, error] {
     return fail_phase("recover", "recovery did not persist the signed publication floor")
   }
   say(f"RECOVER_OK before={before} generation=3 bundle={bundle.sha256().hex()} policy={policy.sha256().hex()} floor={floor}")?
-  linux.poweroff()?
+  exit_guest()?
 }
 
 proc main() [fs, process, time, error, io] {
@@ -530,6 +546,16 @@ proc stop_server(server: GuestTlsServer) [process, error] {
 
 type GuestBoot = {pid: Int, log: Path}
 
+error GuestBackendError = InvalidBackend(value: Str)
+
+proc guest_backend() [env, error] -> Result[Str, Error] {
+  let backend = (e"LAPUTA_VM_BACKEND" ?? "qemu").trim()
+  guard backend == "qemu" or backend == "firecracker" else {
+    return Err(GuestBackendError.InvalidBackend(value: backend))
+  }
+  Ok(backend)
+}
+
 proc launch_guest(
   ctx: TestContext,
   name: Str,
@@ -538,10 +564,23 @@ proc launch_guest(
   store: Path,
   url: Str,
   mode: Str,
-) [fs, process, env, error] -> Result[GuestBoot, Error] {
-  let qemu = guest_tool_or_skip(GUEST_QEMU_NAME)?
+) -> Result[GuestBoot, Error] {
   let dir = test.temp_dir(ctx, name:)?
   let log = fp"{dir}/serial.log"
+  if guest_backend()? == "firecracker" {
+    let boot = firecracker.firecracker_launch({
+      kernel: kernel,
+      initramfs: initramfs,
+      disk: store,
+      boot_args: f"console=ttyS0 earlyprintk=serial devtmpfs.mount=1 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1 trust_url={url} trust_mode={mode} trust_exit=reboot reboot=k panic=1 i8042.noaux i8042.nomux i8042.dumbkbd swiotlb=noforce pci",
+      run_dir: dir,
+      vcpu_count: 2,
+      memory_mib: 1024,
+    })?
+    return {pid: boot.pid, log: boot.serial_log}
+  }
+
+  let qemu = guest_tool_or_skip(GUEST_QEMU_NAME)?
   let argv = [
     qemu.display(),
     "-M", "q35,accel=kvm",
@@ -599,7 +638,7 @@ proc marker_boot(
   boot
 }
 
-test trust_guest_power_cut_at_every_journal_fsync_recovers_forward [fs, process, env, time, error] { |ctx|
+test trust_guest_power_cut_at_every_journal_fsync_recovers_forward [fs, process, env, net, io, time, error] { |ctx|
   guest_file_or_skip(p"/dev/kvm", "KVM")
   let kernel = guest_kernel()?
   let modules_dir = guest_modules_dir()?
@@ -641,7 +680,7 @@ test trust_guest_power_cut_at_every_journal_fsync_recovers_forward [fs, process,
   }
 }
 
-test trust_guest_reboot_replays_clean_generation [fs, process, env, time, error] { |ctx|
+test trust_guest_reboot_replays_clean_generation [fs, process, env, net, io, time, error] { |ctx|
   guest_file_or_skip(p"/dev/kvm", "KVM")
   let kernel = guest_kernel()?
   let modules_dir = guest_modules_dir()?
@@ -679,7 +718,7 @@ test trust_guest_reboot_replays_clean_generation [fs, process, env, time, error]
   assert "ENTRY phase=2 active=3 journal=false" in final
 }
 
-test trust_guest_power_cut_recovers_forward [fs, process, env, time, error] { |ctx|
+test trust_guest_power_cut_recovers_forward [fs, process, env, net, io, time, error] { |ctx|
   guest_file_or_skip(p"/dev/kvm", "KVM")
   let kernel = guest_kernel()?
   let modules_dir = guest_modules_dir()?
@@ -723,7 +762,7 @@ test trust_guest_power_cut_recovers_forward [fs, process, env, time, error] { |c
   assert "active=1" not in final
 }
 
-test trust_guest_rejects_stale_journal_without_mutation [fs, process, env, time, error] { |ctx|
+test trust_guest_rejects_stale_journal_without_mutation [fs, process, env, net, io, time, error] { |ctx|
   guest_file_or_skip(p"/dev/kvm", "KVM")
   let kernel = guest_kernel()?
   let modules_dir = guest_modules_dir()?
