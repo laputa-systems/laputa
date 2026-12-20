@@ -5,6 +5,23 @@ and proves its own architecture natively: Docker runs on the host's platform,
 and QEMU boots the result with hardware acceleration (HVF on Apple Silicon
 macOS, KVM on Linux).
 
+## Platforms
+
+Laputa applies the [XSH platform policy](https://github.com/laputa-systems/xsh/blob/master/docs/ARCHITECTURE.md#platform-policy): XSH targets the Linux ABI on
+amd64 and arm64, with musl as its production baseline and Crabc as its
+strategic native libc. Linux and Asterinas constitute its primary optimization
+domain. Other platforms may be supported incidentally but must not constrain
+Tier 1 architecture, performance or implementation decisions. For Laputa:
+
+| Platform | Standing |
+| --- | --- |
+| Linux kernel, x86_64 and aarch64 guests and build hosts | Tier 1. Images, packages and performance decisions are qualified here. |
+| Asterinas, x86_64 (aarch64 later) | Strategic Tier 1 target. Its cohorts run through `infra/asterinas/qualify.sh`; a passing cohort qualifies that workload, not Asterinas as a Laputa platform. Missing syscalls are fixed in the pinned fork. |
+| macOS arm64 build host | Tier 2. Docker and HVF build and boot aarch64 Laputa there; host timings are never authoritative and its gaps do not shape the Linux workflow. |
+| musl | Installed libc and production baseline. |
+| Crabc | Strategic libc, previewed on exact artifacts beside musl; it does not replace installed userspace until it qualifies. |
+| glibc, other hosts and architectures | Out of scope. |
+
 ## Layout
 
 | Path | Owns |
