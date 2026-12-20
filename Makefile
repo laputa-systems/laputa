@@ -101,7 +101,7 @@ PNPM_ROOT ?= target/pnpm
 	asterinas-test asterinas-boot asterinas-clean asterinas-viability asterinas-shell \
 	profile-plan profile-build profile-test profile-boot profile-clean \
 	test-pm-native test-pm-docker xsh-native update-checksums \
-	installer-profile installer-image installer-qemu-test \
+	installer-profile installer-image installer-qemu-test installer-disk-test \
 	installer-qemu-manual \
 	mirror mirror-build mirror-test mirror-frontend mirror-demo mirror-build-x86_64-musl deploy-mirror deploy-mirror-fresh preflight-mirror mirror-clean
 
@@ -497,6 +497,9 @@ installer-image: need-xsh installer-profile
 
 installer-qemu-test: need-xsh installer-profile
 	$(HOST_XSH_ENV) $(INSTALLER_ENV) LAPUTA_INSTALLER_ARCH=$(ARCH) $(XSH_HOST) installer-qemu-test.xsh
+
+installer-disk-test: need-xsh installer-profile
+	$(HOST_XSH_ENV) $(INSTALLER_ENV) LAPUTA_INSTALLER_ARCH=$(ARCH) $(XSH_HOST) installer-disk-test.xsh
 
 installer-qemu-manual: need-xsh installer-profile
 	$(HOST_XSH_ENV) $(INSTALLER_ENV) $(XSH_HOST) installer-qemu-manual.xsh

@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 140
+Next: 141
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -67,16 +67,6 @@ and its remaining limits.
 - **Fix with:** architect
 - **Effort:** M
 - **Design:** [Draft RFC](docs/rfc/LAP-112-signing-migration.md)
-
-### LAP-125 · P2 · QEMU proofs build and install from scratch on every run
-
-- **Area:** System
-- **Where:** `installer-qemu-test.xsh:449`, `system/qemu.xsh:218,230,551,693`, `guest/qemu-maintained-health.xsh:100-148`, `bench/anchors.tsv`, `docs/QEMU.md:796`
-- **Problem:** `installer-qemu-test` rebuilds the ISO and runs a full install every time (75 s recorded, excluding the world build), and the graphical proof checks screenshots in `run_test`. Nothing caches an installed disk, so every check pays install and image build time. The owner direction of 2026-12-19 puts most checks on a cached installed disk with overlays. Measured on threadripper (busy host): a qcow2 overlay is created in 15-84 ms and showed no boot cost over raw `snapshot=on`; UEFI adds about 2-5 s to the first guest marker. Recorded: profile ready in 23.6 s.
-- **Recommendation:** Install a base disk once per key, promote it by rename only after a clean shutdown, and run each scenario on its own qcow2 overlay with a copied OVMF vars file. The key covers the generation receipt, the installer image and the disk shape, so an installer change reinstalls. Use `vmlib.vm` for overlays, supervision, deadlines and QMP, and add no second supervisor. The key, the promotion rule and every assertion stay in Laputa. Assert on serial JSON markers in the `LAPUTA_BOOT_MARKER` style, xinit status JSON and QMP `query-blockstats`, and take screenshots only on failure. Add a make target and keep the full ISO-to-desktop install for installer changes. Accept it when two scenarios run at once from one base, the base disk and its vars file are unchanged afterward, an interrupted install publishes no base, and cold and warm times are recorded. Set no time gate before those measurements.
-- **Fix with:** none
-- **Effort:** L
-- **Blocked by:** none
 
 ### LAP-128 · P2 · The installer cannot install a non-development profile because nothing creates its state partition
 
@@ -276,7 +266,6 @@ and its remaining limits.
 - **Recommendation:** On the overlay harness, add four scenarios: a flipped byte in the root image must fail medium verification and leave the target disk unchanged (find the offset from `system/image.xsh`, compare with `qemu-img compare`); a second boot reaches ready; activating a new pm generation and rolling back restores the previous receipt; and the rescue guest recovers an unbootable root. Assert on xinit state and serial markers.
 - **Fix with:** none
 - **Effort:** M
-- **Blocked by:** LAP-125
 
 ### LAP-129 · P3 · The aarch64 installer has not been rebuilt or re-qualified since it started packaging e2fsprogs
 
@@ -306,22 +295,21 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-135 · P3 · No test boots a machine with both disk.img and an installed disk
-
-- **Area:** Boot
-- **Where:** installer-qemu-test.xsh; installer/setup-laputa.xsh; system/image.xsh
-- **Problem:** Each install now gets its own root PARTUUID and a loader that names it, while `disk.img` keeps a fixed one. Unit tests cover the command lines, but no guest has both disks attached, which is the case that used to mount the wrong root.
-- **Recommendation:** Add it as a scenario on the cached installed disk from LAP-125: attach both disks, boot each in turn, and check the mounted root.
-- **Fix with:** none
-- **Effort:** S
-- **Blocked by:** LAP-125
-
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
 - **Area:** Build
 - **Where:** `packages/pkgconf/PKGBUILD.xsh:177-310`, `packages/pkgconf/proof.xsh`
 - **Problem:** The recipe builds the 21 libpkgconf sources once shared and once static, installs both libraries plus headers and .pc metadata, and links four tools (pkgconf, bomtool, spdxtool, pccritic). A search of Laputa sources found no direct libpkgconf consumer beyond the recipe and its ABI proof, so the SDK and the duplicate compile may be dead build work. Build time only; the maintained profiles exclude pkgconf.
 - **Recommendation:** Inventory libpkgconf and extra-tool consumers across fetched sources and native dependencies. If there are none, compare a full-featured CLI-only build (not `Makefile.lite`, which changes sysroot and static-link semantics) against the current recipe on compile count, CPU time and output bytes, gated by the existing sysroot, private-dependency and static-link proof plus representative Mesa, Wayland and HarfBuzz builds. Consider importing upstream pkgconf fixture tests into the proof.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-140 · P3 · The installer proof carries its own QMP client for query-blockstats
+
+- **Area:** Boot · VM supervision
+- **Where:** system/qemu.xsh (qmp_query_frame, qmp_query_send, qmp_query_command, qmp_query_blockstats); buildlib src/buildlib/xsh/vm.xsh
+- **Problem:** The two-disk installer scenario needs the reply of `query-blockstats`, but buildlib's `vm.qmp_run` returns no reply value, so Laputa copies QMP framing, capability negotiation and reply matching from vmlib. Two QMP clients diverge on deadlines, frame limits and event handling, which the shared VM module exists to prevent.
+- **Recommendation:** Add a reply-returning QMP query to buildlib's `vm.xsh` with its tests, release it, then make `qmp_query_blockstats` a thin decoder over it and delete the copied framing.
 - **Fix with:** none
 - **Effort:** S
 

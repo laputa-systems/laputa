@@ -75,6 +75,32 @@ export pure qemu_asterinas_reference_argv(value: vm.QemuConfig, input: QemuAster
 enum QmpOperation { QmpReady, QmpInput, QmpInputModified, QmpScreenshot(Path) }
 enum QmpRetryOperation { QmpRetryReady, QmpRetryScreenshot(Path) }
 error QmpFailure = OutcomeIndeterminate(operation: QmpOperation)
+error QmpQueryError = Failed(message: Str)
+
+## How a profile root disk is attached: a raw image with `snapshot=on`, or an already-created QCOW2 overlay.
+export enum QemuDiskStorage { SnapshotRaw, Qcow2Overlay }
+
+## A second disk attached beside the root disk, with its own block device id.
+export enum QemuExtraDisk { NoExtraDisk, ExtraDisk(Str, Path) }
+
+## The block statistics one QMP `query-blockstats` device reports.
+export type QmpBlockStats = {
+  device: Str,
+  node_name: Str,
+  rd_bytes: Int,
+  wr_bytes: Int,
+  rd_operations: Int,
+  wr_operations: Int,
+}
+
+## The installed-disk probe marker a guest prints for LAPUTA_INSTALLED_DISK_PROBE=1.
+export type GuestBootMarker = {
+  format: Str,
+  profile: Str,
+  generation_sha256: Str,
+  root_arg: Str,
+  root_device: Str,
+}
 
 ## Return the stable root PARTUUID written by Laputa's GPT image module.
 export pure root_partuuid() -> Str {
@@ -180,6 +206,8 @@ export pure qemu_command_argv(
   outputs: build.ProfileOutputs,
   mode: types.QemuMode,
   kernel_boot: QemuKernelBoot = DirectKernel,
+  storage: QemuDiskStorage = SnapshotRaw,
+  extra_disk: QemuExtraDisk = NoExtraDisk,
 ) -> List[Str] {
   let target = value.target
   let display: List[Str] = match profile.qemu_gpu {
@@ -195,12 +223,20 @@ export pure qemu_command_argv(
     DirectKernel => ""
     Firmware(_) => ",bootindex=0"
   }
-  let root_drive = ["-drive", f"if=none,id=root,format=raw,file={outputs.disk},snapshot=on", "-device", f"{target.block_device},drive=root{boot_order}"]
+  let root_format = match storage {
+    SnapshotRaw => f"if=none,id=root,format=raw,file={outputs.disk},snapshot=on"
+    Qcow2Overlay => f"if=none,id=root,format=qcow2,file={outputs.disk}"
+  }
+  let root_drive = ["-drive", root_format, "-device", f"{target.block_device},drive=root{boot_order}"]
+  let extra_drive = match extra_disk {
+    NoExtraDisk => []
+    ExtraDisk(id, backing) => ["-drive", f"if=none,id={id},format=qcow2,file={backing}", "-device", f"{target.block_device},drive={id}"]
+  }
   let state_drive = if profile.development { [] } else {
     ["-drive", f"if=none,id=state,format=raw,file={outputs.root}/state.ext4", "-device", f"{target.block_device},drive=state"]
   }
 
-  let disks = if target.arch == "aarch64" { state_drive.extend(root_drive) } else { root_drive.extend(state_drive) }
+  let disks = if target.arch == "aarch64" { state_drive.extend(root_drive).extend(extra_drive) } else { root_drive.extend(extra_drive).extend(state_drive) }
 
   [
     value.qemu.display(),
@@ -275,6 +311,7 @@ export pure qemu_installer_argv(
   installer_iso: Path,
   target_image: Path,
   console: QemuInstallerConsole,
+  qmp_socket: Path? = null,
 ) -> List[Str] {
   let target = installer_target(value.target)
   let kernel_args: List[Str] = match kernel_boot {
@@ -297,6 +334,7 @@ export pure qemu_installer_argv(
     SerialFile(log) => ["-display", "none", "-serial", f"file:{log}", "-monitor", "none"]
     SerialStdio => ["-serial", "stdio", "-monitor", "none"]
   }
+  let qmp = if let socket = qmp_socket { ["-qmp", f"unix:{socket},server,nowait"] } else { [] }
   let base = [value.qemu.display(), "-M", target.machine, @target.machine_args, "-cpu", target.cpu, "-m", memory].extend(random).extend(graphics)
   base.extend(kernel_args).extend(
     [
@@ -305,7 +343,7 @@ export pure qemu_installer_argv(
       "-drive", f"if=none,id=target,format=raw,file={target_image}",
       "-device", f"{target.block_device},drive=target",
     ],
-  ).extend(user_net_argv()).extend(serial)
+  ).extend(user_net_argv()).extend(qmp).extend(serial)
 }
 
 ## Run the disposable qualification guest until it powers off after its completion marker, or the deadline.
@@ -406,6 +444,146 @@ proc qmp_steps(operation: QmpOperation) -> Result[List[vm.QmpStep], Error] {
       Ok(steps)
     },
   }
+}
+
+proc qemu_qmp_wait(fd: Int, event: Str, deadline: Int) {
+  let remaining = deadline - time.monotonic()?
+  return Err(QmpQueryError.Failed("QMP deadline expired")) when remaining <= 0
+  let ready = unix.poll_fd(fd, [event], timeout_ms: (remaining + 999999) / 1000000)?
+  if ! (event in ready) { return Err(QmpQueryError.Failed("QMP socket unavailable or timed out")) }
+}
+
+type QmpQueryFrame = {message: Any, pending: Bytes}
+
+type QmpQueryReply = {value: Any, pending: Bytes}
+
+proc qmp_query_frame(fd: Int, pending: Bytes, deadline: Int) -> Result[QmpQueryFrame, Error] {
+  var buffer = pending
+  var scanned = 0
+  loop {
+    return Err(QmpQueryError.Failed("QMP deadline expired")) when time.monotonic()? >= deadline
+    let endings = regex.find_bytes("\n", buffer.slice(scanned))?
+    if ! endings.is_empty() {
+      let end = scanned + endings[0].start
+      return Err(QmpQueryError.Failed("QMP frame exceeds 1 MiB")) when end > 1048576
+      let message = json.decode(buffer.slice(0, end) as Str)?
+      return Err(QmpQueryError.Failed("QMP deadline expired")) when time.monotonic()? >= deadline
+      return Ok({message, pending: buffer.slice(end + 1)})
+    }
+
+    return Err(QmpQueryError.Failed("QMP frame exceeds 1 MiB")) when buffer.len() > 1048576
+    scanned = buffer.len()
+    qemu_qmp_wait(fd, "readable", deadline)?
+    let part = unix.read_fd(fd, 4096)?
+    return Err(QmpQueryError.Failed("QMP socket closed")) when part.is_empty()
+    buffer = bytes.concat([buffer, part])
+  }
+}
+
+proc qmp_query_send(fd: Int, payload: Bytes, deadline: Int) {
+  var offset = 0
+  while offset < payload.len() {
+    qemu_qmp_wait(fd, "writable", deadline)?
+    let written = unix.write_fd(fd, payload.slice(offset))?
+    return Err(QmpQueryError.Failed("QMP socket closed while writing")) when written == 0
+    offset += written
+  }
+}
+
+proc qmp_query_command(
+  fd: Int,
+  pending: Bytes,
+  execute: Str,
+  arguments: Any,
+  id: Int,
+  deadline: Int,
+) -> Result[QmpQueryReply, Error] {
+  let request = json.encode({execute, arguments, id})? + "\n"
+  qmp_query_send(fd, bytes.from_text(request), deadline)?
+  var buffer = pending
+  loop {
+    let frame = qmp_query_frame(fd, buffer, deadline)?
+    buffer = frame.pending
+    let message = frame.message
+    continue when json.get(message, ["event"], null) != null
+    if json.get(message, ["id"], null) != id { return Err(QmpQueryError.Failed("unexpected QMP response id")) }
+    let failure = json.get(message, ["error"], null)
+    return Err(QmpQueryError.Failed(json.encode(failure)?)) when failure != null
+    return Ok({value: json.get(message, ["return"])?, pending: buffer})
+  }
+}
+
+## Query a running guest's block statistics over QMP and return one row per block backend.
+export proc qmp_query_blockstats(socket: Path, timeout_ms: Int) [net, process, time, error] -> Result[List[QmpBlockStats], Error] {
+  guard timeout_ms > 0 else { fail "QMP timeout must be positive" }
+  let deadline = time.monotonic()? + timeout_ms * 1000000
+  let fd = unix.connect_stream(socket, timeout: time.millis(timeout_ms))?
+  defer unix.close_fd(fd)
+  let greeting = qmp_query_frame(fd, b"", deadline)?
+  let _ = json.get(greeting.message, ["QMP"])?.require(Record)?
+  let capabilities = qmp_query_command(fd, greeting.pending, "qmp_capabilities", {}, 1, deadline)?
+  let reply = qmp_query_command(fd, capabilities.pending, "query-blockstats", {}, 2, deadline)?
+  let rows = reply.value.require(List[Record])?
+  var stats: List[QmpBlockStats] = []
+  for row in rows {
+    let raw_stats = json.get(row, ["stats"], null).require(Record)?
+    let device = match json.get(row, ["device"], "").require(Str) { Ok(text) => text; Err(_) => "" }
+    let node_name = match json.get(row, ["node-name"], "").require(Str) { Ok(text) => text; Err(_) => "" }
+    stats += [QmpBlockStats(
+      device:,
+      node_name:,
+      rd_bytes: json.get(raw_stats, ["rd_bytes"], 0).require(Int)?,
+      wr_bytes: json.get(raw_stats, ["wr_bytes"], 0).require(Int)?,
+      rd_operations: json.get(raw_stats, ["rd_operations"], 0).require(Int)?,
+      wr_operations: json.get(raw_stats, ["wr_operations"], 0).require(Int)?,
+    )]
+  }
+  Ok(stats)
+}
+
+## The block statistics row for DEVICE, or null when QMP reported no such backend.
+export pure qmp_blockstats_device(stats: List[QmpBlockStats], device: Str) -> QmpBlockStats? {
+  for row in stats {
+    return row when row.device == device
+  }
+  null
+}
+
+## Capture one failure screenshot through QMP. Callers invoke this only after a failed assertion.
+export proc qmp_screenshot(socket: Path, output: Path, timeout_ms: Int) [net, process, time, error] -> Result[Unit, Error] {
+  vm.qmp_run(socket, [.QmpExecute("screendump", json.encode({filename: output.display()})?, vm.QmpReadOnly)], timeout_ms)
+}
+
+## Ask QEMU to quit through QMP after the guest has finished and its block backends are flushed.
+export proc qmp_quit(socket: Path, timeout_ms: Int) [net, process, time, error] -> Result[Unit, Error] {
+  match vm.qmp_run(socket, [.QmpExecute("quit", "{}", vm.QmpMutation)], timeout_ms) {
+    Ok(_) => Ok()
+    Err(vm.QmpError.Indeterminate {operation: _}) => Ok()
+    Err(problem) => Err(problem)
+  }
+}
+
+## Parse the installed-disk probe marker from CONSOLE and check its identity against the expected PROFILE and generation.
+export pure guest_boot_marker_report(console: Str, profile: Str, generation: Str) -> Result[GuestBootMarker, Error] {
+  var found = ""
+  for line in console.lines() {
+    if line.starts_with("LAPUTA_BOOT_MARKER ") {
+      let raw = line.byte_slice(19).trim()
+      if let Ok(decoded) = json.decode(raw) {
+        let format = match json.get(decoded, ["format"], "").require(Str) { Ok(text) => text; Err(_) => "" }
+        if format == "laputa-guest-boot-1" {
+          found = raw
+        }
+      }
+    }
+  }
+  guard found != "" else { fail "guest console names no installed-disk boot marker" }
+  let marker = json.decode(found)?.require(GuestBootMarker)?
+  guard marker.format == "laputa-guest-boot-1" else { fail "installed-disk boot marker has the wrong format" }
+  guard marker.profile == profile else { fail f"installed-disk boot marker names profile {marker.profile}, expected {profile}" }
+  guard marker.generation_sha256 == generation else { fail "installed-disk boot marker names the wrong generation receipt" }
+  guard marker.root_arg != "" and marker.root_device != "" else { fail "installed-disk boot marker names no mounted root" }
+  Ok(marker)
 }
 
 proc qemu_qmp(operation: QmpOperation, socket: Path, deadline: Int) {
@@ -517,7 +695,8 @@ export pure capture_path(outputs: build.ProfileOutputs, name: Str) -> Path {
 # Which of the two profile waits a supervision failure came from.
 enum Watching { WatchProof, WatchReady }
 
-pure failure_markers(profile: types.SystemProfile) -> List[Str] {
+## Fatal console markers that invalidate a profile proof: kernel faults plus the profile's failure marker.
+export pure profile_failure_markers(profile: types.SystemProfile) -> List[Str] {
   [@proof.failure_markers, profile.proof.failure_marker]
 }
 
@@ -573,7 +752,7 @@ export proc run_test(
   defer vm.stop(guest)
   let started = time.monotonic()?
   let deadline = started + 180000000000
-  let failures = failure_markers(profile)
+  let failures = profile_failure_markers(profile)
   let _ = profile_watch(vm.watch(guest, profile.proof.ready_marker, failures, started, deadline), WatchProof, profile, outputs)?
   qemu_qmp_retry(QmpRetryReady, outputs.qmp_socket, deadline)
   let input_operation = match profile.proof.input_mode {
@@ -650,7 +829,7 @@ export proc run_until_ready(
   defer vm.stop(guest)
   let started = time.monotonic()?
   profile_watch(
-    vm.watch(guest, profile.proof.ready_marker, failure_markers(profile), started, started + timeout_seconds * 1000000000),
+    vm.watch(guest, profile.proof.ready_marker, profile_failure_markers(profile), started, started + timeout_seconds * 1000000000),
     WatchReady,
     profile,
     outputs,

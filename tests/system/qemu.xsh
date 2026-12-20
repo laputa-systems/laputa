@@ -59,6 +59,49 @@ proc command_pair(config: vm.QemuConfig) [error] -> Result[List[List[Str]]] {
   ]
 }
 
+test test_qcow2_overlay_root_and_extra_disk_are_attached_in_order [error] {
+  let config = fixture_qemu("Linux", "x86_64")?
+  let outputs = build.outputs(p"target/laputa/qemu-fixture")
+  let firmware = vm.Firmware(code: p"/firmware/code.fd", vars: p"/tmp/boot/vars.fd")
+  let argv = qemu.qemu_command_argv(
+    config,
+    fixture_profile(),
+    outputs,
+    types.Test,
+    qemu.Firmware(firmware),
+    qemu.Qcow2Overlay,
+    qemu.ExtraDisk("secondary", p"/tmp/boot/secondary-overlay.qcow2"),
+  )
+  assert "if=none,id=root,format=qcow2,file=target/laputa/qemu-fixture/current/disk.img" in argv
+  assert !("if=none,id=root,format=raw,file=target/laputa/qemu-fixture/current/disk.img,snapshot=on" in argv)
+  assert "if=none,id=secondary,format=qcow2,file=/tmp/boot/secondary-overlay.qcow2" in argv
+  let root = position(argv, "virtio-blk-pci,drive=root,bootindex=0")
+  let secondary = position(argv, "virtio-blk-pci,drive=secondary")
+  assert root > 0 and secondary > root
+  assert "if=pflash,format=raw,unit=1,snapshot=on,file=/tmp/boot/vars.fd" in argv
+}
+
+test test_guest_boot_marker_names_the_mounted_root_and_checks_identity [error] {
+  let marker = json.encode({format: "laputa-guest-boot-1", profile: "qemu-fixture", generation_sha256: "receipt", root_arg: "root=PARTUUID=11111111-2222-3333-4444-555555555555", root_device: "vda3"})?
+  let console = f"LAPUTA_BOOT_MARKER {marker}\nLAPUTA_BOOT_PROBE_READY\n"
+  let parsed = qemu.guest_boot_marker_report(console, "qemu-fixture", "receipt")?
+  assert parsed.root_device == "vda3" and parsed.root_arg == "root=PARTUUID=11111111-2222-3333-4444-555555555555"
+  let mixed = f"{fixture_marker("")?}\n{console}"
+  assert qemu.guest_boot_marker_report(mixed, "qemu-fixture", "receipt")?.root_device == "vda3"
+  match qemu.guest_boot_marker_report(console, "other-profile", "receipt") {
+    Ok(_) => fail "accepted a marker for another profile"
+    Err(_) => {}
+  }
+  match qemu.guest_boot_marker_report(console, "qemu-fixture", "other-receipt") {
+    Ok(_) => fail "accepted a marker for another receipt"
+    Err(_) => {}
+  }
+  match qemu.guest_boot_marker_report("LAPUTA_BOOT_MARKER {}\n", "qemu-fixture", "receipt") {
+    Ok(_) => fail "accepted a marker without the probe format"
+    Err(_) => {}
+  }
+}
+
 test test_maintained_disk_order_matches_guest_enumeration [error] {
   let outputs = build.outputs(p"target/laputa/qemu-fixture")
   let maintained = {...fixture_profile(), development: false}
