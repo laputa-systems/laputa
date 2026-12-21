@@ -1,8 +1,10 @@
-[source.crates-io]
-replace-with = "mycrates-mirror"
-
-[source.mycrates-mirror]
-registry = "sparse+https://crates.17166969.xyz/current/crates-io/"
-
-[registries.mycrates]
-index = "sparse+https://crates.17166969.xyz/current/registry/"
+# Experiment only: the Stuff crates mirror does not serve verified-garbage, so use the crates cached by a crates.io build.
+[patch.crates-io]
+verified-garbage = { path = "/home/josh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/verified-garbage-0.1.1" }
+verified-garbage-cpu = { path = "/home/josh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/verified-garbage-cpu-0.1.1" }
+verified-garbage-asm-aarch64 = { path = "/home/josh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/verified-garbage-asm-aarch64-0.1.1" }
+verified-garbage-asm-arm = { path = "/home/josh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/verified-garbage-asm-arm-0.1.1" }
+verified-garbage-asm-powerpc64le = { path = "/home/josh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/verified-garbage-asm-powerpc64le-0.1.1" }
+verified-garbage-asm-riscv64 = { path = "/home/josh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/verified-garbage-asm-riscv64-0.1.1" }
+verified-garbage-asm-x86 = { path = "/home/josh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/verified-garbage-asm-x86-0.1.1" }
+verified-garbage-asm-x86_64 = { path = "/home/josh/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/verified-garbage-asm-x86_64-0.1.1" }
