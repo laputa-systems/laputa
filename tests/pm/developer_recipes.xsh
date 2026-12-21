@@ -44,6 +44,22 @@ test developer_recipes_pin_one_immutable_release_per_architecture [fs, env, erro
   }
 }
 
+test gzip_recipe_builds_the_checksummed_gnu_release_without_an_interpreter [fs, env, error] {
+  let root = path.absolute(p".")?
+
+  for arch in ["x86_64", "aarch64"] {
+    let target = if arch == "x86_64" { types.X86_64LinuxMusl } else { types.Aarch64LinuxMusl }
+    let pkg = recipe.load_package_for_target(fp"{root}/packages/gzip", target)?
+    assert pkg.upstream_sources.len() == 1
+    let source = pkg.upstream_sources[0]
+    let url = util.expand_source(source.source.display(), pkg, arch, arch)
+    assert url == "https://ftp.gnu.org/gnu/gzip/gzip-1.15.tar.xz", url
+    assert source.checksums.len() == 1
+    assert source.checksums[0].sha256.byte_len() == 64
+    assert pkg.mkdeps_host == ["llvm-toolchain"]
+  }
+}
+
 test rust_nightly_recipe_pins_three_archives_of_one_dist_date_per_architecture [fs, env, error] {
   let root = path.absolute(p".")?
 

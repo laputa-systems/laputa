@@ -61,12 +61,10 @@ toolchain to the compiler closure, each pinned by immutable release and digest, 
 interpreter. `tests/integration/developer_guest.xsh` boots it through Buildlib's `vm.xsh`; the
 guest clones XSH `50bcdcc5` over HTTPS, builds `xsh` and `xsht` with installed tools only (1,067 s,
 `--jobs 1`, 5.5 GiB guest, 458 MiB lowest `MemAvailable`), and `xsht test core/tests/test-uu-sort-`
-passes 179 of 186. The seven failures need a POSIX `/bin/sh` with `ulimit` (five fd-limit
-tests; the guest's `sh` is the disabled `xshi` stub) and a `gzip` executable (two
-`--compress-program` tests). The stable `cargo` cannot build XSH, so the profile installs the
+passes 179 of 186 before two test oracles are added and 186 of 186 after: a `gzip` package built from pinned GNU 1.15 source (two `--compress-program` tests) and a POSIX `/bin/sh` with `ulimit` (five fd-limit tests; the guest's `sh` was the disabled `xshi` stub). The shell is the owned `epsh`, whose release asset is proposed in joshuarli/ish#111 and whose recipe lands once a release carries it. The stable `cargo` cannot build XSH, so the profile installs the
 nightly instead. The full suite does not pass (at least 264 failures, then an `xsht` abort after 350 s)
-for the same missing oracles plus `perl`, `dnsmasq` and the util-linux references. The open slice work
-is those test oracles and the aarch64 recipes' native proof. Commands and measurements are in
+for the same missing oracles plus `perl`, `dnsmasq` and the util-linux references (the oracle table is in SELF-HOSTING). The open slice work
+is the `epsh` release, those remaining oracles and the aarch64 recipes' native proof. Commands and measurements are in
 [self-hosting](SELF-HOSTING.md#build-and-test-xsh-in-the-developer-guest).
 
 **Owner steering, 2026-12-21 (P1): Firecracker restore density.** Restoring 4, 8, 16 and 32
