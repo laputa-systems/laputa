@@ -97,7 +97,7 @@ PNPM_ROOT ?= target/pnpm
 .PHONY: check lint test test-ci ci-pins ci-keys ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux verify store-gc clean distclean fetch fetch-seed seed seed-asterinas-shell seed-smoke \
 	need-xsh need-host-xsh host-xsh vmlib host-mirror fetch-mirror mirror-crates xsh-test-pull xsh-test-image \
 	plan build publish root \
-	firecracker-fetch test-trust-guest-qemu test-firecracker-proof test-firecracker test-firecracker-restore \
+	firecracker-fetch test-trust-guest-qemu test-firecracker-proof test-firecracker test-firecracker-restore test-firecracker-density \
 	asterinas-setup asterinas-preflight asterinas-fetch asterinas-build \
 	asterinas-test asterinas-boot asterinas-clean asterinas-viability asterinas-shell \
 	profile-plan profile-build profile-test profile-boot profile-clean \
@@ -196,6 +196,11 @@ test-firecracker: test-firecracker-proof
 test-firecracker-restore: need-xsh firecracker-fetch
 	LAPUTA_VM_BACKEND=firecracker-restore $(HOST_XSH_ENV) $(XSHT) test --jobs 1 --timeout 240s --exact-id $(TRUST_DIRECT_PROOF)
 	LAPUTA_VM_BACKEND=firecracker-restore $(HOST_XSH_ENV) $(XSHT) test --jobs 1 --timeout 240s --exact-id tests/system/trust_guest.xsh::firecracker_restores_share_no_writable_state_or_identity
+
+# N concurrent cold boots, restores and evicted restores of the trust-journal
+# preparation phase; needs LAPUTA_FC_DENSITY_OUT and an admitted bench leaf.
+test-firecracker-density: need-xsh firecracker-fetch
+	LAPUTA_VM_BACKEND=firecracker-restore $(HOST_XSH_ENV) $(XSHT) test --jobs 1 --timeout 1500s --exact-id tests/system/trust_guest.xsh::firecracker_restore_density
 
 test-system: need-xsh
 	$(HOST_XSH_ENV) $(XSHT) test tests/system
