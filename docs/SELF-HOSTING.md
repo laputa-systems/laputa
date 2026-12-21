@@ -212,13 +212,15 @@ Build the generation and run the drill from the repository root. The driver boot
 
 ```sh
 xsh laputa.xsh -- build qemu-developer --jobs 4
-xsh tests/integration/developer_guest.xsh -- XSH_SHA --memory 5500M --jobs 2
-xsh tests/integration/developer_guest.xsh -- XSH_SHA --memory 5500M --jobs 4 --tests ALL --minutes 100
+xsh tests/integration/developer_guest.xsh -- --memory 5500M --jobs 1
+xsh tests/integration/developer_guest.xsh -- --memory 5500M --jobs 4 --tests ALL --minutes 100
 ```
 
-The guest waits for its DHCP lease, mounts the work disk, fetches the pinned XSH commit with the packaged `git` over HTTPS, builds `xsh` and `xsht` with the `verification` profile and the seed link flags, and runs `xsht test`. The linker is the packaged LLVM `lld`. The static-musl aliases `__isoc23_sscanf` and `__isoc23_strtol` need `-Wl,-u,sscanf -Wl,-u,strtol` there, because `lld` does not pull the `libc.a` members that a `--defsym` right-hand side names; the seed proof's `mold` does.
+The drill runs the XSH commit `infra/asterinas/inputs.lock` pins (`XSH_COMMIT`) unless `--xsh-rev SHA` names another. A 5.5 GiB guest needs `--jobs 1` for a build from an empty target directory: with `--jobs 2` the kernel OOM-killed the `xsh` library's `rustc` (4.6 GiB resident) when the flags changed and everything rebuilt.
 
-Qualified on 2026-12-21 on Linux x86_64 with KVM, XSH `50bcdcc51ee65cb8fbb4c5edc61b4c97367a336a` (the commit `infra/asterinas/inputs.lock` pins),, Linux 7.2.15 in the guest, four vCPUs:
+The guest waits for its DHCP lease, mounts the work disk, fetches the pinned XSH commit with the packaged `git` over HTTPS, builds `xsh` and `xsht` with the `verification` profile and the seed link flags, and runs `xsht test`. The linker is the packaged LLVM `lld`. The static-musl aliases `__isoc23_sscanf` and `__isoc23_strtol` need `-Wl,-u,sscanf -Wl,-u,strtol` there. The guest's LLD 23.1.5 reports `symbol not found: sscanf` when `libc.a` holds the only definition and a `--defsym` right-hand side is the only reference; `-C link-self-contained=no` (so that rust-std's bundled `libc.a` is not in play) fails the same way, which was tried in the guest. LLD 23.1.7 on the host links with the `--defsym`s alone, so the workaround can go once the packaged LLVM moves past 23.1.5; the seed proof's `mold` never needed it. The three copies of the aliases are tracked in LAP-83.
+
+Qualified on 2026-12-21 on Linux x86_64 with KVM, XSH `50bcdcc51ee65cb8fbb4c5edc61b4c97367a336a` (the commit `infra/asterinas/inputs.lock` pins), Linux 7.2.15 in the guest, four vCPUs:
 
 - **Clone and build.** The packaged `git` fetches the commit in about 3.5 seconds and `cargo build` produces `xsh` and `xsht` from an empty target directory in 1,067 seconds with `--jobs 1` in a 5.5 GiB guest. The lowest `MemAvailable` was 458 MiB. The `xsh` library crate alone holds about 4.8 GiB of anonymous memory in `rustc`; with `--jobs 2` the guest peaks near 5.6 GiB. Guests of 3 and 4 GiB thrash without finishing, and a 5 GiB guest with `--jobs 2` is OOM-killed. The 12 GiB build reservation above is therefore generous: a 5.5 GiB guest in a 6 GiB leaf builds XSH with `--jobs 1`. A repeat build in the same work disk is a no-op (0.3 seconds).
 - **Quick gate, `core/tests/test-uu-sort-`.** Without the two oracles below, 186 tests: 179 pass and 7 fail. With both built from the committed tree, **186 of 186 pass** in 28.1 seconds of test time (57 seconds for the whole boot, `--jobs 2`, 5.5 GiB guest in a 6 GiB leaf, host cgroup peak 5.95 GB including page cache; the build step was a no-op against the persisted work disk). The oracles:

@@ -11,6 +11,9 @@ const RUSTC = "/usr/lib/rust-nightly/bin/rustc"
 const DEFAULT_URL = "https://github.com/laputa-systems/xsh"
 const TRIPLE = "x86_64-unknown-linux-musl"
 const FEATURES = "xsh/net xsh/tools xsht/native-tests"
+# XSH's static-musl contract aliases __isoc23_sscanf and __isoc23_strtol to the musl names. The guest's LLD 23.1.5 does not
+# extract the libc.a member a --defsym right-hand side names ("symbol not found: sscanf"), so -u pulls sscanf and strtol first.
+# -C link-self-contained=no does not change that (tried in this guest); LLD 23.1.7 on the host links with the defsyms alone.
 const STATIC_MUSL = "-C target-feature=+crt-static -C link-arg=-Wl,-u,sscanf -C link-arg=-Wl,-u,strtol -C link-arg=-Wl,--defsym=__isoc23_sscanf=sscanf -C link-arg=-Wl,--defsym=__isoc23_strtol=strtol"
 
 type Measured = {elapsed_ms: Int, min_available_kib: Int}

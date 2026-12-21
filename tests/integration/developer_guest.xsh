@@ -1,7 +1,8 @@
 ##! Developer-guest drill: boot the built qemu-developer generation on KVM through Buildlib's vm.xsh, with a blank
 ##! work disk, and let the guest clone XSH, build it and run xsht from that build with only its installed tools.
-##!   xsh tests/integration/developer_guest.xsh -- SHA [--memory 12G] [--cpus 4] [--jobs 4]
+##!   xsh tests/integration/developer_guest.xsh -- [--xsh-rev SHA] [--memory 12G] [--cpus 4] [--jobs 4]
 ##!     [--tests PATH,PATH|ALL] [--minutes 120] [--fresh]
+use seed.xsh_seed
 use system.build
 use system.profile
 use system.qemu
@@ -30,7 +31,7 @@ proc cgroup_peak() [fs, error] -> Result[Int] {
 }
 
 cli main(
-  xsh_rev: Str,
+  xsh_rev = "",
   memory = "12G",
   cpus = 4,
   jobs = 4,
@@ -40,6 +41,7 @@ cli main(
   url = "https://github.com/laputa-systems/xsh",
 ) [fs, process, net, env, time, io, error] {
   let root = repository_root()?
+  let revision = if xsh_rev == "" { xsh_seed.locked_xsh_commit(root)? } else { xsh_rev }
   let declared = profile.load_system_profile("qemu-developer", fp"{root}/profiles")?
   let intent = {...declared, qemu_memory: memory, qemu_smp: cpus}
   let config = vm.qemu_config(vm.host_target()?)?
@@ -51,7 +53,7 @@ cli main(
   let disk = fp"{root}/.work/tmp/developer/work.ext4"
   work_disk(disk, fresh)?
   outputs.qmp_socket.remove()
-  let words = f"LAPUTA_DEVELOPER_XSH_REV={xsh_rev} LAPUTA_DEVELOPER_XSH_URL={url} LAPUTA_DEVELOPER_JOBS={jobs} LAPUTA_DEVELOPER_TESTS={tests}"
+  let words = f"LAPUTA_DEVELOPER_XSH_REV={revision} LAPUTA_DEVELOPER_XSH_URL={url} LAPUTA_DEVELOPER_JOBS={jobs} LAPUTA_DEVELOPER_TESTS={tests}"
   let argv = [
     @qemu.append_kernel_words(qemu.qemu_command_argv(config, intent, outputs, types.Test), words),
     "-drive", f"if=none,id=work,format=raw,file={disk}",

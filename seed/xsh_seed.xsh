@@ -26,6 +26,19 @@ export proc xsh_seed_build_image(xsh_root: Path) [error] -> Result[Str, Error] {
   f"xsh-test:{digest[..16]}"
 }
 
+## The XSH commit `infra/asterinas/inputs.lock` pins, which the Developer drill runs unless it is given another revision.
+export proc locked_xsh_commit(root: Path) [fs, error] -> Result[Str, Error] {
+  for line in fp"{root}/infra/asterinas/inputs.lock".lines()? {
+    if line.starts_with("XSH_COMMIT=") {
+      let commit = line.split("=", 1)[1]
+      assert commit.byte_len() == 40, f"XSH_COMMIT is not a full commit id: {commit}"
+      return commit
+    }
+  }
+
+  fail "infra/asterinas/inputs.lock has no XSH_COMMIT"
+}
+
 pure xsh_seed_features_for(asterinas_shell: Bool) -> Str {
   return f"{xsh_seed_features} {xsh_seed_asterinas_shell_feature}" when asterinas_shell
   xsh_seed_features

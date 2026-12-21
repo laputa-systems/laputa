@@ -4,6 +4,7 @@ use pm.target as pm_target
 use pm.util as pm_util
 
 proc main(rootfs = p"/rootfs") [fs, process, env, error] {
+  proof.package_metadata(rootfs, "rust-nightly")
   proof.target_elf(rootfs, p"usr/lib/rust-nightly/bin/cargo", "rust-nightly")
   proof.target_elf(rootfs, p"usr/lib/rust-nightly/bin/rustc", "rust-nightly")
   let target_arch = pm_util.target_arch()?

@@ -125,8 +125,8 @@ and its remaining limits.
 ### LAP-83 · P3 · Self-hosting build copies the seed's musl rustflags and XSH features
 
 - **Area:** Build
-- **Where:** `guest/self-hosting-build.xsh:24-28` (`CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS`, `--features`), `seed/xsh_seed.xsh` (`xsh_seed_musl_rustflags`, `xsh_seed_features`)
-- **Problem:** The Makefile now reads the host XSH features and static-musl rustflags from `seed/xsh_seed.xsh`, and host-mirror refuses a mirror toolchain other than XSH_ROOT's. The guest self-hosting build still writes its own copy of the `__isoc23_*` aliases (in `-Wl,` form for its clang linker driver) and its own feature list, so a seed flag change does not reach the self-hosting proof.
+- **Where:** `guest/self-hosting-build.xsh:24-28` and `guest/qemu-developer-proof.xsh` (`STATIC_MUSL`, `FEATURES`), each with its own `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS`, `--features` and `__isoc23_*` aliases; `seed/xsh_seed.xsh` (`xsh_seed_musl_rustflags`, `xsh_seed_features`)
+- **Problem:** The Makefile now reads the host XSH features and static-musl rustflags from `seed/xsh_seed.xsh`, and host-mirror refuses a mirror toolchain other than XSH_ROOT's. The guest self-hosting build still writes its own copy of the `__isoc23_*` aliases (in `-Wl,` form for its clang linker driver) and its own feature list, so a seed flag change does not reach the self-hosting proof. The Developer drill's `STATIC_MUSL` is a third copy of the aliases, with `xsht/native-tests` in its feature list.
 - **Recommendation:** Derive the self-hosting flags from the seed module's alias list and state the intentional feature difference (no ssh) where the self-hosting proof is defined; rerun the self-hosting proof.
 - **Fix with:** single-source-of-truth
 - **Effort:** S
