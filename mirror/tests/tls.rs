@@ -528,7 +528,7 @@ fn tls_dependency_closure() {
         );
         if matches!(name, "graviola" | "rustls-graviola") {
             assert!(
-                line.contains("github.com/laputa-systems/graviola") && line.contains("bbb6286c"),
+                line.contains("github.com/laputa-systems/graviola") && line.contains("51f45d4c"),
                 "mirror must use the owned Graviola revision: {line}"
             );
             saw_graviola |= name == "graviola";
