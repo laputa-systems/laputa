@@ -207,8 +207,9 @@ reappearance on a new ifindex, the test requires a fresh verified connection to
 recover on the declared address and reads `xinit status dhcp-eth0` over it.
 
 The same run asserts the maintained profile's IPv6 policy on a network with no
-IPv6 router. The packaged `/usr/lib/sysctl.d/20-ipv6.conf` keeps IPv6 enabled
-with router advertisements and SLAAC on, also for the re-enumerated interface;
+IPv6 router. laputa-net-ipv6's `/usr/lib/sysctl.d/30-ipv6-autoconf.conf`,
+applied after laputa-net's IPv6-off `20-ipv6.conf`, turns IPv6 on with router
+advertisements and SLAAC, also for the re-enumerated interface;
 the control agent observes no global IPv6 address and no IPv6 default route,
 and `ra-eth0`'s status over SSH reports `ipv6=waiting policy=installed
 sysctl=disable_ipv6:0,forwarding:0,accept_ra:1,autoconf:1,accept_ra_mtu:1
@@ -229,7 +230,9 @@ MTU, the advertised resolver and search name in `/etc/resolv.conf` and
 advertised resolver; IPv4 left unconfigured with `dhcp-eth0` running and
 armed; TCP 22 admitted and TCP 2222 dropped by the IPv6 firewall; resolver
 renumbering (lifetime zero withdraws); router withdrawal and return; resolver
-expiry; and a listener restart that withdraws and relearns its contribution.
+expiry; and `xinit stop ra-eth0`, after which the advertised resolver is gone
+from `/etc/resolv.conf` before anything restarts the listener, then
+`xinit start ra-eth0`, after which a new listener relearns it.
 It prints `PASS ipv6 slaac` on success.
 
 ### Run the backup recovery drill

@@ -230,13 +230,12 @@ proc ipv6_state() -> Result[Record, Error] {
   })
 }
 
-proc restart_ra() -> Result[Record, Error] {
-  let service = optional_json(p"/run/xinit/ra-eth0.json")?
-  guard service != null else { return Err(error.failure("the ra-eth0 status file is absent")) }
-  let pid = json.get(service, ["pid"], 0).require(Int)?
-  guard pid > 0 else { return Err(error.failure("ra-eth0 has no process")) }
-  process.kill(pid, signal: "TERM")?
-  Ok({killed: pid})
+proc ra_service(action: Str) -> Result[Record, Error] {
+  guard action == "stop" or action == "start" else { return Err(error.failure(f"unknown ra-eth0 action {action}")) }
+  let out = p"/run/dhcp-lifecycle-ra.out"
+  let err = p"/run/dhcp-lifecycle-ra.err"
+  let status = process.run(process.command_argv(p"/usr/bin/xinit", ["xinit", action, "ra-eth0"], p"/", {}, b"", out, err, timeout: 15s))?
+  Ok({exit: status.exit_code()?, stdout: text_of(out, 8192)?.trim(), stderr: text_of(err, 8192)?.trim()})
 }
 
 proc resolve6(name: Str) -> Result[Record, Error] {
@@ -262,8 +261,9 @@ proc handle(fd: Int, line: Str) -> Result[Unit, Error] {
     reply(fd, {ok: true, result: resolve(name)?})?
   } else if op == "ipv6" {
     reply(fd, {ok: true, result: ipv6_state()?})?
-  } else if op == "restart-ra" {
-    reply(fd, {ok: true, result: restart_ra()?})?
+  } else if op == "ra-service" {
+    let action = json.get(request, ["action"], "").require(Str)?
+    reply(fd, {ok: true, result: ra_service(action)?})?
   } else if op == "resolve6" {
     let name = json.get(request, ["name"], "").require(Str)?
     reply(fd, {ok: true, result: resolve6(name)?})?

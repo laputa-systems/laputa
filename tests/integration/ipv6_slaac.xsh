@@ -238,6 +238,17 @@ proc wait_ipv6(agent: Int, seconds: Duration, want: Str) [net, process, time, er
   Ok(reached)
 }
 
+proc wait_stopped(agent: Int) [net, process, time, error] -> Result[Ipv6, Error] {
+  let outcome = retry backoff 250ms..250ms within 10s {
+    let state = ipv6(agent)?
+    let pid = json.get(state.ra_service, ["pid"], 0).require(Int)?
+    assert pid == 0 and nameservers(state).is_empty(), f"the stopped listener: {json.encode(state)?}"
+    state
+  }
+  let reached = outcome ?? { |last| return Err(guest_drill.timed_out("the stopped listener", last)) }
+  Ok(reached)
+}
+
 proc wait_restarted(agent: Int, old_pid: Int) [net, process, time, error] -> Result[Ipv6, Error] {
   let outcome = retry backoff 250ms..250ms within 30s {
     let state = ipv6(agent)?
@@ -355,11 +366,14 @@ proc lifecycle_checks(agent: Int, router: Router) [fs, net, process, time, error
   set_mode(router, mode(6, 1800, [DNS_B], 600, []))
   let before = wait_ipv6(agent, 30s, READVERTISED)?
   let old_pid = json.get(before.ra_service, ["pid"], 0).require(Int)?
-  let _ = guest_drill.agent_request(agent, {op: "restart-ra"})?
+  let stopped_by = guest_drill.agent_request(agent, {op: "ra-service", action: "stop"})?
+  let stopped = wait_stopped(agent)?
+  assert "stopping on TERM; withdrew the contribution: published" in stopped.ra_log, f"the stopped listener did not withdraw: {json.encode(stopped_by)?} {guest_drill.tail_text(stopped.ra_log, 2000)}"
+  guest_drill.log(f"PASS listener stop: xinit stop sent TERM, {DNS_B} left resolv.conf before any restart")
+  let _ = guest_drill.agent_request(agent, {op: "ra-service", action: "start"})?
   let after = wait_restarted(agent, old_pid)?
-  assert "withdrew the earlier contribution" in after.ra_log, f"the restarted listener did not withdraw first: {guest_drill.tail_text(after.ra_log, 2000)}"
   guest_drill.log(
-    f"PASS listener restart: pid {old_pid} -> {json.get(after.ra_service, ["pid"], 0).require(Int)?}, contribution withdrawn and relearned",
+    f"PASS listener start: pid {old_pid} -> {json.get(after.ra_service, ["pid"], 0).require(Int)?}, {DNS_B} learned again",
   )
 }
 
@@ -403,7 +417,7 @@ proc run_drill(drill: guest_drill.Drill) [fs, net, process, env, time, error] {
   }
 
   guest_drill.panic_guard(console)
-  print "PASS ipv6 slaac: SLAAC address, advertised route and MTU, advertised resolvers, IPv6 firewall, renumbering, withdrawal, expiry and listener restart; IPv4 unconfigured and reported separately"
+  print "PASS ipv6 slaac: SLAAC address, advertised route and MTU, advertised resolvers, IPv6 firewall, renumbering, withdrawal, expiry and listener stop and start; IPv4 unconfigured and reported separately"
   guest_drill.stop_guest(guest)
 }
 
