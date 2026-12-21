@@ -114,11 +114,11 @@ proc probe(environment: Record) [fs, process, error] {
   say(f"LAPUTA_DEVELOPER_TOOL buildlib modules={buildlib}")
 }
 
-## Run the shell script the host attached as a raw disk, with the XSH build's tools first on PATH. Its whole log goes to the console.
-proc run_script(device: Str, environment: Record, limit_seconds: Int) [fs, process, time, error] -> Result[Unit] {
-  let script = fp"{WORK}/script.sh"
+## Run the XSH script the host attached as a raw disk on the xsh just built, with that build's tools first on PATH. Its whole log goes to the console.
+proc run_script(device: Str, xsh: Path, environment: Record, limit_seconds: Int) [fs, process, time, error] -> Result[Unit] {
+  let script = fp"{WORK}/script.xsh"
   script.write(fp"{device}".read_text()?)
-  let _ = measure("script", ["/bin/sh", f"{script}"], WORK, environment, limit_seconds)?
+  let _ = measure("script", [f"{xsh}", f"{script}"], WORK, environment, limit_seconds)?
   let lines = fp"{WORK}/logs/script.log".read_text()?.split("\n")
   let from = if lines.len() > 1500 { lines.len() - 1500 } else { 0 }
 
@@ -180,7 +180,7 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   let script_minutes = cmdline_value("LAPUTA_DEVELOPER_SCRIPT_MINUTES", "60")? as Int
 
   if script_device != "" {
-    run_script(script_device, {...tool_env, XSH_PRODUCTS: f"{products}", XSH_CHECKOUT: f"{checkout}"}, script_minutes * 60)?
+    run_script(script_device, fp"{products}/xsh", {...tool_env, XSH_PRODUCTS: f"{products}", XSH_CHECKOUT: f"{checkout}"}, script_minutes * 60)?
   }
 
   if filters == "NONE" {
