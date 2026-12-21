@@ -137,7 +137,7 @@ setup_fake_bin="$scratch/setup-bin"
 setup_marker="$scratch/setup-version-ran"
 setup_image_id=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 setup_image_digest=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-setup_firecracker_version=v1.17.0
+setup_firecracker_version=v1.19.0
 setup_archive_name="firecracker-$setup_firecracker_version-x86_64.tgz"
 setup_archive="$scratch/$setup_archive_name"
 setup_checksum="$scratch/$setup_archive_name.sha256.txt"
@@ -163,7 +163,7 @@ cat > "$scratch/fake-firecracker" <<'FIRECRACKER'
 #!/usr/bin/env bash
 if [[ "${1:-}" == --version ]]; then
     printf 'ran\n' > "$ASTERINAS_TEST_FIRECRACKER_MARKER"
-    printf 'Firecracker v1.17.0\n'
+    printf 'Firecracker v1.19.0\n'
 fi
 FIRECRACKER
 chmod 755 "$scratch/fake-firecracker"
