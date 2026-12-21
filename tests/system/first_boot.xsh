@@ -419,7 +419,8 @@ test test_firewall_fails_closed_without_a_ruleset [fs, error] {
   assert "policy drop;" in ruleset
   assert "tcp dport 22 accept" in ruleset
   assert "meta l4proto icmp accept" in ruleset
-  assert "meta l4proto icmpv6 accept" in ruleset
+  assert "icmpv6 type { nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } ip6 hoplimit 255 accept" in ruleset
+  assert ! ("meta l4proto icmpv6 accept" in ruleset)
   assert "iif lo accept" in ruleset
   assert "ct state established,related accept" in ruleset
   assert ! ("dport 23" in ruleset)
