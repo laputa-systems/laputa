@@ -185,7 +185,12 @@ proc sweep_stages(root: Path) [fs, time, error] {
     match fs.stat(child.path) {
       Ok(seen) => {
         if time.now() - seen.mtime_ns / 1000000 > STALE_STAGE_MS {
-          child.path.remove()?
+          match child.path.remove() {
+            Ok(_) | Err(is NotFound) => {},
+            Err(problem) => {
+              return Err(problem)
+            },
+          }
         }
       },
       Err(is NotFound) => {},
@@ -201,7 +206,12 @@ proc sweep_stages(root: Path) [fs, time, error] {
 ## restore and evicts in turn. A reader of a half-removed entry finds it invalid.
 ## Missing is done.
 export proc barrier_evict(root: Path, key: Str) [fs, error] {
-  entry_dir(root, key).remove()?
+  match entry_dir(root, key).remove() {
+    Ok(_) | Err(is NotFound) => {},
+    Err(problem) => {
+      return Err(problem)
+    },
+  }
 }
 
 proc check_entry(root: Path, key: Str, text: Str, memory_bytes: Int) [fs, time, error] -> Result[Bool, Error] {
