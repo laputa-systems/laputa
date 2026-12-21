@@ -14,6 +14,7 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "build-essential-native",
     "rust-nightly",
     "git",
+    "epsh",
     "gzip",
     "jaq",
     "buildlib",

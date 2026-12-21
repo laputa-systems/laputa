@@ -60,6 +60,28 @@ test gzip_recipe_builds_the_checksummed_gnu_release_without_an_interpreter [fs, 
   }
 }
 
+test epsh_recipe_builds_the_pinned_ish_commit_with_its_locked_crates_and_the_nightly_toolchain [fs, env, error] {
+  let root = path.absolute(p".")?
+  let commit = "b8e76110fe3a076bdf8108b04e36c48454badd65"
+
+  for arch in ["x86_64", "aarch64"] {
+    let target = if arch == "x86_64" { types.X86_64LinuxMusl } else { types.Aarch64LinuxMusl }
+    let pkg = recipe.load_package_for_target(fp"{root}/packages/epsh", target)?
+    assert pkg.upstream_sources.len() == 2
+    let archive = pkg.upstream_sources[0]
+    assert util.expand_source(archive.source.display(), pkg, arch, arch) == f"https://github.com/joshuarli/ish/archive/{commit}.tar.gz"
+    let lock = pkg.upstream_sources[1]
+    assert util.expand_source(lock.source.display(), pkg, arch, arch).starts_with(f"https://raw.githubusercontent.com/joshuarli/ish/{commit}/Cargo.lock")
+
+    for source in pkg.upstream_sources {
+      assert source.checksums.len() == 1
+      assert source.checksums[0].sha256.byte_len() == 64
+    }
+
+    assert pkg.mkdeps_host == ["rust-nightly", "llvm-toolchain"]
+  }
+}
+
 test rust_nightly_recipe_pins_three_archives_of_one_dist_date_per_architecture [fs, env, error] {
   let root = path.absolute(p".")?
 
