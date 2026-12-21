@@ -11,7 +11,7 @@ const RUSTC = "/usr/lib/rust-nightly/bin/rustc"
 const DEFAULT_URL = "https://github.com/laputa-systems/xsh"
 const TRIPLE = "x86_64-unknown-linux-musl"
 const FEATURES = "xsh/net xsh/tools xsht/native-tests"
-const STATIC_MUSL = "-C target-feature=+crt-static -C link-arg=--defsym=__isoc23_sscanf=sscanf -C link-arg=--defsym=__isoc23_strtol=strtol"
+const STATIC_MUSL = "-C target-feature=+crt-static -C link-arg=-Wl,-u,sscanf -C link-arg=-Wl,-u,strtol -C link-arg=-Wl,--defsym=__isoc23_sscanf=sscanf -C link-arg=-Wl,--defsym=__isoc23_strtol=strtol"
 
 type Measured = {elapsed_ms: Int, min_available_kib: Int}
 
@@ -58,6 +58,7 @@ proc log_tail(log: Path, lines: Int) -> Result[Str] {
 proc measure(name: Str, argv: List[Str], cwd: Path, environment: Record, limit_seconds: Int) [fs, process, time, error] -> Result[Measured] {
   let log = fp"{WORK}/logs/{name}.log"
   log.parent.mkdir()
+  log.remove() when log.exists()?
   let child = spawn process.command_argv(argv[0], argv, cwd: cwd, env: environment, stdout: log, stderr: log, stdout_append: true, stderr_append: true)?
   defer child.cancel(signal: "TERM", kill_after: 5s)
   let started = time.monotonic()?
@@ -73,6 +74,12 @@ proc measure(name: Str, argv: List[Str], cwd: Path, environment: Record, limit_s
       if ! done.status.ok {
         say(f"LAPUTA_DEVELOPER_LOG {name} tail")
         say(log_tail(log, 40)?)
+        say(f"LAPUTA_DEVELOPER_LOG {name} errors")
+
+        for line in log.read_text()?.split("\n") {
+          say(line) when line.starts_with("error") or "signal" in line or "Killed" in line
+        }
+
         fail f"step {name} exited with status {done.status.shell_code()?}"
       }
 
@@ -151,11 +158,25 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   let products = fp"/work/target/{TRIPLE}/verification"
   let xsht = fp"{products}/xsht"
   guard xsht.exists()? else { fail f"cargo produced no {xsht}" }
-  let test_argv = if filters == "ALL" { [f"{xsht}", "test", "--jobs", f"{jobs}"] } else { [f"{xsht}", "test", "--jobs", f"{jobs}", @filters.split(",")] }
-  let tested = measure("xsht-test", test_argv, checkout, {...environment, PATH: f"{products}:{RUST_BIN}:/usr/bin:/bin"}, 10800)?
-  let summary = log_tail(fp"{WORK}/logs/xsht-test.log", 3)?
-  say(f"LAPUTA_DEVELOPER_TESTS {summary.replace("\n", with: " | ")}")
-  say(f"LAPUTA_DEVELOPER_OK build_ms={built.elapsed_ms} build_min_available_kib={built.min_available_kib} test_ms={tested.elapsed_ms} test_min_available_kib={tested.min_available_kib}")
+  let tool_env = {...environment, PATH: f"{products}:{RUST_BIN}:/usr/bin:/bin"}
+  let selection: List[Str] = if filters == "ALL" { [] } else { filters.split(",") }
+  let test_started = time.monotonic()?
+  let tested = cd (checkout) { env (tool_env) { run.capture --text $xsht "test" "--jobs" f"{jobs}" @selection } }?
+  let test_ms = (time.monotonic()? - test_started) / 1000000
+  let report = f"{tested.stdout}{tested.stderr}".trim().split("\n")
+  let summary = report[report.len() - 1]
+  var noted = 0
+
+  for line in report {
+    if line != "" and !line.starts_with("running ") and " ... ok " not in line and noted < 400 {
+      say(f"LAPUTA_DEVELOPER_NOTE {line}")
+      noted += 1
+    }
+  }
+
+  say(f"LAPUTA_DEVELOPER_TESTS {summary}")
+  guard tested.status.ok else { fail f"xsht test did not pass: {summary}" }
+  say(f"LAPUTA_DEVELOPER_OK build_ms={built.elapsed_ms} build_min_available_kib={built.min_available_kib} test_ms={test_ms}")
   fs.sync()?
   process.kill(1, signal: "TERM")
 }
