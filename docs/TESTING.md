@@ -158,7 +158,8 @@ guests' Firecracker processes, the leaf cgroup's `memory.stat`, `io.stat` and `c
 first cold cell, exceeds 90% of the leaf's `memory.max`.
 
 Guests have 2 vCPUs and 160 MiB, the smallest size that boots this initramfs (35 MiB cpio) and finishes the
-phase: the guest kernel runs out of memory during init at 128, 144 and 152 MiB. The proof's own guests keep 1024 MiB.
+phase: at 128 MiB the guest kernel runs out of memory in init, and at 144 and 152 MiB it cannot exec `/init`
+(error -14). The proof's own guests keep 1024 MiB.
 The runs below are 2 runs of 7 rounds each (14 per cell) on the Threadripper host, inside a 12 GiB `bench` leaf the
 launcher granted on the first request, while the host was shared (load1 2.1 to 20, `MemAvailable` never under 45 GiB).
 Every cell completed, so admission did not stop N: 32 is the largest size run, with a peak leaf `memory.current` of
