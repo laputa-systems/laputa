@@ -161,35 +161,88 @@ proc resolve(name: Str) -> Result[Record, Error] {
   Ok({exit: status.exit_code()?, stdout: text_of(out, 8192)?.trim(), stderr: text_of(err, 8192)?.trim()})
 }
 
+proc setting_of(scope: Str, key: Str) -> Result[Str, Error] {
+  Ok(text_of(fp"/proc/sys/net/ipv6/conf/{scope}/{key}", 16)?.trim())
+}
+
+proc settings_of(scope: Str) -> Result[Map[Str], Error] {
+  var values: Map[Str] = {}
+  for key in ["disable_ipv6", "forwarding", "accept_ra", "autoconf", "accept_ra_mtu", "use_tempaddr"] {
+    values[key] = setting_of(scope, key)?
+  }
+  Ok(values)
+}
+
+proc xinit_status(name: Str) -> Result[Str, Error] {
+  let out = p"/run/dhcp-lifecycle-xinit.out"
+  let err = p"/run/dhcp-lifecycle-xinit.err"
+  let _ = process.run(process.command_argv(p"/usr/bin/xinit", ["xinit", "status", name], p"/", {}, b"", out, err, timeout: 15s))?
+  Ok((text_of(out, 8192)? + text_of(err, 4096)?).trim())
+}
+
 proc ipv6_state() -> Result[Record, Error] {
   let dump = linux.network_dump()?
+  let links = [link for link in dump.links if link.name == "eth0"]
+  let ifindex = if links.is_empty() { -1 } else { links[0].ifindex }
+  let mtu = if links.is_empty() { null } else { links[0].mtu }
   var addresses = 0
   var routes = 0
+  var global: List[Record] = []
+  var link_local = 0
   for address in dump.addresses {
     if address.family == "inet6" {
       addresses += 1
+      if address.ifindex == ifindex and address.scope == 0 {
+        global += [{local: address.local ?? address.address ?? "", prefix: address.prefix_length, flags: address.flags, valid: address.valid_lifetime_seconds}]
+      } else if address.ifindex == ifindex and address.scope == 253 {
+        link_local += 1
+      }
     }
   }
+  var defaults: List[Record] = []
   for route in dump.routes {
     if route.family == "inet6" {
       routes += 1
+      if route.destination_prefix_length == 0 and route.table == 254 {
+        defaults += [{gateway: route.gateway, protocol: route.protocol, ifindex: route.output_ifindex, priority: route.priority}]
+      }
     }
   }
-  let policy = p"/usr/lib/sysctl.d/20-ipv6.conf"
-  let all_switch = p"/proc/sys/net/ipv6/conf/all/disable_ipv6"
-  let default_switch = p"/proc/sys/net/ipv6/conf/default/disable_ipv6"
-  let accept_ra = p"/proc/sys/net/ipv6/conf/all/accept_ra"
-  let autoconf = p"/proc/sys/net/ipv6/conf/all/autoconf"
   Ok({
-    policy: policy.exists()?,
-    all_switch: text_of(all_switch, 8)?.trim(),
-    default_switch: text_of(default_switch, 8)?.trim(),
-    accept_ra: text_of(accept_ra, 8)?.trim(),
-    autoconf: text_of(autoconf, 8)?.trim(),
+    policy: p"/usr/lib/sysctl.d/20-ipv6.conf".exists()?,
+    all_switch: setting_of("all", "disable_ipv6")?,
+    default_switch: setting_of("default", "disable_ipv6")?,
+    eth0: settings_of("eth0")?,
+    default: settings_of("default")?,
+    ifindex,
+    mtu,
+    mtu6: setting_of("eth0", "mtu")?,
     addresses,
     routes,
+    global,
+    link_local,
+    defaults,
+    resolv: text_of(p"/etc/resolv.conf", 4096)?,
+    ra_status: xinit_status("ra-eth0")?,
+    ra_service: optional_json(p"/run/xinit/ra-eth0.json")?,
+    ra_log: text_of(p"/var/log/ra-eth0/current", 8192)?,
     enumeration: dump.enumeration_succeeded,
   })
+}
+
+proc ra_service(action: Str) -> Result[Record, Error] {
+  guard action == "stop" or action == "start" else { return Err(error.failure(f"unknown ra-eth0 action {action}")) }
+  let out = p"/run/dhcp-lifecycle-ra.out"
+  let err = p"/run/dhcp-lifecycle-ra.err"
+  let status = process.run(process.command_argv(p"/usr/bin/xinit", ["xinit", action, "ra-eth0"], p"/", {}, b"", out, err, timeout: 15s))?
+  Ok({exit: status.exit_code()?, stdout: text_of(out, 8192)?.trim(), stderr: text_of(err, 8192)?.trim()})
+}
+
+proc resolve6(name: Str) -> Result[Record, Error] {
+  let out = p"/run/dhcp-lifecycle-host6.out"
+  let err = p"/run/dhcp-lifecycle-host6.err"
+  let status = process.run(process.command_argv(p"/usr/bin/host", ["host", "-t", "AAAA", name], p"/", {}, b"", out, err, timeout: 15s))?
+  Ok({exit: status.exit_code()?, stdout: text_of(out, 8192)?.trim(), stderr: text_of(err, 8192)?.trim()})
 }
 
 proc handle(fd: Int, line: Str) -> Result[Unit, Error] {
@@ -208,6 +261,12 @@ proc handle(fd: Int, line: Str) -> Result[Unit, Error] {
     reply(fd, {ok: true, result: resolve(name)?})?
   } else if op == "ipv6" {
     reply(fd, {ok: true, result: ipv6_state()?})?
+  } else if op == "ra-service" {
+    let action = json.get(request, ["action"], "").require(Str)?
+    reply(fd, {ok: true, result: ra_service(action)?})?
+  } else if op == "resolve6" {
+    let name = json.get(request, ["name"], "").require(Str)?
+    reply(fd, {ok: true, result: resolve6(name)?})?
   } else if op == "ntp" {
     reply(fd, {ok: true, result: ntp_status()?})?
   } else if op == "log" {

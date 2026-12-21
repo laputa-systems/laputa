@@ -10,24 +10,47 @@
 ##! configured (`lease=` below), and nothing here claims that the Internet is
 ##! reachable.
 ##!
-##! This service is the single owner of /etc/resolv.conf through dhcpc's
-##! resolver coordinator: the operator static file at /etc/dhcpc/resolv.static
-##! is read-only input, per-interface contributions are kept under /run/dhcpc,
-##! and no other maintained service writes the destination. IPv6 is not
-##! supported on this profile: the packaged drop-in disables IPv6
-##! autoconfiguration at boot, and `status()` names that unsupported mode with
-##! the observed IPv6 cohort so an empty IPv6 state is never silent.
+##! The client contributes its lease's resolvers to dhcpc's resolver
+##! coordinator, which composes /etc/resolv.conf from the read-only operator
+##! static file at /etc/dhcpc/resolv.static and the per-interface contributions
+##! kept under /run/dhcpc; the coordinator is the only writer of the
+##! destination. `resolver_paths()` owns that layout, and every contributor
+##! on the host, such as laputa-net-ipv6's `ra-eth0`, takes it from here. This
+##! service configures IPv4 only and reports nothing about IPv6: laputa-net's
+##! own drop-in disables IPv6, and laputa-net-ipv6 replaces that policy and
+##! reports it.
 
 const interface = "eth0"
-const ipv6_policy = p"/usr/lib/sysctl.d/20-ipv6.conf"
-const ipv6_sysctl = p"/proc/sys/net/ipv6/conf/all/disable_ipv6"
+
+## Where dhcpc's resolver coordinator keeps its per-interface contributions
+## (`run_dir`), the destination it writes (`resolv_dir`/`resolv_name`), and
+## the operator's read-only static file.
+export type ResolverPaths = {run_dir: Path, resolv_dir: Path, resolv_name: Str, static_file: Path}
+
+## The maintained profile's coordinator layout.
+export pure resolver_paths() -> ResolverPaths {
+  {run_dir: p"/run/dhcpc", resolv_dir: p"/etc", resolv_name: "resolv.conf", static_file: p"/etc/dhcpc/resolv.static"}
+}
 
 ## The exact dhcpc invocation for the maintained profile. Lease state persists
-## in /var/lib/dhcpc on the state disk, run state lives in /run/dhcpc, and
-## /etc/resolv.conf is composed from the read-only operator static file plus
-## this interface's contribution. No other service writes that destination.
+## in /var/lib/dhcpc on the state disk, and the coordinator uses
+## `resolver_paths()`.
 export pure dhcp_argv() -> List[Str] {
-  ["dhcpc", "--lease-dir", "/var/lib/dhcpc", "--run-dir", "/run/dhcpc", "--resolv-dir", "/etc", "--static-file", "/etc/dhcpc/resolv.static", interface]
+  let paths = resolver_paths()
+  [
+    "dhcpc",
+    "--lease-dir",
+    "/var/lib/dhcpc",
+    "--run-dir",
+    f"{paths.run_dir}",
+    "--resolv-dir",
+    f"{paths.resolv_dir}",
+    "--resolv-name",
+    paths.resolv_name,
+    "--static-file",
+    f"{paths.static_file}",
+    interface,
+  ]
 }
 
 ## The xinit service record. Nothing needs the lease: a missing DHCP server
@@ -59,11 +82,6 @@ export let service = {
 
 ## Reports the lease state the client published, or that none exists yet. A
 ## missing or unreadable state file reads as `lease=unknown`, never as a failure.
-## The IPv6 suffix is always present. `ipv6=unsupported` with `addresses=0
-## routes=0 enumerated=1` is the supported report for this profile; any
-## deviation reads `ipv6=unexpected`, and a report that cannot run at all reads
-## `ipv6=unobserved`, so an empty cohort is never presented as a silent success.
-## No IPv6 address, route, or autoconfiguration is requested anywhere.
 export proc status() [fs, process, env, error] -> Result[Str, Error] {
   let published = fp"/run/dhcpc/{interface}.status"
 
@@ -83,42 +101,5 @@ export proc status() [fs, process, env, error] -> Result[Str, Error] {
     } ?? "lease=unknown"
   }
 
-  let ipv6 = try {
-    ipv6_policy_report()?
-  } ?? "ipv6=unobserved"
-
-  Ok(f"{summary} {ipv6}")
-}
-
-# `unsupported` requires the installed drop-in, the applied kernel switch, a
-# complete network observation, and no IPv6 address or route on any interface.
-# Anything else is reported as `unexpected` rather than mistaken for a
-# configured dual-stack.
-proc ipv6_policy_report() [fs, process, env, error] -> Result[Str, Error] {
-  let declared = ipv6_policy.exists()?
-  var addresses = 0
-  var routes = 0
-  var enumerated = false
-  if let Ok(dump) = linux.network_dump() {
-    enumerated = true
-    for address in dump.addresses {
-      if address.family == "inet6" {
-        addresses += 1
-      }
-    }
-  
-    for route in dump.routes {
-      if route.family == "inet6" {
-        routes += 1
-      }
-    }
-  }
-
-  let applied = ipv6_sysctl.exists()? and ipv6_sysctl.read_text()?.trim() == "1"
-  let disabled = declared and applied and enumerated and addresses == 0 and routes == 0
-  let verdict = if disabled { "ipv6=unsupported" } else { "ipv6=unexpected" }
-  let policy = if declared { "installed" } else { "missing" }
-  let switch = if applied { "1" } else { "0" }
-  let observed = if enumerated { 1 } else { 0 }
-  Ok(f"{verdict} disabled={if disabled { 1 } else { 0 }} policy={policy} sysctl={switch} addresses={addresses} routes={routes} enumerated={observed} source=ra+autoconf")
+  Ok(summary)
 }

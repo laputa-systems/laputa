@@ -206,14 +206,34 @@ expiry and re-acquisition, a supervised `dhcp-eth0` restart, and NIC
 reappearance on a new ifindex, the test requires a fresh verified connection to
 recover on the declared address and reads `xinit status dhcp-eth0` over it.
 
-The same run asserts the maintained profile's explicit IPv6 policy. The
-packaged `/usr/lib/sysctl.d/20-ipv6.conf` disables IPv6 on `all` and `default`,
-clears `accept_ra` and `autoconf`, and therefore keeps a re-enumerated interface
-disabled; the control agent observes no IPv6 address and no IPv6 route
-(`addresses=0 routes=0`), and the service status reports IPv6 as unsupported
-rather than a silent empty cohort: `ipv6=unsupported disabled=1 policy=installed
-sysctl=1 addresses=0 routes=0 enumerated=1`. Any other state is a failure. This
-reports IPv6 as unsupported; it does not add IPv6 support.
+The same run asserts the maintained profile's IPv6 policy on a network with no
+IPv6 router. laputa-net-ipv6's `/usr/lib/sysctl.d/30-ipv6-autoconf.conf`,
+applied after laputa-net's IPv6-off `20-ipv6.conf`, turns IPv6 on with router
+advertisements and SLAAC, also for the re-enumerated interface;
+the control agent observes no global IPv6 address and no IPv6 default route,
+and `ra-eth0`'s status over SSH reports `ipv6=waiting policy=installed
+sysctl=disable_ipv6:0,forwarding:0,accept_ra:1,autoconf:1,accept_ra_mtu:1
+slaac=0 ... routes=0 ... enumerated=1`. Any other state is a failure.
+
+### Run the IPv6 SLAAC proof
+
+`xsh tests/integration/ipv6_slaac.xsh` needs the same built image, KVM and the
+host's iproute2 `ip`. Run it from the checkout root with
+`XSH_MODULE_PATH="$PWD:$PWD/.out/seed/x86_64/core"`. It owns
+one unprivileged user and network namespace, one tap with no DHCPv4 server, and
+a scripted IPv6 router and resolver (`tests/integration/fixtures/ipv6-router.xsh`)
+that advertises `2001:db8:6::/64`, MTU 1460, RDNSS and DNSSL every second and
+answers AAAA queries. Through the same control agent as the DHCP drills it
+requires, in order: the SLAAC address, the advertised default route and IPv6
+MTU, the advertised resolver and search name in `/etc/resolv.conf` and
+`ipv6=autoconfigured` from `ra-eth0`; a name resolved over IPv6 through the
+advertised resolver; IPv4 left unconfigured with `dhcp-eth0` running and
+armed; TCP 22 admitted and TCP 2222 dropped by the IPv6 firewall; resolver
+renumbering (lifetime zero withdraws); router withdrawal and return; resolver
+expiry; and `xinit stop ra-eth0`, after which the advertised resolver is gone
+from `/etc/resolv.conf` before anything restarts the listener, then
+`xinit start ra-eth0`, after which a new listener relearns it.
+It prints `PASS ipv6 slaac` on success.
 
 ### Run the backup recovery drill
 

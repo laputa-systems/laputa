@@ -153,10 +153,10 @@ and the client connects to that address inside the namespace with the pinned
 OxiSH host key. After link loss, lease expiry and re-acquisition, a supervised
 `dhcp-eth0` restart, and NIC reappearance on a new ifindex, it requires a fresh
 verified connection to recover on the declared address and reads the guest's own
-`xinit status dhcp-eth0` there. The same run proves the profile's IPv6 policy:
-the packaged drop-in disables IPv6 autoconfiguration, no IPv6 address or route
-exists, and the status reports `ipv6=unsupported` explicitly. It does not add
-IPv6 support.
+`xinit status dhcp-eth0` and `xinit status ra-eth0` there. The same run checks
+the profile's IPv6 policy on a network without an IPv6 router: autoconfiguration
+is on, no global address or advertised route appears, and `ra-eth0` reports
+`ipv6=waiting` explicitly. SSH itself is IPv4 only: `oxish` binds `0.0.0.0`.
 
 `tests/integration/g2_lifecycle.xsh` reuses this library for the roadmap G2
 inspect/run/stage/diagnose and link-loss work on the same maintained guest (see

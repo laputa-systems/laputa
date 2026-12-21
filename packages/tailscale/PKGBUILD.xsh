@@ -10,7 +10,7 @@ export const package_kind = "payload"
 export const ver = "1.104.2"
 
 ## Package recipe export.
-export const rel = "2"
+export const rel = "3"
 
 ## Package recipe export.
 export let deps = []
@@ -83,10 +83,6 @@ export const filetree = [
     kind: "binary",
   },
   {
-    path: p"usr/lib/sysctl.d/50-tailscale-ipv6.conf",
-    kind: "file",
-  },
-  {
     path: p"usr/lib/xinit/services/tailscaled.xsh",
     kind: "file",
   },
@@ -154,10 +150,4 @@ export proc build(dest: Path) [fs, process, env, error] {
   fs.install(p"service.xsh", fp"{dest}/usr/lib/xinit/services/tailscaled.xsh", 0o644, parents: true, overwrite: true)
 
   fp"{dest}/var/lib/tailscale".mkdir()
-  fp"{dest}/usr/lib/sysctl.d".mkdir()
-  fp"{dest}/usr/lib/sysctl.d/50-tailscale-ipv6.conf".write(
-    """net.ipv6.conf.all.disable_ipv6 = 1
-net.ipv6.conf.default.disable_ipv6 = 1
-""",
-  )
 }

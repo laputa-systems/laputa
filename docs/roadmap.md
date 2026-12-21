@@ -613,19 +613,37 @@ restart that keeps the saved address, and NIC reappearance on a new ifindex. The
 guest's own `xinit status dhcp-eth0` over that SSH session names the declared
 address both times.
 
-The maintained profile makes IPv6 explicit rather than silently empty.
-`packages/laputa-net/ipv6.conf` installs as `/usr/lib/sysctl.d/20-ipv6.conf`, so
-`rc.boot` disables IPv6 on `all` and `default`, clears router advertisements and
-autoconfiguration, and therefore applies the same state to any interface that
-appears later, including a re-enumerated NIC. There is no DHCPv6 or
-router-advertisement handling. The DHCP service's `status()` always names the
-verdict: `ipv6=unsupported` with `disabled=1 policy=installed sysctl=1
-addresses=0 routes=0 enumerated=1` when the policy holds, and `ipv6=unexpected`
-on any deviation, so an empty IPv6 cohort is never confused with a configured
-dual-stack and a failed observation is never presented as success. The guest
-test asserts no SLAAC address and no IPv6 route exists and that the status
-reports it. IPv6 support remains out of scope; this only reports the mode as
-unsupported.
+The maintained profile treats IPv6 as explicit policy (LAP-143 slice 1).
+laputa-net alone keeps IPv6 off, so the installer root, which has no firewall,
+stays as it was. The `laputa-net-ipv6` package requires crabtables and
+laputa-net, and its `/usr/lib/sysctl.d/30-ipv6-autoconf.conf`, applied after
+laputa-net's `20-ipv6.conf`, turns IPv6 on: forwarding stays off, and `default` accepts router
+advertisements, autoconfigures and takes the advertised MTU, so a NIC that
+appears later gets the same policy. Ownership has one writer per fact: the
+kernel owns SLAAC addresses, the advertised default route and the IPv6 MTU;
+the `ra-eth0` service listens for the RDNSS and DNSSL options the kernel
+forwards over route netlink and contributes them as `eth0.ra` to the
+`lib.dhcp_dns` coordinator, which stays the only writer of
+`/etc/resolv.conf`; `dhcp-eth0` owns IPv4 alone. The `ra-eth0` status names
+`ipv6=autoconfigured`, `ipv6=waiting` or `ipv6=unexpected` with the policy,
+address, route, MTU and resolver counts. Crabtables admits ICMPv6 errors and
+echo, router and neighbour discovery only at hop limit 255, and MLD queries only
+from link-local sources; everything else inbound is dropped in both families.
+Tailscale no longer disables IPv6; `tailscaled` owns `tailscale0`, and
+MagicDNS against the coordinator is the open split-DNS boundary.
+`tests/integration/ipv6_slaac.xsh` proves this in an IPv6-only QEMU guest and
+reports IPv4 separately ([TESTING](TESTING.md#run-the-ipv6-slaac-proof)).
+SSH stays IPv4-only because oxish binds `0.0.0.0`.
+
+Slice 2 provides DHCPv6 with an XSH-native client, `dhcp6-eth0` in
+laputa-net, rather than packaging dhcpcd or odhcp6c, which are parallel network
+managers with shell hooks. It needs XSH substrate work first: `lib.net_state`
+address requests must carry preferred and valid lifetimes (`IFA_CACHEINFO`)
+and `IFA_F_NOPREFIXROUTE`, and `dhcpc` must apply the DHCPv4 interface MTU
+(option 26). Slice 2 then adds a firewall rule for UDP 547 to 546 from
+link-local sources, an `eth0.dhcp6` resolver contribution from options 23 and
+24, an oxish bind on `[::]`, and a guest proof of an IPv4 gateway outside a
+/32 lease through classless routes, the Google Cloud shape.
 
 #### Time discipline and bootstrap
 

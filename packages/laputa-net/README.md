@@ -4,8 +4,9 @@
 or `dummy` virtual Ethernet interface and one address family, IPv4 or IPv6. The
 package's installed `ifup` service continues to own boot setup. The planner and
 the controller are source-tree development tools; nothing here is wired into
-boot, and the packaged `ipv6.conf` keeps IPv6 disabled (see
-[IPv6 cohort](#ipv6-cohort)).
+boot. laputa-net alone keeps IPv6 off; with laputa-net-ipv6 the installed
+policy is stateless autoconfiguration (see [IPv6 policy](#ipv6-policy)), and
+everything it makes the kernel create is foreign state to this controller (see [IPv6 cohort](#ipv6-cohort)).
 
 ```sh
 XSH_MODULE_PATH="$PWD" xsh packages/laputa-net/network_plan.xsh \
@@ -16,6 +17,18 @@ The command prints a JSON object containing the interface identity, observation
 sequence, and ordered operations. The fixture requests adding `192.0.2.3/24`
 and removing the owned `192.0.2.2/24`. Foreign resources remain outside the plan.
 The output contains no lease contents, raw network attributes, or credentials.
+
+## IPv6 policy
+
+laputa-net alone keeps IPv6 off: `ipv6.conf` installs as
+`/usr/lib/sysctl.d/20-ipv6.conf` and disables IPv6, router advertisements and
+autoconfiguration on `all` and `default`. The installer root takes laputa-net
+without a firewall, so it has no IPv6. A profile that installs
+[laputa-net-ipv6](../laputa-net-ipv6/README.md), which requires crabtables,
+runs IPv6 as stateless autoconfiguration instead; today that is
+`qemu-maintained`. `interfaces` configures only loopback, and `dhcp-eth0`
+configures IPv4 only. `dhcp-eth0`'s `resolver_paths()` owns the resolver
+coordinator's layout, which laputa-net-ipv6's listener also uses.
 
 ## Input contract
 
@@ -191,15 +204,13 @@ measured on Linux 7.2.9 in a private network namespace.
   selected IPv6 address is a foreign dependency and refuses the projection.
 - **No primary and secondary addresses.** The IPv4 same-prefix promotion rule
   does not apply to IPv6.
-- **Disabled stack.** `ipv6.conf` packages `disable_ipv6 = 1`, `accept_ra = 0`
-  and `autoconf = 0` for `all` and `default`; `interfaces` configures only
-  loopback. The kernel refuses an address on a link with the stack disabled. The
-  controller reports that as `NetworkDenied` with a re-observation request and
-  mutates nothing; it neither detects nor changes the sysctl. A test reads the
-  packaged files so the policy these rules assume cannot drift unnoticed. The
-  maintained profile's status service relies on the same file to report IPv6 as
-  unsupported, so enabling IPv6 for a managed link needs an explicit override of
-  that drop-in, not a change to the controller.
+- **Disabled stack.** The kernel refuses an address on a link with
+  `disable_ipv6 = 1`. The controller reports that as `NetworkDenied` with a
+  re-observation request and mutates nothing; it neither detects nor changes
+  the sysctl. With laputa-net-ipv6 installed the stack is enabled with router
+  advertisements and SLAAC on (see [IPv6 policy](#ipv6-policy)), so the addresses and routes the kernel takes from advertisements are the
+  lifetime-managed and protocol-`ra` foreign state above. A test reads the
+  packaged files so the policy these rules assume cannot drift unnoticed.
 
 Default routes through a link-local gateway need no address. A default through a
 global gateway needs the gateway on-link, which the kernel derives from the
@@ -540,8 +551,8 @@ IPv6 limits:
   address passed duplicate address detection (reported on the next observation),
   that the gateway is reachable, or that packets are delivered.
 - Router advertisements are foreign. The cohort cannot see an advertised
-  default's metric, so a collision is caught by the kernel, not the plan. An
-  operator who enables `accept_ra` or `autoconf` on a managed link gets
+  default's metric, so a collision is caught by the kernel, not the plan. The
+  packaged policy enables `accept_ra` and `autoconf`, so a managed link has
   kernel-moving state that the controller tolerates but never owns.
 - The router preference value and the cache information in each route are not
   modeled by `net_state.Route`; only their attribute kinds are visible.

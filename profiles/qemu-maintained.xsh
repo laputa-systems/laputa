@@ -13,6 +13,7 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "oxish",
     "crabtables",
     "laputa-net",
+    "laputa-net-ipv6",
     "ntpd-rs",
     "laputa-syslog",
     "laputa-diagnostics",

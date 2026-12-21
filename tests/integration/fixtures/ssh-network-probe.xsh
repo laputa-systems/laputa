@@ -13,7 +13,7 @@ proc main(...argv: List[Str]) [fs, process, net, env, time, error, io] {
     "probe" => "print \"ssh-probe-ok\"",
     "info" => "",
     "read" => f"print p\"{argument}\".read_text()?.trim()",
-    "status" => "let out = p\"/home/probe/ssh-status.out\"; let err = p\"/home/probe/ssh-status.err\"; let s = process.run(process.command_argv(p\"/usr/bin/xinit\", [\"xinit\", \"status\", \"dhcp-eth0\"], p\"/home/probe\", {}, b\"\", out, err, timeout: 15s))?; assert s.ok; print out.read_text()?.trim()",
+    "status" => "let out = p\"/home/probe/ssh-status.out\"; let err = p\"/home/probe/ssh-status.err\"; for name in [\"dhcp-eth0\", \"ra-eth0\"] { let s = process.run(process.command_argv(p\"/usr/bin/xinit\", [\"xinit\", \"status\", name], p\"/home/probe\", {}, b\"\", out, err, timeout: 15s))?; assert s.ok; print out.read_text()?.trim() }",
     else => { fail "unknown probe operation" },
   }
   with session = ssh.connect({host: host, port: port, user: "probe", key: key, host_key: host_key, timeout_ms: 6000})? {
