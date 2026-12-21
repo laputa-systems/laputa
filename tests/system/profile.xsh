@@ -177,7 +177,7 @@ test test_forbidden_soname_entries_match_versioned_sonames [fs, error] {
 test test_qemu_developer_profile_carries_the_xsh_build_closure_and_no_interpreters [fs, error] {
   let value = profile.load_system_profile("qemu-developer", profiles_root())?
   assert value.development
-  for name in ["build-essential-native", "rust-nightly", "git", "epsh", "gzip", "jaq", "buildlib", "laputa-net", "ca-certificates"] {
+  for name in ["build-essential-native", "rust-nightly", "git", "epsh", "gzip", "jaq", "make", "buildlib", "laputa-net", "ca-certificates"] {
     assert name in value.package_roots, name
   }
 

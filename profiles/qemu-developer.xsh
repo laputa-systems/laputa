@@ -17,6 +17,7 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "epsh",
     "gzip",
     "jaq",
+    "make",
     "buildlib",
   ],
   kernel_package: "linux",
