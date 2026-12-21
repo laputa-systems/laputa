@@ -3,8 +3,8 @@ ASTERINAS_REPOSITORY=https://github.com/laputa-systems/asterinas.git
 ASTERINAS_COMMIT=2c23992d3249880f4089fa774d8246bc4f09e6d0
 ASTERINAS_DEV_IMAGE_VERSION=0.19.0-20261119
 ASTERINAS_DEV_IMAGE_DIGEST=sha256:f8757428742e04bbe6aa947763bbc114851bd5e602818ac13794284d8daf2f0d
-FIRECRACKER_VERSION=v1.17.0
-FIRECRACKER_BINARY_SHA256=99ad0f5cd0514a88aad0e9ae8cfdb3cc3b4ab9d190e1194602406c786b5de7a5
+FIRECRACKER_VERSION=v1.19.0
+FIRECRACKER_BINARY_SHA256=2f356bb4eeb6b2a2d7985825f68d88025a15d61b3018143c641c692de9da7c7a
 # XSH_COMMIT is also the release the host tools come from (release-<commit>, checked
 # against ci/xsh-release.sums); move both with: sh ci/xsh-release pin COMMIT
 XSH_REPOSITORY=https://github.com/laputa-systems/xsh.git

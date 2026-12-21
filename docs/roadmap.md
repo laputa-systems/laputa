@@ -55,6 +55,16 @@ LAP-130 to P1, and both stay with the installer and boot-media lanes. The
 2026-12-17 stabilization direction stands, and this is system scope, not
 desktop scope.
 
+**Owner steering, 2026-12-21 (P1): Firecracker restore density.** Restoring 4, 8, 16 and 32
+guests at once from one barrier snapshot finishes the trust-journal preparation phase in about
+75 to 90 ms per guest against 700 to 970 ms cold, with 290 MiB of Pss for 32 against 5087 MiB; the
+largest size ran inside a 12 GiB bench leaf, so admission stopped nothing. The pin is Firecracker
+v1.19.0, one binary with Buildlib's bench. QEMU stays for full-system tests, and Firecracker is
+promoted per workload on end-to-end gains. Open: rebuild the Asterinas bundle at the new pin
+(`make asterinas-build`), and run restores from a parallel launcher before taking a restore
+makespan as a floor. Results and commands:
+[Testing](TESTING.md#firecracker-pin-and-restore-density-2026-12-21).
+
 LAP-139 measures boot phases and can land at any point. Headless compositor
 and Wayland conformance tests stay in Tinyland; Laputa adds no second headless
 harness. Proofs need a world rebuild first: on 2026-12-19, 36

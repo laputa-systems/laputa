@@ -14,6 +14,10 @@ use system.firecracker
 
 const GUEST_KERNEL_CANDIDATES = ["/boot/vmlinuz-stable", "/boot/vmlinuz-lts"]
 const GUEST_QEMU_NAME = "qemu-system-x86_64"
+const DENSITY_GUEST_MIB_DEFAULT = 160
+const DENSITY_GUEST_TIMEOUT_MS = 120000
+const DENSITY_CLOCK_TICK_MS = 10.0
+const DENSITY_MEMORY_FLOOR_PERCENT = 25.0
 const GUEST_MODULES = [
   "virtio_ring",
   "virtio",
@@ -141,7 +145,7 @@ proc exit_guest() [fs, process, error] {
   }
 }
 
-proc prepare(paths: trust_store.TrustStorePaths) [fs, process, time, error] {
+proc prepare(paths: trust_store.TrustStorePaths, hold: Bool) [fs, process, time, error] {
   let before = trust_update.trust_status(p"/")?
   guard before.initialized.require(Bool)? == false else {
     return fail_phase("prepare", "expected an uninitialized store")
@@ -154,6 +158,9 @@ proc prepare(paths: trust_store.TrustStorePaths) [fs, process, time, error] {
     return fail_phase("prepare", "generation 2 is not active after preparation")
   }
   say("PREPARE_OK generation=2")?
+  if hold {
+    cut_here("prepare")?
+  }
   exit_guest()?
 }
 
@@ -238,7 +245,11 @@ proc run_mode(mode: Str, seed: Bytes) [fs, process, time, error, io] {
   let key = p"/etc/laputa/trust-update-key".read_bytes()?
   say(f"BOOT mode={mode}")?
   if mode == "prepare" {
-    prepare(paths)?
+    prepare(paths, false)?
+    return
+  }
+  if mode == "prepare-hold" {
+    prepare(paths, true)?
     return
   }
   if mode == "recover" {
@@ -676,7 +687,7 @@ proc host_entropy(count: Int) [net, process, error] -> Result[Bytes, Error] {
 
 ## Boot the guest to its readiness barrier, with a placeholder disk and no per-run
 ## state, and snapshot it. Returns the milliseconds the boot and snapshot took.
-proc create_barrier(kernel: Path, initramfs: Path) [fs, process, env, net, io, time, error] -> Result[Float, Error] {
+proc create_barrier(kernel: Path, initramfs: Path, memory_mib = 1024) [fs, process, env, net, io, time, error] -> Result[Float, Error] {
   let started = time.monotonic()?
   let dir = barrier_dir(initramfs)
   dir.mkdir(parents: true)
@@ -689,7 +700,7 @@ proc create_barrier(kernel: Path, initramfs: Path) [fs, process, env, net, io, t
     boot_args: firecracker_boot_args("https://unused.invalid/", "barrier"),
     run_dir: fp"{dir}/source",
     vcpu_count: 2,
-    memory_mib: 1024,
+    memory_mib: memory_mib,
   })?
   defer firecracker.firecracker_stop(source)
   let _ = wait_for_marker(source.process.serial_log, "BARRIER_READY", 50)?
@@ -1250,4 +1261,455 @@ test firecracker_restore_timing [fs, process, env, net, io, time, error] { |ctx|
     }
   }
   fp"{out}".write(bytes.from_text(rows.join("\n") + "\n"))
+}
+
+type HostCounters = {
+  mem_available_mib: Float,
+  vm_pgpgin_kib: Float,
+  vm_pgpgout_kib: Float,
+  vm_pgfault: Float,
+  vm_pgmajfault: Float,
+  vm_file_pages: Float,
+  cg_current_bytes: Float,
+  cg_anon_bytes: Float,
+  cg_file_bytes: Float,
+  cg_file_mapped_bytes: Float,
+  cg_pgfault: Float,
+  cg_pgmajfault: Float,
+  cg_cpu_usec: Float,
+  cg_read_bytes: Float,
+  cg_written_bytes: Float,
+}
+
+type ProcSample = {
+  live: Int,
+  pss_kib: Float,
+  pss_anon_kib: Float,
+  pss_file_kib: Float,
+  rss_kib: Float,
+  rss_anon_kib: Float,
+  minflt: Float,
+  majflt: Float,
+  cpu_ms: Float,
+}
+
+type DensityCell = {row: Str, growth_bytes: Float}
+
+type DensitySweep = {guests: List[DensityGuest], done: Int}
+
+type DensityGuest = {
+  session: firecracker.FirecrackerSession,
+  disk: Path,
+  started: Int,
+  ready_at: Int,
+  done_at: Int,
+}
+
+proc text_number(text: Str, key: Str) [error] -> Result[Float, Error] {
+  for line in text.split("\n") {
+    guard line.starts_with(key) else {
+      continue
+    }
+
+    for field in line.byte_slice(key.byte_len(), line.byte_len()).trim().split(" ") {
+      if field != "" {
+        return Ok(field.parse_float()?)
+      }
+    }
+  }
+
+  Ok(0.0)
+}
+
+proc file_number(path_value: Path, key: Str) [fs, error] -> Result[Float, Error] {
+  guard path_value.exists() else {
+    return Ok(0.0)
+  }
+
+  let text = path_value.read_text()?
+  guard !text.starts_with("max") else {
+    return Ok(0.0)
+  }
+
+  text_number(text, key)
+}
+
+## Sum the value of every "key=value" field of a cgroup io.stat, one line per device.
+proc io_stat_total(path_value: Path, key: Str) [fs, error] -> Result[Float, Error] {
+  var total = 0.0
+  guard path_value.exists() else {
+    return Ok(0.0)
+  }
+
+  for line in path_value.read_text()?.split("\n") {
+    for field in line.split(" ") {
+      if field.starts_with(f"{key}=") {
+        total += field.byte_slice(key.byte_len() + 1, field.byte_len()).parse_float()?
+      }
+    }
+  }
+
+  Ok(total)
+}
+
+## The cgroup this process runs in, or the hierarchy root when it has none.
+proc own_cgroup() [fs, error] -> Result[Path, Error] {
+  for line in p"/proc/self/cgroup".read_text()?.split("\n") {
+    if line.starts_with("0::") {
+      return Ok(fp"/sys/fs/cgroup{line.byte_slice(3, line.byte_len()).trim()}")
+    }
+  }
+
+  Ok(p"/sys/fs/cgroup")
+}
+
+proc host_counters(cgroup: Path) [fs, error] -> Result[HostCounters, Error] {
+  let vmstat = p"/proc/vmstat".read_text()?
+  let memory_stat = fp"{cgroup}/memory.stat"
+  let cpu_stat = fp"{cgroup}/cpu.stat"
+  let io_stat = fp"{cgroup}/io.stat"
+  Ok({
+    mem_available_mib: file_number(p"/proc/meminfo", "MemAvailable:")? / 1024.0,
+    vm_pgpgin_kib: text_number(vmstat, "pgpgin ")?,
+    vm_pgpgout_kib: text_number(vmstat, "pgpgout ")?,
+    vm_pgfault: text_number(vmstat, "pgfault ")?,
+    vm_pgmajfault: text_number(vmstat, "pgmajfault ")?,
+    vm_file_pages: text_number(vmstat, "nr_file_pages ")?,
+    cg_current_bytes: file_number(fp"{cgroup}/memory.current", "")?,
+    cg_anon_bytes: file_number(memory_stat, "anon ")?,
+    cg_file_bytes: file_number(memory_stat, "file ")?,
+    cg_file_mapped_bytes: file_number(memory_stat, "file_mapped ")?,
+    cg_pgfault: file_number(memory_stat, "pgfault ")?,
+    cg_pgmajfault: file_number(memory_stat, "pgmajfault ")?,
+    cg_cpu_usec: file_number(cpu_stat, "usage_usec ")?,
+    cg_read_bytes: io_stat_total(io_stat, "rbytes")?,
+    cg_written_bytes: io_stat_total(io_stat, "wbytes")?,
+  })
+}
+
+## Memory, fault and CPU totals of one live Firecracker process; all zero when it is gone.
+proc sample_process(pid: Int) [fs, error] -> Result[ProcSample, Error] {
+  let gone = {live: 0, pss_kib: 0.0, pss_anon_kib: 0.0, pss_file_kib: 0.0, rss_kib: 0.0, rss_anon_kib: 0.0, minflt: 0.0, majflt: 0.0, cpu_ms: 0.0}
+  guard let memory = fp"/proc/{pid}/smaps_rollup".read_text() else {
+    return Ok(gone)
+  }
+
+  guard let status = fp"/proc/{pid}/status".read_text() else {
+    return Ok(gone)
+  }
+
+  guard let stat = fp"/proc/{pid}/stat".read_text() else {
+    return Ok(gone)
+  }
+
+  let pieces = stat.split(") ")
+  let fields = pieces[pieces.len() - 1].trim().split(" ")
+  Ok({
+    live: 1,
+    pss_kib: text_number(memory, "Pss:")?,
+    pss_anon_kib: text_number(memory, "Pss_Anon:")?,
+    pss_file_kib: text_number(memory, "Pss_File:")?,
+    rss_kib: text_number(memory, "Rss:")?,
+    rss_anon_kib: text_number(status, "RssAnon:")?,
+    minflt: fields[7].parse_float()?,
+    majflt: fields[9].parse_float()?,
+    cpu_ms: (fields[11].parse_float()? + fields[12].parse_float()?) * DENSITY_CLOCK_TICK_MS,
+  })
+}
+
+proc pid_gone(pid: Int) [fs, error] -> Result[Bool, Error] {
+  match fp"/proc/{pid}/stat".read_text() {
+    Ok(text) => {
+      let pieces = text.split(") ")
+      Ok(pieces[pieces.len() - 1].trim().starts_with("Z"))
+    },
+    Err(_) => Ok(true),
+  }
+}
+
+proc density_launch(
+  arm: BenchArm,
+  label: Str,
+  kernel: Path,
+  initramfs: Path,
+  disk: Path,
+  dir: Path,
+  memory_mib: Int,
+) [fs, process, env, net, io, time, error] -> Result[DensityGuest, Error] {
+  let started = time.monotonic()?
+  let run_dir = fp"{dir}/{label}"
+  if arm == .Cold {
+    let session = firecracker.firecracker_launch_interactive({
+      kernel: kernel,
+      initramfs: initramfs,
+      disk: disk,
+      boot_args: firecracker_boot_args("https://unused.invalid/", "barrier"),
+      run_dir: run_dir,
+      vcpu_count: 2,
+      memory_mib: memory_mib,
+    })?
+    return Ok({session: session, disk: disk, started: started, ready_at: 0, done_at: 0})
+  }
+
+  let barrier = barrier_dir(initramfs)
+  let restored = firecracker.firecracker_restore(run_dir, fp"{barrier}/state", fp"{barrier}/memory", disk)?
+  match firecracker.firecracker_send(restored.session, "PING a") {
+    Ok(_) => {},
+    Err(problem) => {
+      firecracker.firecracker_stop(restored.session)
+      return Err(problem)
+    },
+  }
+  Ok({session: restored.session, disk: disk, started: started, ready_at: 0, done_at: 0})
+}
+
+## One pass over the guests that are not done yet: a guest is ready at its marker (BARRIER_READY
+## for a cold boot, its first PONG after a restore), is then sent RUN prepare-hold, and is done at
+## PREPARE_OK. Returns the guests as updated and how many are done.
+proc density_sweep(arm: BenchArm, guests_in: List[DensityGuest]) [fs, net, process, time, error] -> Result[DensitySweep, Error] {
+  let ready_marker = if arm == .Cold { "BARRIER_READY" } else { "PONG a" }
+  var guests = guests_in
+  var finished = 0
+  for i in range(guests.len()) {
+    if guests[i].done_at != 0 {
+      finished += 1
+      continue
+    }
+
+    let log = guests[i].session.process.serial_log
+    guard log.exists() else {
+      continue
+    }
+
+    let text = log.read_text()?
+    let now = time.monotonic()?
+    assert "LAPUTA_TRUST_CUT FAIL" not in text, f"guest {i} reported failure: {text}"
+    if guests[i].ready_at == 0 and ready_marker in text {
+      guests[i].ready_at = now
+      let seed = host_entropy(32)?
+      firecracker.firecracker_send(guests[i].session, f"RUN prepare-hold {seed.base64()}")?
+    } else if guests[i].ready_at != 0 and "PREPARE_OK generation=2" in text {
+      guests[i].done_at = now
+      finished += 1
+    }
+  }
+
+  Ok({guests: guests, done: finished})
+}
+
+proc density_cell(
+  n: Int,
+  arm: BenchArm,
+  round: Int,
+  kernel: Path,
+  initramfs: Path,
+  base: Path,
+  dir: Path,
+  memory_mib: Int,
+  cgroup: Path,
+) [fs, process, env, net, io, time, error] -> Result[DensityCell, Error] {
+  let load1 = proc_number(p"/proc/loadavg", "")?
+  let barrier = barrier_dir(initramfs)
+  var disks = []
+  for i in range(n) {
+    let disk = fp"{dir}/{arm_name(arm)}-{n}-{round}-{i}.ext4"
+    base.copy(to: disk, overwrite: true)
+    disks += [disk]
+  }
+  if arm == .RestoreEvicted {
+    evict(fp"{barrier}/memory")?
+    evict(fp"{barrier}/state")?
+  }
+  let pre = host_counters(cgroup)?
+  var guests: List[DensityGuest] = []
+  let first_at = time.monotonic()?
+  var finished = 0
+  var failure: Str? = null
+  for i in range(n) {
+    match density_launch(arm, f"{arm_name(arm)}-{n}-{round}-{i}", kernel, initramfs, disks[i], dir, memory_mib) {
+      Ok(guest) => {
+        guests += [guest]
+      },
+      Err(problem) => {
+        failure = problem.message
+        break
+      },
+    }
+    let swept = density_sweep(arm, guests)?
+    guests = swept.guests
+    finished = swept.done
+  }
+  let launched_at = time.monotonic()?
+  let deadline = launched_at + DENSITY_GUEST_TIMEOUT_MS * 1000000
+  while failure == null and finished < n {
+    let swept = density_sweep(arm, guests)?
+    guests = swept.guests
+    finished = swept.done
+    if time.monotonic()? > deadline {
+      failure = f"{finished} of {n} guests finished within {DENSITY_GUEST_TIMEOUT_MS} ms"
+    }
+
+    time.sleep(2ms)
+  }
+  let driven = guests
+  let peak_at = time.monotonic()?
+  let peak = host_counters(cgroup)?
+  var total = {live: 0, pss_kib: 0.0, pss_anon_kib: 0.0, pss_file_kib: 0.0, rss_kib: 0.0, rss_anon_kib: 0.0, minflt: 0.0, majflt: 0.0, cpu_ms: 0.0}
+  for guest in driven {
+    let sample = sample_process(guest.session.process.pid)?
+    total = {
+      live: total.live + sample.live,
+      pss_kib: total.pss_kib + sample.pss_kib,
+      pss_anon_kib: total.pss_anon_kib + sample.pss_anon_kib,
+      pss_file_kib: total.pss_file_kib + sample.pss_file_kib,
+      rss_kib: total.rss_kib + sample.rss_kib,
+      rss_anon_kib: total.rss_anon_kib + sample.rss_anon_kib,
+      minflt: total.minflt + sample.minflt,
+      majflt: total.majflt + sample.majflt,
+      cpu_ms: total.cpu_ms + sample.cpu_ms,
+    }
+  }
+  let kill_at = time.monotonic()?
+  for guest in driven {
+    firecracker.firecracker_stop(guest.session)
+  }
+  var pending = driven.len()
+  while pending > 0 {
+    pending = 0
+    for guest in driven {
+      if !pid_gone(guest.session.process.pid)? {
+        pending += 1
+      }
+    }
+
+    guard time.monotonic()? - kill_at < 60000 * 1000000 else {
+      return Err(GuestWaitError.Timeout(f"{pending} {arm_name(arm)} guests outlived teardown"))
+    }
+
+    time.sleep(1ms)
+  }
+  let gone_at = time.monotonic()?
+  let post = host_counters(cgroup)?
+  for disk in disks {
+    disk.remove()
+  }
+  var ready_ms = []
+  var done_ms = []
+  for guest in driven {
+    if guest.done_at != 0 {
+      ready_ms += [ms_between(guest.started, guest.ready_at)]
+      done_ms += [ms_between(guest.started, guest.done_at)]
+    }
+  }
+  if let reason = failure {
+    print f"cell n={n} {arm_name(arm)} round={round} failed: {reason}"
+    return Err(GuestWaitError.Timeout(f"cell n={n} {arm_name(arm)} round={round} failed: {reason}"))
+  }
+
+  let row = json.encode({
+    n: n,
+    arm: arm,
+    round: round,
+    guest_mib: memory_mib,
+    load1: load1,
+    launch_total_ms: ms_between(first_at, launched_at),
+    makespan_ms: ms_between(first_at, peak_at),
+    teardown_ms: ms_between(kill_at, gone_at),
+    ready_ms: ready_ms,
+    done_ms: done_ms,
+    procs: total,
+    pre: pre,
+    peak: peak,
+    post: post,
+  })?
+  Ok({row: row, growth_bytes: peak.cg_current_bytes - pre.cg_current_bytes})
+}
+
+proc density_sizes() [env, error] -> Result[List[Int], Error] {
+  var sizes = []
+  for word in (e"LAPUTA_FC_DENSITY_SIZES" ?? "4,8,16,32").split(",") {
+    sizes += [word.trim().parse_int_decimal()?]
+  }
+
+  Ok(sizes)
+}
+
+## Wait until MemAvailable is above the floor the host rules keep, or give up after 60 s.
+proc wait_for_memory_floor() [fs, time, error] {
+  let total = file_number(p"/proc/meminfo", "MemTotal:")?
+  var waited = 0
+  while file_number(p"/proc/meminfo", "MemAvailable:")? * 100.0 < total * DENSITY_MEMORY_FLOOR_PERCENT {
+    guard waited < 60 else {
+      return Err(GuestWaitError.Timeout("MemAvailable stayed below the host floor for 60 s"))
+    }
+
+    time.sleep(1s)
+    waited += 1
+  }
+}
+
+## Cold boot, restore and restore with the snapshot evicted, N guests at once for each N in
+## LAPUTA_FC_DENSITY_SIZES, interleaved per round. Each guest runs the trust-journal preparation
+## phase and holds so its memory can be read at the peak. One JSON object per line goes to the file
+## named by LAPUTA_FC_DENSITY_OUT: a header, one row per cell, and a skip row for the first size
+## the leaf's memory.max cannot hold, extrapolated from the previous size's first cold cell.
+test firecracker_restore_density [fs, process, env, net, io, time, error] { |ctx|
+  restore_backend_or_skip()?
+  let out = (e"LAPUTA_FC_DENSITY_OUT" ?? "").trim()
+  guard out != "" else {
+    test.skip("set LAPUTA_FC_DENSITY_OUT to a file to record the Firecracker density rounds")
+    return
+  }
+  let rounds = (e"LAPUTA_FC_DENSITY_ROUNDS" ?? "5").trim().parse_int_decimal()?
+  let memory_mib = (e"LAPUTA_FC_GUEST_MIB" ?? f"{DENSITY_GUEST_MIB_DEFAULT}").trim().parse_int_decimal()?
+  let sizes = density_sizes()?
+  guest_file_or_skip(p"/dev/kvm", "KVM")
+  let kernel = guest_kernel()?
+  let initramfs = cut_guest_initramfs(ctx, "firecracker-density")?
+  let work = test.temp_dir(ctx, name: "firecracker-density-disks")?
+  let base = fp"{work}/base.ext4"
+  build_store_disk(base, GUEST_STORE_MB)
+  let create_ms = create_barrier(kernel, initramfs, memory_mib)?
+  let cgroup = own_cgroup()?
+  let leaf_max = file_number(fp"{cgroup}/memory.max", "")?
+  var rows = [json.encode({
+    guest_mib: memory_mib,
+    barrier_create_ms: create_ms,
+    initramfs_mib: initramfs.metadata()?.size / 1048576,
+    cgroup: cgroup.display(),
+    leaf_memory_max_bytes: leaf_max,
+    sizes: sizes,
+    rounds: rounds,
+  })?]
+  fp"{out}".write(bytes.from_text(rows.join("\n") + "\n"))
+  var per_guest_bytes = 0.0
+  var stopped = false
+  for n in sizes {
+    continue when stopped
+    wait_for_memory_floor()
+    let now = host_counters(cgroup)?
+    let projected = now.cg_current_bytes + per_guest_bytes * n.float() * 1.25
+    if leaf_max > 0.0 and per_guest_bytes > 0.0 and projected > leaf_max * 0.9 {
+      rows += [json.encode({n: n, skipped: "projected leaf memory exceeds 90% of memory.max", projected_bytes: projected, leaf_memory_max_bytes: leaf_max})?]
+      fp"{out}".write(bytes.from_text(rows.join("\n") + "\n"))
+      stopped = true
+      continue
+    }
+
+    for round in range(rounds) {
+      var order: List[BenchArm] = [Cold, Restore, RestoreEvicted]
+      if round % 2 == 1 {
+        order = [RestoreEvicted, Restore, Cold]
+      }
+      for arm in order {
+        wait_for_memory_floor()
+        let cell = density_cell(n, arm, round, kernel, initramfs, base, work, memory_mib, cgroup)?
+        rows += [cell.row]
+        fp"{out}".write(bytes.from_text(rows.join("\n") + "\n"))
+        if arm == .Cold and round == 0 {
+          per_guest_bytes = cell.growth_bytes / n.float()
+        }
+      }
+    }
+  }
 }
