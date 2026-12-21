@@ -23,6 +23,18 @@ proc work_disk(path_value: Path, fresh: Bool) [fs, process, error] -> Result[Uni
   path_value.chmod(0o600)
 }
 
+proc script_drive(script: Path, disk: Path, minutes: Int) [fs, error] -> Result[Str, Error] {
+  let text = script.read_text()?
+  let padded = text + "\n".repeat((512 - text.byte_len() % 512) % 512)?
+  disk.write(padded)
+  f"LAPUTA_DEVELOPER_SCRIPT=/dev/vdc LAPUTA_DEVELOPER_SCRIPT_MINUTES={minutes} "
+}
+
+pure script_drive_argv(device: Str, disk: Path, script: Str) -> List[Str] {
+  return [] when script == ""
+  ["-drive", f"if=none,id=script,format=raw,readonly=on,file={disk}", "-device", f"{device},drive=script"]
+}
+
 proc cgroup_peak() [fs, error] -> Result[Int] {
   let own = p"/proc/self/cgroup".read_text()?.trim().split(":")
   let leaf = fp"/sys/fs/cgroup{own[own.len() - 1]}/memory.peak"
@@ -32,6 +44,8 @@ proc cgroup_peak() [fs, error] -> Result[Int] {
 
 cli main(
   xsh_rev = "",
+  script = "",
+  script_minutes = 60,
   memory = "12G",
   cpus = 4,
   jobs = 4,
@@ -53,11 +67,14 @@ cli main(
   let disk = fp"{root}/.work/tmp/developer/work.ext4"
   work_disk(disk, fresh)?
   outputs.qmp_socket.remove()
-  let words = f"LAPUTA_DEVELOPER_XSH_REV={revision} LAPUTA_DEVELOPER_XSH_URL={url} LAPUTA_DEVELOPER_JOBS={jobs} LAPUTA_DEVELOPER_TESTS={tests}"
+  let script_disk = fp"{root}/.work/tmp/developer/script.raw"
+  let script_words = if script == "" { "" } else { script_drive(fp"{script}", script_disk, script_minutes)? }
+  let words = f"{script_words}LAPUTA_DEVELOPER_XSH_REV={revision} LAPUTA_DEVELOPER_XSH_URL={url} LAPUTA_DEVELOPER_JOBS={jobs} LAPUTA_DEVELOPER_TESTS={tests}"
   let argv = [
     @qemu.append_kernel_words(qemu.qemu_command_argv(config, intent, outputs, types.Test), words),
     "-drive", f"if=none,id=work,format=raw,file={disk}",
     "-device", f"{config.target.block_device},drive=work",
+    @script_drive_argv(config.target.block_device, script_disk, script),
   ]
   let guest = vm.start(config.qemu, argv, outputs.console_log, outputs.qemu_log)?
   defer vm.stop(guest)

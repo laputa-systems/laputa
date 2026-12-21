@@ -48,6 +48,7 @@ proc wait_for_lease() {
     waited += 1
   }
 
+  say(f"LAPUTA_DEVELOPER_DHCP status={if lease.exists()? { lease.read_text()?.trim() } else { "absent" }}")
   fail "dhcp lease never bound"
 }
 
@@ -113,6 +114,19 @@ proc probe(environment: Record) [fs, process, error] {
   say(f"LAPUTA_DEVELOPER_TOOL buildlib modules={buildlib}")
 }
 
+## Run the XSH script the host attached as a raw disk on the xsh just built, with that build's tools first on PATH. Its whole log goes to the console.
+proc run_script(device: Str, xsh: Path, environment: Record, limit_seconds: Int) [fs, process, time, error] -> Result[Unit] {
+  let script = fp"{WORK}/script.xsh"
+  script.write(fp"{device}".read_text()?)
+  let _ = measure("script", [f"{xsh}", f"{script}"], WORK, environment, limit_seconds)?
+  let lines = fp"{WORK}/logs/script.log".read_text()?.split("\n")
+  let from = if lines.len() > 1500 { lines.len() - 1500 } else { 0 }
+
+  for line in lines[from..] {
+    say(f"LAPUTA_DEVELOPER_SCRIPT {line}")
+  }
+}
+
 proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   let receipt = json.read(p"/var/lib/laputa/generation.json")?
   guard json.get(receipt, ["profile"], "").require(Str)? == "qemu-developer" else { fail "the generation receipt is not qemu-developer's" }
@@ -157,11 +171,25 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   let _ = measure("git-checkout", ["/usr/bin/git", "checkout", "--quiet", "--detach", "FETCH_HEAD"], checkout, environment, 300)?
   let head = cd (checkout) { env (environment) { run.text /usr/bin/git rev-parse HEAD }? }?
   guard head.trim() == revision else { fail f"checked out {head.trim()}, not {revision}" }
-  let built = measure("cargo-build", [CARGO, "build", "--locked", "--profile", "verification", "-p", "xsh", "-p", "xsht", "--no-default-features", "--features", FEATURES, "--bin", "xsh", "--bin", "xsht"], checkout, environment, 10800)?
+  let built = measure("cargo-build", [CARGO, "build", "--locked", "--profile", "verification", "-p", "xsh", "-p", "xshi", "-p", "xsht", "--no-default-features", "--features", FEATURES, "--bin", "xsh", "--bin", "xshi", "--bin", "xsht"], checkout, environment, 10800)?
   let products = fp"/work/target/{TRIPLE}/verification"
   let xsht = fp"{products}/xsht"
   guard xsht.exists()? else { fail f"cargo produced no {xsht}" }
   let tool_env = {...environment, PATH: f"{products}:{RUST_BIN}:/usr/bin:/bin"}
+  let script_device = cmdline_value("LAPUTA_DEVELOPER_SCRIPT", "")?
+  let script_minutes = cmdline_value("LAPUTA_DEVELOPER_SCRIPT_MINUTES", "60")? as Int
+
+  if script_device != "" {
+    run_script(script_device, fp"{products}/xsh", {...tool_env, XSH_PRODUCTS: f"{products}", XSH_CHECKOUT: f"{checkout}"}, script_minutes * 60)?
+  }
+
+  if filters == "NONE" {
+    say(f"LAPUTA_DEVELOPER_OK build_ms={built.elapsed_ms} build_min_available_kib={built.min_available_kib} test_ms=0")
+    fs.sync()?
+    process.kill(1, signal: "TERM")
+    return
+  }
+
   let selection: List[Str] = if filters == "ALL" { [] } else { filters.split(",") }
   let test_started = time.monotonic()?
   let tested = cd (checkout) { env (tool_env) { run.capture --text $xsht "test" "--jobs" f"{jobs}" @selection } }?

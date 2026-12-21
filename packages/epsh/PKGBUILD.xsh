@@ -23,20 +23,20 @@ export const mkdeps_target = ["musl"]
 ## Host-side build dependencies. epsh uses library features that only a nightly toolchain has, the one XSH is built with.
 export let mkdeps_host = ["rust-nightly", "llvm-toolchain"]
 
-## The ish commit (the merge of ish#111) and its locked crate set.
+## The ish commit (the merge of ish#112, which makes the `cd` builtin accept `--`) and its locked crate set.
 export let upstream_sources = [
   {
-    source: p"https://github.com/joshuarli/ish/archive/b8e76110fe3a076bdf8108b04e36c48454badd65.tar.gz",
+    source: p"https://github.com/joshuarli/ish/archive/03b83575f1d6cc8acc36ae3db8973ad3da6686b4.tar.gz",
     kind: "auto",
     architectures: [
       "all",
     ],
     checksums: [
-      {arch: "all", sha256: "dda58847026e19ba885448a9dbc93b1a26e4752b1b1c215c0407381fd1320a7e"},
+      {arch: "all", sha256: "6d3a847bc7bb37945df419ceaf8c6e6da5c851931275a659a0162a9fc143ebae"},
     ],
   },
   {
-    source: p"https://raw.githubusercontent.com/joshuarli/ish/b8e76110fe3a076bdf8108b04e36c48454badd65/Cargo.lock => cargo-crates",
+    source: p"https://raw.githubusercontent.com/joshuarli/ish/03b83575f1d6cc8acc36ae3db8973ad3da6686b4/Cargo.lock => cargo-crates",
     kind: "cargo-vendor",
     architectures: [
       "all",

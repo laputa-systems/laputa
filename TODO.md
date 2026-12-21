@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 145
+Next: 149
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -333,7 +333,7 @@ and its remaining limits.
 
 - **Area:** Networking · VM drills
 - **Where:** `guest/qemu-developer-proof.xsh` (`wait_for_lease` polls `/run/dhcpc/eth0.status` for `bound` for 90 s); `tests/integration/developer_guest.xsh`
-- **Problem:** Two of about two dozen Developer drill boots ended with `LAPUTA_DEVELOPER_FAILED dhcp lease never bound`, both on a run launched right after another VM run (sh1-vm11 after a killed sh1-vm10, sh1-vm20 after sh1-vm19). The console shows `8021q: adding VLAN 0 to HW filter on device eth0` and then nothing until the 90 s deadline. The next run of the same generation bound at once. The guest uses QEMU user-mode networking inside a 4 to 6 GiB bench leaf on a busy host (load 14 to 20). Not root-caused: the failure could be a lost first DISCOVER (slirp is not yet answering), a dhcpc retry schedule that is longer than the window, or a host stall.
+- **Problem:** Four of about forty Developer drill boots ended with `LAPUTA_DEVELOPER_FAILED dhcp lease never bound`, each on a run launched right after another VM run (sh1-vm11 after a killed sh1-vm10, sh1-vm20 after sh1-vm19, and sh1-vm37 and sh1-vm38 back to back on 2026-12-21). The console shows `8021q: adding VLAN 0 to HW filter on device eth0` and then nothing until the 90 s deadline. The next run of the same generation bound at once (sh1-vm39 after the diagnostic below was added). The proof now prints `LAPUTA_DEVELOPER_DHCP status=<contents of /run/dhcpc/eth0.status>` before it fails, so the next occurrence names the client state. The guest uses QEMU user-mode networking inside a 4 to 6 GiB bench leaf on a busy host (load 14 to 20). Not root-caused: the failure could be a lost first DISCOVER (slirp is not yet answering), a dhcpc retry schedule that is longer than the window, or a host stall.
 - **Recommendation:** Capture the dhcpc state and a packet trace on failure (guest side status file plus the client's log) and reproduce by booting the same generation back to back in a loop. Then decide between a client retry fix and a documented slirp readiness delay in the driver.
 - **Fix with:** root-cause
 - **Effort:** S
@@ -344,6 +344,23 @@ and its remaining limits.
 - **Where:** `system/container_build.xsh` (generation outputs, `rootfs.ext4`), `target/laputa/<profile>/builds/`
 - **Problem:** Every profile build adds a content-addressed directory under `builds/` holding a `disk.img` and a `rootfs.ext4` of about 1.9 GiB each, and nothing removes the directories the `current` link has left. A day of Developer-profile iteration left 14 builds, 52.8 GiB, in one worktree and pushed the host's `/` to 13.8 GiB free. `rootfs.ext4` is a documented output (the installer payload and the QEMU docs name it), so the build cannot simply drop it.
 - **Recommendation:** Prune every `builds/` entry that `current` does not point to, after the new link is in place, behind a `--keep N` option with a default of 1 for worktree builds. Separately decide whether drills that boot `disk.img` need `rootfs.ext4` at all, and build it only for the installer path.
+- **Effort:** S
+
+### LAP-147 · P2 · The Developer guest cannot run every Laputa and Buildlib test entry point: bash, unzip and python3 are missing
+
+- **Area:** Self-hosting · test oracles
+- **Where:** `Makefile` (`test-system`, `test-ci`, `CI_PREPARE`), `infra/asterinas/prepare-xsh.sh`, `seed/locked-xsh.sh`, `tests/system/asterinas_host.sh`, `asterinas_runners.sh`, `asterinas_cpu_budget.sh`, `ci/xsh-release`, `tests/pm/` TLS fixtures; Buildlib `make test` (pytest through uv)
+- **Problem:** Measured in the Developer guest (docs/SELF-HOSTING.md, stage two): `make test-pm` skips 10 tests that need `python3` for the TLS fixture server, `make test-system` fails two `xsh_release` tests (`xsh-release: need unzip`) and one `seed` test (`executable not found: "bash"`), and its three Asterinas shell tests and the `prepare-xsh.sh` steps need `bash`. Buildlib's own `make test` runs pytest, so only its XSH targets (`test-vm`, `test-ci-filter`, `test-release-gate`) run in the guest. None of the three has an owned producer in `fleet/policy/owned-tools.toml`.
+- **Recommendation:** Per gap, prefer an XSH-native path over packaging an interpreter: port the three Asterinas shell tests and the two bash scripts to XSH or POSIX `sh` (epsh), give `xsh-release` an XSH archive reader or a pinned `unzip` (a named oracle), and replace the Python TLS fixture server with an XSH or Rust fixture. Ask the owner before packaging `bash` or `python3`.
+- **Fix with:** architect
+- **Effort:** M
+
+### LAP-148 · P3 · Four tests assume a non-root user and fail in the Developer guest, which runs as root
+
+- **Area:** Self-hosting · test isolation
+- **Where:** `xinit/tests/xinit.xsh::test_prepare_control_inbox_creates_private_then_widens`; `tests/system/backup_quiesce.xsh::test_only_a_supervised_attempt_may_quiesce` and `test_the_record_is_durable_before_the_first_stop`; usr `tools/sync/test_links.xsh::test_69_journal_failure_removes_the_staged_link`
+- **Problem:** In the guest (uid 0) the xinit test sees gid 124 where it expects 0, the usr test writes a journal into a read-only directory (root ignores the mode), and the two backup_quiesce tests report "this process is not the supervised attempt of backup" and "the failed attempt left no record to recover from"; the last pair is not yet explained and may not be a root effect. Another 14 `test-system` skips are the same root bypass or need a host kernel, Firecracker restore or nested virtualization.
+- **Recommendation:** Triage backup_quiesce first (run it as an unprivileged guest user to separate root from supervision). Then run the guest suites as a non-root user with a writable work tree, or make the tests drop privilege or create their own unprivileged fixture user.
 - **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
