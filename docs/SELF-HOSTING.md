@@ -204,6 +204,7 @@ The `qemu-developer` profile boots a guest that clones XSH, builds it and runs `
 | `buildlib` 0.16.1 | the Buildlib release `ci/vm-module.lock` pins (`release-6fb3e464401f481d7608989a4c22adf1566e0f5d`), `buildlib-xsh.zip` sha256 `ebcbcab8e8da51941cb871c09fc5c68042057d9e7c8be1b6d3022e44d4e9477c` |
 | `epsh` 0.0.9 | built from source at `joshuarli/ish` `b8e76110fe3a076bdf8108b04e36c48454badd65` (the merge of ish#111), the source archive and the `Cargo.lock` crate set pinned by sha256 in `packages/epsh/PKGBUILD.xsh`; crates resolve from the stuff mirror and the build uses `rust-nightly` because the crate needs unstable library features. Linked as `/usr/bin/sh` by the profile overlay. 21 s to build |
 | `gzip` 1.15 | GNU release `https://ftp.gnu.org/gnu/gzip/gzip-1.15.tar.xz`, sha256 `9aa0cc78...ff48` (`packages/gzip/PKGBUILD.xsh`), built with the packaged `cc` and `sh`/`make` from the tarball's own `configure`, linked statically against musl; no interpreter. 1.15's `gunzip` and `zcat` are shell scripts, so only `/usr/bin/gzip` is installed (`gzip -d`, `gzip -dc`) |
+| `make` 4.4.1 | GNU release `https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz`, sha256 `dd16fb1d...58fb` (`packages/make/PKGBUILD.xsh`), built with the packaged `cc` and `sh`, linked statically against musl, no Guile or gettext; installs `/usr/bin/make`. It runs the repositories' own `Makefile` targets, which are the test entry points |
 | `rust-nightly` 1.102.0 | the `nightly-2026-11-09` distribution XSH's `rust-toolchain.toml` pins: `cargo`, `rustc` and `rust-std` archives, sha256 per architecture in `packages/rust-nightly/PKGBUILD.xsh`, installed under `/usr/lib/rust-nightly` |
 
 The stable `cargo` package cannot build XSH: `xsh-allocator` needs `feature(thread_local)` and the XSH sources use library features (`drop_guard`, `trim_prefix_suffix`) that no stable release has. `rust-nightly` is the only toolchain in the profile.
@@ -238,6 +239,45 @@ The oracles the full suite still lacks, by tests that skip or fail without them 
 | util-linux reference executables (`namei`, `mountpoint`, `lsipc`, `lsmem`, `lslocks`) | `test-namei` 25, `test-mountpoint` 26, `test-lsipc` 42, `test-lsmem` 25, `test-lslocks` 14, `test-storage` 4, `util-linux-io-boundaries` 6, `-contexts` 6, `-support` 6, `-storage-regressions` 1, `-race-boundaries` 1 | up to 156 |
 
 XSH's own CI image supplies all three (`Dockerfile.test`: Alpine `perl` and `dnsmasq`, with util-linux 2.42.4 and tcpdump built into the image). They are test oracles, not build tools, so the profile adds none of them; the choice between packaging them and marking these groups as needing the CI image is open.
+
+### Clone and test Laputa, Buildlib and usr in the Developer guest
+
+The second SH1 stage runs the sibling repositories' own test entry points in the same guest. `tests/integration/developer_guest.xsh` takes `--script FILE`, which attaches the file read-only as a third virtio disk (`/dev/vdc`); the guest proof runs it with `/bin/sh` (epsh) after the XSH build and prints its last 1,500 lines as `LAPUTA_DEVELOPER_SCRIPT` lines. `--tests NONE` skips the `xsht` quick gate for a stage-only run.
+
+```sh
+xsh tests/integration/developer_guest.xsh -- --memory 5500M --cpus 4 --jobs 1 --tests NONE \
+  --script tests/integration/developer_laputa.sh --script-minutes 90 --minutes 150
+```
+
+`tests/integration/developer_laputa.sh` clones Laputa, Buildlib and usr at their default branches with the packaged `git` (shallow fetch over HTTPS), copies the packaged `/usr/lib/buildlib/vm.xsh` to `vmlib/vm.xsh` (its digest equals the `ci/vm-module.lock` pin), links the guest-built `xsh`, `xshi` and `xsht` into `.out/host/x86_64`, and builds `laputa-mirror` from `mirror/` with the guest's own `rust-nightly` and `cargo` against the crate mirror (1 minute 42 seconds, a 6.5 MB static binary, no Docker). The guest has `make` (above), and `/usr/lib/xsh/core/` applets (`sed`, `awk`, `grep`, `find`, `xz`, `curl`, `sha256sum`, `install`, `xargs`, `diff`, `patch`, `mktemp`, `timeout`, `cmp`, `od`, `ps`, `unshare`) are linked into `/usr/bin` by the profile overlay because some tests run with a hermetic `PATH`.
+
+What `make test-ci` needs and the guest does without: the `xsh-test` Docker image (the guest builds XSH itself and has the oracles listed in the table above), `host-mirror` and `mirror-crates` (replaced by the in-guest `laputa-mirror` build, passed as `MIRROR_BIN_DEPS=` empty so `make` does not rebuild it through Docker), and `prepare-xsh.sh`, which needs `bash`.
+
+Measured on 2026-12-21 in a 5.5 GiB guest in a 6 GiB leaf, four vCPUs, as root, with Laputa at `57d8f932`, Buildlib at `3ac11fa2` and usr at `32377280`. The stage takes about 70 seconds on a work disk that already holds the XSH build:
+
+| Entry point | Result |
+| --- | --- |
+| Laputa `make test-pm` | 416 passed, 0 failed, 11 skipped |
+| Laputa `make test-system` | 460 passed, 5 failed, 14 skipped |
+| Laputa `make test-xinit` | 38 passed, 1 failed (`--fail-fast`) |
+| Laputa `make test-linux` | 48 and 6 passed |
+| Buildlib `make test-vm` | 35 passed |
+| Buildlib `make test-ci-filter` | 38 passed |
+| Buildlib `make test-release-gate` | 12 passed |
+| usr `test_json_text`, `test_xsh_lock` | 5 and 8 cases passed |
+| usr `test_links` | 82 passed, 1 failed (`test_69_journal_failure_removes_the_staged_link`) |
+
+The concrete gap list, with the follow-up in [TODO.md](../TODO.md):
+
+- **`bash`** (LAP-147): the three `tests/system/asterinas_*.sh` tests run by `make test-system` after its `xsht` part, `infra/asterinas/prepare-xsh.sh`, `seed/locked-xsh.sh`, and one `seed.xsh` test. No owned producer exists; prefer porting the scripts.
+- **`unzip`** (LAP-147): `ci/xsh-release vmlib` and two `xsh_release.xsh` tests.
+- **`python3`** (LAP-147): the TLS fixture server behind 10 skipped `test-pm` tests, and Buildlib's own `make test` (pytest through `uv`), so Buildlib is exercised through its XSH targets only. usr's `xsht test` finds no tests because usr has no `xsht-config.ini`; its XSH modules run directly.
+- **Root in the guest** (LAP-148): one xinit test (gid 124 against 0), one usr test (a read-only directory that root can write), and two `backup_quiesce.xsh` tests whose cause is not yet explained.
+- **Host-only dependencies**: 4 `test-system` skips need `LAPUTA_VM_BACKEND=firecracker-restore` and 7 need a host kernel at `/boot/vmlinuz-*`; the guest has no nested virtualization.
+- **epsh `cd --`**: usr's `tools/sync/run-xsh.sh` runs `cd -- "$(dirname -- "$0")"`, which the pinned epsh rejects. [ish#112](https://github.com/joshuarli/ish/pull/112) fixes it; the `epsh` recipe pin moves once that lands, and until then the stage runs the usr modules on the guest's `xsh` directly.
+- **Full-suite oracles** (`perl`, `dnsmasq`, util-linux): unchanged from the table above, still the owner's decision.
+
+LAP-145 records the DHCP lease that sometimes never binds on a back-to-back boot; the proof prints the client's status file before it fails.
 
 ## Run the guest replay fixtures
 

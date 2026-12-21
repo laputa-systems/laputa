@@ -67,6 +67,14 @@ for the same missing oracles plus `perl`, `dnsmasq` and the util-linux reference
 is the remaining oracles (the owner decides between packaging and the CI image) and the aarch64 recipes' native proof; `epsh` builds natively with the x86_64 nightly only. Commands and measurements are in
 [self-hosting](SELF-HOSTING.md#build-and-test-xsh-in-the-developer-guest).
 
+**SH1 second slice, 2026-12-21: the Developer guest clones and tests Laputa, Buildlib and usr.** The profile adds a
+`make` 4.4.1 package and links the XSH core applets into `/usr/bin`. With installed tools only, the guest builds
+`laputa-mirror` with its own nightly and cargo (no Docker), runs Laputa's `make test-pm` (416 passed), `test-system`
+(460 passed, 5 failed), `test-xinit` (38 passed, 1 failed) and `test-linux` (54 passed), and Buildlib's XSH targets
+(85 passed, 0 failed). The gaps are `bash`, `unzip` and `python3` (LAP-147), tests that assume a non-root user
+(LAP-148), and the epsh `cd --` fix in ish#112. The measurements and gap list are in
+[self-hosting](SELF-HOSTING.md#clone-and-test-laputa-buildlib-and-usr-in-the-developer-guest).
+
 **Owner steering, 2026-12-21 (P1): Firecracker restore density.** Restoring 4, 8, 16 and 32
 guests at once from one barrier snapshot finishes the trust-journal preparation phase in about
 75 to 90 ms per guest against 700 to 970 ms cold, with 290 MiB of Pss for 32 against 5087 MiB; the
