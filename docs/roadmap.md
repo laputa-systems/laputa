@@ -47,7 +47,10 @@ makes Laputa the system the fleet is developed in: Server and Developer
 profiles composed from the canonical generation, SH1 (XSH built and tested
 inside Laputa) next, and a Laputa Server image on Google Cloud later. It
 extends the Maintained VM tracks rather than starting new ones. Here it adds
-LAP-143, the IPv6 lane under R2, which starts now. It raises LAP-128 and
+LAP-143, the IPv6 lane under R2: slice 1 (SLAAC, router-advertised resolvers,
+the ICMPv6 firewall, in `laputa-net-ipv6`) landed in #81; slice 2 (DHCPv6, an
+XSH-native `dhcp6-eth0`) waits for `lib.net_state` address lifetimes and flags
+and dhcpc applying option 26, drafted in #81 for the XSH TODO. It raises LAP-128 and
 LAP-130 to P1, and both stay with the installer and boot-media lanes. The
 2026-12-17 stabilization direction stands, and this is system scope, not
 desktop scope.
