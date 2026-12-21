@@ -39,7 +39,7 @@ aarch64 under HVF on macOS, aarch64 or x86_64 under KVM on Linux.
 Profiles: qemu-tinyland-ghostty (canonical kiosk on virgl),
 qemu-tinyland-venus (experimental Play on Venus),
 qemu-maintained (long-lived services), qemu-self-hosting (self-hosting
-compose).
+compose), qemu-developer (clone, build and test XSH with installed tools).
 """
 }
 

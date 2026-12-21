@@ -1,0 +1,169 @@
+#!/bin/xsh
+
+##! The Developer guest drill. With the host-supplied work disk on /dev/vdb and the pinned XSH revision on the kernel
+##! command line, it clones XSH with the packaged Git, builds it with the packaged Cargo and LLVM, and runs xsht
+##! from that build. Every tool comes from the installed generation. The host reads the markers from the console.
+
+const WORK = p"/work"
+const RUST_BIN = "/usr/lib/rust-nightly/bin"
+const CARGO = "/usr/lib/rust-nightly/bin/cargo"
+const RUSTC = "/usr/lib/rust-nightly/bin/rustc"
+const DEFAULT_URL = "https://github.com/laputa-systems/xsh"
+const TRIPLE = "x86_64-unknown-linux-musl"
+const FEATURES = "xsh/net xsh/tools xsht/native-tests"
+const STATIC_MUSL = "-C target-feature=+crt-static -C link-arg=--defsym=__isoc23_sscanf=sscanf -C link-arg=--defsym=__isoc23_strtol=strtol"
+
+type Measured = {elapsed_ms: Int, min_available_kib: Int}
+
+proc say(text: Str) {
+  p"/dev/console".write(f"{text}\n")
+}
+
+proc cmdline_value(name: Str, fallback: Str) -> Result[Str] {
+  for token in p"/proc/cmdline".read_text()?.words() {
+    return token.split("=", 1)[1] when token.starts_with(f"{name}=")
+  }
+
+  fallback
+}
+
+proc available_kib() -> Result[Int] {
+  for line in p"/proc/meminfo".lines()? {
+    return line.fields()[1] as Int when line.starts_with("MemAvailable:")
+  }
+
+  fail "/proc/meminfo has no MemAvailable"
+}
+
+proc wait_for_lease() {
+  let lease = p"/run/dhcpc/eth0.status"
+  wait until lease.exists() within 90s every 200ms
+  var waited = 0
+  while waited < 90 {
+    return when json.get(json.read(lease)?, ["state"], "").require(Str)? == "bound"
+    time.sleep(1s)
+    waited += 1
+  }
+
+  fail "dhcp lease never bound"
+}
+
+proc log_tail(log: Path, lines: Int) -> Result[Str] {
+  let all = log.read_text()?.split("\n")
+  let from = if all.len() > lines { all.len() - lines } else { 0 }
+  all[from..].join("\n")
+}
+
+## Run one command to completion with its output in the step log, sampling available memory once a second.
+proc measure(name: Str, argv: List[Str], cwd: Path, environment: Record, limit_seconds: Int) [fs, process, time, error] -> Result[Measured] {
+  let log = fp"{WORK}/logs/{name}.log"
+  log.parent.mkdir()
+  let child = spawn process.command_argv(argv[0], argv, cwd: cwd, env: environment, stdout: log, stderr: log, stdout_append: true, stderr_append: true)?
+  defer child.cancel(signal: "TERM", kill_after: 5s)
+  let started = time.monotonic()?
+  var lowest = available_kib()?
+  var reported = started
+  loop {
+    let done = process.wait_timeout([child], timeout: 1s)?
+    let now = time.monotonic()?
+    let available = available_kib()?
+    lowest = available when available < lowest
+    if done != null {
+      let elapsed = (now - started) / 1000000
+      if ! done.status.ok {
+        say(f"LAPUTA_DEVELOPER_LOG {name} tail")
+        say(log_tail(log, 40)?)
+        fail f"step {name} exited with status {done.status.shell_code()?}"
+      }
+
+      say(f"LAPUTA_DEVELOPER_STEP {name} ok elapsed_ms={elapsed} min_available_kib={lowest}")
+      return {elapsed_ms: elapsed, min_available_kib: lowest}
+    }
+
+    if now - reported >= 60000000000 {
+      say(f"LAPUTA_DEVELOPER_PROGRESS {name} elapsed_ms={(now - started) / 1000000} available_kib={available}")
+      reported = now
+    }
+
+    if now - started >= limit_seconds * 1000000000 {
+      fail f"step {name} exceeded {limit_seconds} seconds"
+    }
+  }
+}
+
+proc probe(environment: Record) [fs, process, error] {
+  for tool in [["/usr/bin/git", "--version"], ["/usr/bin/jaq", "--version"], [CARGO, "--version"], [RUSTC, "--version"], ["/usr/bin/clang", "--version"]] {
+    let program = tool[0]
+    let flag = tool[1]
+    let reply = run.capture --text $program $flag
+    say(f"LAPUTA_DEVELOPER_TOOL {program} {f"{reply.stdout}{reply.stderr}".trim().split("\n")[0]}")
+  }
+
+  let buildlib = fs.children(p"/usr/lib/buildlib")? |> count()
+  say(f"LAPUTA_DEVELOPER_TOOL buildlib modules={buildlib}")
+}
+
+proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
+  let receipt = json.read(p"/var/lib/laputa/generation.json")?
+  guard json.get(receipt, ["profile"], "").require(Str)? == "qemu-developer" else { fail "the generation receipt is not qemu-developer's" }
+  let generation_sha256 = json.get(receipt, ["generation_sha256"], "").require(Str)?
+  let revision = cmdline_value("LAPUTA_DEVELOPER_XSH_REV", "")?
+  guard revision != "" else { fail "LAPUTA_DEVELOPER_XSH_REV is missing from the kernel command line" }
+  let url = cmdline_value("LAPUTA_DEVELOPER_XSH_URL", DEFAULT_URL)?
+  let jobs = cmdline_value("LAPUTA_DEVELOPER_JOBS", "4")? as Int
+  let filters = cmdline_value("LAPUTA_DEVELOPER_TESTS", "core/tests/test-uu-sort-")?
+  say(f"LAPUTA_DEVELOPER_START generation={generation_sha256} xsh={revision} jobs={jobs}")
+  wait_for_lease()
+  say("LAPUTA_DEVELOPER_STEP lease ok")
+  WORK.mkdir()
+  linux.mount(b"/dev/vdb", WORK, fstype: "ext4", options: ["nosuid", "nodev"])
+  let environment = {
+    PATH: f"{RUST_BIN}:/usr/bin:/bin",
+    HOME: "/work/home",
+    TMPDIR: "/work/tmp",
+    LANG: "C",
+    LC_ALL: "C",
+    TZ: "UTC",
+    CARGO_HOME: "/work/cargo",
+    CARGO_TARGET_DIR: "/work/target",
+    CARGO_BUILD_TARGET: TRIPLE,
+    CARGO_BUILD_JOBS: f"{jobs}",
+    CARGO_HTTP_CAINFO: "/etc/ssl/cert.pem",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_NOSYSTEM: "1",
+    CC: "/usr/bin/clang",
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: STATIC_MUSL,
+  }
+  fp"{WORK}/home".mkdir()
+  fp"{WORK}/tmp".mkdir()
+  probe(environment)?
+  let checkout = fp"{WORK}/xsh"
+  checkout.mkdir()
+  if ! fp"{checkout}/.git".exists()? {
+    let _ = measure("git-init", ["/usr/bin/git", "init", "--quiet", f"{checkout}"], WORK, environment, 60)?
+  }
+
+  let _ = measure("git-fetch", ["/usr/bin/git", "fetch", "--quiet", "--depth", "1", "--no-tags", url, revision], checkout, environment, 900)?
+  let _ = measure("git-checkout", ["/usr/bin/git", "checkout", "--quiet", "--detach", "FETCH_HEAD"], checkout, environment, 300)?
+  let head = cd (checkout) { env (environment) { run.text /usr/bin/git rev-parse HEAD }? }?
+  guard head.trim() == revision else { fail f"checked out {head.trim()}, not {revision}" }
+  let built = measure("cargo-build", [CARGO, "build", "--locked", "--profile", "verification", "-p", "xsh", "-p", "xsht", "--no-default-features", "--features", FEATURES, "--bin", "xsh", "--bin", "xsht"], checkout, environment, 10800)?
+  let products = fp"/work/target/{TRIPLE}/verification"
+  let xsht = fp"{products}/xsht"
+  guard xsht.exists()? else { fail f"cargo produced no {xsht}" }
+  let test_argv = if filters == "ALL" { [f"{xsht}", "test", "--jobs", f"{jobs}"] } else { [f"{xsht}", "test", "--jobs", f"{jobs}", @filters.split(",")] }
+  let tested = measure("xsht-test", test_argv, checkout, {...environment, PATH: f"{products}:{RUST_BIN}:/usr/bin:/bin"}, 10800)?
+  let summary = log_tail(fp"{WORK}/logs/xsht-test.log", 3)?
+  say(f"LAPUTA_DEVELOPER_TESTS {summary.replace("\n", with: " | ")}")
+  say(f"LAPUTA_DEVELOPER_OK build_ms={built.elapsed_ms} build_min_available_kib={built.min_available_kib} test_ms={tested.elapsed_ms} test_min_available_kib={tested.min_available_kib}")
+  fs.sync()?
+  process.kill(1, signal: "TERM")
+}
+
+match run_drill() {
+  Ok(_) => {}
+  Err(problem) => {
+    say(f"LAPUTA_DEVELOPER_FAILED {problem.message}")
+    process.kill(1, signal: "TERM")
+  }
+}
