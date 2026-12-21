@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 141
+Next: 144
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -12,6 +12,34 @@ parallel managers or frameworks. [XSH's queue](https://github.com/laputa-systems
 owns shared substrate changes; peer IDs below identify coordination, not authority
 to modify another checkout. Owning topic documents record qualified behavior
 and its remaining limits.
+
+### LAP-128 · P1 · The installer cannot install a non-development profile because nothing creates its state partition
+
+- **Area:** Installer
+- **Where:** profiles/qemu-maintained.xsh:51 (`development: false`); system/qemu.xsh:231-233 (attaches `{outputs.root}/state.ext4` for non-development profiles); installer/installer-qemu-test.xsh `run_until_ready`; installer/setup-laputa.xsh (no state partition)
+- **Problem:** After the installer switched to deploying the composed generation, a profile with `development: false`, such as aarch64's default `INSTALLER_PROFILE=qemu-maintained`, expects a `state.ext4` beside its root. The installer writes only the root and the ESP, and `run_until_ready` boots the installed disk with `outputs.root` set to the work directory, where no `state.ext4` exists. So the installed system lacks the state the profile proof gives it, and installing a maintained profile fails or boots without persistent state.
+- **Recommendation:** Decide the installed state layout (a third GPT partition the generation's fstab mounts, created and formatted by setup-laputa) and attach it in the installed-disk proof, or have the installer build reject non-development profiles with a clear error until state is designed. Prove it with the maintained profile on x86_64.
+- **Fix with:** architect
+- **Effort:** M
+
+### LAP-130 · P1 · Installed systems have no upgrade path, so their kernel never changes
+
+- **Area:** Installer
+- **Where:** installer/setup-laputa.xsh (`installed_loader_bundle`); system/profile.xsh (the kernel package is not a root package); system/efi.xsh; packages/baselayout (`etc/fstab`)
+- **Problem:** The installer writes the kernel into `EFI/BOOT/BOOTX64.EFI` once. Nothing can replace it: the installed root holds no kernel image, the generation activation code runs only on the host for managed VM images, and the installed system neither mounts its ESP nor ships `system/efi.xsh`. A security fix in the kernel therefore needs a reinstall. The kernel is built without modules, so there is no module mismatch.
+- **Recommendation:** First decide how an installed disk receives and rolls back a generation; the ESP rewrite is one step of that. Then mount the ESP, and replace the loader by writing, syncing and renaming a new bundle that keeps the disk's own `root=PARTUUID=` words. An interrupted rewrite must leave a bootable loader. Prove it in a guest that activates a generation with another kernel and checks the booted release.
+- **Fix with:** architect
+- **Effort:** L
+- **Blocked by:** owner: decision on the upgrade model for installed disks
+
+### LAP-143 · P1 · Maintained and server profiles switch IPv6 off, so Laputa cannot run on an IPv6-only host
+
+- **Area:** Networking
+- **Where:** packages/laputa-net/ipv6.conf (installed as /usr/lib/sysctl.d/20-ipv6.conf); packages/tailscale/PKGBUILD.xsh:86,158 (50-tailscale-ipv6.conf); docs/roadmap.md R2 network lifecycle
+- **Problem:** Both laputa-net and the tailscale package disable IPv6, router advertisements and autoconfiguration, and the maintained profile reports ipv6=unsupported. The Boxes control host on Google Cloud reaches the internet only over IPv6 (DHCPv6 address, IPv4 lease whose gateway lies outside its /32, MTU 1460), so no Laputa Server image can replace its Alpine image, and the self-hosting fleet OS campaign cannot deploy Laputa there.
+- **Recommendation:** Under R2, make IPv6 explicit policy rather than off: SLAAC and router advertisements, DHCPv6 where the selected profile needs it, resolver information with one owner, firewall rules for both families, Tailscale without its IPv6 switch-off, an IPv4 gateway outside the leased prefix, MTU from DHCP or RA, and lease renewal, expiry and restart. Prove it in an IPv6-only QEMU network on Linux x86_64/KVM with the same checks the Boxes Alpine image passed on Google Cloud (docs/development.md in joshuarli/boxes), reported separately for IPv4 and IPv6.
+- **Fix with:** architect
+- **Effort:** L
 
 ### LAP-91 · P2 · musl regcomp overflows the C stack on long literal patterns
 
@@ -67,25 +95,6 @@ and its remaining limits.
 - **Fix with:** architect
 - **Effort:** M
 - **Design:** [Draft RFC](docs/rfc/LAP-112-signing-migration.md)
-
-### LAP-128 · P2 · The installer cannot install a non-development profile because nothing creates its state partition
-
-- **Area:** Installer
-- **Where:** profiles/qemu-maintained.xsh:51 (`development: false`); system/qemu.xsh:231-233 (attaches `{outputs.root}/state.ext4` for non-development profiles); installer/installer-qemu-test.xsh `run_until_ready`; installer/setup-laputa.xsh (no state partition)
-- **Problem:** After the installer switched to deploying the composed generation, a profile with `development: false`, such as aarch64's default `INSTALLER_PROFILE=qemu-maintained`, expects a `state.ext4` beside its root. The installer writes only the root and the ESP, and `run_until_ready` boots the installed disk with `outputs.root` set to the work directory, where no `state.ext4` exists. So the installed system lacks the state the profile proof gives it, and installing a maintained profile fails or boots without persistent state.
-- **Recommendation:** Decide the installed state layout (a third GPT partition the generation's fstab mounts, created and formatted by setup-laputa) and attach it in the installed-disk proof, or have the installer build reject non-development profiles with a clear error until state is designed. Prove it with the maintained profile on x86_64.
-- **Fix with:** architect
-- **Effort:** M
-
-### LAP-130 · P2 · Installed systems have no upgrade path, so their kernel never changes
-
-- **Area:** Installer
-- **Where:** installer/setup-laputa.xsh (`installed_loader_bundle`); system/profile.xsh (the kernel package is not a root package); system/efi.xsh; packages/baselayout (`etc/fstab`)
-- **Problem:** The installer writes the kernel into `EFI/BOOT/BOOTX64.EFI` once. Nothing can replace it: the installed root holds no kernel image, the generation activation code runs only on the host for managed VM images, and the installed system neither mounts its ESP nor ships `system/efi.xsh`. A security fix in the kernel therefore needs a reinstall. The kernel is built without modules, so there is no module mismatch.
-- **Recommendation:** First decide how an installed disk receives and rolls back a generation; the ESP rewrite is one step of that. Then mount the ESP, and replace the loader by writing, syncing and renaming a new bundle that keeps the disk's own `root=PARTUUID=` words. An interrupted rewrite must leave a bootable loader. Prove it in a guest that activates a generation with another kernel and checks the booted release.
-- **Fix with:** architect
-- **Effort:** L
-- **Blocked by:** owner decision on the upgrade model for installed disks
 
 ### LAP-142 · P2 · trust_update_killed_mid_transaction_recovers_cleanly fails intermittently
 
@@ -304,15 +313,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
-
-- **Area:** Build
-- **Where:** `packages/pkgconf/PKGBUILD.xsh:177-310`, `packages/pkgconf/proof.xsh`
-- **Problem:** The recipe builds the 21 libpkgconf sources once shared and once static, installs both libraries plus headers and .pc metadata, and links four tools (pkgconf, bomtool, spdxtool, pccritic). A search of Laputa sources found no direct libpkgconf consumer beyond the recipe and its ABI proof, so the SDK and the duplicate compile may be dead build work. Build time only; the maintained profiles exclude pkgconf.
-- **Recommendation:** Inventory libpkgconf and extra-tool consumers across fetched sources and native dependencies. If there are none, compare a full-featured CLI-only build (not `Makefile.lite`, which changes sysroot and static-link semantics) against the current recipe on compile count, CPU time and output bytes, gated by the existing sysroot, private-dependency and static-link proof plus representative Mesa, Wayland and HarfBuzz builds. Consider importing upstream pkgconf fixture tests into the proof.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-141 · P3 · The desktop session takes most of profile-ready's boot time
 
 - **Area:** Boot
@@ -321,6 +321,15 @@ and its remaining limits.
 - **Recommendation:** Rerun `make bench TIER=scenario WORKLOADS=profile-ready` on a quiet host to confirm the split, then cut the largest phase first. Use the `LAPUTA_TINYLAND_T` ticks inside the session to see where its 14 s go before changing anything.
 - **Fix with:** make-it-fast
 - **Effort:** M
+
+### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
+
+- **Area:** Build
+- **Where:** `packages/pkgconf/PKGBUILD.xsh:177-310`, `packages/pkgconf/proof.xsh`
+- **Problem:** The recipe builds the 21 libpkgconf sources once shared and once static, installs both libraries plus headers and .pc metadata, and links four tools (pkgconf, bomtool, spdxtool, pccritic). A search of Laputa sources found no direct libpkgconf consumer beyond the recipe and its ABI proof, so the SDK and the duplicate compile may be dead build work. Build time only; the maintained profiles exclude pkgconf.
+- **Recommendation:** Inventory libpkgconf and extra-tool consumers across fetched sources and native dependencies. If there are none, compare a full-featured CLI-only build (not `Makefile.lite`, which changes sysroot and static-link semantics) against the current recipe on compile count, CPU time and output bytes, gated by the existing sysroot, private-dependency and static-link proof plus representative Mesa, Wayland and HarfBuzz builds. Consider importing upstream pkgconf fixture tests into the proof.
+- **Fix with:** none
+- **Effort:** S
 
 ### LAP-133 · P4 · fat-put writes only a single file into a FAT image
 
