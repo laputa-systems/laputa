@@ -44,6 +44,32 @@ test developer_recipes_pin_one_immutable_release_per_architecture [fs, env, erro
   }
 }
 
+test rust_nightly_recipe_pins_three_archives_of_one_dist_date_per_architecture [fs, env, error] {
+  let root = path.absolute(p".")?
+
+  for arch in ["x86_64", "aarch64"] {
+    let target = if arch == "x86_64" { types.X86_64LinuxMusl } else { types.Aarch64LinuxMusl }
+    let pkg = recipe.load_package_for_target(fp"{root}/packages/rust-nightly", target)?
+    assert pkg.upstream_sources.len() == 3
+
+    for source in pkg.upstream_sources {
+      let url = util.expand_source(source.source.display(), pkg, arch, arch)
+      assert url.starts_with("https://static.rust-lang.org/dist/2026-11-09/"), url
+      assert f"-nightly-{arch}-unknown-linux-musl.tar.xz" in url, url
+      assert (source.checksums |> map .arch |> collect) == ["aarch64", "x86_64"]
+    }
+
+    var binaries: List[Str] = []
+
+    for entry in pkg.filetree {
+      binaries = binaries.push(entry.path.display()) when types.file_kind_text(entry.kind) == "binary"
+    }
+
+    assert "usr/lib/rust-nightly/bin/rustc" in binaries
+    assert "usr/lib/rust-nightly/bin/cargo" in binaries
+  }
+}
+
 test buildlib_recipe_pins_the_release_the_host_vm_module_comes_from [fs, env, error] {
   let root = path.absolute(p".")?
   let pkg = recipe.load_package_for_target(fp"{root}/packages/buildlib", types.X86_64LinuxMusl)?
