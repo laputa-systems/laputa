@@ -98,8 +98,8 @@ The KVM, QEMU, Firecracker and profile proofs stay in their own targets.
 ## Experimental direct-kernel Firecracker path
 
 The offline `trust_guest_power_cut_at_every_journal_fsync_recovers_forward` proof
-runs under QEMU by default (`make test-trust-guest-qemu`) and under the pinned
-Firecracker v1.17.0 binary when `LAPUTA_VM_BACKEND=firecracker` is set
+runs under QEMU by default (`make test-trust-guest-qemu`) and under the
+pinned Firecracker binary when `LAPUTA_VM_BACKEND=firecracker` is set
 (`make test-firecracker-proof`). `make firecracker-fetch` downloads only the
 binary pinned by `infra/asterinas/inputs.lock` into
 `.out/asterinas-firecracker/bin/firecracker`; `make test-firecracker` also runs
@@ -129,6 +129,88 @@ token, and that the snapshot files, placeholder and base disk are byte-identical
 `LAPUTA_FC_BENCH_ROUNDS`, default 7): it interleaves cold boot, restore and restore with the
 snapshot evicted from the page cache, and writes one JSON row per round with the phase times,
 host load and PSS. Wait loops in this file poll every 25 ms.
+
+### Firecracker pin and restore density (2026-12-21)
+
+The pin is Firecracker v1.19.0 (`infra/asterinas/inputs.lock`), the official static x86_64 release. Its
+archive matches the release's published `firecracker-v1.19.0-x86_64.tgz.sha256.txt` (`400ed333…`), and the
+binary's SHA-256 (`2f356bb4…`) matches the `SHA256SUMS` inside that archive and the pin in Buildlib's
+`benchmarks/vm-backends`, so the two repositories run one binary. v1.17.0 was the previous pin. On v1.19.0,
+`make test-firecracker` and `make test-firecracker-restore` pass (the nine-guest proof restored takes 2.1 s) and
+`bash tests/system/asterinas_host.sh` passes. The Asterinas path was checked as a pair: the immutable bundle
+built on 2026-11-30 (Asterinas `f6e22684`, kernel SHA-256 `65b4f821…`) booted under both binaries,
+5 rounds each in alternating order through `infra/asterinas/run-test-vm.sh`; every round printed every
+`check-guest-output.xsh` marker and powered off with status 0, in 10.4 to 11.2 s on v1.19.0 and 10.6 to 11.3 s
+on v1.17.0. The current pin's kernel was not rebuilt: `make asterinas-build` rebuilds the bundle because its
+key includes the Firecracker pin, and that rebuild is the remaining qualification at the new pin.
+
+`firecracker_restore_density` (`make test-firecracker-density`) starts N guests back to back from one harness,
+for N in `LAPUTA_FC_DENSITY_SIZES` (default 4, 8, 16, 32), in three arms interleaved per round: N cold boots to the
+readiness barrier, N restores from one cached barrier snapshot, and N restores after evicting the snapshot from the
+page cache. Each guest then runs the trust-journal preparation phase (`RUN prepare-hold`: mount its disk, apply
+release B through the journaled store, print `PREPARE_OK`) and stays up so the harness can read its memory at the
+peak. A guest is ready at `BARRIER_READY` (cold) or its first `PONG` (restored) and has finished its useful work
+at `PREPARE_OK`, both timed from the start of that guest's own launch. The harness also records, per cell, the
+makespan from the first launch to the last `PREPARE_OK`, the summed Pss, Rss, RssAnon, faults and CPU time of the
+guests' Firecracker processes, the leaf cgroup's `memory.stat`, `io.stat` and `cpu.stat`, `/proc/vmstat`,
+`load1` and `MemAvailable`, and the time from the first SIGKILL until every process is gone. It waits while
+`MemAvailable` is under 25% of RAM and skips the first size whose memory, extrapolated from the previous size's
+first cold cell, exceeds 90% of the leaf's `memory.max`.
+
+Guests have 2 vCPUs and 160 MiB, the smallest size that boots this initramfs (35 MiB cpio) and finishes the
+phase: the guest kernel runs out of memory during init at 128, 144 and 152 MiB. The proof's own guests keep 1024 MiB.
+The runs below are 2 runs of 7 rounds each (14 per cell) on the Threadripper host, inside a 12 GiB `bench` leaf the
+launcher granted on the first request, while the host was shared (load1 2.1 to 20, `MemAvailable` never under 45 GiB).
+Every cell completed, so admission did not stop N: 32 is the largest size run, with a peak leaf `memory.current` of
+7.3 GiB for cold boots and 2.6 GiB for restores. Only ratios within a cell are meaningful on this host. Times are ms,
+memory is MiB, and the percentiles cover all guests of all rounds.
+
+| N | arm | ready p50 / p95 | done p50 / p95 | makespan | Pss | RssAnon | CPU s | read from storage | teardown |
+|---|---|---|---|---|---|---|---|---|---|
+| 4 | cold | 686 / 725 | 704 / 746 | 793 | 638 | 636 | 3.2 | 0.0 | 1.2 |
+| 4 | restore | 35 / 42 | 74 / 85 | 120 | 70 | 28 | 0.21 | 0.4 | 1.3 |
+| 4 | restore, evicted | 44 / 79 | 108 / 144 | 136 | 72 | 33 | 0.26 | 64.6 | 1.3 |
+| 8 | cold | 712 / 767 | 732 / 789 | 945 | 1276 | 1273 | 6.7 | 0.0 | 2.4 |
+| 8 | restore | 37 / 42 | 78 / 96 | 196 | 103 | 61 | 0.43 | 0.3 | 2.4 |
+| 8 | restore, evicted | 39 / 77 | 87 / 157 | 202 | 106 | 64 | 0.47 | 66.0 | 2.5 |
+| 16 | cold | 771 / 808 | 793 / 832 | 1306 | 2547 | 2544 | 14.6 | 0.0 | 87 |
+| 16 | restore | 39 / 43 | 83 / 104 | 365 | 164 | 123 | 0.90 | 0.1 | 56 |
+| 16 | restore, evicted | 40 / 81 | 88 / 157 | 377 | 165 | 123 | 0.96 | 66.3 | 32 |
+| 32 | cold | 920 / 1308 | 966 / 1550 | 2451 | 5087 | 5084 | 34.2 | 3.5 | 111 |
+| 32 | restore | 42 / 68 | 90 / 157 | 738 | 290 | 247 | 2.0 | 0.3 | 56 |
+| 32 | restore, evicted | 58 / 962 | 151 / 1926 | 767 | 312 | 268 | 2.4 | 67.9 | 59 |
+
+- A restored guest finishes the phase in about 75 to 90 ms at every N, against 700 to 970 ms cold, and 32 restored
+  guests hold 290 MiB of Pss (9 MiB each, most of it the shared snapshot file pages) against 5087 MiB for 32 cold
+  guests, which touch all of their RAM. Restores use about 6% of the cold boots' CPU (7% to 8% when evicted).
+- The restore makespan grows with N because one harness launches guests in sequence, about 22 ms each (`launch_total_ms`);
+  a parallel launcher would shorten it. The cold makespan includes the same launch loop.
+- With the snapshot cached, a cell reads at most 0.4 MiB from storage and grows the page cache by under 1 MiB.
+  Evicting it makes each cell read 64 to 68 MiB of the 160 MiB memory file (130 to 280 major faults, regardless of N)
+  and caches the same amount; the evicted tail at N = 32 (p95 1.9 s) is the storage queue.
+  `file` growth in the cold N = 32 cells is negative because the leaf reclaimed older cache.
+- Restored guests take 11 000 (N = 4) to 89 000 (N = 32) minor faults from the private file mapping, about 2 800 per
+  guest, and no major fault while cached. Cold boots take 160 thousand (N = 4) to 1.3 million (N = 32), and the figure
+  depends on whether the host can back guest RAM with transparent huge pages (`always` here): the first run of the
+  series got them at N = 4 and 8 (1.5 and 3 thousand faults) and cold boot was 516 ms against about 700 ms without
+  them. Restore was within 10 ms in both regimes.
+- Per-run medians of v1.17.0 and v1.19.0, alternating 17, 19, 17, 19, agree within the spread of the runs
+  (restored N = 32 done p50 91 and 92 against 88 and 90 ms, Pss 249 against 247 MiB). The evicted N = 32 tail
+  is the one cell that moved: p95 446 to 450 ms on v1.17.0 and 451 to 2165 ms on v1.19.0, a storage-queue spike
+  from other tenants that the cached arms do not see.
+
+```sh
+make firecracker-fetch
+mkdir -p .work/tmp
+agent-admit --class bench --name fc-density --memory-max 12G -- \
+  env TMPDIR="$PWD/.work/tmp" LAPUTA_FC_DENSITY_OUT="$PWD/.work/tmp/density.jsonl" LAPUTA_FC_DENSITY_ROUNDS=7 \
+  make test-firecracker-density
+jaq -s -c -f tests/system/firecracker-density-summary.jq .work/tmp/density.jsonl
+```
+
+`LAPUTA_FC_GUEST_MIB` (default 160) sets the guest RAM; run `agent-admit` again on exit 75 until the leaf is granted. The
+Asterinas pair is `infra/asterinas/run-test-vm.sh FIRECRACKER CONFIG CONSOLE FCLOG "" 300` over a copy of the bundle's
+root image, once per binary.
 
 `make test-components-integration` runs `make test` and the canonical Ghostty
 profile. The profile needs the infrastructure described in [QEMU](QEMU.md)
