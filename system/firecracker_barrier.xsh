@@ -13,9 +13,9 @@
 ##! takes the lock exclusive without waiting, so a busy entry is skipped.
 ##! Firecracker maps the memory file privately and an unlinked file stays valid,
 ##! so removing an entry that a run has already opened harms nothing; the lock
-##! only keeps pruning away from entries that are still starting. A builder's
-##! staging directory has a lock of its own, held while it exists, which is how a
-##! crashed builder's leftovers are told from a live one's. A missing path is
+##! only keeps pruning away from entries that are still starting. A prune removes
+##! staging directories older than an hour, far past the test timeout, which is
+##! how a crashed builder's leftovers are told from a live one's. A missing path is
 ##! never an error: another process removed it, which is a miss or a no-op.
 ##!
 ##! The module is a Laputa test-harness helper. It starts no process, runs no
