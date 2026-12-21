@@ -1,0 +1,5 @@
+{
+  "format": "laputa-generation-overlay-1",
+  "profile": "qemu-developer",
+  "replacements": ["etc/inittab", "usr/bin/sh"]
+}

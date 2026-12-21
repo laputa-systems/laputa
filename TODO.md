@@ -125,8 +125,8 @@ and its remaining limits.
 ### LAP-83 · P3 · Self-hosting build copies the seed's musl rustflags and XSH features
 
 - **Area:** Build
-- **Where:** `guest/self-hosting-build.xsh:24-28` (`CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS`, `--features`), `seed/xsh_seed.xsh` (`xsh_seed_musl_rustflags`, `xsh_seed_features`)
-- **Problem:** The Makefile now reads the host XSH features and static-musl rustflags from `seed/xsh_seed.xsh`, and host-mirror refuses a mirror toolchain other than XSH_ROOT's. The guest self-hosting build still writes its own copy of the `__isoc23_*` aliases (in `-Wl,` form for its clang linker driver) and its own feature list, so a seed flag change does not reach the self-hosting proof.
+- **Where:** `guest/self-hosting-build.xsh:24-28` and `guest/qemu-developer-proof.xsh` (`STATIC_MUSL`, `FEATURES`), each with its own `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS`, `--features` and `__isoc23_*` aliases; `seed/xsh_seed.xsh` (`xsh_seed_musl_rustflags`, `xsh_seed_features`)
+- **Problem:** The Makefile now reads the host XSH features and static-musl rustflags from `seed/xsh_seed.xsh`, and host-mirror refuses a mirror toolchain other than XSH_ROOT's. The guest self-hosting build still writes its own copy of the `__isoc23_*` aliases (in `-Wl,` form for its clang linker driver) and its own feature list, so a seed flag change does not reach the self-hosting proof. The Developer drill's `STATIC_MUSL` is a third copy of the aliases, with `xsht/native-tests` in its feature list.
 - **Recommendation:** Derive the self-hosting flags from the seed module's alias list and state the intentional feature difference (no ssh) where the self-hosting proof is defined; rerun the self-hosting proof.
 - **Fix with:** single-source-of-truth
 - **Effort:** S
@@ -327,6 +327,23 @@ and its remaining limits.
 - **Where:** xinit/tests/fixtures/dhcp_vm_host.xsh (`SCENARIO=pause|wall`); the clock guest's import of `tests.support.dhcp_scenario`
 - **Problem:** The clock guest imports `tests.support.dhcp_scenario`, which needs the `test` module that exists only under `xsht`. The staged initramfs runs plain `xsh`, so `pause` and `wall` fail on master with the pinned core and with the core at the revision `docs/QEMU.md` cites. Only `nic` runs. laputa #86 moved the host side to `vm.xsh`, and its QMP `stop` and `cont` calls are proven by `set_link`, not on a real guest.
 - **Recommendation:** Move what the clock guest needs out of the `test`-dependent support module (or stage the module it needs), then run `pause` and `wall` inside an admitted bench leaf.
+- **Effort:** S
+
+### LAP-145 · P3 · The Developer guest's DHCP lease sometimes never binds on a run that follows another VM run
+
+- **Area:** Networking · VM drills
+- **Where:** `guest/qemu-developer-proof.xsh` (`wait_for_lease` polls `/run/dhcpc/eth0.status` for `bound` for 90 s); `tests/integration/developer_guest.xsh`
+- **Problem:** Two of about two dozen Developer drill boots ended with `LAPUTA_DEVELOPER_FAILED dhcp lease never bound`, both on a run launched right after another VM run (sh1-vm11 after a killed sh1-vm10, sh1-vm20 after sh1-vm19). The console shows `8021q: adding VLAN 0 to HW filter on device eth0` and then nothing until the 90 s deadline. The next run of the same generation bound at once. The guest uses QEMU user-mode networking inside a 4 to 6 GiB bench leaf on a busy host (load 14 to 20). Not root-caused: the failure could be a lost first DISCOVER (slirp is not yet answering), a dhcpc retry schedule that is longer than the window, or a host stall.
+- **Recommendation:** Capture the dhcpc state and a packet trace on failure (guest side status file plus the client's log) and reproduce by booting the same generation back to back in a loop. Then decide between a client retry fix and a documented slirp readiness delay in the driver.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### LAP-146 · P3 · Profile builds are never pruned and each keeps a rootfs.ext4 beside its disk.img
+
+- **Area:** Build · disk use
+- **Where:** `system/container_build.xsh` (generation outputs, `rootfs.ext4`), `target/laputa/<profile>/builds/`
+- **Problem:** Every profile build adds a content-addressed directory under `builds/` holding a `disk.img` and a `rootfs.ext4` of about 1.9 GiB each, and nothing removes the directories the `current` link has left. A day of Developer-profile iteration left 14 builds, 52.8 GiB, in one worktree and pushed the host's `/` to 13.8 GiB free. `rootfs.ext4` is a documented output (the installer payload and the QEMU docs name it), so the build cannot simply drop it.
+- **Recommendation:** Prune every `builds/` entry that `current` does not point to, after the new link is in place, behind a `--keep N` option with a default of 1 for worktree builds. Separately decide whether drills that boot `disk.img` need `rootfs.ext4` at all, and build it only for the installer path.
 - **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer

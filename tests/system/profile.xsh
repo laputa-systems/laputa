@@ -174,6 +174,24 @@ test test_forbidden_soname_entries_match_versioned_sonames [fs, error] {
   }
 }
 
+test test_qemu_developer_profile_carries_the_xsh_build_closure_and_no_interpreters [fs, error] {
+  let value = profile.load_system_profile("qemu-developer", profiles_root())?
+  assert value.development
+  for name in ["build-essential-native", "rust-nightly", "git", "epsh", "gzip", "jaq", "buildlib", "laputa-net", "ca-certificates"] {
+    assert name in value.package_roots, name
+  }
+
+  for name in ["python", "uv", "nodejs", "lean", "zig"] {
+    assert name in value.forbidden_packages, name
+    assert ! (name in value.package_roots), name
+  }
+
+  assert profile.forbidden_runtime_packages(value, ["baselayout", "git", "rust-nightly"]) == []
+  assert profile.forbidden_runtime_packages(value, ["baselayout", "python", "git"]) == ["python"]
+  assert value.proof.cmdline_flag.starts_with("LAPUTA_DEVELOPER_")
+  assert value.proof.success_marker == "LAPUTA_DEVELOPER_OK"
+}
+
 test test_qemu_maintained_profile_is_not_a_development_image [fs, error] {
   let value = profile.load_system_profile("qemu-maintained", profiles_root())?
   assert ! value.development

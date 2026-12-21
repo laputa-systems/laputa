@@ -55,6 +55,18 @@ LAP-130 to P1, and both stay with the installer and boot-media lanes. The
 2026-12-17 stabilization direction stands, and this is system scope, not
 desktop scope.
 
+**SH1 first slice, 2026-12-21: the Developer guest builds XSH.** The `qemu-developer`
+profile adds `git`, `jaq`, `buildlib` and the `nightly-2026-11-09` `rust-nightly`
+toolchain to the compiler closure, each pinned by immutable release and digest, with no
+interpreter. `tests/integration/developer_guest.xsh` boots it through Buildlib's `vm.xsh`; the
+guest clones XSH `50bcdcc5` over HTTPS, builds `xsh` and `xsht` with installed tools only (1,067 s,
+`--jobs 1`, 5.5 GiB guest, 458 MiB lowest `MemAvailable`), and `xsht test core/tests/test-uu-sort-`
+passes 179 of 186 before two test oracles are added and 186 of 186 after: a `gzip` package built from pinned GNU 1.15 source (two `--compress-program` tests) and a POSIX `/bin/sh` with `ulimit` (five fd-limit tests; the guest's `sh` was the disabled `xshi` stub). The shell is the owned `epsh`, built from source at the ish#111 merge commit with its locked crates (an ish release with `epsh` assets is the owner's to dispatch, so the recipe will move to that asset then). The stable `cargo` cannot build XSH, so the profile installs the
+nightly instead. The full suite does not pass (at least 264 failures, then an `xsht` abort after 350 s)
+for the same missing oracles plus `perl`, `dnsmasq` and the util-linux references (the oracle table is in SELF-HOSTING). The open slice work
+is the remaining oracles (the owner decides between packaging and the CI image) and the aarch64 recipes' native proof; `epsh` builds natively with the x86_64 nightly only. Commands and measurements are in
+[self-hosting](SELF-HOSTING.md#build-and-test-xsh-in-the-developer-guest).
+
 **Owner steering, 2026-12-21 (P1): Firecracker restore density.** Restoring 4, 8, 16 and 32
 guests at once from one barrier snapshot finishes the trust-journal preparation phase in about
 75 to 90 ms per guest against 700 to 970 ms cold, with 290 MiB of Pss for 32 against 5087 MiB; the

@@ -21,6 +21,20 @@ test test_seed_arch_names_each_tool_target [error] {
   }
 }
 
+test test_locked_xsh_commit_reads_the_pin_from_the_inputs_lock [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "locked xsh")?
+  let commit = "0123456789abcdef0123456789abcdef01234567"
+  fp"{root}/infra/asterinas".mkdir(true)
+  fp"{root}/infra/asterinas/inputs.lock".write(f"# pins\nXSH_REPOSITORY=https://example.test/xsh.git\nXSH_COMMIT={commit}\n")
+  assert xsh_seed.locked_xsh_commit(root)? == commit
+
+  fp"{root}/infra/asterinas/inputs.lock".write("XSH_COMMIT=abc\n")
+  assert xsh_seed.locked_xsh_commit(root) is Err(_)
+
+  let repository = xsh_seed.locked_xsh_commit(path.absolute(p".")?)?
+  assert repository.byte_len() == 40
+}
+
 test test_seed_build_is_an_offline_static_release_build_in_xsh_test [error] {
   let value = xsh_seed.xsh_seed_arch("aarch64")?
   let argv = xsh_seed.xsh_seed_cargo_build_argv(p"docker", "xsh-test:0123456789abcdef", p"/work/laputa", p"/work/xsh", value, 4, false)?

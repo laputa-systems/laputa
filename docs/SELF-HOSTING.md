@@ -193,6 +193,52 @@ The rebuilt `baselayout` artifact key is `5b68612a6560f600bd493fddffbf1e0acb0801
 
 The recorded combined `self_hosting_successor.sh ... installed-tools` run exits zero. A is generation `906009468ffe783b2078aacfe5f1002e7294a15ac57712e50a2d09766229a8a5`; B is `9c6c2e501c9763fa8636699ba68e25d440a18914bcbded9f8f4128d00959230d`. Two deliberate B failures restore A. B then passes the actual receipt, runner, package-key, metadata, and C/Rust/XSH behavior checks and confirms at boot serial 3. Operator rollback confirms A at serial 4. A's four bundle hashes and the complete mutable build-volume hash remain equal before and after the sequence. The focused activation, launcher, QEMU, and self-hosting native checks pass 65 tests; the host-lock regression also passes.
 
+## Build and test XSH in the Developer guest
+
+The `qemu-developer` profile boots a guest that clones XSH, builds it and runs `xsht` with no host-prepared tool roots, bind mounts or saved compiler images. Its closure is the compiler closure plus the owned releases below; no Python, Node, Lean or Zig is installed.
+
+| Package | Pin |
+| --- | --- |
+| `git` 2.56.0 | `laputa-systems/git-build` `release-ce37e7876c0f365862c09b57805363e41acd6560`, sha256 per architecture in `packages/git/PKGBUILD.xsh` |
+| `jaq` 3.2.0 | `laputa-systems/jaq` `release-477b0407d558e61531336f9ac5040d200cf5d728`, sha256 per architecture in `packages/jaq/PKGBUILD.xsh` |
+| `buildlib` 0.16.1 | the Buildlib release `ci/vm-module.lock` pins (`release-6fb3e464401f481d7608989a4c22adf1566e0f5d`), `buildlib-xsh.zip` sha256 `ebcbcab8e8da51941cb871c09fc5c68042057d9e7c8be1b6d3022e44d4e9477c` |
+| `epsh` 0.0.9 | built from source at `joshuarli/ish` `b8e76110fe3a076bdf8108b04e36c48454badd65` (the merge of ish#111), the source archive and the `Cargo.lock` crate set pinned by sha256 in `packages/epsh/PKGBUILD.xsh`; crates resolve from the stuff mirror and the build uses `rust-nightly` because the crate needs unstable library features. Linked as `/usr/bin/sh` by the profile overlay. 21 s to build |
+| `gzip` 1.15 | GNU release `https://ftp.gnu.org/gnu/gzip/gzip-1.15.tar.xz`, sha256 `9aa0cc78...ff48` (`packages/gzip/PKGBUILD.xsh`), built with the packaged `cc` and `sh`/`make` from the tarball's own `configure`, linked statically against musl; no interpreter. 1.15's `gunzip` and `zcat` are shell scripts, so only `/usr/bin/gzip` is installed (`gzip -d`, `gzip -dc`) |
+| `rust-nightly` 1.102.0 | the `nightly-2026-11-09` distribution XSH's `rust-toolchain.toml` pins: `cargo`, `rustc` and `rust-std` archives, sha256 per architecture in `packages/rust-nightly/PKGBUILD.xsh`, installed under `/usr/lib/rust-nightly` |
+
+The stable `cargo` package cannot build XSH: `xsh-allocator` needs `feature(thread_local)` and the XSH sources use library features (`drop_guard`, `trim_prefix_suffix`) that no stable release has. `rust-nightly` is the only toolchain in the profile.
+
+Build the generation and run the drill from the repository root. The driver boots the guest through Buildlib's `vm.xsh`, attaches a 24 GiB ext4 work disk that persists between runs (`--fresh` recreates it), and reads the `LAPUTA_DEVELOPER_*` markers from the console:
+
+```sh
+xsh laputa.xsh -- build qemu-developer --jobs 4
+xsh tests/integration/developer_guest.xsh -- --memory 5500M --jobs 1
+xsh tests/integration/developer_guest.xsh -- --memory 5500M --jobs 4 --tests ALL --minutes 100
+```
+
+The drill runs the XSH commit `infra/asterinas/inputs.lock` pins (`XSH_COMMIT`) unless `--xsh-rev SHA` names another. A 5.5 GiB guest needs `--jobs 1` for a build from an empty target directory: with `--jobs 2` the kernel OOM-killed the `xsh` library's `rustc` (4.6 GiB resident) when the flags changed and everything rebuilt.
+
+The guest waits for its DHCP lease, mounts the work disk, fetches the pinned XSH commit with the packaged `git` over HTTPS, builds `xsh` and `xsht` with the `verification` profile and the seed link flags, and runs `xsht test`. The linker is the packaged LLVM `lld`. The static-musl aliases `__isoc23_sscanf` and `__isoc23_strtol` need `-Wl,-u,sscanf -Wl,-u,strtol` there. The guest's LLD 23.1.5 reports `symbol not found: sscanf` when `libc.a` holds the only definition and a `--defsym` right-hand side is the only reference; `-C link-self-contained=no` (so that rust-std's bundled `libc.a` is not in play) fails the same way, which was tried in the guest. LLD 23.1.7 on the host links with the `--defsym`s alone, so the workaround can go once the packaged LLVM moves past 23.1.5; the seed proof's `mold` never needed it. The three copies of the aliases are tracked in LAP-83.
+
+Qualified on 2026-12-21 on Linux x86_64 with KVM, XSH `50bcdcc51ee65cb8fbb4c5edc61b4c97367a336a` (the commit `infra/asterinas/inputs.lock` pins), Linux 7.2.15 in the guest, four vCPUs:
+
+- **Clone and build.** The packaged `git` fetches the commit in about 3.5 seconds and `cargo build` produces `xsh` and `xsht` from an empty target directory in 1,067 seconds with `--jobs 1` in a 5.5 GiB guest. The lowest `MemAvailable` was 458 MiB. The `xsh` library crate alone holds about 4.8 GiB of anonymous memory in `rustc`; with `--jobs 2` the guest peaks near 5.6 GiB. Guests of 3 and 4 GiB thrash without finishing, and a 5 GiB guest with `--jobs 2` is OOM-killed. The 12 GiB build reservation above is therefore generous: a 5.5 GiB guest in a 6 GiB leaf builds XSH with `--jobs 1`. A repeat build in the same work disk is a no-op (0.3 seconds).
+- **Quick gate, `core/tests/test-uu-sort-`.** Without the two oracles below, 186 tests: 179 pass and 7 fail. With both built from the committed tree, **186 of 186 pass** in 28.1 seconds of test time (57 seconds for the whole boot, `--jobs 2`, 5.5 GiB guest in a 6 GiB leaf, host cgroup peak 5.95 GB including page cache; the build step was a no-op against the persisted work disk). The oracles:
+  - five fd-limit tests run `/bin/sh -c 'ulimit -Sn 27 && ...'`. The `xsh` package's `/usr/bin/sh` is a link to `xshi`, which prints `xshi: disabled`, so the tests need a POSIX `sh` with `ulimit`. The owned producer is `epsh` (joshuarli/ish `crates/epsh`), whose `ulimit -S/-H/-n` already has the needed semantics (`crates/epsh/tests/ulimit_exec.rs`, [ish#111](https://github.com/joshuarli/ish/pull/111)). ish's releases carry only `ish`, and a new release is the owner's to dispatch because it moves the owner's login shell, so Laputa builds `epsh` from source at the pinned commit instead. Moving the pin to an `epsh-<target>-static` release asset later changes only the recipe.
+  - two compression tests (`test_uu_sort_compress`, `test_uu_sort_compress_merge`) run `sort --compress-program gzip`; the `gzip` package above supplies it.
+
+- **Full suite, `--tests ALL --jobs 4`.** It does not pass and did not finish: after 350 seconds `xsht` aborted with `native test thread remains running after 6s of cancellation; process shutdown is required`. At least 264 tests had failed by then (the drill prints the first 400 non-passing lines), most of them for the same reason as the quick gate's. The failing groups are the `awk` matrix, the GNU-compat logs, `getent`, `ifup`/`ifdown`, and the `dev/`, `showcase/` and `bench/codemode` scripts, which need the POSIX `sh`, `gzip`, `perl`, `dnsmasq` and util-linux reference executables XSH's own test image supplies; many network and namespace tests skip. A green full suite needs the remaining oracles first; the quick gate is the meaningful acceptance bar until then.
+
+The oracles the full suite still lacks, by tests that skip or fail without them (counted from the test sources at the pinned commit; the util-linux figures are an upper bound because they count tests in a file that touch a reference executable):
+
+| Oracle | Groups | Tests |
+| --- | --- | --- |
+| `perl` (loopback HTTP fixture, FIFO fixtures, GNU log scripts) | `test-curl` 29 of 40, `test-wget` 18 of 21, `stdlib/net_redirects` 6 of 6, `stdlib/fs_prims` 2 of 50, `test-gnu-env` 1, `test-gnu-rm` 1, `test-gnu-sort` 1 | about 58 |
+| `dnsmasq` and `tcpdump` (also real root) | `test-dhcp-reference` | 1 |
+| util-linux reference executables (`namei`, `mountpoint`, `lsipc`, `lsmem`, `lslocks`) | `test-namei` 25, `test-mountpoint` 26, `test-lsipc` 42, `test-lsmem` 25, `test-lslocks` 14, `test-storage` 4, `util-linux-io-boundaries` 6, `-contexts` 6, `-support` 6, `-storage-regressions` 1, `-race-boundaries` 1 | up to 156 |
+
+XSH's own CI image supplies all three (`Dockerfile.test`: Alpine `perl` and `dnsmasq`, with util-linux 2.42.4 and tcpdump built into the image). They are test oracles, not build tools, so the profile adds none of them; the choice between packaging them and marking these groups as needing the CI image is open.
+
 ## Run the guest replay fixtures
 
 ```sh
