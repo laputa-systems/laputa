@@ -193,6 +193,38 @@ The rebuilt `baselayout` artifact key is `5b68612a6560f600bd493fddffbf1e0acb0801
 
 The recorded combined `self_hosting_successor.sh ... installed-tools` run exits zero. A is generation `906009468ffe783b2078aacfe5f1002e7294a15ac57712e50a2d09766229a8a5`; B is `9c6c2e501c9763fa8636699ba68e25d440a18914bcbded9f8f4128d00959230d`. Two deliberate B failures restore A. B then passes the actual receipt, runner, package-key, metadata, and C/Rust/XSH behavior checks and confirms at boot serial 3. Operator rollback confirms A at serial 4. A's four bundle hashes and the complete mutable build-volume hash remain equal before and after the sequence. The focused activation, launcher, QEMU, and self-hosting native checks pass 65 tests; the host-lock regression also passes.
 
+## Build and test XSH in the Developer guest
+
+The `qemu-developer` profile boots a guest that clones XSH, builds it and runs `xsht` with no host-prepared tool roots, bind mounts or saved compiler images. Its closure is the compiler closure plus the owned releases below; no Python, Node, Lean or Zig is installed.
+
+| Package | Pin |
+| --- | --- |
+| `git` 2.56.0 | `laputa-systems/git-build` `release-ce37e7876c0f365862c09b57805363e41acd6560`, sha256 per architecture in `packages/git/PKGBUILD.xsh` |
+| `jaq` 3.2.0 | `laputa-systems/jaq` `release-477b0407d558e61531336f9ac5040d200cf5d728`, sha256 per architecture in `packages/jaq/PKGBUILD.xsh` |
+| `buildlib` 0.16.1 | the Buildlib release `ci/vm-module.lock` pins (`release-6fb3e464401f481d7608989a4c22adf1566e0f5d`), `buildlib-xsh.zip` sha256 `ebcbcab8e8da51941cb871c09fc5c68042057d9e7c8be1b6d3022e44d4e9477c` |
+| `rust-nightly` 1.102.0 | the `nightly-2026-11-09` distribution XSH's `rust-toolchain.toml` pins: `cargo`, `rustc` and `rust-std` archives, sha256 per architecture in `packages/rust-nightly/PKGBUILD.xsh`, installed under `/usr/lib/rust-nightly` |
+
+The stable `cargo` package cannot build XSH: `xsh-allocator` needs `feature(thread_local)` and the XSH sources use library features (`drop_guard`, `trim_prefix_suffix`) that no stable release has. `rust-nightly` is the only toolchain in the profile.
+
+Build the generation and run the drill from the repository root. The driver boots the guest through Buildlib's `vm.xsh`, attaches a 24 GiB ext4 work disk that persists between runs (`--fresh` recreates it), and reads the `LAPUTA_DEVELOPER_*` markers from the console:
+
+```sh
+xsh laputa.xsh -- build qemu-developer --jobs 4
+xsh tests/integration/developer_guest.xsh -- XSH_SHA --memory 5500M --jobs 2
+xsh tests/integration/developer_guest.xsh -- XSH_SHA --memory 5500M --jobs 4 --tests ALL --minutes 100
+```
+
+The guest waits for its DHCP lease, mounts the work disk, fetches the pinned XSH commit with the packaged `git` over HTTPS, builds `xsh` and `xsht` with the `verification` profile and the seed link flags, and runs `xsht test`. The linker is the packaged LLVM `lld`. The static-musl aliases `__isoc23_sscanf` and `__isoc23_strtol` need `-Wl,-u,sscanf -Wl,-u,strtol` there, because `lld` does not pull the `libc.a` members that a `--defsym` right-hand side names; the seed proof's `mold` does.
+
+Qualified on 2026-12-21 on Linux x86_64 with KVM, XSH `50bcdcc51ee65cb8fbb4c5edc61b4c97367a336a` (the commit `infra/asterinas/inputs.lock` pins),, Linux 7.2.15 in the guest, four vCPUs:
+
+- **Clone and build.** The packaged `git` fetches the commit in about 3.5 seconds and `cargo build` produces `xsh` and `xsht` from an empty target directory in 1,067 seconds with `--jobs 1` in a 5.5 GiB guest. The lowest `MemAvailable` was 458 MiB. The `xsh` library crate alone holds about 4.8 GiB of anonymous memory in `rustc`; with `--jobs 2` the guest peaks near 5.6 GiB. Guests of 3 and 4 GiB thrash without finishing, and a 5 GiB guest with `--jobs 2` is OOM-killed. The 12 GiB build reservation above is therefore generous: a 5.5 GiB guest in a 6 GiB leaf builds XSH with `--jobs 1`. A repeat build in the same work disk is a no-op (0.3 seconds).
+- **Quick gate, `core/tests/test-uu-sort-`.** 186 tests: 179 pass and 7 fail, in under a minute with `--jobs 2`. The seven failures are two missing test oracles, not build defects:
+  - five fd-limit tests run `/bin/sh -c 'ulimit -Sn 27 && ...'`. The guest's `/usr/bin/sh` is the `xsh` package's link to `xshi`, which prints `xshi: disabled — build with the laputa-asterinas feature`. The tests need a POSIX `sh` with `ulimit`, which no Laputa package provides.
+  - two compression tests (`test_uu_sort_compress`, `test_uu_sort_compress_merge`) run `sort --compress-program gzip` and need a `gzip` executable, which no Laputa package provides.
+
+The drill reports `LAPUTA_DEVELOPER_FAILED` for these seven failures rather than hiding them. XSH's own CI image supplies both oracles through Alpine's `bash` and `gzip`. Closing them needs an owned POSIX shell and gzip, or XSH skipping the tests where the oracle is absent; neither is a build tool, and the profile adds no interpreter for them.
+
 ## Run the guest replay fixtures
 
 ```sh

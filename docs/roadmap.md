@@ -55,6 +55,19 @@ LAP-130 to P1, and both stay with the installer and boot-media lanes. The
 2026-12-17 stabilization direction stands, and this is system scope, not
 desktop scope.
 
+**SH1 first slice, 2026-12-21: the Developer guest builds XSH.** The `qemu-developer`
+profile adds `git`, `jaq`, `buildlib` and the `nightly-2026-11-09` `rust-nightly`
+toolchain to the compiler closure, each pinned by immutable release and digest, with no
+interpreter. `tests/integration/developer_guest.xsh` boots it through Buildlib's `vm.xsh`; the
+guest clones XSH `50bcdcc5` over HTTPS, builds `xsh` and `xsht` with installed tools only (1,067 s,
+`--jobs 1`, 5.5 GiB guest, 458 MiB lowest `MemAvailable`), and `xsht test core/tests/test-uu-sort-`
+passes 179 of 186. The seven failures need a POSIX `/bin/sh` with `ulimit` (five fd-limit
+tests; the guest's `sh` is the disabled `xshi` stub) and a `gzip` executable (two
+`--compress-program` tests). The stable `cargo` cannot build XSH, so the profile installs the
+nightly instead. The open slice work is those two test oracles, the full-suite result and the
+aarch64 recipes' native proof. Commands and measurements are in
+[self-hosting](SELF-HOSTING.md#build-and-test-xsh-in-the-developer-guest).
+
 **Owner steering, 2026-12-21 (P1): Firecracker restore density.** Restoring 4, 8, 16 and 32
 guests at once from one barrier snapshot finishes the trust-journal preparation phase in about
 75 to 90 ms per guest against 700 to 970 ms cold, with 290 MiB of Pss for 32 against 5087 MiB; the
