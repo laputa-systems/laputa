@@ -41,6 +41,17 @@ have landed. Two lanes follow, and they meet at the installer proof:
   the two-disk scenario of `make installer-qemu-test` checks them. LAP-140
   moves the proof's QMP query into buildlib's `vm.xsh`.
 
+**Owner direction, 2026-12-21: Laputa self-hosting fleet OS, tier 1.** The
+[fleet campaign](https://github.com/laputa-systems/stuff/blob/main/docs/roadmap.md#campaign-laputa-self-hosting-fleet-os-approved-2026-12-21-tier-1)
+makes Laputa the system the fleet is developed in: Server and Developer
+profiles composed from the canonical generation, SH1 (XSH built and tested
+inside Laputa) next, and a Laputa Server image on Google Cloud later. It
+extends the Maintained VM tracks rather than starting new ones. Here it adds
+LAP-143, the IPv6 lane under R2, which starts now. It raises LAP-128 and
+LAP-130 to P1, and both stay with the installer and boot-media lanes. The
+2026-12-17 stabilization direction stands, and this is system scope, not
+desktop scope.
+
 LAP-139 measures boot phases and can land at any point. Headless compositor
 and Wayland conformance tests stay in Tinyland; Laputa adds no second headless
 harness. Proofs need a world rebuild first: on 2026-12-19, 36
@@ -73,6 +84,7 @@ is bounded in [the font contract](FONT-STACK.md).
 | LAP-111 | Owned desktop | mdevd-rs upstream, then `packages/mdevd-rs/` | Coldplug regression and real-kernel proof upstream | `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus` with the repaired mdevd-rs pin. |
 | LAP-92 / LAP-51 C | Owned desktop | zlib-rs fork; `qualification/zlib-rs/`, `packages/zlib-rs/` | Fix four candidate defects and missing ABI before promotion | `xsh qualification/zlib-rs/run.xsh -- x86_64` and aarch64 when available. |
 | LAP-51 D | Owned desktop | Play upstream; shared provider recipes | Qualified shared font baseline | Differential and final-pixel gates in [native census](NATIVE-CENSUS.md#replacement-gates); exact command not yet defined. |
+| LAP-143 | Maintained VM (R2) | `packages/laputa-net/`, `packages/tailscale/`, `system/`, `tests/` | none | An IPv6-only QEMU guest on Linux x86_64/KVM passes the Boxes Alpine image's Google Cloud network checks, reported separately for IPv4 and IPv6; the exact command is not yet defined. |
 | R6, R1–R5, R7, R10 | Maintained VM | `system/`, `installer/`, `xinit/`, `pm/`, `tests/` | See track dependencies below | `python3 tests/integration/g2_lifecycle.py --xsh PATH/TO/xsh --bundle target/laputa/qemu-maintained/current`; see [QEMU](QEMU.md) for prerequisites and coverage. |
 
 ## Campaign: Owned desktop
@@ -554,7 +566,7 @@ expired owned addresses/routes and reconcile state after VM pause/resume. Start
 with one supported virtual Ethernet path. Add explicit IPv6 policy and tests for
 SLAAC/router advertisements and resolver information before claiming dual-stack
 support; add DHCPv6 only where the selected profile requires it. Wi-Fi remains
-excluded and IPv6 is not an entry fee for the first IPv4 remote-management slice.
+excluded and IPv6 is not an entry fee for the first IPv4 remote-management slice. The self-hosting fleet OS campaign needs IPv6 on Google Cloud: LAP-143 owns that lane.
 
 Give resolver configuration one owner, atomic updates, and per-interface state.
 Define how DHCP, static settings, and Tailscale coexist, including the supported
