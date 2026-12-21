@@ -14,6 +14,7 @@
 
 const FIRECRACKER_BINARY = ".out/asterinas-firecracker/bin/firecracker"
 const API_SOCKET_NAME = "firecracker.sock"
+const PLACEHOLDER_NAME = "placeholder.raw"
 
 ## The direct-kernel guest inputs and explicit resource bounds for one boot.
 export type FirecrackerGuest = {
@@ -24,6 +25,19 @@ export type FirecrackerGuest = {
   run_dir: Path,
   vcpu_count: Int,
   memory_mib: Int,
+}
+
+## A guest booted to a readiness barrier. Its one drive is a placeholder that
+## the launcher creates in `run_dir` and names by a path relative to it, so the
+## snapshot does not record any directory of the run that made it.
+export type FirecrackerBarrierGuest = {
+  kernel: Path,
+  initramfs: Path,
+  boot_args: Str,
+  run_dir: Path,
+  vcpu_count: Int,
+  memory_mib: Int,
+  drive_mib: Int,
 }
 
 ## The spawned Firecracker process and its per-run console and diagnostics.
@@ -279,7 +293,7 @@ proc boot(guest: FirecrackerGuest, interactive: Bool) [fs, process, env, net, io
   let initramfs = guest.initramfs.resolve()?
   let disk = guest.disk.resolve()?
   let session = spawn_vmm(guest.run_dir, interactive)?
-  let configured = configure_and_start(session.api, guest, kernel, initramfs, disk)
+  let configured = start_vm(session.api, kernel, initramfs, guest.boot_args, guest.vcpu_count, guest.memory_mib, disk.display())
   match configured {
     Ok(_) => Ok(session),
     Err(problem) => {
@@ -292,17 +306,21 @@ proc boot(guest: FirecrackerGuest, interactive: Bool) [fs, process, env, net, io
   }
 }
 
-proc configure_and_start(endpoint: Path, guest: FirecrackerGuest, kernel: Path, initramfs: Path, disk: Path) [net, process, time, error] {
-  let machine = json.encode({vcpu_count: guest.vcpu_count, mem_size_mib: guest.memory_mib})?
+proc create_placeholder(path_value: Path, size: Int) [fs, error] {
+  bytes.resize(path_value, size, create: true, exclusive: true)?
+}
+
+proc start_vm(endpoint: Path, kernel: Path, initramfs: Path, boot_args: Str, vcpu_count: Int, memory_mib: Int, drive: Str) [net, process, time, error] {
+  let machine = json.encode({vcpu_count: vcpu_count, mem_size_mib: memory_mib})?
   api_request(endpoint, "PUT", "/boot-source", json.encode({
     kernel_image_path: kernel.display(),
     initrd_path: initramfs.display(),
-    boot_args: guest.boot_args,
+    boot_args: boot_args,
   })?)
   api_request(endpoint, "PUT", "/machine-config", machine)
   api_request(endpoint, "PUT", "/drives/store", json.encode({
     drive_id: "store",
-    path_on_host: disk.display(),
+    path_on_host: drive,
     is_root_device: false,
     is_read_only: false,
   })?)
@@ -318,6 +336,39 @@ export proc firecracker_launch(guest: FirecrackerGuest) [fs, process, env, net, 
 ## readiness barrier. The caller ends it with firecracker_stop.
 export proc firecracker_launch_interactive(guest: FirecrackerGuest) [fs, process, env, net, io, time, error] -> Result[FirecrackerSession, Error] {
   boot(guest, true)
+}
+
+## Boot a guest to its readiness barrier over a sparse placeholder drive of
+## `drive_mib`, with the serial input open as for firecracker_launch_interactive.
+## The caller snapshots it and ends it with firecracker_stop.
+export proc firecracker_launch_barrier(guest: FirecrackerBarrierGuest) [fs, process, env, net, io, time, error] -> Result[FirecrackerSession, Error] {
+  guard guest.vcpu_count >= 1 and guest.memory_mib >= 64 and guest.drive_mib >= 1 else {
+    return Err(FirecrackerError.Failed(f"Firecracker needs explicit vCPU, memory and drive bounds, found vcpu_count={guest.vcpu_count} memory_mib={guest.memory_mib} drive_mib={guest.drive_mib}"))
+  }
+  guard guest.kernel.exists() and guest.initramfs.exists() else {
+    return Err(FirecrackerError.Failed("Firecracker guest needs an existing kernel and initramfs"))
+  }
+  let kernel = guest.kernel.resolve()?
+  let initramfs = guest.initramfs.resolve()?
+  let session = spawn_vmm(guest.run_dir, true)?
+  let started = barrier_start(session, guest, kernel, initramfs)
+  match started {
+    Ok(_) => Ok(session),
+    Err(problem) => {
+      firecracker_stop(session)
+      Err(problem)
+    },
+  }
+}
+
+proc barrier_start(session: FirecrackerSession, guest: FirecrackerBarrierGuest, kernel: Path, initramfs: Path) [fs, net, process, time, error] {
+  create_placeholder(fp"{session.process.run_dir}/{PLACEHOLDER_NAME}", guest.drive_mib * 1048576)?
+  start_vm(session.api, kernel, initramfs, guest.boot_args, guest.vcpu_count, guest.memory_mib, PLACEHOLDER_NAME)
+}
+
+## The SHA-256 of the pinned Firecracker binary a launch would run.
+export proc firecracker_binary_sha256() [fs, process, env, error] -> Result[Str, Error] {
+  hash.digest_file(firecracker_path()?, "sha256")?.hex()
 }
 
 ## Write one line to the guest's serial console.
@@ -364,10 +415,12 @@ export proc firecracker_snapshot(session: FirecrackerSession, state: Path, memor
   })?, 60000)
 }
 
-## Restore a snapshot into a fresh process, point its one block device at `disk`
-## before the guest runs, and resume it. The snapshot files are mapped
-## privately and never written. The disk must have the size of the one the
-## snapshot was taken with.
+## Restore a snapshot made by firecracker_launch_barrier into a fresh process,
+## point its one block device at `disk` before the guest runs, and resume it.
+## The snapshot files are mapped privately and never written, so they may be
+## read-only and shared by concurrent restores. The restore gives the snapshot's
+## placeholder drive a sparse file of `disk`'s size in `run_dir`; the guest never
+## sees it. The disk must have the size of the one the snapshot was taken with.
 export proc firecracker_restore(
   run_dir: Path,
   state: Path,
@@ -391,6 +444,7 @@ export proc firecracker_restore(
 }
 
 proc restore_into(session: FirecrackerSession, state: Path, memory: Path, disk: Path) [fs, net, process, time, error] -> Result[FirecrackerRestoreTimings, Error] {
+  create_placeholder(fp"{session.process.run_dir}/{PLACEHOLDER_NAME}", disk.metadata()?.size)?
   let load_at = time.monotonic()?
   api_request(session.api, "PUT", "/snapshot/load", json.encode({
     snapshot_path: path.absolute(state)?.display(),
