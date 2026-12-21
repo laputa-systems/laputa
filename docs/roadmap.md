@@ -64,8 +64,9 @@ guest clones XSH `50bcdcc5` over HTTPS, builds `xsh` and `xsht` with installed t
 passes 179 of 186. The seven failures need a POSIX `/bin/sh` with `ulimit` (five fd-limit
 tests; the guest's `sh` is the disabled `xshi` stub) and a `gzip` executable (two
 `--compress-program` tests). The stable `cargo` cannot build XSH, so the profile installs the
-nightly instead. The open slice work is those two test oracles, the full-suite result and the
-aarch64 recipes' native proof. Commands and measurements are in
+nightly instead. The full suite does not pass (at least 264 failures, then an `xsht` abort after 350 s)
+for the same missing oracles plus `perl`, `dnsmasq` and the util-linux references. The open slice work
+is those test oracles and the aarch64 recipes' native proof. Commands and measurements are in
 [self-hosting](SELF-HOSTING.md#build-and-test-xsh-in-the-developer-guest).
 
 **Owner steering, 2026-12-21 (P1): Firecracker restore density.** Restoring 4, 8, 16 and 32

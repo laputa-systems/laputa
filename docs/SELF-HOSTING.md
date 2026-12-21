@@ -223,7 +223,9 @@ Qualified on 2026-12-21 on Linux x86_64 with KVM, XSH `50bcdcc51ee65cb8fbb4c5edc
   - five fd-limit tests run `/bin/sh -c 'ulimit -Sn 27 && ...'`. The guest's `/usr/bin/sh` is the `xsh` package's link to `xshi`, which prints `xshi: disabled — build with the laputa-asterinas feature`. The tests need a POSIX `sh` with `ulimit`, which no Laputa package provides.
   - two compression tests (`test_uu_sort_compress`, `test_uu_sort_compress_merge`) run `sort --compress-program gzip` and need a `gzip` executable, which no Laputa package provides.
 
-The drill reports `LAPUTA_DEVELOPER_FAILED` for these seven failures rather than hiding them. XSH's own CI image supplies both oracles through Alpine's `bash` and `gzip`. Closing them needs an owned POSIX shell and gzip, or XSH skipping the tests where the oracle is absent; neither is a build tool, and the profile adds no interpreter for them.
+- **Full suite, `--tests ALL --jobs 4`.** It does not pass and did not finish: after 350 seconds `xsht` aborted with `native test thread remains running after 6s of cancellation; process shutdown is required`. At least 264 tests had failed by then (the drill prints the first 400 non-passing lines), most of them for the same reason as the quick gate's. The failing groups are the `awk` matrix, the GNU-compat logs, `getent`, `ifup`/`ifdown`, and the `dev/`, `showcase/` and `bench/codemode` scripts, which need the POSIX `sh`, `gzip`, `perl`, `dnsmasq` and util-linux reference executables XSH's own test image supplies; many network and namespace tests skip. A green full suite needs those oracles first; the quick gate is the meaningful acceptance bar until then.
+
+The drill reports `LAPUTA_DEVELOPER_FAILED` for these failures rather than hiding them. XSH's own CI image supplies both oracles through Alpine's `bash` and `gzip`. Closing them needs an owned POSIX shell and gzip, or XSH skipping the tests where the oracle is absent; neither is a build tool, and the profile adds no interpreter for them.
 
 ## Run the guest replay fixtures
 
