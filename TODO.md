@@ -27,10 +27,9 @@ and its remaining limits.
 - **Area:** Installer
 - **Where:** installer/setup-laputa.xsh (`installed_loader_bundle`); system/profile.xsh (the kernel package is not a root package); system/efi.xsh; packages/baselayout (`etc/fstab`)
 - **Problem:** The installer writes the kernel into `EFI/BOOT/BOOTX64.EFI` once. Nothing can replace it: the installed root holds no kernel image, the generation activation code runs only on the host for managed VM images, and the installed system neither mounts its ESP nor ships `system/efi.xsh`. A security fix in the kernel therefore needs a reinstall. The kernel is built without modules, so there is no module mismatch.
-- **Recommendation:** First decide how an installed disk receives and rolls back a generation; the ESP rewrite is one step of that. Then mount the ESP, and replace the loader by writing, syncing and renaming a new bundle that keeps the disk's own `root=PARTUUID=` words. An interrupted rewrite must leave a bootable loader. Prove it in a guest that activates a generation with another kernel and checks the booted release.
+- **Recommendation:** Decided by the owner on 2026-12-21: an installed disk receives and rolls back a generation through R5's generation activation, the same model as the managed VM images, with the ESP loader replaced by an atomic bundle rename. Mount the ESP, write and sync a new bundle that keeps the disk's own `root=PARTUUID=` words, and rename it over the old one, keeping the previous bundle for rollback. An interrupted rewrite must leave a bootable loader. Prove it in a guest that activates a generation with another kernel, checks the booted release, and rolls back.
 - **Fix with:** architect
 - **Effort:** L
-- **Blocked by:** owner: decision on the upgrade model for installed disks
 
 ### LAP-143 · P1 · Maintained and server profiles have no DHCPv6, so Laputa cannot run on an IPv6-only host
 
