@@ -52,27 +52,27 @@ set -- "$store"/*
 [ "$#" -eq 1 ] && [ -d "$1" ] || fail "expected one published entry, found $#"
 entry=$1
 key=${entry##*/}
-for leftover in "$store"/.stage-* "$store"/.trash-*; do
+for leftover in "$store"/.stage-*; do
   [ ! -e "$leftover" ] || fail "left behind: $leftover"
 done
 for name in state memory inputs.txt; do
   found=$(find "$entry/$name" -perm 444)
   [ -n "$found" ] || fail "$name is not mode 444"
 done
-for lease in "$store/.meta/$key/leases"/*; do
-  [ ! -e "$lease" ] || fail "a finished suite left its lease: $lease"
+for lock in "$store/.locks"/*; do
+  [ "$lock" = "$store/.locks/$key" ] || fail "left behind: $lock"
 done
 
 digest() {
   sha256sum "$entry/state" "$entry/memory" "$entry/inputs.txt"
 }
 before=$(digest)
-used_before=$(cat "$store/.meta/$key/used")
+used_before=$(stat -c %Y "$entry")
 sleep 1
 suite c || { tail -n 30 "$work/c.log" >&2; fail 'the third suite failed'; }
 after=$(digest)
 [ "$before" = "$after" ] || fail 'a suite changed the published snapshot'
-used_after=$(cat "$store/.meta/$key/used")
+used_after=$(stat -c %Y "$entry")
 [ "$used_before" != "$used_after" ] || fail 'the third suite did not use the stored snapshot'
 set -- "$store"/*
 [ "$#" -eq 1 ] || fail "the third suite published another entry: $#"

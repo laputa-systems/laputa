@@ -6,48 +6,50 @@
 ##! the caller builds again; nothing ever restores an entry made for other
 ##! inputs. An entry is published by renaming a finished staging directory, so a
 ##! reader sees all of it or none of it, and its files are mode 0444 and are
-##! only read; they are fsynced before the rename, so a power cut leaves no entry
-##! or a whole one. Each user takes a lease, a file named for its process and start
-##! time, and pruning keeps the newest keys by last use but never removes an
-##! entry that a live process leases.
+##! only read.
+##!
+##! One flock per key, on root/.locks/KEY, is the only coordination. A user holds
+##! it shared for the life of its run; a pruner removes an entry only after it
+##! takes the lock exclusive without waiting, so a busy entry is skipped.
+##! Firecracker maps the memory file privately and an unlinked file stays valid,
+##! so removing an entry that a run has already opened harms nothing; the lock
+##! only keeps pruning away from entries that are still starting. A builder's
+##! staging directory has a lock of its own, held while it exists, which is how a
+##! crashed builder's leftovers are told from a live one's. A missing path is
+##! never an error: another process removed it, which is a miss or a no-op.
 ##!
 ##! The module is a Laputa test-harness helper. It starts no process, runs no
 ##! service and knows nothing about Firecracker beyond the inputs it names.
 
-const META_DIR = ".meta"
+const LOCKS_DIR = ".locks"
 const STAGE_PREFIX = ".stage-"
-const TRASH_PREFIX = ".trash-"
-const MARKER_PREFIX = "PRUNING."
+const STALE_STAGE_MS = 3600000
 const SNAPSHOT_FILES = ["state", "memory"]
 
 ## Everything a barrier snapshot depends on. Two snapshots are interchangeable
-## exactly when these records are equal.
+## exactly when these records are equal. The harness digest covers the guest's
+## boot arguments, vCPU count, drive size and CPU template, which are constants
+## in the files it hashes.
 export type BarrierInputs = {
   firecracker: Str,
   kernel: Str,
   initramfs: Str,
   harness: Str,
-  boot_args: Str,
   memory_mib: Int,
-  vcpu_count: Int,
-  drive_mib: Int,
-  cpu_template: Str,
   host_cpu: Str,
   host_kernel: Str,
+  kvm_params: Str,
 }
 
-## A held entry. Release it when the run that restores from it ends.
+## An entry in use. Release it when the run that restores from it ends, or let
+## its scope end.
 export type BarrierLease = {
   key: Str,
   dir: Path,
-  lease: Path,
+  lock: FsLock,
 }
 
-## A staging directory a builder fills with the snapshot files.
-export type BarrierStage = {
-  dir: Path,
-  owner: Str,
-}
+type RankedEntry = {mtime: Int, key: Str}
 
 ## A store failure other than a miss.
 export error BarrierError = Failed(message: Str)
@@ -55,18 +57,15 @@ export error BarrierError = Failed(message: Str)
 ## The text the key hashes: one line per input, in a fixed order.
 export pure barrier_text(inputs: BarrierInputs) -> Str {
   [
-    "laputa-firecracker-barrier 1",
+    "laputa-firecracker-barrier 2",
     f"firecracker_sha256={inputs.firecracker}",
     f"kernel_sha256={inputs.kernel}",
     f"initramfs_sha256={inputs.initramfs}",
     f"harness_sha256={inputs.harness}",
-    f"boot_args_sha256={hash.sha256(bytes.from_text(inputs.boot_args)).hex()}",
     f"memory_mib={inputs.memory_mib}",
-    f"vcpu_count={inputs.vcpu_count}",
-    f"drive_mib={inputs.drive_mib}",
-    f"cpu_template={inputs.cpu_template}",
     f"host_cpu={inputs.host_cpu}",
     f"host_kernel={inputs.host_kernel}",
+    f"kvm_params_sha256={inputs.kvm_params}",
   ].join("\n") + "\n"
 }
 
@@ -122,316 +121,250 @@ export proc barrier_host_kernel() [fs, error] -> Result[Str, Error] {
   fp"/proc/sys/kernel/osrelease".read_text()?.trim()
 }
 
-proc process_start(pid: Int) [fs, error] -> Result[Str, Error] {
-  match fp"/proc/{pid}/stat".read_text() {
-    Ok(text) => {
-      let parts = text.trim().split(") ")
-      let after = parts[parts.len() - 1].split(" ")
-      if after.len() > 19 and after[0] != "Z" {
-        after[19]
-      } else {
-        ""
+## A digest of every KVM module parameter (/sys/module/kvm*/parameters), which
+## change what state a snapshot holds and what a restore accepts.
+export proc barrier_kvm_params() [fs, error] -> Result[Str, Error] {
+  var lines: List[Str] = []
+  for module in fs.children(p"/sys/module")? {
+    guard module.name == "kvm" or module.name.starts_with("kvm_") else {
+      continue
+    }
+
+    let params = fp"{module.path}/parameters"
+    guard params.exists()? else {
+      continue
+    }
+
+    for param in fs.children(params)? {
+      let value = match param.path.read_text() {
+        Ok(text) => text.trim(),
+        Err(_) => "?",
       }
-    },
-    Err(_) => "",
-  }
-}
-
-proc own_owner() [fs, process, error] -> Result[Str, Error] {
-  let pid = process.current_pid()?
-  f"{pid}-{process_start(pid)?}"
-}
-
-proc owner_alive(owner: Str) [fs, error] -> Result[Bool, Error] {
-  let fields = owner.split("-")
-  guard fields.len() >= 2 else {
-    return false
+      lines += [f"{module.name}.{param.name}={value}"]
+    }
   }
 
-  let pid = fields[0].parse_int_decimal() ?? 0
-  guard pid > 0 else {
-    return false
-  }
-
-  process_start(pid)? == fields[1]
+  hash.sha256(bytes.from_text((lines |> sort()).join("\n"))).hex()
 }
 
 proc entry_dir(root: Path, key: Str) -> Path {
   fp"{root}/{key}"
 }
 
-proc meta_dir(root: Path, key: Str) -> Path {
-  fp"{root}/{META_DIR}/{key}"
-}
+proc lock_named(root: Path, name: Str, shared = false, nonblocking = false) [fs, error] -> Result[FsLock, Error] {
+  let dir = fp"{root}/{LOCKS_DIR}"
+  dir.mkdir(parents: true)?
+  let path = fp"{dir}/{name}"
+  for _ in range(16) {
+    let lock = fs.lock(path, shared: shared, nonblocking: nonblocking)?
+    let held = fs.lock_identity(lock)?
+    match fs.stat(path) {
+      Ok(seen) => {
+        if seen.dev == held.dev and seen.ino == held.ino {
+          return lock
+        }
+      },
+      Err(is NotFound) => {},
+      Err(problem) => {
+        return Err(problem)
+      },
+    }
 
-proc leases_of(root: Path, key: Str) -> Path {
-  fp"{root}/{META_DIR}/{key}/leases"
-}
-
-proc unique(owner: Str) [time, error] -> Result[Str, Error] {
-  f"{owner}-{time.monotonic()?}"
-}
-
-proc live_markers(root: Path, key: Str) [fs, error] -> Result[Int, Error] {
-  let meta = meta_dir(root, key)
-  guard meta.exists()? else {
-    return 0
+    fs.unlock(lock)?
   }
 
-  var live = 0
-  for child in fs.children(meta)? {
-    guard child.name.starts_with(MARKER_PREFIX) else {
+  Err(BarrierError.Failed(f"lock {name} keeps being removed"))
+}
+
+proc sweep_stages(root: Path) [fs, time, error] {
+  for child in fs.children(root)? {
+    guard child.name.starts_with(STAGE_PREFIX) else {
       continue
     }
 
-    if owner_alive(child.name.byte_slice(MARKER_PREFIX.byte_len(), child.name.byte_len()))? {
-      live += 1
-    } else {
-      child.path.remove()?
+    match fs.stat(child.path) {
+      Ok(seen) => {
+        if time.now() - seen.mtime_ns / 1000000 > STALE_STAGE_MS {
+          child.path.remove()?
+        }
+      },
+      Err(is NotFound) => {},
+      Err(problem) => {
+        return Err(problem)
+      },
     }
   }
-
-  live
 }
 
-proc live_leases(root: Path, key: Str) [fs, error] -> Result[Int, Error] {
-  let leases = leases_of(root, key)
-  guard leases.exists()? else {
-    return 0
-  }
-
-  var live = 0
-  for child in fs.children(leases)? {
-    if owner_alive(child.name)? {
-      live += 1
-    } else {
-      child.path.remove()?
-    }
-  }
-
-  live
+## Remove the entry for a key whoever uses it, for an entry known to be bad. A
+## run that already opened its files keeps them; one that has not fails its
+## restore and evicts in turn. A reader of a half-removed entry finds it invalid.
+## Missing is done.
+export proc barrier_evict(root: Path, key: Str) [fs, error] {
+  entry_dir(root, key).remove()?
 }
 
-proc take_lease(root: Path, key: Str) [fs, process, time, error] -> Result[Path, Error] {
-  let leases = leases_of(root, key)
-  leases.mkdir()?
-  let lease = fp"{leases}/{unique(own_owner()?)?}"
-  lease.write_new("")?
-  lease
-}
-
-proc drop_lease(lease: Path) [fs, error] {
-  lease.remove()?
-}
-
-proc touch_used(root: Path, key: Str) [fs, time, error] {
-  meta_dir(root, key).mkdir()?
-  fp"{meta_dir(root, key)}/used".write_atomic(f"{time.now()}\n")?
-}
-
-proc last_used(root: Path, key: Str) [fs, error] -> Result[Int, Error] {
-  match fp"{meta_dir(root, key)}/used".read_text() {
-    Ok(text) => text.trim().parse_int_decimal() ?? 0,
-    Err(_) => 0,
-  }
-}
-
-## Remove one entry unless a live process leases it. A pruner announces itself
-## before it looks for leases and a user takes its lease before it looks for a
-## pruner, so one of them always sees the other: either the entry stays or the
-## user treats the key as a miss. Returns whether the entry was removed.
-export proc barrier_remove(root: Path, key: Str) [fs, process, time, error] -> Result[Bool, Error] {
-  let meta = meta_dir(root, key)
-  meta.mkdir()?
-  let marker = fp"{meta}/{MARKER_PREFIX}{own_owner()?}"
-  match marker.write_new("") {
-    Ok(_) => {},
-    Err(_) => {},
-  }
-  if live_leases(root, key)? > 0 {
-    marker.remove()?
-    return false
-  }
-
+proc check_entry(root: Path, key: Str, text: Str, memory_bytes: Int) [fs, time, error] -> Result[Bool, Error] {
   let entry = entry_dir(root, key)
-  if entry.exists()? {
-    let trash = fp"{root}/{TRASH_PREFIX}{unique(own_owner()?)?}"
-    entry.rename(to: trash)?
-    trash.remove()?
-  }
-
-  marker.remove()?
-  true
-}
-
-proc entry_valid(root: Path, key: Str, text: Str, memory_bytes: Int) [fs, error] -> Result[Bool, Error] {
-  let entry = entry_dir(root, key)
-  guard fp"{entry}/inputs.txt".exists()? else {
-    return false
-  }
-
   guard fp"{entry}/inputs.txt".read_text()? == text else {
     return false
   }
 
-  for name in SNAPSHOT_FILES {
-    guard fp"{entry}/{name}".exists()? else {
-      return false
-    }
+  guard fp"{entry}/state".metadata()?.size > 0 and fp"{entry}/memory".metadata()?.size == memory_bytes else {
+    return false
   }
 
-  fp"{entry}/memory".metadata()?.size == memory_bytes and fp"{entry}/state".metadata()?.size > 0
+  fs.set_times(entry, mtime_now: true)?
+  true
 }
 
-## Take a lease on the entry for these inputs, or return null on a miss: no
-## entry, an entry that is being pruned, or one that does not match its own
-## record. A miss leaves nothing leased.
-export proc barrier_lookup(root: Path, inputs: BarrierInputs) [fs, process, time, error] -> Result[BarrierLease?, Error] {
+proc entry_usable(root: Path, inputs: BarrierInputs, key: Str) [fs, time, error] -> Result[Bool, Error] {
+  match check_entry(root, key, barrier_text(inputs), inputs.memory_mib * 1048576) {
+    Ok(usable) => usable,
+    Err(is NotFound) => false,
+    Err(problem) => {
+      return Err(problem)
+    },
+  }
+}
+
+## Hold the entry for these inputs, or return null on a miss: no entry, or one
+## that does not match its own record (which is evicted).
+export proc barrier_lookup(root: Path, inputs: BarrierInputs) [fs, time, error] -> Result[BarrierLease?, Error] {
   let key = barrier_key(inputs)
-  let text = barrier_text(inputs)
   let entry = entry_dir(root, key)
   guard entry.exists()? else {
     return null
   }
 
-  let lease = take_lease(root, key)?
-  if live_markers(root, key)? > 0 {
-    drop_lease(lease)?
-    return null
+  let lock = lock_named(root, key, shared: true)?
+  if entry_usable(root, inputs, key)? {
+    return {key: key, dir: entry, lock: lock}
   }
 
-  if !entry_valid(root, key, text, inputs.memory_mib * 1048576)? {
-    drop_lease(lease)?
-    let _ = barrier_remove(root, key)?
-    return null
+  fs.unlock(lock)?
+  if entry.exists()? {
+    barrier_evict(root, key)?
   }
 
-  touch_used(root, key)?
-  {key: key, dir: entry, lease: lease}
+  null
 }
 
-## A fresh directory beside the entries, owned by this process, for a builder
-## to fill. A crashed builder's directory is swept by the next prune.
-export proc barrier_stage(root: Path) [fs, process, time, error] -> Result[BarrierStage, Error] {
-  root.mkdir()?
-  let owner = own_owner()?
-  let dir = fp"{root}/{STAGE_PREFIX}{unique(owner)?}"
-  dir.mkdir()?
-  {dir: dir, owner: owner}
+## A fresh directory beside the entries for a builder to fill. One a crashed
+## builder left is swept by a prune once an hour old, far past the test timeout.
+export proc barrier_stage(root: Path) [fs, process, time, error] -> Result[Path, Error] {
+  let stage = fp"{root}/{STAGE_PREFIX}{process.current_pid()?}-{time.monotonic()?}"
+  stage.mkdir(parents: true)?
+  stage
 }
 
-## Throw a staging directory away after a failed build.
-export proc barrier_discard(stage: BarrierStage) [fs, error] {
-  stage.dir.remove()?
-}
-
-## Publish a finished staging directory as the entry for these inputs and
-## return a lease on it. If another process published the same key first, the
-## staging directory is discarded and the winner's entry is leased instead.
-export proc barrier_publish(root: Path, inputs: BarrierInputs, stage: BarrierStage, keep: Int) [fs, process, time, error] -> Result[BarrierLease, Error] {
+## Publish a finished staging directory as the entry for these inputs and hold
+## it. If another process published the same key first, the staging directory is
+## discarded and the winner's entry is held instead. `durable` fsyncs the files
+## before the rename, for a store that outlives the run.
+export proc barrier_publish(root: Path, stage: Path, inputs: BarrierInputs, keep: Int, durable = false) [fs, time, error] -> Result[BarrierLease, Error] {
   let key = barrier_key(inputs)
   for name in SNAPSHOT_FILES {
-    guard fp"{stage.dir}/{name}".exists()? else {
+    guard fp"{stage}/{name}".exists()? else {
       return Err(BarrierError.Failed(f"the staged barrier has no {name}"))
     }
 
-    fp"{stage.dir}/{name}".chmod(0o444)?
+    fp"{stage}/{name}".chmod(0o444)?
   }
 
-  fp"{stage.dir}/inputs.txt".write(barrier_text(inputs), mode: 0o444)
-  for name in ["state", "memory", "inputs.txt"] {
-    fs.fsync(fp"{stage.dir}/{name}")?
+  fp"{stage}/inputs.txt".write(barrier_text(inputs), mode: 0o444)
+  if durable {
+    for name in ["state", "memory", "inputs.txt"] {
+      fs.fsync(fp"{stage}/{name}")?
+    }
+
+    fs.fsync(stage)?
   }
 
-  fs.fsync(stage.dir)?
   let entry = entry_dir(root, key)
   for _ in range(3) {
-    let early = take_lease(root, key)?
-    match stage.dir.rename(to: entry) {
+    let lock = lock_named(root, key, shared: true)?
+    match stage.rename(to: entry) {
       Ok(_) => {
-        fs.fsync(root)?
-        touch_used(root, key)?
-        let _ = barrier_prune(root, keep, key)?
-        return {key: key, dir: entry, lease: early}
+        if durable {
+          fs.fsync(root)?
+        }
+
+        match fs.set_times(entry, mtime_now: true) {
+          Ok(_) | Err(_) => {},
+        }
+        let _ = barrier_prune(root, keep)?
+        return {key: key, dir: entry, lock: lock}
       },
       Err(_) => {
-        drop_lease(early)?
-        if let held = barrier_lookup(root, inputs)? {
-          stage.dir.remove()?
-          return held
+        if entry_usable(root, inputs, key)? {
+          stage.remove()?
+          return {key: key, dir: entry, lock: lock}
+        }
+
+        fs.unlock(lock)?
+        if entry.exists()? {
+          barrier_evict(root, key)?
         }
       },
     }
   }
 
-  stage.dir.remove()?
-  Err(BarrierError.Failed(f"barrier {key} could not be published: another process keeps removing it"))
+  stage.remove()?
+  Err(BarrierError.Failed(f"barrier {key} could not be published: another process keeps replacing it"))
 }
 
-## Give a lease back. The entry stays until a prune removes it.
+## Give an entry back. It stays until a prune removes it.
 export proc barrier_release(held: BarrierLease) [fs, error] {
-  drop_lease(held.lease)?
+  fs.unlock(held.lock)?
 }
 
-## Keep the newest `keep` entries by last use, never `protect`, and remove the
-## rest unless a live process leases them. Also sweeps staging and trash
-## directories of dead processes and the bookkeeping of removed entries. Returns
-## the number of entries removed.
-export proc barrier_prune(root: Path, keep: Int, protect: Str) [fs, process, time, error] -> Result[Int, Error] {
+proc prune_one(root: Path, key: Str) [fs, error] -> Result[Bool, Error] {
+  match lock_named(root, key, nonblocking: true) {
+    Ok(lock) => {
+      barrier_evict(root, key)?
+      fp"{root}/{LOCKS_DIR}/{key}".remove()?
+      fs.unlock(lock)?
+      true
+    },
+    Err(is WouldBlock) => false,
+    Err(problem) => {
+      return Err(problem)
+    },
+  }
+}
+
+## Keep the newest `keep` entries by last use and remove the rest, skipping any
+## that a run holds. Also sweeps staging directories of crashed builders.
+## Returns the number of entries removed.
+export proc barrier_prune(root: Path, keep: Int) [fs, time, error] -> Result[Int, Error] {
   guard root.exists()? else {
     return 0
   }
 
-  var entries: List[Str] = []
+  sweep_stages(root)?
+  var ranked: List[RankedEntry] = []
   for child in fs.children(root)? {
-    if child.name.starts_with(".") {
-      if child.name.starts_with(STAGE_PREFIX) or child.name.starts_with(TRASH_PREFIX) {
-        var prefix_len = TRASH_PREFIX.byte_len()
-        if child.name.starts_with(STAGE_PREFIX) {
-          prefix_len = STAGE_PREFIX.byte_len()
-        }
-        let owner = child.name.byte_slice(prefix_len, child.name.byte_len()).split("-")
-        if owner.len() >= 2 and !owner_alive(f"{owner[0]}-{owner[1]}")? {
-          child.path.remove()?
-        }
-      }
-    } else if child.kind == "dir" {
-      entries += [child.name]
+    guard !child.name.starts_with(".") and child.kind == "dir" else {
+      continue
     }
-  }
 
-  var ranked: List[Str] = []
-  for key in entries {
-    ranked += [f"{last_used(root, key)?} {key}"]
+    match fs.stat(child.path) {
+      Ok(seen) => {
+        ranked += [{mtime: seen.mtime_ns, key: child.name}]
+      },
+      Err(is NotFound) => {},
+      Err(problem) => {
+        return Err(problem)
+      },
+    }
   }
 
   var removed = 0
-  let oldest_first = ranked |> sort()
-  for index in range(oldest_first.len()) {
-    let key = oldest_first[oldest_first.len() - 1 - index].split(" ")[1]
-    if index >= keep and key != protect {
-      if barrier_remove(root, key)? {
-        removed += 1
-      }
-    }
-  }
-
-  let meta_root = fp"{root}/{META_DIR}"
-  if meta_root.exists()? {
-    for child in fs.children(meta_root)? {
-      guard !entry_dir(root, child.name).exists()? else {
-        continue
-      }
-
-      if live_leases(root, child.name)? == 0 and live_markers(root, child.name)? == 0 {
-        fp"{child.path}/used".remove()?
-        match leases_of(root, child.name).remove_dir() {
-          Ok(_) | Err(_) => {},
-        }
-        match child.path.remove_dir() {
-          Ok(_) | Err(_) => {},
-        }
-      }
+  let newest_first = ranked |> sort-by(desc: true) .mtime
+  for index in range(newest_first.len()) {
+    if index >= keep and prune_one(root, newest_first[index].key)? {
+      removed += 1
     }
   }
 

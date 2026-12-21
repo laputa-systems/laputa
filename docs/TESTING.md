@@ -232,25 +232,35 @@ caller. Without the variable the same code runs on a store private to the test, 
 publishes and restores once per test.
 
 - **Key.** `DIR/<key>/` holds `state`, `memory` and `inputs.txt`. The key is the SHA-256 of `inputs.txt`, which
-  names the Firecracker binary digest, the kernel and initramfs digests, guest RAM, vCPU count and drive size, the
-  barrier boot arguments, the CPU template (`none`), the host CPU (vendor, family, model, stepping, microcode, model
-  name and a digest of the feature flags) and host kernel release, and the harness revision (a digest of
-  `system/firecracker.xsh` and `tests/system/trust_guest.xsh`, so any edit to either rebuilds once). A lookup that
+  names the Firecracker binary digest, the kernel and initramfs digests, guest RAM, the host CPU (vendor, family,
+  model, stepping, microcode, model name and a digest of the feature flags), the host kernel release, a digest of the
+  KVM module parameters (`/sys/module/kvm*/parameters`), and the harness revision (a digest of
+  `system/firecracker.xsh` and `tests/system/trust_guest.xsh`, so any edit to either rebuilds once). The vCPU
+  count, drive size and boot arguments are constants in those two files, so the harness digest covers them. No CPU
+  template is configured: `start_vm` sends none, so the guest sees the host CPU, which the key already names. A lookup that
   finds no entry, an `inputs.txt` that differs, or a `memory` file of the wrong size is a miss and never a restore.
   The initramfs digest is usable as a key because `build_initramfs` is now reproducible: sorted entries, one
   modification time, renumbered inodes. Two cuts of the same staging give identical bytes, which the end-to-end test
   checks.
-- **Shared and read-only.** An entry is published by renaming a fully written, fsynced staging directory, so a reader
+- **Shared and read-only.** An entry is published by renaming a fully written staging directory, so a reader
   sees all of it or none. Its files are mode 0444. The snapshot's drive is a placeholder named by a path relative to the
   Firecracker process's directory; each restore creates a sparse one of its disk's size there, so the snapshot records
   no directory of the run that made it and every run still gets its own identity seed and disk, as before.
-- **Retention and protection.** `LAPUTA_FC_BARRIER_KEEP` (default 2, at least 1) keeps that many keys by last use,
-  pruned after each publish. A user takes a lease, a file named by its process ID and start time, before it looks for
-  a pruner, and a pruner announces itself before it looks for leases, so an entry a live process holds is never removed
-  and a user never gets one that is being removed. The lease of a dead process, including a reused process ID, counts
-  for nothing, and staging directories of dead builders are swept.
-- **Two builders of one key** each stage and the first rename wins; the other discards its stage and leases the winner's
+- **Retention and protection.** `LAPUTA_FC_BARRIER_KEEP` (default 2, at least 1) keeps that many keys by last use (the
+  entry's modification time, which each hit sets), pruned after each publish. The one coordination is a `flock` per key,
+  `DIR/.locks/KEY`: a run holds it shared from its lookup until its scope ends, and a pruner removes an entry only
+  after taking it exclusive without waiting, so a busy entry is skipped and the kernel drops a dead process's lock.
+  Firecracker maps the memory file privately, so removing an entry a run has already opened harms nothing; the lock
+  only keeps pruning away from entries that are still starting. A path that another process removed first is a miss or
+  already done, never an error. Staging directories a crashed builder left are swept by a prune once an hour old.
+- **Two builders of one key** each stage and the first rename wins; the other discards its stage and adopts the winner's
   entry.
+- **A bad hit does not stick.** When a restore from the store fails, the harness evicts that entry, so the next run
+  builds a new one and this run reports the restore error. An entry whose files do not match its record is evicted
+  by the lookup that finds it. To reset a store by hand, remove it while no suite runs:
+  `rm -rf "$LAPUTA_FC_BARRIER_STORE"`.
+- **Durability.** A store named by `LAPUTA_FC_BARRIER_STORE` fsyncs an entry before the rename; the default store of one
+  test is discarded with it and does not.
 
 ```sh
 make test-firecracker-persistent    # in a leaf of at least 6G: unit tests, reuse, invalidation, two concurrent suites
@@ -262,17 +272,19 @@ agent-admit --class bench --name fc-persist-bench --memory-max 6G -- \
   LAPUTA_FC_PERSIST_INVOCATIONS=5 LAPUTA_FC_PERSIST_BASE="$PWD/.work/tmp/base-checkout" make bench-firecracker-persistent
 ```
 
-**Proof.** `tests/system/firecracker_barrier.xsh` (22 tests, no KVM) has one test per input class: a changed Firecracker
-binary, kernel, initramfs, guest RAM, vCPU count, drive size, harness revision, boot arguments, CPU template, host CPU
-or host kernel gives another key, offers nothing from the stored entry, creates nothing and leaves the stored files
-byte-identical. It also covers read-only publication, the loser of a publish race adopting the winner's entry,
-retention by last use, an entry leased by a live process (a sleeping child of the test) surviving a prune until that
-process dies, the lease of a dead process not protecting, a live pruner making a lookup miss, a damaged entry being
-rejected and removed, and staging sweeps. Reverting the lease check or the memory field of the key makes the matching
-tests fail. `firecracker_persistent_barrier_is_reused_until_an_input_changes` repeats the reuse and the two input
-changes that can really change here (guest RAM, initramfs) on real guests, restoring one from the stored snapshot.
-`tests/system/firecracker_persistent.sh` starts two suites at once on an empty store: both pass, exactly one entry is
-published and no lease or staging directory is left; a third suite reuses it and every file is unchanged.
+**Proof.** `tests/system/firecracker_barrier.xsh` (19 tests, no KVM) has one test per input class: a changed Firecracker
+binary, kernel, initramfs, guest RAM, harness revision, host CPU, host kernel or KVM module parameters gives another
+key, offers nothing from the stored entry, creates nothing and leaves the stored files byte-identical. It also covers
+read-only publication, the loser of a publish race adopting the winner's entry, retention by last use, a held entry
+surviving a prune until it is released, a damaged or half-removed entry being a miss and not an error, eviction, and
+the staging sweep. `barrier_concurrent_publishers_all_succeed_under_a_tight_bound` runs 8 processes that each publish
+40 keys (every fourth shared) into one store at keep 1: all succeed, where the previous protocol failed 5 of 8. Making
+removal fail on a missing path makes it fail. `firecracker_persistent_barrier_is_reused_until_an_input_changes`
+repeats the reuse and the two input changes that can really change here (guest RAM, initramfs) on real guests,
+restoring one from the stored snapshot, then overwrites the stored state, shows the restore fail and the entry evicted,
+and builds it again. `tests/system/firecracker_persistent.sh` starts two suites at once on an empty store: both pass,
+exactly one entry is published and no staging directory or extra lock file is left; a third suite reuses it and every
+file is unchanged.
 
 **Measurement.** `bench/firecracker_persistent.xsh` runs the restore suite (`make test-firecracker-restore`: the
 nine-guest proof and the two-guest isolation proof) as invocations 1 to 5, in 6 rounds that each start from an empty store,
@@ -296,13 +308,17 @@ hit costs 27 ms (the digests, the key and the checks) against 860 ms to build, t
 did not slow down: per-invocation against the #84 checkout is 0.95 to 0.98 of its wall time and 0.95 to 0.99 of its CPU
 by invocation index.
 
+After the single-flock rewrite, a paired re-run (4 rounds, 5 invocations, `load1` median 5.0, no third arm) gave wall ratios
+of 0.79, 0.59, 0.52, 0.52 and 0.54 for invocations 1 to 5 and CPU ratios of 0.79, 0.58, 0.49, 0.51 and 0.54, so invocations 2
+to 5 took 49% of the per-invocation arm's wall time in total. Its per-invocation arm no longer fsyncs.
+
 **Disk.** An entry is 1 GiB: `memory` is dense (1024 MiB of data) and `state` is 34 KiB. The default keeps 2 keys, so at
 most 2 GiB, plus a 1 GiB staging directory while one is built. The per-invocation arm writes 2 GiB per suite and
 deletes it with the test.
 
 **Recommendation.** Adopt it as the opt-in for repeated local runs of the restore suite, and leave the default and CI
-unchanged: the gain is about 40% of suite wall time and CPU, well over the 10% bar, and the safety cost is a 440-line
-module, 260 lines of its tests and a lease protocol to keep correct, with no service. It does nothing on a cold runner, and a store holds snapshots for one CPU
+unchanged: the gain is about 40% of suite wall time and CPU, well over the 10% bar, and the safety cost is a module of
+372 lines, 243 lines of its tests plus a 46-line publisher fixture and one lock per key, with no service. It does nothing on a cold runner, and a store holds snapshots for one CPU
 model, kernel and harness revision at a time. Limits: a hit is checked by its record and file sizes, not by a digest
 of the 1 GiB memory file (about 2 s); the store must be on a local filesystem; and entries are not shared between hosts.
 

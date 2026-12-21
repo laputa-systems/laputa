@@ -684,7 +684,6 @@ pure firecracker_boot_args(url: Str, mode: Str) -> Str {
 
 const BARRIER_KEEP_DEFAULT = 2
 const BARRIER_VCPUS = 2
-const BARRIER_CPU_TEMPLATE = "none"
 
 ## The barrier snapshot of an initramfs is reached through this link, so every
 ## launch that names the initramfs finds the one snapshot made for it.
@@ -692,7 +691,7 @@ pure barrier_dir(initramfs: Path) -> Path {
   fp"{initramfs}.barrier"
 }
 
-## A leased barrier snapshot. `hit` is true when it was already in the store.
+## A held barrier snapshot. `hit` is true when it was already in the store.
 type Barrier = {create_ms: Float, hit: Bool, key: Str, lease: barrier_store.BarrierLease}
 
 ## The directory of barrier snapshots: the one named by LAPUTA_FC_BARRIER_STORE, shared
@@ -704,6 +703,11 @@ proc barrier_root(initramfs: Path) [env, error] -> Result[Path, Error] {
   }
 
   path.absolute(fp"{configured}")?
+}
+
+## Only a store that outlives the run is worth fsyncing.
+proc barrier_durable() [env, error] -> Result[Bool, Error] {
+  (e"LAPUTA_FC_BARRIER_STORE" ?? "").trim() != ""
 }
 
 error BarrierConfigError = InvalidKeep(value: Int)
@@ -725,13 +729,10 @@ proc barrier_inputs(kernel: Path, initramfs: Path, memory_mib: Int) [fs, process
     kernel: hash.digest_file(kernel, "sha256")?.hex(),
     initramfs: hash.digest_file(initramfs, "sha256")?.hex(),
     harness: barrier_store.barrier_files_digest([p"system/firecracker.xsh", p"tests/system/trust_guest.xsh"])?,
-    boot_args: firecracker_boot_args("https://unused.invalid/", "barrier"),
     memory_mib: memory_mib,
-    vcpu_count: BARRIER_VCPUS,
-    drive_mib: GUEST_STORE_MB,
-    cpu_template: BARRIER_CPU_TEMPLATE,
     host_cpu: barrier_store.barrier_host_cpu()?,
     host_kernel: barrier_store.barrier_host_kernel()?,
+    kvm_params: barrier_store.barrier_kvm_params()?,
   }
 }
 
@@ -758,15 +759,15 @@ proc build_barrier(kernel: Path, initramfs: Path, memory_mib: Int, stage: Path) 
   firecracker.firecracker_snapshot(source, fp"{stage}/state", fp"{stage}/memory")?
 }
 
-## Lease the barrier snapshot for this launch from the store, building and
+## Hold the barrier snapshot for this launch from the store, building and
 ## publishing it on a miss, and point barrier_dir(initramfs) at it. The store is
 ## per-run unless LAPUTA_FC_BARRIER_STORE names a shared one. `create_ms` is the time
 ## this took: the lookup on a hit, the lookup, boot, snapshot and publish on a miss.
 proc ensure_barrier(kernel: Path, initramfs: Path, memory_mib = 1024) [fs, process, env, net, io, time, error] -> Result[Barrier, Error] {
-  ensure_barrier_in(barrier_root(initramfs)?, kernel, initramfs, memory_mib)
+  ensure_barrier_in(barrier_root(initramfs)?, kernel, initramfs, memory_mib, barrier_durable()?)
 }
 
-proc ensure_barrier_in(root: Path, kernel: Path, initramfs: Path, memory_mib: Int) [fs, process, env, net, io, time, error] -> Result[Barrier, Error] {
+proc ensure_barrier_in(root: Path, kernel: Path, initramfs: Path, memory_mib: Int, durable: Bool) [fs, process, env, net, io, time, error] -> Result[Barrier, Error] {
   let started = time.monotonic()?
   let wanted = barrier_inputs(kernel, initramfs, memory_mib)?
   if let held = barrier_store.barrier_lookup(root, wanted)? {
@@ -774,14 +775,14 @@ proc ensure_barrier_in(root: Path, kernel: Path, initramfs: Path, memory_mib: In
   }
 
   let stage = barrier_store.barrier_stage(root)?
-  match build_barrier(kernel, initramfs, memory_mib, stage.dir) {
+  match build_barrier(kernel, initramfs, memory_mib, stage) {
     Ok(_) => {},
     Err(problem) => {
-      barrier_store.barrier_discard(stage)?
+      stage.remove()?
       return Err(problem)
     },
   }
-  let published = barrier_store.barrier_publish(root, wanted, stage, barrier_keep()?)?
+  let published = barrier_store.barrier_publish(root, stage, wanted, barrier_keep()?, durable: durable)?
   point_at_barrier(initramfs, published, false, started)
 }
 
@@ -789,6 +790,21 @@ proc point_at_barrier(initramfs: Path, held: barrier_store.BarrierLease, hit: Bo
   barrier_dir(initramfs).remove()?
   barrier_dir(initramfs).symlink(to: held.dir)?
   {create_ms: ms_between(started, time.monotonic()?), hit: hit, key: held.key, lease: held}
+}
+
+## Restore a guest from the barrier snapshot of this initramfs. A restore that
+## fails evicts the entry, so a snapshot this host cannot restore is not offered
+## again: the next run builds a new one.
+proc restore_barrier(initramfs: Path, run_dir: Path, disk: Path) [fs, process, env, net, io, time, error] -> Result[firecracker.FirecrackerRestored, Error] {
+  let barrier = barrier_dir(initramfs)
+  match firecracker.firecracker_restore(run_dir, fp"{barrier}/state", fp"{barrier}/memory", disk) {
+    Ok(restored) => restored,
+    Err(problem) => {
+      let entry = barrier.readlink()?
+      barrier_store.barrier_evict(entry.parent(), entry.name())?
+      return Err(problem)
+    },
+  }
 }
 
 proc release_barrier(barrier: Barrier?) [fs, error] {
@@ -810,9 +826,8 @@ proc launch_guest(
   let log = fp"{dir}/serial.log"
   let backend = guest_backend()?
   if backend == .FirecrackerRestore {
-    let barrier = barrier_dir(initramfs)
     let seed = host_entropy(32)?
-    let restored = firecracker.firecracker_restore(dir, fp"{barrier}/state", fp"{barrier}/memory", store)?
+    let restored = restore_barrier(initramfs, dir, store)?
     let sent = firecracker.firecracker_send(restored.session, f"RUN {mode} {seed.base64()}")
     match sent {
       Ok(_) => {},
@@ -1184,10 +1199,10 @@ test firecracker_persistent_barrier_is_reused_until_an_input_changes [fs, proces
   let base = fp"{work}/base.ext4"
   build_store_disk(base, GUEST_STORE_MB)
 
-  let built = ensure_barrier_in(root, kernel, initramfs, 1024)?
+  let built = ensure_barrier_in(root, kernel, initramfs, 1024, true)?
   assert !built.hit, "an empty store offered a snapshot"
   barrier_store.barrier_release(built.lease)?
-  let reused = ensure_barrier_in(root, kernel, initramfs, 1024)?
+  let reused = ensure_barrier_in(root, kernel, initramfs, 1024, true)?
   defer barrier_store.barrier_release(reused.lease)
   assert reused.hit and reused.key == built.key, "the same inputs did not reuse the stored snapshot"
   assert reused.create_ms < built.create_ms, "a hit took as long as a build"
@@ -1200,16 +1215,34 @@ test firecracker_persistent_barrier_is_reused_until_an_input_changes [fs, proces
   assert "LAPUTA_TRUST_CUT FAIL" not in log
   assert line_field(log, "WITNESS", "store").byte_len() == 64, "a guest restored from the stored snapshot did not run its phase"
 
-  let shaped = ensure_barrier_in(root, kernel, initramfs, 512)?
+  let shaped = ensure_barrier_in(root, kernel, initramfs, 512, true)?
   assert !shaped.hit and shaped.key != built.key, "a different guest memory reused the stored snapshot"
   barrier_store.barrier_release(shaped.lease)?
-  let again = ensure_barrier_in(root, kernel, same, 1024)?
+  let again = ensure_barrier_in(root, kernel, same, 1024, true)?
   assert again.hit and again.key == built.key, "an initramfs built twice from the same inputs is not byte-identical"
   barrier_store.barrier_release(again.lease)?
-  let changed = ensure_barrier_in(root, kernel, other, 1024)?
+  let changed = ensure_barrier_in(root, kernel, other, 1024, true)?
   assert !changed.hit and changed.key != built.key, "a different initramfs reused the stored snapshot"
   barrier_store.barrier_release(changed.lease)?
   assert fp"{root}/{built.key}/memory".exists()?, "building other snapshots removed the first"
+
+  let spoiled = ensure_barrier_in(root, kernel, initramfs, 1024, true)?
+  assert spoiled.hit, "the stored snapshot was not offered again"
+  fp"{spoiled.lease.dir}/state".chmod(0o644)?
+  fp"{spoiled.lease.dir}/state".write(bytes.from_text("not a snapshot"))
+  base.copy(to: disk, overwrite: true)
+  match restore_barrier(initramfs, fp"{work}/spoiled-run", disk) {
+    Ok(restored) => {
+      firecracker.firecracker_stop(restored.session)
+      assert false, "a snapshot that is not one was restored"
+    },
+    Err(_) => {},
+  }
+  assert !spoiled.lease.dir.exists()?, "a snapshot that failed to restore stayed in the store"
+  barrier_store.barrier_release(spoiled.lease)?
+  let rebuilt = ensure_barrier_in(root, kernel, initramfs, 1024, true)?
+  defer barrier_store.barrier_release(rebuilt.lease)
+  assert !rebuilt.hit and rebuilt.key == built.key, "the evicted snapshot was not built again"
 }
 
 proc proc_number(path_value: Path, key: Str) [fs, error] -> Result[Float, Error] {
@@ -1309,7 +1342,7 @@ proc bench_arm(
       memory_mib: 1024,
     })?
   } else {
-    let restored = firecracker.firecracker_restore(fp"{dir}/{arm_name(arm)}-{round}", fp"{barrier}/state", fp"{barrier}/memory", disk)?
+    let restored = restore_barrier(initramfs, fp"{dir}/{arm_name(arm)}-{round}", disk)?
     session = restored.session
     spawn_ms = restored.timings.spawn_ms
     load_ms = restored.timings.load_ms
@@ -1586,8 +1619,7 @@ proc density_launch(
     return Ok({session: session, disk: disk, started: started, ready_at: 0, done_at: 0})
   }
 
-  let barrier = barrier_dir(initramfs)
-  let restored = firecracker.firecracker_restore(run_dir, fp"{barrier}/state", fp"{barrier}/memory", disk)?
+  let restored = restore_barrier(initramfs, run_dir, disk)?
   match firecracker.firecracker_send(restored.session, "PING a") {
     Ok(_) => {},
     Err(problem) => {
