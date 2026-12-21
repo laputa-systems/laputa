@@ -95,6 +95,17 @@ test test_repository_staging_excludes_build_and_harness_outputs [fs, net, proces
   assert ! fp"{dest}/target".exists()?
 }
 
+test test_tar_strips_one_shared_directory_and_keeps_a_lone_file [fs, error] { |ctx|
+  let nested = demo_tarball(ctx, "strip-nested")?
+  assert sources.tar_source_strip_components(nested.path)? == 1
+
+  let tree = test.temp_dir(ctx, name: "strip-lone-tree")?
+  fp"{tree}/tool-x86_64".write("executable\n")
+  let lone = test.temp_path(ctx, name: "strip-lone.tar.xz")
+  archive.create(lone, tree, [p"tool-x86_64"], .Tar, compression: .Xz)
+  assert sources.tar_source_strip_components(lone)? == 0
+}
+
 test test_url_source_stages_from_a_cache_hit_without_network [fs, net, env, error] { |ctx|
   let tarball = demo_tarball(ctx, "cache-hit")?
   let cache = test.temp_dir(ctx, name: "cache-hit-cache")?

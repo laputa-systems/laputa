@@ -387,11 +387,18 @@ pure first_archive_path_component(path_value: Path) -> Str {
   ""
 }
 
+pure archive_path_is_nested(path_value: Path) -> Bool {
+  let parts = path_value.display().split("/") |> where .!= "" and .!= "." |> collect
+  parts.len() > 1
+}
+
 ## Exported PM declaration `tar_source_strip_components`.
+## One shared top-level directory is stripped. An archive whose only entry is a single file keeps it.
 export proc tar_source_strip_components(source_path: Path) [fs, error] -> Result[Int, Error] {
   let entries = archive.list(source_path, .Tar)?
   var first = ""
   var saw_entry = false
+  var nested = false
 
   for entry in entries {
     let component = first_archive_path_component(entry.path)
@@ -403,10 +410,12 @@ export proc tar_source_strip_components(source_path: Path) [fs, error] -> Result
       } else if component != first {
         return 0
       }
+
+      nested = nested or archive_path_is_nested(entry.path)
     }
   }
 
-  return 1 when saw_entry
+  return 1 when saw_entry and nested
 
   0
 }
