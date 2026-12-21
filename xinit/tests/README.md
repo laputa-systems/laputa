@@ -184,7 +184,9 @@ the same oracle against an explicit candidate for negative qualification.
 `xinit/tests/fixtures/dhcp_vm_host.xsh` boots a KVM guest from a staged
 initramfs (a static musl `xsh`, its `core/` tree and the `dhcp_*_guest.xsh`
 fixtures) with a kernel you supply, and drives it over QMP. Run it from this
-checkout with `XSH_ROOT` holding `bin/xsh` and `core/`:
+checkout with `XSH_ROOT` holding `bin/xsh` and `core/`, after `make host-xsh` has
+installed `vmlib/vm.xsh`, which supervises QEMU and drives QMP. The scratch directory
+keeps `console.log` and `qemu.log`:
 
 ```bash
 XSH_MODULE_PATH="$XSH_ROOT/core" xsh xinit/tests/fixtures/dhcp_vm_host.xsh \
