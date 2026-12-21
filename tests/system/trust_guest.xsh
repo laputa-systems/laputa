@@ -11,6 +11,7 @@
 ##! device; assertions are unchanged and QEMU remains the default.
 
 use system.firecracker
+use system.firecracker_barrier as barrier_store
 
 const GUEST_KERNEL_CANDIDATES = ["/boot/vmlinuz-stable", "/boot/vmlinuz-lts"]
 const GUEST_QEMU_NAME = "qemu-system-x86_64"
@@ -511,22 +512,30 @@ proc stage_initramfs(
   root
 }
 
+const INITRAMFS_EPOCH = 1735689600
+
+## The archive is reproducible: entries sorted, one modification time, inode and
+## device numbers renumbered. The same staging contents always give the same
+## bytes, which is what lets a barrier snapshot be keyed by the initramfs digest.
 proc build_initramfs(root: Path, output: Path) {
-  var entries = ["."]
+  var names: List[Str] = []
+  fs.set_times(root, atime_sec: INITRAMFS_EPOCH, mtime_sec: INITRAMFS_EPOCH)?
   for entry in fs.walk(root, hidden: true)? {
     let rel = entry.path.strip_prefix(root)?
     guard rel.display() != "" else {
       continue
     }
 
-    entries += [f"./{rel.display()}"]
+    fs.set_times(entry.path, atime_sec: INITRAMFS_EPOCH, mtime_sec: INITRAMFS_EPOCH)?
+    names += [f"./{rel.display()}"]
   }
 
+  let entries = ["."] + (names |> sort())
   let list_file = fp"{root}.list"
   list_file.write(bytes.from_text(entries.join("\n") + "\n"))
   let command = process.command_argv(
     "cpio",
-    ["cpio", "--format=newc", "--owner=0:0", "-o"],
+    ["cpio", "--format=newc", "--owner=0:0", "--ignore-devno", "--renumber-inodes", "-o"],
     root,
     {PATH: "/usr/bin:/bin"},
     stdin: list_file,
@@ -673,10 +682,57 @@ pure firecracker_boot_args(url: Str, mode: Str) -> Str {
   f"console=ttyS0 earlyprintk=serial devtmpfs.mount=1 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1 trust_url={url} trust_mode={mode} trust_exit=reboot reboot=k panic=1 i8042.noaux i8042.nomux i8042.dumbkbd swiotlb=noforce pci"
 }
 
-## The barrier snapshot of an initramfs lives beside it, so every launch that
-## names the initramfs finds the one snapshot made for it.
+const BARRIER_KEEP_DEFAULT = 2
+const BARRIER_VCPUS = 2
+const BARRIER_CPU_TEMPLATE = "none"
+
+## The barrier snapshot of an initramfs is reached through this link, so every
+## launch that names the initramfs finds the one snapshot made for it.
 pure barrier_dir(initramfs: Path) -> Path {
   fp"{initramfs}.barrier"
+}
+
+## A leased barrier snapshot. `hit` is true when it was already in the store.
+type Barrier = {create_ms: Float, hit: Bool, key: Str, lease: barrier_store.BarrierLease}
+
+## The directory of barrier snapshots: the one named by LAPUTA_FC_BARRIER_STORE, shared
+## by every invocation that sets it, or else a store of this run alone.
+proc barrier_root(initramfs: Path) [env, error] -> Result[Path, Error] {
+  let configured = (e"LAPUTA_FC_BARRIER_STORE" ?? "").trim()
+  guard configured != "" else {
+    return fp"{initramfs}.barrier-store"
+  }
+
+  path.absolute(fp"{configured}")?
+}
+
+error BarrierConfigError = InvalidKeep(value: Int)
+
+## How many keys the store keeps: LAPUTA_FC_BARRIER_KEEP, at least 1.
+proc barrier_keep() [env, error] -> Result[Int, Error] {
+  let keep = (e"LAPUTA_FC_BARRIER_KEEP" ?? f"{BARRIER_KEEP_DEFAULT}").trim().parse_int_decimal()?
+  guard keep >= 1 else {
+    return Err(BarrierConfigError.InvalidKeep(value: keep))
+  }
+
+  keep
+}
+
+## Every input the snapshot of this launch depends on.
+proc barrier_inputs(kernel: Path, initramfs: Path, memory_mib: Int) [fs, process, env, error] -> Result[barrier_store.BarrierInputs, Error] {
+  {
+    firecracker: firecracker.firecracker_binary_sha256()?,
+    kernel: hash.digest_file(kernel, "sha256")?.hex(),
+    initramfs: hash.digest_file(initramfs, "sha256")?.hex(),
+    harness: barrier_store.barrier_files_digest([p"system/firecracker.xsh", p"tests/system/trust_guest.xsh"])?,
+    boot_args: firecracker_boot_args("https://unused.invalid/", "barrier"),
+    memory_mib: memory_mib,
+    vcpu_count: BARRIER_VCPUS,
+    drive_mib: GUEST_STORE_MB,
+    cpu_template: BARRIER_CPU_TEMPLATE,
+    host_cpu: barrier_store.barrier_host_cpu()?,
+    host_kernel: barrier_store.barrier_host_kernel()?,
+  }
 }
 
 proc host_entropy(count: Int) [net, process, error] -> Result[Bytes, Error] {
@@ -686,26 +742,59 @@ proc host_entropy(count: Int) [net, process, error] -> Result[Bytes, Error] {
 }
 
 ## Boot the guest to its readiness barrier, with a placeholder disk and no per-run
-## state, and snapshot it. Returns the milliseconds the boot and snapshot took.
-proc create_barrier(kernel: Path, initramfs: Path, memory_mib = 1024) [fs, process, env, net, io, time, error] -> Result[Float, Error] {
-  let started = time.monotonic()?
-  let dir = barrier_dir(initramfs)
-  dir.mkdir(parents: true)
-  let placeholder = fp"{dir}/placeholder.raw"
-  placeholder.write(bytes.zero(GUEST_STORE_MB * 1024 * 1024)?)
-  let source = firecracker.firecracker_launch_interactive({
+## state, and snapshot it into `stage`.
+proc build_barrier(kernel: Path, initramfs: Path, memory_mib: Int, stage: Path) [fs, process, env, net, io, time, error] {
+  let source = firecracker.firecracker_launch_barrier({
     kernel: kernel,
     initramfs: initramfs,
-    disk: placeholder,
     boot_args: firecracker_boot_args("https://unused.invalid/", "barrier"),
-    run_dir: fp"{dir}/source",
-    vcpu_count: 2,
+    run_dir: fp"{initramfs}.barrier-source-{time.monotonic()?}",
+    vcpu_count: BARRIER_VCPUS,
     memory_mib: memory_mib,
+    drive_mib: GUEST_STORE_MB,
   })?
   defer firecracker.firecracker_stop(source)
   let _ = wait_for_marker(source.process.serial_log, "BARRIER_READY", 50)?
-  firecracker.firecracker_snapshot(source, fp"{dir}/state", fp"{dir}/memory")?
-  (time.monotonic()? - started).float() / 1000000.0
+  firecracker.firecracker_snapshot(source, fp"{stage}/state", fp"{stage}/memory")?
+}
+
+## Lease the barrier snapshot for this launch from the store, building and
+## publishing it on a miss, and point barrier_dir(initramfs) at it. The store is
+## per-run unless LAPUTA_FC_BARRIER_STORE names a shared one. `create_ms` is the time
+## this took: the lookup on a hit, the lookup, boot, snapshot and publish on a miss.
+proc ensure_barrier(kernel: Path, initramfs: Path, memory_mib = 1024) [fs, process, env, net, io, time, error] -> Result[Barrier, Error] {
+  ensure_barrier_in(barrier_root(initramfs)?, kernel, initramfs, memory_mib)
+}
+
+proc ensure_barrier_in(root: Path, kernel: Path, initramfs: Path, memory_mib: Int) [fs, process, env, net, io, time, error] -> Result[Barrier, Error] {
+  let started = time.monotonic()?
+  let wanted = barrier_inputs(kernel, initramfs, memory_mib)?
+  if let held = barrier_store.barrier_lookup(root, wanted)? {
+    return point_at_barrier(initramfs, held, true, started)
+  }
+
+  let stage = barrier_store.barrier_stage(root)?
+  match build_barrier(kernel, initramfs, memory_mib, stage.dir) {
+    Ok(_) => {},
+    Err(problem) => {
+      barrier_store.barrier_discard(stage)?
+      return Err(problem)
+    },
+  }
+  let published = barrier_store.barrier_publish(root, wanted, stage, barrier_keep()?)?
+  point_at_barrier(initramfs, published, false, started)
+}
+
+proc point_at_barrier(initramfs: Path, held: barrier_store.BarrierLease, hit: Bool, started: Int) [fs, time, error] -> Result[Barrier, Error] {
+  barrier_dir(initramfs).remove()?
+  barrier_dir(initramfs).symlink(to: held.dir)?
+  {create_ms: ms_between(started, time.monotonic()?), hit: hit, key: held.key, lease: held}
+}
+
+proc release_barrier(barrier: Barrier?) [fs, error] {
+  if let held = barrier {
+    barrier_store.barrier_release(held.lease)?
+  }
 }
 
 proc launch_guest(
@@ -823,9 +912,11 @@ test trust_guest_power_cut_at_every_journal_fsync_recovers_forward [fs, process,
   build_initramfs(staging, initramfs)
   let base = fp"{work}/base.ext4"
   build_store_disk(base, GUEST_STORE_MB)
+  var barrier: Barrier? = null
   if guest_backend()? == .FirecrackerRestore {
-    let _ = create_barrier(kernel, initramfs)?
+    barrier = ensure_barrier(kernel, initramfs)?
   }
+  defer release_barrier(barrier)
 
   let prepared = marker_boot(ctx, "trust-cut-prepare", kernel, initramfs, base, "prepare", "PREPARE_OK generation=2")?
   wait_for_exit(prepared.pid, 50)
@@ -973,14 +1064,14 @@ proc restore_backend_or_skip() [env, error] {
   }
 }
 
-proc cut_guest_initramfs(ctx: TestContext, name: Str) [fs, process, env, error] -> Result[Path, Error] {
+proc cut_guest_initramfs(ctx: TestContext, name: Str, suffix = "") [fs, process, env, error] -> Result[Path, Error] {
   let modules_dir = guest_modules_dir()?
   let xsh = guest_xsh()?
   let _ = guest_tool_or_skip("cpio")?
   let _ = guest_tool_or_skip("mke2fs")?
   let _ = guest_tool_or_skip("gzip")?
   let work = test.temp_dir(ctx, name: f"{name}-work")?
-  let staging = stage_initramfs(ctx, f"{name}-root", xsh, modules_dir, main_script: TRUST_CUT_GUEST)?
+  let staging = stage_initramfs(ctx, f"{name}-root", xsh, modules_dir, main_script: TRUST_CUT_GUEST + suffix)?
   let initramfs = fp"{work}/initramfs.cpio"
   build_initramfs(staging, initramfs)
   initramfs
@@ -1029,9 +1120,10 @@ test firecracker_restores_share_no_writable_state_or_identity [fs, process, env,
   let work = test.temp_dir(ctx, name: "firecracker-isolation-disks")?
   let base = fp"{work}/base.ext4"
   build_store_disk(base, GUEST_STORE_MB)
-  let _ = create_barrier(kernel, initramfs)?
+  let leased = ensure_barrier(kernel, initramfs)?
+  defer release_barrier(leased)
   let barrier = barrier_dir(initramfs)
-  let barrier_files = ["state", "memory", "placeholder.raw"]
+  let barrier_files = ["state", "memory", "inputs.txt"]
   var inputs = []
   for name in barrier_files {
     inputs += [file_sha256(fp"{barrier}/{name}")?]
@@ -1078,6 +1170,46 @@ test firecracker_restores_share_no_writable_state_or_identity [fs, process, env,
   for i in range(barrier_files.len()) {
     assert file_sha256(fp"{barrier}/{barrier_files[i]}")? == inputs[i], f"the barrier {barrier_files[i]} changed"
   }
+}
+
+test firecracker_persistent_barrier_is_reused_until_an_input_changes [fs, process, env, net, io, time, error] { |ctx|
+  restore_backend_or_skip()?
+  guest_file_or_skip(p"/dev/kvm", "KVM")
+  let kernel = guest_kernel()?
+  let initramfs = cut_guest_initramfs(ctx, "firecracker-persistent-a")?
+  let same = cut_guest_initramfs(ctx, "firecracker-persistent-b")?
+  let other = cut_guest_initramfs(ctx, "firecracker-persistent-c", suffix: "\n# a different guest\n")?
+  let work = test.temp_dir(ctx, name: "firecracker-persistent-disks")?
+  let root = test.temp_dir(ctx, name: "firecracker-persistent-store")?
+  let base = fp"{work}/base.ext4"
+  build_store_disk(base, GUEST_STORE_MB)
+
+  let built = ensure_barrier_in(root, kernel, initramfs, 1024)?
+  assert !built.hit, "an empty store offered a snapshot"
+  barrier_store.barrier_release(built.lease)?
+  let reused = ensure_barrier_in(root, kernel, initramfs, 1024)?
+  defer barrier_store.barrier_release(reused.lease)
+  assert reused.hit and reused.key == built.key, "the same inputs did not reuse the stored snapshot"
+  assert reused.create_ms < built.create_ms, "a hit took as long as a build"
+
+  let disk = fp"{work}/run.ext4"
+  base.copy(to: disk, overwrite: true)
+  let guest = launch_guest(ctx, "firecracker-persistent-run", kernel, initramfs, disk, "-", "witness")?
+  defer stop_guest(guest.pid)
+  let log = wait_for_marker(guest.log, "CUT witness", 50)?
+  assert "LAPUTA_TRUST_CUT FAIL" not in log
+  assert line_field(log, "WITNESS", "store").byte_len() == 64, "a guest restored from the stored snapshot did not run its phase"
+
+  let shaped = ensure_barrier_in(root, kernel, initramfs, 512)?
+  assert !shaped.hit and shaped.key != built.key, "a different guest memory reused the stored snapshot"
+  barrier_store.barrier_release(shaped.lease)?
+  let again = ensure_barrier_in(root, kernel, same, 1024)?
+  assert again.hit and again.key == built.key, "an initramfs built twice from the same inputs is not byte-identical"
+  barrier_store.barrier_release(again.lease)?
+  let changed = ensure_barrier_in(root, kernel, other, 1024)?
+  assert !changed.hit and changed.key != built.key, "a different initramfs reused the stored snapshot"
+  barrier_store.barrier_release(changed.lease)?
+  assert fp"{root}/{built.key}/memory".exists()?, "building other snapshots removed the first"
 }
 
 proc proc_number(path_value: Path, key: Str) [fs, error] -> Result[Float, Error] {
@@ -1239,7 +1371,9 @@ test firecracker_restore_timing [fs, process, env, net, io, time, error] { |ctx|
   let work = test.temp_dir(ctx, name: "firecracker-timing-disks")?
   let base = fp"{work}/base.ext4"
   build_store_disk(base, GUEST_STORE_MB)
-  let create_ms = create_barrier(kernel, initramfs)?
+  let made = ensure_barrier(kernel, initramfs)?
+  defer release_barrier(made)
+  let create_ms = made.create_ms
   let memory_file = fp"{barrier_dir(initramfs)}/memory"
   var memory_data = 0
   for range in fs.data_ranges(memory_file)? {
@@ -1247,6 +1381,7 @@ test firecracker_restore_timing [fs, process, env, net, io, time, error] { |ctx|
   }
   var rows = [json.encode({
     barrier_create_ms: create_ms,
+    barrier_hit: made.hit,
     memory_file_mib: memory_file.metadata()?.size / 1048576,
     memory_data_mib: memory_data / 1048576,
     state_kib: fp"{barrier_dir(initramfs)}/state".metadata()?.size / 1024,
@@ -1669,12 +1804,15 @@ test firecracker_restore_density [fs, process, env, net, io, time, error] { |ctx
   let work = test.temp_dir(ctx, name: "firecracker-density-disks")?
   let base = fp"{work}/base.ext4"
   build_store_disk(base, GUEST_STORE_MB)
-  let create_ms = create_barrier(kernel, initramfs, memory_mib)?
+  let made = ensure_barrier(kernel, initramfs, memory_mib)?
+  defer release_barrier(made)
+  let create_ms = made.create_ms
   let cgroup = own_cgroup()?
   let leaf_max = file_number(fp"{cgroup}/memory.max", "")?
   var rows = [json.encode({
     guest_mib: memory_mib,
     barrier_create_ms: create_ms,
+    barrier_hit: made.hit,
     initramfs_mib: initramfs.metadata()?.size / 1048576,
     cgroup: cgroup.display(),
     leaf_memory_max_bytes: leaf_max,

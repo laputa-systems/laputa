@@ -141,8 +141,7 @@ binary's SHA-256 (`2f356bb4…`) matches the `SHA256SUMS` inside that archive an
 built on 2026-11-30 (Asterinas `f6e22684`, kernel SHA-256 `65b4f821…`) booted under both binaries,
 5 rounds each in alternating order through `infra/asterinas/run-test-vm.sh`; every round printed every
 `check-guest-output.xsh` marker and powered off with status 0, in 10.4 to 11.2 s on v1.19.0 and 10.6 to 11.3 s
-on v1.17.0. The current pin's kernel was not rebuilt: `make asterinas-build` rebuilds the bundle because its
-key includes the Firecracker pin, and that rebuild is the remaining qualification at the new pin.
+on v1.17.0. The rebuild at the new pin is recorded in the next section.
 
 `firecracker_restore_density` (`make test-firecracker-density`) starts N guests back to back from one harness,
 for N in `LAPUTA_FC_DENSITY_SIZES` (default 4, 8, 16, 32), in three arms interleaved per round: N cold boots to the
@@ -212,6 +211,100 @@ jaq -s -c -f tests/system/firecracker-density-summary.jq .work/tmp/density.jsonl
 `LAPUTA_FC_GUEST_MIB` (default 160) sets the guest RAM; run `agent-admit` again on exit 75 until the leaf is granted. The
 Asterinas pair is `infra/asterinas/run-test-vm.sh FIRECRACKER CONFIG CONSOLE FCLOG "" 300` over a copy of the bundle's
 root image, once per binary.
+
+### Asterinas bundle rebuilt at the v1.19.0 pin (2026-12-21)
+
+`make asterinas-fetch` and `make asterinas-build` ran in a 12 GiB `bench` leaf at the current `inputs.lock`
+(Asterinas `2c23992d`, XSH `50bcdcc5`, dev image `0.19.0-20261119`, Firecracker v1.19.0) and built bundle
+`a76b26a0…` with kernel SHA-256 `37326815…`. The build needed no Asterinas source change. On that bundle,
+`bash tests/system/asterinas_host.sh`, `make asterinas-test` (every `check-guest-output.xsh` marker, power-off
+status 0), `make test-firecracker` and `make test-firecracker-restore` pass. Five more boots through
+`infra/asterinas/run-test-vm.sh` each printed every marker and powered off with status 0 in 10, 11, 10, 10 and 10 s
+(load1 2.3 to 4.1, `MemAvailable` never under 45 GiB), the same range as the previous bundle's 10.4 to 11.2 s.
+
+### Persistent barrier snapshots (2026-12-21)
+
+By default each test builds its barrier snapshot (boot to `BARRIER_READY`, pause, write the 1 GiB memory file) and
+discards it, so one `make test-firecracker-restore` builds it twice. With `LAPUTA_FC_BARRIER_STORE=DIR` the snapshot
+is kept in `DIR` and the next test or invocation restores from it. This is a harness experiment with no service:
+`system/firecracker_barrier.xsh` is the store, and `ensure_barrier` in `tests/system/trust_guest.xsh` is its one
+caller. Without the variable the same code runs on a store private to the test, so the default path still builds,
+publishes and restores once per test.
+
+- **Key.** `DIR/<key>/` holds `state`, `memory` and `inputs.txt`. The key is the SHA-256 of `inputs.txt`, which
+  names the Firecracker binary digest, the kernel and initramfs digests, guest RAM, vCPU count and drive size, the
+  barrier boot arguments, the CPU template (`none`), the host CPU (vendor, family, model, stepping, microcode, model
+  name and a digest of the feature flags) and host kernel release, and the harness revision (a digest of
+  `system/firecracker.xsh` and `tests/system/trust_guest.xsh`, so any edit to either rebuilds once). A lookup that
+  finds no entry, an `inputs.txt` that differs, or a `memory` file of the wrong size is a miss and never a restore.
+  The initramfs digest is usable as a key because `build_initramfs` is now reproducible: sorted entries, one
+  modification time, renumbered inodes. Two cuts of the same staging give identical bytes, which the end-to-end test
+  checks.
+- **Shared and read-only.** An entry is published by renaming a fully written, fsynced staging directory, so a reader
+  sees all of it or none. Its files are mode 0444. The snapshot's drive is a placeholder named by a path relative to the
+  Firecracker process's directory; each restore creates a sparse one of its disk's size there, so the snapshot records
+  no directory of the run that made it and every run still gets its own identity seed and disk, as before.
+- **Retention and protection.** `LAPUTA_FC_BARRIER_KEEP` (default 2, at least 1) keeps that many keys by last use,
+  pruned after each publish. A user takes a lease, a file named by its process ID and start time, before it looks for
+  a pruner, and a pruner announces itself before it looks for leases, so an entry a live process holds is never removed
+  and a user never gets one that is being removed. The lease of a dead process, including a reused process ID, counts
+  for nothing, and staging directories of dead builders are swept.
+- **Two builders of one key** each stage and the first rename wins; the other discards its stage and leases the winner's
+  entry.
+
+```sh
+make test-firecracker-persistent    # in a leaf of at least 6G: unit tests, reuse, invalidation, two concurrent suites
+agent-admit --class bench --name fc-persist --memory-max 6G -- \
+  env TMPDIR="$PWD/.work/tmp" LAPUTA_FC_BARRIER_STORE="$PWD/.work/tmp/fc-barriers" make test-firecracker-restore
+git archive REV | tar -x -C .work/tmp/base-checkout   # optional third arm: the suite before the store existed
+agent-admit --class bench --name fc-persist-bench --memory-max 6G -- \
+  env TMPDIR="$PWD/.work/tmp" LAPUTA_FC_PERSIST_OUT="$PWD/.work/tmp/persist.jsonl" LAPUTA_FC_PERSIST_ROUNDS=6 \
+  LAPUTA_FC_PERSIST_INVOCATIONS=5 LAPUTA_FC_PERSIST_BASE="$PWD/.work/tmp/base-checkout" make bench-firecracker-persistent
+```
+
+**Proof.** `tests/system/firecracker_barrier.xsh` (22 tests, no KVM) has one test per input class: a changed Firecracker
+binary, kernel, initramfs, guest RAM, vCPU count, drive size, harness revision, boot arguments, CPU template, host CPU
+or host kernel gives another key, offers nothing from the stored entry, creates nothing and leaves the stored files
+byte-identical. It also covers read-only publication, the loser of a publish race adopting the winner's entry,
+retention by last use, an entry leased by a live process (a sleeping child of the test) surviving a prune until that
+process dies, the lease of a dead process not protecting, a live pruner making a lookup miss, a damaged entry being
+rejected and removed, and staging sweeps. Reverting the lease check or the memory field of the key makes the matching
+tests fail. `firecracker_persistent_barrier_is_reused_until_an_input_changes` repeats the reuse and the two input
+changes that can really change here (guest RAM, initramfs) on real guests, restoring one from the stored snapshot.
+`tests/system/firecracker_persistent.sh` starts two suites at once on an empty store: both pass, exactly one entry is
+published and no lease or staging directory is left; a third suite reuses it and every file is unchanged.
+
+**Measurement.** `bench/firecracker_persistent.xsh` runs the restore suite (`make test-firecracker-restore`: the
+nine-guest proof and the two-guest isolation proof) as invocations 1 to 5, in 6 rounds that each start from an empty store,
+interleaving the persistent arm, the per-invocation arm and a third arm run from a checkout of the revision before this
+change (#84, `9af032ee`). Each sample records wall time, the CPU and block I/O of the run's cgroup, `load1` and
+`MemAvailable` (never under 46 GiB) and the store's disk use. Load1 was 2.7 to 6.0 (up to 14.8 in the second set). Only
+within-pair ratios are meaningful on this shared host; times are ms, medians of 6.
+
+| invocation | persistent wall | per-invocation wall | wall ratio (range) | CPU ratio | MiB written, persistent / per-invocation |
+|---|---|---|---|---|---|
+| 1 (a miss, then a hit) | 3338 | 4498 | 0.77 (0.33 to 0.80) | 0.79 | 1025 / 2064 |
+| 2 | 2427 | 4233 | 0.56 (0.21 to 0.59) | 0.56 | 1 / 2049 |
+| 3 | 2362 | 4166 | 0.57 (0.53 to 0.61) | 0.57 | 1 / 2049 |
+| 4 | 2410 | 4177 | 0.58 (0.55 to 0.60) | 0.59 | 1 / 2049 |
+| 5 | 2406 | 4226 | 0.57 (0.22 to 0.60) | 0.56 | 1 / 2049 |
+
+Invocation 1 is from a second set of 6 rounds taken after the publish gained its fsyncs, and invocations 2 to 5 from the
+first set, whose hits do not touch that code; the first set's invocation 1 read 0.54 wall and 0.74 CPU. Over invocations
+1 to 5 the persistent arm took 12.9 s against 21.3 s of wall time and 11.9 s against 19.7 s of CPU, 39% less of each. A
+hit costs 27 ms (the digests, the key and the checks) against 860 ms to build, twice per suite. The default path
+did not slow down: per-invocation against the #84 checkout is 0.95 to 0.98 of its wall time and 0.95 to 0.99 of its CPU
+by invocation index.
+
+**Disk.** An entry is 1 GiB: `memory` is dense (1024 MiB of data) and `state` is 34 KiB. The default keeps 2 keys, so at
+most 2 GiB, plus a 1 GiB staging directory while one is built. The per-invocation arm writes 2 GiB per suite and
+deletes it with the test.
+
+**Recommendation.** Adopt it as the opt-in for repeated local runs of the restore suite, and leave the default and CI
+unchanged: the gain is about 40% of suite wall time and CPU, well over the 10% bar, and the safety cost is a 440-line
+module, 260 lines of its tests and a lease protocol to keep correct, with no service. It does nothing on a cold runner, and a store holds snapshots for one CPU
+model, kernel and harness revision at a time. Limits: a hit is checked by its record and file sizes, not by a digest
+of the 1 GiB memory file (about 2 s); the store must be on a local filesystem; and entries are not shared between hosts.
 
 `make test-components-integration` runs `make test` and the canonical Ghostty
 profile. The profile needs the infrastructure described in [QEMU](QEMU.md)

@@ -60,10 +60,14 @@ guests at once from one barrier snapshot finishes the trust-journal preparation 
 75 to 90 ms per guest against 700 to 970 ms cold, with 290 MiB of Pss for 32 against 5087 MiB; the
 largest size ran inside a 12 GiB bench leaf, so admission stopped nothing. The pin is Firecracker
 v1.19.0, one binary with Buildlib's bench. QEMU stays for full-system tests, and Firecracker is
-promoted per workload on end-to-end gains. Open: rebuild the Asterinas bundle at the new pin
-(`make asterinas-build`), and run restores from a parallel launcher before taking a restore
+promoted per workload on end-to-end gains. Done 2026-12-21: the Asterinas bundle is rebuilt and
+requalified at the new pin, and a persistent barrier store (`LAPUTA_FC_BARRIER_STORE`, opt-in) cuts
+repeated restore-suite invocations to about 60% of their wall time and CPU, so it is recommended for
+local loops and left off in CI. Open: run restores from a parallel launcher before taking a restore
 makespan as a floor. Results and commands:
-[Testing](TESTING.md#firecracker-pin-and-restore-density-2026-12-21).
+[Testing](TESTING.md#firecracker-pin-and-restore-density-2026-12-21),
+[bundle](TESTING.md#asterinas-bundle-rebuilt-at-the-v1190-pin-2026-12-21) and
+[persistent barriers](TESTING.md#persistent-barrier-snapshots-2026-12-21).
 
 LAP-139 measures boot phases and can land at any point. Headless compositor
 and Wayland conformance tests stay in Tinyland; Laputa adds no second headless

@@ -98,6 +98,7 @@ PNPM_ROOT ?= target/pnpm
 	need-xsh need-host-xsh host-xsh vmlib host-mirror fetch-mirror mirror-crates xsh-test-pull xsh-test-image \
 	plan build publish root \
 	firecracker-fetch test-trust-guest-qemu test-firecracker-proof test-firecracker test-firecracker-restore test-firecracker-density \
+	test-firecracker-persistent bench-firecracker-persistent \
 	asterinas-setup asterinas-preflight asterinas-fetch asterinas-build \
 	asterinas-test asterinas-boot asterinas-clean asterinas-viability asterinas-shell \
 	profile-plan profile-build profile-test profile-boot profile-clean \
@@ -201,6 +202,18 @@ test-firecracker-restore: need-xsh firecracker-fetch
 # preparation phase; needs LAPUTA_FC_DENSITY_OUT and an admitted bench leaf.
 test-firecracker-density: need-xsh firecracker-fetch
 	LAPUTA_VM_BACKEND=firecracker-restore $(HOST_XSH_ENV) $(XSHT) test --jobs 1 --timeout 1500s --exact-id tests/system/trust_guest.xsh::firecracker_restore_density
+
+# The persistent barrier store: its unit tests, then two concurrent suites sharing
+# one snapshot; run it through agent-admit with a leaf of at least 6G.
+test-firecracker-persistent: need-xsh firecracker-fetch
+	$(HOST_XSH_ENV) $(XSHT) test --jobs 4 --timeout 60s tests/system/firecracker_barrier.xsh
+	LAPUTA_VM_BACKEND=firecracker-restore $(HOST_XSH_ENV) $(XSHT) test --jobs 1 --timeout 240s --exact-id tests/system/trust_guest.xsh::firecracker_persistent_barrier_is_reused_until_an_input_changes
+	$(HOST_XSH_ENV) sh tests/system/firecracker_persistent.sh
+
+# Paired, interleaved suite timings with and without the store; needs
+# LAPUTA_FC_PERSIST_OUT and an admitted bench leaf, and sets the store itself.
+bench-firecracker-persistent: need-xsh firecracker-fetch
+	$(HOST_XSH_ENV) $(XSH) bench/firecracker_persistent.xsh -- --rounds "$(or $(LAPUTA_FC_PERSIST_ROUNDS),5)" --invocations "$(or $(LAPUTA_FC_PERSIST_INVOCATIONS),5)" --base "$(LAPUTA_FC_PERSIST_BASE)" "$(LAPUTA_FC_PERSIST_OUT)" "$(CURDIR)/.work/tmp/fc-persist-store"
 
 test-system: need-xsh
 	$(HOST_XSH_ENV) $(XSHT) test tests/system
