@@ -8,10 +8,11 @@
 ##!
 ##! After each network disruption the test proves a fresh, host-key-verified
 ##! native SSH connection recovers on the declared lease address, and reads the
-##! guest's own lease and IPv6 status over that connection. The IPv6 assertions
-##! prove the packaged policy disables autoconfiguration and that no SLAAC address
-##! or IPv6 route survives, and that the service status reports IPv6 explicitly
-##! rather than as a silently empty cohort.
+##! guest's own lease and IPv6 status over that connection. This network has no
+##! IPv6 router, so the IPv6 assertions prove the packaged autoconfiguration
+##! policy is in force on eth0, including the re-enumerated NIC, that no global
+##! address or advertised route appears without a router, and that `ra-eth0`
+##! reports that state as `ipv6=waiting` rather than as a silently empty cohort.
 ##!
 ##! The guest control agent is installed only on the disposable state disk. The
 ##! profile and the immutable generation image are unchanged.
@@ -39,10 +40,9 @@ type Ipv6 = {
   policy: Bool,
   all_switch: Str,
   default_switch: Str,
-  accept_ra: Str,
-  autoconf: Str,
-  addresses: Int,
-  routes: Int,
+  eth0: Map[Str],
+  global: List[Any],
+  defaults: List[Any],
   enumeration: Bool,
 }
 
@@ -228,20 +228,19 @@ proc expect_ssh_failure(session: Session, operation: Str, seconds: Int) [fs, pro
 
 proc assert_leveraged_status(text: Str, label: Str) [error] {
   assert f"address={guest_drill.LEASE_A}/{DECLARED_PREFIX}" in text, f"{label}: the guest status does not name the declared address {guest_drill.LEASE_A}/{DECLARED_PREFIX}: {text}"
-  assert "ipv6=unsupported" in text, f"{label}: the guest status does not report IPv6 as unsupported: {text}"
-  assert "disabled=1" in text, f"{label}: the guest status does not report the applied IPv6 disable: {text}"
-  assert "addresses=0" in text and "routes=0" in text and "enumerated=1" in text, f"{label}: the guest status does not report a complete, empty IPv6 cohort: {text}"
-  assert "policy=installed" in text and "sysctl=1" in text, f"{label}: the guest status does not report the applied policy: {text}"
+  assert "ipv6=waiting" in text, f"{label}: the guest status does not report IPv6 as waiting for a router: {text}"
+  assert "policy=installed" in text and "sysctl=disable_ipv6:0,forwarding:0,accept_ra:1,autoconf:1,accept_ra_mtu:1" in text, f"{label}: the guest status does not report the applied IPv6 policy: {text}"
+  assert "slaac=0" in text and "routes=0" in text and "enumerated=1" in text, f"{label}: the guest status does not report a complete IPv6 cohort without a router: {text}"
 }
 
-proc assert_ipv6_disabled(agent: Int, label: Str) [net, process, error] {
+proc assert_ipv6_policy(agent: Int, label: Str) [net, process, error] {
   let state = guest_drill.agent_request(agent, {op: "ipv6"})?.require(Ipv6)?
   let shown = json.encode(state)?
   assert state.policy, f"{label}: the packaged IPv6 policy drop-in is absent"
-  assert state.all_switch == "1" and state.default_switch == "1", f"{label}: IPv6 is not disabled on all/default: {shown}"
-  assert state.accept_ra == "0" and state.autoconf == "0", f"{label}: router advertisements or autoconfiguration are enabled: {shown}"
-  assert state.addresses == 0, f"{label}: the guest still holds IPv6 addresses: {shown}"
-  assert state.routes == 0, f"{label}: the guest still holds IPv6 routes: {shown}"
+  assert state.all_switch == "0" and state.default_switch == "0", f"{label}: IPv6 is disabled on all/default: {shown}"
+  assert (state.eth0.get("accept_ra") ?? "") == "1" and (state.eth0.get("autoconf") ?? "") == "1", f"{label}: eth0 does not accept router advertisements: {shown}"
+  assert state.global.is_empty(), f"{label}: the guest holds a global IPv6 address without a router: {shown}"
+  assert state.defaults.is_empty(), f"{label}: the guest holds an IPv6 default route without a router: {shown}"
   assert state.enumeration, f"{label}: the network observation was incomplete: {shown}"
 }
 
@@ -283,8 +282,8 @@ proc recovery_checks(
   )
   log(f"PASS initial lease: {guest_drill.LEASE_A}/{DECLARED_PREFIX} from {guest_drill.SERVER_IP}")
 
-  assert_ipv6_disabled(agent, "initial")
-  log("PASS IPv6 policy: drop-in installed, autoconfiguration off, no address or route")
+  assert_ipv6_policy(agent, "initial")
+  log("PASS IPv6 policy: drop-in installed, autoconfiguration on, no global address or route without a router")
 
   let _ = expect_ssh(session, "probe", "ssh-probe-ok", 180)?
   log(f"PASS SSH: verified host key {session.pin} on the DHCP-assigned address {guest_drill.LEASE_A}")
@@ -362,9 +361,9 @@ proc recovery_checks(
   assert_leveraged_status(status, "NIC reappearance")
   log(f"PASS NIC reappearance: ifindex {old_index} -> {new_index}, SSH recovered on {guest_drill.LEASE_A}")
 
-  assert_ipv6_disabled(agent, "steady state")
+  assert_ipv6_policy(agent, "steady state")
   log("PASS IPv6 policy unchanged after every disruption")
-  print "PASS ssh network recovery: verified SSH on the DHCP address survived link loss, lease expiry, daemon restart and NIC reappearance, with explicit unsupported IPv6"
+  print "PASS ssh network recovery: verified SSH on the DHCP address survived link loss, lease expiry, daemon restart and NIC reappearance, with IPv6 explicitly waiting for a router"
 }
 
 proc debug_state(agent: Int, server: guest_drill.LeaseServer) [fs, net, process, error] {

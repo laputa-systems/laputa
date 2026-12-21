@@ -708,13 +708,15 @@ test test_ipv6_refusal_by_a_disabled_stack_is_a_denial_not_an_error_or_success [
   assert net_state.errno_text(13) == "errno 13"
 }
 
-test test_package_ipv6_policy_keeps_the_kernel_from_changing_the_static_cohort [fs, error] {
+test test_package_ipv6_policy_gives_the_kernel_only_foreign_state [fs, error] {
   let policy_text = p"packages/laputa-net/ipv6.conf".read_text()?
   let lines = [line.trim() for line in policy_text.split("\n") if !line.trim().is_empty()]
   for scope in ["all", "default"] {
-    for setting in ["disable_ipv6 = 1", "accept_ra = 0", "autoconf = 0"] {
-      assert f"net.ipv6.conf.{scope}.{setting}" in lines, f"{scope} {setting}"
-    }
+    assert f"net.ipv6.conf.{scope}.disable_ipv6 = 0" in lines, f"{scope} disable_ipv6"
+    assert f"net.ipv6.conf.{scope}.forwarding = 0" in lines, f"{scope} forwarding"
+  }
+  for setting in ["accept_ra = 1", "autoconf = 1"] {
+    assert f"net.ipv6.conf.default.{setting}" in lines, setting
   }
   let interfaces = p"packages/laputa-net/interfaces".read_text()?
   assert "inet6" not in interfaces

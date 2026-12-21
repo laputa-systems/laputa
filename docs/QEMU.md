@@ -294,8 +294,11 @@ third service is `laputa-timers`, the supervised scheduler described under
 or login: dependents use `after` at most, and the `oxish` service's `need` set stays
 `firewall`, `oxish-hostkey`, and `net`. The loopback-only `net` oneshot is
 unchanged and the interfaces file carries no `eth0` or `inet6` stanza, so no
-second client contends for the lease. IPv6 stays unsupported on this profile:
-no DHCPv6 or router-advertisement handling is configured or tested. Service
+second client contends for the lease. IPv6 is stateless autoconfiguration:
+the kernel takes addresses, the default route and the IPv6 MTU from router
+advertisements, and the `ra-eth0` longrun carries advertised resolvers into the
+same resolver coordinator; no DHCPv6 is configured (see the laputa-net
+[IPv6 policy](../packages/laputa-net/README.md#installed-ipv6-policy)). Service
 declarations and the resolver split are pinned by
 `tests/system/maintained_services.xsh`. `tests/integration/maintained_guest.xsh`
 drives the KVM proofs from a provisioned state disk (see below): a clean boot

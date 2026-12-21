@@ -4,8 +4,9 @@
 or `dummy` virtual Ethernet interface and one address family, IPv4 or IPv6. The
 package's installed `ifup` service continues to own boot setup. The planner and
 the controller are source-tree development tools; nothing here is wired into
-boot, and the packaged `ipv6.conf` keeps IPv6 disabled (see
-[IPv6 cohort](#ipv6-cohort)).
+boot. The installed IPv6 policy is stateless autoconfiguration (see
+[installed IPv6 policy](#installed-ipv6-policy)); everything it makes the kernel
+create is foreign state to this controller (see [IPv6 cohort](#ipv6-cohort)).
 
 ```sh
 XSH_MODULE_PATH="$PWD" xsh packages/laputa-net/network_plan.xsh \
@@ -16,6 +17,68 @@ The command prints a JSON object containing the interface identity, observation
 sequence, and ordered operations. The fixture requests adding `192.0.2.3/24`
 and removing the owned `192.0.2.2/24`. Foreign resources remain outside the plan.
 The output contains no lease contents, raw network attributes, or credentials.
+
+## Installed IPv6 policy
+
+Every profile that installs laputa-net, today `qemu-maintained`, runs IPv6 as
+stateless autoconfiguration from router advertisements (SLAAC). DHCPv6 is not
+configured; a profile whose network assigns addresses only by DHCPv6 must add
+it (see the roadmap's R2 network lifecycle).
+
+| State | Owner | Lifetime |
+|---|---|---|
+| SLAAC addresses, on-link prefix routes, the advertised default route (protocol `ra`), the IPv6 MTU (`/proc/sys/net/ipv6/conf/eth0/mtu`) | the kernel, from each advertisement | the advertised lifetimes |
+| Advertised resolvers (RDNSS) and search names (DNSSL) | `ra-eth0`, as the resolver contribution `eth0.ra` | the advertised lifetimes, tracked by `ra-eth0` |
+| IPv4 address, routes and resolvers | `dhcp-eth0` (dhcpc), as the contribution `eth0` | the DHCPv4 lease |
+| `/etc/resolv.conf` | XSH's resolver coordinator (`lib.dhcp_dns`), the one writer for both services | rewritten under one lock on every contribution change |
+
+`ipv6.conf` installs as `/usr/lib/sysctl.d/20-ipv6.conf`. It sets
+`disable_ipv6 = 0` and `forwarding = 0` on `all` and `default`, and
+`accept_ra = 1`, `autoconf = 1`, `accept_ra_mtu = 1` and `use_tempaddr = 0`
+on `default`, so a NIC that appears later, including a re-enumerated one, gets
+the policy. The `all` writes also reach every existing interface. The other
+keys are set on `default` only, so an interface the kernel created before
+`rc.boot` applied the file keeps the kernel's own values for them, which are
+the same; `ra-eth0`'s status reports the values in force on eth0.
+`interfaces` still configures only loopback.
+
+Linux does not act on RDNSS or DNSSL; it forwards them to route-netlink
+listeners in the ND user-option group. `ra-eth0` runs
+`/usr/lib/laputa-net/ra-resolver.xsh` (logic in `ra_resolver.xsh`). It joins
+that group, withdraws any contribution an earlier run left, reports notify
+readiness, and sends up to three router solicitations while it knows no server.
+It keeps each server and search name until its advertised lifetime ends; a
+lifetime of zero withdraws it. Link-local servers are dropped because the
+resolver file carries no zone. On TERM or INT the entry script withdraws the
+contribution. A lost or undecodable notification keeps what was learned and
+solicits again. The coordinator composes the static file, then `eth0`, then
+`eth0.ra`, at most three servers in all.
+
+`xinit status ra-eth0` reports the policy as one line, for example
+`ipv6=autoconfigured policy=installed sysctl=disable_ipv6:0,forwarding:0,accept_ra:1,autoconf:1,accept_ra_mtu:1 slaac=1 static=0 routes=1 mtu=1460 servers=1 search=1 enumerated=1 source=ra`.
+`ipv6=waiting` means the policy holds and no router has advertised both an
+address and a default route yet; `ipv6=unexpected` means the drop-in is
+missing, a setting on eth0 differs, or the observation was incomplete; and
+`ipv6=unobserved` means the report could not run. `dhcp-eth0`'s status reports
+only the DHCPv4 lease.
+
+The packaged firewall (`packages/crabtables/nftables.conf`) is one `inet`
+table. IPv4 is unchanged. Inbound IPv6 accepts established and related traffic,
+loopback, TCP 22, the ICMPv6 errors (destination unreachable, packet too big,
+time exceeded, parameter problem) and echo requests, router advertisements and
+neighbour solicitations and advertisements only with hop limit 255, and MLD
+queries only from link-local sources. Redirects, router solicitations and all
+other ICMPv6 are dropped.
+
+Tailscale no longer switches IPv6 off: the package installed a sysctl drop-in
+that disabled IPv6 on every interface whenever it was installed, and it is
+gone. tailscaled owns `tailscale0` and its own routes and rules; laputa-net
+owns the host policy.
+
+Limits: `oxish` binds `0.0.0.0`, so SSH does not yet answer over IPv6 even
+though the firewall admits it. The advertised MTU governs IPv6 only; the link
+MTU and IPv4 keep theirs. Lifetimes `ra-eth0` tracks are monotonic and do not
+survive a restart; a restart relearns from the next advertisement.
 
 ## Input contract
 
@@ -191,15 +254,14 @@ measured on Linux 7.2.9 in a private network namespace.
   selected IPv6 address is a foreign dependency and refuses the projection.
 - **No primary and secondary addresses.** The IPv4 same-prefix promotion rule
   does not apply to IPv6.
-- **Disabled stack.** `ipv6.conf` packages `disable_ipv6 = 1`, `accept_ra = 0`
-  and `autoconf = 0` for `all` and `default`; `interfaces` configures only
-  loopback. The kernel refuses an address on a link with the stack disabled. The
-  controller reports that as `NetworkDenied` with a re-observation request and
-  mutates nothing; it neither detects nor changes the sysctl. A test reads the
-  packaged files so the policy these rules assume cannot drift unnoticed. The
-  maintained profile's status service relies on the same file to report IPv6 as
-  unsupported, so enabling IPv6 for a managed link needs an explicit override of
-  that drop-in, not a change to the controller.
+- **Disabled stack.** The kernel refuses an address on a link with
+  `disable_ipv6 = 1`. The controller reports that as `NetworkDenied` with a
+  re-observation request and mutates nothing; it neither detects nor changes
+  the sysctl. The packaged `ipv6.conf` keeps the stack enabled with router
+  advertisements and SLAAC on (see [installed IPv6 policy](#installed-ipv6-policy)),
+  so the addresses and routes the kernel takes from advertisements are the
+  lifetime-managed and protocol-`ra` foreign state above. A test reads the
+  packaged files so the policy these rules assume cannot drift unnoticed.
 
 Default routes through a link-local gateway need no address. A default through a
 global gateway needs the gateway on-link, which the kernel derives from the
@@ -540,8 +602,8 @@ IPv6 limits:
   address passed duplicate address detection (reported on the next observation),
   that the gateway is reachable, or that packets are delivered.
 - Router advertisements are foreign. The cohort cannot see an advertised
-  default's metric, so a collision is caught by the kernel, not the plan. An
-  operator who enables `accept_ra` or `autoconf` on a managed link gets
+  default's metric, so a collision is caught by the kernel, not the plan. The
+  packaged policy enables `accept_ra` and `autoconf`, so a managed link has
   kernel-moving state that the controller tolerates but never owns.
 - The router preference value and the cache information in each route are not
   modeled by `net_state.Route`; only their attribute kinds are visible.
