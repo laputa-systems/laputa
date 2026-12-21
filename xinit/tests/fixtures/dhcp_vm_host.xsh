@@ -1,7 +1,8 @@
 #!/bin/xsh --
 ##! Host side of the DHCP virtual machine qualification. It stages an initramfs
 ##! holding a frozen xsh and its `core/` tree, boots it in QEMU with a kernel
-##! the caller supplies, follows the serial console for `VMMARK` lines and
+##! the caller supplies, supervises it with Buildlib's `vm.xsh` (`vmlib/`, from
+##! `make host-xsh`), follows the serial console for `VMMARK` lines and
 ##! drives the machine over QMP: `stop` and `cont` for a pause of a chosen
 ##! length and `set_link` for a carrier flap. The guest re-enumerates its own
 ##! virtio-net device, because the supplied kernel has no PCI hotplug driver for
@@ -12,9 +13,9 @@
 ##! `XSH_ROOT` holds a static `bin/xsh` and the matching `core/`; `SCENARIO` is
 ##! `pause` (SECONDS long), `wall` or `nic`. Output is one `HOSTRESULT` JSON line.
 
-const QMP_TIMEOUT_MS = 10000
+use vmlib.vm
 
-type Qmp = {fd: Int}
+const QMP_TIMEOUT_MS = 10000
 
 proc clock_ms() -> Result[Int] {
   time.monotonic()? / 1000000
@@ -41,72 +42,18 @@ proc stage(xsh_root: Path, scratch: Path) -> Result[Path] {
   fp"{scratch}/initrd.gz"
 }
 
-proc qmp_read_line(fd: Int) -> Result[Str] {
-  var line = b""
-  let deadline = clock_ms()? + QMP_TIMEOUT_MS
-  while clock_ms()? < deadline {
-    if unix.poll_fd(fd, ["readable"], 100)? == ["readable"] {
-      let chunk = unix.read_fd(fd, 1)?
-      assert ! chunk.is_empty(), "QMP closed the connection"
-      if chunk.byte_at(0) == 10 {
-        return line.utf8()?
-      }
-      line = bytes.concat([line, chunk])
-    }
-  }
-  Err(error.failure("QMP did not answer"))
-}
-
-proc qmp_command(qmp: Qmp, text: Str) -> Result[Str] {
-  let _ = unix.write_fd(qmp.fd, bytes.from_text(text + "\n"))?
-  while true {
-    let line = qmp_read_line(qmp.fd)?
-    if "\"return\"" in line or "\"error\"" in line {
-      assert "\"error\"" not in line, f"QMP rejected {text}: {line}"
-      return line
-    }
-  }
-  Err(error.failure("unreachable"))
-}
-
-proc qmp_open(socket_path: Path) -> Result[Qmp] {
-  let c = linux.net_constants()
-  var tries = 0
-  while tries < 100 {
-    if socket_path.exists()? {
-      let fd = linux.socket(c.AF_UNIX, c.SOCK_STREAM)?
-      match linux.connect(fd, {family: "unix", address: socket_path.display()}) {
-        Ok(_) => {
-          let qmp = Qmp(fd:)
-          let greeting = qmp_read_line(fd)?
-          assert "QMP" in greeting, greeting
-          let _ = qmp_command(qmp, "{\"execute\":\"qmp_capabilities\"}")?
-          return qmp
-        }
-        Err(_) => unix.close_fd(fd)?
-      }
-    }
-    time.sleep(50ms)
-    tries += 1
-  }
-  Err(error.failure("the QMP socket never appeared"))
-}
-
 proc console_text(log: Path) -> Result[Str] {
   if log.exists()? { log.read_text()? } else { "" }
 }
 
-proc wait_for_text(log: Path, needle: Str, timeout_ms: Int) -> Result[Str] {
-  let deadline = clock_ms()? + timeout_ms
-  while clock_ms()? < deadline {
-    let text = console_text(log)?
-    if needle in text {
-      return text
-    }
-    assert "Kernel panic" not in text, "the guest kernel panicked"
-    time.sleep(20ms)
-  }
-  Err(error.failure(f"timed out waiting for {needle} in the guest console"))
+proc wait_for_text(guest: vm.Guest, needle: Str, timeout_ms: Int) -> Result[Str] {
+  let started = time.monotonic()?
+  let _ = vm.watch(guest, needle, ["Kernel panic"], started, started + timeout_ms * 1000000)?
+  console_text(guest.console_log)?
+}
+
+proc qmp(socket: Path, execute: Str, arguments: Any = {}) {
+  vm.qmp_run(socket, [.QmpExecute(execute, json.encode(arguments)?, vm.QmpMutation)], QMP_TIMEOUT_MS)
 }
 
 proc occurrences(text: Str, needle: Str) -> Int {
@@ -141,10 +88,10 @@ proc line_with(text: Str, prefix: Str) -> Str {
   ""
 }
 
-proc qemu_argv(kernel: Path, initrd: Path, scratch: Path, scenario: Str, with_nic: Bool, extra: List[Str]) -> List[Str] {
+proc qemu_argv(qemu: Path, kernel: Path, initrd: Path, scratch: Path, scenario: Str, with_nic: Bool, extra: List[Str]) -> List[Str] {
   let guest = if scenario == "nic" { "network" } else { "clock" }
   let base = [
-    "qemu-system-x86_64",
+    qemu.display(),
     "-enable-kvm",
     "-cpu",
     "host",
@@ -158,7 +105,7 @@ proc qemu_argv(kernel: Path, initrd: Path, scratch: Path, scenario: Str, with_ni
     "none",
     "-no-reboot",
     "-serial",
-    f"file:{scratch}/console.log",
+    "stdio",
     "-qmp",
     f"unix:{scratch}/qmp.sock,server=on,wait=off",
     "-kernel",
@@ -172,31 +119,32 @@ proc qemu_argv(kernel: Path, initrd: Path, scratch: Path, scenario: Str, with_ni
   base.extend(devices).extend(extra)
 }
 
-proc run_pause(qmp: Qmp, console: Path, seconds: Int) -> Result[Str] {
-  let _ = wait_for_text(console, "VMMARK sampling", 120000)?
+proc run_pause(guest: vm.Guest, socket: Path, seconds: Int) -> Result[Str] {
+  let _ = wait_for_text(guest, "VMMARK sampling", 120000)?
   time.sleep(10s)
   let stopped = clock_ms()?
-  let _ = qmp_command(qmp, "{\"execute\":\"stop\"}")?
+  qmp(socket, "stop")?
   time.sleep(seconds * 1s)
-  let _ = qmp_command(qmp, "{\"execute\":\"cont\"}")?
+  qmp(socket, "cont")?
   let resumed = clock_ms()?
   f"{resumed - stopped}"
 }
 
 type Action = {what: Str, host_ms: Int}
 
-proc run_nic(qmp: Qmp, console: Path) -> Result[List[Action]] {
+proc run_nic(guest: vm.Guest, socket: Path) -> Result[List[Action]] {
   var actions: List[Action] = []
+  let console = guest.console_log
   let _ = wait_for_count(console, "VMMARK state bound", 1, 120000)?
   time.sleep(2s)
   let down = clock_ms()?
-  let _ = qmp_command(qmp, "{\"execute\":\"set_link\",\"arguments\":{\"name\":\"nic0\",\"up\":false}}")?
+  qmp(socket, "set_link", {name: "nic0", up: false})?
   actions += [Action(what: "set_link_down", host_ms: down)]
   let lost = wait_for_count(console, "VMMARK state no_link", 1, 30000)?
   actions += [Action(what: "client_reports_no_link", host_ms: lost)]
   time.sleep(3s)
   let up = clock_ms()?
-  let _ = qmp_command(qmp, "{\"execute\":\"set_link\",\"arguments\":{\"name\":\"nic0\",\"up\":true}}")?
+  qmp(socket, "set_link", {name: "nic0", up: true})?
   actions += [Action(what: "set_link_up", host_ms: up)]
   let again = wait_for_count(console, "VMMARK state bound", 2, 60000)?
   actions += [Action(what: "client_bound_after_flap", host_ms: again)]
@@ -214,19 +162,20 @@ proc main(...argv: List[Str]) {
   assert scenario in ["pause", "wall", "nic"], "scenario is pause, wall or nic"
   scratch.mkdir(parents: true)?
   let initrd = stage(xsh_root, scratch)?
-  let console = fp"{scratch}/console.log"
-  let child = spawn process.command_argv("qemu-system-x86_64", qemu_argv(kernel, initrd, scratch, scenario, scenario == "nic", extra), scratch, stdout: fp"{scratch}/qemu.out", stderr: fp"{scratch}/qemu.err")?
-  defer child.cancel(signal: "TERM", kill_after: 5s)
-  let qmp = qmp_open(fp"{scratch}/qmp.sock")?
+  let config = vm.qemu_config(vm.host_target()?)?
+  let socket = fp"{scratch}/qmp.sock"
+  let argv = qemu_argv(config.qemu, kernel, initrd, scratch, scenario, scenario == "nic", extra)
+  let machine = vm.start(config.qemu, argv, fp"{scratch}/console.log", fp"{scratch}/qemu.log")?
+  defer vm.stop(machine)
   var held_ms = ""
   if scenario == "pause" {
-    held_ms = run_pause(qmp, console, seconds)?
+    held_ms = run_pause(machine, socket, seconds)?
   }
   var actions: List[Action] = []
   if scenario == "nic" {
-    actions = run_nic(qmp, console)?
+    actions = run_nic(machine, socket)?
   }
-  let text = wait_for_text(console, "VMEXIT", 600000)?
+  let text = wait_for_text(machine, "VMEXIT", 600000)?
   let guest = json.decode(line_with(text, "VMRESULT "))?
   let report = json.encode({scenario: scenario, requested_pause_seconds: seconds, host_stop_to_cont_ms: held_ms, extra_qemu_arguments: extra, host_actions: actions, guest: guest})?
   print f"HOSTRESULT {report}"
