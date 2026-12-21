@@ -1,8 +1,12 @@
-##! IPv6 policy of laputa-net: the packaged settings, the router-advertisement
+##! IPv6 policy of laputa-net and laputa-net-ipv6: the packaged settings, the router-advertisement
 ##! resolver listener, the IPv6 status verdict, and the firewall's IPv6 rules.
+use installer.package_roots_host as installer_roots
+use lib.dhcp_dns
 use lib.nettools
-use packages.laputa-net.ra-eth0 as ra_service
-use packages.laputa-net.ra_resolver as ra
+use packages.laputa-net-ipv6.ra-eth0 as ra_service
+use packages.laputa-net-ipv6.ra_resolver as ra
+use packages.laputa-net.dhcp-eth0 as dhcp_service
+use profiles.qemu-maintained as maintained
 
 const SECOND = 1000000000
 
@@ -153,13 +157,13 @@ test test_resolver_listener_is_an_optional_boot_longrun_with_notify [error] {
   assert service.readiness == "notify"
   assert service.restart.mode == "always"
   assert ! ("dependencies" in service.keys())
-  assert ra_service.ra_argv() == ["xsh", "/usr/lib/laputa-net/ra-resolver.xsh", "eth0"]
+  assert ra_service.ra_argv() == ["xsh", "/usr/lib/laputa-net-ipv6/ra-resolver.xsh", "eth0"]
 }
 
 test test_package_policy_enables_router_advertisements_and_slaac [fs, error] {
   let lines = [
     line.trim()
-    for line in p"packages/laputa-net/ipv6.conf".read_text()?.split("\n")
+    for line in p"packages/laputa-net-ipv6/ipv6.conf".read_text()?.split("\n")
     if ! line.trim().is_empty() and ! line.trim().starts_with("#")
   ]
   assert lines == [
@@ -167,7 +171,9 @@ test test_package_policy_enables_router_advertisements_and_slaac [fs, error] {
     "net.ipv6.conf.default.disable_ipv6 = 0",
     "net.ipv6.conf.all.forwarding = 0",
     "net.ipv6.conf.default.forwarding = 0",
+    "net.ipv6.conf.all.accept_ra = 1",
     "net.ipv6.conf.default.accept_ra = 1",
+    "net.ipv6.conf.all.autoconf = 1",
     "net.ipv6.conf.default.autoconf = 1",
     "net.ipv6.conf.default.accept_ra_mtu = 1",
     "net.ipv6.conf.default.use_tempaddr = 0",
@@ -192,4 +198,83 @@ test test_firewall_admits_only_the_icmpv6_a_host_needs [fs, error] {
   assert "icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, echo-request } accept" in rules
   assert "icmpv6 type { nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } ip6 hoplimit 255 accept" in rules
   assert "icmpv6 type mld-listener-query ip6 saddr fe80::/10 accept" in rules
+}
+
+pure setting_keys(text: Str) -> List[Str] {
+  [
+    line.split("=")[0].trim()
+    for line in text.split("\n")
+    if line.trim() != "" and ! line.trim().starts_with("#")
+  ]
+}
+
+test test_ipv6_is_on_only_where_the_firewall_is_installed [fs, error] {
+  let recipe = p"packages/laputa-net/PKGBUILD.xsh".read_text()?
+  assert "ra-eth0" not in recipe
+  assert "laputa-net-ipv6" not in recipe
+  let ipv6_recipe = p"packages/laputa-net-ipv6/PKGBUILD.xsh".read_text()?
+  assert "export const runtime_only_deps = [\"xinit\", \"xsh\", \"laputa-net\", \"crabtables\"]" in ipv6_recipe
+  assert "\"laputa-net-ipv6\"" not in installer_roots.installer_roots()
+  assert "\"crabtables\"" not in installer_roots.installer_roots()
+  assert "laputa-net" in installer_roots.installer_roots()
+  assert "laputa-net-ipv6" in maintained.profile.package_roots
+  assert "crabtables" in maintained.profile.package_roots
+}
+
+test test_the_autoconf_drop_in_overrides_every_key_of_the_ipv6_off_drop_in [fs, error] {
+  assert "30-ipv6-autoconf.conf" > "20-ipv6.conf"
+  let off = p"packages/laputa-net/ipv6.conf".read_text()?
+  assert "net.ipv6.conf.all.disable_ipv6 = 1" in off
+  assert "net.ipv6.conf.default.disable_ipv6 = 1" in off
+  let on = setting_keys(p"packages/laputa-net-ipv6/ipv6.conf".read_text()?)
+  for key in setting_keys(off) {
+    assert key in on, key
+  }
+}
+
+test test_solicitations_resume_after_a_lost_notification_even_with_servers_known [error] {
+  assert ra.solicitation_wanted(true, false, false, 0)
+  assert ! ra.solicitation_wanted(true, true, false, 0)
+  assert ra.solicitation_wanted(true, true, true, 0)
+  assert ra.solicitation_wanted(true, true, true, ra.SOLICITATIONS - 1)
+  assert ! ra.solicitation_wanted(true, true, true, ra.SOLICITATIONS)
+  assert ! ra.solicitation_wanted(true, false, false, ra.SOLICITATIONS)
+  assert ! ra.solicitation_wanted(false, false, true, 0)
+}
+
+test test_the_listener_uses_the_dhcp_service_coordinator_layout [error] {
+  let paths = dhcp_service.resolver_paths()
+  let layout = ra.coordinator_layout(paths)
+  let argv = dhcp_service.dhcp_argv()
+  for pair in [["--run-dir", f"{layout.run_dir}"], ["--resolv-dir", f"{layout.destination_dir}"], ["--resolv-name", layout.destination], ["--static-file", f"{paths.static_file}"]] {
+    let at = [index for index in range(argv.len() - 1) if argv[index] == pair[0]]
+    assert at.len() == 1 and argv[at[0] + 1] == pair[1], pair[0]
+  }
+  assert layout.static_path == paths.static_file
+  assert ra_service.CONTRIBUTION_FILE == fp"{paths.run_dir}/dns/{ra.contribution_interface("eth0")}.dns"
+}
+
+test test_a_stop_signal_withdraws_the_contribution_and_exits_zero [fs, process, time, env, error] { |ctx|
+  test.timeout(ctx, 60s)
+  let root = test.temp_dir(ctx, name: "ra-stop")?
+  fp"{root}/run".mkdir()
+  fp"{root}/etc".mkdir()
+  let layout = {run_dir: fp"{root}/run", destination_dir: fp"{root}/etc", destination: "resolv.conf", static_path: null, lock_wait_ms: dhcp_dns.LOCK_WAIT_MS}
+  let log = fp"{root}/listener.log"
+  let argv = [ctx.xsh_bin.display(), p"tests/system/fixtures/ra-listener.xsh".display(), root.display()]
+  let listener = spawn process.command_argv(ctx.xsh_bin, argv, stdout: log, stderr: fp"{root}/listener.err")?
+  var waited = 0
+  while ! ("withdrew the earlier contribution" in (log.read_text() ?? "")) and waited < 20000 {
+    time.sleep(50ms)
+    waited += 50
+  }
+  assert "withdrew the earlier contribution" in log.read_text()?, fp"{root}/listener.err".read_text() ?? ""
+  let _ = dhcp_dns.update(layout, "lo.ra", {interface: "lo.ra", servers: ["2001:db8:6::53"], search: []})?
+  assert "2001:db8:6::53" in fp"{root}/etc/resolv.conf".read_text()?
+  process.kill(listener.pid, signal: "TERM")
+  let done = process.wait_timeout([listener], 2s)?
+  assert done != null, "the listener did not stop within ra-eth0's stop timeout"
+  assert "2001:db8:6::53" not in fp"{root}/etc/resolv.conf".read_text()?
+  assert ! fp"{root}/run/dns/lo.ra.dns".exists()?
+  assert "stopping on TERM; withdrew the contribution: published" in log.read_text()?
 }

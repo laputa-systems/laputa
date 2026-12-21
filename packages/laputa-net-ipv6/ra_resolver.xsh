@@ -22,14 +22,21 @@ export const RTM_NEWNDUSEROPT = 68
 ## A lifetime that never expires.
 export const INFINITE_LIFETIME = 4294967295
 
-## How many router solicitations one start or interface change sends while no server is known.
+## How many router solicitations one start, interface change or lost notification sends.
 export const SOLICITATIONS = 3
 
 ## The interval between those solicitations, in milliseconds (RFC 4861 RTR_SOLICITATION_INTERVAL).
 export const SOLICITATION_INTERVAL_MS = 4000
 
-## The longest wait between two passes of the loop, in milliseconds.
-export const IDLE_WAIT_MS = 30000
+## The longest wait between two passes of the loop, in milliseconds. Each pass
+## first takes pending stop signals, so a stop is acted on well inside
+## ra-eth0's stop timeout.
+export const PASS_WAIT_MS = 250
+
+## The signals that stop the listener. It captures them rather than using
+## signal hooks, so a stop is acted on between passes, never inside a
+## coordinator update that holds the lock.
+export const STOP_SIGNALS = ["TERM", "INT", "HUP", "QUIT"]
 
 const NLMSG_HEADER = 16
 const NLMSG_OVERRUN = 4
@@ -254,15 +261,27 @@ export pure contribution(interface: Str, known: Knowledge) -> dhcp_dns.Contribut
   {interface: name, servers, search}
 }
 
-## The coordinator layout the maintained profile shares with `dhcp-eth0`.
-export pure maintained_layout() -> dhcp_dns.Layout {
+## The coordinator paths, as laputa-net's dhcp-eth0 gives them in its
+## `resolver_paths()`.
+export type ResolverPaths = {run_dir: Path, resolv_dir: Path, resolv_name: Str, static_file: Path}
+
+## The coordinator layout for those paths.
+export pure coordinator_layout(paths: ResolverPaths) -> dhcp_dns.Layout {
   {
-    run_dir: p"/run/dhcpc",
-    destination_dir: p"/etc",
-    destination: "resolv.conf",
-    static_path: p"/etc/dhcpc/resolv.static",
+    run_dir: paths.run_dir,
+    destination_dir: paths.resolv_dir,
+    destination: paths.resolv_name,
+    static_path: paths.static_file,
     lock_wait_ms: dhcp_dns.LOCK_WAIT_MS,
   }
+}
+
+## Whether to send a router solicitation now: the interface exists, fewer than
+## SOLICITATIONS went out since the last start, interface change or lost
+## notification, and either no server is known or a notification was lost,
+## which may have been the one that withdrew a known server.
+export pure solicitation_wanted(present: Bool, servers_known: Bool, recovering: Bool, sent: Int) -> Bool {
+  present and sent < SOLICITATIONS and (recovering or ! servers_known)
 }
 
 ## Publishes or withdraws this interface's contribution and says what happened.
@@ -316,22 +335,20 @@ proc say(message: Str) {
   }
 }
 
-## Withdraws the interface's contribution from the maintained profile's resolver.
-export proc withdraw_maintained(interface: Str) [fs, time, error] -> Result[Str, Error] {
-  publish(maintained_layout(), interface, null)
+## Runs the listener for one interface on the coordinator at `paths`.
+export proc listen_with(interface: Str, paths: ResolverPaths) [fs, net, process, env, time, error] {
+  listen(interface, coordinator_layout(paths))
 }
 
-## Runs the listener for one interface of the maintained profile until stopped.
-export proc listen_maintained(interface: Str) [fs, net, process, env, time, error] {
-  listen(interface, maintained_layout())
-}
-
-## Runs the listener for one interface until stopped. It joins the ND
-## user-option group before anything else, withdraws a contribution an earlier
-## run left behind, reports readiness, and solicits routers whenever it starts
-## or the interface reappears with no server known. A lost or undecodable
-## notification drops nothing already learned and solicits again.
+## Runs the listener for one interface until a stop signal. It captures the
+## stop signals and joins the ND user-option group before anything else,
+## withdraws a contribution an earlier run left behind, reports readiness, and
+## solicits routers when it starts, when the interface reappears with no server
+## known, and after a lost or undecodable notification. A lost notification
+## drops nothing already learned. On a stop signal it withdraws its
+## contribution and returns.
 export proc listen(interface: Str, layout: dhcp_dns.Layout) [fs, net, process, env, time, error] {
+  unix.signal_setup(STOP_SIGNALS)
   let c = linux.net_constants()
   let fd = linux.netlink_open(c.NETLINK_ROUTE, ND_USEROPT_GROUPS)?
   defer unix.close_fd(fd)
@@ -340,9 +357,16 @@ export proc listen(interface: Str, layout: dhcp_dns.Layout) [fs, net, process, e
   var known = NOTHING
   var ifindex = null
   var solicitations = 0
+  var recovering = false
   var next_solicitation = 0
   var published: dhcp_dns.Contribution? = null
   loop {
+    let stops = unix.take_signals()?
+    if ! stops.is_empty() {
+      say(f"stopping on {stops[0]}; withdrew the contribution: {publish(layout, interface, null)?}")
+      return
+    }
+
     let now = time.monotonic()?
     let observed = current_ifindex(interface)
     if observed != ifindex {
@@ -356,9 +380,11 @@ export proc listen(interface: Str, layout: dhcp_dns.Layout) [fs, net, process, e
     }
 
     known = expire(known, now)
+    let wanted_solicitation = solicitation_wanted(ifindex != null, ! known.servers.is_empty(), recovering, solicitations)
     if let index = ifindex {
-      if known.servers.is_empty() and solicitations < SOLICITATIONS and now >= next_solicitation {
+      if wanted_solicitation and now >= next_solicitation {
         solicitations += 1
+        recovering = recovering and solicitations < SOLICITATIONS
         next_solicitation = now + SOLICITATION_INTERVAL_MS * MILLISECOND_NS
         match solicit(index) {
           Ok(_) => say(f"sent router solicitation {solicitations} on {interface}")
@@ -373,12 +399,12 @@ export proc listen(interface: Str, layout: dhcp_dns.Layout) [fs, net, process, e
       published = wanted
     }
 
-    var pause_ns = IDLE_WAIT_MS * MILLISECOND_NS
+    var pause_ns = PASS_WAIT_MS * MILLISECOND_NS
     if let deadline = next_expiry(known) {
       pause_ns = if deadline - now < pause_ns { deadline - now } else { pause_ns }
     }
 
-    if ifindex != null and known.servers.is_empty() and solicitations < SOLICITATIONS {
+    if solicitation_wanted(ifindex != null, ! known.servers.is_empty(), recovering, solicitations) {
       pause_ns = if next_solicitation - now < pause_ns { next_solicitation - now } else { pause_ns }
     }
 
@@ -400,6 +426,7 @@ export proc listen(interface: Str, layout: dhcp_dns.Layout) [fs, net, process, e
         Err(problem) => {
           say(f"notification lost or undecodable ({problem.message}); soliciting again")
           solicitations = 0
+          recovering = true
           next_solicitation = time.monotonic()?
         }
       }

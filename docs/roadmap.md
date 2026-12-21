@@ -614,8 +614,10 @@ guest's own `xinit status dhcp-eth0` over that SSH session names the declared
 address both times.
 
 The maintained profile treats IPv6 as explicit policy (LAP-143 slice 1).
-`packages/laputa-net/ipv6.conf` installs as `/usr/lib/sysctl.d/20-ipv6.conf`:
-IPv6 stays enabled, forwarding stays off, and `default` accepts router
+laputa-net alone keeps IPv6 off, so the installer root, which has no firewall,
+stays as it was. The `laputa-net-ipv6` package requires crabtables and
+laputa-net, and its `/usr/lib/sysctl.d/30-ipv6-autoconf.conf`, applied after
+laputa-net's `20-ipv6.conf`, turns IPv6 on: forwarding stays off, and `default` accepts router
 advertisements, autoconfigures and takes the advertised MTU, so a NIC that
 appears later gets the same policy. Ownership has one writer per fact: the
 kernel owns SLAAC addresses, the advertised default route and the IPv6 MTU;

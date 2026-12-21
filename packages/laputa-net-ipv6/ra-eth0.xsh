@@ -1,9 +1,11 @@
 ##! xinit service for the maintained profile's IPv6 resolver listener on eth0,
 ##! and the profile's IPv6 status.
 ##!
-##! IPv6 on this profile is stateless autoconfiguration. The packaged drop-in
-##! /usr/lib/sysctl.d/20-ipv6.conf keeps the stack enabled, accepts router
-##! advertisements and forms SLAAC addresses. The kernel owns those addresses,
+##! laputa-net-ipv6 makes IPv6 stateless autoconfiguration. Its drop-in
+##! /usr/lib/sysctl.d/30-ipv6-autoconf.conf, applied after laputa-net's
+##! IPv6-off 20-ipv6.conf, enables the stack, accepts router advertisements and
+##! forms SLAAC addresses. The package requires crabtables, whose ruleset
+##! filters the IPv6 traffic this admits. The kernel owns those addresses,
 ##! the advertised default route (protocol `ra`) and the advertised MTU, each
 ##! under its lifetime. This service owns only the resolver information the
 ##! advertisements carry (RDNSS and DNSSL), which it hands to dhcpc's resolver
@@ -15,8 +17,12 @@
 ##! below), and nothing here claims that the Internet is reachable.
 
 const interface = "eth0"
-const ipv6_policy = p"/usr/lib/sysctl.d/20-ipv6.conf"
-const contribution_file = p"/run/dhcpc/dns/eth0.ra.dns"
+const ipv6_policy = p"/usr/lib/sysctl.d/30-ipv6-autoconf.conf"
+## The listener's contribution file in the coordinator's run directory, which
+## laputa-net's dhcp-eth0 owns in `resolver_paths()`. A service record cannot
+## load another service module, so ipv6_policy.xsh pins this path to that
+## owner.
+export const CONTRIBUTION_FILE = p"/run/dhcpc/dns/eth0.ra.dns"
 const IFA_F_PERMANENT = 128
 const RT_SCOPE_UNIVERSE = 0
 const RTPROT_RA = 9
@@ -51,7 +57,7 @@ export type Ipv6Observation = {
 
 ## The exact listener invocation.
 export pure ra_argv() -> List[Str] {
-  ["xsh", "/usr/lib/laputa-net/ra-resolver.xsh", interface]
+  ["xsh", "/usr/lib/laputa-net-ipv6/ra-resolver.xsh", interface]
 }
 
 ## The xinit service record. Nothing needs it: a network without IPv6 routers
@@ -107,8 +113,8 @@ proc setting(key: Str) [fs, error] -> Str {
 }
 
 proc contribution_counts() -> Result[List[Int], Error] {
-  return Ok([0, 0]) unless contribution_file.exists()
-  let value = json.decode(contribution_file.read_text()?)?.require(Record)?
+  return Ok([0, 0]) unless CONTRIBUTION_FILE.exists()
+  let value = json.decode(CONTRIBUTION_FILE.read_text()?)?.require(Record)?
   let servers = value.get("servers")?.require(List[Str])?
   let search = value.get("search")?.require(List[Str])?
   Ok([servers.len(), search.len()])
