@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 144
+Next: 145
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -320,6 +320,14 @@ and its remaining limits.
 - **Recommendation:** Rerun `make bench TIER=scenario WORKLOADS=profile-ready` on a quiet host to confirm the split, then cut the largest phase first. Use the `LAPUTA_TINYLAND_T` ticks inside the session to see where its 14 s go before changing anything.
 - **Fix with:** make-it-fast
 - **Effort:** M
+
+### LAP-144 · P3 · The DHCP VM pause and wall scenarios fail before the guest starts
+
+- **Area:** xinit tests
+- **Where:** xinit/tests/fixtures/dhcp_vm_host.xsh (`SCENARIO=pause|wall`); the clock guest's import of `tests.support.dhcp_scenario`
+- **Problem:** The clock guest imports `tests.support.dhcp_scenario`, which needs the `test` module that exists only under `xsht`. The staged initramfs runs plain `xsh`, so `pause` and `wall` fail on master with the pinned core and with the core at the revision `docs/QEMU.md` cites. Only `nic` runs. laputa #86 moved the host side to `vm.xsh`, and its QMP `stop` and `cont` calls are proven by `set_link`, not on a real guest.
+- **Recommendation:** Move what the clock guest needs out of the `test`-dependent support module (or stage the module it needs), then run `pause` and `wall` inside an admitted bench leaf.
+- **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
