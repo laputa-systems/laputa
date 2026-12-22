@@ -9,6 +9,12 @@ case "${FAKE_VM_MODE:-shell-ready}" in
     printf 'LAPUTA_ASTERINAS_SHELL_EXIT\n'
     exit 0
     ;;
+  shell-input)
+    printf 'LAPUTA_ASTERINAS_SHELL_READY\n'
+    read -r line
+    printf 'guest read: %s\nLAPUTA_ASTERINAS_SHELL_EXIT\n' "$line"
+    exit 0
+    ;;
   shell-failed)
     printf 'LAPUTA_ASTERINAS_TEST_FAILED shell fixture\n'
     exec sleep 30

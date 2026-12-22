@@ -1,6 +1,6 @@
 ##! Account native batch console logs against the discovered test identities. Usage: xsh infra/asterinas/account-native.xsh -- DISCOVERED_IDS_JSON RESULT_DIR [--baseline ACCOUNTING_JSON]
 
-const USAGE = "usage: account-native.sh DISCOVERED_IDS_JSON RESULT_DIR [--baseline ACCOUNTING_JSON]"
+const USAGE = "usage: account-native.xsh DISCOVERED_IDS_JSON RESULT_DIR [--baseline ACCOUNTING_JSON]"
 const ANSI = rx"\x1b\[[0-9;]*m"
 const ID_TAIL = rx"(core/tests|dev/tests|tests/xsh|showcase/tests)/\S*\.xsh::\S+$"
 const CANCELLED = rx"^---- ((core/tests|dev/tests|tests/xsh|showcase/tests)/\S*\.xsh::\S+) ----$"
@@ -127,10 +127,10 @@ proc main() [fs, process, env, io, error] {
   passed = sorted(passed)
   failed = sorted(failed)
   skipped = sorted(skipped)
-  let observed_ids = [key for {key, value} in observed]
-  let unknown = sorted([id for id in observed_ids if !(id in discovered)])
-  let accepted_ids = [key for {key, value} in accepted]
-  let unexecuted = sorted([id for id in discovered if !(id in accepted_ids)])
+  var known: Map[Bool] = {}
+  for id in discovered { known[id] = true }
+  let unknown = sorted([id for id in observed.keys() if !(id in known)])
+  let unexecuted = sorted([id for id in discovered if !(id in accepted)])
 
   let accounting = {
     discovered: discovered.len(),

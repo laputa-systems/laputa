@@ -649,6 +649,7 @@ proc shell_mode(
     stdin: p"/dev/tty",
     stdout: ctx.console_log,
     stderr: ctx.firecracker_log,
+    same_group: true,
   )
   let firecracker = spawn command?
   defer {

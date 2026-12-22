@@ -184,7 +184,7 @@ test test_account_native_rejects_missing_and_malformed_inputs_and_cleans_ansi [f
   assert no_log_result.err == f"account-native: no console logs in {no_logs}\n"
   let usage = run_account(ctx, root, [], {})?
   assert usage.code == 2
-  assert usage.err == "usage: account-native.sh DISCOVERED_IDS_JSON RESULT_DIR [--baseline ACCOUNTING_JSON]\n"
+  assert usage.err == "usage: account-native.xsh DISCOVERED_IDS_JSON RESULT_DIR [--baseline ACCOUNTING_JSON]\n"
   let bad_flag = run_account(ctx, root, [f"{account}/discovered.json", f"{clean_run}", "--other", "x"], {})?
   assert bad_flag.code == 2
   (account / "broken.json").write("[\"core/tests/a.xsh::t_stable\"")

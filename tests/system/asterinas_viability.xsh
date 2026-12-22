@@ -209,11 +209,11 @@ test test_bundle_identity_manifest_and_firecracker_bytes [error] {
   }
 }
 """
-  assert manifest == expected, manifest
+  assert json.decode(manifest)? == json.decode(expected)?, manifest
   let with_corpus = build_identity()
   let corpus_identity = { ...with_corpus, xsh_test_sha256: "tsha" }
   let corpus_manifest = viability_bundle.manifest_json(corpus_identity, key)?
-  assert "\"xsh_corpus\": {\n      \"source_sha256\": \"tsha\"\n    }\n  }," in corpus_manifest, corpus_manifest
+  assert json.get(json.decode(corpus_manifest)?, ["guest_tests", "xsh_corpus", "source_sha256"])? == "tsha", corpus_manifest
   let firecracker = viability_bundle.firecracker_json(p"/b/kernel.elf", p"/b/initramfs.img", p"/r/root.ext2", 4096)?
   let expected_firecracker = """{
   "boot-source": {
@@ -235,7 +235,7 @@ test test_bundle_identity_manifest_and_firecracker_bytes [error] {
   }
 }
 """
-  assert firecracker == expected_firecracker, firecracker
+  assert json.decode(firecracker)? == json.decode(expected_firecracker)?, firecracker
 }
 
 test test_viability_validates_arguments_and_host_checks [fs, process, env, error] { |ctx|
@@ -407,6 +407,9 @@ test test_viability_shell_mode_attaches_the_console_and_stops_signals [fs, proce
   assert "LAPUTA_ASTERINAS_SHELL_READY\n" in shell_output and "LAPUTA_ASTERINAS_SHELL_EXIT\n" in shell_output, shell_output
   let console = (fx.repo / ".out/asterinas-firecracker/boot-console.log").read_text()?
   assert "LAPUTA_ASTERINAS_SHELL_READY\n" in console and "LAPUTA_ASTERINAS_SHELL_EXIT\n" in console
+  let typed = pty_run(ctx, fx, ["boot"], {FAKE_VM_MODE: "shell-input", PTY_INPUT: "laputa-exit"})?
+  assert typed.code == 0, typed.out
+  assert "guest read: laputa-exit\n" in typed.out.replace("\r", with: ""), typed.out
   let failed = pty_run(ctx, fx, ["boot"], {FAKE_VM_MODE: "shell-failed"})?
   assert failed.code == 1
   let failed_output = failed.out.replace("\r", with: "")

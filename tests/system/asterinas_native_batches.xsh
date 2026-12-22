@@ -163,7 +163,7 @@ test test_native_batches_validates_arguments_and_inputs [fs, process, env, error
   let bad_usage = process.command_argv(ctx.xsh_bin, [ctx.xsh_bin.display(), script], cwd: fx.root, env: overlay(fx.root, {})?, stdout: fp"{fx.root}/u.out", stderr: fp"{fx.root}/u.err")
   let usage_status = process.run(bad_usage)?
   assert usage_status.shell_code()? == 2
-  assert fp"{fx.root}/u.err".read_text()? == "usage: native-batches.sh asterinas|linux MODULES_FILE BATCH_SIZE BUDGET_SECONDS RESULT_DIR\n"
+  assert fp"{fx.root}/u.err".read_text()? == "usage: native-batches.xsh asterinas|linux MODULES_FILE BATCH_SIZE BUDGET_SECONDS RESULT_DIR\n"
   fp"{fx.root}/result".remove()
   let unknown = run_batches(ctx, fx, "unknown", fx.modules, "2", "60", fp"{fx.root}/result2", {})?
   assert unknown.code == 2 and unknown.err == "native-batches: unknown backend: unknown\n"

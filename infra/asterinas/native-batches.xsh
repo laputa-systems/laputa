@@ -2,7 +2,7 @@
 use cancellable
 use setup_inputs
 
-const USAGE = "usage: native-batches.sh asterinas|linux MODULES_FILE BATCH_SIZE BUDGET_SECONDS RESULT_DIR"
+const USAGE = "usage: native-batches.xsh asterinas|linux MODULES_FILE BATCH_SIZE BUDGET_SECONDS RESULT_DIR"
 const POSITIVE = rx"^[1-9][0-9]*$"
 const ANSI = rx"\x1b\[[0-9;]*m"
 const COMPLETION = rx"^LAPUTA_ASTERINAS_TEST_(OK|FAILED xsh-test)"

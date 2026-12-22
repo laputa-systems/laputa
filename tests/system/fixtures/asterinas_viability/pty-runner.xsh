@@ -11,6 +11,10 @@ proc main() [fs, process, env, io, net, time, error] {
   )
   let spawned = unix.spawn_with_tty(command, tty: pty.name)?
   fp"{argv[1]}".write(f"{spawned.pid}\n")
+  let typed = env.get_or("PTY_INPUT", "")?
+  if typed != "" {
+    let _ = unix.write_fd(pty.master, bytes.from_text(typed + "\n"))?
+  }
   var output = bytes.from_text("")
   var status: Status? = null
   for _ in range(1200) {

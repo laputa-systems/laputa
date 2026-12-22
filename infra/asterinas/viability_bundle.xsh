@@ -50,137 +50,67 @@ export pure bundle_key(identity: BundleIdentity) -> Str {
   hash.sha256(bytes.from_text(text)).hex()
 }
 
-## The bundle manifest as `jq` prints the old filter: two-space indentation, the filter's key order and a final newline.
+## The bundle manifest.
 export proc manifest_json(identity: BundleIdentity, key: Str) -> Result[Str, Error] {
-  let q_key = json.encode(key)?
-  let q_profile = json.encode(identity.mode)?
-  let q_generation = json.encode(identity.generation)?
-  let q_xsh_commit = json.encode(identity.xsh_commit)?
-  let q_xsh_inputs = json.encode(identity.xsh_build_inputs_sha256)?
-  let q_asterinas_commit = json.encode(identity.asterinas_commit)?
-  let q_source_snapshot = json.encode(identity.asterinas_source_snapshot_sha256)?
-  let q_source_state = json.encode(identity.asterinas_source_state)?
-  let q_kernel_config = json.encode(identity.kernel_build_config)?
-  let q_dev_image = json.encode(f"asterinas/dev:{identity.dev_version}")?
-  let q_image_id = json.encode(identity.dev_image_id)?
-  let q_digest = json.encode(identity.dev_image_digest)?
-  let q_channel = json.encode(identity.toolchain_channel)?
-  let q_cargo = json.encode(identity.cargo_version)?
-  let q_rustc = json.encode(identity.rustc_version)?
-  let q_gcc = json.encode(identity.gcc_version)?
-  let q_firecracker = json.encode(identity.firecracker_version)?
-  let q_firecracker_sha = json.encode(identity.firecracker_binary_sha256)?
-  let q_package_tools = json.encode(identity.package_tools_image)?
-  let q_proof_path = json.encode(identity.proof_source_path)?
-  let q_proof_sha = json.encode(identity.proof_source_sha256)?
-  let q_kernel_sha = json.encode(identity.kernel_sha256)?
-  let q_root_sha = json.encode(identity.root_sha256)?
-  let q_initramfs_sha = json.encode(identity.initramfs_sha256)?
-  var lines = [
-    "{",
-    "  \"schema_version\": 1,",
-    f"  \"build_key\": {q_key},",
-    f"  \"profile\": {q_profile},",
-    f"  \"pm_generation\": {q_generation},",
-    "  \"machine\": {",
-    "    \"vcpu_count\": 2,",
-    f"    \"memory_mib\": {identity.guest_memory_mib}",
-    "  },",
-    "  \"xsh\": {",
-    f"    \"commit\": {q_xsh_commit},",
-    f"    \"build_inputs_sha256\": {q_xsh_inputs}",
-    "  },",
-    "  \"asterinas\": {",
-    f"    \"commit\": {q_asterinas_commit},",
-    f"    \"source_snapshot_sha256\": {q_source_snapshot},",
-    f"    \"source_state\": {q_source_state},",
-    f"    \"kernel_build_config\": {q_kernel_config}",
-    "  },",
-    "  \"toolchain\": {",
-    f"    \"dev_image\": {q_dev_image},",
-    f"    \"image_id\": {q_image_id},",
-    f"    \"digest\": {q_digest},",
-    f"    \"rust_channel\": {q_channel},",
-    f"    \"cargo\": {q_cargo},",
-    f"    \"rustc\": {q_rustc},",
-    f"    \"gcc\": {q_gcc}",
-    "  },",
-    "  \"firecracker\": {",
-    f"    \"version\": {q_firecracker},",
-    f"    \"binary_sha256\": {q_firecracker_sha}",
-    "  },",
-    f"  \"package_tools_image\": {q_package_tools},",
-    "  \"guest_tests\": {",
-    "    \"profile_proof\": {",
-    f"      \"path\": {q_proof_path},",
-    f"      \"sha256\": {q_proof_sha}",
-    "    },",
-  ]
-  if identity.xsh_test_sha256 == "" {
-    lines += ["    \"xsh_corpus\": null"]
+  let corpus: Record? = if identity.xsh_test_sha256 == "" {
+    null
   } else {
-    let q_test_sha = json.encode(identity.xsh_test_sha256)?
-    lines += [
-      "    \"xsh_corpus\": {",
-      f"      \"source_sha256\": {q_test_sha}",
-      "    }",
-    ]
+    {source_sha256: identity.xsh_test_sha256}
   }
-  lines += [
-    "  },",
-    "  \"artifacts\": {",
-    "    \"kernel\": {",
-    "      \"path\": \"kernel.elf\",",
-    f"      \"sha256\": {q_kernel_sha}",
-    "    },",
-    "    \"rootfs\": {",
-    "      \"path\": \"laputa-root.ext2\",",
-    "      \"format\": \"ext2\",",
-    f"      \"sha256\": {q_root_sha}",
-    "    },",
-    "    \"initramfs\": {",
-    "      \"path\": \"laputa-initramfs.cpio.gz\",",
-    "      \"format\": \"newc+gzip\",",
-    f"      \"sha256\": {q_initramfs_sha}",
-    "    }",
-    "  }",
-    "}",
-  ]
-  Ok(lines.join("\n") + "\n")
+  let manifest = {
+    schema_version: 1,
+    build_key: key,
+    profile: identity.mode,
+    pm_generation: identity.generation,
+    machine: {vcpu_count: 2, memory_mib: identity.guest_memory_mib},
+    xsh: {commit: identity.xsh_commit, build_inputs_sha256: identity.xsh_build_inputs_sha256},
+    asterinas: {
+      commit: identity.asterinas_commit,
+      source_snapshot_sha256: identity.asterinas_source_snapshot_sha256,
+      source_state: identity.asterinas_source_state,
+      kernel_build_config: identity.kernel_build_config,
+    },
+    toolchain: {
+      dev_image: f"asterinas/dev:{identity.dev_version}",
+      image_id: identity.dev_image_id,
+      digest: identity.dev_image_digest,
+      rust_channel: identity.toolchain_channel,
+      cargo: identity.cargo_version,
+      rustc: identity.rustc_version,
+      gcc: identity.gcc_version,
+    },
+    firecracker: {version: identity.firecracker_version, binary_sha256: identity.firecracker_binary_sha256},
+    package_tools_image: identity.package_tools_image,
+    guest_tests: {
+      profile_proof: {path: identity.proof_source_path, sha256: identity.proof_source_sha256},
+      xsh_corpus: corpus,
+    },
+    artifacts: {
+      kernel: {path: "kernel.elf", sha256: identity.kernel_sha256},
+      rootfs: {path: "laputa-root.ext2", format: "ext2", sha256: identity.root_sha256},
+      initramfs: {path: "laputa-initramfs.cpio.gz", format: "newc+gzip", sha256: identity.initramfs_sha256},
+    },
+  }
+  Ok(json.encode(manifest, pretty: true)? + "\n")
 }
 
-## The Firecracker configuration as `jq` prints it, with the final newline.
+## The Firecracker configuration for one bundle.
 export proc firecracker_json(
   kernel: Path,
   initramfs: Path,
   root: Path,
   guest_memory_mib: Int,
 ) -> Result[Str, Error] {
-  let q_kernel = json.encode(f"{kernel}")?
-  let q_initramfs = json.encode(f"{initramfs}")?
-  let q_root = json.encode(f"{root}")?
-  let lines = [
-    "{",
-    "  \"boot-source\": {",
-    f"    \"kernel_image_path\": {q_kernel},",
-    f"    \"initrd_path\": {q_initramfs},",
-    "    \"boot_args\": \"console=ttyS0 earlycon loglevel=error i8042.exist rdinit=/init\"",
-    "  },",
-    "  \"drives\": [",
-    "    {",
-    "      \"drive_id\": \"laputa-root\",",
-    f"      \"path_on_host\": {q_root},",
-    "      \"is_root_device\": true,",
-    "      \"is_read_only\": false",
-    "    }",
-    "  ],",
-    "  \"machine-config\": {",
-    "    \"vcpu_count\": 2,",
-    f"    \"mem_size_mib\": {guest_memory_mib}",
-    "  }",
-    "}",
-  ]
-  Ok(lines.join("\n") + "\n")
+  let configuration = {
+    "boot-source": {
+      kernel_image_path: f"{kernel}",
+      initrd_path: f"{initramfs}",
+      boot_args: "console=ttyS0 earlycon loglevel=error i8042.exist rdinit=/init",
+    },
+    drives: [{drive_id: "laputa-root", path_on_host: f"{root}", is_root_device: true, is_read_only: false}],
+    "machine-config": {vcpu_count: 2, mem_size_mib: guest_memory_mib},
+  }
+  Ok(json.encode(configuration, pretty: true)? + "\n")
 }
 
 ## Write SHA256SUMS for the ordered bundle members.
