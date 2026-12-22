@@ -48,6 +48,8 @@ export const TRUST_SIGNATURE_NAME = "metadata.sig"
 ## TRUST_OWNER_NAME.
 export const TRUST_OWNER_NAME = "owner"
 
+const TRUST_SEED_STAGING_NAME = "seed"
+
 ## Fixed release layout names inside an acquisition directory.
 ## RELEASE_METADATA_NAME.
 export const RELEASE_METADATA_NAME = "metadata"
@@ -397,7 +399,11 @@ export proc trust_store_commit_generation(
     return Err(trust_store_fail(f"immutable trust generation already exists: {generation}"))
   }
 
-  fp"{paths.store}/{staging}".rename(to: final)
+  # Every user reads the system bundle through the active generation.
+  let staged = fp"{paths.store}/{staging}"
+  staged.chmod(0o755)
+  fs.fsync(staged)
+  staged.rename(to: final)
   fs.fsync(paths.generations)
   fs.fsync(paths.staging)
 }
@@ -576,15 +582,21 @@ export proc trust_store_bootstrap_from_seeds(system_root: Path) [fs, error] -> R
   let dir = trust_store_generation_dir(paths, generation)
   if ! dir.exists() {
     paths.generations.mkdir()
-    dir.mkdir()
-    fp"{dir}/{TRUST_BUNDLE_NAME}".write(seed_bundle)
-    fp"{dir}/{TRUST_POLICY_NAME}".write(seed_policy)
-    fp"{dir}/{TRUST_OWNER_NAME}".write(bytes.from_text("package-seed\n"))
-    fs.fsync(fp"{dir}/{TRUST_BUNDLE_NAME}")
-    fs.fsync(fp"{dir}/{TRUST_POLICY_NAME}")
-    fs.fsync(fp"{dir}/{TRUST_OWNER_NAME}")
-    fs.fsync(dir)
-    fs.fsync(paths.generations)
+    paths.staging.mkdir()
+    paths.staging.chmod(0o700)
+    let staged = fp"{paths.staging}/{TRUST_SEED_STAGING_NAME}"
+    if staged.exists() {
+      staged.remove()
+    }
+    staged.mkdir()
+    fp"{staged}/{TRUST_BUNDLE_NAME}".write(seed_bundle)
+    fp"{staged}/{TRUST_POLICY_NAME}".write(seed_policy)
+    fp"{staged}/{TRUST_OWNER_NAME}".write(bytes.from_text("package-seed\n"))
+    fs.fsync(fp"{staged}/{TRUST_BUNDLE_NAME}")
+    fs.fsync(fp"{staged}/{TRUST_POLICY_NAME}")
+    fs.fsync(fp"{staged}/{TRUST_OWNER_NAME}")
+    fs.fsync(staged)
+    trust_store_commit_generation(paths, f"{TRUST_STAGING_DIR}/{TRUST_SEED_STAGING_NAME}", generation)
   }
 
   trust_store_verify_generation(paths, generation, bundle_digest, policy_digest)
