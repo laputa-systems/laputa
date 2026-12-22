@@ -1,5 +1,6 @@
 ##! Atomic publication of final profile artifacts from container-local Linux staging to the host output bind mount.
 use pm.digest as pm_digest
+use system.build_store
 ## Publication failures at the local-container to host-output boundary.
 export error ContainerOutputError = Failed : InvalidData
 
@@ -62,6 +63,10 @@ export proc publish_bundle(output_root: Path, key: Str, files: List[BundleFile])
   let final_dir = fp"{builds}/{key}"
   let temporary = fp"{builds}/.{key}.tmp"
   builds.mkdir()
+  let lease = build_store.lease_key(output_root, key)?
+  defer {
+    let _ = build_store.release_build(lease)
+  }
   if final_dir.exists() {
     guard final_dir.is_dir() else {
       return Err(ContainerOutputError.Failed(f"completed bundle path is not a directory: {final_dir}"))

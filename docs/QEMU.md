@@ -102,7 +102,11 @@ stages generation and rootfs data on the container's Linux filesystem; only a
 complete verified bundle is copied atomically to the host output mount.
 After a new `current` is in place, unreferenced bundles are pruned unless a
 consumer holds their shared lock or another symlink beside `current` (a rollback
-pointer) names them; `--keep N` retains more explicit newest bundles. Builds
+pointer) names them; `--keep N` retains more explicit newest bundles. Publication
+holds the key's shared lease before verifying or creating its bundle, and the
+pruner re-checks references under the exclusive lock before renaming an entry to
+a `.prune-<key>` sibling, so an interrupted prune leaves the published name
+absent and the next prune finishes the leftover. Builds
 with zero blocks are stored sparsely without reflinks, preserving bytes and
 digests.
 

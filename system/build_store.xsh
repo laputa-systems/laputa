@@ -5,9 +5,13 @@
 ##! the pruner takes the exclusive lock without blocking and skips a generation
 ##! it cannot lock. `current` and every symlink beside it that names a
 ##! `builds/<key>` entry are references, as is any generation a rollback pointer
-##! names through the same symlink form. No entry is removed by age.
+##! names through the same symlink form. No entry is removed by age. An entry
+##! being pruned is first renamed to a `.prune-<key>` sibling under its lock, so
+##! an interruption leaves the published name absent and the next prune finishes
+##! the leftover.
 
 const LOCKS_DIR = ".locks"
+const PRUNE_PREFIX = ".prune-"
 
 ## The published build a path belongs to, when the path resolves inside one.
 export type BuildIdentity = {output_root: Path, key: Str}
@@ -73,6 +77,17 @@ export proc lease_path(path: Path) [fs, error] -> Result[BuildLease?, Error] {
   Ok({key: found.key, dir: dir, lock: lock})
 }
 
+## Hold a shared lease on one named published generation, even before its
+## directory exists, so publication and pruning cannot race on its name.
+export proc lease_key(output_root: Path, key: Str) [fs, error] -> Result[BuildLease, Error] {
+  guard key != "" and ! ("/" in key) and ! ("\\" in key) and key != "." and key != ".." else {
+    return Err(error.failure(f"unsafe build key {key}"))
+  }
+  let builds = fp"{output_root}/builds"
+  let lock = lock_named(builds, key, shared: true)?
+  Ok({key: key, dir: fp"{builds}/{key}", lock: lock})
+}
+
 ## Hold the published generation that BUNDLE (a bundle directory, `current`, or
 ## a file inside one) belongs to.
 export proc lease_bundle(bundle: Path) [fs, error] -> Result[BuildLease?, Error] {
@@ -120,6 +135,44 @@ proc reference_names(output_root: Path) [fs, error] -> Result[Set[Str], Error] {
   references
 }
 
+proc prune_leftovers(builds: Path, builds_resolved: Path) [fs, error] -> Result[Int, Error] {
+  var removed = 0
+  for child in fs.children(builds)? {
+    guard child.name.starts_with(PRUNE_PREFIX) else {
+      continue
+    }
+    let key = child.name[PRUNE_PREFIX.byte_len()..]
+    guard key != "" else {
+      continue
+    }
+    match lock_named(builds_resolved, key, nonblocking: true) {
+      Ok(lock) => {
+        let outcome = child.path.remove()
+        if let Err(problem) = outcome {
+          let _ = fs.unlock(lock)
+          return Err(problem)
+        }
+        if ! fp"{builds}/{key}".exists() {
+          match fp"{builds}/{LOCKS_DIR}/{key}".remove() {
+            Ok(_) | Err(is NotFound) => {},
+            Err(problem) => {
+              let _ = fs.unlock(lock)
+              return Err(problem)
+            },
+          }
+        }
+        fs.unlock(lock)?
+        removed += 1
+      },
+      Err(is WouldBlock) => {},
+      Err(problem) => {
+        return Err(problem)
+      },
+    }
+  }
+  removed
+}
+
 ## Remove every published generation under OUTPUT_ROOT that neither a pointer
 ## nor a held lease keeps, retaining at least the newest KEEP generations.
 ## Returns the number of build directories removed. `current` must name a
@@ -133,6 +186,7 @@ export proc prune_builds(output_root: Path, keep: Int = 1) [fs, error] -> Result
     return 0
   }
   let builds_resolved = builds.resolve()?
+  var removed = prune_leftovers(builds, builds_resolved)?
   let references = reference_names(output_root)?
   var ranked: List[RankedBuild] = []
   for child in fs.children(builds)? {
@@ -151,10 +205,10 @@ export proc prune_builds(output_root: Path, keep: Int = 1) [fs, error] -> Result
   }
   let newest_first = ranked |> sort-by(desc: true) .mtime
   var retained = references.len()
-  let keep_total = if keep < references.len() { references.len() } else { keep }
-  var removed = 0
+  var keep_total = if keep < references.len() { references.len() } else { keep }
+  var current_references = references
   for entry in newest_first {
-    if entry.name in references {
+    if entry.name in current_references {
       continue
     }
     if retained < keep_total {
@@ -163,8 +217,34 @@ export proc prune_builds(output_root: Path, keep: Int = 1) [fs, error] -> Result
     }
     match lock_named(builds_resolved, entry.name, nonblocking: true) {
       Ok(lock) => {
+        let refreshed = match reference_names(output_root) {
+          Ok(value) => value,
+          Err(problem) => {
+            let _ = fs.unlock(lock)
+            return Err(problem)
+          },
+        }
+        current_references = refreshed
+        if current_references.len() > keep_total {
+          keep_total = current_references.len()
+        }
+        if retained < current_references.len() {
+          retained = current_references.len()
+        }
+        if entry.name in current_references {
+          fs.unlock(lock)?
+          continue
+        }
         let path = fp"{builds}/{entry.name}"
-        let outcome = path.remove()
+        let staged = fp"{builds}/{PRUNE_PREFIX}{entry.name}"
+        match path.rename(to: staged) {
+          Ok(_) => {},
+          Err(problem) => {
+            let _ = fs.unlock(lock)
+            return Err(problem)
+          },
+        }
+        let outcome = staged.remove()
         if let Err(problem) = outcome {
           let _ = fs.unlock(lock)
           return Err(problem)

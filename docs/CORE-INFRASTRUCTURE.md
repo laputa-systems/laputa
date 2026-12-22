@@ -77,9 +77,12 @@ The profile build constructs and
 verifies the kernel, ext4 root filesystem, and GPT disk inside Linux, embeds the
 root filesystem in `disk.img`, and publishes the verified kernel, disk, and
 receipts as one immutable `builds/<system-key>/` directory without a duplicate
-`rootfs.ext4`. `current` switches atomically to a complete bundle; unreferenced
-bundles are pruned after publication while shared-lock consumers and pointer
-references keep theirs. `laputa test` and
+`rootfs.ext4`. `current` switches atomically to a complete bundle while its key
+is held under a shared lease; unreferenced bundles are pruned after publication
+under an exclusive lease and a fresh reference check, keeping shared-lock
+consumers and pointer references. Pruning renames an entry to a `.prune-<key>`
+sibling before deleting it so the next prune can finish an interrupted removal
+without a half-empty published build. `laputa test` and
 `laputa boot` first ensure that bundle, so QEMU always uses the kernel and
 disk from the same current system. The graphical proof drives Tinyland and
 Ghostty through QMP and requires a success marker plus a screenshot. Headless
