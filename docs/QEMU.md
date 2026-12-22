@@ -861,3 +861,28 @@ tests (one Tailscale fixture skip), 67 xinit tests and all fourteen quiescence t
 
 `laputa-diagnostics` builds and publishes: its recipe installs the collector by its staged
 basename, as PM resolves local sources.
+
+## Cloud Hypervisor
+
+The unmodified x86_64 `qemu-maintained` image boots on Cloud Hypervisor v55.0 and passes the
+same guest assertions as under QEMU, reboot included (2026-12-22, KVM). Laputa has no Cloud
+Hypervisor backend, because the experiment found no reason for one: in five alternating runs
+on a busy host the time to the ready marker overlapped (QEMU 11.2 to 13.2 s, Cloud Hypervisor
+11.5 to 13.1 s), and peak memory was about 43 MiB lower out of 1.6 GiB.
+
+A backend would have to deal with these differences:
+
+- **Console:** use `console=hvc0` with `--console file=`. With `--serial file=`, kernel messages
+  arrive, but guest programs get EIO when they write to `/dev/ttyS0`, so no marker appears.
+  The console device also has no named ports, which the lifecycle drills need.
+- **Network:** there is no user-mode network. The run used an unprivileged user and network
+  namespace with a TAP made by `ip tuntap add dev NAME mode tap vnet_hdr`, and
+  `tests/integration/dhcp_server.xsh`. Without a network device the image's health check fails,
+  because it reads the settings of `eth0`.
+- **Kernel:** `--kernel` accepts the bzImage as it is, although `CONFIG_PVH` is off. Firmware boot
+  does not work, because this profile has no EFI system partition.
+- **Reboot:** `--guest-reset-action exit-vmm` matches QEMU's `-no-reboot`.
+
+The script that ran it is `tests/integration/cloud_hypervisor_boot.xsh` at commit `ba861c5a`. The
+binary was `cloud-hypervisor-static`, SHA-256
+`ce7133bf535ed5a4e2a63ea1f26025445a5b1241f73ddfb81ff2fbcb2e803a59`.
