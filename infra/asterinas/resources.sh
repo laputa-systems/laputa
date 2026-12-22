@@ -81,7 +81,7 @@ for backend in "${backends[@]}"; do
     linux_kernel_bytes=""
     linux_initramfs_bytes=""
     if [[ "$backend" == linux ]]; then
-        bash "$repo_root/infra/asterinas/linux-reference.sh" "$linux_package" "$work/linux"
+        "$repo_root/.out/host/x86_64/xsh" "$repo_root/infra/asterinas/linux-reference.xsh" -- "$linux_package" "$work/linux"
         linux_kernel_bytes="$(file_bytes "$work/linux/linux-kernel")"
         linux_initramfs_bytes="$(file_bytes "$work/linux/linux-initramfs.cpio.gz")"
     fi

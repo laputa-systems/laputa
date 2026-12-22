@@ -76,7 +76,7 @@ work="$(mktemp -d "$repo_root/.work/tmp/asterinas-qualification.XXXXXXXX")"
 trap 'cancellable_stop; rm -rf -- "$work"' EXIT
 linux_package="${LAPUTA_LINUX_KERNEL_PACKAGE:-$output/linux-package.tar.gz}"
 if [[ "$backend" != asterinas ]]; then
-    run_cancellable "" bash "$repo_root/infra/asterinas/linux-reference.sh" "$linux_package" "$work"
+    run_cancellable "" "$repo_root/.out/host/x86_64/xsh" "$repo_root/infra/asterinas/linux-reference.xsh" -- "$linux_package" "$work"
 fi
 
 for case_name in "${cases[@]}"; do
@@ -99,7 +99,7 @@ for case_name in "${cases[@]}"; do
         chmod u+w "$work/linux-root.ext2"
         cmp "$bundle/laputa-root.ext2" "$work/linux-root.ext2"
         if [[ -n "$selection" ]]; then
-            bash "$repo_root/infra/asterinas/inject-guest-file.sh" \
+            "$repo_root/.out/host/x86_64/xsh" "$repo_root/infra/asterinas/inject-guest-file.xsh" -- \
                 "$work/linux-root.ext2" "$output/xsh-test.selection" usr/lib/asterinas/xsh-test.selection \
                 "$(docker image inspect --format '{{.Id}}' "asterinas/dev:$(cat "$repo_root/asterinas/DOCKER_IMAGE_VERSION")")"
         fi

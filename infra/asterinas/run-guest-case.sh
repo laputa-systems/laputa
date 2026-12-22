@@ -64,13 +64,13 @@ if [[ "$backend" == asterinas ]]; then
     fi
 else
     root="$result_dir/root.ext2"
-    run_cancellable "" bash "$repo_root/infra/asterinas/linux-reference.sh" \
+    run_cancellable "" "$repo_root/.out/host/x86_64/xsh" "$repo_root/infra/asterinas/linux-reference.xsh" -- \
         "${LAPUTA_LINUX_KERNEL_PACKAGE:-$output/linux-package.tar.gz}" "$result_dir/linux-reference"
 fi
 cp "$bundle/laputa-root.ext2" "$root"
 chmod u+w "$root"
 for file in "$staged"/*; do
-    run_cancellable "" bash "$repo_root/infra/asterinas/inject-guest-file.sh" "$root" "$file" "usr/lib/asterinas/case/$(basename "$file")" "$dev_image" > /dev/null
+    run_cancellable "" "$repo_root/.out/host/x86_64/xsh" "$repo_root/infra/asterinas/inject-guest-file.xsh" -- "$root" "$file" "usr/lib/asterinas/case/$(basename "$file")" "$dev_image" > /dev/null
 done
 
 console="$result_dir/console.log"
@@ -78,7 +78,7 @@ status=0
 container_name=""
 timeout_seconds="${LAPUTA_CASE_TIMEOUT:-600}"
 if [[ "$backend" == asterinas ]]; then
-    vm_command=(bash "$repo_root/infra/asterinas/run-test-vm.sh" "$output/bin/firecracker" "$firecracker_config"
+    vm_command=("$repo_root/.out/host/x86_64/xsh" "$repo_root/infra/asterinas/run-test-vm.xsh" -- "$output/bin/firecracker" "$firecracker_config"
         "$console" "$console.firecracker" '' "$(( timeout_seconds * 5 ))")
 else
     vm_command=("$repo_root/.out/host/x86_64/xsh" "$repo_root/infra/asterinas/run-linux.xsh" --

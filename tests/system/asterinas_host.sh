@@ -708,7 +708,7 @@ assert_vm_case() {
 
     if FAKE_FIRECRACKER_MODE="$mode" \
         FAKE_FIRECRACKER_PID_FILE="$pid_file" \
-        bash "$repo_root/infra/asterinas/run-test-vm.sh" \
+        xsh "$repo_root/infra/asterinas/run-test-vm.xsh" -- \
             "$fake_firecracker" "$vm_test_root/config.json" "$console_log" "$firecracker_log" \
             "$selected_module" "$max_polls" > "$vm_test_root/$mode-run.log" 2>&1; then
         status=0
@@ -750,7 +750,7 @@ assert_vm_case late-panic '' 2 1
 assert_vm_case timeout '' 3 1
 FAKE_FIRECRACKER_MODE=timeout \
 FAKE_FIRECRACKER_PID_FILE="$vm_test_root/cancel.pid" \
-    bash "$repo_root/infra/asterinas/run-test-vm.sh" \
+    xsh "$repo_root/infra/asterinas/run-test-vm.xsh" -- \
         "$fake_firecracker" "$vm_test_root/config.json" "$vm_test_root/cancel-console.log" \
         "$vm_test_root/cancel-firecracker.log" '' 1500 > "$vm_test_root/cancel-run.log" 2>&1 &
 runner_pid=$!
@@ -793,7 +793,7 @@ if kill -0 "$guest_pid" 2>/dev/null; then
     printf 'cancelled Linux runner left its QEMU child running\n' >&2
     exit 1
 fi
-if bash "$repo_root/infra/asterinas/run-test-vm.sh" \
+if xsh "$repo_root/infra/asterinas/run-test-vm.xsh" -- \
     "$vm_test_root/missing-firecracker" "$vm_test_root/config.json" \
     "$vm_test_root/missing-console.log" "$vm_test_root/missing-firecracker.log" '' 2 \
     > "$vm_test_root/missing-firecracker-run.log" 2>&1; then
@@ -827,11 +827,11 @@ if bash "$repo_root/infra/asterinas/native-batches.sh" asterinas "$scratch/nativ
     printf 'native batches accepted an empty module list\n' >&2
     exit 1
 fi
-if bash "$repo_root/infra/asterinas/run-witness.sh" unknown "$repo_root/infra/asterinas/inputs.lock" "$scratch/witness" > /dev/null 2>&1; then
+if xsh "$repo_root/infra/asterinas/run-witness.xsh" -- unknown "$repo_root/infra/asterinas/inputs.lock" "$scratch/witness" > /dev/null 2>&1; then
     printf 'witness runner accepted an unknown backend\n' >&2
     exit 1
 fi
-if bash "$repo_root/infra/asterinas/run-witness.sh" asterinas "$repo_root/infra/asterinas/run-witness.sh" "$scratch/witness" > /dev/null 2>&1; then
+if xsh "$repo_root/infra/asterinas/run-witness.xsh" -- asterinas "$repo_root/infra/asterinas/run-witness.xsh" "$scratch/witness" > /dev/null 2>&1; then
     printf 'witness runner accepted a source outside the regression tree\n' >&2
     exit 1
 fi

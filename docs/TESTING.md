@@ -139,7 +139,7 @@ binary's SHA-256 (`2f356bb4…`) matches the `SHA256SUMS` inside that archive an
 `make test-firecracker` and `make test-firecracker-restore` pass (the nine-guest proof restored takes 2.1 s) and
 `bash tests/system/asterinas_host.sh` passes. The Asterinas path was checked as a pair: the immutable bundle
 built on 2026-11-30 (Asterinas `f6e22684`, kernel SHA-256 `65b4f821…`) booted under both binaries,
-5 rounds each in alternating order through `infra/asterinas/run-test-vm.sh`; every round printed every
+5 rounds each in alternating order through `infra/asterinas/run-test-vm.xsh`; every round printed every
 `check-guest-output.xsh` marker and powered off with status 0, in 10.4 to 11.2 s on v1.19.0 and 10.6 to 11.3 s
 on v1.17.0. The rebuild at the new pin is recorded in the next section.
 
@@ -209,7 +209,7 @@ jaq -s -c -f tests/system/firecracker-density-summary.jq .work/tmp/density.jsonl
 ```
 
 `LAPUTA_FC_GUEST_MIB` (default 160) sets the guest RAM; run `agent-admit` again on exit 75 until the leaf is granted. The
-Asterinas pair is `infra/asterinas/run-test-vm.sh FIRECRACKER CONFIG CONSOLE FCLOG "" 300` over a copy of the bundle's
+Asterinas pair is `infra/asterinas/run-test-vm.xsh FIRECRACKER CONFIG CONSOLE FCLOG "" 300` over a copy of the bundle's
 root image, once per binary.
 
 ### Asterinas bundle rebuilt at the v1.19.0 pin (2026-12-21)
@@ -219,7 +219,7 @@ root image, once per binary.
 `a76b26a0…` with kernel SHA-256 `37326815…`. The build needed no Asterinas source change. On that bundle,
 `bash tests/system/asterinas_host.sh`, `make asterinas-test` (every `check-guest-output.xsh` marker, power-off
 status 0), `make test-firecracker` and `make test-firecracker-restore` pass. Five more boots through
-`infra/asterinas/run-test-vm.sh` each printed every marker and powered off with status 0 in 10, 11, 10, 10 and 10 s
+`infra/asterinas/run-test-vm.xsh` each printed every marker and powered off with status 0 in 10, 11, 10, 10 and 10 s
 (load1 2.3 to 4.1, `MemAvailable` never under 45 GiB), the same range as the previous bundle's 10.4 to 11.2 s.
 
 ### Persistent barrier snapshots (2026-12-21)

@@ -70,11 +70,11 @@ inject_case() {
     chmod u+w "$directory/root/root.ext2"
     printf '%s\n' "$mode" > "$directory/root/storage.mode"
     printf '%s\n' "storage-$mode" > "$directory/root/witness.name"
-    run_cancellable "" bash "$repo_root/infra/asterinas/inject-guest-file.sh" \
+    run_cancellable "" "$host_xsh" "$repo_root/infra/asterinas/inject-guest-file.xsh" -- \
         "$directory/root/root.ext2" "$witness" usr/lib/asterinas/witness "$dev_image" > /dev/null || return 1
-    run_cancellable "" bash "$repo_root/infra/asterinas/inject-guest-file.sh" \
+    run_cancellable "" "$host_xsh" "$repo_root/infra/asterinas/inject-guest-file.xsh" -- \
         "$directory/root/root.ext2" "$directory/root/witness.name" usr/lib/asterinas/witness.name "$dev_image" > /dev/null || return 1
-    run_cancellable "" bash "$repo_root/infra/asterinas/inject-guest-file.sh" \
+    run_cancellable "" "$host_xsh" "$repo_root/infra/asterinas/inject-guest-file.xsh" -- \
         "$directory/root/root.ext2" "$directory/root/storage.mode" usr/lib/asterinas/storage.mode "$dev_image" > /dev/null || return 1
 }
 
@@ -372,7 +372,7 @@ for side in "${backends[@]}"; do
     compile_witness "$side" "$side_dir/bin" || { fail_case "could not compile the storage witness for $side"; continue; }
     cp "$side_dir/bin/witness" "$side_dir/witness"
     if [[ "$side" != asterinas ]]; then
-        run_cancellable "" bash "$repo_root/infra/asterinas/linux-reference.sh" "$linux_package" "$side_dir/linux-reference" || {
+        run_cancellable "" "$host_xsh" "$repo_root/infra/asterinas/linux-reference.xsh" -- "$linux_package" "$side_dir/linux-reference" || {
             fail_case "could not prepare the Linux reference for $side"
             continue
         }

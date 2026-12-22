@@ -293,7 +293,7 @@ chmod u+w "$runtime_root"
 [[ "$(sha256sum "$runtime_root" | awk '{print $1}')" == "$(sha256sum "$bundle_dir/laputa-root.ext2" | awk '{print $1}')" ]] || \
     fail 'writable Firecracker root copy does not match the verified bundle image'
 if [[ -n "$xsh_test_selection" ]]; then
-    bash "$repo_root/infra/asterinas/inject-guest-file.sh" \
+    "$host_xsh" "$repo_root/infra/asterinas/inject-guest-file.xsh" -- \
         "$runtime_root" "$output_dir/xsh-test.selection" usr/lib/asterinas/xsh-test.selection "$dev_image_id" || \
         fail 'could not place the XSH test selection in the writable root copy'
 fi
@@ -351,7 +351,7 @@ elif [[ -n "$xsh_test_selection" ]]; then
     completion_checks=$(( 1500 * ${#selected_xsh_tests[@]} ))
     (( completion_checks <= 15000 )) || completion_checks=15000
 fi
-"$repo_root/infra/asterinas/run-test-vm.sh" \
+"$host_xsh" "$repo_root/infra/asterinas/run-test-vm.xsh" -- \
     "$firecracker_bin" "$firecracker_config" "$console_log" "$firecracker_log" \
     "$xsh_test_selection" "$completion_checks"
 "$host_xsh" "$repo_root/infra/asterinas/check-guest-output.xsh" -- "$console_log" || \

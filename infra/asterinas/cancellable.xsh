@@ -5,7 +5,7 @@ const REMOVE_RETRIES = 5
 
 ## Capture TERM and INT for the rest of the process. Call it once, before `checkpoint` or `run_container`; `defer` actions of the caller run when a captured signal ends the script.
 export proc install() [process, error] -> Result[Unit, Error] {
-  unix.signal_setup(["TERM", "INT"])?
+  unix.signal_setup(["TERM", "INT"])
 }
 
 pure exit_code(signal: Str) -> Int {
@@ -34,12 +34,24 @@ proc remove_container(container: Str, attempts: Int) [process, time, error] -> R
   removed
 }
 
-## Run `argv` with its stdin closed and the grace period for nested runners reduced by 3 seconds, wait for it, remove `container` (when not empty) and return its exit status. A captured TERM or INT removes the container, stops the client with TERM, then KILL after `LAPUTA_CANCEL_GRACE_SECONDS` (default 20), and exits 143 or 130.
-export proc run_container(container: Str, argv: List[Str]) [process, env, time, error] -> Result[Int, Error] {
-  checkpoint()?
+proc client_command(argv: List[Str], nested: Str, stdout: Path, stderr: Path) -> Command {
+  if stdout != "" and stderr != "" {
+    process.command_argv(argv[0], argv, env: {LAPUTA_CANCEL_GRACE_SECONDS: nested}, stdin: p"/dev/null", stdout:, stderr:)
+  } else if stdout != "" {
+    process.command_argv(argv[0], argv, env: {LAPUTA_CANCEL_GRACE_SECONDS: nested}, stdin: p"/dev/null", stdout:)
+  } else if stderr != "" {
+    process.command_argv(argv[0], argv, env: {LAPUTA_CANCEL_GRACE_SECONDS: nested}, stdin: p"/dev/null", stderr:)
+  } else {
+    process.command_argv(argv[0], argv, env: {LAPUTA_CANCEL_GRACE_SECONDS: nested}, stdin: p"/dev/null")
+  }
+}
+
+## Run `argv` with its stdin closed and the grace period for nested runners reduced by 3 seconds, wait for it, remove `container` (when not empty) and return its exit status. When `stdout` or `stderr` is not empty the client writes to that path. A captured TERM or INT removes the container, stops the client with TERM, then KILL after `LAPUTA_CANCEL_GRACE_SECONDS` (default 20), and exits 143 or 130.
+export proc run_container(container: Str, argv: List[Str], stdout = p"", stderr = p"") [process, env, time, error] -> Result[Int, Error] {
+  checkpoint()
   let grace = env.get_or("LAPUTA_CANCEL_GRACE_SECONDS", "20")?.parse_int() ?? DEFAULT_GRACE_SECONDS
   let nested = if grace > 3 { grace - 3 } else { 1 }
-  let child = spawn process.command_argv(argv[0], argv, env: {LAPUTA_CANCEL_GRACE_SECONDS: f"{nested}"}, stdin: p"/dev/null")?
+  let child = spawn client_command(argv, f"{nested}", stdout, stderr)?
   defer child.cancel(signal: "TERM", kill_after: time.seconds(grace))
   var status = -1
   while status < 0 {
@@ -50,7 +62,7 @@ export proc run_container(container: Str, argv: List[Str]) [process, env, time, 
       let code = pending()?
       if code != 0 {
         let removed = remove_container(container, 1)?
-        child.cancel(signal: "TERM", kill_after: time.seconds(grace))?
+        child.cancel(signal: "TERM", kill_after: time.seconds(grace))
         if !removed {
           let _ = remove_container(container, REMOVE_RETRIES)?
         }

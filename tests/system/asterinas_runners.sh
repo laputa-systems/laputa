@@ -154,10 +154,41 @@ sleep 1.2
 [[ ! -e "$docker_state/case-3" ]] || fail "a container created after the runner was terminated survived"
 
 cohort_root="$scratch/cohort"
-mkdir -p "$cohort_root/infra/asterinas" "$cohort_root/.work/tmp" "$cohort_root/guest/asterinas/clock"
+mkdir -p "$cohort_root/infra/asterinas" "$cohort_root/.work/tmp" "$cohort_root/guest/asterinas/clock" "$cohort_root/.out/host/x86_64"
 cp "$infra/run-cancellable.sh" "$infra/cpu-budget.sh" "$infra/qualify-cohort.sh" "$cohort_root/infra/asterinas/"
-for stub in run-witness run-guest-case; do
-    cat > "$cohort_root/infra/asterinas/$stub.sh" <<'STUB'
+ln -s "$xsh_bin" "$cohort_root/.out/host/x86_64/xsh"
+cat > "$cohort_root/infra/asterinas/run-witness.xsh" <<'STUB'
+##! Cohort stub for run-witness.
+proc append_line(path: Path, line: Str) [fs, process, net, error] {
+  let fd = unix.open_fd(path, write: true, flags: ["append"])?
+  let _ = unix.write_fd(fd, bytes.from_text(line))?
+  unix.close_fd(fd)?
+}
+
+proc main() [fs, process, env, net, time, error] {
+  let trace = fp"{env.get_or("COHORT_TRACE", "")?}"
+  append_line(trace, f"{args[0]} start\n")?
+  let pids = fp"{env.get_or("COHORT_PIDS", "")?}"
+  let mode = env.get_or("COHORT_STUB", "quick")?
+  if mode == "quick" {
+    time.sleep(300ms)?
+  } else if mode == "hold" {
+    append_line(pids, f"{process.current_pid()?}\n")?
+    time.sleep(300s)?
+  } else if mode == "stubborn" {
+    process.set_signal_action("TERM", "ignore")?
+    process.set_signal_action("INT", "ignore")?
+    append_line(pids, f"{process.current_pid()?}\n")?
+    while true {
+      time.sleep(1s)?
+    }
+  }
+  append_line(trace, f"{args[0]} end\n")?
+}
+
+main()?
+STUB
+cat > "$cohort_root/infra/asterinas/run-guest-case.sh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s start\n' "$1" >> "$COHORT_TRACE"
 case "${COHORT_STUB:-quick}" in
@@ -167,7 +198,6 @@ case "${COHORT_STUB:-quick}" in
 esac
 printf '%s end\n' "$1" >> "$COHORT_TRACE"
 STUB
-done
 export COHORT_TRACE="$scratch/cohort.trace" COHORT_PIDS="$scratch/cohort.pids"
 cohort_runner="$cohort_root/infra/asterinas/qualify-cohort.sh"
 
@@ -206,9 +236,23 @@ bundle="$runner_root/.out/asterinas-firecracker/builds/fake"
 mkdir -p "$runner_root/infra/asterinas" "$runner_root/.work/tmp" "$bundle" "$runner_root/.out/host/x86_64" \
     "$runner_root/.out/asterinas-firecracker/bin" "$runner_root/asterinas/test/initramfs/src/regression/fake" \
     "$runner_root/guest/asterinas/fake"
-cp "$infra/run-cancellable.sh" "$infra/cpu-budget.sh" "$infra/run-guest-case.sh" "$infra/run-witness.sh" "$infra/run-test-vm.sh" \
+cp "$infra/run-cancellable.sh" "$infra/cpu-budget.sh" "$infra/run-guest-case.sh" "$infra/run-witness.xsh" "$infra/run-test-vm.xsh" \
+    "$infra/inject-guest-file.xsh" "$infra/linux-reference.xsh" "$infra/cancellable.xsh" \
     "$infra/check-guest-output.xsh" "$infra/guest_protocol.xsh" "$runner_root/infra/asterinas/"
-printf '#!/usr/bin/env bash\n[[ -s "$2" ]]\n' > "$runner_root/infra/asterinas/inject-guest-file.sh"
+cat > "$runner_root/infra/asterinas/inject-guest-file.xsh" <<'INJECT'
+##! Runner fixture stub for inject-guest-file.
+proc main() [fs, io, error] {
+  let host = fp"{args[1]}"
+  let size = match host.metadata() {
+    Ok(entry) => entry.size,
+    else => 0,
+  }
+  exit 2 unless args.len() == 4
+  exit 1 unless size > 0
+}
+
+main()
+INJECT
 printf '0.0.0\n' > "$runner_root/asterinas/DOCKER_IMAGE_VERSION"
 printf 'int main(void) { return 0; }\n' > "$runner_root/asterinas/test/initramfs/src/regression/fake/witness.c"
 printf '#!/bin/xsh --\n' > "$runner_root/guest/asterinas/fake/entry.xsh"
@@ -248,7 +292,7 @@ run_runner() {
             "$runner_root/guest/asterinas/fake" smoke "$result" > "$result.out" 2>&1 || status=$?
     else
         printf 'witness\n' > "$result/witness"
-        FAKE_CONSOLE="$console" bash "$runner_root/infra/asterinas/run-witness.sh" asterinas \
+        FAKE_CONSOLE="$console" "$runner_root/.out/host/x86_64/xsh" "$runner_root/infra/asterinas/run-witness.xsh" -- asterinas \
             "$runner_root/asterinas/test/initramfs/src/regression/fake/witness.c" "$result" > "$result.out" 2>&1 || status=$?
     fi
     [[ "$status" == "$expected" ]] || { cat "$result.out" >&2; fail "the $kind runner returned $status for $label, expected $expected"; }
@@ -279,7 +323,7 @@ run_runner CASE 1 "a guest that never completes" "$scratch/CASE.silent"
 
 run_native_contract() {
     local proof="$1" expected="$2" console="$3" status=0
-    FAKE_CONSOLE="$console" bash "$infra/run-test-vm.sh" \
+    FAKE_CONSOLE="$console" "$xsh_bin" "$infra/run-test-vm.xsh" -- \
         "$runner_root/.out/asterinas-firecracker/bin/firecracker" "$bundle/firecracker.json" \
         "$scratch/native.console" "$scratch/native.vmm" 'core/tests/native.xsh::case' 5 "$proof" \
         > "$scratch/native.command" 2>&1 || status=$?
