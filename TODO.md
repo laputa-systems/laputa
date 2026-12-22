@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 149
+Next: 151
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -336,6 +336,15 @@ and its remaining limits.
 - **Where:** `guest/qemu-developer-proof.xsh` (`wait_for_lease` polls `/run/dhcpc/eth0.status` for `bound` for 90 s); `tests/integration/developer_guest.xsh`
 - **Problem:** Four of about forty Developer drill boots ended with `LAPUTA_DEVELOPER_FAILED dhcp lease never bound`, each on a run launched right after another VM run (sh1-vm11 after a killed sh1-vm10, sh1-vm20 after sh1-vm19, and sh1-vm37 and sh1-vm38 back to back on 2026-12-21). The console shows `8021q: adding VLAN 0 to HW filter on device eth0` and then nothing until the 90 s deadline. The next run of the same generation bound at once (sh1-vm39 after the diagnostic below was added). The proof now prints `LAPUTA_DEVELOPER_DHCP status=<contents of /run/dhcpc/eth0.status>` before it fails, so the next occurrence names the client state. The guest uses QEMU user-mode networking inside a 4 to 6 GiB bench leaf on a busy host (load 14 to 20). Not root-caused: the failure could be a lost first DISCOVER (slirp is not yet answering), a dhcpc retry schedule that is longer than the window, or a host stall.
 - **Recommendation:** Capture the dhcpc state and a packet trace on failure (guest side status file plus the client's log) and reproduce by booting the same generation back to back in a loop. Then decide between a client retry fix and a documented slirp readiness delay in the driver.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### LAP-150 · P2 · Three TLS client tests fail their handshake inside the Developer guest
+
+- **Area:** Self-hosting · TLS
+- **Where:** XSH `core/tests/test-curl.xsh` (`test_curl_tls_verification`, `test_curl_https_with_an_empty_trust_store_fails_unless_told_otherwise`) and `core/tests/test-wget.xsh` (`test_wget_tls_verification`), run by `tests/integration/developer_guest.xsh --tests`
+- **Problem:** In the x86_64 Developer guest the two curl tests fail with `curl: (35) TLS connect error: handshake failure` and the wget test exits 5, with or without the oracle disk. The client and the loopback server are both XSH. The cause is not established.
+- **Recommendation:** Run one test in the guest with the pinned XSH and compare the server's and client's TLS alerts with a passing host run of the same binary. Check the guest clock and trust store before changing TLS code, and file an XSH ticket if the binary is at fault.
 - **Fix with:** root-cause
 - **Effort:** S
 

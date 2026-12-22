@@ -211,59 +211,6 @@ proc extract_source(source: Path, dir: Path, log: Path) [fs, process, error] -> 
   Ok(())
 }
 
-proc build_util_linux(root: Path, artifact: OracleArtifact, work: Path, tree: Path) [fs, process, error] -> Result[Unit, Error] {
-  let source = require_cached(root, artifact)?
-  let dir = fp"{work}/util-linux"
-  extract_source(source, dir, fp"{work}/util-linux-extract.log")?
-  let log = fp"{work}/util-linux.log"
-  let overlay: Record = {
-    LC_ALL: "C",
-    TZ: "UTC",
-    SOURCE_DATE_EPOCH: source_date_epoch,
-    CFLAGS: f"-O2 -ffile-prefix-map={dir}=. -fdebug-prefix-map={dir}=.",
-    LDFLAGS: "-Wl,--build-id=none",
-  }
-  let configure = fp"{dir}/configure"
-  run_logged(
-    configure,
-    [
-      "./configure",
-      "--prefix=/usr",
-      "--disable-nls",
-      "--disable-shared",
-      "--enable-static",
-      "--without-python",
-      "--without-udev",
-      "--without-systemd",
-      "--without-ncurses",
-    ],
-    dir,
-    overlay,
-    log,
-    900s,
-  )?
-  let make = process.which("make")?
-  run_logged(
-    make,
-    [make.display(), "-j2", "namei", "mountpoint", "lsipc", "lsmem", "lslocks"],
-    dir,
-    overlay,
-    log,
-    900s,
-  )?
-  let exec_dir = fp"{tree}/{oracle_exec_dir}"
-  make_dir(exec_dir)?
-  for name in ["namei", "mountpoint", "lsipc", "lsmem", "lslocks"] {
-    fs.install(fp"{dir}/{name}", fp"{exec_dir}/{name}", 0o755, overwrite: true)?
-  }
-  make_dir(fp"{tree}/bin")?
-  write_wrapper(fp"{tree}/bin/mountpoint", wrapper_lines("mountpoint"))?
-  for name in ["namei", "lsipc", "lsmem", "lslocks"] {
-    write_wrapper(fp"{tree}/usr/bin/{name}", wrapper_lines(name))?
-  }
-  Ok(())
-}
-
 proc build_tcpdump(root: Path, artifacts: List[OracleArtifact], work: Path, tree: Path) [fs, process, error] -> Result[Unit, Error] {
   let source = require_cached(root, artifact_named(artifacts, "tcpdump-4.99.6")?)?
   let dev = require_cached(root, artifact_named(artifacts, "libpcap-dev-1.10.7-r0")?)?
@@ -320,7 +267,6 @@ export proc build_oracle_image(root: Path, output: Path) [fs, process, error] ->
   fs.install(fp"{tree}/usr/sbin/dnsmasq", fp"{exec_dir}/dnsmasq", 0o755, overwrite: true)?
   write_wrapper(fp"{tree}/usr/sbin/dnsmasq", wrapper_lines("dnsmasq"))?
 
-  build_util_linux(root, artifact_named(artifacts, "util-linux-2.42.4")?, work, tree)?
   build_tcpdump(root, artifacts, work, tree)?
 
   output.parent().mkdir()

@@ -6,8 +6,7 @@
 #
 # The fleet Alpine mirror serves musl, zlib, libbz2 and perl. It does not serve
 # dnsmasq-2.92_p2-r0.apk, dnsmasq-common-2.92_p2-r0.apk, libpcap-1.10.7-r0.apk,
-# libpcap-dev-1.10.7-r0.apk, tcpdump-4.99.6-r1.apk or util-linux-2.42.3-r1.apk;
-# those rows therefore pin the exact upstream Alpine v3.24 packages instead.
+# libpcap-dev-1.10.7-r0.apk or tcpdump-4.99.6-r1.apk; those rows therefore pin the exact upstream Alpine v3.24 packages instead.
 apk musl-1.2.6-r3 https://mirror.17166969.xyz/current/alpine/v3.24/main/x86_64/musl-1.2.6-r3.apk 415466 e142255d0fa397f14318996bc10378093dcc069dc3dd1b6818c8f28a789c21da
 apk zlib-1.4-r0 https://mirror.17166969.xyz/current/alpine/v3.24/main/x86_64/zlib-1.4-r0.apk 56761 7b05bc778b8b25cd880835b40114182bd4d1581717504d0129c810c0a14291cb
 apk libbz2-1.0.8-r6 https://mirror.17166969.xyz/current/alpine/v3.24/main/x86_64/libbz2-1.0.8-r6.apk 35467 2737e2b23ed08d4911ee62cd0163b5f4bf0379cacf4dc35b23a00209584c98fd
@@ -16,5 +15,4 @@ apk dnsmasq-2.92_p2-r0 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/d
 apk dnsmasq-common-2.92_p2-r0 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/dnsmasq-common-2.92_p2-r0.apk 12244 59ede554aec5ccf72602456b3a923c52842fd4a1f9114bc088ebef71609e8307
 apk libpcap-1.10.7-r0 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libpcap-1.10.7-r0.apk 110393 1883aff264d8b5901f6bbc3575929ad01855e24d06557b7d0ad9762241b7e3cf
 build-apk libpcap-dev-1.10.7-r0 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libpcap-dev-1.10.7-r0.apk 193966 d8f74e4772a233ebd3f397ea51d6e69f0e68af655b0d8e2581e23f90a2196e3b
-source util-linux-2.42.4 https://www.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.4.tar.xz 10729748 fbd62a100ab7bb8746ba0661255c3c48185b1e9021507c624da01fbc696330ec
 source tcpdump-4.99.6 https://www.tcpdump.org/release/tcpdump-4.99.6.tar.gz 2053753 5839921a0f67d7d8fa3dacd9cd41e44c89ccb867e8a6db216d62628c7fd14b09
