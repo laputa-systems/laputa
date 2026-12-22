@@ -1015,7 +1015,7 @@ Firecracker VM. After the completion marker the runner gives the VMM `LAPUTA_POW
 polls of 0.2 s (300 by default) for Firecracker and 60 s for QEMU to exit with status zero, and
 rejects a VMM that stays up, exits with another status or reports a kernel failure meanwhile.
 A guest that stalls before the marker is rejected after its timeout. SIGTERM or SIGINT to a
-runner, to `qualify-cohort.sh` or to `qualify.xsh`, including one nested inside another,
+runner, to `qualify-cohort.xsh` or to `qualify.xsh`, including one nested inside another,
 stops the owned guests, removes the owned container (named `laputa-asterinas-case-PID`, with
 its TAP and peer processes) and removes the cohort's results. A runner gives its child
 `LAPUTA_CANCEL_GRACE_SECONDS` (20 by default) to stop after SIGTERM before it kills it, and
