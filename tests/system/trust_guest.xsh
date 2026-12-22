@@ -12,6 +12,7 @@
 
 use system.firecracker
 use system.firecracker_barrier as barrier_store
+use tests.pm.fixtures.tls_fixture
 
 const GUEST_KERNEL_CANDIDATES = ["/boot/vmlinuz-stable", "/boot/vmlinuz-lts"]
 const GUEST_QEMU_NAME = "qemu-system-x86_64"
@@ -609,54 +610,13 @@ proc stop_guest(pid: Int) [process, error] {
   }
 }
 
-type GuestTlsServer = {port: Int, pid: Int, handle: ProcessHandle}
-
-proc wait_for_port(port_file: Path, attempts: Int) -> Result[Int, Error] {
-  var tries = 0
-  while tries < attempts {
-    if port_file.exists() {
-      let text = port_file.read_text()?.trim()
-      return text.parse_int_decimal() when text != ""
-    }
-
-    time.sleep(100ms)
-    tries += 1
-  }
-
-  test.skip("fixture TLS server did not publish its port")
-  0
+proc serve_release_c(ctx: TestContext, name: Str, drip = 0, delay_ms = 0) -> Result[tls_fixture.TlsFixture, Error] {
+  tls_fixture.serve(ctx, name, "server-guest.crt", "server-guest.key", fixture("release-c"), drip:, delay_ms:)?
 }
 
-proc serve_release_c(
-  ctx: TestContext,
-  name: Str,
-  drip: Str,
-  delay_ms: Str,
-) [fs, process, env, time, error] -> Result[GuestTlsServer, Error] {
-  let dir = test.temp_dir(ctx, name:)?
-  let port_file = fp"{dir}/port"
-  let port_text = port_file.display()
-  let chain = fixture("tls/server-guest.crt").display()
-  let key = fixture("tls/server-guest.key").display()
-  let docroot = fixture("release-c").display()
-  let script = fp"tests/pm/fixtures/trust-update/tls_server.py"
-  let python = process.which("python3")?.display()
-  if drip != "" {
-    let child = spawn run $python $script $chain $key $port_text $docroot --drip $drip --delay-ms $delay_ms ?
-    return {port: wait_for_port(port_file, 100)?, pid: child.pid, handle: child}
-  }
-
-  let child = spawn run $python $script $chain $key $port_text $docroot ?
-  {port: wait_for_port(port_file, 100)?, pid: child.pid, handle: child}
-}
-
-proc stop_server(server: GuestTlsServer) [process, error] {
-  match process.kill(server.pid, signal: "KILL") {
-    Ok(_) | Err(_) => {},
-  }
-
-  match process.wait_any([server.handle]) {
-    Ok(_) | Err(_) => {},
+proc tls_fixture_or_skip() {
+  if tls_fixture.binary()? == null {
+    test.skip("guest proof needs the fixture TLS server; run make host-mirror")
   }
 }
 
@@ -968,10 +928,10 @@ test trust_guest_reboot_replays_clean_generation [fs, process, env, net, io, tim
   let _ = guest_tool_or_skip("cpio")?
   let _ = guest_tool_or_skip("mke2fs")?
   let _ = guest_tool_or_skip("gzip")?
-  let _ = guest_tool_or_skip("python3")?
+  tls_fixture_or_skip()
   let digests = expected_digests()?
-  let server = serve_release_c(ctx, "trust-guest-https", "", "")?
-  defer stop_server(server)
+  let server = serve_release_c(ctx, "trust-guest-https")?
+  defer tls_fixture.stop(server)
 
   let url = f"https://10.0.2.2:{server.port}/"
   let work = test.temp_dir(ctx, name: "trust-guest-replay-work")?
@@ -1006,10 +966,10 @@ test trust_guest_power_cut_recovers_forward [fs, process, env, net, io, time, er
   let _ = guest_tool_or_skip("cpio")?
   let _ = guest_tool_or_skip("mke2fs")?
   let _ = guest_tool_or_skip("gzip")?
-  let _ = guest_tool_or_skip("python3")?
+  tls_fixture_or_skip()
   let digests = expected_digests()?
-  let server = serve_release_c(ctx, "trust-guest-cut-https", "1024", "250")?
-  defer stop_server(server)
+  let server = serve_release_c(ctx, "trust-guest-cut-https", drip: 1024, delay_ms: 250)?
+  defer tls_fixture.stop(server)
 
   let url = f"https://10.0.2.2:{server.port}/"
   let work = test.temp_dir(ctx, name: "trust-guest-cut-work")?

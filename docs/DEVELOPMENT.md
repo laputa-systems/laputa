@@ -37,8 +37,8 @@ sudo chmod 755 /usr/local/bin/jaq
 ```
 
 A few tests also need host `cargo`,
-`python3`, `clang` or a `readelf`, and skip with the missing tool named when
-it is absent; `sudo apt-get install cargo python3 clang binutils` runs them
+`clang` or a `readelf`, and skip with the missing tool named when
+it is absent; `sudo apt-get install cargo clang binutils` runs them
 too. The XSH trust policy test also needs `docker pull debian:stable-slim`. Run as
 root, the three tests that make a directory read-only skip, because root
 writes through it. You don't need a Rust toolchain or a pre-built XSH. `make
@@ -476,7 +476,7 @@ The unrecovered `refs/stash` object is `92dc314a6198cf00e3aec1f05d72537e81a3a6da
 | `.cache/sources/sha256/` | fetched upstream sources, by digest | `make distclean` |
 | `.cache/cargo/` | XSH and mirror crates | `make distclean` |
 | `.cache/asterinas/` | pinned Asterinas and XSH source caches | `make asterinas-clean` |
-| `.out/host/<arch>/` | host `xsh`/`xshi`/`xsht` and `laputa-mirror` (Linux) | `make clean` |
+| `.out/host/<arch>/` | host `xsh`/`xshi`/`xsht`, `laputa-mirror` and `trust-fixture-server` (Linux) | `make clean` |
 | `.out/xsh-target/`, `.out/mirror-target/` | incremental cargo targets for the seed and host tools | `make clean` |
 | `.out/seed/<arch>/` | the XSH seed and its manifest | `make clean` |
 | `.out/artifacts/<arch>/` | the PM artifact store, which is the build cache | `make clean` |

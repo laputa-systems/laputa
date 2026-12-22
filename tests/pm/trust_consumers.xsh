@@ -1,53 +1,7 @@
+use tests.pm.fixtures.tls_fixture
+
 proc fixture(name: Str) -> Path {
   fp"tests/pm/fixtures/trust-update/{name}"
-}
-
-proc wait_for_port(port_file: Path, attempts: Int) -> Result[Int, Error] {
-  var tries = 0
-  while tries < attempts {
-    if port_file.exists() {
-      let text = port_file.read_text()?.trim()
-      return text.parse_int_decimal() when text != ""
-    }
-
-    time.sleep(100ms)
-    tries += 1
-  }
-
-  test.fail("fixture server did not publish its port")
-  0
-}
-
-type ConsumerServer = {port: Int, pid: Int, handle: ProcessHandle}
-
-proc serve_chain(ctx: TestContext, name: Str, python: Str, chain: Str, key: Str) [fs, process, env, time, error] -> Result[ConsumerServer, Error] {
-  let dir = test.temp_dir(ctx, name:)?
-  let routes = fp"{dir}/routes"
-  routes.mkdir()
-  fp"{routes}/hello".write(bytes.from_text("hello\n"))
-  let port_file = fp"{dir}/port"
-  let script = fixture("tls_server.py")
-  let child = spawn run $python $script $chain $key $port_file $routes ?
-  {port: wait_for_port(port_file, 100)?, pid: child.pid, handle: child}
-}
-
-proc stop_server(server: ConsumerServer) [process, error] {
-  match process.kill(server.pid, signal: "KILL") {
-    Ok(_) | Err(_) => {}
-  }
-
-  match process.wait_any([server.handle]) {
-    Ok(_) | Err(_) => {}
-  }
-}
-
-proc python_or_skip() -> Result[Str, Error] {
-  if let Ok(found) = process.which("python3") {
-    found.display()
-  } else {
-    test.skip("python3 is unavailable for the fixture TLS server")
-    ""
-  }
 }
 
 proc root_bundle(ctx: TestContext) -> Result[Path, Error] {
@@ -94,19 +48,12 @@ proc uv_or_skip() -> Result[Path, Error] {
 }
 
 test uv_accepts_control_and_blocked_intermediate_but_rejects_omitted_root [fs, process, env, time, error] { |ctx|
-  let python = python_or_skip()?
   let uv = uv_or_skip()?
   let bundle = root_bundle(ctx)?
   let outcomes = collect {
     for entry in [["control", "ee-control"], ["cross-r1", "ee-cross"], ["cross-r2", "ee-cross"]] {
-      let server = serve_chain(
-        ctx,
-        f"uv-server-{entry[0]}",
-        python,
-        fixture(f"tls/chain-{entry[0]}.pem").display(),
-        fixture(f"tls/{entry[1]}.key").display(),
-      )?
-      defer stop_server(server)
+      let server = tls_fixture.serve(ctx, f"uv-server-{entry[0]}", f"chain-{entry[0]}.pem", f"{entry[1]}.key", fixture("release-b"))?
+      defer tls_fixture.stop(server)
       yield uv_reaches_http(ctx, uv, bundle, server.port, entry[0])?
     }
   }
@@ -146,19 +93,12 @@ proc cargo_reaches_registry(ctx: TestContext, cargo: Path, bundle: Path, port: I
 }
 
 test cargo_accepts_control_and_blocked_intermediate_but_rejects_omitted_root [fs, process, env, time, error] { |ctx|
-  let python = python_or_skip()?
   let cargo = cargo_or_skip()?
   let bundle = root_bundle(ctx)?
   let outcomes = collect {
     for entry in [["control", "ee-control"], ["cross-r1", "ee-cross"], ["cross-r2", "ee-cross"]] {
-      let server = serve_chain(
-        ctx,
-        f"cargo-server-{entry[0]}",
-        python,
-        fixture(f"tls/chain-{entry[0]}.pem").display(),
-        fixture(f"tls/{entry[1]}.key").display(),
-      )?
-      defer stop_server(server)
+      let server = tls_fixture.serve(ctx, f"cargo-server-{entry[0]}", f"chain-{entry[0]}.pem", f"{entry[1]}.key", fixture("release-b"))?
+      defer tls_fixture.stop(server)
       yield cargo_reaches_registry(ctx, cargo, bundle, server.port, entry[0])?
     }
   }

@@ -38,12 +38,14 @@ MIRROR_SERVER_DEPS := host-mirror
 MIRROR_SERVER = "$(HOST_TOOLS_DIR)/laputa-mirror"
 MIRROR_BIN_DEPS := host-mirror
 MIRROR_BIN = $(HOST_TOOLS_DIR)/laputa-mirror
+TLS_FIXTURE_BIN = $(HOST_TOOLS_DIR)/trust-fixture-server
 else
 FETCH_HOST_MIRROR :=
 MIRROR_SERVER_DEPS :=
 MIRROR_SERVER = cd $(MIRROR) && $(CARGO) run -j $(CARGO_JOBS) --locked --bin laputa-mirror --
 MIRROR_BIN_DEPS := mirror-bin
 MIRROR_BIN = $(CURDIR)/$(MIRROR)/target/debug/laputa-mirror
+TLS_FIXTURE_BIN = $(CURDIR)/$(MIRROR)/target/debug/trust-fixture-server
 endif
 
 XSH_RELEASE_DIR := $(XSH_ROOT_ABS)/target/release
@@ -88,6 +90,8 @@ REMOVE_DERIVED = rm -rf
 endif
 
 MIRROR := mirror
+# The mirror and the fixture HTTPS server of the trust tests build together.
+MIRROR_BINS := -p laputa-mirror --bin laputa-mirror -p trust-fixture-server --bin trust-fixture-server
 ifneq ($(origin DEPLOY_HOST),undefined)
 export DEPLOY_HOST
 endif
@@ -156,7 +160,7 @@ ci-keys:
 ci-host-tools: host-xsh
 	@dir="$(HOST_TOOLS_DIR)"; \
 	    mirror_key="$(CI_MIRROR_DIGEST)"; \
-	    if [ "$$(cat "$$dir/laputa-mirror.inputs" 2>/dev/null)" = "$$mirror_key" ] && [ -x "$$dir/laputa-mirror" ]; then \
+	    if [ "$$(cat "$$dir/laputa-mirror.inputs" 2>/dev/null)" = "$$mirror_key" ] && [ -x "$$dir/laputa-mirror" ] && [ -x "$$dir/trust-fixture-server" ]; then \
 	        echo "mirror current for $$mirror_key"; \
 	    else \
 	        $(MAKE) --no-print-directory xsh-test-pull || exit 1; \
@@ -169,12 +173,13 @@ test-components-integration:
 	$(MAKE) test
 	$(MAKE) profile-test
 
-# The chunked-publication test serves a real mirror from LAPUTA_MIRROR_BIN.
+# The chunked-publication test serves a real mirror from LAPUTA_MIRROR_BIN, and the
+# trust tests serve their fixtures from LAPUTA_TLS_FIXTURE_BIN.
 test-pm: need-xsh $(MIRROR_BIN_DEPS)
-	LAPUTA_MIRROR_BIN="$(MIRROR_BIN)" $(HOST_XSH_ENV) $(XSHT) test tests/pm
+	LAPUTA_MIRROR_BIN="$(MIRROR_BIN)" LAPUTA_TLS_FIXTURE_BIN="$(TLS_FIXTURE_BIN)" $(HOST_XSH_ENV) $(XSHT) test tests/pm
 
 mirror-bin:
-	cd $(MIRROR) && $(CARGO) build -j $(CARGO_JOBS) --locked --bin laputa-mirror
+	cd $(MIRROR) && $(CARGO) build -j $(CARGO_JOBS) --locked $(MIRROR_BINS)
 
 # `xsht test` takes one filter per run.
 TRUST_DIRECT_PROOF = tests/system/trust_guest.xsh::trust_guest_power_cut_at_every_journal_fsync_recovers_forward
@@ -217,7 +222,7 @@ bench-firecracker-persistent: need-xsh firecracker-fetch
 	$(HOST_XSH_ENV) $(XSH) bench/firecracker_persistent.xsh -- --rounds "$(or $(LAPUTA_FC_PERSIST_ROUNDS),5)" --invocations "$(or $(LAPUTA_FC_PERSIST_INVOCATIONS),5)" --base "$(LAPUTA_FC_PERSIST_BASE)" "$(LAPUTA_FC_PERSIST_OUT)" "$(CURDIR)/.work/tmp/fc-persist-store"
 
 test-system: need-xsh
-	$(HOST_XSH_ENV) $(XSHT) test tests/system
+	LAPUTA_TLS_FIXTURE_BIN="$(TLS_FIXTURE_BIN)" $(HOST_XSH_ENV) $(XSHT) test tests/system
 	$(HOST_XSH_ENV) $(XSHT) test tests/integration
 
 test-xinit: need-xsh
@@ -362,10 +367,11 @@ host-mirror:
 	$(HOST_CARGO_BUILD) --env RUSTUP_TOOLCHAIN=$(MIRROR_TOOLCHAIN) \
 	    --mount type=bind,src=$(CURDIR)/$(MIRROR),dst=/work,readonly \
 	    --mount type=bind,src=$(MIRROR_CARGO_TARGET),dst=/target \
-	    $(XSH_TEST_IMAGE) cargo build --locked --offline --release -j $(CARGO_JOBS) --target $(HOST_TRIPLE) --bin laputa-mirror
-	cp "$(MIRROR_CARGO_TARGET)/$(HOST_TRIPLE)/release/laputa-mirror" "$(HOST_TOOLS_DIR)/laputa-mirror.tmp"
-	chmod 755 "$(HOST_TOOLS_DIR)/laputa-mirror.tmp"
-	mv -f "$(HOST_TOOLS_DIR)/laputa-mirror.tmp" "$(HOST_TOOLS_DIR)/laputa-mirror"
+	    $(XSH_TEST_IMAGE) cargo build --locked --offline --release -j $(CARGO_JOBS) --target $(HOST_TRIPLE) $(MIRROR_BINS)
+	for bin in laputa-mirror trust-fixture-server; do \
+	    install -m 755 "$(MIRROR_CARGO_TARGET)/$(HOST_TRIPLE)/release/$$bin" "$(HOST_TOOLS_DIR)/$$bin.tmp" && \
+	    mv -f "$(HOST_TOOLS_DIR)/$$bin.tmp" "$(HOST_TOOLS_DIR)/$$bin" || exit 1; \
+	done
 
 # Offline: static musl xsh/xshi/xsht and core.tar.xz from XSH_ROOT under
 # .out/seed/$(ARCH), requiring the published package-tools image. Incremental through the

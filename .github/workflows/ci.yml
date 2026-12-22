@@ -61,6 +61,7 @@ jobs:
         with:
           path: |
             .out/host/x86_64/laputa-mirror
+            .out/host/x86_64/trust-fixture-server
             .out/host/x86_64/laputa-mirror.inputs
           key: ${{ steps.pins.outputs.mirror }}
       - name: test
