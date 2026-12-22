@@ -50,16 +50,9 @@ proc fetch_repo(name: Str, url: Str, revision: Str, overlay: Map[Str]) [fs, proc
     let _ = git(dir, overlay, ["init", "-q"])?
   }
 
-  let head = git(dir, overlay, ["fetch", "-q", "--depth", "1", "--no-tags", url, revision])
-  let checked = match head {
-    Ok(_) => git(dir, overlay, ["checkout", "-q", "--detach", "FETCH_HEAD"])
-    Err(e) => Err(e)
-  }
-
-  match checked {
-    Ok(_) => say(f"clone {name} {git(dir, overlay, ["rev-parse", "HEAD"])?}")
-    Err(_) => say(f"clone {name} FAILED")
-  }
+  let _ = git(dir, overlay, ["fetch", "-q", "--depth", "1", "--no-tags", url, revision])?
+  let _ = git(dir, overlay, ["checkout", "-q", "--detach", "FETCH_HEAD"])?
+  say(f"clone {name} {git(dir, overlay, ["rev-parse", "HEAD"])?}")
 }
 
 ## Run an xsht suite and report its exit status, its totals and its first failing tests with their first message line.
