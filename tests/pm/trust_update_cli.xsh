@@ -1,6 +1,8 @@
 ##! Trust command entrypoint, usage errors, and process-lifecycle tests.
 ##! Subprocess tests run trust.xsh in a child XSH with isolated environments.
 
+use tests.pm.fixtures.tls_fixture
+
 proc runner() -> Result[Path] {
   let configured = e"XSH_HOST" ?? ""
   return fp"{configured}" when configured != ""
@@ -107,80 +109,12 @@ proc active_bundle(root: Path) [fs, error] -> Result[Bytes, Error] {
   fp"{root}/var/lib/laputa/trust/active/ca-certificates.crt".read_bytes()
 }
 
-proc wait_for_port_file(port_file: Path, attempts: Int) -> Result[Int, Error] {
-  var tries = 0
-  while tries < attempts {
-    if port_file.exists() {
-      let text = port_file.read_text()?.trim()
-      return text.parse_int_decimal() when text != ""
-    }
-
-    time.sleep(100ms)
-    tries += 1
-  }
-
-  test.fail("fixture server did not publish its port")
-  0
-}
-
-type TrustFixtureServer = {port: Int, pid: Int, handle: ProcessHandle}
-
-proc spawn_fixture_server(
-  ctx: TestContext,
-  python: Str,
-  name: Str,
-  chain: Str,
-  key: Str,
-  docroot: Path,
-  drip: Str,
-  delay_ms: Str,
-) [fs, process, env, time, error] -> Result[TrustFixtureServer, Error] {
-  let dir = test.temp_dir(ctx, name:)?
-  let port_file = fp"{dir}/port"
-  let script = fp"tests/pm/fixtures/trust-update/tls_server.py"
-  if drip != "" {
-    let child = spawn run $python $script $chain $key $port_file $docroot --drip $drip --delay-ms $delay_ms ?
-    return {port: wait_for_port_file(port_file, 100)?, pid: child.pid, handle: child}
-  }
-
-  let child = spawn run $python $script $chain $key $port_file $docroot ?
-  {port: wait_for_port_file(port_file, 100)?, pid: child.pid, handle: child}
-}
-
-proc kill_child(pid: Int, handle: ProcessHandle) [process, error] {
-  match process.kill(pid, signal: "KILL") {
-    Ok(_) => {},
-    Err(_) => {},
-  }
-
-  match process.wait_any([handle]) {
-    Ok(_) => {},
-    Err(_) => {},
-  }
-}
-
 test trust_update_url_converges_with_from [fs, process, env, time, error] { |ctx|
-  let python = if let Ok(found) = process.which("python3") {
-    found.display()
-  } else {
-    test.skip("python3 is unavailable for the fixture TLS server")
-    return
-  }
-
   let root = stage_system(ctx, "trust-update-url", "signing-key")?
   let bundle = fp"{root}/transport-bundle.pem"
   bundle.write(fixture("release-b/ca-certificates.crt").read_bytes()?)
-  let server = spawn_fixture_server(
-    ctx,
-    python,
-    "trust-update-url-server",
-    fixture("tls/server-a.crt").display(),
-    fixture("tls/server-a.key").display(),
-    fixture("release-b"),
-    "",
-    "",
-  )?
-  defer kill_child(server.pid, server.handle)
+  let server = tls_fixture.serve(ctx, "trust-update-url-server", "server-a.crt", "server-a.key", fixture("release-b"))?
+  defer tls_fixture.stop(server)
 
   let url = f"https://127.0.0.1:{server.port}/"
   let out = test.temp_path(ctx, name: "trust-update-url.out")
@@ -201,27 +135,11 @@ test trust_update_url_converges_with_from [fs, process, env, time, error] { |ctx
 }
 
 test trust_update_interrupted_download_leaves_no_store_mutation [fs, process, env, time, error] { |ctx|
-  let python = if let Ok(found) = process.which("python3") {
-    found.display()
-  } else {
-    test.skip("python3 is unavailable for the fixture TLS server")
-    return
-  }
-
   let root = stage_system(ctx, "trust-update-trickle", "signing-key")?
   let bundle = fp"{root}/transport-bundle.pem"
   bundle.write(fixture("release-b/ca-certificates.crt").read_bytes()?)
-  let server = spawn_fixture_server(
-    ctx,
-    python,
-    "trust-update-trickle-server",
-    fixture("tls/server-a.crt").display(),
-    fixture("tls/server-a.key").display(),
-    fixture("release-b"),
-    "2048",
-    "100",
-  )?
-  defer kill_child(server.pid, server.handle)
+  let server = tls_fixture.serve(ctx, "trust-update-trickle-server", "server-a.crt", "server-a.key", fixture("release-b"), drip: 2048, delay_ms: 100)?
+  defer tls_fixture.stop(server)
 
   let xsh = runner()?
   let modules = module_root()?

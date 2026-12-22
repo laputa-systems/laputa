@@ -32,6 +32,10 @@ trusted by production: production trusts only the provisioned key at
   of the cross-signed intermediate's DER SubjectPublicKeyInfo, which the
   release policies block.
 
+The fixture server is `mirror/fixture-tls`. `make test-pm` builds it beside the
+mirror and names it in `LAPUTA_TLS_FIXTURE_BIN`; tests start it through
+`tests/pm/fixtures/tls_fixture.xsh`.
+
 `generate-fixtures.sh` makes the signing keys and signs every release with
 the Graviola fixture signer in `mirror/fixture-signing`; it rotates all three
 keys and rewrites every release together. Rerun it to refresh release

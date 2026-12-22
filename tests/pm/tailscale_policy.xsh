@@ -1,33 +1,13 @@
+use tests.pm.fixtures.tls_fixture
+
 proc fixture(name: Str) -> Path {
   fp"tests/pm/fixtures/trust-update/{name}"
 }
 
-proc wait_for_port(port_file: Path) -> Result[Int, Error] {
-  var attempts = 0
-  while attempts < 100 {
-    if port_file.exists() {
-      let text = port_file.read_text()?.trim()
-      return text.parse_int_decimal() when text != ""
-    }
-    time.sleep(100ms)
-    attempts += 1
-  }
-  test.fail("fixture server did not publish its port")
-  0
-}
-
-proc stop_server(child: ProcessHandle) [process, error] {
-  child.cancel(signal: "TERM", kill_after: 5s)
-}
-
 proc verify_connection(ctx: TestContext, root: Path, chain: Str, key: Str, trust: Str, expected: Str) {
   let dir = test.temp_dir(ctx, name: f"tailscale-policy-{chain}-{trust}")?
-  let port_file = fp"{dir}/port"
-  let routes = fp"{dir}/routes"
-  routes.mkdir()
-  let server = spawn run "python3" fixture("tls_server.py") fixture(f"tls/chain-{chain}.pem") fixture(f"tls/{key}.key") $port_file $routes ?
-  defer stop_server(server)
-  let port = wait_for_port(port_file)?
+  let server = tls_fixture.serve(ctx, f"{chain}-{trust}-server", f"chain-{chain}.pem", f"{key}.key", fixture("release-b"))?
+  defer tls_fixture.stop(server)
   let fixtures = path.absolute(fixture(""))?
   let xsh = path.absolute(fp"{e"XSH_HOST" ?? ""}")?
   let policy = fp"{fixtures}/release-c/trust-policy"
@@ -41,7 +21,7 @@ proc verify_connection(ctx: TestContext, root: Path, chain: Str, key: Str, trust
     "--mount", f"type=bind,src={fixtures},dst=/fixtures,readonly",
     "--mount", f"type=bind,src={policy},dst=/etc/laputa/trust-policy,readonly",
     "--mount", f"type=bind,src={work},dst=/work",
-    "--entrypoint", "/xsh", "debian:stable-slim", "/fixtures/tailscale-policy-client.xsh", "--", f"{port}", trust, expected,
+    "--entrypoint", "/xsh", "debian:stable-slim", "/fixtures/tailscale-policy-client.xsh", "--", f"{server.port}", trust, expected,
   ]
   let result = process.run(process.command_argv("docker", argv, p".", {PATH: "/usr/bin:/bin"}, stdout: out, stderr: out, timeout: 30s))?
   assert result.ok, out.read_text()?

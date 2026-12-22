@@ -112,6 +112,7 @@ proc stage() [fs, process, env, error] {
   let products = fp"{e"XSH_PRODUCTS" ?? ""}"
   guard products != fp"" else { fail "XSH_PRODUCTS is not set" }
   let mirror = fp"{WORK}/target/{TRIPLE}/release/laputa-mirror"
+  let tls_fixture = fp"{WORK}/target/{TRIPLE}/release/trust-fixture-server"
   let overlay: Map[Str] = {
     XSH_ROOT: "/work/xsh",
     XSH_HOST: f"{products}/xsh",
@@ -134,10 +135,12 @@ proc stage() [fs, process, env, error] {
     fp"{bin}/{tool}".symlink(to: fp"{products}/{tool}")?
   }
 
-  let built = execute("mirror", fp"{laputa}/mirror", [CARGO, "build", "--locked", "--release", "-j", "2", "--target", TRIPLE, "--bin", "laputa-mirror"], overlay)?
+  let built = execute("mirror", fp"{laputa}/mirror", [CARGO, "build", "--locked", "--release", "-j", "2", "--target", TRIPLE, "-p", "laputa-mirror", "--bin", "laputa-mirror", "-p", "trust-fixture-server", "--bin", "trust-fixture-server"], overlay)?
   say("mirror build FAILED") when built.code != 0
   fp"{bin}/laputa-mirror".remove()?
   fp"{bin}/laputa-mirror".symlink(to: mirror)?
+  fp"{bin}/trust-fixture-server".remove()?
+  fp"{bin}/trust-fixture-server".symlink(to: tls_fixture)?
   say(f"mirror built={mirror.exists()?}")
   suite("laputa-test-pm", laputa, ["make", "test-pm", "MIRROR_BIN_DEPS="], overlay)?
   suite("laputa-test-system", laputa, ["make", "test-system", "MIRROR_BIN_DEPS="], overlay)?
