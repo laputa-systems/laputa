@@ -258,7 +258,7 @@ export proc root_partition(disk: Path) [fs, error] -> Result[RootPartition, Erro
   Ok({offset: start * sector_size, length: (end - start + 1) * sector_size})
 }
 
-## Copy LENGTH bytes from SOURCE at SOURCE_OFFSET to DEST at DEST_OFFSET, preserving holes the source reports.
+## Copy LENGTH bytes from SOURCE at SOURCE_OFFSET to DEST at DEST_OFFSET, skipping holes the source reports. The destination range must already be zero.
 export proc copy_sparse_range(
   source: Path,
   dest: Path,
