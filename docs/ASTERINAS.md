@@ -249,7 +249,7 @@ pages do not request that operation. See [the manual-index boundary](PM.md#root-
 
 The Asterinas backend uses the exact kernel, toolchain, Firecracker, and XSH
 versions recorded in `infra/asterinas/inputs.lock`. Start on an x86-64 Linux
-host with usable `/dev/kvm`; `infra/asterinas/preflight.sh` lists the required
+host with usable `/dev/kvm`; `infra/asterinas/preflight.xsh` lists the required
 host tools:
 
 ```bash
@@ -261,7 +261,7 @@ make asterinas-build
 `asterinas-preflight` only checks the host and input declarations.
 `asterinas-fetch` fetches the pinned Asterinas and XSH source and the declared
 build inputs. It checks the kernel out with plain `git clone` and `git
-checkout` (`infra/asterinas/checkout-kernel.sh`), so it does not need
+checkout` (the `checkout_kernel` helper in `infra/asterinas/setup_inputs.xsh`), so it does not need
 `git submodule`, and the stamp that records fetched Cargo inputs depends on the
 lock files' contents only, so a checkout elsewhere reuses a fetched cache. `asterinas-build` builds or reuses the Asterinas PVH kernel and
 the Laputa generation, then publishes a content-addressed bundle. Changes in
