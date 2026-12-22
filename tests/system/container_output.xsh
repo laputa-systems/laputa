@@ -30,9 +30,8 @@ test test_publish_bundle_switches_current_only_after_a_complete_verified_directo
   let plan = fp"{workspace}/build-plan.json"
   let generation = fp"{workspace}/generation.json"
   let kernel = fp"{workspace}/vmlinuz"
-  let rootfs = fp"{workspace}/rootfs.ext4"
   let disk = fp"{workspace}/disk.img"
-  for item in [plan, generation, kernel, rootfs, disk] {
+  for item in [plan, generation, kernel, disk] {
     item.write(
       f"""{item.name}
 """,
@@ -52,10 +51,6 @@ test test_publish_bundle_switches_current_only_after_a_complete_verified_directo
     {
       name: "vmlinuz",
       source: kernel,
-    },
-    {
-      name: "rootfs.ext4",
-      source: rootfs,
     },
     {
       name: "disk.img",
@@ -79,4 +74,20 @@ test test_publish_bundle_switches_current_only_after_a_complete_verified_directo
 
   assert fp"{root}/current/disk.img".read_text()? == """disk.img
 """
+}
+
+test test_publish_bundle_preserves_sparse_holes [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "container-bundle-sparse")?
+  let workspace = fp"{root}/workspace"
+  workspace.mkdir()
+  let disk = fp"{workspace}/disk.img"
+  disk.write("head\n")
+  disk.truncate(8MiB)
+  let _ = bytes.write_at(disk, 8MiB - 4, b"tail")?
+  let key = bytes.from_text("sparse system bundle").sha256().hex()
+  container_output.publish_bundle(root, key, [{name: "disk.img", source: disk}])
+  let published = fp"{root}/current/disk.img"
+  assert published.metadata()?.size == disk.metadata()?.size
+  assert hash.sha256(published)?.hex() == hash.sha256(disk)?.hex()
+  assert fs.stat(published)?.blocks_512 < 8MiB / 512
 }

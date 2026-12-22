@@ -125,14 +125,21 @@ proc format_fat16(image: Path, label: Str) {
     )
   }
 
-  let cleared = bytes.zero_at(image, 0, size)?
+  let entry = fs.stat(image)?
+  if entry.kind == "file" {
+    image.truncate(0)?
+    image.truncate(size)?
+  } else {
+    let cleared = bytes.zero_at(image, 0, size)?
+    let _ = cleared
+  }
   let boot_written = bytes.write_at(image, 0, boot_sector(label, sectors, spc, fat_sectors, 387344745)?)?
   let fat_offset = 512
   let fat_len = fat_sectors * 512
   let fat = bytes.concat([bytes.from_ints([248, 255, 255, 255])?, bytes.zero(fat_len - 4)?])
   let fat0_written = bytes.write_at(image, fat_offset, fat)?
   let fat1_written = bytes.write_at(image, fat_offset + fat_len, fat)?
-  let _ = [cleared, boot_written, fat0_written, fat1_written]
+  let _ = [boot_written, fat0_written, fat1_written]
 }
 
 type MkfsVfatOptions = {label: Str, image: List[Str]}

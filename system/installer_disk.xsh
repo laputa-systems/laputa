@@ -1,4 +1,5 @@
 ##! Installed-disk base cache, promotion rule, plan handoff, and disposable overlay paths for the QEMU proof.
+use system.build_store
 use vmlib.vm
 
 ## The manifest format inside a promoted installed-disk base directory.
@@ -176,20 +177,35 @@ export proc installer_disk_copy_vars(source: Path, dest: Path) [fs, error] -> Re
   Ok()
 }
 
-## Create one QCOW2 overlay of BASE using vmlib's overlay helper.
-export proc installer_disk_overlay(base: Path, dest: Path) [fs, process, error] -> Result[Unit, Error] {
+## Create one QCOW2 overlay of BASE using vmlib's overlay helper, holding any lease on a published build that backs it.
+export proc installer_disk_overlay(base: Path, dest: Path) [fs, process, error] -> Result[build_store.BuildLease?, Error] {
+  let lease = build_store.lease_path(base)?
   let parent = dest.parent()
   if ! parent.exists() {
     parent.mkdir(parents: true)?
   }
   dest.remove()?
-  vm.overlay(base, dest)
+  match vm.overlay(base, dest) {
+    Ok(_) => Ok(lease),
+    Err(problem) => {
+      if let held = lease {
+        let _ = build_store.release_build(held)
+      }
+      Err(problem)
+    },
+  }
 }
 
 ## Convert a raw disk image to QCOW2 so it can be a vmlib overlay base.
 export proc installer_disk_qcow2_from_raw(source: Path, dest: Path) [fs, process, error] -> Result[Unit, Error] {
   guard source.exists() and source.is_file() else {
     fail f"raw disk image is missing: {source}"
+  }
+  let lease = build_store.lease_path(source)?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
   }
   let parent = dest.parent()
   if ! parent.exists() {

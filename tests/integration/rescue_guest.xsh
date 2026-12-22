@@ -2,6 +2,8 @@
 ##! unrecoverable detached volumes.
 ##!   xsh tests/integration/rescue_guest.xsh
 
+use system.build_store
+
 const payload = "laputa rescue payload\n"
 const root_packages = ["baselayout", "musl", "xsh", "xinit", "e2fsprogs"]
 const cmdline = "earlyprintk=serial console=ttyS0 ignore_loglevel devtmpfs.mount=1 root=/dev/vda rootfstype=ext4 ro rootwait rootdelay=2 init=/init loglevel=8 XSH_LINUX_REAL=1 XSH_UNIX_REAL=1 XINIT_LOG_ROOT=/run/log TMPDIR=/run"
@@ -206,6 +208,12 @@ proc drill() {
     fp"{value}"
   } else {
     fp"{root}/target/laputa/qemu-maintained/current/vmlinuz"
+  }
+  let lease = build_store.lease_path(kernel)?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
   }
   let work = work_directory()?
   work.remove()

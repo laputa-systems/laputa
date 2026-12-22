@@ -31,6 +31,7 @@
 ##! PM generation_sha256 is the publisher identity the guest reports back.
 use maintained_guest
 use restore_drill
+use system.build_store
 use vmlib.vm
 
 const critical_services = ["dhcp-eth0", "logger", "oxish"]
@@ -928,6 +929,12 @@ proc run_drill(script: Str, argv: List[Str], overlay: Map[Str], seconds: Int) {
 
 proc scenario(options: Options, work: Path) {
   let root = repository()?
+  let lease = build_store.lease_bundle(options.bundle)?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
   let provisioned = provision(options, work)?
   let {fingerprint, client_key, hostname, ..} = provisioned
   note(f"step 1: provisioned {operator} with locked password and host key {fingerprint}")

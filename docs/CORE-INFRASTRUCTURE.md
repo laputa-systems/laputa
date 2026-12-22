@@ -74,9 +74,15 @@ The `GenerationReceipt` (`pm/types.xsh`) records the runtime-only closure.
 Use `read_generation_receipt` to recover the typed value. The separate package
 root receipt uses `laputa-root-2` and includes generated manual-index entries.
 The profile build constructs and
-verifies the kernel, ext4 root filesystem, and GPT disk inside Linux, then
-publishes all of them as one immutable `builds/<system-key>/` directory.
-`current` switches atomically to a complete bundle. `laputa test` and
+verifies the kernel, ext4 root filesystem, and GPT disk inside Linux, embeds the
+root filesystem in `disk.img`, and publishes the verified kernel, disk, and
+receipts as one immutable `builds/<system-key>/` directory without a duplicate
+`rootfs.ext4`. `current` switches atomically to a complete bundle while its key
+is held under a shared lease; unreferenced bundles are pruned after publication
+under an exclusive lease and a fresh reference check, keeping shared-lock
+consumers and pointer references. Pruning renames an entry to a `.prune-<key>`
+sibling before deleting it so the next prune can finish an interrupted removal
+without a half-empty published build. `laputa test` and
 `laputa boot` first ensure that bundle, so QEMU always uses the kernel and
 disk from the same current system. The graphical proof drives Tinyland and
 Ghostty through QMP and requires a success marker plus a screenshot. Headless

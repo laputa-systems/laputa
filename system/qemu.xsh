@@ -1,5 +1,6 @@
 ##! Structured QEMU construction and supervision for the QEMU profiles.
 use system.build
+use system.build_store
 use system.efi
 use system.image
 use system.launcher
@@ -665,6 +666,13 @@ export proc run_test(
     return Err(types.LaputaError.Profile(f"{profile.name} image is missing; run laputa build first"))
   }
 
+  let lease = build_store.lease_path(outputs.disk)?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
+
   outputs.qmp_socket.remove()
   outputs.screenshot.remove()
   let guest = vm.start(
@@ -743,6 +751,13 @@ export proc run_until_ready(
     return Err(types.LaputaError.Profile(f"{profile.name} image is missing; run laputa build first"))
   }
 
+  let lease = build_store.lease_path(outputs.disk)?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
+
   outputs.qmp_socket.remove()
   let guest = vm.start(
     value.qemu,
@@ -796,6 +811,13 @@ export proc boot(value: vm.QemuConfig, profile: types.SystemProfile, outputs: bu
 
   if generations == null and (! outputs.kernel.exists() or ! outputs.disk.exists()) {
     return Err(types.LaputaError.Profile(f"{profile.name} image is missing; run laputa build first"))
+  }
+
+  let lease = build_store.lease_bundle(outputs.current)?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
   }
 
   let argv = boot_command_argv(value, profile, outputs, types.Interactive, generations)?

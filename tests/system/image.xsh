@@ -75,6 +75,24 @@ test test_gpt_partuuid_matches_the_qemu_kernel_command_line [error] {
   )
 }
 
+test test_disk_exposes_and_extracts_the_root_partition_from_its_gpt [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "image-root-partition")?
+  let rootfs = fp"{root}/rootfs.ext4"
+  let disk = fp"{root}/disk.img"
+  let extracted = fp"{root}/extracted.ext4"
+  let body = bytes.concat([bytes.from_text("rootfs-payload"), bytes.zero(4096 - 14)?])?
+  rootfs.write(body)
+  image.write_disk(rootfs, disk)
+  image.verify_disk(disk)
+
+  let partition = image.root_partition(disk)?
+  assert partition.offset == 1MiB
+  assert partition.length == 4096
+  image.extract_root_partition(disk, extracted)?
+  assert extracted.metadata()?.size == partition.length
+  assert extracted.read_bytes()? == body
+}
+
 test test_generation_size_counts_payload_and_incomplete_disk_preserves_final [fs, error] { |ctx|
   let root = test.temp_dir(ctx, name: "generation-size")?
   fp"{root}/usr".mkdir()
@@ -91,4 +109,40 @@ test test_generation_size_counts_payload_and_incomplete_disk_preserves_final [fs
   }
 
   assert disk.read_text()? == "previous-final"
+}
+
+test test_sparse_disk_is_byte_identical_to_dense_and_allocates_fewer_blocks [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "image-sparse")?
+  let generation = fp"{root}/generation"
+  fp"{generation}/usr/share".mkdir(parents: true)?
+  fp"{generation}/usr/share/payload".write("laputa sparse payload\n")?
+  let rootfs = fp"{root}/rootfs.ext4"
+  rootfs.write(b"")
+  rootfs.truncate(8MiB)?
+  let formatted = process.run(
+    process.command_argv(
+      ctx.xsh_bin,
+      [ctx.xsh_bin.display(), "packages/laputa-fs/files/mkfs.ext4.xsh", "--", "-d", generation.display(), rootfs.display()],
+    ),
+  )?
+  assert formatted.ok, "mkfs.ext4 failed"
+  let disk = fp"{root}/disk.img"
+  image.write_disk(rootfs, disk)
+  image.verify_disk(disk)
+
+  let dense = fp"{root}/dense.img"
+  let _ = fs.copy_file(disk, dense, sparse: "never", reflink: "never", overwrite: true)?
+  assert disk.metadata()?.size == dense.metadata()?.size
+  assert hash.sha256(disk)?.hex() == hash.sha256(dense)?.hex()
+  let cmp = process.which("cmp")?
+  assert process.run(process.command_argv(cmp, [cmp.display(), "-s", disk.display(), dense.display()]))?.ok
+  assert fs.stat(disk)?.blocks_512 < fs.stat(dense)?.blocks_512, "sparse disk allocated as many blocks as the dense copy"
+  assert fs.stat(disk)?.blocks_512 < disk.metadata()?.size / 512
+
+  let extracted = fp"{root}/extracted.ext4"
+  image.extract_root_partition(disk, extracted)
+  assert hash.sha256(extracted)?.hex() == hash.sha256(rootfs)?.hex()
+  let dense_root = fp"{root}/dense-root.ext4"
+  let _ = fs.copy_file(rootfs, dense_root, sparse: "never", reflink: "never", overwrite: true)?
+  assert fs.stat(extracted)?.blocks_512 < fs.stat(dense_root)?.blocks_512, "extracted rootfs lost its holes"
 }

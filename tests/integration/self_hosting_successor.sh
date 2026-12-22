@@ -63,7 +63,7 @@ fi
 test "$(jaq -r '.current.id' "$previous_output/generations/activation.json")" = "$previous_generation"
 test "$(jaq -r '.pending' "$previous_output/generations/activation.json")" = null
 activate stage "$successor_output/current" generation-B.json
-"${checksum[@]}" "$previous_output/output.ext4" "$previous_output/current/"{vmlinuz,rootfs.ext4,disk.img,generation.json} > "$work/preserved.sha256"
+"${checksum[@]}" "$previous_output/output.ext4" "$previous_output/current/"{vmlinuz,disk.img,generation.json} > "$work/preserved.sha256"
 for attempt in 1 2; do
   if "$repository/tests/integration/self_hosting.sh" fail-successor \
     "$repository" "$runtime_input" "$previous_output" "$tools_image" "$xsh"; then

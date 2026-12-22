@@ -90,14 +90,25 @@ qemu-tinyland-ghostty --jobs 4`).
   artifact store. `make clean` removes checkout-local build outputs.
 
 Each bundle `builds/<system-key>/` contains `build-plan.json`,
-`generation.json`, `disk.img`, `rootfs.ext4`, and `vmlinuz`, plus
+`generation.json`, `disk.img`, and `vmlinuz`, plus
 `stubx64.efi` when the profile carries `laputa-efi-stub`. Then `disk.img` also
 has an ESP whose fallback loader is that stub bundled with the kernel
-([firmware boot](INSTALLER.md#boot-model)). `current` is an
+([firmware boot](INSTALLER.md#boot-model)). The composed root filesystem is
+the root partition inside `disk.img`; no separate `rootfs.ext4` is kept in the
+bundle. `current` is an
 atomic symlink to one complete bundle. `console.log`, `qemu.log`, and
 `screenshot.ppm` are proof outputs at the profile root. Image construction
 stages generation and rootfs data on the container's Linux filesystem; only a
 complete verified bundle is copied atomically to the host output mount.
+After a new `current` is in place, unreferenced bundles are pruned unless a
+consumer holds their shared lock or another symlink beside `current` (a rollback
+pointer) names them; `--keep N` retains more explicit newest bundles. Publication
+holds the key's shared lease before verifying or creating its bundle, and the
+pruner re-checks references under the exclusive lock before renaming an entry to
+a `.prune-<key>` sibling, so an interrupted prune leaves the published name
+absent and the next prune finishes the leftover. Builds
+with zero blocks are stored sparsely without reflinks, preserving bytes and
+digests.
 
 ## Proof contract
 
@@ -209,7 +220,7 @@ KVM, both profiles on the same host and QEMU:
 | `laputa test` | ok | ok |
 | Vulkan device Play used | `llvmpipe (LLVM 23.1.5, 256 bits)`, `libvulkan_lvp.so` | `Virtio-GPU Venus (AMD Ryzen 9 9950X ... (RADV RAPHAEL_MENDOCINO))`, `libvulkan_virtio.so` |
 | guest installed bytes (ext4 used blocks) | 381,743,104 | 203,976,704 |
-| `rootfs.ext4` image | 527,433,728 | 308,281,344 |
+| root filesystem image | 527,433,728 | 308,281,344 |
 | Mesa payload | 145,216,566 | 1,907,734 |
 | `proof start` to `session-ready`, guest uptime | 7.71 s to 10.00 s | 7.45 s to 9.52 s |
 | RSS: tinyland, client | 11,316 kB, Ghostty 78,724 kB | 11,320 kB, Play 67,380 kB |

@@ -3,6 +3,7 @@
 ##! bounded support bundle.
 ##! LAPUTA_XSH and LAPUTA_QEMU_OUTPUTS override the host tools and image.
 use drill_console
+use system.build_store
 
 const BOOT = "LAPUTA_DIAGNOSTICS_BOOT"
 const PERSISTED = "LAPUTA_DIAGNOSTICS_PERSISTED"
@@ -492,6 +493,12 @@ proc judge_fallback(console: Path) [fs, time, error] {
 proc drill() [fs, process, env, time, error] {
   let host = host_context()?
   preflight(host)
+  let lease = build_store.lease_path(fp"{host.image_root}/current/disk.img")?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
   setup(host)
   force_reboot(host, 1)
   force_reboot(host, 2)

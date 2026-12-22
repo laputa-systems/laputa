@@ -132,6 +132,41 @@ proc fat_tool(tool: Str, argv: List[Str]) {
   assert status.ok, f"{tool} failed"
 }
 
+test test_ext4_writes_zero_blocks_as_holes_byte_identical_to_dense [fs, process, env, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "laputa-fs-sparse")?
+  let source = fp"{root}/source"
+  let image = fp"{root}/rootfs.ext4"
+  source.mkdir()
+  fp"{source}/payload".write("laputa sparse payload\n")
+  image.write(b"")
+  image.truncate(8MiB)?
+
+  let xsh = runner()?
+  let status = process.run(
+    process.command_argv(
+      xsh,
+      [
+        xsh,
+        "packages/laputa-fs/files/mkfs.ext4.xsh",
+        "--",
+        "-d",
+        source,
+        image,
+      ],
+    ),
+  )?
+  assert status.ok
+
+  let dense = fp"{root}/dense.ext4"
+  let _ = fs.copy_file(image, dense, sparse: "never", reflink: "never", overwrite: true)?
+  assert image.metadata()?.size == dense.metadata()?.size
+  assert hash.sha256(image)?.hex() == hash.sha256(dense)?.hex()
+  let cmp = process.which("cmp")?
+  assert process.run(process.command_argv(cmp, [cmp.display(), "-s", image.display(), dense.display()]))?.ok
+  assert fs.stat(image)?.blocks_512 < fs.stat(dense)?.blocks_512
+  assert fs.stat(image)?.blocks_512 < image.metadata()?.size / 512
+}
+
 test test_fat_put_writes_32_byte_entries_that_reach_the_fallback_loader [fs, process, env, error] { |ctx|
   let root = test.temp_dir(ctx, name: "laputa-fs-fat-put")?
   let image = fp"{root}/esp.img"

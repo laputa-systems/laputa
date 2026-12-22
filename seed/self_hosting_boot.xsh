@@ -1,5 +1,6 @@
 use system.activation
 use system.build
+use system.build_store
 use system.launcher
 use system.profile
 use system.qemu
@@ -18,6 +19,12 @@ proc main(repository: Path, output_root: Path, completion_marker: Str) [fs, proc
   let intent = if runtime_proof { {...declared, qemu_memory: "4G"} } else { declared }
   let config = vm.qemu_config(vm.host_target()?)?
   let outputs = build.outputs(output_root)
+  let lease = build_store.lease_bundle(outputs.current)?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
   outputs.console_log.remove()
   outputs.qemu_log.remove()
   outputs.qmp_socket.remove()

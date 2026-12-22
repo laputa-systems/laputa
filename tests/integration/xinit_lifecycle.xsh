@@ -1,6 +1,7 @@
 ##! xinit service lifecycle drill: boot an initramfs guest under KVM and prove the
 ##! scanner's start, backoff, restart, readiness and shutdown behavior.
 use drill_console
+use system.build_store
 
 const READY = "R1_PROOF_READY"
 const PRE_SHUTDOWN = "R1_REBOOT_OWNED_STOPPED_BEFORE_FS_SHUTDOWN"
@@ -337,6 +338,12 @@ proc check_and_run(root: Path, kernel: Str, xsh_root: Str, qemu: Str, timeout: I
   let kernel_path = if kernel == "" { fp"{root}/target/laputa/qemu-maintained/current/vmlinuz" } else { fp"{kernel}" }
   let seed = if xsh_root == "" { fp"{root}/.out/seed/x86_64" } else { fp"{xsh_root}" }
   fail f"kernel is missing at {kernel_path}; build qemu-maintained or pass --kernel" unless kernel_path.exists()
+  let lease = build_store.lease_path(kernel_path)?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
   fail f"xsh root at {seed} needs xsh and core/" unless fp"{seed}/xsh".exists() and fp"{seed}/core".is_dir()
   fail "KVM is required for the lifecycle guest" unless p"/dev/kvm".exists()
   let resolved = process.which(qemu)

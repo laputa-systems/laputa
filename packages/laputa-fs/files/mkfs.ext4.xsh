@@ -380,9 +380,13 @@ proc allocate_blocks(used: Map[Bool], next: Int, total_blocks: Int, count: Int) 
   }
 }
 
-proc write_block(image: Path, block: Int, data: Bytes) {
-  let payload = if data.len() < BLOCK_SIZE { bytes.concat([data, bytes.zero(BLOCK_SIZE - data.len())?]) } else { data }
-  let written = bytes.write_at(image, block * BLOCK_SIZE, payload[..BLOCK_SIZE])?
+proc write_block(image: Path, block: Int, data: Bytes, zero_block: Bytes, sparse: Bool) {
+  let payload = if data.len() < BLOCK_SIZE { bytes.concat([data, zero_block[..BLOCK_SIZE - data.len()]]) } else { data }
+  let slice = payload[..BLOCK_SIZE]
+  if sparse and slice == zero_block {
+    return
+  }
+  let written = bytes.write_at(image, block * BLOCK_SIZE, slice)?
   let _ = written
 }
 
@@ -428,9 +432,9 @@ proc data_blocks_slice(alloc: ExtAlloc, offset: Int, length: Int) -> List[Int] {
   values
 }
 
-proc write_indirect_blocks(image: Path, alloc: ExtAlloc) {
+proc write_indirect_blocks(image: Path, alloc: ExtAlloc, zero_block: Bytes, sparse: Bool) {
   if alloc.single != 0 {
-    write_block(image, alloc.single, u32_block(data_blocks_slice(alloc, 12, min_int(alloc.count, 1036) - 12))?)
+    write_block(image, alloc.single, u32_block(data_blocks_slice(alloc, 12, min_int(alloc.count, 1036) - 12))?, zero_block, sparse)
   }
 
   if alloc.double != 0 {
@@ -440,16 +444,24 @@ proc write_indirect_blocks(image: Path, alloc: ExtAlloc) {
       for indirect in alloc.indirects {
         yield indirect
         let end = min_int(offset + 1024, alloc.count)
-        write_block(image, indirect, u32_block(data_blocks_slice(alloc, offset, end - offset))?)
+        write_block(image, indirect, u32_block(data_blocks_slice(alloc, offset, end - offset))?, zero_block, sparse)
         offset = end
       }
     }
 
-    write_block(image, alloc.double, u32_block(double_ptrs)?)
+    write_block(image, alloc.double, u32_block(double_ptrs)?, zero_block, sparse)
   }
 }
 
-proc allocate_bytes(image: Path, used: Map[Bool], next: Int, total_blocks: Int, data: Bytes) -> Result[AllocResult] {
+proc allocate_bytes(
+  image: Path,
+  used: Map[Bool],
+  next: Int,
+  total_blocks: Int,
+  data: Bytes,
+  zero_block: Bytes,
+  sparse: Bool,
+) -> Result[AllocResult] {
   let result = allocate_blocks(used, next, total_blocks, ceil_div(data.len(), BLOCK_SIZE))?
   var index = 0
 
@@ -460,13 +472,42 @@ proc allocate_bytes(image: Path, used: Map[Bool], next: Int, total_blocks: Int, 
       image,
       data_block_at(result.alloc, index),
       data[start..start + BLOCK_SIZE],
+      zero_block,
+      sparse,
     )
 
     index += 1
   }
 
-  write_indirect_blocks(image, result.alloc)
+  write_indirect_blocks(image, result.alloc, zero_block, sparse)
   result
+}
+
+proc copy_sparse_range(
+  image: Path,
+  source: Path,
+  source_offset: Int,
+  dest_offset: Int,
+  length: Int,
+  zeros: Bytes,
+  sparse: Bool,
+) -> Result[Unit, Error] {
+  var offset = 0
+  while offset < length {
+    let count = min_int(length - offset, zeros.len())
+    let chunk = bytes.read_at(source, source_offset + offset, count)?
+    guard chunk.len() == count else {
+      return Err(Ext4ToolError.Failed(kind: "short-read", message: f"source ended at byte {source_offset + offset + chunk.len()} of {source}"))
+    }
+    if ! sparse or chunk != zeros[..count] {
+      let written = bytes.write_at(image, dest_offset + offset, chunk)?
+      guard written == count else {
+        return Err(Ext4ToolError.Failed(kind: "short-write", message: f"short write at byte {dest_offset + offset} of {image}"))
+      }
+    }
+    offset += count
+  }
+  Ok()
 }
 
 proc allocate_file(
@@ -476,6 +517,9 @@ proc allocate_file(
   total_blocks: Int,
   source: Path,
   size: Int,
+  zeros: Bytes,
+  zero_block: Bytes,
+  sparse: Bool,
 ) -> Result[AllocResult] {
   let result = allocate_blocks(used, next, total_blocks, ceil_div(size, BLOCK_SIZE))?
   var source_offset = 0
@@ -496,14 +540,14 @@ proc allocate_file(
 
     let length = min_int(size - source_offset, run_len * BLOCK_SIZE)
 
-    let copied = bytes.copy_file(
-      source,
+    let copied = copy_sparse_range(
       image,
-      source_offset:,
-      dest_offset: first * BLOCK_SIZE,
-      length:,
-      create: false,
-      truncate: false,
+      source,
+      source_offset,
+      first * BLOCK_SIZE,
+      length,
+      zeros,
+      sparse,
     )?
 
     let _ = copied
@@ -512,7 +556,7 @@ proc allocate_file(
     remaining -= run_len
   }
 
-  write_indirect_blocks(image, result.alloc)
+  write_indirect_blocks(image, result.alloc, zero_block, sparse)
   result
 }
 
@@ -708,6 +752,8 @@ proc write_headers(
   groups: Int,
   total_blocks: Int,
   label: Str,
+  zero_block: Bytes,
+  sparse: Bool,
 ) {
   let max_inode = if entries.is_empty() { 10 } else { entries[-1].inode }
   var free_blocks_total = 0
@@ -721,7 +767,7 @@ proc write_headers(
       let inode_bitmap = first + 3
       let inode_table = first + 4
       let block_bitmap_data = block_bitmap_bytes(first, group_blocks, allocated_next)?
-      write_block(image, block_bitmap, block_bitmap_data)
+      write_block(image, block_bitmap, block_bitmap_data, zero_block, sparse)
       var used_blocks = 0
       var local = 0
 
@@ -737,7 +783,7 @@ proc write_headers(
       free_blocks_total += free_blocks
       let first_inode = group_index * INODES_PER_GROUP + 1
       let inode_bitmap_data = inode_bitmap_bytes(first_inode, max_inode)?
-      write_block(image, inode_bitmap, inode_bitmap_data)
+      write_block(image, inode_bitmap, inode_bitmap_data, zero_block, sparse)
       var used_inodes = 0
       local = 0
 
@@ -768,13 +814,13 @@ proc write_headers(
   let sb = superblock(total_inodes, total_blocks, free_blocks_total, total_inodes - max_inode, label)?
   let written = bytes.write_at(image, 1024, sb)?
   let _ = written
-  write_block(image, 1, bytes.concat(desc_parts))
+  write_block(image, 1, bytes.concat(desc_parts), zero_block, sparse)
   group_index = 1
 
   while group_index < groups {
     let first = group_index * BLOCKS_PER_GROUP
-    write_block(image, first, sb)
-    write_block(image, first + 1, bytes.concat(desc_parts))
+    write_block(image, first, sb, zero_block, sparse)
+    write_block(image, first + 1, bytes.concat(desc_parts), zero_block, sparse)
     group_index += 1
   }
 }
@@ -788,6 +834,15 @@ proc zero_image(image: Path, size: Int) {
     let _ = bytes.zero_at(image, offset, length)?
     offset += length
   }
+}
+
+proc reset_image(image: Path, size: Int, sparse: Bool) {
+  if sparse {
+    image.truncate(0)?
+    image.truncate(size)?
+    return
+  }
+  zero_image(image, size)
 }
 
 proc image_size(image: Path) -> Result[Int] {
@@ -831,9 +886,12 @@ proc format_ext_image(image: Path, source_root_path: Path, label: Str, owners: L
   let source_root = source_root_path.resolve()?
   let collected = collect_entries(source_root, source_root, [])?
   let entries = assign_inodes(apply_inode_owners(collected, owners)?)
-  zero_image(image, size)
+  let sparse = fs.stat(image)?.kind == "file"
+  reset_image(image, size, sparse)
+  let zeros = bytes.zero(4MiB)?
+  let zero_block = zeros[..BLOCK_SIZE]
   let root_data = dir_data(entries, "", 2, 2)?
-  var result = allocate_bytes(image, used, next, total_blocks, root_data)?
+  var result = allocate_bytes(image, used, next, total_blocks, root_data, zero_block, sparse)?
   used = result.used
   next = result.next
 
@@ -846,7 +904,7 @@ proc format_ext_image(image: Path, source_root_path: Path, label: Str, owners: L
   for entry in entries {
     if entry.kind == "dir" {
       let data = inode_for(entries, entry.parent) |> dir_data(entries, entry.rel, entry.inode, _)?
-      result = allocate_bytes(image, used, next, total_blocks, data)?
+      result = allocate_bytes(image, used, next, total_blocks, data, zero_block, sparse)?
       used = result.used
       next = result.next
 
@@ -865,7 +923,7 @@ proc format_ext_image(image: Path, source_root_path: Path, label: Str, owners: L
         )?,
       )
     } else if entry.kind == "file" {
-      result = allocate_file(image, used, next, total_blocks, entry.path, entry.size)?
+      result = allocate_file(image, used, next, total_blocks, entry.path, entry.size, zeros, zero_block, sparse)?
       used = result.used
       next = result.next
 
@@ -899,7 +957,7 @@ proc format_ext_image(image: Path, source_root_path: Path, label: Str, owners: L
           },
         }
       } else {
-        result = allocate_bytes(image, used, next, total_blocks, entry.target)?
+        result = allocate_bytes(image, used, next, total_blocks, entry.target, zero_block, sparse)?
         used = result.used
         next = result.next
       }
@@ -912,7 +970,7 @@ proc format_ext_image(image: Path, source_root_path: Path, label: Str, owners: L
     }
   }
 
-  write_headers(image, entries, next, groups, total_blocks, label)
+  write_headers(image, entries, next, groups, total_blocks, label, zero_block, sparse)
 }
 
 type MkfsExt4Options = {label: Str, source_root: Str, features: Str, inode_owners: Str, image: List[Str]}

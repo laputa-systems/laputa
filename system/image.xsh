@@ -204,11 +204,16 @@ export proc esp_partition_guid() [error] -> Result[Bytes, Error] {
   bytes.from_ints([17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17])
 }
 
+## The root filesystem partition's byte range inside a GPT disk image.
+export type RootPartition = {offset: Int, length: Int}
+
 ## Verify the GPT signatures, root GUID, partition bounds, and the ESP entry when there is one, before publication.
-export proc verify_disk(image: Path, rootfs_bytes: Int) [fs, error] -> Result[Unit, Error] {
+export proc verify_disk(image: Path, rootfs_bytes: Int? = null) [fs, error] -> Result[Unit, Error] {
   let metadata = image.metadata()?
-  if metadata.size <= rootfs_bytes {
-    return Err(ImageError.Failed(f"disk image is too small: {image}"))
+  if let expected = rootfs_bytes {
+    if metadata.size <= expected {
+      return Err(ImageError.Failed(f"disk image is too small: {image}"))
+    }
   }
 
   let mbr = bytes.read_at(image, 510, 2)?
@@ -229,7 +234,8 @@ export proc verify_disk(image: Path, rootfs_bytes: Int) [fs, error] -> Result[Un
 
   let start = bytes.unpack_le(entry, 8, offset: 32)?
   let end = bytes.unpack_le(entry, 8, offset: 40)?
-  if start != root_start_lba or end < start or (end - start + 1) * sector_size < rootfs_bytes {
+  let too_small = if let expected = rootfs_bytes { (end - start + 1) * sector_size < expected } else { false }
+  if start != root_start_lba or end < start or (end + 1) * sector_size > metadata.size or too_small {
     return Err(ImageError.Failed(f"{image} has invalid root partition bounds"))
   }
 
@@ -241,6 +247,61 @@ export proc verify_disk(image: Path, rootfs_bytes: Int) [fs, error] -> Result[Un
   if esp[..16] != image_esp_partition_type_guid()? or esp[16..32] != esp_partition_guid()? or esp_start <= end or esp_end < esp_start or (esp_end + 1) * sector_size > metadata.size {
     return Err(ImageError.Failed(f"{image} has an invalid ESP entry"))
   }
+}
+
+## Read the root filesystem partition's byte range from a verified GPT disk image.
+export proc root_partition(disk: Path) [fs, error] -> Result[RootPartition, Error] {
+  verify_disk(disk)?
+  let entry = bytes.read_at(disk, 2 * sector_size, 128)?
+  let start = bytes.unpack_le(entry, 8, offset: 32)?
+  let end = bytes.unpack_le(entry, 8, offset: 40)?
+  Ok({offset: start * sector_size, length: (end - start + 1) * sector_size})
+}
+
+## Copy LENGTH bytes from SOURCE at SOURCE_OFFSET to DEST at DEST_OFFSET, skipping holes the source reports. The destination range must already be zero.
+export proc copy_sparse_range(
+  source: Path,
+  dest: Path,
+  source_offset: Int,
+  dest_offset: Int,
+  length: Int,
+) [fs, error] -> Result[Unit, Error] {
+  if length <= 0 {
+    return Ok()
+  }
+  let source_end = source_offset + length
+  let ranges = fs.data_ranges(source)?
+  for range in ranges {
+    let start = if range.offset < source_offset { source_offset } else { range.offset }
+    let range_end = range.offset + range.length
+    let end = if range_end > source_end { source_end } else { range_end }
+    if end <= start {
+      continue
+    }
+    let _ = bytes.copy_file(
+      source,
+      dest,
+      source_offset: start,
+      dest_offset: dest_offset + (start - source_offset),
+      length: end - start,
+      create: false,
+      truncate: false,
+    )?
+  }
+  Ok()
+}
+
+## Extract the root filesystem partition bytes of a verified disk image to OUTPUT.
+export proc extract_root_partition(disk: Path, output: Path) [fs, error] -> Result[Unit, Error] {
+  let partition = root_partition(disk)?
+  output.parent().mkdir()
+  atomically replace output as temporary {
+    temporary.write(b"")
+    temporary.truncate(partition.length)
+    copy_sparse_range(disk, temporary, partition.offset, 0, partition.length)
+    fs.fsync(temporary)
+  }
+  Ok()
 }
 
 ## Write and fully verify a GPT disk in a sibling temporary path before atomic publication. With ESP, a FAT image, the disk gets an EFI system partition after the root.
@@ -310,25 +371,9 @@ export proc write_disk(rootfs: Path, image: Path, esp: Path? = null) [fs, error]
     let _ = bytes.write_at(tmp, 2 * sector_size, entries)?
     let _ = bytes.write_at(tmp, backup_entries_lba * sector_size, entries)?
     let _ = bytes.write_at(tmp, (total_sectors - 1) * sector_size, backup_header)?
-    let _ = bytes.copy_file(
-      rootfs,
-      tmp,
-      source_offset: 0,
-      dest_offset: root_start_lba * sector_size,
-      length: rootfs_bytes,
-      create: false,
-      truncate: false,
-    )?
+    copy_sparse_range(rootfs, tmp, 0, root_start_lba * sector_size, rootfs_bytes)
     if esp != null {
-      let _ = bytes.copy_file(
-        esp,
-        tmp,
-        source_offset: 0,
-        dest_offset: esp_start * sector_size,
-        length: esp_bytes,
-        create: false,
-        truncate: false,
-      )?
+      copy_sparse_range(esp, tmp, 0, esp_start * sector_size, esp_bytes)
     }
     fs.fsync(tmp)
     verify_disk(tmp, rootfs_bytes)

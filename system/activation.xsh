@@ -144,7 +144,7 @@ export proc activation_publish_image(state_dir: Path, receipt: GenerationReceipt
   let bundle = fp"{temporary.host_path()?}/bundle"
   bundle.mkdir()
   kernel.copy(to: fp"{bundle}/kernel")
-  disk.copy(to: fp"{bundle}/disk")
+  let _ = fs.copy_file(disk, fp"{bundle}/disk", sparse: "auto", reflink: "never", overwrite: false)?
   let admission = ImageAdmission(
     generation: receipt,
     state_format:,

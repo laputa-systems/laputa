@@ -16,7 +16,7 @@ export enum LaputaCommand {
 }
 
 ## The parsed command and its profile-owned execution parameters.
-export type CliArgs = {command: LaputaCommand, profile_name: Str, jobs: Int}
+export type CliArgs = {command: LaputaCommand, profile_name: Str, jobs: Int, keep: Int}
 
 ## Render a parsed command at the user-facing boundary.
 export pure command_text(command: LaputaCommand) -> Str {
@@ -32,7 +32,7 @@ export pure command_text(command: LaputaCommand) -> Str {
 ## Render concise help for the final public Laputa command surface.
 export pure usage() -> Str {
   """usage: laputa <plan|build|test|boot|clean> <profile>
-       laputa <build|test|boot> <profile> [--jobs N]
+       laputa <build|test|boot> <profile> [--jobs N] [--keep N]
 
 Build and test one reference system natively for this host:
 aarch64 under HVF on macOS, aarch64 or x86_64 under KVM on Linux.
@@ -80,6 +80,7 @@ export proc parse(argv: List[Str]) [error] -> Result[CliArgs, Error] {
 
   let profile_name = argv[1]
   var jobs = 1
+  var keep = 1
   var index = 2
 
   while index < argv.len() {
@@ -97,6 +98,18 @@ export proc parse(argv: List[Str]) [error] -> Result[CliArgs, Error] {
       continue
     }
 
+    if token == "--keep" {
+      if (command_name != "build" and command_name != "test" and command_name != "boot") or index + 1 >= argv.len() {
+        return Err(types.LaputaError.Usage(f"invalid {token} for laputa {command_name}"))
+      }
+
+      keep = argv[index + 1] as Int
+      return Err(types.LaputaError.Usage("--keep must be at least 1")) when keep <= 0
+
+      index += 2
+      continue
+    }
+
     return Err(
       types.LaputaError.Usage(f"""unexpected argument {token}
 
@@ -104,7 +117,7 @@ export proc parse(argv: List[Str]) [error] -> Result[CliArgs, Error] {
     )
   }
 
-  {command, profile_name, jobs}
+  {command, profile_name, jobs, keep}
 }
 
 ## Run the profile command through typed profile validation and Docker configuration.
@@ -124,15 +137,15 @@ export proc dispatch(argv: List[Str]) [fs, process, net, env, time, error] {
       print f"laputa plan {value.name} {profile.digest(value)?} {outputs.build_plan}"
     }
     LaputaTest => {
-      let outputs = build.build_profile(docker.build_config(root, value.name, target.arch)?, value, parsed.jobs)?
+      let outputs = build.build_profile(docker.build_config(root, value.name, target.arch)?, value, parsed.jobs, parsed.keep)?
       qemu.run_test(vm.qemu_config(target)?, value, outputs)
     }
     LaputaBoot => {
-      let outputs = build.build_profile(docker.build_config(root, value.name, target.arch)?, value, parsed.jobs)?
+      let outputs = build.build_profile(docker.build_config(root, value.name, target.arch)?, value, parsed.jobs, parsed.keep)?
       qemu.boot(vm.qemu_config(target)?, value, outputs)
     }
     LaputaBuild => {
-      let _ = build.build_profile(docker.build_config(root, value.name, target.arch)?, value, parsed.jobs)?
+      let _ = build.build_profile(docker.build_config(root, value.name, target.arch)?, value, parsed.jobs, parsed.keep)?
       print f"laputa build {value.name}: ok"
     }
   }

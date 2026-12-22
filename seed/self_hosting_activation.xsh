@@ -1,12 +1,19 @@
 use pm.generation
 use seed.self_hosting_verify as verify
 use system.activation
+use system.build_store
 
 proc main(operation: Str, output: Path, bundle: Path, expected_receipt: Path, selected_kernel: Path, tools_image: Str) [fs, process, env, time, error] {
   let state = fp"{output}/generations"
   let receipt = generation.read_generation_receipt_file(expected_receipt)?
   guard receipt.profile.name == "qemu-self-hosting" else { fail "local self-hosting admission requires the development profile" }
   let identity = receipt.generation_sha256
+  let lease = build_store.lease_bundle(bundle)?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
   let candidate = activation.GenerationReceipt(id: identity, kernel: "boot/vmlinuz", root_digest: identity)
   verify.self_hosting_verify_bundle(bundle, identity, selected_kernel, tools_image, expected_receipt: receipt)
   if operation == "install" {
