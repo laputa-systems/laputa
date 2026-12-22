@@ -741,6 +741,7 @@ export proc run_until_ready(
   outputs: build.ProfileOutputs,
   timeout_seconds: Int,
   kernel_boot: QemuKernelBoot = DirectKernel,
+  extra_words: List[Str] = [],
 ) [fs, process, time, error] -> Result[Int, Error] {
   let kernel_missing = match kernel_boot {
     DirectKernel => ! outputs.kernel.exists()?
@@ -761,7 +762,10 @@ export proc run_until_ready(
   outputs.qmp_socket.remove()
   let guest = vm.start(
     value.qemu,
-    append_kernel_words(qemu_command_argv(value, profile, outputs, types.Test, kernel_boot), boot_selection_words("current", 1)),
+    append_kernel_words(
+      qemu_command_argv(value, profile, outputs, types.Test, kernel_boot),
+      [@extra_words, boot_selection_words("current", 1)].join(" "),
+    ),
     outputs.console_log,
     outputs.qemu_log,
   )?

@@ -2,6 +2,8 @@
 use installer.host
 use installer.payload
 use installer.phase
+use seed.images
+use seed.xsh_seed
 use system.build as system_build
 use system.build_store
 use system.image
@@ -172,18 +174,31 @@ proc check_phase_reports(reports: List[phase.PhaseReport], receipt_sha256: Str) 
   }
 }
 
-proc check_installed_filesystem(work: Path, arch: Str, target_image: Path) {
+proc check_installed_filesystem(root: Path, work: Path, arch: Str, target_image: Path) {
   let entry = bytes.read_at(target_image, 2 * 512 + 2 * 128, 128)?
   let root_start = bytes.unpack_le(entry, 8, offset: 32)? * 512
-  check_clean(work, arch, f"{target_image}?offset={root_start}", "the grown root filesystem is not clean")
+  check_clean(root, work, arch, f"{target_image}?offset={root_start}", "the grown root filesystem is not clean")
 }
 
-proc check_clean(work: Path, arch: Str, target: Str, failure: Str) {
+# A packaged Linux program from the installer root: run directly on Linux, and on macOS in package-tools with the work directory at the same path.
+proc packaged_argv(root: Path, work: Path, arch: Str, name: Str, arguments: List[Str]) -> Result[List[Str]] {
   let loader = fp"{work}/rootfs-installer/usr/lib/ld-musl-{arch}.so.1"
-  let e2fsck = fp"{work}/rootfs-installer/usr/bin/e2fsck"
-  ensure_file(loader, "e2fsck-loader")
-  ensure_file(e2fsck, "e2fsck")
-  let checked = run.capture --text $loader $e2fsck "-fn" $target
+  let program = fp"{work}/rootfs-installer/usr/bin/{name}"
+  ensure_file(loader, f"{name}-loader")
+  ensure_file(program, name)
+  let direct = [loader.display(), program.display(), @arguments]
+  return Ok(direct) when system.uname()?.sysname != "Darwin"
+
+  let docker = images.docker_program()?
+  let seed_arch = xsh_seed.xsh_seed_arch(arch)?
+  let image = images.ensure_package_tools(docker, root, seed_arch)?
+  Ok([docker.display(), "run", "--rm", "--network", "none", "--platform", seed_arch.docker_platform,
+      "--mount", f"type=bind,src={work},dst={work}", image, @direct])
+}
+
+proc check_clean(root: Path, work: Path, arch: Str, target: Str, failure: Str) {
+  let argv = packaged_argv(root, work, arch, "e2fsck", ["-fn", target])?
+  let checked = run.capture --text @argv
   print $checked.stdout
 
   guard checked.status.ok else {
@@ -193,22 +208,20 @@ proc check_clean(work: Path, arch: Str, target: Str, failure: Str) {
 }
 
 ## Grow an extraction of the profile disk's root partition far past the proof disk's 256 MiB with the packaged resize2fs. The image has no reserved GDT blocks and its groups are 128 MiB, so a large grow moves metadata in every group, which the install proof's small grow does not.
-export proc installer_proof_check_large_grow(work: Path, arch: Str, disk: Path) {
-  let loader = fp"{work}/rootfs-installer/usr/lib/ld-musl-{arch}.so.1"
-  let resize2fs = fp"{work}/rootfs-installer/usr/bin/resize2fs"
-  ensure_file(resize2fs, "resize2fs")
+export proc installer_proof_check_large_grow(root: Path, work: Path, arch: Str, disk: Path) {
   let copy = fp"{work}/large-grow.ext4"
   image.extract_root_partition(disk, copy)
   defer copy.remove()
   copy.truncate(LARGE_GROW_BYTES)
-  let grown = run.capture --text $loader $resize2fs $copy
+  let argv = packaged_argv(root, work, arch, "resize2fs", [copy.display()])?
+  let grown = run.capture --text @argv
 
   guard grown.status.ok else {
     print $grown.stderr
     return Err(InstallerProofError.Failed(kind: "resize2fs", message: f"resize2fs could not grow the profile image to {LARGE_GROW_BYTES} bytes"))
   }
 
-  check_clean(work, arch, copy.display(), "the profile image grown to 24 GiB is not clean")
+  check_clean(root, work, arch, copy.display(), "the profile image grown to 24 GiB is not clean")
 }
 
 ## Build the installer media, then install it and validate it with the shared installer proof.
@@ -351,7 +364,7 @@ export proc installer_proof_install(request: InstallerProofRequest) [fs, process
       }
     }
   }
-  check_installed_filesystem(request.work, request.arch, request.target_image)
+  check_installed_filesystem(request.root, request.work, request.arch, request.target_image)
 
   Ok({
     qemu_config,

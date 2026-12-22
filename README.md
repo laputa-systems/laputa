@@ -74,5 +74,6 @@ The [mirror guide](mirror/README.md) covers running a package mirror.
 Run `pm --help` or see the linked guides. When reporting a problem, include
 the command, host architecture, and relevant output.
 
-This checkout has no repository-wide license file. Package recipes declare
-upstream licenses individually.
+Original Laputa code is licensed under [Apache-2.0](LICENSE), subject to the
+[licensing scope and deployment notice](LICENSING.md). Package recipes declare
+upstream licenses individually; packaged components retain their own terms.

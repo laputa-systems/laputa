@@ -63,11 +63,21 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
     }
   }
 
-  installer_proof.installer_proof_check_large_grow(work, arch, outputs.disk)
+  installer_proof.installer_proof_check_large_grow(root, work, arch, outputs.disk)
 
   let boot_outputs = {...system_build.outputs(work), disk: target_image, kernel: outputs.kernel}
-  print "installed disk qemu argv:" qemu.qemu_command_argv(install.qemu_config, profile, boot_outputs, types.Test, install.kernel_boot).join(" ")
-  let ready_ms = qemu.run_until_ready(install.qemu_config, profile, boot_outputs, timeout_seconds, install.kernel_boot)?
+  if ! profile.development {
+    fp"{work}/state.ext4".remove(missing_ok: true)
+    run LAPUTA_XSH=$xsh $xsh fp"{root}/tests/integration/maintained_guest.xsh" -- --state-disk $work
+  }
+
+  # An injected kernel gets no words from the installed loader, and the installer gives each root its own PARTUUID. The label is what an installed aarch64 kernel's built-in command line selects.
+  let root_words = match install.kernel_boot {
+    qemu.DirectKernel => ["root=PARTLABEL=LAPUTA_ROOT"]
+    qemu.Firmware(_) => []
+  }
+  print "installed disk qemu argv:" qemu.qemu_command_argv(install.qemu_config, profile, boot_outputs, types.Test, install.kernel_boot).join(" ") $root_words.join(" ")
+  let ready_ms = qemu.run_until_ready(install.qemu_config, profile, boot_outputs, timeout_seconds, install.kernel_boot, extra_words: root_words)?
 
   # The profile's own disk image boots the same way the installed disk does.
   let disk_ready_ms = match install.kernel_boot {
