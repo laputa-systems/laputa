@@ -42,7 +42,7 @@ proc git(dir: Path, overlay: Map[Str], arguments: List[Str]) [fs, process, env, 
   ran.text.trim()
 }
 
-proc fetch_repo(name: Str, url: Str, overlay: Map[Str]) [fs, process, env, error] {
+proc fetch_repo(name: Str, url: Str, revision: Str, overlay: Map[Str]) [fs, process, env, error] {
   let dir = fp"{WORK}/{name}"
   dir.mkdir()?
 
@@ -50,7 +50,7 @@ proc fetch_repo(name: Str, url: Str, overlay: Map[Str]) [fs, process, env, error
     let _ = git(dir, overlay, ["init", "-q"])?
   }
 
-  let head = git(dir, overlay, ["fetch", "-q", "--depth", "1", "--no-tags", url, "HEAD"])
+  let head = git(dir, overlay, ["fetch", "-q", "--depth", "1", "--no-tags", url, revision])
   let checked = match head {
     Ok(_) => git(dir, overlay, ["checkout", "-q", "--detach", "FETCH_HEAD"])
     Err(e) => Err(e)
@@ -120,9 +120,9 @@ proc stage() [fs, process, env, error] {
     LAPUTA_MIRROR_BIN: f"{mirror}",
   }
   fp"{WORK}/logs".mkdir()?
-  fetch_repo("laputa", "https://github.com/laputa-systems/laputa", overlay)?
-  fetch_repo("buildlib", "https://github.com/laputa-systems/buildlib", overlay)?
-  fetch_repo("usr", "https://github.com/joshuarli/usr", overlay)?
+  fetch_repo("laputa", "https://github.com/laputa-systems/laputa", e"LAPUTA_REF" ?? "HEAD", overlay)?
+  fetch_repo("buildlib", "https://github.com/laputa-systems/buildlib", "HEAD", overlay)?
+  fetch_repo("usr", "https://github.com/joshuarli/usr", "HEAD", overlay)?
   let laputa = fp"{WORK}/laputa"
   let bin = fp"{laputa}/.out/host/x86_64"
   bin.mkdir(parents: true)?
@@ -143,6 +143,7 @@ proc stage() [fs, process, env, error] {
   suite("laputa-test-system", laputa, ["make", "test-system", "MIRROR_BIN_DEPS="], overlay)?
   suite("laputa-test-xinit", laputa, ["make", "test-xinit"], overlay)?
   suite("laputa-test-linux", laputa, ["make", "test-linux"], overlay)?
+  suite("laputa-ci-pins", laputa, ["make", "ci-pins"], overlay)?
   let buildlib = fp"{WORK}/buildlib"
   let xsht = f"XSHT={products}/xsht"
 

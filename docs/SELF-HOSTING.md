@@ -251,16 +251,17 @@ xsh tests/integration/developer_guest.xsh -- --memory 5500M --cpus 4 --jobs 1 --
 
 `tests/integration/developer_laputa.xsh` is XSH like the rest of the fleet's automation; it clones Laputa, Buildlib and usr at their default branches with the packaged `git` (shallow fetch over HTTPS), copies the packaged `/usr/lib/buildlib/vm.xsh` to `vmlib/vm.xsh` (its digest equals the `ci/vm-module.lock` pin), links the guest-built `xsh`, `xshi` and `xsht` into `.out/host/x86_64`, and builds `laputa-mirror` from `mirror/` with the guest's own `rust-nightly` and `cargo` against the crate mirror (1 minute 42 seconds, a 6.5 MB static binary, no Docker). The guest has `make` (above), and `/usr/lib/xsh/core/` applets (`sed`, `awk`, `grep`, `find`, `xz`, `curl`, `sha256sum`, `install`, `xargs`, `diff`, `patch`, `mktemp`, `timeout`, `cmp`, `od`, `ps`, `unshare`) are linked into `/usr/bin` by the profile overlay because some tests run with a hermetic `PATH`.
 
-What `make test-ci` needs and the guest does without: the `xsh-test` Docker image (the guest builds XSH itself and has the oracles listed in the table above), `host-mirror` and `mirror-crates` (replaced by the in-guest `laputa-mirror` build, passed as `MIRROR_BIN_DEPS=` empty so `make` does not rebuild it through Docker), and `prepare-xsh.sh`, which needs `bash`.
+What `make test-ci` needs and the guest does without: the `xsh-test` Docker image (the guest builds XSH itself and has the oracles listed in the table above), `host-mirror` and `mirror-crates` (replaced by the in-guest `laputa-mirror` build, passed as `MIRROR_BIN_DEPS=` empty so `make` does not rebuild it through Docker), and `prepare-xsh`, which is XSH now: the guest runs `make ci-pins`, the part of `test-ci` that prepares the pinned XSH source snapshot, and it passes.
 
 Measured on 2026-12-21 in a 5.5 GiB guest in a 6 GiB leaf, four vCPUs, as root, with Laputa at `57d8f932`, Buildlib at `3ac11fa2` and usr at `32377280`. The stage takes about 70 seconds on a work disk that already holds the XSH build:
 
 | Entry point | Result |
 | --- | --- |
 | Laputa `make test-pm` | 416 passed, 0 failed, 11 skipped |
-| Laputa `make test-system` | 460 passed, 5 failed, 14 skipped |
+| Laputa `make test-system` | 465 passed, 4 failed, 14 skipped (`xsh_release` 2, `backup_quiesce` 2) |
 | Laputa `make test-xinit` | 38 passed, 1 failed (`--fail-fast`) |
 | Laputa `make test-linux` | 48 and 6 passed |
+| Laputa `make ci-pins` | passes (the `test-ci` step that prepares the pinned XSH source snapshot, run by XSH in the guest) |
 | Buildlib `make test-vm` | 35 passed |
 | Buildlib `make test-ci-filter` | 38 passed |
 | Buildlib `make test-release-gate` | 12 passed |
@@ -269,7 +270,7 @@ Measured on 2026-12-21 in a 5.5 GiB guest in a 6 GiB leaf, four vCPUs, as root, 
 
 The concrete gap list, with the follow-up in [TODO.md](../TODO.md):
 
-- **`bash`** (LAP-147): the three `tests/system/asterinas_*.sh` tests run by `make test-system` after its `xsht` part, `infra/asterinas/prepare-xsh.sh`, `seed/locked-xsh.sh`, and one `seed.xsh` test. No owned producer exists; prefer porting the scripts.
+- **`bash`** (LAP-147): `make test-system` still runs `tests/system/asterinas_host.sh`, `asterinas_runners.sh` and `asterinas_cpu_budget.sh` after its `xsht` part. They exercise the Asterinas and Firecracker backend, which is 28 bash scripts (about 2,970 lines under `infra/asterinas/`; the three tests drive 17 of them, about 1,800 lines (and those source `linux-reference.sh`, `storage-cohort.sh` and `data-disk.sh`), with bash fakes for `docker`, `curl` and `firecracker`). Porting a test means porting what it runs, so this is a series of slices in dependency order (see LAP-147). The XSH pin, snapshot and target scripts that `make test-ci` and `need-xsh` ran with bash are XSH now (`seed/locked-xsh.xsh`, `infra/asterinas/prepare-xsh.xsh`, `select-xsh-target.xsh`), and the `seed.xsh` test no longer shells out to bash.
 - **`unzip`** (LAP-147): `ci/xsh-release vmlib` and two `xsh_release.xsh` tests.
 - **`python3`** (LAP-147): the TLS fixture server behind 10 skipped `test-pm` tests, and Buildlib's own `make test` (pytest through `uv`), so Buildlib is exercised through its XSH targets only. usr's `xsht test` finds no tests because usr has no `xsht-config.ini`; its XSH modules run directly.
 - **Root in the guest** (LAP-148): one xinit test (gid 124 against 0), one usr test (a read-only directory that root can write), and two `backup_quiesce.xsh` tests whose cause is not yet explained.

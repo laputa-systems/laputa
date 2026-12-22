@@ -62,7 +62,7 @@ installed `xsh` reports that commit. `make host-xsh`, the CI path filter and
 takes about two seconds. The script also installs Buildlib's `vm.xsh` into `vmlib/` from the
 archive `ci/vm-module.lock` pins, which `system/qemu.xsh` imports. `sh ci/xsh-release pin COMMIT` moves the pin: it rewrites
 `XSH_COMMIT` and the sums together, and the tests read both. `make test-ci` also
-checks out the pinned commit's source (`infra/asterinas/prepare-xsh.sh`, a shallow
+checks out the pinned commit's source (`infra/asterinas/prepare-xsh.xsh`, a shallow
 fetch of a few seconds) because two inputs exist only there: `core/`, whose
 `tests/support` modules the DHCP fixtures import and no release ships, and the
 `xsh-test` image that commit's `dev/images.lock` publishes, in which the mirror

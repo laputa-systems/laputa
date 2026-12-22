@@ -35,6 +35,52 @@ test test_locked_xsh_commit_reads_the_pin_from_the_inputs_lock [fs, error] { |ct
   assert repository.byte_len() == 40
 }
 
+test test_locked_inputs_refuse_what_a_shell_would_interpret [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "locked syntax")?
+  let lock = fp"{root}/infra/asterinas/inputs.lock"
+  let commit = "0123456789abcdef0123456789abcdef01234567"
+  fp"{root}/infra/asterinas".mkdir(true)
+  lock.write(f"A=1\nXSH_COMMIT=0000000000000000000000000000000000000000\nXSH_COMMIT={commit}\n")
+  assert xsh_seed.locked_input(root, "XSH_COMMIT")? == commit
+  assert xsh_seed.locked_input(root, "ABSENT") is Err(_)
+
+  for line in [f"export XSH_COMMIT={commit}", f"XSH_COMMIT=\"{commit}\"", f"XSH_COMMIT='{commit}'", f"XSH_COMMIT={commit} # pinned", "XSH_COMMIT=$OTHER", "XSH_COMMIT=`id`", f"XSH_COMMIT={commit};true", "xsh_commit=abc"] {
+    lock.write(f"{line}\n")
+    assert xsh_seed.locked_input(root, "XSH_COMMIT") is Err(_), f"accepted: {line}"
+  }
+}
+
+test test_the_seed_target_repair_only_removes_a_dangling_link [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "seed target")?
+  let target = fp"{root}/target"
+  xsh_seed.xsh_seed_clear_dangling_target(target)?
+  assert !target.exists()?
+
+  target.symlink(to: fp"{root}/missing")?
+  xsh_seed.xsh_seed_clear_dangling_target(target)?
+  let remains = target.is_symlink() ?? false
+  assert !remains
+
+  fp"{root}/real".mkdir()?
+  target.symlink(to: fp"{root}/real")?
+  xsh_seed.xsh_seed_clear_dangling_target(target)?
+  assert target.is_symlink()?
+  target.remove()?
+  target.mkdir()?
+  xsh_seed.xsh_seed_clear_dangling_target(target)?
+  assert target.is_dir()?
+}
+
+test test_developer_revisions_are_refs_or_commit_ids_only [error] {
+  for revision in ["HEAD", "master", "feat/sh1-no-bash", "v1.2.3", "50bcdcc51ee65cb8fbb4c5edc61b4c97367a336a"] {
+    assert xsh_seed.developer_revision(revision)? == revision
+  }
+
+  for revision in ["", "-x", "a b", "a..b", "a;b", "x\ny", "a=b", "topic/", "name.lock", "$(id)", "a\\b"] {
+    assert xsh_seed.developer_revision(revision) is Err(_), f"accepted: {revision}"
+  }
+}
+
 test test_seed_build_is_an_offline_static_release_build_in_xsh_test [error] {
   let value = xsh_seed.xsh_seed_arch("aarch64")?
   let argv = xsh_seed.xsh_seed_cargo_build_argv(p"docker", "xsh-test:0123456789abcdef", p"/work/laputa", p"/work/xsh", value, 4, false)?

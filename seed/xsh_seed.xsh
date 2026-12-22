@@ -26,17 +26,52 @@ export proc xsh_seed_build_image(xsh_root: Path) [error] -> Result[Str, Error] {
   f"xsh-test:{digest[..16]}"
 }
 
-## The XSH commit `infra/asterinas/inputs.lock` pins, which the Developer drill runs unless it is given another revision.
-export proc locked_xsh_commit(root: Path) [fs, error] -> Result[Str, Error] {
+const FULL_COMMIT_ID = rx"^[0-9a-f]{40}$"
+const LOCK_ASSIGNMENT = rx"^([A-Z_][A-Z0-9_]*)=([A-Za-z0-9_./:@+%=,-]*)$"
+const GIT_REVISION = rx"^[A-Za-z0-9][A-Za-z0-9._/-]*$"
+
+## One assignment from `infra/asterinas/inputs.lock`. The file is read as plain NAME=value lines, and the last assignment of a name wins.
+## Anything a shell would interpret (export, quotes, substitutions, inline comments, spaces) is an error, not a guess.
+export proc locked_input(root: Path, name: Str) [fs, error] -> Result[Str, Error] {
+  var found = ""
+  var seen = false
+  var number = 0
+
   for line in fp"{root}/infra/asterinas/inputs.lock".lines()? {
-    if line.starts_with("XSH_COMMIT=") {
-      let commit = line.split("=", 1)[1]
-      assert commit.byte_len() == 40, f"XSH_COMMIT is not a full commit id: {commit}"
-      return commit
+    number += 1
+    continue when line == "" or line.starts_with("#")
+    let assignment = LOCK_ASSIGNMENT.captures(line)
+    guard assignment.len() == 3 else { fail f"infra/asterinas/inputs.lock line {number} is not a plain NAME=value assignment: {line}" }
+
+    if assignment[1] == name {
+      found = assignment[2]
+      seen = true
     }
   }
 
-  fail "infra/asterinas/inputs.lock has no XSH_COMMIT"
+  guard seen else { fail f"infra/asterinas/inputs.lock has no {name}" }
+  found
+}
+
+## The XSH commit `infra/asterinas/inputs.lock` pins, which the Developer drill runs unless it is given another revision.
+export proc locked_xsh_commit(root: Path) [fs, error] -> Result[Str, Error] {
+  let commit = locked_input(root, "XSH_COMMIT")?
+  assert FULL_COMMIT_ID.matches(commit), f"XSH_COMMIT is not a full commit id: {commit}"
+  commit
+}
+
+## The revision of a Git ref or commit the Developer drill may put on the guest kernel command line.
+export pure developer_revision(revision: Str) -> Result[Str, Error] {
+  guard GIT_REVISION.matches(revision) and !(".." in revision) and !revision.ends_with("/") and !revision.ends_with(".lock") else {
+    return Err(SeedError.Usage(f"not a Git ref or commit id: {revision}"))
+  }
+
+  revision
+}
+
+## Remove a dangling symbolic link where the seed's Cargo target directory belongs; any other state is left alone.
+export proc xsh_seed_clear_dangling_target(target: Path) [fs, error] -> Result[Unit, Error] {
+  target.unlink() when (target.is_symlink() ?? false) and !target.exists()
 }
 
 pure xsh_seed_features_for(asterinas_shell: Bool) -> Str {
@@ -397,7 +432,7 @@ export proc xsh_seed_build(
   }
 
   xsh_seed_require_checkout(xsh_root)
-  let locked = (run.text bash seed/locked-xsh.sh $laputa_root).trim()
+  let locked = locked_xsh_commit(laputa_root)?
   let head = xsh_seed_git_text(xsh_root, ["rev-parse", "HEAD"])?
   let status = process.run(process.command_argv(p"git", ["git", "-C", xsh_root, "merge-base", "--is-ancestor", locked, head], laputa_root))?
   if ! status.ok {
@@ -405,7 +440,7 @@ export proc xsh_seed_build(
   }
   let image = xsh_seed_require_fetched(docker, laputa_root, xsh_root)?
   let target = xsh_seed_cargo_target(laputa_root)
-  xsh_seed_run(p"bash", ["bash", "-c", "if [ -L \"$1\" ] && [ ! -e \"$1\" ]; then rm -- \"$1\"; fi", "seed-target", target.display()], laputa_root, "repairing the seed target directory")
+  xsh_seed_clear_dangling_target(target)
   target.mkdir()
   xsh_seed_run(
     docker,
