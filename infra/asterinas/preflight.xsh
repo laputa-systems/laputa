@@ -1,13 +1,14 @@
 ##! Check the supported Asterinas host and pinned input identities without changing files. Usage: xsh infra/asterinas/preflight.xsh
 use cancellable
 use seed.xsh_seed
+use setup_inputs
 
 const FULL_COMMIT = rx"^[0-9a-f]{40}$"
 const SHA256 = rx"^[0-9a-f]{64}$"
 const IMAGE_DIGEST = rx"^sha256:[0-9a-f]{64}$"
 const XSH_REPOSITORY = "https://github.com/laputa-systems/xsh.git"
 const ASTERINAS_REPOSITORY = "https://github.com/laputa-systems/asterinas.git"
-const TOOLS = ["awk", "cat", "cc", "docker", "find", "git", "make", "readelf", "sha256sum", "sort", "uname"]
+const TOOLS = ["docker", "git"]
 
 proc refuse(message: Str) [io, error] {
   io.write_stderr(f"asterinas-preflight: {message}\n")
@@ -15,29 +16,9 @@ proc refuse(message: Str) [io, error] {
   exit 1
 }
 
-pure strip_newlines(text: Str) -> Str {
-  var end = text.byte_len()
-  while end > 0 and text.byte_slice(end - 1, 1) == "\n" {
-    end -= 1
-  }
-  text[0..end]
-}
-
-proc capture_text(argv: List[Str]) [process, io, error] -> Str {
-  let out = run.capture --text @argv
-  if out.stderr != "" {
-    io.write_stderr(out.stderr)
-    io.flush_stderr()
-  }
-  if !out.status.ok {
-    exit out.status.shell_code()?
-  }
-  strip_newlines(out.stdout)
-}
-
 proc lock_value(repo_root: Path, name: Str) [fs, io, error] -> Str {
   match xsh_seed.locked_input(repo_root, name) {
-    Ok(value) => value,
+    Ok(value) => value
     Err(problem) => {
       io.write_stderr(f"{problem.message}\n")
       io.flush_stderr()
@@ -64,19 +45,17 @@ proc main() [fs, process, env, io, time, error] {
     }
   }
 
-  let system = capture_text(["uname", "-s"])
-  if system != "Linux" {
-    refuse("Firecracker requires a Linux host")
-  }
-  let machine = capture_text(["uname", "-m"])
-  if machine != "x86_64" {
-    refuse(f"Firecracker requires x86_64, found {machine}")
+  let identity = system.uname()?
+  if let message = setup_inputs.host_error(identity.sysname, identity.machine, "Firecracker") {
+    refuse(message)
   }
   let kvm = p"/dev/kvm"
   let kvm_kind = kvm.kind()? ?? ""
-  let kvm_readable = run.status test -r /dev/kvm > /dev/null 2> /dev/null
-  let kvm_writable = run.status test -w /dev/kvm > /dev/null 2> /dev/null
-  if kvm_kind != "char" or !kvm_readable.ok or !kvm_writable.ok {
+  let kvm_ok = match fs.access(kvm, read: true, write: true) {
+    Ok(value) => value
+    Err(_) => false
+  }
+  if kvm_kind != "char" or !kvm_ok {
     refuse("/dev/kvm must be readable and writable by this user")
   }
   let docker_info = cancellable.run_container(
@@ -113,11 +92,11 @@ proc main() [fs, process, env, io, time, error] {
   if !git_probe.status.ok {
     refuse("Asterinas submodule is not initialized; run make asterinas-fetch")
   }
-  let head = capture_text(["git", "-C", f"{asterinas_source}", "rev-parse", "HEAD"])
+  let head = setup_inputs.capture_text(["git", "-C", f"{asterinas_source}", "rev-parse", "HEAD"])
   if head != asterinas_commit {
     refuse("Asterinas submodule HEAD differs from the pinned commit; update inputs.lock and the gitlink together")
   }
-  let stage = capture_text(["git", "-C", f"{repo_root}", "ls-files", "--stage", "--", "asterinas"])
+  let stage = setup_inputs.capture_text(["git", "-C", f"{repo_root}", "ls-files", "--stage", "--", "asterinas"])
   var pins: List[Str] = []
   for line in stage.split("\n") {
     let words = line.words()
@@ -128,11 +107,13 @@ proc main() [fs, process, env, io, time, error] {
   if pins.join("\n") != asterinas_commit {
     refuse("Asterinas gitlink differs from inputs.lock; update inputs.lock and the gitlink together")
   }
-  let remote = capture_text(["git", "-C", f"{asterinas_source}", "remote", "get-url", "origin"])
+  let remote = setup_inputs.capture_text(["git", "-C", f"{asterinas_source}", "remote", "get-url", "origin"])
   if remote != asterinas_repository and remote != "git@github.com:laputa-systems/asterinas.git" {
     refuse("Asterinas submodule origin differs from the fork pin")
   }
-  let changes = capture_text(["git", "-C", f"{asterinas_source}", "status", "--porcelain", "--untracked-files=normal"])
+  let changes = setup_inputs.capture_text([
+    "git", "-C", f"{asterinas_source}", "status", "--porcelain", "--untracked-files=normal",
+  ])
   let local_setting = env.get_or("ASTERINAS_LOCAL", "")?
   let local = if local_setting == "" { "0" } else { local_setting }
   if changes != "" and local != "1" {
@@ -150,7 +131,7 @@ proc main() [fs, process, env, io, time, error] {
     stderr: p"/dev/null",
   )?
   if present == 0 {
-    let digest = capture_text([
+    let digest = setup_inputs.capture_text([
       "docker", "image", "inspect", "--format", "{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}", dev_image,
     ])
     if digest != f"asterinas/dev@{dev_image_digest}" {
@@ -162,9 +143,7 @@ proc main() [fs, process, env, io, time, error] {
 
   let firecracker_bin = fp"{repo_root}/.out/asterinas-firecracker/bin/firecracker"
   if fs.access(firecracker_bin, execute: true) ?? false {
-    let line = capture_text(["sha256sum", f"{firecracker_bin}"])
-    let fields = line.words()
-    let found = if fields.is_empty() { "" } else { fields[0] }
+    let found = setup_inputs.file_sha256(firecracker_bin)?
     if found != firecracker_sha256 {
       refuse(f"installed Firecracker binary does not match {firecracker_version}")
     }

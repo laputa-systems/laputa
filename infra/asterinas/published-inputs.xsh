@@ -1,5 +1,6 @@
 ##! Check that the pinned Asterinas and XSH commits are published and match the lock and the gitlink. Usage: xsh infra/asterinas/published-inputs.xsh
 use seed.xsh_seed
+use setup_inputs
 
 const FULL_COMMIT = rx"^[0-9a-f]{40}$"
 
@@ -9,26 +10,6 @@ proc refuse(message: Str) [io, error] {
   exit 1
 }
 
-pure strip_newlines(text: Str) -> Str {
-  var end = text.byte_len()
-  while end > 0 and text.byte_slice(end - 1, 1) == "\n" {
-    end -= 1
-  }
-  text[0..end]
-}
-
-proc capture_text(argv: List[Str]) [process, io, error] -> Str {
-  let out = run.capture --text @argv
-  if out.stderr != "" {
-    io.write_stderr(out.stderr)
-    io.flush_stderr()
-  }
-  if !out.status.ok {
-    exit out.status.shell_code()?
-  }
-  strip_newlines(out.stdout)
-}
-
 proc run_status(argv: List[Str]) [process, error] -> Int {
   let status = process.run(process.command_argv(argv[0], argv))?
   status.shell_code()?
@@ -36,7 +17,7 @@ proc run_status(argv: List[Str]) [process, error] -> Int {
 
 proc lock_value(repo_root: Path, name: Str) [fs, io, error] -> Str {
   match xsh_seed.locked_input(repo_root, name) {
-    Ok(value) => value,
+    Ok(value) => value
     Err(problem) => {
       io.write_stderr(f"{problem.message}\n")
       io.flush_stderr()
@@ -58,7 +39,7 @@ proc fetch_pin(name: Str, repository: Str, commit: Str, work: Path) [fs, process
   if fetched != 0 {
     refuse(f"{name} commit {commit} is not published at {repository}")
   }
-  let revision = capture_text(["git", "--git-dir", f"{cache}", "rev-parse", "FETCH_HEAD^{commit}"])
+  let revision = setup_inputs.capture_text(["git", "--git-dir", f"{cache}", "rev-parse", "FETCH_HEAD^{commit}"])
   if revision != commit {
     refuse(f"{name} fetch returned {revision}, the lock pins {commit}")
   }
@@ -79,10 +60,16 @@ proc main() [fs, process, env, io, error] {
   let tmp = fp"{repo_root}/.work/tmp"
   e"TMPDIR" = f"{tmp}"
   tmp.mkdir(parents: true)?
-  let work = fp"{capture_text(["mktemp", "-d", f"{tmp}/published-inputs.XXXXXXXX"])}"
-  defer { work.remove() }
+  let work_root = fs.tempdir_in(tmp)?
+  let work = work_root.host_path()?
+  defer {
+    match work_root.close() {
+      Ok(_) => {}
+      Err(_) => {}
+    }
+  }
 
-  let stage = capture_text(["git", "-C", f"{repo_root}", "ls-files", "--stage", "--", "asterinas"])
+  let stage = setup_inputs.capture_text(["git", "-C", f"{repo_root}", "ls-files", "--stage", "--", "asterinas"])
   var pins: List[Str] = []
   for line in stage.split("\n") {
     let words = line.words()
@@ -98,7 +85,7 @@ proc main() [fs, process, env, io, error] {
   fetch_pin("asterinas", asterinas_repository, asterinas_commit, work)
   fetch_pin("xsh", xsh_repository, xsh_commit, work)
 
-  let kernel_image_version = capture_text([
+  let kernel_image_version = setup_inputs.capture_text([
     "git", "--git-dir", f"{work}/asterinas.git", "show", f"{asterinas_commit}:DOCKER_IMAGE_VERSION",
   ])
   if kernel_image_version != dev_version {

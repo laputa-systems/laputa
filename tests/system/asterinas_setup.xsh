@@ -1,4 +1,6 @@
 ##! The XSH ports of the Asterinas setup and Firecracker fetch scripts: fetch-mode setup cases from asterinas_host.sh, lock and digest failures, local source modes, child failure, and the standalone Firecracker fetch.
+use infra.asterinas.setup_inputs
+
 const INFRA = "infra/asterinas"
 const VERSION = "v1.19.0"
 const ARCHIVE_NAME = "firecracker-v1.19.0-x86_64.tgz"
@@ -125,7 +127,7 @@ proc setup_fixture(ctx: TestContext, root: Path) [fs, process, env, error] -> Re
   let archive_dir = base / "archive"
   let source = fixture / "asterinas"
   let toolchain = fixture / "toolchain"
-  copy_files(fixture, ["setup.xsh", "setup_inputs.xsh", "cancellable.xsh", "cpu_budget.xsh"])
+  copy_files(fixture, ["setup.xsh", "setup_inputs.xsh", "cancellable.xsh", "cpu_budget.xsh", "ktest.xsh"])
   copy_seed(fixture)
   fp"{source}/osdk".mkdir(parents: true)?
   fp"{source}/.cargo".mkdir(parents: true)?
@@ -246,24 +248,7 @@ case "$url" in
 esac
 """,
   )
-  write_script(
-    fake_bin / "uname",
-    r"""#!/bin/sh
-case "${1:-}" in
-  -s) printf '%s\n' Linux ;;
-  -m) printf '%s\n' x86_64 ;;
-  *) exit 2 ;;
-esac
-""",
-  )
   write_script(fake_bin / "readelf", "#!/bin/sh\nexit 2\n")
-  write_script(
-    fake_bin / "sha256sum",
-    r"""#!/bin/sh
-set -eu
-exec "$ASTERINAS_TEST_HASH_TOOL_PATH" "$@"
-""",
-  )
   let marker = base / "setup-version-ran"
   write_setup_lock(fixture, source_commit, "0.18.1-test", IMAGE_DIGEST, binary_hash)
   SetupFixture(
@@ -417,7 +402,7 @@ proc firecracker_fixture(ctx: TestContext, root: Path) [fs, process, env, error]
   let fake_bin = base / "fake-bin"
   let archive_dir = base / "archive"
   let payload = base / "payload"
-  copy_files(fixture, ["fetch-firecracker.xsh", "cancellable.xsh"])
+  copy_files(fixture, ["fetch-firecracker.xsh", "setup_inputs.xsh", "cancellable.xsh"])
   copy_seed(fixture)
   fake_bin.mkdir(parents: true)?
   archive_dir.mkdir(parents: true)?
@@ -466,18 +451,6 @@ case "$url" in
 esac
 """,
   )
-  write_script(
-    fake_bin / "uname",
-    r"""#!/bin/sh
-case "${1:-}" in
-  -s) printf '%s\n' "${FAKE_UNAME_SYSTEM:-Linux}" ;;
-  -m) printf '%s\n' "${FAKE_UNAME_MACHINE:-x86_64}" ;;
-  *) exit 2 ;;
-esac
-""",
-  )
-  let tools = base / "ok-tools"
-  tools.mkdir(parents: true)?
   fp"{fixture}/{INFRA}/inputs.lock".write(
     f"""ASTERINAS_REPOSITORY=https://github.com/laputa-systems/asterinas.git
 ASTERINAS_COMMIT={SOURCE_COMMIT}
@@ -534,13 +507,8 @@ test test_fetch_firecracker_installs_reuses_and_rejects_bad_pins [fs, process, e
   assert (fixture.root / ".out/asterinas-firecracker/firecracker.version").read_text()? == f"{VERSION}\n"
   assert (fixture.root / ".out/asterinas-firecracker/firecracker.sha256").read_text()? == f"{fixture.binary_hash}\n"
   let scratch_dir = fixture.root / ".work/tmp"
-  var leftovers = 0
-  for entry in fs.children(scratch_dir)? {
-    if entry.name.starts_with("firecracker-fetch.") {
-      leftovers += 1
-    }
-  }
-  assert leftovers == 0
+  let leftover_count = fs.children(scratch_dir)? |> count()
+  assert leftover_count == 0
   let second = run_firecracker_fetch(ctx, fixture, {})?
   assert second.code == 0, second.err
   assert second.out == f"Firecracker {VERSION} is already installed at {binary}.\n"
@@ -573,12 +541,9 @@ test test_fetch_firecracker_installs_reuses_and_rejects_bad_pins [fs, process, e
   assert bad_version.err == "firecracker-fetch: invalid Firecracker version pin: bad\n"
 
   lock.write(f"FIRECRACKER_VERSION={VERSION}\nFIRECRACKER_BINARY_SHA256={wrong.binary_hash}\n")
-  let darwin = run_firecracker_fetch(ctx, wrong, {FAKE_UNAME_SYSTEM: "Darwin"})?
-  assert darwin.code == 1
-  assert darwin.err == "firecracker-fetch: Firecracker requires a Linux host\n"
-  let aarch64 = run_firecracker_fetch(ctx, wrong, {FAKE_UNAME_MACHINE: "aarch64"})?
-  assert aarch64.code == 1
-  assert aarch64.err == "firecracker-fetch: Firecracker requires an x86_64 host, found aarch64\n"
+  assert setup_inputs.host_error("Darwin", "x86_64", "Firecracker") == "Firecracker requires a Linux host"
+  assert setup_inputs.host_error("Linux", "aarch64", "Firecracker") == "Firecracker requires x86_64, found aarch64"
+  assert setup_inputs.host_error("Linux", "x86_64", "Firecracker") == null
 }
 
 proc wait_for_text(path: Path) -> Result[Str, Error] {
@@ -620,7 +585,6 @@ test test_fetch_firecracker_stops_curl_and_removes_scratch_on_term_and_int [fs, 
       FAKE_CURL_PID: bytes.from_text(f"{pid_file}"),
       FAKE_CURL_SLEEP: bytes.from_text("1"),
     }
-    let _ = environment
     let command = process.command_argv(
       f"{ctx.xsh_bin}",
       [f"{ctx.xsh_bin}", f"{fixture.root}/{INFRA}/fetch-firecracker.xsh", "--"],
@@ -639,8 +603,82 @@ test test_fetch_firecracker_stops_curl_and_removes_scratch_on_term_and_int [fs, 
     assert wait_gone(pid)?
     assert out.read_text()? == "" and err.read_text()? == ""
     assert ! (fixture.root / ".out/asterinas-firecracker/bin/firecracker").exists()?
-    for entry in fs.children(fixture.root / ".work/tmp")? {
-      assert !entry.name.starts_with("firecracker-fetch."), entry.name
-    }
+    assert (fs.children(fixture.root / ".work/tmp")? |> count()) == 0
   }
+}
+
+test test_fetch_clears_inherited_xsh_variables_before_host_xsh_and_prepare [fs, process, env, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "asterinas-fetch-env")?
+  let base = root.resolve()?
+  let fixture = base / "fixture"
+  let origin = base / "origin"
+  copy_files(fixture, ["fetch.xsh", "setup_inputs.xsh", "cancellable.xsh"])
+  copy_seed(fixture)
+  init_repo(origin)
+  fp"{origin}/kernel.txt".write("first\n")
+  let _ = git(origin, ["add", "kernel.txt"])?
+  let _ = git(origin, ["commit", "-qm", "test: first"])?
+  let kernel_commit = git(origin, ["rev-parse", "HEAD"])?
+  init_repo(fixture)
+  fp"{fixture}/.gitmodules".write(f"[submodule \"asterinas\"]\n\tpath = asterinas\n\turl = {origin}\n")
+  let _ = git(fixture, ["update-index", "--add", "--cacheinfo", f"160000,{kernel_commit},asterinas"])?
+  let fake_bin = fixture / "bin"
+  fake_bin.mkdir(parents: true)?
+  write_script(
+    fake_bin / "make",
+    r"""#!/bin/sh
+set -eu
+printf 'make' >> "$FAKE_LOG"
+for a in "$@"; do printf ' [%s]' "$a" >> "$FAKE_LOG"; done
+printf ' XSH_BIN_DIR=%s XSH_HOST=%s XSH_ROOT=%s\n' "${XSH_BIN_DIR-<unset>}" "${XSH_HOST-<unset>}" "${XSH_ROOT-<unset>}" >> "$FAKE_LOG"
+target=""
+for a in "$@"; do target="$a"; done
+if [ "$target" = host-xsh ]; then
+  mkdir -p "$FAKE_ROOT/.out/host/x86_64"
+  cat > "$FAKE_ROOT/.out/host/x86_64/xsh" <<'XSH'
+#!/bin/sh
+printf 'xsh' >> "$FAKE_LOG"
+for a in "$@"; do printf ' [%s]' "$a" >> "$FAKE_LOG"; done
+printf ' XSH_BIN_DIR=%s XSH_HOST=%s XSH_MODULE_PATH=%s XSH_ROOT=%s\n' "${XSH_BIN_DIR-<unset>}" "${XSH_HOST-<unset>}" "${XSH_MODULE_PATH-<unset>}" "${XSH_ROOT-<unset>}" >> "$FAKE_LOG"
+case "$1" in
+  */prepare-xsh.xsh)
+    printf '%s\n%s\n' "$FAKE_ROOT/snapshot" "1111111111111111111111111111111111111111111111111111111111111111"
+    ;;
+  */setup.xsh)
+    printf 'setup fetch\n' >> "$FAKE_LOG"
+    ;;
+esac
+XSH
+  chmod 755 "$FAKE_ROOT/.out/host/x86_64/xsh"
+fi
+""",
+  )
+  let log = fixture / "fetch.log"
+  let ran = run_script(
+    ctx,
+    fixture,
+    fixture / INFRA / "fetch.xsh",
+    [],
+    {
+      PATH: f"{fake_bin}:{env.get_or("PATH", "/usr/bin:/bin")?}",
+      XSH_BIN_DIR: "inherited-bin",
+      XSH_HOST: "inherited-host",
+      FAKE_LOG: f"{log}",
+      FAKE_ROOT: f"{fixture}",
+    },
+  )?
+  assert ran.code == 0, ran.err
+  assert ran.out == "Fetched the pinned Asterinas and Laputa build inputs.\n"
+  let text = log.read_text()?
+  assert "inherited-bin" not in text and "inherited-host" not in text, text
+  let host_line = [line for line in text.split("\n") if " [host-xsh] " in line]
+  assert host_line.len() == 1
+  assert "XSH_BIN_DIR=<unset> XSH_HOST=<unset>" in host_line[0], host_line[0]
+  let prepare_line = [line for line in text.split("\n") if "prepare-xsh.xsh" in line and line.starts_with("xsh ")]
+  assert prepare_line.len() == 1
+  assert "XSH_BIN_DIR=<unset> XSH_HOST=<unset>" in prepare_line[0], prepare_line[0]
+  let seed_line = [line for line in text.split("\n") if " [fetch-seed] " in line]
+  assert seed_line.len() == 1
+  assert f"XSH_HOST={fixture}/.out/host/x86_64/xsh" in seed_line[0], seed_line[0]
+  assert text.ends_with("setup fetch\n"), text
 }

@@ -5,7 +5,6 @@ const INFRA = "infra/asterinas"
 const COMMITTER = ["-c", "user.name=Asterinas", "-c", "user.email=asterinas-test@example.invalid"]
 
 type Ran = {code: Int, out: Str, err: Str}
-type PreflightCase = {system: Str, machine: Str, message: Str}
 type Published = {kernel: Path, xsh: Path, kernel_commit: Str, xsh_commit: Str}
 
 proc overlay(root: Path, extra: Map[Str, Str]) -> Result[Map[Str, Bytes], Error] {
@@ -171,65 +170,12 @@ test test_clean_rejects_a_missing_or_malformed_inputs_lock [fs, process, env, er
   assert "inputs.lock" in malformed.err
 }
 
-proc preflight_fixture(ctx: TestContext, root: Path) {
-  let fake_bin = root / "bin"
-  copy_files(root, ["preflight.xsh", "cancellable.xsh"])
-  copy_seed(root)
-  p"infra/asterinas/inputs.lock".copy(to: root / INFRA / "inputs.lock", overwrite: true)?
-  fake_bin.mkdir(parents: true)?
-  for tool in ["awk", "cat", "cc", "find", "git", "make", "readelf", "sha256sum", "sort"] {
-    write_script(fake_bin / tool, "#!/bin/sh\nexit 0\n")
-  }
-  write_script(
-    fake_bin / "uname",
-    r"""#!/bin/sh
-case "${1:-}" in
-  -s) printf '%s\n' "$FAKE_UNAME_SYSTEM" ;;
-  -m) printf '%s\n' "$FAKE_UNAME_MACHINE" ;;
-  *) exit 2 ;;
-esac
-""",
-  )
-  write_script(
-    fake_bin / "docker",
-    r"""#!/bin/sh
-printf 'called\n' > "$ASTERINAS_TEST_DOCKER_MARKER"
-exit 1
-""",
-  )
-}
-
-test test_preflight_rejects_unsupported_hosts_before_docker [fs, process, env, error] { |ctx|
-  let root = test.temp_dir(ctx, name: "asterinas-preflight")?
-  let base = root.resolve()?
-  preflight_fixture(ctx, base)
-  let cases = [
-    PreflightCase(system: "Darwin", machine: "x86_64", message: "asterinas-preflight: Firecracker requires a Linux host\n"),
-    PreflightCase(
-      system: "Linux",
-      machine: "aarch64",
-      message: "asterinas-preflight: Firecracker requires x86_64, found aarch64\n",
-    ),
-  ]
-  for item in cases {
-    let marker = base / f"docker-called-{item.system}-{item.machine}"
-    let ran = run_script(
-      ctx,
-      base,
-      base / INFRA / "preflight.xsh",
-      [],
-      {
-        PATH: f"{base}/bin:{env.get_or("PATH", "/usr/bin:/bin")?}",
-        FAKE_UNAME_SYSTEM: item.system,
-        FAKE_UNAME_MACHINE: item.machine,
-        ASTERINAS_TEST_DOCKER_MARKER: f"{marker}",
-      },
-    )?
-    assert ran.code == 1
-    assert ran.out == ""
-    assert ran.err == item.message, ran.err
-    assert !marker.exists()?
-  }
+test test_host_validation_rejects_unsupported_systems [error] {
+  assert setup_inputs.host_error("Darwin", "x86_64", "Firecracker") == "Firecracker requires a Linux host"
+  assert setup_inputs.host_error("Linux", "aarch64", "Firecracker") == "Firecracker requires x86_64, found aarch64"
+  assert setup_inputs.host_error("Linux", "x86_64", "Firecracker") == null
+  assert setup_inputs.host_error("Darwin", "x86_64", "Firecracker setup") == "Firecracker setup requires a Linux host"
+  assert setup_inputs.host_error("Linux", "aarch64", "Firecracker setup") == "Firecracker setup requires x86_64, found aarch64"
 }
 
 proc stage_snapshot(root: Path) -> Result[Path, Error] {
@@ -515,7 +461,7 @@ exec "$ASTERINAS_TEST_REAL_GIT" "$@"
 }
 
 proc published_fixture(ctx: TestContext, root: Path) -> Result[Published, Error] {
-  copy_files(root, ["published-inputs.xsh"])
+  copy_files(root, ["published-inputs.xsh", "setup_inputs.xsh", "cancellable.xsh"])
   copy_seed(root)
   let kernel = root / "origin-kernel"
   let xsh = root / "origin-xsh"
