@@ -26,7 +26,8 @@ pure without_bit(mode: Int, bit: Int) -> Int {
   if has_bit(mode, bit) { mode - bit } else { mode }
 }
 
-pure read_only(mode: Int) -> Int {
+## The permission bits with every write bit cleared, as `chmod a-w` leaves them.
+export pure read_only(mode: Int) -> Int {
   without_bit(without_bit(mode, 0o200), 0o020) |> without_bit(_, 0o002)
 }
 

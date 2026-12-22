@@ -334,7 +334,7 @@ first.
 
 ### Full native qualification fixture
 
-`infra/asterinas/build-native-fixture.sh` creates a separate 8 GiB ext2 image
+`infra/asterinas/build-native-fixture.xsh` creates a separate 8 GiB ext2 image
 from an immutable `Dockerfile.test` image, a clean XSH checkout and matching
 verification products. The same interpreter is available at `/usr/bin/xsh` and
 at the core scripts' shebang path, `/bin/xsh`. The fixture preserves Bash, Perl, the compiler and
@@ -347,12 +347,15 @@ proof.
 Prepare the verification products in the pinned Linux container, then run:
 
 ```bash
-bash infra/asterinas/build-native-fixture.sh \
+.out/host/x86_64/xsh infra/asterinas/build-native-fixture.xsh -- \
   /absolute/path/to/xsh \
   /absolute/path/to/xsh/target/linux-test/x86_64-unknown-linux-musl/verification \
   "$(docker image inspect --format '{{.Id}}' xsh-test)" \
   "$PWD/.work/tmp/native-fixture"
 ```
+
+TERM and INT remove the builder container and exit 143 and 130. An interrupted
+or failed build leaves its hidden staging directory beside the output.
 
 The output must not already exist. `fixture.json` identifies the image, XSH
 commit, product hashes, init script and root-image hash. Keep the base image
@@ -846,10 +849,9 @@ copy, and requires the guest's witness start and finish markers. A kernel panic,
 heap allocation error, or nonzero witness exit fails the run.
 
 Run the kernel unit tests of one pinned-source crate with
-`bash infra/asterinas/run-ktest.sh ostd`,
-`bash infra/asterinas/run-ktest.sh osdk/deps/frame-allocator` or
-`bash infra/asterinas/run-ktest.sh kernel/core` (the kernel crate itself). The
-runner boots the OSDK test kernel in QEMU with KVM and two CPUs, and fails
+`.out/host/x86_64/xsh infra/asterinas/run-ktest.xsh -- CRATE`, where `CRATE` is
+`ostd`, `osdk/deps/frame-allocator` or `kernel/core` (the kernel crate itself).
+The runner boots the OSDK test kernel in QEMU with KVM and two CPUs, and fails
 unless every test passes. It needs a prior `make asterinas-build` for the OSDK
 install. The kernel crate links `aster-cmdline`, which leaves the serial console
 off unless the command line has `earlycon`, so the workspace `OSDK.toml` passes
