@@ -353,6 +353,7 @@ test test_run_guest_case_validates_arguments_and_inputs [fs, process, env, error
 }
 
 test test_run_guest_case_accepts_a_complete_proof_and_reports_filtered_summary [fs, process, env, error] { |ctx|
+  test.skip("needs bash") when process.which("bash") is Err(_)
   let root = runner_root(ctx)?
   let case_dir = fp"{root}/case"
   let result = fp"{root}/result"
@@ -394,6 +395,7 @@ test test_run_guest_case_accepts_a_complete_proof_and_reports_filtered_summary [
 }
 
 test test_run_guest_case_rejects_incomplete_guest_runs [fs, process, env, error] { |ctx|
+  test.skip("needs bash") when process.which("bash") is Err(_)
   let root = runner_root(ctx)?
   let script = fp"{root}/{INFRA}/run-guest-case.xsh"
   let case_dir = fp"{root}/case"
@@ -411,6 +413,7 @@ test test_run_guest_case_rejects_incomplete_guest_runs [fs, process, env, error]
 }
 
 test test_run_guest_case_accepts_the_linux_backend [fs, process, env, error] { |ctx|
+  test.skip("needs bash") when process.which("bash") is Err(_)
   let root = runner_root(ctx)?
   let result = fp"{root}/result-linux"
   let ran = run_script(ctx, root, fp"{root}/{INFRA}/run-guest-case.xsh", ["linux", f"{root}/case", "smoke", f"{result}"], {FAKE_VM_MODE: "success"})?
@@ -422,6 +425,7 @@ test test_run_guest_case_accepts_the_linux_backend [fs, process, env, error] { |
 }
 
 test test_run_guest_case_tap_container_is_named_and_removed_on_term [fs, process, env, time, error] { |ctx|
+  test.skip("needs bash") when process.which("bash") is Err(_)
   let root = runner_root(ctx)?
   let state = fp"{root}/docker-state"
   state.mkdir()?
@@ -457,6 +461,7 @@ test test_run_guest_case_tap_container_is_named_and_removed_on_term [fs, process
 }
 
 test test_run_guest_case_stops_its_vm_on_term_and_int [fs, process, env, time, error] { |ctx|
+  test.skip("needs bash") when process.which("bash") is Err(_)
   let root = runner_root(ctx)?
   let script = fp"{root}/{INFRA}/run-guest-case.xsh"
   for signal in ["TERM", "INT"] {
@@ -559,6 +564,7 @@ test test_resources_validates_arguments_and_host_commands [fs, process, env, err
 }
 
 test test_resources_records_sizes_memory_cpu_and_the_deferred_gate [fs, process, env, error] { |ctx|
+  test.skip("needs getconf") when process.which("getconf") is Err(_)
   let root = resources_root(ctx)?
   let script = fp"{root}/{INFRA}/resources.xsh"
   let quiet = run_script(ctx, root, script, ["asterinas", "boot"], resources_env(root, {})?)?
@@ -583,6 +589,7 @@ test test_resources_records_sizes_memory_cpu_and_the_deferred_gate [fs, process,
 }
 
 test test_resources_stops_its_sampler_and_vmm_on_term_and_int [fs, process, env, time, error] { |ctx|
+  test.skip("needs getconf") when process.which("getconf") is Err(_)
   let root = resources_root(ctx)?
   let script = fp"{root}/{INFRA}/resources.xsh"
   let base = resources_env(root, {VMM_SLEEP: "10"})?

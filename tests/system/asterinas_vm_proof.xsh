@@ -244,7 +244,7 @@ test test_linux_reference_extracts_kernel_and_packs_ordered_initramfs [fs, proce
 
   let ran = run_script(ctx, root, fp"{root}/{INFRA}/linux-reference.xsh", [f"{package}", f"{work}"], {})?
   assert ran.code == 0, ran.err
-  assert ran.out == "" and ran.err == ""
+  assert ran.out == "" and ran.err == "", f"{ran.out}{ran.err}"
   assert fp"{work}/linux-kernel".read_bytes()? == kernel_bytes
   let initramfs = fp"{work}/linux-initramfs.cpio.gz"
   assert initramfs.exists()? and initramfs.metadata()?.size > 0

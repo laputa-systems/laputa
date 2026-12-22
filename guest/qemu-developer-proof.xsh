@@ -2,7 +2,8 @@
 
 ##! The Developer guest drill. With the host-supplied work disk on /dev/vdb and the pinned XSH revision on the kernel
 ##! command line, it clones XSH with the packaged Git, builds it with the packaged Cargo and LLVM, and runs xsht
-##! from that build. Every tool comes from the installed generation. The host reads the markers from the console.
+##! from that build. Every tool comes from the installed generation. The host reads the markers from the console and stops
+##! the guest at the last one, so the work disk is synced before it is printed.
 
 const WORK = p"/work"
 const RUST_BIN = "/usr/lib/rust-nightly/bin"
@@ -185,8 +186,8 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   }
 
   if filters == "NONE" {
-    say(f"LAPUTA_DEVELOPER_OK build_ms={built.elapsed_ms} build_min_available_kib={built.min_available_kib} test_ms=0")
     fs.sync()?
+    say(f"LAPUTA_DEVELOPER_OK build_ms={built.elapsed_ms} build_min_available_kib={built.min_available_kib} test_ms=0")
     process.kill(1, signal: "TERM")
     return
   }
@@ -208,14 +209,15 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
 
   say(f"LAPUTA_DEVELOPER_TESTS {summary}")
   guard tested.status.ok else { fail f"xsht test did not pass: {summary}" }
-  say(f"LAPUTA_DEVELOPER_OK build_ms={built.elapsed_ms} build_min_available_kib={built.min_available_kib} test_ms={test_ms}")
   fs.sync()?
+  say(f"LAPUTA_DEVELOPER_OK build_ms={built.elapsed_ms} build_min_available_kib={built.min_available_kib} test_ms={test_ms}")
   process.kill(1, signal: "TERM")
 }
 
 match run_drill() {
   Ok(_) => {}
   Err(problem) => {
+    let _ = fs.sync()
     say(f"LAPUTA_DEVELOPER_FAILED {problem.message}")
     process.kill(1, signal: "TERM")
   }

@@ -273,8 +273,9 @@ proc supervise(argv: List[Str]) {
       eprint "snapshot fixture interrupted; child processes stopped"
       io.flush_stderr()
       # XSH records, and does not deliver, a captured signal that a script sends
-      # to itself; `kill` after exec starts from the default action.
-      unix.exec(process.command_argv("kill", ["kill", "-s", interrupted, f"{process.current_pid()?}"]))
+      # to itself, and an installed system's `kill` is an XSH script too. The
+      # shell's own `kill` after exec starts from the default action.
+      unix.exec(process.command_argv("sh", ["sh", "-c", "kill -s \"$1\" $$", "sh", interrupted]))
     }
     exit done.shell_code()?
   }

@@ -202,6 +202,43 @@ test trust_update_killed_mid_transaction_recovers_cleanly [fs, process, env, tim
   }
 }
 
+test trust_update_killed_while_writing_the_seed_generation_recovers [fs, process, env, time, error] { |ctx|
+  let root = stage_system(ctx, "trust-update-seed-cut", "signing-key")?
+  let source = stage_release(ctx, "trust-update-seed-cut-source", "release-b")?
+  let xsh = runner()?
+  let modules = module_root()?
+  let update = [f"{xsh}", "trust.xsh", "--", "update", "--from", f"{source}", "--root", f"{root}"]
+  # Without a cache directory, XSH does not write its program cache, which the limit below could cut instead.
+  let overlay = {XSH_MODULE_PATH: modules, XSH_HOST: xsh, XDG_CACHE_HOME: "/dev/null"}
+  # One 512-byte block less than the seed bundle needs, so the run dies inside its write.
+  let blocks = (trust_store.seed_bundle_path(root).metadata()?.size - 1) / 512
+  let err = test.temp_path(ctx, name: "trust-update-seed-cut.err")
+  let cut = process.run(
+    process.command_argv("sh", ["sh", "-c", f"ulimit -f {blocks}; exec \"$@\"", "sh", @update], modules, overlay,
+      stdout: test.temp_path(ctx, name: "trust-update-seed-cut.out"), stderr: err),
+  )?
+  assert ! cut.ok
+  let paths = trust_store.trust_store_paths(root)
+  let torn = [entry.size for entry in fs.walk(paths.store, hidden: true)? if entry.name == trust_store.TRUST_BUNDLE_NAME]
+  assert torn == [blocks * 512], err.read_text()?
+
+  assert trust_update.trust_update_from_dir(root, source)?.generation == "2"
+  let left = [entry.name for entry in fs.children(paths.staging)?]
+  assert left.is_empty(), left.join(" ")
+}
+
+test trust_generations_are_readable_by_every_user [fs, process, env, time, error] { |ctx|
+  let root = stage_system(ctx, "trust-update-modes", "signing-key")?
+  let source = stage_release(ctx, "trust-update-modes-source", "release-b")?
+  let _ = trust_update.trust_update_from_dir(root, source)?
+  let paths = trust_store.trust_store_paths(root)
+  for generation in ["1", "2"] {
+    let dir = trust_store.trust_store_generation_dir(paths, generation)
+    assert dir.metadata()?.mode % 0o1000 == 0o755, generation
+    assert fp"{dir}/{trust_store.TRUST_BUNDLE_NAME}".metadata()?.mode % 0o1000 == 0o644, generation
+  }
+}
+
 proc store_snapshot(root: Path) -> Result[Str, Error] {
   let entries = collect {
     for entry in fs.walk(fp"{root}/var/lib/laputa/trust", hidden: true)? {

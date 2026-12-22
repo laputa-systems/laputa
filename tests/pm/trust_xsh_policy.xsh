@@ -25,12 +25,17 @@ proc run_client(ctx: TestContext, name: Str, port: Int, root: Str, verify: Str, 
     "--entrypoint", "/xsh", "debian:stable-slim", "/client.xsh", "--",
     f"https://127.0.0.1:{port}/hello", root, verify, expected,
   ]
-  let command = process.command_argv("docker", argv, p".", {PATH: "/usr/bin:/bin"}, stdout: output, stderr: output, timeout: 30s)
+  let command = process.command_argv("docker", argv, stdout: output, stderr: output, timeout: 30s)
   let status = process.run(command)?
   assert status.ok, output.read_text()?
 }
 
 test xsh_enforces_intermediate_policy_across_cross_signed_chains [fs, process, env, time, error] { |ctx|
+  if process.which("docker") is Err(_) {
+    test.skip("the client container needs docker")
+    return
+  }
+
   guard (run.capture --text docker image inspect --format "{{.Id}}" "debian:stable-slim").status.exited_with(0) else {
     test.skip("the client container needs debian:stable-slim; run `docker pull debian:stable-slim`")
     return

@@ -68,8 +68,12 @@ symlink onto `generations/<N>`. Around it:
 
 - Staging writes the verified bytes to an owner-token directory under
   `staging/`, fsyncs every file, then commits by renaming the directory to
-  `generations/<N>`. Committed generations are immutable; a conflicting
-  commit with different bytes fails, a byte-identical one is adopted.
+  `generations/<N>` with mode 0755, because every user reads the system
+  bundle through it. Committed generations are immutable; a conflicting
+  commit with different bytes fails, a byte-identical one is adopted. The
+  package seed generation is staged and renamed the same way, in
+  `staging/seed`; it has no journal, so a first update that was cut short
+  leaves only that directory and the next one replaces it.
 - The journal (`locked → staged → committed → activated → persisted`)
   records each step. Each phase replacement is an atomic rename, so recovery
   observes a complete phase, never a torn write from an interrupted

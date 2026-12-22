@@ -1133,7 +1133,8 @@ test test_prepare_control_inbox_creates_private_then_widens [fs, process, error]
 
   assert info.kind == "dir"
   assert info.mode.bit_and(0o7777) == 0o770
-  assert info.gid == run_dir.metadata()?.gid
+  let expected_gid = if applet.current_euid() == 0 { group.lookup("xinit-admin")?.gid } else { run_dir.metadata()?.gid }
+  assert info.gid == expected_gid
   assert info.uid == applet.current_euid()
 }
 
