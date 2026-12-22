@@ -15,8 +15,9 @@ For fleet-owned work, read the [Fleet Creed](https://github.com/laputa-systems/s
 The [roadmap](docs/roadmap.md) holds all current and future work; its Status is
 the resume point. Read it before planning feature or architecture work.
 [TODO](TODO.md) owns bounded
-follow-ups. Roadmap items are not blanket implementation authority. Real-hardware
-enablement is out of scope, including hardware-related TODO entries.
+follow-ups. Roadmap items are not blanket implementation authority. Do not
+install on real hardware before the Workstation install gate in the roadmap passes;
+preparing drivers, firmware and VM stand-ins is in scope.
 
 ## Commands
 
