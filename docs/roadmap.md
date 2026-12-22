@@ -70,9 +70,9 @@ is the remaining oracles (the owner decides between packaging and the CI image) 
 **SH1 second slice, 2026-12-21: the Developer guest clones and tests Laputa, Buildlib and usr.** The profile adds a
 `make` 4.4.1 package and links the XSH core applets into `/usr/bin`. With installed tools only, the guest builds
 `laputa-mirror` with its own nightly and cargo (no Docker), runs Laputa's `make test-pm` (416 passed), `test-system`
-(460 passed, 5 failed), `test-xinit` (38 passed, 1 failed) and `test-linux` (54 passed), and Buildlib's XSH targets
+(465 passed, 4 failed), `test-xinit` (38 passed, 1 failed) and `test-linux` (54 passed), and Buildlib's XSH targets
 (85 passed, 0 failed). The gaps are `bash`, `unzip` and `python3` (LAP-147), tests that assume a non-root user
-(LAP-148). usr's launcher now runs in the guest on the epsh pinned at the ish#112 merge. The measurements and gap list are in
+(LAP-148). On 2026-12-22 the XSH pin, snapshot and target scripts that `make test-ci` ran with bash became XSH, and the guest runs `make ci-pins`; the remaining `bash` is the Asterinas backend's 17 scripts and the three tests that drive them, to be ported in four slices (LAP-147). usr's launcher now runs in the guest on the epsh pinned at the ish#112 merge. The measurements and gap list are in
 [self-hosting](SELF-HOSTING.md#clone-and-test-laputa-buildlib-and-usr-in-the-developer-guest).
 
 **Owner steering, 2026-12-21 (P1): Firecracker restore density.** Restoring 4, 8, 16 and 32
