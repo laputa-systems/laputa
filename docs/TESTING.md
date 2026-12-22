@@ -333,10 +333,11 @@ POSIX deployment scripts; on Linux it runs Cargo offline in `xsh-test`.
 table under `.out/verify/`; reserve it for an explicit full verification run.
 
 The aarch64 world builds, and its maintained profile and offline clock proofs
-pass under HVF on macOS. The installer now deploys the composed generation and
-needs `resize2fs` from `e2fsprogs`, which is enabled for aarch64 but has not
-been planned or built there, so its aarch64 proof is pending macOS
-qualification. `qemu-maintained` is the aarch64
+pass under HVF on macOS. `make installer-qemu-test ARCH=aarch64` passes there too
+(2026-12-22, M5 Max, QEMU 11.1.4): it installs the composed generation, checks the
+grown root and a 24 GiB grow with the packaged `e2fsck` and `resize2fs`, which macOS
+runs in package-tools, and boots the installed disk to the profile's ready marker.
+`qemu-maintained` is the aarch64
 profile proof target; the Ghostty graph includes x86_64-only Play. On
 2026-11-30 the same host built the aarch64 seed and ran `make build PKGS=musl`;
 the packaged regcomp, GB18030, floatscan and resolver regressions and the
