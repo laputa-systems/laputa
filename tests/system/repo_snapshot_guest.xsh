@@ -397,7 +397,9 @@ proc wait_for_marker(log: Path, marker: Str, attempts: Int) -> Result[Str, Error
   while tries < attempts {
     if log.exists() {
       let text = log.read_text()?
-      return text when marker in text
+      if let start = text.find(marker) {
+        return text when "\n" in text[start..]
+      }
 
       if "LAPUTA_REPO_GUEST FAIL" in text or "LAPUTA_TRUST_GUEST FAIL" in text or "LAPUTA_REPO_ROTATE FAIL" in text {
         assert false, f"guest reported failure before {marker}: {text}"

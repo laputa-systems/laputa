@@ -56,7 +56,7 @@ pure selected_ids(text: Str) -> List[Str] {
 
 proc run_cohort(repo_root: Path, host_xsh: Str, cohort: Str, backend: Str, case_name: Str) [fs, process, env, io, time, error] {
   let self_xsh = f"{repo_root}/infra/asterinas/qualify.xsh"
-  let cohort_runner = f"{repo_root}/infra/asterinas/qualify-cohort.sh"
+  let cohort_runner = f"{repo_root}/infra/asterinas/qualify-cohort.xsh"
   let resources_xsh = f"{repo_root}/infra/asterinas/resources.xsh"
   let published_inputs = f"{repo_root}/infra/asterinas/published-inputs.sh"
   let output = fp"{repo_root}/.out/asterinas-firecracker"
@@ -65,19 +65,19 @@ proc run_cohort(repo_root: Path, host_xsh: Str, cohort: Str, backend: Str, case_
     if case_name == "" {
       let boot_status = cancellable.run_container("", [host_xsh, self_xsh, "--", "baseline", "--backend", backend, "--case", "boot"])?
       exit boot_status unless boot_status == 0
-      let device_status = cancellable.run_container("", ["bash", cohort_runner, "device", backend, ""])?
+      let device_status = cancellable.run_container("", [host_xsh, cohort_runner, "--", "device", backend, ""])?
       exit device_status unless device_status == 0
     } else if case_name == "boot" {
       let boot_status = cancellable.run_container("", [host_xsh, self_xsh, "--", "baseline", "--backend", backend, "--case", "boot"])?
       exit boot_status unless boot_status == 0
     } else {
-      let device_status = cancellable.run_container("", ["bash", cohort_runner, "device", backend, case_name])?
+      let device_status = cancellable.run_container("", [host_xsh, cohort_runner, "--", "device", backend, case_name])?
       exit device_status unless device_status == 0
     }
     exit 0
   }
   if cohort == "clock-abi" or cohort == "clock" or cohort == "network-state" or cohort == "network" or cohort == "storage" {
-    let status = cancellable.run_container("", ["bash", cohort_runner, cohort, backend, case_name])?
+    let status = cancellable.run_container("", [host_xsh, cohort_runner, "--", cohort, backend, case_name])?
     exit status
   }
   if cohort == "resources" {
@@ -117,10 +117,10 @@ proc run_cohort(repo_root: Path, host_xsh: Str, cohort: Str, backend: Str, case_
         )?
         yield f"recovery-{round}-boot" when boot_status != 0
 
-        let restart_status = cancellable.run_container("", ["bash", cohort_runner, "network", backend, "restart"])?
+        let restart_status = cancellable.run_container("", [host_xsh, cohort_runner, "--", "network", backend, "restart"])?
         yield f"recovery-{round}-restart" when restart_status != 0
 
-        let carrier_status = cancellable.run_container("", ["bash", cohort_runner, "network", backend, "carrier"])?
+        let carrier_status = cancellable.run_container("", [host_xsh, cohort_runner, "--", "network", backend, "carrier"])?
         yield f"recovery-{round}-carrier" when carrier_status != 0
       }
     }

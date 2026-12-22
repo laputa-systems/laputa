@@ -643,9 +643,15 @@ proc main() [fs, process, env, io, time, error] {
 }
 
 main()""")
-  write_script(fp"{root}/{INFRA}/qualify-cohort.sh", r"""#!/bin/sh
-printf 'cohort %s %s %s extra=%s\n' "$1" "$2" "$3" "${ASTERINAS_EXTRA_PACKAGES-}"
-exit "${FAKE_COHORT_EXIT:-0}"
+  write_script(fp"{root}/{INFRA}/qualify-cohort.xsh", r"""proc main() [env, io, error] {
+  let extra = env.get_or("ASTERINAS_EXTRA_PACKAGES", "")?
+  let third = if args.len() > 2 { args[2] } else { "" }
+  print f"cohort {args[0]} {args[1]} {third} extra={extra}"
+  let code = (env.get_or("FAKE_COHORT_EXIT", "0")?).parse_int() ?? 0
+  exit code
+}
+
+main()
 """)
   write_script(fp"{root}/{INFRA}/published-inputs.sh", r"""#!/bin/sh
 printf 'published-inputs extra=%s\n' "${ASTERINAS_EXTRA_PACKAGES-}"
