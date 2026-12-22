@@ -23,7 +23,7 @@ proc verify_connection(ctx: TestContext, root: Path, chain: Str, key: Str, trust
     "--mount", f"type=bind,src={work},dst=/work",
     "--entrypoint", "/xsh", "debian:stable-slim", "/fixtures/tailscale-policy-client.xsh", "--", f"{server.port}", trust, expected,
   ]
-  let result = process.run(process.command_argv("docker", argv, p".", {PATH: "/usr/bin:/bin"}, stdout: out, stderr: out, timeout: 30s))?
+  let result = process.run(process.command_argv("docker", argv, stdout: out, stderr: out, timeout: 30s))?
   assert result.ok, out.read_text()?
 }
 
