@@ -1,5 +1,6 @@
 ##! The XSH Asterinas viability driver: bundle identity and JSON bytes, options, host checks, inputs, seeds, packages, initramfs reuse, immutable bundles, guest modes and signals.
 use infra.asterinas.viability_bundle
+use tests.system.fixtures.kvm_host
 
 const INFRA = "infra/asterinas"
 const FIXTURES = "tests/system/fixtures/asterinas_viability"
@@ -327,6 +328,7 @@ test test_viability_packages_initramfs_and_immutable_bundle_failures [fs, proces
 }
 
 test test_viability_runs_guest_proofs_and_reports_failures [fs, process, env, error] { |ctx|
+  test.skip("needs a writable /dev/kvm") unless kvm_host.kvm_usable()?
   let root = test.temp_dir(ctx, name: "viability-test-mode")?
   let fx = fixture(root)?
   let passed = run_viability(ctx, fx, ["test"], {FAKE_VM_STDOUT: "LAPUTA_ASTERINAS_TEST_OK", FAKE_VM_STDERR: ""})?
@@ -394,6 +396,7 @@ proc pty_run(ctx: TestContext, fx: Fixture, args: List[Str], extra: Map[Str, Str
 }
 
 test test_viability_shell_mode_attaches_the_console_and_stops_signals [fs, process, env, time, error] { |ctx|
+  test.skip("needs a writable /dev/kvm") unless kvm_host.kvm_usable()?
   let root = test.temp_dir(ctx, name: "viability-shell")?
   let fx = fixture(root)?
   let non_tty = run_viability(ctx, fx, ["boot"], {})?
@@ -421,6 +424,7 @@ test test_viability_shell_mode_attaches_the_console_and_stops_signals [fs, proce
 }
 
 test test_viability_stops_firecracker_on_sigterm_with_term_then_kill_and_reaps [fs, process, env, time, error] { |ctx|
+  test.skip("needs a writable /dev/kvm") unless kvm_host.kvm_usable()?
   let root = test.temp_dir(ctx, name: "viability-shell-term")?
   let fx = fixture(root)?
   let repo_root = fs.cwd()?
@@ -459,7 +463,7 @@ test test_viability_stops_firecracker_on_sigterm_with_term_then_kill_and_reaps [
   assert !fp"/proc/{firecracker_pid}".exists()?, "the shell driver left Firecracker running"
 }
 
-test test_viability_build_stops_on_sigterm_and_restores_the_seed_on_failure [fs, process, env, time, error] { |ctx|
+test test_viability_build_stops_on_sigterm [fs, process, env, time, error] { |ctx|
   let root = test.temp_dir(ctx, name: "viability-build-term")?
   let fx = fixture(root)?
   let marker = fp"{fx.root}/build.ready"
@@ -479,6 +483,10 @@ test test_viability_build_stops_on_sigterm_and_restores_the_seed_on_failure [fs,
   assert done != null, "the build did not stop on TERM"
   assert done.status.shell_code()? == 143
   assert !(fx.repo / ".out/asterinas-firecracker/generation.path").exists()?
+}
+
+test test_viability_restores_the_seed_when_the_test_seed_fails [fs, process, env, error] { |ctx|
+  test.skip("needs a writable /dev/kvm") unless kvm_host.kvm_usable()?
   let restore_root = test.temp_dir(ctx, name: "viability-restore")?
   let restore_fx = fixture(restore_root)?
   let failed = run_viability(ctx, restore_fx, ["test"], {

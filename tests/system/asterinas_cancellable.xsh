@@ -1,6 +1,7 @@
 ##! The XSH ports of the Asterinas cpu-budget and run-cancellable libraries and of run-ktest and build-native-fixture: the docker argument rewrite, the cancellation exit statuses, and the two command lines against a fake docker.
 use infra.asterinas.cpu_budget
 use infra.asterinas.ktest
+use tests.system.fixtures.kvm_host
 
 const RUNNER = p"tests/system/fixtures/cancellable-runner.xsh"
 const INFRA = "infra/asterinas"
@@ -306,13 +307,8 @@ test test_run_ktest_refuses_a_missing_crate_and_extra_arguments [fs, process, en
   assert extra.code == 2
 }
 
-proc kvm_usable() [process, fs, error] -> Result[Bool, Error] {
-  let writable = run.status test -w /dev/kvm > /dev/null 2> /dev/null
-  (p"/dev/kvm".kind()? ?? "") == "char" and writable.ok
-}
-
 test test_run_ktest_runs_the_newest_osdk_in_docker_and_reports_the_result [fs, process, env, error] { |ctx|
-  test.skip("needs a writable /dev/kvm") unless kvm_usable()?
+  test.skip("needs a writable /dev/kvm") unless kvm_host.kvm_usable()?
   let root = ktest_root(ctx)?
   fp"{root}/output".write("\x1b[32mtest a ... ok\x1b[0m\r\nnoise\r\ntest result: ok. 2 passed; 0 failed\r\n")?
   fake_docker(root, f"cat {root}/output")?
