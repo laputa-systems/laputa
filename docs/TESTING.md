@@ -137,7 +137,7 @@ archive matches the release's published `firecracker-v1.19.0-x86_64.tgz.sha256.t
 binary's SHA-256 (`2f356bb4…`) matches the `SHA256SUMS` inside that archive and the pin in Buildlib's
 `benchmarks/vm-backends`, so the two repositories run one binary. v1.17.0 was the previous pin. On v1.19.0,
 `make test-firecracker` and `make test-firecracker-restore` pass (the nine-guest proof restored takes 2.1 s) and
-`bash tests/system/asterinas_host.sh` passes. The Asterinas path was checked as a pair: the immutable bundle
+`make test-system` passes. The Asterinas path was checked as a pair: the immutable bundle
 built on 2026-11-30 (Asterinas `f6e22684`, kernel SHA-256 `65b4f821…`) booted under both binaries,
 5 rounds each in alternating order through `infra/asterinas/run-test-vm.xsh`; every round printed every
 `check-guest-output.xsh` marker and powered off with status 0, in 10.4 to 11.2 s on v1.19.0 and 10.6 to 11.3 s
@@ -217,7 +217,7 @@ root image, once per binary.
 `make asterinas-fetch` and `make asterinas-build` ran in a 12 GiB `bench` leaf at the current `inputs.lock`
 (Asterinas `2c23992d`, XSH `50bcdcc5`, dev image `0.19.0-20261119`, Firecracker v1.19.0) and built bundle
 `a76b26a0…` with kernel SHA-256 `37326815…`. The build needed no Asterinas source change. On that bundle,
-`bash tests/system/asterinas_host.sh`, `make asterinas-test` (every `check-guest-output.xsh` marker, power-off
+`make test-system`, `make asterinas-test` (every `check-guest-output.xsh` marker, power-off
 status 0), `make test-firecracker` and `make test-firecracker-restore` pass. Five more boots through
 `infra/asterinas/run-test-vm.xsh` each printed every marker and powered off with status 0 in 10, 11, 10, 10 and 10 s
 (load1 2.3 to 4.1, `MemAvailable` never under 45 GiB), the same range as the previous bundle's 10.4 to 11.2 s.

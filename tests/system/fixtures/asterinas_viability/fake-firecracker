@@ -1,0 +1,32 @@
+#!/bin/sh
+set -eu
+if [ -n "${FAKE_FIRECRACKER_PID:-}" ]; then printf '%s\n' "$$" > "$FAKE_FIRECRACKER_PID"; fi
+case "${FAKE_VM_MODE:-shell-ready}" in
+  shell-ready)
+    if [ -n "${FAKE_SHELL_MARKER:-}" ]; then printf 'ready\n' > "$FAKE_SHELL_MARKER"; fi
+    printf 'LAPUTA_ASTERINAS_SHELL_READY\nguest prompt\n'
+    sleep "${FAKE_SHELL_EXIT_DELAY:-0.2}"
+    printf 'LAPUTA_ASTERINAS_SHELL_EXIT\n'
+    exit 0
+    ;;
+  shell-input)
+    printf 'LAPUTA_ASTERINAS_SHELL_READY\n'
+    read -r line
+    printf 'guest read: %s\nLAPUTA_ASTERINAS_SHELL_EXIT\n' "$line"
+    exit 0
+    ;;
+  shell-failed)
+    printf 'LAPUTA_ASTERINAS_TEST_FAILED shell fixture\n'
+    exec sleep 30
+    ;;
+  shell-early)
+    exit 3
+    ;;
+  shell-stubborn)
+    trap '' TERM
+    if [ -n "${FAKE_SHELL_MARKER:-}" ]; then printf 'ready\n' > "$FAKE_SHELL_MARKER"; fi
+    printf 'LAPUTA_ASTERINAS_SHELL_READY\n'
+    while true; do sleep 1; done
+    ;;
+  *) exit 2 ;;
+esac

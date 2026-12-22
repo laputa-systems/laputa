@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+if [ -n "${FAKE_DOCKER_LOG:-}" ]; then
+  printf 'docker' >> "$FAKE_DOCKER_LOG"
+  for a in "$@"; do printf ' [%s]' "$a" >> "$FAKE_DOCKER_LOG"; done
+  printf '\n' >> "$FAKE_DOCKER_LOG"
+fi
+if [ "${1:-}" = info ]; then
+  if [ "${FAKE_DOCKER_INFO_FAIL:-0}" != 0 ]; then exit 1; fi
+  exit 0
+fi
+if [ "${1:-}" = image ] && [ "${2:-}" = inspect ]; then
+  if [ "${FAKE_DOCKER_INSPECT_FAIL:-0}" != 0 ]; then exit 1; fi
+  printf '%s\n' "$FAKE_DEV_IMAGE_ID"
+  exit 0
+fi
+exit 2

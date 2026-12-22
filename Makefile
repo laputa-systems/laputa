@@ -219,9 +219,6 @@ bench-firecracker-persistent: need-xsh firecracker-fetch
 test-system: need-xsh
 	$(HOST_XSH_ENV) $(XSHT) test tests/system
 	$(HOST_XSH_ENV) $(XSHT) test tests/integration
-	$(HOST_XSH_ENV) bash tests/system/asterinas_host.sh
-	$(HOST_XSH_ENV) bash tests/system/asterinas_runners.sh
-	$(HOST_XSH_ENV) bash tests/system/asterinas_cpu_budget.sh
 
 test-xinit: need-xsh
 	umask 022 && $(HOST_XSH_ENV) $(XSHT) test --fail-fast xinit/tests
@@ -477,28 +474,28 @@ asterinas-fetch: host-xsh
 	$(HOST_XSH_ENV) $(XSH) infra/asterinas/fetch.xsh
 
 # Build a PM runtime generation, ext2 root, initramfs, and immutable VM bundle.
-asterinas-build:
-	bash infra/asterinas/viability.sh build
+asterinas-build: host-xsh
+	$(HOST_XSH_ENV) $(XSH) infra/asterinas/viability.xsh -- build
 
 # Boot the Laputa bundle under Asterinas in Firecracker and run guest checks.
-asterinas-test:
-	bash infra/asterinas/viability.sh test
+asterinas-test: host-xsh
+	$(HOST_XSH_ENV) $(XSH) infra/asterinas/viability.xsh -- test
 
 # Boot the interactive Laputa xshi profile in Firecracker.
-asterinas-boot:
-	bash infra/asterinas/viability.sh boot
+asterinas-boot: host-xsh
+	$(HOST_XSH_ENV) $(XSH) infra/asterinas/viability.xsh -- boot
 
 # Remove all checkout build outputs and fetched caches for a cold rebuild.
 asterinas-clean: host-xsh
 	$(HOST_XSH_ENV) $(XSH) infra/asterinas/clean.xsh
 
 # Legacy alias for asterinas-test.
-asterinas-viability:
-	bash infra/asterinas/viability.sh test
+asterinas-viability: host-xsh
+	$(HOST_XSH_ENV) $(XSH) infra/asterinas/viability.xsh -- test
 
 # Legacy alias for asterinas-boot.
-asterinas-shell:
-	bash infra/asterinas/viability.sh boot
+asterinas-shell: host-xsh
+	$(HOST_XSH_ENV) $(XSH) infra/asterinas/viability.xsh -- boot
 
 # Host-native PM suite on Linux against the checked-out debug XSH.
 test-pm-native: xsh-native

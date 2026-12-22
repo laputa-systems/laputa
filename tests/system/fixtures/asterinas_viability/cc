@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+if [ "${1:-}" = "--version" ]; then
+  if [ "${FAKE_CC_VERSION_FAIL:-0}" != 0 ]; then exit "$FAKE_CC_VERSION_FAIL"; fi
+  printf '%s\n' "${FAKE_CC_VERSION:-cc (fixture) 15.2.0}"
+  printf 'second line\n'
+  exit 0
+fi
+if [ "${FAKE_CC_COMPILE_FAIL:-0}" != 0 ]; then
+  printf 'cc fixture failed\n' >&2
+  exit "$FAKE_CC_COMPILE_FAIL"
+fi
+out=""
+source=""
+n=$#
+i=1
+while [ "$i" -le "$n" ]; do
+  eval "a=\${$i}"
+  if [ "$a" = -o ]; then
+    i=$((i + 1)); eval "out=\${$i}"
+  else
+    case "$a" in
+      -*) ;;
+      *) source="$a" ;;
+    esac
+  fi
+  i=$((i + 1))
+done
+[ -n "$out" ] && [ -n "$source" ] || exit 2
+{
+  printf 'init-binary %s ' "${FAKE_CC_VERSION:-cc (fixture) 15.2.0}"
+  cat "$source"
+  printf ' %s\n' "${FAKE_CC_SALT:-one}"
+} > "$out"
+chmod 755 "$out"

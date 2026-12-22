@@ -1,0 +1,117 @@
+#!/bin/sh
+set -eu
+script="$1"; shift || true
+if [ -n "${FAKE_TOOL_LOG:-}" ]; then
+  printf 'host-xsh %s' "$(basename "$script")" >> "$FAKE_TOOL_LOG"
+  for a in "$@"; do printf ' [%s]' "$a" >> "$FAKE_TOOL_LOG"; done
+  printf ' XSH_BIN_DIR=%s XSH_HOST=%s XSH_MODULE_PATH=%s XSH_ROOT=%s\n' "${XSH_BIN_DIR-<unset>}" "${XSH_HOST-<unset>}" "${XSH_MODULE_PATH-<unset>}" "${XSH_ROOT-<unset>}" >> "$FAKE_TOOL_LOG"
+fi
+case "$(basename "$script")" in
+  prepare-xsh.xsh)
+    case "${FAKE_PREPARE_MODE:-ok}" in
+      invalid) printf 'one-line\n' ;;
+      fail) printf 'prepare fixture failed\n' >&2; exit 7 ;;
+      *) printf '%s\n%s\n' "$FAKE_ROOT/xsh-snapshot" "$FAKE_PREP_HASH" ;;
+    esac
+    ;;
+  stage-xsh-test.xsh)
+    [ "${1:-}" = "--" ] && shift
+    requested="$2"; output_dir="$3"
+    case "${FAKE_STAGE_MODE:-ok}" in
+      fail) printf 'stage fixture failed\n' >&2; exit 6 ;;
+      invalid-output) printf 'one\ntwo\n' ;;
+      bad-provenance) printf '%s\n%s\n%s\n' "$output_dir/other-overlay" "$requested" "$FAKE_STAGE_SHA" ;;
+      bad-sha) printf '%s\n%s\n%s\n' "$output_dir/xsh-test-overlay" "$requested" "nothex" ;;
+      *)
+        mkdir -p "$output_dir/xsh-test-overlay"
+        printf '%s\n' "$requested" > "$output_dir/xsh-test.selection"
+        printf '%s\n%s\n%s\n' "$output_dir/xsh-test-overlay" "$requested" "$FAKE_STAGE_SHA"
+        ;;
+    esac
+    ;;
+  setup.xsh)
+    [ "${1:-}" = "--" ] && shift
+    [ "${1:-}" = "build" ] || exit 2
+    root="$(cd "$(dirname "$script")/../.." && pwd -P)"
+    out="$root/.out/asterinas-firecracker"
+    mkdir -p "$out"
+    {
+      printf 'Asterinas commit: %s\n' "${FAKE_AST_COMMIT:-$(sed -n 's/^ASTERINAS_COMMIT=//p' "$root/infra/asterinas/inputs.lock")}"
+      printf 'Asterinas source snapshot SHA-256: %s\n' "${FAKE_SETUP_SNAPSHOT:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
+      printf 'Asterinas source state: %s\n' "${FAKE_SETUP_STATE:-clean}"
+      [ "${FAKE_SETUP_DROP_FIELD:-}" = "Rust toolchain channel" ] || printf 'Rust toolchain channel: %s\n' "${FAKE_SETUP_CHANNEL:-nightly-2026-09-01}"
+      printf 'Asterinas dev image: 0.19.0 (sha256:fixture)\n'
+      [ "${FAKE_SETUP_DROP_FIELD:-}" = "Kernel build config" ] || printf 'Kernel build config: %s\n' "${FAKE_SETUP_KERNEL_CONFIG:-target=x86_64 boot=vmm-direct feature=pvh_boot profile=dev source_mount=/src/asterinas kache_path_normalize=0}"
+      [ "${FAKE_SETUP_DROP_FIELD:-}" = "Cargo" ] || printf 'Cargo: %s\n' "${FAKE_SETUP_CARGO:-cargo 1.90.0-fixture}"
+      [ "${FAKE_SETUP_DROP_FIELD:-}" = "Rustc" ] || printf 'Rustc: %s\n' "${FAKE_SETUP_RUSTC:-rustc 1.90.0-fixture}"
+      [ "${FAKE_SETUP_DROP_FIELD:-}" = "GCC" ] || printf 'GCC: %s\n' "${FAKE_SETUP_GCC:-gcc 15.2.0-fixture}"
+      printf 'Firecracker: %s\n' "${FAKE_FC_VERSION:-v1.19.0}"
+      printf 'Kernel SHA-256: fixture\n'
+    } > "$out/setup.txt"
+    printf 'kernel-%s\n' "${FAKE_KERNEL_SALT:-one}" > "$out/asterinas.elf"
+    printf '%s\n' "${FAKE_FC_VERSION:-v1.19.0}" > "$out/firecracker.version"
+    if [ "${FAKE_SETUP_FAIL:-0}" != 0 ]; then
+      printf 'setup fixture failed\n' >&2
+      exit "$FAKE_SETUP_FAIL"
+    fi
+    printf 'Asterinas PVH kernel for %s is ready.\n' "${FAKE_AST_COMMIT:-fixture}"
+    ;;
+  compose-image.xsh)
+    [ "${1:-}" = "--" ] && shift
+    root="$(cd "$(dirname "$script")/../.." && pwd -P)"
+    out="$root/.out/asterinas-firecracker"
+    mkdir -p "$out/generations/$FAKE_GEN/var/lib/laputa"
+    printf '%s\n' "$FAKE_GEN" > "$out/generation.path"
+    printf '{"profile":"fixture","generation":"%s"}\n' "$FAKE_GEN" > "$out/generations/$FAKE_GEN/var/lib/laputa/generation.json"
+    printf 'pkg-tools-%s\n' "${FAKE_PKG_IMAGE:-fixture}" > "$out/package-tools-image"
+    printf 'root-image-%s\n' "${FAKE_ROOT_SALT:-one}" > "$out/laputa-root.ext2"
+    if [ "${FAKE_COMPOSE_FAIL:-0}" != 0 ]; then
+      printf 'compose fixture failed\n' >&2
+      exit "$FAKE_COMPOSE_FAIL"
+    fi
+    ;;
+  fetch-plan-sources.xsh)
+    exit "${FAKE_FETCH_PLAN_EXIT:-0}"
+    ;;
+  pack-initramfs.xsh)
+    [ "${1:-}" = "--" ] && shift
+    root_dir="$1"; output="$2"; image="$3"
+    if [ "${FAKE_PACK_FAIL:-0}" != 0 ]; then
+      printf 'pack fixture failed\n' >&2
+      exit "$FAKE_PACK_FAIL"
+    fi
+    {
+      printf 'initramfs '
+      cat "$root_dir/init"
+      printf ' %s %s\n' "$image" "${FAKE_INITRAMFS_SALT:-one}"
+    } > "$output"
+    printf 'Initramfs SHA-256: fixture\n'
+    ;;
+  inject-guest-file.xsh)
+    if [ "${FAKE_INJECT_FAIL:-0}" != 0 ]; then
+      printf 'inject-guest-file: fixture failure\n' >&2
+      exit "$FAKE_INJECT_FAIL"
+    fi
+    ;;
+  run-test-vm.xsh)
+    [ "${1:-}" = "--" ] && shift
+    console="$3"; firecracker_log="$4"
+    printf '%s\n' "${FAKE_VM_STDOUT:-}" > "$console"
+    printf '%s\n' "${FAKE_VM_STDERR:-}" > "$firecracker_log"
+    if [ "${FAKE_VM_EXIT:-0}" != 0 ]; then
+      printf 'asterinas-test: fixture guest failure\n' >&2
+      exit "$FAKE_VM_EXIT"
+    fi
+    ;;
+  check-guest-output.xsh)
+    if [ "${FAKE_CHECK_FAIL:-0}" != 0 ]; then
+      printf 'guest proof is missing: fixture\n' >&2
+      exit 1
+    fi
+    printf 'Guest serial log contains every required Asterinas proof marker.\n'
+    ;;
+  pm.xsh)
+    exit "${FAKE_PM_FETCH_EXIT:-0}"
+    ;;
+  *) printf 'unknown host-xsh fixture script: %s\n' "$script" >&2; exit 9 ;;
+esac

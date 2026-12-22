@@ -106,17 +106,7 @@ proc fail_setup(message: Str, output_dir: Path) [fs, io, error] {
   exit 1
 }
 
-proc file_contains(path: Path, needle: Str) [fs] -> Result[Bool, Error] {
-  if let Ok(data) = path.read_bytes() { needle in data.decode_lossy() } else { false }
-}
-
-proc write_temp(path: Path, text: Str) [fs, error] {
-  let temporary = fp"{path}.tmp"
-  temporary.write(text)
-  temporary.rename(to: path, overwrite: true)
-}
-
-pure docker_base(
+proc docker_base(
   interactive: Bool = false,
   pull_never: Bool = false,
   network_none: Bool = true,
@@ -453,7 +443,7 @@ proc prepare_cargo_inputs(ctx: Setup, pins: Pins, dev: DevImage) [fs, process, e
     must_docker(osdk_fetch, ctx.cpus)
     let sysroot_fetch = base + ["--manifest-path", dev.sysroot_manifest]
     must_docker(sysroot_fetch, ctx.cpus)
-    write_temp(cargo_lock_stamp, f"{cargo_lock_hash}\n")
+    setup_inputs.write_temp(cargo_lock_stamp, f"{cargo_lock_hash}\n")
   } else if setup_inputs.read_or_empty(cargo_lock_stamp)? != cargo_lock_hash {
     fail_setup("Asterinas Cargo inputs are not fetched for this lockfile; run make asterinas-fetch", ctx.output_dir)
   }
@@ -535,8 +525,8 @@ proc prepare_smoke_initramfs(ctx: Setup, dev: DevImage) [fs, process, env, io, t
       fail_setup("smoke init must be statically linked", ctx.output_dir)
     }
     compiled_init_hash = setup_inputs.file_sha256(ctx.initramfs_root / "init")?
-    write_temp(compiled_init_key_file, f"{initramfs_key}\n")
-    write_temp(compiled_init_hash_file, f"{compiled_init_hash}\n")
+    setup_inputs.write_temp(compiled_init_key_file, f"{initramfs_key}\n")
+    setup_inputs.write_temp(compiled_init_hash_file, f"{compiled_init_hash}\n")
   }
 
   let init_binary_hash = compiled_init_hash
@@ -604,8 +594,8 @@ proc prepare_smoke_initramfs(ctx: Setup, dev: DevImage) [fs, process, env, io, t
     exit test_code unless test_code == 0
     initramfs_tmp.rename(to: initramfs, overwrite: true)?
     initramfs_hash = setup_inputs.file_sha256(initramfs)?
-    write_temp(initramfs_key_file, f"{initramfs_archive_key}\n")
-    write_temp(initramfs_hash_file, f"{initramfs_hash}\n")
+    setup_inputs.write_temp(initramfs_key_file, f"{initramfs_archive_key}\n")
+    setup_inputs.write_temp(initramfs_hash_file, f"{initramfs_hash}\n")
   } else {
     initramfs_hash = cached_initramfs_hash
     print "Asterinas smoke initramfs is unchanged."
@@ -792,8 +782,8 @@ proc build_kernel(
     kernel_tmp.chmod(0o644)?
     kernel_tmp.rename(to: kernel_output, overwrite: true)?
     let kernel_hash = setup_inputs.file_sha256(kernel_output)?
-    write_temp(kernel_key_file, f"{kernel_key}\n")
-    write_temp(kernel_sha_file, f"{kernel_hash}\n")
+    setup_inputs.write_temp(kernel_key_file, f"{kernel_key}\n")
+    setup_inputs.write_temp(kernel_sha_file, f"{kernel_hash}\n")
   }
 
   let cached_header = capture_argv(
@@ -869,7 +859,7 @@ proc smoke_boot(
   var exited: Int? = null
   for _ in range(225) {
     cancellable.checkpoint()
-    if file_contains(ctx.console_log, "ASTERINAS_PVH_BOOT_OK")? {
+    if setup_inputs.file_contains(ctx.console_log, "ASTERINAS_PVH_BOOT_OK")? {
       booted = true
       break
     }

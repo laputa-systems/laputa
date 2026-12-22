@@ -78,10 +78,12 @@ cli main(xsh_checkout: Path, xsh_products: Path, test_image: Str, output_dir: Pa
   fp"{stage}/image.env".write([f"{line}\n" for line in image_env[0].Config.Env].join(""))?
   export_image(test_image, fp"{stage}/image.tar")?
 
-  fp"{repo_root}/infra/asterinas/native-fixture-root.sh".copy(to: fp"{stage}/build-root.sh")?
+  fp"{repo_root}/infra/asterinas/native-fixture-root.xsh".copy(to: fp"{stage}/build-root.xsh")?
   let builder = f"laputa-native-fixture-build-{process.current_pid()?}"
-  let uid = capture_text(["id", "-u"])?.trim()
-  let gid = capture_text(["id", "-g"])?.trim()
+  let identity = unix.id()?
+  let uid = f"{identity.uid}"
+  let gid = f"{identity.gid}"
+  let self_xsh = applet.current_exe()?.resolve()?
   let status = cancellable.run_container(builder, [
     "docker", "run", "--name", builder, "--rm", "--init", "--network", "none", "--cpus=2", "--memory=4g", "--memory-swap=4g",
     "--env", f"HOST_UID={uid}", "--env", f"HOST_GID={gid}",
@@ -90,7 +92,8 @@ cli main(xsh_checkout: Path, xsh_products: Path, test_image: Str, output_dir: Pa
     "--mount", f"type=bind,src={products},dst=/inputs/products,readonly",
     "--mount", f"type=bind,src={source}/dev/musl-linker.sh,dst=/inputs/linker,readonly",
     "--mount", "type=bind,src=/usr/local/bin/mold,dst=/inputs/mold,readonly",
-    "--entrypoint", "/bin/bash", test_image, "/stage/build-root.sh",
+    "--mount", f"type=bind,src={self_xsh},dst=/inputs/xsh,readonly",
+    "--entrypoint", "/inputs/xsh", test_image, "/stage/build-root.xsh",
   ])?
   exit status unless status == 0
   let root = fp"{stage}/root.ext2"

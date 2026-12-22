@@ -446,6 +446,18 @@ test test_run_test_vm_checks_markers_polls_tails_and_contracts [fs, process, env
   let native_maintained = run_vm(ctx, root, "native-maintained", "core/tests/native.xsh::case", "2", "", native_console, {STUB_MODE: "exit0"})?
   assert native_maintained.ran.code == 1
   assert "asterinas-test: Firecracker exited with status 0 before the guest completion marker" in native_maintained.ran.err, native_maintained.ran.err
+  let native_root_console = fp"{root}/native-root.console"
+  write_console(native_root_console, [
+    "XSH_NATIVE_CONTEXT uid=0 gid=0 jobs=1",
+    "XSH_NATIVE_START core/tests/native.xsh::case",
+    "XSH_NATIVE_RESULT pass",
+  ])
+  let native_root = run_vm(ctx, root, "native-root", "core/tests/native.xsh::case", "20", "native-xsh", native_root_console, {STUB_MODE: "exit0"})?
+  assert native_root.ran.code == 1
+  assert "guest did not report the selected XSH test module passing" in native_root.ran.err, native_root.ran.err
+  let native_wrong = run_vm(ctx, root, "native-wrong", "core/tests/native.xsh::case", "20", "native-xsh", ok, {STUB_MODE: "exit0"})?
+  assert native_wrong.ran.code == 1
+  assert "asterinas-test: Firecracker exited with status 0 before the guest completion marker" in native_wrong.ran.err, native_wrong.ran.err
 }
 
 test test_run_test_vm_stops_firecracker_on_term_and_int [fs, process, env, time, error] { |ctx|
@@ -606,6 +618,19 @@ test test_run_witness_accepts_only_complete_passing_runs [fs, process, env, time
   assert reported_failure.code == 1
   assert "run-witness: witness failed on asterinas; see" in reported_failure.err
 
+  let silent_root = witness_root(ctx, "")?
+  let silent_source = fp"{silent_root}/asterinas/test/initramfs/src/regression/fake/witness.c"
+  let silent = run_witness(ctx, silent_root, "asterinas", silent_source, fp"{silent_root}/result-silent", {})?
+  assert silent.code == 1
+  assert "run-witness: witness failed on asterinas; see" in silent.err
+
+  let stall_root = witness_root(ctx, full)?
+  let stall_source = fp"{stall_root}/asterinas/test/initramfs/src/regression/fake/witness.c"
+  let stalled = run_witness(ctx, stall_root, "asterinas", stall_source, fp"{stall_root}/result-stall", {FAKE_STALLS: "1", LAPUTA_POWEROFF_POLLS: "3"})?
+  assert stalled.code == 1
+  let stall_log = fp"{stall_root}/result-stall/command.log".read_text()?
+  assert "guest did not power off after its completion marker" in stall_log, stall_log
+
   let unknown_backend = run_witness(ctx, root, "unknown", source, fp"{root}/result-unknown", {})?
   assert unknown_backend.code == 2
   assert unknown_backend.err == "run-witness: unknown backend: unknown\n"
@@ -615,6 +640,41 @@ test test_run_witness_accepts_only_complete_passing_runs [fs, process, env, time
   let usage = run_script(ctx, root, fp"{root}/{INFRA}/run-witness.xsh", [], {})?
   assert usage.code == 2
   assert usage.err == "usage: run-witness.xsh asterinas|linux WITNESS_SOURCE RESULT_DIR\n"
+}
+
+test test_run_linux_stops_its_qemu_child_on_term_and_int [fs, process, env, time, error] { |ctx|
+  let repo_root = fs.cwd()?
+  let root = test.temp_dir(ctx, name: "run-linux-cancel")?
+  let qemu = fp"{root}/qemu-cancel"
+  qemu.write("#!/bin/sh\nprintf '%s\\n' \"$$\" > \"$QEMU_CANCEL_PID\"\nexec sleep 30\n", mode: 0o755)?
+  for signal in ["TERM", "INT"] {
+    let pid_file = fp"{root}/qemu-{signal}.pid"
+    pid_file.remove()
+    let command = process.command_argv(
+      ctx.xsh_bin,
+      [
+        ctx.xsh_bin, f"{repo_root}/infra/asterinas/run-linux.xsh", "--",
+        f"{root}/kernel", f"{root}/initramfs", f"{root}/root",
+        f"{root}/console-{signal}", f"{root}/qemu-{signal}.log", "", "60", "1024",
+      ],
+      cwd: root,
+      env: overlay(root, {
+        QEMU_SYSTEM_X86_64: f"{qemu}",
+        QEMU_CANCEL_PID: f"{pid_file}",
+        XSH_MODULE_PATH: f"{repo_root}",
+      })?,
+      stdout: fp"{root}/stdout-{signal}",
+      stderr: fp"{root}/stderr-{signal}",
+    )
+    let runner = spawn command?
+    defer runner.cancel(signal: "KILL", kill_after: 1s)
+    assert wait_for_file(pid_file)?, "the fake QEMU did not start"
+    let child_pid = pid_file.read_text()?.trim()
+    process.kill(runner.pid, signal)
+    let done = process.wait_timeout([runner], timeout: 30s)?
+    assert done != null, "the Linux runner did not stop"
+    assert wait_gone(child_pid)?, "the Linux runner left its QEMU child running"
+  }
 }
 
 test test_run_witness_stops_nested_vm_on_term_and_int [fs, process, env, time, error] { |ctx|

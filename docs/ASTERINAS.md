@@ -23,7 +23,7 @@ The kernel ELF SHA-256 is
 2026-11-21 the Asterinas backend passed every cohort, including all ten
 recovery rounds and the clock and `rtnl_ack` witnesses:
 `ASTERINAS_LOCAL=1 LAPUTA_RECOVERY_REPEATS=10 .out/host/x86_64/xsh infra/asterinas/qualify.xsh -- all --backend asterinas`,
-after `ASTERINAS_EXTRA_PACKAGES=ntpd-rs bash infra/asterinas/viability.sh build`.
+after `ASTERINAS_EXTRA_PACKAGES=ntpd-rs .out/host/x86_64/xsh infra/asterinas/viability.xsh -- build`.
 Later the same day both backends passed every cohort, again with all ten
 recovery rounds:
 `LAPUTA_LINUX_KERNEL_PACKAGE=<payload.tar.gz> LAPUTA_RECOVERY_REPEATS=10 .out/host/x86_64/xsh infra/asterinas/qualify.xsh -- all --backend both`.
@@ -158,7 +158,7 @@ obligations.
 Builds, qualification and VM runs share the host with other jobs. Run them
 under [`cpu-slot`](https://github.com/joshuarli/usr/blob/main/docs/cpu-slot.md),
 for example `cpu-slot run --cpus 16 -- make asterinas-build`. Firecracker and
-QEMU inherit the granted CPUs, and `infra/asterinas/cpu_budget.xsh` (and `cpu-budget.sh` for the remaining bash scripts) passes them to
+QEMU inherit the granted CPUs, and `infra/asterinas/cpu_budget.xsh` passes them to
 every `docker run` as `--cpuset-cpus`. A timeout or signal ends the whole job,
 but a container outlives its `docker` client, so the scripts' own cancellation
 removes their named containers.
@@ -1030,9 +1030,9 @@ with the lock's. A repository that answers but does not hold the commit fails, s
 exists only locally is red until the fork publishes it. The caches are removed on exit.
 
 To account for many modules, run
-`bash infra/asterinas/native-batches.sh asterinas MODULES BATCH_SIZE BUDGET_SECONDS DIR`
+`.out/host/x86_64/xsh infra/asterinas/native-batches.xsh -- asterinas MODULES BATCH_SIZE BUDGET_SECONDS DIR`
 (or `linux`) on a list of test modules or exact test IDs, then
-`bash infra/asterinas/account-native.sh DISCOVERED_IDS.json DIR [--baseline ACCOUNTING.json]`.
+`.out/host/x86_64/xsh infra/asterinas/account-native.xsh -- DISCOVERED_IDS.json DIR [--baseline ACCOUNTING.json]`.
 Each batch boots one guest from the built bundle. A guest that dies mid-batch
 returns its in-flight module to the pending list once and records it as
 interrupted if it dies alone. Modules left when the budget ends are written to
@@ -1044,9 +1044,9 @@ Its successful exit establishes accounting and pass preservation. Full native
 qualification additionally requires no failed, unexecuted, unknown or
 interrupted cases, with every skip assigned to its fixture or platform owner.
 Run the accounting regression checks independently with
-`bash tests/system/asterinas_native_accounting.sh`; the host checks also run them.
+`.out/host/x86_64/xsht test tests/system/asterinas_native_accounting.xsh`; the host checks also run them.
 To compare against the original A0 pass set, use
-`bash infra/asterinas/account-native.sh DISCOVERED_IDS.json DIR --baseline infra/asterinas/a0-baseline.json`.
+`.out/host/x86_64/xsh infra/asterinas/account-native.xsh -- DISCOVERED_IDS.json DIR --baseline infra/asterinas/a0-baseline.json`.
 Discover the identities from the corpus the bundle carries: extract
 `git archive HEAD` of the XSH snapshot under
 `.out/asterinas-firecracker/xsh-snapshots/` and run `xsht test --list-json`
