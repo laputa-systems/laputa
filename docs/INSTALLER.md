@@ -179,8 +179,9 @@ receives `MIRROR_URL` as `LAPUTA_REPO_URL`. Variables are read in
   Disk discovery, swap metadata, and IPv4 setup are native XSH; there are no
   installer C helpers. `/etc/laputa-installer/ci` enables the CI hook.
   `build-installer-image.xsh` installs these files into the installer root,
-  ships `system/efi.xsh` and its `system/image.xsh` import under
-  `/usr/lib/laputa-installer/system` with `XSH_MODULE_PATH` naming that
+  ships `system/efi.xsh`, its `system/image.xsh` import and the
+  `installer/rootfs_size.xsh` both sizing paths use under
+  `/usr/lib/laputa-installer` with `XSH_MODULE_PATH` naming that
   directory, and adds a serial `xshi` respawn entry to `/etc/inittab`. The
   installer programs live in `/usr/lib/laputa-installer` behind a
   `/usr/bin/setup-laputa` wrapper.

@@ -1,8 +1,8 @@
 ##! Laputa target installer: partition a disk and deploy the profile's composed generation image to its root partition.
 use disk_selection
+use installer.rootfs_size
 use payload
 use phase
-use rootfs_size
 use system.efi
 use system.image as system_image
 

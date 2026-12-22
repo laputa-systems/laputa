@@ -1,4 +1,6 @@
 ##! Boundary regression for the deterministic ext4 formatter shipped by laputa-fs.
+use system.image as system_image
+
 const block_size = 4096
 const inode_size = 256
 const inode_table_block = 4
@@ -81,6 +83,30 @@ test test_ext4_rejects_a_final_group_too_small_for_metadata [fs, process, env, e
   )?
   assert ! status.ok
   assert "last ext4 block group is too small for its metadata" in stderr.read_text()?
+}
+
+test test_ext4_formats_the_size_the_rootfs_calculator_grows [fs, process, env, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "laputa-fs-grown-final-group")?
+  let source = fp"{root}/source"
+  let image = fp"{root}/rootfs.ext4"
+  source.mkdir()
+  let payload = fp"{source}/payload"
+  payload.write("fixture")
+  payload.truncate(155MiB)
+  let size = system_image.rootfs_size_bytes(system_image.image_generation_used_bytes(source)?)
+  assert size == 259MiB
+  image.write(b"")
+  image.truncate(size)
+
+  let xsh = runner()?
+  let status = process.run(process.command_argv(xsh, [xsh, "packages/laputa-fs/files/mkfs.ext4.xsh", "--", "-d", source, image]))?
+  assert status.ok
+  assert image.metadata()?.size == size
+
+  if let Ok(checker) = process.which("e2fsck") {
+    let checked = run.capture --text $checker -fn $image
+    assert checked.status.ok, checked.stdout
+  }
 }
 
 test test_ext4_applies_explicit_inode_owners_and_rejects_invalid_paths [fs, process, env, error] { |ctx|
