@@ -2,7 +2,7 @@
 use cancellable
 use cpu_budget
 
-const USAGE = "usage: storage-cohort.sh linux|asterinas|both CASE"
+const USAGE = "usage: storage-cohort.xsh linux|asterinas|both CASE"
 const CASES = ["dirty", "full", "unclean", "corrupt"]
 const BIG_IMAGE_MIB = 256
 const SMALL_IMAGE_MIB = 16

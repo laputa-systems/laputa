@@ -1,7 +1,7 @@
 ##! Run one Laputa qualification cohort on the Asterinas and Linux backends. Usage: xsh infra/asterinas/qualify-cohort.xsh -- COHORT linux|asterinas|both CASE
 use cancellable
 
-const USAGE = "usage: qualify-cohort.sh COHORT linux|asterinas|both CASE"
+const USAGE = "usage: qualify-cohort.xsh COHORT linux|asterinas|both CASE"
 const ANSI = rx"\x1b\[[0-9;]*m"
 const IPV6_SKIP = rx"^NET_[A-Za-z0-9_]*_(ADDR|ROUTE|RULE) (\S+ )?inet6 "
 const COMPARED_WITNESSES = ["network/route_types", "network/route_lookup", "network/addr_config"]

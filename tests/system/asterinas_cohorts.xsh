@@ -301,10 +301,10 @@ test test_qualify_cohort_validates_arguments_cases_and_backends [fs, process, en
   let none = run_script(ctx, root, script, [], {})?
   assert none.code == 2
   assert none.out == ""
-  assert none.err == "usage: qualify-cohort.sh COHORT linux|asterinas|both CASE\n"
+  assert none.err == "usage: qualify-cohort.xsh COHORT linux|asterinas|both CASE\n"
   let extra = run_script(ctx, root, script, ["clock-abi", "linux", "", "extra"], {})?
   assert extra.code == 2
-  assert extra.err == "usage: qualify-cohort.sh COHORT linux|asterinas|both CASE\n"
+  assert extra.err == "usage: qualify-cohort.xsh COHORT linux|asterinas|both CASE\n"
   let cohort = run_script(ctx, root, script, ["bogus", "linux", ""], {})?
   assert cohort.code == 2
   assert cohort.err == "qualification: unknown cohort: bogus\n"
@@ -926,7 +926,7 @@ test test_storage_cohort_validates_arguments_and_cases [fs, process, env, error]
   let none = run_script(ctx, root, script, [], {})?
   assert none.code == 2
   assert none.out == ""
-  assert none.err == "usage: storage-cohort.sh linux|asterinas|both CASE\n"
+  assert none.err == "usage: storage-cohort.xsh linux|asterinas|both CASE\n"
   let backend = run_script(ctx, root, script, ["bogus", "dirty"], {})?
   assert backend.code == 2
   assert backend.out == "" and backend.err == ""
