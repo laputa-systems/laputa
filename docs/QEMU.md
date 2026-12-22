@@ -861,3 +861,82 @@ tests (one Tailscale fixture skip), 67 xinit tests and all fourteen quiescence t
 
 `laputa-diagnostics` builds and publishes: its recipe installs the collector by its staged
 basename, as PM resolves local sources.
+
+## Cloud Hypervisor v55.0 experiment
+
+On 2026-12-22, on Linux x86_64/KVM (kernel 7.3.9, QEMU 11.1.4, shared host), the unmodified
+`qemu-maintained` x86_64 image from `b868d362` (generation
+`54b1076b45827707d606192229e085b7c1a76d5bd05e287a34d2adb3de51e7f8`, 385 MiB GPT disk
+`856925597d927b66e977b58e89bd3bce9f8ec3f95801e69711e2b326638197ca`, bzImage 7.2.15
+9,831,424 bytes `50abfaa5eccba2eff5e4d7b61f0236860c4e1373dbad53024c4490158eda2f1e`)
+boots on Cloud Hypervisor v55.0 and passes the maintained guest proof assertions. The
+baseline `maintained_guest.xsh --proof` passed under QEMU (`PASS proof: identity survived the
+reboot with logger and dhcp supervised`), reaching the ready marker 11,910 ms after QEMU
+started, with a peak RSS of 1,627,392 kB across its two QEMU processes.
+
+The experiment reuses a private copy of `disk.img` and a freshly provisioned private state
+disk and boots them with the same kernel file and the same `kernel_cmdline` words as QEMU's
+test mode, including `LAPUTA_MAINTAINED_PROOF_FLAG=1`, `LAPUTA_GENERATION_ID=current` and
+`LAPUTA_BOOT_SERIAL=1`. The one kernel command line change is `console=ttyS0` ->
+`console=hvc0`: Cloud Hypervisor's emulated 8250 serial device (used by `--serial file=...`)
+returns EIO (os error 5) to guest userspace writes on `/dev/ttyS0` and `/dev/console` although
+kernel printk succeeds, so the maintained health and proof scripts cannot emit markers there.
+The experiment uses Cloud Hypervisor's virtio-console (`--console file=...` plus `--serial
+file=...` for early logs), `--cpus boot=2`, `--memory size=1536M`, the root and state disks in
+that order as raw virtio-blk disks, and `--guest-reset-action exit-vmm` so the guest reboot
+exits as QEMU's `-no-reboot` does. `tests/integration/cloud_hypervisor_boot.xsh` repeats the
+experiment from a Cloud Hypervisor binary path (`--network` adds the private TAP described
+below; `--firmware PATH` selects firmware boot). It exited 0 with the same assertions the
+QEMU test runs: ready marker, no failure marker on the first boot, guest reset exits the VMM,
+success marker, no failure marker, supervised syslog and DHCP markers, boot marker count 2,
+and the validated boot marker fields.
+
+Tested artifacts (untrusted downloads under `.work/tmp`, never installed or committed):
+`cloud-hypervisor-static` v55.0 (`cloud-hypervisor/cloud-hypervisor` release v55.0),
+SHA-256 `ce7133bf535ed5a4e2a63ea1f26025445a5b1241f73ddfb81ff2fbcb2e803a59` (matches the
+GitHub asset digest), 7,709,448 bytes, static-pie x86-64 ELF with no `PT_INTERP`; and the
+x86-64 UEFI firmware `CLOUDHV.fd` from `cloud-hypervisor/edk2` release `ch-97eeb7b09`,
+SHA-256 `dc2fc8f0e43b96712d9fccc52a3a590769606412b3e1bc911d217addd3bef624` (matches GitHub),
+4,194,304 bytes.
+
+Without a network device, the guest completes `rc.boot`, mounts the state disk and starts its
+services, but the health reporter stops with `LAPUTA_MAINTAINED_HEALTH_FAILED No such file or
+directory (os error 2)` (~6 s, reproduced twice): its IPv4 sysctls read `eth0`, which does not
+exist. Cloud Hypervisor has no user-mode network backend; `--net` takes a TAP, passed FDs or a
+vhost-user socket. To test the network assertions without changing host networking, the script
+runs in an unprivileged `unshare -Urn` user and network namespace, creates a single-queue
+`vnet_hdr` TAP (`ip tuntap add dev ctap0 mode tap vnet_hdr`; a multi-queue TAP fails Cloud
+Hypervisor's default `num_queues=2`, which opens one RX queue without `IFF_MULTI_QUEUE`), and
+uses the existing scripted DHCP server `tests/integration/dhcp_server.xsh`. This needs
+unprivileged user namespaces, `/dev/net/tun` and `/sbin/ip`, not host network changes.
+
+Firmware boot with `CLOUDHV.fd` was also tried and stops before any kernel output, reproduced
+twice:
+
+```
+BdsDxe: failed to load Boot0002 "UEFI Misc Device" from PciRoot(0x0)/Pci(0x2,0x0): Not Found
+BdsDxe: failed to load Boot0003 "UEFI Misc Device 2" from PciRoot(0x0)/Pci(0x3,0x0): Not Found
+BdsDxe: No bootable option or device was found.
+BdsDxe: Press any key to enter the Boot Manager Menu.
+```
+
+The `qemu-maintained` profile does not include `laputa-efi-stub`, so its disk has no ESP or
+`stubx64.efi` for UEFI firmware to boot; adding them would change the image and profile.
+
+Five alternating runs each (fresh private state disk, time from VMM start to the ready marker;
+peak RSS is `/proc/<pid>/status` `VmHWM`; QEMU used its normal user-mode network, Cloud
+Hypervisor the private TAP+DHCP above):
+
+| run | QEMU ready ms | QEMU peak kB | Cloud Hypervisor ready ms | Cloud Hypervisor peak kB |
+|---|---|---|---|---|
+| 1 | 11,223 | 1,625,040 | 13,129 | 1,583,028 |
+| 2 | 13,228 | 1,625,288 | 11,929 | 1,583,024 |
+| 3 | 12,824 | 1,627,276 | 12,238 | 1,581,064 |
+| 4 | 11,622 | 1,628,220 | 11,526 | 1,581,060 |
+| 5 | 12,525 | 1,627,772 | 11,525 | 1,583,028 |
+| spread | 11,223-13,228 | 1,625,040-1,628,220 | 11,525-13,129 | 1,581,060-1,583,028 |
+| median | 12,525 | 1,627,276 | 11,929 | 1,583,024 |
+
+The host is shared and the run order interleaves a fixed QEMU-then-Cloud-Hypervisor pair per
+iteration, so small timing differences are not assigned significance; the spreads overlap and
+Cloud Hypervisor's peak RSS is about 43 MiB lower in every run.
