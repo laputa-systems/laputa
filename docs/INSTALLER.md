@@ -169,8 +169,7 @@ receives `MIRROR_URL` as `LAPUTA_REPO_URL`. Variables are read in
   run `setup-laputa` (`setup-laputa --ci` for a CI-sized disk). The target sets
   the XSH module path and passes `MIRROR_URL` and `INSTALLER_PROFILE` to the image
   builder. The aarch64 installer packages must be published to the running
-  mirror, and `e2fsprogs` is enabled for aarch64 but unqualified there, so the aarch64
-  installer is pending macOS qualification.
+  mirror.
 
 ## Components
 
@@ -277,10 +276,11 @@ detected memory and fails if the disk is too small for the payload image.
 - Nothing on the installed system mounts its ESP (no fstab entry), so no
   kernel update reaches the loader there.
 - The stub appends SMBIOS OEM strings to the command line unauthenticated.
-  Secure Boot would need that path gated or removed. The aarch64 installer is
-  pending macOS qualification: `e2fsprogs` is enabled for aarch64 but has not been
-  planned or built, because that needs the arm64 seed, which this host cannot
-  produce without emulation; see [verification limits](TESTING.md).
+  Secure Boot would need that path gated or removed.
+- The aarch64 proof injects the installed disk's kernel and selects the root by
+  its `LAPUTA_ROOT` label, as that kernel's built-in command line does. It does not
+  boot the `BOOTAA64.EFI` the installer writes, and it attaches a state disk the
+  installer does not create (LAP-128). See [verification limits](TESTING.md).
 - The installer hashes the payload partition on the medium, not a readback of the
   target; the receipt check covers the written filesystem.
 - Networking in the installer runs `ifup -a` when `/usr/bin/ifup` exists;
