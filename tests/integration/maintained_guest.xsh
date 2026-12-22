@@ -1,6 +1,7 @@
 ##! Maintained-guest drill: identity proof, pending-boot fallback and firewall
 ##! failure on the built qemu-maintained bundle.
 ##!   xsh tests/integration/maintained_guest.xsh --proof | --fallback | --firewall
+##!   xsh tests/integration/maintained_guest.xsh --state-disk DIR (format DIR/state.ext4 only)
 ##! Other host drills import its provisioning, launch and serial procs.
 
 use system.build_store
@@ -490,10 +491,12 @@ proc run_mode(argv: List[Str]) {
     proof_mode()?
   } else if "--fallback" in argv {
     fallback_mode()?
+  } else if argv.len() == 2 and argv[0] == "--state-disk" {
+    maintained_guest_ensure_state_image(path.absolute(Path(argv[1]))?)
   } else if "--firewall" in argv {
     firewall_mode()?
   } else {
-    fail "usage: maintained_guest.xsh --proof | --fallback | --firewall"
+    fail "usage: maintained_guest.xsh --proof | --fallback | --firewall | --state-disk DIR"
   }
 }
 
