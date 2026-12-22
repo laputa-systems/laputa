@@ -45,6 +45,7 @@ proc cgroup_peak() [fs, error] -> Result[Int] {
 cli main(
   xsh_rev = "",
   script = "",
+  laputa_ref = "HEAD",
   script_minutes = 60,
   memory = "12G",
   cpus = 4,
@@ -69,7 +70,7 @@ cli main(
   outputs.qmp_socket.remove()
   let script_disk = fp"{root}/.work/tmp/developer/script.raw"
   let script_words = if script == "" { "" } else { script_drive(fp"{script}", script_disk, script_minutes)? }
-  let words = f"{script_words}LAPUTA_DEVELOPER_XSH_REV={revision} LAPUTA_DEVELOPER_XSH_URL={url} LAPUTA_DEVELOPER_JOBS={jobs} LAPUTA_DEVELOPER_TESTS={tests}"
+  let words = f"{script_words}LAPUTA_DEVELOPER_XSH_REV={revision} LAPUTA_DEVELOPER_XSH_URL={url} LAPUTA_DEVELOPER_JOBS={jobs} LAPUTA_DEVELOPER_TESTS={tests} LAPUTA_DEVELOPER_LAPUTA_REF={laputa_ref}"
   let argv = [
     @qemu.append_kernel_words(qemu.qemu_command_argv(config, intent, outputs, types.Test), words),
     "-drive", f"if=none,id=work,format=raw,file={disk}",

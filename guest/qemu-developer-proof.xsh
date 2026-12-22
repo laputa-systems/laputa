@@ -178,9 +178,10 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   let tool_env = {...environment, PATH: f"{products}:{RUST_BIN}:/usr/bin:/bin"}
   let script_device = cmdline_value("LAPUTA_DEVELOPER_SCRIPT", "")?
   let script_minutes = cmdline_value("LAPUTA_DEVELOPER_SCRIPT_MINUTES", "60")? as Int
+  let laputa_ref = cmdline_value("LAPUTA_DEVELOPER_LAPUTA_REF", "HEAD")?
 
   if script_device != "" {
-    run_script(script_device, fp"{products}/xsh", {...tool_env, XSH_PRODUCTS: f"{products}", XSH_CHECKOUT: f"{checkout}"}, script_minutes * 60)?
+    run_script(script_device, fp"{products}/xsh", {...tool_env, XSH_PRODUCTS: f"{products}", XSH_CHECKOUT: f"{checkout}", LAPUTA_REF: laputa_ref}, script_minutes * 60)?
   }
 
   if filters == "NONE" {
