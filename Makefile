@@ -319,7 +319,7 @@ host-xsh:
 # installs it with the host tools; this target covers a host XSH built elsewhere, and a
 # current install costs one digest comparison.
 vmlib:
-	sh ci/xsh-release vmlib
+	XSH="$(XSH)" sh ci/xsh-release vmlib
 
 # The `xsh-test` image of XSH_ROOT's Dockerfile.test, built with Docker Buildx unless it
 # exists: the toolchain and musl CRT objects every Linux build here links against. Each

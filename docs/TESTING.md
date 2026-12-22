@@ -52,7 +52,7 @@ and installed guest behavior. Land shared component changes upstream before
 updating recipe pins.
 
 `make test-ci` is the pull-request gate in `.github/workflows/ci.yml`. It needs
-only git, make, Docker, curl, tar with xz, unzip, `rg` and `jaq` (the workflow installs
+only git, make, Docker, curl, tar with xz, `rg` and `jaq` (the workflow installs
 the owned `rg` and `jaq` from `.github/tools.lock.json`). The host tools are the
 published XSH release `release-<XSH_COMMIT>`, where `infra/asterinas/inputs.lock`
 names the commit: `ci/xsh-release` downloads the archive for the host and checks it

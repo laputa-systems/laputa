@@ -73,7 +73,7 @@ The same script installs Buildlib's `vm.xsh` into `vmlib/` at the root (git-igno
 size and SHA-256 and the module's SHA-256, and nothing lands in `vmlib/` unless all match. Every
 Make target that runs host XSH runs `sh ci/xsh-release vmlib` first, so a host XSH built elsewhere
 gets it too. Move the pin by pasting the `archive` and `module vm.xsh` rows that Buildlib's
-`scripts/package_xsh.py --url` prints for the release. The step needs `unzip`.
+`scripts/package_xsh.py --url` prints for the release. The pinned `xsh` unpacks the archive.
 The ordinary Make targets use this checkout for `core/` (XSH's modules and test
 support, which no release ships); the Asterinas targets build from the locked
 XSH commit in their managed source snapshot. Make targets set
