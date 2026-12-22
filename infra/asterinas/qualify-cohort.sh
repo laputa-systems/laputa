@@ -106,7 +106,7 @@ run_expecting_failure() {
     return $(( 1 - ok ))
 }
 
-witness_argv() { job_argv=(bash "$repo_root/infra/asterinas/run-witness.sh" "$1" "$regression/$3.c" "$2"); }
+witness_argv() { job_argv=("$repo_root/.out/host/x86_64/xsh" "$repo_root/infra/asterinas/run-witness.xsh" -- "$1" "$regression/$3.c" "$2"); }
 guest_mode_argv() {
     local network="" tapped
     for tapped in "${tap_modes[@]}"; do [[ "$tapped" != "$3" ]] || network=tap; done

@@ -32,7 +32,7 @@ if [[ "$backend" == asterinas ]]; then
     runtime_root="$(jaq -r '.drives[0].path_on_host' "$bundle/firecracker.json")"
     mkdir -p "$(dirname "$runtime_root")"
 else
-    run_cancellable "" bash "$repo_root/infra/asterinas/linux-reference.sh" \
+    run_cancellable "" "$repo_root/.out/host/x86_64/xsh" "$repo_root/infra/asterinas/linux-reference.xsh" -- \
         "${LAPUTA_LINUX_KERNEL_PACKAGE:-$output/linux-package.tar.gz}" "$result_dir/linux-reference"
 fi
 
@@ -53,13 +53,13 @@ while (( ${#pending[@]} > 0 )); do
     console="$result_dir/$batch.console.log"
     cp "$bundle/laputa-root.ext2" "$runtime_root"
     chmod u+w "$runtime_root"
-    run_cancellable "" bash "$repo_root/infra/asterinas/inject-guest-file.sh" "$runtime_root" "$result_dir/$batch.modules" usr/lib/asterinas/xsh-test.selection "$dev_image" > /dev/null
+    run_cancellable "" "$repo_root/.out/host/x86_64/xsh" "$repo_root/infra/asterinas/inject-guest-file.xsh" -- "$runtime_root" "$result_dir/$batch.modules" usr/lib/asterinas/xsh-test.selection "$dev_image" > /dev/null
     started_at=$(date +%s)
     status=0
     if [[ "$backend" == asterinas ]]; then
         polls=$(( 1500 * take ))
         (( polls <= 15000 )) || polls=15000
-        run_cancellable "" bash "$repo_root/infra/asterinas/run-test-vm.sh" "$output/bin/firecracker" "$bundle/firecracker.json" \
+        run_cancellable "" "$repo_root/.out/host/x86_64/xsh" "$repo_root/infra/asterinas/run-test-vm.xsh" -- "$output/bin/firecracker" "$bundle/firecracker.json" \
             "$console" "$console.firecracker" "$selection" "$polls" > "$console.command" 2>&1 || status=$?
     else
         XSH_MODULE_PATH="$repo_root" run_cancellable "" "$repo_root/.out/host/x86_64/xsh" "$repo_root/infra/asterinas/run-linux.xsh" -- \

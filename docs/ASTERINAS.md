@@ -382,7 +382,7 @@ The events carry case IDs, outcomes, skip reasons and the runner exit status
 even when a test writes binary data to the console. An interrupted file can
 lack its final summary.
 
-Pass `native-xsh` as the seventh argument to `infra/asterinas/run-test-vm.sh`.
+Pass `native-xsh` as the seventh argument to `infra/asterinas/run-test-vm.xsh`.
 For a matched Linux guest, use `infra/asterinas/run-native-linux.xsh` with the
 Linux reference kernel, initramfs, private disk, console path, QEMU log path and
 timeout in seconds. It uses the existing QEMU supervisor with the explicit
@@ -842,7 +842,7 @@ maintained replay remains open.
 
 To run a kernel regression witness against the built bundle and against the
 Linux reference with the same memory, run
-`bash infra/asterinas/run-witness.sh asterinas|linux SOURCE.c DIR` on a C file
+`.out/host/x86_64/xsh infra/asterinas/run-witness.xsh -- asterinas|linux SOURCE.c DIR` on a C file
 under `asterinas/test/initramfs/src/regression`. The runner compiles it
 statically in the pinned development image, places it in the disposable root
 copy, and requires the guest's witness start and finish markers. A kernel panic,
@@ -1000,7 +1000,7 @@ measured on every run. When either gate check fails the CPU time is printed as `
 and the cohort ends with `perf gate deferred: host busy`; a run is never repeated until a gate
 passes. The cohort fails when it observes no VMM process.
 
-`run-guest-case.sh` and `run-witness.sh` accept a run only when the case or witness marker
+`run-guest-case.sh` and `run-witness.xsh` accept a run only when the case or witness marker
 is present, the exit status is zero, the complete guest marker set is present and the guest
 powers off, on both backends. The viability profile runs its boot proof as a `sysinit` entry and ends the
 inittab with a `poweroff` entry that exits at once, so xinit powers the guest off when the proof
