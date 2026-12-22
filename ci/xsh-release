@@ -7,7 +7,8 @@
 #                                     (default .out/host/<host arch>), then vmlib
 #     sh ci/xsh-release vmlib [ZIP]   install vm.xsh into vmlib/ at the root, from the
 #                                     pinned release or from the already downloaded ZIP,
-#                                     which must match the pin; needs unzip
+#                                     which must match the pin; $XSH unpacks it, by
+#                                     default the xsh that fetch installed
 #     sh ci/xsh-release pin COMMIT    pin COMMIT: write infra/asterinas/inputs.lock's
 #                                     XSH_COMMIT and the release's SHA256SUMS
 #
@@ -27,6 +28,7 @@ sums=$root/ci/xsh-release.sums
 repository=laputa-systems/xsh
 vm_lock=$root/ci/vm-module.lock
 vm_dir=$root/vmlib
+unpack=$root/ci/unpack-vm-module.xsh
 
 stage=
 trap 'rm -rf "$stage"' 0
@@ -152,7 +154,8 @@ vmlib() {
         echo "vmlib/vm.xsh current"
         return 0
     fi
-    command -v unzip >/dev/null 2>&1 || fail 'need unzip'
+    xsh=${XSH:-$root/.out/host/$(host_arch)/xsh}
+    [ -x "$xsh" ] || fail "no xsh at $xsh; run: sh ci/xsh-release fetch"
     mkdir -p "$vm_dir"
     stage=$(mktemp -d "$vm_dir/.stage.XXXXXXXX")
     archive=${1:-$stage/buildlib-xsh.zip}
@@ -161,10 +164,10 @@ vmlib() {
     [ "$((size))" = "$vm_size" ] || fail "$archive is not the $vm_size bytes $vm_lock pins"
     got=$(sha256 "$archive")
     [ "$got" = "$vm_archive" ] || fail "$archive has SHA-256 $got; $vm_lock pins $vm_archive"
-    unzip -p "$archive" vm.xsh > "$stage/vm.xsh" 2>/dev/null || fail "$archive has no vm.xsh"
-    got=$(sha256 "$stage/vm.xsh")
+    "$xsh" "$unpack" "$archive" "$stage/module" || fail "$archive has no vm.xsh"
+    got=$(sha256 "$stage/module/vm.xsh")
     [ "$got" = "$vm_module" ] || fail "vm.xsh has SHA-256 $got; $vm_lock pins $vm_module"
-    mv -f "$stage/vm.xsh" "$vm_dir/vm.xsh"
+    mv -f "$stage/module/vm.xsh" "$vm_dir/vm.xsh"
     rm -rf "$stage"
     echo "vmlib/vm.xsh installed"
 }
@@ -184,7 +187,7 @@ pin() {
 }
 
 case "${1:-}" in
-    fetch) [ "$#" -le 2 ] || fail 'usage: fetch [DIR]'; fetch_xsh "${2:-}"; vmlib ;;
+    fetch) [ "$#" -le 2 ] || fail 'usage: fetch [DIR]'; fetch_xsh "${2:-}"; XSH=$dir/xsh; vmlib ;;
     vmlib) [ "$#" -le 2 ] || fail 'usage: vmlib [ZIP]'; vmlib "${2:-}" ;;
     pin) [ "$#" -eq 2 ] || fail 'usage: pin COMMIT'; pin "$2" ;;
     *) fail 'usage: ci/xsh-release fetch [DIR] | vmlib [ZIP] | pin COMMIT' ;;

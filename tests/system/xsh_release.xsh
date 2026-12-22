@@ -65,6 +65,7 @@ proc release_tree(ctx: TestContext, name: Str, pin: Str) -> Result[Release, Erro
   let root = test.temp_dir(ctx, name:)?
   fp"{root}/ci".mkdir()
   fp"{root}/ci/xsh-release".write(p"ci/xsh-release".read_text()?, mode: 0o755)
+  fp"{root}/ci/unpack-vm-module.xsh".write(p"ci/unpack-vm-module.xsh".read_text()?)
   fp"{root}/ci/vm-module.lock".write(pin)
   {root, archive: p"tests/system/fixtures/vm-module/buildlib-xsh.zip"}
 }
@@ -78,18 +79,19 @@ proc matching_pin(archive: Path) -> Result[Str, Error] {
   vm_pin(bytes_of_archive.len(), bytes_of_archive.sha256().hex(), bytes.from_text(fixture_module).sha256().hex())
 }
 
-# Run `sh ci/xsh-release vmlib [ZIP]` in the tree, with a curl that cannot be reached.
+# Run `sh ci/xsh-release vmlib [ZIP]` in the tree, with a curl that cannot be reached and no unzip.
 proc install_vm(tree: Release, zip: Path?) -> Result[Str, Error] {
   let bin = fp"{tree.root}/bin"
   bin.mkdir()
   fp"{bin}/curl".write("#!/bin/sh\necho curl was run >&2\nexit 7\n", mode: 0o755)
+  fp"{bin}/unzip".write("#!/bin/sh\necho unzip was run >&2\nexit 7\n", mode: 0o755)
   let stderr = fp"{tree.root}/stderr"
   let tail = if let path = zip { [path.display()] } else { [] }
   let command = process.command_argv(
     p"/bin/sh",
     [p"/bin/sh", fp"{tree.root}/ci/xsh-release", p"vmlib", @tail],
     p".",
-    {PATH: f"{bin}:/usr/bin:/bin"},
+    {PATH: f"{bin}:/usr/bin:/bin", XSH: process.which("xsh")?.display()},
     b"",
     fp"{tree.root}/stdout",
     stderr,
