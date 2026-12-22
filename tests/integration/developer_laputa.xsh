@@ -55,9 +55,10 @@ proc fetch_repo(name: Str, url: Str, revision: Str, overlay: Map[Str]) [fs, proc
   say(f"clone {name} {git(dir, overlay, ["rev-parse", "HEAD"])?}")
 }
 
-## Run an xsht suite and report its exit status, its totals and its first failing tests with their first message line.
+## Run an xsht suite in a session of its own, as a login or a service has, and report its exit status, its totals and its
+## first failing tests with their first message line. The guest proof itself runs in PID 1's session.
 proc suite(name: Str, dir: Path, argv: List[Str], overlay: Map[Str]) [fs, process, env, error] {
-  let ran = execute(name, dir, argv, overlay)?
+  let ran = execute(name, dir, ["/usr/lib/xsh/core/setsid", "--wait", @argv], overlay)?
   var failed: List[Str] = []
   var totals: List[Str] = []
   var reasons: Map[Str] = {}
