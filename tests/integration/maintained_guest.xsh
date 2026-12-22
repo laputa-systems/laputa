@@ -3,6 +3,8 @@
 ##!   xsh tests/integration/maintained_guest.xsh --proof | --fallback | --firewall
 ##! Other host drills import its provisioning, launch and serial procs.
 
+use system.build_store
+
 const invalid_ruleset = "table inet laputa {\n  chain input {\n    this is not nftables syntax\n  }\n}\n"
 const ready_marker = "LAPUTA_MAINTAINED_PROOF_READY"
 const ok_marker = "LAPUTA_MAINTAINED_PROOF_OK"
@@ -359,6 +361,12 @@ proc proof_boot(argv: List[Str], outputs: Path, number: Int) -> Result[ProcessHa
 
 proc proof_mode() {
   let outputs = maintained_guest_outputs()?
+  let lease = build_store.lease_path(fp"{outputs}/current/disk.img")?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
   remove_state(outputs)
   maintained_guest_ensure_state_image(outputs)
   let console1 = fp"{outputs}/maintained-proof-1.log"
@@ -393,6 +401,12 @@ proc activation_summary(generations: Path) -> Result[ActivationSummary] {
 
 proc fallback_mode() {
   let outputs = maintained_guest_outputs()?
+  let lease = build_store.lease_path(fp"{outputs}/current/disk.img")?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
   let generations = fp"{outputs}/generations"
   remove_state(outputs)
   maintained_guest_ensure_state_image(outputs)
@@ -437,6 +451,12 @@ proc fallback_mode() {
 
 proc firewall_mode() {
   let outputs = maintained_guest_outputs()?
+  let lease = build_store.lease_path(fp"{outputs}/current/disk.img")?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
   let broken: List[BrokenRuleset] = [
     {name: "missing", ruleset: MissingRuleset},
     {name: "invalid", ruleset: InvalidRuleset},

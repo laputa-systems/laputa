@@ -4,6 +4,7 @@
 ##!     [--tests PATH,PATH|ALL] [--minutes 120] [--fresh]
 use seed.xsh_seed
 use system.build
+use system.build_store
 use system.profile
 use system.qemu
 use system.types
@@ -64,6 +65,12 @@ cli main(
   let outputs = build.outputs(fp"{root}/target/laputa/qemu-developer")
   guard outputs.kernel.exists()? and outputs.disk.exists()? else {
     fail "qemu-developer image is missing; run laputa build qemu-developer first"
+  }
+  let lease = build_store.lease_path(outputs.disk)?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
   }
 
   let disk = fp"{root}/.work/tmp/developer/work.ext4"

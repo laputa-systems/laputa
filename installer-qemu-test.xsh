@@ -2,6 +2,7 @@
 use installer.host
 use installer.phase
 use system.build as system_build
+use system.build_store
 use system.installer_proof
 use system.profile as system_profile
 use system.qemu
@@ -54,6 +55,13 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
     timeout_seconds,
     growth_mib,
   })?
+
+  let output_lease = build_store.lease_path(outputs.disk)?
+  defer {
+    if let held = output_lease {
+      let _ = build_store.release_build(held)
+    }
+  }
 
   installer_proof.installer_proof_check_large_grow(work, arch, outputs.rootfs)
 

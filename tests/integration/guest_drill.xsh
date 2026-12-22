@@ -1,6 +1,7 @@
 ##! Host harness shared by the maintained-guest QEMU drills: one unprivileged
 ##! user and network namespace, a tap per guest, the virtio-serial control agent,
 ##! QMP, state-disk staging, and the scripted DHCP and DNS server.
+use system.build_store
 use system.timers
 use vmlib.vm
 
@@ -40,7 +41,7 @@ export const DRILL_OPTIONS = {
 export const IP_TOOL_OPTION = {form: "--ip-tool PATH", kind: "Path", default: p""}
 
 ## The tools and locations one drill run uses.
-export type Drill = {xsh: Path, core: Path, bundle: Path, ip_tool: Path, root: Path, keep: Bool}
+export type Drill = {xsh: Path, core: Path, bundle: Path, ip_tool: Path, root: Path, keep: Bool, lease: build_store.BuildLease?}
 ## A host path a drill cannot run without.
 export type Requirement = {name: Str, path: Path}
 ## A directory and its mode on the state disk.
@@ -151,7 +152,8 @@ export proc drill_tools(xsh: Path, core: Path, bundle: Path, ip_tool: Path, keep
     let candidate = fp"{drill_core}/ip"
     tool = if candidate.exists() { candidate } else { fp"{drill_core}/ip.xsh" }
   }
-  Ok({xsh: drill_xsh, core: drill_core, bundle: drill_bundle, ip_tool: tool, root: drill_root()?, keep})
+  let lease = build_store.lease_bundle(drill_bundle)?
+  Ok({xsh: drill_xsh, core: drill_core, bundle: drill_bundle, ip_tool: tool, root: drill_root()?, keep, lease})
 }
 
 ## Print one progress line.

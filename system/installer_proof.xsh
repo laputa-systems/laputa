@@ -3,6 +3,7 @@ use installer.host
 use installer.payload
 use installer.phase
 use system.build as system_build
+use system.build_store
 use system.profile as system_profile
 use system.qemu
 use system.types
@@ -91,6 +92,13 @@ export proc installer_proof_build(
   xsh: Path,
 ) [fs, process, env, error] {
   let kernel_source = host.installer_env_value("LAPUTA_INSTALLER_KERNEL_SOURCE", "")
+  let outputs = system_build.outputs(fp"{root}/target/laputa/{profile_name}")
+  let lease = build_store.lease_path(outputs.disk)?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
   ensure_dir(work)
   clean_build_state(work)
 
@@ -204,6 +212,12 @@ export proc installer_proof_check_large_grow(work: Path, arch: Str, rootfs: Path
 
 ## Build the installer media, then install it and validate it with the shared installer proof.
 export proc installer_proof_build_and_install(request: InstallerProofRequest) [fs, process, env, net, time, error] -> Result[InstallerProofResult, Error] {
+  let lease = build_store.lease_path(request.outputs.disk)?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
   let build_started = time.monotonic()?
   installer_proof_build(
     request.root,
@@ -221,6 +235,12 @@ export proc installer_proof_build_and_install(request: InstallerProofRequest) [f
 
 ## Install an already-built installer medium to a blank disk, validate every phase and the installed receipt, and run e2fsck on the grown root.
 export proc installer_proof_install(request: InstallerProofRequest) [fs, process, env, net, time, error] -> Result[InstallerProofResult, Error] {
+  let lease = build_store.lease_path(request.outputs.disk)?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
   let host_target = vm.host_target()?
   guard request.arch == host_target.arch else {
     return Err(InstallerProofError.Failed(kind: "arch", message: f"installer guest {request.arch} does not match host {host_target.arch}"))

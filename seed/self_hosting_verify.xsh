@@ -1,6 +1,7 @@
 ##! Local successor bundle validation for disposable self-hosting guests.
 use pm.generation
 use pm.types as pm_types
+use system.build_store
 use system.image
 
 ## Validate the local successor identity, selected kernel, actual root receipt, and disk payload before boot.
@@ -11,6 +12,12 @@ export proc self_hosting_verify_bundle(
   tools_image: Str,
   expected_receipt: pm_types.GenerationReceipt? = null,
 ) [fs, process, env, error] -> Result[Unit, Error] {
+  let lease = build_store.lease_bundle(bundle)?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
   let receipt = generation.read_generation_receipt_file(fp"{bundle}/generation.json")?
   fail "self-hosting bundle receipt differs from the expected receipt" when expected_receipt != null and receipt != expected_receipt
   fail "successor generation differs from the expected generation" unless receipt.generation_sha256 == expected_generation

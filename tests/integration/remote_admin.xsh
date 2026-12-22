@@ -1,5 +1,7 @@
 ##! Administer one headless maintained VM over native SSH.
 
+use system.build_store
+
 const OPERATOR = "admin"
 
 type Keys = {client: Path, fingerprint: Str, state_image: Path}
@@ -215,6 +217,12 @@ proc main(...argv: List[Str]) [fs, net, process, env, time, error, io] {
     hold:,
   )
   match try {
+    let lease = build_store.lease_bundle(options.bundle)?
+    defer {
+      if let held = lease {
+        let _ = build_store.release_build(held)
+      }
+    }
     let scratch = fp"{root}/.work/tmp/remote-admin.{process.current_pid()?}-{time.monotonic()?}"
     scratch.mkdir()
     defer {

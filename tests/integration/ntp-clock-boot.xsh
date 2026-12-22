@@ -1,4 +1,5 @@
 use system.build
+use system.build_store
 use system.profile
 use system.qemu
 use system.types
@@ -11,6 +12,12 @@ proc main(repository: Path, output: Path, socket: Path, mode: Str) [fs, process,
   assert intent.qemu_smp == 2 and intent.qemu_memory == "4G"
   let config = vm.qemu_config(vm.host_target()?)?
   let paths = {...build.outputs(output), qmp_socket: socket}
+  let lease = build_store.lease_path(paths.disk)?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
   paths.console_log.remove()
   paths.qemu_log.remove()
   socket.remove()

@@ -1,4 +1,5 @@
 ##! Profile-output paths and the typed package-plan Docker adapter.
+use system.build_store
 use system.docker
 use system.image
 use system.types
@@ -82,6 +83,7 @@ export proc build_profile(
   value: docker.DockerConfig,
   profile: types.SystemProfile,
   jobs: Int,
+  keep: Int = 1,
 ) [fs, process, error] -> Result[ProfileOutputs, Error] {
   let result = plan_system_profile(value, profile)?
   docker.docker_profile_build(value, profile, jobs, result.build_log)
@@ -97,5 +99,6 @@ export proc build_profile(
   }
 
   image.verify_disk(result.disk, result.rootfs.metadata()?.size)
+  let _ = build_store.prune_builds(result.root, keep)?
   result
 }

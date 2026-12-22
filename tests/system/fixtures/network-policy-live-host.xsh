@@ -1,5 +1,6 @@
 ##! Own one bounded QEMU run of the disposable live-network qualification.
 use system.build
+use system.build_store
 use system.profile
 use system.qemu
 use system.types
@@ -31,6 +32,12 @@ proc qualify(repository: Path, output: Path) {
   let intent = {...base, qemu_smp: 2, qemu_memory: "4G"}
   let config = vm.qemu_config(vm.host_target()?)?
   let paths = {...build.outputs(output), qmp_socket: p"qmp.sock"}
+  let lease = build_store.lease_path(paths.disk)?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
   var argv = qemu.qemu_command_argv(config, intent, paths, types.Test)
   var index = 0
   while index < argv.len() {

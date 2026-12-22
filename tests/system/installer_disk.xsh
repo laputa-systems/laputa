@@ -173,7 +173,7 @@ exit 1
     for index in range(all.len()) {
       let paths = all[index]
       assert paths.dir.exists()? == false
-      installer_disk.installer_disk_overlay(base_disk, paths.root_overlay)?
+      assert installer_disk.installer_disk_overlay(base_disk, paths.root_overlay)? == null
       installer_disk.installer_disk_copy_vars(base_vars, paths.vars)?
       paths.root_overlay.write(f"overlay edit {index}\n")
       paths.vars.write(f"vars edit {index}\n")
@@ -181,8 +181,8 @@ exit 1
     let profile_base = fp"{scenarios}/profile-base.qcow2"
     installer_disk.installer_disk_qcow2_from_raw(base_disk, profile_base)?
     assert profile_base.read_text()? == "converted\n"
-    installer_disk.installer_disk_overlay(profile_base, installed_first.secondary_overlay)?
-    installer_disk.installer_disk_overlay(profile_base, profile_first.secondary_overlay)?
+    assert installer_disk.installer_disk_overlay(profile_base, installed_first.secondary_overlay)? == null
+    assert installer_disk.installer_disk_overlay(profile_base, profile_first.secondary_overlay)? == null
 
     let roots = [paths.root_overlay for paths in all]
     let vars_files = [paths.vars for paths in all]

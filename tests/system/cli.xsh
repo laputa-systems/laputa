@@ -14,6 +14,10 @@ test test_laputa_cli_parses_only_typed_public_commands [error] {
   let built = laputa_cli.parse(["build", "qemu-tinyland-ghostty", "--jobs", "3"])?
   assert laputa_cli.command_text(built.command) == "build"
   assert built.jobs == 3
+  assert built.keep == 1
+
+  let kept = laputa_cli.parse(["build", "qemu-tinyland-ghostty", "--keep", "3"])?
+  assert kept.keep == 3
 
   for command in ["test", "boot"] {
     let ensured = laputa_cli.parse([command, "qemu-tinyland-ghostty", "--jobs", "2"])?
@@ -45,6 +49,18 @@ test test_laputa_cli_rejects_ambiguous_or_invalid_arguments [error] {
       "qemu-tinyland-ghostty",
       "--jobs",
       "0",
+    ],
+    [
+      "build",
+      "qemu-tinyland-ghostty",
+      "--keep",
+      "0",
+    ],
+    [
+      "plan",
+      "qemu-tinyland-ghostty",
+      "--keep",
+      "2",
     ],
   ] {
     match laputa_cli.parse(argv) {

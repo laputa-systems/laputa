@@ -1,6 +1,7 @@
 #!/bin/xsh
 use installer.host
 use system.build as system_build
+use system.build_store
 use system.installer_disk
 use system.installer_proof
 use system.profile as system_profile
@@ -78,7 +79,12 @@ proc seal_installed_base(
   seal_root.mkdir(parents: true)?
   defer seal_root.remove()
   let paths = installer_disk.installer_boot_paths(seal_root, "seal", "base")
-  installer_disk.installer_disk_overlay(staging_disk, paths.root_overlay)?
+  let base_lease = installer_disk.installer_disk_overlay(staging_disk, paths.root_overlay)?
+  defer {
+    if let held = base_lease {
+      let _ = build_store.release_build(held)
+    }
+  }
   installer_disk.installer_disk_copy_vars(staging_vars, paths.vars)?
 
   let outputs = system_build.outputs(paths.dir)
@@ -175,9 +181,18 @@ proc run_scenario_boot(
   let paths = installer_disk.installer_boot_paths(scenarios_root, scenario, label)
   paths.dir.remove()?
   paths.dir.mkdir(parents: true)?
-  installer_disk.installer_disk_overlay(root_base, paths.root_overlay)?
+  let root_lease = installer_disk.installer_disk_overlay(root_base, paths.root_overlay)?
+  var secondary_lease: build_store.BuildLease? = null
   if let secondary = secondary_base {
-    installer_disk.installer_disk_overlay(secondary, paths.secondary_overlay)?
+    secondary_lease = installer_disk.installer_disk_overlay(secondary, paths.secondary_overlay)?
+  }
+  defer {
+    if let held = root_lease {
+      let _ = build_store.release_build(held)
+    }
+    if let held = secondary_lease {
+      let _ = build_store.release_build(held)
+    }
   }
   installer_disk.installer_disk_copy_vars(fp"{plan.base_vars}", paths.vars)?
 
@@ -398,6 +413,12 @@ proc main(...argv: List[Str]) [fs, process, net, env, time, error] {
   for artifact in [outputs.generation, outputs.rootfs, outputs.disk, outputs.kernel] {
     guard artifact.exists() and artifact.is_file() else {
       return Err(InstallerDiskTestError.Failed(kind: "profile", message: f"missing profile artifact {artifact}; run make installer-profile"))
+    }
+  }
+  let output_lease = build_store.lease_path(outputs.disk)?
+  defer {
+    if let held = output_lease {
+      let _ = build_store.release_build(held)
     }
   }
   let qemu_config = vm.qemu_config(host_target)?

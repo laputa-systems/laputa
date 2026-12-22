@@ -2,6 +2,7 @@
 ##! authenticated time, then keeps its clock while offline.
 use drill_console
 use maintained_guest
+use system.build_store
 
 const OK = "LAPUTA_NTP_DRILL_OK"
 const DRILL_FAILED = "LAPUTA_NTP_DRILL_FAILED"
@@ -93,6 +94,12 @@ proc drill() {
   }
 
   let disk: Disk = Disk(outputs:, state_image: fp"{outputs}/state.ext4", darwin:)
+  let lease = build_store.lease_path(fp"{outputs}/current/disk.img")?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
   if disk.state_image.exists() {
     disk.state_image.remove()
   }

@@ -4,6 +4,7 @@ use installer.package_roots_host
 use installer.payload
 use installer.rootfs_size
 use system.build as system_build
+use system.build_store
 use system.efi
 use system.image as system_image
 
@@ -632,6 +633,12 @@ proc build_host() {
   let installer_root_mb = host.installer_env_value("LAPUTA_INSTALLER_ROOT_MB", "")
   let installer_ci = host.installer_env_value("LAPUTA_INSTALLER_CI", "1")
   let bundle = profile_bundle(root, profile)?
+  let bundle_lease = build_store.lease_path(bundle.rootfs)?
+  defer {
+    if let held = bundle_lease {
+      let _ = build_store.release_build(held)
+    }
+  }
 
   let roots = package_roots_host.InstallerRoots(
     installer: fp"{work}/rootfs-installer",
