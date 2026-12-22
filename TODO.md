@@ -346,12 +346,12 @@ and its remaining limits.
 - **Recommendation:** Prune every `builds/` entry that `current` does not point to, after the new link is in place, behind a `--keep N` option with a default of 1 for worktree builds. Separately decide whether drills that boot `disk.img` need `rootfs.ext4` at all, and build it only for the installer path.
 - **Effort:** S
 
-### LAP-148 · P3 · One usr test assumes a non-root user and fails in the Developer guest, which runs as root
+### LAP-148 · P3 · Permission tests are skipped in the Developer guest, which runs as root
 
 - **Area:** Self-hosting · test isolation
-- **Where:** usr `tools/sync/test_links.xsh::test_69_journal_failure_removes_the_staged_link`; the root-bypass skips in `make test-system`
-- **Problem:** The usr test makes a journal directory read-only and expects the write to fail. Root ignores the mode, so in the guest the write succeeds and the test fails. Some `test-system` skips have the same cause, so those cases never run in the guest.
-- **Recommendation:** Make the usr test fail the write in a way root cannot bypass, for example by putting a regular file where the journal directory belongs. For the skipped cases, run the guest suites as a non-root user with a writable work tree.
+- **Where:** the root-bypass skips in `make test-system`
+- **Problem:** Root ignores file modes, so some `test-system` cases that expect a refusal skip themselves and never run in the guest. The usr test with the same cause now fails its write in a way root cannot bypass ([usr #288](https://github.com/joshuarli/usr/pull/288)).
+- **Recommendation:** Run the guest suites as a non-root user with a writable work tree.
 - **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
