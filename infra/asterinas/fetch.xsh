@@ -8,22 +8,12 @@ proc reject(message: Str) [io, error] {
   exit 1
 }
 
-proc child_environment() [env, error] -> Result[Map[Str, Bytes], Error] {
-  var cleaned: Map[Str, Bytes] = {}
-  for {name, value} in env.entries()? {
-    if name != b"XSH_BIN_DIR" and name != b"XSH_HOST" {
-      cleaned[name.decode_lossy()] = value
-    }
-  }
-  Ok(cleaned)
-}
-
 proc main() [fs, process, env, io, time, error] {
   cancellable.install()
   let repo_root = path.absolute(process.script_path()?)?.resolve()?.parent().parent().parent()
   setup_inputs.checkout_kernel(repo_root)?
 
-  var environment = child_environment()?
+  var environment = setup_inputs.inherited_environment()?
   setup_inputs.must(
     ["make", "-C", f"{repo_root}", "ARCH=x86_64", "host-xsh"],
     clear_environment: true,

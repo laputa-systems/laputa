@@ -2,6 +2,7 @@
 use infra.asterinas.xsh_source
 
 const COMMITTER = ["-c", "user.name=Asterinas", "-c", "user.email=asterinas-test@example.invalid"]
+const INFRA = "infra/asterinas"
 
 proc git(dir: Path, arguments: List[Str]) [process, error] -> Result[Str, Error] {
   let out = run.capture --text git -C $dir @arguments
@@ -70,6 +71,40 @@ test test_prepare_checks_out_the_locked_commit_read_only_and_reuses_it [fs, proc
     Ok(_) => test.fail("a modified cached snapshot was accepted")
     Err(problem) => assert "does not match the locked source" in problem.message
   }
+}
+
+test test_prepare_script_prints_the_snapshot_and_inputs_digest [fs, process, env, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "prepare-xsh-cli")?
+  let commit = fixture_source(root)?
+  let checkout = fixture_root(root, commit)?
+  fp"{checkout}/{INFRA}".mkdir(parents: true)?
+  fp"{INFRA}/prepare-xsh.xsh".copy(to: fp"{checkout}/{INFRA}/prepare-xsh.xsh", overwrite: true)?
+  fp"{INFRA}/xsh_source.xsh".copy(to: fp"{checkout}/{INFRA}/xsh_source.xsh", overwrite: true)?
+  fp"{checkout}/seed".mkdir(parents: true)?
+  p"seed/xsh_seed.xsh".copy(to: fp"{checkout}/seed/xsh_seed.xsh", overwrite: true)?
+  let out = fp"{root}/stdout"
+  let err = fp"{root}/stderr"
+  let child_env: Map[Str, Bytes] = {
+    PATH: bytes.from_text(env.get_or("PATH", "/usr/bin:/bin")?),
+    XSH_MODULE_PATH: bytes.from_text(f"{checkout}"),
+  }
+  let command = process.command_argv(
+    ctx.xsh_bin,
+    [ctx.xsh_bin.display(), f"{checkout}/{INFRA}/prepare-xsh.xsh"],
+    cwd: checkout,
+    env: child_env,
+    stdout: out,
+    stderr: err,
+    timeout: 60s,
+  )
+  let status = process.run(command)?
+  assert status.ok, err.read_text()?
+  let lines = out.read_text()?.lines()
+  assert lines.len() == 2
+  let snapshot = lines[0]
+  assert snapshot.ends_with(f"{commit}-{lines[1]}")
+  assert fp"{snapshot}/tests/xsh/test.xsh".exists()?
+  run chmod -R u+w $snapshot
 }
 
 test test_prepare_rejects_an_unpinned_repository_and_a_malformed_commit [fs, process, env, error] { |ctx|

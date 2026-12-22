@@ -58,6 +58,59 @@ export proc read_or_empty(path: Path) [fs] -> Result[Str, Error] {
   if let Ok(data) = path.read_bytes() { strip_newlines(data.decode_lossy()) } else { "" }
 }
 
+## Whether the file contains `needle`, or false when it cannot be read.
+export proc file_contains(path: Path, needle: Str) [fs] -> Result[Bool, Error] {
+  if let Ok(data) = path.read_bytes() { needle in data.decode_lossy() } else { false }
+}
+
+## Replace `path` through a temporary sibling.
+export proc write_temp(path: Path, text: Str) [fs, error] {
+  let temporary = fp"{path}.tmp"
+  temporary.write(text)
+  temporary.rename(to: path, overwrite: true)
+}
+
+## The permission bits with the owner write bit set, as `chmod u+w` leaves them.
+export pure owner_writable(mode: Int) -> Int {
+  if mode / 0o200 % 2 == 1 { mode } else { mode + 0o200 }
+}
+
+## Add the owner write bit to `path`.
+export proc make_writable(path: Path) [fs, error] {
+  let mode = path.metadata()?.mode % 0o10000
+  path.chmod(owner_writable(mode))
+}
+
+## The process environment with XSH_BIN_DIR and XSH_HOST removed.
+export proc inherited_environment() [env, error] -> Result[Map[Str, Bytes], Error] {
+  var cleaned: Map[Str, Bytes] = {}
+  for {name, value} in env.entries()? {
+    if name != b"XSH_BIN_DIR" and name != b"XSH_HOST" {
+      cleaned[name.decode_lossy()] = value
+    }
+  }
+  Ok(cleaned)
+}
+
+## Split text at newlines, dropping the delimiter that ends the text.
+export pure split_lines(text: Str) -> List[Str] {
+  var lines: List[Str] = []
+  if text != "" {
+    let parts = text.split("\n")
+    let count = if text.ends_with("\n") { parts.len() - 1 } else { parts.len() }
+    for index in range(count) {
+      lines += [parts[index]]
+    }
+  }
+  lines
+}
+
+## Read lines like `mapfile -t`: split at newlines and drop the delimiter that ends the file.
+export proc mapfile_lines(path: Path) [fs, error] -> Result[List[Str], Error] {
+  let text = path.read_text()?
+  Ok(split_lines(text))
+}
+
 ## The lowercase hexadecimal SHA-256 digest of a file, read with bounded streaming.
 export proc file_sha256(path: Path) [fs, error] -> Result[Str, Error] {
   Ok(hash.digest_file(path, "sha256")?.hex())

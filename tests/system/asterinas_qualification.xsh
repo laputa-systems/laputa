@@ -82,7 +82,29 @@ if [ -n "${FAKE_DOCKER_LOG:-}" ]; then
 fi
 case "$1" in
   image) printf 'sha256:fake\n' ;;
+  rm)
+    name=""
+    prev=""
+    for a in "$@"; do
+      if [ "$prev" = -f ]; then name="$a"; fi
+      prev="$a"
+    done
+    [ -n "$name" ] && [ -e "$FAKE_DOCKER_STATE/$name" ] || exit 1
+    rm -f -- "$FAKE_DOCKER_STATE/$name"
+    ;;
   run)
+    name=""
+    prev=""
+    for a in "$@"; do
+      if [ "$prev" = --name ]; then name="$a"; fi
+      prev="$a"
+    done
+    if [ -n "$name" ]; then
+      mkdir -p "$FAKE_DOCKER_STATE"
+      : > "$FAKE_DOCKER_STATE/$name"
+      if [ -n "${FAKE_DOCKER_RUN_PID:-}" ]; then printf '%s\n' "$$" > "$FAKE_DOCKER_RUN_PID"; exec sleep 300; fi
+      exit 0
+    fi
     mount=""
     out=""
     prev=""
@@ -397,6 +419,41 @@ test test_run_guest_case_accepts_the_linux_backend [fs, process, env, error] { |
   assert "inject usr/lib/asterinas/case/name" in fp"{result}/root.ext2".read_text()?
   assert fp"{result}/console.log.qemu".read_text()? == "qemu-log\n"
   assert fp"{result}/command.log".exists()?
+}
+
+test test_run_guest_case_tap_container_is_named_and_removed_on_term [fs, process, env, time, error] { |ctx|
+  let root = runner_root(ctx)?
+  let state = fp"{root}/docker-state"
+  state.mkdir()?
+  let client = fp"{root}/client.pid"
+  let result = fp"{root}/result-tapped"
+  let command = process.command_argv(
+    ctx.xsh_bin,
+    [ctx.xsh_bin, f"{root}/{INFRA}/run-guest-case.xsh", "--", "asterinas", f"{root}/case", "tapped", f"{result}"],
+    cwd: root,
+    env: overlay(root, {
+      LAPUTA_GUEST_NETWORK: "tap",
+      FAKE_DOCKER_STATE: f"{state}",
+      FAKE_DOCKER_RUN_PID: f"{client}",
+    })?,
+    stdout: fp"{root}/stdout-tapped",
+    stderr: fp"{root}/stderr-tapped",
+  )
+  let runner = spawn command?
+  defer runner.cancel(signal: "KILL", kill_after: 1s)
+  assert wait_for_file(client)? != ""
+  let container = f"laputa-asterinas-case-{runner.pid}"
+  for _ in range(400) {
+    break when (state / container).exists()?
+    time.sleep(25ms)
+  }
+  assert (state / container).exists()?, "the TAP case runner did not name its container laputa-asterinas-case-PID"
+  process.kill(runner.pid, "TERM")?
+  let done = process.wait_timeout([runner], timeout: 30s)?
+  assert done != null, "the TAP case runner did not stop"
+  assert done.status.shell_code()? == 143
+  assert wait_gone(client.read_text()?.trim())?, "the container client of the TAP case runner survived"
+  assert !(state / container).exists()?, "the TAP case runner left its container"
 }
 
 test test_run_guest_case_stops_its_vm_on_term_and_int [fs, process, env, time, error] { |ctx|

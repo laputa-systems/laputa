@@ -1,4 +1,4 @@
-##! The XSH ports of the Asterinas cpu-budget and run-cancellable libraries and of run-ktest.sh and build-native-fixture.sh: the docker argument rewrite, the cancellation exit statuses, and the two command lines against a fake docker.
+##! The XSH ports of the Asterinas cpu-budget and run-cancellable libraries and of run-ktest and build-native-fixture: the docker argument rewrite, the cancellation exit statuses, and the two command lines against a fake docker.
 use infra.asterinas.cpu_budget
 use infra.asterinas.ktest
 
@@ -137,6 +137,109 @@ test test_a_failing_removal_is_retried_after_the_client_stops [fs, process, env,
   assert calls(flaky)?.len() == 6
 }
 
+test test_an_interrupted_nested_runner_stops_its_child_and_exits_130 [fs, process, env, time, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "cancellable-nested")?
+  fake_docker(root, "")?
+  let inner_pid = fp"{root}/inner.pid"
+  let child_pid = fp"{root}/started"
+  let wrapper = fp"{root}/inner-wrapper.sh"
+  wrapper.write(
+    r"""#!/bin/sh
+printf '%s\n' "$$" > "$MARKER_DIR/inner.pid"
+exec "$XSH_BIN" "$RUNNER_SCRIPT" -- "" /bin/sh -c 'echo $$ > "$MARKER_DIR/started"; while true; do sleep 0.1; done'
+""",
+    mode: 0o755,
+  )?
+  let command = process.command_argv(
+    ctx.xsh_bin,
+    [ctx.xsh_bin.display(), f"{RUNNER}", "--", "", f"{wrapper}"],
+    env: overlay(root, {MARKER_DIR: f"{root}", XSH_BIN: ctx.xsh_bin.display(), RUNNER_SCRIPT: RUNNER.display()})?,
+    stdout: fp"{root}/stdout",
+    stderr: fp"{root}/stderr",
+  )
+  let outer = spawn command?
+  defer outer.cancel(signal: "KILL", kill_after: 1s)
+  wait_for(inner_pid)?
+  wait_for(child_pid)?
+  let sleeper = child_pid.read_text()?.trim()
+  let inner = inner_pid.read_text()?.trim().parse_int() ?? 0
+  process.kill(inner, "INT")?
+  let done = process.wait_timeout([outer], timeout: 30s)?
+  assert done != null, "the outer runner did not stop"
+  assert done.status.shell_code()? == 130
+  for _ in range(200) {
+    break when !fp"/proc/{sleeper}".exists()?
+    time.sleep(25ms)
+  }
+  assert !fp"/proc/{sleeper}".exists()?, "the child of the interrupted nested runner outlived it"
+}
+
+test test_a_term_while_spawning_removes_the_created_child [fs, process, env, time, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "cancellable-spawn-race")?
+  fake_docker(root, "")?
+  let started = fp"{root}/started"
+  let ready = fp"{root}/ready"
+  let command = process.command_argv(
+    ctx.xsh_bin,
+    [ctx.xsh_bin.display(), f"{RUNNER}", "--", "", "/bin/sh", "-c", r"echo $$ > $MARKER_DIR/started; exec sleep 30"],
+    env: overlay(root, {MARKER_DIR: f"{root}", RUNNER_READY_FILE: f"{ready}"})?,
+    stdout: fp"{root}/stdout",
+    stderr: fp"{root}/stderr",
+  )
+  let runner = spawn command?
+  defer runner.cancel(signal: "KILL", kill_after: 1s)
+  wait_for(ready)?
+  process.kill(runner.pid, "TERM")?
+  let done = process.wait_timeout([runner], timeout: 30s)?
+  assert done != null, "the runner did not stop"
+  assert done.status.shell_code()? == 143
+  time.sleep(200ms)
+  if started.exists() {
+    let child = started.read_text()?.trim()
+    for _ in range(200) {
+      break when !fp"/proc/{child}".exists()?
+      time.sleep(25ms)
+    }
+    assert !fp"/proc/{child}".exists()?, "a child spawned during termination survived"
+  }
+}
+
+test test_a_container_created_after_termination_is_removed [fs, process, env, time, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "cancellable-delayed-container")?
+  let state = fp"{root}/state"
+  state.mkdir()?
+  fake_docker(
+    root,
+    r"""case "$1" in
+  rm)
+    [ -e "$FAKE_DOCKER_STATE/$3" ] || exit 1
+    rm -f -- "$FAKE_DOCKER_STATE/$3"
+    ;;
+  run)
+    ( sleep 0.6; : > "$FAKE_DOCKER_STATE/$3" ) > /dev/null 2>&1 &
+    if [ -n "${FAKE_DOCKER_RUN_PID:-}" ]; then printf '%s\n' "$$" > "$FAKE_DOCKER_RUN_PID"; exec sleep 30; fi
+    ;;
+esac""",
+  )?
+  let client = fp"{root}/client.pid"
+  let command = process.command_argv(
+    ctx.xsh_bin,
+    [ctx.xsh_bin.display(), f"{RUNNER}", "--", "case-3", "docker", "run", "--name", "case-3"],
+    env: overlay(root, {FAKE_DOCKER_STATE: f"{state}", FAKE_DOCKER_RUN_PID: f"{client}"})?,
+    stdout: fp"{root}/stdout",
+    stderr: fp"{root}/stderr",
+  )
+  let runner = spawn command?
+  defer runner.cancel(signal: "KILL", kill_after: 1s)
+  wait_for(client)?
+  process.kill(runner.pid, "TERM")?
+  let done = process.wait_timeout([runner], timeout: 30s)?
+  assert done != null, "the runner did not stop"
+  assert done.status.shell_code()? == 143
+  time.sleep(1200ms)
+  assert !(state / "case-3").exists()?, "a container created after termination survived"
+}
+
 const OSDK_OUTPUT = "test a ... ok\ntest result: ok. 3 passed; 0 failed\n"
 
 test test_ktest_reads_the_toolchain_and_the_result_lines [error] {
@@ -256,7 +359,7 @@ proc git(dir: Path, arguments: List[Str]) [process, error] -> Result[Str, Error]
 proc fixture_inputs(ctx: TestContext) [fs, process, error] -> Result[Path, Error] {
   let root = test.temp_dir(ctx, name: "native-fixture")?
   fp"{root}/{INFRA}".mkdir(parents: true)?
-  for name in ["build-native-fixture.xsh", "cancellable.xsh", "xsh_source.xsh", "native-fixture-root.sh"] {
+  for name in ["build-native-fixture.xsh", "cancellable.xsh", "xsh_source.xsh", "native-fixture-root.xsh"] {
     fp"{INFRA}/{name}".copy(to: fp"{root}/{INFRA}/{name}")?
   }
   fp"{root}/guest/asterinas/native".mkdir(parents: true)?
@@ -310,7 +413,7 @@ test test_native_fixture_stages_the_root_through_docker_and_records_it [fs, proc
   let output = fp"{root.resolve()?}/sub/fixture"
   assert built.out == f"native fixture: {output}\n"
   assert fp"{output}/image.env".read_text()? == "A=1\nSPACED=a b\n"
-  assert fp"{output}/build-root.sh".read_text()? == fp"{INFRA}/native-fixture-root.sh".read_text()?
+  assert fp"{output}/build-root.xsh".read_text()? == fp"{INFRA}/native-fixture-root.xsh".read_text()?
   assert fp"{output}/root.ext2".metadata()?.mode % 0o1000 == 0o444
   assert !fp"{output}/source".exists()?
   let fixture = json.decode(fp"{output}/fixture.json".read_text()?)?.require(Fixture)?
@@ -323,7 +426,9 @@ test test_native_fixture_stages_the_root_through_docker_and_records_it [fs, proc
   assert fixture.uid == 1000 and fixture.gid == 1000 and fixture.jobs == 1
   let run_call = (calls(root)? |> where .starts_with("run\n") |> collect)[0].split("\n")
   assert "--cpus=2" in run_call and "--memory=4g" in run_call and "--network" in run_call
-  assert run_call[run_call.len() - 5..] == ["--entrypoint", "/bin/bash", IMAGE, "/stage/build-root.sh", ""]
+  let mounts = [word for word in run_call if "dst=/inputs/xsh,readonly" in word]
+  assert mounts.len() == 1, run_call.join(" ")
+  assert run_call[run_call.len() - 5..] == ["--entrypoint", "/inputs/xsh", IMAGE, "/stage/build-root.xsh", ""]
 }
 
 test test_native_fixture_removes_its_container_when_interrupted [fs, process, env, error] { |ctx|

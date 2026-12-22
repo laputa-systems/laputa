@@ -1,0 +1,64 @@
+#!/bin/sh
+set -eu
+if [ -n "${FAKE_TOOL_LOG:-}" ]; then
+  printf 'make' >> "$FAKE_TOOL_LOG"
+  for a in "$@"; do printf ' [%s]' "$a" >> "$FAKE_TOOL_LOG"; done
+  printf ' XSH_BIN_DIR=%s XSH_HOST=%s XSH_ROOT=%s XSH_MODULE_PATH=%s XSH_TEST=%s ASTERINAS_EXTRA_PACKAGES=%s LAPUTA_SOURCE_CACHE=%s\n' \
+    "${XSH_BIN_DIR-<unset>}" "${XSH_HOST-<unset>}" "${XSH_ROOT-<unset>}" "${XSH_MODULE_PATH-<unset>}" "${XSH_TEST-<unset>}" "${ASTERINAS_EXTRA_PACKAGES-<unset>}" "${LAPUTA_SOURCE_CACHE-<unset>}" >> "$FAKE_TOOL_LOG"
+fi
+root=""
+target=""
+n=$#
+i=1
+while [ "$i" -le "$n" ]; do
+  eval "a=\${$i}"
+  if [ "$a" = -C ]; then
+    i=$((i + 1)); eval "root=\${$i}"
+  elif [ -z "$target" ] && [ "${a%%=*}" = "$a" ] && [ "${a#-}" = "$a" ]; then
+    target="$a"
+  fi
+  i=$((i + 1))
+done
+out="$root/.out/asterinas-firecracker"
+case "$target" in
+  host-xsh)
+    mkdir -p "$root/.out/host/x86_64" "$out/bin"
+    cp "$FAKE_TEMPLATE_DIR/host-xsh" "$root/.out/host/x86_64/xsh"
+    cp "$FAKE_TEMPLATE_DIR/fake-firecracker" "$out/bin/firecracker"
+    chmod 755 "$root/.out/host/x86_64/xsh" "$out/bin/firecracker"
+    if [ "${FAKE_MAKE_HOST_FAIL:-0}" != 0 ]; then
+      printf 'make: host-xsh fixture failed\n' >&2
+      exit "$FAKE_MAKE_HOST_FAIL"
+    fi
+    ;;
+  fetch-seed)
+    if [ "${FAKE_FETCH_SEED_FAIL:-0}" != 0 ]; then exit "$FAKE_FETCH_SEED_FAIL"; fi
+    mkdir -p "$root/.cache/sources"
+    ;;
+  seed-asterinas-shell|seed)
+    mkdir -p "$root/.out"
+    printf '%s\n' "$target" >> "$root/.out/seed-runs"
+    if [ "$target" = seed-asterinas-shell ] && [ "${FAKE_XSHI_SEED_FAIL:-0}" != 0 ]; then
+      printf 'make: seed-asterinas-shell fixture failed\n' >&2
+      exit "$FAKE_XSHI_SEED_FAIL"
+    fi
+    if [ "${FAKE_SEED_FAIL:-0}" != 0 ]; then
+      printf 'make: seed fixture failed\n' >&2
+      exit "$FAKE_SEED_FAIL"
+    fi
+    ;;
+  plan)
+    mkdir -p "$root/.out/world/x86_64"
+    printf '{"fixture":true}\n' > "$root/.out/world/x86_64/plan.json"
+    if [ "${FAKE_PLAN_FAIL:-0}" != 0 ]; then exit "$FAKE_PLAN_FAIL"; fi
+    ;;
+  build)
+    if [ -n "${FAKE_BUILD_MARKER:-}" ]; then printf 'ready\n' > "$FAKE_BUILD_MARKER"; fi
+    if [ "${FAKE_BUILD_FAIL:-0}" != 0 ]; then
+      printf 'make: build fixture failed\n' >&2
+      exit "$FAKE_BUILD_FAIL"
+    fi
+    if [ -n "${FAKE_BUILD_SLEEP:-}" ]; then sleep "$FAKE_BUILD_SLEEP"; fi
+    ;;
+  *) printf 'make fixture: unknown target %s\n' "$target" >&2; exit 3 ;;
+esac

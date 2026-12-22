@@ -1,4 +1,4 @@
-##! Run a container's docker client so that TERM or INT removes the container, stops the client within a grace period and exits 143 or 130, as `run-cancellable.sh` does.
+##! Run a container's docker client so that TERM or INT removes the container, stops the client within a grace period and exits 143 or 130.
 
 const DEFAULT_GRACE_SECONDS = 20
 const REMOVE_RETRIES = 5
