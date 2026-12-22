@@ -2,7 +2,7 @@
 
 The checked-in kernel pin is `21c9e9fb4`, with XSH `748dc69e5`, recorded with
 the other inputs in `infra/asterinas/inputs.lock`; both are published
-(`qualify.sh published-inputs --backend asterinas`). It is the fork's 186
+(`.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- published-inputs --backend asterinas`). It is the fork's 186
 commits rebased onto upstream Asterinas `12374d133` (2026-11-21), built in
 upstream's dev image `0.19.0-20261012`. That image ships only
 `nightly-2026-07-21`, so the fork reverts upstream's two toolchain bumps
@@ -22,11 +22,11 @@ The kernel ELF SHA-256 is
 `2fee2ecbcd444f34d6a1c4486abd4d03ce05c5c5869e3edd0081cd11644175af`. On
 2026-11-21 the Asterinas backend passed every cohort, including all ten
 recovery rounds and the clock and `rtnl_ack` witnesses:
-`ASTERINAS_LOCAL=1 LAPUTA_RECOVERY_REPEATS=10 bash infra/asterinas/qualify.sh all --backend asterinas`,
+`ASTERINAS_LOCAL=1 LAPUTA_RECOVERY_REPEATS=10 .out/host/x86_64/xsh infra/asterinas/qualify.xsh -- all --backend asterinas`,
 after `ASTERINAS_EXTRA_PACKAGES=ntpd-rs bash infra/asterinas/viability.sh build`.
 Later the same day both backends passed every cohort, again with all ten
 recovery rounds:
-`LAPUTA_LINUX_KERNEL_PACKAGE=<payload.tar.gz> LAPUTA_RECOVERY_REPEATS=10 bash infra/asterinas/qualify.sh all --backend both`.
+`LAPUTA_LINUX_KERNEL_PACKAGE=<payload.tar.gz> LAPUTA_RECOVERY_REPEATS=10 .out/host/x86_64/xsh infra/asterinas/qualify.xsh -- all --backend both`.
 The Linux reference was the store's Laputa `linux` 7.2.9-1 artifact built on
 2026-11-20, whose configuration keeps the legacy ACPI power path
 (`CONFIG_ACPI_REDUCED_HARDWARE_ONLY` unset) with built-in virtio and ext2 through
@@ -70,8 +70,8 @@ witnesses join the `clock-abi` cohort. Lane evidence is at
 
 On 2026-11-16 the maintained replay with `d27b665aa` passed every cohort on both
 backends, including all ten recovery rounds and the clock `pause` case:
-`LAPUTA_RECOVERY_REPEATS=10 bash infra/asterinas/qualify.sh all --backend both`.
-`qualify.sh published-inputs --backend asterinas` confirms that both pins are
+`LAPUTA_RECOVERY_REPEATS=10 .out/host/x86_64/xsh infra/asterinas/qualify.xsh -- all --backend both`.
+`.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- published-inputs --backend asterinas` confirms that both pins are
 published and match the lock and the gitlink. The Linux reference used the
 retained legacy-ACPI kernel, supplied through `LAPUTA_LINUX_KERNEL_PACKAGE`;
 the mirror's reduced-hardware-only ACPI kernel cannot qualify this QEMU
@@ -141,11 +141,11 @@ This is not a full native-suite pass. Evidence is at
 `.work/tmp/native-fixture-d62ee5746/`.
 
 The maintained cohorts below were qualified at kernel `d59567c40` by
-`bash infra/asterinas/qualify.sh all --backend both`, which runs every cohort
+`.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- all --backend both`, which runs every cohort
 below on Asterinas/Firecracker and on the Linux reference and requires
 identical state transcripts. On 2026-11-12, clean Laputa `33bffe43d` passed
 the fresh published-input check and every cohort with
-`LAPUTA_RECOVERY_REPEATS=10 bash infra/asterinas/qualify.sh all --backend both`,
+`LAPUTA_RECOVERY_REPEATS=10 .out/host/x86_64/xsh infra/asterinas/qualify.xsh -- all --backend both`,
 including all ten paired boot, restart and carrier recovery rounds. The Linux
 reference can still fail the clock `pause` case on a loaded host, because its
 QEMU peer then holds the guest for 12 to 13.5 s against a 5 s margin.
@@ -158,7 +158,7 @@ obligations.
 Builds, qualification and VM runs share the host with other jobs. Run them
 under [`cpu-slot`](https://github.com/joshuarli/usr/blob/main/docs/cpu-slot.md),
 for example `cpu-slot run --cpus 16 -- make asterinas-build`. Firecracker and
-QEMU inherit the granted CPUs, and `infra/asterinas/cpu-budget.sh` passes them to
+QEMU inherit the granted CPUs, and `infra/asterinas/cpu_budget.xsh` (and `cpu-budget.sh` for the remaining bash scripts) passes them to
 every `docker run` as `--cpuset-cpus`. A timeout or signal ends the whole job,
 but a container outlives its `docker` client, so the scripts' own cancellation
 removes their named containers.
@@ -185,7 +185,7 @@ removes their named containers.
   Firecracker exposes no RTC, so a cold boot needs operator-set time, and
   Linux's rejection of steps over 1000 s is not modelled. Each becomes work
   when a consumer needs it, with a witness paired against Linux in
-  `qualify.sh clock-abi`.
+  `qualify.xsh -- clock-abi`.
 - IPv4 state: netlink addresses, routes, rules, and route-netlink
   notifications, and the packaged `dhcpc` across acquire, renewal,
   reconfigure, NAK, restart, and carrier loss against a scripted server.
@@ -859,7 +859,7 @@ off unless the command line has `earlycon`, so the workspace `OSDK.toml` passes
 the runner rejects them.
 
 To run a guest case (a script and its helper programs) on either backend, run
-`bash infra/asterinas/run-guest-case.sh asterinas|linux CASE_DIR MODE RESULT_DIR`.
+`.out/host/x86_64/xsh infra/asterinas/run-guest-case.xsh -- asterinas|linux CASE_DIR MODE RESULT_DIR`.
 A case that reuses a file kept elsewhere in the repository lists its
 repository-relative path, one per line, in the case's `shared-sources`; the runner
 copies each listed file into the staged case. The runner compiles each `.c` file in
@@ -875,7 +875,7 @@ guest gets the same TAP and a `virtio-net-pci` device when `LAPUTA_GUEST_NETWORK
 from the main checkout, because worktrees do not carry ignored files.
 
 Run the IPv4 state operations cohort with
-`bash infra/asterinas/qualify.sh network-state --backend both [--case NAME]`.
+`.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- network-state --backend both [--case NAME]`.
 It builds and runs each netlink witness of the cohort on both backends, then runs
 the `guest/asterinas/network-state` case in each mode (`loopback`, `link`,
 `netlink-link`, `address`, `route`, `events`, `packet` and `ioctl-config`) against a
@@ -922,7 +922,7 @@ cohort (the reference kernel has no IPv6 policy routing and adds link-local addr
 so IPv6 address, route and rule lines are not compared.
 The cohort uses whichever bundle `make asterinas-build` last selected.
 
-Run the DHCP cohort with `bash infra/asterinas/qualify.sh network --backend both [--case NAME]`.
+Run the DHCP cohort with `.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- network --backend both [--case NAME]`.
 It runs the `proc_boot_id` and `udp_device` witnesses, then each mode of `guest/asterinas/dhcp`
 (`lease-acquire`, `lifecycle`, `renewal`, `reconfigure`, `nak`, `restart`, `carrier`, `tcp`,
 `reject-routes`, `syslog`) against the same
@@ -943,7 +943,7 @@ records it writes apart from times, sequence numbers and process ids.
 The `NET_` transcripts of the two kernels must match. A mode takes 40 to 80 s per backend.
 
 Run the ext2 storage cohort with
-`bash infra/asterinas/qualify.sh storage --backend both [--case dirty|full|unclean|corrupt]`.
+`.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- storage --backend both [--case dirty|full|unclean|corrupt]`.
 It creates disposable 4096-byte-block ext2 images and runs the
 `regression/storage/qualify` witness on both backends. `dirty` writes and
 fsyncs a known payload, then the VMM is killed while the guest extends a churn
@@ -988,7 +988,7 @@ bundle built without it would replace the current one. A cohort names each case 
 and fails when it ran none.
 
 Account for the cost of the paired boot and numeric guests with
-`bash infra/asterinas/qualify.sh resources --backend both [--case boot|numeric]`. It runs the
+`.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- resources --backend both [--case boot|numeric]`. It runs the
 baseline case on each backend while sampling the VMM process (`firecracker` or `qemu-system-x86_64`)
 every 50 ms, and prints one `resources:` line per backend and case: the kernel, initramfs and root
 image sizes in bytes (Asterinas from the selected bundle, the Linux reference from its package;
@@ -1000,7 +1000,7 @@ measured on every run. When either gate check fails the CPU time is printed as `
 and the cohort ends with `perf gate deferred: host busy`; a run is never repeated until a gate
 passes. The cohort fails when it observes no VMM process.
 
-`run-guest-case.sh` and `run-witness.xsh` accept a run only when the case or witness marker
+`run-guest-case.xsh` and `run-witness.xsh` accept a run only when the case or witness marker
 is present, the exit status is zero, the complete guest marker set is present and the guest
 powers off, on both backends. The viability profile runs its boot proof as a `sysinit` entry and ends the
 inittab with a `poweroff` entry that exits at once, so xinit powers the guest off when the proof
@@ -1015,14 +1015,14 @@ Firecracker VM. After the completion marker the runner gives the VMM `LAPUTA_POW
 polls of 0.2 s (300 by default) for Firecracker and 60 s for QEMU to exit with status zero, and
 rejects a VMM that stays up, exits with another status or reports a kernel failure meanwhile.
 A guest that stalls before the marker is rejected after its timeout. SIGTERM or SIGINT to a
-runner, to `qualify-cohort.sh` or to `qualify.sh`, including one nested inside another,
+runner, to `qualify-cohort.sh` or to `qualify.xsh`, including one nested inside another,
 stops the owned guests, removes the owned container (named `laputa-asterinas-case-PID`, with
 its TAP and peer processes) and removes the cohort's results. A runner gives its child
 `LAPUTA_CANCEL_GRACE_SECONDS` (20 by default) to stop after SIGTERM before it kills it, and
 passes three seconds less to the child's own runners, so an outer runner never kills one that is
 still cleaning up. A cohort runs its backends one after the other.
 
-Check that the pins are public with `bash infra/asterinas/qualify.sh published-inputs --backend asterinas`.
+Check that the pins are public with `.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- published-inputs --backend asterinas`.
 It fetches the kernel commit and the XSH commit named in `infra/asterinas/inputs.lock` from the lock's
 repositories into fresh bare caches under `.work/tmp`, requires each fetch to return exactly the locked
 commit, and compares the kernel commit with the `asterinas` gitlink and the kernel's dev image version
@@ -1066,7 +1066,7 @@ archive with built-in virtio and ext2 support:
 
 ```bash
 LAPUTA_LINUX_KERNEL_PACKAGE=/absolute/path/to/linux-package.tar.gz \
-  bash infra/asterinas/qualify.sh baseline --backend both
+  .out/host/x86_64/xsh infra/asterinas/qualify.xsh -- baseline --backend both
 ```
 
 The runner copies the same verified PM root to each guest. Linux uses a
