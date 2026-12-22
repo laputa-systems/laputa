@@ -62,14 +62,21 @@ proc fetch_repo(name: Str, url: Str, revision: Str, overlay: Map[Str]) [fs, proc
   }
 }
 
-## Run an xsht suite and report its exit status, its totals and its first failing tests.
+## Run an xsht suite and report its exit status, its totals and its first failing tests with their first message line.
 proc suite(name: Str, dir: Path, argv: List[Str], overlay: Map[Str]) [fs, process, env, error] {
   let ran = execute(name, dir, argv, overlay)?
   var failed: List[Str] = []
   var totals: List[Str] = []
+  var reasons: Map[Str] = {}
+  var explained = ""
 
   for line in ran.text.split("\n") {
-    if line.starts_with("test result:") {
+    if explained != "" {
+      reasons[explained] = line
+      explained = ""
+    } else if line.starts_with("---- ") and line.ends_with(" ----") {
+      explained = line.split("---- ", 1)[1].split(" ----", 1)[0]
+    } else if line.starts_with("test result:") {
       totals += [f"[{line.split("test result:", 1)[1].trim()}]"]
     } else if " ... FAILED" in line {
       failed += [line.split(" ... FAILED", 1)[0]]
@@ -79,7 +86,7 @@ proc suite(name: Str, dir: Path, argv: List[Str], overlay: Map[Str]) [fs, proces
   let shown = failed |> take(FAILURES_SHOWN)
 
   for test in shown {
-    say(f"  failed {test}")
+    say(f"  failed {test}: {reasons.get(test) ?? ""}")
   }
 
   say(f"result {name} rc={ran.code} failed_tests={failed.len()} {totals.join(" ")}")
