@@ -23,7 +23,7 @@ proc main() [fs, process, env, error] {
   let installer_iso = host.installer_env_path("LAPUTA_INSTALLER_ISO", fp"{work}/laputa-installer-manual-aarch64.iso")?
   let installer_kernel = host.installer_env_path("LAPUTA_INSTALLER_KERNEL", fp"{work}/laputa-installer-aarch64.vmlinuz")?
   let target_image = host.installer_env_path("LAPUTA_INSTALLER_TARGET_IMAGE", fp"{work}/laputa-target-manual.img")?
-  let target_size = host.installer_env_value("LAPUTA_INSTALLER_TARGET_SIZE", "1G") |> parse_size(_)?
+  let target_size = host.installer_env_value("LAPUTA_INSTALLER_TARGET_SIZE", "16G") |> parse_size(_)?
 
   let kernel_cmdline = host.installer_env_value(
     "LAPUTA_KERNEL_CMDLINE",

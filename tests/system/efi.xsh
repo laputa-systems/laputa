@@ -1,4 +1,5 @@
 ##! Unit coverage for the EFI stub bundle and the ESP sizing it is written into.
+use installer.disk_layout
 use installer.setup-laputa as setup
 use system.container_build
 use system.efi
@@ -111,8 +112,8 @@ test test_final_partition_table_uses_the_bundled_root_partuuid [error] {
   let expected = bytes.concat([bytes.from_text(f"root=PARTUUID={partuuid}"), bytes.zero(1)?])
   assert bundle[cmdline.raw_offset..cmdline.raw_offset + cmdline.size] == expected
 
-  let layout = setup.Layout(esp_start: 2048, esp_end: 4095, swap_start: 4096, swap_end: 6143, root_start: 6144, root_end: 10239)
-  let table = setup.final_partition_table(layout, partuuid)
+  let layout = disk_layout.disk_layout(64GiB / 512, 128MiB, 8GiB, 1GiB)?
+  let table = disk_layout.final_partition_table(layout, disk_layout.LayoutIdentities(root_a: partuuid, root_b: "b", state: "s"))
   let root = table.partitions[2]
   assert root.name == "LAPUTA_ROOT"
   assert root.uuid == partuuid

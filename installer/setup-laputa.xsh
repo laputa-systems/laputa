@@ -1,48 +1,31 @@
 ##! Laputa target installer: partition a disk and deploy the profile's composed generation image to its root partition.
+use disk_layout
 use disk_selection
 use payload
 use phase
-use rootfs_size
+use state_seed
 use system.efi
+use system.first_boot
 use system.image as system_image
+use system.installed_state
 
 error InstallerError = Failed(kind: Str, message: Str)
 
-## The sector bounds of the target's ESP, swap, and root partitions.
-export type Layout = {esp_start: Int, esp_end: Int, swap_start: Int, swap_end: Int, root_start: Int, root_end: Int}
+type DiskParts = {esp: Path, swap: Path, root: Path, state: Path, layout: disk_layout.Layout, identities: disk_layout.LayoutIdentities}
 
-## One GPT partition entry the installer writes.
-export type PartitionEntry = {index: Int, start: Int, end: Int, size: Int, type: Str, uuid: Str, name: Str}
-
-## The GPT partition table the installer writes to a target disk.
-export type PartitionTable = {id: Str, label: Str, sector_size: Int, partitions: List[PartitionEntry]}
-
-type DiskParts = {esp: Path, swap: Path, root: Path, layout: Layout}
-
-const ESP_TYPE = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
-const SWAP_TYPE = "0657FD6D-A4AB-43C4-84E5-0933C84B4F4F"
-const LINUX_TYPE = "0FC63DAF-8483-4772-8E79-3D69D8477DE4"
-const INCOMPLETE_ROOT_PARTUUID = "44444444-4444-4444-4444-444444444444"
-const ROOT_PARTITION_NAME = "LAPUTA_ROOT"
 const ROOT_PARTUUID_SOURCE = "/proc/sys/kernel/random/uuid"
 const PAYLOAD_DIR = "/usr/share/laputa-installer"
-const SECTOR_BYTES = 512
+const SECTOR_BYTES = disk_layout.layout_sector_bytes
+const FIRST_BOOT_DOCUMENT = p"/etc/laputa-installer/first-boot"
+const state_block_bytes = 4096
 const COPY_CHUNK_BYTES = 4194304
-
-pure ceil_div(value: Int, divisor: Int) -> Int {
-  (value + divisor - 1) / divisor
-}
-
-pure align_up(value: Int, alignment: Int) -> Int {
-  ceil_div(value, alignment) * alignment
-}
 
 pure is_disk_name(name: Str) -> Bool {
   ! name.starts_with("loop") and ! name.starts_with("ram") and ! name.starts_with("dm-")
 }
 
-# A fresh kernel-generated root PARTUUID for this target disk. The placeholder and the image's fixed identity are rejected so no installed target can share either.
-proc new_root_partuuid() -> Result[Str, Error] {
+# A fresh kernel-generated PARTUUID for this target disk. The placeholder and the image's fixed identity are rejected so no installed target can share either.
+proc new_partuuid() -> Result[Str, Error] {
   let source = fp"{ROOT_PARTUUID_SOURCE}"
   guard source.exists() else {
     return Err(InstallerError.Failed(kind: "random-source", message: f"{source} is missing"))
@@ -50,15 +33,15 @@ proc new_root_partuuid() -> Result[Str, Error] {
 
   let generated = source.read_text()?.trim().lower()
   guard generated != "" else {
-    return Err(InstallerError.Failed(kind: "root-partuuid", message: f"{source} is empty"))
+    return Err(InstallerError.Failed(kind: "partuuid", message: f"{source} is empty"))
   }
 
-  guard generated != INCOMPLETE_ROOT_PARTUUID else {
-    return Err(InstallerError.Failed(kind: "root-partuuid", message: f"{source} returned the incomplete placeholder"))
+  guard generated != disk_layout.incomplete_root_partuuid() else {
+    return Err(InstallerError.Failed(kind: "partuuid", message: f"{source} returned the incomplete placeholder"))
   }
 
   guard generated != system_image.image_root_partuuid() else {
-    return Err(InstallerError.Failed(kind: "root-partuuid", message: f"{source} returned the image root PARTUUID"))
+    return Err(InstallerError.Failed(kind: "partuuid", message: f"{source} returned the image root PARTUUID"))
   }
 
   generated
@@ -73,7 +56,7 @@ pure partition_path(disk: Path, index: Int) -> Path {
 }
 
 proc usage() {
-  phase.phase_write_line("usage: setup-laputa [--auto] [--ci] [--disk DEV]")
+  phase.phase_write_line("usage: setup-laputa [--auto] [--ci] [--disk DEV] [--first-boot FILE]")
 }
 
 proc require_file(path_value: Path) {
@@ -154,7 +137,7 @@ proc wait_for(path_value: Path) {
 proc configured_ci_esp_bytes() -> Result[Int] {
   let path_value = p"/etc/laputa-installer/target-esp-mb"
 
-  return 16MiB unless path_value.exists()
+  return 48MiB unless path_value.exists()
 
   let mb = path_value.read_text()?.trim() as Int
   mb * 1024 * 1024
@@ -168,44 +151,18 @@ proc wipe_and_partition(disk: Path, ci: Bool, image_bytes: Int) -> Result[DiskPa
 
   let total_sectors = fp"/sys/block/{disk.name}/size".read_text()?.trim() as Int
   let esp_bytes = if ci { configured_ci_esp_bytes()? } else { 128MiB }
-  let swap_bytes = if ci { 8MiB } else { linux.meminfo()?.total * 2 }
-  let esp_sectors = ceil_div(esp_bytes, 512) |> align_up(_, 2048)
-  let swap_sectors = ceil_div(swap_bytes, 512) |> align_up(_, 2048)
-  let first = 2048
-  let esp_start = first
-  let esp_end = esp_start + esp_sectors - 1
-  let swap_start = align_up(esp_end + 1, 2048)
-  let swap_end = swap_start + swap_sectors - 1
-  let root_start = align_up(swap_end + 1, 2048)
-  let root_sectors = rootfs_size.ext4_partition_sectors(total_sectors - 2048 - root_start + 1)
-  let root_end = root_start + root_sectors - 1
-
-  if root_sectors * SECTOR_BYTES < image_bytes or root_end <= root_start {
-    return Err(InstallerError.Failed(kind: "disk-too-small", message: f"{disk} is too small for Laputa"))
-  }
-
-  let layout = Layout(esp_start:, esp_end:, swap_start:, swap_end:, root_start:, root_end:)
-  linux.write_partition_table(disk, partition_table(layout, INCOMPLETE_ROOT_PARTUUID, "LAPUTA_ROOT_INCOMPLETE"))
-  DiskParts(esp: partition_path(disk, 1), swap: partition_path(disk, 2), root: partition_path(disk, 3), layout:)
-}
-
-# The GPT for LAYOUT. The root entry carries the identity the system boots by only in the final table; until then it carries a placeholder, so a disk whose install was interrupted never answers to the target root's PARTUUID.
-pure partition_table(layout: Layout, root_uuid: Str, root_name: Str) -> PartitionTable {
-  {
-    id: "11111111-2222-3333-4444-555555555555",
-    label: "gpt",
-    sector_size: SECTOR_BYTES,
-    partitions: [
-      {index: 1, start: layout.esp_start, end: layout.esp_end, size: layout.esp_end - layout.esp_start + 1, type: ESP_TYPE, uuid: "11111111-1111-1111-1111-111111111111", name: "LAPUTA_ESP"},
-      {index: 2, start: layout.swap_start, end: layout.swap_end, size: layout.swap_end - layout.swap_start + 1, type: SWAP_TYPE, uuid: "22222222-2222-2222-2222-222222222222", name: "LAPUTA_SWAP"},
-      {index: 3, start: layout.root_start, end: layout.root_end, size: layout.root_end - layout.root_start + 1, type: LINUX_TYPE, uuid: root_uuid, name: root_name},
-    ],
-  }
-}
-
-## The final target partition table for LAYOUT, with its root entry named and addressed by ROOT_PARTUUID.
-export pure final_partition_table(layout: Layout, root_partuuid: Str) -> PartitionTable {
-  partition_table(layout, root_partuuid, ROOT_PARTITION_NAME)
+  let swap_bytes = if ci { disk_layout.ci_swap_bytes } else { linux.meminfo()?.total * 2 }
+  let layout = disk_layout.disk_layout(total_sectors, esp_bytes, swap_bytes, image_bytes)?
+  let identities = disk_layout.LayoutIdentities(root_a: new_partuuid()?, root_b: new_partuuid()?, state: new_partuuid()?)
+  linux.write_partition_table(disk, disk_layout.incomplete_partition_table(layout, identities))
+  DiskParts(
+    esp: partition_path(disk, 1),
+    swap: partition_path(disk, 2),
+    root: partition_path(disk, 3),
+    state: partition_path(disk, 5),
+    layout:,
+    identities:,
+  )
 }
 
 ## The command line that names ROOT_PARTUUID as the installed x86_64 loader's root.
@@ -279,12 +236,36 @@ proc copy_image(medium: Path, root: Path, length: Int) {
   }
 }
 
-# Put the generation on the freshly partitioned disk: the image, the ESP, the grown filesystem and its receipt. The ESP format runs beside the image write.
-proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, root_partuuid: Str) {
+# Format the state partition with a journal, short of its end by the space a later LUKS2 conversion needs, and seed it from the installed root.
+proc write_state(parts: DiskParts, document: Str?) {
+  let blocks = (disk_layout.extent_bytes(parts.layout.state) - installed_state.state_reserved_tail_bytes) / state_block_bytes
+  let formatted = process.run(process.command_argv(
+    p"/usr/bin/mke2fs",
+    ["mke2fs", "-q", "-F", "-t", "ext4", "-b", f"{state_block_bytes}", "-L", installed_state.state_partition_name, parts.state, f"{blocks}"],
+    p"/",
+  ))?
+  guard formatted.ok else {
+    return Err(InstallerError.Failed(kind: "state-format", message: f"mke2fs failed on {parts.state}"))
+  }
+
+  let root = p"/mnt/target"
+  let state = p"/mnt/state"
+  root.mkdir()
+  state.mkdir()
+  linux.mount(parts.root.bytes(), root, fstype: "ext4", options: ["ro"])
+  defer linux.umount(root)
+  linux.mount(parts.state.bytes(), state, fstype: "ext4")
+  defer linux.umount(state)
+  state_seed.seed_state(root, state, document)
+}
+
+# Put the generation on the freshly partitioned disk: the image, the ESP, the grown filesystem, its receipt, and the state seeded from it. The ESP format runs beside the image write.
+proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, document: Str?) {
   let partition_started = time.monotonic()?
   wait_for(parts.esp)
   wait_for(parts.swap)
   wait_for(parts.root)
+  wait_for(parts.state)
   linux.mkswap(parts.swap)
   let partition_ms = elapsed_ms(partition_started)?
   phase.phase_emit(.Partition, .Passed, partition_ms, {bytes: fp"/sys/block/{disk.name}/size".read_text()?.trim() as Int * SECTOR_BYTES, sha256: "", expected: ""})
@@ -306,7 +287,7 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
     return Err(InstallerError.Failed(kind: "esp-format", message: "mkfs.vfat failed"))
   }
 
-  install_kernel_to_esp(parts.esp, root_partuuid)
+  install_kernel_to_esp(parts.esp, parts.identities.root_a)
   phase.phase_emit(.Esp, .Passed, elapsed_ms(esp_started)?, {bytes: 0, sha256: "", expected: ""})
 
   let grow_started = time.monotonic()?
@@ -322,6 +303,10 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
   let receipt_started = time.monotonic()?
   let receipt = verify_installed_receipt(parts.root, manifest)?
   phase.phase_emit(.Receipt, .Passed, elapsed_ms(receipt_started)?, {bytes: 0, sha256: receipt, expected: manifest.receipt_sha256})
+
+  let state_started = time.monotonic()?
+  write_state(parts, document)
+  phase.phase_emit(.State, .Passed, elapsed_ms(state_started)?, {bytes: disk_layout.extent_bytes(parts.layout.state), sha256: "", expected: ""})
 }
 
 # Invalidate both GPT headers, the primary at LBA 1 and the backup at the last LBA, so a failed install is never mistaken for a finished one. A failure to do so is reported, since the disk then still parses as partitioned.
@@ -340,9 +325,8 @@ proc discard_partition_table(disk: Path) {
 }
 
 # Partition the disk, deploy the generation, and wait for the medium hash that ran beside it. Once the partition table is written, any failure invalidates it. The medium hash child is always waited for, so no child outlives a failure.
-proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest, medium: Path) {
+proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest, medium: Path, document: Str?) {
   let started = time.monotonic()?
-  let root_partuuid = new_root_partuuid()?
   let parts = wipe_and_partition(disk, ci, manifest.image_bytes)?
   let medium_hash = spawn process.command_argv(
     p"/bin/xsh",
@@ -350,7 +334,7 @@ proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest,
     p"/",
   )?
 
-  let written = try { write_generation(disk, parts, manifest, medium, root_partuuid)? }
+  let written = try { write_generation(disk, parts, manifest, medium, document)? }
   let medium_status = wait medium_hash?
 
   match written {
@@ -366,7 +350,7 @@ proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest,
     return Err(InstallerError.Failed(kind: "medium-mismatch", message: "the install medium does not match its manifest"))
   }
 
-  let finalized = try { linux.write_partition_table(disk, final_partition_table(parts.layout, root_partuuid))? }
+  let finalized = try { linux.write_partition_table(disk, disk_layout.final_partition_table(parts.layout, parts.identities))? }
 
   match finalized {
     Ok(_) => {}
@@ -379,20 +363,32 @@ proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest,
   phase.phase_emit(.Complete, .Passed, elapsed_ms(started)?, {bytes: manifest.image_bytes, sha256: manifest.image_sha256, expected: manifest.image_sha256})
 }
 
-proc install_to_disk(disk: Path, ci: Bool) {
+proc install_to_disk(disk: Path, ci: Bool, document: Str?) {
   require_file(p"/usr/bin/mkfs.vfat")
   require_file(p"/usr/bin/resize2fs")
+  require_file(p"/usr/bin/mke2fs")
   let manifest = payload.payload_read(fp"{PAYLOAD_DIR}/payload.json")?
   let medium = disk_selection.partition_device(p"/sys/block", payload.payload_image_partuuid())?
   phase.phase_write_line(f"Installing Laputa {manifest.profile} to {disk}")
-  install_generation(disk, ci, manifest, medium)
+  install_generation(disk, ci, manifest, medium, document)
   phase.phase_write_line("Laputa install complete. Remove installer media before booting the target disk.")
+}
+
+# The first-boot document to apply: the named file, or the one the medium was built with. It is parsed before any disk is touched.
+proc first_boot_document(source: Path?) -> Result[Str?, Error] {
+  let chosen = source ?? FIRST_BOOT_DOCUMENT
+  return Ok(null) when source == null and ! chosen.exists()
+
+  let document = chosen.read_text()?
+  let _ = first_boot.parse(document)?
+  Ok(document)
 }
 
 proc run_installer(argv: List[Str]) {
   var ci = false
   var auto = false
   var disk_text = ""
+  var document_source: Path? = null
   var index = 0
 
   while index < argv.len() {
@@ -414,6 +410,14 @@ proc run_installer(argv: List[Str]) {
       }
 
       disk_text = argv[index]
+    } else if arg == "--first-boot" {
+      index += 1
+
+      if index >= argv.len() {
+        return Err(InstallerError.Failed(kind: "usage", message: "--first-boot requires a file"))
+      }
+
+      document_source = fp"{argv[index]}"
     } else {
       return Err(InstallerError.Failed(kind: "usage", message: f"unknown argument {arg}"))
     }
@@ -421,6 +425,7 @@ proc run_installer(argv: List[Str]) {
     index += 1
   }
 
+  let document = first_boot_document(document_source)?
   let disks = list_disks()?
 
   if disks.is_empty() {
@@ -444,7 +449,7 @@ proc run_installer(argv: List[Str]) {
     prompt_disk(disks[0])?
   }
 
-  install_to_disk(disk, ci)
+  install_to_disk(disk, ci, document)
 }
 
 ## The installer entry point.

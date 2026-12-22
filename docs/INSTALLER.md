@@ -63,8 +63,8 @@ laputa-fs laputa-net e2fsprogs`). The profile build needs no mirror.
 
 ## Installed state and generation upgrades
 
-This is the design for LAP-128 and LAP-130. The sections above and below describe
-the current single-root installer until each ticket lands.
+The disk layout, the state filesystem and its rescue path are implemented. Activation
+and loader replacement are the design for LAP-130.
 
 ### Disk layout
 
@@ -223,15 +223,27 @@ receives `MIRROR_URL` as `LAPUTA_REPO_URL`. Variables are read in
   back from the installed root to equal the SHA-256 of the profile's
   `generation.json`, runs the packaged `e2fsck -fn` on the grown root
   partition, and boots the installed disk through `system/qemu.xsh` with the
-  profile's proof flag until the profile's ready marker. On x86_64 every boot
+  profile's proof flag (`system/installed_state_proof.xsh`):
+  - The first boot writes a token to a file in `/etc`, `/home` and `/var`, each
+    checked to be on the state partition, and runs to the profile's ready marker. A
+    maintained guest then reboots through PID 1; a development guest loses power.
+  - The second boot, of the same disk, must find the token in all three files. A
+    maintained guest also runs to its success marker, which compares its identity
+    files with the first boot's.
+  - The third boot has the first MiB of the state partition zeroed. It must print
+    `LAPUTA_STATE_RESCUE` and never the ready marker, evaluate an expression typed into
+    the rescue shell, and reboot when the shell exits.
+
+  Maintained profiles are installed with `tests/integration/fixtures/first-boot.document`.
+  On x86_64 every boot
   is a firmware boot through OVMF (`edk2-x86_64-code.fd` and
   `edk2-i386-vars.fd` from QEMU's `share/qemu`), and the profile's `disk.img`
   boots the same way after the installed disk. It prints each QEMU command
   line (`installer qemu argv:`, `installed disk qemu argv:`, `profile disk qemu
-  argv:`). The disk boots are on `snapshot=on` drives, so the installed disk is
+  argv:`). The boots use overlays or `snapshot=on` drives, so the installed disk is
   left as installed. It ends with a `LAPUTA_INSTALLER_TIMING {json}` line:
   `boot` (`firmware` or `kernel`), `build_ms`, `install_ms`, `ready_ms`,
-  `disk_ready_ms` (0 on a kernel boot), and `total_ms`. x86_64 runs under KVM.
+  `restarted_ms`, `rescue_ms`, `disk_ready_ms` (0 on a kernel boot), and `total_ms`. x86_64 runs under KVM.
   The installer guest keeps `pc` under KVM and `-cpu max` through the
   installer shim in `system/qemu.xsh`; the installed disk and profile disk
   boot through the host target's `q35` with `-cpu host`. Logs:
@@ -276,13 +288,14 @@ receives `MIRROR_URL` as `LAPUTA_REPO_URL`. Variables are read in
 
 ## Components
 
-- `installer/` holds `setup-laputa.xsh`, the console and phase reporting
-  (`phase.xsh`), the payload manifest (`payload.xsh`), the background medium
+- `installer/` holds `setup-laputa.xsh`, the partition layout (`disk_layout.xsh`), the
+  state seeding (`state_seed.xsh`), the console and phase reporting (`phase.xsh`), the payload manifest (`payload.xsh`), the background medium
   hash (`verify-medium.xsh`), and the autoinstall and static-network boot hooks.
   Disk discovery, swap metadata, and IPv4 setup are native XSH; there are no
   installer C helpers. `/etc/laputa-installer/ci` enables the CI hook.
   `build-installer-image.xsh` installs these files into the installer root,
-  ships `system/efi.xsh` and its `system/image.xsh` import under
+  ships `system/efi.xsh`, `system/first_boot.xsh`, `system/installed_state.xsh` and
+  their imports under
   `/usr/lib/laputa-installer/system` with `XSH_MODULE_PATH` naming that
   directory, and adds a serial `xshi` respawn entry to `/etc/inittab`. The
   installer programs live in `/usr/lib/laputa-installer` behind a
@@ -294,8 +307,8 @@ receives `MIRROR_URL` as `LAPUTA_REPO_URL`. Variables are read in
   builders use it for the installer root and for every profile root. It
   normalizes ownership to root and mtimes to a fixed timestamp so image builds
   are reproducible. `fsck.ext4` only checks the superblock.
-- `e2fsprogs` provides `e2fsck` and `resize2fs`. The installer runs `resize2fs`
-  on the written image, offline, to fill the root partition. Repair is `e2fsck`,
+- `e2fsprogs` provides `e2fsck`, `mke2fs` and `resize2fs`. The installer runs `resize2fs`
+  on the written image, offline, to fill its root slot, and `mke2fs` to format state. Repair is `e2fsck`,
   on a detached or read-only volume.
 
 `installer/package_roots_host.xsh` plans the installer and image-tools roots
@@ -332,10 +345,10 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
    has the finished root name `PARTNAME=LAPUTA_ROOT` in its uevent
    (`installer/disk_selection.xsh`), so `LAPUTA_ROOT_INCOMPLETE` does not
    match. Otherwise it prompts unless `--disk` or `--auto` is given.
-3. Generates a fresh version-4 target root `PARTUUID` from the kernel's
+3. Generates a fresh version-4 `PARTUUID` for each root slot and for state from the kernel's
    `/proc/sys/kernel/random/uuid`, rejecting the placeholder and the image root
-   identity, then writes a GPT with ESP, swap, and root via
-   `linux.write_partition_table` and runs `linux.mkswap`. The root entry carries
+   identity, then writes the five-partition GPT via
+   `linux.write_partition_table` and runs `linux.mkswap`. The slot A entry carries
    a placeholder PARTUUID, so a disk whose install is interrupted never answers
    to the target root. Then starts hashing the `LAPUTA_PAYLOAD` partition in the
    background against the manifest.
@@ -347,18 +360,23 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
 5. Grows the written filesystem to its partition with `resize2fs` (a failure is
    an install failure), mounts it read-only, and checks that
    `/var/lib/laputa/generation.json` is the receipt the manifest names.
-6. Waits for the medium hash, which must match, then rewrites the GPT with the
+6. Formats the state partition with `mke2fs`, copies the installed root's `/etc`, `/home`
+   and `/var` into it, and applies the first-boot document (`system/first_boot.xsh`)
+   when there is one: `--first-boot FILE`, or the one the medium was built with
+   (`LAPUTA_INSTALLER_FIRST_BOOT`). The document is parsed before any disk is touched.
+   The package database stays on the root slot, beside the files it describes.
+7. Waits for the medium hash, which must match, then rewrites the GPT with the
    same target root PARTUUID it bundled as its last step and asks for installer
    removal.
 
-The installer writes nothing into the installed root: hostname, accounts,
-inittab, trust state, and fstab are the generation's and its overlay's. Swap
+The installer writes nothing into the installed root: inittab, trust state, and fstab
+are the generation's and its overlay's, and a first-boot document changes only state. Swap
 activation and the ESP mount are not part of the generation yet; the installer
 formats both partitions and leaves first-boot activation to the system.
 
 Each phase prints one `LAPUTA_INSTALL_PHASE {json}` line on the serial console
 when it finishes: `phase` (`partition`, `medium`, `esp`, `image`, `grow`,
-`receipt`, `complete`), `status` (`ok` or `failed`), `ms`, and the `bytes`,
+`receipt`, `state`, `complete`), `status` (`ok` or `failed`), `ms`, and the `bytes`,
 `sha256` and `expected` it measured (zero or empty when a phase has none). The
 medium hash and the ESP format overlap the image write, so lines arrive in
 completion order. A failure after the partition table is written zeroes both GPT headers, and the
@@ -366,8 +384,11 @@ fresh target root PARTUUID (the one bundled into the ESP loader) is written
 only after every check passed, so the disk is never mistaken for an installed
 target; the console reports it when that cannot be done.
 
-CI mode forces an 8M swap partition so the 128M disk fits. Normal mode uses 2x
-detected memory and fails if the disk is too small for the payload image.
+CI mode forces an 8M swap partition and a 48M ESP to keep the disk small. Normal mode
+uses 2x detected memory for swap. Each root slot takes an eighth of the space after
+swap, but at least the payload image and 256 MiB and at most 16 GiB, and state takes
+the rest. The installer refuses a disk whose state partition would be smaller than
+four payload images and 512 MiB (`installer/disk_layout.xsh`).
 
 ## Known limits
 
@@ -382,8 +403,8 @@ detected memory and fails if the disk is too small for the payload image.
   Secure Boot would need that path gated or removed.
 - The aarch64 proof injects the installed disk's kernel and selects the root by
   its `LAPUTA_ROOT` label, as that kernel's built-in command line does. It does not
-  boot the `BOOTAA64.EFI` the installer writes, and it attaches a state disk the
-  installer does not create (LAP-128). See [verification limits](TESTING.md).
+  boot the `BOOTAA64.EFI` the installer writes. The installed state layout has not been
+  run on aarch64. See [verification limits](TESTING.md).
 - The installer hashes the payload partition on the medium, not a readback of the
   target; the receipt check covers the written filesystem.
 - Networking in the installer runs `ifup -a` when `/usr/bin/ifup` exists;

@@ -1,15 +1,16 @@
 #!/bin/xsh
 use installer.host
 
-proc arch_envs(arch: Str, profile: Str, root: Path, work: Path, iso: Path, kernel: Path, xsh: Path) -> Record {
+proc arch_envs(arch: Str, profile: Str, root: Path, work: Path, iso: Path, kernel: Path, xsh: Path) -> Result[Record, Error] {
   {
     LAPUTA_INSTALLER_ARCH: arch,
     LAPUTA_INSTALLER_WORK: work.display(),
     LAPUTA_INSTALLER_ISO: iso.display(),
     LAPUTA_INSTALLER_KERNEL: kernel.display(),
-    LAPUTA_TARGET_ESP_MB: host.installer_env_value("LAPUTA_TARGET_ESP_MB", "16"),
+    LAPUTA_TARGET_ESP_MB: f"{host.installer_target_esp_mib()?}",
     LAPUTA_INSTALLER_ROOT_MB: host.installer_env_value("LAPUTA_INSTALLER_ROOT_MB", ""),
     LAPUTA_INSTALLER_PROFILE: profile,
+    LAPUTA_INSTALLER_FIRST_BOOT: host.installer_env_value("LAPUTA_INSTALLER_FIRST_BOOT", ""),
     LAPUTA_REPO_URL: host.installer_env_value("LAPUTA_REPO_URL", "http://127.0.0.1:3000"),
     LAPUTA_ROOT: root.display(),
     XSH_HOST: xsh.display(),
@@ -24,7 +25,7 @@ proc build_installer(raw_arch: Str) {
   let iso = host.installer_env_path("LAPUTA_INSTALLER_ISO", fp"{work}/laputa-installer-{arch}.iso")?
   let kernel = host.installer_env_path("LAPUTA_INSTALLER_KERNEL", fp"{work}/laputa-installer-{arch}.vmlinuz")?
   let xsh = host.installer_env_path("XSH_HOST", process.which("xsh")?)?
-  let envs = arch_envs(arch, host.installer_profile()?, root, work, iso, kernel, xsh)
+  let envs = arch_envs(arch, host.installer_profile()?, root, work, iso, kernel, xsh)?
   host.installer_run_argv(xsh, ["xsh", fp"{root}/build-installer-image.xsh".display()], root, envs)
 
   host.installer_run_argv(

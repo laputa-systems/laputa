@@ -1,4 +1,5 @@
 ##! Installed-disk base cache, promotion rule, plan handoff, and disposable overlay paths for the QEMU proof.
+use installer.disk_layout
 use system.build_store
 use vmlib.vm
 
@@ -86,7 +87,7 @@ export pure installer_disk_shape(
   image_mib: Int,
   growth_mib: Int,
 ) -> InstallerDiskShape {
-  {arch, profile, esp_mib, image_mib, growth_mib, total_mib: 1 + esp_mib + 8 + image_mib + growth_mib + 2}
+  {arch, profile, esp_mib, image_mib, growth_mib, total_mib: disk_layout.ci_target_mib(esp_mib, image_mib, growth_mib)}
 }
 
 ## Compute the stable key of one installed base from its disk shape, generation receipt, installer image, and installer kernel.
@@ -122,10 +123,8 @@ export pure installer_root_disk_name(arch: Str, development: Bool) -> Str {
   "vda"
 }
 
-## The installed disk's root partition device name when it is the root drive.
-export pure installer_installed_root_device(arch: Str, development: Bool) -> Str {
-  f"{installer_root_disk_name(arch, development)}3"
-}
+## The device name of root slot A when an installed disk is the root drive. Its state is on the same disk, so no other drive comes first.
+export const installer_installed_root_device = "vda3"
 
 ## The profile disk image's root partition device name when it is the root drive.
 export pure installer_profile_root_device(arch: Str, development: Bool) -> Str {

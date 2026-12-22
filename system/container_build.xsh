@@ -93,6 +93,25 @@ proc container_load_profile(name: Str) -> Result[types.SystemProfile] {
   system_profile.load_system_profile(name, p"/src/laputa/profiles")?
 }
 
+# The early boot hook that mounts an installed disk's state, its modules, and the hook the installer proof drives.
+proc container_install_state_lifecycle(overlay: Path) {
+  let root = container_repo_root()
+  let modules = fp"{overlay}/usr/lib/laputa-lifecycle"
+  for name in ["installed_state.xsh", "rescue.xsh"] {
+    fs.install(fp"{root}/system/{name}", fp"{modules}/system/{name}", 0o644, parents: true, overwrite: true)
+  }
+  fs.install(fp"{root}/guest/installed-state-boot.xsh", fp"{modules}/installed-state-boot.xsh", 0o644, parents: true, overwrite: true)
+  fs.install(fp"{root}/guest/installed-state-proof.xsh", fp"{overlay}/usr/lib/init/rc.d/01-installed-state-proof.boot", 0o755, parents: true, overwrite: true)
+  let hook = fp"{overlay}/usr/lib/init/rc.early.d/00-installed-state.boot"
+  hook.parent.mkdir()
+  hook.write("""#!/bin/xsh
+proc main() {
+  run XSH_MODULE_PATH=/usr/lib/laputa-lifecycle /bin/xsh /usr/lib/laputa-lifecycle/installed-state-boot.xsh
+}
+""")
+  hook.chmod(0o755)
+}
+
 proc container_prepare_overlay(profile: types.SystemProfile, work: Path) -> Result[Path] {
   let source = container_overlay_root(profile.name)
   let overlay = fp"{work}/overlay"
@@ -117,6 +136,10 @@ proc container_prepare_overlay(profile: types.SystemProfile, work: Path) -> Resu
   }
   if profile.name == "qemu-tinyland-ghostty" {
     fs.install(fp"{container_repo_root()}/guest/doas-qualification.xsh", fp"{overlay}/usr/lib/laputa/doas-qualification.xsh", 0o755, parents: true, overwrite: true)
+  }
+
+  if "e2fsprogs" in profile.package_roots {
+    container_install_state_lifecycle(overlay)
   }
 
   if "ca-certificates" in profile.package_roots {
@@ -228,7 +251,8 @@ proc container_generation_plan(
     return Err(ContainerBuildError.Failed("generation overlay profile does not match the system profile"))
   }
 
-  pm_generation.plan_profile(pm_plan_json.read(build_plan)?, profile.package_roots, overlay_profile)?
+  let plan = pm_plan_json.read(build_plan)?
+  pm_generation.plan_profile(plan, system_profile.runtime_roots(profile, pm_types.pm_target_arch(plan.target)), overlay_profile)?
 }
 
 proc container_extract_kernel(build_plan: Path, profile: types.SystemProfile, output: Path) {

@@ -1,4 +1,5 @@
 ##! Shared installer proof: build the CI media, install a blank disk, validate the media report, and check the built filesystem.
+use installer.disk_layout
 use installer.host
 use installer.payload
 use installer.phase
@@ -71,11 +72,9 @@ pure qemu_memory(arch: Str) -> Str {
   "256M"
 }
 
-## The CI target disk: the 1 MiB GPT lead, the ESP, the 8 MiB CI swap, the root
-## filesystem image with room to grow, and the 1 MiB tail and alignment the
-## installer reserves.
-export pure target_disk_mib(esp_mib: Int, image_mib: Int, growth_mib: Int) -> Int {
-  1 + esp_mib + 8 + image_mib + growth_mib + 2
+## The first-boot document the proof media carry: one for a maintained profile, whose services need an operator, and none for a development profile.
+export pure proof_first_boot(root: Path, profile: types.SystemProfile) -> Path? {
+  if profile.development { null } else { fp"{root}/tests/integration/fixtures/first-boot.document" }
 }
 
 proc clean_build_state(work: Path) {
@@ -93,6 +92,7 @@ export proc installer_proof_build(
   installer_kernel: Path,
   profile_name: Str,
   xsh: Path,
+  first_boot: Path?,
 ) [fs, process, env, error] {
   let kernel_source = host.installer_env_value("LAPUTA_INSTALLER_KERNEL_SOURCE", "")
   let outputs = system_build.outputs(fp"{root}/target/laputa/{profile_name}")
@@ -114,6 +114,7 @@ export proc installer_proof_build(
     installer_kernel:,
     profile: profile_name,
     kernel_source: if kernel_source == "" { null } else { kernel_source },
+    first_boot:,
   )
 
   host.installer_run_argv(xsh, ["xsh", fp"{root}/build-installer-common.xsh".display(), "--", arch], root, build_env)
@@ -174,10 +175,15 @@ proc check_phase_reports(reports: List[phase.PhaseReport], receipt_sha256: Str) 
   }
 }
 
+## The byte offset of partition INDEX, counted from one, on a raw GPT disk.
+export proc partition_start(disk: Path, index: Int) [fs, error] -> Result[Int, Error] {
+  let entry = bytes.read_at(disk, 2 * 512 + (index - 1) * 128, 128)?
+  bytes.unpack_le(entry, 8, offset: 32)? * 512
+}
+
 proc check_installed_filesystem(root: Path, work: Path, arch: Str, target_image: Path) {
-  let entry = bytes.read_at(target_image, 2 * 512 + 2 * 128, 128)?
-  let root_start = bytes.unpack_le(entry, 8, offset: 32)? * 512
-  check_clean(root, work, arch, f"{target_image}?offset={root_start}", "the grown root filesystem is not clean")
+  check_clean(root, work, arch, f"{target_image}?offset={partition_start(target_image, 3)?}", "the grown root filesystem is not clean")
+  check_clean(root, work, arch, f"{target_image}?offset={partition_start(target_image, 5)?}", "the seeded state filesystem is not clean")
 }
 
 # A packaged Linux program from the installer root: run directly on Linux, and on macOS in package-tools with the work directory at the same path.
@@ -241,6 +247,7 @@ export proc installer_proof_build_and_install(request: InstallerProofRequest) [f
     request.installer_kernel,
     request.profile_name,
     request.xsh,
+    proof_first_boot(request.root, request.profile),
   )
   let build_ms = (time.monotonic()? - build_started) / 1000000
   let result = installer_proof_install(request)?
@@ -268,12 +275,12 @@ export proc installer_proof_install(request: InstallerProofRequest) [fs, process
   ensure_dir(request.work)
   request.target_image.remove()
   request.installer_log.remove()
-  let target_esp_mib = host.installer_env_value("LAPUTA_TARGET_ESP_MB", "16") as Int
+  let target_esp_mib = host.installer_target_esp_mib()?
   let partition = image.root_partition(request.outputs.disk)?
   let image_mib = ceil_div(partition.length, 1MiB)
   ensure_dir(request.target_image.parent())
   request.target_image.write("")
-  request.target_image.truncate(target_disk_mib(target_esp_mib, image_mib, request.growth_mib) * 1MiB)
+  request.target_image.truncate(disk_layout.ci_target_mib(target_esp_mib, image_mib, request.growth_mib) * 1MiB)
 
   let install_started = time.monotonic()?
   let installer_qmp_socket = system_build.qmp_socket_path(fp"{request.work}/installer")

@@ -199,6 +199,9 @@ pure gpu_args(profile: types.SystemProfile) -> List[Str] {
   }
 }
 
+## Where a maintained guest keeps its state: the profile's own state disk, or the state partition of the installed disk it boots.
+export enum QemuState { ProfileStateDisk, InstalledState }
+
 ## Construct an exact QEMU argv without a shell command boundary.
 export pure qemu_command_argv(
   value: vm.QemuConfig,
@@ -208,6 +211,7 @@ export pure qemu_command_argv(
   kernel_boot: QemuKernelBoot = DirectKernel,
   storage: QemuDiskStorage = SnapshotRaw,
   extra_disk: QemuExtraDisk = NoExtraDisk,
+  state: QemuState = ProfileStateDisk,
 ) -> List[Str] {
   let target = value.target
   let display: List[Str] = match profile.qemu_gpu {
@@ -232,7 +236,7 @@ export pure qemu_command_argv(
     NoExtraDisk => []
     ExtraDisk(id, backing) => ["-drive", f"if=none,id={id},format=qcow2,file={backing}", "-device", f"{target.block_device},drive={id}"]
   }
-  let state_drive = if profile.development { [] } else {
+  let state_drive = if profile.development or state == .InstalledState { [] } else {
     ["-drive", f"if=none,id=state,format=raw,file={outputs.root}/state.ext4", "-device", f"{target.block_device},drive=state"]
   }
 
