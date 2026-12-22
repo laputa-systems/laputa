@@ -179,6 +179,8 @@ test test_interrupted_prune_leaves_current_bootable_and_reruns [fs, error] { |ct
   assert fp"{root}/builds/blocked".exists()?
   assert fp"{root}/current".readlink()?.display() == "builds/current"
   assert fp"{root}/current/disk.img".exists()?
+  assert fp"{root}/current/vmlinuz".exists()?
+  assert fp"{root}/current/generation.json".exists()?
   image.verify_disk(fp"{root}/current/disk.img", 4096)
   assert hash.sha256(fp"{root}/current/disk.img")?.hex() == before
 

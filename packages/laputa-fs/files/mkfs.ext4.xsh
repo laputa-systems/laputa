@@ -382,7 +382,11 @@ proc allocate_blocks(used: Map[Bool], next: Int, total_blocks: Int, count: Int) 
 
 proc write_block(image: Path, block: Int, data: Bytes) {
   let payload = if data.len() < BLOCK_SIZE { bytes.concat([data, bytes.zero(BLOCK_SIZE - data.len())?]) } else { data }
-  let written = bytes.write_at(image, block * BLOCK_SIZE, payload[..BLOCK_SIZE])?
+  let slice = payload[..BLOCK_SIZE]
+  if slice == bytes.zero(BLOCK_SIZE)? {
+    return
+  }
+  let written = bytes.write_at(image, block * BLOCK_SIZE, slice)?
   let _ = written
 }
 
@@ -469,6 +473,32 @@ proc allocate_bytes(image: Path, used: Map[Bool], next: Int, total_blocks: Int, 
   result
 }
 
+proc copy_sparse_range(
+  image: Path,
+  source: Path,
+  source_offset: Int,
+  dest_offset: Int,
+  length: Int,
+  zeros: Bytes,
+) -> Result[Unit, Error] {
+  var offset = 0
+  while offset < length {
+    let count = min_int(length - offset, zeros.len())
+    let chunk = bytes.read_at(source, source_offset + offset, count)?
+    guard chunk.len() == count else {
+      return Err(Ext4ToolError.Failed(kind: "short-read", message: f"source ended at byte {source_offset + offset + chunk.len()} of {source}"))
+    }
+    if chunk != zeros[..count] {
+      let written = bytes.write_at(image, dest_offset + offset, chunk)?
+      guard written == count else {
+        return Err(Ext4ToolError.Failed(kind: "short-write", message: f"short write at byte {dest_offset + offset} of {image}"))
+      }
+    }
+    offset += count
+  }
+  Ok()
+}
+
 proc allocate_file(
   image: Path,
   used: Map[Bool],
@@ -476,6 +506,7 @@ proc allocate_file(
   total_blocks: Int,
   source: Path,
   size: Int,
+  zeros: Bytes,
 ) -> Result[AllocResult] {
   let result = allocate_blocks(used, next, total_blocks, ceil_div(size, BLOCK_SIZE))?
   var source_offset = 0
@@ -496,14 +527,13 @@ proc allocate_file(
 
     let length = min_int(size - source_offset, run_len * BLOCK_SIZE)
 
-    let copied = bytes.copy_file(
-      source,
+    let copied = copy_sparse_range(
       image,
-      source_offset:,
-      dest_offset: first * BLOCK_SIZE,
-      length:,
-      create: false,
-      truncate: false,
+      source,
+      source_offset,
+      first * BLOCK_SIZE,
+      length,
+      zeros,
     )?
 
     let _ = copied
@@ -790,6 +820,16 @@ proc zero_image(image: Path, size: Int) {
   }
 }
 
+proc reset_image(image: Path, size: Int) {
+  let entry = fs.stat(image)?
+  if entry.kind == "file" {
+    image.truncate(0)?
+    image.truncate(size)?
+    return
+  }
+  zero_image(image, size)
+}
+
 proc image_size(image: Path) -> Result[Int] {
   let size = image.metadata()?.size
 
@@ -831,7 +871,8 @@ proc format_ext_image(image: Path, source_root_path: Path, label: Str, owners: L
   let source_root = source_root_path.resolve()?
   let collected = collect_entries(source_root, source_root, [])?
   let entries = assign_inodes(apply_inode_owners(collected, owners)?)
-  zero_image(image, size)
+  reset_image(image, size)
+  let zeros = bytes.zero(4MiB)?
   let root_data = dir_data(entries, "", 2, 2)?
   var result = allocate_bytes(image, used, next, total_blocks, root_data)?
   used = result.used
@@ -865,7 +906,7 @@ proc format_ext_image(image: Path, source_root_path: Path, label: Str, owners: L
         )?,
       )
     } else if entry.kind == "file" {
-      result = allocate_file(image, used, next, total_blocks, entry.path, entry.size)?
+      result = allocate_file(image, used, next, total_blocks, entry.path, entry.size, zeros)?
       used = result.used
       next = result.next
 

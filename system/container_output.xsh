@@ -24,7 +24,7 @@ export proc publish_final_file(source: Path, output: Path) [fs, error] {
 
   output.parent.mkdir()
   atomically replace output as temporary {
-    source.copy(to: temporary)
+    let _ = fs.copy_file(source, temporary, sparse: "auto", reflink: "never", overwrite: true)?
 
     if hash.sha256(source)?.hex() != hash.sha256(temporary)?.hex() {
       return Err(ContainerOutputError.Failed(f"final publication copy does not match {source}"))
@@ -76,7 +76,7 @@ export proc publish_bundle(output_root: Path, key: Str, files: List[BundleFile])
     temporary.mkdir()
     for item in files {
       let destination = fp"{temporary}/{item.name}"
-      item.source.copy(to: destination)
+      let _ = fs.copy_file(item.source, destination, sparse: "auto", reflink: "never", overwrite: true)?
       bundle_verify_file(item.source, destination)
       fs.fsync(destination)
     }

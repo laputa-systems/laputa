@@ -496,17 +496,13 @@ proc build_installer_iso(iso: Path, kernel: Path, arch: Str, payloads: List[IsoP
   iso.truncate(total_sectors * 512)
 
   for index in range(payloads.len()) {
-    let copied = bytes.copy_file(
+    system_image.copy_sparse_range(
       payloads[index].source,
       iso,
-      source_offset: 0,
-      dest_offset: partitions[index].start_lba * 512,
-      length: payloads[index].source.metadata()?.size,
-      create: false,
-      truncate: false,
-    )?
-
-    let _ = copied
+      0,
+      partitions[index].start_lba * 512,
+      payloads[index].source.metadata()?.size,
+    )
   }
 
   write_iso_hybrid_gpt(iso, total_sectors, partitions)

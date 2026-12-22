@@ -327,6 +327,7 @@ and its remaining limits.
 - **Where:** xinit/tests/fixtures/dhcp_vm_host.xsh (`SCENARIO=pause|wall`); the clock guest's import of `tests.support.dhcp_scenario`
 - **Problem:** The clock guest imports `tests.support.dhcp_scenario`, which needs the `test` module that exists only under `xsht`. The staged initramfs runs plain `xsh`, so `pause` and `wall` fail on master with the pinned core and with the core at the revision `docs/QEMU.md` cites. Only `nic` runs. laputa #86 moved the host side to `vm.xsh`, and its QMP `stop` and `cont` calls are proven by `set_link`, not on a real guest.
 - **Recommendation:** Move what the clock guest needs out of the `test`-dependent support module (or stage the module it needs), then run `pause` and `wall` inside an admitted bench leaf.
+- **Fix with:** root-cause
 - **Effort:** S
 
 ### LAP-145 · P3 · The Developer guest's DHCP lease sometimes never binds on a run that follows another VM run
@@ -338,20 +339,13 @@ and its remaining limits.
 - **Fix with:** root-cause
 - **Effort:** S
 
-### LAP-146 · P3 · Profile builds are never pruned and each keeps a rootfs.ext4 beside its disk.img
-
-- **Area:** Build · disk use
-- **Where:** `system/container_build.xsh` (generation outputs, `rootfs.ext4`), `target/laputa/<profile>/builds/`
-- **Problem:** Every profile build adds a content-addressed directory under `builds/` holding a `disk.img` and a `rootfs.ext4` of about 1.9 GiB each, and nothing removes the directories the `current` link has left. A day of Developer-profile iteration left 14 builds, 52.8 GiB, in one worktree and pushed the host's `/` to 13.8 GiB free. `rootfs.ext4` is a documented output (the installer payload and the QEMU docs name it), so the build cannot simply drop it.
-- **Recommendation:** Prune every `builds/` entry that `current` does not point to, after the new link is in place, behind a `--keep N` option with a default of 1 for worktree builds. Separately decide whether drills that boot `disk.img` need `rootfs.ext4` at all, and build it only for the installer path.
-- **Effort:** S
-
 ### LAP-148 · P3 · Permission tests are skipped in the Developer guest, which runs as root
 
 - **Area:** Self-hosting · test isolation
 - **Where:** the root-bypass skips in `make test-system`
 - **Problem:** Root ignores file modes, so some `test-system` cases that expect a refusal skip themselves and never run in the guest. The usr test with the same cause now fails its write in a way root cannot bypass ([usr #288](https://github.com/joshuarli/usr/pull/288)).
 - **Recommendation:** Run the guest suites as a non-root user with a writable work tree.
+- **Fix with:** test-audit
 - **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
