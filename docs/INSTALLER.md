@@ -61,6 +61,109 @@ laputa-fs laputa-net e2fsprogs`). The profile build needs no mirror.
   grows the image. Only the image
   builder runs on the host's XSH (`XSH_HOST`).
 
+## Installed state and generation upgrades
+
+This is the design for LAP-128 and LAP-130. The sections above and below describe
+the current single-root installer until each ticket lands.
+
+### Disk layout
+
+| GPT entry | Name | Holds |
+| --- | --- | --- |
+| 1 | `LAPUTA_ESP` | The live loader bundle, the previous one, and room to write a third |
+| 2 | `LAPUTA_SWAP` | Swap |
+| 3 | `LAPUTA_ROOT` | Root slot A: one generation's root filesystem |
+| 4 | `LAPUTA_ROOT_B` | Root slot B, the same size, empty after an install |
+| 5 | `LAPUTA_STATE` | `/etc`, `/home`, `/var`, the generation images, and the activation record |
+
+- **Two root slots.** A generation is a kernel and a root that must change together
+  (R5). With one root partition, replacing the loader would change only the kernel,
+  and replacing the root would overwrite the running system. With two, a loader
+  bundle names one slot by that disk's own `root=PARTUUID=`, so one rename selects
+  the matching kernel and root. Each slot gets a random PARTUUID at install.
+- **State comes last** and takes the rest of the disk. No slot or generation change
+  moves or formats it.
+- **State keeps the maintained contract**, `laputa-maintained-state-1`: a `format`
+  file and the `etc`, `home` and `var` trees that are bound over the root's. VM
+  images keep their separate state disk. The installer seeds the trees from the
+  generation it installs, then applies a first-boot document when given one.
+- **An early boot hook mounts it, not `fstab`.** `/etc` is itself on the state
+  partition. A generation's `fstab` also can't name one disk's PARTUUID, and a label
+  is ambiguous when two Laputa disks are attached. The hook finds the disk that
+  holds the running root and takes the `LAPUTA_STATE` entry on that disk.
+
+### State filesystem
+
+State is journaled ext4 for now. The kernel has it built in, and `e2fsprogs` is
+already packaged and has power-loss evidence under R3. XFS needs a kernel option on
+both architectures, an `xfsprogs` package, and its own recovery proof. The journal
+is required: the XSH `mkfs.ext4` writes none, so `e2fsprogs` gains `mke2fs`.
+
+- **XFS later:** the hook identifies the partition by its GPT name and the filesystem
+  by its superblock, so an XFS state partition needs no new layout. The partition is
+  at least 512 MiB because `mkfs.xfs` refuses less than 300 MiB. XFS can't be
+  converted in place: an existing disk would be backed up, reformatted and restored.
+- **`usr`'s requirement stays open:** it asks for an XFS *root* with `reflink=1`.
+  An XFS state partition gives that to `/home`, `/etc` and `/var`, not to `/`, so
+  its check must accept the filesystem that holds the home directory.
+- **Encryption later:** the filesystem ends 32 MiB before the partition does, which
+  leaves the space an in-place LUKS2 conversion needs for its header. Encryption
+  also needs a way to unlock state before the hook mounts it. Neither is implemented.
+
+### Damaged state
+
+The hook runs `e2fsck -p` on the unmounted partition and then mounts it. If the
+partition is missing, unrecognized, beyond automatic repair, or has the wrong format
+file, the hook prints `LAPUTA_STATE_RESCUE` with the reason and the device, mounts no
+state, starts no service, and opens a root shell on the console. Leaving the shell
+reboots. It never formats the partition or continues with empty state. The shell needs
+no password: whoever holds an unencrypted disk can already read it.
+
+### Activation
+
+`system/activation.xsh` stays the only state machine. Its record and images live in
+`generations/` on the state partition, where a slot change can't roll them back.
+`laputa-generation` runs on the installed system:
+
+1. `activate BUNDLE` publishes the bundle's kernel and root image, admits it, and
+   records it as pending.
+2. It writes the root image to the slot that is not running, syncs it, and checks the
+   receipt there. It refuses if the live loader doesn't name the running slot.
+3. It replaces the loader (below). The next boot runs the candidate.
+4. `confirm` makes the running candidate current and keeps the old generation as the
+   fallback. An unconfirmed candidate gets two boots; the third returns to the fallback.
+5. `rollback` returns to the retained generation the same way, without a new bundle.
+
+Running `activate` or `rollback` again after an interruption finishes the operation.
+
+### Loader replacement
+
+All files are in `EFI/BOOT` on the ESP, which is mounted only for the operation:
+
+1. Copy `BOOTX64.EFI` to a temporary name, sync it, and rename it to `PREVIOUS.EFI`.
+2. Write the new bundle to `NEXT.EFI`, sync it, and read it back.
+3. Rename `NEXT.EFI` over `BOOTX64.EFI` and sync, holding the old file open.
+4. Close the old file and unmount.
+
+FAT has no journal. Renaming over a file normally frees its clusters at once, and the
+freed clusters could reach the disk before the new directory entry does, leaving
+`BOOTX64.EFI` pointing at nothing. An open file keeps its clusters until step 4. A
+cut at any step therefore leaves the old loader or the new one, each complete, and
+the slot it names intact. The ESP must hold three bundles, so the CI target ESP grows
+from 16 to 48 MiB.
+
+### Limits
+
+- Boot attempts are counted by the candidate's own early userspace. A candidate that
+  never reaches it can't return to the fallback by itself. `PREVIOUS.EFI` is a
+  complete loader that firmware able to boot a chosen file can start.
+- Activation is x86_64 only. The aarch64 installed loader is a bare kernel whose
+  built-in line names `LAPUTA_ROOT`, so it can't select slot B. It gets the same
+  layout and state partition.
+- `/etc` belongs to the state partition, so a new generation's changed defaults in
+  `/etc` don't reach an installed system. VM images have the same limit.
+- Bundles are trusted because root supplies them. Signed delivery is R4.
+
 ## Firmware boot decision
 
 UEFI fallback boot runs `EFI/BOOT/BOOTX64.EFI` with no `LoadOptions`. The
