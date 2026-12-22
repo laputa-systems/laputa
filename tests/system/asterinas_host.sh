@@ -801,17 +801,17 @@ if xsh "$repo_root/infra/asterinas/run-test-vm.xsh" -- \
     exit 1
 fi
 grep -Fq 'Firecracker is not executable' "$vm_test_root/missing-firecracker-run.log"
-if bash "$repo_root/infra/asterinas/qualify.sh" baseline --backend both --case unknown > "$scratch/unknown-case.log" 2>&1; then
+if xsh "$repo_root/infra/asterinas/qualify.xsh" -- baseline --backend both --case unknown > "$scratch/unknown-case.log" 2>&1; then
     printf 'qualification unexpectedly accepted an unknown case\n' >&2
     exit 1
 fi
 rg -q 'unknown baseline case' "$scratch/unknown-case.log"
-if bash "$repo_root/infra/asterinas/qualify.sh" baseline --backend unknown > "$scratch/unknown-backend.log" 2>&1; then
+if xsh "$repo_root/infra/asterinas/qualify.xsh" -- baseline --backend unknown > "$scratch/unknown-backend.log" 2>&1; then
     printf 'qualification unexpectedly accepted an unknown backend\n' >&2
     exit 1
 fi
 rg -q 'select --backend' "$scratch/unknown-backend.log"
-if bash "$repo_root/infra/asterinas/qualify.sh" published-inputs --backend both > "$scratch/published-backend.log" 2>&1; then
+if xsh "$repo_root/infra/asterinas/qualify.xsh" -- published-inputs --backend both > "$scratch/published-backend.log" 2>&1; then
     printf 'qualification accepted published-inputs for a backend it does not use\n' >&2
     exit 1
 fi

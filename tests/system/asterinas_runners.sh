@@ -188,15 +188,36 @@ proc main() [fs, process, env, net, time, error] {
 
 main()?
 STUB
-cat > "$cohort_root/infra/asterinas/run-guest-case.sh" <<'STUB'
-#!/usr/bin/env bash
-printf '%s start\n' "$1" >> "$COHORT_TRACE"
-case "${COHORT_STUB:-quick}" in
-    quick) sleep 0.3 ;;
-    hold) printf '%s\n' "$$" >> "$COHORT_PIDS"; exec sleep 300 ;;
-    stubborn) trap '' TERM INT; printf '%s\n' "$$" >> "$COHORT_PIDS"; while :; do sleep 1; done ;;
-esac
-printf '%s end\n' "$1" >> "$COHORT_TRACE"
+cat > "$cohort_root/infra/asterinas/run-guest-case.xsh" <<'STUB'
+##! Cohort stub for run-guest-case.
+proc append_line(path: Path, line: Str) [fs, process, net, error] {
+  let fd = unix.open_fd(path, write: true, flags: ["append"])?
+  let _ = unix.write_fd(fd, bytes.from_text(line))?
+  unix.close_fd(fd)?
+}
+
+proc main() [fs, process, env, net, time, error] {
+  let trace = fp"{env.get_or("COHORT_TRACE", "")?}"
+  append_line(trace, f"{args[0]} start\n")?
+  let pids = fp"{env.get_or("COHORT_PIDS", "")?}"
+  let mode = env.get_or("COHORT_STUB", "quick")?
+  if mode == "quick" {
+    time.sleep(300ms)?
+  } else if mode == "hold" {
+    append_line(pids, f"{process.current_pid()?}\n")?
+    time.sleep(300s)?
+  } else if mode == "stubborn" {
+    process.set_signal_action("TERM", "ignore")?
+    process.set_signal_action("INT", "ignore")?
+    append_line(pids, f"{process.current_pid()?}\n")?
+    while true {
+      time.sleep(1s)?
+    }
+  }
+  append_line(trace, f"{args[0]} end\n")?
+}
+
+main()?
 STUB
 export COHORT_TRACE="$scratch/cohort.trace" COHORT_PIDS="$scratch/cohort.pids"
 cohort_runner="$cohort_root/infra/asterinas/qualify-cohort.sh"
@@ -236,8 +257,8 @@ bundle="$runner_root/.out/asterinas-firecracker/builds/fake"
 mkdir -p "$runner_root/infra/asterinas" "$runner_root/.work/tmp" "$bundle" "$runner_root/.out/host/x86_64" \
     "$runner_root/.out/asterinas-firecracker/bin" "$runner_root/asterinas/test/initramfs/src/regression/fake" \
     "$runner_root/guest/asterinas/fake"
-cp "$infra/run-cancellable.sh" "$infra/cpu-budget.sh" "$infra/run-guest-case.sh" "$infra/run-witness.xsh" "$infra/run-test-vm.xsh" \
-    "$infra/inject-guest-file.xsh" "$infra/linux-reference.xsh" "$infra/cancellable.xsh" \
+cp "$infra/run-cancellable.sh" "$infra/cpu-budget.sh" "$infra/run-guest-case.xsh" "$infra/run-witness.xsh" "$infra/run-test-vm.xsh" \
+    "$infra/inject-guest-file.xsh" "$infra/linux-reference.xsh" "$infra/cancellable.xsh" "$infra/cpu_budget.xsh" \
     "$infra/check-guest-output.xsh" "$infra/guest_protocol.xsh" "$runner_root/infra/asterinas/"
 cat > "$runner_root/infra/asterinas/inject-guest-file.xsh" <<'INJECT'
 ##! Runner fixture stub for inject-guest-file.
@@ -288,7 +309,7 @@ run_runner() {
     rm -rf "$result"
     mkdir -p "$result"
     if [[ "$kind" == CASE ]]; then
-        FAKE_CONSOLE="$console" LAPUTA_CASE_TIMEOUT=1 bash "$runner_root/infra/asterinas/run-guest-case.sh" asterinas \
+        FAKE_CONSOLE="$console" LAPUTA_CASE_TIMEOUT=1 "$runner_root/.out/host/x86_64/xsh" "$runner_root/infra/asterinas/run-guest-case.xsh" -- asterinas \
             "$runner_root/guest/asterinas/fake" smoke "$result" > "$result.out" 2>&1 || status=$?
     else
         printf 'witness\n' > "$result/witness"
@@ -351,7 +372,7 @@ expect_gone "$(cat "$scratch/native-aborted.pid")" 'the VMM after fatal native c
 run_native_contract unsupported 2 "$scratch/native.pass"
 
 rm -f "$docker_state"/* "$scratch/client.pid"
-FAKE_DOCKER_RUN_PID="$scratch/client.pid" LAPUTA_GUEST_NETWORK=tap start_harness bash "$runner_root/infra/asterinas/run-guest-case.sh" \
+FAKE_DOCKER_RUN_PID="$scratch/client.pid" LAPUTA_GUEST_NETWORK=tap start_harness "$runner_root/.out/host/x86_64/xsh" "$runner_root/infra/asterinas/run-guest-case.xsh" -- \
     asterinas "$runner_root/guest/asterinas/fake" tapped "$scratch/result-tapped"
 case_runner=$harness_pid
 wait_for_file "$scratch/client.pid"
@@ -363,8 +384,9 @@ expect_gone "$(cat "$scratch/client.pid")" "the container client of a terminated
 
 resources_root="$scratch/resources"
 bundle="$resources_root/.out/asterinas-firecracker/builds/fake"
-mkdir -p "$resources_root/infra/asterinas" "$resources_root/.work/tmp" "$bundle"
-cp "$infra/run-cancellable.sh" "$infra/cpu-budget.sh" "$infra/resources.sh" "$resources_root/infra/asterinas/"
+mkdir -p "$resources_root/infra/asterinas" "$resources_root/.work/tmp" "$bundle" "$resources_root/.out/host/x86_64"
+cp "$infra/cancellable.xsh" "$infra/resources.xsh" "$infra/resource_sampler.xsh" "$resources_root/infra/asterinas/"
+ln -s "$xsh_bin" "$resources_root/.out/host/x86_64/xsh"
 ln -s builds/fake "$resources_root/.out/asterinas-firecracker/current"
 printf '{"machine-config":{"vcpu_count":2,"mem_size_mib":768}}\n' > "$bundle/firecracker.json"
 head -c 4096 /dev/zero > "$bundle/kernel.elf"
@@ -375,9 +397,16 @@ cat > "$scratch/firecracker" <<'VMM'
 sleep 1
 VMM
 chmod 755 "$scratch/firecracker"
-cat > "$resources_root/infra/asterinas/qualify.sh" <<QUALIFY
-#!/usr/bin/env bash
-"$scratch/firecracker" --config-file "$bundle/firecracker.json"
+cat > "$resources_root/infra/asterinas/qualify.xsh" <<QUALIFY
+##! Resources fixture stub for qualify.
+proc main() [process, error] {
+  let firecracker = "$scratch/firecracker"
+  let config = "$bundle/firecracker.json"
+  let status = process.run(process.command_argv(firecracker, [firecracker, "--config-file", config]))?
+  exit status.shell_code()?
+}
+
+main()
 QUALIFY
 perf_gate_bin="$scratch/perf-gate-bin"
 mkdir -p "$perf_gate_bin"
@@ -387,7 +416,7 @@ exit "$PERF_GATE_STATUS"
 GATE
 chmod 755 "$perf_gate_bin/perf-gate-ready"
 for gate in 0 75; do
-    PATH="$perf_gate_bin:$PATH" PERF_GATE_STATUS="$gate" bash "$resources_root/infra/asterinas/resources.sh" asterinas boot > "$scratch/resources-$gate.out" 2>&1 \
+    PATH="$perf_gate_bin:$PATH" PERF_GATE_STATUS="$gate" "$xsh_bin" "$resources_root/infra/asterinas/resources.xsh" -- asterinas boot > "$scratch/resources-$gate.out" 2>&1 \
         || { cat "$scratch/resources-$gate.out" >&2; fail "the resource measurement failed with gate status $gate"; }
     rg -q 'backend=asterinas case=boot vmm=firecracker kernel_bytes=4096 initramfs_bytes=100 root_bytes=8192 .* memory_mib=768 peak_rss_kib=[1-9][0-9]*' "$scratch/resources-$gate.out" \
         || { cat "$scratch/resources-$gate.out" >&2; fail "the resource record is wrong with gate status $gate"; }

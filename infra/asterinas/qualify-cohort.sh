@@ -110,7 +110,7 @@ witness_argv() { job_argv=("$repo_root/.out/host/x86_64/xsh" "$repo_root/infra/a
 guest_mode_argv() {
     local network="" tapped
     for tapped in "${tap_modes[@]}"; do [[ "$tapped" != "$3" ]] || network=tap; done
-    job_argv=(env "LAPUTA_GUEST_NETWORK=$network" bash "$repo_root/infra/asterinas/run-guest-case.sh" "$1" "$repo_root/guest/asterinas/$case_dir" "$3" "$2")
+    job_argv=(env "LAPUTA_GUEST_NETWORK=$network" "$repo_root/.out/host/x86_64/xsh" "$repo_root/infra/asterinas/run-guest-case.xsh" -- "$1" "$repo_root/guest/asterinas/$case_dir" "$3" "$2")
 }
 
 transcript() {
