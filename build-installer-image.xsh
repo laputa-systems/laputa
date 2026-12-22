@@ -512,20 +512,20 @@ proc build_installer_iso(iso: Path, kernel: Path, arch: Str, payloads: List[IsoP
   write_iso_hybrid_gpt(iso, total_sectors, partitions)
 }
 
-# What the profile build published: the composed root filesystem image, its generation receipt, the kernel it boots, and the EFI stub when the generation boots from firmware.
-type ProfileBundle = {profile: Str, rootfs: Path, receipt: Path, kernel: Path, efi_stub: Path?}
+# What the profile build published: the verified disk image holding the composed root filesystem, its generation receipt, the kernel it boots, and the EFI stub when the generation boots from firmware.
+type ProfileBundle = {profile: Str, disk: Path, receipt: Path, kernel: Path, efi_stub: Path?}
 
 proc profile_bundle(root: Path, profile: Str) -> Result[ProfileBundle, Error] {
   let outputs = system_build.outputs(fp"{root}/target/laputa/{profile}")
 
-  for artifact in [outputs.rootfs, outputs.generation, outputs.kernel] {
+  for artifact in [outputs.disk, outputs.generation, outputs.kernel] {
     guard artifact.exists() and artifact.is_file() else {
       fail f"{artifact} is missing; run `laputa build {profile}` (make installer-profile) first"
     }
   }
 
   let efi_stub = if outputs.efi_stub.exists() { outputs.efi_stub } else { null }
-  ProfileBundle(profile:, rootfs: outputs.rootfs, receipt: outputs.generation, kernel: outputs.kernel, efi_stub:)
+  ProfileBundle(profile:, disk: outputs.disk, receipt: outputs.generation, kernel: outputs.kernel, efi_stub:)
 }
 
 # What the installer ships for the installed target's ESP, and the media's own ESP partition. On x86_64 the payload carries the stub and kernel separately, so the target's loader is bundled at install time with the target root's PARTUUID; the media bundles the stub with the line that selects the installer root. x86_64 media boot only through firmware, so a profile without the stub cannot make them. aarch64 has no stub yet: its installed loader is the bare kernel and its media have no ESP.
@@ -562,6 +562,7 @@ proc build_filesystems(
   installer_root_mb_override: Str,
   installer_ci: Str,
   bundle: ProfileBundle,
+  rootfs: Path,
 ) {
   let share = fp"{work}/rootfs-installer/usr/share/laputa-installer"
   fp"{share}/esp".mkdir()
@@ -583,8 +584,8 @@ proc build_filesystems(
     {
       format: payload.payload_format,
       profile: bundle.profile,
-      image_bytes: bundle.rootfs.metadata()?.size,
-      image_sha256: hash.sha256(bundle.rootfs)?.hex(),
+      image_bytes: rootfs.metadata()?.size,
+      image_sha256: hash.sha256(rootfs)?.hex(),
       receipt_sha256: hash.sha256(bundle.receipt)?.hex(),
     },
   )
@@ -632,13 +633,14 @@ proc build_host() {
   let target_esp_mb = host.installer_env_value("LAPUTA_TARGET_ESP_MB", "16")
   let installer_root_mb = host.installer_env_value("LAPUTA_INSTALLER_ROOT_MB", "")
   let installer_ci = host.installer_env_value("LAPUTA_INSTALLER_CI", "1")
-  let bundle = profile_bundle(root, profile)?
-  let bundle_lease = build_store.lease_path(bundle.rootfs)?
+  let outputs = system_build.outputs(fp"{root}/target/laputa/{profile}")
+  let bundle_lease = build_store.lease_path(outputs.disk)?
   defer {
     if let held = bundle_lease {
       let _ = build_store.release_build(held)
     }
   }
+  let bundle = profile_bundle(root, profile)?
 
   let roots = package_roots_host.InstallerRoots(
     installer: fp"{work}/rootfs-installer",
@@ -651,6 +653,7 @@ proc build_host() {
     roots.installer,
     roots.tools,
     fp"{work}/esp",
+    fp"{work}/payload-rootfs.ext4",
     fp"{work}/laputa-installer-{arch}.img",
     fp"{work}/laputa-installer-manual-{arch}.img",
   ] {
@@ -675,8 +678,11 @@ proc build_host() {
   }
 
   boot_kernel.copy(to: kernel, overwrite: true)
+  let rootfs = fp"{work}/payload-rootfs.ext4"
+  let _ = system_image.extract_root_partition(bundle.disk, rootfs)?
+  defer rootfs.remove()
   let loaders = build_loaders(work, arch, boot_kernel, bundle.efi_stub, {xsh, mkfs_vfat: fp"{roots.tools}/usr/bin/mkfs.vfat", fat_put: fp"{roots.tools}/usr/lib/laputa-fs/fat-put"})?
-  build_filesystems(root, work, xsh, arch, target_esp_mb, loaders, installer_root_mb, installer_ci, bundle)
+  build_filesystems(root, work, xsh, arch, target_esp_mb, loaders, installer_root_mb, installer_ci, bundle, rootfs)
   let linux_type = system_image.image_linux_partition_type_guid()?
   build_installer_iso(
     iso,
@@ -684,7 +690,7 @@ proc build_host() {
     arch,
     [
       {source: fp"{work}/installer-root.ext4", type_guid: linux_type, guid_byte: installer_root_guid_byte, name: "LAPUTA_INSTALLER_ROOT"},
-      {source: bundle.rootfs, type_guid: linux_type, guid_byte: image_guid_byte, name: "LAPUTA_PAYLOAD"},
+      {source: rootfs, type_guid: linux_type, guid_byte: image_guid_byte, name: "LAPUTA_PAYLOAD"},
       @loaders.media,
     ],
   )

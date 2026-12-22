@@ -75,6 +75,24 @@ test test_gpt_partuuid_matches_the_qemu_kernel_command_line [error] {
   )
 }
 
+test test_disk_exposes_and_extracts_the_root_partition_from_its_gpt [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "image-root-partition")?
+  let rootfs = fp"{root}/rootfs.ext4"
+  let disk = fp"{root}/disk.img"
+  let extracted = fp"{root}/extracted.ext4"
+  let body = bytes.concat([bytes.from_text("rootfs-payload"), bytes.zero(4096 - 14)?])?
+  rootfs.write(body)
+  image.write_disk(rootfs, disk)
+  image.verify_disk(disk)
+
+  let partition = image.root_partition(disk)?
+  assert partition.offset == 1MiB
+  assert partition.length == 4096
+  image.extract_root_partition(disk, extracted)?
+  assert extracted.metadata()?.size == partition.length
+  assert extracted.read_bytes()? == body
+}
+
 test test_generation_size_counts_payload_and_incomplete_disk_preserves_final [fs, error] { |ctx|
   let root = test.temp_dir(ctx, name: "generation-size")?
   fp"{root}/usr".mkdir()

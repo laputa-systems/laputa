@@ -30,9 +30,8 @@ test test_publish_bundle_switches_current_only_after_a_complete_verified_directo
   let plan = fp"{workspace}/build-plan.json"
   let generation = fp"{workspace}/generation.json"
   let kernel = fp"{workspace}/vmlinuz"
-  let rootfs = fp"{workspace}/rootfs.ext4"
   let disk = fp"{workspace}/disk.img"
-  for item in [plan, generation, kernel, rootfs, disk] {
+  for item in [plan, generation, kernel, disk] {
     item.write(
       f"""{item.name}
 """,
@@ -52,10 +51,6 @@ test test_publish_bundle_switches_current_only_after_a_complete_verified_directo
     {
       name: "vmlinuz",
       source: kernel,
-    },
-    {
-      name: "rootfs.ext4",
-      source: rootfs,
     },
     {
       name: "disk.img",

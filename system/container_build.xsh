@@ -308,7 +308,7 @@ export proc container_system_key(
   }
 
   bytes.from_text(
-    f"laputa-qemu-system-1\ngeneration\t{generation_sha256}\nkernel\t{kernel_key}\nimage-format-epoch\t3\n{tool_digests}",
+    f"laputa-qemu-system-1\ngeneration\t{generation_sha256}\nkernel\t{kernel_key}\nimage-format-epoch\t4\n{tool_digests}",
   )
     .sha256()
     .hex()
@@ -322,7 +322,6 @@ proc container_publish_execution(work: Path, root: Path, profile: types.SystemPr
     {name: "build-plan.json", source: container_work_build_plan(work)},
     {name: "generation.json", source: container_work_generation_manifest(work)},
     {name: "vmlinuz", source: container_work_kernel(work)},
-    {name: "rootfs.ext4", source: container_work_rootfs(work)},
     {name: "disk.img", source: container_work_disk(work)},
   ]
   container_output.publish_bundle(

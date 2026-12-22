@@ -12,7 +12,6 @@ export type ProfileOutputs = {
   build_plan: Path,
   generation_plan: Path,
   generation: Path,
-  rootfs: Path,
   disk: Path,
   kernel: Path,
   efi_stub: Path,
@@ -40,7 +39,6 @@ export pure outputs(root: Path) -> ProfileOutputs {
     build_plan: fp"{root}/build-plan.json",
     generation_plan: fp"{root}/generation-plan.json",
     generation: fp"{root}/current/generation.json",
-    rootfs: fp"{root}/current/rootfs.ext4",
     disk: fp"{root}/current/disk.img",
     kernel: fp"{root}/current/vmlinuz",
     efi_stub: fp"{root}/current/stubx64.efi",
@@ -92,13 +90,13 @@ export proc build_profile(
     return Err(types.LaputaError.Docker(f"profile build did not atomically select {result.current}"))
   }
 
-  for path_value in [result.generation, result.rootfs, result.disk, result.kernel] {
+  for path_value in [result.generation, result.disk, result.kernel] {
     if ! path_value.exists() or path_value.metadata()?.size <= 0 {
       return Err(types.LaputaError.Docker(f"profile build did not publish {path_value}"))
     }
   }
 
-  image.verify_disk(result.disk, result.rootfs.metadata()?.size)
+  image.verify_disk(result.disk)
   let _ = build_store.prune_builds(result.root, keep)?
   result
 }

@@ -131,7 +131,7 @@ Qualification compares baseline and replacement package keys, payload digests, a
 
 Inside A, the compiled runners populate B's existing seed format. PM builds the selected closure and composes a matching kernel/root bundle, including the closed cohort. PM reuses immutable A kernel artifacts. Source mounts remain read-only during execution. The guest publishes the complete bundle beneath `/successor` on the output disk.
 
-The host extracts the completed bundle with debugfs. Before boot, the verifier reads the actual root filesystem receipt, compares the selected PM kernel, and compares every GPT root-partition byte against the root filesystem. Stale-generation, A-root/B-disk, A-disk/B-root, and altered-kernel candidates must fail for their specific invariants. A's kernel, root filesystem, disk, and receipt bytes must remain unchanged across rejection.
+The host extracts the completed bundle with debugfs. Before boot, the verifier reads the actual root filesystem receipt from the disk's root partition, compares the selected PM kernel, and validates the GPT disk image. Stale-generation, mixed A-root/B-disk, corrupt-disk, and altered-kernel candidates must fail for their specific invariants. A's kernel, disk, and receipt bytes must remain unchanged across rejection.
 
 B must report its expected running generation, differ from A, and have installed runner hashes equal to the actual guest compilation outputs. B executes the C and Rust payloads and reads the XSH payload. The driver publishes verified A and B bundles into the normal activation store. It admits their exact kernel and disk hashes under a local development policy, stages B, and boots through `qemu.boot_command_argv`.
 

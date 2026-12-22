@@ -63,7 +63,7 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
     }
   }
 
-  installer_proof.installer_proof_check_large_grow(work, arch, outputs.rootfs)
+  installer_proof.installer_proof_check_large_grow(work, arch, outputs.disk)
 
   let boot_outputs = {...system_build.outputs(work), disk: target_image, kernel: outputs.kernel}
   print "installed disk qemu argv:" qemu.qemu_command_argv(install.qemu_config, profile, boot_outputs, types.Test, install.kernel_boot).join(" ")

@@ -2,9 +2,10 @@
 
 A compact aarch64 or x86_64 hybrid ISO, written directly by XSH, that installs
 the composed generation of one profile ([QEMU](QEMU.md)) and is exercised under
-QEMU. The generation is the profile build's own: its `rootfs.ext4` image and
-receipt are the payload, the installer writes that image to the root partition and
-grows it, and the installed system's configuration is the profile overlay. The
+QEMU. The generation is the profile build's own: the root filesystem inside
+its `disk.img` and its receipt are the payload, the installer writes that
+filesystem to the root partition and grows it, and the installed system's
+configuration is the profile overlay. The
 installer plans no system of its own. `INSTALLER_PROFILE` selects the profile:
 `qemu-tinyland-ghostty` on x86_64 and `qemu-maintained` on aarch64.
 
@@ -55,8 +56,9 @@ laputa-fs laputa-net e2fsprogs`). The profile build needs no mirror.
 - The installed system is the profile's generation: its contents come only from
   PM packages and the profile overlay, and its receipt
   `/var/lib/laputa/generation.json` is the one the profile build wrote. The
-  filesystem is receipt-identical, not byte-identical, to `rootfs.ext4`:
-  `resize2fs` rewrites its metadata when it grows the image. Only the image
+  filesystem is receipt-identical, not byte-identical, to the root filesystem
+  inside the profile's `disk.img`: `resize2fs` rewrites its metadata when it
+  grows the image. Only the image
   builder runs on the host's XSH (`XSH_HOST`).
 
 ## Firmware boot decision
@@ -213,8 +215,8 @@ from its contents (override with `LAPUTA_INSTALLER_ROOT_MB`;
 `laputa-fs`. It writes the hybrid ISO/GPT with XSH byte APIs: the ISO9660 view
 exposes the selected kernel. The GPT view has the installer ext4 root,
 `LAPUTA_PAYLOAD`, and, when the profile carries `laputa-efi-stub`, the installer
-ESP. `LAPUTA_PAYLOAD` holds the profile's `rootfs.ext4` unchanged and
-unwrapped, with no archive step. The manifest in the installer root
+ESP. `LAPUTA_PAYLOAD` holds the root filesystem extracted unchanged from the
+profile's `disk.img` root partition, with no archive step. The manifest in the installer root
 (`/usr/share/laputa-installer/payload.json`) records the profile, the image's
 size and SHA-256, and the SHA-256 of the profile's `generation.json`.
 

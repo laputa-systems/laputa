@@ -8,7 +8,6 @@ test test_profile_outputs_have_one_exact_generation_and_image_layout [error] {
   assert outputs.build_plan == p"target/laputa/qemu-tinyland-ghostty/build-plan.json"
   assert outputs.generation_plan == p"target/laputa/qemu-tinyland-ghostty/generation-plan.json"
   assert outputs.generation == p"target/laputa/qemu-tinyland-ghostty/current/generation.json"
-  assert outputs.rootfs == p"target/laputa/qemu-tinyland-ghostty/current/rootfs.ext4"
   assert outputs.disk == p"target/laputa/qemu-tinyland-ghostty/current/disk.img"
   assert outputs.kernel == p"target/laputa/qemu-tinyland-ghostty/current/vmlinuz"
 }

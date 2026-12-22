@@ -204,11 +204,16 @@ export proc esp_partition_guid() [error] -> Result[Bytes, Error] {
   bytes.from_ints([17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17])
 }
 
+## The root filesystem partition's byte range inside a GPT disk image.
+export type RootPartition = {offset: Int, length: Int}
+
 ## Verify the GPT signatures, root GUID, partition bounds, and the ESP entry when there is one, before publication.
-export proc verify_disk(image: Path, rootfs_bytes: Int) [fs, error] -> Result[Unit, Error] {
+export proc verify_disk(image: Path, rootfs_bytes: Int? = null) [fs, error] -> Result[Unit, Error] {
   let metadata = image.metadata()?
-  if metadata.size <= rootfs_bytes {
-    return Err(ImageError.Failed(f"disk image is too small: {image}"))
+  if let expected = rootfs_bytes {
+    if metadata.size <= expected {
+      return Err(ImageError.Failed(f"disk image is too small: {image}"))
+    }
   }
 
   let mbr = bytes.read_at(image, 510, 2)?
@@ -229,7 +234,8 @@ export proc verify_disk(image: Path, rootfs_bytes: Int) [fs, error] -> Result[Un
 
   let start = bytes.unpack_le(entry, 8, offset: 32)?
   let end = bytes.unpack_le(entry, 8, offset: 40)?
-  if start != root_start_lba or end < start or (end - start + 1) * sector_size < rootfs_bytes {
+  let too_small = if let expected = rootfs_bytes { (end - start + 1) * sector_size < expected } else { false }
+  if start != root_start_lba or end < start or (end + 1) * sector_size > metadata.size or too_small {
     return Err(ImageError.Failed(f"{image} has invalid root partition bounds"))
   }
 
@@ -240,6 +246,35 @@ export proc verify_disk(image: Path, rootfs_bytes: Int) [fs, error] -> Result[Un
   let esp_end = bytes.unpack_le(esp, 8, offset: 40)?
   if esp[..16] != image_esp_partition_type_guid()? or esp[16..32] != esp_partition_guid()? or esp_start <= end or esp_end < esp_start or (esp_end + 1) * sector_size > metadata.size {
     return Err(ImageError.Failed(f"{image} has an invalid ESP entry"))
+  }
+}
+
+## Read the root filesystem partition's byte range from a verified GPT disk image.
+export proc root_partition(disk: Path) [fs, error] -> Result[RootPartition, Error] {
+  verify_disk(disk)?
+  let entry = bytes.read_at(disk, 2 * sector_size, 128)?
+  let start = bytes.unpack_le(entry, 8, offset: 32)?
+  let end = bytes.unpack_le(entry, 8, offset: 40)?
+  Ok({offset: start * sector_size, length: (end - start + 1) * sector_size})
+}
+
+## Extract the root filesystem partition bytes of a verified disk image to OUTPUT.
+export proc extract_root_partition(disk: Path, output: Path) [fs, error] -> Result[Unit, Error] {
+  let partition = root_partition(disk)?
+  output.parent().mkdir()
+  atomically replace output as temporary {
+    temporary.write(b"")
+    temporary.truncate(partition.length)
+    let _ = bytes.copy_file(
+      disk,
+      temporary,
+      source_offset: partition.offset,
+      dest_offset: 0,
+      length: partition.length,
+      create: false,
+      truncate: false,
+    )?
+    fs.fsync(temporary)
   }
 }
 

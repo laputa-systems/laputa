@@ -4,6 +4,7 @@ use installer.payload
 use installer.phase
 use system.build as system_build
 use system.build_store
+use system.image
 use system.profile as system_profile
 use system.qemu
 use system.types
@@ -191,13 +192,13 @@ proc check_clean(work: Path, arch: Str, target: Str, failure: Str) {
   }
 }
 
-## Grow a copy of the profile image far past the proof disk's 256 MiB with the packaged resize2fs. The image has no reserved GDT blocks and its groups are 128 MiB, so a large grow moves metadata in every group, which the install proof's small grow does not.
-export proc installer_proof_check_large_grow(work: Path, arch: Str, rootfs: Path) {
+## Grow an extraction of the profile disk's root partition far past the proof disk's 256 MiB with the packaged resize2fs. The image has no reserved GDT blocks and its groups are 128 MiB, so a large grow moves metadata in every group, which the install proof's small grow does not.
+export proc installer_proof_check_large_grow(work: Path, arch: Str, disk: Path) {
   let loader = fp"{work}/rootfs-installer/usr/lib/ld-musl-{arch}.so.1"
   let resize2fs = fp"{work}/rootfs-installer/usr/bin/resize2fs"
   ensure_file(resize2fs, "resize2fs")
   let copy = fp"{work}/large-grow.ext4"
-  rootfs.copy(to: copy, overwrite: true)
+  image.extract_root_partition(disk, copy)
   defer copy.remove()
   copy.truncate(LARGE_GROW_BYTES)
   let grown = run.capture --text $loader $resize2fs $copy
@@ -247,7 +248,7 @@ export proc installer_proof_install(request: InstallerProofRequest) [fs, process
   }
   let qemu_config = vm.qemu_config(host_target)?
   let kernel_boot = if request.arch == "x86_64" { qemu.Firmware(vm.firmware(qemu_config)?) } else { qemu.DirectKernel }
-  ensure_file(request.outputs.rootfs, "profile-rootfs")
+  ensure_file(request.outputs.disk, "profile-disk")
   ensure_file(request.outputs.generation, "profile-receipt")
   ensure_file(request.installer_iso, "installer-iso")
   ensure_file(request.installer_kernel, "installer-kernel")
@@ -255,7 +256,8 @@ export proc installer_proof_install(request: InstallerProofRequest) [fs, process
   request.target_image.remove()
   request.installer_log.remove()
   let target_esp_mib = host.installer_env_value("LAPUTA_TARGET_ESP_MB", "16") as Int
-  let image_mib = ceil_div(request.outputs.rootfs.metadata()?.size, 1MiB)
+  let partition = image.root_partition(request.outputs.disk)?
+  let image_mib = ceil_div(partition.length, 1MiB)
   ensure_dir(request.target_image.parent())
   request.target_image.write("")
   request.target_image.truncate(target_disk_mib(target_esp_mib, image_mib, request.growth_mib) * 1MiB)
