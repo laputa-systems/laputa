@@ -3,6 +3,10 @@
 Laputa is a small Linux distribution for aarch64 and x86_64, using musl and
 XSH for its package manager, recipes, init system, installer, and system tools.
 
+The goal is a system that one typed XSH source tree builds, configures, runs, updates and
+repairs, and that can build its own successor and safely switch to it. Read
+[the north star](https://github.com/laputa-systems/stuff/blob/main/docs/north-star.md).
+
 ## Get and run it
 
 The current installer workflow uses locally built packages and runs in QEMU.

@@ -3,6 +3,9 @@
 Laputa is a Linux distribution built and managed in XSH. This monorepo owns
 its package manager, recipes, init, installer, system tooling, and mirror.
 
+**The [north star](https://github.com/laputa-systems/stuff/blob/main/docs/north-star.md):**
+one typed XSH source tree builds, runs and repairs the system. XSH replaces glue, not products.
+
 Read the [Laputa Charter](docs/charter.md) before design or priority decisions.
 
 For fleet-owned work, read the [Fleet Creed](https://github.com/laputa-systems/stuff/blob/main/docs/charter.md):
