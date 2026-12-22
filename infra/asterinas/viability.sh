@@ -101,7 +101,7 @@ actual_xsh_commit="$XSH_COMMIT"
 xsh_test_selection=""
 xsh_test_sha256=""
 if [[ -n "$requested_xsh_test" ]]; then
-    xsh_test_stage_output="$(bash "$repo_root/infra/asterinas/stage-xsh-test.sh" \
+    xsh_test_stage_output="$(XSH_MODULE_PATH="$repo_root" "$host_xsh" "$repo_root/infra/asterinas/stage-xsh-test.xsh" -- \
         "$xsh_root" "$requested_xsh_test" "$output_dir")"
     readarray -t xsh_test_stage <<< "$xsh_test_stage_output"
     [[ ${#xsh_test_stage[@]} -eq 3 ]] || fail 'XSH test staging helper returned invalid output'
@@ -125,7 +125,7 @@ else
 fi
 
 make_args=("XSH_ROOT=$xsh_root" "XSH_BIN_DIR=$repo_root/.out/host/x86_64" ARCH=x86_64)
-bash "$repo_root/infra/asterinas/setup.sh" build
+XSH_MODULE_PATH="$repo_root" "$host_xsh" "$repo_root/infra/asterinas/setup.xsh" -- build
 make -C "$repo_root" "${make_args[@]}" host-xsh
 
 xsh_bin_dir="$repo_root/.out/host/x86_64"

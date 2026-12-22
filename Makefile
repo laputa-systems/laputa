@@ -184,8 +184,8 @@ TRUST_DIRECT_PROOF = tests/system/trust_guest.xsh::trust_guest_power_cut_at_ever
 test-trust-guest-qemu: need-xsh
 	$(HOST_XSH_ENV) $(XSHT) test --jobs 1 --timeout 240s --exact-id $(TRUST_DIRECT_PROOF)
 
-firecracker-fetch:
-	sh infra/asterinas/fetch-firecracker.sh
+firecracker-fetch: host-xsh
+	$(HOST_XSH_ENV) $(XSH) infra/asterinas/fetch-firecracker.xsh
 
 test-firecracker-proof: need-xsh firecracker-fetch
 	LAPUTA_VM_BACKEND=firecracker $(HOST_XSH_ENV) $(XSHT) test --jobs 1 --timeout 240s --exact-id $(TRUST_DIRECT_PROOF)
@@ -465,16 +465,16 @@ profile-clean:
 
 # Install Firecracker locally, build the pinned Asterinas PVH kernel, and boot
 # a small serial smoke initramfs under KVM.
-asterinas-setup:
-	bash infra/asterinas/setup.sh
+asterinas-setup: host-xsh
+	$(HOST_XSH_ENV) $(XSH) infra/asterinas/setup.xsh
 
 # Check the supported host and pinned input identities without changing files.
-asterinas-preflight:
-	bash infra/asterinas/preflight.sh
+asterinas-preflight: host-xsh
+	$(HOST_XSH_ENV) $(XSH) infra/asterinas/preflight.xsh
 
 # Fetch pinned Asterinas, toolchain, Firecracker, XSH, seed, and package inputs.
-asterinas-fetch:
-	bash infra/asterinas/fetch.sh
+asterinas-fetch: host-xsh
+	$(HOST_XSH_ENV) $(XSH) infra/asterinas/fetch.xsh
 
 # Build a PM runtime generation, ext2 root, initramfs, and immutable VM bundle.
 asterinas-build:
@@ -489,8 +489,8 @@ asterinas-boot:
 	bash infra/asterinas/viability.sh boot
 
 # Remove all checkout build outputs and fetched caches for a cold rebuild.
-asterinas-clean:
-	bash infra/asterinas/clean.sh
+asterinas-clean: host-xsh
+	$(HOST_XSH_ENV) $(XSH) infra/asterinas/clean.xsh
 
 # Legacy alias for asterinas-test.
 asterinas-viability:

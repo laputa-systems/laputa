@@ -44,7 +44,8 @@ proc set_writable(root: Path, writable: Bool) {
   chmod_write(root, writable)
 }
 
-proc remove_stage(stage: Path) {
+## Remove a directory tree after making its files and directories writable, for read-only staged snapshots and overlays.
+export proc remove_stage(stage: Path) {
   if stage.exists() {
     set_writable(stage, true)
     stage.remove()

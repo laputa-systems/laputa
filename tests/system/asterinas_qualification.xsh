@@ -653,9 +653,14 @@ main()""")
 
 main()
 """)
-  write_script(fp"{root}/{INFRA}/published-inputs.sh", r"""#!/bin/sh
-printf 'published-inputs extra=%s\n' "${ASTERINAS_EXTRA_PACKAGES-}"
-exit "${FAKE_PUBLISHED_EXIT:-0}"
+  write_script(fp"{root}/{INFRA}/published-inputs.xsh", r"""proc main() [env, io, error] {
+  let extra = env.get_or("ASTERINAS_EXTRA_PACKAGES", "")?
+  print f"published-inputs extra={extra}"
+  let code = (env.get_or("FAKE_PUBLISHED_EXIT", "0")?).parse_int() ?? 0
+  exit code
+}
+
+main()
 """)
   write_script(fp"{root}/{INFRA}/resources.sh", r"""#!/bin/sh
 printf 'resources %s %s extra=%s\n' "$1" "${2-}" "${ASTERINAS_EXTRA_PACKAGES-}"

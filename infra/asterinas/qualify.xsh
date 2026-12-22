@@ -58,7 +58,7 @@ proc run_cohort(repo_root: Path, host_xsh: Str, cohort: Str, backend: Str, case_
   let self_xsh = f"{repo_root}/infra/asterinas/qualify.xsh"
   let cohort_runner = f"{repo_root}/infra/asterinas/qualify-cohort.xsh"
   let resources_xsh = f"{repo_root}/infra/asterinas/resources.xsh"
-  let published_inputs = f"{repo_root}/infra/asterinas/published-inputs.sh"
+  let published_inputs = f"{repo_root}/infra/asterinas/published-inputs.xsh"
   let output = fp"{repo_root}/.out/asterinas-firecracker"
 
   if cohort == "device" {
@@ -88,7 +88,7 @@ proc run_cohort(repo_root: Path, host_xsh: Str, cohort: Str, backend: Str, case_
     if backend != "asterinas" or case_name != "" {
       refuse("qualification: published-inputs takes --backend asterinas and no --case", 2)
     }
-    let status = cancellable.run_container("", ["bash", published_inputs])?
+    let status = cancellable.run_container("", [host_xsh, published_inputs])?
     exit status
   }
   if cohort == "recovery" or cohort == "all" {
