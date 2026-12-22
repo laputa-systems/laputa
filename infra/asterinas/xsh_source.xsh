@@ -74,8 +74,8 @@ export proc select_target(repo_root: Path, inputs_sha256: Str) [fs, error] {
   }
 
   return when linked and f"{link.readlink()?}" == target
-  let temporary = fp"{link}.tmp"
-  temporary.remove()
+  let temporary = fs.temp_sibling(link)?
+  defer { temporary.remove() }
   temporary.symlink(to: fp"{target}")
   temporary.rename(to: link, overwrite: true)
 }

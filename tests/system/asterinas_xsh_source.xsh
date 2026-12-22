@@ -37,6 +37,15 @@ proc fixture_root(root: Path, commit: Str) [fs, process, error] -> Result[Path, 
   checkout
 }
 
+proc assert_read_only(root: Path) [fs, error] {
+  let entries = [entry.path for entry in fs.walk(root, gitignore: false, hidden: true)? if entry.kind != "symlink"]
+
+  for path in [root, @entries] {
+    let mode = path.metadata()?.mode % 0o1000
+    assert mode / 0o200 % 2 == 0 and mode / 0o020 % 2 == 0 and mode / 0o002 % 2 == 0, f"{path} is writable (mode {mode})"
+  }
+}
+
 test test_prepare_checks_out_the_locked_commit_read_only_and_reuses_it [fs, process, env, error] { |ctx|
   let root = test.temp_dir(ctx, name: "xsh-source")?
   let commit = fixture_source(root)?
@@ -46,6 +55,7 @@ test test_prepare_checks_out_the_locked_commit_read_only_and_reuses_it [fs, proc
   assert git(prepared.snapshot, ["rev-parse", "HEAD"])? == commit
   assert git(prepared.snapshot, ["rev-parse", "HEAD^{tree}"])? == git(fp"{root}/source", ["rev-parse", "HEAD^{tree}"])?
   assert fp"{prepared.snapshot}/core/tests/fixtures/util-linux/paths/bind/target/sentinel".read_text()? == "keep\n"
+  assert_read_only(prepared.snapshot)?
   assert prepared.snapshot.display().ends_with(f"{commit}-{prepared.build_inputs_sha256}")
   assert fp"{checkout}/.out/xsh-target".readlink()?.display() == f"asterinas-firecracker/xsh-targets/{prepared.build_inputs_sha256}"
   let again = xsh_source.prepare(checkout)?

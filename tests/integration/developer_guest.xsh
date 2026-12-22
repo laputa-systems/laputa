@@ -56,6 +56,7 @@ cli main(
   url = "https://github.com/laputa-systems/xsh",
 ) [fs, process, net, env, time, io, error] {
   let root = repository_root()?
+  let laputa_revision = xsh_seed.developer_revision(laputa_ref)?
   let revision = if xsh_rev == "" { xsh_seed.locked_xsh_commit(root)? } else { xsh_rev }
   let declared = profile.load_system_profile("qemu-developer", fp"{root}/profiles")?
   let intent = {...declared, qemu_memory: memory, qemu_smp: cpus}
@@ -70,7 +71,7 @@ cli main(
   outputs.qmp_socket.remove()
   let script_disk = fp"{root}/.work/tmp/developer/script.raw"
   let script_words = if script == "" { "" } else { script_drive(fp"{script}", script_disk, script_minutes)? }
-  let words = f"{script_words}LAPUTA_DEVELOPER_XSH_REV={revision} LAPUTA_DEVELOPER_XSH_URL={url} LAPUTA_DEVELOPER_JOBS={jobs} LAPUTA_DEVELOPER_TESTS={tests} LAPUTA_DEVELOPER_LAPUTA_REF={laputa_ref}"
+  let words = f"{script_words}LAPUTA_DEVELOPER_XSH_REV={revision} LAPUTA_DEVELOPER_XSH_URL={url} LAPUTA_DEVELOPER_JOBS={jobs} LAPUTA_DEVELOPER_TESTS={tests} LAPUTA_DEVELOPER_LAPUTA_REF={laputa_revision}"
   let argv = [
     @qemu.append_kernel_words(qemu.qemu_command_argv(config, intent, outputs, types.Test), words),
     "-drive", f"if=none,id=work,format=raw,file={disk}",
