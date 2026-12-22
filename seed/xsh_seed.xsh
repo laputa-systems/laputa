@@ -26,17 +26,29 @@ export proc xsh_seed_build_image(xsh_root: Path) [error] -> Result[Str, Error] {
   f"xsh-test:{digest[..16]}"
 }
 
-## The XSH commit `infra/asterinas/inputs.lock` pins, which the Developer drill runs unless it is given another revision.
-export proc locked_xsh_commit(root: Path) [fs, error] -> Result[Str, Error] {
+const FULL_COMMIT_ID = rx"^[0-9a-f]{40}$"
+
+## One assignment from `infra/asterinas/inputs.lock`. The last assignment of a name wins, as when a shell sources the file.
+export proc locked_input(root: Path, name: Str) [fs, error] -> Result[Str, Error] {
+  var found = ""
+  var seen = false
+
   for line in fp"{root}/infra/asterinas/inputs.lock".lines()? {
-    if line.starts_with("XSH_COMMIT=") {
-      let commit = line.split("=", 1)[1]
-      assert commit.byte_len() == 40, f"XSH_COMMIT is not a full commit id: {commit}"
-      return commit
+    if line.starts_with(f"{name}=") {
+      found = line.split("=", 1)[1]
+      seen = true
     }
   }
 
-  fail "infra/asterinas/inputs.lock has no XSH_COMMIT"
+  guard seen else { fail f"infra/asterinas/inputs.lock has no {name}" }
+  found
+}
+
+## The XSH commit `infra/asterinas/inputs.lock` pins, which the Developer drill runs unless it is given another revision.
+export proc locked_xsh_commit(root: Path) [fs, error] -> Result[Str, Error] {
+  let commit = locked_input(root, "XSH_COMMIT")?
+  assert FULL_COMMIT_ID.matches(commit), f"XSH_COMMIT is not a full commit id: {commit}"
+  commit
 }
 
 pure xsh_seed_features_for(asterinas_shell: Bool) -> Str {
@@ -397,7 +409,7 @@ export proc xsh_seed_build(
   }
 
   xsh_seed_require_checkout(xsh_root)
-  let locked = (run.text bash seed/locked-xsh.sh $laputa_root).trim()
+  let locked = locked_xsh_commit(laputa_root)?
   let head = xsh_seed_git_text(xsh_root, ["rev-parse", "HEAD"])?
   let status = process.run(process.command_argv(p"git", ["git", "-C", xsh_root, "merge-base", "--is-ancestor", locked, head], laputa_root))?
   if ! status.ok {
@@ -405,7 +417,7 @@ export proc xsh_seed_build(
   }
   let image = xsh_seed_require_fetched(docker, laputa_root, xsh_root)?
   let target = xsh_seed_cargo_target(laputa_root)
-  xsh_seed_run(p"bash", ["bash", "-c", "if [ -L \"$1\" ] && [ ! -e \"$1\" ]; then rm -- \"$1\"; fi", "seed-target", target.display()], laputa_root, "repairing the seed target directory")
+  target.unlink() when target.is_symlink() and !target.exists()
   target.mkdir()
   xsh_seed_run(
     docker,

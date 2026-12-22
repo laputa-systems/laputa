@@ -123,11 +123,12 @@ test: test-pm test-system test-xinit test-linux
 # `make test` on a Linux host with only git, make, Docker, curl, tar, xz, rg and jaq, such
 # as a hosted CI runner: the XSH release infra/asterinas/inputs.lock pins (host tools,
 # no compiling), the XSH commit's source snapshot for the xsh-test image the mirror
-# builds in, and the mirror's crates.
-CI_PREPARE = prepared="$$(bash infra/asterinas/prepare-xsh.sh)" && \
+# builds in, and the mirror's crates. The snapshot is prepared by XSH, so the host tools
+# come first: test-ci installs them, and ci-pins expects them already installed.
+CI_PREPARE = prepared="$$($(HOST_XSH_ENV) $(XSH) infra/asterinas/prepare-xsh.xsh)" && \
 	    snapshot="$$(printf '%s\n' "$$prepared" | sed -n 1p)" && test -d "$$snapshot"
 CI_SNAPSHOT_MAKE = $(MAKE) --no-print-directory XSH_ROOT="$$snapshot"
-test-ci:
+test-ci: host-xsh
 	@$(CI_PREPARE) && \
 	    $(CI_SNAPSHOT_MAKE) ci-host-tools && \
 	    $(CI_SNAPSHOT_MAKE) MIRROR_BIN_DEPS= test
@@ -140,7 +141,7 @@ test-ci:
 CI_MIRROR_DIGEST = $$({ $(MAKE) -n --no-print-directory mirror-crates host-mirror; git ls-files -s -- $(MIRROR); } | $(SHA256) | cut -d ' ' -f 1)
 
 # The cache key of the mirror, as a GitHub step output.
-ci-pins:
+ci-pins: need-host-xsh
 	@$(CI_PREPARE) && $(CI_SNAPSHOT_MAKE) ci-keys
 
 ci-keys:
@@ -266,7 +267,7 @@ distclean: clean
 # learns to run `make host-xsh` instead of failing on a missing binary.
 need-xsh: need-host-xsh vmlib
 	@if [ -f ".out/seed/$(ARCH)/manifest.json" ]; then \
-	    locked="$$(bash seed/locked-xsh.sh "$(CURDIR)")" || exit 1; \
+	    locked="$$( $(HOST_XSH_ENV) $(XSH) seed/locked-xsh.xsh -- "$(CURDIR)" )" || exit 1; \
 	    commit="$$( $(HOST_XSH_ENV) $(XSH) seed/manifest-commit.xsh -- ".out/seed/$(ARCH)/manifest.json" )" || exit 1; \
 	    git -C "$(XSH_ROOT_ABS)" merge-base --is-ancestor "$$locked" "$$commit" || { \
 	        echo "XSH seed commit $$commit does not contain locked XSH commit $$locked; run \`make seed\`" >&2; exit 1; }; \

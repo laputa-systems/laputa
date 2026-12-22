@@ -585,8 +585,7 @@ prepare_source="$scratch/prepare-xsh-source"
 mkdir -p "$prepare_root/infra/asterinas" \
     "$prepare_source/tests/xsh" "$prepare_source/docs" \
     "$prepare_source/core/tests/fixtures/util-linux/paths/bind/target"
-cp "$repo_root/infra/asterinas/prepare-xsh.sh" "$prepare_root/infra/asterinas/prepare-xsh.sh"
-cp "$repo_root/infra/asterinas/select-xsh-target.sh" "$prepare_root/infra/asterinas/select-xsh-target.sh"
+cp "$repo_root/infra/asterinas/prepare-xsh.xsh" "$repo_root/infra/asterinas/xsh_source.xsh" "$prepare_root/infra/asterinas/"
 printf 'target\n' > "$prepare_source/.gitignore"
 printf 'test xsh_fixture { assert true }\n' > "$prepare_source/tests/xsh/test.xsh"
 printf 'XSH specification fixture\n' > "$prepare_source/docs/SPEC.md"
@@ -606,7 +605,7 @@ mkdir -p "$prepare_root/.cache/asterinas"
 git init --bare -q "$prepare_root/.cache/asterinas/xsh.git"
 git --git-dir="$prepare_root/.cache/asterinas/xsh.git" \
     fetch --quiet --no-tags --depth=1 "$prepare_source" "$prepare_commit"
-capture_lines bash "$prepare_root/infra/asterinas/prepare-xsh.sh"
+capture_lines xsh "$prepare_root/infra/asterinas/prepare-xsh.xsh"
 prepared_xsh=("${captured_lines[@]}")
 [[ ${#prepared_xsh[@]} == 2 ]]
 prepared_source="${prepared_xsh[0]}"

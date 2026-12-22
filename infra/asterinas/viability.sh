@@ -90,7 +90,9 @@ if [[ "$action" != build ]]; then
 fi
 docker info >/dev/null 2>&1 || fail 'Docker is unavailable to this user'
 
-xsh_snapshot_output="$(bash "$repo_root/infra/asterinas/prepare-xsh.sh")"
+host_xsh="$repo_root/.out/host/x86_64/xsh"
+[[ -x "$host_xsh" ]] || fail 'the host XSH is missing; run make asterinas-fetch first'
+xsh_snapshot_output="$(XSH_MODULE_PATH="$repo_root" "$host_xsh" "$repo_root/infra/asterinas/prepare-xsh.xsh")"
 readarray -t xsh_snapshot <<< "$xsh_snapshot_output"
 [[ ${#xsh_snapshot[@]} -eq 2 ]] || fail 'pinned XSH snapshot helper returned invalid output'
 xsh_root="${xsh_snapshot[0]}"

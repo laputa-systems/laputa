@@ -272,12 +272,12 @@ registry. Its cached dependency set is bound to that configuration as well as
 the kernel and toolchain lockfiles.
 
 The XSH snapshot's source hash selects a Cargo target cache under
-`.out/asterinas-firecracker/xsh-targets/`. `prepare-xsh.sh` points the shared
+`.out/asterinas-firecracker/xsh-targets/`. `infra/asterinas/prepare-xsh.xsh` points the shared
 `.out/xsh-target` link at that cache, so host tools and the seed use the same
 compiled inputs. A change of snapshot selects a different cache even when
 Git archive timestamps precede the old build. An existing directory is
-preserved under `xsh-targets/legacy.*`. Run
-`bash infra/asterinas/test-xsh-target.sh` to verify that a source switch with
+preserved under `xsh-targets/legacy.*`.
+`tests/system/asterinas_xsh_source.xsh` verifies that a source switch with
 preserved timestamps changes the compiled program and that switching back
 reuses the original binary.
 

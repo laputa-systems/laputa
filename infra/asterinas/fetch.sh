@@ -4,7 +4,9 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 bash "$repo_root/infra/asterinas/checkout-kernel.sh"
 unset XSH_BIN_DIR XSH_HOST
-xsh_snapshot_output="$(bash "$repo_root/infra/asterinas/prepare-xsh.sh")"
+make -C "$repo_root" ARCH=x86_64 host-xsh
+xsh_bin_dir="$repo_root/.out/host/x86_64"
+xsh_snapshot_output="$(XSH_MODULE_PATH="$repo_root" "$xsh_bin_dir/xsh" "$repo_root/infra/asterinas/prepare-xsh.xsh")"
 readarray -t xsh_snapshot <<< "$xsh_snapshot_output"
 [[ ${#xsh_snapshot[@]} -eq 2 ]] || {
     printf 'asterinas-fetch: pinned XSH snapshot helper returned invalid output\n' >&2
@@ -12,9 +14,6 @@ readarray -t xsh_snapshot <<< "$xsh_snapshot_output"
 }
 xsh_root="${xsh_snapshot[0]}"
 make_args=("XSH_ROOT=$xsh_root" "XSH_BIN_DIR=$repo_root/.out/host/x86_64" ARCH=x86_64)
-
-make -C "$repo_root" "${make_args[@]}" host-xsh
-xsh_bin_dir="$repo_root/.out/host/x86_64"
 
 export XSH_ROOT="$xsh_root"
 export XSH_MODULE_PATH="$repo_root"
