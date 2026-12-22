@@ -6,6 +6,7 @@
 ##! the guest at the last one, so the work disk is synced before it is printed.
 
 const WORK = p"/work"
+const ORACLE_MOUNT = p"/run/developer-oracles"
 const RUST_BIN = "/usr/lib/rust-nightly/bin"
 const CARGO = "/usr/lib/rust-nightly/bin/cargo"
 const RUSTC = "/usr/lib/rust-nightly/bin/rustc"
@@ -142,6 +143,12 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   say("LAPUTA_DEVELOPER_STEP lease ok")
   WORK.mkdir()
   linux.mount(b"/dev/vdb", WORK, fstype: "ext4", options: ["nosuid", "nodev"])
+  let oracle_device = cmdline_value("LAPUTA_DEVELOPER_ORACLES", "")?
+  if oracle_device != "" {
+    ORACLE_MOUNT.mkdir()
+    linux.mount(bytes.from_text(oracle_device), ORACLE_MOUNT, fstype: "ext4", options: ["ro", "noload", "nosuid", "nodev"])
+    say(f"LAPUTA_DEVELOPER_STEP oracles ok device={oracle_device}")
+  }
   let environment = {
     PATH: f"{RUST_BIN}:/usr/bin:/bin",
     HOME: "/work/home",
@@ -177,6 +184,12 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   let xsht = fp"{products}/xsht"
   guard xsht.exists()? else { fail f"cargo produced no {xsht}" }
   let tool_env = {...environment, PATH: f"{products}:{RUST_BIN}:/usr/bin:/bin"}
+  let test_path = if oracle_device == "" {
+    f"{products}:{RUST_BIN}:/usr/bin:/bin"
+  } else {
+    f"{products}:{ORACLE_MOUNT}/usr/bin:{ORACLE_MOUNT}/usr/sbin:{ORACLE_MOUNT}/bin:{RUST_BIN}:/usr/bin:/bin"
+  }
+  let test_env = {...tool_env, PATH: test_path}
   let script_device = cmdline_value("LAPUTA_DEVELOPER_SCRIPT", "")?
   let script_minutes = cmdline_value("LAPUTA_DEVELOPER_SCRIPT_MINUTES", "60")? as Int
   let laputa_ref = cmdline_value("LAPUTA_DEVELOPER_LAPUTA_REF", "HEAD")?
@@ -194,7 +207,7 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
 
   let selection: List[Str] = if filters == "ALL" { [] } else { filters.split(",") }
   let test_started = time.monotonic()?
-  let tested = cd (checkout) { env (tool_env) { run.capture --text $xsht "test" "--jobs" f"{jobs}" @selection } }?
+  let tested = cd (checkout) { env (test_env) { run.capture --text $xsht "test" "--jobs" f"{jobs}" @selection } }?
   let test_ms = (time.monotonic()? - test_started) / 1000000
   let report = f"{tested.stdout}{tested.stderr}".trim().split("\n")
   let summary = report[report.len() - 1]
