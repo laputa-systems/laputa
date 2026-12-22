@@ -346,12 +346,12 @@ and its remaining limits.
 - **Recommendation:** Prune every `builds/` entry that `current` does not point to, after the new link is in place, behind a `--keep N` option with a default of 1 for worktree builds. Separately decide whether drills that boot `disk.img` need `rootfs.ext4` at all, and build it only for the installer path.
 - **Effort:** S
 
-### LAP-148 · P3 · Four tests assume a non-root user and fail in the Developer guest, which runs as root
+### LAP-148 · P3 · One usr test assumes a non-root user and fails in the Developer guest, which runs as root
 
 - **Area:** Self-hosting · test isolation
-- **Where:** `xinit/tests/xinit.xsh::test_prepare_control_inbox_creates_private_then_widens`; `tests/system/backup_quiesce.xsh::test_only_a_supervised_attempt_may_quiesce` and `test_the_record_is_durable_before_the_first_stop`; usr `tools/sync/test_links.xsh::test_69_journal_failure_removes_the_staged_link`
-- **Problem:** In the guest (uid 0) the xinit test sees gid 124 where it expects 0, the usr test writes a journal into a read-only directory (root ignores the mode), and the two backup_quiesce tests report "this process is not the supervised attempt of backup" and "the failed attempt left no record to recover from"; the last pair is not yet explained and may not be a root effect. Another 14 `test-system` skips are the same root bypass or need a host kernel, Firecracker restore or nested virtualization.
-- **Recommendation:** Triage backup_quiesce first (run it as an unprivileged guest user to separate root from supervision). Then run the guest suites as a non-root user with a writable work tree, or make the tests drop privilege or create their own unprivileged fixture user.
+- **Where:** usr `tools/sync/test_links.xsh::test_69_journal_failure_removes_the_staged_link`; the root-bypass skips in `make test-system`
+- **Problem:** The usr test makes a journal directory read-only and expects the write to fail. Root ignores the mode, so in the guest the write succeeds and the test fails. Some `test-system` skips have the same cause, so those cases never run in the guest.
+- **Recommendation:** Make the usr test fail the write in a way root cannot bypass, for example by putting a regular file where the journal directory belongs. For the skipped cases, run the guest suites as a non-root user with a writable work tree.
 - **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer

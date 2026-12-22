@@ -253,13 +253,13 @@ xsh tests/integration/developer_guest.xsh -- --memory 5500M --cpus 4 --jobs 1 --
 
 What `make test-ci` needs and the guest does without: the `xsh-test` Docker image (the guest builds XSH itself and has the oracles listed in the table above), `host-mirror` and `mirror-crates` (replaced by the in-guest `laputa-mirror` build, passed as `MIRROR_BIN_DEPS=` empty so `make` does not rebuild it through Docker), and `prepare-xsh`, which is XSH now: the guest runs `make ci-pins`, the part of `test-ci` that prepares the pinned XSH source snapshot, and it passes.
 
-Measured on 2026-12-21 in a 5.5 GiB guest in a 6 GiB leaf, four vCPUs, as root, with Laputa at `57d8f932`, Buildlib at `3ac11fa2` and usr at `32377280`. The stage takes about 70 seconds on a work disk that already holds the XSH build:
+Measured on 2026-12-22 in a 5.5 GiB guest with four vCPUs, as root, with Laputa at `acda1c5e`, Buildlib at `67e64710` and usr at `0a985d32`. On an empty work disk the whole run took 23 minutes, 20 of them building XSH, and the host side peaked at 7.7 GB. A second run on the kept disk took under two minutes and gave the same results:
 
 | Entry point | Result |
 | --- | --- |
-| Laputa `make test-pm` | 416 passed, 0 failed, 11 skipped |
-| Laputa `make test-system` | 465 passed, 4 failed, 14 skipped (`xsh_release` 2, `backup_quiesce` 2) |
-| Laputa `make test-xinit` | 38 passed, 1 failed (`--fail-fast`) |
+| Laputa `make test-pm` | 426 passed, 0 failed, 3 skipped |
+| Laputa `make test-system` | 548 passed, 0 failed, 23 skipped; then 7 passed |
+| Laputa `make test-xinit` | 72 passed |
 | Laputa `make test-linux` | 48 and 6 passed |
 | Laputa `make ci-pins` | passes (the `test-ci` step that prepares the pinned XSH source snapshot, run by XSH in the guest) |
 | Buildlib `make test-vm` | 35 passed |
@@ -272,10 +272,11 @@ The concrete gap list, with the follow-up in [TODO.md](../TODO.md):
 
 - **`bash`** (LAP-147): resolved for `make test-system` (2026-12-22). No shell script remains under `infra/asterinas/`: `viability`, `native-batches`, `account-native` and `native-fixture-root` are XSH, the `run-cancellable.sh` and `cpu-budget.sh` libraries are replaced by `cancellable.xsh` and `cpu_budget.xsh`, and the remaining cases from `asterinas_host.sh`, `asterinas_runners.sh`, `asterinas_cpu_budget.sh` and `asterinas_native_accounting.sh` moved to `asterinas_viability.xsh`, `asterinas_native_batches.xsh`, `asterinas_native_accounting.xsh`, `asterinas_cancellable.xsh`, `asterinas_vm_proof.xsh` and `asterinas_qualification.xsh`. `make test-system` runs `xsht` only. The XSH pin, snapshot and target scripts that `make test-ci` and `need-xsh` ran with bash are XSH too (`seed/locked-xsh.xsh`, `infra/asterinas/prepare-xsh.xsh`, `select-xsh-target.xsh`), as are `run-ktest.xsh`, `build-native-fixture.xsh`, `inject-guest-file.xsh`, `linux-reference.xsh`, `run-test-vm.xsh`, `run-witness.xsh`, `run-guest-case.xsh`, `resources.xsh`, `qualify.xsh`, `qualify-cohort.xsh`, `storage-cohort.xsh`, `setup.xsh`, `preflight.xsh`, `fetch.xsh`, `fetch-firecracker.xsh`, `clean.xsh`, `published-inputs.xsh` and `stage-xsh-test.xsh` (with `checkout_kernel` and `cargo_input_digest` in `setup_inputs.xsh`), and the `seed.xsh` test no longer shells out to bash.
 - **`unzip`** (LAP-147): resolved (2026-12-22). `ci/xsh-release vmlib` unpacks the archive with the host's `xsh`.
-- **`python3`** (LAP-147): resolved for Laputa (2026-12-22). The TLS fixture server behind the 10 skipped `test-pm` tests is a Rust program, `mirror/fixture-tls`, which `developer_laputa.xsh` builds beside the mirror; the drill has not been rerun with it. Buildlib's own `make test` is still pytest through `uv`, so Buildlib is exercised through its XSH targets only. usr's `xsht test` finds no tests because usr has no `xsht-config.ini`; its XSH modules run directly.
-- **Root in the guest** (LAP-148): one xinit test (gid 124 against 0), one usr test (a read-only directory that root can write), and two `backup_quiesce.xsh` tests whose cause is not yet explained.
+- **`python3`** (LAP-147): resolved for Laputa (2026-12-22). The TLS fixture server behind the 10 skipped `test-pm` tests is a Rust program, `mirror/fixture-tls`, which `developer_laputa.xsh` builds beside the mirror. Buildlib's own `make test` is still pytest through `uv`, so Buildlib is exercised through its XSH targets only. usr's `xsht test` finds no tests because usr has no `xsht-config.ini`; its XSH modules run directly.
+- **Root in the guest** (LAP-148): one usr test expects a read-only directory to stop a write, and root ignores the mode.
+- **Session of the guest suites**: `xinit` gives only `respawn` entries their own session, so a suite started by the proof shared its session and the two `backup_quiesce.xsh` tests saw the wrong supervisor. `developer_laputa.xsh` now runs each suite under `setsid --wait`.
 - **Host-only dependencies**: 4 `test-system` skips need `LAPUTA_VM_BACKEND=firecracker-restore` and 7 need a host kernel at `/boot/vmlinuz-*`; the guest has no nested virtualization.
-- **usr's launcher**: `tools/sync/run-xsh.sh` runs `CDPATH='' cd -- "$(dirname -- "$0")"`, which the earlier pinned epsh rejected (`cd: --: No such file or directory`). [ish#112](https://github.com/joshuarli/ish/pull/112) fixed the `cd` builtin and the `epsh` pin is now its merge commit, so the stage runs the three usr modules through `sh tools/sync/run-xsh.sh MODULE` (with `SYNC_LINKS_XSH` and `SYNC_LINKS_XSH_BUILDLIB` naming the guest's `xsh` and Buildlib's modules) with the same results as running them directly.
+- **usr's launcher**: `tools/sync/run-xsh.sh` runs `CDPATH='' cd -- "$(dirname -- "$0")"`, which the earlier pinned epsh rejected (`cd: --: No such file or directory`). [ish#112](https://github.com/joshuarli/ish/pull/112) fixed the `cd` builtin and [ish#113](https://github.com/joshuarli/ish/pull/113) further POSIX differences that the suites found; the `epsh` pin is now the latter's merge commit, so the stage runs the three usr modules through `sh tools/sync/run-xsh.sh MODULE` (with `SYNC_LINKS_XSH` and `SYNC_LINKS_XSH_BUILDLIB` naming the guest's `xsh` and Buildlib's modules) with the same results as running them directly.
 - **Full-suite oracles** (`perl`, `dnsmasq`, util-linux): unchanged from the table above, still the owner's decision.
 
 LAP-145 records the DHCP lease that sometimes never binds on a back-to-back boot; the proof prints the client's status file before it fails.
