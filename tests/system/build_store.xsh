@@ -167,8 +167,10 @@ test test_interrupted_prune_leaves_current_bootable_and_reruns [fs, error] { |ct
 
   write_build(root, "aaa", 3000)?
   write_build(root, "blocked", 1000)?
+  fp"{root}/builds/blocked/locked".mkdir()?
   fp"{root}/builds/blocked/locked/entry".write("cannot remove while the directory is read-only\n")?
   fp"{root}/builds/blocked/locked".chmod(0o500)?
+  fs.set_times(fp"{root}/builds/blocked", mtime_ns: 1000)?
 
   match build_store.prune_builds(root, 1) {
     Ok(_) => fail "a read-only directory let the prune finish",
