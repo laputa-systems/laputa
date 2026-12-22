@@ -45,7 +45,7 @@ proc main() [fs, process, env, io, error] {
     [
       "cc", "-DLAPUTA_LINUX_REFERENCE", "-ffreestanding", "-fno-builtin", "-fno-pie",
       "-fno-stack-protector", "-mno-sse", "-mno-mmx", "-nostdlib", "-static", "-no-pie",
-      "-O2", "-Wl,-e,_start", "-Wl,--build-id=none",
+      "-Wno-unused-command-line-argument", "-O2", "-Wl,-e,_start", "-Wl,--build-id=none",
       f"{repo_root}/guest/asterinas/initramfs/init.c", "-o", f"{init}",
     ],
   ))?
