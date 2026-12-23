@@ -9,6 +9,11 @@
 ##! that uses the shared data must fail and restoring the unshared snapshot must
 ##! succeed. The failed scrub must replace the earlier successful scrub receipt
 ##! with a failed one, and the corrupt pack must remain for inspection.
+##!
+##! Before the corruption, scrubs that fail to list the snapshots, lose their
+##! password file, are killed during the read or cannot write their final receipt
+##! must each withdraw the earlier success. A scrub that cannot write its first
+##! receipt must say so and read nothing.
 
 const RESTIC_BIN_SHA256 = "01143daba61a1dc8afb0cb3d03ba83e6b118f55b6b146b27473a09efc3df13d6"
 
@@ -37,6 +42,127 @@ proc checked(argv: List[Str], overlay: Map[Str]) [process, env, error] -> Result
 
 proc failing(argv: List[Str], overlay: Map[Str], label: Str) [process, env, error] {
   fail f"{label} succeeded over corrupt data" when attempt(argv, overlay)?.status.ok
+}
+
+proc read_receipt(file: Path) [fs, error] -> Result[ScrubReceipt, Error] {
+  json.read(file)?.require()?
+}
+
+## Run a scrub that must fail and return its error output.
+proc failed_scrub(argv: List[Str], overlay: Map[Str], label: Str) [process, env, error] -> Result[Str, Error] {
+  let result = attempt(argv, overlay)?
+  fail f"{label}: the scrub succeeded" when result.status.ok
+  result.stderr
+}
+
+proc expect_withdrawn(file: Path, label: Str, failure: Str) [fs, error] {
+  let receipt = read_receipt(file)?
+  fail f"{label}: the earlier success stands" when receipt.ok
+  fail f"{label}: the receipt records {receipt.failure}" unless failure in receipt.failure
+}
+
+proc wait_for(marker: Path) {
+  wait until marker.exists() within 60s every 100ms
+}
+
+## Fail one scrub at each point after a successful scrub of the same snapshots.
+proc interrupted_scrubs(
+  work: Path,
+  repo: Path,
+  password: Path,
+  settings: Map[Any],
+  backup: List[Str],
+  overlay: Map[Str],
+) [fs, process, env, time, error] {
+  let receipt = fp"{repo}/laputa-backup-scrub.json"
+  let marker = fp"{work}/reading"
+  let rustic = fp"{work}/rustic-during-read"
+  var stubbed = settings
+  stubbed["rustic"] = rustic.display()
+  let stubbed_config = fp"{work}/stubbed.json"
+  stubbed_config.write(json.encode(stubbed)?)
+  let scrub = backup.extend(["scrub", "--config", f"{work}/backup.json"])
+  let stubbed_scrub = backup.extend(["scrub", "--config", stubbed_config.display()])
+  let unfinished = "the scrub did not finish"
+
+  let missing: Map[Path] = {"snapshots-before-scrub failed": fp"{repo}/config", "password file is missing": password}
+  for {key: label, value: moved} in missing {
+    let _ = checked(scrub, overlay)?
+    let aside = fp"{work}/aside"
+    moved.rename(to: aside)
+    let _ = failed_scrub(scrub, overlay, label)?
+    aside.rename(to: moved)
+    expect_withdrawn(receipt, label, label)
+  }
+
+  let _ = checked(scrub, overlay)?
+  rustic.write(f"#!/bin/sh\ncase \" $* \" in *' check '*) : > {marker}; exec sleep 300 ;; esac\nexec /tools/rustic \"$@\"\n", mode: 0o700)
+  let inherited = {key: bytes.from_text(value) for {key, value} in overlay}
+  let reading = spawn process.command_argv(stubbed_scrub[0], stubbed_scrub, env: inherited, new_session: true)?
+  let started = wait_for(marker)
+  process.kill_group(reading.pid, "KILL")
+  let _ = wait reading
+  started?
+  expect_withdrawn(receipt, "killed during the read", unfinished)
+
+  let _ = checked(scrub, overlay)?
+  rustic.write(f"#!/bin/sh\ncase \" $* \" in *' check '*) exec chmod 500 {repo} ;; esac\nexec /tools/rustic \"$@\"\n", mode: 0o700)
+  let unwritten = failed_scrub(stubbed_scrub, overlay, "final receipt")?
+  repo.chmod(0o700)
+  fail f"the final receipt failure was reported as: {unwritten}" unless "cannot write the scrub receipt" in unwritten
+  expect_withdrawn(receipt, "final receipt", unfinished)
+
+  let _ = checked(scrub, overlay)?
+  marker.remove()
+  let changing = f"""#!/bin/sh
+case " $* " in
+*' check '*) : > {marker} ;;
+*' snapshots '*) if [ -e {marker} ]; then echo '[]'; else exec /tools/rustic "$@"; fi ;;
+esac
+"""
+  rustic.write(changing, mode: 0o700)
+  let _ = failed_scrub(stubbed_scrub, overlay, "changed repository")?
+  expect_withdrawn(receipt, "changed repository", "the repository changed during the scrub")
+
+  let _ = checked(scrub, overlay)?
+  marker.remove()
+  rustic.write(f"#!/bin/sh\n: > {marker}\nexit 1\n", mode: 0o700)
+  repo.chmod(0o500)
+  let refused = failed_scrub(stubbed_scrub, overlay, "first receipt")?
+  repo.chmod(0o700)
+  fail f"the first receipt failure was reported as: {refused}" unless "cannot write the scrub receipt" in refused
+  fail "the scrub used the repository without withdrawing the earlier success" when marker.exists()
+}
+
+## A backup that breaks its retention policy must still run its release hook.
+proc retention_failure_releases(
+  work: Path,
+  settings: Map[Any],
+  backup: List[Str],
+  overlay: Map[Str],
+) [fs, process, env, error] {
+  let released = fp"{work}/released"
+  let rustic = fp"{work}/rustic-over-retention"
+  let id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  let older = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  let script = f"""#!/bin/sh
+case " $* " in
+*' snapshots '*) echo '[{{"id": "{id}"}}, {{"id": "{older}"}}]' ;;
+*' backup '*) echo '{{"id": "{id}"}}' ;;
+esac
+"""
+  rustic.write(script, mode: 0o700)
+  var policy = settings
+  policy["rustic"] = rustic.display()
+  policy["retention"] = {keep_last: 1}
+  policy["quiesce"] = {command: ["/bin/true"], timeout_ms: 60000}
+  policy["release"] = {command: ["/usr/bin/touch", released.display()], timeout_ms: 60000}
+  let config = fp"{work}/over-retention.json"
+  config.write(json.encode(policy)?)
+  let result = attempt(backup.extend(["run", "--config", config.display()]), overlay)?
+  fail "a backup over its retention policy succeeded" when result.status.ok
+  fail f"the backup failed for another reason: {result.stderr}" unless "retention kept 2 snapshots with keep_last=1" in result.stderr
+  fail "the failed backup did not run its release hook" unless released.exists()
 }
 
 proc collect_snapshots(value: Any, data: Str, other: Str) [error] -> Result[Snapshots, Error] {
@@ -76,7 +202,7 @@ proc packs_by_size(directory: Path) [fs, error] -> Result[List[Path], Error] {
   [entry.path for entry in files]
 }
 
-proc guest_drill() [fs, process, env, error] {
+proc guest_drill() [fs, process, env, time, error] {
   fail "the guest half needs uid 0" unless unix.id()?.uid == 0
   let work = p"/work"
   let repo = fp"{work}/repo"
@@ -94,19 +220,16 @@ proc guest_drill() [fs, process, env, error] {
   fp"{data}/unique/first.txt".write("first\n")
   fp"{other}/alone.bin".write(random.bytes(256KiB)?)
   let config = fp"{work}/backup.json"
-  config.write(
-    json.encode(
-      {
-        format: "laputa-backup-config-1",
-        repository: repo.display(),
-        password_file: password.display(),
-        sources: [data.display()],
-        exclude_if_present: ".no-backup",
-        retention: {keep_last: 3},
-        rustic: "/tools/rustic",
-      },
-    )?,
-  )
+  let settings: Map[Any] = {
+    format: "laputa-backup-config-1",
+    repository: repo.display(),
+    password_file: password.display(),
+    sources: [data.display()],
+    exclude_if_present: ".no-backup",
+    retention: {keep_last: 3},
+    rustic: "/tools/rustic",
+  }
+  config.write(json.encode(settings)?)
   let backup = ["/xsh/xsh", "/laputa/system/backup.xsh", "--"]
   let xsh_env: Map[Str] = {XSH_ROOT: "/xsh", XSH_MODULE_PATH: "/laputa"}
   let rustic_env: Map[Str] = {
@@ -142,6 +265,12 @@ proc guest_drill() [fs, process, env, error] {
   fail f"the clean scrub did not cover every snapshot: ok={first.ok} ids={covered.join(",")}" unless first.ok and covered == expected
   print "SCRUB_DRILL_CLEAN_OK"
 
+  interrupted_scrubs(work, repo, password, settings, backup, xsh_env)
+  print "SCRUB_DRILL_INTERRUPTED_WITHDRAWS listing password kill receipt change"
+  retention_failure_releases(work, settings, backup, xsh_env)
+  print "SCRUB_DRILL_RETENTION_RELEASES"
+  let _ = checked(backup.extend(["scrub", "--config", config.display()]), xsh_env)?
+
   let packs = packs_by_size(fp"{repo}/data")?
   let target = packs[-1]
   let size = fs.stat(target)?.size
@@ -154,8 +283,8 @@ proc guest_drill() [fs, process, env, error] {
 
   let _ = checked(rustic.extend(["check"]), rustic_env)?
   print "SCRUB_DRILL_STRUCTURAL_PASSES"
-  let failed_scrub = attempt(backup.extend(["scrub", "--config", config.display()]), xsh_env)?
-  fail f"backup scrub passed over corrupt data: {failed_scrub.stdout}" when failed_scrub.status.ok
+  let corrupt_scrub = attempt(backup.extend(["scrub", "--config", config.display()]), xsh_env)?
+  fail f"backup scrub passed over corrupt data: {corrupt_scrub.stdout}" when corrupt_scrub.status.ok
   let second = json.read(scrub_receipt)?.require(ScrubReceipt)?
   fail f"the failed scrub left a successful receipt: ok={second.ok} failure={second.failure}" unless ! second.ok and second.failure != ""
   failing(rustic.extend(["check", "--read-data"]), rustic_env, "rustic check --read-data")
@@ -247,7 +376,7 @@ proc host(root: Path, tools: Path) [fs, process, env, time, error] {
     "--cpus",
     "2",
     "--tmpfs",
-    "/work:rw,mode=0700,size=256m",
+    "/work:rw,exec,mode=0700,size=256m",
     "--tmpfs",
     "/run:rw,mode=0755",
     "--env",
