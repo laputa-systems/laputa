@@ -235,7 +235,8 @@ and `installer-qemu-manual.xsh`.
   matching kernel, which aarch64 boots directly.
 - `make installer-qemu-test` boots the ISO with a blank virtio disk sized from
   the profile's root image plus 256 MiB of growth (`LAPUTA_INSTALLER_GROWTH_MB`)
-  and waits for `LAPUTA_INSTALLER_CI_OK`. It then requires one successful
+  and waits for `LAPUTA_INSTALLER_CI_OK`. `LAPUTA_INSTALLED_MEMORY` overrides the profile's
+  guest memory for the boots of the installed disk. It then requires one successful
   `LAPUTA_INSTALL_PHASE` line per phase, requires the receipt the installer read
   back from the installed root to equal the SHA-256 of the profile's
   `generation.json`, runs the packaged `e2fsck -fn` on the grown root
@@ -251,7 +252,8 @@ and `installer-qemu-manual.xsh`.
     `LAPUTA_STATE_RESCUE` and never the ready marker, evaluate an expression typed into
     the rescue shell, and reboot when the shell exits.
 
-  Maintained profiles are installed with `tests/integration/fixtures/first-boot.document`.
+  `qemu-maintained` and `qemu-developer` are installed with `tests/integration/fixtures/first-boot.document`,
+  whose operator is the unprivileged user of the [installed Developer drill](SELF-HOSTING.md#build-xsh-on-an-installed-developer-disk).
   On x86_64 every boot
   is a firmware boot through OVMF (`edk2-x86_64-code.fd` and
   `edk2-i386-vars.fd` from QEMU's `share/qemu`), and the profile's `disk.img`

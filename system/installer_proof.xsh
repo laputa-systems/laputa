@@ -72,9 +72,9 @@ pure qemu_memory(arch: Str) -> Str {
   "256M"
 }
 
-## The first-boot document the proof media carry: one for a maintained profile, whose services need an operator, and none for a development profile.
+## The first-boot document the proof media carry: one for a profile whose services or drills need an operator, and none for Tinyland, whose overlay has its own user.
 export pure proof_first_boot(root: Path, profile: types.SystemProfile) -> Path? {
-  if profile.development { null } else { fp"{root}/tests/integration/fixtures/first-boot.document" }
+  if profile.development and profile.name != "qemu-developer" { null } else { fp"{root}/tests/integration/fixtures/first-boot.document" }
 }
 
 proc clean_build_state(work: Path) {

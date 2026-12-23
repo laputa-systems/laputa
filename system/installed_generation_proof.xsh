@@ -8,6 +8,8 @@ use vmlib.vm
 const running_marker = "LAPUTA_GENERATION_RUNNING "
 const done_marker = "LAPUTA_GENERATION_PROOF_OK"
 const health_marker = "LAPUTA_ACTIVATION_HEALTH"
+const bundle_files = ["generation.json", "vmlinuz", "disk.img"]
+const bundle_slack_mib = 64
 
 ## What a guest reports about the generation it booted.
 export type RunningGeneration = {release: Str, root: Str, generation: Str}
@@ -20,6 +22,31 @@ export type LoaderCut = {step: Str, release: Str, root: Str}
 
 ## The two generations the proof moved between, and the outcome of every cut.
 export type InstalledGenerationResult = {first: RunningGeneration, second: RunningGeneration, cuts: List[LoaderCut]}
+
+## Write a qcow2 disk below WORK whose ext4 filesystem holds the published profile bundle in BUNDLE.
+export proc write_bundle_disk(bundle: Path, work: Path) [fs, process, error] -> Result[Path, Error] {
+  let staging = fp"{work}/second-bundle"
+  let raw = fp"{work}/second-bundle.ext4"
+  let output = fp"{work}/second-bundle.qcow2"
+  staging.remove()
+  staging.mkdir(parents: true)
+  defer staging.remove()
+  var size = 0
+  for name in bundle_files {
+    let source = fp"{bundle}/{name}"
+    guard source.is_file()? else { fail f"{bundle} is not a published profile bundle: it has no {name}" }
+    let _ = fs.copy_file(source, fp"{staging}/{name}", sparse: "auto")?
+    size += source.metadata()?.size
+  }
+
+  raw.remove()
+  let formatter = process.which("mkfs.ext4") ?? p"/sbin/mkfs.ext4"
+  let mib = size / 1MiB + size / 20MiB + bundle_slack_mib
+  run $formatter "-q" "-F" "-d" $staging $raw f"{mib}M"
+  installer_disk.installer_disk_qcow2_from_raw(raw, output)
+  raw.remove()
+  output
+}
 
 pure failures(request: InstalledGenerationRequest) -> List[Str] {
   [

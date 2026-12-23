@@ -37,7 +37,8 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
   let xsh = host.installer_env_path("XSH_HOST", process.which("xsh")?)?
   let timeout_seconds = env_int("LAPUTA_INSTALLER_QEMU_TIMEOUT", 600)?
   let growth_mib = env_int("LAPUTA_INSTALLER_GROWTH_MB", 256)?
-  let profile = system_profile.load_system_profile(profile_name, fp"{root}/profiles")?
+  let declared = system_profile.load_system_profile(profile_name, fp"{root}/profiles")?
+  let profile = {...declared, qemu_memory: host.installer_env_value("LAPUTA_INSTALLED_MEMORY", declared.qemu_memory)}
   let outputs = system_build.outputs(fp"{root}/target/laputa/{profile_name}")
 
   let install = installer_proof.installer_proof_build_and_install({
