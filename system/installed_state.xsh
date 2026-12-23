@@ -203,7 +203,8 @@ export proc bind_state(state: Path, root: Path) [fs, process, error] -> Result[L
       } else {
         notices += [missing]
       }
-    }  }
+    }
+  }
 
   if let Err(problem) = binding {
     return Err(InstalledStateError.Unusable([problem.message, @unmount_all(bound)].join("; ")))
