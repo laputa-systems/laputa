@@ -5,7 +5,7 @@ use infra.transport
 
 const hostile = ["plain", "", "-x", "--", "it's", "a b", "line\nbreak", "$HOME", "$(echo injected)", "`id`", "; id", "*", "\\", "caf\u{e9}"]
 
-proc local() [process, error] -> Result[transport.Connection, transport.TransportError] {
+proc local() [fs, process, net, error] -> Result[transport.Connection, transport.TransportError] {
   transport.connect(testing.local_host())
 }
 

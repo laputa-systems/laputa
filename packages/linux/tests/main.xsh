@@ -242,7 +242,7 @@ test test_kbuild_worker_records_bind_included_inputs [fs, error] { |ctx|
   assert before.file_hash != after.file_hash
 }
 
-test test_kbuild_local_record_graph_matches_default [fs, error] { |ctx|
+test test_kbuild_local_record_graph_matches_default [fs, env, error] { |ctx|
   let root = test.temp_dir(ctx, name: "linux-kbuild-local-records")?
   let default_out = test.temp_path(ctx, name: "linux-kbuild-default-plan")
   let local_out = test.temp_path(ctx, name: "linux-kbuild-local-plan")
@@ -1970,12 +1970,12 @@ test test_kbuild_models_final_link_tasks [fs, env, error] { |ctx|
   assert image_task.argv.get(2)? == "binary"
   let llvm_image_task = kbuild.image_argv_task(["llvm-objcopy"], vmlinux, image)
   assert llvm_image_task.argv.get(0)? == "llvm-objcopy"
-  let nonrel_config: kbuild.Kconfig = kbuild.Kconfig(enabled: map.empty(), values: {["RELR"]: "y"})
+  let nonrel_config: kbuild.Kconfig = kbuild.Kconfig(enabled: {}, values: {["RELR"]: "y"})
   let nonrel_flags = kbuild.arm64_vmlinux_ldflags(nonrel_config)
   assert "-shared" in nonrel_flags == false
   assert "--pack-dyn-relocs=relr" in nonrel_flags
   let rel_config: kbuild.Kconfig = kbuild.Kconfig(
-    enabled: map.empty(),
+    enabled: {},
     values: {["RELOCATABLE"]: "y", ["RELR"]: "y"},
   )
   let rel_flags = kbuild.arm64_vmlinux_ldflags(rel_config)

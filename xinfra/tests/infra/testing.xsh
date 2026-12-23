@@ -88,7 +88,7 @@ export pure scratch_name(dir: Path) -> Str {
 
 ## Run a script on a host and return its standard output as text, failing on a
 ## nonzero status. Used by tests to look at a fixture host directly.
-export proc remote_text(host: model.Host, script: Str, args: List[Str] = [], privileged: Bool = false) [fs, env, process, error] -> Result[Str, Error] {
+export proc remote_text(host: model.Host, script: Str, args: List[Str] = [], privileged: Bool = false) [fs, env, process, net, error] -> Result[Str, Error] {
   let connection = transport.connect(host)?
   let execution = transport.exec_script(connection, script, args, privileged:)?
   guard execution.code == 0 else {

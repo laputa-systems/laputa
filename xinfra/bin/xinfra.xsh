@@ -46,7 +46,7 @@ cli main doctor(
   format: Str = "text",
   verbose: Bool = false,
   lock_path: Str = "/run/xinfra.lock",
-) [fs, env, process, io, error] {
+) [fs, env, process, net, io, error] {
   let chosen = options(limit, jobs, format, verbose, "host", lock_path)
   finish(match chosen {
     Ok(value) => app.doctor_command(inventory, value)
@@ -63,7 +63,7 @@ cli main plan(
   format: Str = "text",
   verbose: Bool = false,
   lock_path: Str = "/run/xinfra.lock",
-) [fs, env, process, io, error] {
+) [fs, env, process, net, io, error] {
   let chosen = options(limit, jobs, format, verbose, "host", lock_path)
   finish(match chosen {
     Ok(value) => app.survey_command(engine.Plan, inventory, deploy, value)
@@ -80,7 +80,7 @@ cli main check(
   format: Str = "text",
   verbose: Bool = false,
   lock_path: Str = "/run/xinfra.lock",
-) [fs, env, process, io, error] {
+) [fs, env, process, net, io, error] {
   let chosen = options(limit, jobs, format, verbose, "host", lock_path)
   finish(match chosen {
     Ok(value) => app.survey_command(engine.Check, inventory, deploy, value)
@@ -98,7 +98,7 @@ cli main apply(
   verbose: Bool = false,
   failure: Str = "host",
   lock_path: Str = "/run/xinfra.lock",
-) [fs, env, process, time, io, error] {
+) [fs, env, process, time, io, net, error] {
   let chosen = options(limit, jobs, format, verbose, failure, lock_path)
   finish(match chosen {
     Ok(value) => app.apply_command(inventory, deploy, value)
@@ -112,7 +112,7 @@ cli main unlock(
   host: Str,
   token: Str = "",
   lock_path: Str = "/run/xinfra.lock",
-) [fs, env, process, io, error] {
+) [fs, env, process, net, io, error] {
   let named: Str? = if token == "" { null } else { token }
   finish(app.unlock_command(inventory, host, named, lock_path))
 }
