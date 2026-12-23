@@ -12,7 +12,7 @@ export const package_kind = "payload"
 export const ver = "156.0.8078.79"
 
 ## Package revision of the pinned release.
-export const rel = "2"
+export const rel = "3"
 
 ## The released archive exists for x86_64 musl only.
 export const architectures = ["x86_64"]
@@ -31,7 +31,7 @@ export const mkdeps_host: List[Str] = []
 export const nostrip = true
 
 # The pinned release archive SHA-256.
-const archive_sha256 = "9387459bb944ae085a93e630ae71c2b4db7d09b50eb04778c2cd3efd93b348c7"
+const archive_sha256 = "042f303583493aba598a5be5fbff2cdbf9b0013f63a3a94a10a6a80acc7942dd"
 
 let release = f"chromium-desktop-{ver}-r{rel}"
 
@@ -67,7 +67,11 @@ export let filetree = [
   {path: p"usr/bin/chromium", kind: "file"},
   @[{path: fp"usr/lib/chromium/{library}", kind: "binary"} for library in elf_paths],
   {path: p"usr/lib/chromium", kind: "tree"},
+  {path: p"usr/share/licenses/chromium", kind: "tree"},
 ]
+
+# NOTICES.txt names the texts by their path below licenses/, so the three keep their places relative to each other.
+const legal_entries = ["NOTICES.txt", "CORRESPONDING-SOURCE.txt", "licenses"]
 
 const launcher = """#!/bin/xsh
 let root = "/usr/lib/chromium"
@@ -102,13 +106,14 @@ export proc build(dest: Path) [fs, error] {
   }
 
   let root = fp"{dest}/usr/lib/chromium"
+  let legal = fp"{dest}/usr/share/licenses/chromium"
   root.mkdir(parents: true)
 
   for entry in fs.walk(release, gitignore: false)? |> sort-by .path {
     continue when entry.path == release
 
     let relative = entry.path.relative_to(release)
-    let output = fp"{root}/{relative}"
+    let output = if relative.display().split("/")[0] in legal_entries { fp"{legal}/{relative}" } else { fp"{root}/{relative}" }
 
     if entry.kind == "dir" {
       output.mkdir(parents: true)

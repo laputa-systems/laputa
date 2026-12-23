@@ -10,19 +10,21 @@ starts it with the same command.
 ## Pinned release
 
 `packages/chromium/PKGBUILD.xsh` pins the owned
-[`chromium-desktop-156.0.8078.79-r2`](https://github.com/laputa-systems/chromium-build/releases/tag/chromium-desktop-156.0.8078.79-r2)
+[`chromium-desktop-156.0.8078.79-r3`](https://github.com/laputa-systems/chromium-build/releases/tag/chromium-desktop-156.0.8078.79-r3)
 archive:
 
-- asset: `chromium-desktop-156.0.8078.79-r2-linux-x86_64-musl.tar.xz` (135,564,184 bytes)
-- SHA-256: `9387459bb944ae085a93e630ae71c2b4db7d09b50eb04778c2cd3efd93b348c7`
+- asset: `chromium-desktop-156.0.8078.79-r3-linux-x86_64-musl.tar.xz` (135,335,152 bytes)
+- SHA-256: `042f303583493aba598a5be5fbff2cdbf9b0013f63a3a94a10a6a80acc7942dd`
 
 It is chromium-build's workstation profile of Hydrogen: ALSA, the PDF viewer and
 DevTools are in, and libraries the desktop does not need are out. Its programs are
 stripped, its ad blocker starts from a prebuilt engine, and the address bar's pop-up
 pages, which kept a renderer each, are off. The package installs
-the bundle unchanged under `/usr/lib/chromium` (`nostrip = true`), keeps
+the bundle's files unmodified under `/usr/lib/chromium` (`nostrip = true`), keeps
 `chrome_sandbox` setuid root (mode `4755`), and adds an XSH launcher at
-`/usr/bin/chromium`. It installs nothing under `/etc`.
+`/usr/bin/chromium`. The release's `NOTICES.txt`, `CORRESPONDING-SOURCE.txt` and
+`licenses/` go to `/usr/share/licenses/chromium/` instead. It installs nothing under
+`/etc`.
 
 The bundle holds 21 libraries. Each ELF file finds them through a `RUNPATH` relative
 to itself, so the launcher sets no `LD_LIBRARY_PATH`. The launcher's fontconfig file

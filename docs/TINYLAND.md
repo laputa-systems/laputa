@@ -228,9 +228,9 @@ state partition, ext4 at the time, cleanly unmounted. The drill also passes with
 
 | Profile | Packages | Used in the root filesystem | Image |
 | --- | ---: | ---: | ---: |
-| `qemu-tinyland-browser` | 39 | 0.87 GB | 1.16 GB |
+| `qemu-tinyland-browser` | 39 | 0.88 GB | 1.17 GB |
 | `qemu-developer` | 27 | 1.67 GB | 2.12 GB |
-| `qemu-workstation` | 58 | 2.33 GB | 2.92 GB |
+| `qemu-workstation` | 65 | 2.48 GB | 3.11 GB |
 
 With one terminal open, the idle desktop uses 202 MB of a 4 GiB guest: `MemTotal` minus
 `MemAvailable` is 196,944 KiB. Tinyland's resident set is 11,428 KiB and Ghostty's is

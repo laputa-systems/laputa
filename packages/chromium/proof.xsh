@@ -68,6 +68,23 @@ proc verify_one_mesa(root: Path) [fs, error] {
   }
 }
 
+# The release manifest lists every file the archive carries, so a text that was dropped or left in the bundle fails here.
+proc verify_notices(root: Path, manifest: Record) [fs, error] {
+  var texts = 0
+  for file in manifest.get("files")?.require(List[Record])? {
+    let name = file.get("path")?.require(Str)?
+    continue unless name in ["NOTICES.txt", "CORRESPONDING-SOURCE.txt"] or name.starts_with("licenses/")
+    let installed = fp"{root}/usr/share/licenses/chromium/{name}"
+    proof.ensure(installed.is_file() ?? false, "proof-chromium", f"{name} is not installed under /usr/share/licenses/chromium")
+    proof.ensure(hash.sha256(installed)?.hex() == file.get("sha256")?.require(Str)?, "proof-chromium", f"{name} differs from the release")
+    texts += 1
+  }
+  for name in ["NOTICES.txt", "CORRESPONDING-SOURCE.txt", "licenses/chromium/LICENSE"] {
+    proof.ensure(fp"{root}/usr/share/licenses/chromium/{name}".is_file() ?? false, "proof-chromium", f"the release has no {name}")
+  }
+  print f"chromium: {texts} licence files"
+}
+
 proc main(root = p"/rootfs") [fs, process, env, error] {
   proof.package_metadata(root, "chromium")
   proof.target_elf(root, p"usr/lib/chromium/chrome", "chromium")
@@ -80,6 +97,7 @@ proc main(root = p"/rootfs") [fs, process, env, error] {
   proof.ensure(manifest.get("host_requirements")?.require(List[Str])? == [musl_loader, linked_mesa], "proof-chromium", "the release links other host libraries")
   proof.ensure(manifest.get("system_graphics")?.require(List[Str])? == opened_mesa, "proof-chromium", "the release opens other graphics libraries")
 
+  verify_notices(root, manifest)
   let elf_files = verify_bundle_closure(root)?
   verify_one_mesa(root)
 
