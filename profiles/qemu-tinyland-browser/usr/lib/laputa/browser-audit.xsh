@@ -73,6 +73,8 @@ proc check_processes() {
   guard ! renderers.is_empty() else { fail "no live renderer process found" }
   for renderer in renderers {
     check_renderer(renderer)
+    # Chromium starts its renderers with this flag when the GPU process cannot composite.
+    guard "--disable-gpu-compositing" not in renderer.argv else { fail f"renderer {renderer.pid} composites in software" }
   }
   print f"LAPUTA_BROWSER_SANDBOX renderers={renderers.len()} uid={uid} flags=clean ok"
 
@@ -83,6 +85,7 @@ proc check_processes() {
   guard seccomp == "2" else { fail f"GPU process {gpu.pid} has Seccomp={seccomp}" }
   let libraries = graphics_libraries(gpu.pid)?
   guard ! [library for library in libraries if library.starts_with("/usr/lib/libgallium-")].is_empty() else { fail f"GPU process {gpu.pid} does not use the system's Mesa: {libraries.join(" ")}" }
+  print "LAPUTA_BROWSER_COMPOSITING renderers=gpu ok"
   print f"LAPUTA_BROWSER_GPU_LIBRARIES pid={gpu.pid} seccomp={seccomp} {libraries.join(" ")}"
 }
 

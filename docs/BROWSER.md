@@ -10,14 +10,16 @@ starts it with the same command.
 ## Pinned release
 
 `packages/chromium/PKGBUILD.xsh` pins the owned
-[`chromium-desktop-156.0.8078.79-r1`](https://github.com/laputa-systems/chromium-build/releases/tag/chromium-desktop-156.0.8078.79-r1)
+[`chromium-desktop-156.0.8078.79-r2`](https://github.com/laputa-systems/chromium-build/releases/tag/chromium-desktop-156.0.8078.79-r2)
 archive:
 
-- asset: `chromium-desktop-156.0.8078.79-r1-linux-x86_64-musl.tar.xz` (147,898,216 bytes)
-- SHA-256: `f7f66b21c951bf0202625f0315c4cb167e4280cce9f34d74cc98a9bae9e6d65b`
+- asset: `chromium-desktop-156.0.8078.79-r2-linux-x86_64-musl.tar.xz` (135,564,184 bytes)
+- SHA-256: `9387459bb944ae085a93e630ae71c2b4db7d09b50eb04778c2cd3efd93b348c7`
 
 It is chromium-build's workstation profile of Hydrogen: ALSA, the PDF viewer and
-DevTools are in, and libraries the desktop does not need are out. The package installs
+DevTools are in, and libraries the desktop does not need are out. Its programs are
+stripped, its ad blocker starts from a prebuilt engine, and the address bar's pop-up
+pages, which kept a renderer each, are off. The package installs
 the bundle unchanged under `/usr/lib/chromium` (`nostrip = true`), keeps
 `chrome_sandbox` setuid root (mode `4755`), and adds an XSH launcher at
 `/usr/bin/chromium`. It installs nothing under `/etc`.
@@ -52,9 +54,10 @@ leaves Tinyland and Ghostty alive.
 `/usr/lib/laputa/browser.xsh` starts the browser and picks its GPU. Chromium opens the
 first render node, and in these guests that is the 2D virtio GPU Tinyland scans out on,
 where Mesa can only fall back to software. The script then passes the first render node
-that has 3D and composites the page in shared memory, because frames rendered on the
-other GPU reach the screen black ([LAP-155](../TODO.md)). A machine whose first render
-node can render gets neither flag.
+that has 3D. A machine whose first render node can render gets no flag. Chromium
+composites on the virgl GPU and hands Tinyland dma-bufs. Their pixels live on the host, so
+Tinyland asks for a copy of each frame before it reads one; its revisions before
+`4b5dc25a` showed the browser black.
 
 QEMU attaches `virtio-sound-pci` with `-audiodev wav,id=snd0,path=.../audio.wav`
 for profiles that select `qemu_audio: .VirtioSnd`. The profile requests 4096M
@@ -90,7 +93,8 @@ serves the fixture pages and records their events. The proof checks:
   process has `Seccomp: 2`. No process carries `--no-sandbox`, `--single-process`,
   `--no-zygote` or a switch that turns off one sandbox layer.
 - **GPU.** The GPU process maps Laputa's `libgallium` and no graphics library from the
-  bundle except ANGLE. WebGL draws a pixel on virgl with Chromium's blocklist on and
+  bundle except ANGLE. The browser reports `gpu_compositing` as enabled on virgl over the
+  DevTools protocol, and no renderer was started for software compositing. WebGL draws a pixel on virgl with Chromium's blocklist on and
   with it off, and the GPU process never exits.
 - **Stored data.** A second start on the same profile finds the value the first one left
   in local storage.
@@ -106,6 +110,8 @@ workstation proof runs the same script on its own browser.
 - x86_64 only: the release has no aarch64 archive.
 - No file chooser and no screen reader support.
 - No D-Bus, portal, PipeWire or PulseAudio, and no VA-API.
+- Chromium's blocklist keeps rasterization on the CPU in the guests; only compositing and
+  WebGL use the GPU.
 - No physical GPU has run it. The guests prove Mesa's virgl driver only.
 - The PDF viewer, DevTools and input to the page are proven in `qemu-tinyland-browser`,
   not again in `qemu-workstation`.

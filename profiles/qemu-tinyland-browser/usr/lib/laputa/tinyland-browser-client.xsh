@@ -125,7 +125,7 @@ proc browser_command(session: Session, log: Path, net_log: Path, extra: List[Str
       f"--log-net-log={net_log}",
       "--remote-debugging-address=127.0.0.1",
       f"--remote-debugging-port={devtools_port}",
-      f"--remote-allow-origins=http://127.0.0.1:{devtools_port}",
+      f"--remote-allow-origins=http://127.0.0.1:{devtools_port},{fixture_origin}",
       @extra,
       url,
     ],
@@ -202,6 +202,16 @@ proc wait_event(events: Path, name: Str) [fs, time, error] -> Result[Str, Error]
   let prefix = f"EVENT /event?name={name}&value="
   let text = wait_log(events, prefix, name, 30)?
   [line[prefix.byte_len()..].replace("%20", with: " ").replace("%2C", with: ",") for line in text.split("\n") if line.starts_with(prefix)][0]
+}
+
+# The browser's own account of its GPU features. A page that looks right may still have been composited in software.
+proc check_compositing(events: Path, version: Str) [fs, net, time, error] {
+  let socket = json.get(json.decode(version)?, ["webSocketDebuggerUrl"], "").require(Str)?
+  let id = open_tab(f"{fixture_origin}/compositing.html?{socket}")?
+  let answer = wait_event(events, "COMPOSITING")?
+  require(answer.starts_with("enabled ") and "virgl" in answer, "compositing", f"the browser reports GPU compositing as '{answer}'")
+  close_tab(id)
+  print f"LAPUTA_BROWSER_COMPOSITING protocol={answer}"
 }
 
 # The page draws and reads back one pixel, then names the renderer ANGLE found. The guest's Mesa renders through virgl on the host's GPU.
@@ -296,6 +306,7 @@ proc main() [fs, process, env, time, net, io, error] {
   attach_devtools(initial[0].id)
   audit("processes")
   check_webgl(event_log, "on")
+  check_compositing(event_log, version)
   close_browser(browser.pid, browser_log)
   print f"LAPUTA_BROWSER_CLOSE pid={browser.pid} exited=ok"
   audit("requests", net_log.display())

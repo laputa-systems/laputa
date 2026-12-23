@@ -285,9 +285,8 @@ across upgrades. Build it in this order:
    typing, scrolling, moving and resizing windows and switching workspaces. Run it
    before and after W6 adds a bar, animations or other decoration. Venus
    [presents dma-bufs](QEMU.md#venus-profile-experimental) without
-   `MESA_VK_WSI_DEBUG=sw`. GPU-composited browser
-   frames are still black there:
-   [LAP-155](../TODO.md#lap-155--p3--frames-the-browser-renders-on-a-second-gpu-reach-the-screen-black).
+   `MESA_VK_WSI_DEBUG=sw`, and the browser [composites on
+   the GPU](BROWSER.md#profile-and-session).
 3. **Done 2026-12-23.** The installer puts state on [XFS with reflinks](INSTALLER.md#state-filesystem),
    and a fresh installed system runs [usr's setup and checks](TINYLAND.md#set-up-usr-on-an-installed-system).
    Commands usr would use and the image lacks are in

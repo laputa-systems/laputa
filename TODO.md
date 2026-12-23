@@ -320,15 +320,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-155 · P3 · Frames the browser renders on a second GPU reach the screen black
-
-- **Area:** Browser
-- **Where:** `profiles/qemu-tinyland-browser/usr/lib/laputa/browser.xsh`; Tinyland's linear dma-buf import (`tinyland/src/dmabuf.rs`)
-- **Problem:** The guests scan out on a 2D virtio GPU and render on a second one with virgl. With GPU compositing on, Chromium hands Tinyland linear dma-bufs from the virgl GPU and every frame is black, while the page works and WebGL reads back the right pixel. Tinyland maps such a buffer with the CPU; the likely cause is that virtio-gpu leaves the rendered pixels on the host, so the guest's pages stay empty. `browser.xsh` avoids it by compositing in shared memory when another GPU has to render, so the desktop guests never test GPU compositing. The old problem behind this ticket is gone: the browser has no Mesa of its own and its GPU process runs on Laputa's 26.2.4.
-- **Recommendation:** Settle it with the [cross-device dma-buf import](docs/roadmap.md) that Venus needs too: copy the buffer back before the CPU reads it, or refuse buffers whose pixels the CPU cannot see. Then remove `--disable-gpu-compositing` and keep the captured-frame check. Check GPU compositing and WebGL on a physical GPU, where one device does both jobs.
-- **Fix with:** none
-- **Effort:** M
-
 ### LAP-157 · P3 · What Tinyland's remaining millisecond of CPU per frame goes to is unmeasured
 
 - **Area:** Desktop

@@ -152,7 +152,8 @@ $XSH_HOST laputa.xsh -- test qemu-workstation
 - In the terminal, the unprivileged user compiles a Rust program with the installed
   `rustc`. The program then reads the line QEMU types.
 - The page plays a tone that the host finds in QEMU's audio recording.
-- The browser's processes pass the [browser profile's sandbox and Mesa checks](BROWSER.md#guest-proof).
+- The browser's processes pass the [browser profile's sandbox, Mesa
+  and GPU compositing checks](BROWSER.md#guest-proof).
 - Closing the browser ends its processes and leaves the terminal, the compositor's
   process and the session running. Its net log names no host.
 
@@ -199,9 +200,9 @@ state partition, ext4 at the time, cleanly unmounted. The drill also passes with
 
 | Profile | Packages | Used in the root filesystem | Image |
 | --- | ---: | ---: | ---: |
-| `qemu-tinyland-browser` | 38 | 1.03 GB | 1.36 GB |
+| `qemu-tinyland-browser` | 39 | 0.87 GB | 1.16 GB |
 | `qemu-developer` | 27 | 1.67 GB | 2.12 GB |
-| `qemu-workstation` | 56 | 2.49 GB | 3.12 GB |
+| `qemu-workstation` | 58 | 2.33 GB | 2.92 GB |
 
 With one terminal open, the idle desktop uses 202 MB of a 4 GiB guest: `MemTotal` minus
 `MemAvailable` is 196,944 KiB. Tinyland's resident set is 11,428 KiB and Ghostty's is

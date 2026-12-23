@@ -74,6 +74,22 @@ send('WEBGL', webgl());
 </script>
 """
 
+# Asks the browser itself, over the DevTools protocol, how it composites. The query names the browser's DevTools socket.
+const compositing_page = """<!doctype html>
+<meta charset="utf-8">
+<title>Laputa browser compositing</title>
+<script src="/fixture.js"></script>
+<script>
+const socket = new WebSocket(location.search.slice(1));
+socket.onopen = () => socket.send(JSON.stringify({id: 1, method: 'SystemInfo.getInfo'}));
+socket.onerror = () => send('COMPOSITING', 'unreachable');
+socket.onmessage = message => {
+  const gpu = JSON.parse(message.data).result.gpu;
+  send('COMPOSITING', gpu.featureStatus.gpu_compositing + ' raster ' + gpu.featureStatus.rasterization + ' ' + gpu.auxAttributes.glRenderer);
+};
+</script>
+"""
+
 const page_script = """const send = (name, value) => fetch('/event?name=' + name + '&value=' + encodeURIComponent(value)).catch(() => {});
 function webgl() {
   const gl = document.createElement('canvas').getContext('webgl');
@@ -146,6 +162,8 @@ proc serve(connection: TcpConnection, log: Path) [fs, net, time, error] {
     send_text(connection, "200 OK", "text/html; charset=utf-8", tab2_page)?
   } else if target == "/restart.html" {
     send_text(connection, "200 OK", "text/html; charset=utf-8", restart_page)?
+  } else if target.starts_with("/compositing.html?") {
+    send_text(connection, "200 OK", "text/html; charset=utf-8", compositing_page)?
   } else if target == "/fixture.js" {
     send_text(connection, "200 OK", "text/javascript", page_script)?
   } else if target == "/document.pdf" {

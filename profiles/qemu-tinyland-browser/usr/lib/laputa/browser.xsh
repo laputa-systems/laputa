@@ -2,7 +2,6 @@
 ##! The desktop's browser. Changing the browser changes the package root and this command, nothing else in the session.
 
 # Chromium renders on the first render node it can open. A virtio GPU without 3D has a render node too, where Mesa can only fall back to software.
-# When another GPU has to render, the page is composited in shared memory: a display without 3D shows that GPU's buffers as black.
 # Bit 0 of a virtio GPU's features is VIRTIO_GPU_F_VIRGL.
 proc renders(node: Path) -> Result[Bool, Error] {
   for entry in fs.children(fp"/sys/class/drm/{node.name}/device")? {
@@ -19,7 +18,7 @@ proc main(...argv: List[Str]) [fs, process, error] {
   let graphics = if capable.is_empty() or capable[0] == nodes[0] {
     []
   } else {
-    [f"--render-node-override={capable[0]}", "--disable-gpu-compositing"]
+    [f"--render-node-override={capable[0]}"]
   }
   unix.exec(process.command_argv(
     p"/usr/bin/chromium",
