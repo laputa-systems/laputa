@@ -218,20 +218,23 @@ still desktop, then a steady stream for five seconds:
 - **CPU** is the scheduler's time for Tinyland's threads and for the desktop user's
   other processes, as a share of one core.
 
-Results on 2026-12-23, x86_64 KVM, 1280x800, two runs on a shared host:
+Results on 2026-12-23, x86_64 KVM, 1280x800, on a shared host. Each cell gives the
+lowest and highest of four runs, from two invocations of the command:
 
-| Scenario | Input to frame, median / p95 ms | Frame, median / p95 ms | Missed of frames | Compositor CPU |
-| --- | --- | --- | --- | --- |
-| Typing in the terminal, a key every 32 ms | 14.9 / 112.8, 15.8 / 26.7 | 13 / 27, 14 / 27 | 0 of 306, 0 of 293 | 13.5%, 12.1% |
-| Scrolling the browser | 14.4 / 22.0, 14.0 / 24.1 | 13 / 27, 13 / 27 | 33 of 341, 69 of 305 | 12.5%, 12.3% |
-| Moving a window | 8.3 / 14.4, 9.0 / 14.5 | 13 / 14, 13 / 14 | 0 of 375, 0 of 375 | 15.4%, 14.2% |
-| Resizing a window | 7.2 / 13.6, 8.2 / 13.9 | 13 / 14, 13 / 14 | 0 of 375, 0 of 375 | 16.9%, 22.8% |
-| Switching workspaces, every 100 ms | 8.0 / 14.3, 8.2 / 14.6 | 13 / 66, 14 / 53 | 0 of 234, 0 of 223 | 10.4%, 10.7% |
+| Scenario | Input to frame, median ms | p95 ms | Frame, median ms | Frames in 5 s | Missed | Compositor CPU | per frame, ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Typing in the terminal, a key every 32 ms | 13.1 to 16.1 | 20.0 to 116.4 | 13 to 14 | 158 to 306 | 0 to 50 | 7.0% to 13.6% | 2.05 to 2.38 |
+| Scrolling the browser | 14.0 to 17.4 | 22.0 to 36.0 | 13 | 305 to 341 | 33 to 69 | 12.3% to 16.9% | 1.83 to 2.73 |
+| Moving a window | 7.9 to 9.0 | 13.6 to 15.2 | 13 | 375 | 0 | 14.2% to 17.4% | 1.90 to 2.32 |
+| Resizing a window | 7.2 to 8.2 | 13.6 to 14.3 | 13 | 369 to 375 | 0 to 6 | 16.9% to 22.8% | 2.25 to 3.04 |
+| Switching workspaces, every 100 ms | 8.0 to 8.5 | 14.3 to 14.8 | 13 to 14 | 222 to 234 | 0 | 10.4% to 11.4% | 2.23 to 2.56 |
 
-The two runs agree within 1.1 ms on every median, and within 1.5 points on the
-compositor's CPU except while resizing, which differed by 5.9 points. The 95th and
-99th percentiles of typing and the browser's missed frames follow the host's load, so
-compare them only over several runs.
+So runs agree within 1.1 ms on the median latency of what the compositor does alone,
+within 3.4 ms where a client draws, within 1 ms on the median frame time, and within
+0.9 ms on the compositor's CPU time per frame. Its CPU share follows the number of
+frames, so compare the time per frame. The tails do not repeat: in two of the four runs
+typing had a p95 above 110 ms, and in one of them the terminal drew half as many
+frames in the steady stream. The cause was not looked into.
 
 Moving a window needs no client, and its 8 ms is little more than half a refresh, the average wait for
 the next flip. Typing and scrolling add the client's own drawing. The compositor's largest

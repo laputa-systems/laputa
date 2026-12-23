@@ -98,9 +98,9 @@ pure cells(row: Row) -> List[Str] {
   ]
 }
 
-pure range_of(values: List[Float]) -> Str {
+pure range_of(values: List[Float], precision = 1) -> Str {
   let sorted = values |> sort() |> collect
-  (sorted[-1] - sorted[0]).format(precision: 1)
+  (sorted[-1] - sorted[0]).format(precision:)
 }
 
 ## The runs of every scenario as a table, with the range between runs of the figures a reader compares.
@@ -116,7 +116,8 @@ export pure report(rows: List[Row]) -> Str {
       let latency = range_of([row.latency_ms.p50 for row in runs])
       let frame = range_of([row.frame_ms.p50 for row in runs])
       let compositor = range_of([row.compositor_cpu_percent for row in runs])
-      lines += [f"| {name} | range | p50 {latency} | | | p50 {frame} | | | {compositor} | | |"]
+      let per_frame = range_of([row.compositor_ms_per_frame for row in runs], precision: 2)
+      lines += [f"| {name} | range | p50 {latency} | | | p50 {frame} | | | {compositor} | {per_frame} | |"]
     }
   }
   lines.join("\n")

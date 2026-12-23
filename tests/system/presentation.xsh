@@ -42,3 +42,8 @@ test test_cpu_time_is_a_share_of_the_steady_time [error] {
   assert row.compositor_ms_per_frame == 10.0
   assert row.clients_cpu_percent == 20.0
 }
+
+test test_the_report_ends_each_scenario_with_the_range_between_runs [error] {
+  let rows = [presentation.measured(quiet, 1), presentation.measured({...quiet, compositor_cpu_ms: 60.0}, 2)]
+  assert presentation.report(rows).lines()[-1] == "| typing | range | p50 0.0 | | | p50 0.0 | | | 1.0 | 2.00 | |"
+}
