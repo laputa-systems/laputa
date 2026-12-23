@@ -5,8 +5,8 @@
 ##! packages itself and rolls back. A second successor whose health check fails then falls back by itself.
 ##!   xsh tests/integration/installed_successor.xsh -- --installed DISK [--laputa-ref REF] [--memory 5500M] [--cpus 4] [--jobs 1]
 ##! The guest gets one disk besides its own: the unchanged artifacts of this checkout's store, read-only and listed with
-##! their digests. Every boot continues the machine the boot before it left, on an overlay of its disk with a copy of its firmware variables. --keep leaves them in place, and
-##! --from LABEL then continues an earlier run at that boot.
+##! their digests. Every boot continues the machine the boot before it left, on an overlay of its disk with a copy of its
+##! firmware variables. --keep leaves them in place, and --from LABEL then continues an earlier run at that boot.
 use seed.bootstrap_inputs
 use seed.xsh_seed
 use system.build

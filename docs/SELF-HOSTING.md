@@ -1,199 +1,105 @@
-# Run the headless self-hosting proof
+# Build Laputa on Laputa
 
-Use Linux x86_64 with writable KVM, QEMU, Docker, Python 3, jaq, flock, Git, Bash, and GNU tar. The saved disk-tools image must contain `/usr/sbin/debugfs` and `/sbin/mkfs.ext4`. Reserve 12 GiB and two CPUs for build phases. Runtime boot checks use 4 GiB and two CPUs. Rust uses two jobs.
+An installed Laputa Developer system builds the system that replaces it, activates it, and returns from it. The
+[drill](#build-and-activate-a-successor-on-an-installed-disk) proves that on Linux x86_64 with KVM. The sections after it
+cover building and testing XSH and the sibling repositories in the Developer guest, the closed cohort, and the fixtures
+that need a disposable guest.
 
-The closed C, Rust, and XSH cohort was qualified on 2026-11-14 with
-`nightly-2026-11-09` and compiler image
-`sha256:0945d878e03536b232d642bdb42ee6232f20948e56f24d57b5dec63b9997eab7`,
-built from XSH `Dockerfile.test`. With the installed PM seed from XSH
-`befe5ced1ab8a75b1c92b21c55ed6d6b86f2d4bb`, run:
+## Build and activate a successor by hand
 
-```sh
-bash tests/docker/closed_build.sh .out/seed/x86_64 sha256:0945d878e03536b232d642bdb42ee6232f20948e56f24d57b5dec63b9997eab7
-```
-
-The two independent stores matched all three package keys, payload digests,
-and archive bytes. Hostile read, write, and TCP builds were refused, and a
-kernel without Landlock was refused before a build child ran. This result
-qualifies the closed cohort; it does not rerun the successor boot workflow below.
-
-## Prepare the saved inputs
-
-Set these variables to exact saved inputs:
-
-- `SOURCE_REPOSITORY`: the Laputa checkout containing this workflow.
-- `FROZEN_XSH`: matching frozen `bin/{xsh,xshi,xsht}` and `core/` trees.
-- `XSH_SOURCE`: the frozen source snapshot, including the authorized working-tree patch, without `.git`, `target`, or object caches.
-- `VENDOR`: the complete Cargo.lock vendor directory for that source.
-- `PM_SEED`: the canonical PM seed directory containing its existing manifest, binaries, core tree, and core archive.
-- `SOURCE_CACHE`: the pinned source cache with `sha256/` entries for the selected package closure.
-- `SAVED_ARTIFACTS`: the existing immutable PM artifact store.
-- `SEED_IMAGE`: the saved xsh-test image ID containing nightly-2026-11-09 for x86_64 musl.
-- `PACKAGE_TOOLS_IMAGE`: the saved package-tools image ID for composing A.
-- `TOOLS_IMAGE`: the saved disk-tools image ID containing `debugfs` and `mkfs.ext4`; use the package-tools image when it contains both.
-- `KACHE_TOOL` and `MOLD_TOOL`: the declared bootstrap executable paths.
-
-Check that `.work/` is ignored through the checkout's local Git exclude. Create a disposable Laputa snapshot:
+These are the commands of an unprivileged user on an installed `qemu-developer` system. `LAPUTA` and `XSH` are clones
+of the two repositories, with the change to try already made. XSH must contain the commit `infra/asterinas/inputs.lock`
+pins.
 
 ```sh
-set -euo pipefail
-git -C "$SOURCE_REPOSITORY" check-ignore .work/
-REPOSITORY="$SOURCE_REPOSITORY/.work/tmp/self-hosting/repository"
-INPUT_ROOT="$REPOSITORY/.work/input-root"
-OUTPUT_ROOT="$REPOSITORY/.work/output"
-ARTIFACTS="$REPOSITORY/.work/artifacts"
-CONTEXT="$REPOSITORY/.work/context"
-XSH="$FROZEN_XSH/bin/xsh"
-mkdir -p "$REPOSITORY" "$INPUT_ROOT" "$OUTPUT_ROOT" "$ARTIFACTS"
-(
-  cd "$SOURCE_REPOSITORY"
-  git ls-files -z --cached --others --exclude-standard |
-    tar --null --files-from=- -cf -
-) | tar -C "$REPOSITORY" -xf -
-mkdir -p "$REPOSITORY/.out/seed/x86_64" "$REPOSITORY/.cache/sources"
-cp -R "$PM_SEED/." "$REPOSITORY/.out/seed/x86_64/"
-cp -R "$SOURCE_CACHE/." "$REPOSITORY/.cache/sources/"
-cp -R "$SAVED_ARTIFACTS/." "$ARTIFACTS/"
+cd LAPUTA
+export XSH_MODULE_PATH="$PWD" CARGO_HTTP_CAINFO=/etc/ssl/cert.pem
+mkdir vmlib && cp /usr/lib/buildlib/vm.xsh /usr/lib/buildlib/c_build.xsh vmlib/
+xsh seed/seed.xsh -- fetch --native --arch x86_64 --xsh-root XSH
+xsh seed/seed.xsh -- build --native --arch x86_64 --xsh-root XSH --jobs 1
+xsh seed/inputs.xsh -- admit x86_64 INPUTS SHA256
+xsh laputa.xsh -- build qemu-developer --native --jobs 1
 ```
 
-Construct the existing closed-build scratch image with explicit seed inputs:
+Then, as root:
 
 ```sh
-mkdir -p "$CONTEXT/bin" "$CONTEXT/core" "$CONTEXT/links/usr/bin"
-for name in xsh xshi xsht; do
-  cp "$FROZEN_XSH/bin/$name" "$CONTEXT/bin/$name"
-done
-cp "$FROZEN_XSH/core/"*.xsh "$CONTEXT/core/"
-cp -R "$FROZEN_XSH/core/lib" "$CONTEXT/core/lib"
-cp "$KACHE_TOOL" "$CONTEXT/bin/kache"
-cp "$MOLD_TOOL" "$CONTEXT/bin/mold"
-chmod 0755 "$CONTEXT/bin/kache" "$CONTEXT/bin/mold"
-cp "$REPOSITORY/pm.xsh" "$CONTEXT/pm.xsh"
-cp -R "$REPOSITORY/pm" "$CONTEXT/pm"
-mkdir -p "$CONTEXT/vmlib"
-cp "$REPOSITORY/vmlib/c_build.xsh" "$CONTEXT/vmlib/c_build.xsh"
-cp -R "$REPOSITORY/tests/docker/fixtures/closed-build" "$CONTEXT/cohort"
-mkdir -p "$CONTEXT/cohort/pm"
-cp "$REPOSITORY/pm/proof.xsh" "$CONTEXT/cohort/pm/proof.xsh"
-cp "$CONTEXT/cohort/probe.c" "$CONTEXT/probe.c"
-ln -s ../lib/llvm23/bin/clang "$CONTEXT/links/usr/bin/clang"
-SCRATCH_IMAGE="laputa-self-hosting-inputs:local"
-docker build --network none --pull=false --build-arg "SEED_IMAGE=$SEED_IMAGE" \
-  -f "$REPOSITORY/tests/docker/closed_build.Dockerfile" -t "$SCRATCH_IMAGE" "$CONTEXT"
-container=$(docker create "$SCRATCH_IMAGE" /bin/xsh)
-docker export "$container" | tar -C "$INPUT_ROOT" -xf -
-docker rm "$container"
+laputa-generation activate LAPUTA/target/laputa/qemu-developer/current
+reboot
+laputa-generation confirm      # on the successor, once it is healthy; without it the next boot returns
+laputa-generation rollback     # to go back; reboot and confirm again
 ```
 
-Stage the frozen source, vendor, and workflow. Preserve Clang's canonical resource-directory path and the saved image's libc alias:
+A changed package recipe or package file needs only the last `xsh` command. A changed XSH also needs the seed build, and
+rebuilds only the `xsh` package, because artifact keys do not include the runner that built them.
+
+`--native` runs the commands the Docker runners run (`system/build.xsh`, `seed/xsh_seed.xsh`), so there is one
+composition for the host and the guest. Instead of a container, `system/native.xsh` gives them a private view of the
+machine in new user, mount, network, process and IPC namespaces: the installed `/usr`, the checkout read-only, the store,
+the outputs, and nothing else. It needs no root and has no network. A seed build sees only XSH, the Cargo home and the
+Cargo target directory. On the same inputs the native runner and the package-tools container write the same bundle, byte
+for byte.
+
+### Bootstrap inputs
+
+Everything a successor is built from is one of these. A missing one stops the build.
+
+| Input | Where it comes from | What checks it |
+| --- | --- | --- |
+| The running system's `/usr` | The installed generation: `xsh`, Rust nightly, LLVM, `e2fsprogs`, the EFI stub, Git | Its receipt |
+| Laputa and XSH sources | Git over HTTPS | The commit ids |
+| XSH's crates | `seed.xsh fetch --native`, the only step of the seed that uses the network | `Cargo.lock`, and a stamp of the lock and registry configuration |
+| The unchanged packages' artifacts | `seed/inputs.xsh export` on a system whose store has them, here a read-only disk | The declared SHA-256 of the manifest, and the manifest's SHA-256 and size of every file |
+| Sources of packages that are rebuilt | `pm.xsh sources fetch PACKAGE...` | The SHA-256 in the recipe |
+| `vmlib/` | The installed `buildlib` package | `ci/vm-module.lock` |
+
+The kernel, the toolchains and most packages are therefore reused, not rebuilt. This is a one-package feedback loop, not a
+source bootstrap of the whole system.
+
+## Build and activate a successor on an installed disk
+
+The drill needs a KVM host, the pinned host tools, a built `qemu-developer` profile and the disk the installer test
+leaves. See [the installer](INSTALLER.md) for the mirror that test needs. The guest clones the revision under test, so push
+it first.
 
 ```sh
-mkdir -p "$INPUT_ROOT/inputs/laputa" "$INPUT_ROOT/inputs/xsh" \
-  "$INPUT_ROOT/inputs/vendor" "$INPUT_ROOT/src/laputa" "$INPUT_ROOT/artifacts" \
-  "$INPUT_ROOT/output" "$INPUT_ROOT/scratch" "$INPUT_ROOT/proc" "$INPUT_ROOT/dev"
-tar -C "$REPOSITORY" --exclude='./.work' --exclude='./.out' --exclude='./.cache' -cf - . |
-  tar -C "$INPUT_ROOT/inputs/laputa" -xf -
-cp -R "$XSH_SOURCE/." "$INPUT_ROOT/inputs/xsh/"
-cp -R "$VENDOR/." "$INPUT_ROOT/inputs/vendor/"
-cp "$REPOSITORY/guest/self-hosting-build.xsh" "$INPUT_ROOT/inputs/build.xsh"
-cp -R "$CONTEXT/cohort" "$INPUT_ROOT/checkout-one"
-cp -R "$CONTEXT/cohort" "$INPUT_ROOT/checkout-two"
-ln -s ../../lib/ld-musl-x86_64.so.1 "$INPUT_ROOT/usr/lib/libc.so"
+LAPUTA_INSTALLER_GROWTH_MB=24576 LAPUTA_INSTALLED_MEMORY=3G make installer-qemu-test INSTALLER_PROFILE=qemu-developer
+xsh tests/integration/installed_successor.xsh -- --installed target/laputa-installer-x86_64-qemu/laputa-target.img
 ```
 
-## Build and qualify the replacement
+The guest gets 5.5 GiB and one build job by default, because `rustc` needs about 4.8 GiB for the `xsh` crate. Every boot
+is a firmware boot of the machine the boot before it left: a new overlay on its disk, and a copy of its firmware variables.
+`--keep` leaves them, and `--from LABEL` then continues at that boot.
 
-Build A through the existing profile builder:
+| Boot | Runs | What it does |
+| --- | --- | --- |
+| `seed` | A | The user clones Laputa and XSH, changes one line of XSH, and builds the seed |
+| `build` | A | The user admits the inputs. With one artifact taken away the build fails for its missing source. With it back, the build publishes B, and root activates it |
+| `successor` | B | The receipt, the three runners, the changed line and a lookup are B's. Root confirms it |
+| `rebuild` | B | B builds a C, a Rust and two XSH packages again. Their payloads and the whole bundle are identical, and B's runner is recorded as the builder. XSH's own number-formatting tests and development driver pass on B. Root rolls back |
+| `rolled-back` | A | The original runners and version are back, and root confirms. The user changes one line of `getent` in `baselayout` and builds C, which root activates |
+| `broken` | C | The health check fails, so nothing confirms C |
+| `fallback` | A | The firmware started C once, so A runs again. Early boot drops C and says so, and A is healthy |
 
-```sh
-XSH_MODULE_PATH="$REPOSITORY" "$XSH" "$REPOSITORY/seed/self_hosting_profile.xsh" -- \
-  "$REPOSITORY" "$ARTIFACTS" "$OUTPUT_ROOT" "$PACKAGE_TOOLS_IMAGE"
-cp -R "$PM_SEED" "$INPUT_ROOT/inputs/seed-A"
-cp -R "$ARTIFACTS" "$INPUT_ROOT/inputs/artifacts-A"
-cp -R "$SOURCE_CACHE" "$INPUT_ROOT/inputs/source-cache"
-cp "$OUTPUT_ROOT/current/generation.json" "$INPUT_ROOT/inputs/generation-A.json"
-"$REPOSITORY/tests/integration/self_hosting.sh" compile \
-  "$REPOSITORY" "$INPUT_ROOT" "$OUTPUT_ROOT" "$TOOLS_IMAGE" "$XSH"
-"$REPOSITORY/tests/integration/self_hosting.sh" qualify \
-  "$REPOSITORY" "$INPUT_ROOT" "$OUTPUT_ROOT" "$TOOLS_IMAGE" "$XSH"
-```
+The first boot writes a token to `/etc`, `/home` and `/var`. Every later boot must find it on the state partition. The
+checkouts must stay at their commits, unmodified.
 
-The compile phase requires a missing output disk and creates an empty 24 GiB filesystem. The driver normalizes copied modes through PM's checkout policy. A UID 65534 probe reads every regular input file, checks writable output and scratch, and opens `/dev/null` before formatting the input disk. The guest runs Cargo offline with the pinned toolchain, as UID 65534 inside a chroot and private network namespace. kache receives no host object cache.
+Qualified on 2026-12-23 on Linux x86_64 with KVM: Laputa `4a3b0cd748842bdec6652f736a71f945d7608048`, XSH
+`50bcdcc51ee65cb8fbb4c5edc61b4c97367a336a`, four vCPUs and a 5.5 GiB guest in a 7 GiB leaf, as uid 1001. The host was shared
+with other lanes.
 
-Qualification compares baseline and replacement package keys, payload digests, and archive bytes for the existing C, Rust, and XSH cohort. Existing artifact metadata must name the runners that executed each build. The replacement runs the existing long-double printf and arbitrary-precision seq tests.
+- All seven boots passed in one run of 66 minutes, 42 of them the seed build. With the seed and the inputs in place, building
+  B took 111 seconds and building C took 110.
+- The declared inputs were 757 MB. Without `zlib` the build stopped at `zlib source ... is not in the source cache`.
+- B's rebuilt `epsh`, `laputa-efi-stub`, `baselayout` and `xsh` had the payloads A had built or admitted, and
+  `SHA256SUMS` was the same.
+- C failed at `getent does not find user 1001`. The next boot printed `LAPUTA_GENERATION_FELL_BACK` with A's generation.
 
-## Compose and boot the successor
+What the drill does not show:
 
-```sh
-"$REPOSITORY/tests/integration/self_hosting.sh" compose \
-  "$REPOSITORY" "$INPUT_ROOT" "$OUTPUT_ROOT" "$TOOLS_IMAGE" "$XSH"
-"$REPOSITORY/tests/integration/self_hosting_successor.sh" \
-  "$REPOSITORY" "$INPUT_ROOT" "$OUTPUT_ROOT" "$TOOLS_IMAGE" "$XSH"
-```
-
-Inside A, the compiled runners populate B's existing seed format. PM builds the selected closure and composes a matching kernel/root bundle, including the closed cohort. PM reuses immutable A kernel artifacts. Source mounts remain read-only during execution. The guest publishes the complete bundle beneath `/successor` on the output disk.
-
-The host extracts the completed bundle with debugfs. Before boot, the verifier reads the actual root filesystem receipt from the disk's root partition, compares the selected PM kernel, and validates the GPT disk image. Stale-generation, mixed A-root/B-disk, corrupt-disk, and altered-kernel candidates must fail for their specific invariants. A's kernel, disk, and receipt bytes must remain unchanged across rejection.
-
-B must report its expected running generation, differ from A, and have installed runner hashes equal to the actual guest compilation outputs. B executes the C and Rust payloads and reads the XSH payload. The driver publishes verified A and B bundles into the normal activation store. It admits their exact kernel and disk hashes under a local development policy, stages B, and boots through `qemu.boot_command_argv`.
-
-Two deliberate B health failures exhaust the normal attempt budget and select A. The driver checks A's receipt and seed runner hashes after fallback. It then restages B, verifies B's receipt, boot serial, runner hashes, and payload behavior, and calls the normal manual confirmation operation. Finally it stages and confirms A as an operator rollback. The driver compares A's bundle hashes and the mutable build-volume hash across the failed boots and rollback. Both root disks use the existing launcher's snapshot mode.
-
-For the portable receipt gate, run `xsht test tests/system/self_hosting.xsh`
-with the configured module path. The test pairs the frozen A receipt with the
-same generation identity and a different root digest. It checks that install,
-stage, restage, and confirm all refuse the mismatch before calling disk
-tools, publishing images, or changing the current/fallback record.
-This check does not boot a guest. The remaining integration step is the
-existing installed-tools A-to-B-to-A run below with the saved inputs on
-Linux x86-64/KVM.
-
-## Rebuild selected packages with installed tools
-
-Use this shorter path to change the installed `baselayout` package without rebuilding XSH. Prepare the same declared tool root, Laputa snapshot, seed, artifact store, and source cache. Omit the XSH source and Cargo vendor copies. Keep `inputs/seed-A`, `inputs/artifacts-A`, `inputs/source-cache`, and `inputs/generation-A.json`. Use a saved disk-tools image containing both `debugfs` and `mkfs.ext4`; the package build image and disk-tools image may differ.
-
-Save A's `etc/os-release` as `inputs/previous-os-release`. Write the intended replacement to `inputs/development-os-release`. The two files must differ. The guest copies that declared edit into its disposable `packages/baselayout/files/rootfs/etc/os-release` source before invoking normal PM. Keep the repository's package sources unchanged on the host.
-
-Install A's verified bundle into the local activation store before building
-inside A. Supply the saved expected receipt separately from the candidate
-bundle. Activation checks the full receipt, including the root digest, before
-inspecting disk contents or changing activation state:
-
-```sh
-XSH_MODULE_PATH="$REPOSITORY" "$XSH" "$REPOSITORY/seed/self_hosting_activation.xsh" -- \
-  install "$OUTPUT_ROOT" "$OUTPUT_ROOT/current" "$INPUT_ROOT/inputs/generation-A.json" \
-  "$OUTPUT_ROOT/current/vmlinuz" "$TOOLS_IMAGE"
-"$REPOSITORY/tests/integration/self_hosting.sh" compose-package \
-  "$REPOSITORY" "$INPUT_ROOT" "$OUTPUT_ROOT" "$TOOLS_IMAGE" "$XSH"
-"$REPOSITORY/tests/integration/self_hosting_successor.sh" \
-  "$REPOSITORY" "$INPUT_ROOT" "$OUTPUT_ROOT" "$TOOLS_IMAGE" "$XSH" installed-tools
-```
-
-Start with a missing `output.ext4`. The package phase creates the same empty 24 GiB build volume as the source-build phase. Each phase formats a 12 GiB read-only input disk. A verifies that the declared seed runners equal its installed runners before invoking the existing successor composer. The composer rebuilds `baselayout` and builds the C, Rust, and XSH cohort through normal PM, then produces B. B must contain the intended `os-release` bytes and a different `baselayout` artifact key. Both A recovery boots require the original file. This mode compares B's installed runners to the declared A seed; it does not claim an XSH source rebuild.
-
-Keep the closed cohort's sources and tools unchanged when checking its existing payload assertions. For a component change, update the owning behavior regression with the intended result before running the successor proof.
-
-To reproduce the 2026-11-12 Linux x86_64/KVM selected-package input set, use Laputa base `b4bc8a8a87acf8eeffa74ed0ede727303921d3cd` with this workflow. Keep these declared bootstrap identities:
-
-- Seed xsh SHA-256: `6b001589607bf7723e38e53496d9bb3ce7f5fc5bde2ac131fd4c7d42200754de`.
-- Seed xsht SHA-256: `744e89ae2c55230fa2fe2d0b4eaaba2eefc76184804b2c223399af81bbcc1379`.
-- The seed manifest records XSH `131ccc686b6afcf8a47981176d9985d839f5f54c` with a dirty source tree. The binary hashes identify the supplied products; this result does not qualify a clean build of that source revision.
-- Package-tools image: `sha256:d2bf78f7f521a0992f72b620632fe31fb88ccbe5433e41240a5ddc7064c8f397`.
-- Saved declared tool-root image: `sha256:cbe8e464fc60abc466bc08467f335476428299294446db8b85e973b6d21db4cc`.
-- Disk-tools image: `sha256:2d6f716aada6a0161fbf11d9b1a53c16fbc7747ab95c1e339c6aefdc07a56911`.
-- Reused Linux kernel SHA-256: `6207db4b3bfa96545a468ef37242fa795f298323314feb42737d53d5fb7d71d0`.
-
-Write these three lines, ending with a newline, as the development `os-release` input:
-
-```text
-NAME="Laputa Linux"
-ID=laputa
-BUILD_ID="self-hosted-baselayout"
-```
-
-The rebuilt `baselayout` artifact key is `5b68612a6560f600bd493fddffbf1e0acb080163f00e16df27d9a75b323d0668`; A's original key is `243fbf890a1f205daeddac93860b3c835bb94d7126f4095b6f801ee49792c3e8`.
-
-The recorded combined `self_hosting_successor.sh ... installed-tools` run exits zero. A is generation `906009468ffe783b2078aacfe5f1002e7294a15ac57712e50a2d09766229a8a5`; B is `9c6c2e501c9763fa8636699ba68e25d440a18914bcbded9f8f4128d00959230d`. Two deliberate B failures restore A. B then passes the actual receipt, runner, package-key, metadata, and C/Rust/XSH behavior checks and confirms at boot serial 3. Operator rollback confirms A at serial 4. A's four bundle hashes and the complete mutable build-volume hash remain equal before and after the sequence. The focused activation, launcher, QEMU, and self-hosting native checks pass 65 tests; the host-lock regression also passes.
+- **A complete bootstrap.** The inputs above are trusted by digest; the drill does not rebuild the toolchains or the kernel.
+- **Release trust.** Activation checks the bundle's own `SHA256SUMS`. Nothing signs a locally built successor.
+- **Other machines.** Only x86_64 under QEMU and OVMF ran. The aarch64 installer has no second slot loader.
 
 ## Build and test XSH in the Developer guest
 
@@ -333,45 +239,34 @@ The concrete gap list, with the follow-up in [TODO.md](../TODO.md):
 
 LAP-145 records the DHCP lease that sometimes never binds on a back-to-back boot; the proof prints the client's status file before it fails.
 
+## Check the closed cohort
+
+`tests/docker/closed_build.sh` builds a C, a Rust and an XSH package twice in closed containers. It compares the two
+stores, refuses hostile reads, writes and connections, and refuses a kernel without Landlock before a build starts.
+
+```sh
+bash tests/docker/closed_build.sh .out/seed/x86_64 sha256:0945d878e03536b232d642bdb42ee6232f20948e56f24d57b5dec63b9997eab7
+```
+
+Qualified on 2026-11-14 with `nightly-2026-11-09`, that compiler image (built from XSH `Dockerfile.test`) and the PM seed of
+XSH `befe5ced1ab8a75b1c92b21c55ed6d6b86f2d4bb`.
+
 ## Run the guest replay fixtures
 
-```sh
-"$REPOSITORY/tests/integration/self_hosting.sh" replay \
-  "$REPOSITORY" "$INPUT_ROOT" "$OUTPUT_ROOT" "$TOOLS_IMAGE" "$XSH"
-```
-
-The clock fixture changes only the disposable guest's wall clock, exercises readiness, restart, and stop budgets, and restores the clock. The host stops and resumes QEMU once, with three seconds between acknowledgments. A resume marker preceding the stop acknowledgment invalidates the attempt. Guest monotonic time need not include the host pause.
-
-The qualified lifecycle fixture checks canonical descendant cleanup before finish and respawn. Its deliberate wrong-copy replay must report the surviving-descendant invariant and clean up both process groups. The network fixture records one successful address request followed by an invalid-gateway failure and rejects subsequent ownership inference. It does not qualify general network convergence or address withdrawal.
-
-The 2026-11-12 lifecycle rerun uses clean XSH `d7b4c9c85cbeefd20954156bd362805eabf4e35c` as an explicit runtime overlay on canonical A, generation `906009468ffe783b2078aacfe5f1002e7294a15ac57712e50a2d09766229a8a5`. Full PM receipt validation passes after replacement. Canonical cleanup, the surviving-descendant negative control and the LAP-34 marker pass in the Linux 7.2.9 KVM guest. The host accepts complete raw serial lines, verifies all four original-root hashes and reaps QEMU. Evidence remains in XSH `.work/wt/final-system-replay/.work/tmp/`, including `final-vm-result.txt` and `vm/console.log`. This rerun qualifies the final runtime for the lifecycle fixture. The earlier installed-successor and clock results retain their original product identities. The separate [live IPv4 qualification](../packages/laputa-net/README.md#live-ipv4-guest-qualification) qualifies the network controller on the same final runtime.
-
-## Preserve the execution boundaries
-
-Run the bounded host-lock regression:
+Some fixtures set the wall clock, kill process groups or change the network, so they run only in a disposable guest of the
+`qemu-self-hosting` profile:
 
 ```sh
-"$REPOSITORY/tests/integration/self_hosting_lock_test.sh" "$REPOSITORY"
+xsh laputa.xsh -- build qemu-self-hosting
+xsh tests/integration/guest_replay.xsh
 ```
 
-Every phase acquires nonblocking locks for the canonical input root, output root, and backing output disk before changing inputs or formatting. A competing phase fails immediately. Backing disks must stay under the disposable repository's `.work/` and have one hard link. Runtime boots retain the same output root and backing-disk lock. Their input disk contains only proof scripts, declared seed tools, receipts, and expected package metadata; compiler and source-cache inputs remain in the original input root.
+The guest reads the checkout's tracked files from a read-only disk. The host stops QEMU once, for three seconds, when the
+clock fixture is ready. A resume marker before QEMU acknowledges the stop fails the run.
 
-Runtime boots attach the completed build volume as a read-only block device. The successor verifies that authority through sysfs and mounts the synced ext4 outputs with `ro,noload`. An ext4 `ro` mount alone can replay the journal and write metadata. This inspection path does not qualify recovery of interrupted builds or damaged filesystems.
-
-The installed boot hook validates the canonical PM generation receipt and disposable-guest kernel token before invoking the declared input entry. The entry is trusted guest-root code. Never run guest entries on the host or in Docker. The host supervisor owns QEMU, cancels it on failure or deadline, and bounds each QMP helper to five seconds.
-
-The linker uses declared Clang, mold, and Rust self-contained CRT objects. Target flags retain the exact two static-musl aliases owned by the pinned XSH build contract: `__isoc23_sscanf=sscanf` and `__isoc23_strtol=strtol`. Host proc macros receive neither alias. Remove this bootstrap exception after qualifying a replacement SDK against the upstream XSH link contract.
-
-This is a local Linux x86_64 development proof. Release trust, remote admission, automatic promotion, aarch64, Asterinas, and interactive xshi remain unqualified. The bootstrap xshi remains the existing stub. The successor reuses the existing Linux kernel artifact.
-
-
-## Check the debug driver stack
-
-After the source, successor, and guest replay proofs, run one bounded debug-driver check:
-
-```sh
-"$REPOSITORY/tests/integration/self_hosting.sh" debug \
-  "$REPOSITORY" "$INPUT_ROOT" "$OUTPUT_ROOT" "$TOOLS_IMAGE" "$XSH"
-```
-
-The guest runs the frozen source's exact `cargo dev --help` alias with its default dev profile. It sets and reads back soft and hard stack limits of 8,388,608 bytes. The build uses two jobs, a separate empty `target-debug` directory, offline crates, and a 1,200-second command deadline. The serial log records the stack limits and Cargo exit status. The qualified supplied source prints help and exits zero; the previously reported stack overflow is not reproduced.
+- **Clock:** `clock_budget_guest.xsh` steps the wall clock, checks readiness, restart and stop budgets, and restores it.
+- **Lifecycle:** `lifecycle_replay_guest.xsh` checks that a crashed leader's descendants are gone before finish and respawn.
+  Its deliberately wrong copy must report the surviving descendant.
+- **Network:** `network-policy-guest.xsh` records one address request followed by an invalid gateway, and must refuse to infer
+  ownership afterwards. It does not qualify convergence or address withdrawal. The
+  [live IPv4 qualification](../packages/laputa-net/README.md#live-ipv4-guest-qualification) covers the controller.
