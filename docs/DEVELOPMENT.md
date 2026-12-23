@@ -287,11 +287,11 @@ PM has no default remote; these make targets use the loopback mirror.
   scans finish in: a directory links where its makefile lists it, and library
   objects follow every built-in object, sorted within their directory. Initcalls
   of one level run in this order.
-  The source tree's local scan-record cache uses format `linux-local-records-v5`;
+  The source tree's local scan-record cache uses format `linux-local-records-v6`;
   older records are discarded and rebuilt on the next discovery.
   The compile-flags cache binds parsed inputs and stored flags with format
-  `linux-kbuild-compile-flags-v5`, and
-  discovered-plan fingerprints use `linux-kbuild-plan-fingerprint-v13`.
+  `linux-kbuild-compile-flags-v6`, and
+  discovered-plan fingerprints use `linux-kbuild-plan-fingerprint-v14`.
   Archive-plan cache format `linux-archive-plan-cache-v5` binds the C build module's epoch, the compiler
   path, prepared flags and source selections, EFI stub helper, and the report
   and summary.

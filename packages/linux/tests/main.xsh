@@ -320,13 +320,13 @@ test test_kbuild_rebuilds_legacy_local_records_after_make_semantics_change [fs, 
   let _ = kbuild.discover_plan_with_options(root, config, "arm64", options)?
   let cache = fp"{root}/.xsh-kbuild-local-records.json"
   let original = cache.read_text()?
-  let stale = original.replace("init/main.o", with: "init/stale.o").replace("linux-local-records-v5", with: "linux-local-records-v4")
+  let stale = original.replace("init/main.o", with: "init/stale.o").replace("linux-local-records-v6", with: "linux-local-records-v5")
   assert stale != original
   cache.write(stale)
   let refreshed = kbuild.discover_plan_with_options(root, config, "arm64", options)?
   assert contains_path(refreshed.objects, "init/main.o")
   assert ! contains_path(refreshed.objects, "init/stale.o")
-  assert "linux-local-records-v5" in cache.read_text()?
+  assert "linux-local-records-v6" in cache.read_text()?
 }
 
 test test_kbuild_rebuilds_legacy_discovered_plan_cache [fs, process, env, time, error] { |ctx|
@@ -347,12 +347,12 @@ test test_kbuild_rebuilds_legacy_discovered_plan_cache [fs, process, env, time, 
       }
       for fingerprint in [p".xsh-kbuild-plan.fingerprint", fp"{cache}/linux-arm64.plan.fingerprint"] {
         let current = fingerprint.read_text()?
-        fingerprint.write(current.replace("linux-kbuild-plan-fingerprint-v13", with: "linux-kbuild-plan-fingerprint-v12"))
+        fingerprint.write(current.replace("linux-kbuild-plan-fingerprint-v14", with: "linux-kbuild-plan-fingerprint-v13"))
       }
       let refreshed = linux_shared.cached_package_plan("arm64")?
       assert contains_path(refreshed.objects, "init/main.o")
       assert ! contains_path(refreshed.objects, "init/stale.o")
-      assert "linux-kbuild-plan-fingerprint-v13" in p".xsh-kbuild-plan.fingerprint".read_text()?
+      assert "linux-kbuild-plan-fingerprint-v14" in p".xsh-kbuild-plan.fingerprint".read_text()?
       for plan_file in [p".xsh-kbuild-plan.json", fp"{cache}/linux-arm64.plan.json"] {
         let original = plan_file.read_text()?
         plan_file.write(original.replace("init/main.o", with: "init/stale.o"))
@@ -615,6 +615,10 @@ lib-y := core.o
 lib-y := $(patsubst %.o,%.stub.o,$(lib-y))
 vdsos-y := 64 x32 café
 obj-y += $(foreach x,$(vdsos-y),café$(x)-image.o)
+obj-y += $(addprefix sub/, \\
+		two.o \\
+		three.o \\
+		)
 empty-y :=
 empty-y ?= unwanted.o
 obj-y += $(empty-y)
@@ -623,7 +627,7 @@ obj-y += $(empty-y)
     fp"{root}/Kbuild".write(source)
     let config = kbuild.load_config(fp"{root}/.config")?
     let plan = kbuild.discover_plan(root, config, "x86")?
-    assert [item.display() for item in plan.objects] == ["one.pi.o", "café.pi.o", "café64-image.o", "caféx32-image.o", "cafécafé-image.o"]
+    assert [item.display() for item in plan.objects] == ["one.pi.o", "café.pi.o", "café64-image.o", "caféx32-image.o", "cafécafé-image.o", "sub/two.o", "sub/three.o"]
     assert [item.display() for item in plan.lib_objects] == ["core.stub.o"]
     assert plan.unsupported.is_empty(), plan.unsupported.join("\n")
   }
@@ -1535,7 +1539,7 @@ test test_kbuild_rebuilds_legacy_compile_flags_cache [fs, process, env, time, er
     let stable = fp"{cache}/linux-x86.compile-flags.json"
     for cache_file in [local, stable] {
       let original = cache_file.read_text()?
-      let stale = original.replace("-DVALID", with: "-DSTALE").replace("linux-kbuild-compile-flags-v5", with: "linux-kbuild-compile-flags-v4")
+      let stale = original.replace("-DVALID", with: "-DSTALE").replace("linux-kbuild-compile-flags-v6", with: "linux-kbuild-compile-flags-v5")
       assert stale != original
       cache_file.write(stale)
     }
@@ -1544,7 +1548,7 @@ test test_kbuild_rebuilds_legacy_compile_flags_cache [fs, process, env, time, er
     assert tasks.len() == 1
     assert "-DVALID" in tasks[0].argv
     assert "-DSTALE" not in tasks[0].argv
-    assert "linux-kbuild-compile-flags-v5" in local.read_text()?
+    assert "linux-kbuild-compile-flags-v6" in local.read_text()?
     for cache_file in [local, stable] {
       cache_file.write(cache_file.read_text()?.replace("-DVALID", with: "-DSTALE"))
     }
