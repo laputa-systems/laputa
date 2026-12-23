@@ -3,6 +3,8 @@
 const DOAS = p"/usr/bin/doas"
 const CHECK = "/usr/lib/laputa/check-password.xsh"
 const POLICY = p"/etc/doas.conf"
+# What doas itself says of a command it does not start.
+const DENIED = "doas: denied at auth"
 # What the installer was told, a password that belongs to a planted hash, and the one set at the end.
 const PASSWORD = "aB3"
 const PLANTED = "planted"
@@ -149,7 +151,7 @@ proc prove_refusals(trap: Trap) {
   for command in commands {
     for options in [["-n"], [], ["-n", "--"]] {
       let answer = ask(trap, [DOAS.display(), @options, @command], PASSWORD)?
-      guard answer.code != 0 else { fail f"doas {command.join(" ")} ran without a password: {answer.said}" }
+      guard answer.code != 0 and DENIED in answer.said else { fail f"doas {command.join(" ")} was not refused: {answer.said}" }
       guard ! made.exists()? else { fail f"doas {command.join(" ")} ran as root" }
       require_unsprung(trap, command.join(" "))
     }
@@ -157,7 +159,7 @@ proc prove_refusals(trap: Trap) {
   for argv in [["-n", "-s"], ["-s"], ["-n", "-u", "nobody", CHECK], ["-n", "-u", "laputa", CHECK]] {
     for shell in ["/usr/bin/xsh", "/usr/bin/sh", f"{trap.root}/xsh"] {
       let answer = ask(trap, [DOAS.display(), @argv], PASSWORD, shell)?
-      guard answer.code != 0 else { fail f"doas {argv.join(" ")} ran with SHELL={shell}: {answer.said}" }
+      guard answer.code != 0 and DENIED in answer.said else { fail f"doas {argv.join(" ")} was not refused with SHELL={shell}: {answer.said}" }
       require_unsprung(trap, argv.join(" "))
     }
   }
