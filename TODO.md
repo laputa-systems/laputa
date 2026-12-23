@@ -40,15 +40,6 @@ and its remaining limits.
 - **Fix with:** architect
 - **Effort:** L
 
-### LAP-151 · P1 · The kernel links directories breadth-first, so PCI resources are assigned before the bus is scanned
-
-- **Area:** Linux kernel
-- **Where:** packages/linux/kbuild.xsh (`plan_from_record_values`, `discover_scans`, `assemble_builtin_archive_plan`)
-- **Problem:** Discovery visits directories breadth-first and the link follows that order, while Kbuild descends where each makefile lists a directory. Initcalls of one level run in link order, so `pci_subsys_init` (arch/x86/pci) runs before `acpi_init` (drivers/acpi). `pcibios_resource_survey` then finds no scanned bus, claims no firmware BAR, and the kernel reassigns them all. QEMU allows the move; Cloud Hypervisor refuses it, so a UEFI boot there loses its disks and console.
-- **Recommendation:** Order objects, archives and link inputs by Kbuild's depth-first descent on x86_64 and arm64, invalidate cached plans, compare the real plan with GNU make's own expansion, and boot the maintained image on QEMU to show the bus scan before `PCI: Using ACPI for IRQ routing` with firmware BARs kept.
-- **Fix with:** none
-- **Effort:** M
-
 ### LAP-91 · P2 · musl regcomp overflows the C stack on long literal patterns
 
 - **Area:** Security
