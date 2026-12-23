@@ -116,8 +116,8 @@ XSH_ROOT="$xinit_snapshot" XSH_MODULE_PATH="$PWD" \
   "$xinit_snapshot/bin/xsht" test --jobs 1 xinit/tests
 ```
 
-Run `clock_budget_guest.xsh` only inside the existing headless self-hosting VM
-supervisor. It requires the `LAPUTA_SELF_HOSTING=1` kernel marker and the canonical
+`tests/integration/guest_replay.xsh` runs this fixture and the next one in a
+disposable VM. Run `clock_budget_guest.xsh` only there. It requires the `LAPUTA_SELF_HOSTING=1` kernel marker and the canonical
 `qemu-self-hosting` generation receipt. It changes the guest wall clock and
 restores it after cleanup. Never run it on the host or grant Docker SYS_TIME.
 Inside that disposable VM, invoke:

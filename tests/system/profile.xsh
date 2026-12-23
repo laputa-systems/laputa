@@ -221,6 +221,29 @@ test test_runtime_roots_leave_the_efi_stub_out_where_it_is_not_built [fs, error]
   assert portable.len() == value.package_roots.len() - 1
 }
 
+test test_an_overlay_keeps_its_own_links_and_copies_what_links_to_another_profile [fs, error] {
+  let handle = fs.tempdir()?
+  let root = handle.host_path()?
+  let profiles = fp"{root}/profiles"
+  let output = fp"{root}/overlay"
+  fp"{profiles}/one/usr/bin".mkdir(parents: true)
+  fp"{profiles}/two/usr/bin".mkdir(parents: true)
+  fp"{profiles}/one/usr/bin/tool".write("one\n")
+  fp"{profiles}/one/usr/bin/tool".chmod(0o755)
+  fp"{profiles}/two/usr/bin/tool".symlink(to: p"../../../one/usr/bin/tool")
+  fp"{profiles}/two/usr/bin/sh".symlink(to: p"epsh")
+  fp"{profiles}/two/usr/bin/sed".symlink(to: p"../lib/core/sed")
+  profile.copy_overlay(fp"{profiles}/two", output)
+  assert ! fp"{output}/usr/bin/tool".is_symlink()?
+  assert fp"{output}/usr/bin/tool".read_text()? == "one\n"
+  assert fp"{output}/usr/bin/tool".metadata()?.mode % 4096 == 0o755
+  assert fp"{output}/usr/bin/sh".readlink()? == p"epsh"
+  assert fp"{output}/usr/bin/sed".readlink()? == p"../lib/core/sed"
+
+  fp"{profiles}/two/usr/bin/lost".symlink(to: p"../../../one/usr/bin/lost")
+  assert profile.copy_overlay(fp"{profiles}/two", fp"{root}/again") is Err(_)
+}
+
 test test_qemu_maintained_profile_is_not_a_development_image [fs, error] {
   let value = profile.load_system_profile("qemu-maintained", profiles_root())?
   assert ! value.development

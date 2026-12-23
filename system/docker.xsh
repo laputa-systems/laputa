@@ -71,6 +71,26 @@ export proc build_config(
   )
 }
 
+## Where every build runner puts the checkout.
+export const container_checkout = p"/src/laputa"
+
+## The environment every build runner gives an inner command.
+export pure container_environment() -> Map[Str] {
+  {
+    XSH_MODULE_PATH: "/src/laputa",
+    PATH: "/bin:/usr/lib/xsh/core:/usr/bin",
+    XSH_PM_BOOTSTRAP_LLVM_ROOT: "/usr/lib/llvm23",
+  }
+}
+
+pure container_environment_argv() -> List[Str] {
+  collect {
+    for {key: name, value: text} in container_environment() {
+      yield @["--env", f"{name}={text}"]
+    }
+  }
+}
+
 ## Construct an exact native-platform Docker invocation for an inner PM command.
 export pure docker_command_argv(value: DockerConfig, inner_argv: List[Str]) -> List[Str] {
   var argv = [
@@ -89,12 +109,7 @@ export pure docker_command_argv(value: DockerConfig, inner_argv: List[Str]) -> L
     @world.world_kbuild_cache_mount_argv(value.laputa_root),
     "--workdir",
     "/src/laputa",
-    "--env",
-    "XSH_MODULE_PATH=/src/laputa",
-    "--env",
-    "PATH=/bin:/usr/lib/xsh/core:/usr/bin",
-    "--env",
-    "XSH_PM_BOOTSTRAP_LLVM_ROOT=/usr/lib/llvm23",
+    @container_environment_argv(),
   ]
 
   if value.repo_url == "" {
