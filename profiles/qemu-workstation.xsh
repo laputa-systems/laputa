@@ -7,7 +7,7 @@ use system.types
 const build_tools = ["llvm-toolchain", "pkgconf", "cmake", "gluon", "m4", "flex", "bison"]
 
 # What the person at the desk types and neither composed profile needs.
-const interactive_tools = ["e", "fastermod", "fz", "gh", "tmux"]
+const interactive_tools = ["e", "fastermod", "fz", "gh", "tinyland-launcher", "tmux"]
 
 ## The one system the Workstation campaign builds on. Its package roots are those of the two profiles it composes and the interactive tools.
 export let profile: types.SystemProfile = {

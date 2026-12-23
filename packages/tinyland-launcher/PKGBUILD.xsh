@@ -1,0 +1,132 @@
+##! The Workstation's launcher, a static client built from the pinned Tinyland workspace.
+use packages.upstream_pins
+use pm.rust as pm_rust
+use pm.target as pm_target
+use pm.types
+
+## Package name.
+export const name = "tinyland-launcher"
+
+## Explicit payload or metapackage classification.
+export const package_kind = "payload"
+
+## The crate's version.
+export const ver = "0.1.0"
+
+## Package release revision.
+export const rel = "1"
+
+## The executable is static; it links no shared library.
+export const deps: List[Str] = []
+
+## The static libc and CRT objects the launcher links.
+export const mkdeps_target = ["musl"]
+
+## Host-side build dependencies.
+export const mkdeps_host = ["cargo", "llvm-toolchain"]
+
+## The compositor and its launcher come from one commit.
+export let upstream_sources = upstream_pins.tinyland_workspace_sources
+
+## Installed package file tree.
+export const filetree = [
+  {path: p"usr/bin/tinyland-launcher", kind: "binary"},
+  {path: p"usr/share/licenses/tinyland-launcher/LICENSE", kind: "file"},
+  {path: p"usr/share/licenses/tinyland-launcher/THIRD-PARTY.txt", kind: "file"},
+]
+
+const offline = [
+  "--offline",
+  "--locked",
+  "--config",
+  "source.crates-io.replace-with=\"vendored-sources\"",
+  "--config",
+  "source.vendored-sources.directory=\"vendor\"",
+  "--config",
+  "registries.mycrates.index=\"sparse+https://crates.17166969.xyz/current/registry/\"",
+  "--config",
+  "source.laputa-registry.registry=\"sparse+https://crates.17166969.xyz/current/registry/\"",
+  "--config",
+  "source.laputa-registry.replace-with=\"vendored-sources\"",
+  "--config",
+  "git-kbvm/.cargo-source.toml",
+]
+
+# The name, version and license expression of each crate in CRATES, one per line, followed by the license texts it carries. A crate that carries none has to offer Apache-2.0, whose text is the launcher's own license.
+proc notices(crates: List[Str], vendor: Path) [fs, error] -> Result[Str, Error] {
+  let sections: List[Str] = collect {
+    for entry in crates {
+      let parts = entry.split(" | ")
+      let words = parts[0].words()
+      let title = f"{words[0]} {words[1]}"
+      let source = fp"{vendor}/{words[0]}-{words[1][1..]}"
+      let texts = if source.exists()? {
+        [file.path for file in fs.children(source)? |> sort-by .name if file.kind == "file" and (file.name.starts_with("LICENSE") or file.name.starts_with("COPY") or file.name.starts_with("UNLICENSE"))]
+      } else {
+        []
+      }
+
+      guard ! texts.is_empty() or "Apache-2.0" in parts[1] else { fail f"{title} carries no license text and offers {parts[1]}" }
+      yield f"==== {title}: {parts[1]} ===="
+      if texts.is_empty() { yield "Used under Apache-2.0; see LICENSE." }
+      for text in texts { yield f"---- {text.name}\n{text.read_text()?.trim()}" }
+    }
+  }
+
+  f"tinyland-launcher contains these crates.\n\n{sections.join("\n\n")}\n"
+}
+
+## Build the launcher from the workspace with the locked, vendored crates, and gather the licenses of what it links.
+export proc build(dest: Path) [fs, process, env, error] {
+  let cargo = process.which("cargo")?
+  let cc = process.which("cc")?
+  let triple = pm_target.rust_triple(pm_target.recipe_target()?)?
+  let target_root_value = (e"LAPUTA_ROOT" ?? e"XSH_PM_ROOT" ?? "").trim()
+  let target_root = if target_root_value != "" { fp"{target_root_value}" } else { cc.parent.parent }
+  var libdir = fp"{target_root}/usr/lib"
+
+  if ! libdir.exists() {
+    libdir = fp"{cc.parent.parent}/lib"
+  }
+
+  let target_rustlib = fp"rust-std/rust-std-{triple}/lib/rustlib/{triple}"
+  let staged_rustlib = fp"{target_root}/usr/lib/rustlib/{triple}"
+
+  if ! fp"{staged_rustlib}/lib".exists() {
+    guard target_rustlib.exists() else {
+      return Err(types.PmError.PackageContract(f"tinyland-launcher: no Rust standard library at {target_rustlib}"))
+    }
+
+    pm_rust.rust_stage_standard_library(target_rustlib, staged_rustlib)
+  }
+
+  # rustc links a musl target against the libc bundled with the toolchain unless
+  # link-self-contained is off; the launcher must link the patched musl package.
+  let rustflags = f"-C target-feature=+crt-static -C link-self-contained=no -C linker={cc} -L native={libdir} --remap-path-prefix={fs.cwd()?}=/build/tinyland"
+
+  p".cargo/config.toml".remove()
+
+  env ({
+    PATH: f"{cc.parent}:{e"PATH" ?? ""}",
+    CC: cc.display(),
+    HOST_CC: cc.display(),
+    CARGO_HOME: fp"{fs.cwd()?}/.cargo-home".display(),
+    CARGO_PROFILE_RELEASE_LTO: "true",
+    CARGO_PROFILE_RELEASE_OPT_LEVEL: "s",
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1",
+    CARGO_PROFILE_RELEASE_PANIC: "abort",
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: cc.display(),
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: rustflags,
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: cc.display(),
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: rustflags,
+  }) {
+    run $cargo build @offline "--release" "--target" $triple "--package" "tinyland-launcher" "--bin" "tinyland-launcher"
+    let tree = run.text $cargo tree @offline "--package" "tinyland-launcher" "--target" $triple "--edges" "normal,no-proc-macro" "--prefix" "none" "--no-dedupe" "--format" "{p} | {l}"
+    let crates = [line for line in tree.trim().lines() |> unique-by . |> sort() if ! line.starts_with("tinyland-launcher ")]
+    fp"{dest}/usr/share/licenses/tinyland-launcher".mkdir(parents: true)
+    fp"{dest}/usr/share/licenses/tinyland-launcher/THIRD-PARTY.txt".write(notices(crates, p"vendor")?)
+  }
+
+  fs.install(p"tinyland/LICENSE", fp"{dest}/usr/share/licenses/tinyland-launcher/LICENSE", 0o644, parents: true, overwrite: true)
+  fs.install(fp"target/{triple}/release/tinyland-launcher", fp"{dest}/usr/bin/tinyland-launcher", 0o755, parents: true, overwrite: true)
+}
