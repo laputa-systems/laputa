@@ -5,7 +5,7 @@
 ##! packages itself and rolls back. A second successor whose health check fails then falls back by itself.
 ##!   xsh tests/integration/installed_successor.xsh -- --installed DISK [--laputa-ref REF] [--memory 5500M] [--cpus 4] [--jobs 1]
 ##! The guest gets one disk besides its own: the unchanged artifacts of this checkout's store, read-only and listed with
-##! their digests. Every boot writes to an overlay of the disk the boot before it left. --keep leaves them in place, and
+##! their digests. Every boot continues the machine the boot before it left, on an overlay of its disk with a copy of its firmware variables. --keep leaves them in place, and
 ##! --from LABEL then continues an earlier run at that boot.
 use seed.bootstrap_inputs
 use seed.xsh_seed
@@ -22,7 +22,6 @@ const PROFILE = "qemu-developer"
 const FAILURES = ["LAPUTA_STATE_RESCUE", "LAPUTA_STATE_PROOF_FAILED", "LAPUTA_GENERATION_PROOF_FAILED", "LAPUTA_GENERATION_ERROR", "Kernel panic", "Uncaught panic"]
 # The guest prints this after it has synced the disk.
 const STAGE_FAILED = "LAPUTA_DEVELOPER_FAILED"
-const FELL_BACK = "LAPUTA_GENERATION_FELL_BACK "
 
 # How a boot of the drill has to end.
 enum Ending { Completes, FailsHealth, FallsBack }
@@ -40,10 +39,8 @@ const BOOTS: List[Boot] = [
   {label: "successor", stages: ["health"], operations: ["confirm"], ending: Completes},
   {label: "rebuild", stages: ["health", "rebuild"], operations: ["rollback"], ending: Completes},
   {label: "rolled-back", stages: ["restored", "break"], operations: ["confirm", "activate"], ending: Completes},
-  {label: "broken-first", stages: ["health"], operations: ["confirm"], ending: FailsHealth},
-  {label: "broken-second", stages: ["health"], operations: ["confirm"], ending: FailsHealth},
-  {label: "broken-third", stages: ["health"], operations: ["confirm"], ending: FallsBack},
-  {label: "fallback", stages: ["restored"], operations: ["status"], ending: Completes},
+  {label: "broken", stages: ["health"], operations: ["confirm"], ending: FailsHealth},
+  {label: "fallback", stages: ["restored"], operations: ["status"], ending: FallsBack},
 ]
 
 proc repository_root() -> Result[Path, Error] {
@@ -79,7 +76,17 @@ proc print_markers(console: Str) {
   }
 }
 
-# Boot DISK once and return the generation that ran, or the one that early boot fell back to.
+# Continue the machine of the disk BEFORE, its firmware variables included, on the new overlay DISK.
+proc continue_machine(before: Path, disk: Path) [fs, process, error] -> Result[Unit, Error] {
+  let variables = installed_boot.variable_store(before)
+  let store = installed_boot.variable_store(disk)
+  disk.remove()
+  store.remove()
+  vm.overlay(before, disk)
+  installer_disk.installer_disk_copy_vars(variables, store) when variables.exists()?
+}
+
+# Boot DISK once and return the generation that ran.
 proc run_boot(drill: Drill, disk: Path, boot: Boot) [fs, process, net, time, error] -> Result[Str, Error] {
   let state = if boot.label == BOOTS[0].label { "WRITE" } else { "CHECK" }
   let words = [
@@ -92,12 +99,11 @@ proc run_boot(drill: Drill, disk: Path, boot: Boot) [fs, process, net, time, err
   let running = installed_boot.start_boot(drill.plan, boot.label, disk, qemu.Qcow2Overlay, words, qemu.ExtraDisk("inputs", drill.inputs))?
   defer vm.stop(running.guest)
   let elapsed = match boot.ending {
-    FallsBack => installed_boot.await_marker(running, FELL_BACK, FAILURES)?
     FailsHealth => {
       let _ = installed_boot.await_marker(running, f"LAPUTA_STATE_PROOF_FOUND {drill.token}", FAILURES)?
       installed_boot.await_marker(running, f"{STAGE_FAILED} successor stage health failed", [@FAILURES, "LAPUTA_SUCCESSOR_OK"])?
     }
-    Completes => {
+    Completes | FallsBack => {
       let kept = if state == "WRITE" { "WRITTEN" } else { "FOUND" }
       let _ = installed_boot.await_marker(running, f"LAPUTA_STATE_PROOF_{kept} {drill.token}", [@FAILURES, STAGE_FAILED])?
       installed_boot.await_marker(running, "LAPUTA_SUCCESSOR_OK", [@FAILURES, STAGE_FAILED])?
@@ -110,17 +116,16 @@ proc run_boot(drill: Drill, disk: Path, boot: Boot) [fs, process, net, time, err
   let console = installed_boot.boot_console(running)?
   print f"installed successor: boot {boot.label} {elapsed} ms"
   print_markers(console)
-  if boot.ending == FallsBack {
-    return Ok(console.split(FELL_BACK, maxsplit: 1)[1].lines()[0].trim())
-  }
-
-  installed_generation_proof.running_generation(console)?.generation
+  let generation = installed_generation_proof.running_generation(console)?.generation
+  let fell_back = f"LAPUTA_GENERATION_FELL_BACK {generation}" in console
+  guard fell_back == (boot.ending == FallsBack) else { fail f"boot {boot.label} ran {generation}, and early boot {if fell_back { "fell" } else { "did not fall" }} back to it" }
+  generation
 }
 
 proc require_sequence(ran: Map[Str]) {
   let original = ran["build"]
   let successor = ran["successor"]
-  let broken = ran["broken-first"]
+  let broken = ran["broken"]
   guard successor != original and broken != original and broken != successor else { fail "a successor did not run as another generation" }
   let expected: Map[Str] = {
     seed: original,
@@ -128,9 +133,7 @@ proc require_sequence(ran: Map[Str]) {
     successor,
     rebuild: successor,
     "rolled-back": original,
-    "broken-first": broken,
-    "broken-second": broken,
-    "broken-third": original,
+    broken,
     fallback: original,
   }
   guard ran == expected else { fail f"the disk ran other generations than expected: {json.encode(ran)?}" }
@@ -193,8 +196,7 @@ cli main(
   var before = if first[0] == 0 { base } else { fp"{work}/{BOOTS[first[0] - 1].label}.qcow2" }
   for boot in BOOTS[first[0]..] {
     let disk = fp"{work}/{boot.label}.qcow2"
-    disk.remove()
-    vm.overlay(before, disk)
+    continue_machine(before, disk)
     ran[boot.label] = run_boot(drill, disk, boot)?
     json.write(progress, {token, ran})
     before = disk
