@@ -20,6 +20,7 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "epsh",
     "gzip",
     "jaq",
+    "less",
     "make",
     "buildlib",
   ],
