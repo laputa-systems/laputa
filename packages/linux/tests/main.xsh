@@ -565,6 +565,34 @@ CONFIG_IOMMU_PT_X86_64=y
   }
 }
 
+test test_builtin_initramfs_is_the_same_whenever_it_is_built [fs, process, env, time, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "linux-builtin-initramfs")?
+  fp"{root}/usr".mkdir()
+  fp"{root}/usr/default_cpio_list".write("dir /root 0700 0 0\n")
+  fp"{root}/usr/gen_init_cpio.c".write("")
+  let compiler = fp"{root}/cc"
+  compiler.write("#!/bin/sh\ncp generator \"$3\"\n", mode: 0o755)
+  fp"{root}/generator".write(
+    """#!/bin/sh
+stamp=$(cat clock)
+if [ "$1" = -t ]; then stamp=$2; shift 2; fi
+echo "mtime $stamp"
+cat "$1"
+""",
+    mode: 0o755,
+  )
+
+  cd (root) {
+    p"clock".write("1800000001")
+    linux_shared.write_default_builtin_initramfs(compiler)
+    let first = p"usr/initramfs_inc_data".read_text()?
+    p"clock".write("1800000002")
+    linux_shared.write_default_builtin_initramfs(compiler)
+    assert "dir /root 0700 0 0" in first
+    test.eq(p"usr/initramfs_inc_data".read_text()?, first)
+  }
+}
+
 test test_kbuild_writes_text_plan [fs, error] { |ctx|
   let root = test.temp_dir(ctx, name: "linux-kbuild-text")?
   let out = test.temp_path(ctx, name: "plan.json")
