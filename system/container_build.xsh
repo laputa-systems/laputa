@@ -94,16 +94,29 @@ proc container_load_profile(name: Str) -> Result[types.SystemProfile] {
   system_profile.load_system_profile(name, p"/src/laputa/profiles")?
 }
 
-# What a generation needs to run from an installed disk: the early boot hook that mounts state and settles a pending generation, laputa-generation, and the hooks the installer proofs drive.
-proc container_install_state_lifecycle(overlay: Path) {
-  let root = container_repo_root()
+## Install the installed-disk lifecycle programs and their imports under
+## `/usr/lib/laputa-lifecycle`, the only module path they run with.
+export proc container_install_lifecycle_programs(root: Path, overlay: Path) [fs, error] {
   let modules = fp"{overlay}/usr/lib/laputa-lifecycle"
-  for name in ["activation.xsh", "efi.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "rescue.xsh"] {
+  fs.install(
+    fp"{root}/installer/rootfs_size.xsh",
+    fp"{modules}/installer/rootfs_size.xsh",
+    0o644,
+    parents: true,
+    overwrite: true,
+  )
+  for name in ["activation.xsh", "boot_next.xsh", "efi.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "rescue.xsh"] {
     fs.install(fp"{root}/system/{name}", fp"{modules}/system/{name}", 0o644, parents: true, overwrite: true)
   }
   for name in ["installed-state-boot.xsh", "laputa-generation.xsh"] {
     fs.install(fp"{root}/guest/{name}", fp"{modules}/{name}", 0o644, parents: true, overwrite: true)
   }
+}
+
+# What a generation needs to run from an installed disk: the early boot hook that mounts state and settles a pending generation, laputa-generation, and the hooks the installer proofs drive.
+proc container_install_state_lifecycle(overlay: Path) {
+  let root = container_repo_root()
+  container_install_lifecycle_programs(root, overlay)
   fs.install(fp"{root}/guest/installed-state-proof.xsh", fp"{overlay}/usr/lib/init/rc.d/01-installed-state-proof.boot", 0o755, parents: true, overwrite: true)
   fs.install(fp"{root}/guest/installed-generation-proof.xsh", fp"{overlay}/usr/lib/init/rc.d/02-installed-generation-proof.boot", 0o755, parents: true, overwrite: true)
   fs.install(fp"{root}/guest/laputa-generation", fp"{overlay}/usr/bin/laputa-generation", 0o755, parents: true, overwrite: true)
@@ -130,7 +143,7 @@ proc container_prepare_overlay(profile: types.SystemProfile, work: Path) -> Resu
     return Err(ContainerBuildError.Failed(f"guest proof source is missing: {guest_proof}"))
   }
 
-  let _ = fs.copy_tree(source, overlay, parents: true, overwrite: true, follow_symlinks: true)?
+  system_profile.copy_overlay(source, overlay)
   fs.install(guest_proof, fp"{overlay}/usr/lib/laputa/{profile.name}-proof.xsh", 0o755, parents: true, overwrite: true)
   fs.install(fp"{container_repo_root()}/system/guest_boot_probe.xsh", fp"{overlay}/usr/lib/init/rc.d/00-laputa-guest-boot-probe.boot", 0o755, parents: true, overwrite: true)
   if profile.name == "qemu-maintained" {

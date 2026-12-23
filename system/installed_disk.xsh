@@ -3,6 +3,7 @@ use system.efi
 
 const esp_mount = p"/run/laputa-esp"
 const slot_mount = p"/run/laputa-slot"
+const variables_mount = p"/run/laputa-efivars"
 
 ## A slot device that does not hold a sound filesystem.
 export error InstalledDiskError = Failed(message: Str)
@@ -18,6 +19,23 @@ export proc open_esp(esp: Path, options: List[Str]) [fs, process, error] -> Resu
 export proc close_esp(esp: Path) [process, error] -> Result[Unit, Error] {
   linux.umount(esp_mount)
   linux.blockdev_flush(esp)
+}
+
+## Mount the firmware's variables and return where. The caller closes them with `close_variables`.
+export proc open_variables() [fs, process, error] -> Result[Path, Error] {
+  guard p"/sys/firmware/efi/efivars".exists()? else {
+    return Err(InstalledDiskError.Failed("this system was not started by UEFI firmware that offers its variables"))
+  }
+  variables_mount.mkdir()
+  if let Err(problem) = linux.mount(b"efivarfs", variables_mount, fstype: "efivarfs") {
+    return Err(InstalledDiskError.Failed(f"the firmware's variables are not available: {problem.message}"))
+  }
+  variables_mount
+}
+
+## Unmount what `open_variables` mounted.
+export proc close_variables() [process, error] -> Result[Unit, Error] {
+  linux.umount(variables_mount)
 }
 
 ## Mount the root filesystem on DEVICE read-only and return where. The caller closes it with `close_slot`.

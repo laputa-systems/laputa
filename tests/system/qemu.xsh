@@ -1,5 +1,6 @@
 ##! Unit coverage for QEMU construction and QEMU proof marker handling.
 use system.build
+use system.profile
 use system.proof
 use system.qemu
 use system.types
@@ -577,7 +578,9 @@ test test_generation_overlay_binds_guest_proof_after_run_mount [fs, error] {
 test test_browser_profile_shares_the_tinyland_overlay_and_owns_its_proof [fs, error] {
   let profile_source = p"profiles/qemu-tinyland-browser.xsh".read_text()?
   let proof = p"guest/qemu-tinyland-browser-proof.xsh".read_text()?
-  let builder = p"system/container_build.xsh".read_text()?
+  let handle = fs.tempdir()?
+  let overlay = fp"{handle.host_path()?}/overlay"
+  profile.copy_overlay(p"profiles/qemu-tinyland-browser", overlay)
   assert "use profiles.qemu-tinyland-ghostty as tinyland" in profile_source
   assert "@tinyland.profile.package_roots" in profile_source
   assert ! ("baselayout" in profile_source), "the browser profile copies the canonical roots"
@@ -588,8 +591,9 @@ test test_browser_profile_shares_the_tinyland_overlay_and_owns_its_proof [fs, er
     let path_value = fp"profiles/qemu-tinyland-browser/{shared}"
     assert path_value.is_symlink()?, shared
     assert "qemu-tinyland-ghostty" in path_value.readlink()?.display(), shared
+    assert ! fp"{overlay}/{shared}".is_symlink()?, shared
+    assert fp"{overlay}/{shared}".read_bytes()? == fp"profiles/qemu-tinyland-ghostty/{shared}".read_bytes()?, shared
   }
-  assert "follow_symlinks: true" in builder
 }
 
 test test_ready_wait_ends_with_the_guest_in_every_way_a_boot_can_end [fs, process, time, error] { |ctx|
@@ -630,15 +634,11 @@ test test_qmp_socket_fits_a_unix_socket_path_from_any_checkout_depth [error] {
   assert build.outputs(deep).qmp_socket != build.outputs(p"/other/target/laputa/qemu-fixture").qmp_socket
 }
 
-test test_self_hosting_runtime_output_is_readonly_at_the_block_device [error] {
+test test_self_hosting_inputs_are_readonly_at_the_block_device [error] {
   let config = fixture_qemu("Linux", "x86_64")?
-  let writable = qemu.qemu_self_hosting_disks_argv(config.target, p"/inputs", p"/output")
-  let readonly = qemu.qemu_self_hosting_disks_argv(config.target, p"/inputs", p"/output", qemu.InspectOutput)
-  assert "if=none,id=inputs,format=raw,file=/inputs,readonly=on" in writable
-  assert "if=none,id=inputs,format=raw,file=/inputs,readonly=on" in readonly
-  assert "if=none,id=output,format=raw,file=/output" in writable
-  assert "if=none,id=output,format=raw,file=/output,readonly=on" in readonly
-  assert !("if=none,id=output,format=raw,file=/output" in readonly)
+  let argv = qemu.qemu_self_hosting_disks_argv(config.target, p"/inputs", p"/output")
+  assert "if=none,id=inputs,format=raw,file=/inputs,readonly=on" in argv
+  assert "if=none,id=output,format=raw,file=/output" in argv
 }
 
 test test_firmware_boot_passes_no_kernel_and_carries_kernel_words_in_smbios [error] {
@@ -651,6 +651,9 @@ test test_firmware_boot_passes_no_kernel_and_carries_kernel_words_in_smbios [err
   assert "if=pflash,format=raw,unit=1,snapshot=on,file=/usr/share/qemu/edk2-i386-vars.fd" in argv, "disposable variable store"
   assert "type=11,value=laputa.cmdline-extra=LAPUTA_QEMU_FIXTURE_PROOF=1" in argv, "proof flag"
   assert "virtio-blk-pci,drive=root,bootindex=0" in argv, "root disk boots first"
+
+  let machine = qemu.qemu_command_argv(config, fixture_profile(), outputs, types.Test, qemu.Firmware(firmware), variables: qemu.KeepVariables)
+  assert "if=pflash,format=raw,unit=1,file=/usr/share/qemu/edk2-i386-vars.fd" in machine, "kept variable store"
 
   let selected = qemu.append_kernel_words(argv, "LAPUTA_GENERATION_ID=current LAPUTA_BOOT_SERIAL=1")
   assert "type=11,value=laputa.cmdline-extra=LAPUTA_QEMU_FIXTURE_PROOF=1 LAPUTA_GENERATION_ID=current LAPUTA_BOOT_SERIAL=1" in selected

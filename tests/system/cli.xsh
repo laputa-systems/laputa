@@ -16,6 +16,14 @@ test test_laputa_cli_parses_only_typed_public_commands [error] {
   assert built.jobs == 3
   assert built.keep == 1
 
+  assert ! built.native
+  assert laputa_cli.parse(["plan", "qemu-developer", "--native"])?.native
+  let in_place = laputa_cli.parse(["build", "qemu-developer", "--native", "--jobs", "2"])?
+  assert in_place.native and in_place.jobs == 2
+  for command in ["test", "boot", "clean"] {
+    assert laputa_cli.parse([command, "qemu-developer", "--native"]) is Err(_)
+  }
+
   let kept = laputa_cli.parse(["build", "qemu-tinyland-ghostty", "--keep", "3"])?
   assert kept.keep == 3
 

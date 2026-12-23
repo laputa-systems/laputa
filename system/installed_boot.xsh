@@ -1,5 +1,6 @@
 ##! Boot an installed disk under QEMU and wait for its console markers.
 use system.build as system_build
+use system.installer_disk
 use system.qemu
 use system.types
 use vmlib.vm
@@ -31,7 +32,24 @@ export proc fail_boot(boot: InstalledBoot, message: Str) [fs, error] -> Error {
   error.failure(f"installed disk: {message}; inspect {boot.outputs.console_log}")
 }
 
-## Start DISK with WORDS on its kernel command line. The caller owns the guest and must stop it.
+## The file beside DISK that holds what this machine's firmware remembers.
+export pure variable_store(disk: Path) -> Path {
+  fp"{disk}.vars"
+}
+
+# A writable disk is one machine, whose firmware remembers its variables from one boot to the next. A machine without a store starts with an empty one.
+proc machine_boot(plan: InstalledBootPlan, disk: Path) -> Result[qemu.QemuKernelBoot, Error] {
+  match plan.kernel_boot {
+    qemu.DirectKernel => Ok(plan.kernel_boot)
+    qemu.Firmware(firmware) => {
+      let store = variable_store(disk)
+      installer_disk.installer_disk_copy_vars(firmware.vars, store) unless store.exists()?
+      Ok(qemu.Firmware({...firmware, vars: store}))
+    }
+  }
+}
+
+## Start DISK with WORDS on its kernel command line. A disk that keeps its writes also keeps its firmware variables. The caller owns the guest and must stop it.
 export proc start_boot(
   plan: InstalledBootPlan,
   label: Str,
@@ -46,7 +64,12 @@ export proc start_boot(
   let socket = system_build.qmp_socket_path(fp"{dir}/console")
   outputs.qmp_socket.remove()
   socket.remove()
-  let base = qemu.qemu_command_argv(plan.config, plan.profile, outputs, types.Test, plan.kernel_boot, storage, extra_disk, qemu.InstalledState)
+  let machine = if storage == .Qcow2Overlay {
+    {kernel_boot: machine_boot(plan, disk)?, variables: qemu.KeepVariables}
+  } else {
+    {kernel_boot: plan.kernel_boot, variables: qemu.DiscardVariables}
+  }
+  let base = qemu.qemu_command_argv(plan.config, plan.profile, outputs, types.Test, machine.kernel_boot, storage, extra_disk, qemu.InstalledState, machine.variables)
   let argv = qemu.append_kernel_words(base, [@plan.root_words, @words, "LAPUTA_GENERATION_ID=current", "LAPUTA_BOOT_SERIAL=1"].join(" "))
   let serial = [index for index in range(argv.len()) if argv[index] == "-serial"]
   guard serial.len() == 1 else { fail "the QEMU argv must have one serial console" }

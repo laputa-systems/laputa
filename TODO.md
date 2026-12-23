@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 156
+Next: 157
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -19,15 +19,6 @@ and its remaining limits.
 - **Where:** packages/laputa-net/ (dhcp-eth0); packages/laputa-net-ipv6/ (ra-eth0); packages/crabtables/nftables.conf; packages/oxish (listens on 0.0.0.0); XSH core `lib.net_state` and `dhcpc`; docs/roadmap.md R2 network lifecycle
 - **Problem:** Slice 1 made IPv6 explicit policy: SLAAC, the advertised route and MTU, RDNSS and DNSSL through `ra-eth0`, an ICMPv6 firewall policy, and no Tailscale switch-off, proven by `tests/integration/ipv6_slaac.xsh`. The Boxes control host on Google Cloud still needs what slice 1 lacks: a DHCPv6 address, an IPv4 lease whose gateway lies outside its /32, the DHCPv4 interface MTU (1460), and SSH over IPv6. XSH's address requests carry no lifetimes or `IFA_F_NOPREFIXROUTE`, and `dhcpc` ignores option 26, so a DHCPv6 client cannot yet be written on the substrate.
 - **Recommendation:** After the XSH substrate change, add an XSH-native `dhcp6-eth0` to laputa-net-ipv6 (not dhcpcd or odhcp6c) that contributes `eth0.dhcp6` resolvers from options 23 and 24; admit UDP 547 to 546 from link-local sources; bind oxish on `[::]`; and prove a /32 lease with an off-prefix gateway through classless routes. Prove it in an IPv6-only QEMU network on Linux x86_64/KVM with the same checks the Boxes Alpine image passed on Google Cloud (docs/development.md in joshuarli/boxes), reported separately for IPv4 and IPv6.
-- **Fix with:** architect
-- **Effort:** L
-
-### LAP-154 · P1 · A generation whose kernel dies before userspace never falls back
-
-- **Area:** Installer · generation upgrades
-- **Where:** `system/installed_activation.xsh` (`select_slot`, `settle_boot`, `confirm_running`); `system/installed_loader.xsh` (`replace_loader`); `packages/laputa-efi-stub/files/stub.c`
-- **Problem:** `laputa-generation activate` makes the candidate the live `BOOTX64.EFI`, and the candidate's own early userspace counts its boots. A kernel that panics, hangs, or can't mount its root never counts, so the firmware starts it again on every boot. Recovery is manual, through `PREVIOUS.EFI` or other media.
-- **Recommendation:** Keep the confirmed loader as the firmware's default until `confirm`. Write the candidate's loader under its own name and start it once through a boot entry named by the one-shot `BootNext` variable, so any failure returns to the confirmed loader at the next reset. Check first what firmware does when its variables are not writable or not kept (OVMF with a read-only variable store, removable-media boot without entries), and refuse the activation or keep today's behaviour with a clear message there. A hang still needs a reset, so consider a watchdog. Prove it in `make installer-generation-test` with a candidate kernel that panics before `/init`.
 - **Fix with:** architect
 - **Effort:** L
 
@@ -86,15 +77,6 @@ and its remaining limits.
 - **Effort:** M
 - **Design:** [Draft RFC](docs/rfc/LAP-112-signing-migration.md)
 
-### LAP-153 · P2 · An installed system's state partition is not unmounted at shutdown
-
-- **Area:** Installer
-- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.shutdown`; `system/installed_state.xsh` (`mount_installed_state`); `xinit/xinit.xsh` shutdown
-- **Problem:** After a reboot through PID 1, the next boot's `e2fsck -p` prints `LAPUTA_STATE: recovering journal` in `make installer-qemu-test` with `qemu-maintained` (`installed-state/second/console.log`). The filesystem was still mounted when the machine restarted. `rc.shutdown` keeps the results of `umount_all` and the root remount without reporting them. The journal recovers and no data was lost in the proofs, but every clean shutdown looks like a power cut, so a real one can't be told apart. The cause is not established; processes that hold files under the bound `/etc`, `/home` and `/var` are one candidate.
-- **Recommendation:** Print the failed unmounts, find what holds them, and release it before `umount_all`, or remount state read-only when it can't be unmounted. Require a clean superblock without recovery on the second boot of the maintained installer proof.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### LAP-142 · P2 · trust_update_killed_mid_transaction_recovers_cleanly fails intermittently
 
 - **Area:** Tests · PM trust
@@ -113,13 +95,22 @@ and its remaining limits.
 - **Fix with:** root-cause
 - **Effort:** S
 
-### LAP-155 · P2 · Helium's GPU process crashes on llvmpipe in the browser guest
+### LAP-153 · P2 · An installed system's state partition is not unmounted at shutdown
 
-- **Area:** Browser
-- **Where:** `profiles/qemu-tinyland-browser/usr/lib/laputa/tinyland-browser-client.xsh` (`--use-gl=angle --use-angle=gl`, `GALLIUM_DRIVER=llvmpipe`); the bundled Mesa in `packages/helium`
-- **Problem:** At startup the GPU process exits three times with `exit_code=11`, and Chromium then continues on its fallback. The proof passes because the page still renders, so GL in the guest is unproven. It happened in both runs of the `helium-0.20.3.1-r10` package on 2026-12-23 whose browser log was read, one without and one with `LD_LIBRARY_PATH` set to the bundle, so the library search path is not the cause. The crash site is not known.
-- **Recommendation:** Get a backtrace from the GPU process (crashpad minidump or `--gpu-startup-dialog`), and fix it in chromium-build's Mesa or in the flags the guest passes. Then make the proof fail when the browser log reports a GPU process crash.
+- **Area:** Installer
+- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.shutdown`; `system/installed_state.xsh` (`mount_installed_state`); `xinit/xinit.xsh` shutdown
+- **Problem:** After a reboot through PID 1, the next boot's `e2fsck -p` prints `LAPUTA_STATE: recovering journal` in `make installer-qemu-test` with `qemu-maintained` (`installed-state/second/console.log`). The filesystem was still mounted when the machine restarted. `rc.shutdown` keeps the results of `umount_all` and the root remount without reporting them. The journal recovers and no data was lost in the proofs, but every clean shutdown looks like a power cut, so a real one can't be told apart. The cause is not established; processes that hold files under the bound `/etc`, `/home` and `/var` are one candidate.
+- **Recommendation:** Print the failed unmounts, find what holds them, and release it before `umount_all`, or remount state read-only when it can't be unmounted. Require a clean superblock without recovery on the second boot of the maintained installer proof.
 - **Fix with:** root-cause
+- **Effort:** S
+
+### LAP-156 · P2 · A hung or panicked kernel waits for a manual reset
+
+- **Area:** Installer · generation upgrades
+- **Where:** `packages/linux` kernel configuration (`CONFIG_PANIC_TIMEOUT=0`, no `CONFIG_WATCHDOG`); `system/installed_loader.xsh` (`loader_cmdline`); `packages/laputa-efi-stub/files/stub.c`
+- **Problem:** The firmware starts an unconfirmed generation once, so any reset returns to the confirmed one. Nothing causes that reset: a panicked kernel stops, and a hung one stays hung. A machine without someone at its power button stays down.
+- **Recommendation:** Give a candidate's loader `panic=30` on its command line, so a panic reboots. For hangs, compare a hardware watchdog that the stub arms through the UEFI `SetWatchdogTimer` service, which stops at `ExitBootServices`, with a kernel watchdog driver that starts at probe and that userspace takes over. Prove both in `make installer-generation-test` without killing QEMU after the panic.
+- **Fix with:** architect
 - **Effort:** M
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
@@ -140,12 +131,12 @@ and its remaining limits.
 - **Fix with:** reference-parity, dead-code-archaeology
 - **Effort:** L
 
-### LAP-83 · P3 · Self-hosting build copies the seed's musl rustflags and XSH features
+### LAP-83 · P3 · Guest drills copy the seed's musl rustflags and XSH features
 
 - **Area:** Build
-- **Where:** `guest/self-hosting-build.xsh:24-28` and `guest/qemu-developer-proof.xsh` (`STATIC_MUSL`, `FEATURES`), each with its own `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS`, `--features` and `__isoc23_*` aliases; `seed/xsh_seed.xsh` (`xsh_seed_musl_rustflags`, `xsh_seed_features`)
-- **Problem:** The Makefile now reads the host XSH features and static-musl rustflags from `seed/xsh_seed.xsh`, and host-mirror refuses a mirror toolchain other than XSH_ROOT's. The guest self-hosting build still writes its own copy of the `__isoc23_*` aliases (in `-Wl,` form for its clang linker driver) and its own feature list, so a seed flag change does not reach the self-hosting proof. The Developer drill's `STATIC_MUSL` is a third copy of the aliases, with `xsht/native-tests` in its feature list.
-- **Recommendation:** Derive the self-hosting flags from the seed module's alias list and state the intentional feature difference (no ssh) where the self-hosting proof is defined; rerun the self-hosting proof.
+- **Where:** `guest/qemu-developer-proof.xsh` (`STATIC_MUSL`, `FEATURES`) and `tests/integration/fixtures/successor_guest.xsh` (`STATIC_MUSL`); `seed/xsh_seed.xsh` (`xsh_seed_clang_rustflags`, `xsh_seed_features`)
+- **Problem:** The seed builds, with Docker and with installed tools, take their flags and features from `seed/xsh_seed.xsh`. The two scripts that run in a guest without a checkout still write their own copy of the `__isoc23_*` aliases, and the Developer drill has its own feature list (no ssh, with `xsht/native-tests`). A seed flag change does not reach them.
+- **Recommendation:** Give both scripts the flags from the host, through the drill's kernel words or the inputs disk, and state the feature difference where the Developer drill is defined; rerun both drills.
 - **Fix with:** single-source-of-truth
 - **Effort:** S
 
@@ -239,15 +230,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-118 · P3 · QEMU rootfs sizing can choose a final ext4 group the formatter rejects
-
-- **Area:** System, images, laputa-fs
-- **Where:** `system/image.xsh:15-22` (rootfs_size_bytes), `system/image.xsh:56-92` (image_write_rootfs), `system/container_build.xsh:229-233`, `packages/laputa-fs/files/mkfs.ext4.xsh:805-828`, `installer/rootfs_size.xsh`, `tests/system/image.xsh:6-10`, `tests/pm/laputa_fs.xsh:58-84`
-- **Problem:** The QEMU rootfs calculator adds 25% and 64 MiB, rounds to MiB, and floors at 256 MiB, without accounting for the formatter's 128 MiB block groups and 516 metadata blocks per group. Its own unit test expects 257 MiB of payload to produce 386 MiB, leaving only 512 blocks in the last group; mkfs.ext4 rejects this geometry before writing. A local integer probe of the inspected source at 3ef1e24f also gives 154 MiB -> 257 MiB (256 tail blocks) and 155 MiB -> 258 MiB (512). The installer already pads short final groups; the QEMU image path does not. This is a source-confirmed contract mismatch, not a reproduced guest build failure; image_write_rootfs fails closed.
-- **Recommendation:** Share the existing installer geometry/padding rule with the growable QEMU rootfs path, preserving its minimum and capacity margin and leaving fixed-capacity partition sizing unchanged. Keep exact group boundaries and already sufficient tails unchanged; grow a short final group to at least 516 blocks (387 MiB for the existing 257 MiB fixture). Add boundary cases for 1 and 2 MiB tails across multiple groups, and a bounded test that passes the calculated size to the real XSH formatter, requires success, and independently checks the resulting filesystem with e2fsck -fn where available. Preserve existing invalid-size rejection and representative QEMU image/boot proofs. No new production dependency.
-- **Fix with:** single-source-of-truth
-- **Effort:** S
-
 ### LAP-119 · P3 · Qualify direct PCM for Play
 
 - **Area:** Desktop audio
@@ -265,15 +247,6 @@ and its remaining limits.
 - **Recommendation:** Qualify e2fsprogs' [`mke2fs -d`](https://man7.org/linux/man-pages/man8/mke2fs.8.html) on a regular image file populated rootlessly from the staged installer tree. Fix the hash seed, UUID, and filesystem and staged-tree timestamps for identical inputs. Verify reproducible images, root metadata, offline `e2fsck`, and installed boot, and check that the pinned tool builds and runs on macOS as well as Linux. Evaluate [ferrosys](https://github.com/gregordinary/ferrosys/tree/3733706b300414bf74384391df0aec77467a106b) only for disposable test images, using e2fsprogs as the independent oracle. Production roots use the qualified e2fsprogs path.
 - **Fix with:** reference-parity
 - **Effort:** M
-
-### LAP-122 · P3 · The mdev.conf input rules never match
-
-- **Area:** Devices
-- **Where:** `packages/baselayout/files/rootfs/etc/mdev.conf` and both `profiles/qemu-tinyland-*/etc/mdev.conf`.
-- **Problem:** The `(event[0-9]+)`, `(mouse[0-9]+)` and `mice` rules under `SUBSYSTEM=input` do not match device names such as `input/event0`, so input nodes stay `root:root` instead of `root:input` and membership of `input` grants nothing. The kiosk session still works because seatd opens input devices as root. Measured on 2026-12-14 with Linux 7.2.15, after coldplug and after a hot add, with `mdevd-rs` `b6e25475e2c4` linked both dynamically and statically. Rewriting the event rule as `input/event[0-9]+` gave the nodes gid 25.
-- **Recommendation:** Give the three rules `input/` paths, as the `dri/` rules have, and assert the node group in the Ghostty guest proof.
-- **Fix with:** none
-- **Effort:** S
 
 ### LAP-126 · P3 · Installer QA covers only the happy path
 
@@ -324,8 +297,8 @@ and its remaining limits.
 
 - **Area:** Networking · VM drills
 - **Where:** `guest/qemu-developer-proof.xsh` (`wait_for_lease` polls `/run/dhcpc/eth0.status` for `bound` for 90 s); `tests/integration/developer_guest.xsh`
-- **Problem:** Four of about forty Developer drill boots ended with `LAPUTA_DEVELOPER_FAILED dhcp lease never bound`, each on a run launched right after another VM run (sh1-vm11 after a killed sh1-vm10, sh1-vm20 after sh1-vm19, and sh1-vm37 and sh1-vm38 back to back on 2026-12-21). The console shows `8021q: adding VLAN 0 to HW filter on device eth0` and then nothing until the 90 s deadline. The next run of the same generation bound at once (sh1-vm39 after the diagnostic below was added). The proof now prints `LAPUTA_DEVELOPER_DHCP status=<contents of /run/dhcpc/eth0.status>` before it fails, so the next occurrence names the client state. It did four times on 2026-12-23, in `make installer-qemu-test` with this profile and in the installed drill, on installed disks and once on `disk.img`: after 90 s the client was still in `no_link` with no counters, so it never saw a carrier and sent no DISCOVER. The guest uses QEMU user-mode networking inside a 4 to 6 GiB bench leaf on a busy host (load 14 to 20). Not root-caused: `no_link` rules out a lost DISCOVER and a slow retry schedule for those occurrences, and points at a missed link event or an interface that was never brought up.
-- **Recommendation:** Capture the dhcpc state and a packet trace on failure (guest side status file plus the client's log) and reproduce by booting the same generation back to back in a loop. Then decide between a client retry fix and a documented slirp readiness delay in the driver.
+- **Problem:** About one in ten Developer drill boots ended with `LAPUTA_DEVELOPER_FAILED dhcp lease never bound`: after 90 s the client was still in `no_link` although the interface had carrier. The cause is in XSH core. `dhcpc` read the interface before it subscribed to link events and never read it again without one. virtio-net raises carrier from a work item the first time the interface is opened, so on a booting guest the carrier can come up in between, and its event is lost. Rebinding virtio-net before each client start reproduced it in 36 of 150 starts at the pinned XSH and in 0 of 150 with the fix.
+- **Recommendation:** The fix is on XSH branch `fix/dhcp-link-race` (`c1fb31193`). Once it is released, move `XSH_COMMIT` in `infra/asterinas/inputs.lock` and the `packages/xsh` seed to it, then close this ticket after a run of back-to-back Developer boots without `no_link`.
 - **Fix with:** root-cause
 - **Effort:** S
 
@@ -344,6 +317,15 @@ and its remaining limits.
 - **Where:** packages/musl/PKGBUILD.xsh:33
 - **Problem:** On 2026-12-22 `musl.libc.org` was unreachable, so an aarch64 seed build on a host without a cached source failed. Buildlib consumers already fetch the same musl 1.2.6 archive (same sha256) from `https://distfiles.alpinelinux.org/distfiles/v3.24/`.
 - **Recommendation:** Switch the source URL with the next musl version or patch change. The URL enters the package fingerprint (pm/fingerprint.xsh:195), so changing it alone rebuilds every package.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-155 · P3 · The Helium bundle has no GBM backend, so a real GPU gets no Mesa buffers
+
+- **Area:** Browser
+- **Where:** `packages/helium/PKGBUILD.xsh` (`GBM_BACKENDS_PATH`); chromium-build `scripts/stage-runtime.py`, branch `fix/bundle-gbm-backend`
+- **Problem:** The GPU process used to die three times with SIGSEGV: the bundled Mesa 26.1.6 loaded `dri_gbm.so` from Laputa's Mesa 26.2.4. The launcher now points `libgbm` at `/usr/lib/helium/lib/gbm`, which `helium-0.20.3.1-r10` doesn't contain. In the guest the GPU process stays up and WebGL, with the blocklist ignored, reports llvmpipe. On a real GPU the browser would have no matching backend for hardware buffers. Ruled out: the seccomp sandbox (no `seccomp-bpf failure` line, and the fault is a null call in `libEGL.so.1+0x196bf`), thread stacks, `LD_LIBRARY_PATH`, and the guest's flags.
+- **Recommendation:** Release a bundle built or repacked by that chromium-build branch and re-pin; add `lib/gbm/dri_gbm.so` to the recipe's ELF list. A local repack passes this guest proof with the profile's flags. With `--ignore-gpu-blocklist` it fails here, because that Mesa has no virtio_gpu driver and its fallback may not create dumb buffers on `/dev/dri`; check GPU raster on real hardware.
 - **Fix with:** none
 - **Effort:** S
 

@@ -642,13 +642,12 @@ finish-hook interruptions and a bounded failure reducer cover additional
 boundaries. Asterinas, aarch64, SIGKILL of the scanner, and disk power loss
 remain separate qualification.
 
-The [headless self-hosting proof](SELF-HOSTING.md) builds replacement xsh/xsht
-from saved source and crates inside a Linux x86_64 KVM guest. The replacement
-rebuilds the closed cohort and composes successor B. Both B and the preserved A
-boot with their expected receipts and runner hashes. The same guest qualifies
-wall-clock jumps, QMP pause/resume, and the reduced leader-crash counterexample.
-This opt-in proof uses declared bootstrap tools and does not qualify a complete
-self-hosted package world or production activation.
+The [installed-successor drill](SELF-HOSTING.md#build-and-activate-a-successor-on-an-installed-disk)
+boots an installed Developer disk under KVM. The system builds XSH and a complete
+profile bundle, activates it, confirms it, rolls back, and falls back from a
+broken one. `tests/integration/guest_replay.xsh` qualifies wall-clock jumps, QMP
+pause/resume, and the reduced leader-crash counterexample in a disposable guest.
+Both are opt-in. Neither qualifies a complete self-hosted package world.
 
 Run `bash tests/system/network_policy_docker.sh TOOL_SNAPSHOT` to capture a
 bounded real virtual-interface observation and reproduce its ownership conflict

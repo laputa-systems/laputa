@@ -297,7 +297,7 @@ browser proof independent of Helium, and fix nothing that only Helium has.
 
 | Stage | Work | VM proof |
 |---|---|---|
-| W1 Installed system | LAP-128, LAP-130, then LAP-126: persistent state, kernel upgrade, rollback, failure recovery | An installed disk keeps its state, boots a new kernel, rolls back, and still boots after an interrupted upgrade. An upgrade that dies before userspace does not fall back yet ([LAP-154](../TODO.md#lap-154--p1--a-generation-whose-kernel-dies-before-userspace-never-falls-back)) |
+| W1 Installed system | LAP-128, LAP-130, then LAP-126: persistent state, kernel upgrade, rollback, failure recovery | An installed disk keeps its state, boots a new kernel, rolls back, and still boots after an interrupted upgrade. A new generation starts once until it is confirmed, so an upgrade that dies before userspace falls back at the next reset; a hung or panicked kernel still waits for that reset ([LAP-156](../TODO.md#lap-156--p2--a-hung-or-panicked-kernel-waits-for-a-manual-reset)) |
 | W1 Installed Developer system | `qemu-developer` through the same installer, with no graphical dependency | [`developer_guest.xsh --installed`](SELF-HOSTING.md#build-xsh-on-an-installed-developer-disk): the unprivileged user builds XSH on the installed disk, and a reboot, an upgrade and a rollback keep the checkout and build cache |
 | W2 Windows | Tinyland: tiling, monocle, floating and fullscreen; nine workspaces; key bindings; a typed control socket. The kiosk mode stays for bctl | Headless layout and protocol tests, then two applications in a guest where closing one leaves the session running |
 | W3 Browser | Package the released browser and add it to a profile | It renders, takes keyboard and pointer input, plays audio, and shows its sandbox active in a guest |
@@ -467,7 +467,7 @@ owners, not a new message bus or resident fleet-management service.
 | Storage | Native image/installer filesystem tools | Installer `mkfs.ext4` is journal-less and `fsck.ext4` does not repair. See [installer](INSTALLER.md). |
 | Networking and logging | XSH records supervised DHCPv4 and syslog (XSH-53/54) as implemented; Laputa has network policy, xinit, OxiSH, Tailscale, and firewall (`crabtables`/`nfcrt`) foundations | Adopt matching XSH products, roll out the services, and qualify leases/resolver ownership, time, and persistent logs in the installed image. See [XSH roadmap](https://github.com/laputa-systems/xsh/blob/master/docs/ROADMAP%2Emd). |
 | Trust | Signed repository snapshots with mandatory durable acceptance, guest HTTP/reboot proof, signed certificate releases and intermediate distrust in XSH and Tailscale | Provision production repository keys through image/first boot; upstream prebuilt uv lacks intermediate distrust. See [PM](PM.md#snapshot-authentication) and [certificate trust](CERTIFICATE-TRUST.md). |
-| Self-hosting | Bounded in-guest XSH rebuild and A-to-B successor workflow | Turn the existing development proof into the normal installed build/stage/boot path without overstating bootstrap closure or production admission. See [self-hosting](SELF-HOSTING.md). |
+| Self-hosting | An installed Developer disk builds, activates, confirms and rolls back its own successor (Linux x86_64, QEMU) | Shrink the declared bootstrap inputs and qualify a second target without overstating bootstrap closure or production admission. See [self-hosting](SELF-HOSTING.md). |
 | Verification | Package tests, installer/SSH and graphical QEMU proofs, pinned Asterinas guest tests | Existing smoke proofs do not establish long-lived operation, recovery, or platform parity. See [testing](TESTING.md), [QEMU](QEMU.md), and [Asterinas](ASTERINAS.md). |
 
 The baseline is deliberately narrow. A package name, successful `--version`,
@@ -495,7 +495,7 @@ order is not the execution sequence below.
 | R7 | P1 | Persistent diagnostics and proved restore; schedule backups/maintenance afterward |
 | R8 | P2, deferred expansion | A qualified opt-in Linux OCI execution profile, after the operational baseline |
 | R9 | P2, consumer-driven | Selective existing tools, not additional ports or catalog growth for its own sake |
-| R10 | P1, later routine workflow | Connect the existing self-hosted successor proof to normal activation |
+| R10 | P1, later routine workflow | An installed system builds and activates its own successor |
 | R11 | Deferred to the end | Typed on-demand activation and per-user agents in xinit |
 | R12 | Moved 2026-12-22 | [Laputa Workstation](#campaign-laputa-workstation), which runs alongside these tracks |
 
@@ -510,8 +510,8 @@ The owner-selected work order is:
 4. Prove persistent diagnostics and a manual restore to a blank disk (R7),
    then automate backups and maintenance. Diagnostic capture starts earlier;
    the final restore test must not be postponed behind a scheduler.
-5. Make the existing in-guest XSH/cohort rebuild and successor boot a routine
-   development workflow through the same activation path (R10).
+5. Keep the installed successor drill (R10) passing, and shrink its declared
+   bootstrap inputs.
 6. Only after G2 and G4: typed activation (R11).
 
 Bounded slices can overlap. Design R4 alongside R2's clock-bootstrap policy;
@@ -1346,46 +1346,25 @@ Additional utility ports and desktop features do not hold G2 hostage.
 
 ### R10: Close the self-hosting loop
 
-The [existing self-hosting workflow](SELF-HOSTING.md) already describes a bounded
-Linux x86_64 development proof: rebuild XSH/xsht in guest A, use the replacement
-tools for a C/Rust/XSH cohort and successor bundle, boot B, verify its actual
-receipt/runner hashes, and boot the unchanged A again. Preserve and reuse it;
-do not launch a second self-hosting campaign as though no foundation exists.
+**Status: the Linux x86_64 loop passes on an installed disk under QEMU (SH2).**
+[`installed_successor.xsh`](SELF-HOSTING.md) boots an installed Developer disk;
+its unprivileged user clones XSH and Laputa, changes one line of XSH, builds the
+seed and the profile with the installed tools and no network, and activates the
+bundle with `laputa-generation`. The successor's receipt and changed behaviour
+are checked, it is confirmed, it builds the profile again to the same bytes,
+and rollback returns to the first generation with `/home`, `/etc` and `/var`
+intact. A successor that fails its health check falls back. The Bash, `jaq` and
+Docker drivers this replaced are gone.
 
-The next step is to make that loop routine: change XSH or an upstream component
-inside Laputa, rebuild the affected package with declared inputs, stage the
-successor through R4/R5, and reboot with the same confirmation/fallback contract
-used for remotely supplied updates. Keep the compiler in Rust; this is
-distribution self-hosting, not language self-implementation.
-
-[Complete-receipt admission](https://github.com/laputa-systems/laputa/pull/22) merged
-as `4ade4ce7` after the [Linux CI test](https://github.com/laputa-systems/laputa/actions/runs/48846207425).
-The local entry point checks the separately supplied full receipt before disk or
-activation-state changes. In the successor runner the expected A receipt comes from
-the saved inputs; B's receipt is captured from the extracted successor and then held
-constant for the run. That capture is not independent provenance or production trust.
-The installed-tools KVM workflow is still unqualified at this revision.
-Move successor and phase-driver state assertions into the existing typed XSH activation
-path and remove `jaq` from these drivers. Reuse `activation_status` and the boot
-supervisor rather than add a second orchestrator or one XSH call for every parse.
-Keep the outer lock holder and its descriptor lifetime, device/inode, alias and hardlink
-checks. Disk tooling and QEMU remain host boundaries. The rebased
-[typed successor review](https://github.com/laputa-systems/laputa/blob/a18aba844c5458c7d2de5b693420ea36b5a6f539/docs/SELF-HOSTING.md#portable-replay-on-linux-x86_64)
-removes 13 `jaq` calls from the successor journey. On the exact review commit
-`a18aba84`, 71 focused Linux tests passed, including 32 signed snapshot tests.
-All three locks stayed held into the actual phase driver, and the receipt-mismatch
-and dropped-attempt controls caught deliberately weakened checks. Scoped lint still
-exits nonzero on the existing baseline, with zero candidate-only diagnostics.
-No full CI or guest was run. The next qualification needs the saved A bundle,
-installed seed, artifact and source caches, tool images, and writable Linux KVM.
-The installed-tools Linux KVM proof still requires deliberate B failures, fallback to A,
-B confirmation, A rollback, and unchanged original hashes. Do not count the portable
-checks as that boot proof.
+What remains is to bring in a change from the signed remote path of R4/R5
+rather than from a local checkout, and to shrink the declared bootstrap inputs.
+Keep the compiler in Rust; this is distribution self-hosting, not language
+self-implementation.
 
 The xsh package's seed products and package-tools' external host-tools base
-remain declared bootstrap boundaries. The current successor proof reuses the
-kernel artifact and is not a claim of complete source bootstrap, production
-remote admission, automatic promotion, or a fully self-hosted world. Do not make
+remain declared bootstrap boundaries. The successor proof reuses every artifact
+the change does not affect, the kernel included, and is not a claim of complete
+source bootstrap, production remote admission, automatic promotion, or a fully self-hosted world. Do not make
 a whole-world rebuild an entry fee for a useful one-package feedback loop.
 
 Maintain the closed cohort's declared tools, libraries, sources, environment,
@@ -1457,7 +1436,7 @@ outside the VM lifecycle campaign.
 | G1: Reliable VM | R1-R3 work together with controlled network/time failure, daemon recovery, dirty-disk handling, independent rescue, and enough persistent diagnostics to explain failures. |
 | G2: Remotely maintainable VM | Pass the integrated provision/SSH/inspect/stage/fail-B/recover-A/confirm/blank-disk-restore scenario above using R4-R7 and the G1 foundation. |
 | G3: Optional expansion | R8/R9 are admitted only with a concrete workload, bounded runtime cost, and their own proof; they do not hold G1/G2 hostage. |
-| G4: Self-hosted feedback loop | R10 connects the existing cohort/replacement-XSH/successor proof to normal activation on a named target; it can advance independently of optional expansion and does not waive G1/G2. |
+| G4: Self-hosted feedback loop | R10's installed successor drill passes on a named target; it can advance independently of optional expansion and does not waive G1/G2. |
 | G5: Typed activation | Last. R11 passes its acceptance after G2 and G4 and delays no earlier gate. The reference laptop has its own [install gate](#install-gate). |
 
 Use focused tests first and the existing [testing](TESTING.md) and
