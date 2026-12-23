@@ -71,7 +71,7 @@ export let upstream_sources = [
     checksums: [
       {
         arch: "all",
-        sha256: "09221fedc40282e9ffcf7e7bcf13389db8e2d35aebc9f0e73ec1a592a9bf4ac0",
+        sha256: "d098249668a67b54408322c76e1b8d124a531fb97641b7484462a6f236c5490b",
       },
     ],
   },

@@ -687,6 +687,23 @@ proc build_x86_realmode_payload(cc: Path) {
   )
 }
 
+# Upstream starts softdog among the last device drivers. An installed loader asks for it at boot (softdog.soft_active_on_boot) to end a hang, and a driver's probe is where a new kernel is most likely to hang, so it starts before every driver. The watchdog core takes devices that register before it is up.
+proc start_softdog_early() {
+  let source = p"drivers/watchdog/softdog.c"
+  let upstream = "module_init(softdog_init);"
+  let early = "core_initcall(softdog_init);"
+  let text = source.read_text()?
+  return when early in text
+
+  guard text.split(upstream).len() == 2 else {
+    return Err(
+      kbuild.ScriptError.Failed(kind: "linux-softdog", message: f"{source} does not have one {upstream}"),
+    )
+  }
+
+  source.write(text.replace(upstream, with: early))
+}
+
 ## Exported declaration `build_x86_64_scratch`.
 export proc build_x86_64_scratch(cc: Path, srcarch: Str, ver: Str) [fs, process, env, time, error] {
   let prepare_start = PKGBUILD_shared.timing_start("prepare")
@@ -707,6 +724,7 @@ export proc build_x86_64_scratch(cc: Path, srcarch: Str, ver: Str) [fs, process,
   generate_x86_capflags_source()
   generate_x86_inat_tables()
   kbuild.copy_text_if_changed(p"consolemap_deftbl.c", p"drivers/tty/vt/consolemap_deftbl.c")
+  start_softdog_early()
   # The shipped twins stand in for Kbuild's $(obj)/%: $(src)/%_shipped rule,
   # which the planner does not model.
   kbuild.copy_text_if_changed(p"drivers/tty/vt/defkeymap.c_shipped", p"drivers/tty/vt/defkeymap.c")

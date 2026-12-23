@@ -72,6 +72,7 @@ proc main(rootfs = p"/rootfs") [fs, env, error] {
   match target {
     types.X86_64LinuxMusl => {
       ensure_config(config_path, "CONFIG_X86_64", "x86_64 arch check")
+      ensure_config(config_path, "CONFIG_SOFT_WATCHDOG", "the watchdog installed loaders start")
       ensure_x86_bzimage(fp"{rootfs}/boot/vmlinuz")
     }
     types.Aarch64LinuxMusl => ensure_config(config_path, "CONFIG_ARM64", "arm64 arch check")
