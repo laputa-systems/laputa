@@ -57,7 +57,17 @@ test test_the_slot_of_the_live_loader_is_not_overwritten [fs, process, env, erro
 
 test test_a_candidate_falls_back_when_every_retained_image_is_damaged [fs, process, env, error] { |ctx| require_scenario(ctx, "fallback-without-images") }
 
-test test_a_fallback_cut_before_the_loader_finishes_at_the_next_boot [fs, process, env, error] { |ctx| require_scenario(ctx, "fallback-interrupted") }
+test test_a_candidate_that_dies_before_userspace_boots_only_once [fs, process, env, error] { |ctx| require_scenario(ctx, "candidate-dies-early") }
+
+test test_firmware_that_ignores_boot_next_is_reported [fs, process, env, error] { |ctx| require_scenario(ctx, "variables-ignored") }
+
+test test_firmware_that_lost_a_boot_entry_is_refused_until_one_outlives_a_restart [fs, process, env, error] { |ctx| require_scenario(ctx, "variables-lost") }
+
+test test_a_system_without_firmware_variables_refuses_an_activation [fs, process, env, error] { |ctx| require_scenario(ctx, "variables-absent") }
+
+test test_a_confirmation_cut_before_the_loader_finishes_at_the_next_boot [fs, process, env, error] { |ctx| require_scenario(ctx, "confirm-interrupted") }
+
+test test_only_the_loader_the_firmware_started_is_confirmed [fs, process, env, error] { |ctx| require_scenario(ctx, "confirm-needs-the-started-loader") }
 
 test test_a_boot_that_cannot_be_counted_falls_back [fs, process, env, error] { |ctx| require_scenario(ctx, "uncounted-boot") }
 
@@ -75,9 +85,10 @@ test test_a_loader_command_line_names_its_slot_and_generation [error] {
 }
 
 test test_every_loader_step_has_its_own_name [error] {
-  let names = [installed_loader.loader_step_name(step) for step in installed_loader.loader_steps()]
+  let steps = [@installed_loader.next_steps(), @installed_loader.replace_steps()]
+  let names = [installed_loader.loader_step_name(step) for step in steps]
   assert names.to_set().len() == 8
-  for step in installed_loader.loader_steps() {
+  for step in steps {
     assert installed_loader.parse_loader_step(installed_loader.loader_step_name(step))? == step
   }
   assert installed_loader.parse_loader_step("reboot") is Err(_)
@@ -90,13 +101,14 @@ test test_replacing_the_loader_keeps_the_one_it_replaces [fs, time, error] { |ct
   live.write("one")
   fp"{boot}/NEXT.EFI".write("half")
   fp"{boot}/PREVIOUS.NEW".write("half")
-  installed_loader.replace_loader(boot, b"two")
+  installed_loader.write_next_loader(boot, b"two")
+  assert live.read_text()? == "one", "writing the next loader touches the live one"
+  installed_loader.promote_next_loader(boot)
   assert live.read_text()? == "two"
   assert previous.read_text()? == "one"
 
-  installed_loader.replace_loader(boot, b"two")
-  assert previous.read_text()? == "one", "repeating a finished replacement keeps the previous loader"
-  installed_loader.replace_loader(boot, b"three")
+  installed_loader.write_next_loader(boot, b"three")
+  installed_loader.promote_next_loader(boot)
   assert live.read_text()? == "three"
   assert previous.read_text()? == "two"
   assert [entry.name for entry in fs.children(boot)?].to_set() == ["BOOTX64.EFI", "PREVIOUS.EFI"].to_set()
@@ -137,7 +149,8 @@ test test_boot_follows_the_record_unless_the_operator_chose_a_loader [fs, time, 
   activation.activation_stage(state, generation("b"))
   let staged = activation.activation_status(state)?
   assert installed_activation.boot_standing(staged, b, b) == installed_activation.Attempt
-  assert installed_activation.boot_standing(staged, a, a) is installed_activation.Unselected(_)
+  assert installed_activation.boot_standing(staged, a, a) == installed_activation.Unconfirmed(b)
+  assert installed_activation.boot_standing(staged, "c", a) is installed_activation.Unselected(_)
 }
 
 test test_abandoning_a_candidate_returns_to_the_current_generation [fs, time, error] { |ctx|
@@ -151,8 +164,9 @@ test test_abandoning_a_candidate_returns_to_the_current_generation [fs, time, er
 
   activation.activation_stage(state, generation("b"))
   let _ = activation.activation_begin_boot(state)?
-  activation.activation_abandon(state)
+  activation.activation_fall_back(state)
   let abandoned = activation.activation_status(state)?
+  assert abandoned.last_operation == activation.ACTIVATION_FELL_BACK
   assert abandoned.current == generation("a")
   assert abandoned.failure == activation.ActivationFailure(generation: generation("b"), attempts: 1)
 }

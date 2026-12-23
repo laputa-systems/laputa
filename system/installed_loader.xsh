@@ -5,23 +5,30 @@ use system.efi
 export const live_loader_name = "BOOTX64.EFI"
 ## The loader that was live before the last replacement.
 export const previous_loader_name = "PREVIOUS.EFI"
-const next_loader_name = "NEXT.EFI"
+## The loader the firmware starts once. It becomes the live loader when its generation is confirmed.
+export const next_loader_name = "NEXT.EFI"
 const previous_copy_name = "PREVIOUS.NEW"
-const generation_word = "LAPUTA_INSTALLED_GENERATION="
+## The kernel word that names the generation a loader boots.
+export const generation_word = "LAPUTA_INSTALLED_GENERATION="
 const root_word = "root=PARTUUID="
 
 ## The slot and generation a loader's command line names.
 export type LoaderTarget = {root_partuuid: Str, generation: Str}
 
-## Each point in a replacement after which the disk holds something new.
-export enum LoaderStep { ReplaceStarted, PreviousCopied, PreviousKept, NextPartial, NextWritten, LoaderRenamed, LoaderSynced, OldLoaderReleased }
+## Each point after which the disk holds something new: the first two while the next loader is written, the others while it replaces the live one.
+export enum LoaderStep { NextPartial, NextWritten, ReplaceStarted, PreviousCopied, PreviousKept, LoaderRenamed, LoaderSynced, OldLoaderReleased }
 
 ## A loader that cannot be read or replaced.
 export error LoaderError = Refused(message: Str)
 
-## Every step in the order a replacement reaches them.
-export pure loader_steps() -> List[LoaderStep] {
-  [.ReplaceStarted, .PreviousCopied, .PreviousKept, .NextPartial, .NextWritten, .LoaderRenamed, .LoaderSynced, .OldLoaderReleased]
+## The steps of writing the next loader, in order.
+export pure next_steps() -> List[LoaderStep] {
+  [.NextPartial, .NextWritten]
+}
+
+## The steps of replacing the live loader, in order.
+export pure replace_steps() -> List[LoaderStep] {
+  [.ReplaceStarted, .PreviousCopied, .PreviousKept, .LoaderRenamed, .LoaderSynced, .OldLoaderReleased]
 }
 
 ## The name of STEP on a command line or console.
@@ -40,7 +47,7 @@ export pure loader_step_name(step: LoaderStep) -> Str {
 
 ## The step NAME names.
 export pure parse_loader_step(name: Str) -> Result[LoaderStep, Error] {
-  for step in loader_steps() {
+  for step in [@next_steps(), @replace_steps()] {
     return Ok(step) when loader_step_name(step) == name
   }
 
@@ -67,13 +74,17 @@ export pure loader_target(cmdline: Str) -> LoaderTarget? {
   if root_partuuid == null or generation == null { null } else { LoaderTarget(root_partuuid:, generation:) }
 }
 
-## The target of the live loader in BOOT, the ESP's EFI/BOOT directory.
-export proc live_loader_target(boot: Path) [fs, error] -> Result[LoaderTarget, Error] {
-  let live = fp"{boot}/{live_loader_name}"
-  guard live.exists()? else { return Err(LoaderError.Refused("the ESP has no live loader")) }
-  let target = loader_target(efi.efi_bundle_cmdline(live.read_bytes()?)?)
-  guard target != null else { return Err(LoaderError.Refused("the live loader names no installed generation")) }
-  target
+## What a loader file boots: the slot and generation it names, and its kernel's digest.
+export type LoaderContents = {target: LoaderTarget, kernel_sha256: Str}
+
+## The contents of the loader NAME in BOOT, the ESP's EFI/BOOT directory.
+export proc loader_contents(boot: Path, name: Str) [fs, error] -> Result[LoaderContents, Error] {
+  let loader = fp"{boot}/{name}"
+  guard loader.exists()? else { return Err(LoaderError.Refused(f"the ESP has no {name}")) }
+  let bundle = loader.read_bytes()?
+  let target = loader_target(efi.efi_bundle_cmdline(bundle)?)
+  guard target != null else { return Err(LoaderError.Refused(f"{name} names no installed generation")) }
+  LoaderContents(target:, kernel_sha256: efi.efi_bundle_kernel(bundle)?.sha256().hex())
 }
 
 ## Stop for good at the point NAME. A proof cuts the machine's power here, so nothing after this point may run.
@@ -92,26 +103,10 @@ proc persist(boot: Path) {
   fs.fsync(boot)
 }
 
-## Make BUNDLE the live loader in BOOT, a directory on a mounted FAT filesystem, and keep the loader it replaces as PREVIOUS.EFI. Power loss at any point leaves one complete live loader, the old one or the new one. STOP_AT halts at one step so a proof can cut the power there.
-export proc replace_loader(boot: Path, bundle: Bytes, stop_at: LoaderStep? = null) [fs, time, error] -> Result[Unit, Error] {
-  let live = fp"{boot}/{live_loader_name}"
+## Write BUNDLE as the next loader in BOOT, a directory on a mounted FAT filesystem. The live loader is not touched. STOP_AT halts at one step so a proof can cut the power there.
+export proc write_next_loader(boot: Path, bundle: Bytes, stop_at: LoaderStep? = null) [fs, time, error] -> Result[Unit, Error] {
   let next = fp"{boot}/{next_loader_name}"
-  let copy = fp"{boot}/{previous_copy_name}"
-  for leftover in [next, copy] {
-    leftover.remove(missing_ok: true)
-  }
-
-  let old = live.read_bytes()?
-  return when old == bundle
-  reached(.ReplaceStarted, stop_at)
-
-  copy.write(old)
-  persist(boot)
-  reached(.PreviousCopied, stop_at)
-  copy.rename(to: fp"{boot}/{previous_loader_name}", overwrite: true)
-  persist(boot)
-  reached(.PreviousKept, stop_at)
-
+  next.remove(missing_ok: true)
   if stop_at == .NextPartial {
     next.write(bundle[..bundle.len() / 2])
     persist(boot)
@@ -120,8 +115,24 @@ export proc replace_loader(boot: Path, bundle: Bytes, stop_at: LoaderStep? = nul
 
   next.write(bundle)
   persist(boot)
-  guard next.read_bytes()? == bundle else { return Err(LoaderError.Refused("the new loader does not read back")) }
+  guard next.read_bytes()? == bundle else { return Err(LoaderError.Refused("the next loader does not read back")) }
   reached(.NextWritten, stop_at)
+}
+
+## Make the next loader in BOOT the live one, and keep the loader it replaces as PREVIOUS.EFI. Power loss at any point leaves one complete live loader, the old one or the new one. STOP_AT halts at one step so a proof can cut the power there.
+export proc promote_next_loader(boot: Path, stop_at: LoaderStep? = null) [fs, time, error] -> Result[Unit, Error] {
+  let live = fp"{boot}/{live_loader_name}"
+  let next = fp"{boot}/{next_loader_name}"
+  let copy = fp"{boot}/{previous_copy_name}"
+  copy.remove(missing_ok: true)
+  reached(.ReplaceStarted, stop_at)
+
+  copy.write(live.read_bytes()?)
+  persist(boot)
+  reached(.PreviousCopied, stop_at)
+  copy.rename(to: fp"{boot}/{previous_loader_name}", overwrite: true)
+  persist(boot)
+  reached(.PreviousKept, stop_at)
 
   # FAT frees a replaced file's clusters when its last user closes it. Holding the old loader open until the rename is on disk keeps its clusters intact for as long as the disk's directory entry can still name them.
   let held = fs.lock(live, shared: true)?

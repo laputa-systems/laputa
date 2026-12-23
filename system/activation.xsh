@@ -352,13 +352,22 @@ export proc activation_stage_fallback(state_dir: Path) [fs, time, error] -> Resu
   })
 }
 
-## Give up the pending generation and keep the current one.
+## Give up the pending generation on the operator's request and keep the current one.
 export proc activation_abandon(state_dir: Path) [fs, time, error] -> Result[Unit, Error] {
+  activation_give_up(state_dir, ACTIVATION_ABANDONED)
+}
+
+## Record that the current generation is running again because the pending one was not confirmed.
+export proc activation_fall_back(state_dir: Path) [fs, time, error] -> Result[Unit, Error] {
+  activation_give_up(state_dir, ACTIVATION_FELL_BACK)
+}
+
+proc activation_give_up(state_dir: Path, operation: Str) -> Result[Unit, Error] {
   let lock = activation_acquire_lock(state_dir)?
   let record = activation_status(state_dir)?
   let pending = activation_require_pending(record)?
   let failure: ActivationFailure? = if record.boot_attempts == 0 { null } else { ActivationFailure(generation: pending, attempts: record.boot_attempts) }
-  activation_write(state_dir, {...record, pending: null, boot_attempts: 0, last_operation: ACTIVATION_ABANDONED, failure: failure})
+  activation_write(state_dir, {...record, pending: null, boot_attempts: 0, last_operation: operation, failure: failure})
 }
 
 ## Count one boot of the pending generation, or select the fallback when another attempt would pass the cap.
