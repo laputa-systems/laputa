@@ -253,8 +253,9 @@ canonical generation. It is not a separate distribution.
 - **Touchpad code is ours.** libinput is a test oracle on recorded traces, not a
   runtime dependency.
 - **Package the released browser.** [chromium-build](https://github.com/laputa-systems/chromium-build/releases)
-  publishes a musl Helium archive qualified on Wayland. A new browser build is a
-  separate decision for the owner. Never run the browser without its sandbox.
+  publishes a musl Helium archive qualified on Wayland. It is interim: a Hydrogen
+  desktop build, approved by the owner on 2026-12-23, replaces it. Never run the
+  browser without its sandbox.
 - **Audio starts with ALSA's own sharing.** Add an owned audio service only when
   a real application fails without one.
 - **D-Bus-shaped needs get narrow adapters**, and only when an application in
@@ -289,9 +290,10 @@ across upgrades. Build it in this order:
 system: the `r10` archive holds 127 distinct shared libraries, and Hydrogen's
 amd64 `r3` archive holds 69 at the same Chromium version. The 58 extra come from
 linking Alpine's FFmpeg, ALSA and VA-API. Hydrogen still carries GLib, D-Bus, X11,
-NSS and Mesa's LLVM, and leaves out ALSA, PDF and DevTools. A Hydrogen desktop
-build is the proposed replacement and needs the owner's decision. Until then keep
-Laputa's browser proof independent of Helium, and fix nothing that only Helium has.
+NSS and Mesa's LLVM, and leaves out ALSA, PDF and DevTools. The owner approved a
+Hydrogen desktop build on 2026-12-23. It restores those three, keeps the bundled
+FFmpeg, and drops libraries the browser doesn't need. Until it lands keep Laputa's
+browser proof independent of Helium, and fix nothing that only Helium has.
 
 | Stage | Work | VM proof |
 |---|---|---|
