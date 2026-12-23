@@ -289,8 +289,8 @@ across upgrades. Build it in this order:
    the GPU](BROWSER.md#profile-and-session).
 3. **Done 2026-12-23.** The installer puts state on [XFS with reflinks](INSTALLER.md#state-filesystem),
    and a fresh installed system runs [usr's setup and checks](TINYLAND.md#set-up-usr-on-an-installed-system).
-   Commands usr would use and the image lacks are in
-   [LAP-158](../TODO.md#lap-158--p2--the-workstation-lacks-gh-ssh-tmux-and-other-commands-usr-uses).
+   The image carries [the commands usr uses](TINYLAND.md#use-the-interactive-tools) except
+   `ssh`: [LAP-160](../TODO.md#lap-160--p2--the-workstation-has-no-ssh-command).
 
 **The browser is Hydrogen's desktop build.** Its bundle holds 21 shared libraries,
 including ALSA; the PDF viewer and DevTools are built in. It has no file chooser and no

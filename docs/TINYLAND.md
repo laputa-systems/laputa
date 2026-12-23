@@ -123,7 +123,7 @@ the lock itself was not repinned.
 
 `qemu-workstation` is the system the [Workstation campaign](roadmap.md#campaign-laputa-workstation)
 builds on. `profiles/qemu-workstation.xsh` composes the browser profile and
-`qemu-developer`, and lists no package itself. Its overlay shares the kiosk's
+`qemu-developer`, and adds `tmux`, `e`, `fastermod`, `fz` and `gh`. Its overlay shares the kiosk's
 services and boot hooks by link, and starts Tinyland with
 `--desktop /etc/tinyland/desktop.conf`: windows tile, workspaces are numbered, and
 programs drive the compositor through its
@@ -174,6 +174,34 @@ in the browser's local storage, then changes the [shared volume](AUDIO.md#volume
 before it stops. Six more boots each find all four: reboot, activate the second
 generation, confirm it, roll back, confirm the first one, and one more that must still
 run the first one.
+
+### Use the interactive tools
+
+The desktop user runs every tool the profile adds, on an installed disk, with no network
+and no credential:
+
+```sh
+xsh pm.xsh -- sources fetch oxish
+xsh tests/integration/workstation_tools.xsh -- \
+  target/laputa-installer-x86_64-qemu/laputa-target.img
+```
+
+- **`cargo`, `rustc` and `rustdoc`** are links in `/usr/bin` to `/usr/lib/rust-nightly/bin`,
+  so every login finds them. The desktop session's `PATH` still finds the versioned
+  directory first.
+- **A tmux session** keeps running after its only client detaches and the program that
+  started it ends, and another client can attach.
+- **`gh`** reads public data without a token. The image holds none, and there is no login
+  step. `gh api` shows the control characters in a JSON reply as text such as `^[`, and
+  refuses to print a raw file that contains them on a terminal. It passes a raw file
+  through unchanged when its output is a pipe or `--allow-escape-sequences` is given.
+  `gh repo view` and `gh pr list` use GitHub's GraphQL API, which needs a token.
+- **There is no `ssh`.** The drill clones and pushes with the packaged `oxish` client, which
+  it brings itself. What keeps that client out of the profile is
+  [LAP-160](../TODO.md#lap-160--p2--the-workstation-has-no-ssh-command).
+
+These packages, with `libevent` and `utf8proc` for tmux, make the image 175,112,192 bytes
+larger (3,803,185,152 instead of 3,628,072,960). `fastermod` alone installs 107 MB.
 
 ### Set up usr on an installed system
 
