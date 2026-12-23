@@ -51,6 +51,7 @@ tone.stop(audio.currentTime + 1);
 
 ## A window as Tinyland reports it.
 export type Window = {
+  app_id: Str,
   id: Int,
   title: Str,
   workspace: Int,
@@ -103,8 +104,8 @@ export proc session() -> Result[Session, Error] {
   {home: account.home, runtime, socket: fp"{runtime}/tinyland-wayland-0.sock"}
 }
 
-# One request on its own connection. The answer is one line.
-proc request(socket: Path, body: Record) -> Result[Any, Error] {
+## One request on its own connection. The answer is one line.
+export proc request(socket: Path, body: Record) -> Result[Any, Error] {
   let fd = unix.connect_stream(socket, timeout: 5s)?
   defer unix.close_fd(fd)
   let line = bytes.from_text(f"{json.encode(body)?}\n")

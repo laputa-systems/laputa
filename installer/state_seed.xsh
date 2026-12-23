@@ -1,9 +1,10 @@
 ##! Seed the state trees of an installed disk from the generation it installs.
+use desktop_account
 use system.first_boot
 use system.installed_state
 
-## Fill the empty STATE filesystem from the root filesystem at ROOT, and apply DOCUMENT, a first-boot document, unless it is null. The format file appears last, so interrupted seeding is never mistaken for usable state.
-export proc seed_state(root: Path, state: Path, document: Str?) [fs, error] -> Result[Unit, Error] {
+## Fill the empty STATE filesystem from the root filesystem at ROOT, and apply DOCUMENT, a first-boot document, and PASSWORD, the hash of the desktop user's password, unless they are null. The format file appears last, so interrupted seeding is never mistaken for usable state.
+export proc seed_state(root: Path, state: Path, document: Str?, password: Str? = null) [fs, error] -> Result[Unit, Error] {
   let seed = fp"{state}/seed"
   seed.mkdir()
   for name in installed_state.installed_state_trees {
@@ -22,6 +23,8 @@ export proc seed_state(root: Path, state: Path, document: Str?) [fs, error] -> R
       fs.set_owner(fp"{seed}/{owner.path}", uid: owner.uid, gid: owner.gid)
     }
   }
+
+  if let hash = password { desktop_account.set_password(seed, hash) }
 
   for name in installed_state.installed_state_trees {
     fp"{seed}/{name}".rename(to: fp"{state}/{name}")

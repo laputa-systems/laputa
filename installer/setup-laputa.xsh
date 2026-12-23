@@ -1,4 +1,5 @@
 ##! Laputa target installer: partition a disk and deploy the profile's composed generation image to its root partition.
+use desktop_account
 use disk_layout
 use disk_selection
 use installer.rootfs_size
@@ -16,6 +17,9 @@ use system.installed_state
 error InstallerError = Failed(kind: Str, message: Str)
 
 type DiskParts = {esp: Path, swap: Path, root: Path, state: Path, layout: disk_layout.Layout, identities: disk_layout.LayoutIdentities}
+
+# What the installed system's state gets besides the generation's own files: a first-boot document and the hash of the desktop user's password.
+type Answers = {document: Str?, password: Str?}
 
 const ROOT_PARTUUID_SOURCE = "/proc/sys/kernel/random/uuid"
 const PAYLOAD_DIR = "/usr/share/laputa-installer"
@@ -272,7 +276,7 @@ proc retain_generation(state: Path, parts: DiskParts, manifest: payload.PayloadM
 }
 
 # Format the state partition as XFS, short of its end by the space a later LUKS2 conversion needs, and seed it from the installed root.
-proc write_state(parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, document: Str?, generation: activation.GenerationReceipt?) {
+proc write_state(parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, answers: Answers, generation: activation.GenerationReceipt?) {
   let size = disk_layout.extent_bytes(parts.layout.state) - installed_state.state_reserved_tail_bytes
   let formatted = process.run(process.command_argv(
     p"/usr/bin/mkfs.xfs",
@@ -294,11 +298,11 @@ proc write_state(parts: DiskParts, manifest: payload.PayloadManifest, medium: Pa
   if generation != null {
     retain_generation(state, parts, manifest, medium, generation)
   }
-  state_seed.seed_state(root, state, document)
+  state_seed.seed_state(root, state, answers.document, answers.password)
 }
 
 # Put the generation on the freshly partitioned disk: the image, the ESP, the grown filesystem, its receipt, and the state seeded from it. The ESP format runs beside the image write.
-proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, document: Str?) {
+proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, answers: Answers) {
   let partition_started = time.monotonic()?
   wait_for(parts.esp)
   wait_for(parts.swap)
@@ -344,7 +348,7 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
   phase.phase_emit(.Receipt, .Passed, elapsed_ms(receipt_started)?, {bytes: 0, sha256: receipt, expected: manifest.receipt_sha256})
 
   let state_started = time.monotonic()?
-  write_state(parts, manifest, medium, document, generation)
+  write_state(parts, manifest, medium, answers, generation)
   phase.phase_emit(.State, .Passed, elapsed_ms(state_started)?, {bytes: disk_layout.extent_bytes(parts.layout.state), sha256: "", expected: ""})
 }
 
@@ -364,7 +368,7 @@ proc discard_partition_table(disk: Path) {
 }
 
 # Partition the disk, deploy the generation, and wait for the medium hash that ran beside it. Once the partition table is written, any failure invalidates it. The medium hash child is always waited for, so no child outlives a failure.
-proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest, medium: Path, document: Str?) {
+proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest, medium: Path, answers: Answers) {
   let started = time.monotonic()?
   let parts = wipe_and_partition(disk, ci, manifest.image_bytes)?
   let medium_hash = spawn process.command_argv(
@@ -373,7 +377,7 @@ proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest,
     p"/",
   )?
 
-  let written = try { write_generation(disk, parts, manifest, medium, document)? }
+  let written = try { write_generation(disk, parts, manifest, medium, answers)? }
   let medium_status = wait medium_hash?
 
   match written {
@@ -402,14 +406,31 @@ proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest,
   phase.phase_emit(.Complete, .Passed, elapsed_ms(started)?, {bytes: manifest.image_bytes, sha256: manifest.image_sha256, expected: manifest.image_sha256})
 }
 
-proc install_to_disk(disk: Path, ci: Bool, document: Str?) {
+# The password hash for the desktop user, or null for a system without a desktop. An unattended install asks nothing and leaves the desktop without a password.
+proc desktop_password(medium: Path, auto: Bool) -> Result[Str?, Error] {
+  let mount_point = p"/mnt/medium"
+  mount_point.mkdir()
+  linux.mount(medium.bytes(), mount_point, fstype: "ext4", options: ["ro"])
+  let desktop = desktop_account.has_desktop(mount_point)
+  linux.umount(mount_point)
+  return Ok(null) unless desktop?
+  if auto {
+    phase.phase_write_line("The desktop gets no password, so it can't be locked. Set one with: doas passwd laputa")
+    return Ok(null)
+  }
+
+  Ok(desktop_account.ask_password()?)
+}
+
+proc install_to_disk(disk: Path, ci: Bool, auto: Bool, document: Str?) {
   require_file(p"/usr/bin/mkfs.vfat")
   require_file(p"/usr/bin/resize2fs")
   require_file(p"/usr/bin/mkfs.xfs")
   let manifest = payload.payload_read(fp"{PAYLOAD_DIR}/payload.json")?
   let medium = disk_selection.partition_device(p"/sys/block", payload.payload_image_partuuid())?
+  let answers = Answers(document:, password: desktop_password(medium, auto)?)
   phase.phase_write_line(f"Installing Laputa {manifest.profile} to {disk}")
-  install_generation(disk, ci, manifest, medium, document)
+  install_generation(disk, ci, manifest, medium, answers)
   phase.phase_write_line("Laputa install complete. Remove installer media before booting the target disk.")
 }
 
@@ -483,7 +504,7 @@ proc run_installer(argv: List[Str]) {
 
   let requested = if disk_text == "" { null } else { fp"{disk_text}".resolve()? }
   let disk = target_disk(disks, requested, auto, erase)?
-  install_to_disk(disk, ci, document)
+  install_to_disk(disk, ci, auto, document)
 }
 
 ## The installer entry point.

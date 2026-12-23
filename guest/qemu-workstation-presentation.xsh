@@ -5,6 +5,7 @@
 ##! Every scenario runs twice: single inputs on a still desktop give the time from an input to the first frame after it,
 ##! and a steady stream of inputs gives the times between frames and the CPU time spent.
 ##! One LAPUTA_PRESENTATION line for each scenario carries the raw samples; the host does the arithmetic.
+use qemu-workstation-input as input
 use qemu-workstation-proof as desk
 
 const DESKTOP_LOG = p"/var/log/tinyland/current"
@@ -16,8 +17,6 @@ const QUIET_MS = 40
 const REFRESH_MS = 13.333
 const STEADY_MS = 5000
 
-const EV_SYN = 0
-const EV_KEY = 1
 const EV_REL = 2
 const EV_ABS = 3
 const REL_X = 0
@@ -48,8 +47,6 @@ document.title = 'laputa-scroll';
 </script>
 """
 
-type Event = {kind: Int, code: Int, value: Int}
-
 type Devices = {keyboard: Int, mouse: Int, tablet: Int}
 
 type Opened = {terminal: Int, browser: Int}
@@ -77,36 +74,6 @@ type Samples = {
 
 pure ms_of(ns: Int) -> Float {
   (ns / 1000).float() / 1000.0
-}
-
-# A struct input_event, whose time the kernel fills in.
-pure packed(events: List[Event]) -> Result[Bytes, Error] {
-  let parts: List[Bytes] = collect {
-    for event in [@events, {kind: EV_SYN, code: 0, value: 0}] {
-      yield bytes.pack_le(0, 8)?
-      yield bytes.pack_le(0, 8)?
-      yield bytes.pack_le(event.kind, 2)?
-      yield bytes.pack_le(event.code, 2)?
-      yield bytes.pack_le(if event.value < 0 { event.value + 4294967296 } else { event.value }, 4)?
-    }
-  }
-  bytes.concat(parts)
-}
-
-proc send(fd: Int, events: List[Event]) {
-  let data = packed(events)?
-  guard unix.write_fd(fd, data)? == data.len() else { fail "an input device took part of an event" }
-}
-
-proc open_device(name: Str) -> Result[Int, Error] {
-  for entry in fs.children(p"/sys/class/input")? {
-    let title = fp"{entry.path}/device/name"
-    if entry.name.starts_with("event") and title.exists() and title.read_text()?.trim() == name {
-      return unix.open_fd(fp"/dev/input/{entry.name}", write: true)
-    }
-  }
-
-  fail f"the guest has no input device named {name}"
 }
 
 proc frame_times(after_ms: Int) -> Result[List[Int], Error] {
@@ -155,10 +122,6 @@ proc settle(compositor: Int, uid: Int) {
   fail "the desktop did not come to rest"
 }
 
-pure tap(code: Int, down: Bool) -> Event {
-  {kind: EV_KEY, code, value: if down { 1 } else { 0 }}
-}
-
 pure label(action: Action) -> Str {
   match action {
     Typing => "typing"
@@ -170,19 +133,19 @@ pure label(action: Action) -> Str {
 }
 
 # The N-th input of each scenario. The first write is the input; the rest let go of what it pressed.
-pure input_of(action: Action, index: Int, steady: Bool) -> List[List[Event]] {
+pure input_of(action: Action, index: Int, steady: Bool) -> List[List[input.Event]] {
   let period = if steady { 200 } else { 10 }
   let forward = index % period < period / 2
   match action {
     Typing => {
       let key = KEY_A + index % 9
-      [[tap(key, true)], [tap(key, false)]]
+      [[input.tap(key, true)], [input.tap(key, false)]]
     }
     Scrolling => [[{kind: EV_REL, code: REL_WHEEL, value: if forward { -1 } else { 1 }}]]
     Moving | Resizing => [[{kind: EV_REL, code: REL_X, value: if steady { if forward { 2 } else { -2 } } else if forward { 12 } else { -12 }}]]
     SwitchingWorkspaces => {
       let key = if index % 2 == 0 { KEY_2 } else { KEY_1 }
-      [[tap(key, true)], [tap(key, false)]]
+      [[input.tap(key, true)], [input.tap(key, false)]]
     }
   }
 }
@@ -199,7 +162,7 @@ proc measure(scenario: Scenario, compositor: Int, uid: Int) {
     let due = time.boottime()? + scenario.gap_ms * 1000000
     let writes = input_of(scenario.action, index, false)
     inputs += [ms_of(time.boottime()?)]
-    for events in writes { send(scenario.fd, events) }
+    for events in writes { input.send(scenario.fd, events) }
     pause_until(due)
   }
   let single_frames = frame_times(started - QUIET_MS)?
@@ -209,7 +172,7 @@ proc measure(scenario: Scenario, compositor: Int, uid: Int) {
   let opened = time.boottime()?
   let count = STEADY_MS / scenario.steady_ms
   for index in range(count) {
-    for events in input_of(scenario.action, index, true) { send(scenario.fd, events) }
+    for events in input_of(scenario.action, index, true) { input.send(scenario.fd, events) }
     pause_until(opened + (index + 1) * scenario.steady_ms * 1000000)
   }
   let closed = time.boottime()?
@@ -234,7 +197,7 @@ proc measure(scenario: Scenario, compositor: Int, uid: Int) {
 
 # Put the pointer on a point of the output.
 proc point_at(devices: Devices, output: desk.Output, x: Int, y: Int) {
-  send(devices.tablet, [{kind: EV_ABS, code: ABS_X, value: x * ABS_MAX / output.width}, {kind: EV_ABS, code: ABS_Y, value: y * ABS_MAX / output.height}])
+  input.send(devices.tablet, [{kind: EV_ABS, code: ABS_X, value: x * ABS_MAX / output.width}, {kind: EV_ABS, code: ABS_Y, value: y * ABS_MAX / output.height}])
   time.sleep(300ms)
 }
 
@@ -244,12 +207,12 @@ proc measure_drag(devices: Devices, socket: Path, terminal: Int, button: Int, sc
   let now = desk.desktop(socket)?
   let window = desk.window_of(now, terminal)?
   point_at(devices, now.output, window.x + window.width / 2, window.y + window.height * 3 / 4)
-  send(devices.keyboard, [tap(KEY_LEFTMETA, true)])
-  send(devices.mouse, [tap(button, true)])
+  input.send(devices.keyboard, [input.tap(KEY_LEFTMETA, true)])
+  input.send(devices.mouse, [input.tap(button, true)])
   time.sleep(1500ms)
   measure(scenario, compositor, uid)
-  send(devices.mouse, [tap(button, false)])
-  send(devices.keyboard, [tap(KEY_LEFTMETA, false)])
+  input.send(devices.mouse, [input.tap(button, false)])
+  input.send(devices.keyboard, [input.tap(KEY_LEFTMETA, false)])
   let moved = desk.window_of(desk.desktop(socket)?, terminal)?
   guard moved.floating else { fail f"{label(scenario.action)} did not take the window out of the tiles" }
   desk.act(socket, ["toggle-floating"])
@@ -287,7 +250,7 @@ proc present() {
   let compositor = desk.compositor()?
   let socket = session.socket
   let windows = open_windows(session)?
-  let devices = {keyboard: open_device("QEMU Virtio Keyboard")?, mouse: open_device("QEMU Virtio Mouse")?, tablet: open_device("QEMU Virtio Tablet")?}
+  let devices = {keyboard: input.open_device("QEMU Virtio Keyboard")?, mouse: input.open_device("QEMU Virtio Mouse")?, tablet: input.open_device("QEMU Virtio Tablet")?}
   settle(compositor, uid)
 
   let still = now_ms()?
@@ -311,10 +274,10 @@ proc present() {
 
   desk.act(socket, ["focus", "window", f"{windows.terminal}"])
   desk.act(socket, ["move-to-workspace", "2"])
-  send(devices.keyboard, [tap(KEY_LEFTMETA, true)])
+  input.send(devices.keyboard, [input.tap(KEY_LEFTMETA, true)])
   time.sleep(1500ms)
   measure({action: .SwitchingWorkspaces, fd: devices.keyboard, singles: 60, gap_ms: 300, steady_ms: 100}, compositor, uid)
-  send(devices.keyboard, [tap(KEY_LEFTMETA, false)])
+  input.send(devices.keyboard, [input.tap(KEY_LEFTMETA, false)])
   guard desk.compositor()? == compositor else { fail "the compositor was restarted" }
 }
 

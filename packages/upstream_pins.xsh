@@ -31,7 +31,7 @@ export let linux_kernel_source = {
 }
 
 ## The shared compositor, daemon, and protocol workspace commit.
-export const tinyland_revision = "4b5dc25a539b6624c5368f1d9c80b53de6aa9397"
+export const tinyland_revision = "188bd3688ba7386a3b0a0b18e8868658ec1927c3"
 
 ## Checksum-pinned workspace and dependency sources shared by its packages.
 export let tinyland_workspace_sources = [
@@ -39,7 +39,7 @@ export let tinyland_workspace_sources = [
     source: fp"https://github.com/laputa-systems/tinyland/archive/{tinyland_revision}.tar.gz",
     kind: "auto",
     architectures: ["all"],
-    checksums: [{arch: "all", sha256: "2d76a7f130164874014dcdc6a9442535fd000274bfb490a7a0faad0175ffff3b"}],
+    checksums: [{arch: "all", sha256: "f553d7e47dd0dda8b2a41564980d44bd41ffdb5ebcefddecc634739bbe828e30"}],
   },
   {
     source: fp"https://raw.githubusercontent.com/laputa-systems/tinyland/{tinyland_revision}/Cargo.lock => vendor",

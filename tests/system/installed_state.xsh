@@ -1,4 +1,5 @@
 ##! Finding and checking the state partition of an installed disk, and seeding it.
+use installer.desktop_account
 use installer.state_seed
 use system.installed_state
 
@@ -104,6 +105,34 @@ proc fixture_generation(root: Path) {
   fp"{root}/etc/group".write("root:x:0:\nxinit-admin:x:990:\n")
   fp"{root}/etc/link".symlink(to: p"hostname")
   fp"{root}/var/lib/xsh-pm/packages/musl/metadata.json".write("{}")
+}
+
+test test_a_password_from_the_installer_reaches_the_seeded_desktop_and_locks_its_start [fs, process, error] { |ctx|
+  let work = test.temp_dir(ctx, name: "seed-password")?
+  let root = fp"{work}/root"
+  let state = fp"{work}/state"
+  state.mkdir()
+  fixture_generation(root)
+  assert ! desktop_account.has_desktop(root)?
+  fp"{root}/etc/tinyland".mkdir()
+  fp"{root}/etc/tinyland/desktop.conf".write("# lock-after 600\n")
+  assert desktop_account.has_desktop(root)?
+  let shadow = "root:!:1::::::\nlaputa:*:1:0:99999:7:::\nlaputa2:*:1::::::\n"
+  fp"{root}/etc/shadow".write(shadow)
+  let hash = applet.hash_password("aB3", "sha512")?
+  state_seed.seed_state(root, state, null, hash)
+
+  assert fp"{state}/etc/shadow".read_text()? == f"root:!:1::::::\nlaputa:{hash}:1:0:99999:7:::\nlaputa2:*:1::::::\n"
+  assert fp"{state}/etc/shadow".metadata()?.mode % 512 == 0o600
+  assert applet.verify_password("aB3", hash) and ! applet.verify_password("", hash)
+  assert fp"{state}/etc/tinyland/desktop.conf".read_text()? == "# lock-after 600\nlock-at-start yes\n"
+  assert fp"{root}/etc/shadow".read_text()? == shadow, "the installed generation itself stays as it was"
+
+  fp"{root}/etc/shadow".write("root:!:1::::::\n")
+  let nobody = fp"{work}/nobody"
+  nobody.mkdir()
+  assert state_seed.seed_state(root, nobody, null, hash) is Err(_)
+  assert installed_state.check_state_trees(nobody) is Err(_), "a disk without the user is not seeded"
 }
 
 test test_seeded_state_is_the_generation_without_its_package_records [fs, error] { |ctx|
