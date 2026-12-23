@@ -1,4 +1,4 @@
-##! Prove the Workstation session in a guest: what a person copies, captures and locks.
+##! Prove the Workstation session in a guest: what a person copies, captures, starts and locks.
 ##!   xsh tests/integration/workstation_session.xsh -- [--minutes 15]
 ##! It boots the published qemu-workstation image afresh and discards what the guest writes.
 ##! The guest asks for the captures that show what its display holds; this side takes and checks them.
@@ -10,11 +10,12 @@ use vmlib.vm
 
 const CAPTURE = "LAPUTA_PROOF_SCREENSHOT "
 const PICTURE = "LAPUTA_SESSION_PICTURE "
-# The colors 1a1c20, 81a1c1 and bf616a of Tinyland's lock, and 33cc66 of the page that is open behind it, as numbers.
+# The colors 1a1c20, 81a1c1 and bf616a of Tinyland's lock, the first of which is also behind the launcher's text, and 33cc66 of the page that is open behind it, as numbers.
 const CURTAIN = 1711136
 const TYPING = 8495553
 const REFUSED = 12542314
 const PAGE = 3394662
+const LAUNCHER_PIXELS = 520 * 328
 
 type Shown = {total: Int, page: Int, curtain: Int, typing: Int, refused: Int}
 
@@ -71,6 +72,7 @@ proc check(outputs: build.ProfileOutputs, name: Str, digests: List[List[Str]]) -
   let only_lock = seen.curtain + seen.typing + seen.refused == seen.total and seen.curtain * 10 > seen.total * 9
   let ok = match name {
     "switched-away" => seen.page == 0
+    "launcher" => seen.curtain * 2 > LAUNCHER_PIXELS and seen.curtain < LAUNCHER_PIXELS
     "locked-refused" => only_lock and seen.refused > 0 and seen.typing == 0
     else => only_lock and seen.typing + seen.refused > 0
   }
@@ -110,5 +112,5 @@ cli main(minutes = 15, guest = false) [fs, process, net, env, time, io, error] {
   }
   var ok = ended?.ok ?? false
   for name in taken { ok = check(outputs, name, console_words(console, PICTURE))? and ok }
-  guard ok and taken.len() == 10 else { fail f"the session proof failed with {taken.len()} captures; inspect {outputs.console_log}" }
+  guard ok and taken.len() == 11 else { fail f"the session proof failed with {taken.len()} captures; inspect {outputs.console_log}" }
 }

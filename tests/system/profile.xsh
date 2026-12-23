@@ -104,7 +104,7 @@ test test_workstation_profile_composes_the_desktop_and_the_developer_closure [fs
   for name in composed {
     assert [root for root in value.package_roots if root == name].len() == 1, name
   }
-  assert ([name for name in value.package_roots if name not in composed] |> sort) == ["e", "fastermod", "fz", "gh", "tmux"]
+  assert ([name for name in value.package_roots if name not in composed] |> sort) == ["e", "fastermod", "fz", "gh", "tinyland-launcher", "tmux"]
   for name in ["dbus", "pulseaudio", "pipewire", "xwayland", "gtk", "pango", "systemd"] {
     assert name in value.forbidden_packages, name
   }
