@@ -942,6 +942,33 @@ with the case's `syslog-client` C program and one kernel-ring record, and compar
 records it writes apart from times, sequence numbers and process ids.
 The `NET_` transcripts of the two kernels must match. A mode takes 40 to 80 s per backend.
 
+Run the login server cohort with
+`.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- ssh-login --backend both [--case NAME]`.
+The bundle must hold the `oxish` and `oxish-client` packages. The `guest/asterinas/ssh-login`
+case starts the packaged `oxish-server --mode login` as root and connects to it with the
+packaged `ssh` over loopback TCP. `login` requires that the server refuses an accounts file others can
+write and an accounts file that names root; that an unknown key and a `root` login are refused;
+that a command runs with the `laputa` account's exact uid, gid and supplementary groups and cannot
+regain root or read the host key; that an exit status and a fatal signal reach the client; and
+that a terminal session gets its own `/dev/pts` device as controlling terminal, the client's
+window size, a later window change and the login shell's exit status. The two `SSH_` transcripts
+must match. The other modes are negative controls that must fail on their own check on both
+backends: `root-allowed` starts the server with `--allow-root-login`, `groups-dropped` gives it a
+group file without `tty`, and `window-frozen` never resizes the terminal.
+
+`login` fails on the pinned kernel `2c23992d3` at `pty-window-change`, after the ten checks before it pass,
+so `all` fails with it on Asterinas. It needs two kernel fixes, both in the fork by
+`20f901216`, and passes on the pinned kernel with only those two applied:
+
+- `TIOCSWINSZ` stores the new size without sending `SIGWINCH` to the foreground process group, so
+  `ssh` never reports a resize. Fixed by `7fcd207a1`.
+- A process whose last thread to exit is not its leader deadlocks while its children are
+  reparented, and later exits and waits block behind it. With only the first fix, the guest sometimes
+  hangs after `SSH_DONE` and the case times out. Fixed by `20f901216`.
+
+Until the pin includes both, `window-frozen` on Asterinas does not tell a terminal that was never
+resized from the first defect.
+
 Run the ext2 storage cohort with
 `.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- storage --backend both [--case dirty|full|unclean|corrupt]`.
 It creates disposable 4096-byte-block ext2 images and runs the
@@ -981,10 +1008,10 @@ missing add event on both backends. `clock-abi` runs the `time/clock_adjust` wit
 `behind`, `ahead`, `frequency`, `pause` and `jump` (the last two on a TAP-backed network
 with an outside peer). `recovery` repeats the boot proof and the DHCP `restart` and
 `carrier` modes `LAPUTA_RECOVERY_REPEATS` times (3 by default; set 10 when a change touches boot, DHCP or the recovery path). `all` runs `baseline`,
-`device`, `clock-abi`, `clock`, `network-state`, `network`, `storage` and `recovery` serially and
-exits nonzero if any cohort failed. The wrapper exports `ASTERINAS_EXTRA_PACKAGES=ntpd-rs`
-unless the caller sets it, because the clock cases need the daemon in the generation and a
-bundle built without it would replace the current one. A cohort names each case it passes
+`device`, `clock-abi`, `clock`, `network-state`, `network`, `ssh-login`, `storage` and `recovery` serially and
+exits nonzero if any cohort failed. The wrapper exports `ASTERINAS_EXTRA_PACKAGES="ntpd-rs oxish oxish-client"`
+unless the caller sets it, because the clock and login server cases need those packages in the
+generation and a bundle built without them would replace the current one. A cohort names each case it passes
 and fails when it ran none.
 
 Account for the cost of the paired boot and numeric guests with

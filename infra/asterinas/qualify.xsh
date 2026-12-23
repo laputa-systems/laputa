@@ -76,7 +76,7 @@ proc run_cohort(repo_root: Path, host_xsh: Str, cohort: Str, backend: Str, case_
     }
     exit 0
   }
-  if cohort == "clock-abi" or cohort == "clock" or cohort == "network-state" or cohort == "network" or cohort == "storage" {
+  if cohort == "clock-abi" or cohort == "clock" or cohort == "network-state" or cohort == "network" or cohort == "ssh-login" or cohort == "storage" {
     let status = cancellable.run_container("", [host_xsh, cohort_runner, "--", cohort, backend, case_name])?
     exit status
   }
@@ -103,7 +103,7 @@ proc run_cohort(repo_root: Path, host_xsh: Str, cohort: Str, backend: Str, case_
     let repeats = repeats_text.parse_int() ?? 0
     let failures: List[Str] = collect {
       if cohort == "all" {
-        for step in ["baseline", "device", "clock-abi", "clock", "network-state", "network", "storage"] {
+        for step in ["baseline", "device", "clock-abi", "clock", "network-state", "network", "ssh-login", "storage"] {
           let status = cancellable.run_container("", [host_xsh, self_xsh, "--", step, "--backend", backend])?
           yield step when status != 0
         }
@@ -243,7 +243,7 @@ proc main() [fs, process, env, io, time, error] {
   let argv = args
   let cohort = if argv.is_empty() { "" } else { argv[0] }
   if cohort not in [
-    "baseline", "device", "clock-abi", "clock", "network-state", "network", "storage",
+    "baseline", "device", "clock-abi", "clock", "network-state", "network", "ssh-login", "storage",
     "recovery", "resources", "published-inputs", "all",
   ] {
     refuse("qualification: unsupported cohort", 2)
@@ -274,7 +274,7 @@ proc main() [fs, process, env, io, time, error] {
     refuse("qualification: select --backend linux, asterinas, or both", 2)
   }
   let extra = e"ASTERINAS_EXTRA_PACKAGES" ?? { |_|
-    "ntpd-rs"
+    "ntpd-rs oxish oxish-client"
   }
   env ({ASTERINAS_EXTRA_PACKAGES: extra}) {
     run_cohort(repo_root, host_xsh, cohort, backend, case_name)
