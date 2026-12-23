@@ -1,6 +1,6 @@
-##! The host tools are one published XSH release: infra/asterinas/inputs.lock names the commit, ci/xsh-release.sums holds the release's SHA256SUMS, and ci/xsh-release refuses what does not match. The vm module is a pinned Buildlib archive: ci/vm-module.lock names it, and ci/xsh-release installs only a vm.xsh that matches.
+##! The host tools are one published XSH release: infra/asterinas/inputs.lock names the commit, ci/xsh-release.sums holds the release's SHA256SUMS, and ci/xsh-release refuses what does not match. The Buildlib modules come from one pinned archive: ci/vm-module.lock names it, and ci/xsh-release installs vm.xsh and c_build.xsh only when both match.
 
-const fixture_module = "export const fixture = 1\n"
+const fixture_modules: Map[Str] = {"vm.xsh": "export const fixture = 1\n", "c_build.xsh": "export const fixture = 2\n"}
 
 proc pinned_commit() -> Result[Str, Error] {
   let pins = p"infra/asterinas/inputs.lock".read_lines()? |> where .starts_with("XSH_COMMIT=")
@@ -47,15 +47,18 @@ test test_a_download_that_differs_from_the_sums_installs_nothing [fs, process, e
   }
 }
 
-test test_the_vm_lock_pins_an_https_archive_and_vm_xsh [fs, error] {
+test test_the_vm_lock_pins_an_https_archive_and_both_modules [fs, error] {
   let rows = p"ci/vm-module.lock".read_lines()? |> where . != ""
   let archives = rows |> where .starts_with("archive ") |> collect
-  let modules = rows |> where .starts_with("module vm.xsh ") |> collect
-  assert archives.len() == 1 and modules.len() == 1, "ci/vm-module.lock needs one archive row and one vm.xsh row"
+  let modules = rows |> where .starts_with("module ") |> collect
+  let names = [row.words()[1] for row in modules] |> sort
+  assert archives.len() == 1 and names == ["c_build.xsh", "vm.xsh"], "ci/vm-module.lock needs one archive row, one c_build.xsh row and one vm.xsh row"
   let archive = archives[0].words()
   assert archive.len() == 4 and archive[1].starts_with("https://"), archives[0]
   assert archive[2] as Int > 0, archives[0]
-  assert archive[3].byte_len() == 64 and modules[0].words()[2].byte_len() == 64, "not a SHA-256"
+  for digest in [archive[3], modules[0].words()[2], modules[1].words()[2]] {
+    assert digest.byte_len() == 64, f"not a SHA-256: {digest}"
+  }
 }
 
 type Release = {root: Path, archive: Path}
@@ -70,13 +73,17 @@ proc release_tree(ctx: TestContext, name: Str, pin: Str) -> Result[Release, Erro
   {root, archive: p"tests/system/fixtures/vm-module/buildlib-xsh.zip"}
 }
 
-pure vm_pin(size: Int, archive: Str, module: Str) -> Str {
-  f"archive https://example.invalid/buildlib-xsh.zip {size} {archive}\nmodule vm.xsh {module}\n"
+pure vm_pin(size: Int, archive: Str, vm: Str, c_build: Str) -> Str {
+  f"archive https://example.invalid/buildlib-xsh.zip {size} {archive}\nmodule c_build.xsh {c_build}\nmodule vm.xsh {vm}\n"
+}
+
+proc fixture_digest(name: Str) -> Result[Str, Error] {
+  bytes.from_text(fixture_modules.get(name)?).sha256().hex()
 }
 
 proc matching_pin(archive: Path) -> Result[Str, Error] {
   let bytes_of_archive = archive.read_bytes()?
-  vm_pin(bytes_of_archive.len(), bytes_of_archive.sha256().hex(), bytes.from_text(fixture_module).sha256().hex())
+  vm_pin(bytes_of_archive.len(), bytes_of_archive.sha256().hex(), fixture_digest("vm.xsh")?, fixture_digest("c_build.xsh")?)
 }
 
 # Run `sh ci/xsh-release vmlib [ZIP]` in the tree, with a curl that cannot be reached and no unzip.
@@ -102,30 +109,41 @@ proc install_vm(tree: Release, zip: Path?) -> Result[Str, Error] {
 }
 
 proc assert_vm_installed(tree: Release, installed: Bool) {
-  let module = fp"{tree.root}/vmlib/vm.xsh"
-  assert module.exists()? == installed, f"vmlib/vm.xsh installed is not {installed}"
-  if installed { assert module.read_text()? == fixture_module }
+  for {key: name, value: text} in fixture_modules {
+    let module = fp"{tree.root}/vmlib/{name}"
+    assert module.exists()? == installed, f"vmlib/{name} installed is not {installed}"
+    if installed { assert module.read_text()? == text }
+  }
   assert fp"{tree.root}/vmlib".glob(".stage*")?.is_empty(), "a staging directory remains in vmlib"
 }
 
-test test_a_matching_archive_installs_vm_xsh_and_a_current_install_needs_no_download [fs, process, error] { |ctx|
+test test_a_matching_archive_installs_both_modules_and_a_current_install_needs_no_download [fs, process, error] { |ctx|
   let archive = p"tests/system/fixtures/vm-module/buildlib-xsh.zip"
   let tree = release_tree(ctx, "vmlib-match", matching_pin(archive)?)?
   assert install_vm(tree, archive)? == ""
   assert_vm_installed(tree, true)
-  assert install_vm(tree, null)? == "", "a current vm.xsh was fetched again"
+  assert install_vm(tree, null)? == "", "current modules were fetched again"
+
+  for name in ["vm.xsh", "c_build.xsh"] {
+    fp"{tree.root}/vmlib/{name}".write("export const fixture = 0\n")
+    assert "curl was run" in install_vm(tree, null)?, f"a changed {name} counted as current"
+    assert install_vm(tree, archive)? == ""
+    assert_vm_installed(tree, true)
+  }
 }
 
 test test_an_archive_that_differs_from_the_pin_installs_nothing [fs, process, error] { |ctx|
   let archive = p"tests/system/fixtures/vm-module/buildlib-xsh.zip"
   let size = archive.read_bytes()?.len()
   let digest = archive.read_bytes()?.sha256().hex()
-  let module = bytes.from_text(fixture_module).sha256().hex()
+  let vm = fixture_digest("vm.xsh")?
+  let c_build = fixture_digest("c_build.xsh")?
   let wrong = "0".repeat(64)?
   for case in [
-    {name: "size", pin: vm_pin(size + 1, digest, module), message: "bytes"},
-    {name: "archive", pin: vm_pin(size, wrong, module), message: "has SHA-256"},
-    {name: "module", pin: vm_pin(size, digest, wrong), message: "vm.xsh has SHA-256"},
+    {name: "size", pin: vm_pin(size + 1, digest, vm, c_build), message: "bytes"},
+    {name: "archive", pin: vm_pin(size, wrong, vm, c_build), message: "has SHA-256"},
+    {name: "vm", pin: vm_pin(size, digest, wrong, c_build), message: "vm.xsh has SHA-256"},
+    {name: "c-build", pin: vm_pin(size, digest, vm, wrong), message: "c_build.xsh has SHA-256"},
   ] {
     let tree = release_tree(ctx, f"vmlib-{case.name}", case.pin)?
     let failure = install_vm(tree, archive)?

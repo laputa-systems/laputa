@@ -15,14 +15,15 @@ For fleet-owned work, read the [Fleet Creed](https://github.com/laputa-systems/s
 The [roadmap](docs/roadmap.md) holds all current and future work; its Status is
 the resume point. Read it before planning feature or architecture work.
 [TODO](TODO.md) owns bounded
-follow-ups. Roadmap items are not blanket implementation authority. Real-hardware
-enablement is out of scope, including hardware-related TODO entries.
+follow-ups. Roadmap items are not blanket implementation authority. Do not
+install on real hardware before the Workstation install gate in the roadmap passes;
+preparing drivers, firmware and VM stand-ins is in scope.
 
 ## Commands
 
 The root `Makefile` is the entry point; `ARCH` defaults to the host.
 
-- Bootstrap: `make host-xsh` (Linux; it also installs `vmlib/vm.xsh`, Buildlib's QEMU supervision module), `make fetch`, `make seed`.
+- Bootstrap: `make host-xsh` (Linux; it also installs Buildlib's QEMU supervision and C build modules into `vmlib/`), `make fetch`, `make seed`.
 - Packages: `make plan`, `make build [PKGS=… | STOP=pre-cmake]`.
 - Mirror and roots: `make mirror`, `make publish`, `make root PKGS="…"`.
 - Check: `make check`; focused tests: `$XSHT test tests/pm/pm_plan.xsh`.

@@ -204,6 +204,9 @@ export pure audio_wav_path(outputs: build.ProfileOutputs) -> Path {
   fp"{outputs.root}/audio.wav"
 }
 
+## Where a maintained guest keeps its state: the profile's own state disk, or the state partition of the installed disk it boots.
+export enum QemuState { ProfileStateDisk, InstalledState }
+
 ## Construct an exact QEMU argv without a shell command boundary.
 export pure qemu_command_argv(
   value: vm.QemuConfig,
@@ -213,6 +216,7 @@ export pure qemu_command_argv(
   kernel_boot: QemuKernelBoot = DirectKernel,
   storage: QemuDiskStorage = SnapshotRaw,
   extra_disk: QemuExtraDisk = NoExtraDisk,
+  state: QemuState = ProfileStateDisk,
 ) -> List[Str] {
   let target = value.target
   let display: List[Str] = match profile.qemu_gpu {
@@ -237,7 +241,7 @@ export pure qemu_command_argv(
     NoExtraDisk => []
     ExtraDisk(id, backing) => ["-drive", f"if=none,id={id},format=qcow2,file={backing}", "-device", f"{target.block_device},drive={id}"]
   }
-  let state_drive = if profile.development { [] } else {
+  let state_drive = if profile.development or state == .InstalledState { [] } else {
     ["-drive", f"if=none,id=state,format=raw,file={outputs.root}/state.ext4", "-device", f"{target.block_device},drive=state"]
   }
 
@@ -859,6 +863,7 @@ export proc run_until_ready(
   outputs: build.ProfileOutputs,
   timeout_seconds: Int,
   kernel_boot: QemuKernelBoot = DirectKernel,
+  extra_words: List[Str] = [],
 ) [fs, process, time, error] -> Result[Int, Error] {
   let kernel_missing = match kernel_boot {
     DirectKernel => ! outputs.kernel.exists()?
@@ -879,7 +884,10 @@ export proc run_until_ready(
   outputs.qmp_socket.remove()
   let guest = vm.start(
     value.qemu,
-    append_kernel_words(qemu_command_argv(value, profile, outputs, types.Test, kernel_boot), boot_selection_words("current", 1)),
+    append_kernel_words(
+      qemu_command_argv(value, profile, outputs, types.Test, kernel_boot),
+      [@extra_words, boot_selection_words("current", 1)].join(" "),
+    ),
     outputs.console_log,
     outputs.qemu_log,
   )?

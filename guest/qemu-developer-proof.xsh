@@ -1,11 +1,14 @@
 #!/bin/xsh
 
-##! The Developer guest drill. With the host-supplied work disk on /dev/vdb and the pinned XSH revision on the kernel
-##! command line, it clones XSH with the packaged Git, builds it with the packaged Cargo and LLVM, and runs xsht
-##! from that build. Every tool comes from the installed generation. The host reads the markers from the console and stops
-##! the guest at the last one, so the work disk is synced before it is printed.
+##! The Developer guest drill. In the work directory, with the pinned XSH revision on the kernel command line, it clones
+##! XSH with the packaged Git, builds it with the packaged Cargo and LLVM, and runs xsht from that build. Every tool comes from the installed generation. The host reads the markers from the console and stops
+##! the guest at the last one, so the work directory is synced before it is printed.
+##! The work directory is the host-supplied disk on /dev/vdb and the drill runs as root, unless LAPUTA_DEVELOPER_USER names
+##! an account: then the drill runs as that user in its home directory, which an installed disk keeps on its state partition.
+##! LAPUTA_DEVELOPER_KEPT=1 requires the checkout and the finished build of an earlier boot and rebuilds nothing.
 
 const WORK = p"/work"
+const ORACLE_MOUNT = p"/run/developer-oracles"
 const RUST_BIN = "/usr/lib/rust-nightly/bin"
 const CARGO = "/usr/lib/rust-nightly/bin/cargo"
 const RUSTC = "/usr/lib/rust-nightly/bin/rustc"
@@ -128,20 +131,67 @@ proc run_script(device: Str, xsh: Path, environment: Record, limit_seconds: Int)
   }
 }
 
+# The checkout and build found in the work directory.
+type KeptBuild = {head: Str, xsh_sha256: Str}
+
+proc kept_build(checkout: Path, xsh: Path) -> Result[KeptBuild] {
+  guard fp"{checkout}/.git".exists()? and xsh.exists()? else { fail "the checkout and build of the earlier boot are gone" }
+  let head = run.text /usr/bin/git "-C" $checkout rev-parse HEAD
+  {head: head.trim(), xsh_sha256: hash.sha256(xsh)?.hex()}
+}
+
+proc require_kept(before: KeptBuild, after: KeptBuild) {
+  let compiled = [line for line in fp"{WORK}/logs/cargo-build.log".lines()? if line.trim().starts_with("Compiling ")]
+  guard compiled.is_empty() and after == before else { fail f"the earlier build was not kept: {compiled.len()} crates compiled again" }
+  say(f"LAPUTA_DEVELOPER_KEPT head={after.head} xsh_sha256={after.xsh_sha256}")
+}
+
+proc mount_work(name: Str) {
+  WORK.mkdir()
+  if name == "" {
+    linux.mount(b"/dev/vdb", WORK, fstype: "ext4", options: ["nosuid", "nodev"])
+    return
+  }
+
+  let account = user.lookup(name)?
+  let directory = fp"{account.home}/developer"
+  if ! directory.exists()? {
+    directory.mkdir()
+    fs.set_owner(directory, uid: account.uid, gid: account.gid)
+  }
+  linux.mount(directory.bytes(), WORK, options: ["bind"])
+}
+
+# The disk of test-only oracle programs, when the host attached one.
+proc mount_oracles(device: Str) {
+  return when device == ""
+
+  ORACLE_MOUNT.mkdir()
+  linux.mount(bytes.from_text(device), ORACLE_MOUNT, fstype: "ext4", options: ["ro", "noload", "nosuid", "nodev"])
+  say(f"LAPUTA_DEVELOPER_STEP oracles ok device={device}")
+}
+
+# Run the drill as NAME, with the console handed to it as login would.
+proc run_as(name: Str) {
+  let account = user.lookup(name)?
+  fs.set_owner(p"/dev/console", uid: account.uid, gid: account.gid)
+  let command = process.command_argv(p"/usr/bin/xsh", ["xsh", process.script_path()?, "drill"], cwd: WORK)
+  let status = linux.run_in_namespaces(command, uid: account.uid, gid: account.gid, drop_groups: true)?
+  guard status.ok else { fail f"the drill as {name} did not finish" }
+}
+
 proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
-  let receipt = json.read(p"/var/lib/laputa/generation.json")?
+  let running = p"/run/laputa-running-generation.json"
+  let receipt = json.read(if running.exists()? { running } else { p"/var/lib/laputa/generation.json" })?
   guard json.get(receipt, ["profile"], "").require(Str)? == "qemu-developer" else { fail "the generation receipt is not qemu-developer's" }
   let generation_sha256 = json.get(receipt, ["generation_sha256"], "").require(Str)?
   let revision = cmdline_value("LAPUTA_DEVELOPER_XSH_REV", "")?
-  guard revision != "" else { fail "LAPUTA_DEVELOPER_XSH_REV is missing from the kernel command line" }
   let url = cmdline_value("LAPUTA_DEVELOPER_XSH_URL", DEFAULT_URL)?
   let jobs = cmdline_value("LAPUTA_DEVELOPER_JOBS", "4")? as Int
   let filters = cmdline_value("LAPUTA_DEVELOPER_TESTS", "core/tests/test-uu-sort-")?
-  say(f"LAPUTA_DEVELOPER_START generation={generation_sha256} xsh={revision} jobs={jobs}")
-  wait_for_lease()
-  say("LAPUTA_DEVELOPER_STEP lease ok")
-  WORK.mkdir()
-  linux.mount(b"/dev/vdb", WORK, fstype: "ext4", options: ["nosuid", "nodev"])
+  let kept = cmdline_value("LAPUTA_DEVELOPER_KEPT", "0")? == "1"
+  say(f"LAPUTA_DEVELOPER_START generation={generation_sha256} xsh={revision} jobs={jobs} uid={unix.id()?.euid}")
+  let oracle_device = cmdline_value("LAPUTA_DEVELOPER_ORACLES", "")?
   let environment = {
     PATH: f"{RUST_BIN}:/usr/bin:/bin",
     HOME: "/work/home",
@@ -163,6 +213,8 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   fp"{WORK}/tmp".mkdir()
   probe(environment)?
   let checkout = fp"{WORK}/xsh"
+  let products = fp"/work/target/{TRIPLE}/verification"
+  let earlier = if kept { kept_build(checkout, fp"{products}/xsh")? } else { null }
   checkout.mkdir()
   if ! fp"{checkout}/.git".exists()? {
     let _ = measure("git-init", ["/usr/bin/git", "init", "--quiet", f"{checkout}"], WORK, environment, 60)?
@@ -173,10 +225,18 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   let head = cd (checkout) { env (environment) { run.text /usr/bin/git rev-parse HEAD }? }?
   guard head.trim() == revision else { fail f"checked out {head.trim()}, not {revision}" }
   let built = measure("cargo-build", [CARGO, "build", "--locked", "--profile", "verification", "-p", "xsh", "-p", "xshi", "-p", "xsht", "--no-default-features", "--features", FEATURES, "--bin", "xsh", "--bin", "xshi", "--bin", "xsht"], checkout, environment, 10800)?
-  let products = fp"/work/target/{TRIPLE}/verification"
+  if earlier != null {
+    require_kept(earlier, kept_build(checkout, fp"{products}/xsh")?)
+  }
   let xsht = fp"{products}/xsht"
   guard xsht.exists()? else { fail f"cargo produced no {xsht}" }
   let tool_env = {...environment, PATH: f"{products}:{RUST_BIN}:/usr/bin:/bin"}
+  let test_path = if oracle_device == "" {
+    f"{products}:{RUST_BIN}:/usr/bin:/bin"
+  } else {
+    f"{products}:{ORACLE_MOUNT}/usr/bin:{ORACLE_MOUNT}/usr/sbin:{ORACLE_MOUNT}/bin:{RUST_BIN}:/usr/bin:/bin"
+  }
+  let test_env = {...tool_env, PATH: test_path}
   let script_device = cmdline_value("LAPUTA_DEVELOPER_SCRIPT", "")?
   let script_minutes = cmdline_value("LAPUTA_DEVELOPER_SCRIPT_MINUTES", "60")? as Int
   let laputa_ref = cmdline_value("LAPUTA_DEVELOPER_LAPUTA_REF", "HEAD")?
@@ -188,13 +248,12 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   if filters == "NONE" {
     fs.sync()?
     say(f"LAPUTA_DEVELOPER_OK build_ms={built.elapsed_ms} build_min_available_kib={built.min_available_kib} test_ms=0")
-    process.kill(1, signal: "TERM")
     return
   }
 
   let selection: List[Str] = if filters == "ALL" { [] } else { filters.split(",") }
   let test_started = time.monotonic()?
-  let tested = cd (checkout) { env (tool_env) { run.capture --text $xsht "test" "--jobs" f"{jobs}" @selection } }?
+  let tested = cd (checkout) { env (test_env) { run.capture --text $xsht "test" "--jobs" f"{jobs}" @selection } }?
   let test_ms = (time.monotonic()? - test_started) / 1000000
   let report = f"{tested.stdout}{tested.stderr}".trim().split("\n")
   let summary = report[report.len() - 1]
@@ -211,14 +270,42 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   guard tested.status.ok else { fail f"xsht test did not pass: {summary}" }
   fs.sync()?
   say(f"LAPUTA_DEVELOPER_OK build_ms={built.elapsed_ms} build_min_available_kib={built.min_available_kib} test_ms={test_ms}")
-  process.kill(1, signal: "TERM")
 }
 
-match run_drill() {
-  Ok(_) => {}
-  Err(problem) => {
+proc report_failure(outcome: Result[Unit, Error]) -> Result[Unit, Error] {
+  if let Err(problem) = outcome {
     let _ = fs.sync()
     say(f"LAPUTA_DEVELOPER_FAILED {problem.message}")
-    process.kill(1, signal: "TERM")
+  }
+  outcome
+}
+
+# A boot that names no XSH revision only has to come up.
+proc supervise() -> Result[Bool, Error] {
+  wait_for_lease()
+  say("LAPUTA_DEVELOPER_STEP lease ok")
+  say("LAPUTA_DEVELOPER_READY")
+  return Ok(false) when cmdline_value("LAPUTA_DEVELOPER_XSH_REV", "")? == ""
+
+  let name = cmdline_value("LAPUTA_DEVELOPER_USER", "")?
+  mount_work(name)
+  mount_oracles(cmdline_value("LAPUTA_DEVELOPER_ORACLES", "")?)
+  if name == "" { run_drill()? } else { run_as(name) }
+  Ok(true)
+}
+
+proc main(...argv: List[Str]) [fs, process, env, time, error] {
+  if argv == ["drill"] {
+    report_failure(run_drill())
+    return
+  }
+
+  match supervise() {
+    Ok(false) => {}
+    Ok(true) => process.kill(1, signal: "TERM")
+    Err(problem) => {
+      let _ = report_failure(Err(problem))
+      process.kill(1, signal: "TERM")
+    }
   }
 }

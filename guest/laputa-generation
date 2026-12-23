@@ -1,0 +1,6 @@
+#!/bin/xsh
+proc main(...argv: List[Str]) [fs, process, env, error] {
+  let forwarded = ["xsh", "/usr/lib/laputa-lifecycle/laputa-generation.xsh", "--", @argv]
+  let status = process.run(process.command_argv(p"/bin/xsh", forwarded, fs.cwd()?, {XSH_MODULE_PATH: "/usr/lib/laputa-lifecycle"}))?
+  exit status.shell_code()?
+}

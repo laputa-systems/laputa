@@ -23,6 +23,7 @@ test test_qemu_tinyland_ghostty_profile_has_exact_runtime_intent [fs, error] {
     "font-ttf-noto-sans-devanagari",
     "font-ttc-noto-sans-cjk",
     "font-ttf-noto-color-emoji",
+    "e2fsprogs",
     "laputa-efi-stub",
   ]
   assert value.kernel_package == "linux"
@@ -196,7 +197,7 @@ test test_forbidden_soname_entries_match_versioned_sonames [fs, error] {
 test test_qemu_developer_profile_carries_the_xsh_build_closure_and_no_interpreters [fs, error] {
   let value = profile.load_system_profile("qemu-developer", profiles_root())?
   assert value.development
-  for name in ["build-essential-native", "rust-nightly", "git", "epsh", "gzip", "jaq", "make", "buildlib", "laputa-net", "ca-certificates"] {
+  for name in ["build-essential-native", "rust-nightly", "git", "epsh", "gzip", "jaq", "make", "buildlib", "laputa-net", "ca-certificates", "e2fsprogs", "laputa-efi-stub"] {
     assert name in value.package_roots, name
   }
 
@@ -209,6 +210,15 @@ test test_qemu_developer_profile_carries_the_xsh_build_closure_and_no_interprete
   assert profile.forbidden_runtime_packages(value, ["baselayout", "python", "git"]) == ["python"]
   assert value.proof.cmdline_flag.starts_with("LAPUTA_DEVELOPER_")
   assert value.proof.success_marker == "LAPUTA_DEVELOPER_OK"
+}
+
+test test_runtime_roots_leave_the_efi_stub_out_where_it_is_not_built [fs, error] {
+  let value = profile.load_system_profile("qemu-maintained", profiles_root())?
+  assert profile.runtime_roots(value, "x86_64") == value.package_roots
+  let portable = profile.runtime_roots(value, "aarch64")
+  assert "laputa-efi-stub" not in portable
+  assert "e2fsprogs" in portable
+  assert portable.len() == value.package_roots.len() - 1
 }
 
 test test_qemu_maintained_profile_is_not_a_development_image [fs, error] {

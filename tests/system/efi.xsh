@@ -1,35 +1,10 @@
 ##! Unit coverage for the EFI stub bundle and the ESP sizing it is written into.
-use installer.setup-laputa as setup
+use installer.disk_layout
 use system.container_build
 use system.efi
 use system.image
-
-# A minimal PE32+ image like lld-link writes: headers in the first 1 KiB, one 512-byte .text section at 0x1000.
-proc fixture_stub() -> Result[Bytes] {
-  var stub = bytes.zero(1536)?
-  stub = put(stub, 0, b"MZ")?
-  stub = put(stub, 60, bytes.pack_le(64, 4)?)?
-  stub = put(stub, 64, bytes.from_ints([80, 69, 0, 0])?)?
-  stub = put(stub, 68, bytes.pack_le(34404, 2)?)?
-  stub = put(stub, 70, bytes.pack_le(1, 2)?)?
-  stub = put(stub, 84, bytes.pack_le(240, 2)?)?
-  stub = put(stub, 88, bytes.pack_le(523, 2)?)?
-  stub = put(stub, 88 + 32, bytes.pack_le(4096, 4)?)?
-  stub = put(stub, 88 + 36, bytes.pack_le(512, 4)?)?
-  stub = put(stub, 88 + 56, bytes.pack_le(8192, 4)?)?
-  stub = put(stub, 88 + 60, bytes.pack_le(1024, 4)?)?
-  let text = 88 + 240
-  stub = put(stub, text, b".text")?
-  stub = put(stub, text + 8, bytes.pack_le(300, 4)?)?
-  stub = put(stub, text + 12, bytes.pack_le(4096, 4)?)?
-  stub = put(stub, text + 16, bytes.pack_le(512, 4)?)?
-  stub = put(stub, text + 20, bytes.pack_le(1024, 4)?)?
-  stub
-}
-
-proc put(data: Bytes, offset: Int, value: Bytes) -> Result[Bytes] {
-  bytes.concat([data[..offset], value, data[offset + value.len()..]])
-}
+use system.installed_loader
+use tests.system.fixtures.efi_stub
 
 type Section = {name: Bytes, size: Int, address: Int, raw_size: Int, raw_offset: Int}
 
@@ -46,7 +21,7 @@ proc section(image: Bytes, index: Int) -> Result[Section] {
 
 test test_bundle_appends_the_command_line_and_kernel_sections [error] {
   let kernel = bytes.from_text("MZ kernel image")
-  let bundle = efi.efi_bundle(fixture_stub()?, kernel, "root=PARTUUID=5555")?
+  let bundle = efi.efi_bundle(efi_stub.fixture_stub()?, kernel, "root=PARTUUID=5555")?
   assert bytes.unpack_le(bundle, 2, offset: 70)? == 3
 
   let cmdline = section(bundle, 1)?
@@ -63,14 +38,17 @@ test test_bundle_appends_the_command_line_and_kernel_sections [error] {
   assert bundle[kernel_section.raw_offset..kernel_section.raw_offset + kernel_section.size] == kernel
   assert bytes.unpack_le(bundle, 4, offset: 88 + 56)? == 16384
   assert bundle.len() == kernel_section.raw_offset + kernel_section.raw_size
+  assert efi.efi_bundle_cmdline(bundle)? == "root=PARTUUID=5555"
+  assert efi.efi_bundle_kernel(bundle)? == kernel
+  assert efi.efi_bundle_kernel(bundle[..kernel_section.raw_offset + 4]) is Err(_)
 }
 
 test test_bundle_rejects_images_it_cannot_extend [error] {
-  let stub = fixture_stub()?
-  let no_room = put(stub, 88 + 60, bytes.pack_le(400, 4)?)?
+  let stub = efi_stub.fixture_stub()?
+  let no_room = efi_stub.put(stub, 88 + 60, bytes.pack_le(400, 4)?)?
   let trailing = bytes.concat([stub, bytes.zero(512)?])
 
-  for image in [bytes.from_text("not a PE image"), put(stub, 64, b"NE")?, no_room, trailing] {
+  for image in [bytes.from_text("not a PE image"), efi_stub.put(stub, 64, b"NE")?, no_room, trailing] {
     match efi.efi_bundle(image, bytes.from_text("kernel"), "") {
       Ok(_) => test.fail("an image the stub bundle cannot extend was accepted")
       Err(_) => {}
@@ -84,7 +62,7 @@ test test_esp_holds_the_loader_with_fat_room [error] {
 }
 
 test test_disk_image_bundle_holds_its_root_partuuid [error] {
-  let bundle = container_build.container_disk_loader(fixture_stub()?, bytes.from_text("MZ kernel image"))?
+  let bundle = container_build.container_disk_loader(efi_stub.fixture_stub()?, bytes.from_text("MZ kernel image"))?
   let expected = f"root=PARTUUID={image.image_root_partuuid()}"
   let cmdline = section(bundle, 1)?
 
@@ -93,10 +71,11 @@ test test_disk_image_bundle_holds_its_root_partuuid [error] {
   assert bundle[cmdline.raw_offset..cmdline.raw_offset + cmdline.size] == bytes.concat([bytes.from_text(expected), bytes.zero(1)?])
 }
 
-test test_installed_loader_bundle_names_the_given_partuuid [error] {
+test test_installed_loader_names_its_root_and_generation [error] {
   let partuuid = "77777777-7777-4777-8777-777777777777"
-  let bundle = setup.installed_loader_bundle(fixture_stub()?, bytes.from_text("MZ kernel image"), partuuid)?
-  let expected = f"root=PARTUUID={partuuid}"
+  let expected = f"root=PARTUUID={partuuid} LAPUTA_INSTALLED_GENERATION=first"
+  let cmdline_words = installed_loader.loader_cmdline(installed_loader.LoaderTarget(root_partuuid: partuuid, generation: "first"))
+  let bundle = efi.efi_bundle(efi_stub.fixture_stub()?, bytes.from_text("MZ kernel image"), cmdline_words)?
   let cmdline = section(bundle, 1)?
 
   assert cmdline.name == bytes.concat([b".cmdline"])
@@ -106,13 +85,8 @@ test test_installed_loader_bundle_names_the_given_partuuid [error] {
 
 test test_final_partition_table_uses_the_bundled_root_partuuid [error] {
   let partuuid = "88888888-8888-4888-8888-888888888888"
-  let bundle = setup.installed_loader_bundle(fixture_stub()?, bytes.from_text("MZ kernel image"), partuuid)?
-  let cmdline = section(bundle, 1)?
-  let expected = bytes.concat([bytes.from_text(f"root=PARTUUID={partuuid}"), bytes.zero(1)?])
-  assert bundle[cmdline.raw_offset..cmdline.raw_offset + cmdline.size] == expected
-
-  let layout = setup.Layout(esp_start: 2048, esp_end: 4095, swap_start: 4096, swap_end: 6143, root_start: 6144, root_end: 10239)
-  let table = setup.final_partition_table(layout, partuuid)
+  let layout = disk_layout.disk_layout(64GiB / 512, 128MiB, 8GiB, 1GiB)?
+  let table = disk_layout.final_partition_table(layout, disk_layout.LayoutIdentities(root_a: partuuid, root_b: "b", state: "s"))
   let root = table.partitions[2]
   assert root.name == "LAPUTA_ROOT"
   assert root.uuid == partuuid

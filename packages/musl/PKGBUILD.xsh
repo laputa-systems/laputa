@@ -1,7 +1,7 @@
 ##! musl libc package definition and build operations.
-use pm.make
 use pm.target as pm_target
 use pm.types
+use vmlib.c_build as make
 
 ## Package name.
 export const name = "musl"

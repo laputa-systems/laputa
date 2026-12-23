@@ -1,6 +1,6 @@
 ##! Package recipe metadata and build operations.
-use pm.make
 use pm.util as pm_util
+use vmlib.c_build as make
 
 ## Package recipe export.
 export const name = "tzdata"

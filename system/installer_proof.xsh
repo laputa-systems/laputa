@@ -1,7 +1,10 @@
 ##! Shared installer proof: build the CI media, install a blank disk, validate the media report, and check the built filesystem.
+use installer.disk_layout
 use installer.host
 use installer.payload
 use installer.phase
+use seed.images
+use seed.xsh_seed
 use system.build as system_build
 use system.build_store
 use system.image
@@ -69,11 +72,9 @@ pure qemu_memory(arch: Str) -> Str {
   "256M"
 }
 
-## The CI target disk: the 1 MiB GPT lead, the ESP, the 8 MiB CI swap, the root
-## filesystem image with room to grow, and the 1 MiB tail and alignment the
-## installer reserves.
-export pure target_disk_mib(esp_mib: Int, image_mib: Int, growth_mib: Int) -> Int {
-  1 + esp_mib + 8 + image_mib + growth_mib + 2
+## The first-boot document the proof media carry: one for a profile whose services or drills need an operator, and none for Tinyland, whose overlay has its own user.
+export pure proof_first_boot(root: Path, profile: types.SystemProfile) -> Path? {
+  if profile.development and profile.name != "qemu-developer" { null } else { fp"{root}/tests/integration/fixtures/first-boot.document" }
 }
 
 proc clean_build_state(work: Path) {
@@ -91,6 +92,7 @@ export proc installer_proof_build(
   installer_kernel: Path,
   profile_name: Str,
   xsh: Path,
+  first_boot: Path?,
 ) [fs, process, env, error] {
   let kernel_source = host.installer_env_value("LAPUTA_INSTALLER_KERNEL_SOURCE", "")
   let outputs = system_build.outputs(fp"{root}/target/laputa/{profile_name}")
@@ -112,6 +114,7 @@ export proc installer_proof_build(
     installer_kernel:,
     profile: profile_name,
     kernel_source: if kernel_source == "" { null } else { kernel_source },
+    first_boot:,
   )
 
   host.installer_run_argv(xsh, ["xsh", fp"{root}/build-installer-common.xsh".display(), "--", arch], root, build_env)
@@ -172,18 +175,36 @@ proc check_phase_reports(reports: List[phase.PhaseReport], receipt_sha256: Str) 
   }
 }
 
-proc check_installed_filesystem(work: Path, arch: Str, target_image: Path) {
-  let entry = bytes.read_at(target_image, 2 * 512 + 2 * 128, 128)?
-  let root_start = bytes.unpack_le(entry, 8, offset: 32)? * 512
-  check_clean(work, arch, f"{target_image}?offset={root_start}", "the grown root filesystem is not clean")
+## The byte offset of partition INDEX, counted from one, on a raw GPT disk.
+export proc partition_start(disk: Path, index: Int) [fs, error] -> Result[Int, Error] {
+  let entry = bytes.read_at(disk, 2 * 512 + (index - 1) * 128, 128)?
+  bytes.unpack_le(entry, 8, offset: 32)? * 512
 }
 
-proc check_clean(work: Path, arch: Str, target: Str, failure: Str) {
+proc check_installed_filesystem(root: Path, work: Path, arch: Str, target_image: Path) {
+  check_clean(root, work, arch, f"{target_image}?offset={partition_start(target_image, 3)?}", "the grown root filesystem is not clean")
+  check_clean(root, work, arch, f"{target_image}?offset={partition_start(target_image, 5)?}", "the seeded state filesystem is not clean")
+}
+
+# A packaged Linux program from the installer root: run directly on Linux, and on macOS in package-tools with the work directory at the same path.
+proc packaged_argv(root: Path, work: Path, arch: Str, name: Str, arguments: List[Str]) -> Result[List[Str]] {
   let loader = fp"{work}/rootfs-installer/usr/lib/ld-musl-{arch}.so.1"
-  let e2fsck = fp"{work}/rootfs-installer/usr/bin/e2fsck"
-  ensure_file(loader, "e2fsck-loader")
-  ensure_file(e2fsck, "e2fsck")
-  let checked = run.capture --text $loader $e2fsck "-fn" $target
+  let program = fp"{work}/rootfs-installer/usr/bin/{name}"
+  ensure_file(loader, f"{name}-loader")
+  ensure_file(program, name)
+  let direct = [loader.display(), program.display(), @arguments]
+  return Ok(direct) when system.uname()?.sysname != "Darwin"
+
+  let docker = images.docker_program()?
+  let seed_arch = xsh_seed.xsh_seed_arch(arch)?
+  let image = images.ensure_package_tools(docker, root, seed_arch)?
+  Ok([docker.display(), "run", "--rm", "--network", "none", "--platform", seed_arch.docker_platform,
+      "--mount", f"type=bind,src={work},dst={work}", image, @direct])
+}
+
+proc check_clean(root: Path, work: Path, arch: Str, target: Str, failure: Str) {
+  let argv = packaged_argv(root, work, arch, "e2fsck", ["-fn", target])?
+  let checked = run.capture --text @argv
   print $checked.stdout
 
   guard checked.status.ok else {
@@ -193,22 +214,20 @@ proc check_clean(work: Path, arch: Str, target: Str, failure: Str) {
 }
 
 ## Grow an extraction of the profile disk's root partition far past the proof disk's 256 MiB with the packaged resize2fs. The image has no reserved GDT blocks and its groups are 128 MiB, so a large grow moves metadata in every group, which the install proof's small grow does not.
-export proc installer_proof_check_large_grow(work: Path, arch: Str, disk: Path) {
-  let loader = fp"{work}/rootfs-installer/usr/lib/ld-musl-{arch}.so.1"
-  let resize2fs = fp"{work}/rootfs-installer/usr/bin/resize2fs"
-  ensure_file(resize2fs, "resize2fs")
+export proc installer_proof_check_large_grow(root: Path, work: Path, arch: Str, disk: Path) {
   let copy = fp"{work}/large-grow.ext4"
   image.extract_root_partition(disk, copy)
   defer copy.remove()
   copy.truncate(LARGE_GROW_BYTES)
-  let grown = run.capture --text $loader $resize2fs $copy
+  let argv = packaged_argv(root, work, arch, "resize2fs", [copy.display()])?
+  let grown = run.capture --text @argv
 
   guard grown.status.ok else {
     print $grown.stderr
     return Err(InstallerProofError.Failed(kind: "resize2fs", message: f"resize2fs could not grow the profile image to {LARGE_GROW_BYTES} bytes"))
   }
 
-  check_clean(work, arch, copy.display(), "the profile image grown to 24 GiB is not clean")
+  check_clean(root, work, arch, copy.display(), "the profile image grown to 24 GiB is not clean")
 }
 
 ## Build the installer media, then install it and validate it with the shared installer proof.
@@ -228,6 +247,7 @@ export proc installer_proof_build_and_install(request: InstallerProofRequest) [f
     request.installer_kernel,
     request.profile_name,
     request.xsh,
+    proof_first_boot(request.root, request.profile),
   )
   let build_ms = (time.monotonic()? - build_started) / 1000000
   let result = installer_proof_install(request)?
@@ -255,12 +275,12 @@ export proc installer_proof_install(request: InstallerProofRequest) [fs, process
   ensure_dir(request.work)
   request.target_image.remove()
   request.installer_log.remove()
-  let target_esp_mib = host.installer_env_value("LAPUTA_TARGET_ESP_MB", "16") as Int
+  let target_esp_mib = host.installer_target_esp_mib()?
   let partition = image.root_partition(request.outputs.disk)?
   let image_mib = ceil_div(partition.length, 1MiB)
   ensure_dir(request.target_image.parent())
   request.target_image.write("")
-  request.target_image.truncate(target_disk_mib(target_esp_mib, image_mib, request.growth_mib) * 1MiB)
+  request.target_image.truncate(disk_layout.ci_target_mib(target_esp_mib, image_mib, request.growth_mib) * 1MiB)
 
   let install_started = time.monotonic()?
   let installer_qmp_socket = system_build.qmp_socket_path(fp"{request.work}/installer")
@@ -351,7 +371,7 @@ export proc installer_proof_install(request: InstallerProofRequest) [fs, process
       }
     }
   }
-  check_installed_filesystem(request.work, request.arch, request.target_image)
+  check_installed_filesystem(request.root, request.work, request.arch, request.target_image)
 
   Ok({
     qemu_config,

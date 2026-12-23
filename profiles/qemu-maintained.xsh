@@ -21,6 +21,8 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "laputa-backup",
     "rustic",
     "xinfra",
+    "e2fsprogs",
+    "laputa-efi-stub",
   ],
   kernel_package: "linux",
   kernel_path: p"boot/vmlinuz",

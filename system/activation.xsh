@@ -11,6 +11,12 @@ export const ACTIVATION_LOCK_NAME = "activation.flock"
 export const ACTIVATION_MAX_BOOT_ATTEMPTS = 2
 ## Activation record version containing host admission policy and failure history.
 export const ACTIVATION_FORMAT = "laputa-activation-5"
+## The last operation of a record whose pending generation was given up.
+export const ACTIVATION_ABANDONED = "abandoned"
+## The last operation of a record whose pending generation used up its boots.
+export const ACTIVATION_FELL_BACK = "fell-back"
+## The last operation of a record whose pending generation is its former fallback.
+export const ACTIVATION_ROLLBACK_STAGED = "rollback-staged"
 ## Shared state format accepted for every admitted generation; migrations are refused.
 export const ACTIVATION_STATE_FORMAT = "laputa-maintained-state-1"
 
@@ -160,8 +166,19 @@ export proc activation_publish_image(state_dir: Path, receipt: GenerationReceipt
   admission
 }
 
+type VerifiedImage = {image: GenerationImage, admission: ImageAdmission}
+
 ## Verify a published bundle against its activation receipt before admission or boot.
 export proc activation_verify_image(state_dir: Path, receipt: GenerationReceipt) [fs, error] -> Result[GenerationImage, Error] {
+  activation_verified(state_dir, receipt)?.image
+}
+
+## Verify a published bundle and return the admission its publication returned.
+export proc activation_image_admission(state_dir: Path, receipt: GenerationReceipt) [fs, error] -> Result[ImageAdmission, Error] {
+  activation_verified(state_dir, receipt)?.admission
+}
+
+proc activation_verified(state_dir: Path, receipt: GenerationReceipt) -> Result[VerifiedImage, Error] {
   guard activation_receipt_ok(receipt) else { fail "generation receipt is invalid" }
   let bundle = fp"{state_dir}/images/{receipt.id}"
   let image = GenerationImage(id: receipt.id, kernel_file: fp"{bundle}/kernel", disk_file: fp"{bundle}/disk")
@@ -169,7 +186,7 @@ export proc activation_verify_image(state_dir: Path, receipt: GenerationReceipt)
   let metadata = json.read(fp"{bundle}/receipt.json")?.require_exact(ImageReceipt)?
   guard metadata.format == "laputa-activation-image-2" and metadata.admission.generation == receipt else { fail "generation image receipt differs" }
   guard hash.sha256(image.kernel_file)?.hex() == metadata.admission.kernel_sha256 and hash.sha256(image.disk_file)?.hex() == metadata.admission.disk_sha256 else { fail "generation image digest differs" }
-  image
+  VerifiedImage(image:, admission: metadata.admission)
 }
 
 proc activation_admitted_image(state_dir: Path, policy: AdmissionPolicy, receipt: GenerationReceipt) -> Result[GenerationImage, Error] {
@@ -197,8 +214,15 @@ proc activation_lock_path(state_dir: Path) -> Path {
   fp"{state_dir}/{ACTIVATION_LOCK_NAME}"
 }
 
+# Any user who can open the lock file can hold it, so it is created for its owner alone.
 proc activation_acquire_lock(state_dir: Path) -> Result[FsLock, Error] {
-  match fs.lock(activation_lock_path(state_dir), false, true) {
+  let lock_file = activation_lock_path(state_dir)
+  if ! lock_file.exists()? {
+    if let Err(failure) = fs.mknod(lock_file, "file", 0o600) {
+      return Err(failure) when failure.errno != 17
+    }
+  }
+  match fs.lock(lock_file, false, true) {
     Ok(lock) => lock
     Err(failure) => {
       if failure.errno == 11 or failure.errno == 35 {
@@ -307,6 +331,36 @@ export proc activation_stage(
   activation_write(state_dir, {...record, fallback: record.current, pending: candidate, boot_attempts: 0, last_operation: "staged", failure: null})
 }
 
+## Stage the retained fallback, so that the generation confirmed over it can be rolled back.
+export proc activation_stage_fallback(state_dir: Path) [fs, time, error] -> Result[Unit, Error] {
+  let lock = activation_acquire_lock(state_dir)?
+  let record = activation_status(state_dir)?
+  guard record.pending == null else {
+    return Err(activation_reject("a generation is already pending"))
+  }
+  guard record.fallback.id != record.current.id else {
+    return Err(activation_reject("no earlier generation is retained"))
+  }
+  let _ = activation_admitted_image(state_dir, record.admission_policy, record.fallback)?
+  activation_write(state_dir, {
+    ...record,
+    fallback: record.current,
+    pending: record.fallback,
+    boot_attempts: 0,
+    last_operation: ACTIVATION_ROLLBACK_STAGED,
+    failure: null,
+  })
+}
+
+## Give up the pending generation and keep the current one.
+export proc activation_abandon(state_dir: Path) [fs, time, error] -> Result[Unit, Error] {
+  let lock = activation_acquire_lock(state_dir)?
+  let record = activation_status(state_dir)?
+  let pending = activation_require_pending(record)?
+  let failure: ActivationFailure? = if record.boot_attempts == 0 { null } else { ActivationFailure(generation: pending, attempts: record.boot_attempts) }
+  activation_write(state_dir, {...record, pending: null, boot_attempts: 0, last_operation: ACTIVATION_ABANDONED, failure: failure})
+}
+
 ## Count one boot of the pending generation, or select the fallback when another attempt would pass the cap.
 export proc activation_begin_boot(
   state_dir: Path,
@@ -315,6 +369,12 @@ export proc activation_begin_boot(
   let record = activation_status(state_dir)?
   let _ = activation_admitted_selection(state_dir, record)?
   activation_begin_boot_record(state_dir, record)?
+}
+
+## Count one boot of the pending generation that is already running, or select the fallback when another attempt would pass the cap. Neither image is read, so damage to one never stops the count.
+export proc activation_count_boot(state_dir: Path) [fs, time, error] -> Result[ActivationBoot, Error] {
+  let lock = activation_acquire_lock(state_dir)?
+  activation_begin_boot_record(state_dir, activation_status(state_dir)?)?
 }
 
 pure activation_next_receipt(record: ActivationRecord) -> GenerationReceipt {
@@ -357,7 +417,7 @@ proc activation_begin_boot_record(state_dir: Path, record: ActivationRecord) -> 
       ...record,
       current: record.fallback,
       pending: null,
-      last_operation: "fell-back",
+      last_operation: ACTIVATION_FELL_BACK,
       failure: {generation: pending, attempts: record.boot_attempts},
     })
     return FellBack({id: record.fallback.id, serial: record.boot_serial})
@@ -462,7 +522,7 @@ export proc activation_boot_failed(
     ...record,
     current: record.fallback,
     pending: null,
-    last_operation: "fell-back",
+    last_operation: ACTIVATION_FELL_BACK,
     failure: {generation: pending, attempts: record.boot_attempts},
   })
 }

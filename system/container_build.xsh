@@ -7,6 +7,7 @@ use pm.util as pm_util
 use system.container_output
 use system.efi
 use system.image
+use system.installed_activation
 use system.profile as system_profile
 use system.types
 
@@ -93,6 +94,29 @@ proc container_load_profile(name: Str) -> Result[types.SystemProfile] {
   system_profile.load_system_profile(name, p"/src/laputa/profiles")?
 }
 
+# What a generation needs to run from an installed disk: the early boot hook that mounts state and settles a pending generation, laputa-generation, and the hooks the installer proofs drive.
+proc container_install_state_lifecycle(overlay: Path) {
+  let root = container_repo_root()
+  let modules = fp"{overlay}/usr/lib/laputa-lifecycle"
+  for name in ["activation.xsh", "efi.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "rescue.xsh"] {
+    fs.install(fp"{root}/system/{name}", fp"{modules}/system/{name}", 0o644, parents: true, overwrite: true)
+  }
+  for name in ["installed-state-boot.xsh", "laputa-generation.xsh"] {
+    fs.install(fp"{root}/guest/{name}", fp"{modules}/{name}", 0o644, parents: true, overwrite: true)
+  }
+  fs.install(fp"{root}/guest/installed-state-proof.xsh", fp"{overlay}/usr/lib/init/rc.d/01-installed-state-proof.boot", 0o755, parents: true, overwrite: true)
+  fs.install(fp"{root}/guest/installed-generation-proof.xsh", fp"{overlay}/usr/lib/init/rc.d/02-installed-generation-proof.boot", 0o755, parents: true, overwrite: true)
+  fs.install(fp"{root}/guest/laputa-generation", fp"{overlay}/usr/bin/laputa-generation", 0o755, parents: true, overwrite: true)
+  let hook = fp"{overlay}/usr/lib/init/rc.early.d/00-installed-state.boot"
+  hook.parent.mkdir()
+  hook.write("""#!/bin/xsh
+proc main() {
+  run XSH_MODULE_PATH=/usr/lib/laputa-lifecycle /bin/xsh /usr/lib/laputa-lifecycle/installed-state-boot.xsh
+}
+""")
+  hook.chmod(0o755)
+}
+
 proc container_prepare_overlay(profile: types.SystemProfile, work: Path) -> Result[Path] {
   let source = container_overlay_root(profile.name)
   let overlay = fp"{work}/overlay"
@@ -117,6 +141,10 @@ proc container_prepare_overlay(profile: types.SystemProfile, work: Path) -> Resu
   }
   if profile.name == "qemu-tinyland-ghostty" {
     fs.install(fp"{container_repo_root()}/guest/doas-qualification.xsh", fp"{overlay}/usr/lib/laputa/doas-qualification.xsh", 0o755, parents: true, overwrite: true)
+  }
+
+  if "e2fsprogs" in profile.package_roots {
+    container_install_state_lifecycle(overlay)
   }
 
   if "ca-certificates" in profile.package_roots {
@@ -228,7 +256,8 @@ proc container_generation_plan(
     return Err(ContainerBuildError.Failed("generation overlay profile does not match the system profile"))
   }
 
-  pm_generation.plan_profile(pm_plan_json.read(build_plan)?, profile.package_roots, overlay_profile)?
+  let plan = pm_plan_json.read(build_plan)?
+  pm_generation.plan_profile(plan, system_profile.runtime_roots(profile, pm_types.pm_target_arch(plan.target)), overlay_profile)?
 }
 
 proc container_extract_kernel(build_plan: Path, profile: types.SystemProfile, output: Path) {
@@ -308,7 +337,7 @@ export proc container_system_key(
   }
 
   bytes.from_text(
-    f"laputa-qemu-system-1\ngeneration\t{generation_sha256}\nkernel\t{kernel_key}\nimage-format-epoch\t4\n{tool_digests}",
+    f"laputa-qemu-system-1\ngeneration\t{generation_sha256}\nkernel\t{kernel_key}\nimage-format-epoch\t5\n{tool_digests}",
   )
     .sha256()
     .hex()
@@ -318,17 +347,16 @@ export proc container_system_key(
 proc container_publish_execution(work: Path, root: Path, profile: types.SystemProfile) {
   let key = container_system_key(container_work_build_plan(work), container_work_generation_manifest(work), profile, container_repo_root())?
   let stub = fp"{root}/{efi.efi_stub_path}"
-  let files = [
+  let published = [
     {name: "build-plan.json", source: container_work_build_plan(work)},
     {name: "generation.json", source: container_work_generation_manifest(work)},
     {name: "vmlinuz", source: container_work_kernel(work)},
     {name: "disk.img", source: container_work_disk(work)},
   ]
-  container_output.publish_bundle(
-    container_output_root(),
-    key,
-    if stub.exists() { [@files, {name: "stubx64.efi", source: stub}] } else { files },
-  )
+  let files = if stub.exists() { [@published, {name: "stubx64.efi", source: stub}] } else { published }
+  let sums = fp"{work}/{installed_activation.bundle_sums_name}"
+  container_output.write_bundle_sums(sums, files)
+  container_output.publish_bundle(container_output_root(), key, [@files, {name: installed_activation.bundle_sums_name, source: sums}])
 }
 
 proc container_execute_profile(profile: types.SystemProfile, jobs: Int) {

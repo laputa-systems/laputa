@@ -139,6 +139,11 @@ proof-input-mode\t{types.proof_input_mode_text(value.proof.input_mode)}
   bytes.from_text(body).sha256().hex()
 }
 
+## The package roots VALUE selects for ARCH. The EFI stub is built only for x86_64.
+export pure runtime_roots(value: types.SystemProfile, arch: Str) -> List[Str] {
+  [name for name in value.package_roots if arch == "x86_64" or name != "laputa-efi-stub"]
+}
+
 ## The runtime packages of a generation that the profile forbids, in generation order.
 export pure forbidden_runtime_packages(value: types.SystemProfile, runtime_packages: List[Str]) -> List[Str] {
   [name for name in runtime_packages if name in value.forbidden_packages]

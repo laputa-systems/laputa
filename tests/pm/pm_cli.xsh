@@ -431,6 +431,7 @@ test test_repo_plan_ignores_xsh_runner_bytes_and_pm_modules [fs, process, env, e
   let pm_copy = test.temp_dir(ctx, name: "plan-executor-pm")?
   p"pm.xsh".copy(to: fp"{pm_copy}/pm.xsh")
   let _ = fs.copy_tree(p"pm", fp"{pm_copy}/pm", parents: true, overwrite: true)?
+  fs.install(p"vmlib/c_build.xsh", fp"{pm_copy}/vmlib/c_build.xsh", 0o644, parents: true, overwrite: true)
   let runners = test.temp_dir(ctx, name: "plan-executor-runners")?
   let _ = fs.copy_tree(fixture("fingerprint-executor/runners"), runners, parents: true, overwrite: true)?
   let xsh = runner()?

@@ -4,6 +4,14 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+**Owner direction, 2026-12-22: Laputa Workstation, tier 1.** Make Laputa the
+owner's everyday computer in place of macOS. Everything a VM can prove comes
+first; the first install on a real machine waits until the
+[install gate](#install-gate) passes. This replaces the hold on desktop scope
+in the 2026-12-17 and 2026-12-19 directions below. Their stabilization work and
+the self-hosting campaign continue. Plan:
+[Campaign: Laputa Workstation](#campaign-laputa-workstation).
+
 **Owner direction, 2026-12-17: system stabilization over desktop expansion.**
 Fix system defects, prove the lifecycle and qualify the integrated system before
 any further discretionary desktop work. Finish desktop slices already in flight;
@@ -37,8 +45,8 @@ have landed. Two lanes follow, and they meet at the installer proof:
   [fleet contract](https://github.com/laputa-systems/stuff/blob/main/docs/vm-foundation.md).
   Laputa owns the machine shape, the base-disk key and promotion rule, and every
   installation, generation, graphical and lifecycle assertion.
-- **Boot media:** LAP-130. It decides the installed loader's `root=` words;
-  the two-disk scenario of `make installer-qemu-test` checks them. LAP-140
+- **Boot media:** Installed disks have state, two root slots, and generation activation
+  ([installer](INSTALLER.md#installed-state-and-generation-upgrades)). LAP-140
   moves the proof's QMP query into buildlib's `vm.xsh`.
 
 **Owner direction, 2026-12-21: Laputa self-hosting fleet OS, tier 1.** The
@@ -50,8 +58,7 @@ extends the Maintained VM tracks rather than starting new ones. Here it adds
 LAP-143, the IPv6 lane under R2: slice 1 (SLAAC, router-advertised resolvers,
 the ICMPv6 firewall, in `laputa-net-ipv6`) landed in #81; slice 2 (DHCPv6, an
 XSH-native `dhcp6-eth0`) waits for `lib.net_state` address lifetimes and flags
-and dhcpc applying option 26, drafted in #81 for the XSH TODO. It raises LAP-128 and
-LAP-130 to P1, and both stay with the installer and boot-media lanes. The
+and dhcpc applying option 26, drafted in #81 for the XSH TODO. The
 2026-12-17 stabilization direction stands, and this is system scope, not
 desktop scope.
 
@@ -107,7 +114,9 @@ and `.out/mirror` dated from November 14.
 
 ## Charter
 
-Real-hardware enablement and external XSH repairs are outside the current scope.
+Installing on real hardware waits for the Workstation
+[install gate](#install-gate). Preparing for it is in scope: drivers, firmware
+packages and VM stand-ins for devices. External XSH repairs are outside the current scope.
 Existing paused campaigns are not resumed. Linux performance qualification needs
 quiet-host readiness checks before and after each accepted timing window.
 Native aarch64 runtime qualification remains open; manual cross-build evidence
@@ -117,6 +126,9 @@ is bounded in [the font contract](FONT-STACK.md).
 
 | ID | Campaign | Owned files | Prerequisites | Acceptance command |
 |---|---|---|---|---|
+| W1 (LAP-128, LAP-130) | Laputa Workstation | `installer/`, `system/efi.xsh`, `packages/baselayout/` | aarch64 installer proof (#105) | `make installer-qemu-test`, plus the state, upgrade, rollback and power-cut checks this lane adds |
+| W2, W4 | Laputa Workstation | Tinyland upstream | none | `make test` in Tinyland, then a guest with two applications |
+| W3 | Laputa Workstation | `packages/` browser recipe; its profile and guest proof | none | A guest proof this lane adds |
 | LAP-51 F | Owned desktop | Tinyland upstream; `packages/mesa-venus/`, `system/`, `guest/` | Venus pilot; upstream Tinyland change first | `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus`, plus recovery and measured comparison; the new dma-buf gate command is not yet defined. |
 | LAP-111 | Owned desktop | mdevd-rs upstream, then `packages/mdevd-rs/` | Coldplug regression and real-kernel proof upstream | `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus` with the repaired mdevd-rs pin. |
 | LAP-92 / LAP-51 C | Owned desktop | zlib-rs fork; `qualification/zlib-rs/`, `packages/zlib-rs/` | Fix four candidate defects and missing ABI before promotion | `xsh qualification/zlib-rs/run.xsh -- x86_64` and aarch64 when available. |
@@ -216,6 +228,86 @@ land upstream first. Hardware enablement is deferred.
 
 [LAP-51 design](rfc/LAP-51-c-free-userspace.md), [LAP-52 design](rfc/LAP-52-rust-fontconfig.md),
 [native census](NATIVE-CENSUS.md), and [ticket backlog](../TODO.md).
+
+## Campaign: Laputa Workstation
+
+### Workstation goal
+
+One person's everyday computer: a terminal, a browser, media and fleet
+development on Linux and musl, with XSH for configuration and automation.
+Tinyland is the compositor, ALSA the audio interface, and the whole system is a
+generation that can be rolled back. No systemd, D-Bus, X11, PulseAudio or
+PipeWire.
+
+Workstation is the Developer closure plus the desktop, built from the same
+canonical generation. It is not a separate distribution.
+
+### Workstation decisions
+
+- **VM first.** A feature is ready for the install when a VM proves it, using a
+  stand-in device where the real one is missing. Record what the stand-in
+  cannot show.
+- **Tinyland owns windows, input and focus.** XSH supplies configuration and
+  policy, and takes no part in a frame or an input event. Add neither wlroots
+  nor Smithay.
+- **Touchpad code is ours.** libinput is a test oracle on recorded traces, not a
+  runtime dependency.
+- **Package the released browser.** [chromium-build](https://github.com/laputa-systems/chromium-build/releases)
+  publishes a musl Helium archive qualified on Wayland. A new browser build is a
+  separate decision for the owner. Never run the browser without its sandbox.
+- **Audio starts with ALSA's own sharing.** Add an owned audio service only when
+  a real application fails without one.
+- **D-Bus-shaped needs get narrow adapters**, and only when an application in
+  the campaign needs one.
+- **Performance targets wait for measurements.** The proposals are 3 s from
+  kernel entry to a usable desktop, 200 MiB idle without the browser, and 2 s to
+  resume. None is a gate yet.
+- **Off the critical path:** Crabc in place of musl, Asterinas on a laptop,
+  removing all C, rewrites of Mesa or the browser, and laptops other than the
+  reference one.
+
+### Workstation stages
+
+Stages run in parallel where their files are separate.
+
+| Stage | Work | VM proof |
+|---|---|---|
+| W1 Installed system | LAP-128, LAP-130, then LAP-126: persistent state, kernel upgrade, rollback, failure recovery | An installed disk keeps its state, boots a new kernel, rolls back, and still boots after an interrupted upgrade. An upgrade that dies before userspace does not fall back yet ([LAP-154](../TODO.md#lap-154--p1--a-generation-whose-kernel-dies-before-userspace-never-falls-back)) |
+| W1 Installed Developer system | `qemu-developer` through the same installer, with no graphical dependency | [`developer_guest.xsh --installed`](SELF-HOSTING.md#build-xsh-on-an-installed-developer-disk): the unprivileged user builds XSH on the installed disk, and a reboot, an upgrade and a rollback keep the checkout and build cache |
+| W2 Windows | Tinyland: tiling, monocle, floating and fullscreen; nine workspaces; key bindings; a typed control socket. The kiosk mode stays for bctl | Headless layout and protocol tests, then two applications in a guest where closing one leaves the session running |
+| W3 Browser | Package the released browser and add it to a profile | It renders, takes keyboard and pointer input, plays audio, and shows its sandbox active in a guest |
+| W4 Touchpad | Two-finger scroll, tap, multi-finger click, palm and typing rejection, pinch, and swipes that follow the fingers | Recorded and synthetic touch traces give the expected events, compared with libinput |
+| W5 Audio | Several applications at once, capture, volume keys, saved levels, hotplug | Two players are mixed in the WAV that QEMU records; a USB audio device is added and removed |
+| W6 Session | Autologin, lock, clipboard, launcher, status bar, screenshots, notifications, USB drives mounted and ejected safely | Each works in a guest, including pulling a virtual USB drive during a write |
+| W7 Network | Wi-Fi with reconnection, wired and wireless changeover, Tailscale | Simulated radios (`mac80211_hwsim`) join, lose and rejoin an access point; boot never waits for the network |
+| W8 usr | `usr` provisions Laputa as it does Alpine | A fresh install runs usr's setup and passes its own checks |
+| W9 Boot | LAP-139 and LAP-141: measure the critical path, then shorten it | Before and after timings on a quiet host |
+| W10 Hardware readiness | Suspend, battery, lid and backlight handling, full-disk encryption, a USB stick that boots, firmware for the reference laptop | S3 suspend and simulated power devices in QEMU; the installer boots from an emulated USB stick |
+
+### Install gate
+
+The first install on a real machine waits for all of these in one VM build:
+
+1. The USB installer image boots through UEFI, installs, and reboots into the
+   desktop with no manual step.
+2. The system upgrades its kernel, rolls back, and recovers from an upgrade cut
+   off by power loss. A rescue path works without the main system.
+3. Terminal, browser, audio, clipboard, windows, touchpad replay, USB drives,
+   simulated Wi-Fi and suspend pass in that build.
+4. usr provisions it, and a session inside it builds and tests XSH.
+5. Kernel drivers and firmware for the reference laptop are included, checked
+   against its hardware list.
+6. A soak runs the desktop, browser and suspend cycles for a day without a lost
+   session.
+
+What only the laptop can show stays open: touchpad feel, the real GPU, Wi-Fi
+firmware, battery life, suspend, and heat. After that comes daily use, for 30
+days in a row.
+
+### Workstation needs
+
+The reference laptop is not chosen. W10 needs its model for drivers and
+firmware; no other stage does.
 
 ## Campaign: Maintained VM
 
@@ -319,7 +411,9 @@ Native build hosts are test infrastructure, not a bare-metal Laputa target.
 A macOS administration client is a separate host-side qualification, not evidence
 that the Linux aarch64 guest or the G0 XSH candidate has been qualified there.
 
-**Real hardware is out of scope.** Do not add physical-device enablement,
+**Real hardware is out of scope for this campaign.** The
+[Workstation campaign](#campaign-laputa-workstation) owns it, behind its install
+gate. Here, do not add physical-device enablement,
 Wi-Fi or Bluetooth integration, firmware collections, physical GPU/audio/storage
 qualification, laptop power management, `zzz` integration, physical suspend or
 hibernation, bare-metal installers, or physical firmware/Secure Boot/TPM work.
@@ -376,7 +470,7 @@ order is not the execution sequence below.
 | R9 | P2, consumer-driven | Selective existing tools, not additional ports or catalog growth for its own sake |
 | R10 | P1, later routine workflow | Connect the existing self-hosted successor proof to normal activation |
 | R11 | Deferred to the end | Typed on-demand activation and per-user agents in xinit |
-| R12 | Deferred to the end | A complete Wayland desktop on one reference laptop |
+| R12 | Moved 2026-12-22 | [Laputa Workstation](#campaign-laputa-workstation), which runs alongside these tracks |
 
 The owner-selected work order is:
 
@@ -391,16 +485,15 @@ The owner-selected work order is:
    the final restore test must not be postponed behind a scheduler.
 5. Make the existing in-guest XSH/cohort rebuild and successor boot a routine
    development workflow through the same activation path (R10).
-6. Only after G2 and G4: typed activation (R11), then the reference-laptop
-   desktop (R12).
+6. Only after G2 and G4: typed activation (R11).
 
 Bounded slices can overlap. Design R4 alongside R2's clock-bootstrap policy;
 R5 depends on R3's rescue path and R4's authenticated inputs. R10 can continue
 independently, but must not delay a useful remote/operational baseline or be
 presented as a substitute for production trust, state ownership, and fallback.
-Defer broad OCI work, desktop protocol expansion, additional utility ports,
-and firmware-boot work unless a concrete G2 workflow requires them. The desktop
-(R11/R12) is last; it starts only after G2 and G4 pass.
+Defer broad OCI work, additional utility ports,
+and firmware-boot work unless a concrete G2 workflow requires them. R11
+is last; it starts only after G2 and G4 pass.
 
 Asterinas successor work runs as one serial lane alongside the G2 tracks,
 because every kernel slice moves the same submodule pin and its qualification
@@ -1316,9 +1409,8 @@ stops all of its descendants; a user agent starts and stops without root.
 
 ### R12: A complete Wayland desktop on one reference laptop
 
-Deferred until R11 passes. Name one reference laptop; do not target laptops in
-general. Real-hardware enablement stays out of scope until the owner admits
-this track.
+Moved to [Campaign: Laputa Workstation](#campaign-laputa-workstation), which no
+longer waits for R11. The boot-entry design below applies to its hardware stage.
 
 Use [Sprout](https://github.com/edera-dev/sprout/tree/2e0c00c9d49c086969b3f76140cc36249fce465f)
 (Apache-2.0) for standalone UEFI boot at R12. Keep boot entries, counters,
@@ -1330,22 +1422,6 @@ activation, and confirmation. Qualify selection, failed-attempt fallback,
 and successful confirmation on the reference laptop. This is R12 work,
 outside the VM lifecycle campaign.
 
-A desktop is mostly hardware and compatibility work, not service glue: GPU/KMS
-and Mesa, Wi-Fi firmware, suspend and resume, ACPI battery, backlight and lid
-events, PipeWire audio, Bluetooth, and display hotplug. Applications also
-assume a D-Bus session and system bus and logind-shaped session and power
-interfaces (portals, notifications, inhibitors); seatd covers only seat access.
-Keep that compatibility surface as small as the reference applications need,
-and put it behind typed XSH interfaces so each owner stays separate rather than
-absorbed into one project. Memory-pressure handling uses PSI and cgroup policy;
-Linux applications cannot be assumed to cooperate the way macOS applications
-do.
-
-**Acceptance:** on the reference laptop, the installed system boots to the
-upstream compositor, joins Wi-Fi, suspends and resumes repeatedly without losing
-the session, reports battery and controls backlight, plays audio, runs a
-browser with working portals, and rolls back a bad update through R5.
-
 ### Acceptance: delivery gates and evidence
 
 | Gate | Required result |
@@ -1355,7 +1431,7 @@ browser with working portals, and rolls back a bad update through R5.
 | G2: Remotely maintainable VM | Pass the integrated provision/SSH/inspect/stage/fail-B/recover-A/confirm/blank-disk-restore scenario above using R4-R7 and the G1 foundation. |
 | G3: Optional expansion | R8/R9 are admitted only with a concrete workload, bounded runtime cost, and their own proof; they do not hold G1/G2 hostage. |
 | G4: Self-hosted feedback loop | R10 connects the existing cohort/replacement-XSH/successor proof to normal activation on a named target; it can advance independently of optional expansion and does not waive G1/G2. |
-| G5: Reference-laptop desktop | Last. R11 and then R12 pass their acceptance after G2 and G4; neither delays an earlier gate. |
+| G5: Typed activation | Last. R11 passes its acceptance after G2 and G4 and delays no earlier gate. The reference laptop has its own [install gate](#install-gate). |
 
 Use focused tests first and the existing [testing](TESTING.md) and
 [development](DEVELOPMENT.md) entry points. Reserve `make verify` for an explicitly
@@ -1405,7 +1481,7 @@ and the topic documents linked in each track.
 - LAP-20: retire gnu-stubs when a source-built Rust toolchain is viable.
 - LAP-83: derive the guest self-hosting build flags from the seed module.
 - [LAP-16](../TODO.md#lap-16--p3--exercise-sound-and-wireless-device-support):
-  Wi-Fi remains deferred. When admitted, use a Rust userspace daemon for
+  Wi-Fi is Workstation stage W7. For the long term, use a Rust userspace daemon for
   station and access-point roles in place of `wpa_supplicant` and `hostapd`.
   The candidate is the owned [laputa-systems/oxwifid fork](https://github.com/laputa-systems/oxwifid/tree/3d31255b3c098488b678a9d991d8d963bd673b4c).
   Adoption requires confirmed license coverage, an independent audit of its
