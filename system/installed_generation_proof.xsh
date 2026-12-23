@@ -53,11 +53,12 @@ export proc write_panicking_bundle(bundle: Path, output: Path) [fs, error] -> Re
   let receipt_file = fp"{output}/generation.json"
   let receipt = receipt_file.read_bytes()?
   let last = receipt.len() - 1
-  guard last < block_bytes and receipt[last..] == b"\n" else { fail f"{bundle} has a receipt this cannot change in place" }
+  guard receipt[last..] == b"\n" else { fail f"{bundle} has a receipt this cannot change in place" }
   let init_at = only_block(disk, "/init", init_opening)?
-  let receipt_at = only_block(disk, "the receipt", receipt)?
+  let tail = last / block_bytes * block_bytes
+  let tail_at = only_block(disk, "the receipt's last block", receipt[tail..])?
   let _ = bytes.write_at(disk, init_at, b"??", create: false)?
-  for target in [{file: disk, at: receipt_at + last}, {file: receipt_file, at: last}] {
+  for target in [{file: disk, at: tail_at + last - tail}, {file: receipt_file, at: last}] {
     let _ = bytes.write_at(target.file, target.at, b" ", create: false)?
   }
   container_output.write_bundle_sums(
