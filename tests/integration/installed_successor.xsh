@@ -166,19 +166,9 @@ cli main(
   var ran: Map[Str] = {}
   if from == BOOTS[0].label {
     guard installed != "" else { fail "--installed DISK is required" }
-    let revision = if laputa_ref == "" { (run.text git "-C" $root rev-parse HEAD).trim() } else { xsh_seed.developer_revision(laputa_ref)? }
     work.remove()
     work.mkdir(parents: true)
     installer_disk.installer_disk_qcow2_from_raw(path.absolute(fp"{installed}")?, base)
-    let _ = write_inputs_disk(root, work, {
-      laputa_url,
-      laputa: revision,
-      xsh_url,
-      xsh: if xsh_rev == "" { xsh_seed.locked_xsh_commit(root)? } else { xsh_seed.developer_revision(xsh_rev)? },
-      inputs: "/run/laputa-inputs",
-      inputs_sha256: "",
-      jobs,
-    })?
   } else {
     let earlier = json.read(progress)?.require(Record)?
     token = earlier.get("token")?.require(Str)?
@@ -187,7 +177,16 @@ cli main(
 
   let first = [index for index in range(BOOTS.len()) if BOOTS[index].label == from]
   guard first.len() == 1 else { fail f"no boot is labelled {from}" }
-  let drill = Drill(plan:, inputs: fp"{work}/inputs.qcow2", user:, token:)
+  let inputs = write_inputs_disk(root, work, {
+    laputa_url,
+    laputa: if laputa_ref == "" { (run.text git "-C" $root rev-parse HEAD).trim() } else { xsh_seed.developer_revision(laputa_ref)? },
+    xsh_url,
+    xsh: if xsh_rev == "" { xsh_seed.locked_xsh_commit(root)? } else { xsh_seed.developer_revision(xsh_rev)? },
+    inputs: "/run/laputa-inputs",
+    inputs_sha256: "",
+    jobs,
+  })?
+  let drill = Drill(plan:, inputs:, user:, token:)
   var before = if first[0] == 0 { base } else { fp"{work}/{BOOTS[first[0] - 1].label}.qcow2" }
   for boot in BOOTS[first[0]..] {
     let disk = fp"{work}/{boot.label}.qcow2"

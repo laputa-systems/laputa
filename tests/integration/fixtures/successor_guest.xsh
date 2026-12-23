@@ -13,6 +13,7 @@ const ARCH = "x86_64"
 const RUNNERS = ["xsh", "xshi", "xsht"]
 const CHANGED_VERSION = "self-built"
 const REBUILT = ["epsh", "laputa-efi-stub", "baselayout", "xsh"]
+const RUNNER_TESTS = ["test_printf_long_double", "test_seq_arbitrary_precision_and_hex"]
 const NEVER_BUILT = "zlib"
 const receipt_path = p"/run/laputa-running-generation.json"
 
@@ -252,6 +253,12 @@ proc rebuild(home: Path, request: Request) [fs, process, time, error] -> Result[
     guard again == hash.sha256(fp"{aside}/{name}/payload.tar.gz")?.hex() else { fail f"{name} has another payload when it is built again" }
     say(f"REBUILT {name} {again}")
   }
+  for name in RUNNER_TESTS {
+    step(home, name, fp"{base(home)}/xsh", ["/usr/bin/xsht", "test", name, "--jobs", "1"])
+    let summary = [line for line in fp"{base(home)}/logs/{name}.log".lines()? if line.starts_with("test result: ok.")]
+    guard summary.len() == 1 and " 0 passed" not in summary[0] else { fail f"the successor's xsht ran no {name} test" }
+  }
+
   let sums = fp"{outputs(home)}/current/SHA256SUMS".read_text()?
   guard sums == fp"{first}/current/SHA256SUMS".read_text()? else { fail "the bundle differs when it is built again" }
   first.remove()
