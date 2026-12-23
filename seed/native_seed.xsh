@@ -4,10 +4,6 @@ use system.native
 
 const rust_bin = "/usr/lib/rust-nightly/bin"
 
-# XSH's static-musl aliases, as xsh_seed_rustflags_env sets them for the image's rust-lld, for the clang driver that links
-# here. The packaged LLD 23.1.5 does not extract the libc.a member a --defsym names, so -u pulls sscanf and strtol first.
-const native_rustflags = "-C target-feature=+crt-static -C link-arg=-Wl,-u,sscanf -C link-arg=-Wl,-u,strtol -C link-arg=-Wl,--defsym=__isoc23_sscanf=sscanf -C link-arg=-Wl,--defsym=__isoc23_strtol=strtol"
-
 ## Fill the checkout's Cargo home with the crates XSH_ROOT's lock names. This is the only step of a native seed that uses the network.
 export proc native_seed_fetch(laputa_root: Path, xsh_root: Path) [fs, process, error] -> Result[Unit, Error] {
   xsh_seed.xsh_seed_require_checkout(xsh_root)
@@ -23,7 +19,7 @@ export proc native_seed_fetch(laputa_root: Path, xsh_root: Path) [fs, process, e
 export pure native_seed_command(laputa_root: Path, xsh_root: Path, value: xsh_seed.SeedArch, argv: List[Str]) -> Result[native.NativeCommand, Error] {
   let flags = xsh_seed.xsh_seed_rustflags_env(value)?.name
   var environment: Map[Str] = {variable.name: variable.value for variable in xsh_seed.xsh_seed_cargo_environment(value)?}
-  environment[flags] = native_rustflags
+  environment[flags] = xsh_seed.xsh_seed_clang_rustflags()
   environment["CARGO_HOME"] = "/cargo"
   environment["CC"] = "/usr/bin/clang"
   environment["PATH"] = f"{rust_bin}:/usr/bin"

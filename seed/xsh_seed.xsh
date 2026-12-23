@@ -126,6 +126,13 @@ proc xsh_seed_registry_key(xsh_root: Path) -> Result[Str] {
   f"{lock}:{config}"
 }
 
+## The same static musl flags for a clang driver that links with the packaged LLD.
+## LLD 23.1.5 does not extract the libc.a member a --defsym names, so -u pulls each one first.
+export pure xsh_seed_clang_rustflags() -> Str {
+  let aliases = xsh_seed_musl_rustflags.replace("link-arg=--defsym", with: "link-arg=-Wl,--defsym")
+  f"-C link-arg=-Wl,-u,sscanf -C link-arg=-Wl,-u,strtol {aliases}"
+}
+
 ## The Rust flags XSH's Linux test path sets for a static musl target.
 ## These mirror XSH's `dev/targets.xsh::docker_test_env`; the `__isoc23_*`
 ## aliases match the CRT objects in the `xsh-test` image.

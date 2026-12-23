@@ -34,7 +34,8 @@ test test_a_native_seed_build_is_offline_static_and_uses_the_installed_toolchain
   assert "--offline" in command.argv and "--locked" in command.argv
   assert command.environment["CARGO_NET_OFFLINE"] == "true"
   assert command.environment["CARGO_PROFILE_RELEASE_LTO"] == "false"
-  assert "+crt-static" in command.environment["CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS"]
+  let flags = command.environment["CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS"]
+  assert flags == "-C link-arg=-Wl,-u,sscanf -C link-arg=-Wl,-u,strtol -C target-feature=+crt-static -C link-arg=-Wl,--defsym=__isoc23_sscanf=sscanf -C link-arg=-Wl,--defsym=__isoc23_strtol=strtol"
   assert {source: "/l/.cache/cargo", target: "cargo"} in command.mounts
 }
 
