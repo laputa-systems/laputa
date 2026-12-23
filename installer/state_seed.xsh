@@ -1,5 +1,6 @@
 ##! Seed the state trees of an installed disk from the generation it installs.
 use desktop_account
+use system.activation
 use system.first_boot
 use system.installed_state
 
@@ -16,7 +17,7 @@ export proc seed_state(root: Path, state: Path, document: Str?, password: Str? =
   }
 
   fp"{seed}/var/lib/xsh-pm".remove(missing_ok: true)
-  fp"{seed}/format".write(f"{installed_state.installed_state_format}\n")
+  fp"{seed}/format".write(f"{activation.ACTIVATION_STATE_FORMAT}\n")
   if let text = document {
     first_boot.apply(seed, text)
     for owner in first_boot.state_ownership(seed)? {

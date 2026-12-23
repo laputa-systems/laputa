@@ -1044,6 +1044,8 @@ ordinary OS rollback, and refuse a fallback that would violate the current
 security policy. Define recovery when no retained generation is admissible.
 State migrations must be backward-compatible, explicitly reversible, or marked
 as preventing automatic rollback; protect user data rather than faking success.
+There are no migrations yet: every generation's receipt declares its state format, and
+`laputa-generation` and the installer refuse another or a missing one before they write.
 
 **Acceptance:** install A, stage and boot B, verify the running receipt, and
 commit B only after the declared health check. Reject tampered B; recover from

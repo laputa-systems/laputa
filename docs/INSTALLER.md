@@ -93,6 +93,11 @@ laputa-fs laputa-net e2fsprogs xfsprogs`). The profile build needs no mirror.
   file and the `etc`, `home` and `var` trees that are bound over the root's. VM
   images keep their separate state disk. The installer seeds the trees from the
   generation it installs, then applies a first-boot document when given one.
+- **Every generation declares its state format.** The image build writes
+  `ACTIVATION_STATE_FORMAT` of its own checkout into the overlay metadata, which ends up as
+  `state_format` in the generation receipt. `SHA256SUMS` covers the receipt, and the copy
+  inside the root image must match it. The installer reads it from the medium and refuses
+  another format before it touches a disk.
 - **An early boot hook mounts it, not `fstab`.** `/etc` is itself on the state
   partition. A generation's `fstab` also can't name one disk's PARTUUID, and a label
   is ambiguous when two Laputa disks are attached. The hook finds the disk that
@@ -153,6 +158,9 @@ kernel together. `laputa-generation` runs on the installed system:
 
 1. `activate BUNDLE` takes a published profile bundle directory (`generation.json`,
    `vmlinuz`, `disk.img`), checks each file against the bundle's `SHA256SUMS`, publishes its kernel and root image, and admits it.
+   First it refuses, before it writes anything, a bundle whose receipt declares another state
+   format than the running system has, or none. No generation can convert the shared state,
+   because the fallback could no longer read it.
 2. It writes the root image to the slot that is not running, reads the device back and
    compares it with the image, grows the filesystem, runs `e2fsck -fn` on it, and checks
    the receipt there. It refuses if the live loader doesn't name the running slot.
@@ -390,6 +398,7 @@ and `installer-qemu-manual.xsh`.
   - An unconfirmed candidate that works stays up for longer than the watchdog's 60 seconds.
   - Firmware whose variables are lost at power-off keeps the confirmed generation and
     refuses activations until it keeps an entry. A boot without UEFI firmware refuses one too.
+  - A bundle that declares another state format is refused, and the first generation boots.
   - A candidate that starts on a full state filesystem falls back, and the first
     generation boots on that filesystem.
   - After a cut halfway through a slot write, or at either step of writing `NEXT.EFI`, the

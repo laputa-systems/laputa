@@ -235,7 +235,7 @@ proc verify_installed_receipt(root: Path, manifest: payload.PayloadManifest) -> 
   linux.mount(root.bytes(), mount_point, fstype: "ext4", options: ["ro"])
   defer linux.umount(mount_point)
 
-  let installed = hash.sha256(fp"{mount_point}/var/lib/laputa/generation.json")?.hex()
+  let installed = hash.sha256(mount_point / installed_activation.installed_receipt_path)?.hex()
 
   if installed != manifest.receipt_sha256 {
     phase.phase_emit(.Receipt, .Failed, 0, {bytes: 0, sha256: installed, expected: manifest.receipt_sha256})
@@ -263,12 +263,13 @@ proc copy_image(medium: Path, root: Path, length: Int) {
 }
 
 # Retain the installed generation as the current one of a new activation record, which later activations fall back to.
-proc retain_generation(state: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, generation: activation.GenerationReceipt) {
+proc retain_generation(state: Path, root: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, generation: activation.GenerationReceipt) {
   let generations = installed_activation.create_generations_directory(state)?
   let root_image = fp"{generations}/root.ext4"
   root_image.write(b"")
   copy_image(medium, root_image, manifest.image_bytes)
-  let admission = installed_activation.publish_generation(generations, generation, fp"{PAYLOAD_DIR}/{payload.payload_efi_kernel_path}", root_image)?
+  let state_format = installed_activation.receipt_state_format((root / installed_activation.installed_receipt_path).read_bytes()?, "the installed generation")?
+  let admission = installed_activation.publish_generation(generations, generation, fp"{PAYLOAD_DIR}/{payload.payload_efi_kernel_path}", root_image, state_format)?
   root_image.remove()
   activation.activation_install(generations, generation, activation.AdmissionPolicy(revision: 1, images: [admission]))
   let slot = installed_activation.Slot(device: parts.root, partuuid: parts.identities.root_a, bytes: disk_layout.extent_bytes(parts.layout.root_a))
@@ -296,7 +297,7 @@ proc write_state(parts: DiskParts, manifest: payload.PayloadManifest, medium: Pa
   linux.mount(parts.state.bytes(), state, fstype: "xfs")
   defer linux.umount(state)
   if generation != null {
-    retain_generation(state, parts, manifest, medium, generation)
+    retain_generation(state, root, parts, manifest, medium, generation)
   }
   state_seed.seed_state(root, state, answers.document, answers.password)
 }
@@ -406,6 +407,20 @@ proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest,
   phase.phase_emit(.Complete, .Passed, elapsed_ms(started)?, {bytes: manifest.image_bytes, sha256: manifest.image_sha256, expected: manifest.image_sha256})
 }
 
+# Refuse a medium whose generation expects another state format than the installer seeds, before any disk is touched.
+proc check_medium_state_format(medium: Path, manifest: payload.PayloadManifest) {
+  let mount_point = p"/mnt/medium"
+  mount_point.mkdir()
+  linux.mount(medium.bytes(), mount_point, fstype: "ext4", options: ["ro"])
+  defer linux.umount(mount_point)
+  let receipt = (mount_point / installed_activation.installed_receipt_path).read_bytes()?
+  let actual = receipt.sha256().hex()
+  guard actual == manifest.receipt_sha256 else {
+    return Err(InstallerError.Failed(kind: "receipt-mismatch", message: f"the medium's generation receipt {actual} is not {manifest.receipt_sha256}"))
+  }
+  let _ = installed_activation.receipt_state_format(receipt, "the generation on this medium")?
+}
+
 # The password hash for the desktop user, or null for a system without a desktop. An unattended install asks nothing and leaves the desktop without a password.
 proc desktop_password(medium: Path, auto: Bool) -> Result[Str?, Error] {
   let mount_point = p"/mnt/medium"
@@ -428,6 +443,7 @@ proc install_to_disk(disk: Path, ci: Bool, auto: Bool, document: Str?) {
   require_file(p"/usr/bin/mkfs.xfs")
   let manifest = payload.payload_read(fp"{PAYLOAD_DIR}/payload.json")?
   let medium = disk_selection.partition_device(p"/sys/block", payload.payload_image_partuuid())?
+  check_medium_state_format(medium, manifest)
   let answers = Answers(document:, password: desktop_password(medium, auto)?)
   phase.phase_write_line(f"Installing Laputa {manifest.profile} to {disk}")
   install_generation(disk, ci, manifest, medium, answers)

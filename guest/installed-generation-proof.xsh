@@ -29,6 +29,24 @@ proc laputa_generation(argv: List[Str]) {
   guard result.status.ok else { fail f"laputa-generation {argv[0]} failed" }
 }
 
+# A copy of the mounted bundle whose receipt expects another state format, with sums that match it.
+proc other_state_bundle() -> Result[Path, Error] {
+  let bundle = p"/run/laputa-other-state"
+  let receipt = fp"{bundle}/generation.json"
+  bundle.mkdir()
+  for name in ["vmlinuz", "disk.img"] { fp"{bundle}/{name}".symlink(to: fp"{bundle_mount}/{name}") }
+  let original = fp"{bundle_mount}/generation.json".read_text()?
+  let changed = original.replace("laputa-maintained-state-1", with: "laputa-maintained-state-2")
+  guard changed != original else { fail "the bundle's receipt does not declare laputa-maintained-state-1" }
+  receipt.write(changed)
+  let sums = [
+    if line.ends_with("  generation.json") { f"{bytes.from_text(changed).sha256().hex()}  generation.json" } else { line }
+    for line in fp"{bundle_mount}/SHA256SUMS".read_lines()?
+  ]
+  fp"{bundle}/SHA256SUMS".write(sums.join("\n") + "\n")
+  bundle
+}
+
 # Use up the state filesystem, the space reserved for root included.
 proc fill_state() {
   let block = bytes.zero(16MiB)?
@@ -64,10 +82,11 @@ proc prove() {
   p"/dev/console".write(f"LAPUTA_GENERATION_RUNNING {running}\n")
   let stop = word(cmdline, "LAPUTA_GENERATION_PROOF_STOP_AT")
   let options = if stop == null { [] } else { ["--stop-at", stop] }
-  if action in ["activate", "activate-and-fill"] {
+  if action in ["activate", "activate-and-fill", "activate-other-state"] {
     bundle_mount.mkdir()
     linux.mount(bundle_device.bytes(), bundle_mount, fstype: "ext4", options: ["ro"])
-    laputa_generation(["activate", f"{bundle_mount}", @options])
+    let bundle = if action == "activate-other-state" { other_state_bundle()? } else { bundle_mount }
+    laputa_generation(["activate", f"{bundle}", @options])
     linux.umount(bundle_mount)
     fill_state() when action == "activate-and-fill"
   } else if action == "stall" {

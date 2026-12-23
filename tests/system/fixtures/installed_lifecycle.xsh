@@ -10,6 +10,7 @@ use system.installed_loader
 const state = p"state/generations"
 const esp = p"esp"
 const slot_bytes = 1MiB
+const other_format = "laputa-maintained-state-2"
 
 proc boot_directory() -> Path { fp"{esp}/EFI/BOOT" }
 
@@ -37,25 +38,47 @@ proc root_image(name: Str) -> Result[Bytes, Error] {
   bytes.concat([label, bytes.zero(32KiB - label.len())?, b"root data", bytes.zero(32KiB - 9)?])
 }
 
-# A profile bundle and the directory its root filesystem stands for.
-proc make_bundle(name: Str) {
+# Give bundle NAME and its root the generation receipt RECEIPT, with sums that match it.
+proc write_receipt(name: Str, receipt: Str) {
   let bundle = fp"bundle-{name}"
-  bundle.mkdir()
-  fp"{bundle}/generation.json".write(f"receipt {name}\n")
-  fp"{bundle}/vmlinuz".write(f"kernel {name}")
-  let rootfs = fp"rootfs-{name}"
-  rootfs.write(root_image(name)?)
-  image.write_disk(rootfs, fp"{bundle}/disk.img")
+  for file in [fp"{bundle}/generation.json", fp"roots/{name}/var/lib/laputa/generation.json"] { file.write(receipt) }
   container_output.write_bundle_sums(
     fp"{bundle}/{installed_activation.bundle_sums_name}",
     [container_output.BundleFile(name: item, source: fp"{bundle}/{item}") for item in installed_activation.bundle_file_names],
   )
+}
+
+proc receipt_text(name: Str, state_format: Str) -> Result[Str, Error] {
+  json.encode({profile: name, state_format})? + "\n"
+}
+
+# A profile bundle and the directory its root filesystem stands for.
+proc make_bundle(name: Str) {
+  let bundle = fp"bundle-{name}"
+  bundle.mkdir()
+  fp"{bundle}/vmlinuz".write(f"kernel {name}")
+  let rootfs = fp"rootfs-{name}"
+  rootfs.write(root_image(name)?)
+  image.write_disk(rootfs, fp"{bundle}/disk.img")
 
   let root = fp"roots/{name}"
   for needed in ["var/lib/laputa/generation.json", "usr/lib/laputa-lifecycle/installed-state-boot.xsh", efi.efi_stub_path] {
     fp"{root}/{needed}".parent().mkdir()
-    fp"{root}/{needed}".write(f"receipt {name}\n")
+    fp"{root}/{needed}".write("")
   }
+  write_receipt(name, receipt_text(name, activation.ACTIVATION_STATE_FORMAT)?)
+}
+
+# The digest of every file an activation can write: the record, the images, the slots, the ESP, and the firmware variables.
+proc disk_contents() -> Result[Map[Str], Error] {
+  var contents: Map[Str] = {}
+  for tree in [p"state", esp, p"variables"] {
+    for entry in fs.walk(tree, hidden: true)? {
+      contents[entry.path.display()] = if entry.kind == "file" { hash.sha256(entry.path)?.hex() } else { entry.kind }
+    }
+  }
+  for name in ["a", "b"] { contents[f"slot-{name}"] = hash.sha256(slot(name)?.device)?.hex() }
+  contents
 }
 
 # What the installer leaves: generation a in slot a, current, retained, and live.
@@ -63,7 +86,7 @@ proc install() {
   for name in ["a", "b", "c"] { make_bundle(name) }
   let _ = installed_activation.create_generations_directory(state.parent())?
   let first = receipt("a")?
-  let admission = installed_activation.publish_generation(state, first, p"bundle-a/vmlinuz", p"rootfs-a")?
+  let admission = installed_activation.publish_generation(state, first, p"bundle-a/vmlinuz", p"rootfs-a", activation.ACTIVATION_STATE_FORMAT)?
   activation.activation_install(state, first, activation.AdmissionPolicy(revision: 1, images: [admission]))
   installed_activation.record_slot(state, slot("a")?, first.id)
   for name in ["a", "b"] { slot(name)?.device.write(bytes.zero(slot_bytes)?) }
@@ -200,6 +223,42 @@ proc damaged_bundle() {
   p"bundle-b/SHA256SUMS".remove()
   require_refused(activate("b"), "has no SHA256SUMS")
   require_untouched()
+}
+
+proc other_state_format() {
+  let before = disk_contents()?
+  let mine = activation.ACTIVATION_STATE_FORMAT
+  write_receipt("b", receipt_text("b", other_format)?)
+  require_refused(activate("b"), f"expects state format {other_format} and this system has {mine}; nothing was changed")
+  assert disk_contents()? == before
+  for undeclared in ["{\"profile\":\"b\"}\n", "{\"profile\":\"b\",\"state_format\":null}\n"] {
+    write_receipt("b", undeclared)
+    require_refused(activate("b"), f"declares no state format and this system has {mine}; nothing was changed")
+    assert disk_contents()? == before
+  }
+
+  write_receipt("b", receipt_text("b", other_format)?)
+  p"bundle-b/generation.json".write(receipt_text("b", mine)?)
+  require_refused(activate("b"), "generation.json is damaged")
+  assert disk_contents()? == before
+
+  write_receipt("b", receipt_text("b", mine)?)
+  confirm_b()
+  assert [item.state_format for item in record()?.admission_policy.images] == [mine, mine]
+}
+
+# A retained fallback whose admission names another state format is not written back to a slot.
+proc rollback_to_other_state_format() {
+  confirm_b()
+  let file = fp"{state}/{activation.ACTIVATION_RECORD_NAME}"
+  let current = record()?
+  let images = [if item.generation.id == receipt("a")?.id { {...item, state_format: other_format} } else { item } for item in current.admission_policy.images]
+  json.write(file, {...current, admission_policy: {...current.admission_policy, images}})
+  fp"{state}/slots/uuid-a".remove()
+  let before = disk_contents()?
+  require_refused(installed_activation.roll_back(running(receipt("b")?.id, "b")?), f"expects state format {other_format} and this system has {activation.ACTIVATION_STATE_FORMAT}; nothing was changed")
+  assert disk_contents()? == before
+  require_boots("b")
 }
 
 proc damaged_slot() {
@@ -365,6 +424,8 @@ proc main(...argv: List[Str]) [fs, process, time, error] {
     "activates" => activates()
     "private-lock" => private_lock()
     "damaged-bundle" => damaged_bundle()
+    "other-state-format" => other_state_format()
+    "rollback-to-other-state-format" => rollback_to_other_state_format()
     "damaged-slot" => damaged_slot()
     "live-slot" => live_slot_is_not_overwritten()
     "candidate-dies-early" => candidate_dies_early()

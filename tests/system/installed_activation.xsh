@@ -18,7 +18,7 @@ proc publish(state: Path, name: Str) -> Result[activation.ImageAdmission, Error]
   inputs.mkdir()
   fp"{inputs}/{name}.kernel".write(f"{name} kernel")
   fp"{inputs}/{name}.root".write(f"{name} root")
-  installed_activation.publish_generation(state, generation(name), fp"{inputs}/{name}.kernel", fp"{inputs}/{name}.root")
+  installed_activation.publish_generation(state, generation(name), fp"{inputs}/{name}.kernel", fp"{inputs}/{name}.root", activation.ACTIVATION_STATE_FORMAT)
 }
 
 proc installed_state(ctx: TestContext) -> Result[Path, Error] {
@@ -51,6 +51,10 @@ test test_a_bundle_is_activated_confirmed_and_rolled_back [fs, process, env, err
 test test_only_root_can_open_the_activation_lock [fs, process, env, error] { |ctx| require_scenario(ctx, "private-lock") }
 
 test test_a_damaged_bundle_changes_nothing [fs, process, env, error] { |ctx| require_scenario(ctx, "damaged-bundle") }
+
+test test_a_bundle_of_another_state_format_changes_nothing [fs, process, env, error] { |ctx| require_scenario(ctx, "other-state-format") }
+
+test test_a_fallback_of_another_state_format_changes_nothing [fs, process, env, error] { |ctx| require_scenario(ctx, "rollback-to-other-state-format") }
 
 test test_a_slot_that_does_not_hold_the_image_is_not_booted [fs, process, env, error] { |ctx| require_scenario(ctx, "damaged-slot") }
 

@@ -264,8 +264,8 @@ proc prove_watchdog_kept(request: InstalledGenerationRequest, activated: Path, f
 }
 
 # Start the activation of the second bundle in DISK and wait for it to be refused with MESSAGE.
-proc expect_refusal(request: InstalledGenerationRequest, label: Str, disk: Path, words: List[Str], message: Str) {
-  let boot = start_action(request, label, disk, "activate", words, request.bundle_disk)?
+proc expect_refusal(request: InstalledGenerationRequest, label: Str, disk: Path, words: List[Str], message: Str, action: Str = "activate") {
+  let boot = start_action(request, label, disk, action, words, request.bundle_disk)?
   defer vm.stop(boot.guest)
   let _ = installed_boot.await_marker(boot, message, [@qemu.profile_failure_markers(request.plan.profile), done_marker])?
   let _ = installed_boot.await_marker(boot, "LAPUTA_GENERATION_PROOF_FAILED", [done_marker])?
@@ -295,6 +295,15 @@ proc prove_no_variables(request: InstalledGenerationRequest, base: Path, first: 
   let words = [f"root=/dev/{first.root}", f"{installed_loader.generation_word}{first.generation}"]
   expect_refusal(without_firmware, "no-variables", disk, words, "this system was not started by UEFI firmware that offers its variables")
   require_running("the boot after a refusal", run_action(request, "no-variables-after", disk, "report")?, first)
+  remove_machine(disk)
+}
+
+# A generation that expects another state format is refused, and the running one still boots.
+proc prove_other_state_format(request: InstalledGenerationRequest, base: Path, first: RunningGeneration) {
+  let disk = fork_machine(request, base, "other-state")?
+  let refusal = "expects state format laputa-maintained-state-2 and this system has laputa-maintained-state-1; nothing was changed"
+  expect_refusal(request, "other-state", disk, [], refusal, "activate-other-state")
+  require_running("the boot after another state format", run_action(request, "other-state-after", disk, "report")?, first)
   remove_machine(disk)
 }
 
@@ -395,6 +404,7 @@ export proc prove_installed_generation(request: InstalledGenerationRequest) [fs,
   prove_watchdog_kept(request, activated, pair[0], pair[1])
   prove_lost_variables(request, activated, pair[0], pair[1])
   prove_no_variables(request, base, pair[0])
+  prove_other_state_format(request, base, pair[0])
   prove_full_state(request, base, pair[0])
   prove_slot_cut(request, base, pair[0], pair[1])
   let cuts = [@prove_activation_cuts(request, base, pair[0], pair[1])?, @prove_confirmation_cuts(request, activated, pair[1])?]
