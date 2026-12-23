@@ -1,5 +1,5 @@
 #!/bin/xsh
-##! In-guest proof of what the Workstation session gives a person: the clipboard between applications, screenshots and the lock.
+##! In-guest proof of what the Workstation session gives a person: the clipboard between applications, screenshots, the launcher and the lock.
 ##! The host saves what the display shows whenever the guest asks, and compares it with what the guest reports.
 ##! Keys go through the guest's own input devices. Every check reports its own line, so one run shows all that fail.
 use qemu-workstation-input as input
@@ -8,6 +8,11 @@ use qemu-workstation-proof as desk
 const SCRIPT = "/usr/lib/laputa/qemu-workstation-session.xsh"
 const TERMINAL = "/usr/bin/ghostty-custom"
 const TERMINAL_APP = "com.mitchellh.ghostty"
+const LAUNCHER_APP = "tinyland-launcher"
+const ENTRIES = p"/usr/share/applications"
+# The launcher's rows are 34 pixels high and start 48 below its top edge.
+const ROWS_TOP = 48
+const ROW_HEIGHT = 34
 # Names the process that owns the browser's profile, as HOST-PID.
 const BROWSER_LOCK = p"/home/laputa/.config/browser/SingletonLock"
 const DESKTOP_LOG = p"/var/log/tinyland/current"
@@ -23,10 +28,15 @@ const BTN_LEFT = 272
 const KEY_ESC = 1
 const KEY_1 = 2
 const KEY_3 = 4
+const KEY_E = 18
+const KEY_R = 19
+const KEY_T = 20
+const KEY_O = 24
 const KEY_ENTER = 28
 const KEY_LEFTCTRL = 29
 const KEY_LEFTSHIFT = 42
 const KEY_A = 30
+const KEY_D = 32
 const KEY_C = 46
 const KEY_V = 47
 const KEY_B = 48
@@ -141,8 +151,8 @@ proc open_window(here: Desk, command: List[Str]) -> Result[Int, Error] {
   [window.id for window in now.windows if window.id not in before][0]
 }
 
-# Open a browser window. A browser that has closed its last window still runs for a moment, and would take the request and exit without showing it.
-proc open_browser(here: Desk, address: Str) -> Result[Int, Error] {
+# A browser that has closed its last window still runs for a moment, and would take a request for a window and exit without showing it.
+proc settle_browser(here: Desk) {
   let windows = desk.desktop(here.session.socket)?.windows
   if [window for window in windows if window.app_id != TERMINAL_APP].is_empty() {
     if let Ok(owner) = BROWSER_LOCK.readlink() {
@@ -155,7 +165,10 @@ proc open_browser(here: Desk, address: Str) -> Result[Int, Error] {
       guard ! process.exists()? else { fail "the closed browser did not exit" }
     }
   }
+}
 
+proc open_browser(here: Desk, address: Str) -> Result[Int, Error] {
+  settle_browser(here)
   open_window(here, [desk.BROWSER, "--new-window", address])
 }
 
@@ -358,6 +371,79 @@ proc point(here: Desk, x: Int, y: Int) {
   time.sleep(50ms)
 }
 
+# Click at X, Y in pixels of the output.
+proc click(here: Desk, x: Int, y: Int) {
+  let output = desk.desktop(here.session.socket)?.output
+  input.send(here.tablet, [{kind: EV_ABS, code: ABS_X, value: x * ABS_MAX / output.width}, {kind: EV_ABS, code: ABS_Y, value: y * ABS_MAX / output.height}])
+  time.sleep(100ms)
+  input.send(here.tablet, [input.tap(BTN_LEFT, true)])
+  input.send(here.tablet, [input.tap(BTN_LEFT, false)])
+}
+
+proc open_launcher(here: Desk) -> Result[desk.Window, Error] {
+  let socket = here.session.socket
+  let count = desk.desktop(socket)?.windows.len()
+  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_D])
+  let now = desk.wait_windows(socket, count + 1, "the launcher did not open", 10)?
+  let found = [window for window in now.windows if window.app_id == LAUNCHER_APP]
+  guard found.len() == 1 else { fail f"the launcher has {found.len()} windows" }
+  time.sleep(500ms)
+  desk.window_of(desk.desktop(socket)?, found[0].id)?
+}
+
+# The windows other than BEFORE once the launcher is gone and one has appeared, or none after a minute.
+proc started(here: Desk, before: List[Int]) -> Result[List[desk.Window], Error] {
+  for _ in range(300) {
+    let windows = desk.desktop(here.session.socket)?.windows
+    let added = [window for window in windows if window.id not in before]
+    return added when ! added.is_empty() and [window for window in added if window.app_id == LAUNCHER_APP].is_empty()
+    time.sleep(200ms)
+  }
+
+  []
+}
+
+proc launcher(here: Desk) -> Result[Bool, Error] {
+  let socket = here.session.socket
+  let before = [window.id for window in desk.desktop(socket)?.windows]
+  let names = [entry.name for entry in fs.children(ENTRIES)? |> sort-by .name]
+  var ok = report("launcher-entries", names == ["browser.desktop", "terminal.desktop"], names.join(" "))
+
+  let window = open_launcher(here)?
+  let output = desk.desktop(socket)?.output
+  let centred = window.x == (output.width - window.width) / 2 and window.y == (output.height - window.height) / 2
+  ok = report("launcher-window", window.floating and window.focused and centred, f"{window.width}x{window.height} at {window.x},{window.y}") and ok
+  capture("launcher")
+  input.chord(here.keyboard, [KEY_ESC])
+  let _ = desk.wait_windows(socket, before.len(), "Escape did not close the launcher", 10)?
+  ok = report("launcher-escape", true, "closed") and ok
+
+  let _ = open_launcher(here)?
+  click(here, 20, 20)
+  let left = desk.wait_windows(socket, before.len(), "the launcher stayed after another window took the focus", 10)?
+  ok = report("launcher-focus-lost", [window for window in left.windows if window.focused].len() == 1, "closed by a click on another window") and ok
+
+  for word in [{name: "terminal", keys: [KEY_T, KEY_E, KEY_R]}, {name: "browser", keys: [KEY_B, KEY_R, KEY_O]}] {
+    settle_browser(here)
+    let _ = open_launcher(here)?
+    for key in word.keys { input.chord(here.keyboard, [key]) }
+    input.chord(here.keyboard, [KEY_ENTER])
+    let opened = started(here, before)?
+    let is_terminal = opened.len() == 1 and opened[0].app_id == TERMINAL_APP
+    ok = report(f"launcher-starts-{word.name}", opened.len() == 1 and is_terminal == (word.name == "terminal"), f"typed and Enter: {[window.app_id for window in opened].join(" ")}") and ok
+    time.sleep(2s)
+    for window in opened { close_window(here, window.id) }
+  }
+
+  let again = open_launcher(here)?
+  click(here, again.x + 60, again.y + ROWS_TOP + ROW_HEIGHT + ROW_HEIGHT / 2)
+  let clicked = started(here, before)?
+  ok = report("launcher-click", clicked.len() == 1 and clicked[0].app_id == TERMINAL_APP, f"on the second row: {[window.app_id for window in clicked].join(" ")}") and ok
+  time.sleep(2s)
+  for window in clicked { close_window(here, window.id) }
+  ok
+}
+
 proc set_password(name: Str, password: Str) {
   let shadow = p"/etc/shadow"
   let lines: List[Str] = collect {
@@ -383,8 +469,11 @@ proc lock(here: Desk) -> Result[Bool, Error] {
   var ok = report("lock-without-password", refuses(socket, ["lock"], "set a password first") and ! is_locked(socket)?, "refused for an account that never had a password")
 
   set_password("laputa", PASSWORD)
+  let _ = open_launcher(here)?
   input.chord(here.keyboard, lock_chord)
   ok = report("lock-binding", becomes(socket, true, 5)?, "super+esc") and ok
+  time.sleep(1s)
+  ok = report("lock-closes-launcher", [window for window in desk.desktop(socket)?.windows if window.app_id == LAUNCHER_APP].is_empty(), "it was open") and ok
   type_password(here)
   input.chord(here.keyboard, [KEY_ENTER])
   ok = report("lock-binding-unlocks", becomes(socket, false, 10)?, "with the password") and ok
@@ -404,13 +493,14 @@ proc lock(here: Desk) -> Result[Bool, Error] {
   input.send(here.tablet, [input.tap(BTN_LEFT, false)])
   input.chord(here.keyboard, [KEY_LEFTMETA, KEY_3])
   input.chord(here.keyboard, [KEY_LEFTMETA, KEY_ENTER])
+  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_D])
   input.chord(here.keyboard, [KEY_SYSRQ])
   input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_V])
   time.sleep(8s)
   let after = desk.desktop(socket)?
   let titles = [desk.window_of(now, still)?.title for now in [before, after]]
   ok = report("lock-input", titles[0] == titles[1], titles.join(" -> ")) and ok
-  ok = report("lock-bindings", is_locked(socket)? and after.workspace == before.workspace and after.windows.len() == before.windows.len() and pictures(here.session.home)? == kept, "workspace, terminal, screenshot") and ok
+  ok = report("lock-bindings", is_locked(socket)? and after.workspace == before.workspace and after.windows.len() == before.windows.len() and pictures(here.session.home)? == kept, "workspace, terminal, launcher, screenshot") and ok
   let actions = [["exit"], ["spawn", "/bin/true"], ["screenshot", "output"], ["screenshot", "window"], ["close"], ["workspace", "3"], ["focus", "next"]]
   let accepted = [action.join(" ") for action in actions if ! refuses(socket, action, "the session is locked")]
   ok = report("lock-control", accepted.is_empty() and is_locked(socket)?, f"accepted: [{accepted.join(", ")}]") and ok
@@ -561,10 +651,11 @@ proc supervise() -> Result[Bool, Error] {
   let here = {session, keyboard: input.open_device("QEMU Virtio Keyboard")?, tablet: input.open_device("QEMU Virtio Tablet")?}
   let clipboard_ok = clipboard(here)?
   let screenshots_ok = screenshots(here)?
+  let launcher_ok = launcher(here)?
   let lock_ok = lock(here)?
   guard desk.compositor()? == started else { fail "the compositor was restarted" }
   let restarts_ok = restarts(here)?
-  clipboard_ok and screenshots_ok and lock_ok and restarts_ok
+  clipboard_ok and screenshots_ok and launcher_ok and lock_ok and restarts_ok
 }
 
 # What the first start of an installed system shows. Its password came from the installer, which was told PASSWORD.

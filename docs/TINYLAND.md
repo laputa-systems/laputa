@@ -123,7 +123,7 @@ the lock itself was not repinned.
 
 `qemu-workstation` is the system the [Workstation campaign](roadmap.md#campaign-laputa-workstation)
 builds on. `profiles/qemu-workstation.xsh` composes the browser profile and
-`qemu-developer`, and adds `tmux`, `e`, `fastermod`, `fz` and `gh`. Its overlay shares the kiosk's
+`qemu-developer`, and adds `tmux`, `e`, `fastermod`, `fz`, `gh` and `tinyland-launcher`. Its overlay shares the kiosk's
 services and boot hooks by link, and starts Tinyland in
 [desktop mode](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md):
 windows tile, workspaces are numbered, and programs drive the compositor through its
@@ -243,14 +243,19 @@ With one terminal open, the idle desktop uses 202 MB of a 4 GiB guest: `MemTotal
 
 Not shown: aarch64, and a physical GPU, sound card or touchpad.
 
-### Copy, capture and lock
+### Start, copy, capture and lock
 
 | Key | What it does |
 | --- | --- |
 | Print Screen | Saves a [picture](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#screenshots) of the output in the home directory |
 | Shift+Print Screen | Saves one of the focused window |
 | Super+Escape | [Locks](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#lock) the session |
+| Super+D | Opens the [launcher](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#launcher): type to filter, Enter or a click starts, Escape closes |
 
+- **The launcher lists `/usr/share/applications` and nothing else.** The generation brings
+  two entries, Terminal and Browser. The binding names the directory, the font and the
+  terminal for entries that need one, so a changed binding in `/etc/tinyland/desktop.conf`
+  can name others.
 - **The installer asks for the password,** and the installed session
   [starts locked](INSTALLER.md#install-flow): autologin stays, so the user types it once.
   The live image and an unattended install have none. There, locking fails and says to set
@@ -282,6 +287,9 @@ $XSH_HOST tests/integration/workstation_session.xsh
   one of 2.9 MB. Both arrive byte for byte, also after the window they came from is closed.
 - The picture of the output has the same pixels as the capture QEMU takes of the display,
   and the picture of a window is that part of it.
+- The launcher opens in the middle of the output with the two entries, closes on Escape,
+  after a click on another window and when the session locks, and starts the terminal and
+  the browser by typing, and the terminal by a click.
 - While locked, the display holds only the lock's three colours: at rest, while a password is
   typed, after another window opened, after a wrong password, after a switch to another
   virtual terminal and back, and after the compositor was killed. The page counts no input,
