@@ -1,5 +1,9 @@
-##! The Developer closure recipes each consume one pinned release archive per architecture.
+##! The Developer closure and Workstation tool recipes each consume one pinned release archive per architecture.
 use packages.buildlib.PKGBUILD as buildlib_recipe
+use packages.e.PKGBUILD as e_recipe
+use packages.fastermod.PKGBUILD as fastermod_recipe
+use packages.fz.PKGBUILD as fz_recipe
+use packages.gh.PKGBUILD as gh_recipe
 use packages.git.PKGBUILD as git_recipe
 use packages.jaq.PKGBUILD as jaq_recipe
 use pm.recipe
@@ -130,6 +134,61 @@ test jaq_recipe_installs_the_release_executable_for_its_architecture [fs, error]
   assert fp"{dest}/usr/bin/jaq".read_text()? == "#!jaq-x86_64-unknown-linux-musl\n"
   assert fp"{dest}/usr/bin/jaq".metadata()?.mode.bit_and(0o777) == 0o755
   assert jaq_recipe.install_release(release, "aarch64", fp"{root}/other") is Err(_)
+}
+
+test workstation_tool_recipes_pin_the_release_and_its_license_at_one_commit [fs, env, error] {
+  let root = path.absolute(p".")?
+  let tools = [
+    {name: "e", owner: "laputa-systems", licenses: ["LICENSE"]},
+    {name: "fastermod", owner: "laputa-systems", licenses: ["LICENSE", "LICENSE-APACHE"]},
+    {name: "fz", owner: "laputa-systems", licenses: ["LICENSE"]},
+    {name: "gh", owner: "joshuarli", licenses: ["LICENSE"]},
+  ]
+
+  for {name, owner, licenses} in tools {
+    for arch in ["x86_64", "aarch64"] {
+      let target = if arch == "x86_64" { types.X86_64LinuxMusl } else { types.Aarch64LinuxMusl }
+      let pkg = recipe.load_package_for_target(fp"{root}/packages/{name}", target)?
+      let urls = [util.expand_source(source.source.display(), pkg, arch, arch) for source in pkg.upstream_sources]
+      let prefix = f"https://github.com/{owner}/{name}/releases/download/release-"
+      assert urls[0].starts_with(prefix), urls[0]
+      assert urls[0].ends_with(f".tar.xz => {name}"), urls[0]
+      let commit = urls[0].replace(prefix, with: "").split("/")[0]
+      assert commit.byte_len() == 40, commit
+      assert urls[1..] == [f"https://raw.githubusercontent.com/{owner}/{name}/{commit}/{license} => licenses" for license in licenses]
+      assert (pkg.upstream_sources[0].checksums |> map .arch |> collect) == ["aarch64", "x86_64"]
+    }
+  }
+}
+
+proc require_installed_tool(dest: Path, name: Str, member: Str, licenses: List[Str]) [fs, error] {
+  assert fp"{dest}/usr/bin/{name}".read_text()? == f"#!{member}\n"
+  assert fp"{dest}/usr/bin/{name}".metadata()?.mode.bit_and(0o777) == 0o755
+  for license in licenses {
+    assert fp"{dest}/usr/share/licenses/{name}/{license}".read_text()? == f"#!{license}\n"
+  }
+}
+
+test workstation_tool_recipes_install_an_executable_and_the_license_text [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "tools install")?
+  let static = "x86_64-unknown-linux-musl-static"
+  let release = stage_release(root, [f"e-{static}", f"fastermod-{static}", f"fz-{static}", "gh-x86_64-unknown-linux-musl", "LICENSE", "LICENSE-APACHE"])?
+  fp"{release}/e-{static}".chmod(0o644)
+  let dest = fp"{root}/dest"
+  e_recipe.install_release(release, release, "x86_64", dest)
+  fastermod_recipe.install_release(release, release, "x86_64", dest)
+  fz_recipe.install_release(release, release, "x86_64", dest)
+  gh_recipe.install_release(release, release, "x86_64", dest)
+  require_installed_tool(dest, "e", f"e-{static}", ["LICENSE"])
+  require_installed_tool(dest, "fastermod", f"fastermod-{static}", ["LICENSE", "LICENSE-APACHE"])
+  require_installed_tool(dest, "fz", f"fz-{static}", ["LICENSE"])
+  require_installed_tool(dest, "gh", "gh-x86_64-unknown-linux-musl", ["LICENSE"])
+
+  let other = fp"{root}/other"
+  assert e_recipe.install_release(release, release, "aarch64", other) is Err(_)
+  assert fastermod_recipe.install_release(release, release, "aarch64", other) is Err(_)
+  assert fz_recipe.install_release(release, release, "aarch64", other) is Err(_)
+  assert gh_recipe.install_release(release, release, "aarch64", other) is Err(_)
 }
 
 test buildlib_recipe_installs_the_modules_and_refuses_a_release_without_vm [fs, error] { |ctx|

@@ -6,13 +6,17 @@ use system.types
 # What the kiosk profiles forbid and the Developer closure is made of.
 const build_tools = ["llvm-toolchain", "pkgconf", "cmake", "gluon", "m4", "flex", "bison"]
 
-## The one system the Workstation campaign builds on. Its package roots are those of the two profiles it composes.
+# What the person at the desk types and neither composed profile needs.
+const interactive_tools = ["e", "fastermod", "fz", "gh", "tmux"]
+
+## The one system the Workstation campaign builds on. Its package roots are those of the two profiles it composes and the interactive tools.
 export let profile: types.SystemProfile = {
   ...desktop.profile,
   name: "qemu-workstation",
   package_roots: [
     @desktop.profile.package_roots,
     @[name for name in developer.profile.package_roots if name not in desktop.profile.package_roots],
+    @interactive_tools,
   ],
   qemu_smp: developer.profile.qemu_smp,
   forbidden_packages: [

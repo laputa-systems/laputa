@@ -100,10 +100,11 @@ test test_workstation_profile_composes_the_desktop_and_the_developer_closure [fs
   let desktop = profile.load_system_profile("qemu-tinyland-browser", profiles_root())?
   let developer = profile.load_system_profile("qemu-developer", profiles_root())?
   let value = profile.load_system_profile("qemu-workstation", profiles_root())?
-  for name in [@desktop.package_roots, @developer.package_roots] {
+  let composed = [@desktop.package_roots, @developer.package_roots]
+  for name in composed {
     assert [root for root in value.package_roots if root == name].len() == 1, name
   }
-  assert value.package_roots.len() == [name for name in value.package_roots if name in desktop.package_roots or name in developer.package_roots].len()
+  assert ([name for name in value.package_roots if name not in composed] |> sort) == ["e", "fastermod", "fz", "gh", "tmux"]
   for name in ["dbus", "pulseaudio", "pipewire", "xwayland", "gtk", "pango", "systemd"] {
     assert name in value.forbidden_packages, name
   }
@@ -125,6 +126,9 @@ test test_workstation_overlay_carries_the_desktop_files_and_the_developer_links 
   assert (fs.children(fp"{overlay}/usr/bin")? |> collect).len() == links.len()
   for link in links {
     assert fp"{overlay}/usr/bin/{link.name}".readlink()? == link.path.readlink()?, f"{link.name}"
+  }
+  for tool in ["cargo", "rustc", "rustdoc"] {
+    assert fp"{overlay}/usr/bin/{tool}".readlink()? == fp"../lib/rust-nightly/bin/{tool}"
   }
 }
 
