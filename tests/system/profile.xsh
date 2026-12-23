@@ -81,7 +81,7 @@ test test_qemu_tinyland_browser_profile_reuses_canonical_tinyland_closure [fs, e
   let canonical = profile.load_system_profile("qemu-tinyland-ghostty", profiles_root())?
   let value = profile.load_system_profile("qemu-tinyland-browser", profiles_root())?
   assert value.package_roots[0..canonical.package_roots.len()] == canonical.package_roots
-  for name in ["helium", "alsa-lib", "font-ttf-dejavu-sans", "font-ttf-hack"] {
+  for name in ["helium", "laputa-audio", "font-ttf-dejavu-sans", "font-ttf-hack"] {
     assert name in value.package_roots, name
   }
   for name in ["dbus", "pulseaudio", "pipewire", "xwayland", "gtk", "pango", "systemd"] {
@@ -109,6 +109,7 @@ test test_workstation_profile_composes_the_desktop_and_the_developer_closure [fs
   for name in value.forbidden_packages {
     assert ! (name in value.package_roots), name
   }
+  assert "laputa-audio" in value.package_roots
   assert value.development
   assert value.qemu_gpu == .Virgl
   assert value.qemu_audio == .VirtioSnd
@@ -124,6 +125,14 @@ test test_workstation_overlay_carries_the_desktop_files_and_the_developer_links 
   for link in links {
     assert fp"{overlay}/usr/bin/{link.name}".readlink()? == link.path.readlink()?, f"{link.name}"
   }
+}
+
+test test_audio_profile_adds_sound_routing_to_the_canonical_closure [fs, error] {
+  let canonical = profile.load_system_profile("qemu-tinyland-ghostty", profiles_root())?
+  let value = profile.load_system_profile("qemu-tinyland-audio", profiles_root())?
+  assert value.package_roots == [@canonical.package_roots, "laputa-audio"]
+  assert value.forbidden_packages == canonical.forbidden_packages
+  assert profile.digest(value)? != profile.digest({...value, qemu_audio: .NoAudio})?
 }
 
 test test_profile_load_rejects_unknown_and_path_names [fs, error] {

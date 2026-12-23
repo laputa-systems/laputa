@@ -68,6 +68,7 @@ Host-tool setup, the full target reference, and cleanup are in
 | Shared font libraries, discovery, shaping, and guest proof | [Font stack](docs/FONT-STACK.md) |
 | Remote administration over XSH's native SSH client | [Remote administration](docs/REMOTE-ADMIN.md) |
 | Tinyland kiosk and Workstation desktop profiles, evidence, and remaining roadmap | [Tinyland](docs/TINYLAND.md) |
+| Desktop sound: mixing, volume, card routing and its drill | [Audio](docs/AUDIO.md) |
 | Installer images, install policy, QEMU harness | [Installer](docs/INSTALLER.md) |
 | Pinned Asterinas/Firecracker build, test, serial shell | [Asterinas](docs/ASTERINAS.md) |
 | Root bundle, trust policy, signed releases | [Certificate trust](docs/CERTIFICATE-TRUST.md) |

@@ -12,7 +12,7 @@ export const package_kind = "payload"
 export const ver = "1.2.16"
 
 ## Exported declaration `rel`.
-export const rel = "1"
+export const rel = "2"
 
 ## Exported declaration `deps`.
 export const deps = ["musl", "alsa-lib"]
@@ -48,6 +48,10 @@ export const filetree = [
     kind: "binary",
   },
   {
+    path: p"usr/bin/alsaloop",
+    kind: "binary",
+  },
+  {
     path: p"usr/bin/alsaucm",
     kind: "binary",
   },
@@ -76,6 +80,10 @@ export const filetree = [
     kind: "file",
   },
   {
+    path: p"usr/share/man/man1/alsaloop.1",
+    kind: "file",
+  },
+  {
     path: p"usr/share/man/man1/amixer.1",
     kind: "file",
   },
@@ -94,7 +102,7 @@ export const filetree = [
 ]
 
 # Captured from upstream `./configure --prefix=/usr --disable-nls
-# --disable-alsamixer --disable-bat --disable-alsaconf --disable-alsaloop
+# --disable-alsamixer --disable-bat --disable-alsaconf
 # --disable-nhlt --disable-xmlto --disable-rst2man --without-curses
 # --with-alsactl-lock-dir=/run/lock --with-systemdsystemunitdir=no` against
 # this alsa-lib on an x86_64 musl host with clang, reduced to the defines the
@@ -183,6 +191,17 @@ boot_params.c daemon.c monitor.c clean.c info.c export.c
       ],
     },
     {
+      name: "alsaloop",
+      sources: [
+        "alsaloop/alsaloop.c",
+        "alsaloop/pcmjob.c",
+        "alsaloop/control.c",
+      ],
+      cflags: [
+        "-D_GNU_SOURCE",
+      ],
+    },
+    {
       name: "alsaucm",
       sources: [
         "alsaucm/usecase.c",
@@ -249,7 +268,7 @@ export proc build(dest: Path) [fs, process, env, error] {
 
   fp"{dest}/var/lib/alsa".mkdir()
 
-  for page in [p"aplay/aplay.1", p"amixer/amixer.1", p"alsactl/alsactl.1", p"speaker-test/speaker-test.1"] {
+  for page in [p"aplay/aplay.1", p"amixer/amixer.1", p"alsactl/alsactl.1", p"alsaloop/alsaloop.1", p"speaker-test/speaker-test.1"] {
     fs.install(page, fp"{dest}/usr/share/man/man1/{page.name}", 0o644, parents: true, overwrite: true)
   }
 

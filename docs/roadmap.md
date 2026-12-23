@@ -302,7 +302,7 @@ browser proof independent of Helium, and fix nothing that only Helium has.
 | W2 Windows | Tinyland: tiling, monocle, floating and fullscreen; nine workspaces; key bindings; a typed control socket. The kiosk mode stays for bctl | Headless layout and protocol tests, then two applications in a guest where closing one leaves the session running |
 | W3 Browser | Package the released browser and add it to a profile | It renders, takes keyboard and pointer input, plays audio, and shows its sandbox active in a guest |
 | W4 Touchpad | Two-finger scroll, tap, multi-finger click, palm and typing rejection, pinch, and swipes that follow the fingers | Recorded and synthetic touch traces give the expected events, compared with libinput |
-| W5 Audio | Several applications at once, capture, volume keys, saved levels, hotplug | Two players are mixed in the WAV that QEMU records; a USB audio device is added and removed |
+| W5 Audio | Several applications at once, capture, volume keys, saved levels, hotplug | [`audio_guest.xsh`](AUDIO.md#proof): two players are mixed in the WAV that QEMU records; a USB audio device is added and removed |
 | W6 Session | Autologin, lock, clipboard, launcher, status bar, screenshots, notifications, USB drives mounted and ejected safely | Each works in a guest, including pulling a virtual USB drive during a write |
 | W7 Network | Wi-Fi with reconnection, wired and wireless changeover, Tailscale | Simulated radios (`mac80211_hwsim`) join, lose and rejoin an access point; boot never waits for the network |
 | W8 usr | `usr` provisions Laputa as it does Alpine | A fresh install runs usr's setup and passes its own checks |

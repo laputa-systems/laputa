@@ -339,9 +339,9 @@ test test_browser_profile_attaches_virtio_sound_and_its_wav_output [error] {
   let argv = qemu.qemu_command_argv(config, browser, outputs, types.Test)
   assert "-audiodev" in argv, "audiodev"
   assert "wav,id=snd0,path=target/laputa/qemu-fixture/audio.wav" in argv, "wav backend"
-  assert "virtio-sound-pci,audiodev=snd0" in argv, "virtio sound device"
+  assert "virtio-sound-pci,streams=1,audiodev=snd0" in argv, "virtio sound device"
   assert qemu.audio_wav_path(outputs) == p"target/laputa/qemu-fixture/audio.wav"
-  assert ! ("virtio-sound-pci,audiodev=snd0" in qemu.qemu_command_argv(config, fixture_profile(), outputs, types.Test)), "no audio for a silent profile"
+  assert ! ("virtio-sound-pci,streams=1,audiodev=snd0" in qemu.qemu_command_argv(config, fixture_profile(), outputs, types.Test)), "no audio for a silent profile"
 }
 
 test test_audio_wav_check_requires_nonzero_samples [fs, error] { |ctx|

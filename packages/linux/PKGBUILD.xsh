@@ -11,7 +11,7 @@ export const package_kind = "payload"
 export const ver = upstream_pins.linux_kernel_version
 
 ## Exported declaration `rel`.
-export const rel = "1"
+export const rel = "2"
 
 ## Exported declaration `deps`.
 export const deps: List[Str] = []
@@ -58,7 +58,7 @@ export let upstream_sources = [
     checksums: [
       {
         arch: "all",
-        sha256: "1a5e764283e02c89f857c95a7516ce0920cb9a80c36cdb94911c064c6b294e60",
+        sha256: "56ead6a0f70d45da379a11554a46aa3015d270564c62e5290ac17cb54e26cc56",
       },
     ],
   },
@@ -71,7 +71,7 @@ export let upstream_sources = [
     checksums: [
       {
         arch: "all",
-        sha256: "09221fedc40282e9ffcf7e7bcf13389db8e2d35aebc9f0e73ec1a592a9bf4ac0",
+        sha256: "34b90de14d37aa5cf739faa70c8b5f73a2b8a44694570d975d7049483a22cb11",
       },
     ],
   },

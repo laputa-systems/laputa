@@ -42,7 +42,7 @@ proc expect_failure(root: Path, name: Str, args: List[Str], code: Int, message: 
 proc main(root = p"/rootfs") [fs, process, env, error] {
   proof.package_metadata(root, "alsa-utils-minimal")
 
-  for name in ["aplay", "amixer", "alsactl", "alsaucm", "speaker-test"] {
+  for name in ["aplay", "amixer", "alsactl", "alsaloop", "alsaucm", "speaker-test"] {
     proof.target_elf(root, fp"usr/bin/{name}", "alsa-utils-minimal")
   }
 
