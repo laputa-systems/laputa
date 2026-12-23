@@ -586,6 +586,7 @@ export proc build_scratch(cc: Path, srcarch: Str, ver: Str) [fs, process, env, t
   write_native_hyp_constants(cc)
   kbuild.copy_text_if_changed(p"sha256-core.S", p"lib/crypto/arm64/sha256-core.S")
   kbuild.copy_text_if_changed(p"sha512-core.S", p"lib/crypto/arm64/sha512-core.S")
+  kbuild.generate_scsi_devinfo_table(p".")
   kbuild.generate_empty_root_dtb_asm(p".")
   kbuild.generate_crc32table_header(p".", cc)
   PKGBUILD_shared.write_default_builtin_initramfs(cc)

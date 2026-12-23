@@ -731,6 +731,7 @@ export proc build_x86_64_scratch(cc: Path, srcarch: Str, ver: Str) [fs, process,
   kbuild.copy_text_if_changed(p"drivers/tty/vt/ucs_width_table.h_shipped", p"drivers/tty/vt/ucs_width_table.h")
   kbuild.copy_text_if_changed(p"drivers/tty/vt/ucs_recompose_table.h_shipped", p"drivers/tty/vt/ucs_recompose_table.h")
   kbuild.copy_text_if_changed(p"drivers/tty/vt/ucs_fallback_table.h_shipped", p"drivers/tty/vt/ucs_fallback_table.h")
+  kbuild.generate_scsi_devinfo_table(p".")
   kbuild.generate_empty_root_dtb_asm(p".")
   kbuild.generate_crc32table_header(p".", cc)
   kbuild.generate_raid6_sources(p".", cc)
