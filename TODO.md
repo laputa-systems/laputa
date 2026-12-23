@@ -104,6 +104,15 @@ and its remaining limits.
 - **Fix with:** root-cause
 - **Effort:** S
 
+### LAP-150 · P2 · Three TLS client tests fail their handshake inside the Developer guest
+
+- **Area:** Self-hosting · TLS
+- **Where:** XSH `core/tests/test-curl.xsh` (`test_curl_tls_verification`, `test_curl_https_with_an_empty_trust_store_fails_unless_told_otherwise`) and `core/tests/test-wget.xsh` (`test_wget_tls_verification`), run by `tests/integration/developer_guest.xsh --tests`
+- **Problem:** In the x86_64 Developer guest the two curl tests fail with `curl: (35) TLS connect error: handshake failure` and the wget test exits 5, with or without the oracle disk. The client and the loopback server are both XSH. The cause is not established.
+- **Recommendation:** Run one test in the guest with the pinned XSH and compare the server's and client's TLS alerts with a passing host run of the same binary. Check the guest clock and trust store before changing TLS code, and file an XSH ticket if the binary is at fault.
+- **Fix with:** root-cause
+- **Effort:** S
+
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
 - **Area:** Tests
@@ -324,17 +333,8 @@ and its remaining limits.
 
 - **Area:** Networking · VM drills
 - **Where:** `guest/qemu-developer-proof.xsh` (`wait_for_lease` polls `/run/dhcpc/eth0.status` for `bound` for 90 s); `tests/integration/developer_guest.xsh`
-- **Problem:** Four of about forty Developer drill boots ended with `LAPUTA_DEVELOPER_FAILED dhcp lease never bound`, each on a run launched right after another VM run (sh1-vm11 after a killed sh1-vm10, sh1-vm20 after sh1-vm19, and sh1-vm37 and sh1-vm38 back to back on 2026-12-21). The console shows `8021q: adding VLAN 0 to HW filter on device eth0` and then nothing until the 90 s deadline. The next run of the same generation bound at once (sh1-vm39 after the diagnostic below was added). The proof now prints `LAPUTA_DEVELOPER_DHCP status=<contents of /run/dhcpc/eth0.status>` before it fails, so the next occurrence names the client state. It did twice on 2026-12-23 in `make installer-qemu-test` with this profile, on installed disks and on `disk.img` (four boots, two of them on 2026-12-23 after the state binding changed): after 90 s the client was still in `no_link` with no counters, so it never saw a carrier and sent no DISCOVER. The guest uses QEMU user-mode networking inside a 4 to 6 GiB bench leaf on a busy host (load 14 to 20). Not root-caused: `no_link` rules out a lost DISCOVER and a slow retry schedule for those occurrences, and points at a missed link event or an interface that was never brought up.
+- **Problem:** Four of about forty Developer drill boots ended with `LAPUTA_DEVELOPER_FAILED dhcp lease never bound`, each on a run launched right after another VM run (sh1-vm11 after a killed sh1-vm10, sh1-vm20 after sh1-vm19, and sh1-vm37 and sh1-vm38 back to back on 2026-12-21). The console shows `8021q: adding VLAN 0 to HW filter on device eth0` and then nothing until the 90 s deadline. The next run of the same generation bound at once (sh1-vm39 after the diagnostic below was added). The proof now prints `LAPUTA_DEVELOPER_DHCP status=<contents of /run/dhcpc/eth0.status>` before it fails, so the next occurrence names the client state. It did four times on 2026-12-23, in `make installer-qemu-test` with this profile and in the installed drill, on installed disks and once on `disk.img`: after 90 s the client was still in `no_link` with no counters, so it never saw a carrier and sent no DISCOVER. The guest uses QEMU user-mode networking inside a 4 to 6 GiB bench leaf on a busy host (load 14 to 20). Not root-caused: `no_link` rules out a lost DISCOVER and a slow retry schedule for those occurrences, and points at a missed link event or an interface that was never brought up.
 - **Recommendation:** Capture the dhcpc state and a packet trace on failure (guest side status file plus the client's log) and reproduce by booting the same generation back to back in a loop. Then decide between a client retry fix and a documented slirp readiness delay in the driver.
-- **Fix with:** root-cause
-- **Effort:** S
-
-### LAP-150 · P2 · Three TLS client tests fail their handshake inside the Developer guest
-
-- **Area:** Self-hosting · TLS
-- **Where:** XSH `core/tests/test-curl.xsh` (`test_curl_tls_verification`, `test_curl_https_with_an_empty_trust_store_fails_unless_told_otherwise`) and `core/tests/test-wget.xsh` (`test_wget_tls_verification`), run by `tests/integration/developer_guest.xsh --tests`
-- **Problem:** In the x86_64 Developer guest the two curl tests fail with `curl: (35) TLS connect error: handshake failure` and the wget test exits 5, with or without the oracle disk. The client and the loopback server are both XSH. The cause is not established.
-- **Recommendation:** Run one test in the guest with the pinned XSH and compare the server's and client's TLS alerts with a passing host run of the same binary. Check the guest clock and trust store before changing TLS code, and file an XSH ticket if the binary is at fault.
 - **Fix with:** root-cause
 - **Effort:** S
 
@@ -345,6 +345,15 @@ and its remaining limits.
 - **Problem:** Root ignores file modes, so some `test-system` cases that expect a refusal skip themselves and never run in the guest. The usr test with the same cause now fails its write in a way root cannot bypass ([usr #288](https://github.com/joshuarli/usr/pull/288)).
 - **Recommendation:** Run the guest suites as a non-root user with a writable work tree.
 - **Fix with:** test-audit
+- **Effort:** S
+
+### LAP-149 · P3 · The musl recipe downloads from musl.libc.org, which does not answer
+
+- **Area:** Packages
+- **Where:** packages/musl/PKGBUILD.xsh:33
+- **Problem:** On 2026-12-22 `musl.libc.org` was unreachable, so an aarch64 seed build on a host without a cached source failed. Buildlib consumers already fetch the same musl 1.2.6 archive (same sha256) from `https://distfiles.alpinelinux.org/distfiles/v3.24/`.
+- **Recommendation:** Switch the source URL with the next musl version or patch change. The URL enters the package fingerprint (pm/fingerprint.xsh:195), so changing it alone rebuilds every package.
+- **Fix with:** none
 - **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
@@ -362,14 +371,5 @@ and its remaining limits.
 - **Where:** packages/laputa-fs/files/fat-put.xsh
 - **Problem:** fat-put creates the EFI/BOOT directory chain and one file. A second loader, a config file or the kernel-update path in the ESP need more files, which today means rebuilding the image.
 - **Recommendation:** Let fat-put add several files in one run, with the 32-byte entry and '..' cluster tests extended to a directory holding two files.
-- **Fix with:** none
-- **Effort:** S
-
-### LAP-149 · P3 · The musl recipe downloads from musl.libc.org, which does not answer
-
-- **Area:** Packages
-- **Where:** packages/musl/PKGBUILD.xsh:33
-- **Problem:** On 2026-12-22 `musl.libc.org` was unreachable, so an aarch64 seed build on a host without a cached source failed. Buildlib consumers already fetch the same musl 1.2.6 archive (same sha256) from `https://distfiles.alpinelinux.org/distfiles/v3.24/`.
-- **Recommendation:** Switch the source URL with the next musl version or patch change. The URL enters the package fingerprint (pm/fingerprint.xsh:195), so changing it alone rebuilds every package.
 - **Fix with:** none
 - **Effort:** S

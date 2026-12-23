@@ -1,7 +1,7 @@
 ##! XSH module `PKGBUILD` package and build operations.
 use pm.configure
-use pm.make
 use pm.util as pm_util
+use vmlib.c_build as make
 
 ## Exported declaration `name`.
 export const name = "flex"

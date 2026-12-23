@@ -135,6 +135,7 @@ test test_laputa_pm_repository_inputs_stage_and_fingerprint_from_an_isolated_rec
   let _ = fs.copy_tree(p"packages/laputa-pm", package_dir, parents: true, overwrite: true)?
   p"pm.xsh".copy(to: fp"{root}/pm.xsh", overwrite: true)
   let _ = fs.copy_tree(p"pm", fp"{root}/pm", parents: true, overwrite: true)?
+  fs.install(p"vmlib/c_build.xsh", fp"{root}/vmlib/c_build.xsh", 0o644, parents: true, overwrite: true)
   p"trust.xsh".copy(to: fp"{root}/trust.xsh", overwrite: true)
   let _ = fs.copy_tree(p"trust", fp"{root}/trust", parents: true, overwrite: true)?
   source.mkdir()
@@ -149,11 +150,14 @@ test test_laputa_pm_repository_inputs_stage_and_fingerprint_from_an_isolated_rec
 
   assert fp"{source}/pm.xsh".exists()?
   assert fp"{source}/pm/execute.xsh".exists()?
+  assert fp"{source}/vmlib/c_build.xsh".is_file()?
   assert fp"{source}/trust.xsh".exists()?
   assert fp"{source}/trust/store.xsh".exists()?
   fp"{root}/pm/execute.xsh".write("changed PM executor input\n")
   let second = fingerprint.package_build_input(root, pkg, types.Aarch64LinuxMusl)?
   assert second == first == false
+  fp"{root}/vmlib/c_build.xsh".write("changed C build module\n")
+  assert fingerprint.package_build_input(root, pkg, types.Aarch64LinuxMusl)? != second
 }
 
 test test_baselayout_directory_input_stages_into_the_prepared_source_root [fs, net, process, env, time, error] { |ctx|

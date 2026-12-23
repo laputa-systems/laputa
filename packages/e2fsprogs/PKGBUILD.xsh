@@ -1,6 +1,6 @@
 ##! Build e2fsck, mke2fs, and resize2fs from e2fsprogs with the package task graph and no shell.
-use pm.make
 use pm.util as pm_util
+use vmlib.c_build as make
 
 ## Package name.
 export const name = "e2fsprogs"

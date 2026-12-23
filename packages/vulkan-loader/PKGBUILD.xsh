@@ -1,6 +1,6 @@
 ##! Package recipe metadata and build operations.
 use pm.env as pm_env
-use pm.make
+use vmlib.c_build as make
 
 ## Package recipe export.
 export const name = "vulkan-loader"

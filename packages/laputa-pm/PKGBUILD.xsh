@@ -52,6 +52,19 @@ export const upstream_sources = [
     ],
   },
   {
+    source: p"repository/vmlib/c_build.xsh => vmlib",
+    kind: "auto",
+    architectures: [
+      "all",
+    ],
+    checksums: [
+      {
+        arch: "all",
+        sha256: "SKIP",
+      },
+    ],
+  },
+  {
     source: p"repository/trust.xsh",
     kind: "auto",
     architectures: [
@@ -81,12 +94,14 @@ export const upstream_sources = [
 
 ## Exported declaration `filetree`.
 ## PM's module set changes as PM evolves, so the modules ship as one tree.
+## Buildlib's C build module, which recipes import, comes from the release `ci/vm-module.lock` pins.
 ## The trust command rides along: its entrypoint and modules are ordinary
 ## files under the same library root.
 export const filetree = [
   {path: p"usr/bin/pm", kind: "file"},
   {path: p"usr/lib/pm/pm.xsh", kind: "file"},
   {path: p"usr/lib/pm/pm", kind: "tree"},
+  {path: p"usr/lib/pm/vmlib/c_build.xsh", kind: "file"},
   {path: p"usr/bin/trust", kind: "file"},
   {path: p"usr/lib/pm/trust.xsh", kind: "file"},
   {path: p"usr/lib/pm/trust", kind: "tree"},
@@ -96,6 +111,7 @@ export const filetree = [
 export proc build(dest: Path) [fs, error] {
   fs.install(p"pm.xsh", fp"{dest}/usr/lib/pm/pm.xsh", 0o644, parents: true, overwrite: true)
   let _ = fs.copy_tree(p"pm", fp"{dest}/usr/lib/pm/pm", parents: true, overwrite: true)?
+  fs.install(p"vmlib/c_build.xsh", fp"{dest}/usr/lib/pm/vmlib/c_build.xsh", 0o644, parents: true, overwrite: true)
   fs.install(p"trust.xsh", fp"{dest}/usr/lib/pm/trust.xsh", 0o644, parents: true, overwrite: true)
   let _ = fs.copy_tree(p"trust", fp"{dest}/usr/lib/pm/trust", parents: true, overwrite: true)?
   fp"{dest}/usr/bin".mkdir()

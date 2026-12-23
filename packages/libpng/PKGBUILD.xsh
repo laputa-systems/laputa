@@ -1,6 +1,6 @@
 ##! Shared PNG library package.
 use pm.env as pm_env
-use pm.make
+use vmlib.c_build as make
 
 ## Package declaration.
 export const name = "libpng"
