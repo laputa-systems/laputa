@@ -264,7 +264,7 @@ The second proof installs the image at the installer's own prompts, giving wrong
 first, and boots the disk. The desktop starts locked, stays locked after a wrong password,
 and opens with the one the installer was told. It needs what
 [`installer-qemu-test`](INSTALLER.md#entry-points) needs, and 48 GB of sparse disk of
-which it fills about 15:
+which it fills about 11:
 
 ```sh
 $XSH_HOST tests/integration/workstation_installed.xsh
