@@ -104,6 +104,15 @@ and its remaining limits.
 - **Fix with:** root-cause
 - **Effort:** S
 
+### LAP-150 · P2 · Three TLS client tests fail their handshake inside the Developer guest
+
+- **Area:** Self-hosting · TLS
+- **Where:** XSH `core/tests/test-curl.xsh` (`test_curl_tls_verification`, `test_curl_https_with_an_empty_trust_store_fails_unless_told_otherwise`) and `core/tests/test-wget.xsh` (`test_wget_tls_verification`), run by `tests/integration/developer_guest.xsh --tests`
+- **Problem:** In the x86_64 Developer guest the two curl tests fail with `curl: (35) TLS connect error: handshake failure` and the wget test exits 5, with or without the oracle disk. The client and the loopback server are both XSH. The cause is not established.
+- **Recommendation:** Run one test in the guest with the pinned XSH and compare the server's and client's TLS alerts with a passing host run of the same binary. Check the guest clock and trust store before changing TLS code, and file an XSH ticket if the binary is at fault.
+- **Fix with:** root-cause
+- **Effort:** S
+
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
 - **Area:** Tests
@@ -266,15 +275,6 @@ and its remaining limits.
 - **Fix with:** reference-parity
 - **Effort:** M
 
-### LAP-122 · P3 · The mdev.conf input rules never match
-
-- **Area:** Devices
-- **Where:** `packages/baselayout/files/rootfs/etc/mdev.conf` and both `profiles/qemu-tinyland-*/etc/mdev.conf`.
-- **Problem:** The `(event[0-9]+)`, `(mouse[0-9]+)` and `mice` rules under `SUBSYSTEM=input` do not match device names such as `input/event0`, so input nodes stay `root:root` instead of `root:input` and membership of `input` grants nothing. The kiosk session still works because seatd opens input devices as root. Measured on 2026-12-14 with Linux 7.2.15, after coldplug and after a hot add, with `mdevd-rs` `b6e25475e2c4` linked both dynamically and statically. Rewriting the event rule as `input/event[0-9]+` gave the nodes gid 25.
-- **Recommendation:** Give the three rules `input/` paths, as the `dri/` rules have, and assert the node group in the Ghostty guest proof.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-126 · P3 · Installer QA covers only the happy path
 
 - **Area:** Installer
@@ -329,15 +329,6 @@ and its remaining limits.
 - **Fix with:** root-cause
 - **Effort:** S
 
-### LAP-150 · P2 · Three TLS client tests fail their handshake inside the Developer guest
-
-- **Area:** Self-hosting · TLS
-- **Where:** XSH `core/tests/test-curl.xsh` (`test_curl_tls_verification`, `test_curl_https_with_an_empty_trust_store_fails_unless_told_otherwise`) and `core/tests/test-wget.xsh` (`test_wget_tls_verification`), run by `tests/integration/developer_guest.xsh --tests`
-- **Problem:** In the x86_64 Developer guest the two curl tests fail with `curl: (35) TLS connect error: handshake failure` and the wget test exits 5, with or without the oracle disk. The client and the loopback server are both XSH. The cause is not established.
-- **Recommendation:** Run one test in the guest with the pinned XSH and compare the server's and client's TLS alerts with a passing host run of the same binary. Check the guest clock and trust store before changing TLS code, and file an XSH ticket if the binary is at fault.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### LAP-148 · P3 · Permission tests are skipped in the Developer guest, which runs as root
 
 - **Area:** Self-hosting · test isolation
@@ -345,6 +336,15 @@ and its remaining limits.
 - **Problem:** Root ignores file modes, so some `test-system` cases that expect a refusal skip themselves and never run in the guest. The usr test with the same cause now fails its write in a way root cannot bypass ([usr #288](https://github.com/joshuarli/usr/pull/288)).
 - **Recommendation:** Run the guest suites as a non-root user with a writable work tree.
 - **Fix with:** test-audit
+- **Effort:** S
+
+### LAP-149 · P3 · The musl recipe downloads from musl.libc.org, which does not answer
+
+- **Area:** Packages
+- **Where:** packages/musl/PKGBUILD.xsh:33
+- **Problem:** On 2026-12-22 `musl.libc.org` was unreachable, so an aarch64 seed build on a host without a cached source failed. Buildlib consumers already fetch the same musl 1.2.6 archive (same sha256) from `https://distfiles.alpinelinux.org/distfiles/v3.24/`.
+- **Recommendation:** Switch the source URL with the next musl version or patch change. The URL enters the package fingerprint (pm/fingerprint.xsh:195), so changing it alone rebuilds every package.
+- **Fix with:** none
 - **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
@@ -362,14 +362,5 @@ and its remaining limits.
 - **Where:** packages/laputa-fs/files/fat-put.xsh
 - **Problem:** fat-put creates the EFI/BOOT directory chain and one file. A second loader, a config file or the kernel-update path in the ESP need more files, which today means rebuilding the image.
 - **Recommendation:** Let fat-put add several files in one run, with the 32-byte entry and '..' cluster tests extended to a directory holding two files.
-- **Fix with:** none
-- **Effort:** S
-
-### LAP-149 · P3 · The musl recipe downloads from musl.libc.org, which does not answer
-
-- **Area:** Packages
-- **Where:** packages/musl/PKGBUILD.xsh:33
-- **Problem:** On 2026-12-22 `musl.libc.org` was unreachable, so an aarch64 seed build on a host without a cached source failed. Buildlib consumers already fetch the same musl 1.2.6 archive (same sha256) from `https://distfiles.alpinelinux.org/distfiles/v3.24/`.
-- **Recommendation:** Switch the source URL with the next musl version or patch change. The URL enters the package fingerprint (pm/fingerprint.xsh:195), so changing it alone rebuilds every package.
 - **Fix with:** none
 - **Effort:** S
