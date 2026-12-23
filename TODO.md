@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 152
+Next: 153
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -39,6 +39,15 @@ and its remaining limits.
 - **Recommendation:** After the XSH substrate change, add an XSH-native `dhcp6-eth0` to laputa-net-ipv6 (not dhcpcd or odhcp6c) that contributes `eth0.dhcp6` resolvers from options 23 and 24; admit UDP 547 to 546 from link-local sources; bind oxish on `[::]`; and prove a /32 lease with an off-prefix gateway through classless routes. Prove it in an IPv6-only QEMU network on Linux x86_64/KVM with the same checks the Boxes Alpine image passed on Google Cloud (docs/development.md in joshuarli/boxes), reported separately for IPv4 and IPv6.
 - **Fix with:** architect
 - **Effort:** L
+
+### LAP-152 · P1 · User space cannot write to ttyS0 on Cloud Hypervisor
+
+- **Area:** Linux kernel
+- **Where:** packages/linux/files/config/x86_64/base-x86_64.fragment (`CONFIG_SERIAL_8250_PNP`)
+- **Problem:** Cloud Hypervisor has no 8259 PIC, so the kernel preallocates no legacy interrupts and IRQ 4 has no descriptor. Without the 8250 PNP driver the port keeps the hardcoded IRQ 4, `request_irq` fails when user space opens it, and every write to ttyS0 returns EIO. Kernel messages still appear because printk polls. The installer and an installed system get no console and stop there.
+- **Recommendation:** Enable `CONFIG_SERIAL_8250_PNP` so the port takes the interrupt ACPI declares. Install from the default media on Cloud Hypervisor and QEMU, then boot the installed disk to its ready marker on Cloud Hypervisor.
+- **Fix with:** none
+- **Effort:** S
 
 ### LAP-91 · P2 · musl regcomp overflows the C stack on long literal patterns
 
