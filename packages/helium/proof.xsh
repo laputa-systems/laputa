@@ -68,6 +68,7 @@ proc main(root = p"/rootfs") [fs, process, env, error] {
   let script = launcher.read_text()?
   proof.ensure(script.starts_with("#!/bin/xsh\n"), "proof-helium", "launcher is not an XSH script")
   proof.ensure("/usr/lib/helium" in script and "FONTCONFIG_FILE" in script, "proof-helium", "launcher does not select the bundle")
+  proof.ensure("GBM_BACKENDS_PATH" in script, "proof-helium", "launcher lets the bundled libgbm load the system's Mesa backend")
   proof.ensure("LD_LIBRARY_PATH" not in script, "proof-helium", "launcher sets a library search path")
 
   let manifest_files: List[Str] = json.read(fp"{root}/var/lib/xsh-pm/packages/helium/manifest.json")?.require()?
