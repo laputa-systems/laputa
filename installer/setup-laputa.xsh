@@ -18,13 +18,15 @@ error InstallerError = Failed(kind: Str, message: Str)
 
 type DiskParts = {esp: Path, swap: Path, root: Path, state: Path, layout: disk_layout.Layout, identities: disk_layout.LayoutIdentities}
 
-# What the installed system's state gets besides the generation's own files: a first-boot document and the hash of the desktop user's password.
-type Answers = {document: Str?, password: Str?}
+# What the installed system's state gets besides the generation's own files: a first-boot document, the hash of the desktop user's password, and a directory of boot hooks.
+type Answers = {document: Str?, password: Str?, boot_hooks: Path?}
 
 const ROOT_PARTUUID_SOURCE = "/proc/sys/kernel/random/uuid"
 const PAYLOAD_DIR = "/usr/share/laputa-installer"
 const SECTOR_BYTES = disk_layout.layout_sector_bytes
 const FIRST_BOOT_DOCUMENT = p"/etc/laputa-installer/first-boot"
+# The hooks that the proofs drive on an installed disk. Only the CI medium has them, and only --ci installs them.
+const PROOF_BOOT_HOOKS = p"/etc/laputa-installer/boot-hooks"
 const COPY_CHUNK_BYTES = 4194304
 
 pure is_disk_name(name: Str) -> Bool {
@@ -298,7 +300,7 @@ proc write_state(parts: DiskParts, manifest: payload.PayloadManifest, medium: Pa
   if generation != null {
     retain_generation(state, parts, manifest, medium, generation)
   }
-  state_seed.seed_state(root, state, answers.document, answers.password)
+  state_seed.seed_state(root, state, answers.document, answers.password, answers.boot_hooks)
 }
 
 # Put the generation on the freshly partitioned disk: the image, the ESP, the grown filesystem, its receipt, and the state seeded from it. The ESP format runs beside the image write.
@@ -428,7 +430,7 @@ proc install_to_disk(disk: Path, ci: Bool, auto: Bool, document: Str?) {
   require_file(p"/usr/bin/mkfs.xfs")
   let manifest = payload.payload_read(fp"{PAYLOAD_DIR}/payload.json")?
   let medium = disk_selection.partition_device(p"/sys/block", payload.payload_image_partuuid())?
-  let answers = Answers(document:, password: desktop_password(medium, auto)?)
+  let answers = Answers(document:, password: desktop_password(medium, auto)?, boot_hooks: if ci { PROOF_BOOT_HOOKS } else { null })
   phase.phase_write_line(f"Installing Laputa {manifest.profile} to {disk}")
   install_generation(disk, ci, manifest, medium, answers)
   phase.phase_write_line("Laputa install complete. Remove installer media before booting the target disk.")

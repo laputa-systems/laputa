@@ -575,8 +575,13 @@ proc build_filesystems(
     },
   )
 
+  let boot_hooks = fp"{work}/rootfs-installer/etc/laputa-installer/boot-hooks"
+  boot_hooks.remove()
   if installer_ci == "1" {
     fp"{work}/rootfs-installer/etc/laputa-installer/ci".write("")
+    for hook in [{source: "installed-state-proof.xsh", name: "01-installed-state-proof.boot"}, {source: "installed-generation-proof.xsh", name: "02-installed-generation-proof.boot"}] {
+      fs.install(fp"{root}/guest/{hook.source}", fp"{boot_hooks}/{hook.name}", 0o755)
+    }
   } else {
     fp"{work}/rootfs-installer/etc/laputa-installer/ci".remove()
   }

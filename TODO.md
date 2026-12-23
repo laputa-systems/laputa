@@ -305,9 +305,9 @@ and its remaining limits.
 ### LAP-164 · P2 · The shipped Workstation image runs qualification hooks at every boot
 
 - **Area:** Workstation · qualification
-- **Where:** `system/container_build.xsh` (`container_install_state_lifecycle`, `container_prepare_overlay`); `guest/installed-state-proof.xsh`; `guest/installed-generation-proof.xsh`; `system/guest_boot_probe.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-proof-launch.xsh`
-- **Problem:** The [execution census](docs/EXECUTION-CENSUS.md) shows four programs in every boot that serve only proofs. The image that is tested must not need them.
-- **Recommendation:** First move `01-installed-state-proof` and `02-installed-generation-proof` to the test's own state disk: `rc.boot` runs `/etc/rc.d/*.boot`, and `/etc` is on the state partition. `tests/integration/backup_recovery.xsh` supplies its agent this way. The boot probe and `tinyland-proof-launch` wait: guests booted directly from the image have no state disk.
+- **Where:** `system/container_build.xsh` (`container_prepare_overlay`); `system/guest_boot_probe.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-proof-launch.xsh`
+- **Problem:** The [execution census](docs/EXECUTION-CENSUS.md) shows two programs in every boot that serve only proofs, and the proof programs they start are in the image too. The image that is tested must not need them. The hooks for installed disks have moved to the [state partition of the proof's disk](docs/INSTALLER.md#install-flow).
+- **Recommendation:** Guests booted directly from the image have no state disk, so these two need another way in. An initramfs that mounts the root and puts the hook over `/etc/rc.d` is one; ask the owner before starting it. The probe also writes the boot timing that the Ghostty, browser and maintained guest proofs read.
 - **Fix with:** none
 - **Effort:** M
 
