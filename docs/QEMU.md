@@ -873,17 +873,20 @@ Hypervisor backend, because the experiment found no reason for one: in five alte
 on a busy host the time to the ready marker overlapped (QEMU 11.2 to 13.2 s, Cloud Hypervisor
 11.5 to 13.1 s), and peak memory was about 43 MiB lower out of 1.6 GiB.
 
+Since #112 (2026-12-23) it also boots from UEFI firmware (Cloud Hypervisor's EDK2 build,
+`CLOUDHV.fd`) with the default serial console: the unmodified installer installs in 24 seconds and
+the installed disk reaches its boot probe. That took two fixes to Laputa's own kernel build, the
+link order and `CONFIG_SERIAL_8250_PNP`, and no command-line workaround.
+
 A backend would have to deal with these differences:
 
-- **Console:** use `console=hvc0` with `--console file=`. With `--serial file=`, kernel messages
-  arrive, but guest programs get EIO when they write to `/dev/ttyS0`, so no marker appears.
-  The console device also has no named ports, which the lifecycle drills need.
+- **Control channel:** there are no named virtio-serial ports, which the lifecycle drills need.
 - **Network:** there is no user-mode network. The run used an unprivileged user and network
   namespace with a TAP made by `ip tuntap add dev NAME mode tap vnet_hdr`, and
   `tests/integration/dhcp_server.xsh`. Without a network device the image's health check fails,
   because it reads the settings of `eth0`.
-- **Kernel:** `--kernel` accepts the bzImage as it is, although `CONFIG_PVH` is off. Firmware boot
-  does not work, because this profile has no EFI system partition.
+- **Kernel:** `--kernel` accepts the bzImage as it is, although `CONFIG_PVH` is off. The maintained
+  image needs that way in, because it has no EFI system partition; an installed disk has one.
 - **Reboot:** `--guest-reset-action exit-vmm` matches QEMU's `-no-reboot`.
 
 The script that ran it is `tests/integration/cloud_hypervisor_boot.xsh` at commit `ba861c5a`. The
