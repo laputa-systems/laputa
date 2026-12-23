@@ -259,3 +259,29 @@ export proc check_browser_page(image: Bytes) [error] -> Result[Unit, Error] {
   require(yellow >= 200, f"captured browser frame shows {yellow} fixture-yellow samples")
   require(button >= 2000, f"captured browser frame shows {button} fixture-button samples")
 }
+
+## The desktop proof shows a page in the browser fixture's colors beside a terminal that prints a magenta marker.
+## One frame must hold both, with every marker pixel to one side of the page.
+export proc check_desktop_windows(image: Bytes) [error] -> Result[Unit, Error] {
+  check_browser_page(image)
+  let frame = raster(image)?
+  var marker = 0
+  var marker_left = frame.width
+  var page_right = 0
+  var y = 0
+  while y < frame.height {
+    var x = 0
+    while x < frame.width {
+      let value = pixel(frame, x, y)
+      if value == marker_rgb {
+        marker += 1
+        if x < marker_left { marker_left = x }
+      }
+      if close_to(value, browser_green, 24) and x > page_right { page_right = x }
+      x += 4
+    }
+    y += 4
+  }
+  require(marker >= 100, f"captured desktop frame shows {marker} terminal-marker samples")
+  require(marker_left > page_right, f"the terminal starts at {marker_left}, inside the page that ends at {page_right}")
+}

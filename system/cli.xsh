@@ -40,7 +40,9 @@ Profiles: qemu-tinyland-ghostty (canonical kiosk on virgl),
 qemu-tinyland-browser (canonical kiosk plus Helium),
 qemu-tinyland-venus (experimental Play on Venus),
 qemu-maintained (long-lived services), qemu-self-hosting (self-hosting
-compose), qemu-developer (clone, build and test XSH with installed tools).
+compose), qemu-developer (clone, build and test XSH with installed tools),
+qemu-workstation (Tinyland desktop with a terminal, a browser and the
+developer tools).
 """
 }
 

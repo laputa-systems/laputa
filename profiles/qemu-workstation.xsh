@@ -1,0 +1,30 @@
+##! The Laputa Workstation: the desktop and browser profile plus the Developer closure, with Tinyland managing windows.
+use profiles.qemu-developer as developer
+use profiles.qemu-tinyland-browser as desktop
+use system.types
+
+# What the kiosk profiles forbid and the Developer closure is made of.
+const build_tools = ["llvm-toolchain", "pkgconf", "cmake", "gluon", "m4", "flex", "bison"]
+
+## The one system the Workstation campaign builds on. Its package roots are those of the two profiles it composes.
+export let profile: types.SystemProfile = {
+  ...desktop.profile,
+  name: "qemu-workstation",
+  package_roots: [
+    @desktop.profile.package_roots,
+    @[name for name in developer.profile.package_roots if name not in desktop.profile.package_roots],
+  ],
+  qemu_smp: developer.profile.qemu_smp,
+  forbidden_packages: [
+    @[name for name in desktop.profile.forbidden_packages if name not in build_tools],
+    @[name for name in developer.profile.forbidden_packages if name not in desktop.profile.forbidden_packages],
+  ],
+  forbidden_sonames: [name for name in desktop.profile.forbidden_sonames if name != "libclang"],
+  proof: {
+    cmdline_flag: "LAPUTA_WORKSTATION_PROOF",
+    ready_marker: "LAPUTA_WORKSTATION_READY",
+    success_marker: "LAPUTA_WORKSTATION_OK",
+    failure_marker: "LAPUTA_WORKSTATION_FAILED",
+    input_mode: .ProofModifiers,
+  },
+}

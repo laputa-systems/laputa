@@ -95,6 +95,25 @@ test test_qemu_tinyland_browser_profile_reuses_canonical_tinyland_closure [fs, e
   assert profile.digest(value)? != profile.digest({...value, proof.input_mode: .ProofPlain})?
 }
 
+test test_workstation_profile_composes_the_desktop_and_the_developer_closure [fs, error] {
+  let desktop = profile.load_system_profile("qemu-tinyland-browser", profiles_root())?
+  let developer = profile.load_system_profile("qemu-developer", profiles_root())?
+  let value = profile.load_system_profile("qemu-workstation", profiles_root())?
+  for name in [@desktop.package_roots, @developer.package_roots] {
+    assert [root for root in value.package_roots if root == name].len() == 1, name
+  }
+  assert value.package_roots.len() == [name for name in value.package_roots if name in desktop.package_roots or name in developer.package_roots].len()
+  for name in ["dbus", "pulseaudio", "pipewire", "xwayland", "gtk", "pango", "systemd"] {
+    assert name in value.forbidden_packages, name
+  }
+  for name in value.forbidden_packages {
+    assert ! (name in value.package_roots), name
+  }
+  assert value.development
+  assert value.qemu_gpu == .Virgl
+  assert value.qemu_audio == .VirtioSnd
+}
+
 test test_profile_load_rejects_unknown_and_path_names [fs, error] {
   match profile.load_system_profile("missing", profiles_root()) {
     Ok(_) => assert false

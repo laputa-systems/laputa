@@ -1,0 +1,418 @@
+#!/bin/xsh
+##! In-guest proof of the Workstation desktop, driven through Tinyland's control socket in the session every boot starts.
+##! With LAPUTA_WORKSTATION_STATE on the kernel command line it proves what the desktop user keeps instead:
+##! write-TOKEN leaves a token in the home directory and in the browser profile, check-TOKEN finds both, and the guest then powers off.
+##! It starts the browser through the desktop's own command and names no browser.
+const FLAG_STATE = "LAPUTA_WORKSTATION_STATE"
+const SCRIPT = "/usr/lib/laputa/qemu-workstation-proof.xsh"
+const BROWSER = "/usr/lib/laputa/browser.xsh"
+const PAGE_TITLE = "laputa-page"
+const TYPED_ANSWER = "!ATUPAL"
+const REJECTED_PROGRAMS = ["systemd", "dbus-daemon", "dbus-broker", "Xorg", "Xwayland", "pulseaudio", "pipewire", "wireplumber"]
+
+const PROGRAM_SOURCE = """use std::io::Read;
+
+fn main() {
+    let output = std::env::args().nth(1).expect("an output path");
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).expect("a line");
+    let reversed: String = line.trim().chars().rev().collect();
+    std::fs::write(output, reversed).expect("the output is writable");
+    std::io::stdin().read_to_end(&mut Vec::new()).expect("the terminal stays open");
+}
+"""
+
+const PAGE = """<!doctype html>
+<meta charset="utf-8">
+<title>loading</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: rgb(51, 204, 102); }
+  #yellow { height: 20vh; background: rgb(255, 204, 0); }
+  #pink { margin: 5vh 10vw; height: 40vh; background: rgb(204, 51, 102); }
+</style>
+<div id="yellow"></div>
+<div id="pink"></div>
+<script>
+const token = new URLSearchParams(location.search).get('write');
+if (token) localStorage.setItem('laputa', token);
+const show = sound => { document.title = 'laputa-page ' + (localStorage.getItem('laputa') || 'none') + ' ' + sound; };
+show('silent');
+const audio = new AudioContext();
+const tone = audio.createOscillator();
+const level = audio.createGain();
+level.gain.value = 0.3;
+tone.connect(level).connect(audio.destination);
+tone.onended = () => show('played');
+tone.start();
+tone.stop(audio.currentTime + 1);
+</script>
+"""
+
+type Window = {
+  id: Int,
+  title: Str,
+  workspace: Int,
+  focused: Bool,
+  visible: Bool,
+  x: Int,
+  y: Int,
+  width: Int,
+  height: Int,
+}
+
+type Workspace = {number: Int, layout: Str}
+
+type Output = {width: Int, height: Int}
+
+type Desktop = {workspace: Int, focused: Int?, output: Output, workspaces: List[Workspace], windows: List[Window]}
+
+type Reply = {ok: Bool}
+
+enum StateStep { NoState, WriteState(Str), CheckState(Str) }
+
+type Session = {home: Path, runtime: Path, socket: Path}
+
+type Pair = {terminal: Window, browser: Window}
+
+proc say(text: Str) {
+  p"/dev/console".write(f"{text}\n")
+}
+
+proc state_step() -> Result[StateStep, Error] {
+  for word in p"/proc/cmdline".read_text()?.words() {
+    return WriteState(word.split("-", 1)[1]) when word.starts_with(f"{FLAG_STATE}=write-")
+    return CheckState(word.split("-", 1)[1]) when word.starts_with(f"{FLAG_STATE}=check-")
+    guard ! word.starts_with(f"{FLAG_STATE}=") else { fail f"unknown request {word}" }
+  }
+
+  NoState
+}
+
+proc session() -> Result[Session, Error] {
+  let account = user.lookup("laputa")?
+  let runtime = fp"/run/user/{account.uid}"
+  {home: account.home, runtime, socket: fp"{runtime}/tinyland-wayland-0.sock"}
+}
+
+# One request on its own connection. The answer is one line.
+proc request(socket: Path, body: Record) -> Result[Any, Error] {
+  let fd = unix.connect_stream(socket, timeout: 5s)?
+  defer unix.close_fd(fd)
+  let line = bytes.from_text(f"{json.encode(body)?}\n")
+  guard unix.write_fd(fd, line)? == line.len() else { fail "the control socket took part of a request" }
+  var answer = b""
+  while ! answer.ends_with(b"\n") {
+    guard ! unix.poll_fd(fd, ["readable"], timeout_ms: 5000)?.is_empty() else { fail "the control socket did not answer" }
+    let part = unix.read_fd(fd, 65536)?
+    guard ! part.is_empty() else { fail "the control socket closed without an answer" }
+    answer = bytes.concat([answer, part])
+  }
+
+  let text = answer as Str
+  let value = json.decode(text)?
+  guard value.require(Reply)?.ok else { fail f"Tinyland refused {json.encode(body)?}: {text.trim()}" }
+  value
+}
+
+proc act(socket: Path, action: List[Str]) {
+  let _ = request(socket, {request: "run", action})?
+}
+
+proc desktop(socket: Path) -> Result[Desktop, Error] {
+  json.get(request(socket, {request: "state"})?, ["state"])?.require()?
+}
+
+proc wait_windows(socket: Path, count: Int, what: Str, seconds: Int) -> Result[Desktop, Error] {
+  for _ in range(seconds * 5) {
+    let now = desktop(socket)?
+    return now when now.windows.len() == count
+    time.sleep(200ms)
+  }
+
+  fail f"{what}: {json.encode(desktop(socket)?.windows)?}"
+}
+
+proc wait_file(file: Path, what: Str, seconds: Int) {
+  for _ in range(seconds * 5) {
+    return when file.exists()
+    time.sleep(200ms)
+  }
+
+  fail f"{what}: no {file}"
+}
+
+pure window_of(now: Desktop, id: Int) -> Result[Window, Error] {
+  let found = [window for window in now.windows if window.id == id]
+  guard found.len() == 1 else { fail f"window {id} is gone" }
+  found[0]
+}
+
+pure layout_of(now: Desktop) -> Str {
+  now.workspaces[now.workspace - 1].layout
+}
+
+pure right_of(window: Window) -> Int {
+  window.x + window.width
+}
+
+pure separate(first: Window, second: Window) -> Bool {
+  right_of(first) <= second.x or right_of(second) <= first.x
+}
+
+proc wait_title(socket: Path, id: Int, wanted: Str, seconds: Int) -> Result[Window, Error] {
+  for _ in range(seconds * 5) {
+    let window = window_of(desktop(socket)?, id)?
+    return window when window.title.starts_with(wanted)
+    time.sleep(200ms)
+  }
+
+  fail f"the page never showed '{wanted}': the title is '{window_of(desktop(socket)?, id)?.title}'"
+}
+
+proc user_pids() -> Result[List[Int], Error] {
+  let uid = unix.id()?.uid
+  [entry.pid for entry in process.list()? if entry.uid == uid and entry.status != "Z"]
+}
+
+# The program the desktop user compiles, and what it answers.
+pure program_of(home: Path) -> Path {
+  fp"{home}/workstation/reverse"
+}
+
+# The terminal's own program: a marker for the host's screenshot, then the compiler and the compiled program, which waits for the typed line.
+proc terminal(kept: Bool) {
+  let current = session()?
+  let program = program_of(current.home)
+  let work = program.parent
+  print "\x1b[48;2;255;0;255m     LAPUTA_WORKSTATION_TERMINAL_VISUAL  \x1b[0m"
+  io.flush_stdout()
+  if ! kept {
+    work.mkdir()
+    program.remove()
+    let source = fp"{work}/reverse.rs"
+    source.write(PROGRAM_SOURCE)
+    env ({TMPDIR: work}) { run rustc "-o" $program $source }
+  }
+
+  let check = fp"{current.runtime}/workstation-check.txt"
+  let status = process.run(process.command_argv(program, ["reverse", check], stdin: b"workstation\n"))?
+  guard status.ok and check.read_text()? == "noitatskrow" else { fail "the compiled program gave the wrong answer" }
+  fp"{current.runtime}/workstation-compiled".write(f"uid={unix.id()?.uid} bytes={program.metadata()?.size} kept={kept}")
+  unix.exec(process.command_argv(program, ["reverse", fp"{current.runtime}/workstation-typed.txt"]))
+}
+
+proc open_terminal(current: Session, mode: Str) -> Result[Window, Error] {
+  let compiled = fp"{current.runtime}/workstation-compiled"
+  compiled.remove()
+  act(current.socket, ["spawn", "/usr/bin/ghostty-custom", "-e", "/bin/xsh", SCRIPT, mode])
+  let window = wait_windows(current.socket, 1, "the terminal did not open", 30)?.windows[0]
+  wait_file(compiled, "the terminal did not run the compiled program", 60)
+  say(f"LAPUTA_WORKSTATION_PROGRAM {compiled.read_text()?}")
+  window
+}
+
+proc open_browser(current: Session, terminal_id: Int, query: Str) -> Result[Window, Error] {
+  let page = fp"{current.runtime}/workstation-page.html"
+  page.write(PAGE)
+  act(current.socket, ["spawn", BROWSER, "--autoplay-policy=no-user-gesture-required", f"file://{page}{query}"])
+  let opened = wait_windows(current.socket, 2, "the browser did not open", 60)?
+  let window = [window for window in opened.windows if window.id != terminal_id][0]
+  wait_title(current.socket, window.id, PAGE_TITLE, 60)?
+}
+
+proc close_browser(current: Session, browser: Int, terminal_id: Int, before: List[Int]) {
+  act(current.socket, ["focus", "window", f"{browser}"])
+  act(current.socket, ["close"])
+  let left = wait_windows(current.socket, 1, "the browser window did not close", 30)?
+  let _ = window_of(left, terminal_id)?
+  for _ in range(100) {
+    return when user_pids()?.len() <= before.len()
+    time.sleep(200ms)
+  }
+
+  fail "browser processes remain after its window closed"
+}
+
+# The terminal every session starts with. Closing the only window must leave an empty desktop, not end it.
+proc close_first_terminal(socket: Path) {
+  let first = wait_windows(socket, 1, "the session did not start with one terminal", 60)?
+  guard first.windows[0].focused and first.windows[0].visible else { fail "the first terminal is not focused and visible" }
+  act(socket, ["close"])
+  let empty = wait_windows(socket, 0, "the first terminal did not close", 30)?
+  guard empty.focused == null else { fail "an empty desktop has a focused window" }
+  say("LAPUTA_WORKSTATION_EMPTY_DESKTOP ok")
+}
+
+proc prove_layouts(socket: Path, opened: Pair) {
+  let tiled = desktop(socket)?
+  let terminal_tile = window_of(tiled, opened.terminal.id)?
+  let browser_tile = window_of(tiled, opened.browser.id)?
+  guard layout_of(tiled) == "tile" and terminal_tile.visible and browser_tile.visible and separate(terminal_tile, browser_tile) else {
+    fail f"the two windows are not tiled side by side: {json.encode(tiled.windows)?}"
+  }
+  guard browser_tile.x < terminal_tile.x and browser_tile.width > terminal_tile.width else { fail "the newest window is not the wider master on the left" }
+  say(f"LAPUTA_WORKSTATION_TILE browser={browser_tile.x}+{browser_tile.width} terminal={terminal_tile.x}+{terminal_tile.width}")
+  say("LAPUTA_PROOF_SCREENSHOT desktop-windows")
+  time.sleep(6s)
+
+  act(socket, ["focus", "window", f"{opened.browser.id}"])
+  act(socket, ["layout", "monocle"])
+  let single = desktop(socket)?
+  let whole = window_of(single, opened.browser.id)?
+  guard layout_of(single) == "monocle" and whole.visible and ! window_of(single, opened.terminal.id)?.visible else {
+    fail f"monocle does not show the focused window alone: {json.encode(single.windows)?}"
+  }
+  guard whole.width > browser_tile.width + terminal_tile.width and whole.width <= single.output.width else { fail f"the monocle window is {whole.width} pixels wide" }
+  act(socket, ["layout", "tile"])
+  let again = desktop(socket)?
+  guard window_of(again, opened.browser.id)?.width == browser_tile.width and window_of(again, opened.terminal.id)?.visible else { fail "tile did not come back" }
+  say(f"LAPUTA_WORKSTATION_MONOCLE width={whole.width} of={single.output.width}")
+}
+
+proc prove_workspaces(socket: Path, opened: Pair) {
+  act(socket, ["focus", "window", f"{opened.terminal.id}"])
+  act(socket, ["move-to-workspace", "2"])
+  let moved = desktop(socket)?
+  let away = window_of(moved, opened.terminal.id)?
+  guard moved.workspace == 1 and away.workspace == 2 and ! away.visible and window_of(moved, opened.browser.id)?.visible else {
+    fail f"the terminal did not move to workspace 2: {json.encode(moved.windows)?}"
+  }
+  act(socket, ["workspace", "2"])
+  let second = desktop(socket)?
+  guard second.workspace == 2 and second.focused == opened.terminal.id and window_of(second, opened.terminal.id)?.visible and ! window_of(second, opened.browser.id)?.visible else {
+    fail f"workspace 2 does not show the terminal alone: {json.encode(second.windows)?}"
+  }
+  act(socket, ["move-to-workspace", "1"])
+  act(socket, ["workspace", "1"])
+  let back = desktop(socket)?
+  guard back.workspace == 1 and window_of(back, opened.terminal.id)?.visible and window_of(back, opened.browser.id)?.visible else { fail "the terminal did not come back to workspace 1" }
+  say("LAPUTA_WORKSTATION_WORKSPACES ok")
+}
+
+# The host types after the ready marker, and serves screenshots only from then on.
+proc prove_typing(current: Session) {
+  say("LAPUTA_WORKSTATION_READY")
+  let typed = fp"{current.runtime}/workstation-typed.txt"
+  wait_file(typed, "the compiled program read no typed line", 60)
+  time.sleep(200ms)
+  guard typed.read_text()? == TYPED_ANSWER else { fail f"the compiled program answered '{typed.read_text()?}' to the typed line" }
+  say(f"LAPUTA_WORKSTATION_TYPED {TYPED_ANSWER}")
+}
+
+proc prove_desktop(current: Session) {
+  let terminal_window = open_terminal(current, "terminal")?
+  prove_typing(current)
+  let before = user_pids()?
+  let browser = open_browser(current, terminal_window.id, "")?
+  let _ = wait_title(current.socket, browser.id, f"{PAGE_TITLE} none played", 30)?
+  say("LAPUTA_WORKSTATION_WINDOWS terminal and browser ok")
+  let opened = {terminal: terminal_window, browser}
+  prove_layouts(current.socket, opened)
+  prove_workspaces(current.socket, opened)
+  close_browser(current, browser.id, terminal_window.id, before)
+  say("LAPUTA_WORKSTATION_CLOSE browser=closed terminal=open ok")
+}
+
+# What the desktop user keeps: a file and a compiled program in the home directory, and the browser's storage for the page.
+proc prove_state(current: Session, step: StateStep) {
+  let note = fp"{current.home}/workstation-note.txt"
+  let wanted = match step {
+    NoState => { fail "no state was asked for" }
+    WriteState(token) => {
+      note.write(token)
+      {token, mode: "terminal", query: f"?write={token}"}
+    }
+    CheckState(token) => {token, mode: "terminal-kept", query: ""}
+  }
+  guard note.read_text()? == wanted.token else { fail "the home directory does not hold the token" }
+  let terminal_window = open_terminal(current, wanted.mode)?
+  let before = user_pids()?
+  let browser = open_browser(current, terminal_window.id, wanted.query)?
+  let _ = wait_title(current.socket, browser.id, f"{PAGE_TITLE} {wanted.token} ", 10)?
+  close_browser(current, browser.id, terminal_window.id, before)
+  fs.sync()
+  say(f"LAPUTA_WORKSTATION_STATE_OK {wanted.mode} {wanted.token}")
+}
+
+proc as_desktop_user() {
+  let current = session()?
+  guard unix.id()?.euid == user.lookup("laputa")?.uid else { fail "the desktop proof is not running as the desktop user" }
+  close_first_terminal(current.socket)
+  match state_step()? {
+    NoState => prove_desktop(current)
+    step => prove_state(current, step)
+  }
+}
+
+proc compositor() -> Result[Int, Error] {
+  let found = [entry.pid for entry in process.list()? if entry.command == "tinyland" and entry.status != "Z"]
+  guard found.len() == 1 else { fail f"expected one compositor, found {found.len()}" }
+  found[0]
+}
+
+proc memory_kib(name: Str) -> Result[Int, Error] {
+  for line in p"/proc/meminfo".lines()? {
+    let fields = line.words()
+    return fields[1] as Int when ! fields.is_empty() and fields[0] == name
+  }
+
+  fail f"/proc/meminfo has no {name}"
+}
+
+proc report_idle() {
+  time.sleep(10s)
+  let parts = [
+    f"{entry.command}_kib={(entry.rss_bytes ?? 0) / 1024}"
+    for entry in process.list()?
+    if entry.command == "tinyland" or entry.command == "ghostty-custom"
+  ]
+  let total = memory_kib("MemTotal:")?
+  let available = memory_kib("MemAvailable:")?
+  let root = fs.statvfs(p"/")?
+  let used = (root.blocks - root.blocks_free) * root.fragment_size
+  say(f"LAPUTA_WORKSTATION_IDLE used_kib={total - available} total_kib={total} {parts.join(" ")} root_used_bytes={used}")
+}
+
+proc supervise() -> Result[Bool, Error] {
+  let current = session()?
+  wait_file(current.socket, "the desktop did not start", 90)
+  let started = compositor()?
+  let step = state_step()?
+  if step == .NoState { report_idle() }
+  let status = process.run(process.command_argv(
+    p"/usr/bin/su",
+    ["su", "-p", "laputa", "-s", "/usr/bin/xsh", SCRIPT, "desktop"],
+    env: {HOME: current.home, XDG_RUNTIME_DIR: current.runtime},
+    stdout: p"/dev/console",
+    stderr: p"/dev/console",
+  ))?
+  guard status.ok else { fail "the desktop proof did not finish" }
+  guard compositor()? == started else { fail "the compositor was restarted" }
+  let rejected = [entry.command for entry in process.list()? if entry.command in REJECTED_PROGRAMS]
+  guard rejected.is_empty() else { fail f"rejected programs are running: {rejected.join(" ")}" }
+  say(f"LAPUTA_WORKSTATION_SESSION compositor={started} same ok")
+  step == .NoState
+}
+
+proc main(...argv: List[Str]) [fs, process, env, net, time, io, error] {
+  match argv {
+    ["desktop"] => as_desktop_user()
+    ["terminal"] => terminal(false)
+    ["terminal-kept"] => terminal(true)
+    [] => {
+      match supervise() {
+        Ok(true) => say("LAPUTA_WORKSTATION_OK")
+        Ok(false) => {
+          say("LAPUTA_WORKSTATION_OK")
+          process.kill(1, signal: "TERM")
+        }
+        Err(problem) => {
+          let log = p"/var/log/tinyland/current"
+          say(log.read_text()?) when log.exists()
+          say(f"LAPUTA_WORKSTATION_FAILED {problem.message}")
+        }
+      }
+    }
+    else => { fail "usage: qemu-workstation-proof [desktop|terminal|terminal-kept]" }
+  }
+}

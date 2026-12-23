@@ -5,6 +5,10 @@ const black = 0
 const white = 16777215
 const band_width = 60
 const band_height = 6
+const page_green = 3394662
+const page_yellow = 16763904
+const page_pink = 13382502
+const marker = 16711935
 
 proc ppm(columns: List[Int]) -> Result[Bytes, Error] {
   let header = bytes.from_text(f"P6\n{band_width} {band_height}\n255\n")
@@ -73,5 +77,37 @@ test test_screenshot_must_be_a_complete_binary_ppm [error] {
   match text_pixels.raster(b"P6\n2 2\n255\nXX") {
     Ok(_) => test.fail("accepted a truncated image")
     Err(problem) => assert "shorter" in problem.message, problem.message
+  }
+}
+
+proc pixels(columns: List[Int]) -> Result[Bytes, Error] {
+  bytes.from_ints([channel for column in columns for channel in [column / 65536, column / 256 % 256, column % 256]])?
+}
+
+# A 640 by 480 desktop: the page's three colors in its columns, the terminal elsewhere with a marker on its first rows.
+proc desktop_frame(page: List[Int], terminal: List[Int]) -> Result[Bytes, Error] {
+  let blank = [black for _ in range(terminal.len())]
+  let top = pixels([@page, @terminal])?
+  let rest = pixels([@page, @blank])?
+  bytes.concat([bytes.from_text("P6\n640 480\n255\n"), @[top for _ in range(40)], @[rest for _ in range(440)]])
+}
+
+test test_desktop_frame_needs_the_page_and_the_terminal_side_by_side [error] {
+  let page = [@word(300, page_green), @word(20, page_yellow), @word(80, page_pink)]
+  let terminal = word(240, marker)
+  text_pixels.check_desktop_windows(desktop_frame(page, terminal)?)
+
+  match text_pixels.check_desktop_windows(desktop_frame(page, word(240, white))?) {
+    Ok(_) => test.fail("accepted a desktop without the terminal")
+    Err(problem) => assert "terminal-marker" in problem.message, problem.message
+  }
+  match text_pixels.check_desktop_windows(desktop_frame(word(400, white), terminal)?) {
+    Ok(_) => test.fail("accepted a desktop without the page")
+    Err(problem) => assert "fixture-green" in problem.message, problem.message
+  }
+  let overlapped = [@word(100, page_green), @word(40, marker), @word(160, page_green), @word(20, page_yellow), @word(80, page_pink)]
+  match text_pixels.check_desktop_windows(desktop_frame(overlapped, terminal)?) {
+    Ok(_) => test.fail("accepted a terminal inside the page")
+    Err(problem) => assert "inside the page" in problem.message, problem.message
   }
 }
