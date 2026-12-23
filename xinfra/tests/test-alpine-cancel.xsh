@@ -84,7 +84,7 @@ proc collect(dir: Path, code: Int) [fs, error] -> Result[Cancelled, Error] {
   Ok(Cancelled(code:, stdout: fp"{dir}/apply.out".read_text()?, stderr: fp"{dir}/apply.err".read_text()?))
 }
 
-proc wait_for_remote(host: model.Host, script: Str, args: List[Str], limit_ms: Int) [fs, env, process, time, error] -> Result[Bool, Error] {
+proc wait_for_remote(host: model.Host, script: Str, args: List[Str], limit_ms: Int) [fs, env, process, time, net, error] -> Result[Bool, Error] {
   let connection = transport.connect(host)?
   let started = time.now()
   var found = false
@@ -134,18 +134,18 @@ proc apply_again_with_apk_lock_retry(
   Ok(result)
 }
 
-proc assert_lock_free(host: model.Host, lock_path: Str) [fs, env, process, error] {
+proc assert_lock_free(host: model.Host, lock_path: Str) [fs, env, process, net, error] {
   let connection = transport.connect(host)?
   let held = lock.inspect(connection, lock_path)?
   let _ = transport.disconnect(connection)
   assert held == null, f"the lock {lock_path} was not released: {held ?? ""}"
 }
 
-proc exists(host: model.Host, target: Str) [fs, env, process, error] -> Result[Bool, Error] {
+proc exists(host: model.Host, target: Str) [fs, env, process, net, error] -> Result[Bool, Error] {
   Ok(testing.remote_text(host, "test -e \"$1\" && echo yes || echo no", [target])? == "yes\n")
 }
 
-proc mode(host: model.Host, target: Str) [fs, env, process, error] -> Result[Str, Error] {
+proc mode(host: model.Host, target: Str) [fs, env, process, net, error] -> Result[Str, Error] {
   testing.remote_text(host, "stat -c %a -- \"$1\"", [target], privileged: true)
 }
 
@@ -192,7 +192,7 @@ proc apply_cancelled_at_gate(
   lock_path: Str,
   mark: Str,
   signal: Str,
-) [fs, env, process, time, error] -> Result[Cancelled, Error] {
+) [fs, env, process, time, net, error] -> Result[Cancelled, Error] {
   let _ = testing.remote_text(host, "mkdir -p -- \"$1\" && : > \"$1/hold\"", [mark])?
   let handle = spawn_apply(dir, inventory, deploy, host.name, lock_path)?
   let reached = wait_for_remote(host, "test -e \"$1\" && echo yes || echo no", [f"{mark}/started"], 60000)?
@@ -217,7 +217,7 @@ proc cancelled_inflight(
   script: Str,
   args: List[Str],
   signal: Str,
-) [fs, env, process, time, error] -> Result[Cancelled, Error] {
+) [fs, env, process, time, net, error] -> Result[Cancelled, Error] {
   let handle = spawn_apply(dir, inventory, deploy, host.name, lock_path)?
   let reached = wait_for_remote(host, script, args, 60000)?
   if ! reached {
@@ -733,7 +733,7 @@ test cancellation_before_and_after_a_user_is_reported_from_the_target_side_and_c
   }
 }
 
-proc service_cleanup(host: model.Host, name: Str) [fs, env, process, error] {
+proc service_cleanup(host: model.Host, name: Str) [fs, env, process, net, error] {
   let _ = testing.remote_text(host, "rc-service \"$1\" stop >/dev/null 2>&1 || true; rc-update del \"$1\" default >/dev/null 2>&1 || true; rm -f \"/etc/init.d/$1\" \"/var/tmp/$1\".*", [name], privileged: true)?
 }
 

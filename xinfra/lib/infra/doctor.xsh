@@ -89,7 +89,7 @@ export pure missing_required(dialect: model.Dialect, absent: List[Str]) -> List[
   required |> where { |tool| tool in absent } |> collect()
 }
 
-proc shell_contract(connection: transport.Connection, host: Str) [fs, process, error] -> report.Entry {
+proc shell_contract(connection: transport.Connection, host: Str) [fs, process, net, error] -> report.Entry {
   match transport.exec(connection, .EchoArguments, hostile) {
     Err(error) => check(host, "shell", false, error.message)
     Ok(execution) => {
@@ -106,7 +106,7 @@ proc shell_contract(connection: transport.Connection, host: Str) [fs, process, e
   }
 }
 
-proc authority(connection: transport.Connection, host: model.Host, capabilities: probe.Capabilities) [fs, process, error] -> report.Entry {
+proc authority(connection: transport.Connection, host: model.Host, capabilities: probe.Capabilities) [fs, process, net, error] -> report.Entry {
   match host.privilege {
     model.Plain => check(host.name, "privilege", true, f"plain: mutations run as uid {capabilities.uid}")
     model.Root => check(host.name, "privilege", capabilities.uid == 0, f"root: the login runs as uid {capabilities.uid}")
@@ -122,7 +122,7 @@ proc authority(connection: transport.Connection, host: model.Host, capabilities:
   }
 }
 
-proc inspect_host(host: model.Host, lock_path: Str) [fs, env, process, error] -> report.HostReport {
+proc inspect_host(host: model.Host, lock_path: Str) [fs, env, process, net, error] -> report.HostReport {
   let connection = transport.connect(host) ?? {
     return report.HostReport(host: host.name, ok: false, phase: "connect", detail: report.sanitize(.message), entries: [])
   }
@@ -160,7 +160,7 @@ proc inspect_host(host: model.Host, lock_path: Str) [fs, env, process, error] ->
 }
 
 ## Inspect each host and report every check. Nothing is changed.
-export proc inspect(hosts: List[model.Host], lock_path: Str, jobs: Int) [fs, env, process, error] -> report.Report {
+export proc inspect(hosts: List[model.Host], lock_path: Str, jobs: Int) [fs, env, process, net, error] -> report.Report {
   let reports = hosts |> par-map(jobs:) { |host| inspect_host(host, lock_path) } |> collect()
   report.Report(mode: "doctor", hosts: reports)
 }

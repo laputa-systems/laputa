@@ -34,13 +34,12 @@ proc hold_home() {
   let _ = process.spawn(process.command_argv(p"/usr/bin/sleep", ["sleep", "86400"], file.parent(), stdout: file, detach: true, new_session: true))?
 }
 
-# Run ARGV as the owner of the first home directory, there and with the environment of a login.
+# Run ARGV as the owner of the first home directory, there and with the groups and environment of a login.
 proc run_as_user(argv: List[Str]) {
   let home = first_home()?
   let account = user.lookup(home.name())?
   let environment = {HOME: home.display(), USER: account.name, LOGNAME: account.name, SHELL: "/bin/xshi", PATH: "/usr/bin:/bin", LANG: "C.UTF-8", TERM: "linux"}
-  let command = process.command_argv(argv[0], argv, home, environment, stdout: p"/dev/console", stderr: p"/dev/console")
-  let status = linux.run_in_namespaces(command, uid: account.uid, gid: account.gid, drop_groups: true)?
+  let status = process.run(process.command_argv(p"/usr/bin/su", ["su", account.name, @argv], home, environment, stdout: p"/dev/console", stderr: p"/dev/console"))?
   guard status.ok else { fail f"{argv.join(" ")} failed for {account.name}" }
 }
 

@@ -214,7 +214,7 @@ root image, once per binary.
 
 ### Asterinas bundle rebuilt at the v1.19.0 pin (2026-12-21)
 
-`make asterinas-fetch` and `make asterinas-build` ran in a 12 GiB `bench` leaf at the current `inputs.lock`
+`make asterinas-fetch` and `make asterinas-build` ran in a 12 GiB `bench` leaf at that day's `inputs.lock`
 (Asterinas `2c23992d`, XSH `50bcdcc5`, dev image `0.19.0-20261119`, Firecracker v1.19.0) and built bundle
 `a76b26a0…` with kernel SHA-256 `37326815…`. The build needed no Asterinas source change. On that bundle,
 `make test-system`, `make asterinas-test` (every `check-guest-output.xsh` marker, power-off

@@ -3,6 +3,13 @@ use phase
 
 const USER = "laputa"
 const DESKTOP_CONFIG = "etc/tinyland/desktop.conf"
+const DOAS_POLICY = """# The installer wrote this policy because the desktop user has a password.
+# Wheel members act as root after they type theirs. Root needs none.
+permit :wheel
+permit nopass root
+# The screen lock asks this program whether a password is right, without a terminal and without arguments.
+permit nopass :wheel as root cmd /usr/lib/laputa/check-password.xsh args
+"""
 
 ## Whether the system at ROOT has a desktop.
 export proc has_desktop(root: Path) [fs, error] -> Result[Bool, Error] {
@@ -25,7 +32,7 @@ export proc ask_password() [fs, process, error, io] -> Result[Str, Error] {
   fail "no password was given"
 }
 
-## Give the desktop user of the system tree at ROOT the password with HASH, and make its desktop start locked.
+## Give the desktop user of the system tree at ROOT the password with HASH, make its desktop start locked, and make doas ask for the password.
 export proc set_password(root: Path, hash: Str) [fs, error] -> Result[Unit, Error] {
   let shadow = fp"{root}/etc/shadow"
   let lines = shadow.read_text()?.lines()
@@ -39,4 +46,5 @@ export proc set_password(root: Path, hash: Str) [fs, error] -> Result[Unit, Erro
   shadow.write(f"{changed.join("\n")}\n")
   let config = fp"{root}/{DESKTOP_CONFIG}"
   config.write(f"{config.read_text()?}lock-at-start yes\n")
+  fp"{root}/etc/doas.conf".write(DOAS_POLICY)
 }

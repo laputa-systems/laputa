@@ -28,7 +28,7 @@ export proc remote_program(root: Path) [fs, error] -> Result[Str, Error] {
 }
 
 ## Opens one session to the machine; its scope closes it.
-export proc remote_connect(target: RemoteTarget) [net, error] -> Result[RemoteSession, Error] {
+export proc remote_connect(target: RemoteTarget) [fs, net, error] -> Result[RemoteSession, Error] {
   ssh.connect(target)?
 }
 

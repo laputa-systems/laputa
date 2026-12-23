@@ -217,7 +217,7 @@ pure default_discover_options() -> DiscoverOptions {
 }
 
 ## Exported declaration `planner_jobs`.
-export pure planner_jobs() -> Int {
+export proc planner_jobs() [env] -> Int {
   let count = cpu.count()
 
   return 1 when count < 1
@@ -1487,7 +1487,7 @@ export proc augment_missing_composites(
   config: Kconfig,
   plan: KbuildPlan,
   srcarch = "arm64",
-) [fs, error] -> Result[KbuildPlan, Error] {
+) [fs, env, error] -> Result[KbuildPlan, Error] {
   var composites = plan.composites
   var dirs = []
   var missing_by_dir: Map[List[Path]] = {}
@@ -1545,7 +1545,7 @@ export proc refresh_plan_dirs(
   plan: KbuildPlan,
   srcarch: Str,
   dirs: List[Path],
-) [fs, error] -> Result[KbuildPlan, Error] {
+) [fs, env, error] -> Result[KbuildPlan, Error] {
   var next = plan
   let jobs = planner_jobs()
 
@@ -1611,7 +1611,7 @@ export proc refresh_plan_dirs(
 export proc refresh_x86_kernel_config_objects(
   config: Kconfig,
   plan: KbuildPlan,
-) [fs, error] -> Result[KbuildPlan, Error] {
+) [fs, env, error] -> Result[KbuildPlan, Error] {
   var dirs = []
 
   if config_value(config, "UTS_NS") == "y" or config_value(config, "USER_NS") == "y" or config_value(config, "PID_NS") == "y" or config_value(
@@ -2886,7 +2886,7 @@ export pure plan_fingerprint_for_discovery(config: Kconfig, discovery: KbuildDis
 }
 
 ## Exported declaration `plan_fingerprint`.
-export proc plan_fingerprint(root: Path, config_path: Path, plan: KbuildPlan, srcarch: Str) [fs, error] -> Result[Str, Error] {
+export proc plan_fingerprint(root: Path, config_path: Path, plan: KbuildPlan, srcarch: Str) [fs, env, error] -> Result[Str, Error] {
   let config = load_config(config_path)?
   let inputs = plan.dirs |> par-map(jobs: planner_jobs()) { |dir| fingerprint_dir_line(root, dir, config, srcarch, DiscoveryInputs)? }
   plan_fingerprint_with_lines(config, plan, srcarch, hash.sha256(fp"{root}/Makefile")?.hex(), inputs)
