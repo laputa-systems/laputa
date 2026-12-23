@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 160
+Next: 161
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -302,12 +302,12 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-158 · P2 · The Workstation lacks gh, ssh, tmux and other commands usr uses
+### LAP-160 · P2 · The Workstation has no ssh command
 
 - **Area:** Workstation · provisioning
-- **Where:** `profiles/qemu-developer.xsh`; `host/laputa/optional.txt` in joshuarli/usr
-- **Problem:** On a fresh install `sh sync doctor` reports `cargo, e, fastermod, fz, gh, rustc, ssh, tmux` as missing. Laputa packages none of `gh`, `ssh` (the client), `fastermod`, `fz` and `e`, and no profile installs its `tmux`, so the user can't push over SSH or open a pull request there. `cargo` and `rustc` are installed in `/usr/lib/rust-nightly/bin`, which only the desktop session's `PATH` holds.
-- **Recommendation:** Package the owned tools from their producers' static releases (`fastermod`, `fz`, `e`), add `tmux` to the profile, then decide on an SSH client before `gh`. Link `cargo` and `rustc` where every login finds them. Move each name to usr's `required.txt` as it lands. The gate is `tests/integration/usr_guest.xsh` without that warning.
+- **Where:** `profiles/qemu-workstation.xsh`; `client/` in laputa-systems/ssh-build; `host/laputa/optional.txt` in joshuarli/usr
+- **Problem:** `oxish`, the owned client, clones and pushes with git when `GIT_SSH_COMMAND` names the key, the port and the `known_hosts` file (`tests/integration/workstation_tools.xsh`). It can't stand in for `ssh`. It rejects every `-o`, so git's `-o SendEnv=GIT_PROTOCOL` fails and git falls back to protocol 0 and refuses a URL with a port. It reads neither `~/.ssh/config` nor `~/.ssh/known_hosts` unless told, fails on a `known_hosts` file with one hashed line, ignores `SSH_AUTH_SOCK`, and can't read an encrypted key. The package also installs the server and its xinit service, which the Workstation must not start.
+- **Recommendation:** Close those gaps in ssh-build, split the client from the server in `packages/oxish`, link it as `ssh` and move the name to usr's `required.txt`. Don't package OpenSSH.
 - **Fix with:** none
 - **Effort:** M
 

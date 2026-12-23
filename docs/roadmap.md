@@ -289,8 +289,8 @@ across upgrades. Build it in this order:
    [LAP-155](../TODO.md#lap-155--p3--the-helium-bundle-has-no-gbm-backend-so-a-real-gpu-gets-no-mesa-buffers).
 3. **Done 2026-12-23.** The installer puts state on [XFS with reflinks](INSTALLER.md#state-filesystem),
    and a fresh installed system runs [usr's setup and checks](TINYLAND.md#set-up-usr-on-an-installed-system).
-   Commands usr would use and the image lacks are in
-   [LAP-158](../TODO.md#lap-158--p2--the-workstation-lacks-gh-ssh-tmux-and-other-commands-usr-uses).
+   The image carries [the commands usr uses](TINYLAND.md#use-the-interactive-tools) except
+   `ssh`: [LAP-160](../TODO.md#lap-160--p2--the-workstation-has-no-ssh-command).
 
 **Helium is the interim browser.** Its library closure is a poor base for a daily
 system: the `r10` archive holds 127 distinct shared libraries, and Hydrogen's
