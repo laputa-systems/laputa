@@ -311,15 +311,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-159 · P3 · epsh starts without PWD and refuses -l
-
-- **Area:** Self-hosting · shell
-- **Where:** `packages/epsh/PKGBUILD.xsh`; `crates/epsh` in joshuarli/ish
-- **Problem:** When its parent exports no `PWD`, `epsh` leaves it unset, while POSIX has `sh` set it at startup. A script with `set -u` then stops at `$PWD`: `epsh: 0:0: PWD: parameter not set`. usr's launcher did, and now falls back to `pwd`. `sh -l` fails with `unknown option: -l`, so `sh -lc COMMAND` doesn't work in the guest.
-- **Recommendation:** Set `PWD` at startup and accept `-l` in epsh, then move the pin.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-155 · P3 · The Helium bundle has no GBM backend, so a real GPU gets no Mesa buffers
 
 - **Area:** Browser

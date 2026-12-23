@@ -29,7 +29,7 @@ proc server_lives(server: Str) -> Result[Bool, Error] {
 }
 
 proc wait_for_exit(server: Str) {
-  wait until ! server_lives(server)? within 20s every 100ms
+  wait until ! server_lives(server) within 20s every 100ms
 }
 
 # Start COMMAND, a shell command line, in the only pane of a new outer server.
@@ -39,8 +39,14 @@ proc open_terminal(server: Str, command: Str) {
 
 proc last_tick(server: Str) -> Result[Int, Error] {
   let ticks = [line.replace("tick-", with: "") as Int for line in pane_text(server)?.lines() if line.starts_with("tick-")]
-  guard ticks.len() > 0 else { fail f"tmux server {server} shows no ticks" }
-  ticks[ticks.len() - 1]
+  guard ! ticks.is_empty() else { fail f"tmux server {server} shows no ticks" }
+  ticks[-1]
+}
+
+proc prove_shell() {
+  let started = run.text env "-i" "PATH=/usr/bin" sh "-ulc" "cd /usr && env -i /usr/bin/sh -uc 'printf %s \"\$PWD\"'"
+  guard started == "/usr" else { fail f"sh started with PWD={started}" }
+  report("SHELL", "ok sh -lc runs, and sh sets PWD when its parent gives none")
 }
 
 proc prove_rust(desk: Desk) {
@@ -60,7 +66,7 @@ proc prove_rust(desk: Desk) {
   let said = cd (project) { run.text cargo run "--quiet" "--offline" }?
   guard said == "Hello, world!\n" else { fail f"the new project printed {said}" }
   cd (project) { run cargo doc "--quiet" "--offline" }
-  guard fp"{project}/target/doc/hello/index.html".exists()? else { fail "cargo doc wrote no page" }
+  guard fp"{project}/target/doc/hello/index.html".exists() else { fail "cargo doc wrote no page" }
   report("RUST", f"ok {(run.text cargo "--version").trim()}; {(run.text rustc "--version").trim()}")
 }
 
@@ -107,7 +113,7 @@ proc prove_editing(desk: Desk) {
   run tmux "-L" editor send-keys "written in e"
   wait_for_text("editor", "written in e")
   run tmux "-L" editor send-keys C-s
-  wait until note.exists()? within 10s every 100ms
+  wait until note.exists() within 10s every 100ms
   run tmux "-L" editor send-keys C-q
   wait_for_exit("editor")
   let saved = note.read_text()?
@@ -135,7 +141,7 @@ proc prove_editing(desk: Desk) {
 
 proc show_github(desk: Desk) {
   let gate = fp"{desk.home}/github.start"
-  wait until gate.exists()? within 20s every 50ms
+  wait until gate.exists() within 20s every 50ms
   run gh api repos/laputa-systems/xsh
   run gh api repos/laputa-systems/xsh "--jq" .description
   let refused = run.status gh api repos/laputa-systems/xsh/readme
@@ -153,9 +159,9 @@ proc prove_github(desk: Desk) {
   let seen = fp"{desk.home}/github.seen"
   let log = fp"{desk.home}/github.log"
   let inputs = desk.program.parent()
-  let server = spawn process.command_argv(p"/usr/bin/xsh", ["xsh", f"{inputs}/github_api.xsh", f"{port_file}", f"{seen}"], desk.home, {HOME: desk.home.display(), PATH: "/usr/bin:/bin", XSH_MODULE_PATH: inputs.display()}, stdout: log, stderr: log)?
+  let server = spawn process.command_argv(p"/usr/bin/xsh", ["xsh", f"{inputs}/github_api.xsh", f"{port_file}", f"{seen}"], desk.home, {HOME: desk.home, PATH: "/usr/bin:/bin", XSH_MODULE_PATH: inputs}, stdout: log, stderr: log)?
   defer { let _ = server.cancel(signal: "TERM", kill_after: 5s) }
-  wait until port_file.exists()? within 20s every 50ms
+  wait until port_file.exists() within 20s every 50ms
 
   env ({GH_HOST: "github.localhost", GH_PAGER: "cat", HTTP_PROXY: f"http://127.0.0.1:{port_file.read_text()?}"}) {
     let answer = run.text gh api repos/laputa-systems/xsh
@@ -178,7 +184,7 @@ proc prove_github(desk: Desk) {
     guard f"{ESCAPE}]0;owned" in parts[1] else { fail "the recording does not hold raw bytes, so it proves nothing" }
   }
 
-  let requests = seen.read_text()?.lines()
+  let requests = seen.read_lines()?
   guard requests.len() == 5 and [line for line in requests if ! line.ends_with(" credential=false")].is_empty() else { fail f"unexpected requests: {requests.join("; ")}" }
   let kept = [name for name in [".config/gh/hosts.yml", ".netrc", ".git-credentials"] if fp"{desk.home}/{name}".exists()?]
   guard kept.is_empty() else { fail f"the home holds {kept.join(", ")}" }
@@ -198,8 +204,7 @@ proc prove_git_over_ssh(desk: Desk) {
   run git init "--quiet" "--bare" "-b" main fp"{work}/srv/app.git"
   run fp"{bin}/oxish-keygen" "-f" fp"{work}/key" "-C" drill
   run fp"{bin}/oxish-keygen" "-f" fp"{work}/host" "-C" host
-  fp"{work}/authorized_keys".write(f"git-access=\"write\" {fp"{work}/key.pub".read_text()?}")
-  fp"{work}/authorized_keys".chmod(0o600)
+  fp"{work}/authorized_keys".write(f"git-access=\"write\" {fp"{work}/key.pub".read_text()?}", mode: 0o600)
   fp"{work}/known_hosts".write(f"[127.0.0.1]:3078 {fp"{work}/host.pub".read_text()?}")
   let log = fp"{work}/server.log"
   let server = spawn process.command_argv(fp"{bin}/oxish-server", ["oxish-server", "-p", "3078", "--host-key-file", f"{work}/host", "--repo-root", f"{work}/srv", "--git-dir", "/usr/bin", "--authorized-keys", f"{work}/authorized_keys"], work, {PATH: "/usr/bin:/bin"}, stdout: log, stderr: log)?
@@ -238,6 +243,7 @@ proc main(...argv: List[Str]) {
   } else if action == "show-github" {
     show_github(desk)
   } else {
+    prove_shell()
     prove_rust(desk)
     prove_tmux(desk)
     prove_editing(desk)

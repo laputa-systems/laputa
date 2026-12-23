@@ -16,7 +16,7 @@ export proc new_drill(root: Path, name: Str, memory: Str, minutes: Int) [fs, err
   let work = fp"{root}/target/laputa-installer-x86_64-qemu/{name}"
   work.remove()
   let staging = fp"{work}/inputs"
-  staging.mkdir(parents: true)
+  staging.mkdir()
   InstalledDrill(root:, work:, staging:, memory:, minutes:)
 }
 
