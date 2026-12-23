@@ -107,7 +107,7 @@ export proc installer_run_argv(target: Path, argv: List[Str], cwd: Path, envs: R
 export proc install_installer_programs(root: Path, rootfs: Path) [fs, error] {
   let library = fp"{rootfs}/usr/lib/laputa-installer"
 
-  for name in ["setup-laputa.xsh", "disk_layout.xsh", "disk_selection.xsh", "phase.xsh", "payload.xsh", "state_seed.xsh", "verify-medium.xsh"] {
+  for name in ["setup-laputa.xsh", "desktop_account.xsh", "disk_layout.xsh", "disk_selection.xsh", "phase.xsh", "payload.xsh", "state_seed.xsh", "verify-medium.xsh"] {
     fs.install(fp"{root}/installer/{name}", fp"{library}/{name}", 0o644, parents: true, overwrite: true)
   }
 

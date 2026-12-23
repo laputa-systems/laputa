@@ -273,7 +273,9 @@ from 16 to 48 MiB.
   built-in line names `LAPUTA_ROOT`, so it can't select slot B. It gets the same
   layout and state partition.
 - `/etc` belongs to the state partition, so a new generation's changed defaults in
-  `/etc` don't reach an installed system. VM images have the same limit.
+  `/etc` don't reach an installed system. VM images have the same limit. The
+  [Workstation desktop](TINYLAND.md#workstation-desktop) keeps its defaults in `/usr/share`
+  for that reason.
 - Bundles are trusted because root supplies them. `SHA256SUMS` finds damage, not
   tampering. Signed delivery is R4.
 
@@ -437,7 +439,7 @@ and `installer-qemu-manual.xsh`.
 ## Components
 
 - `installer/` holds `setup-laputa.xsh`, the partition layout (`disk_layout.xsh`), the
-  state seeding (`state_seed.xsh`), the console and phase reporting (`phase.xsh`), the payload manifest (`payload.xsh`), the background medium
+  state seeding (`state_seed.xsh`), the desktop user's password (`desktop_account.xsh`), the console and phase reporting (`phase.xsh`), the payload manifest (`payload.xsh`), the background medium
   hash (`verify-medium.xsh`), and the autoinstall and static-network boot hooks.
   Disk discovery, swap metadata, and IPv4 setup are native XSH; there are no
   installer C helpers. `/etc/laputa-installer/ci` enables the CI hook.
@@ -499,28 +501,34 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
    has the finished root name `PARTNAME=LAPUTA_ROOT` in its uevent
    (`installer/disk_selection.xsh`), so `LAPUTA_ROOT_INCOMPLETE` does not
    match.
-3. Generates a fresh version-4 `PARTUUID` for each root slot and for state from the kernel's
+3. For an image with a desktop, asks twice for the desktop user's password without showing
+   it, until both answers are the same and not empty. `--auto` and `--ci` ask nothing and
+   leave the user without a password.
+4. Generates a fresh version-4 `PARTUUID` for each root slot and for state from the kernel's
    `/proc/sys/kernel/random/uuid`, rejecting the placeholder and the image root
    identity, then writes the five-partition GPT via
    `linux.write_partition_table` and runs `linux.mkswap`. The slot A entry carries
    a placeholder PARTUUID, so a disk whose install is interrupted never answers
    to the target root. Then starts hashing the `LAPUTA_PAYLOAD` partition in the
    background against the manifest.
-4. Formats the ESP in the background while it copies the payload image onto the
+5. Formats the ESP in the background while it copies the payload image onto the
    root partition, then writes the fallback EFI loader on the ESP: on x86_64 it
    bundles the payload's stub and kernel with `root=PARTUUID=<target PARTUUID>`
    and the generation id as `EFI/BOOT/BOOTX64.EFI`; on aarch64 it copies the bare kernel as
    `EFI/BOOT/BOOTAA64.EFI`.
-5. Grows the written filesystem to its partition with `resize2fs` (a failure is
+6. Grows the written filesystem to its partition with `resize2fs` (a failure is
    an install failure), mounts it read-only, and checks that
    `/var/lib/laputa/generation.json` is the receipt the manifest names.
-6. Formats the state partition with `mkfs.xfs`, copies the installed root's `/etc`, `/home`
+7. Formats the state partition with `mkfs.xfs`, copies the installed root's `/etc`, `/home`
    and `/var` into it, and applies the first-boot document (`system/first_boot.xsh`)
    when there is one: `--first-boot FILE`, or the one the medium was built with
    (`LAPUTA_INSTALLER_FIRST_BOOT`). On x86_64 it also retains the kernel and root image as
-   the current generation. The document is parsed before any disk is touched.
+   the current generation. The document is parsed before any disk is touched. The hash of
+   the desktop user's password goes into the copied `/etc/shadow`, and
+   `lock-at-start yes` into `/etc/tinyland/desktop.conf`, so the installed desktop starts
+   locked.
    The package database stays on the root slot, beside the files it describes.
-7. Waits for the medium hash, which must match, then rewrites the GPT with the
+8. Waits for the medium hash, which must match, then rewrites the GPT with the
    same target root PARTUUID it bundled as its last step and asks for installer
    removal.
 
