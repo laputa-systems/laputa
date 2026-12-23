@@ -53,6 +53,8 @@ else
 fi
 cp -- "$repo/pm.xsh" "$work/context/pm.xsh"
 cp -R -- "$repo/pm" "$work/context/pm"
+mkdir -p "$work/context/vmlib"
+cp -- "$repo/vmlib/c_build.xsh" "$work/context/vmlib/c_build.xsh"
 cp -R -- "$repo/tests/docker/fixtures/closed-build" "$work/context/cohort"
 mkdir -p "$work/context/cohort/pm"
 cp -- "$repo/pm/proof.xsh" "$work/context/cohort/pm/proof.xsh"

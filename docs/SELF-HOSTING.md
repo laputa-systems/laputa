@@ -70,6 +70,8 @@ cp "$MOLD_TOOL" "$CONTEXT/bin/mold"
 chmod 0755 "$CONTEXT/bin/kache" "$CONTEXT/bin/mold"
 cp "$REPOSITORY/pm.xsh" "$CONTEXT/pm.xsh"
 cp -R "$REPOSITORY/pm" "$CONTEXT/pm"
+mkdir -p "$CONTEXT/vmlib"
+cp "$REPOSITORY/vmlib/c_build.xsh" "$CONTEXT/vmlib/c_build.xsh"
 cp -R "$REPOSITORY/tests/docker/fixtures/closed-build" "$CONTEXT/cohort"
 mkdir -p "$CONTEXT/cohort/pm"
 cp "$REPOSITORY/pm/proof.xsh" "$CONTEXT/cohort/pm/proof.xsh"
@@ -201,7 +203,7 @@ The `qemu-developer` profile boots a guest that clones XSH, builds it and runs `
 | --- | --- |
 | `git` 2.56.0 | `laputa-systems/git-build` `release-ce37e7876c0f365862c09b57805363e41acd6560`, sha256 per architecture in `packages/git/PKGBUILD.xsh` |
 | `jaq` 3.2.0 | `laputa-systems/jaq` `release-477b0407d558e61531336f9ac5040d200cf5d728`, sha256 per architecture in `packages/jaq/PKGBUILD.xsh` |
-| `buildlib` 0.16.1 | the Buildlib release `ci/vm-module.lock` pins (`release-6fb3e464401f481d7608989a4c22adf1566e0f5d`), `buildlib-xsh.zip` sha256 `ebcbcab8e8da51941cb871c09fc5c68042057d9e7c8be1b6d3022e44d4e9477c` |
+| `buildlib` 0.16.1 | the Buildlib release `ci/vm-module.lock` pins (`release-d144c814190ae21bed6c5e24176218b451284cbd`), `buildlib-xsh.zip` sha256 `f7286483d740b45df6cd99370032b2cd207298afa609d2aa82e87fa9817ac3a1` |
 | `epsh` 0.0.9 | built from source at `joshuarli/ish` `67b944be3413c14cd8fcb6f2390bab9c5aaf17b1` (the merge of [ish#113](https://github.com/joshuarli/ish/pull/113), which fixed traps, background lists, `printf`, word and parameter handling and process groups to match a POSIX `sh`; ish#112 made `cd` accept `--` and ish#111 added the `ulimit` semantics), the source archive and the `Cargo.lock` crate set pinned by sha256 in `packages/epsh/PKGBUILD.xsh`; crates resolve from the stuff mirror and the build uses `rust-nightly` because the crate needs unstable library features. Linked as `/usr/bin/sh` by the profile overlay. 21 s to build |
 | `gzip` 1.15 | GNU release `https://ftp.gnu.org/gnu/gzip/gzip-1.15.tar.xz`, sha256 `9aa0cc78...ff48` (`packages/gzip/PKGBUILD.xsh`), built with the packaged `cc` and `sh`/`make` from the tarball's own `configure`, linked statically against musl; no interpreter. 1.15's `gunzip` and `zcat` are shell scripts, so only `/usr/bin/gzip` is installed (`gzip -d`, `gzip -dc`) |
 | `make` 4.4.1 | GNU release `https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz`, sha256 `dd16fb1d...58fb` (`packages/make/PKGBUILD.xsh`), built with the packaged `cc` and `sh`, linked statically against musl, no Guile or gettext; installs `/usr/bin/make`. It runs the repositories' own `Makefile` targets, which are the test entry points |
@@ -281,7 +283,7 @@ xsh tests/integration/developer_guest.xsh -- --memory 5500M --cpus 4 --jobs 1 --
   --script tests/integration/developer_laputa.xsh --script-minutes 90 --minutes 150
 ```
 
-`tests/integration/developer_laputa.xsh` is XSH like the rest of the fleet's automation; it clones Laputa, Buildlib and usr at their default branches with the packaged `git` (shallow fetch over HTTPS), copies the packaged `/usr/lib/buildlib/vm.xsh` to `vmlib/vm.xsh` (its digest equals the `ci/vm-module.lock` pin), links the guest-built `xsh`, `xshi` and `xsht` into `.out/host/x86_64`, and builds `laputa-mirror` from `mirror/` with the guest's own `rust-nightly` and `cargo` against the crate mirror (1 minute 42 seconds, a 6.5 MB static binary, no Docker). The guest has `make` (above), and `/usr/lib/xsh/core/` applets (`sed`, `awk`, `grep`, `find`, `xz`, `curl`, `sha256sum`, `install`, `xargs`, `diff`, `patch`, `mktemp`, `timeout`, `cmp`, `od`, `ps`, `unshare`) are linked into `/usr/bin` by the profile overlay because some tests run with a hermetic `PATH`.
+`tests/integration/developer_laputa.xsh` is XSH like the rest of the fleet's automation; it clones Laputa, Buildlib and usr at their default branches with the packaged `git` (shallow fetch over HTTPS), copies the packaged `/usr/lib/buildlib/vm.xsh` and `c_build.xsh` to `vmlib/` (their digests equal the `ci/vm-module.lock` pins), links the guest-built `xsh`, `xshi` and `xsht` into `.out/host/x86_64`, and builds `laputa-mirror` from `mirror/` with the guest's own `rust-nightly` and `cargo` against the crate mirror (1 minute 42 seconds, a 6.5 MB static binary, no Docker). The guest has `make` (above), and `/usr/lib/xsh/core/` applets (`sed`, `awk`, `grep`, `find`, `xz`, `curl`, `sha256sum`, `install`, `xargs`, `diff`, `patch`, `mktemp`, `timeout`, `cmp`, `od`, `ps`, `unshare`) are linked into `/usr/bin` by the profile overlay because some tests run with a hermetic `PATH`.
 
 What `make test-ci` needs and the guest does without: the `xsh-test` Docker image (the guest builds XSH itself and can attach the test-only oracle disk above), `host-mirror` and `mirror-crates` (replaced by the in-guest `laputa-mirror` build, passed as `MIRROR_BIN_DEPS=` empty so `make` does not rebuild it through Docker), and `prepare-xsh`, which is XSH now: the guest runs `make ci-pins`, the part of `test-ci` that prepares the pinned XSH source snapshot, and it passes.
 

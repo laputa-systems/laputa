@@ -1,7 +1,7 @@
 ##! Shared Fontconfig package.
 use pm.env as pm_env
-use pm.make
 use pm.types
+use vmlib.c_build as make
 
 ## Package name.
 export const name = "fontconfig"

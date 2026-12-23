@@ -1,9 +1,9 @@
 ##! XSH module `rust-fontconfig` package and build operations.
 use packages.upstream_pins
-use pm.make
 use pm.rust as pm_rust
 use pm.target as pm_target
 use pm.types
+use vmlib.c_build as make
 
 ## Package recipe export.
 export const name = "rust-fontconfig"

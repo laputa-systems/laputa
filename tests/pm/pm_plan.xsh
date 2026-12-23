@@ -280,11 +280,12 @@ proc executor_fixture_payload(ctx: TestContext, name: Str) [fs, env, error] -> R
 proc executor_fixture_provenance(name: Str) -> Result[types.ExecutorProvenance] {
   let root = path.absolute(fixture(f"executor-validity/{name}"))?
   {
-    format: "laputa-executor-provenance-1",
+    format: "laputa-executor-provenance-2",
     xsh_sha256: plan_test_sha256("xsh runner"),
     xshi_sha256: plan_test_sha256("xshi runner"),
     xsht_sha256: plan_test_sha256("xsht runner"),
     pm_sha256: fingerprint.pm_tree(root)?,
+    c_build_sha256: plan_test_sha256("c build module"),
     core_sha256: null,
   }
 }

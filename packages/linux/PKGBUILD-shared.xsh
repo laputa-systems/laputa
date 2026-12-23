@@ -1,6 +1,6 @@
 ##! XSH module `PKGBUILD-shared` package and build operations.
 use kbuild
-use pm.make
+use vmlib.c_build as make
 
 ## Exported declaration `build_jobs`.
 export proc build_jobs() [env, error] -> Result[Int, Error] {
@@ -203,10 +203,11 @@ proc archive_plan_cache_fingerprint(
     {path: helper_path.display(), digest: hash.sha256(helper_path)?.hex()}
   }
   let inputs_hash = bytes.from_text(json.encode({cc: cc.display(), srcarch: srcarch, triple: triple, cflags: cflags, includes: includes, items: items, efi_stub_helper: helper})?).sha256().hex()
-  f"""format linux-archive-plan-cache-v4
+  f"""format linux-archive-plan-cache-v5
 srcarch {srcarch}
 triple {triple}
 inputs {inputs_hash}
+c-build-epoch {make.BUILD_EPOCH}
 plan
 {kbuild.plan_fingerprint(p".", p".config", plan, srcarch)?}
 cflags
@@ -616,6 +617,8 @@ export proc run_native_command(argv: List[Str]) [process, env, error] {
   }
 }
 
+const initramfs_mtime = "1700000000"
+
 ## Exported declaration `write_default_builtin_initramfs`.
 export proc write_default_builtin_initramfs(cc: Path) [fs, process, env, error] {
   # Keep Linux's default built-in cpio, not a userspace initramfs. With
@@ -630,7 +633,7 @@ export proc write_default_builtin_initramfs(cc: Path) [fs, process, env, error] 
   p".xsh-kbuild/host".mkdir()
   let gen = p".xsh-kbuild/host/gen_init_cpio"
   run_native_command([cc.display(), "-O2", "-o", gen.display(), "usr/gen_init_cpio.c"])
-  let output = run.capture --bytes $gen "usr/default_cpio_list"
+  let output = run.capture --bytes $gen "-t" $initramfs_mtime "usr/default_cpio_list"
 
   if ! output.status.ok {
     return Err(kbuild.ScriptError.Failed(kind: "linux-initramfs-default-cpio", message: "gen_init_cpio failed"))
