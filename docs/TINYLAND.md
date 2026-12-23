@@ -1,9 +1,12 @@
-# Tinyland kiosk profile
+# Tinyland profiles
 
 `qemu-tinyland-ghostty` is the canonical profile: unprivileged tinyland and
 Ghostty through Rust seat and device brokers, with the compositor scanning
 out on a 2D GPU and Ghostty rendering on virgl. It requires a host GPU render
 node (`docs/QEMU.md`).
+
+`qemu-workstation` runs the same session with Tinyland's desktop mode instead of
+the kiosk: [Workstation desktop](#workstation-desktop).
 
 ## Source and artifact contract
 
@@ -106,7 +109,7 @@ the guest. Its proof passed on 2026-11-23 on Linux x86_64/KVM with the Play
 fixture and the five-line subtitle frame rendered by `Virtio-GPU Venus (AMD ...
 RADV)`, and the host screenshot showing Play's magenta frame. Upstream Tinyland
 now implements linear `zwp_linux_dmabuf_v1` (v1–v4) import and non-blocking
-implicit fence waiting (`laputa-systems/tinyland#28`, pinned at `ac04390d038d`),
+implicit fence waiting (`laputa-systems/tinyland#28`, in the revision `packages/upstream_pins.xsh` names),
 but the `qemu-tinyland-venus` profile still retains `MESA_VK_WSI_DEBUG=sw`
 until dma-buf presentation and frame-time comparisons are qualified on a
 `/dev/dri`-capable host. Measurements, host requirements and the
@@ -177,5 +180,4 @@ Those runs used the old read-based denial assertion and manually managed
 broker recovery. They establish historical rendering and input behavior,
 not the stronger mediation and supervisor claims under review now.
 
-Pointer support, multiwindow operation, and real hardware remain outside this
-integration campaign.
+Real hardware remains outside this evidence.
