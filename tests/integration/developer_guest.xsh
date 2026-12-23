@@ -9,20 +9,15 @@ use seed.xsh_seed
 use system.build
 use system.build_store
 use system.developer_oracles as developer_oracles
-use system.installed_boot
 use system.installed_generation_proof
 use system.installer_disk
 use system.profile
 use system.qemu
 use system.types
+use system.upgrade_drill
 use vmlib.vm
 
 const FAILURES = ["LAPUTA_DEVELOPER_FAILED", "Kernel panic", "Uncaught panic"]
-const INSTALLED_FAILURES = ["LAPUTA_STATE_RESCUE", "LAPUTA_GENERATION_PROOF_FAILED", "LAPUTA_GENERATION_ERROR"]
-
-type InstalledDrill = {plan: installed_boot.InstalledBootPlan, disk: Path, bundle_disk: Path, words: Str}
-
-type InstalledStage = {label: Str, action: Str, kept: Bool, tests: Str}
 
 proc repository_root() -> Result[Path, Error] {
   path.absolute(process.script_path()?)?.resolve()?.parent().parent().parent()
@@ -64,48 +59,6 @@ proc print_markers(log: Str) {
   for line in log.split("\n") {
     print $line when line.starts_with("LAPUTA_DEVELOPER_")
   }
-}
-
-# Boot the installed disk once, run the generation action and then the drill, and wait for the guest to power itself off.
-proc installed_stage(drill: InstalledDrill, stage: InstalledStage) -> Result[installed_generation_proof.RunningGeneration, Error] {
-  let words = [drill.words, f"LAPUTA_DEVELOPER_TESTS={stage.tests}", f"LAPUTA_GENERATION_PROOF={stage.action}", if stage.kept { "LAPUTA_DEVELOPER_KEPT=1" } else { "LAPUTA_DEVELOPER_KEPT=0" }]
-  let boot = installed_boot.start_boot(drill.plan, stage.label, drill.disk, qemu.Qcow2Overlay, words, qemu.ExtraDisk("bundle", drill.bundle_disk))?
-  defer vm.stop(boot.guest)
-  let failures = [@FAILURES, @INSTALLED_FAILURES]
-  let _ = installed_boot.await_marker(boot, f"LAPUTA_GENERATION_PROOF_OK {stage.action}", failures)?
-  let elapsed = installed_boot.await_marker(boot, "LAPUTA_DEVELOPER_OK", failures)?
-  if vm.wait_exit(boot.guest, boot.deadline) is Err(_) {
-    return Err(installed_boot.fail_boot(boot, "the guest did not shut down"))
-  }
-
-  let console = installed_boot.boot_console(boot)?
-  if stage.kept {
-    guard "LAPUTA_DEVELOPER_KEPT head=" in console else { fail f"installed stage {stage.label} did not check that the earlier build was kept" }
-  }
-
-  let running = installed_generation_proof.running_generation(console)?
-  print f"installed stage {stage.label}: {running.release} from {running.root}, {elapsed} ms"
-  print_markers(console)
-  running
-}
-
-proc run_installed(drill: InstalledDrill, tests: Str) {
-  let stages = [
-    {label: "build", action: "report", kept: false, tests},
-    {label: "reboot", action: "report", kept: true, tests: "NONE"},
-    {label: "activate", action: "activate", kept: true, tests: "NONE"},
-    {label: "confirm", action: "confirm", kept: true, tests: "NONE"},
-    {label: "rollback", action: "rollback", kept: true, tests: "NONE"},
-    {label: "confirm-rollback", action: "confirm", kept: true, tests: "NONE"},
-  ]
-  let ran = [installed_stage(drill, stage)? for stage in stages]
-  let first = ran[0]
-  let second = ran[3]
-  guard first.release != second.release and first.root != second.root and first.generation != second.generation else {
-    fail "the upgrade did not change the kernel, the root slot and the generation"
-  }
-
-  guard ran == [first, first, first, second, second, first] else { fail "the installed disk booted an unexpected generation" }
 }
 
 cli main(
@@ -151,9 +104,27 @@ cli main(
     work.mkdir(parents: true)
     let copy = fp"{work}/disk.qcow2"
     installer_disk.installer_disk_qcow2_from_raw(path.absolute(fp"{installed}")?, copy)
-    let plan = {config, profile: intent, kernel_boot: qemu.Firmware(vm.firmware(config)?), kernel: outputs.kernel, work, root_words: [], timeout_seconds: minutes * 60}
     let bundle_disk = installed_generation_proof.write_bundle_disk(path.absolute(fp"{second_bundle}")?, work)?
-    run_installed(InstalledDrill(plan:, disk: copy, bundle_disk:, words: f"{drill_words} LAPUTA_DEVELOPER_USER={user}"), tests)
+    let installed_words = [drill_words, f"LAPUTA_DEVELOPER_USER={user}"]
+    upgrade_drill.run_upgrade_drill({
+      plan: {
+        config,
+        profile: intent,
+        kernel_boot: qemu.Firmware(vm.firmware(config)?),
+        kernel: outputs.kernel,
+        work,
+        root_words: [],
+        timeout_seconds: minutes * 60,
+      },
+      disk: copy,
+      bundle_disk,
+      first_words: [@installed_words, f"LAPUTA_DEVELOPER_TESTS={tests}", "LAPUTA_DEVELOPER_KEPT=0"],
+      later_words: [@installed_words, "LAPUTA_DEVELOPER_TESTS=NONE", "LAPUTA_DEVELOPER_KEPT=1"],
+      kept_marker: "LAPUTA_DEVELOPER_KEPT head=",
+      done_marker: "LAPUTA_DEVELOPER_OK",
+      report_prefix: "LAPUTA_DEVELOPER_",
+      failures: FAILURES,
+    })
     print f"developer guest: installed ok host_cgroup_peak_bytes={cgroup_peak()?}"
     return
   }

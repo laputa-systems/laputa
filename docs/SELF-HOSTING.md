@@ -190,7 +190,7 @@ xsh tests/integration/developer_guest.xsh -- --memory 5500M --jobs 1 --tests NON
   --installed target/laputa-installer-x86_64-qemu/laputa-target.img --second-bundle DIR
 ```
 
-The guest binds `/home/USER/developer`, on the state partition, over `/work`, and runs the drill there with that user's ids and no supplementary groups. Six boots of one copy of the disk follow: build, reboot, activate the second generation, confirm it, roll back, confirm the first one. Each boot after the first must find the checkout at the same commit and the same `xsh` binary, and Cargo must compile nothing again. Each boot also reports its kernel release, root slot and generation, which must change with the upgrade and return with the rollback.
+The guest binds `/home/USER/developer`, on the state partition, over `/work`, and runs the drill there with that user's ids and no supplementary groups. Seven boots of one copy of the disk follow: build, reboot, activate the second generation, confirm it, roll back, confirm the first one, and one more that must still run the first one. Each boot after the first must find the checkout at the same commit and the same `xsh` binary, and Cargo must compile nothing again. Each boot also reports its kernel release, root slot and generation, which must change with the upgrade and return with the rollback.
 
 Qualified on 2026-12-23 on Linux x86_64 with KVM, XSH `50bcdcc51ee65cb8fbb4c5edc61b4c97367a336a`, four vCPUs and a 5.5 GiB guest in a 7 GiB leaf, as uid 1001:
 

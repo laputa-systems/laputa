@@ -43,7 +43,9 @@ qemu-tinyland-browser (canonical kiosk plus Helium),
 qemu-tinyland-audio (desktop sound),
 qemu-tinyland-venus (experimental Play on Venus),
 qemu-maintained (long-lived services), qemu-self-hosting (disposable guest for
-the replay fixtures), qemu-developer (clone, build and test XSH with installed tools).
+the replay fixtures), qemu-developer (clone, build and test XSH with installed tools),
+qemu-workstation (Tinyland desktop with a terminal, a browser and the
+developer tools).
 
 --native runs the plan and the composition with the tools of the Laputa system
 it is started on, as an unprivileged user and without Docker or a network.

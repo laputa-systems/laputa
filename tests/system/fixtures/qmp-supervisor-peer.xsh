@@ -106,6 +106,10 @@ proc serve(conn: Int, root: Path) [net, fs, process, io, error] {
       }
       let pixel = bytes.from_ints(if fp"{root}/reader-exits".exists()? { [0, 0, 0] } else { [255, 0, 255] })?
       fp"{filename}".write(bytes.concat([b"P6\n16 1\n255\n"].extend([pixel for _ in range(16)])))
+      if fp"{root}/ready-after-capture".exists()? {
+        print "LAPUTA_FIXTURE_PROOF_READY"
+        io.flush_stdout()
+      }
       if fp"{root}/final-failure".exists()? {
         eprint "QEMU_FATAL after screenshot"
         io.flush_stderr()
@@ -143,7 +147,8 @@ proc main() [net, fs, process, io, error] {
   let server = linux.socket(c.AF_UNIX, c.SOCK_STREAM)?
   linux.bind(server, {family: "unix", address: socket_path[5..socket_path.byte_len()]})
   linux.listen(server, 8)
-  print "LAPUTA_FIXTURE_PROOF_READY"
+  let greeting = if fp"{root}/ready-after-capture".exists()? { "LAPUTA_PROOF_SCREENSHOT browser-page" } else { "LAPUTA_FIXTURE_PROOF_READY" }
+  print $greeting
   io.flush_stdout()
   while true {
     let accepted = linux.accept(server)?

@@ -724,6 +724,7 @@ proc verify_capture(name: Str, screenshot: Path, outputs: build.ProfileOutputs) 
     "ghostty-text" => text_pixels.check_terminal_text(screenshot.read_bytes()?)
     "play-text" => text_pixels.check_player_text(screenshot.read_bytes()?)
     "browser-page" => text_pixels.check_browser_page(screenshot.read_bytes()?)
+    "desktop-windows" => text_pixels.check_desktop_windows(screenshot.read_bytes()?)
     else => Err(types.LaputaError.Profile(f"the guest requested a screenshot named {name} that no check owns"))
   }
 }
@@ -772,7 +773,36 @@ pure profile_watch(
   }
 }
 
-## Run a bounded headless proof, inject input through QMP, and validate its output.
+# One proof run: its guest and where the run started and must end.
+type ProofRun = {guest: vm.Guest, profile: types.SystemProfile, outputs: build.ProfileOutputs, started: Int, deadline: Int}
+
+# Wait for MARKER while taking and checking every screenshot the guest asks for that CAPTURED does not name yet. Returns the names taken so far.
+proc serve_captures_until(proving: ProofRun, marker: Str, captured: List[Str]) -> Result[List[Str], Error] {
+  let outputs = proving.outputs
+  let failures = profile_failure_markers(proving.profile)
+  var taken = captured
+  loop {
+    let now = time.monotonic()?
+    let tick = if proving.deadline < now + 1000000000 { proving.deadline } else { now + 1000000000 }
+    let seen = vm.watch(proving.guest, marker, failures, proving.started, tick)
+    let ticked = seen is Err(vm.VmError.Deadline {phase: _}) and time.monotonic()? < proving.deadline
+    if ! ticked {
+      let _ = profile_watch(seen, WatchProof, proving.profile, outputs)?
+    }
+
+    for name in requested_captures(vm.qemu_log_text(outputs.console_log, outputs.qemu_log)?) {
+      if ! (name in taken) {
+        qemu_qmp_retry(QmpRetryScreenshot(capture_path(outputs, name)), outputs.qmp_socket, proving.deadline)
+        taken = [@taken, name]
+        verify_capture(name, capture_path(outputs, name), outputs)
+      }
+    }
+
+    return taken when ! ticked
+  }
+}
+
+## Run a bounded headless proof, inject input through QMP, and validate its output. A guest may ask for screenshots at any time before its success marker.
 export proc run_test(
   value: vm.QemuConfig,
   profile: types.SystemProfile,
@@ -803,8 +833,8 @@ export proc run_test(
   defer vm.stop(guest)
   let started = time.monotonic()?
   let deadline = started + 180000000000
-  let failures = profile_failure_markers(profile)
-  let _ = profile_watch(vm.watch(guest, profile.proof.ready_marker, failures, started, deadline), WatchProof, profile, outputs)?
+  let proving = ProofRun(guest:, profile:, outputs:, started:, deadline:)
+  let captured = serve_captures_until(proving, profile.proof.ready_marker, [])?
   qemu_qmp_retry(QmpRetryReady, outputs.qmp_socket, deadline)
   let input_operation = match profile.proof.input_mode {
     types.ProofPlain => QmpInput
@@ -813,25 +843,7 @@ export proc run_test(
   }
   qemu_qmp(input_operation, outputs.qmp_socket, deadline)
 
-  var captured: List[Str] = []
-  loop {
-    let now = time.monotonic()?
-    let seen = vm.watch(guest, profile.proof.success_marker, failures, started, if deadline < now + 1000000000 { deadline } else { now + 1000000000 })
-    let ticked = seen is Err(vm.VmError.Deadline {phase: _}) and time.monotonic()? < deadline
-    if ! ticked {
-      let _ = profile_watch(seen, WatchProof, profile, outputs)?
-    }
-
-    for name in requested_captures(vm.qemu_log_text(outputs.console_log, outputs.qemu_log)?) {
-      if ! (name in captured) {
-        qemu_qmp_retry(QmpRetryScreenshot(capture_path(outputs, name)), outputs.qmp_socket, deadline)
-        captured = [@captured, name]
-        verify_capture(name, capture_path(outputs, name), outputs)
-      }
-    }
-
-    break when ! ticked
-  }
+  let _ = serve_captures_until(proving, profile.proof.success_marker, captured)?
 
   qemu_qmp_retry(QmpRetryScreenshot(outputs.screenshot), outputs.qmp_socket, deadline)
   if ! vm.screenshot_is_valid(outputs.screenshot) {
