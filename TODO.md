@@ -338,6 +338,15 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
+### LAP-166 · P3 · The Workstation's clock shows UTC because nothing sets a time zone
+
+- **Area:** Workstation · session
+- **Where:** `profiles/qemu-workstation.xsh`; `packages/tzdata`; `installer/`; `launcher/src/bar/status.rs` in laputa-systems/tinyland
+- **Problem:** The image has neither `tzdata` nor `/etc/localtime`, and no setting names a zone. So the status bar shows "UTC" beside the time, and programs in the session take local time for UTC.
+- **Recommendation:** Add `tzdata` to the profile, let the installer ask for a zone and link `/etc/localtime` to it on the state side, and have the bar read that file. Decide what [timers](docs/TIMERS.md) do with it: their schedules are in UTC today.
+- **Fix with:** none
+- **Effort:** S
+
 ### LAP-157 · P3 · What Tinyland's remaining millisecond of CPU per frame goes to is unmeasured
 
 - **Area:** Desktop

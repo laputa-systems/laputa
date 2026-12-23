@@ -1,4 +1,4 @@
-##! The Workstation's launcher, a static client built from the pinned Tinyland workspace.
+##! The Workstation's launcher and status bar, static clients built from the pinned Tinyland workspace.
 use packages.upstream_pins
 use pm.rust as pm_rust
 use pm.target as pm_target
@@ -14,22 +14,23 @@ export const package_kind = "payload"
 export const ver = "0.1.0"
 
 ## Package release revision.
-export const rel = "1"
+export const rel = "2"
 
-## The executable is static; it links no shared library.
+## The executables are static; they link no shared library.
 export const deps: List[Str] = []
 
-## The static libc and CRT objects the launcher links.
+## The static libc and CRT objects they link.
 export const mkdeps_target = ["musl"]
 
 ## Host-side build dependencies.
 export const mkdeps_host = ["cargo", "llvm-toolchain"]
 
-## The compositor and its launcher come from one commit.
+## The compositor and its clients come from one commit.
 export let upstream_sources = upstream_pins.tinyland_workspace_sources
 
 ## Installed package file tree.
 export const filetree = [
+  {path: p"usr/bin/tinyland-bar", kind: "binary"},
   {path: p"usr/bin/tinyland-launcher", kind: "binary"},
   {path: p"usr/share/licenses/tinyland-launcher/LICENSE", kind: "file"},
   {path: p"usr/share/licenses/tinyland-launcher/THIRD-PARTY.txt", kind: "file"},
@@ -76,7 +77,7 @@ proc notices(crates: List[Str], vendor: Path) [fs, error] -> Result[Str, Error] 
   f"tinyland-launcher contains these crates.\n\n{sections.join("\n\n")}\n"
 }
 
-## Build the launcher from the workspace with the locked, vendored crates, and gather the licenses of what it links.
+## Build the launcher and the bar from the workspace with the locked, vendored crates, and gather the licenses of what it links.
 export proc build(dest: Path) [fs, process, env, error] {
   let cargo = process.which("cargo")?
   let cc = process.which("cc")?
@@ -101,7 +102,7 @@ export proc build(dest: Path) [fs, process, env, error] {
   }
 
   # rustc links a musl target against the libc bundled with the toolchain unless
-  # link-self-contained is off; the launcher must link the patched musl package.
+  # link-self-contained is off; the programs must link the patched musl package.
   let rustflags = f"-C target-feature=+crt-static -C link-self-contained=no -C linker={cc} -L native={libdir} --remap-path-prefix={fs.cwd()?}=/build/tinyland"
 
   p".cargo/config.toml".remove()
@@ -120,7 +121,7 @@ export proc build(dest: Path) [fs, process, env, error] {
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: cc.display(),
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: rustflags,
   }) {
-    run $cargo build @offline "--release" "--target" $triple "--package" "tinyland-launcher" "--bin" "tinyland-launcher"
+    run $cargo build @offline "--release" "--target" $triple "--package" "tinyland-launcher" "--bins"
     let tree = run.text $cargo tree @offline "--package" "tinyland-launcher" "--target" $triple "--edges" "normal,no-proc-macro" "--prefix" "none" "--no-dedupe" "--format" "{p} | {l}"
     let crates = [line for line in tree.trim().lines() |> unique-by . |> sort() if ! line.starts_with("tinyland-launcher ")]
     fp"{dest}/usr/share/licenses/tinyland-launcher".mkdir(parents: true)
@@ -128,5 +129,7 @@ export proc build(dest: Path) [fs, process, env, error] {
   }
 
   fs.install(p"tinyland/LICENSE", fp"{dest}/usr/share/licenses/tinyland-launcher/LICENSE", 0o644, parents: true, overwrite: true)
-  fs.install(fp"target/{triple}/release/tinyland-launcher", fp"{dest}/usr/bin/tinyland-launcher", 0o755, parents: true, overwrite: true)
+  for program in ["tinyland-bar", "tinyland-launcher"] {
+    fs.install(fp"target/{triple}/release/{program}", fp"{dest}/usr/bin/{program}", 0o755, parents: true, overwrite: true)
+  }
 }
