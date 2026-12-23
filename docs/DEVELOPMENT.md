@@ -68,12 +68,14 @@ otherwise from the XSH release that `make host-xsh` writes to
 the release's `SHA256SUMS`. `sh ci/xsh-release pin COMMIT` moves the pin: it
 rewrites `XSH_COMMIT` and the sums together. `make test-ci`, the CI path filter and
 `make host-xsh` run this one script. Override the directory with `XSH_BIN_DIR`.
-The same script installs Buildlib's `vm.xsh` into `vmlib/` at the root (git-ignored), which
-`system/qemu.xsh` imports as `vmlib.vm`: `ci/vm-module.lock` pins the release archive's URL,
-size and SHA-256 and the module's SHA-256, and nothing lands in `vmlib/` unless all match. Every
+The same script installs Buildlib's `vm.xsh` and `c_build.xsh` into `vmlib/` at the root
+(git-ignored). `system/qemu.xsh` imports `vmlib.vm`; PM and the C recipes import
+`vmlib.c_build`. `ci/vm-module.lock` pins the release archive's URL,
+size and SHA-256 and each module's SHA-256, and nothing lands in `vmlib/` unless all match. Every
 Make target that runs host XSH runs `sh ci/xsh-release vmlib` first, so a host XSH built elsewhere
-gets it too. Move the pin by pasting the `archive` and `module vm.xsh` rows that Buildlib's
-`scripts/package_xsh.py --url` prints for the release. The pinned `xsh` unpacks the archive.
+gets it too. Move the pin by pasting the `archive`, `module c_build.xsh` and `module vm.xsh` rows that
+Buildlib's `scripts/package_xsh.xsh -- --url URL OUT` prints for the release, and give
+`packages/buildlib/PKGBUILD.xsh` the same release and archive digest. The pinned `xsh` unpacks the archive.
 The ordinary Make targets use this checkout for `core/` (XSH's modules and test
 support, which no release ships); the Asterinas targets build from the locked
 XSH commit in their managed source snapshot. Make targets set
@@ -502,8 +504,8 @@ below carry behavior not stated elsewhere in this guide.
 
 | Command | Does |
 |---|---|
-| `make host-xsh` | the pinned XSH release's static musl `xsh`/`xshi`/`xsht` for the host arch in `.out/host/<arch>/`, downloaded and checked by `ci/xsh-release`; a current install is a stamp comparison. It also installs `vmlib/vm.xsh` |
-| `make vmlib` | `vmlib/vm.xsh` alone, from the release `ci/vm-module.lock` pins; a current install is one digest comparison, and every target that runs host XSH depends on it |
+| `make host-xsh` | the pinned XSH release's static musl `xsh`/`xshi`/`xsht` for the host arch in `.out/host/<arch>/`, downloaded and checked by `ci/xsh-release`; a current install is a stamp comparison. It also runs `make vmlib` |
+| `make vmlib` | `vmlib/vm.xsh` and `vmlib/c_build.xsh`, from the release `ci/vm-module.lock` pins; a current install is two digest comparisons, and every target that runs host XSH depends on it |
 | `make ci-host-tools` | what `make test-ci` runs for the host tools: `host-xsh`, then `xsh-test-pull`, `mirror-crates` and `host-mirror` only when the digest in `.out/host/<arch>/laputa-mirror.inputs` (the mirror's tracked files and build commands, which name the `xsh-test` image; needs `XSH_ROOT`) is missing or differs |
 | `make xsh-test-image` | build the `xsh-test` image from `XSH_ROOT`'s `Dockerfile.test` with Docker Buildx unless it exists (`make fetch` and `xsh-test-pull` provide it too; `host-mirror` needs it and names these targets when it is missing) |
 | `make check` | `xsht check` over the tree, plus XSH scripts without a `.xsh` name, found by their `#!/bin/xsh` shebang |
