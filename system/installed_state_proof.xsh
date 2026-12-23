@@ -10,14 +10,12 @@ const superblock_magic_bytes = 4
 const damaged_bytes = 508
 const rescue_shell_seconds = 60
 const failure_marker = "LAPUTA_STATE_PROOF_FAILED"
-const clone_marker = "LAPUTA_STATE_PROOF_CLONED uid=1000 "
+const clone_marker = "LAPUTA_STATE_PROOF_CLONED uid="
 const rescue_marker = "LAPUTA_STATE_RESCUE"
 const shutdown_marker = "LAPUTA_SHUTDOWN_NOTICE"
-const recovery_line = "Starting recovery"
-const clean_line = "Ending clean mount"
 
-## The raw installed disk under test and how to boot it.
-export type InstalledStateRequest = {plan: installed_boot.InstalledBootPlan, disk: Path}
+## The raw installed disk under test, how to boot it, and the repository, work directory and architecture whose installer root holds the packaged xfs_repair.
+export type InstalledStateRequest = {plan: installed_boot.InstalledBootPlan, disk: Path, root: Path, work: Path, arch: Str}
 
 ## Milliseconds from power-on to each proved point.
 export type InstalledStateTiming = {ready_ms: Int, restarted_ms: Int, rescue_ms: Int}
@@ -30,7 +28,8 @@ proc prove_restart(request: InstalledStateRequest, overlay: Path) -> Result[List
   let first = installed_boot.start_boot(request.plan, "first", overlay, qemu.Qcow2Overlay, [f"LAPUTA_STATE_PROOF_WRITE={token}"])?
   defer vm.stop(first.guest)
   let _ = installed_boot.await_marker(first, f"LAPUTA_STATE_PROOF_WRITTEN {token}", failures)?
-  guard clone_marker in installed_boot.boot_console(first)? else { return Err(installed_boot.fail_boot(first, "no reflink copy by the unprivileged user")) }
+  let console = installed_boot.boot_console(first)?
+  guard clone_marker in console and f"{clone_marker}0 " not in console else { return Err(installed_boot.fail_boot(first, "no reflink copy by the unprivileged user")) }
   let ready_ms = installed_boot.await_marker(first, proof.ready_marker, failures)?
   if request.plan.profile.development {
     vm.stop(first.guest)
@@ -40,17 +39,12 @@ proc prove_restart(request: InstalledStateRequest, overlay: Path) -> Result[List
     guard shutdown_marker not in installed_boot.boot_console(first)? else {
       return Err(installed_boot.fail_boot(first, "the shutdown left something behind"))
     }
+    installer_proof.check_state_clean(request.root, request.work, request.arch, request.disk, overlay, "qcow2", "the reboot did not unmount the state filesystem")
   }
 
   let second = installed_boot.start_boot(request.plan, "second", overlay, qemu.Qcow2Overlay, [f"LAPUTA_STATE_PROOF_CHECK={token}"])?
   defer vm.stop(second.guest)
   let _ = installed_boot.await_marker(second, f"LAPUTA_STATE_PROOF_FOUND {token}", failures)?
-  if ! request.plan.profile.development {
-    let console = installed_boot.boot_console(second)?
-    guard clean_line in console and recovery_line not in console else {
-      return Err(installed_boot.fail_boot(second, "the state filesystem was not unmounted by the reboot"))
-    }
-  }
   let restarted_ms = installed_boot.await_marker(second, if request.plan.profile.development { proof.ready_marker } else { proof.success_marker }, failures)?
   [ready_ms, restarted_ms]
 }

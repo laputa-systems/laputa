@@ -337,7 +337,7 @@ and `installer-qemu-manual.xsh`.
   `LAPUTA_INSTALL_PHASE` line per phase, requires the receipt the installer read
   back from the installed root to equal the SHA-256 of the profile's
   `generation.json`, runs the packaged `e2fsck -fn` on the grown root
-  partition and `xfs_repair -n` on the state partition, and boots the installed disk through `system/qemu.xsh` with the
+  partition and `xfs_repair` on a copy of the state partition, and boots the installed disk through `system/qemu.xsh` with the
   profile's proof flag (`system/installed_state_proof.xsh`):
   - The first boot writes a token to a file in `/etc`, `/home` and `/var`, each
     checked to be on the state partition. The unprivileged user then copies a file in its
@@ -345,8 +345,8 @@ and `installer-qemu-manual.xsh`.
     maintained guest then reboots through PID 1; a development guest loses power.
   - The second boot, of the same disk, must find the token in all three files. A
     maintained guest also runs to its success marker, which compares its identity
-    files with the first boot's. Its first boot must unmount everything at shutdown, so the
-    state filesystem must be clean here, without log recovery.
+    files with the first boot's. Its first boot must unmount everything at shutdown, so
+    between the two boots `xfs_repair` must find no log to replay.
   - The third boot, of a disk as installed, has a damaged primary superblock on the state
     partition. It must print `LAPUTA_STATE_RESCUE` and never the ready marker, evaluate
     an expression typed into the rescue shell, repair the partition with `xfs_repair`

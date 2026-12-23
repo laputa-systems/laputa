@@ -83,7 +83,7 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
     root_words,
     timeout_seconds,
   }
-  let state = installed_state_proof.prove_installed_state({plan, disk: target_image})?
+  let state = installed_state_proof.prove_installed_state({plan, disk: target_image, root, work, arch})?
   print "LAPUTA_INSTALLED_STATE_OK" json.encode(state)?
 
   # The profile's own disk image boots the same way the installed disk does, with a maintained profile's state on a second disk.
