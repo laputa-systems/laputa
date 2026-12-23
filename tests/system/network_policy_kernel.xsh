@@ -303,7 +303,7 @@ test test_change_set_is_complete_ordered_and_empty_for_a_no_change_plan [error] 
   let plan = policy.network_plan(intent(), empty_ownership(), empty_snapshot())?
   assert plan.operations == [policy.NetworkAddAddress(intent().address), policy.NetworkAddDefaultRoute({gateway: "192.0.2.1", metric: 100})]
   let changes = kernel.network_changes(plan)?
-  assert changes == [net_state.AddAddress({ifindex: 7, family: .Inet, local: "192.0.2.2", prefix: 24, peer: null, broadcast: null, scope: 0, flags: 0}), net_state.AddRoute({family: .Inet, table: net_state.TABLE_MAIN, destination: null, prefix: 0, source: null, source_prefix: 0, preferred_source: null, tos: 0, priority: 100, protocol: 3, scope: 0, route_type: 1, flags: 0, hops: [{ifindex: 7, gateway: "192.0.2.1"}], other_attributes: []})]
+  assert changes == [net_state.AddAddress({ifindex: 7, family: .Inet, local: "192.0.2.2", prefix: 24, peer: null, broadcast: null, scope: 0, flags: 0, lifetimes: null}), net_state.AddRoute({family: .Inet, table: net_state.TABLE_MAIN, destination: null, prefix: 0, source: null, source_prefix: 0, preferred_source: null, tos: 0, priority: 100, protocol: 3, scope: 0, route_type: 1, flags: 0, hops: [{ifindex: 7, gateway: "192.0.2.1"}], other_attributes: []})]
   for index in range(changes.len()) {
     assert changes[index] == kernel.network_change(plan, index)?
   }
@@ -610,7 +610,7 @@ test test_ipv6_change_set_is_typed_complete_and_ordered [error] {
   assert plan.operations == [policy.NetworkAddAddress({local: "2001:db8:1::2", prefix: 64}), policy.NetworkAddDefaultRoute({gateway: "fe80::1", metric: 1024})]
   let changes = kernel.network_changes(plan)?
   assert changes == [
-    net_state.AddAddress({ifindex: 7, family: .Inet6, local: "2001:db8:1::2", prefix: 64, peer: null, broadcast: null, scope: 0, flags: 0}),
+    net_state.AddAddress({ifindex: 7, family: .Inet6, local: "2001:db8:1::2", prefix: 64, peer: null, broadcast: null, scope: 0, flags: 0, lifetimes: null}),
     net_state.AddRoute({family: .Inet6, table: net_state.TABLE_MAIN, destination: null, prefix: 0, source: null, source_prefix: 0, preferred_source: null, tos: 0, priority: 1024, protocol: 3, scope: 0, route_type: 1, flags: 0, hops: [{ifindex: 7, gateway: "fe80::1"}], other_attributes: []}),
   ]
   for index in range(changes.len()) {
