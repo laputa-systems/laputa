@@ -71,6 +71,8 @@ together.
 The `GenerationReceipt` (`pm/types.xsh`) records the runtime-only closure.
 `pm/generation.xsh` serializes it to `/var/lib/laputa/generation.json` using
 `laputa-generation-1`, with the profile name and overlay fields flattened.
+Its `state_format` names the shared state the generation expects; see
+[installed state](INSTALLER.md#installed-state-and-generation-upgrades).
 Use `read_generation_receipt` to recover the typed value. The separate package
 root receipt uses `laputa-root-2` and includes generated manual-index entries.
 The profile build constructs and

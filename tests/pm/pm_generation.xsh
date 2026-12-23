@@ -221,13 +221,18 @@ test test_generation_plan_json_round_trips_and_rejects_changed_identity [fs, pro
   let planned = generation.plan_profile(
     build_value,
     ["app"],
-    {name: "qemu-tinyland-ghostty", overlay_sha256: generation.overlay_digest(overlay)?, replacements: []},
+    {name: "qemu-tinyland-ghostty", overlay_sha256: generation.overlay_digest(overlay)?, replacements: [], state_format: "state-1"},
   )?
   let path_value = test.temp_path(ctx, name: "generation-plan.json")
   generation.write_generation_plan(path_value, planned)
   assert generation.read_generation_plan(path_value)? == planned
 
   let dto = json.read(path_value)?.require(generation.GenerationPlanDto)?
+  json.write(path_value, {...dto, state_format: "state-2"})
+  match generation.read_generation_plan(path_value) {
+    Ok(_) => test.fail("changed state format was accepted")
+    Err(problem) => assert "digest does not match" in problem.message
+  }
   json.write(
     path_value,
     {...dto, generation_sha256: "0000000000000000000000000000000000000000000000000000000000000000"},
@@ -271,11 +276,14 @@ test test_generation_profile_overlay_metadata_and_explicit_replacement [fs, proc
     fp"{overlay}/overlay.json",
     {format: "laputa-generation-overlay-1", profile: "qemu-tinyland-ghostty", replacements: []},
   )
+  generation.overlay_declare_state_format(overlay, "state-1")
   let profile = generation.overlay_profile(overlay)?
   let value = generation.plan_profile(build_value, ["app"], profile)?
   let output = fp"{test.temp_dir(ctx, name: "generation-overlay-output")?}/root"
   let receipt = generation.compose(value, store_root, output, overlay)?
   assert receipt.profile.name == "qemu-tinyland-ghostty"
+  assert receipt.profile.state_format == "state-1"
+  assert generation.read_generation_receipt(output)? == receipt
   assert fp"{output}/etc/profile".read_text()? == "profile configuration\n"
   assert fp"{output}/overlay.json".exists()? == false
 

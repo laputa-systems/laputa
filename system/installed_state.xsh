@@ -1,4 +1,5 @@
 ##! Find, check, and mount the state partition of an installed disk.
+use system.activation
 
 ## Where the state filesystem is mounted before its trees are bound over the root's.
 export const installed_state_root = p"/run/laputa-state"
@@ -6,8 +7,6 @@ export const installed_state_root = p"/run/laputa-state"
 export const state_partition_name = "LAPUTA_STATE"
 ## The GPT name of root slot B, which only an installed disk has.
 export const second_slot_name = "LAPUTA_ROOT_B"
-## The state contract an installed disk shares with the maintained VM images.
-export const installed_state_format = "laputa-maintained-state-1"
 ## The trees a state partition holds.
 export const installed_state_trees = ["etc", "home", "var"]
 const installed_packages_name = "var/lib/xsh-pm"
@@ -106,8 +105,8 @@ proc require_xfs(device: Path) {
 ## Require the format file and the trees of a mounted state filesystem before any of it is bound.
 export proc check_state_trees(state: Path) [fs, error] -> Result[Unit, Error] {
   let format = fp"{state}/format"
-  guard format.exists()? and format.read_text()?.trim() == installed_state_format else {
-    return Err(InstalledStateError.Unusable(f"its format is not {installed_state_format}"))
+  guard format.exists()? and format.read_text()?.trim() == activation.ACTIVATION_STATE_FORMAT else {
+    return Err(InstalledStateError.Unusable(f"its format is not {activation.ACTIVATION_STATE_FORMAT}"))
   }
 
   for name in installed_state_trees {

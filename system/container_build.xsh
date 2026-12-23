@@ -4,6 +4,7 @@ use pm.generation as pm_generation
 use pm.plan_json as pm_plan_json
 use pm.types as pm_types
 use pm.util as pm_util
+use system.activation
 use system.container_output
 use system.efi
 use system.image
@@ -142,6 +143,7 @@ proc container_prepare_overlay(profile: types.SystemProfile, work: Path) -> Resu
   }
 
   system_profile.copy_overlay(source, overlay)
+  pm_generation.overlay_declare_state_format(overlay, activation.ACTIVATION_STATE_FORMAT)
   fs.install(guest_proof, fp"{overlay}/usr/lib/laputa/{profile.name}-proof.xsh", 0o755, parents: true, overwrite: true)
   fs.install(fp"{container_repo_root()}/system/guest_boot_probe.xsh", fp"{overlay}/usr/lib/init/rc.d/00-laputa-guest-boot-probe.boot", 0o755, parents: true, overwrite: true)
   if profile.name == "qemu-maintained" {

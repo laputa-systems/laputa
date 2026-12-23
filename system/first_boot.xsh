@@ -1,4 +1,6 @@
 ##! Apply a validated first-boot identity under a caller root without writing secrets.
+use system.activation
+
 const hostname_re = rx"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
 const operator_re = rx"^[a-z_][a-z0-9_-]{0,31}$"
 const digits_re = rx"^[0-9]+$"
@@ -634,7 +636,7 @@ export type StateInodeOwner = {path: Str, uid: Int, gid: Int}
 ## Derive the operator's state-image ownership from the applied document and account.
 export proc state_ownership(root: Path) [fs, error] -> Result[List[StateInodeOwner], Error] {
   with tree = fs.open_root(root)? {
-    guard tree.read_text(p"format")? == "laputa-maintained-state-1\n" else { fail "unsupported maintained state format" }
+    guard tree.read_text(p"format")? == f"{activation.ACTIVATION_STATE_FORMAT}\n" else { fail "unsupported maintained state format" }
     let config = parse(tree.read_text(p"etc/laputa/first-boot/applied")?)?
     let accounts = [line.split(":") for line in tree.read_text(p"etc/passwd")?.lines() if line.starts_with(f"{config.operator}:")]
     guard accounts.len() == 1 and accounts[0].len() == 7 else { fail "operator account is missing or ambiguous" }
