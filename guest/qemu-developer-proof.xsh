@@ -5,10 +5,13 @@
 ##! the guest at the last one, so the work directory is synced before it is printed.
 ##! The work directory is the host-supplied disk on /dev/vdb and the drill runs as root, unless LAPUTA_DEVELOPER_USER names
 ##! an account: then the drill runs as that user in its home directory, which an installed disk keeps on its state partition.
+##! LAPUTA_SUCCESSOR names the stages of the successor drill instead: that user runs the script on the read-only inputs disk,
+##! and root then runs the laputa-generation operations LAPUTA_SUCCESSOR_THEN lists, on the bundle the user built.
 ##! LAPUTA_DEVELOPER_KEPT=1 requires the checkout and the finished build of an earlier boot and rebuilds nothing.
 
 const WORK = p"/work"
 const ORACLE_MOUNT = p"/run/developer-oracles"
+const SUCCESSOR_INPUTS = p"/run/laputa-inputs"
 const RUST_BIN = "/usr/lib/rust-nightly/bin"
 const CARGO = "/usr/lib/rust-nightly/bin/cargo"
 const RUSTC = "/usr/lib/rust-nightly/bin/rustc"
@@ -272,6 +275,30 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   say(f"LAPUTA_DEVELOPER_OK build_ms={built.elapsed_ms} build_min_available_kib={built.min_available_kib} test_ms={test_ms}")
 }
 
+# Hand the console to NAME, as login would, and run the stages of the drill as that user.
+proc run_successor(name: Str, stages: List[Str], operations: List[Str]) {
+  let account = user.lookup(name)?
+  SUCCESSOR_INPUTS.mkdir()
+  linux.mount(b"/dev/vdb", SUCCESSOR_INPUTS, fstype: "ext4", options: ["ro", "noload", "nosuid", "nodev"])
+  fs.set_owner(p"/dev/console", uid: account.uid, gid: account.gid)
+  for stage in stages {
+    let argv = ["xsh", f"{SUCCESSOR_INPUTS}/successor.xsh", "--", stage, account.home.display(), f"{SUCCESSOR_INPUTS}/request.json"]
+    let status = linux.run_in_namespaces(process.command_argv(p"/usr/bin/xsh", argv, cwd: account.home), uid: account.uid, gid: account.gid, drop_groups: true)?
+    guard status.ok else { fail f"successor stage {stage} failed" }
+    say(f"LAPUTA_SUCCESSOR_STAGE_OK {stage}")
+  }
+
+  for operation in operations {
+    let argv = if operation == "activate" { [operation, f"{account.home}/successor/laputa/target/laputa/qemu-developer/current"] } else { [operation] }
+    let result = run.capture --text /usr/bin/laputa-generation @argv
+    say(f"{result.stdout}{result.stderr}".trim())
+    guard result.status.ok else { fail f"laputa-generation {operation} failed" }
+  }
+
+  fs.sync()
+  say("LAPUTA_SUCCESSOR_OK")
+}
+
 proc report_failure(outcome: Result[Unit, Error]) -> Result[Unit, Error] {
   if let Err(problem) = outcome {
     let _ = fs.sync()
@@ -280,14 +307,21 @@ proc report_failure(outcome: Result[Unit, Error]) -> Result[Unit, Error] {
   outcome
 }
 
-# A boot that names no XSH revision only has to come up.
+# A boot that names neither an XSH revision nor a successor stage only has to come up.
 proc supervise() -> Result[Bool, Error] {
   wait_for_lease()
   say("LAPUTA_DEVELOPER_STEP lease ok")
   say("LAPUTA_DEVELOPER_READY")
+  let name = cmdline_value("LAPUTA_DEVELOPER_USER", "")?
+  let stages = cmdline_value("LAPUTA_SUCCESSOR", "")?
+  if stages != "" {
+    let operations = [operation for operation in cmdline_value("LAPUTA_SUCCESSOR_THEN", "")?.split(",") if operation != ""]
+    run_successor(name, stages.split(","), operations)
+    return Ok(true)
+  }
+
   return Ok(false) when cmdline_value("LAPUTA_DEVELOPER_XSH_REV", "")? == ""
 
-  let name = cmdline_value("LAPUTA_DEVELOPER_USER", "")?
   mount_work(name)
   mount_oracles(cmdline_value("LAPUTA_DEVELOPER_ORACLES", "")?)
   if name == "" { run_drill()? } else { run_as(name) }

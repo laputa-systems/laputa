@@ -1,0 +1,287 @@
+##! What an unprivileged user of an installed Developer system does to build its successor. The drill in
+##! tests/integration/installed_successor.xsh puts this file on the inputs disk, and guest/qemu-developer-proof.xsh runs
+##! it as that user, once per stage and boot. Everything it leaves is in ~/successor, on the state partition.
+##!   build     clone Laputa and XSH, change one line of XSH, build the seed, admit the inputs and compose the successor
+##!   health    the running system is that successor: receipt, runners, the changed line and an ordinary lookup
+##!   rebuild   build a C, a Rust and two XSH packages again on the successor and get the same bundle
+##!   restored  the running system is the one the first build ran on
+##!   break     change one line of the baselayout package so that health fails, and compose that
+
+const GIT = "/usr/bin/git"
+const PROFILE = "qemu-developer"
+const ARCH = "x86_64"
+const RUNNERS = ["xsh", "xshi", "xsht"]
+const CHANGED_VERSION = "self-built"
+const REBUILT = ["epsh", "laputa-efi-stub", "baselayout", "xsh"]
+const NEVER_BUILT = "zlib"
+const receipt_path = p"/run/laputa-running-generation.json"
+
+type Request = {laputa_url: Str, laputa: Str, xsh_url: Str, xsh: Str, inputs: Path, inputs_sha256: Str, jobs: Int}
+
+# What a stage has to find again after a reboot.
+type Recorded = {generation: Str, xsh_head: Str, laputa_head: Str, runners: Map[Str]}
+
+proc say(text: Str) {
+  p"/dev/console".write(f"LAPUTA_SUCCESSOR_{text}\n")
+}
+
+pure base(home: Path) -> Path {
+  fp"{home}/successor"
+}
+
+proc attempt(home: Path, name: Str, directory: Path, argv: List[Str]) [fs, process, time, error] -> Result[Bool, Error] {
+  let log = fp"{base(home)}/logs/{name}.log"
+  log.parent.mkdir(parents: true)
+  log.remove()
+  let environment = {
+    HOME: f"{home}",
+    TMPDIR: f"{base(home)}/tmp",
+    PATH: "/usr/bin",
+    LANG: "C",
+    TZ: "UTC",
+    XSH_MODULE_PATH: f"{base(home)}/laputa",
+    CARGO_HTTP_CAINFO: "/etc/ssl/cert.pem",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_NOSYSTEM: "1",
+  }
+  let started = time.monotonic()?
+  let child = spawn process.command_argv(argv[0], argv, cwd: directory, env: environment, stdout: log, stderr: log, stdout_append: true, stderr_append: true)?
+  defer child.cancel(signal: "TERM", kill_after: 5s)
+  var reported = started
+  loop {
+    let done = process.wait_timeout([child], timeout: 1s)?
+    let now = time.monotonic()?
+    if done != null {
+      say(f"STEP {name} ok={done.status.ok} elapsed_ms={(now - started) / 1000000}")
+      return done.status.ok
+    }
+
+    if now - reported >= 120000000000 {
+      say(f"PROGRESS {name} elapsed_ms={(now - started) / 1000000}")
+      reported = now
+    }
+  }
+}
+
+proc step(home: Path, name: Str, directory: Path, argv: List[Str]) [fs, process, time, error] -> Result[Unit, Error] {
+  return when attempt(home, name, directory, argv)?
+  let lines = fp"{base(home)}/logs/{name}.log".read_text()?.lines()
+  let from = if lines.len() > 60 { lines.len() - 60 } else { 0 }
+  for line in lines[from..] {
+    say(f"LOG {line}")
+  }
+  fail f"step {name} failed"
+}
+
+proc git_text(checkout: Path, argv: List[Str]) -> Result[Str, Error] {
+  let output = run.text $GIT "-C" $checkout @argv
+  output.trim()
+}
+
+proc clone(home: Path, name: Str, url: Str, revision: Str) [fs, process, time, error] -> Result[Unit, Error] {
+  let checkout = fp"{base(home)}/{name}"
+  checkout.mkdir()
+  step(home, f"{name}-init", checkout, [GIT, "init", "--quiet"])
+  step(home, f"{name}-fetch", checkout, [GIT, "fetch", "--quiet", "--depth", "1", "--no-tags", url, revision])
+  step(home, f"{name}-checkout", checkout, [GIT, "checkout", "--quiet", "--detach", "FETCH_HEAD"])
+  say(f"CLONE {name} {git_text(checkout, ["rev-parse", "HEAD"])?}")
+}
+
+# Change one line of a tracked file and commit it.
+proc change_line(home: Path, checkout: Path, relative: Str, before: Str, after: Str) [fs, process, time, error] -> Result[Unit, Error] {
+  let file = fp"{checkout}/{relative}"
+  let lines = file.read_text()?.split("\n")
+  let found = [line for line in lines if line == before]
+  guard found.len() == 1 else { fail f"{file} has {found.len()} lines to change, not one" }
+  file.write([if line == before { after } else { line } for line in lines].join("\n"))
+  step(home, "commit", checkout, [GIT, "-c", "user.name=Laputa", "-c", "user.email=user@localhost", "commit", "--quiet", "--all", "--message", f"change {relative}"])
+  let stat = git_text(checkout, ["show", "--numstat", "--format=", "HEAD"])?
+  guard stat == f"1\t1\t{relative}" else { fail f"the change is not one line: {stat}" }
+  say(f"CHANGED {relative} {git_text(checkout, ["rev-parse", "HEAD"])?}")
+}
+
+# The pinned Buildlib modules the PM uses come from the installed buildlib package.
+proc install_build_modules(laputa: Path) {
+  fp"{laputa}/vmlib".mkdir()
+  for line in fp"{laputa}/ci/vm-module.lock".lines()? {
+    let fields = line.fields()
+    continue unless fields.len() == 3 and fields[0] == "module"
+    let source = fp"/usr/lib/buildlib/{fields[1]}"
+    guard hash.sha256(source)?.hex() == fields[2] else { fail f"the installed {source} is not the one ci/vm-module.lock pins" }
+    let _ = fs.copy_file(source, fp"{laputa}/vmlib/{fields[1]}", overwrite: true)?
+  }
+}
+
+pure laputa_build(jobs: Int) -> List[Str] {
+  ["/usr/bin/xsh", "laputa.xsh", "--", "build", PROFILE, "--native", "--jobs", f"{jobs}"]
+}
+
+pure outputs(home: Path) -> Path {
+  fp"{base(home)}/laputa/target/laputa/{PROFILE}"
+}
+
+pure artifact(home: Path, key: Str) -> Path {
+  fp"{base(home)}/laputa/.out/artifacts/{ARCH}/v2/sha256/{key}"
+}
+
+proc generation_of(receipt: Path) -> Result[Str, Error] {
+  json.read(receipt)?.require(Record)?.get("generation_sha256")?.require(Str)
+}
+
+proc runner_digests(directory: Path) -> Result[Map[Str], Error] {
+  {name: hash.sha256(fp"{directory}/{name}")?.hex() for name in RUNNERS}
+}
+
+proc planned_key(home: Path, name: Str) -> Result[Str, Error] {
+  let nodes = json.read(fp"{outputs(home)}/build-plan.json")?.require(Record)?.get("nodes")?.require(List[Record])?
+  for node in nodes {
+    return node.get("artifact_key")?.require(Str) when node.get("name")?.require(Str)? == name
+  }
+
+  fail f"the build plan has no {name}"
+}
+
+proc record(home: Path, name: Str) [fs, process, error] -> Result[Unit, Error] {
+  let value = Recorded(
+    generation: generation_of(fp"{outputs(home)}/current/generation.json")?,
+    xsh_head: git_text(fp"{base(home)}/xsh", ["rev-parse", "HEAD"])?,
+    laputa_head: git_text(fp"{base(home)}/laputa", ["rev-parse", "HEAD"])?,
+    runners: runner_digests(fp"{base(home)}/laputa/.out/seed/{ARCH}")?,
+  )
+  json.write(fp"{base(home)}/{name}.json", value)
+  say(f"BUNDLE {name} {value.generation}")
+}
+
+proc recorded(home: Path, name: Str) -> Result[Recorded, Error] {
+  json.read(fp"{base(home)}/{name}.json")?.require(Recorded)
+}
+
+# The build has to stop at an absent input: its view has no network, and nothing on this system stands in for the store.
+proc require_missing_input_fails(home: Path, jobs: Int) [fs, process, time, error] -> Result[Unit, Error] {
+  let laputa = fp"{base(home)}/laputa"
+  step(home, "plan", laputa, ["/usr/bin/xsh", "laputa.xsh", "--", "plan", PROFILE, "--native"])
+  let present = artifact(home, planned_key(home, NEVER_BUILT)?)
+  let absent = fp"{base(home)}/absent"
+  present.rename(to: absent)
+  let built = attempt(home, "build-without-input", laputa, laputa_build(jobs))?
+  absent.rename(to: present)
+  guard ! built else { fail f"the profile was built without the {NEVER_BUILT} artifact" }
+  guard ! fp"{outputs(home)}/current".exists()? else { fail "a failed build published a bundle" }
+  let reason = [line for line in fp"{base(home)}/logs/build-without-input.log".lines()? if "is not in the source cache" in line]
+  let logged = [line for line in fp"{outputs(home)}/build.log".lines()? if "is not in the source cache" in line]
+  let named = [@reason, @logged]
+  guard ! named.is_empty() else { fail f"the build without {NEVER_BUILT} did not fail for its missing source" }
+  say(f"MISSING_INPUT refused {named[0]}")
+}
+
+proc build(home: Path, request: Request) [fs, process, time, error] -> Result[Unit, Error] {
+  let laputa = fp"{base(home)}/laputa"
+  let xsh = fp"{base(home)}/xsh"
+  clone(home, "laputa", request.laputa_url, request.laputa)
+  clone(home, "xsh", request.xsh_url, request.xsh)
+  install_build_modules(laputa)
+  change_line(home, xsh, "src/version.rs", "        None => format!(\"{program} {version}\"),", f"        None => format!(\"{{program}} {{version}} {CHANGED_VERSION}\"),")
+  let seed = ["--arch", ARCH, "--xsh-root", f"{xsh}", "--jobs", f"{request.jobs}", "--native"]
+  step(home, "seed-fetch", laputa, ["/usr/bin/xsh", "seed/seed.xsh", "--", "fetch", @seed])
+  step(home, "seed-build", laputa, ["/usr/bin/xsh", "seed/seed.xsh", "--", "build", @seed])
+  step(home, "inputs", laputa, ["/usr/bin/xsh", "seed/inputs.xsh", "--", "admit", ARCH, f"{request.inputs}", request.inputs_sha256])
+  require_missing_input_fails(home, request.jobs)
+  step(home, "build", laputa, laputa_build(request.jobs))
+  json.write(fp"{base(home)}/original-runners.json", runner_digests(p"/usr/bin")?)
+  record(home, "successor")
+}
+
+proc lookup_works() -> Result[Unit, Error] {
+  let me = unix.id()?.euid
+  let found = run.capture --text /usr/bin/getent passwd f"{me}"
+  guard found.status.ok and f":{me}:" in found.stdout else { fail f"getent does not find user {me}" }
+}
+
+proc health(home: Path) [fs, process, error] -> Result[Unit, Error] {
+  let expected = recorded(home, "successor")?
+  let version = (run.text /usr/bin/xsh "--version").trim()
+  guard version.ends_with(f" {CHANGED_VERSION}") else { fail f"the running XSH prints {version}" }
+  lookup_works()
+  guard generation_of(receipt_path)? == expected.generation else { fail "the running receipt is not the successor's" }
+  guard runner_digests(p"/usr/bin")? == expected.runners else { fail "the installed runners are not the ones built" }
+  kept(home, expected)
+  say(f"HEALTHY {expected.generation} {version}")
+}
+
+proc kept(home: Path, expected: Recorded) [fs, process, error] -> Result[Unit, Error] {
+  for name in ["laputa", "xsh"] {
+    let checkout = fp"{base(home)}/{name}"
+    let head = git_text(checkout, ["rev-parse", "HEAD"])?
+    guard head == (if name == "xsh" { expected.xsh_head } else { expected.laputa_head }) else { fail f"{checkout} is at {head}" }
+    guard git_text(checkout, ["status", "--porcelain"])? == "" else { fail f"{checkout} changed" }
+  }
+}
+
+proc restored(home: Path) [fs, process, error] -> Result[Unit, Error] {
+  let version = (run.text /usr/bin/xsh "--version").trim()
+  guard ! version.ends_with(CHANGED_VERSION) else { fail f"the running XSH still prints {version}" }
+  let original = json.read(fp"{base(home)}/original-runners.json")?.require(Map[Str])?
+  guard runner_digests(p"/usr/bin")? == original else { fail "the installed runners are not the original ones" }
+  lookup_works()
+  let latest = if fp"{base(home)}/broken.json".exists()? { "broken" } else { "successor" }
+  kept(home, recorded(home, latest)?)
+  say(f"RESTORED {generation_of(receipt_path)?} {version}")
+}
+
+# The runner digest the executor recorded for an artifact it built.
+proc executor_of(home: Path, name: Str) -> Result[Str, Error] {
+  let metadata = json.read(fp"{artifact(home, planned_key(home, name)?)}/metadata.json")?.require(Record)?
+  metadata.get("executor")?.require(Record)?.get("xsh_sha256")?.require(Str)
+}
+
+proc rebuild(home: Path, request: Request) [fs, process, time, error] -> Result[Unit, Error] {
+  let laputa = fp"{base(home)}/laputa"
+  let first = fp"{base(home)}/first-output"
+  let aside = fp"{base(home)}/first-artifacts"
+  aside.mkdir()
+  for name in REBUILT {
+    artifact(home, planned_key(home, name)?).rename(to: fp"{aside}/{name}")
+  }
+  step(home, "sources", laputa, ["/usr/bin/xsh", "pm.xsh", "--", "sources", "fetch", @REBUILT])
+  outputs(home).rename(to: first)
+  step(home, "rebuild", laputa, laputa_build(request.jobs))
+  let runner = hash.sha256(p"/usr/bin/xsh")?.hex()
+  for name in REBUILT {
+    guard executor_of(home, name)? == runner else { fail f"{name} was not built by the successor's runner" }
+    let again = hash.sha256(fp"{artifact(home, planned_key(home, name)?)}/payload.tar.gz")?.hex()
+    guard again == hash.sha256(fp"{aside}/{name}/payload.tar.gz")?.hex() else { fail f"{name} has another payload when it is built again" }
+    say(f"REBUILT {name} {again}")
+  }
+  let sums = fp"{outputs(home)}/current/SHA256SUMS".read_text()?
+  guard sums == fp"{first}/current/SHA256SUMS".read_text()? else { fail "the bundle differs when it is built again" }
+  first.remove()
+  aside.remove()
+}
+
+proc break_successor(home: Path, request: Request) [fs, process, time, error] -> Result[Unit, Error] {
+  let laputa = fp"{base(home)}/laputa"
+  change_line(home, laputa, "packages/baselayout/files/rootfs/usr/bin/getent", "    let line = raw.trim()", "    let line = \"\"")
+  step(home, "build-broken", laputa, laputa_build(request.jobs))
+  record(home, "broken")
+}
+
+proc run_stage(stage: Str, home: Path, request: Path) [fs, process, time, error] -> Result[Unit, Error] {
+  let value = json.read(request)?.require(Request)?
+  fp"{base(home)}/tmp".mkdir(parents: true)
+  match stage {
+    "build" => build(home, value)
+    "health" => health(home)
+    "rebuild" => rebuild(home, value)
+    "restored" => restored(home)
+    "break" => break_successor(home, value)
+    else => fail f"unknown stage {stage}"
+  }
+  fs.sync()
+}
+
+proc main(stage: Str, home: Path, request: Path) [fs, process, time, error] {
+  if let Err(problem) = run_stage(stage, home, request) {
+    say(f"FAILED {stage}: {problem.message}")
+    exit 1
+  }
+}
