@@ -527,6 +527,8 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
    the desktop user's password goes into the copied `/etc/shadow`, and
    `lock-at-start yes` into `/etc/tinyland/desktop.conf`, so the installed desktop starts
    locked. `/etc/doas.conf` then [asks for that password](TINYLAND.md#start-copy-capture-and-lock).
+   `--ci` also copies the proofs' boot hooks from the CI medium into `/etc/rc.d`; no profile
+   image and no other medium has them.
    The package database stays on the root slot, beside the files it describes.
 8. Waits for the medium hash, which must match, then rewrites the GPT with the
    same target root PARTUUID it bundled as its last step and asks for installer

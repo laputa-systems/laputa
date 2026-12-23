@@ -257,6 +257,13 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   two entries, Terminal and Browser. The binding names the directory, the font and the
   terminal for entries that need one, so a changed binding in `/etc/tinyland/desktop.conf`
   can name others.
+- **The [status bar](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#bar)**
+  is `tinyland-bar`, which Tinyland starts with the session. It shows the workspaces, the
+  focused window's title, the volume of the first sound card, the network, a battery if
+  there is one, and the time in UTC (LAP-166). The `bar` line in the generation's
+  `desktop.conf` names its place, its font and the card. A line in
+  `/etc/tinyland/desktop.conf` can replace the bar but not remove it. If the bar dies, its
+  rows go back to the windows and it stays away until the next session.
 - **The installer asks for the password,** and the installed session
   [starts locked](INSTALLER.md#install-flow): autologin stays, so the user types it once.
   The live image and an unattended install have none. There, locking fails and says to set
@@ -307,6 +314,12 @@ $XSH_HOST tests/integration/workstation_session.xsh
 - The launcher opens in the middle of the output with the two entries, closes on Escape,
   after a click on another window and when the session locks, and starts the terminal and
   the browser by typing, and the terminal by a click.
+- The bar's rows stay free of windows. The display shows it change when the sound is muted,
+  the link goes down, another workspace is shown and the minute ends. A fullscreen window
+  and the lock hide it. After the bar is killed, the windows have its rows and the session
+  goes on.
+- The proof prints how often Tinyland and the bar wake up in two minutes without input, and
+  fails if the bar does so more than once in five seconds.
 - While locked, the display holds only the lock's three colours: at rest, while a password is
   typed, after another window opened, after a wrong password, after a switch to another
   virtual terminal and back, and after the compositor was killed. The page counts no input,
