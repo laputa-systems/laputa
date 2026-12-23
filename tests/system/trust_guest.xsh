@@ -658,7 +658,7 @@ type Barrier = {create_ms: Float, hit: Bool, key: Str, lease: barrier_store.Barr
 
 ## The directory of barrier snapshots: the one named by LAPUTA_FC_BARRIER_STORE, shared
 ## by every invocation that sets it, or else a store of this run alone.
-proc barrier_root(initramfs: Path) [env, error] -> Result[Path, Error] {
+proc barrier_root(initramfs: Path) [fs, env, error] -> Result[Path, Error] {
   let configured = (e"LAPUTA_FC_BARRIER_STORE" ?? "").trim()
   guard configured != "" else {
     return fp"{initramfs}.barrier-store"

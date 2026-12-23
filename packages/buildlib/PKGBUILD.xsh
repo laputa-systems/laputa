@@ -11,7 +11,7 @@ export const package_kind = "payload"
 export const ver = "0.16.1"
 
 ## Package release revision.
-export const rel = "1"
+export const rel = "2"
 
 ## The modules are XSH sources; they link nothing.
 export const deps: List[Str] = []
@@ -22,7 +22,7 @@ export const mkdeps_host: List[Str] = []
 ## The modules run under the installed `xsh`.
 export const runtime_only_deps = ["xsh"]
 
-const release_tag = "release-d144c814190ae21bed6c5e24176218b451284cbd"
+const release_tag = "release-98694998a54830ed971465229cd3d173d60a9390"
 
 ## The release archive holds the top-level modules as regular files. `ci/vm-module.lock`
 ## pins this same release for the host's `vmlib/vm.xsh`.
@@ -36,7 +36,7 @@ export let upstream_sources = [
     checksums: [
       {
         arch: "all",
-        sha256: "f7286483d740b45df6cd99370032b2cd207298afa609d2aa82e87fa9817ac3a1",
+        sha256: "3d4f994dd0ac830665a46a4c1c11cdeaa8ce03a5a42f6b360424c9e7f28aa183",
       },
     ],
   },

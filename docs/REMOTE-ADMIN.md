@@ -142,7 +142,7 @@ The drill pins the host key provisioned for `identity restore`, refuses a wrong
 one before authentication, inspects the generation and services, runs an explicit
 argv and a failing one, stages and re-stages a candidate, refuses a wrong digest,
 interrupts a transfer by deadline and reconciles it from a fresh session, and
-collects diagnostics naming the dead service. It does not cover macOS or
+collects diagnostics that name a service once it is stopped. It does not cover macOS or
 aarch64 clients, reboot identity, network loss, privilege delegation or
 activation of the staged candidate.
 
