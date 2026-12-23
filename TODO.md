@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 163
+Next: 165
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -317,6 +317,24 @@ and its remaining limits.
 - **Where:** `packages/baselayout/files/rootfs/etc/doas.conf` (`permit nopass :wheel`); `installer/state_seed.xsh`; `profiles/qemu-workstation/usr/share/tinyland/desktop.conf`
 - **Problem:** The desktop user is in `wheel`, so any program it runs is one `doas` away from root. The installer now sets a password and the desktop starts locked, but the lock keeps out only a person at the keyboard. These depend on `nopass` today: the desktop's `unlock-check`, which runs `doas check-password.xsh` without a terminal, so asking there would make every lock final; `doas passwd laputa` on an account without a password, which has nothing to answer with; `guest/doas-qualification.xsh`; and usr's `agent-admit` and xsh-infra, which run `doas -n`.
 - **Recommendation:** Where the installer sets a password, seed a `doas.conf` with `permit :wheel` and one `permit nopass` rule for exactly `/usr/lib/laputa/check-password.xsh` without arguments. Keep `nopass` on the live image and on unattended installs. First check that the rule can't be widened through `PATH`, the environment or arguments, and whether doas-rs should remember an answer for a while. `/etc/doas.conf` stays on an installed system, so an existing one needs the change by hand.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-164 · P2 · The shipped Workstation image runs qualification hooks at every boot
+
+- **Area:** Workstation · qualification
+- **Where:** `system/container_build.xsh` (`container_install_state_lifecycle`, `container_prepare_overlay`); `guest/installed-state-proof.xsh`; `guest/installed-generation-proof.xsh`; `system/guest_boot_probe.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-proof-launch.xsh`
+- **Problem:** The [execution census](docs/EXECUTION-CENSUS.md) shows four programs in every boot that serve only proofs. The image that is tested must not need them.
+- **Recommendation:** First move `01-installed-state-proof` and `02-installed-generation-proof` to the test's own state disk: `rc.boot` runs `/etc/rc.d/*.boot`, and `/etc` is on the state partition. `tests/integration/backup_recovery.xsh` supplies its agent this way. The boot probe and `tinyland-proof-launch` wait: guests booted directly from the image have no state disk.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-163 · P3 · The Workstation scans its devices twice at boot
+
+- **Area:** Workstation · boot
+- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.boot` (`mdev -s`); `profiles/qemu-workstation/usr/lib/laputa/coldplug.xsh`
+- **Problem:** `rc.boot` waits for `mdev -s`, which took 0.49 to 0.79 seconds in three census boots on a busy host with tracing on. `mdevd-coldplug` then announces the same devices to `mdevd`, which has the last word on their owner and mode.
+- **Recommendation:** Skip `mdev -s` where `mdevd` runs. First check what the boot hooks between the two need from `mdev.conf`, such as the `disk/` names and the mode of `/dev/ptmx`, and measure an untraced boot before and after.
 - **Fix with:** none
 - **Effort:** S
 
