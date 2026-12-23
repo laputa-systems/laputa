@@ -17,7 +17,7 @@ export const package_kind = "payload"
 export const ver = "0.1.0"
 
 ## Package recipe export.
-export const rel = "6"
+export const rel = "7"
 
 ## Runtime broker and C runtime.
 export const deps = ["musl", "seatd-rs"]
