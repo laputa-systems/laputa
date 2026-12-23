@@ -193,7 +193,7 @@ drill.
 ### Workstation results, 2026-12-23
 
 The proof and the drill pass on x86_64 under KVM. In the drill, every boot found the
-state partition cleanly unmounted.
+state partition, ext4 at the time, cleanly unmounted. The drill also passes with state on XFS.
 
 | Profile | Packages | Used in the root filesystem | Image |
 | --- | ---: | ---: | ---: |
