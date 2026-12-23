@@ -76,6 +76,24 @@ test test_qemu_tinyland_ghostty_profile_has_exact_runtime_intent [fs, error] {
   assert value.development
 }
 
+test test_qemu_tinyland_browser_profile_reuses_canonical_tinyland_closure [fs, error] {
+  let canonical = profile.load_system_profile("qemu-tinyland-ghostty", profiles_root())?
+  let value = profile.load_system_profile("qemu-tinyland-browser", profiles_root())?
+  assert value.package_roots[0..canonical.package_roots.len()] == canonical.package_roots
+  for name in ["helium", "alsa-lib", "font-ttf-dejavu-sans", "font-ttf-hack"] {
+    assert name in value.package_roots, name
+  }
+  for name in ["dbus", "pulseaudio", "pipewire", "xwayland", "gtk", "pango", "systemd"] {
+    assert name in value.forbidden_packages, name
+    assert ! (name in value.package_roots), name
+  }
+  assert value.qemu_audio == .VirtioSnd
+  assert value.proof.input_mode == .ProofBrowser
+  assert value.qemu_memory == "4096M"
+  assert profile.digest(value)? != profile.digest({...value, qemu_audio: .NoAudio})?
+  assert profile.digest(value)? != profile.digest({...value, proof.input_mode: .ProofPlain})?
+}
+
 test test_profile_load_rejects_unknown_and_path_names [fs, error] {
   match profile.load_system_profile("missing", profiles_root()) {
     Ok(_) => assert false
@@ -113,6 +131,7 @@ test test_profile_validation_rejects_duplicate_or_invalid_roots [error] {
     input_mode: .ProofPlain,
     },
     qemu_gpu: .Virtio2d,
+    qemu_audio: .NoAudio,
     development: true,
   )
   profile.validate_system_profile(valid)
