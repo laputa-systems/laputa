@@ -44,19 +44,6 @@ proc fill_state() {
   fs.sync()
 }
 
-# Settle this boot again, as early boot would after one more restart, and stop once the fallback is recorded.
-proc settle_and_stop() {
-  let script = p"/run/laputa-settle.xsh"
-  script.write("""use system.installed_activation
-proc main() [fs, process, time, error] {
-  let found = installed_activation.installed_system()?
-  guard found != null else { fail "not an installed system" }
-  let _ = installed_activation.settle_boot(found, installed_activation.parse_activation_stop("fallback-recorded")?)?
-}
-""")
-  run XSH_MODULE_PATH=/usr/lib/laputa-lifecycle /bin/xsh $script
-}
-
 proc prove() {
   let cmdline = p"/proc/cmdline".read_text()?.trim()
   let action = word(cmdline, "LAPUTA_GENERATION_PROOF")
@@ -67,15 +54,12 @@ proc prove() {
   p"/dev/console".write(f"LAPUTA_GENERATION_RUNNING {running}\n")
   let stop = word(cmdline, "LAPUTA_GENERATION_PROOF_STOP_AT")
   let options = if stop == null { [] } else { ["--stop-at", stop] }
-  if action == "activate" {
+  if action in ["activate", "activate-and-fill"] {
     bundle_mount.mkdir()
     linux.mount(bundle_device.bytes(), bundle_mount, fstype: "ext4", options: ["ro"])
     laputa_generation(["activate", f"{bundle_mount}", @options])
     linux.umount(bundle_mount)
-  } else if action == "fill-state" {
-    fill_state()
-  } else if action == "settle" {
-    settle_and_stop()
+    fill_state() when action == "activate-and-fill"
   } else if action != "report" {
     laputa_generation([action, @options])
   }
