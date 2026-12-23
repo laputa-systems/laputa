@@ -195,11 +195,14 @@ virglrenderer 1.3.0 leaves `QueueSubmit2` unresolved and its `vkr-ring` thread
 calls a null pointer on the first presentation (SIGSEGV in
 `virgl_render_server`, the guest then waits on a fence forever).
 
-Tinyland offers only `wl_shm`, and Mesa's Wayland WSI requires
-`linux-dmabuf` for a hardware driver, so the proof runs Play with
-`MESA_VK_WSI_DEBUG=sw`: the GPU renders on the host and the frame returns to a
-shared-memory buffer by CPU copy. Presentation through dmabuf needs a compositor
-change and is not measured here.
+Play presents through `zwp_linux_dmabuf_v1`. The proof shows it from both sides, and
+neither sign exists on the shared-memory path: every buffer Play attaches in the
+fixture run is one its protocol trace created from a dma-buf
+(`LAPUTA_TINYLAND_DMABUF_CLIENT imported=4 attached=30 other=0`), and Tinyland holds
+the session Play's dma-bufs open (`LAPUTA_TINYLAND_DMABUF_COMPOSITOR held=4`). With
+`MESA_VK_WSI_DEBUG=sw` put back, `held` is 0 and the proof fails. The host's two
+screenshots check the pixels. Tinyland composes on the CPU, so it still reads each
+frame from its dma-buf; no frame-time comparison of the two paths was made.
 
 The proof (`guest/qemu-tinyland-venus-proof.xsh`) keeps coldplug, the broker
 census, the runtime-directory attack, the granted-device negative control and
@@ -227,7 +230,7 @@ KVM, both profiles on the same host and QEMU:
 
 The Venus root also omits Ghostty (27,214,962 bytes), libxkbcommon and the
 control's `llvm-static` build input, so the installed-byte difference is not
-Mesa alone. The existing proof exposes no frame timing, so none is reported;
+Mesa alone. These numbers are from the shared-memory path. The proof exposes no frame timing, so none is reported;
 CPU and host cost were not measured. A QEMU stop at the end of a run still
 segfaults in the GL teardown on this host; judge the run by the guest marker
 and the screenshot, not the QEMU exit status.

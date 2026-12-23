@@ -2,10 +2,9 @@
 ##! Play gpu-next proof for qemu-tinyland-venus. Runs as laputa against the
 ##! live tinyland session: the packaged FFmpeg writes a PNG-in-Matroska test
 ##! pattern, then Play renders it through Vulkan on Mesa's Venus virtio driver
-##! and Wayland and exits at end of file. Tinyland offers no linux-dmabuf, so
-##! Mesa's Wayland WSI takes its shared-memory path, forced with
-##! MESA_VK_WSI_DEBUG=sw; the GPU still executes on the host. The outer guest
-##! proof owns the markers.
+##! and Wayland and exits at end of file. The host GPU executes the
+##! work and every frame reaches Tinyland as a dma-buf, which the client's own
+##! protocol trace shows. The outer guest proof owns the markers.
 error PlayProofError = Failed(phase: Str, message: Str)
 
 const fixture_frames = 10
@@ -15,6 +14,23 @@ const black_frame_png = "iVBORw0KGgoAAAANSUhEUgAAAUAAAADwCAIAAAD+Tyo8AAAA9UlEQVR
 proc require(condition: Bool, phase: Str, message: Str) {
   return when condition
   Err(PlayProofError.Failed(phase:, message:))?
+}
+
+type TracedBuffers = {imported: List[Str], attached: List[Str]}
+
+# The wl_buffer ids a protocol trace creates from dma-bufs, and those it attaches to a surface.
+pure trace_buffers(trace: Str) -> TracedBuffers {
+  var imported = []
+  var attached = []
+  for line in trace.lines() {
+    if "zwp_linux_buffer_params_v1" in line and ".create_immed(new id wl_buffer" in line {
+      imported += [line.split("new id wl_buffer")[1].split(",")[0]]
+    }
+    if "wl_surface" in line and ".attach(wl_buffer" in line {
+      attached += [line.split(".attach(wl_buffer")[1].split(",")[0]]
+    }
+  }
+  {imported, attached}
 }
 
 proc main() [fs, process, env, time, error] {
@@ -38,7 +54,7 @@ proc main() [fs, process, env, time, error] {
     ["player", "--no-config", "--vo=gpu-next", "--gpu-context=waylandvk", "--ao=null", "--hwdec=no", "--keep-open=no", "--msg-level=all=info,vo=v", r"--term-playing-msg=PLAY_FIXTURE ${width}x${height} ${video-codec}", fixture],
     stdout: output,
     stderr: output,
-    env: {XDG_RUNTIME_DIR: runtime, WAYLAND_DISPLAY: "wayland-0", VK_LOADER_DEBUG: "driver", MESA_VK_WSI_DEBUG: "sw"},
+    env: {XDG_RUNTIME_DIR: runtime, WAYLAND_DISPLAY: "wayland-0", VK_LOADER_DEBUG: "driver", WAYLAND_DEBUG: "client"},
     timeout: 40s,
   )?
   let result = wait launched
@@ -54,6 +70,10 @@ proc main() [fs, process, env, time, error] {
   require("Virtio-GPU Venus" in log, "play-venus", "Play's Vulkan device is not a Venus device")
   require("vo/gpu-next/wayland: Registered output" in log, "play-wayland", "Play registered no Wayland output")
   require("PLAY_FIXTURE 320x240 png" in log, "play-fixture", "Play did not load the fixture")
+  let buffers = trace_buffers(log)
+  let presented = [id for id in buffers.attached if id in buffers.imported]
+  p"/dev/console".write(f"LAPUTA_TINYLAND_DMABUF_CLIENT imported={buffers.imported.len()} attached={presented.len()} other={buffers.attached.len() - presented.len()}\n")
+  require(presented.len() >= fixture_frames, "play-dmabuf", f"Play presented {presented.len()} frames as dma-bufs, expected at least {fixture_frames}")
   play_international_text(runtime)
 }
 
@@ -83,7 +103,7 @@ proc play_international_text(runtime: Path) [fs, process, env, time, error] {
     ["player", "--no-config", "--vo=gpu-next", "--gpu-context=waylandvk", "--ao=null", "--hwdec=no", "--keep-open=no", f"--sub-file={subtitles}", "--term-playing-msg=PLAY_TEXT_PLAYING", video],
     stdout: output,
     stderr: output,
-    env: {XDG_RUNTIME_DIR: runtime, WAYLAND_DISPLAY: "wayland-0", MESA_VK_WSI_DEBUG: "sw"},
+    env: {XDG_RUNTIME_DIR: runtime, WAYLAND_DISPLAY: "wayland-0"},
     timeout: 60s,
   )?
   var waited = 0
