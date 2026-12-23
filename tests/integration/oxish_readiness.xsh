@@ -22,7 +22,7 @@ proc exercise(mode: Str, root: Path, xsh: Path, server: Path, work: Path) [fs, n
     TMPDIR: f"{root}/.work/tmp",
     XSH_LINUX_REAL: "1",
     XSH_UNIX_REAL: "1",
-    XINIT_OXISH_BIND: "127.0.0.1",
+    XINIT_OXISH_BIND: if mode == "wildcard" { "::" } else { "127.0.0.1" },
     XINIT_OXISH_PORT: f"{port}",
     XINIT_OXISH_HOST_KEY: f"{work}/host_ed25519_key",
     XINIT_OXISH_ACCOUNTS: f"{work}/accounts",
@@ -62,7 +62,7 @@ proc drill(argv: List[Str]) [fs, net, process, env, error, io] {
   let accounts = fp"{work}/accounts"
   accounts.write(f"{account} {fp"{work}/client.pub".read_text()?.trim()}\n", mode: 0o600)
 
-  for mode in ["positive", "conflict"] {
+  for mode in ["positive", "wildcard", "conflict"] {
     exercise(mode, root, xsh, server, work)
   }
 }

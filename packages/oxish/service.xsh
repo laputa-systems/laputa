@@ -10,9 +10,10 @@ pure restart_policy() -> Record {
 
 ## The oxish-server argv. Accounts resolve in the flat `/etc/passwd` and `/etc/group`; the server
 ## runs as root, authenticates only, and hands each session to its sibling `oxish-session`
-## (`/usr/bin`, beside the executable xinit starts) as the account.
+## (`/usr/bin`, beside the executable xinit starts) as the account. On `::` the server accepts IPv4
+## and IPv6 whatever net.ipv6.bindv6only says, and only IPv4 on a kernel without IPv6.
 export pure oxish_argv(
-  bind = "0.0.0.0",
+  bind = "::",
   port = 22,
   host_key = host_key_path,
   accounts = accounts_path,
@@ -36,7 +37,7 @@ export pure oxish_argv(
   ]
 }
 
-let bind = e"XINIT_OXISH_BIND" ?? "0.0.0.0"
+let bind = e"XINIT_OXISH_BIND" ?? "::"
 let port = (e"XINIT_OXISH_PORT" ?? "22") as Int
 let configured_key = env.path("XINIT_OXISH_HOST_KEY", host_key_path)?
 let host_key = if configured_key == "" { host_key_path } else { configured_key }
@@ -63,11 +64,18 @@ export let service = {
   logging: "append",
 }
 
+## Whether a listener's local address is one the server opens for `wanted`: that address, or the
+## IPv4 wildcard it falls back to when `::` is unavailable.
+export pure serves_bind(wanted: Str, protocol: Str, address: Str) -> Bool {
+  return true when protocol in ["tcp", "tcp6"] and address == wanted
+  wanted == "::" and protocol == "tcp" and address == "0.0.0.0"
+}
+
 ## Readiness requires the supervised oxish-server child to own the configured listening socket.
 export proc ready() [fs, process, env, time, error] -> Result[Bool, Error] {
   let owner = process.current_pid()?
   for listener in process.port(port)? {
-    if listener.protocol == "tcp" and listener.state == "LISTEN" and listener.parent_pid == owner and listener.command == "oxish-server" and listener.local_address == bind {
+    if serves_bind(bind, listener.protocol, listener.local_address) and listener.state == "LISTEN" and listener.parent_pid == owner and listener.command == "oxish-server" {
       return true
     }
   }
