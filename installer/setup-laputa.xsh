@@ -4,9 +4,12 @@ use disk_selection
 use payload
 use phase
 use state_seed
+use system.activation
 use system.efi
 use system.first_boot
 use system.image as system_image
+use system.installed_activation
+use system.installed_loader
 use system.installed_state
 
 error InstallerError = Failed(kind: Str, message: Str)
@@ -165,21 +168,21 @@ proc wipe_and_partition(disk: Path, ci: Bool, image_bytes: Int) -> Result[DiskPa
   )
 }
 
-## The command line that names ROOT_PARTUUID as the installed x86_64 loader's root.
-export pure installed_loader_cmdline(root_partuuid: Str) -> Str {
-  f"root=PARTUUID={root_partuuid}"
-}
-
-## Bundle STUB and KERNEL for an installed target whose root has ROOT_PARTUUID.
-export proc installed_loader_bundle(stub: Bytes, kernel: Bytes, root_partuuid: Str) [error] -> Result[Bytes, Error] {
-  efi.efi_bundle(stub, kernel, installed_loader_cmdline(root_partuuid))
-}
-
 proc elapsed_ms(since: Int) -> Result[Int, Error] {
   (time.monotonic()? - since) / 1000000
 }
 
-proc install_kernel_to_esp(esp: Path, root_partuuid: Str) {
+# The generation the payload installs, or null on aarch64, whose bare kernel can't name one.
+proc payload_generation(manifest: payload.PayloadManifest) -> Result[activation.GenerationReceipt?, Error] {
+  let kernel = fp"{PAYLOAD_DIR}/{payload.payload_efi_kernel_path}"
+  if kernel.exists()? {
+    Ok(installed_activation.installed_generation(manifest.receipt_sha256, hash.sha256(kernel)?.hex()))
+  } else {
+    Ok(null)
+  }
+}
+
+proc install_kernel_to_esp(esp: Path, root_partuuid: Str, generation: activation.GenerationReceipt?) {
   let mount_point = p"/mnt/esp"
   mount_point.mkdir()
   linux.mount(esp.bytes(), mount_point, fstype: "vfat")
@@ -197,8 +200,10 @@ proc install_kernel_to_esp(esp: Path, root_partuuid: Str) {
   } else {
     let kernel = fp"{PAYLOAD_DIR}/{payload.payload_efi_kernel_path}"
     require_file(kernel)
+    guard generation != null else { return Err(InstallerError.Failed(kind: "installed-loader", message: "the payload names no generation")) }
     boot_dir.mkdir()
-    fp"{boot_dir}/BOOTX64.EFI".write(installed_loader_bundle(stub.read_bytes()?, kernel.read_bytes()?, root_partuuid)?)
+    let cmdline = installed_loader.loader_cmdline(installed_loader.LoaderTarget(root_partuuid:, generation: generation.id))
+    fp"{boot_dir}/{installed_loader.live_loader_name}".write(efi.efi_bundle(stub.read_bytes()?, kernel.read_bytes()?, cmdline)?)
   }
 }
 
@@ -236,8 +241,22 @@ proc copy_image(medium: Path, root: Path, length: Int) {
   }
 }
 
+# Retain the installed generation as the current one of a new activation record, which later activations fall back to.
+proc retain_generation(state: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, generation: activation.GenerationReceipt) {
+  let generations = installed_activation.generations_directory(state)
+  generations.mkdir()
+  let root_image = fp"{generations}/root.ext4"
+  root_image.write(b"")
+  copy_image(medium, root_image, manifest.image_bytes)
+  let admission = installed_activation.publish_generation(generations, generation, fp"{PAYLOAD_DIR}/{payload.payload_efi_kernel_path}", root_image)?
+  root_image.remove()
+  activation.activation_install(generations, generation, activation.AdmissionPolicy(revision: 1, images: [admission]))
+  let slot = installed_activation.Slot(device: parts.root, partuuid: parts.identities.root_a, bytes: disk_layout.extent_bytes(parts.layout.root_a))
+  installed_activation.record_slot(generations, slot, generation.id)
+}
+
 # Format the state partition with a journal, short of its end by the space a later LUKS2 conversion needs, and seed it from the installed root.
-proc write_state(parts: DiskParts, document: Str?) {
+proc write_state(parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, document: Str?, generation: activation.GenerationReceipt?) {
   let blocks = (disk_layout.extent_bytes(parts.layout.state) - installed_state.state_reserved_tail_bytes) / state_block_bytes
   let formatted = process.run(process.command_argv(
     p"/usr/bin/mke2fs",
@@ -256,6 +275,9 @@ proc write_state(parts: DiskParts, document: Str?) {
   defer linux.umount(root)
   linux.mount(parts.state.bytes(), state, fstype: "ext4")
   defer linux.umount(state)
+  if generation != null {
+    retain_generation(state, parts, manifest, medium, generation)
+  }
   state_seed.seed_state(root, state, document)
 }
 
@@ -287,7 +309,8 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
     return Err(InstallerError.Failed(kind: "esp-format", message: "mkfs.vfat failed"))
   }
 
-  install_kernel_to_esp(parts.esp, parts.identities.root_a)
+  let generation = payload_generation(manifest)?
+  install_kernel_to_esp(parts.esp, parts.identities.root_a, generation)
   phase.phase_emit(.Esp, .Passed, elapsed_ms(esp_started)?, {bytes: 0, sha256: "", expected: ""})
 
   let grow_started = time.monotonic()?
@@ -305,7 +328,7 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
   phase.phase_emit(.Receipt, .Passed, elapsed_ms(receipt_started)?, {bytes: 0, sha256: receipt, expected: manifest.receipt_sha256})
 
   let state_started = time.monotonic()?
-  write_state(parts, document)
+  write_state(parts, manifest, medium, document, generation)
   phase.phase_emit(.State, .Passed, elapsed_ms(state_started)?, {bytes: disk_layout.extent_bytes(parts.layout.state), sha256: "", expected: ""})
 }
 

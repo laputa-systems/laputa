@@ -1,9 +1,9 @@
 ##! Unit coverage for the EFI stub bundle and the ESP sizing it is written into.
 use installer.disk_layout
-use installer.setup-laputa as setup
 use system.container_build
 use system.efi
 use system.image
+use system.installed_loader
 
 # A minimal PE32+ image like lld-link writes: headers in the first 1 KiB, one 512-byte .text section at 0x1000.
 proc fixture_stub() -> Result[Bytes] {
@@ -94,10 +94,11 @@ test test_disk_image_bundle_holds_its_root_partuuid [error] {
   assert bundle[cmdline.raw_offset..cmdline.raw_offset + cmdline.size] == bytes.concat([bytes.from_text(expected), bytes.zero(1)?])
 }
 
-test test_installed_loader_bundle_names_the_given_partuuid [error] {
+test test_installed_loader_names_its_root_and_generation [error] {
   let partuuid = "77777777-7777-4777-8777-777777777777"
-  let bundle = setup.installed_loader_bundle(fixture_stub()?, bytes.from_text("MZ kernel image"), partuuid)?
-  let expected = f"root=PARTUUID={partuuid}"
+  let expected = f"root=PARTUUID={partuuid} LAPUTA_INSTALLED_GENERATION=first"
+  let cmdline_words = installed_loader.loader_cmdline(installed_loader.LoaderTarget(root_partuuid: partuuid, generation: "first"))
+  let bundle = efi.efi_bundle(fixture_stub()?, bytes.from_text("MZ kernel image"), cmdline_words)?
   let cmdline = section(bundle, 1)?
 
   assert cmdline.name == bytes.concat([b".cmdline"])
@@ -107,11 +108,6 @@ test test_installed_loader_bundle_names_the_given_partuuid [error] {
 
 test test_final_partition_table_uses_the_bundled_root_partuuid [error] {
   let partuuid = "88888888-8888-4888-8888-888888888888"
-  let bundle = setup.installed_loader_bundle(fixture_stub()?, bytes.from_text("MZ kernel image"), partuuid)?
-  let cmdline = section(bundle, 1)?
-  let expected = bytes.concat([bytes.from_text(f"root=PARTUUID={partuuid}"), bytes.zero(1)?])
-  assert bundle[cmdline.raw_offset..cmdline.raw_offset + cmdline.size] == expected
-
   let layout = disk_layout.disk_layout(64GiB / 512, 128MiB, 8GiB, 1GiB)?
   let table = disk_layout.final_partition_table(layout, disk_layout.LayoutIdentities(root_a: partuuid, root_b: "b", state: "s"))
   let root = table.partitions[2]

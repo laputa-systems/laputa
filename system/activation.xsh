@@ -11,6 +11,8 @@ export const ACTIVATION_LOCK_NAME = "activation.flock"
 export const ACTIVATION_MAX_BOOT_ATTEMPTS = 2
 ## Activation record version containing host admission policy and failure history.
 export const ACTIVATION_FORMAT = "laputa-activation-5"
+## The last operation of a record whose pending generation is its former fallback.
+export const ACTIVATION_ROLLBACK_STAGED = "rollback-staged"
 ## Shared state format accepted for every admitted generation; migrations are refused.
 export const ACTIVATION_STATE_FORMAT = "laputa-maintained-state-1"
 
@@ -160,8 +162,19 @@ export proc activation_publish_image(state_dir: Path, receipt: GenerationReceipt
   admission
 }
 
+type VerifiedImage = {image: GenerationImage, admission: ImageAdmission}
+
 ## Verify a published bundle against its activation receipt before admission or boot.
 export proc activation_verify_image(state_dir: Path, receipt: GenerationReceipt) [fs, error] -> Result[GenerationImage, Error] {
+  activation_verified(state_dir, receipt)?.image
+}
+
+## Verify a published bundle and return the admission its publication returned.
+export proc activation_image_admission(state_dir: Path, receipt: GenerationReceipt) [fs, error] -> Result[ImageAdmission, Error] {
+  activation_verified(state_dir, receipt)?.admission
+}
+
+proc activation_verified(state_dir: Path, receipt: GenerationReceipt) -> Result[VerifiedImage, Error] {
   guard activation_receipt_ok(receipt) else { fail "generation receipt is invalid" }
   let bundle = fp"{state_dir}/images/{receipt.id}"
   let image = GenerationImage(id: receipt.id, kernel_file: fp"{bundle}/kernel", disk_file: fp"{bundle}/disk")
@@ -169,7 +182,7 @@ export proc activation_verify_image(state_dir: Path, receipt: GenerationReceipt)
   let metadata = json.read(fp"{bundle}/receipt.json")?.require_exact(ImageReceipt)?
   guard metadata.format == "laputa-activation-image-2" and metadata.admission.generation == receipt else { fail "generation image receipt differs" }
   guard hash.sha256(image.kernel_file)?.hex() == metadata.admission.kernel_sha256 and hash.sha256(image.disk_file)?.hex() == metadata.admission.disk_sha256 else { fail "generation image digest differs" }
-  image
+  VerifiedImage(image:, admission: metadata.admission)
 }
 
 proc activation_admitted_image(state_dir: Path, policy: AdmissionPolicy, receipt: GenerationReceipt) -> Result[GenerationImage, Error] {
@@ -305,6 +318,36 @@ export proc activation_stage(
   }
   let _ = activation_admitted_image(state_dir, record.admission_policy, candidate)?
   activation_write(state_dir, {...record, fallback: record.current, pending: candidate, boot_attempts: 0, last_operation: "staged", failure: null})
+}
+
+## Stage the retained fallback, so that the generation confirmed over it can be rolled back.
+export proc activation_stage_fallback(state_dir: Path) [fs, time, error] -> Result[Unit, Error] {
+  let lock = activation_acquire_lock(state_dir)?
+  let record = activation_status(state_dir)?
+  guard record.pending == null else {
+    return Err(activation_reject("a generation is already pending"))
+  }
+  guard record.fallback.id != record.current.id else {
+    return Err(activation_reject("no earlier generation is retained"))
+  }
+  let _ = activation_admitted_image(state_dir, record.admission_policy, record.fallback)?
+  activation_write(state_dir, {
+    ...record,
+    fallback: record.current,
+    pending: record.fallback,
+    boot_attempts: 0,
+    last_operation: ACTIVATION_ROLLBACK_STAGED,
+    failure: null,
+  })
+}
+
+## Give up the pending generation and keep the current one.
+export proc activation_abandon(state_dir: Path) [fs, time, error] -> Result[Unit, Error] {
+  let lock = activation_acquire_lock(state_dir)?
+  let record = activation_status(state_dir)?
+  let pending = activation_require_pending(record)?
+  let failure: ActivationFailure? = if record.boot_attempts == 0 { null } else { ActivationFailure(generation: pending, attempts: record.boot_attempts) }
+  activation_write(state_dir, {...record, pending: null, boot_attempts: 0, last_operation: "abandoned", failure: failure})
 }
 
 ## Count one boot of the pending generation, or select the fallback when another attempt would pass the cap.

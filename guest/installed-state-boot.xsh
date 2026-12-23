@@ -1,4 +1,6 @@
 ##! Early boot on an installed disk: mount its state, or stop in a console rescue shell.
+use system.activation
+use system.installed_activation
 use system.installed_state
 
 const rescue_consoles = [p"/dev/console", p"/dev/tty1"]
@@ -34,6 +36,18 @@ proc rescue_shell(reason: Str) {
   linux.reboot()
 }
 
+# Count this boot of a pending generation, or return the disk to the generation its record names. A failure here leaves the running system up, because its state is already mounted.
+proc settle_generation() -> Result[Unit, Error] {
+  let system = installed_activation.installed_system()?
+  return Ok() when system == null
+  return Ok() unless fp"{system.state_dir}/{activation.ACTIVATION_RECORD_NAME}".exists()?
+
+  if installed_activation.settle_boot(system)? {
+    fs.sync()
+    linux.reboot()
+  }
+}
+
 proc start() -> Result[Unit, Error] {
   p"/run/laputa-running-generation.json".write(p"/var/lib/laputa/generation.json".read_text()?)
   let number = installed_state.root_device_number(p"/proc/self/mountinfo".read_text()?)?
@@ -41,6 +55,9 @@ proc start() -> Result[Unit, Error] {
   if let device = installed_state.installed_state_device(disk)? {
     installed_state.mount_installed_state(device)?
     p"/dev/console".write(f"LAPUTA_STATE_MOUNTED {device}\n")
+    if let Err(problem) = settle_generation() {
+      announce(f"LAPUTA_GENERATION_ERROR {problem.message}")
+    }
   }
   Ok()
 }

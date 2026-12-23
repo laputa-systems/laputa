@@ -1,0 +1,154 @@
+##! Host proof that an installed disk activates a generation with another kernel, rolls it back, and boots one of the two after a power cut at every step of the loader replacement.
+use system.installed_boot
+use system.installed_loader
+use system.installer_disk
+use system.qemu
+use vmlib.vm
+
+const running_marker = "LAPUTA_GENERATION_RUNNING "
+const done_marker = "LAPUTA_GENERATION_PROOF_OK"
+const health_marker = "LAPUTA_ACTIVATION_HEALTH"
+
+## What a guest reports about the generation it booted.
+export type RunningGeneration = {release: Str, root: Str, generation: Str}
+
+## The raw installed disk, a qcow2 disk holding the second generation's bundle, and how to boot them.
+export type InstalledGenerationRequest = {plan: installed_boot.InstalledBootPlan, disk: Path, bundle_disk: Path}
+
+## Which generation booted after a power cut at one step of the loader replacement.
+export type LoaderCut = {step: Str, release: Str, root: Str}
+
+## The two generations the proof moved between, and the outcome of every cut.
+export type InstalledGenerationResult = {first: RunningGeneration, second: RunningGeneration, cuts: List[LoaderCut]}
+
+pure failures(request: InstalledGenerationRequest) -> List[Str] {
+  [
+    @qemu.profile_failure_markers(request.plan.profile),
+    "LAPUTA_STATE_RESCUE",
+    "LAPUTA_STATE_PROOF_FAILED",
+    "LAPUTA_GENERATION_PROOF_FAILED",
+    "LAPUTA_GENERATION_ERROR",
+  ]
+}
+
+## The generation a guest console reports, from its last report line.
+export pure running_generation(console: Str) -> Result[RunningGeneration, Error] {
+  let reports = [line for line in console.lines() if running_marker in line]
+  guard ! reports.is_empty() else { fail "the guest did not report its generation" }
+  json.decode(reports[-1].split(running_marker, maxsplit: 1)[1].trim())?.require(RunningGeneration)
+}
+
+# Boot DISK, run ACTION in the guest, wait for every marker in ALSO, and cut the power.
+proc run_action(request: InstalledGenerationRequest, label: Str, disk: Path, action: Str, words: List[Str] = [], also: List[Str] = []) -> Result[RunningGeneration, Error] {
+  let boot = installed_boot.start_boot(
+    request.plan,
+    label,
+    disk,
+    qemu.Qcow2Overlay,
+    [f"LAPUTA_GENERATION_PROOF={action}", @words],
+    qemu.ExtraDisk("bundle", request.bundle_disk),
+  )?
+  defer vm.stop(boot.guest)
+  for marker in [@also, f"{done_marker} {action}"] {
+    let _ = installed_boot.await_marker(boot, marker, failures(request))?
+  }
+  let running = running_generation(installed_boot.boot_console(boot)?)?
+  print f"{label}: {action} on {running.release} from {running.root}"
+  running
+}
+
+proc require_running(label: Str, actual: RunningGeneration, expected: RunningGeneration) {
+  guard actual == expected else {
+    fail f"{label} booted {json.encode(actual)?}, not {json.encode(expected)?}"
+  }
+}
+
+proc prove_round_trip(request: InstalledGenerationRequest, disk: Path, activated: Path) -> Result[List[RunningGeneration], Error] {
+  let token = random.bytes(8)?.hex()
+  let keep = [f"LAPUTA_STATE_PROOF_CHECK={token}"]
+  let kept = f"LAPUTA_STATE_PROOF_FOUND {token}"
+  let first = run_action(request, "activate", disk, "activate", [f"LAPUTA_STATE_PROOF_WRITE={token}"], [f"LAPUTA_STATE_PROOF_WRITTEN {token}"])?
+  disk.copy(to: activated, overwrite: true)
+
+  let second = run_action(request, "confirm", disk, "confirm", keep, [kept, health_marker])?
+  guard second.release != first.release and second.root != first.root and second.generation != first.generation else {
+    fail f"activation changed too little: {json.encode(first)?} to {json.encode(second)?}"
+  }
+
+  require_running("the confirmed generation", run_action(request, "rollback", disk, "rollback", keep, [kept])?, second)
+  require_running("the rolled back generation", run_action(request, "confirm-rollback", disk, "confirm", keep, [kept, health_marker])?, first)
+  [first, second]
+}
+
+# Without a confirmation the candidate boots twice, and the third boot puts the first generation back and reboots.
+proc prove_fallback(request: InstalledGenerationRequest, disk: Path, first: RunningGeneration, second: RunningGeneration) {
+  for attempt in [1, 2] {
+    require_running(f"attempt {attempt}", run_action(request, f"attempt-{attempt}", disk, "report")?, second)
+  }
+
+  let third = installed_boot.start_boot(request.plan, "attempt-3", disk, qemu.Qcow2Overlay, [])?
+  defer vm.stop(third.guest)
+  let _ = installed_boot.await_marker(third, f"LAPUTA_GENERATION_FELL_BACK {first.generation}", failures(request))?
+  if vm.wait_exit(third.guest, third.deadline) is Err(_) {
+    return Err(installed_boot.fail_boot(third, "the machine did not reboot into the fallback"))
+  }
+  require_running("the fallback", run_action(request, "fallback", disk, "report")?, first)
+}
+
+proc cut_at(request: InstalledGenerationRequest, disk: Path, step: installed_loader.LoaderStep) {
+  let name = installed_loader.loader_step_name(step)
+  let boot = installed_boot.start_boot(
+    request.plan,
+    f"cut-{name}",
+    disk,
+    qemu.Qcow2Overlay,
+    ["LAPUTA_GENERATION_PROOF=activate", f"LAPUTA_GENERATION_PROOF_STOP_AT={name}"],
+    qemu.ExtraDisk("bundle", request.bundle_disk),
+  )?
+  defer vm.stop(boot.guest)
+  let _ = installed_boot.await_marker(boot, f"LAPUTA_LOADER_STOPPED {name}", failures(request))?
+  boot.guest.handle.cancel(signal: "KILL")
+}
+
+# Cut the power at the first step, once the candidate is staged, then at every later step of the interrupted activation's second run.
+proc prove_cuts(request: InstalledGenerationRequest, base: Path, first: RunningGeneration, second: RunningGeneration) -> Result[List[LoaderCut], Error] {
+  let steps = installed_loader.loader_steps()
+  let staged = fp"{request.plan.work}/staged.qcow2"
+  vm.overlay(base, staged)
+  cut_at(request, staged, steps[0])
+  var renamed = false
+  var cuts: List[LoaderCut] = []
+  for step in steps {
+    let name = installed_loader.loader_step_name(step)
+    let disk = fp"{request.plan.work}/cut-{name}.qcow2"
+    vm.overlay(staged, disk)
+    cut_at(request, disk, step) when step != steps[0]
+    let after = run_action(request, f"after-{name}", disk, "report")?
+    guard after == first or after == second else { fail f"a cut at {name} booted {json.encode(after)?}" }
+    guard renamed or step == .LoaderRenamed or after == first else { fail f"a cut at {name}, before the rename, left the new loader live" }
+    guard ! renamed or after == second else { fail f"a cut at {name}, after the rename, left the old loader live" }
+    renamed = renamed or step == .LoaderRenamed
+    cuts += [LoaderCut(step: name, release: after.release, root: after.root)]
+    disk.remove()
+  }
+  staged.remove()
+  cuts
+}
+
+## Prove activation, confirmation, rollback, fallback, and every loader cut on copies of an installed disk.
+export proc prove_installed_generation(request: InstalledGenerationRequest) [fs, process, net, env, time, error] -> Result[InstalledGenerationResult, Error] {
+  request.plan.work.remove()
+  request.plan.work.mkdir(parents: true)
+  let base = fp"{request.plan.work}/base.qcow2"
+  let disk = fp"{request.plan.work}/disk.qcow2"
+  let activated = fp"{request.plan.work}/activated.qcow2"
+  installer_disk.installer_disk_qcow2_from_raw(request.disk, base)
+  vm.overlay(base, disk)
+  let pair = prove_round_trip(request, disk, activated)?
+  prove_fallback(request, activated, pair[0], pair[1])
+  disk.remove()
+  activated.remove()
+  let cuts = prove_cuts(request, base, pair[0], pair[1])?
+  base.remove()
+  InstalledGenerationResult(first: pair[0], second: pair[1], cuts:)
+}

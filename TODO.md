@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 150
+Next: 152
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -12,15 +12,6 @@ parallel managers or frameworks. [XSH's queue](https://github.com/laputa-systems
 owns shared substrate changes; peer IDs below identify coordination, not authority
 to modify another checkout. Owning topic documents record qualified behavior
 and its remaining limits.
-
-### LAP-130 · P1 · Installed systems have no upgrade path, so their kernel never changes
-
-- **Area:** Installer
-- **Where:** installer/setup-laputa.xsh (`installed_loader_bundle`); system/profile.xsh (the kernel package is not a root package); system/efi.xsh; packages/baselayout (`etc/fstab`)
-- **Problem:** The installer writes the kernel into `EFI/BOOT/BOOTX64.EFI` once. Nothing can replace it: the installed root holds no kernel image, the generation activation code runs only on the host for managed VM images, and the installed system neither mounts its ESP nor ships `system/efi.xsh`. A security fix in the kernel therefore needs a reinstall. The kernel is built without modules, so there is no module mismatch.
-- **Recommendation:** Decided by the owner on 2026-12-21: an installed disk receives and rolls back a generation through R5's generation activation, the same model as the managed VM images, with the ESP loader replaced by an atomic bundle rename. Mount the ESP, write and sync a new bundle that keeps the disk's own `root=PARTUUID=` words, and rename it over the old one, keeping the previous bundle for rollback. An interrupted rewrite must leave a bootable loader. Prove it in a guest that activates a generation with another kernel, checks the booted release, and rolls back.
-- **Fix with:** architect
-- **Effort:** L
 
 ### LAP-143 · P1 · Maintained and server profiles have no DHCPv6, so Laputa cannot run on an IPv6-only host
 
@@ -85,6 +76,15 @@ and its remaining limits.
 - **Fix with:** architect
 - **Effort:** M
 - **Design:** [Draft RFC](docs/rfc/LAP-112-signing-migration.md)
+
+### LAP-151 · P2 · An installed system's state partition is not unmounted at shutdown
+
+- **Area:** Installer
+- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.shutdown`; `system/installed_state.xsh` (`mount_installed_state`); `xinit/xinit.xsh` shutdown
+- **Problem:** After a reboot through PID 1, the next boot's `e2fsck -p` prints `LAPUTA_STATE: recovering journal` in `make installer-qemu-test` with `qemu-maintained` (`installed-state/second/console.log`). The filesystem was still mounted when the machine restarted. `rc.shutdown` keeps the results of `umount_all` and the root remount without reporting them. The journal recovers and no data was lost in the proofs, but every clean shutdown looks like a power cut, so a real one can't be told apart. The cause is not established; processes that hold files under the bound `/etc`, `/home` and `/var` are one candidate.
+- **Recommendation:** Print the failed unmounts, find what holds them, and release it before `umount_all`, or remount state read-only when it can't be unmounted. Require a clean superblock without recovery on the second boot of the maintained installer proof.
+- **Fix with:** root-cause
+- **Effort:** S
 
 ### LAP-142 · P2 · trust_update_killed_mid_transaction_recovers_cleanly fails intermittently
 

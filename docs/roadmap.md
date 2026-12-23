@@ -37,8 +37,8 @@ have landed. Two lanes follow, and they meet at the installer proof:
   [fleet contract](https://github.com/laputa-systems/stuff/blob/main/docs/vm-foundation.md).
   Laputa owns the machine shape, the base-disk key and promotion rule, and every
   installation, generation, graphical and lifecycle assertion.
-- **Boot media:** LAP-130. It decides the installed loader's `root=` words;
-  the two-disk scenario of `make installer-qemu-test` checks them. LAP-140
+- **Boot media:** Installed disks have state, two root slots, and generation activation
+  ([installer](INSTALLER.md#installed-state-and-generation-upgrades)). LAP-140
   moves the proof's QMP query into buildlib's `vm.xsh`.
 
 **Owner direction, 2026-12-21: Laputa self-hosting fleet OS, tier 1.** The
@@ -50,8 +50,7 @@ extends the Maintained VM tracks rather than starting new ones. Here it adds
 LAP-143, the IPv6 lane under R2: slice 1 (SLAAC, router-advertised resolvers,
 the ICMPv6 firewall, in `laputa-net-ipv6`) landed in #81; slice 2 (DHCPv6, an
 XSH-native `dhcp6-eth0`) waits for `lib.net_state` address lifetimes and flags
-and dhcpc applying option 26, drafted in #81 for the XSH TODO. It raises LAP-128 and
-LAP-130 to P1, and both stay with the installer and boot-media lanes. The
+and dhcpc applying option 26, drafted in #81 for the XSH TODO. The
 2026-12-17 stabilization direction stands, and this is system scope, not
 desktop scope.
 

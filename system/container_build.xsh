@@ -93,15 +93,19 @@ proc container_load_profile(name: Str) -> Result[types.SystemProfile] {
   system_profile.load_system_profile(name, p"/src/laputa/profiles")?
 }
 
-# The early boot hook that mounts an installed disk's state, its modules, and the hook the installer proof drives.
+# What a generation needs to run from an installed disk: the early boot hook that mounts state and settles a pending generation, laputa-generation, and the hooks the installer proofs drive.
 proc container_install_state_lifecycle(overlay: Path) {
   let root = container_repo_root()
   let modules = fp"{overlay}/usr/lib/laputa-lifecycle"
-  for name in ["installed_state.xsh", "rescue.xsh"] {
+  for name in ["activation.xsh", "efi.xsh", "image.xsh", "installed_activation.xsh", "installed_loader.xsh", "installed_state.xsh", "rescue.xsh"] {
     fs.install(fp"{root}/system/{name}", fp"{modules}/system/{name}", 0o644, parents: true, overwrite: true)
   }
-  fs.install(fp"{root}/guest/installed-state-boot.xsh", fp"{modules}/installed-state-boot.xsh", 0o644, parents: true, overwrite: true)
+  for name in ["installed-state-boot.xsh", "laputa-generation.xsh"] {
+    fs.install(fp"{root}/guest/{name}", fp"{modules}/{name}", 0o644, parents: true, overwrite: true)
+  }
   fs.install(fp"{root}/guest/installed-state-proof.xsh", fp"{overlay}/usr/lib/init/rc.d/01-installed-state-proof.boot", 0o755, parents: true, overwrite: true)
+  fs.install(fp"{root}/guest/installed-generation-proof.xsh", fp"{overlay}/usr/lib/init/rc.d/02-installed-generation-proof.boot", 0o755, parents: true, overwrite: true)
+  fs.install(fp"{root}/guest/laputa-generation", fp"{overlay}/usr/bin/laputa-generation", 0o755, parents: true, overwrite: true)
   let hook = fp"{overlay}/usr/lib/init/rc.early.d/00-installed-state.boot"
   hook.parent.mkdir()
   hook.write("""#!/bin/xsh
