@@ -1,7 +1,6 @@
 ##! laputa-generation: activate, confirm, and roll back generations on an installed disk.
 use system.activation
 use system.installed_activation
-use system.installed_loader
 
 const usage = """usage: laputa-generation COMMAND [--stop-at STEP]
   status            show the running, current, fallback, and pending generations
@@ -9,8 +8,8 @@ const usage = """usage: laputa-generation COMMAND [--stop-at STEP]
   confirm           keep the running generation; without this it gets two boots
   rollback          return to the previous generation at the next boot
 
---stop-at halts activate or rollback at one step of the loader replacement, so a
-proof can cut the power there."""
+--stop-at halts activate or rollback at one step of the slot write or the loader
+replacement, so a proof can cut the power there."""
 
 proc print_status(system: installed_activation.InstalledSystem) {
   let record = activation.activation_status(system.state_dir)?
@@ -26,11 +25,11 @@ proc print_status(system: installed_activation.InstalledSystem) {
 
 proc main(...argv: List[Str]) [fs, process, time, error, io] {
   var words: List[Str] = []
-  var stop_at: installed_loader.LoaderStep? = null
+  var stop_at: installed_activation.ActivationStop? = null
   var index = 0
   while index < argv.len() {
     if argv[index] == "--stop-at" and index + 1 < argv.len() {
-      stop_at = installed_loader.parse_loader_step(argv[index + 1])?
+      stop_at = installed_activation.parse_activation_stop(argv[index + 1])?
       index += 2
     } else {
       words += [argv[index]]

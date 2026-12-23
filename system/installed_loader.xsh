@@ -76,12 +76,14 @@ export proc live_loader_target(boot: Path) [fs, error] -> Result[LoaderTarget, E
   target
 }
 
-# A proof cuts the machine's power here, so nothing after this point may run.
-proc reached(step: LoaderStep, stop_at: LoaderStep?) {
-  return when stop_at != step
-
-  p"/dev/console".write(f"LAPUTA_LOADER_STOPPED {loader_step_name(step)}\n")
+## Stop for good at the point NAME. A proof cuts the machine's power here, so nothing after this point may run.
+export proc halt_at(name: Str) [fs, time, error] -> Result[Unit, Error] {
+  p"/dev/console".write(f"LAPUTA_LOADER_STOPPED {name}\n")
   loop { time.sleep(3600s) }
+}
+
+proc reached(step: LoaderStep, stop_at: LoaderStep?) {
+  halt_at(loader_step_name(step)) when stop_at == step
 }
 
 # FAT's syncfs writes everything out but leaves it in the drive's volatile cache. Only an fsync on the filesystem flushes that cache.

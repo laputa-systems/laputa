@@ -7,6 +7,7 @@ use pm.util as pm_util
 use system.container_output
 use system.efi
 use system.image
+use system.installed_activation
 use system.profile as system_profile
 use system.types
 
@@ -97,7 +98,7 @@ proc container_load_profile(name: Str) -> Result[types.SystemProfile] {
 proc container_install_state_lifecycle(overlay: Path) {
   let root = container_repo_root()
   let modules = fp"{overlay}/usr/lib/laputa-lifecycle"
-  for name in ["activation.xsh", "efi.xsh", "image.xsh", "installed_activation.xsh", "installed_loader.xsh", "installed_state.xsh", "rescue.xsh"] {
+  for name in ["activation.xsh", "efi.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "rescue.xsh"] {
     fs.install(fp"{root}/system/{name}", fp"{modules}/system/{name}", 0o644, parents: true, overwrite: true)
   }
   for name in ["installed-state-boot.xsh", "laputa-generation.xsh"] {
@@ -336,7 +337,7 @@ export proc container_system_key(
   }
 
   bytes.from_text(
-    f"laputa-qemu-system-1\ngeneration\t{generation_sha256}\nkernel\t{kernel_key}\nimage-format-epoch\t4\n{tool_digests}",
+    f"laputa-qemu-system-1\ngeneration\t{generation_sha256}\nkernel\t{kernel_key}\nimage-format-epoch\t5\n{tool_digests}",
   )
     .sha256()
     .hex()
@@ -346,17 +347,16 @@ export proc container_system_key(
 proc container_publish_execution(work: Path, root: Path, profile: types.SystemProfile) {
   let key = container_system_key(container_work_build_plan(work), container_work_generation_manifest(work), profile, container_repo_root())?
   let stub = fp"{root}/{efi.efi_stub_path}"
-  let files = [
+  let published = [
     {name: "build-plan.json", source: container_work_build_plan(work)},
     {name: "generation.json", source: container_work_generation_manifest(work)},
     {name: "vmlinuz", source: container_work_kernel(work)},
     {name: "disk.img", source: container_work_disk(work)},
   ]
-  container_output.publish_bundle(
-    container_output_root(),
-    key,
-    if stub.exists() { [@files, {name: "stubx64.efi", source: stub}] } else { files },
-  )
+  let files = if stub.exists() { [@published, {name: "stubx64.efi", source: stub}] } else { published }
+  let sums = fp"{work}/{installed_activation.bundle_sums_name}"
+  container_output.write_bundle_sums(sums, files)
+  container_output.publish_bundle(container_output_root(), key, [@files, {name: installed_activation.bundle_sums_name, source: sums}])
 }
 
 proc container_execute_profile(profile: types.SystemProfile, jobs: Int) {

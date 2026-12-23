@@ -13,9 +13,18 @@ proc announce(message: Str) {
   }
 }
 
+proc state_standing() -> Str {
+  let mountinfo = p"/proc/self/mountinfo".read_text() ?? ""
+  if f" {installed_state.installed_state_root} " in mountinfo {
+    f"The state partition is still mounted at {installed_state.installed_state_root}; unmount it before you repair it."
+  } else {
+    "The state partition is not mounted."
+  }
+}
+
 proc rescue_shell(reason: Str) {
   announce(f"LAPUTA_STATE_RESCUE {reason}")
-  announce("The state partition was not mounted and no service was started. Your data was not changed further.")
+  announce(f"{state_standing()} No service was started. Your data was not changed further.")
   announce("Repair it with e2fsck, or restore a backup, then leave this shell to reboot.")
   let shells = collect {
     for console in rescue_consoles {
@@ -42,7 +51,9 @@ proc settle_generation() -> Result[Unit, Error] {
   return Ok() when system == null
   return Ok() unless fp"{system.state_dir}/{activation.ACTIVATION_RECORD_NAME}".exists()?
 
-  if installed_activation.settle_boot(system)? {
+  let settled = installed_activation.settle_boot(system)?
+  for notice in settled.notices { p"/dev/console".write(f"{notice}\n") }
+  if settled.reboot {
     fs.sync()
     linux.reboot()
   }
@@ -53,8 +64,9 @@ proc start() -> Result[Unit, Error] {
   let number = installed_state.root_device_number(p"/proc/self/mountinfo".read_text()?)?
   let disk = installed_state.installed_disk(p"/sys", number)?
   if let device = installed_state.installed_state_device(disk)? {
-    installed_state.mount_installed_state(device)?
+    let notices = installed_state.mount_installed_state(device)?
     p"/dev/console".write(f"LAPUTA_STATE_MOUNTED {device}\n")
+    for notice in notices { p"/dev/console".write(f"LAPUTA_STATE_NOTICE {notice}\n") }
     if let Err(problem) = settle_generation() {
       announce(f"LAPUTA_GENERATION_ERROR {problem.message}")
     }

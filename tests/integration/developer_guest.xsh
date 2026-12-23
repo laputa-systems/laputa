@@ -73,6 +73,10 @@ proc installed_stage(drill: InstalledDrill, stage: InstalledStage) -> Result[ins
   }
 
   let console = installed_boot.boot_console(boot)?
+  if stage.kept {
+    guard "LAPUTA_DEVELOPER_KEPT head=" in console else { fail f"installed stage {stage.label} did not check that the earlier build was kept" }
+  }
+
   let running = installed_generation_proof.running_generation(console)?
   print f"installed stage {stage.label}: {running.release} from {running.root}, {elapsed} ms"
   print_markers(console)

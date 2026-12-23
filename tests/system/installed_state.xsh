@@ -41,6 +41,52 @@ test test_a_vm_image_has_no_state_and_a_stripped_disk_is_an_error [fs, error] { 
   assert installed_state.installed_disk(doubled, "254:1") is Err(installed_state.InstalledStateError.Unusable {message: _})
 }
 
+type BindReport = {outcome: Str, mounted: List[Str], generation: Str, root: Str, packages: Str, kept: Str}
+
+proc bind_in_namespace(ctx: TestContext, resource: Str) -> Result[BindReport, Error] {
+  let work = test.temp_dir(ctx, name: f"bind-{resource}")?
+  let probe = run.capture --text unshare -Urm mount -t tmpfs tmpfs $work
+  test.skip("unprivileged user and mount namespaces are unavailable") when ! probe.status.ok
+  let output = fp"{work}/report.json"
+  let fixture = p"tests/system/fixtures/installed_state_bind.xsh".resolve()?
+  let status = linux.run_in_namespaces(
+    process.command_argv(ctx.xsh_bin, ["xsh", fixture, "--", fp"{work}/root", resource], fs.cwd()?, {XSH_MODULE_PATH: fs.cwd()?.display()}, stdout: output),
+    unshare: ["user", "mnt"],
+    map_root_user: true,
+    propagation: "private",
+  )?
+  guard status.ok else { fail f"binding with {resource} failed in its namespace" }
+  json.read(output)?.require(BindReport)?
+}
+
+test test_a_full_state_filesystem_still_binds_the_running_records [fs, process, error] { |ctx|
+  for resource in ["none", "blocks", "inodes"] {
+    let report = bind_in_namespace(ctx, resource)?
+    assert report.outcome == "bound ", f"{resource}: {report.outcome}"
+    assert report.generation == "running\n", resource
+    assert report.root == "running root\n", resource
+    assert report.packages == "running packages\n", resource
+    assert report.kept == "seeded\n", "the state filesystem was written to"
+    for tree in ["etc", "home", "var"] { assert tree in report.mounted, f"{resource}: {tree} is not mounted" }
+    assert "run/laputa-packages" not in report.mounted
+  }
+}
+
+test test_a_full_state_filesystem_without_a_record_binds_and_says_so [fs, process, error] { |ctx|
+  let report = bind_in_namespace(ctx, "missing-records")?
+  assert report.outcome.starts_with("bound "), report.outcome
+  assert "root.json is not available" in report.outcome, report.outcome
+  assert report.generation == "running\n"
+  assert report.root == "absent"
+}
+
+test test_a_failed_binding_leaves_only_the_state_filesystem_mounted [fs, process, error] { |ctx|
+  let report = bind_in_namespace(ctx, "record-directory")?
+  assert report.outcome.starts_with("failed "), report.outcome
+  assert report.mounted == ["run/laputa-state"], report.mounted.join(",")
+  assert "still mounted" not in report.outcome, report.outcome
+}
+
 test test_superblocks_name_what_a_state_partition_holds [error] {
   let blank = bytes.zero(4096)?
   assert installed_state.state_content(blank)? == installed_state.UnknownState

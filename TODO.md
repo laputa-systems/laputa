@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 152
+Next: 155
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -19,6 +19,15 @@ and its remaining limits.
 - **Where:** packages/laputa-net/ (dhcp-eth0); packages/laputa-net-ipv6/ (ra-eth0); packages/crabtables/nftables.conf; packages/oxish (listens on 0.0.0.0); XSH core `lib.net_state` and `dhcpc`; docs/roadmap.md R2 network lifecycle
 - **Problem:** Slice 1 made IPv6 explicit policy: SLAAC, the advertised route and MTU, RDNSS and DNSSL through `ra-eth0`, an ICMPv6 firewall policy, and no Tailscale switch-off, proven by `tests/integration/ipv6_slaac.xsh`. The Boxes control host on Google Cloud still needs what slice 1 lacks: a DHCPv6 address, an IPv4 lease whose gateway lies outside its /32, the DHCPv4 interface MTU (1460), and SSH over IPv6. XSH's address requests carry no lifetimes or `IFA_F_NOPREFIXROUTE`, and `dhcpc` ignores option 26, so a DHCPv6 client cannot yet be written on the substrate.
 - **Recommendation:** After the XSH substrate change, add an XSH-native `dhcp6-eth0` to laputa-net-ipv6 (not dhcpcd or odhcp6c) that contributes `eth0.dhcp6` resolvers from options 23 and 24; admit UDP 547 to 546 from link-local sources; bind oxish on `[::]`; and prove a /32 lease with an off-prefix gateway through classless routes. Prove it in an IPv6-only QEMU network on Linux x86_64/KVM with the same checks the Boxes Alpine image passed on Google Cloud (docs/development.md in joshuarli/boxes), reported separately for IPv4 and IPv6.
+- **Fix with:** architect
+- **Effort:** L
+
+### LAP-154 · P1 · A generation whose kernel dies before userspace never falls back
+
+- **Area:** Installer · generation upgrades
+- **Where:** `system/installed_activation.xsh` (`select_slot`, `settle_boot`, `confirm_running`); `system/installed_loader.xsh` (`replace_loader`); `packages/laputa-efi-stub/files/stub.c`
+- **Problem:** `laputa-generation activate` makes the candidate the live `BOOTX64.EFI`, and the candidate's own early userspace counts its boots. A kernel that panics, hangs, or can't mount its root never counts, so the firmware starts it again on every boot. Recovery is manual, through `PREVIOUS.EFI` or other media.
+- **Recommendation:** Keep the confirmed loader as the firmware's default until `confirm`. Write the candidate's loader under its own name and start it once through a boot entry named by the one-shot `BootNext` variable, so any failure returns to the confirmed loader at the next reset. Check first what firmware does when its variables are not writable or not kept (OVMF with a read-only variable store, removable-media boot without entries), and refuse the activation or keep today's behaviour with a clear message there. A hang still needs a reset, so consider a watchdog. Prove it in `make installer-generation-test` with a candidate kernel that panics before `/init`.
 - **Fix with:** architect
 - **Effort:** L
 
@@ -77,7 +86,7 @@ and its remaining limits.
 - **Effort:** M
 - **Design:** [Draft RFC](docs/rfc/LAP-112-signing-migration.md)
 
-### LAP-151 · P2 · An installed system's state partition is not unmounted at shutdown
+### LAP-153 · P2 · An installed system's state partition is not unmounted at shutdown
 
 - **Area:** Installer
 - **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.shutdown`; `system/installed_state.xsh` (`mount_installed_state`); `xinit/xinit.xsh` shutdown

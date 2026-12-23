@@ -27,6 +27,36 @@ proc laputa_generation(argv: List[Str]) {
   guard result.status.ok else { fail f"laputa-generation {argv[0]} failed" }
 }
 
+# Use up the state filesystem, the space reserved for root included.
+proc fill_state() {
+  let block = bytes.zero(16MiB)?
+  for size in [16MiB, 4096] {
+    for index in range(100000) {
+      let file = fp"/home/laputa-fill-{size}-{index}"
+      let filled = try {
+        file.write(block[..size])
+        fs.fsync(file)
+      }
+      break when filled is Err(_)
+    }
+  }
+  guard p"/var/laputa-fill-probe".write(block[..4096]) is Err(_) else { fail "the state filesystem is not full" }
+  fs.sync()
+}
+
+# Settle this boot again, as early boot would after one more restart, and stop once the fallback is recorded.
+proc settle_and_stop() {
+  let script = p"/run/laputa-settle.xsh"
+  script.write("""use system.installed_activation
+proc main() [fs, process, time, error] {
+  let found = installed_activation.installed_system()?
+  guard found != null else { fail "not an installed system" }
+  let _ = installed_activation.settle_boot(found, installed_activation.parse_activation_stop("fallback-recorded")?)?
+}
+""")
+  run XSH_MODULE_PATH=/usr/lib/laputa-lifecycle /bin/xsh $script
+}
+
 proc prove() {
   let cmdline = p"/proc/cmdline".read_text()?.trim()
   let action = word(cmdline, "LAPUTA_GENERATION_PROOF")
@@ -42,6 +72,10 @@ proc prove() {
     linux.mount(bundle_device.bytes(), bundle_mount, fstype: "ext4", options: ["ro"])
     laputa_generation(["activate", f"{bundle_mount}", @options])
     linux.umount(bundle_mount)
+  } else if action == "fill-state" {
+    fill_state()
+  } else if action == "settle" {
+    settle_and_stop()
   } else if action != "report" {
     laputa_generation([action, @options])
   }

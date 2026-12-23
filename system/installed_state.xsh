@@ -11,9 +11,7 @@ export const second_slot_name = "LAPUTA_ROOT_B"
 export const installed_state_format = "laputa-maintained-state-1"
 ## The trees a state partition holds.
 export const installed_state_trees = ["etc", "home", "var"]
-## The package database of the running generation.
-export const installed_packages_root = p"/var/lib/xsh-pm"
-const packages_mount = p"/run/laputa-packages"
+const installed_packages_name = "var/lib/xsh-pm"
 ## The space left after the state filesystem, which an in-place LUKS2 conversion needs for its header.
 export const state_reserved_tail_bytes = 32MiB
 ## The smallest state partition: mkfs.xfs refuses less than 300 MiB.
@@ -56,7 +54,8 @@ export pure root_device_number(mountinfo: Str) -> Result[Str, Error] {
   Err(InstalledStateError.Unusable("no mounted root filesystem"))
 }
 
-pure uevent_value(uevent: Str, name: Str) -> Str {
+## The value NAME has in the sysfs UEVENT text, or an empty string.
+export pure uevent_value(uevent: Str, name: Str) -> Str {
   for line in uevent.lines() {
     return line.replace(f"{name}=", with: "") when line.starts_with(f"{name}=")
   }
@@ -128,61 +127,103 @@ export proc check_state_trees(state: Path) [fs, error] -> Result[Unit, Error] {
   }
 }
 
-type RunningRecord = {path: Path, text: Str}
+proc make_mount_point(target: Path, directory: Bool) -> Result[Unit, Error] {
+  return Ok() when target.exists()?
+  return target.mkdir() when directory
 
-# The generation's own records under /var, which state must not replace with those of the generation it was seeded from. The package database stays on the root slot, next to the files it describes.
-proc running_records() -> Result[List[RunningRecord], Error] {
-  if installed_packages_root.exists()? {
-    packages_mount.mkdir()
-    linux.mount(installed_packages_root.bytes(), packages_mount, options: ["bind"])
-  }
+  target.parent().mkdir()
+  target.write(b"")
+}
 
-  let records = [p"/var/lib/laputa/generation.json", p"/var/lib/laputa/root.json"]
+# Create the mount point TARGET, a file or a directory, unless it is there. A full state filesystem refuses, and the message then says what the running system goes without.
+proc missing_mount_point(target: Path, directory: Bool) -> Str? {
+  if let Err(problem) = make_mount_point(target, directory) { f"{target} is not available: {problem.message}" } else { null }
+}
+
+proc bind_over(source: Path, target: Path) {
+  linux.mount(source.bytes(), target, options: ["bind"])
+}
+
+# Unmount TARGETS in the reverse of the order they were mounted in, and say which would not go.
+proc unmount_all(targets: List[Path]) -> List[Str] {
   collect {
-    for record in records {
-      if record.exists()? { yield RunningRecord(path: record, text: record.read_text()?) }
+    for index in range(targets.len()) {
+      let target = targets[targets.len() - 1 - index]
+      if let Err(problem) = linux.umount(target) { yield f"{target} is still mounted: {problem.message}" }
     }
   }
 }
 
-## Check and mount DEVICE, then bind its trees over the root's. Nothing stays mounted after a failure.
-export proc mount_installed_state(device: Path) [fs, process, error] -> Result[Unit, Error] {
-  check_state(device)
-  installed_state_root.mkdir()
-  linux.mount(device.bytes(), installed_state_root, fstype: "ext4", options: ["nosuid", "nodev"])
-
-  let running = running_records()?
-  if let Err(problem) = check_state_trees(installed_state_root) {
-    linux.umount(installed_state_root)
-    return Err(InstalledStateError.Unusable(f"{device}: {problem.message}"))
-  }
-
+## Bind the trees of the state filesystem mounted at STATE over those of the root at ROOT. The generation's own records under /var stay those of the root: its package database, which describes files beside it, and its receipts, which are bound from copies under /run. Nothing is written to a state filesystem that has their mount points, so a full one still binds. Returns what the running system goes without. Nothing stays bound after a failure.
+export proc bind_state(state: Path, root: Path) [fs, process, error] -> Result[List[Str], Error] {
+  let packages = root / installed_packages_name
+  let kept_packages = root / "run/laputa-packages"
+  let kept_records = root / "run/laputa-records"
   var bound: List[Path] = []
+  var notices: List[Str] = []
   let binding = try {
+    let has_packages = packages.exists()?
+    if has_packages {
+      kept_packages.mkdir()
+      bind_over(packages, kept_packages)
+      bound += [kept_packages]
+    }
+
+    kept_records.mkdir()
+    let records = [name for name in ["generation.json", "root.json"] if (root / "var/lib/laputa" / name).exists()?]
+    for name in records {
+      (root / "var/lib/laputa" / name).copy(to: kept_records / name, overwrite: true)
+    }
+
     for name in installed_state_trees {
-      let target = fp"/{name}"
+      let target = root / name
       target.mkdir()
-      linux.mount(fp"{installed_state_root}/{name}".bytes(), target, options: ["bind"])
+      bind_over(state / name, target)
       bound += [target]
     }
 
-    if packages_mount.exists()? {
-      installed_packages_root.mkdir()
-      linux.mount(packages_mount.bytes(), installed_packages_root, options: ["bind"])
-      linux.umount(packages_mount)
+    if has_packages {
+      let missing = missing_mount_point(packages, true)
+      if missing == null {
+        bind_over(kept_packages, packages)
+        bound += [packages]
+      } else {
+        notices += [missing]
+      }
+      linux.umount(kept_packages)
+      bound = [target for target in bound if target != kept_packages]
     }
 
-    p"/var/lib/laputa".mkdir()
-    for record in running {
-      record.path.write_atomic(record.text)
-    }
-  }
+    for name in records {
+      let target = root / "var/lib/laputa" / name
+      let missing = missing_mount_point(target, false)
+      if missing == null {
+        bind_over(kept_records / name, target)
+        bound += [target]
+      } else {
+        notices += [missing]
+      }
+    }  }
 
   if let Err(problem) = binding {
-    for target in bound {
-      let _ = linux.umount(target)
-    }
-    let _ = linux.umount(installed_state_root)
-    return Err(InstalledStateError.Unusable(f"{device}: {problem.message}"))
+    return Err(InstalledStateError.Unusable([problem.message, @unmount_all(bound)].join("; ")))
   }
+
+  notices
+}
+
+## Check and mount DEVICE, then bind its trees over the root's. Returns what the running system goes without. A failure leaves nothing mounted, or says what is.
+export proc mount_installed_state(device: Path) [fs, process, error] -> Result[List[Str], Error] {
+  check_state(device)
+  installed_state_root.mkdir()
+  linux.mount(device.bytes(), installed_state_root, fstype: "ext4", options: ["nosuid", "nodev"])
+  let bound = try {
+    check_state_trees(installed_state_root)
+    bind_state(installed_state_root, p"/")?
+  }
+  if let Err(problem) = bound {
+    return Err(InstalledStateError.Unusable([f"{device}: {problem.message}", @unmount_all([installed_state_root])].join("; ")))
+  }
+
+  bound?
 }

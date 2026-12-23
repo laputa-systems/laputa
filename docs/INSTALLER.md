@@ -2,7 +2,15 @@
 
 A compact aarch64 or x86_64 hybrid ISO, written directly by XSH, that installs
 the composed generation of one profile ([QEMU](QEMU.md)) and is exercised under
-QEMU. The generation is the profile build's own: the root filesystem inside
+QEMU.
+
+**An upgrade that dies before userspace does not fall back.** A new generation
+whose kernel never starts early userspace boots again every time, because that
+userspace counts the attempts. Recovery is manual: have the firmware boot
+`EFI/BOOT/PREVIOUS.EFI`, or repair the disk from other media. See
+[LAP-154](../TODO.md#lap-154--p1--a-generation-whose-kernel-dies-before-userspace-never-falls-back).
+
+The generation is the profile build's own: the root filesystem inside
 its `disk.img` and its receipt are the payload, the installer writes that
 filesystem to the root partition and grows it, and the installed system's
 configuration is the profile overlay. The
@@ -113,22 +121,31 @@ is required: the XSH `mkfs.ext4` writes none, so `e2fsprogs` gains `mke2fs`.
 The hook runs `e2fsck -p` on the unmounted partition and then mounts it. If the
 partition is missing, unrecognized, beyond automatic repair, or has the wrong format
 file, the hook prints `LAPUTA_STATE_RESCUE` with the reason and the device, mounts no
-state, starts no service, and opens a root shell on the console. Leaving the shell
+state, starts no service, and opens a root shell on the console. If a mount can't be undone,
+the console says which one. Leaving the shell
 reboots. It never formats the partition or continues with empty state. The shell needs
 no password: whoever holds an unencrypted disk can already read it.
+
+A full state partition is not damage, and any user can fill it. Mounting writes nothing to
+it: the running generation's receipts are bound over `/var/lib/laputa` from copies in
+`/run`, and its package database from the root slot. If a mount point is missing and there
+is no room to create it, the boot continues and prints `LAPUTA_STATE_NOTICE`.
 
 ### Activation
 
 `system/activation.xsh` stays the only state machine. Its record and images live in
 `generations/` on the state partition, where a slot change can't roll them back.
-The installer records the generation it installs as the first current one, with its
+Only root can open that directory. `activate`, `rollback`, `confirm` and the
+early boot hook each hold one exclusive lock on it from reading the record to their last
+write, and a second command fails at once. The installer records the generation it installs as the first current one, with its
 kernel and root image. A generation is identified by the digest of its receipt and its
 kernel together. `laputa-generation` runs on the installed system:
 
 1. `activate BUNDLE` takes a published profile bundle directory (`generation.json`,
-   `vmlinuz`, `disk.img`), publishes its kernel and root image, and admits it.
-2. It writes the root image to the slot that is not running, syncs it, and checks the
-   receipt there. It refuses if the live loader doesn't name the running slot. Then it
+   `vmlinuz`, `disk.img`), checks each file against the bundle's `SHA256SUMS`, publishes its kernel and root image, and admits it.
+2. It writes the root image to the slot that is not running, reads the device back and
+   compares it with the image, grows the filesystem, runs `e2fsck -fn` on it, and checks
+   the receipt there. It refuses if the live loader doesn't name the running slot. Then it
    records the generation as pending.
 3. It replaces the loader (below). The next boot runs the candidate.
 4. `confirm` makes the running candidate current and keeps the old generation as the
@@ -139,8 +156,12 @@ kernel together. `laputa-generation` runs on the installed system:
    its third boot goes back to the generation it replaced.
 6. `status` prints the running generation, its slot, and the record.
 
-The early boot hook does the counting after it mounts state. If it can't, it prints
-`LAPUTA_GENERATION_ERROR` and the boot continues. If the loader names a generation that
+The early boot hook does the counting after it mounts state. It counts before it looks at
+any image, and it falls back to a slot recorded as complete without its disk image. The
+fallback's kernel comes from the retained copy, or from `PREVIOUS.EFI` when that copy is
+damaged. If a boot can't be counted, for example because state is full, the hook prints
+`LAPUTA_GENERATION_UNCOUNTED` and falls back at once. If the fallback itself fails, it
+prints `LAPUTA_GENERATION_ERROR` and the boot continues. If the loader names a generation that
 the record neither holds as current nor as pending, as after a cut between abandoning a
 candidate and replacing the loader, the hook restores the recorded one and reboots.
 
@@ -178,7 +199,8 @@ from 16 to 48 MiB.
   layout and state partition.
 - `/etc` belongs to the state partition, so a new generation's changed defaults in
   `/etc` don't reach an installed system. VM images have the same limit.
-- Bundles are trusted because root supplies them. Signed delivery is R4.
+- Bundles are trusted because root supplies them. `SHA256SUMS` finds damage, not
+  tampering. Signed delivery is R4.
 
 ## Firmware boot decision
 
@@ -275,7 +297,12 @@ and `installer-qemu-manual.xsh`.
   kernel release and root both differ. In the guest it activates that generation, boots
   and confirms it, rolls back, and confirms the first one, checking `uname -r`, the root
   device, and the state token on every boot. It leaves a candidate unconfirmed and
-  requires the third boot to fall back. Then, for every step of the loader replacement, it
+  requires the third boot to fall back. A second candidate loses power after the fallback is
+  recorded and before the loader changes, and the next boot must finish the fallback. A
+  third fills the state filesystem, so its next boot can't be counted: it must fall back,
+  and the first generation must boot on the full filesystem. A cut halfway through a slot
+  write must leave the first generation running, and a second activation must succeed.
+  Then, for every step of the loader replacement, it
   stops the guest at that step, kills QEMU, and requires the disk to boot the old
   generation before the rename and the new one after it (either, between the rename and
   its sync). Killing QEMU loses the guest's page cache, not the host's: it does not
@@ -369,12 +396,17 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
 
 `setup-laputa`:
 
-1. Lists disks with `linux.block_devices`, blank disks first.
-2. In CI mode, takes the first disk with no partitions (QEMU's `vda`/`vdb`
-   order is not assumed) and treats the install as complete when a partition
+1. Lists the writable disks and what each holds: nothing, partitions or a filesystem, this
+   installer, or something in use (mounted, swap, or held by another device).
+2. Chooses the target. It never writes to the installer medium or a disk in use. `--auto`
+   and `--ci` take the first blank disk and otherwise fail. A disk that holds anything is
+   erased only with `--erase`, or after the operator types its device name at the prompt.
+   `--auto --erase` without `--disk` takes a blank disk if there is one, otherwise the
+   first disk it may erase. Right before writing the partition table it asks the kernel to
+   reread the old one, which fails while anything has the disk open. CI mode treats the install as complete when a partition
    has the finished root name `PARTNAME=LAPUTA_ROOT` in its uevent
    (`installer/disk_selection.xsh`), so `LAPUTA_ROOT_INCOMPLETE` does not
-   match. Otherwise it prompts unless `--disk` or `--auto` is given.
+   match.
 3. Generates a fresh version-4 `PARTUUID` for each root slot and for state from the kernel's
    `/proc/sys/kernel/random/uuid`, rejecting the placeholder and the image root
    identity, then writes the five-partition GPT via
