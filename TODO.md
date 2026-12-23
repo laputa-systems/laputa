@@ -373,4 +373,3 @@ and its remaining limits.
 - **Recommendation:** Let fat-put add several files in one run, with the 32-byte entry and '..' cluster tests extended to a directory holding two files.
 - **Fix with:** none
 - **Effort:** S
-
