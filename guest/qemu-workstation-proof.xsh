@@ -1,11 +1,11 @@
-#!/bin/xsh
 ##! In-guest proof of the Workstation desktop, driven through Tinyland's control socket in the session every boot starts.
 ##! With LAPUTA_WORKSTATION_STATE on the kernel command line it proves what the desktop user keeps instead:
 ##! write-TOKEN leaves a token in the home directory and in the browser profile and changes the volume, check-TOKEN finds all three, and the guest then powers off.
 ##! It starts the browser through the desktop's own command and names no browser.
 const FLAG_STATE = "LAPUTA_WORKSTATION_STATE"
 const SCRIPT = "/usr/lib/laputa/qemu-workstation-proof.xsh"
-const BROWSER = "/usr/lib/laputa/browser.xsh"
+## The command that starts the desktop's browser.
+export const BROWSER = "/usr/lib/laputa/browser.xsh"
 const PAGE_TITLE = "laputa-page"
 const TYPED_ANSWER = "!ATUPAL"
 const REJECTED_PROGRAMS = ["systemd", "dbus-daemon", "dbus-broker", "Xorg", "Xwayland", "pulseaudio", "pipewire", "wireplumber"]
@@ -48,33 +48,40 @@ tone.stop(audio.currentTime + 1);
 </script>
 """
 
-type Window = {
+## A window as Tinyland reports it.
+export type Window = {
   id: Int,
   title: Str,
   workspace: Int,
   focused: Bool,
   visible: Bool,
+  floating: Bool,
   x: Int,
   y: Int,
   width: Int,
   height: Int,
 }
 
-type Workspace = {number: Int, layout: Str}
+## A workspace as Tinyland reports it.
+export type Workspace = {number: Int, layout: Str}
 
-type Output = {width: Int, height: Int}
+## The size of the desktop's one output.
+export type Output = {width: Int, height: Int}
 
-type Desktop = {workspace: Int, focused: Int?, output: Output, workspaces: List[Workspace], windows: List[Window]}
+## The desktop as Tinyland reports it.
+export type Desktop = {workspace: Int, focused: Int?, output: Output, workspaces: List[Workspace], windows: List[Window]}
 
 type Reply = {ok: Bool}
 
 enum StateStep { NoState, WriteState(Str), CheckState(Str) }
 
-type Session = {home: Path, runtime: Path, socket: Path}
+## Where the desktop user's session keeps its files and its control socket.
+export type Session = {home: Path, runtime: Path, socket: Path}
 
 type Pair = {terminal: Window, browser: Window}
 
-proc say(text: Str) {
+## Write one line to the console the host reads.
+export proc say(text: Str) {
   p"/dev/console".write(f"{text}\n")
 }
 
@@ -88,7 +95,8 @@ proc state_step() -> Result[StateStep, Error] {
   NoState
 }
 
-proc session() -> Result[Session, Error] {
+## The desktop user's session.
+export proc session() -> Result[Session, Error] {
   let account = user.lookup("laputa")?
   let runtime = fp"/run/user/{account.uid}"
   {home: account.home, runtime, socket: fp"{runtime}/tinyland-wayland-0.sock"}
@@ -114,15 +122,18 @@ proc request(socket: Path, body: Record) -> Result[Any, Error] {
   value
 }
 
-proc act(socket: Path, action: List[Str]) {
+## Run one desktop action.
+export proc act(socket: Path, action: List[Str]) {
   let _ = request(socket, {request: "run", action})?
 }
 
-proc desktop(socket: Path) -> Result[Desktop, Error] {
+## The desktop's present state.
+export proc desktop(socket: Path) -> Result[Desktop, Error] {
   json.get(request(socket, {request: "state"})?, ["state"])?.require()?
 }
 
-proc wait_windows(socket: Path, count: Int, what: Str, seconds: Int) -> Result[Desktop, Error] {
+## Wait until the desktop has COUNT windows, or fail with WHAT.
+export proc wait_windows(socket: Path, count: Int, what: Str, seconds: Int) -> Result[Desktop, Error] {
   for _ in range(seconds * 5) {
     let now = desktop(socket)?
     return now when now.windows.len() == count
@@ -132,7 +143,8 @@ proc wait_windows(socket: Path, count: Int, what: Str, seconds: Int) -> Result[D
   fail f"{what}: {json.encode(desktop(socket)?.windows)?}"
 }
 
-proc wait_file(file: Path, what: Str, seconds: Int) {
+## Wait until FILE exists, or fail with WHAT.
+export proc wait_file(file: Path, what: Str, seconds: Int) {
   for _ in range(seconds * 5) {
     return when file.exists()
     time.sleep(200ms)
@@ -141,7 +153,8 @@ proc wait_file(file: Path, what: Str, seconds: Int) {
   fail f"{what}: no {file}"
 }
 
-pure window_of(now: Desktop, id: Int) -> Result[Window, Error] {
+## The window numbered ID.
+export pure window_of(now: Desktop, id: Int) -> Result[Window, Error] {
   let found = [window for window in now.windows if window.id == id]
   guard found.len() == 1 else { fail f"window {id} is gone" }
   found[0]
@@ -159,7 +172,8 @@ pure separate(first: Window, second: Window) -> Bool {
   right_of(first) <= second.x or right_of(second) <= first.x
 }
 
-proc wait_title(socket: Path, id: Int, wanted: Str, seconds: Int) -> Result[Window, Error] {
+## Wait until the title of window ID starts with WANTED.
+export proc wait_title(socket: Path, id: Int, wanted: Str, seconds: Int) -> Result[Window, Error] {
   for _ in range(seconds * 5) {
     let window = window_of(desktop(socket)?, id)?
     return window when window.title.starts_with(wanted)
@@ -333,12 +347,12 @@ proc change_volume(record: Path) {
 proc prove_state(current: Session, step: StateStep) {
   let note = fp"{current.home}/workstation-note.txt"
   let wanted = match step {
-    NoState => { fail "no state was asked for" }
     WriteState(token) => {
       note.write(token)
       {token, mode: "terminal", query: f"?write={token}"}
     }
     CheckState(token) => {token, mode: "terminal-kept", query: ""}
+    NoState => { fail "no state was asked for" }
   }
   guard note.read_text()? == wanted.token else { fail "the home directory does not hold the token" }
   let volume = fp"{current.home}/workstation-volume.txt"
@@ -367,7 +381,8 @@ proc as_desktop_user() {
   }
 }
 
-proc compositor() -> Result[Int, Error] {
+## The one running compositor.
+export proc compositor() -> Result[Int, Error] {
   let found = [entry.pid for entry in process.list()? if entry.command == "tinyland" and entry.status != "Z"]
   guard found.len() == 1 else { fail f"expected one compositor, found {found.len()}" }
   found[0]
@@ -404,7 +419,7 @@ proc supervise() -> Result[Bool, Error] {
   if step == .NoState { report_idle() }
   let status = process.run(process.command_argv(
     p"/usr/bin/su",
-    ["su", "-p", "laputa", "-s", "/usr/bin/xsh", SCRIPT, "desktop"],
+    ["su", "-p", "laputa", "/usr/bin/xsh", SCRIPT, "desktop"],
     env: {HOME: current.home, XDG_RUNTIME_DIR: current.runtime},
     stdout: p"/dev/console",
     stderr: p"/dev/console",

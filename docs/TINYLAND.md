@@ -107,12 +107,12 @@ treating these graphical results as production qualification.
 the host GPU instead of lavapipe, with no Ghostty, virgl, lavapipe or LLVM in
 the guest. Its proof passed on 2026-11-23 on Linux x86_64/KVM with the Play
 fixture and the five-line subtitle frame rendered by `Virtio-GPU Venus (AMD ...
-RADV)`, and the host screenshot showing Play's magenta frame. Upstream Tinyland
-now implements linear `zwp_linux_dmabuf_v1` (v1–v4) import and non-blocking
-implicit fence waiting (`laputa-systems/tinyland#28`, in the revision `packages/upstream_pins.xsh` names),
-but the `qemu-tinyland-venus` profile still retains `MESA_VK_WSI_DEBUG=sw`
-until dma-buf presentation and frame-time comparisons are qualified on a
-`/dev/dri`-capable host. Measurements, host requirements and the
+RADV)`, and the host screenshot showing Play's magenta frame. Since 2026-12-23
+Play presents dma-bufs there, not shared memory
+([how the proof shows it](QEMU.md#venus-profile-experimental)). Tinyland imports
+linear buffers only and composes on the CPU: Mesa no longer copies the frame into
+shared memory, but Tinyland still reads it from the dma-buf into its own
+framebuffer. Measurements, host requirements and the
 virglrenderer 1.3.0 null-pointer crash that the `mesa-venus` recipe patch
 avoids are in [QEMU](QEMU.md#venus-profile-experimental). The base
 `seed/images.lock` was stale, so the builds ran from a scratch copy whose
@@ -190,6 +190,65 @@ With one terminal open, the idle desktop uses 202 MB of a 4 GiB guest: `MemTotal
 Not shown: aarch64, a physical GPU, sound card or touchpad, and pressing the desktop's
 own key bindings. The guest has no touchpad, and the proof sends actions through the
 control socket.
+
+### Measure presentation
+
+```sh
+$XSH_HOST laputa.xsh -- build qemu-workstation
+$XSH_HOST tests/integration/workstation_presentation.xsh -- --runs 2
+```
+
+The command boots the published image afresh for each run, prints a table, and writes
+one JSON object for each scenario and run, raw samples included, to
+`target/laputa/qemu-workstation/presentation/record.jsonl`. It sets no limit. A run
+takes about two minutes.
+
+A terminal and a browser page are open. The guest writes input to its own evdev nodes,
+so Tinyland reads it as it reads a person's, and takes the frame times from the
+`TINYLAND_PRESENTED` lines Tinyland logs. Each scenario first sends single inputs to a
+still desktop, then a steady stream for five seconds:
+
+- **Input to frame** is the time from a single input to the next page flip. The frame
+  may show only part of the effect: a key press gives two frames, and a wheel step
+  about 14, because the browser animates it. An input that follows another frame by
+  less than 40 ms, or causes none, counts as unsettled and has no latency.
+- **Frame time** is the time between page flips in the steady stream. A **missed**
+  frame is a period without one, counted at the refresh or the input period,
+  whichever is longer.
+- **CPU** is the scheduler's time for Tinyland's threads and for the desktop user's
+  other processes, as a share of one core.
+
+Results on 2026-12-23, x86_64 KVM, 1280x800, two runs on a shared host with the
+Tinyland revision `6ce3e7be`. The last column is the lowest and highest of four runs
+with the revision before it, `9a102852`:
+
+| Scenario | Input to frame, median ms | p95 ms | Frame, median ms | Frames in 5 s | Missed | Compositor CPU | per frame, ms | per frame before, ms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Typing in the terminal, a key every 32 ms | 13.8, 12.9 | 20.4, 85.2 | 13, 13 | 307, 263 | 0, 24 | 6.1%, 5.5% | 1.00, 1.05 | 2.05 to 2.38 |
+| Scrolling the browser | 15.4, 13.6 | 23.4, 31.1 | 14, 14 | 279, 281 | 95, 92 | 5.8%, 5.9% | 1.04, 1.05 | 1.83 to 2.73 |
+| Moving a window | 7.1, 6.8 | 13.0, 12.9 | 13, 13 | 375, 375 | 0, 0 | 7.3%, 8.1% | 0.97, 1.08 | 1.90 to 2.32 |
+| Resizing a window | 6.5, 6.7 | 12.8, 12.6 | 13, 13 | 375, 373 | 0, 2 | 11.5%, 11.3% | 1.53, 1.51 | 2.25 to 3.04 |
+| Switching workspaces, every 100 ms | 7.3, 7.5 | 13.0, 13.1 | 13, 13 | 233, 230 | 0, 0 | 6.6%, 6.3% | 1.42, 1.36 | 2.23 to 2.56 |
+
+These two runs agree within 1.8 ms on the median latency, on the median frame time, and
+within 0.11 ms on the compositor's CPU time per frame. The four earlier runs spread
+further: up to 3.4 ms and 0.9 ms. The CPU share follows the number of frames, so compare
+the time per frame. The tails do not repeat: in three of the six runs typing had a p95
+above 80 ms. The browser missed 33 to 69 frames in the earlier runs and more here. Neither
+was looked into.
+
+The earlier revision mapped the scanout buffer again for every frame, which cost about
+2,000 page faults each time. What the rest goes to is
+[LAP-157](../TODO.md#lap-157--p3--what-tinylands-remaining-millisecond-of-cpu-per-frame-goes-to-is-unmeasured).
+
+Moving a window needs no client, and its 7 ms is about half a refresh, the average wait
+for the next flip. Typing and scrolling add the client's own drawing.
+
+**A VM on this host says nothing about a real display.** virtio-gpu has no scanout: it
+ends a page flip on a 75 Hz timer, not when light changes. The numbers leave out the
+keyboard and its USB polling, the panel, tearing, variable refresh, and a GPU, because
+the terminal and the browser draw on the CPU here. Use them to compare two builds on one
+host.
 
 ## Ghostty stack decisions
 

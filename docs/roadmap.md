@@ -107,7 +107,7 @@ and `.out/mirror` dated from November 14.
 - active: LAP-51 desktop, Tracks C, D and F; Venus needs dma-buf and recovery qualification.
 - Last integrated revision: `2c1a87600d9ce4a924f30156e4f39e72afa47bb5` (post-stabilization benchmark repair); the exact XSH `ae9c0c31f4c6bb02a31f8cc1cf58c8aaac578176` seed and warm-rebuild baseline are recorded in [Testing](TESTING.md#post-stabilization-seed-baseline-2026-12-04). The stabilization commits ran their owning gates, not a whole-integration suite. The earlier `300a59cd` zlib qualification likewise does not establish whole-integration green status.
 - Parked: Ghostty's libxkbcommon and OpenGL qualification until Ghostty returns to scope; zlib-rs promotion until LAP-92 and missing ABI are resolved.
-- Next slice: Track F's Venus dma-buf guest qualification (`qemu-tinyland-venus` without `MESA_VK_WSI_DEBUG=sw`) and software-path measurement on a `/dev/dri`-capable host; upstream Tinyland `zwp_linux_dmabuf_v1` linear import and non-blocking implicit fence waiting (`laputa-systems/tinyland#28`) and `mdevd-rs#38` (`b6e25475e2c4`) are now pinned in Laputa.
+- Track F's Venus guest [presents dma-bufs](QEMU.md#venus-profile-experimental) since 2026-12-23, without `MESA_VK_WSI_DEBUG=sw`. Next slice: compare its frame times with the shared-memory path on a `/dev/dri`-capable host.
 - Near-term desktop work includes the [Play direct PCM spike](../TODO.md#lap-119--p3--qualify-direct-pcm-for-play), starting on Linux.
 - aarch64 guest and macOS runs are deferred pending the appropriate environment and scope.
 - Stabilization checkpoint (2026-12-04): consumer parity fails closed on reference failures (LAP-85); `need` waits for readiness (LAP-89); root control authorization ignores the test opt-in (LAP-80); the rescue guest decides through `system.rescue` (LAP-81); the lifecycle storm oracle runs against the root:`xinit-admin` control plane again and covers provider restarts, stops during backoff and shutdown in backoff (LAP-100); backups have a separate data scrub and corruption drill (LAP-106); Make reads the seed's XSH build constants and checks the mirror toolchain (LAP-83, self-hosting copy open); benchmark admission requires the intended XSH commit, and the benchmark container selects the seed proof runner explicitly. Open: LAP-104 needs a world rebuild at current package keys for its package proof; LAP-93 needs a VM publication harness with `blkdebug` and guest `dm-log-writes`; LAP-97 needs disorderfs and FUSE tooling on the host; LAP-111 (`mdevd-rs#38`) is merged and pinned and awaits the real-kernel and Tinyland guest proofs.
@@ -280,10 +280,12 @@ across upgrades. Build it in this order:
    in desktop mode. Installed on a disk, it keeps the user's files, a compiled
    program, the browser's stored data and the volume across an upgrade and a rollback. Later
    stages add to this profile instead of starting another.
-2. Presentation is measured in that system before W6 adds a bar, animations or
-   other decoration: input-to-frame latency, frame times and compositor CPU while
-   typing, scrolling and moving windows. The same slice qualifies Venus without
-   `MESA_VK_WSI_DEBUG=sw` on a host with `/dev/dri`, and settles
+2. **Done 2026-12-23.** One command [measures presentation](TINYLAND.md#measure-presentation)
+   in that system: input-to-frame latency, frame times and compositor CPU while
+   typing, scrolling, moving and resizing windows and switching workspaces. Run it
+   before and after W6 adds a bar, animations or other decoration. Venus
+   [presents dma-bufs](QEMU.md#venus-profile-experimental) without
+   `MESA_VK_WSI_DEBUG=sw`. The Hydrogen package settles
    [LAP-155](../TODO.md#lap-155--p3--the-helium-bundle-has-no-gbm-backend-so-a-real-gpu-gets-no-mesa-buffers).
 3. State moves to XFS with reflinks and W8 provisions the system, as one slice.
 
