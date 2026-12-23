@@ -105,7 +105,7 @@ PNPM_ROOT ?= target/pnpm
 	test-firecracker-persistent bench-firecracker-persistent \
 	asterinas-setup asterinas-preflight asterinas-fetch asterinas-build \
 	asterinas-test asterinas-boot asterinas-clean asterinas-viability asterinas-shell \
-	profile-plan profile-build profile-test profile-boot profile-clean \
+	profile-plan profile-build profile-test profile-boot profile-clean census-workstation \
 	test-pm-native test-pm-docker xsh-native update-checksums \
 	installer-profile installer-image installer-qemu-test installer-disk-test \
 	installer-generation-test installer-qemu-manual \
@@ -465,6 +465,14 @@ profile-boot: need-xsh
 
 profile-clean:
 	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- clean qemu-tinyland-ghostty
+
+# What the Workstation runs, keeps resident and installs, against the committed list
+# (docs/EXECUTION-CENSUS.md). The guest boots a kernel built with exec tracing.
+# PREVIOUS=REPORT prints what changed since an earlier report.json.
+census-workstation: need-xsh
+	$(WORLD) build --arch $(ARCH) --jobs $(JOBS) --package linux-exec-trace
+	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build qemu-workstation
+	$(HOST_XSH_ENV) $(XSH) qualification/execution-census/census.xsh -- $(if $(PREVIOUS),--previous "$(PREVIOUS)")
 
 # Install Firecracker locally, build the pinned Asterinas PVH kernel, and boot
 # a small serial smoke initramfs under KVM.
