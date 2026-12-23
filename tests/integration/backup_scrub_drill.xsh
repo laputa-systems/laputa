@@ -61,6 +61,10 @@ proc expect_withdrawn(file: Path, label: Str, failure: Str) [fs, error] {
   fail f"{label}: the receipt records {receipt.failure}" unless failure in receipt.failure
 }
 
+proc wait_for(marker: Path) {
+  wait until marker.exists() within 60s every 100ms
+}
+
 ## Fail one scrub at each point after a successful scrub of the same snapshots.
 proc interrupted_scrubs(
   work: Path,
@@ -95,9 +99,10 @@ proc interrupted_scrubs(
   rustic.write(f"#!/bin/sh\ncase \" $* \" in *' check '*) : > {marker}; exec sleep 300 ;; esac\nexec /tools/rustic \"$@\"\n", mode: 0o700)
   let inherited = {key: bytes.from_text(value) for {key, value} in overlay}
   let reading = spawn process.command_argv(stubbed_scrub[0], stubbed_scrub, env: inherited, new_session: true)?
-  wait until marker.exists() within 60s every 100ms
+  let started = wait_for(marker)
   process.kill_group(reading.pid, "KILL")
   let _ = wait reading
+  started?
   expect_withdrawn(receipt, "killed during the read", unfinished)
 
   let _ = checked(scrub, overlay)?
