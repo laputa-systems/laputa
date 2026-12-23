@@ -98,7 +98,7 @@ cli main(minutes = 15, guest = false) [fs, process, net, env, time, io, error] {
     let console = if outputs.console_log.exists() { outputs.console_log.read_text()? } else { "" }
     for words in console_words(console, CAPTURE) {
       if words[0] not in taken and ended == null {
-        qemu.qmp_screenshot(outputs.qmp_socket, qemu.capture_path(outputs, words[0]), 3000)
+        qemu.qmp_screenshot(outputs.qmp_socket, qemu.capture_path(outputs, words[0]), 10000)
         taken += [words[0]]
       }
     }
