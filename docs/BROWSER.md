@@ -75,7 +75,7 @@ no process argv carries `--no-sandbox`, `--single-process` or `--no-zygote`.
 From the checkout root, on Linux x86_64 with KVM and a virgl-capable host:
 
 ```sh
-agent-admit --class agent --memory-max 12G --wait 20m -- \
+agent-admit --class agent --memory-max 6G --wait 20m -- \
   env XSH_MODULE_PATH="$PWD:$PWD/../xsh/core" XSH_ROOT=../xsh \
   .out/host/x86_64/xsh laputa.xsh -- test qemu-tinyland-browser
 ```
@@ -123,7 +123,8 @@ LAPUTA_TINYLAND_BROWSER_PROOF_OK
 ## Limits
 
 - The package is x86_64-only because the release has no aarch64 asset here.
-- No D-Bus, portal, PipeWire, PulseAudio or hardware GPU; rendering is Mesa llvmpipe and VA-API is absent.
+- No D-Bus, portal, PipeWire, PulseAudio or hardware GPU; VA-API is absent.
+- The page renders through Chromium's fallback, not Mesa llvmpipe: with `--use-gl=angle --use-angle=gl` the GPU process dies three times with signal 11 at startup and the browser continues without it ([LAP-155](../TODO.md)). It does so with and without `LD_LIBRARY_PATH`.
 - Tinyland lacks `wp_viewporter`, `zcr_alpha_compositing_v1`, `overlay_prioritizer`, `wp_content_type_v1`, `wp_color_management_surface_v1` and `text-input-v3`.
 - Audio is one virtio-snd playback stream to QEMU's WAV backend; capture, mixing and hotplug are untested.
 - Clipboard, file upload/download, extension loading, TLS, media codecs and the full Helium UI acceptance matrix remain unverified here.

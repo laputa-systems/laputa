@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 155
+Next: 156
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -112,6 +112,15 @@ and its remaining limits.
 - **Recommendation:** Run one test in the guest with the pinned XSH and compare the server's and client's TLS alerts with a passing host run of the same binary. Check the guest clock and trust store before changing TLS code, and file an XSH ticket if the binary is at fault.
 - **Fix with:** root-cause
 - **Effort:** S
+
+### LAP-155 · P2 · Helium's GPU process crashes on llvmpipe in the browser guest
+
+- **Area:** Browser
+- **Where:** `profiles/qemu-tinyland-browser/usr/lib/laputa/tinyland-browser-client.xsh` (`--use-gl=angle --use-angle=gl`, `GALLIUM_DRIVER=llvmpipe`); the bundled Mesa in `packages/helium`
+- **Problem:** At startup the GPU process exits three times with `exit_code=11`, and Chromium then continues on its fallback. The proof passes because the page still renders, so GL in the guest is unproven. It happened in both runs of the `helium-0.20.3.1-r10` package on 2026-12-23 whose browser log was read, one without and one with `LD_LIBRARY_PATH` set to the bundle, so the library search path is not the cause. The crash site is not known.
+- **Recommendation:** Get a backtrace from the GPU process (crashpad minidump or `--gpu-startup-dialog`), and fix it in chromium-build's Mesa or in the flags the guest passes. Then make the proof fail when the browser log reports a GPU process crash.
+- **Fix with:** root-cause
+- **Effort:** M
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
