@@ -114,14 +114,15 @@ export proc load_system_profile(name: Str, profiles_root: Path) [fs, error] -> R
 
 ## Copy the overlay in SOURCE to the new directory OUTPUT. A link inside the overlay stays a link, because its target may exist only in the image; a link to another profile's file becomes that file.
 export proc copy_overlay(source: Path, output: Path) [fs, error] -> Result[Unit, Error] {
-  let _ = fs.copy_tree(source, output, parents: true, overwrite: true)?
-  for entry in fs.walk(source, hidden: true)? {
+  let root = path.absolute(source)?.normalize()
+  let _ = fs.copy_tree(root, output, parents: true, overwrite: true)?
+  for entry in fs.walk(root, hidden: true)? {
     continue unless entry.kind == "symlink"
     let link = entry.path.readlink()?
     continue when f"{link}".starts_with("/")
     let target = fp"{entry.path.parent()}/{link}".normalize()
-    continue when f"{target}".starts_with(f"{source.normalize()}/")
-    let copy = fp"{output}/{entry.path.relative_to(source)}"
+    continue when f"{target}".starts_with(f"{root}/")
+    let copy = fp"{output}/{entry.path.relative_to(root)}"
     copy.unlink()
     let _ = fs.copy_file(target, copy)?
   }
