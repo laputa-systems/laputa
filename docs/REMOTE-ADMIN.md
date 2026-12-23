@@ -83,7 +83,7 @@ a trusted channel such as the console. The oneshot never replaces an existing ke
 
 ## Qualification
 
-The drills below run against `oxish-server --mode login` from the pinned `oxish` 0.2.0
+The drills below ran against `oxish-server --mode login` from the `oxish` 0.2.0
 package (ssh-build `release-ba4e5e2`, artifact `64565a0a`). On 2026-11-14, on Linux
 x86_64/KVM at Laputa `98e9f542` with the XSH seed built from `befe5ced1`, each passed:
 `remote_admin.py` (16 s), `ssh_network_recovery.py` (61 s), `g2_lifecycle.py` steps 1-6 (252 s),

@@ -1,6 +1,7 @@
-##! The OxiSH SSH server, session helper, interactive and file-transfer clients and key generator,
-##! installed from the checksum-pinned ssh-build release archive.
+##! The OxiSH SSH server, session helper and key generator, installed from the checksum-pinned
+##! ssh-build release archive. The `oxish-client` package installs the clients of the same release.
 ##! Laputa builds no SSH implementation; the archive is the only source.
+use packages.upstream_pins
 
 ## Package name.
 export const name = "oxish"
@@ -9,7 +10,7 @@ export const name = "oxish"
 export const package_kind = "payload"
 
 ## The `oxish` product version named by the release archive, `oxish-VERSION-<triple>.tar.xz`.
-export const ver = "0.2.0"
+export const ver = upstream_pins.oxish_version
 
 ## Package release revision.
 export const rel = "1"
@@ -26,30 +27,9 @@ export const runtime_only_deps = ["xinit", "xsh"]
 ## Preserve the released binaries without stripping; the archive provenance names their digests.
 export const nostrip = true
 
-const release_tag = "release-ba4e5e269b1737b32cf7cdaa08e739ec06712cf5"
-const release_sha256_x86_64 = "6d20f301b1957cbf612630627730e0b219fd8a63c9c91879368751a84ed4202c"
-const release_sha256_aarch64 = "0822b5ddaf85ff0347d53ab21ab7b306e512227ca88c85ef7bad41cce7a94857"
-
-## Upstream release archives and checksums. The archive has no top-level directory:
-## `bin/`, the licenses and `provenance.json`.
+## The release archive and the two service modules.
 export let upstream_sources = [
-  {
-    source: fp"https://github.com/laputa-systems/ssh-build/releases/download/{release_tag}/oxish-VERSION-ARCH-unknown-linux-musl.tar.xz => oxish",
-    kind: "auto",
-    architectures: [
-      "all",
-    ],
-    checksums: [
-      {
-        arch: "aarch64",
-        sha256: release_sha256_aarch64,
-      },
-      {
-        arch: "x86_64",
-        sha256: release_sha256_x86_64,
-      },
-    ],
-  },
+  upstream_pins.oxish_release_source,
   {
     source: p"service.xsh",
     kind: "auto",
@@ -81,15 +61,7 @@ export let upstream_sources = [
 ## Installed package file tree.
 export const filetree = [
   {
-    path: p"usr/bin/oxish",
-    kind: "binary",
-  },
-  {
     path: p"usr/bin/oxish-keygen",
-    kind: "binary",
-  },
-  {
-    path: p"usr/bin/oxish-scp",
     kind: "binary",
   },
   {
@@ -98,10 +70,6 @@ export const filetree = [
   },
   {
     path: p"usr/bin/oxish-session",
-    kind: "binary",
-  },
-  {
-    path: p"usr/bin/oxish-sftp",
     kind: "binary",
   },
   {
@@ -130,8 +98,7 @@ export const filetree = [
   },
 ]
 
-const executables = ["oxish", "oxish-keygen", "oxish-scp", "oxish-server", "oxish-session", "oxish-sftp"]
-const documents = ["LICENSE-APACHE", "LICENSE-MIT", "THIRD-PARTY.md", "provenance.json"]
+const executables = ["oxish-keygen", "oxish-server", "oxish-session"]
 
 ## Install an unpacked release archive (`release/bin/<executable>`, the licenses and
 ## `provenance.json`) and the two service modules from `files` under `dest`. A missing
@@ -147,7 +114,7 @@ export proc install_release(release: Path, files: Path, dest: Path) [fs, error] 
     fs.install(source, fp"{dest}/usr/bin/{tool}", 0o755, parents: true, overwrite: true)
   }
 
-  for document in documents {
+  for document in upstream_pins.oxish_release_documents {
     let source = fp"{release}/{document}"
 
     guard source.exists() else {

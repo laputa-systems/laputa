@@ -100,6 +100,6 @@ Component Cargo suites belong upstream; package and guest integration tests
 belong in this repository.
 
 The SSH server, session helper, client and key generator are built in
-`laputa-systems/ssh-build`; the `oxish` package only pins its release archive
-(`packages/oxish/PKGBUILD.xsh` holds the one release pin) and installs the xinit
-service modules. Do not add an SSH implementation here.
+`laputa-systems/ssh-build`. `packages/upstream_pins.xsh` holds the one release pin: the
+`oxish` package installs the server and its xinit service modules, and `oxish-client`
+installs the client as `/usr/bin/ssh`. Do not add an SSH implementation here.

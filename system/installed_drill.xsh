@@ -20,11 +20,12 @@ export proc new_drill(root: Path, name: Str, memory: Str, minutes: Int) [fs, err
   InstalledDrill(root:, work:, staging:, memory:, minutes:)
 }
 
-proc inputs_disk(drill: InstalledDrill) -> Result[Path, Error] {
-  let raw = fp"{drill.work}/inputs.ext4"
-  run mkfs.ext4 "-q" "-F" "-d" $drill.staging $raw f"{inputs_mib}M"
-  drill.staging.remove()
-  let disk = fp"{drill.work}/inputs.qcow2"
+## Turn the directory STAGING into a disk in WORK that a guest mounts read-only.
+export proc inputs_disk(work: Path, staging: Path) [fs, process, error] -> Result[Path, Error] {
+  let raw = fp"{work}/inputs.ext4"
+  run mkfs.ext4 "-q" "-F" "-d" $staging $raw f"{inputs_mib}M"
+  staging.remove()
+  let disk = fp"{work}/inputs.qcow2"
   installer_disk.installer_disk_qcow2_from_raw(raw, disk)
   raw.remove()
   disk
@@ -36,7 +37,7 @@ export proc run_drill(drill: InstalledDrill, installed: Path, prefix: Str) [fs, 
   let config = vm.qemu_config(vm.host_target()?)?
   let disk = fp"{drill.work}/disk.qcow2"
   installer_disk.installer_disk_qcow2_from_raw(path.absolute(installed)?, disk)
-  let inputs = inputs_disk(drill)?
+  let inputs = inputs_disk(drill.work, drill.staging)?
   let boot = installed_boot.start_boot(
     {
       config,

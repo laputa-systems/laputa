@@ -108,6 +108,7 @@ The `qemu-developer` profile boots a guest that clones XSH, builds it and runs `
 | Package | Pin |
 | --- | --- |
 | `git` 2.56.0 | `laputa-systems/git-build` `release-ce37e7876c0f365862c09b57805363e41acd6560`, sha256 per architecture in `packages/git/PKGBUILD.xsh` |
+| `oxish-client` 0.2.0 | `/usr/bin/ssh`, `oxish-scp` and `oxish-sftp` from the ssh-build release that `packages/upstream_pins.xsh` pins for it and the `oxish` server package |
 | `jaq` 3.2.0 | `laputa-systems/jaq` `release-477b0407d558e61531336f9ac5040d200cf5d728`, sha256 per architecture in `packages/jaq/PKGBUILD.xsh` |
 | `buildlib` 0.16.1 | the Buildlib release `ci/vm-module.lock` pins (`release-d144c814190ae21bed6c5e24176218b451284cbd`), `buildlib-xsh.zip` sha256 `f7286483d740b45df6cd99370032b2cd207298afa609d2aa82e87fa9817ac3a1` |
 | `epsh` 0.0.9 | built from source at `joshuarli/ish` `d01404dc9c889286e36f0de80e2b2df1d5ec7d96` (the merge of [ish#116](https://github.com/joshuarli/ish/pull/116), which sets `PWD` at startup and accepts `-l`; [ish#113](https://github.com/joshuarli/ish/pull/113) fixed traps, background lists, `printf`, word and parameter handling and process groups to match a POSIX `sh`; ish#112 made `cd` accept `--` and ish#111 added the `ulimit` semantics), the source archive and the `Cargo.lock` crate set pinned by sha256 in `packages/epsh/PKGBUILD.xsh`; crates resolve from the stuff mirror and the build uses `rust-nightly` because the crate needs unstable library features. Linked as `/usr/bin/sh` by the profile overlay. 21 s to build |
@@ -137,6 +138,18 @@ Qualified on 2026-12-21 on Linux x86_64 with KVM, XSH `50bcdcc51ee65cb8fbb4c5edc
   - two compression tests (`test_uu_sort_compress`, `test_uu_sort_compress_merge`) run `sort --compress-program gzip`; the `gzip` package above supplies it.
 
 - **Full suite, `--tests ALL --jobs 4`.** It does not pass and did not finish: after 350 seconds `xsht` aborted with `native test thread remains running after 6s of cancellation; process shutdown is required`. At least 264 tests had failed by then (the drill prints the first 400 non-passing lines), most of them for the same reason as the quick gate's. The failing groups are the `awk` matrix, the GNU-compat logs, `getent`, `ifup`/`ifdown`, and the `dev/`, `showcase/` and `bench/codemode` scripts, which need the POSIX `sh`, `gzip`, `perl`, `dnsmasq` and util-linux reference executables XSH's own test image supplies; many network and namespace tests skip. A green full suite needs the remaining oracles first; the quick gate is the meaningful acceptance bar until then.
+
+### Git over SSH
+
+An unprivileged user in the Developer guest clones a repository, pushes to it and clones it again. git runs
+`/usr/bin/ssh` without configuration, and `ssh` finds its key and `known_hosts` in `~/.ssh`. The server is the pinned
+release's `oxish-server`, which the drill starts in the guest on loopback. An unknown and a changed host key are refused.
+
+```sh
+xsh pm.xsh -- sources fetch oxish-client
+xsh laputa.xsh -- build qemu-developer --jobs 4
+xsh tests/integration/developer_ssh.xsh
+```
 
 ### Test-only oracle disk
 
