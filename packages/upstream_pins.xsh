@@ -31,7 +31,7 @@ export let linux_kernel_source = {
 }
 
 ## The shared compositor, daemon, and protocol workspace commit.
-export const tinyland_revision = "fb700dd8c7f90db98f0a0c6ce953fcf4f1397d98"
+export const tinyland_revision = "9a1028522350b9d32722ee60257f57f316ad306a"
 
 ## Checksum-pinned workspace and dependency sources shared by its packages.
 export let tinyland_workspace_sources = [
@@ -39,13 +39,13 @@ export let tinyland_workspace_sources = [
     source: fp"https://github.com/laputa-systems/tinyland/archive/{tinyland_revision}.tar.gz",
     kind: "auto",
     architectures: ["all"],
-    checksums: [{arch: "all", sha256: "c1b662d2ed1e1d386bb891dd42e0062b0f96a6f719949649c5495484f70bf531"}],
+    checksums: [{arch: "all", sha256: "c80c475a9de46aa310de4933890a1cc2adcf2bb2a8f00f42744a6aa85a41c1b9"}],
   },
   {
     source: fp"https://raw.githubusercontent.com/laputa-systems/tinyland/{tinyland_revision}/Cargo.lock => vendor",
     kind: "cargo-vendor",
     architectures: ["all"],
-    checksums: [{arch: "all", sha256: "fd421c6195f99825c4fd54d393e93f690e04b318fcb61a48352ba1e24641a6ff"}],
+    checksums: [{arch: "all", sha256: "93aab4e3c34a76b2ed3824fd6510bdcefe0e316904d70e77aae84f8e19ce7518"}],
   },
   {
     source: p"https://github.com/laputa-systems/kbvm/archive/c21a0508a6505639ec0d46e6f21a60de2d83e2e4.tar.gz => git-kbvm",
