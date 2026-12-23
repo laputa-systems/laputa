@@ -24,6 +24,7 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "font-ttc-noto-sans-cjk",
     "font-ttf-noto-color-emoji",
     "e2fsprogs",
+    "xfsprogs",
     "laputa-efi-stub",
   ],
   kernel_package: "linux",

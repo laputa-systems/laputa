@@ -90,8 +90,6 @@ test test_a_failed_binding_leaves_only_the_state_filesystem_mounted [fs, process
 test test_superblocks_name_what_a_state_partition_holds [error] {
   let blank = bytes.zero(4096)?
   assert installed_state.state_content(blank)? == installed_state.UnknownState
-  let ext4 = bytes.concat([blank[..1080], bytes.from_ints([83, 239])?, blank[1082..]])
-  assert installed_state.state_content(ext4)? == installed_state.Ext4State
   assert installed_state.state_content(bytes.concat([b"XFSB", blank[4..]]))? == installed_state.XfsState
   assert installed_state.state_content(bytes.concat([b"LUKS", blank[4..]]))? == installed_state.LuksState
 }

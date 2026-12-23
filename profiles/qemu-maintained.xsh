@@ -22,6 +22,7 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "rustic",
     "xinfra",
     "e2fsprogs",
+    "xfsprogs",
     "laputa-efi-stub",
   ],
   kernel_package: "linux",

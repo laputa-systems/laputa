@@ -11,6 +11,7 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "laputa-pm",
     "xinit",
     "e2fsprogs",
+    "xfsprogs",
     "laputa-efi-stub",
     "laputa-net",
     "build-essential-native",
