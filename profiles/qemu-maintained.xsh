@@ -51,5 +51,6 @@ export let profile: types.SystemProfile = types.SystemProfile(
     input_mode: .ProofPlain,
   },
   qemu_gpu: .Virtio2d,
+  qemu_audio: .NoAudio,
   development: false,
 )
