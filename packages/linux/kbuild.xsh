@@ -646,6 +646,20 @@ export proc generate_arm64_kernel_hwcaps(root: Path) [fs, error] {
   )
 }
 
+## Writes drivers/scsi/scsi_devinfo_tbl.c from scsi_devinfo.h, as the sed rule in drivers/scsi/Makefile does.
+export proc generate_scsi_devinfo_table(root: Path) [fs, error] {
+  let flag_re = rx"define *BLIST_([A-Z0-9_]*)"
+  let flags: List[Str] = collect {
+    for line in fp"{root}/include/scsi/scsi_devinfo.h".lines()? {
+      if let [_, name, ..] = flag_re.captures(line) {
+        yield f"BLIST_FLAG_NAME({name}),\n"
+      }
+    }
+  }
+
+  write_text_if_changed(fp"{root}/drivers/scsi/scsi_devinfo_tbl.c", flags.join(""))
+}
+
 ## Exported declaration `generate_arm64_cpucap_defs`.
 export proc generate_arm64_cpucap_defs(root: Path) [fs, error] {
   var lines = [
@@ -770,6 +784,10 @@ pure make_fields(raw: Str) -> List[Str] {
     yield raw.byte_slice(start) when start >= 0
   }
   fields
+}
+
+pure compile_flag_words(raw: Str) -> List[Str] {
+  [word.replace("'", with: "") for word in make_fields(raw)]
 }
 
 pure make_patsubst_word(pattern: Str, replacement: Str, word: Str) -> Str {
@@ -1266,9 +1284,9 @@ proc kbuild_compile_flags_for_dir(root: Path, dir: Path, config: Kconfig, srcarc
 
         continue when assign.op == "?=" and key in flags
         if assign.op == "+=" {
-          flags[key] = current.extend(make_fields(rhs))
+          flags[key] = current.extend(compile_flag_words(rhs))
         } else {
-          flags[key] = make_fields(rhs)
+          flags[key] = compile_flag_words(rhs)
         }
         vars[expanded_lhs] = assigned_make_value(vars.get(expanded_lhs) ?? "", expanded_lhs in vars, assign.op, rhs)
 
@@ -1283,7 +1301,7 @@ proc kbuild_compile_flags_for_dir(root: Path, dir: Path, config: Kconfig, srcarc
     }
   }
 
-  let subdir_flags = make_fields(vars.get("subdir-ccflags-y") ?? "").extend(make_fields(vars.get("ccflags-y") ?? ""))
+  let subdir_flags = compile_flag_words(vars.get("subdir-ccflags-y") ?? "").extend(compile_flag_words(vars.get("ccflags-y") ?? ""))
   if ! subdir_flags.is_empty() {
     flags["*"] = subdir_flags
   }
@@ -1320,7 +1338,7 @@ proc kbuild_compile_flags_for_dirs(
 }
 
 pure compile_flags_cache_format() -> Str {
-  "linux-kbuild-compile-flags-v6"
+  "linux-kbuild-compile-flags-v7"
 }
 
 pure compile_flags_cache_entries(flags: Map[Map[List[Str]]]) -> List[CompileFlagsEntry] {

@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Mount USB drive
+Exec=/usr/bin/drives --wait mount
+Terminal=true

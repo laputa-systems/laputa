@@ -1,0 +1,36 @@
+#!/bin/xsh
+##! List, mount and eject USB drives. A drive is mounted only when someone asks for it.
+const ROOT_STEP = "/usr/lib/laputa/drives-root.xsh"
+const USAGE = """Usage: drives [--wait] [list]
+       drives [--wait] mount [NAME]
+       drives [--wait] eject [NAME]
+
+list shows the USB drives, mount puts one below /run/media, and eject writes
+everything to it and detaches it. Without a NAME, mount and eject take every USB
+drive. --wait keeps the terminal open until Enter is pressed.
+
+Examples:
+  drives
+  drives mount sdb1
+  drives eject"""
+
+proc main(...argv: List[Str]) [process, io, error] {
+  if "-h" in argv or "--help" in argv {
+    print $USAGE
+    return
+  }
+  let pause = "--wait" in argv
+  let words = [word for word in argv if word != "--wait"]
+  let request = if words.is_empty() { ["list"] } else { words }
+  guard request.len() <= 2 and request[0] in ["list", "mount", "eject"] and [word for word in request if " " in word or word == ""].is_empty() else {
+    eprint $USAGE
+    exit 2
+  }
+  let status = process.run(process.command_argv(p"/usr/bin/doas", ["doas", "-n", ROOT_STEP], stdin: bytes.from_text(request.join(" "))))?
+  if pause {
+    print "Press Enter to close."
+    io.flush_stdout()
+    let _ = io.stdin_line()
+  }
+  exit status.shell_code()?
+}
