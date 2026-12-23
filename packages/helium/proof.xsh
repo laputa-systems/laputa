@@ -37,9 +37,10 @@ proc main(root = p"/rootfs") [fs, process, env, error] {
   proof.ensure(script.starts_with("#!/bin/xsh\n"), "proof-helium", "launcher is not an XSH script")
   proof.ensure("/usr/lib/helium" in script and "LD_LIBRARY_PATH" in script and "FONTCONFIG_FILE" in script, "proof-helium", "launcher does not select the bundle environment")
 
-  let loader_path = fp"{root}/etc/ld-musl-x86_64.path"
-  proof.ensure(loader_path.exists()?, "proof-helium", "missing musl loader path entry")
-  proof.ensure("/usr/lib/helium/lib" in loader_path.read_text()?, "proof-helium", "loader path does not name the bundled library directory")
+  let manifest_files: List[Str] = json.read(fp"{root}/var/lib/xsh-pm/packages/helium/manifest.json")?.require()?
+  for file in manifest_files {
+    proof.ensure(! file.starts_with("etc/"), "proof-helium", f"package installs etc file {file}")
+  }
 
   if pm_util.build_arch()? != pm_util.target_arch()? {
     print f"helium ok: cross-built {pm_util.target_arch()?}"

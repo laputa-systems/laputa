@@ -24,10 +24,10 @@ Laputa's `/bin/sh` is not a POSIX shell.
 `helium` and its bundled closure have no `RPATH` or `RUNPATH`. `readelf -d`
 shows one external loader dependency, `libc.musl-x86_64.so.1`; every other
 `DT_NEEDED` name resolves inside `/usr/lib/helium/lib`. The package therefore
-declares `deps = ["musl"]`, installs `/etc/ld-musl-x86_64.path` with the bundle
-directory, and the launcher prepends the bundle to `LD_LIBRARY_PATH`. The
-package's runtime-only dependencies are `xsh` (the launcher) and `alsa-lib`
-(`/usr/share/alsa/alsa.conf`, which the bundled `libasound.so.2` opens).
+declares `deps = ["musl"]`, installs nothing under `/etc`, and the launcher
+prepends the bundle to `LD_LIBRARY_PATH`. The package's runtime-only
+dependencies are `xsh` (the launcher) and `alsa-lib` (`/usr/share/alsa/alsa.conf`,
+which the bundled `libasound.so.2` opens).
 
 The bundle ships its own `libdbus-1`, `libX11`, `libudev`, `libLLVM`, Mesa
 `libEGL`/`libgallium` and SwiftShader libraries. Those are archive files, not
@@ -114,71 +114,10 @@ LAPUTA_BROWSER_COMPOSITOR_ALIVE
 LAPUTA_TINYLAND_BROWSER_PROOF_OK
 ```
 
-## Measurements
-
-Measured on Linux x86_64/KVM on threadripper at this revision:
-
-| Item | Command | Value |
-|---|---|---|
-| bundle disk image | `stat -c %s target/laputa/qemu-tinyland-browser/current/disk.img` | 1,859,125,248 bytes |
-| guest root used bytes | `LAPUTA_BROWSER_DISK` in `console.log` | 1,406,398,464 of 1,783,398,400 bytes |
-| installed `helium` binary | `LAPUTA_BROWSER_DISK` in `console.log` | 466,369,200 bytes |
-| extracted package tree | `du -sb .work/tmp/helium-extracted-0.20.3.1-r6/helium-0.20.3.1-r6-linux-x86_64-musl` | 947,813,181 bytes |
-| compressed package payload | `du -sb .out/artifacts/x86_64/v2/sha256/5d1611d0…/payload.tar.gz` | 328,223,579 bytes |
-| browser RSS with fixture open | `LAPUTA_BROWSER_PROCESS` markers | main 255,716 kB; three renderers 150,876 / 137,364 / 79,668 kB; 14 processes 1,239,876 kB summed RSS |
-| idle Tinyland / Ghostty RSS after close | `LAPUTA_BROWSER_RSS` marker | 11,300 kB / 70,720 kB |
-| guest memory after close | `LAPUTA_BROWSER_MEM` markers | MemTotal 4,031,964 kB, MemAvailable 3,864,140 kB |
-| boot to first userspace | `LAPUTA_TINYLAND_T first-userspace` | 15.42 s uptime |
-| Tinyland session ready | `LAPUTA_TINYLAND_T session-ready` | 17.54 s uptime, 9.17 s after start |
-| browser fixture ready | `LAPUTA_TINYLAND_T profile-ready` | 19.56 s uptime, 11.04 s after start |
-| audio WAV recording | `stat -c %s target/laputa/qemu-tinyland-browser/audio.wav` | 1,173,704 bytes, 176,398 nonzero 16-bit samples, peak 8000 |
-
-The full proof command exited 0 in about 34 s of QEMU wall time including
-the 15.42 s kernel/initramfs-to-userspace startup on the 4 GiB guest.
-
-## Runtime observations
-
-The guest proof logs filtered browser runtime diagnostics as
-`LAPUTA_BROWSER_RUNTIME` and the ALSA device state as
-`LAPUTA_BROWSER_ASOUND`. The observations below are recorded from that log.
-
-### What the browser asked for and did not get
-
-The passing run's `LAPUTA_BROWSER_RUNTIME` lines and the source/ELF audit show:
-
-- **D-Bus and portals:** no D-Bus connection or portal request was observed.
-  The `use_dbus=false` build links `libdbus-1.so.3` only as part of the bundled
-  `libatspi`/`libatk-bridge` closure; there is no system or session bus, no
-  `xdg-desktop-portal`, no notifications and no logind. GLib-GIO logs its
-  missing GSettings schema source (`g_settings_schema_source_lookup`) without
-  affecting the page or audio.
-- **Wayland protocols Tinyland does not advertise:** Chromium logs missing
-  `wp_viewporter`, `zcr_alpha_compositing_v1`, `overlay_prioritizer`,
-  `wp_content_type_v1`, `wp_color_management_surface_v1` and `text-input-v3`.
-  It renders and accepts keyboard and pointer input over `wl_shm`/
-  `xdg-shell` without them.
-- **GPU paths:** no DRM primary-node access is granted to the session user
-  (`/dev/dri/card0` is denied by the Tinyland proof); the browser renders with
-  its bundled Mesa llvmpipe (`LIBGL_ALWAYS_SOFTWARE=1`, `GALLIUM_DRIVER=llvmpipe`)
-  and bundled `libEGL`/`libgallium` over Wayland. VA-API probe fails with
-  `vaInitialize failed: unknown libva error` because there is no hardware VA-API
-  device or driver; FFmpeg falls back to software. The bundle also carries
-  SwiftShader (`libvk_swiftshader.so`, `vk_swiftshader_icd.json`) but the proof
-  uses the Mesa software path.
-- **udev / DNS:** `/run/udev/control` is absent (bundled `libudev` is only used
-  for device enumeration fallbacks), and Chromium logs `Failed to read
-  DnsConfig` because there is no systemd-resolved or D-Bus DNS service; the
-  fixture is loopback-only and needs no DNS.
-
 ## Limits
 
 - The package is x86_64-only because the release has no aarch64 asset here.
-- The proof uses software rendering (Mesa llvmpipe); VA-API and real GPU paths
-  are not exercised in the VM. There is no hardware GPU, no portal, no system
-  or session bus, no PipeWire and no PulseAudio; the browser's non-D-Bus
-  fallbacks are used.
-- Audio is one playback stream to virtio-snd; capture, mixing and hotplug are
-  not part of this proof.
-- Clipboard, file upload/download, extension loading, TLS, media codecs and
-  the full Helium UI acceptance matrix remain covered by the browser project's
-  own contract and later desktop stages.
+- No D-Bus, portal, PipeWire, PulseAudio or hardware GPU; rendering is Mesa llvmpipe and VA-API is absent.
+- Tinyland lacks `wp_viewporter`, `zcr_alpha_compositing_v1`, `overlay_prioritizer`, `wp_content_type_v1`, `wp_color_management_surface_v1` and `text-input-v3`.
+- Audio is one virtio-snd playback stream to QEMU's WAV backend; capture, mixing and hotplug are untested.
+- Clipboard, file upload/download, extension loading, TLS, media codecs and the full Helium UI acceptance matrix remain unverified here.

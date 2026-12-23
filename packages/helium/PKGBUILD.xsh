@@ -22,8 +22,7 @@ export const architectures = ["x86_64"]
 ## DT_NEEDED entry is provided under /usr/lib/helium/lib.
 export const deps = ["musl"]
 
-## The launcher is XSH, ALSA reads its configuration tree, and the package
-## installs the loader path that resolves the bundled libraries.
+## The launcher is XSH and ALSA reads its configuration tree.
 export const runtime_only_deps = ["xsh", "alsa-lib"]
 
 ## Package recipe export.
@@ -84,7 +83,6 @@ libVkICD_mock_icd.so libVkLayer_khronos_validation.so libvk_swiftshader.so libvu
 
 ## Installed package file tree.
 export let filetree = [
-  {path: p"etc/ld-musl-x86_64.path", kind: "file"},
   {path: p"usr/bin/helium", kind: "file"},
   @[{path: fp"usr/lib/helium/{library}", kind: "binary"} for library in elf_paths],
   {path: p"usr/lib/helium", kind: "tree"},
@@ -155,11 +153,6 @@ export proc build(dest: Path) [fs, error] {
   }
 
   fp"{dest}/usr/bin".mkdir()
-  fp"{dest}/etc".mkdir()
   fp"{root}/fontconfig/helium.conf".write(fontconfig, mode: 0o644)
   fp"{dest}/usr/bin/helium".write(launcher, mode: 0o755)
-  fp"{dest}/etc/ld-musl-x86_64.path".write(
-    "/lib:/usr/local/lib:/usr/lib:/usr/lib/helium/lib\n",
-    mode: 0o644,
-  )
 }
