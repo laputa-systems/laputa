@@ -8,11 +8,14 @@ and boots under the existing QEMU profile harness.
 ## Pinned release
 
 `packages/helium/PKGBUILD.xsh` pins the owned
-[`helium-0.20.3.1-r6`](https://github.com/laputa-systems/chromium-build/releases/tag/helium-0.20.3.1-r6)
+[`helium-0.20.3.1-r10`](https://github.com/laputa-systems/chromium-build/releases/tag/helium-0.20.3.1-r10)
 archive:
 
-- asset: `helium-0.20.3.1-r6-linux-x86_64-musl.tar.xz` (228,117,284 bytes)
-- SHA-256: `61788ea583735fca773aae2b4cce76033bbfb8af7ffb1a238cfd648898f8d462`
+- asset: `helium-0.20.3.1-r10-linux-x86_64-musl.tar.xz` (228,154,980 bytes)
+- SHA-256: `897e59fa7889627983dca8aeaada01352e211852d020961ef3aded8e833effe1`
+
+It is a prerelease: the `r6` browser repacked with a library search path in its
+ELF files. The browser was not rebuilt and has none of the `r7` to `r9` changes.
 
 The archive extracts to a relocatable bundle under `/usr/lib/helium`. Its
 manifest records Helium 0.20.3.1 (Chromium 156.0.8078.79), 495 files and 121
@@ -21,11 +24,14 @@ archive's `chrome_sandbox` setuid-root mode `4755`, and adds an XSH launcher at
 `/usr/bin/helium`; the archive's `/bin/sh` `helium-wrapper` is not used because
 Laputa's `/bin/sh` is not a POSIX shell.
 
-`helium` and its bundled closure have no `RPATH` or `RUNPATH`. `readelf -d`
-shows one external loader dependency, `libc.musl-x86_64.so.1`; every other
-`DT_NEEDED` name resolves inside `/usr/lib/helium/lib`. The package therefore
-declares `deps = ["musl"]`, installs nothing under `/etc`, and the launcher
-prepends the bundle to `LD_LIBRARY_PATH`. The package's runtime-only
+Libraries resolve through each ELF file's `RUNPATH`, which is relative to the
+file: `$ORIGIN/lib` for the programs and `$ORIGIN` for the files in `lib`. The six
+top-level libraries (ANGLE, Vulkan and SwiftShader) need only musl and have none.
+musl searches the program's `RUNPATH` for `dlopen` too, so the launcher sets no
+`LD_LIBRARY_PATH`. The only dependency outside the bundle is
+`libc.musl-x86_64.so.1`; the package proof checks every `DT_NEEDED` name of all 130
+ELF files. The package therefore declares `deps = ["musl"]` and installs nothing
+under `/etc`. The package's runtime-only
 dependencies are `xsh` (the launcher) and `alsa-lib` (`/usr/share/alsa/alsa.conf`,
 which the bundled `libasound.so.2` opens).
 

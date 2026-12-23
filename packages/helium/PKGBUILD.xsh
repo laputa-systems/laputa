@@ -12,14 +12,15 @@ export const package_kind = "payload"
 ## Upstream Helium version.
 export const ver = "0.20.3.1"
 
-## Package revision matching the release tag helium-0.20.3.1-r6.
-export const rel = "6"
+## Package revision of the pinned release. Revision 10 is the revision 6 browser
+## repacked with a relative RUNPATH in its ELF files, not a newer build.
+export const rel = "10"
 
 ## The released archive exists for x86_64 musl only.
 export const architectures = ["x86_64"]
 
-## The executable and its bundled closure link only musl; every other
-## DT_NEEDED entry is provided under /usr/lib/helium/lib.
+## The bundle links only musl from outside; every other DT_NEEDED name resolves
+## in /usr/lib/helium/lib through each file's $ORIGIN-relative RUNPATH.
 export const deps = ["musl"]
 
 ## The launcher is XSH and ALSA reads its configuration tree.
@@ -32,12 +33,14 @@ export const mkdeps_host: List[Str] = []
 export const nostrip = true
 
 # The pinned release archive SHA-256.
-const archive_sha256 = "61788ea583735fca773aae2b4cce76033bbfb8af7ffb1a238cfd648898f8d462"
+const archive_sha256 = "897e59fa7889627983dca8aeaada01352e211852d020961ef3aded8e833effe1"
+
+let release = f"helium-{ver}-r{rel}"
 
 ## Package recipe export.
-export const upstream_sources = [
+export let upstream_sources = [
   {
-    source: p"https://github.com/laputa-systems/chromium-build/releases/download/helium-0.20.3.1-r6/helium-0.20.3.1-r6-linux-x86_64-musl.tar.xz => helium",
+    source: fp"https://github.com/laputa-systems/chromium-build/releases/download/{release}/{release}-linux-x86_64-musl.tar.xz => helium",
     kind: "auto",
     architectures: [
       "x86_64",
@@ -51,6 +54,8 @@ export const upstream_sources = [
   },
 ]
 
+# PM reads filetree when it loads the recipe, before the archive is fetched, and
+# rejects an ELF output that is not declared as binary, so this list is static.
 let elf_paths = """
 chrome_sandbox helium helium_crashpad_handler lib/libEGL.so.1 lib/libGLESv2.so.2
 lib/libLLVM.so.22.1 lib/libSPIRV-Tools.so lib/libSvtAv1Enc.so.4 lib/libX11-xcb.so.1 lib/libX11.so.6
@@ -90,18 +95,11 @@ export let filetree = [
 
 const launcher = """#!/bin/xsh
 let root = "/usr/lib/helium"
-let inherited = e"LD_LIBRARY_PATH" ?? ""
-let library_path = if inherited == "" {
-  f"{root}/lib"
-} else {
-  f"{root}/lib:{inherited}"
-}
 unix.exec(
   process.command_argv(
     f"{root}/helium",
     ["helium", @args],
     env: {
-      LD_LIBRARY_PATH: library_path,
       FONTCONFIG_FILE: f"{root}/fontconfig/helium.conf",
       FONTCONFIG_PATH: f"{root}/fontconfig",
     },
