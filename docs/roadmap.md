@@ -275,15 +275,16 @@ Stages run in parallel where their files are separate.
 desktop mode, Ghostty, Helium, the Developer closure and usr, and keeps its state
 across upgrades. Build it in this order:
 
-1. A `qemu-workstation` profile composes the Developer closure, the desktop and
-   the browser, with Tinyland repinned to the revision that has desktop mode. It is
-   installed, upgraded and rolled back like the Developer system. Later stages add
-   to this profile instead of starting another.
+1. **Done 2026-12-23.** The [`qemu-workstation` profile](TINYLAND.md#workstation-desktop)
+   composes the Developer closure, the desktop and the browser, and starts Tinyland
+   in desktop mode. Installed on a disk, it keeps the user's files, a compiled
+   program, the browser's stored data and the volume across an upgrade and a rollback. Later
+   stages add to this profile instead of starting another.
 2. Presentation is measured in that system before W6 adds a bar, animations or
    other decoration: input-to-frame latency, frame times and compositor CPU while
    typing, scrolling and moving windows. The same slice qualifies Venus without
    `MESA_VK_WSI_DEBUG=sw` on a host with `/dev/dri`, and settles
-   [LAP-155](../TODO.md#lap-155--p2--heliums-gpu-process-crashes-on-llvmpipe-in-the-browser-guest).
+   [LAP-155](../TODO.md#lap-155--p3--the-helium-bundle-has-no-gbm-backend-so-a-real-gpu-gets-no-mesa-buffers).
 3. State moves to XFS with reflinks and W8 provisions the system, as one slice.
 
 **Helium is the interim browser.** Its library closure is a poor base for a daily

@@ -119,6 +119,78 @@ avoids are in [QEMU](QEMU.md#venus-profile-experimental). The base
 `package_key_x86_64` matched `xsh seed/images.xsh -- key --arch x86_64`;
 the lock itself was not repinned.
 
+## Workstation desktop
+
+`qemu-workstation` is the system the [Workstation campaign](roadmap.md#campaign-laputa-workstation)
+builds on. `profiles/qemu-workstation.xsh` composes the browser profile and
+`qemu-developer`, and lists no package itself. Its overlay shares the kiosk's
+services and boot hooks by link, and starts Tinyland with
+`--desktop /etc/tinyland/desktop.conf`: windows tile, workspaces are numbered, and
+programs drive the compositor through its
+[control socket](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md).
+
+- **The browser is one package root and one command.** Only
+  `usr/lib/laputa/browser.xsh` in the overlay names it. The key binding and the
+  proof start that command.
+- **The desktop user is `laputa`** (uid 1000) from the overlay. A boot hook gives it
+  its home directory, because image files belong to root.
+- **Closing the last window leaves an empty desktop.** The session ends only with the
+  `exit` action or the compositor.
+
+The proof drives the session that every boot starts, over the control socket:
+
+```sh
+$XSH_HOST laputa.xsh -- test qemu-workstation
+```
+
+- A terminal and the browser open as windows and tile without overlapping. The host
+  captures one frame and requires the page's colours and the terminal's marker side
+  by side.
+- Monocle, tile, `workspace` and `move-to-workspace` change the reported state as
+  Tinyland documents.
+- In the terminal, the unprivileged user compiles a Rust program with the installed
+  `rustc`. The program then reads the line QEMU types.
+- The page plays a tone that the host finds in QEMU's audio recording.
+- Closing the browser ends its processes and leaves the terminal, the compositor's
+  process and the session running.
+
+### Keep the desktop's state across an upgrade
+
+The drill runs on a disk the installer wrote. `DIR` is a published
+`qemu-workstation` bundle with another kernel release, and the state partition must
+have room for its images:
+
+```sh
+LAPUTA_INSTALLER_GROWTH_MB=12288 make installer-qemu-test INSTALLER_PROFILE=qemu-workstation
+xsh tests/integration/workstation_guest.xsh -- \
+  target/laputa-installer-x86_64-qemu/laputa-target.img DIR
+```
+
+The first boot leaves a file and a compiled program in the home directory and a value
+in the browser's local storage, then changes the [shared volume](AUDIO.md#volume) right
+before it stops. Six more boots each find all four: reboot, activate the second
+generation, confirm it, roll back, confirm the first one, and one more that must still
+run the first one.
+
+### Workstation results, 2026-12-23
+
+The proof and the drill pass on x86_64 under KVM. In the drill, every boot found the
+state partition cleanly unmounted.
+
+| Profile | Packages | Used in the root filesystem | Image |
+| --- | ---: | ---: | ---: |
+| `qemu-tinyland-browser` | 38 | 1.44 GB | 1.87 GB |
+| `qemu-developer` | 27 | 1.67 GB | 2.12 GB |
+| `qemu-workstation` | 56 | 2.91 GB | 3.63 GB |
+
+With one terminal open, the idle desktop uses 202 MB of a 4 GiB guest: `MemTotal` minus
+`MemAvailable` is 196,944 KiB. Tinyland's resident set is 11,428 KiB and Ghostty's is
+63,032 KiB.
+
+Not shown: aarch64, a physical GPU, sound card or touchpad, and pressing the desktop's
+own key bindings. The guest has no touchpad, and the proof sends actions through the
+control socket.
+
 ## Ghostty stack decisions
 
 - Tinyland's keyboard engine is KBVM. Its native Rust seat client replaces
