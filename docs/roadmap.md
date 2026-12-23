@@ -333,6 +333,21 @@ What only the laptop can show stays open: touchpad feel, the real GPU, Wi-Fi
 firmware, battery life, suspend, and heat. After that comes daily use, for 30
 days in a row.
 
+### Execution closure
+
+Run only what the Workstation needs, and remove the rest on evidence.
+`make census-workstation` ([execution census](EXECUTION-CENSUS.md)) records what
+the system executes and keeps resident, and fails on a program that
+`qualification/execution-census/programs.json` does not list. It is not part of
+the install gate and does not delay it.
+
+Measured 2026-12-23 on a settled idle desktop with one terminal: 13 processes,
+25 threads and about 143 MB PSS, without the kernel. Ghostty holds 63 MB of it.
+
+Next: cover the browser and USB sound, then usr's setup and a system upgrade.
+Rows marked `removal-candidate` are the queue. Each removal needs the owner's
+approval and a census before and after.
+
 ### Workstation needs
 
 The reference laptop is not chosen. W10 needs its model for drivers and
