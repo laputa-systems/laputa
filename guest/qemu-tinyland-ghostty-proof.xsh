@@ -62,6 +62,16 @@ proc guest_wait_for(path_value: Path, phase: Str, seconds: Int) {
   }
 }
 
+proc guest_require_input_node(device: Path) {
+  guest_wait_for(device, "input-devices", 20)
+  let input_gid = group.lookup("input")?.gid
+  let node = device.metadata()?
+  guest_console(f"LAPUTA_TINYLAND_NODE {device} mode={node.mode % 4096} gid={node.gid}")
+  if node.gid != input_gid {
+    guest_fail("input-devices", f"{device} has gid {node.gid}, expected input ({input_gid})")
+  }
+}
+
 proc guest_wait_for_removed(path_value: Path, phase: Str, seconds: Int) {
   var elapsed = 0
   while path_value.exists() {
@@ -265,7 +275,7 @@ proc main() [fs, process, time, error] {
   guest_wait_for(p"/dev/dri/card0", "drm-device", 20)
 
   for device in [p"/dev/input/event0", p"/dev/input/event1"] {
-    guest_wait_for(device, "input-devices", 20)
+    guest_require_input_node(device)
   }
 
   # Device nodes are owned by mdev rules (see baselayout mdev.conf); log the

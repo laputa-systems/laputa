@@ -77,24 +77,6 @@ and its remaining limits.
 - **Effort:** M
 - **Design:** [Draft RFC](docs/rfc/LAP-112-signing-migration.md)
 
-### LAP-156 · P2 · A hung or panicked kernel waits for a manual reset
-
-- **Area:** Installer · generation upgrades
-- **Where:** `packages/linux` kernel configuration (`CONFIG_PANIC_TIMEOUT=0`, no `CONFIG_WATCHDOG`); `system/installed_loader.xsh` (`loader_cmdline`); `packages/laputa-efi-stub/files/stub.c`
-- **Problem:** The firmware starts an unconfirmed generation once, so any reset returns to the confirmed one. Nothing causes that reset: a panicked kernel stops, and a hung one stays hung. A machine without someone at its power button stays down.
-- **Recommendation:** Give a candidate's loader `panic=30` on its command line, so a panic reboots. For hangs, compare a hardware watchdog that the stub arms through the UEFI `SetWatchdogTimer` service, which stops at `ExitBootServices`, with a kernel watchdog driver that starts at probe and that userspace takes over. Prove both in `make installer-generation-test` without killing QEMU after the panic.
-- **Fix with:** architect
-- **Effort:** M
-
-### LAP-153 · P2 · An installed system's state partition is not unmounted at shutdown
-
-- **Area:** Installer
-- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.shutdown`; `system/installed_state.xsh` (`mount_installed_state`); `xinit/xinit.xsh` shutdown
-- **Problem:** After a reboot through PID 1, the next boot's `e2fsck -p` prints `LAPUTA_STATE: recovering journal` in `make installer-qemu-test` with `qemu-maintained` (`installed-state/second/console.log`). The filesystem was still mounted when the machine restarted. `rc.shutdown` keeps the results of `umount_all` and the root remount without reporting them. The journal recovers and no data was lost in the proofs, but every clean shutdown looks like a power cut, so a real one can't be told apart. The cause is not established; processes that hold files under the bound `/etc`, `/home` and `/var` are one candidate.
-- **Recommendation:** Print the failed unmounts, find what holds them, and release it before `umount_all`, or remount state read-only when it can't be unmounted. Require a clean superblock without recovery on the second boot of the maintained installer proof.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### LAP-142 · P2 · trust_update_killed_mid_transaction_recovers_cleanly fails intermittently
 
 - **Area:** Tests · PM trust
@@ -113,15 +95,23 @@ and its remaining limits.
 - **Fix with:** root-cause
 - **Effort:** S
 
-### LAP-155 · P3 · The Helium bundle has no GBM backend, so a real GPU gets no Mesa buffers
+### LAP-153 · P2 · An installed system's state partition is not unmounted at shutdown
 
-- **Area:** Browser
-- **Where:** `packages/helium/PKGBUILD.xsh` (`GBM_BACKENDS_PATH`); chromium-build `scripts/stage-runtime.py`, branch `fix/bundle-gbm-backend`
-- **Problem:** The GPU process used to die three times with SIGSEGV: the bundled Mesa 26.1.6 loaded `dri_gbm.so` from Laputa's Mesa 26.2.4. The launcher now points `libgbm` at `/usr/lib/helium/lib/gbm`, which `helium-0.20.3.1-r10` doesn't contain. In the guest the GPU process stays up and WebGL, with the blocklist ignored, reports llvmpipe. On a real GPU the browser would have no matching backend for hardware buffers.
-- **Ruled out:** the seccomp sandbox (no `seccomp-bpf failure` line, and the fault is a null call in `libEGL.so.1+0x196bf`), thread stacks, `LD_LIBRARY_PATH`, and the guest's flags.
-- **Recommendation:** Release a bundle built or repacked by that chromium-build branch and re-pin; add `lib/gbm/dri_gbm.so` to the recipe's ELF list. A local repack passes this guest proof with the profile's flags. With `--ignore-gpu-blocklist` it fails here, because that Mesa has no virtio_gpu driver and its fallback may not create dumb buffers on `/dev/dri`; check GPU raster on real hardware.
-- **Fix with:** none
+- **Area:** Installer
+- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.shutdown`; `system/installed_state.xsh` (`mount_installed_state`); `xinit/xinit.xsh` shutdown
+- **Problem:** After a reboot through PID 1, the next boot's `e2fsck -p` prints `LAPUTA_STATE: recovering journal` in `make installer-qemu-test` with `qemu-maintained` (`installed-state/second/console.log`). The filesystem was still mounted when the machine restarted. `rc.shutdown` keeps the results of `umount_all` and the root remount without reporting them. The journal recovers and no data was lost in the proofs, but every clean shutdown looks like a power cut, so a real one can't be told apart. The cause is not established; processes that hold files under the bound `/etc`, `/home` and `/var` are one candidate.
+- **Recommendation:** Print the failed unmounts, find what holds them, and release it before `umount_all`, or remount state read-only when it can't be unmounted. Require a clean superblock without recovery on the second boot of the maintained installer proof.
+- **Fix with:** root-cause
 - **Effort:** S
+
+### LAP-156 · P2 · A hung or panicked kernel waits for a manual reset
+
+- **Area:** Installer · generation upgrades
+- **Where:** `packages/linux` kernel configuration (`CONFIG_PANIC_TIMEOUT=0`, no `CONFIG_WATCHDOG`); `system/installed_loader.xsh` (`loader_cmdline`); `packages/laputa-efi-stub/files/stub.c`
+- **Problem:** The firmware starts an unconfirmed generation once, so any reset returns to the confirmed one. Nothing causes that reset: a panicked kernel stops, and a hung one stays hung. A machine without someone at its power button stays down.
+- **Recommendation:** Give a candidate's loader `panic=30` on its command line, so a panic reboots. For hangs, compare a hardware watchdog that the stub arms through the UEFI `SetWatchdogTimer` service, which stops at `ExitBootServices`, with a kernel watchdog driver that starts at probe and that userspace takes over. Prove both in `make installer-generation-test` without killing QEMU after the panic.
+- **Fix with:** architect
+- **Effort:** M
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
@@ -267,15 +257,6 @@ and its remaining limits.
 - **Fix with:** reference-parity
 - **Effort:** M
 
-### LAP-122 · P3 · The mdev.conf input rules never match
-
-- **Area:** Devices
-- **Where:** `packages/baselayout/files/rootfs/etc/mdev.conf` and both `profiles/qemu-tinyland-*/etc/mdev.conf`.
-- **Problem:** The `(event[0-9]+)`, `(mouse[0-9]+)` and `mice` rules under `SUBSYSTEM=input` do not match device names such as `input/event0`, so input nodes stay `root:root` instead of `root:input` and membership of `input` grants nothing. The kiosk session still works because seatd opens input devices as root. Measured on 2026-12-14 with Linux 7.2.15, after coldplug and after a hot add, with `mdevd-rs` `b6e25475e2c4` linked both dynamically and statically. Rewriting the event rule as `input/event[0-9]+` gave the nodes gid 25.
-- **Recommendation:** Give the three rules `input/` paths, as the `dri/` rules have, and assert the node group in the Ghostty guest proof.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-126 · P3 · Installer QA covers only the happy path
 
 - **Area:** Installer
@@ -345,6 +326,15 @@ and its remaining limits.
 - **Where:** packages/musl/PKGBUILD.xsh:33
 - **Problem:** On 2026-12-22 `musl.libc.org` was unreachable, so an aarch64 seed build on a host without a cached source failed. Buildlib consumers already fetch the same musl 1.2.6 archive (same sha256) from `https://distfiles.alpinelinux.org/distfiles/v3.24/`.
 - **Recommendation:** Switch the source URL with the next musl version or patch change. The URL enters the package fingerprint (pm/fingerprint.xsh:195), so changing it alone rebuilds every package.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-155 · P3 · The Helium bundle has no GBM backend, so a real GPU gets no Mesa buffers
+
+- **Area:** Browser
+- **Where:** `packages/helium/PKGBUILD.xsh` (`GBM_BACKENDS_PATH`); chromium-build `scripts/stage-runtime.py`, branch `fix/bundle-gbm-backend`
+- **Problem:** The GPU process used to die three times with SIGSEGV: the bundled Mesa 26.1.6 loaded `dri_gbm.so` from Laputa's Mesa 26.2.4. The launcher now points `libgbm` at `/usr/lib/helium/lib/gbm`, which `helium-0.20.3.1-r10` doesn't contain. In the guest the GPU process stays up and WebGL, with the blocklist ignored, reports llvmpipe. On a real GPU the browser would have no matching backend for hardware buffers. Ruled out: the seccomp sandbox (no `seccomp-bpf failure` line, and the fault is a null call in `libEGL.so.1+0x196bf`), thread stacks, `LD_LIBRARY_PATH`, and the guest's flags.
+- **Recommendation:** Release a bundle built or repacked by that chromium-build branch and re-pin; add `lib/gbm/dri_gbm.so` to the recipe's ELF list. A local repack passes this guest proof with the profile's flags. With `--ignore-gpu-blocklist` it fails here, because that Mesa has no virtio_gpu driver and its fallback may not create dumb buffers on `/dev/dri`; check GPU raster on real hardware.
 - **Fix with:** none
 - **Effort:** S
 

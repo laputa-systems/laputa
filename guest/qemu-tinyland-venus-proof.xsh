@@ -40,6 +40,16 @@ proc guest_wait_for(path_value: Path, phase: Str, seconds: Int) {
   }
 }
 
+proc guest_require_input_node(device: Path) {
+  guest_wait_for(device, "input-devices", 20)
+  let input_gid = group.lookup("input")?.gid
+  let node = device.metadata()?
+  guest_console(f"LAPUTA_TINYLAND_NODE {device} mode={node.mode % 4096} gid={node.gid}")
+  if node.gid != input_gid {
+    guest_fail("input-devices", f"{device} has gid {node.gid}, expected input ({input_gid})")
+  }
+}
+
 proc guest_process_alive(pid: Int) -> Result[Bool, Error] {
   for entry in process.list()? {
     return true when entry.pid == pid
@@ -172,7 +182,7 @@ proc main() [fs, process, time, error] {
   guard render_nodes >= 2 else { fail f"expected a render node per virtio GPU, found {render_nodes}" }
 
   for device in [p"/dev/input/event0", p"/dev/input/event1"] {
-    guest_wait_for(device, "input-devices", 20)
+    guest_require_input_node(device)
   }
 
   for node in [p"/dev/ptmx", p"/dev/console"] {
