@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 157
+Next: 159
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -299,6 +299,24 @@ and its remaining limits.
 - **Where:** packages/musl/PKGBUILD.xsh:33
 - **Problem:** On 2026-12-22 `musl.libc.org` was unreachable, so an aarch64 seed build on a host without a cached source failed. Buildlib consumers already fetch the same musl 1.2.6 archive (same sha256) from `https://distfiles.alpinelinux.org/distfiles/v3.24/`.
 - **Recommendation:** Switch the source URL with the next musl version or patch change. The URL enters the package fingerprint (pm/fingerprint.xsh:195), so changing it alone rebuilds every package.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-157 · P2 · The Workstation lacks gh, ssh, tmux and other commands usr uses
+
+- **Area:** Workstation · provisioning
+- **Where:** `profiles/qemu-developer.xsh`; `host/laputa/optional.txt` in joshuarli/usr
+- **Problem:** On a fresh install `sh sync doctor` reports `cargo, e, fastermod, fz, gh, rustc, ssh, tmux` as missing. Laputa packages none of `gh`, `ssh` (the client), `fastermod`, `fz` and `e`, and no profile installs its `tmux`, so the user can't push over SSH or open a pull request there. `cargo` and `rustc` are installed in `/usr/lib/rust-nightly/bin`, which only the desktop session's `PATH` holds.
+- **Recommendation:** Package the owned tools from their producers' static releases (`fastermod`, `fz`, `e`), add `tmux` to the profile, then decide on an SSH client before `gh`. Link `cargo` and `rustc` where every login finds them. Move each name to usr's `required.txt` as it lands. The gate is `tests/integration/usr_guest.xsh` without that warning.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-158 · P3 · epsh starts without PWD and refuses -l
+
+- **Area:** Self-hosting · shell
+- **Where:** `packages/epsh/PKGBUILD.xsh`; `crates/epsh` in joshuarli/ish
+- **Problem:** When its parent exports no `PWD`, `epsh` leaves it unset, while POSIX has `sh` set it at startup. A script with `set -u` then stops at `$PWD`: `epsh: 0:0: PWD: parameter not set`. usr's launcher did, and now falls back to `pwd`. `sh -l` fails with `unknown option: -l`, so `sh -lc COMMAND` doesn't work in the guest.
+- **Recommendation:** Set `PWD` at startup and accept `-l` in epsh, then move the pin.
 - **Fix with:** none
 - **Effort:** S
 

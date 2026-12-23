@@ -172,6 +172,24 @@ before it stops. Six more boots each find all four: reboot, activate the second
 generation, confirm it, roll back, confirm the first one, and one more that must still
 run the first one.
 
+### Set up usr on an installed system
+
+The desktop user clones usr, runs `sh sync apply` and `sh sync doctor`, then runs both
+again. The second run must leave every file below the home directory as it was. `USR` is a
+checkout of usr whose committed `HEAD` is tested:
+
+```sh
+xsh tests/integration/usr_guest.xsh -- \
+  target/laputa-installer-x86_64-qemu/laputa-target.img USR
+```
+
+The guest gets that commit and the XSH runtime that usr pins on a read-only disk, and
+doesn't use the network. usr installs no packages on Laputa: it stops before any change
+when the generation lacks a command from its `host/laputa/required.txt`, or when the home
+directory can't share file extents. The second run uses the `PATH` that usr's configuration
+gives the user's shell. Agent-mail enrollment needs a secret from another host and is not part of the
+drill.
+
 ### Workstation results, 2026-12-23
 
 The proof and the drill pass on x86_64 under KVM. In the drill, every boot found the

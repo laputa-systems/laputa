@@ -285,7 +285,10 @@ across upgrades. Build it in this order:
    typing, scrolling and moving windows. The same slice qualifies Venus without
    `MESA_VK_WSI_DEBUG=sw` on a host with `/dev/dri`, and settles
    [LAP-155](../TODO.md#lap-155--p3--the-helium-bundle-has-no-gbm-backend-so-a-real-gpu-gets-no-mesa-buffers).
-3. State moves to XFS with reflinks and W8 provisions the system, as one slice.
+3. **Done 2026-12-23.** The installer puts state on [XFS with reflinks](INSTALLER.md#state-filesystem),
+   and a fresh installed system runs [usr's setup and checks](TINYLAND.md#set-up-usr-on-an-installed-system).
+   Commands usr would use and the image lacks are in
+   [LAP-157](../TODO.md#lap-157--p2--the-workstation-lacks-gh-ssh-tmux-and-other-commands-usr-uses).
 
 **Helium is the interim browser.** Its library closure is a poor base for a daily
 system: the `r10` archive holds 127 distinct shared libraries, and Hydrogen's
@@ -306,7 +309,7 @@ browser proof independent of Helium, and fix nothing that only Helium has.
 | W5 Audio | Several applications at once, capture, volume keys, saved levels, hotplug | [`audio_guest.xsh`](AUDIO.md#proof): two players are mixed in the WAV that QEMU records; a USB audio device is added and removed |
 | W6 Session | Autologin, lock, clipboard, launcher, status bar, screenshots, notifications, USB drives mounted and ejected safely | Each works in a guest, including pulling a virtual USB drive during a write |
 | W7 Network | Wi-Fi with reconnection, wired and wireless changeover, Tailscale | Simulated radios (`mac80211_hwsim`) join, lose and rejoin an access point; boot never waits for the network |
-| W8 usr | `usr` provisions Laputa as it does Alpine | A fresh install runs usr's setup and passes its own checks |
+| W8 usr | `usr` provisions Laputa as it does Alpine | [`usr_guest.xsh`](TINYLAND.md#set-up-usr-on-an-installed-system): a fresh install runs usr's setup as uid 1000 and passes its own checks, and a second run changes nothing |
 | W9 Boot | LAP-139 and LAP-141: measure the critical path, then shorten it | Before and after timings on a quiet host |
 | W10 Hardware readiness | Suspend, battery, lid and backlight handling, full-disk encryption, a USB stick that boots, firmware for the reference laptop | S3 suspend and simulated power devices in QEMU; the installer boots from an emulated USB stick |
 
