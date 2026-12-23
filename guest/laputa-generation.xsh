@@ -4,16 +4,18 @@ use system.installed_activation
 
 const usage = """usage: laputa-generation COMMAND [--stop-at STEP]
   status            show the running, current, fallback, and pending generations
-  activate BUNDLE   install the generation in the directory BUNDLE and boot it next
-  confirm           keep the running generation; without this it gets two boots
-  rollback          return to the previous generation at the next boot
+  activate BUNDLE   install the generation in the directory BUNDLE and boot it once
+  confirm           keep the running generation; without this the next boot returns
+                    to the one before it
+  rollback          return to the previous generation at the next boot; after a
+                    confirm, it boots once and has to be confirmed in turn
 
---stop-at halts activate or rollback at one step of the slot write or the loader
-replacement, so a proof can cut the power there."""
+--stop-at halts a command at one step of writing the slot or a loader, so a proof
+can cut the power there."""
 
 proc print_status(system: installed_activation.InstalledSystem) {
   let record = activation.activation_status(system.state_dir)?
-  let pending = if let candidate = record.pending { f"{candidate.id} after {record.boot_attempts} of {record.max_boot_attempts} boots" } else { "none" }
+  let pending = if let candidate = record.pending { f"{candidate.id} after {record.boot_attempts} boots" } else { "none" }
   print f"running {system.generation} on {system.running.device}"
   print f"current {record.current.id}"
   print f"fallback {record.fallback.id}"
@@ -39,7 +41,7 @@ proc main(...argv: List[Str]) [fs, process, time, error, io] {
 
   let command = if words.is_empty() { "" } else { words[0] }
   let expected = if command == "activate" { 2 } else { 1 }
-  guard command in ["status", "activate", "confirm", "rollback"] and words.len() == expected and (stop_at == null or command in ["activate", "rollback"]) else {
+  guard command in ["status", "activate", "confirm", "rollback"] and words.len() == expected and (stop_at == null or command != "status") else {
     io.write_stderr(f"{usage}\n")
     exit 2
   }
@@ -50,9 +52,9 @@ proc main(...argv: List[Str]) [fs, process, time, error, io] {
   match command {
     "activate" => {
       let id = installed_activation.activate_bundle(found, path.absolute(fp"{words[1]}")?, stop_at)?
-      print f"generation {id} boots next; run laputa-generation confirm there to keep it"
+      print f"generation {id} boots next, once; run laputa-generation confirm there to keep it"
     }
-    "confirm" => print f"generation {installed_activation.confirm_running(found)?} is current"
+    "confirm" => print f"generation {installed_activation.confirm_running(found, stop_at)?} is current"
     "rollback" => print f"generation {installed_activation.roll_back(found, stop_at)?} boots next"
     else => print_status(found)
   }

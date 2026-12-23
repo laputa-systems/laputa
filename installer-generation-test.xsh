@@ -24,6 +24,9 @@ proc main() [fs, process, env, net, time, error] {
   guard bundle != p"" else { fail "LAPUTA_SECOND_BUNDLE is required" }
   require_file(disk, "run make installer-qemu-test first")
 
+  let panicking = fp"{work}/panicking-bundle"
+  installed_generation_proof.write_panicking_bundle(bundle, panicking)
+  defer panicking.remove()
   let config = vm.qemu_config(host_target)?
   let result = installed_generation_proof.prove_installed_generation({
     plan: {
@@ -37,9 +40,10 @@ proc main() [fs, process, env, net, time, error] {
     },
     disk,
     bundle_disk: installed_generation_proof.write_bundle_disk(bundle, work)?,
+    panicking_disk: installed_generation_proof.write_bundle_disk(panicking, work, "panicking-bundle")?,
   })?
   for cut in result.cuts {
-    print f"cut at {cut.step}: booted {cut.release} from {cut.root}"
+    print f"cut at {cut.step}: settled on {cut.release} from {cut.root}{if cut.finished { ", finished by early boot" } else { "" }}"
   }
   let report = json.encode({first: result.first, second: result.second, cuts: result.cuts.len(), total_ms: (time.monotonic()? - started) / 1000000})?
   print "LAPUTA_INSTALLED_GENERATION_OK" $report

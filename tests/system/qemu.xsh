@@ -650,6 +650,9 @@ test test_firmware_boot_passes_no_kernel_and_carries_kernel_words_in_smbios [err
   assert "type=11,value=laputa.cmdline-extra=LAPUTA_QEMU_FIXTURE_PROOF=1" in argv, "proof flag"
   assert "virtio-blk-pci,drive=root,bootindex=0" in argv, "root disk boots first"
 
+  let machine = qemu.qemu_command_argv(config, fixture_profile(), outputs, types.Test, qemu.Firmware(firmware), variables: qemu.KeepVariables)
+  assert "if=pflash,format=raw,unit=1,file=/usr/share/qemu/edk2-i386-vars.fd" in machine, "kept variable store"
+
   let selected = qemu.append_kernel_words(argv, "LAPUTA_GENERATION_ID=current LAPUTA_BOOT_SERIAL=1")
   assert "type=11,value=laputa.cmdline-extra=LAPUTA_QEMU_FIXTURE_PROOF=1 LAPUTA_GENERATION_ID=current LAPUTA_BOOT_SERIAL=1" in selected
 
