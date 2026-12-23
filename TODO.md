@@ -302,14 +302,14 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-155 · P3 · The Helium bundle has no GBM backend, so a real GPU gets no Mesa buffers
+### LAP-155 · P3 · Frames the browser renders on a second GPU reach the screen black
 
 - **Area:** Browser
-- **Where:** `packages/helium/PKGBUILD.xsh` (`GBM_BACKENDS_PATH`); chromium-build `scripts/stage-runtime.py`, branch `fix/bundle-gbm-backend`
-- **Problem:** The GPU process used to die three times with SIGSEGV: the bundled Mesa 26.1.6 loaded `dri_gbm.so` from Laputa's Mesa 26.2.4. The launcher now points `libgbm` at `/usr/lib/helium/lib/gbm`, which `helium-0.20.3.1-r10` doesn't contain. In the guest the GPU process stays up and WebGL, with the blocklist ignored, reports llvmpipe. On a real GPU the browser would have no matching backend for hardware buffers. Ruled out: the seccomp sandbox (no `seccomp-bpf failure` line, and the fault is a null call in `libEGL.so.1+0x196bf`), thread stacks, `LD_LIBRARY_PATH`, and the guest's flags.
-- **Recommendation:** Release a bundle built or repacked by that chromium-build branch and re-pin; add `lib/gbm/dri_gbm.so` to the recipe's ELF list. A local repack passes this guest proof with the profile's flags. With `--ignore-gpu-blocklist` it fails here, because that Mesa has no virtio_gpu driver and its fallback may not create dumb buffers on `/dev/dri`; check GPU raster on real hardware.
+- **Where:** `profiles/qemu-tinyland-browser/usr/lib/laputa/browser.xsh`; Tinyland's linear dma-buf import (`tinyland/src/dmabuf.rs`)
+- **Problem:** The guests scan out on a 2D virtio GPU and render on a second one with virgl. With GPU compositing on, Chromium hands Tinyland linear dma-bufs from the virgl GPU and every frame is black, while the page works and WebGL reads back the right pixel. Tinyland maps such a buffer with the CPU; the likely cause is that virtio-gpu leaves the rendered pixels on the host, so the guest's pages stay empty. `browser.xsh` avoids it by compositing in shared memory when another GPU has to render, so the desktop guests never test GPU compositing. The old problem behind this ticket is gone: the browser has no Mesa of its own and its GPU process runs on Laputa's 26.2.4.
+- **Recommendation:** Settle it with the [cross-device dma-buf import](docs/roadmap.md) that Venus needs too: copy the buffer back before the CPU reads it, or refuse buffers whose pixels the CPU cannot see. Then remove `--disable-gpu-compositing` and keep the captured-frame check. Check GPU compositing and WebGL on a physical GPU, where one device does both jobs.
 - **Fix with:** none
-- **Effort:** S
+- **Effort:** M
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 

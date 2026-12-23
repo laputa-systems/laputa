@@ -130,7 +130,8 @@ programs drive the compositor through its
 [control socket](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md).
 
 - **The browser is one package root and one command.** Only
-  `usr/lib/laputa/browser.xsh` in the overlay names it. The key binding and the
+  [`usr/lib/laputa/browser.xsh`](BROWSER.md#profile-and-session), shared with the
+  browser profile, names it. The key binding and the
   proof start that command.
 - **The desktop user is `laputa`** (uid 1000) from the overlay. A boot hook gives it
   its home directory, because image files belong to root.
@@ -151,8 +152,9 @@ $XSH_HOST laputa.xsh -- test qemu-workstation
 - In the terminal, the unprivileged user compiles a Rust program with the installed
   `rustc`. The program then reads the line QEMU types.
 - The page plays a tone that the host finds in QEMU's audio recording.
+- The browser's processes pass the [browser profile's sandbox and Mesa checks](BROWSER.md#guest-proof).
 - Closing the browser ends its processes and leaves the terminal, the compositor's
-  process and the session running.
+  process and the session running. Its net log names no host.
 
 ### Keep the desktop's state across an upgrade
 
@@ -179,9 +181,9 @@ state partition cleanly unmounted.
 
 | Profile | Packages | Used in the root filesystem | Image |
 | --- | ---: | ---: | ---: |
-| `qemu-tinyland-browser` | 38 | 1.44 GB | 1.87 GB |
+| `qemu-tinyland-browser` | 38 | 1.03 GB | 1.36 GB |
 | `qemu-developer` | 27 | 1.67 GB | 2.12 GB |
-| `qemu-workstation` | 56 | 2.91 GB | 3.63 GB |
+| `qemu-workstation` | 56 | 2.49 GB | 3.12 GB |
 
 With one terminal open, the idle desktop uses 202 MB of a 4 GiB guest: `MemTotal` minus
 `MemAvailable` is 196,944 KiB. Tinyland's resident set is 11,428 KiB and Ghostty's is

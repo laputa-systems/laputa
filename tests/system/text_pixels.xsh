@@ -9,6 +9,7 @@ const page_green = 3394662
 const page_yellow = 16763904
 const page_pink = 13382502
 const marker = 16711935
+const document_blue = 3368652
 
 proc ppm(columns: List[Int]) -> Result[Bytes, Error] {
   let header = bytes.from_text(f"P6\n{band_width} {band_height}\n255\n")
@@ -109,5 +110,14 @@ test test_desktop_frame_needs_the_page_and_the_terminal_side_by_side [error] {
   match text_pixels.check_desktop_windows(desktop_frame(overlapped, terminal)?) {
     Ok(_) => test.fail("accepted a terminal inside the page")
     Err(problem) => assert "inside the page" in problem.message, problem.message
+  }
+}
+
+test test_document_frame_needs_the_page_of_the_document [error] {
+  let shown = desktop_frame(word(400, document_blue), word(240, white))?
+  text_pixels.check_browser_pdf(shown)
+  match text_pixels.check_browser_pdf(desktop_frame(word(400, page_green), word(240, white))?) {
+    Ok(_) => test.fail("accepted a frame without the document")
+    Err(problem) => assert "document-blue" in problem.message, problem.message
   }
 }

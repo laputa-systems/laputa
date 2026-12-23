@@ -724,6 +724,7 @@ proc verify_capture(name: Str, screenshot: Path, outputs: build.ProfileOutputs) 
     "ghostty-text" => text_pixels.check_terminal_text(screenshot.read_bytes()?)
     "play-text" => text_pixels.check_player_text(screenshot.read_bytes()?)
     "browser-page" => text_pixels.check_browser_page(screenshot.read_bytes()?)
+    "browser-pdf" => text_pixels.check_browser_pdf(screenshot.read_bytes()?)
     "desktop-windows" => text_pixels.check_desktop_windows(screenshot.read_bytes()?)
     else => Err(types.LaputaError.Profile(f"the guest requested a screenshot named {name} that no check owns"))
   }

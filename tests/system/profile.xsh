@@ -81,7 +81,7 @@ test test_qemu_tinyland_browser_profile_reuses_canonical_tinyland_closure [fs, e
   let canonical = profile.load_system_profile("qemu-tinyland-ghostty", profiles_root())?
   let value = profile.load_system_profile("qemu-tinyland-browser", profiles_root())?
   assert value.package_roots[0..canonical.package_roots.len()] == canonical.package_roots
-  for name in ["helium", "laputa-audio", "font-ttf-dejavu-sans", "font-ttf-hack"] {
+  for name in ["chromium", "laputa-audio", "font-ttf-dejavu-sans", "font-ttf-hack"] {
     assert name in value.package_roots, name
   }
   for name in ["dbus", "pulseaudio", "pipewire", "xwayland", "gtk", "pango", "systemd"] {

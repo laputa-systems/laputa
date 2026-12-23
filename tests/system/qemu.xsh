@@ -607,6 +607,17 @@ test test_browser_profile_shares_the_tinyland_overlay_and_owns_its_proof [fs, er
   }
 }
 
+test test_workstation_starts_and_audits_the_browser_like_the_browser_profile [fs, error] {
+  let handle = fs.tempdir()?
+  let overlay = fp"{handle.host_path()?}/overlay"
+  profile.copy_overlay(p"profiles/qemu-workstation", overlay)
+  for shared in ["usr/lib/laputa/browser.xsh", "usr/lib/laputa/browser-audit.xsh"] {
+    assert ! fp"{overlay}/{shared}".is_symlink()?, shared
+    assert fp"{overlay}/{shared}".read_bytes()? == fp"profiles/qemu-tinyland-browser/{shared}".read_bytes()?, shared
+    assert fp"{overlay}/{shared}".executable()?, shared
+  }
+}
+
 test test_ready_wait_ends_with_the_guest_in_every_way_a_boot_can_end [fs, process, time, error] { |ctx|
   let stays_up = "exec sleep 30\n"
   for case in [

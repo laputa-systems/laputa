@@ -6,6 +6,7 @@
 const FLAG_STATE = "LAPUTA_WORKSTATION_STATE"
 const SCRIPT = "/usr/lib/laputa/qemu-workstation-proof.xsh"
 const BROWSER = "/usr/lib/laputa/browser.xsh"
+const BROWSER_AUDIT = "/usr/lib/laputa/browser-audit.xsh"
 const PAGE_TITLE = "laputa-page"
 const TYPED_ANSWER = "!ATUPAL"
 const REJECTED_PROGRAMS = ["systemd", "dbus-daemon", "dbus-broker", "Xorg", "Xwayland", "pulseaudio", "pipewire", "wireplumber"]
@@ -211,10 +212,14 @@ proc open_terminal(current: Session, mode: Str) -> Result[Window, Error] {
   window
 }
 
+pure net_log_of(current: Session) -> Path {
+  fp"{current.runtime}/workstation-net-log.json"
+}
+
 proc open_browser(current: Session, terminal_id: Int, query: Str) -> Result[Window, Error] {
   let page = fp"{current.runtime}/workstation-page.html"
   page.write(PAGE)
-  act(current.socket, ["spawn", BROWSER, "--autoplay-policy=no-user-gesture-required", f"file://{page}{query}"])
+  act(current.socket, ["spawn", BROWSER, f"--log-net-log={net_log_of(current)}", "--autoplay-policy=no-user-gesture-required", f"file://{page}{query}"])
   let opened = wait_windows(current.socket, 2, "the browser did not open", 60)?
   let window = [window for window in opened.windows if window.id != terminal_id][0]
   wait_title(current.socket, window.id, PAGE_TITLE, 60)?
@@ -226,11 +231,12 @@ proc close_browser(current: Session, browser: Int, terminal_id: Int, before: Lis
   let left = wait_windows(current.socket, 1, "the browser window did not close", 30)?
   let _ = window_of(left, terminal_id)?
   for _ in range(100) {
-    return when user_pids()?.len() <= before.len()
+    break when user_pids()?.len() <= before.len()
     time.sleep(200ms)
   }
 
-  fail "browser processes remain after its window closed"
+  guard user_pids()?.len() <= before.len() else { fail "browser processes remain after its window closed" }
+  run /usr/bin/xsh $BROWSER_AUDIT "requests" net_log_of(current)
 }
 
 # The terminal every session starts with. Closing the only window must leave an empty desktop, not end it.
@@ -306,6 +312,7 @@ proc prove_desktop(current: Session) {
   let browser = open_browser(current, terminal_window.id, "")?
   let _ = wait_title(current.socket, browser.id, f"{PAGE_TITLE} none played", 30)?
   say("LAPUTA_WORKSTATION_WINDOWS terminal and browser ok")
+  run /usr/bin/xsh $BROWSER_AUDIT "processes"
   let opened = {terminal: terminal_window, browser}
   prove_layouts(current.socket, opened)
   prove_workspaces(current.socket, opened)
