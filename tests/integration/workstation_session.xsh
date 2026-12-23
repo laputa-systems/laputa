@@ -1,4 +1,4 @@
-##! Prove the Workstation session in a guest: what a person copies, captures, starts and locks.
+##! Prove the Workstation session in a guest: what a person copies, captures, starts and locks, and what the status bar shows.
 ##!   xsh tests/integration/workstation_session.xsh -- [--minutes 15]
 ##! It boots the published qemu-workstation image afresh and discards what the guest writes.
 ##! The guest asks for the captures that show what its display holds; this side takes and checks them.
@@ -10,12 +10,21 @@ use vmlib.vm
 
 const CAPTURE = "LAPUTA_PROOF_SCREENSHOT "
 const PICTURE = "LAPUTA_SESSION_PICTURE "
-# The colors 1a1c20, 81a1c1 and bf616a of Tinyland's lock, the first of which is also behind the launcher's text, and 33cc66 of the page that is open behind it, as numbers.
+# The colors 1a1c20, 81a1c1 and bf616a of Tinyland's lock, the first of which is also behind the text of the launcher and the bar, and 33cc66 of the page that is open behind it, as numbers.
 const CURTAIN = 1711136
 const TYPING = 8495553
 const REFUSED = 12542314
 const PAGE = 3394662
 const LAUNCHER_PIXELS = 520 * 328
+# The bar's rows at the top of the output, and the columns at their right end that hold its clock.
+const BAR_HEIGHT = 28
+const CLOCK_WIDTH = 100
+# The captures of the bar, in each of which it says something else, the clock left aside.
+const BAR_STATES = ["bar", "bar-muted", "bar-offline", "bar-workspace"]
+const CAPTURES = 19
+
+# A bar without its clock, the clock, and how many of the bar's pixels have its background color.
+type Strip = {text: Bytes, clock: Bytes, background: Int}
 
 type Shown = {total: Int, page: Int, curtain: Int, typing: Int, refused: Int}
 
@@ -59,6 +68,38 @@ proc shown(image: Path) -> Result[Shown, Error] {
   seen
 }
 
+proc strip(image: Path) -> Result[Strip, Error] {
+  let header = image.read_bytes()?[..20] as Str
+  let width = header.split("\n")[1].words()[0] as Int
+  let pixels = rgb(image)?
+  let ends = (width - CLOCK_WIDTH) * 3
+  let rows = [pixels[row * width * 3..(row + 1) * width * 3] for row in range(BAR_HEIGHT)]
+  let all = bytes.concat(rows)
+  let background = [at for at in range(all.len() / 3) if all[at * 3..at * 3 + 3] == b"\x1a\x1c\x20"].len()
+  {text: bytes.concat([row[..ends] for row in rows]), clock: bytes.concat([row[ends..] for row in rows]), background}
+}
+
+# Whether the captures of the bar differ where they should.
+proc check_bar(outputs: build.ProfileOutputs) -> Result[Bool, Error] {
+  let states = [strip(qemu.capture_path(outputs, name))? for name in BAR_STATES]
+  let later = strip(qemu.capture_path(outputs, "bar-later"))?
+  let online = strip(qemu.capture_path(outputs, "bar-online"))?
+  let gone = strip(qemu.capture_path(outputs, "bar-gone"))?
+  let pixels = states[0].text.len() / 3 + states[0].clock.len() / 3
+  let drawn = [state for state in [@states, later] if state.background * 4 > pixels * 3 and state.background < pixels]
+  let different = [state.text.sha256().hex() for state in states] |> unique-by .
+  let last = states[states.len() - 1]
+  let results = [
+    {name: "drawn", ok: drawn.len() == states.len() + 1},
+    {name: "changes", ok: different.len() == states.len()},
+    {name: "online-again", ok: online.text == states[0].text},
+    {name: "clock", ok: later.text == last.text and later.clock != last.clock},
+    {name: "gone", ok: gone.background == 0},
+  ]
+  for result in results { print f"LAPUTA_SESSION_BAR {result.name} {if result.ok { "ok" } else { "FAILED" }}" }
+  [result for result in results if ! result.ok].is_empty()
+}
+
 proc check(outputs: build.ProfileOutputs, name: Str, digests: List[List[Str]]) -> Result[Bool, Error] {
   let image = qemu.capture_path(outputs, name)
   if name == "picture" {
@@ -72,7 +113,11 @@ proc check(outputs: build.ProfileOutputs, name: Str, digests: List[List[Str]]) -
   let only_lock = seen.curtain + seen.typing + seen.refused == seen.total and seen.curtain * 10 > seen.total * 9
   let ok = match name {
     "switched-away" => seen.page == 0
-    "launcher" => seen.curtain * 2 > LAUNCHER_PIXELS and seen.curtain < LAUNCHER_PIXELS
+    "launcher" => {
+      let above = strip(image)?.background
+      (seen.curtain - above) * 2 > LAUNCHER_PIXELS and seen.curtain - above < LAUNCHER_PIXELS
+    }
+    "bar-fullscreen" => seen.page * 100 > seen.total * 99 and seen.curtain == 0
     "locked-refused" => only_lock and seen.refused > 0 and seen.typing == 0
     else => only_lock and seen.typing + seen.refused > 0
   }
@@ -111,6 +156,8 @@ cli main(minutes = 15, guest = false) [fs, process, net, env, time, io, error] {
     print $line when line.starts_with("LAPUTA_SESSION_")
   }
   var ok = ended?.ok ?? false
-  for name in taken { ok = check(outputs, name, console_words(console, PICTURE))? and ok }
-  guard ok and taken.len() == 11 else { fail f"the session proof failed with {taken.len()} captures; inspect {outputs.console_log}" }
+  let bar_captures = [@BAR_STATES, "bar-online", "bar-later", "bar-gone"]
+  for name in taken { ok = check(outputs, name, console_words(console, PICTURE))? and ok when name not in bar_captures }
+  ok = check_bar(outputs)? and ok when [name for name in bar_captures if name not in taken].is_empty()
+  guard ok and taken.len() == CAPTURES else { fail f"the session proof failed with {taken.len()} captures; inspect {outputs.console_log}" }
 }
