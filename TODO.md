@@ -248,15 +248,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-117 · P3 · Metadata construction and root verification read whole files to hash them
-
-- **Area:** Package manager, hashing, memory
-- **Where:** `pm/local.xsh` metadata construction and `pm/root.xsh` payload verification (`root.read_bytes(rel)` followed by a digest)
-- **Problem:** Both paths read a complete file through `FsRoot` and hash the bytes, so peak memory follows the largest file. Measured on a rewritten copy of the consumer with XSH's fingerprint harness (`dev/performance/fingerprint.py`, 2026-12-05, verification build): peak RSS 61 MiB for a 16 MiB file and 336 MiB for a 150 MiB file, against about 29 MiB at any size when the file is streamed. XSH master now has `FsRoot.read_chunks(path) -> Result[Stream[Bytes], Error]` (64 KiB chunks, same confinement as `read_bytes`, regular files only) and `hash.digest_stream(chunks, algorithm)` (XSH master `4abb084a`); neither is in a released XSH yet, and the pinned XSH `70790e88` predates them.
-- **Recommendation:** After the pinned XSH carries both calls, replace each read-then-hash with `hash.digest_stream(root.read_chunks(rel)?, "sha256")?.hex()`. A read failure partway through returns an error and no digest, so keep the existing error handling around the call. Check that every digest is byte-identical on the existing fixtures and that a 150 MiB payload verifies in bounded memory. On many small files the streamed form costs about 3% more instructions than the whole-file read; the gain is memory, not time.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-118 · P3 · QEMU rootfs sizing can choose a final ext4 group the formatter rejects
 
 - **Area:** System, images, laputa-fs
