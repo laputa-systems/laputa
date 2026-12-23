@@ -223,6 +223,8 @@ proc transmit(session: Session, message: machine.Dhcp6Outgoing) [process, net, e
   Ok()
 }
 
+# A removal the kernel refuses ends the run while the record still names the
+# address, so the restarted client takes it back and tries again.
 proc withdraw(interface: Str, address: Str) [fs, process, net, error] {
   guard let ifindex = ra.current_ifindex(interface) else {
     return
@@ -241,7 +243,7 @@ proc withdraw(interface: Str, address: Str) [fs, process, net, error] {
   match net_state.apply(net_state.RemoveAddress(entry)) {
     Ok(_) => say(f"removed {address}")
     Err(net_state.ChangeFailure.Refused {errno}) if errno == EADDRNOTAVAIL => say(f"{address} was already gone")
-    Err(problem) => say(f"could not remove {address}: {problem.message}")
+    Err(problem) => fail f"could not remove {address}: {problem.message}"
   }
 }
 

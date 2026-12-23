@@ -105,6 +105,7 @@ export proc start_router(drill: guest_drill.Drill, scratch: Path, first: RouterM
   let deadline = guest_drill.deadline_after(20)?
   while "\"ready\"" not in log_path.read_text()? {
     if time.monotonic()? >= deadline {
+      child.cancel(signal: "KILL")
       fail f"the IPv6 router did not start: {error_path.read_text()?}"
     }
 

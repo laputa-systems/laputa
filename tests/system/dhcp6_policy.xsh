@@ -63,13 +63,18 @@ proc started(xsh_bin: Path, root: Path, run_name: Str) [fs, process, time, error
     time.sleep(50ms)
     waited += 50
   }
-  assert RESOLVER in (fp"{root}/etc/resolv.conf".read_text() ?? ""), fp"{root}/{run_name}.err".read_text() ?? ""
+  if RESOLVER not in (fp"{root}/etc/resolv.conf".read_text() ?? "") {
+    child.cancel(signal: "KILL")
+    fail f"the client did not publish: {fp"{root}/{run_name}.err".read_text() ?? ""}"
+  }
   Ok(child)
 }
 
 proc stopped(root: Path, child: ProcessHandle, run_name: Str) [fs, process, time, error] {
   process.kill(child.pid, signal: "TERM")
-  assert process.wait_timeout([child], 2s)? != null, "the client did not stop within dhcp6-eth0's stop timeout"
+  let done = process.wait_timeout([child], 2s)?
+  assert done != null, "the client did not stop within dhcp6-eth0's stop timeout"
+  assert done.status.shell_code()? == 0, "the client did not exit 0"
   assert RESOLVER not in fp"{root}/etc/resolv.conf".read_text()?
   assert ! fp"{root}/run/dns/lo.dhcp6.dns".exists()?
   let log = fp"{root}/{run_name}.log".read_text()?

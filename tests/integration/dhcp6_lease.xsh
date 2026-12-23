@@ -126,6 +126,7 @@ proc start_dhcp6(drill: guest_drill.Drill, scratch: Path, first: LeaseMode) [fs,
   let deadline = guest_drill.deadline_after(20)?
   while "\"ready\"" not in log_path.read_text()? {
     if time.monotonic()? >= deadline {
+      child.cancel(signal: "KILL")
       fail f"the DHCPv6 server did not start: {error_path.read_text()?}"
     }
 
