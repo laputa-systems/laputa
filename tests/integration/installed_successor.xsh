@@ -1,9 +1,10 @@
 ##! Installed-successor drill: an installed Developer system builds the system that replaces it, runs it, and comes back.
-##! On copies of the disk installer-qemu-test leaves for INSTALLER_PROFILE=qemu-developer, an unprivileged user clones
+##! On copies of the disk installer-qemu-test leaves for INSTALLER_PROFILE=PROFILE, an unprivileged user clones
 ##! Laputa and XSH, changes one line of XSH, builds the seed and the affected packages, and composes a complete profile
 ##! bundle with the installed tools. laputa-generation activates it. The successor is verified, confirmed, builds
 ##! packages itself and rolls back. A second successor whose health check fails then falls back by itself.
-##!   xsh tests/integration/installed_successor.xsh -- --installed DISK [--laputa-ref REF] [--memory 5500M] [--cpus 4] [--jobs 1]
+##!   xsh tests/integration/installed_successor.xsh -- --installed DISK [--profile qemu-developer] [--user probe] [--laputa-ref REF] [--memory 5500M] [--cpus 4] [--jobs 1]
+##! PROFILE is qemu-developer, or qemu-workstation with --user laputa; its desktop then has to run after every activation.
 ##! The guest gets one disk besides its own: the unchanged artifacts of this checkout's store, read-only and listed with
 ##! their digests. Every boot continues the machine the boot before it left, on an overlay of its disk with a copy of its
 ##! firmware variables. --keep leaves them in place, and --from LABEL then continues an earlier run at that boot.
@@ -14,11 +15,10 @@ use system.docker
 use system.installed_boot
 use system.installed_generation_proof
 use system.installer_disk
-use system.profile
+use system.profile as system_profile
 use system.qemu
 use vmlib.vm
 
-const PROFILE = "qemu-developer"
 const FAILURES = ["LAPUTA_STATE_RESCUE", "LAPUTA_STATE_PROOF_FAILED", "LAPUTA_GENERATION_PROOF_FAILED", "LAPUTA_GENERATION_ERROR", "Kernel panic", "Uncaught panic"]
 # The guest prints this after it has synced the disk.
 const STAGE_FAILED = "LAPUTA_DEVELOPER_FAILED"
@@ -48,12 +48,12 @@ proc repository_root() -> Result[Path, Error] {
 }
 
 # The disk the guest reads its declared inputs, the stage script and its parameters from.
-proc write_inputs_disk(root: Path, work: Path, request: Request) [fs, process, error] -> Result[Path, Error] {
+proc write_inputs_disk(root: Path, work: Path, profile_name: Str, request: Request) [fs, process, error] -> Result[Path, Error] {
   let staging = fp"{work}/inputs"
   let raw = fp"{work}/inputs.ext4"
   let output = fp"{work}/inputs.qcow2"
   let store = docker.artifact_store_root(root, "x86_64")
-  let plan = build.outputs(fp"{root}/target/laputa/{PROFILE}").build_plan
+  let plan = build.outputs(fp"{root}/target/laputa/{profile_name}").build_plan
   let sha256 = bootstrap_inputs.export_bootstrap_inputs(plan, store, staging, ["xsh"])?
   defer staging.remove()
   let _ = fs.copy_file(fp"{root}/tests/integration/fixtures/successor_guest.xsh", fp"{staging}/successor.xsh")?
@@ -141,6 +141,7 @@ proc require_sequence(ran: Map[Str]) {
 
 cli main(
   installed = "",
+  profile = "qemu-developer",
   laputa_ref = "",
   xsh_rev = "",
   laputa_url = "https://github.com/laputa-systems/laputa",
@@ -158,12 +159,12 @@ cli main(
   let base = fp"{work}/installed.qcow2"
   let progress = fp"{work}/progress.json"
   let config = vm.qemu_config(vm.host_target()?)?
-  let declared = profile.load_system_profile(PROFILE, fp"{root}/profiles")?
+  let declared = system_profile.load_system_profile(profile, fp"{root}/profiles")?
   let plan = {
     config,
     profile: {...declared, qemu_memory: memory, qemu_smp: cpus},
     kernel_boot: qemu.Firmware(vm.firmware(config)?),
-    kernel: build.outputs(fp"{root}/target/laputa/{PROFILE}").kernel,
+    kernel: build.outputs(fp"{root}/target/laputa/{profile}").kernel,
     work,
     root_words: [],
     timeout_seconds: minutes * 60,
@@ -183,7 +184,7 @@ cli main(
 
   let first = [index for index in range(BOOTS.len()) if BOOTS[index].label == from]
   guard first.len() == 1 else { fail f"no boot is labelled {from}" }
-  let inputs = write_inputs_disk(root, work, {
+  let inputs = write_inputs_disk(root, work, profile, {
     laputa_url,
     laputa: if laputa_ref == "" { (run.text git "-C" $root rev-parse HEAD).trim() } else { xsh_seed.developer_revision(laputa_ref)? },
     xsh_url,

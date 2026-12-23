@@ -9,7 +9,6 @@
 ##!   break     change one line of the baselayout package so that health fails, and compose that
 
 const GIT = "/usr/bin/git"
-const PROFILE = "qemu-developer"
 const ARCH = "x86_64"
 const RUST_BIN = "/usr/lib/rust-nightly/bin"
 # The flags seed/native_seed.xsh builds the seed with.
@@ -20,6 +19,9 @@ const REBUILT = ["epsh", "laputa-efi-stub", "baselayout", "xsh"]
 const RUNNER_TESTS = ["test_printf_long_double", "test_seq_arbitrary_precision_and_hex"]
 const NEVER_BUILT = "zlib"
 const receipt_path = p"/run/laputa-running-generation.json"
+const DESKTOP_PROFILE = "qemu-workstation"
+# How the session starts the compositor.
+const COMPOSITOR = "tinyland --seat"
 
 type Request = {laputa_url: Str, laputa: Str, xsh_url: Str, xsh: Str, inputs: Str, inputs_sha256: Str, jobs: Int}
 
@@ -28,6 +30,19 @@ type Recorded = {generation: Str, xsh_head: Str, laputa_head: Str, runners: Map[
 
 proc say(text: Str) {
   p"/dev/console".write(f"LAPUTA_SUCCESSOR_{text}\n")
+}
+
+proc available_kib() -> Result[Int, Error] {
+  for line in p"/proc/meminfo".lines()? {
+    return line.fields()[1] as Int when line.starts_with("MemAvailable:")
+  }
+
+  fail "/proc/meminfo has no MemAvailable"
+}
+
+# The successor is built for the profile the running generation has.
+proc profile_name() -> Result[Str, Error] {
+  json.read(receipt_path)?.require(Record)?.get("profile")?.require(Str)
 }
 
 pure base(home: Path) -> Path {
@@ -53,11 +68,14 @@ proc attempt(home: Path, name: Str, directory: Path, argv: List[Str]) [fs, proce
   let child = spawn process.command_argv(argv[0], argv, cwd: directory, env: environment, stdout: log, stderr: log, stdout_append: true, stderr_append: true)?
   defer child.cancel(signal: "TERM", kill_after: 5s)
   var reported = started
+  var lowest = available_kib()?
   loop {
     let done = process.wait_timeout([child], timeout: 1s)?
     let now = time.monotonic()?
+    let available = available_kib()?
+    lowest = available when available < lowest
     if done != null {
-      say(f"STEP {name} ok={done.status.ok} elapsed_ms={(now - started) / 1000000}")
+      say(f"STEP {name} ok={done.status.ok} elapsed_ms={(now - started) / 1000000} min_available_kib={lowest}")
       return done.status.ok
     }
 
@@ -121,12 +139,12 @@ proc install_build_modules(laputa: Path) {
   }
 }
 
-pure laputa_build(jobs: Int) -> List[Str] {
-  ["/usr/bin/xsh", "laputa.xsh", "--", "build", PROFILE, "--native", "--jobs", f"{jobs}"]
+proc laputa_build(jobs: Int) -> Result[List[Str], Error] {
+  ["/usr/bin/xsh", "laputa.xsh", "--", "build", profile_name()?, "--native", "--jobs", f"{jobs}"]
 }
 
-pure outputs(home: Path) -> Path {
-  fp"{base(home)}/laputa/target/laputa/{PROFILE}"
+proc outputs(home: Path) -> Result[Path, Error] {
+  fp"{base(home)}/laputa/target/laputa/{profile_name()?}"
 }
 
 pure artifact(home: Path, key: Str) -> Path {
@@ -142,7 +160,7 @@ proc runner_digests(directory: Path) -> Result[Map[Str], Error] {
 }
 
 proc planned_key(home: Path, name: Str) -> Result[Str, Error] {
-  let nodes = json.read(fp"{outputs(home)}/build-plan.json")?.require(Record)?.get("nodes")?.require(List[Record])?
+  let nodes = json.read(fp"{outputs(home)?}/build-plan.json")?.require(Record)?.get("nodes")?.require(List[Record])?
   for node in nodes {
     return node.get("artifact_key")?.require(Str) when node.get("name")?.require(Str)? == name
   }
@@ -152,7 +170,7 @@ proc planned_key(home: Path, name: Str) -> Result[Str, Error] {
 
 proc record(home: Path, name: Str) [fs, process, error] -> Result[Unit, Error] {
   let value = Recorded(
-    generation: generation_of(fp"{outputs(home)}/current/generation.json")?,
+    generation: generation_of(fp"{outputs(home)?}/current/generation.json")?,
     xsh_head: git_text(fp"{base(home)}/xsh", ["rev-parse", "HEAD"])?,
     laputa_head: git_text(fp"{base(home)}/laputa", ["rev-parse", "HEAD"])?,
     runners: runner_digests(fp"{base(home)}/laputa/.out/seed/{ARCH}")?,
@@ -168,14 +186,14 @@ proc recorded(home: Path, name: Str) -> Result[Recorded, Error] {
 # The build has to stop at an absent input: its view has no network, and nothing on this system stands in for the store.
 proc require_missing_input_fails(home: Path, jobs: Int) [fs, process, time, error] -> Result[Unit, Error] {
   let laputa = fp"{base(home)}/laputa"
-  step(home, "plan", laputa, ["/usr/bin/xsh", "laputa.xsh", "--", "plan", PROFILE, "--native"])
+  step(home, "plan", laputa, ["/usr/bin/xsh", "laputa.xsh", "--", "plan", profile_name()?, "--native"])
   let present = artifact(home, planned_key(home, NEVER_BUILT)?)
   let absent = fp"{base(home)}/absent"
   present.rename(to: absent)
-  let built = attempt(home, "build-without-input", laputa, laputa_build(jobs))?
+  let built = attempt(home, "build-without-input", laputa, laputa_build(jobs)?)?
   absent.rename(to: present)
   guard ! built else { fail f"the profile was built without the {NEVER_BUILT} artifact" }
-  guard ! fp"{outputs(home)}/current".exists()? else { fail "a failed build published a bundle" }
+  guard ! fp"{outputs(home)?}/current".exists()? else { fail "a failed build published a bundle" }
   let reason = [line for line in fp"{base(home)}/logs/build-without-input.log".lines()? if "is not in the source cache" in line]
   if reason.is_empty() {
     say_log(home, "build-without-input")
@@ -201,7 +219,7 @@ proc build(home: Path, request: Request) [fs, process, time, error] -> Result[Un
   let laputa = fp"{base(home)}/laputa"
   step(home, "inputs", laputa, ["/usr/bin/xsh", "seed/inputs.xsh", "--", "admit", ARCH, request.inputs, request.inputs_sha256])
   require_missing_input_fails(home, request.jobs)
-  step(home, "build", laputa, laputa_build(request.jobs))
+  step(home, "build", laputa, laputa_build(request.jobs)?)
   json.write(fp"{base(home)}/original-runners.json", runner_digests(p"/usr/bin")?)
   record(home, "successor")
 }
@@ -212,11 +230,28 @@ proc lookup_works() -> Result[Unit, Error] {
   guard found.status.ok and f":{me}:" in found.stdout else { fail f"getent does not find user {me}" }
 }
 
-proc health(home: Path) [fs, process, error] -> Result[Unit, Error] {
+# A person at the desk has a session only while the compositor runs.
+proc desktop_works() [fs, process, time, error] -> Result[Unit, Error] {
+  return when profile_name()? != DESKTOP_PROFILE
+  for _ in range(120) {
+    for entry in process.list()? {
+      if entry.argv.starts_with(COMPOSITOR) {
+        say(f"DESKTOP pid={entry.pid} uid={entry.uid}")
+        return
+      }
+    }
+    time.sleep(500ms)
+  }
+
+  fail "the desktop did not start"
+}
+
+proc health(home: Path) [fs, process, time, error] -> Result[Unit, Error] {
   let expected = recorded(home, "successor")?
   let version = (run.text /usr/bin/xsh "--version").trim()
   guard version.ends_with(f" {CHANGED_VERSION}") else { fail f"the running XSH prints {version}" }
   lookup_works()
+  desktop_works()
   guard generation_of(receipt_path)? == expected.generation else { fail "the running receipt is not the successor's" }
   guard runner_digests(p"/usr/bin")? == expected.runners else { fail "the installed runners are not the ones built" }
   kept(home, expected)
@@ -232,12 +267,13 @@ proc kept(home: Path, expected: Recorded) [fs, process, error] -> Result[Unit, E
   }
 }
 
-proc restored(home: Path) [fs, process, error] -> Result[Unit, Error] {
+proc restored(home: Path) [fs, process, time, error] -> Result[Unit, Error] {
   let version = (run.text /usr/bin/xsh "--version").trim()
   guard ! version.ends_with(CHANGED_VERSION) else { fail f"the running XSH still prints {version}" }
   let original = json.read(fp"{base(home)}/original-runners.json")?.require(Map[Str])?
   guard runner_digests(p"/usr/bin")? == original else { fail "the installed runners are not the original ones" }
   lookup_works()
+  desktop_works()
   let latest = if fp"{base(home)}/broken.json".exists()? { "broken" } else { "successor" }
   kept(home, recorded(home, latest)?)
   say(f"RESTORED {generation_of(receipt_path)?} {version}")
@@ -280,8 +316,8 @@ proc rebuild(home: Path, request: Request) [fs, process, time, error] -> Result[
     artifact(home, planned_key(home, name)?).rename(to: fp"{aside}/{name}")
   }
   step(home, "sources", laputa, ["/usr/bin/xsh", "pm.xsh", "--", "sources", "fetch", @REBUILT])
-  outputs(home).rename(to: first)
-  step(home, "rebuild", laputa, laputa_build(request.jobs))
+  outputs(home)?.rename(to: first)
+  step(home, "rebuild", laputa, laputa_build(request.jobs)?)
   let runner = hash.sha256(p"/usr/bin/xsh")?.hex()
   for name in REBUILT {
     guard executor_of(home, name)? == runner else { fail f"{name} was not built by the successor's runner" }
@@ -296,7 +332,7 @@ proc rebuild(home: Path, request: Request) [fs, process, time, error] -> Result[
   }
 
   run_dev_driver(home)
-  let sums = fp"{outputs(home)}/current/SHA256SUMS".read_text()?
+  let sums = fp"{outputs(home)?}/current/SHA256SUMS".read_text()?
   guard sums == fp"{first}/current/SHA256SUMS".read_text()? else { fail "the bundle differs when it is built again" }
   first.remove()
   aside.remove()
@@ -305,7 +341,7 @@ proc rebuild(home: Path, request: Request) [fs, process, time, error] -> Result[
 proc break_successor(home: Path, request: Request) [fs, process, time, error] -> Result[Unit, Error] {
   let laputa = fp"{base(home)}/laputa"
   change_line(home, laputa, "packages/baselayout/files/rootfs/usr/bin/getent", "    let line = raw.trim()", "    let line = \"\"")
-  step(home, "build-broken", laputa, laputa_build(request.jobs))
+  step(home, "build-broken", laputa, laputa_build(request.jobs)?)
   record(home, "broken")
 }
 
@@ -322,6 +358,8 @@ proc run_stage(stage: Str, home: Path, request: Path) [fs, process, time, error]
     else => fail f"unknown stage {stage}"
   }
   fs.sync()
+  let space = fs.statvfs(home)?
+  say(f"SPACE {stage} used_mib={(space.blocks - space.blocks_free) * space.fragment_size / 1MiB} available_mib={space.blocks_available * space.fragment_size / 1MiB}")
 }
 
 proc main(stage: Str, home: Path, request: Path) [fs, process, time, error] {

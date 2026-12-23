@@ -4,14 +4,15 @@
 ##!     [--tests PATH,PATH|ALL] [--minutes 120] [--fresh] [--oracles]
 ##! With --installed DISK --second-bundle DIR it runs the drill on copies of an installed qemu-developer disk instead: the
 ##! unprivileged user builds XSH in its home directory, then a reboot, an upgrade to the generation in DIR and a rollback
-##! must each find the same checkout and build. DISK is what installer-qemu-test leaves for INSTALLER_PROFILE=qemu-developer.
+##! must each find the same checkout and build. DISK is what installer-qemu-test leaves for INSTALLER_PROFILE=qemu-developer, or
+##! for qemu-workstation with --profile qemu-workstation --user laputa.
 use seed.xsh_seed
 use system.build
 use system.build_store
 use system.developer_oracles as developer_oracles
 use system.installed_generation_proof
 use system.installer_disk
-use system.profile
+use system.profile as system_profile
 use system.qemu
 use system.types
 use system.upgrade_drill
@@ -74,6 +75,7 @@ cli main(
   fresh = false,
   oracles = false,
   installed = "",
+  profile = "qemu-developer",
   second_bundle = "",
   user = "probe",
   url = "https://github.com/laputa-systems/xsh",
@@ -81,12 +83,12 @@ cli main(
   let root = repository_root()?
   let laputa_revision = xsh_seed.developer_revision(laputa_ref)?
   let revision = if xsh_rev == "" { xsh_seed.locked_xsh_commit(root)? } else { xsh_rev }
-  let declared = profile.load_system_profile("qemu-developer", fp"{root}/profiles")?
+  let declared = system_profile.load_system_profile(profile, fp"{root}/profiles")?
   let intent = {...declared, qemu_memory: memory, qemu_smp: cpus}
   let config = vm.qemu_config(vm.host_target()?)?
-  let outputs = build.outputs(fp"{root}/target/laputa/qemu-developer")
+  let outputs = build.outputs(fp"{root}/target/laputa/{profile}")
   guard outputs.kernel.exists()? and outputs.disk.exists()? else {
-    fail "qemu-developer image is missing; run laputa build qemu-developer first"
+    fail f"{profile} image is missing; run laputa build {profile} first"
   }
   let lease = build_store.lease_path(outputs.disk)?
   defer {
@@ -96,6 +98,7 @@ cli main(
   }
 
   let drill_words = f"LAPUTA_DEVELOPER_XSH_REV={revision} LAPUTA_DEVELOPER_XSH_URL={url} LAPUTA_DEVELOPER_JOBS={jobs} LAPUTA_DEVELOPER_LAPUTA_REF={laputa_revision}"
+  guard installed != "" or profile == "qemu-developer" else { fail "--profile needs --installed" }
   if installed != "" {
     guard second_bundle != "" else { fail "--installed needs --second-bundle" }
     guard ! oracles else { fail "--oracles is for the drill on the work disk, not --installed" }
