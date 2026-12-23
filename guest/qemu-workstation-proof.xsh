@@ -419,7 +419,7 @@ proc supervise() -> Result[Bool, Error] {
   if step == .NoState { report_idle() }
   let status = process.run(process.command_argv(
     p"/usr/bin/su",
-    ["su", "-p", "laputa", "-s", "/usr/bin/xsh", SCRIPT, "desktop"],
+    ["su", "-p", "laputa", "/usr/bin/xsh", SCRIPT, "desktop"],
     env: {HOME: current.home, XDG_RUNTIME_DIR: current.runtime},
     stdout: p"/dev/console",
     stderr: p"/dev/console",

@@ -56,8 +56,10 @@ type Opened = {terminal: Int, browser: Int}
 
 type Cpu = {compositor_ns: Int, clients_ns: Int}
 
-# Inputs for one scenario: the N-th input as the events of one or more writes to one device, and how far apart they come.
-type Scenario = {name: Str, fd: Int, singles: Int, gap_ms: Int, steady_ms: Int}
+enum Action { Typing, Scrolling, Moving, Resizing, SwitchingWorkspaces }
+
+# Inputs for one scenario: what they do, the device they are written to, and how far apart they come.
+type Scenario = {action: Action, fd: Int, singles: Int, gap_ms: Int, steady_ms: Int}
 
 type Samples = {
   scenario: Str,
@@ -98,8 +100,8 @@ proc send(fd: Int, events: List[Event]) {
 
 proc open_device(name: Str) -> Result[Int, Error] {
   for entry in fs.children(p"/sys/class/input")? {
-    let label = fp"{entry.path}/device/name"
-    if entry.name.starts_with("event") and label.exists() and label.read_text()?.trim() == name {
+    let title = fp"{entry.path}/device/name"
+    if entry.name.starts_with("event") and title.exists() and title.read_text()?.trim() == name {
       return unix.open_fd(fp"/dev/input/{entry.name}", write: true)
     }
   }
@@ -157,22 +159,31 @@ pure tap(code: Int, down: Bool) -> Event {
   {kind: EV_KEY, code, value: if down { 1 } else { 0 }}
 }
 
+pure label(action: Action) -> Str {
+  match action {
+    Typing => "typing"
+    Scrolling => "scrolling"
+    Moving => "moving"
+    Resizing => "resizing"
+    SwitchingWorkspaces => "workspaces"
+  }
+}
+
 # The N-th input of each scenario. The first write is the input; the rest let go of what it pressed.
-pure input_of(name: Str, index: Int, steady: Bool) -> Result[List[List[Event]], Error] {
+pure input_of(action: Action, index: Int, steady: Bool) -> List[List[Event]] {
   let period = if steady { 200 } else { 10 }
   let forward = index % period < period / 2
-  match name {
-    "typing" => {
+  match action {
+    Typing => {
       let key = KEY_A + index % 9
-      Ok([[tap(key, true)], [tap(key, false)]])
+      [[tap(key, true)], [tap(key, false)]]
     }
-    "scrolling" => Ok([[{kind: EV_REL, code: REL_WHEEL, value: if forward { -1 } else { 1 }}]])
-    "moving" | "resizing" => Ok([[{kind: EV_REL, code: REL_X, value: if steady { if forward { 2 } else { -2 } } else if forward { 12 } else { -12 }}]])
-    "workspaces" => {
+    Scrolling => [[{kind: EV_REL, code: REL_WHEEL, value: if forward { -1 } else { 1 }}]]
+    Moving | Resizing => [[{kind: EV_REL, code: REL_X, value: if steady { if forward { 2 } else { -2 } } else if forward { 12 } else { -12 }}]]
+    SwitchingWorkspaces => {
       let key = if index % 2 == 0 { KEY_2 } else { KEY_1 }
-      Ok([[tap(key, true)], [tap(key, false)]])
+      [[tap(key, true)], [tap(key, false)]]
     }
-    else => Err(error.failure(f"no scenario {name}"))
   }
 }
 
@@ -186,7 +197,7 @@ proc measure(scenario: Scenario, compositor: Int, uid: Int) {
   var inputs = []
   for index in range(scenario.singles) {
     let due = time.boottime()? + scenario.gap_ms * 1000000
-    let writes = input_of(scenario.name, index, false)?
+    let writes = input_of(scenario.action, index, false)
     inputs += [ms_of(time.boottime()?)]
     for events in writes { send(scenario.fd, events) }
     pause_until(due)
@@ -198,14 +209,14 @@ proc measure(scenario: Scenario, compositor: Int, uid: Int) {
   let opened = time.boottime()?
   let count = STEADY_MS / scenario.steady_ms
   for index in range(count) {
-    for events in input_of(scenario.name, index, true)? { send(scenario.fd, events) }
+    for events in input_of(scenario.action, index, true) { send(scenario.fd, events) }
     pause_until(opened + (index + 1) * scenario.steady_ms * 1000000)
   }
   let closed = time.boottime()?
   let after = cpu_spent(compositor, uid)?
   time.sleep(200ms)
   let samples = Samples(
-    scenario: scenario.name,
+    scenario: label(scenario.action),
     single_inputs_ms: inputs,
     single_frames_ms: single_frames,
     steady_inputs: count,
@@ -240,7 +251,7 @@ proc measure_drag(devices: Devices, socket: Path, terminal: Int, button: Int, sc
   send(devices.mouse, [tap(button, false)])
   send(devices.keyboard, [tap(KEY_LEFTMETA, false)])
   let moved = desk.window_of(desk.desktop(socket)?, terminal)?
-  guard moved.floating else { fail f"{scenario.name} did not take the window out of the tiles" }
+  guard moved.floating else { fail f"{label(scenario.action)} did not take the window out of the tiles" }
   desk.act(socket, ["toggle-floating"])
   time.sleep(1500ms)
 }
@@ -287,22 +298,22 @@ proc present() {
 
   desk.act(socket, ["focus", "window", f"{windows.terminal}"])
   time.sleep(500ms)
-  measure({name: "typing", fd: devices.keyboard, singles: 60, gap_ms: 150, steady_ms: 32}, compositor, uid)
+  measure({action: .Typing, fd: devices.keyboard, singles: 60, gap_ms: 150, steady_ms: 32}, compositor, uid)
 
   desk.act(socket, ["focus", "window", f"{windows.browser}"])
   let now = desk.desktop(socket)?
   let page = desk.window_of(now, windows.browser)?
   point_at(devices, now.output, page.x + page.width / 2, page.y + page.height * 3 / 4)
-  measure({name: "scrolling", fd: devices.mouse, singles: 30, gap_ms: 800, steady_ms: 16}, compositor, uid)
+  measure({action: .Scrolling, fd: devices.mouse, singles: 30, gap_ms: 800, steady_ms: 16}, compositor, uid)
 
-  measure_drag(devices, socket, windows.terminal, BTN_LEFT, {name: "moving", fd: devices.mouse, singles: 60, gap_ms: 150, steady_ms: 8}, compositor, uid)
-  measure_drag(devices, socket, windows.terminal, BTN_RIGHT, {name: "resizing", fd: devices.mouse, singles: 60, gap_ms: 250, steady_ms: 8}, compositor, uid)
+  measure_drag(devices, socket, windows.terminal, BTN_LEFT, {action: .Moving, fd: devices.mouse, singles: 60, gap_ms: 150, steady_ms: 8}, compositor, uid)
+  measure_drag(devices, socket, windows.terminal, BTN_RIGHT, {action: .Resizing, fd: devices.mouse, singles: 60, gap_ms: 250, steady_ms: 8}, compositor, uid)
 
   desk.act(socket, ["focus", "window", f"{windows.terminal}"])
   desk.act(socket, ["move-to-workspace", "2"])
   send(devices.keyboard, [tap(KEY_LEFTMETA, true)])
   time.sleep(1500ms)
-  measure({name: "workspaces", fd: devices.keyboard, singles: 60, gap_ms: 300, steady_ms: 100}, compositor, uid)
+  measure({action: .SwitchingWorkspaces, fd: devices.keyboard, singles: 60, gap_ms: 300, steady_ms: 100}, compositor, uid)
   send(devices.keyboard, [tap(KEY_LEFTMETA, false)])
   guard desk.compositor()? == compositor else { fail "the compositor was restarted" }
 }

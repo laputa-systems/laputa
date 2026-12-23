@@ -280,10 +280,12 @@ across upgrades. Build it in this order:
    in desktop mode. Installed on a disk, it keeps the user's files, a compiled
    program, the browser's stored data and the volume across an upgrade and a rollback. Later
    stages add to this profile instead of starting another.
-2. Presentation is measured in that system before W6 adds a bar, animations or
-   other decoration: input-to-frame latency, frame times and compositor CPU while
-   typing, scrolling and moving windows. The same slice qualifies Venus without
-   `MESA_VK_WSI_DEBUG=sw` on a host with `/dev/dri`, and settles
+2. **Done 2026-12-23.** One command [measures presentation](TINYLAND.md#measure-presentation)
+   in that system: input-to-frame latency, frame times and compositor CPU while
+   typing, scrolling, moving and resizing windows and switching workspaces. Run it
+   before and after W6 adds a bar, animations or other decoration. Venus
+   [presents dma-bufs](QEMU.md#venus-profile-experimental) without
+   `MESA_VK_WSI_DEBUG=sw`. The Hydrogen package settles
    [LAP-155](../TODO.md#lap-155--p3--the-helium-bundle-has-no-gbm-backend-so-a-real-gpu-gets-no-mesa-buffers).
 3. State moves to XFS with reflinks and W8 provisions the system, as one slice.
 

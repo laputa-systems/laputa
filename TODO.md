@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 157
+Next: 158
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -310,6 +310,16 @@ and its remaining limits.
 - **Recommendation:** Release a bundle built or repacked by that chromium-build branch and re-pin; add `lib/gbm/dri_gbm.so` to the recipe's ELF list. A local repack passes this guest proof with the profile's flags. With `--ignore-gpu-blocklist` it fails here, because that Mesa has no virtio_gpu driver and its fallback may not create dumb buffers on `/dev/dri`; check GPU raster on real hardware.
 - **Fix with:** none
 - **Effort:** S
+
+### LAP-157 · P3 · Tinyland spends half its CPU time mapping the framebuffer again for every frame
+
+- **Area:** Desktop
+- **Where:** `packages/upstream_pins.xsh` (Tinyland revision); Tinyland `tinyland/src/output.rs` (`queue_present`), `tinyland/src/shm.rs` (`read_rows`), `tinyland/src/server.rs` (`blit_clipped`); `tests/integration/workstation_presentation.xsh`
+- **Problem:** Ranked from the Workstation presentation measurement of 2026-12-23. 1: the pinned Tinyland maps and unmaps the scanout buffer for each frame, which costs about 2,000 page faults and half its CPU time: 1.9 to 3.3 ms per frame, against 0.8 to 1.9 ms with the mapping kept. 2: the rest is composing and copying on the CPU. A commit with full damage is read into a newly allocated buffer; how the remaining millisecond divides is unmeasured. 3: input-to-frame latency is mostly the wait for the next flip, plus the client's own drawing for typing and scrolling, so neither cost dominates it.
+- **Recommendation:** Move the pin to a Tinyland revision that keeps the scanout buffers mapped, then run the measurement again beside this one. Profile the remaining millisecond before changing the composition.
+- **Fix with:** make-it-fast
+- **Effort:** S
+- **Blocked by:** laputa-systems/tinyland#48
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
