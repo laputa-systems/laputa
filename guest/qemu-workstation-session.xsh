@@ -1,5 +1,5 @@
 #!/bin/xsh
-##! In-guest proof of what the Workstation session gives a person: the clipboard between applications, screenshots, the launcher and the lock.
+##! In-guest proof of what the Workstation session gives a person: the clipboard between applications, screenshots, the launcher, the status bar and the lock.
 ##! The host saves what the display shows whenever the guest asks, and compares it with what the guest reports.
 ##! Keys go through the guest's own input devices. Every check reports its own line, so one run shows all that fail.
 use qemu-workstation-input as input
@@ -9,6 +9,11 @@ const SCRIPT = "/usr/lib/laputa/qemu-workstation-session.xsh"
 const TERMINAL = "/usr/bin/ghostty-custom"
 const TERMINAL_APP = "com.mitchellh.ghostty"
 const LAUNCHER_APP = "tinyland-launcher"
+const BAR = "tinyland-bar"
+# The rows that the bar has at the top of the output.
+const BAR_HEIGHT = 28
+const BAR_COMMAND = ["/usr/bin/tinyland-bar", "--font", "/usr/share/fonts/TTF/DejaVuSans.ttf", "--volume", "/dev/snd/controlC0"]
+const IDLE_SECONDS = 120
 const ENTRIES = p"/usr/share/applications"
 # The launcher's rows are 34 pixels high and start 48 below its top edge.
 const ROWS_TOP = 48
@@ -37,6 +42,7 @@ const KEY_LEFTCTRL = 29
 const KEY_LEFTSHIFT = 42
 const KEY_A = 30
 const KEY_D = 32
+const KEY_F = 33
 const KEY_C = 46
 const KEY_V = 47
 const KEY_B = 48
@@ -44,6 +50,7 @@ const KEY_LEFTALT = 56
 const KEY_F1 = 59
 const KEY_F2 = 60
 const KEY_SYSRQ = 99
+const KEY_MUTE = 113
 const KEY_LEFTMETA = 125
 # What typing those keys gives.
 const PASSWORD = "aB3"
@@ -116,6 +123,9 @@ const compare = async (outputData, windowData, x, y) => {
 type Sample = {name: Str, text: Str}
 
 type Pasted = {bytes: Int, sha256: Str}
+
+# What a program has used since it started: how often it slept and woke up, and its time on a processor.
+type Use = {wakeups: Int, cpu_us: Int}
 
 type Desk = {session: desk.Session, keyboard: Int, tablet: Int}
 
@@ -306,6 +316,11 @@ proc take_picture(here: Desk, chord: List[Int]) -> Result[Path, Error] {
   fail "no picture appeared in the home directory"
 }
 
+# The bar's clock must not change between two pictures that are compared.
+proc wait_early_minute() {
+  while time.now() / 1000 % 60 > 35 { time.sleep(1s) }
+}
+
 proc open_still_page(here: Desk, fragment: Str) -> Result[Int, Error] {
   let page = fp"{here.session.runtime}/session-still.html"
   page.write(STILL_PAGE)
@@ -320,6 +335,7 @@ proc screenshots(here: Desk) -> Result[Bool, Error] {
   let account = user.lookup("laputa")?
   let still = open_still_page(here, "")?
   let window = desk.window_of(desk.desktop(here.session.socket)?, still)?
+  wait_early_minute()
   capture("picture")
   let whole = take_picture(here, [KEY_SYSRQ])?
   let part = take_picture(here, [KEY_LEFTSHIFT, KEY_SYSRQ])?
@@ -411,7 +427,7 @@ proc launcher(here: Desk) -> Result[Bool, Error] {
 
   let window = open_launcher(here)?
   let output = desk.desktop(socket)?.output
-  let centred = window.x == (output.width - window.width) / 2 and window.y == (output.height - window.height) / 2
+  let centred = window.x == (output.width - window.width) / 2 and window.y == BAR_HEIGHT + (output.height - BAR_HEIGHT - window.height) / 2
   ok = report("launcher-window", window.floating and window.focused and centred, f"{window.width}x{window.height} at {window.x},{window.y}") and ok
   capture("launcher")
   input.chord(here.keyboard, [KEY_ESC])
@@ -419,7 +435,7 @@ proc launcher(here: Desk) -> Result[Bool, Error] {
   ok = report("launcher-escape", true, "closed") and ok
 
   let _ = open_launcher(here)?
-  click(here, 20, 20)
+  click(here, 20, BAR_HEIGHT + 20)
   let left = desk.wait_windows(socket, before.len(), "the launcher stayed after another window took the focus", 10)?
   ok = report("launcher-focus-lost", [window for window in left.windows if window.focused].len() == 1, "closed by a click on another window") and ok
 
@@ -441,6 +457,122 @@ proc launcher(here: Desk) -> Result[Bool, Error] {
   ok = report("launcher-click", clicked.len() == 1 and clicked[0].app_id == TERMINAL_APP, f"on the fourth row: {[window.app_id for window in clicked].join(" ")}") and ok
   time.sleep(2s)
   for window in clicked { close_window(here, window.id) }
+  ok
+}
+
+proc bar_process() -> Result[Int?, Error] {
+  let found = [entry.pid for entry in process.list()? if entry.command == BAR and entry.status != "Z"]
+  guard found.len() < 2 else { fail f"{found.len()} bars are running" }
+  if found.is_empty() { null } else { found[0] }
+}
+
+proc use_of(process_id: Int) -> Result[Use, Error] {
+  var used: Use = {wakeups: 0, cpu_us: 0}
+  for task in fs.children(fp"/proc/{process_id}/task")? {
+    for line in fp"{task.path}/status".lines()? {
+      if line.starts_with("voluntary_ctxt_switches:") { used.wakeups += line.words()[1] as Int }
+    }
+    let running = fp"{task.path}/schedstat".read_text()?.words()[0] as Int
+    used.cpu_us += running / 1000
+  }
+  used
+}
+
+proc memory_of(process_id: Int) -> Result[Str, Error] {
+  let lines = fp"/proc/{process_id}/smaps_rollup".read_lines()?
+  let parts = [f"{line.words()[0].lower()}{line.words()[1]}" for line in lines if line.starts_with("Rss:") or line.starts_with("Pss:") or line.starts_with("Private_Dirty:")]
+  parts.join(" ")
+}
+
+# What each program does in IDLE_SECONDS on an empty workspace that nothing touches.
+proc idle(name: Str, programs: List[Int]) -> Result[List[Use], Error] {
+  time.sleep(3s)
+  let before = [use_of(program)? for program in programs]
+  time.sleep(time.millis(IDLE_SECONDS * 1000))
+  let used: List[Use] = collect {
+    for index in range(programs.len()) {
+      let now = use_of(programs[index])?
+      yield {wakeups: now.wakeups - before[index].wakeups, cpu_us: now.cpu_us - before[index].cpu_us}
+    }
+  }
+  for index in range(programs.len()) {
+    let command = fp"/proc/{programs[index]}/comm".read_text()?.trim()
+    desk.say(f"LAPUTA_SESSION_IDLE {name} {command} seconds={IDLE_SECONDS} wakeups={used[index].wakeups} cpu_us={used[index].cpu_us} {memory_of(programs[index])?}")
+  }
+  used
+}
+
+proc ip(...words: List[Str]) -> Result[Str, Error] {
+  let program = process.which("ip") ?? p"/sbin/ip"
+  run.text $program @words
+}
+
+proc is_online() -> Result[Bool, Error] {
+  "\ndefault " in f"\n{ip("route")?}"
+}
+
+# QEMU's user network. The system configures it by DHCP, but may be slow to do so or, after the link was down, not do it again.
+proc go_online() {
+  let _ = ip("link", "set", "dev", "eth0", "up")?
+  for _ in range(20) {
+    return when is_online()?
+    time.sleep(1s)
+  }
+  if "10.0.2.15" not in ip("addr", "show", "dev", "eth0")? { let _ = ip("addr", "add", "10.0.2.15/24", "dev", "eth0")? }
+  let _ = ip("route", "add", "default", "via", "10.0.2.2", "dev", "eth0")?
+}
+
+proc shared_switch() -> Result[Str, Error] {
+  let text = run.text /usr/bin/amixer "sget" "Master"
+  if "[on]" in text { "on" } else if "[off]" in text { "off" } else { fail f"Master has no switch: {text}" }
+}
+
+proc status_bar(here: Desk) -> Result[Bool, Error] {
+  let socket = here.session.socket
+  let now = desk.desktop(socket)?
+  let tile = now.windows[0].id
+  let free_top = desk.window_of(now, tile)?.y
+  var ok = report("bar-place", free_top > BAR_HEIGHT and [window for window in now.windows if window.app_id == BAR].is_empty(), f"the tile starts at {free_top} and the bar is not among the {now.windows.len()} windows")
+
+  go_online()?
+  capture("bar")
+  let sound = shared_switch()?
+  input.chord(here.keyboard, [KEY_MUTE])
+  capture("bar-muted")
+  let muted = shared_switch()?
+  input.chord(here.keyboard, [KEY_MUTE])
+  time.sleep(1s)
+  ok = report("bar-sound", sound == "on" and muted == "off" and shared_switch()? == "on", f"the mute key turns the sound from {sound} to {muted} and back") and ok
+  let _ = ip("link", "set", "dev", "eth0", "down")?
+  capture("bar-offline")
+  go_online()?
+  capture("bar-online")
+
+  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_3])
+  capture("bar-workspace")
+  let compositor = desk.compositor()?
+  guard let running = bar_process()? else { fail "the bar does not run" }
+  let used = idle("with-bar", [compositor, running])?
+  ok = report("bar-idle", used[1].wakeups <= IDLE_SECONDS / 5, f"{used[1].wakeups} wakeups in {IDLE_SECONDS} s") and ok
+  capture("bar-later")
+
+  process.kill(running, signal: "KILL")
+  time.sleep(1s)
+  let alone = desk.window_of(desk.desktop(socket)?, tile)?.y
+  ok = report("bar-killed", alone == free_top - BAR_HEIGHT and desk.compositor()? == compositor and bar_process()? == null, f"the tile starts at {alone}") and ok
+  capture("bar-gone")
+  let _ = idle("without-bar", [compositor])?
+  desk.act(socket, ["spawn", @BAR_COMMAND])
+  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_1])
+  time.sleep(2s)
+  let again = desk.window_of(desk.desktop(socket)?, tile)?.y
+  ok = report("bar-started-again", again == free_top, f"the tile starts at {again}") and ok
+
+  let still = open_still_page(here, "")?
+  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_F])
+  capture("bar-fullscreen")
+  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_F])
+  close_window(here, still)
   ok
 }
 
@@ -652,10 +784,11 @@ proc supervise() -> Result[Bool, Error] {
   let clipboard_ok = clipboard(here)?
   let screenshots_ok = screenshots(here)?
   let launcher_ok = launcher(here)?
+  let bar_ok = status_bar(here)?
   let lock_ok = lock(here)?
   guard desk.compositor()? == started else { fail "the compositor was restarted" }
   let restarts_ok = restarts(here)?
-  clipboard_ok and screenshots_ok and launcher_ok and lock_ok and restarts_ok
+  clipboard_ok and screenshots_ok and launcher_ok and bar_ok and lock_ok and restarts_ok
 }
 
 # What the first start of an installed system shows. Its password came from the installer, which was told PASSWORD.

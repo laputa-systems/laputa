@@ -410,7 +410,7 @@ proc report_idle() {
   let parts = [
     f"{entry.command}_kib={(entry.rss_bytes ?? 0) / 1024}"
     for entry in process.list()?
-    if entry.command == "tinyland" or entry.command == "ghostty-custom"
+    if entry.command in ["tinyland", "tinyland-bar", "ghostty-custom"]
   ]
   let total = memory_kib("MemTotal:")?
   let available = memory_kib("MemAvailable:")?
