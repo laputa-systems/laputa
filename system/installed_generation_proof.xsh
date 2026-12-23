@@ -264,7 +264,7 @@ proc prove_watchdog_kept(request: InstalledGenerationRequest, activated: Path, f
 }
 
 # Start the activation of the second bundle in DISK and wait for it to be refused with MESSAGE.
-proc expect_refusal(request: InstalledGenerationRequest, label: Str, disk: Path, words: List[Str], message: Str, action: Str = "activate") {
+proc expect_refusal(request: InstalledGenerationRequest, label: Str, disk: Path, words: List[Str], message: Str, action = "activate") {
   let boot = start_action(request, label, disk, action, words, request.bundle_disk)?
   defer vm.stop(boot.guest)
   let _ = installed_boot.await_marker(boot, message, [@qemu.profile_failure_markers(request.plan.profile), done_marker])?

@@ -38,10 +38,10 @@ proc root_image(name: Str) -> Result[Bytes, Error] {
   bytes.concat([label, bytes.zero(32KiB - label.len())?, b"root data", bytes.zero(32KiB - 9)?])
 }
 
-# Give bundle NAME and its root the generation receipt RECEIPT, with sums that match it.
-proc write_receipt(name: Str, receipt: Str) {
+# Give bundle NAME and its root the generation receipt TEXT, with sums that match it.
+proc write_receipt(name: Str, text: Str) {
   let bundle = fp"bundle-{name}"
-  for file in [fp"{bundle}/generation.json", fp"roots/{name}/var/lib/laputa/generation.json"] { file.write(receipt) }
+  for file in [fp"{bundle}/generation.json", fp"roots/{name}/var/lib/laputa/generation.json"] { file.write(text) }
   container_output.write_bundle_sums(
     fp"{bundle}/{installed_activation.bundle_sums_name}",
     [container_output.BundleFile(name: item, source: fp"{bundle}/{item}") for item in installed_activation.bundle_file_names],
@@ -253,7 +253,7 @@ proc rollback_to_other_state_format() {
   let file = fp"{state}/{activation.ACTIVATION_RECORD_NAME}"
   let current = record()?
   let images = [if item.generation.id == receipt("a")?.id { {...item, state_format: other_format} } else { item } for item in current.admission_policy.images]
-  json.write(file, {...current, admission_policy: {...current.admission_policy, images}})
+  json.write(file, {...current, admission_policy.images: images})
   fp"{state}/slots/uuid-a".remove()
   let before = disk_contents()?
   require_refused(installed_activation.roll_back(running(receipt("b")?.id, "b")?), f"expects state format {other_format} and this system has {activation.ACTIVATION_STATE_FORMAT}; nothing was changed")

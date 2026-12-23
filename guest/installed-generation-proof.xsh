@@ -43,7 +43,7 @@ proc other_state_bundle() -> Result[Path, Error] {
     if line.ends_with("  generation.json") { f"{bytes.from_text(changed).sha256().hex()}  generation.json" } else { line }
     for line in fp"{bundle_mount}/SHA256SUMS".read_lines()?
   ]
-  fp"{bundle}/SHA256SUMS".write(sums.join("\n") + "\n")
+  fp"{bundle}/SHA256SUMS".write_lines(sums)
   bundle
 }
 

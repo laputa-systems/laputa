@@ -339,7 +339,7 @@ export proc read_generation_plan(path_value: Path) [fs, error] -> Result[types.G
 }
 
 proc generation_overlay_config(config: Path) -> Result[OverlayConfigDto] {
-  if ! config.is_file() {
+  guard config.is_file() else {
     return Err(types.PmError.PackageContract("generation overlay.json must be a file"))
   }
 

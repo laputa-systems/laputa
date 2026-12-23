@@ -356,7 +356,7 @@ proc clear_leftovers(state_dir: Path) {
 
 ## The state format the generation receipt RECEIPT declares, refused unless it is this system's. The caller has checked the receipt's digest. GENERATION names it in the refusal.
 export proc receipt_state_format(receipt: Bytes, generation: Str) [error] -> Result[Str, Error] {
-  activation.activation_require_state_format(generation, json.decode(receipt.utf8()?)?.require(DeclaredState)?.state_format)
+  activation.activation_require_state_format(generation, json.decode(receipt as Str)?.require(DeclaredState)?.state_format)
 }
 
 ## Publish the kernel and root filesystem image of a generation that expects STATE_FORMAT into STATE_DIR unless they are already there, and return their admission.
