@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 157
+Next: 160
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -302,6 +302,24 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
+### LAP-158 · P2 · The Workstation lacks gh, ssh, tmux and other commands usr uses
+
+- **Area:** Workstation · provisioning
+- **Where:** `profiles/qemu-developer.xsh`; `host/laputa/optional.txt` in joshuarli/usr
+- **Problem:** On a fresh install `sh sync doctor` reports `cargo, e, fastermod, fz, gh, rustc, ssh, tmux` as missing. Laputa packages none of `gh`, `ssh` (the client), `fastermod`, `fz` and `e`, and no profile installs its `tmux`, so the user can't push over SSH or open a pull request there. `cargo` and `rustc` are installed in `/usr/lib/rust-nightly/bin`, which only the desktop session's `PATH` holds.
+- **Recommendation:** Package the owned tools from their producers' static releases (`fastermod`, `fz`, `e`), add `tmux` to the profile, then decide on an SSH client before `gh`. Link `cargo` and `rustc` where every login finds them. Move each name to usr's `required.txt` as it lands. The gate is `tests/integration/usr_guest.xsh` without that warning.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-159 · P3 · epsh starts without PWD and refuses -l
+
+- **Area:** Self-hosting · shell
+- **Where:** `packages/epsh/PKGBUILD.xsh`; `crates/epsh` in joshuarli/ish
+- **Problem:** When its parent exports no `PWD`, `epsh` leaves it unset, while POSIX has `sh` set it at startup. A script with `set -u` then stops at `$PWD`: `epsh: 0:0: PWD: parameter not set`. usr's launcher did, and now falls back to `pwd`. `sh -l` fails with `unknown option: -l`, so `sh -lc COMMAND` doesn't work in the guest.
+- **Recommendation:** Set `PWD` at startup and accept `-l` in epsh, then move the pin.
+- **Fix with:** none
+- **Effort:** S
+
 ### LAP-155 · P3 · Frames the browser renders on a second GPU reach the screen black
 
 - **Area:** Browser
@@ -310,6 +328,15 @@ and its remaining limits.
 - **Recommendation:** Settle it with the [cross-device dma-buf import](docs/roadmap.md) that Venus needs too: copy the buffer back before the CPU reads it, or refuse buffers whose pixels the CPU cannot see. Then remove `--disable-gpu-compositing` and keep the captured-frame check. Check GPU compositing and WebGL on a physical GPU, where one device does both jobs.
 - **Fix with:** none
 - **Effort:** M
+
+### LAP-157 · P3 · What Tinyland's remaining millisecond of CPU per frame goes to is unmeasured
+
+- **Area:** Desktop
+- **Where:** Tinyland `tinyland/src/shm.rs` (`read_rows`), `tinyland/src/server.rs` (`blit_clipped`), `tinyland/src/output.rs` (`queue_present`); `tests/integration/workstation_presentation.xsh`
+- **Problem:** With the scanout buffers kept mapped, Tinyland spends 1.0 to 1.5 ms of CPU per 1280x800 frame in the Workstation guest. That is reading client buffers, composing and copying to the scanout, all on the CPU; the split is unmeasured. A commit with full damage is read into a newly allocated buffer. Input-to-frame latency is mostly the wait for the next flip and the client's drawing, so this cost does not dominate it.
+- **Recommendation:** Profile one scenario of the measurement in the guest before changing the composition, and reuse the read buffer first if allocation shows up.
+- **Fix with:** make-it-fast
+- **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 

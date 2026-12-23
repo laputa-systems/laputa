@@ -22,7 +22,7 @@ proc main() [fs, process, env, time, error] {
     ["player", "--no-config", "--keep-open=yes", "--vo=gpu-next", "--gpu-context=waylandvk", "--ao=null", "--hwdec=no", "--input-default-bindings=no", "--msg-level=all=info,vo=v", clip],
     stdout: log,
     stderr: log,
-    env: {XDG_RUNTIME_DIR: runtime, WAYLAND_DISPLAY: "wayland-0", VK_LOADER_DEBUG: "driver", MESA_VK_WSI_DEBUG: "sw"},
+    env: {XDG_RUNTIME_DIR: runtime, WAYLAND_DISPLAY: "wayland-0", VK_LOADER_DEBUG: "driver"},
   )?
   var waited = 0
   while ! log.exists() or ! ("libplacebo: GPU 0: Vulkan device" in log.read_text()?) {

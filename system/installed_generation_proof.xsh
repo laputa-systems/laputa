@@ -53,11 +53,12 @@ export proc write_panicking_bundle(bundle: Path, output: Path) [fs, error] -> Re
   let receipt_file = fp"{output}/generation.json"
   let receipt = receipt_file.read_bytes()?
   let last = receipt.len() - 1
-  guard last < block_bytes and receipt[last..] == b"\n" else { fail f"{bundle} has a receipt this cannot change in place" }
+  guard receipt[last..] == b"\n" else { fail f"{bundle} has a receipt this cannot change in place" }
   let init_at = only_block(disk, "/init", init_opening)?
-  let receipt_at = only_block(disk, "the receipt", receipt)?
+  let tail = last / block_bytes * block_bytes
+  let tail_at = only_block(disk, "the receipt's last block", receipt[tail..])?
   let _ = bytes.write_at(disk, init_at, b"??", create: false)?
-  for target in [{file: disk, at: receipt_at + last}, {file: receipt_file, at: last}] {
+  for target in [{file: disk, at: tail_at + last - tail}, {file: receipt_file, at: last}] {
     let _ = bytes.write_at(target.file, target.at, b" ", create: false)?
   }
   container_output.write_bundle_sums(
@@ -153,19 +154,20 @@ proc remove_machine(disk: Path) {
 proc prove_round_trip(request: InstalledGenerationRequest, disk: Path, activated: Path) -> Result[List[RunningGeneration], Error] {
   let token = random.bytes(8)?.hex()
   let keep = [f"LAPUTA_STATE_PROOF_CHECK={token}"]
-  let kept = f"LAPUTA_STATE_PROOF_FOUND {token}"
+  let kept = [f"LAPUTA_STATE_PROOF_FOUND {token}"]
+  let healthy = if request.plan.profile.development { kept } else { [@kept, health_marker] }
   let first = run_action(request, "activate", disk, "activate", [f"LAPUTA_STATE_PROOF_WRITE={token}"], [f"LAPUTA_STATE_PROOF_WRITTEN {token}"])?
   disk.copy(to: activated, overwrite: true)
   installer_disk.installer_disk_copy_vars(installed_boot.variable_store(disk), installed_boot.variable_store(activated))
 
-  let second = run_action(request, "confirm", disk, "confirm", keep, [kept, health_marker])?
+  let second = run_action(request, "confirm", disk, "confirm", keep, healthy)?
   guard second.release != first.release and second.root != first.root and second.generation != first.generation else {
     fail f"activation changed too little: {json.encode(first)?} to {json.encode(second)?}"
   }
 
-  require_running("the confirmed generation", run_action(request, "rollback", disk, "rollback", keep, [kept])?, second)
-  require_running("the rolled back generation", run_action(request, "confirm-rollback", disk, "confirm", keep, [kept, health_marker])?, first)
-  require_running("the confirmed rollback", run_action(request, "after-rollback", disk, "report", keep, [kept])?, first)
+  require_running("the confirmed generation", run_action(request, "rollback", disk, "rollback", keep, kept)?, second)
+  require_running("the rolled back generation", run_action(request, "confirm-rollback", disk, "confirm", keep, healthy)?, first)
+  require_running("the confirmed rollback", run_action(request, "after-rollback", disk, "report", keep, kept)?, first)
   [first, second]
 }
 

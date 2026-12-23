@@ -187,7 +187,7 @@ type ParsedAssignment = {lhs: Str, op: Str, rhs: Str}
 
 type ItemResult = {plan: KbuildPlan, dirs: List[Path], entries: List[Path]}
 
-const LOCAL_RECORD_FORMAT = "linux-local-records-v5"
+const LOCAL_RECORD_FORMAT = "linux-local-records-v6"
 
 pure regex_captures(text: Str, pattern: Str) -> Result[List[Str]] {
   let re = regex.compile(pattern)?
@@ -797,6 +797,12 @@ pure expand_make_expression(expression: Str, vars: Map[Str]) -> Str {
     let words = expand_make_vars(arguments[2], vars).fields()
     return [make_patsubst_word(pattern, replacement, word) for word in words].join(" ")
   }
+  if expression.starts_with("addprefix ") {
+    let arguments = make_arguments(expression.byte_slice(10))
+    return f"$({expression})" when arguments.len() != 2
+    let prefix = expand_make_vars(arguments[0], vars).trim()
+    return [f"{prefix}{word}" for word in expand_make_vars(arguments[1], vars).fields()].join(" ")
+  }
   if expression.starts_with("foreach ") {
     let arguments = make_arguments(expression.byte_slice(8))
     return f"$({expression})" when arguments.len() != 3
@@ -1314,7 +1320,7 @@ proc kbuild_compile_flags_for_dirs(
 }
 
 pure compile_flags_cache_format() -> Str {
-  "linux-kbuild-compile-flags-v5"
+  "linux-kbuild-compile-flags-v6"
 }
 
 pure compile_flags_cache_entries(flags: Map[Map[List[Str]]]) -> List[CompileFlagsEntry] {
@@ -2848,7 +2854,7 @@ proc fingerprint_dir_line(root: Path, dir: Path, config: Kconfig, srcarch: Str, 
 pure plan_fingerprint_with_lines(config: Kconfig, plan: KbuildPlan, srcarch: Str, makefile_hash: Str, inputs: List[Str]) -> Result[Str] {
   let config_hash = bytes.from_text(json.encode(config)?).sha256().hex()
   let plan_hash = bytes.from_text(json.encode(plan_record(plan))?).sha256().hex()
-  f"""format linux-kbuild-plan-fingerprint-v13
+  f"""format linux-kbuild-plan-fingerprint-v14
 srcarch {srcarch}
 config {config_hash}
 makefile {makefile_hash}

@@ -83,6 +83,7 @@ wayland-protocols
 wireless-regdb
 wl-clipboard
 wpa_supplicant
+xfsprogs
 xinfra
 xinit
 xkeyboard-config
