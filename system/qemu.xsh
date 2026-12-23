@@ -143,11 +143,15 @@ export pure kernel_cmdline(target: vm.QemuTarget, mode: types.QemuMode, proof: t
 ## How the guest kernel starts: QEMU injects it with -kernel and -append, or UEFI firmware boots the disk's ESP and the EFI stub there reads the extra kernel words from an SMBIOS OEM string.
 export enum QemuKernelBoot { DirectKernel, Firmware(vm.Firmware) }
 
-## The firmware flash drives and the SMBIOS OEM string that carries WORDS to the EFI stub. The variable store opens with snapshot=on, so the template stays unwritten.
-export pure qemu_firmware_argv(firmware: vm.Firmware, words: Str) -> List[Str] {
+## What happens to the firmware variables a guest writes: they are gone when QEMU exits, or they stay in the machine's own variable store.
+export enum QemuVariables { DiscardVariables, KeepVariables }
+
+## The firmware flash drives and the SMBIOS OEM string that carries WORDS to the EFI stub. Discarded variables leave the store's file unwritten.
+export pure qemu_firmware_argv(firmware: vm.Firmware, words: Str, variables: QemuVariables = DiscardVariables) -> List[Str] {
+  let snapshot = if variables == .KeepVariables { "" } else { "snapshot=on," }
   [
     "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={vm.qemu_option_value(firmware.code.display())}",
-    "-drive", f"if=pflash,format=raw,unit=1,snapshot=on,file={vm.qemu_option_value(firmware.vars.display())}",
+    "-drive", f"if=pflash,format=raw,unit=1,{snapshot}file={vm.qemu_option_value(firmware.vars.display())}",
     "-smbios", f"type=11,value={efi.efi_cmdline_extra_prefix}{vm.qemu_option_value(words)}",
   ]
 }
@@ -217,6 +221,7 @@ export pure qemu_command_argv(
   storage: QemuDiskStorage = SnapshotRaw,
   extra_disk: QemuExtraDisk = NoExtraDisk,
   state: QemuState = ProfileStateDisk,
+  variables: QemuVariables = DiscardVariables,
 ) -> List[Str] {
   let target = value.target
   let display: List[Str] = match profile.qemu_gpu {
@@ -226,7 +231,7 @@ export pure qemu_command_argv(
   }
   let kernel_args = match kernel_boot {
     DirectKernel => ["-kernel", outputs.kernel.display(), "-append", kernel_cmdline(target, mode, profile.proof)]
-    Firmware(firmware) => qemu_firmware_argv(firmware, firmware_kernel_words(mode, profile.proof))
+    Firmware(firmware) => qemu_firmware_argv(firmware, firmware_kernel_words(mode, profile.proof), variables)
   }
   let boot_order = match kernel_boot {
     DirectKernel => ""
