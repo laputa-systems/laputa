@@ -283,12 +283,16 @@ PM has no default remote; these make targets use the loopback mirror.
   `kbuild.plan_fingerprint_for_discovery` binds those records to a plan.
   Temporary pool files use `TMPDIR` when set and `/tmp` otherwise; an empty
   `TMPDIR` is rejected.
-  The source tree's local scan-record cache uses format `linux-local-records-v4`;
+  Objects, archives and link inputs follow Kbuild's descent whatever order the
+  scans finish in: a directory links where its makefile lists it, and library
+  objects follow every built-in object, sorted within their directory. Initcalls
+  of one level run in this order.
+  The source tree's local scan-record cache uses format `linux-local-records-v5`;
   older records are discarded and rebuilt on the next discovery.
   The compile-flags cache binds parsed inputs and stored flags with format
   `linux-kbuild-compile-flags-v5`, and
-  discovered-plan fingerprints use `linux-kbuild-plan-fingerprint-v12`.
-  Archive-plan cache format `linux-archive-plan-cache-v4` binds the C build module's epoch, the compiler
+  discovered-plan fingerprints use `linux-kbuild-plan-fingerprint-v13`.
+  Archive-plan cache format `linux-archive-plan-cache-v5` binds the C build module's epoch, the compiler
   path, prepared flags and source selections, EFI stub helper, and the report
   and summary.
   X86 EFI stub plans require `XSH_PM_RECIPE_DIR` to name the staged recipe;

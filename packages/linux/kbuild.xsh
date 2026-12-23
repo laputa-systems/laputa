@@ -170,23 +170,13 @@ export type DiscoverOptions = {
   build_plan: Bool,
 }
 
-type DiscoverState = {plan: KbuildPlan, seen: Map[Bool], visited: Int}
-
 type DirScan = {dir: Path, plan: KbuildPlan, child_dirs: List[Path], entries: List[Path], file_hash: Str}
-
-type AggregateBarriers = {builtin_archive: Path, module_order: Path}
-
-type LocalRecordGraph = {records: Map[DirScan], barriers: Map[AggregateBarriers], plan: KbuildPlan}
-
-type DiscoverScans = {records: Map[DirScan], plan: KbuildPlan}
 
 type KbuildSource = {file: Path, body: Str}
 type KbuildVariables = {values: Map[Str], inputs: List[Str]}
 type CompileFlagsForDir = {flags: Map[List[Str]], input_line: Str}
 type CompileFlagsForDirs = {flags: Map[Map[List[Str]]], input_lines: List[Str]}
 enum KbuildInputMode { GeneralVariables, DiscoveryInputs, CompileFlagInputs }
-
-type ArchiveInputs = {objs: List[Path], deps: List[Str]}
 
 type CompositeScan = {dir: Path, composites: List[CompositeObject]}
 
@@ -197,7 +187,7 @@ type ParsedAssignment = {lhs: Str, op: Str, rhs: Str}
 
 type ItemResult = {plan: KbuildPlan, dirs: List[Path], entries: List[Path]}
 
-const LOCAL_RECORD_FORMAT = "linux-local-records-v4"
+const LOCAL_RECORD_FORMAT = "linux-local-records-v5"
 
 pure regex_captures(text: Str, pattern: Str) -> Result[List[Str]] {
   let re = regex.compile(pattern)?
@@ -242,7 +232,7 @@ proc root_vars(srcarch: Str) -> Map[Str] {
   vars["srctree"] = "."
 
   if srcarch == "arm64" {
-    vars["ARCH_LIB"] = "lib/ arch/arm64/lib/"
+    vars["ARCH_LIB"] = "arch/arm64/lib/ lib/"
   } else {
     vars["ARCH_DRIVERS"] = "arch/x86/pci/ arch/x86/power/ arch/x86/video/"
     vars["ARCH_LIB"] = "lib/ arch/x86/lib/"
@@ -345,17 +335,6 @@ pure add_unsupported(plan: KbuildPlan, message: Str) -> KbuildPlan {
   var unsupported = plan.unsupported
   unsupported += [message]
   {...plan, unsupported: unsupported}
-}
-
-proc merge_plan(base: KbuildPlan, addition: KbuildPlan) -> KbuildPlan {
-  {
-    dirs: base.dirs.extend(addition.dirs),
-    objects: base.objects.extend(addition.objects),
-    lib_objects: base.lib_objects.extend(addition.lib_objects),
-    archive_owners: base.archive_owners.extend(addition.archive_owners),
-    composites: base.composites.extend(addition.composites),
-    unsupported: base.unsupported.extend(addition.unsupported),
-  }
 }
 
 pure archive_owner_key(owners: Map[Str], obj: Path) -> Path {
@@ -1845,16 +1824,15 @@ export proc refresh_x86_kernel_config_objects(
     next = refresh_plan_dirs(p".", config, next, "x86", dirs)?
   }
 
-  if config_value(config, "IOMMU_PT_AMDV1") == "y" {
-    next = add_object(add_dir(next, p"drivers/iommu/generic_pt/fmt"), p"drivers/iommu/generic_pt/fmt/iommu_amdv1.o")
+  let page_table_formats: List[Path] = collect {
+    for format in ["amdv1", "vtdss", "x86_64"] {
+      yield fp"drivers/iommu/generic_pt/fmt/iommu_{format}.o" when config_value(config, f"IOMMU_PT_{format.upper()}") == "y"
+    }
   }
 
-  if config_value(config, "IOMMU_PT_X86_64") == "y" {
-    next = add_object(add_dir(next, p"drivers/iommu/generic_pt/fmt"), p"drivers/iommu/generic_pt/fmt/iommu_x86_64.o")
-  }
-
-  if config_value(config, "IOMMU_PT_VTDSS") == "y" {
-    next = add_object(add_dir(next, p"drivers/iommu/generic_pt/fmt"), p"drivers/iommu/generic_pt/fmt/iommu_vtdss.o")
+  if ! page_table_formats.is_empty() {
+    next = add_dir(next, p"drivers/iommu/generic_pt/fmt")
+    next = insert_objects_before(next, page_table_formats, p"drivers/iommu/iommu.o")
   }
 
   if config_value(config, "ZSTD_DECOMPRESS") == "y" {
@@ -1895,6 +1873,17 @@ export proc refresh_x86_kernel_config_objects(
   }
 
   next
+}
+
+proc insert_objects_before(plan: KbuildPlan, added: List[Path], marker: Path) -> KbuildPlan {
+  let kept = [obj for obj in plan.objects if ! has_plan_path(added, obj)]
+  var before = 0
+
+  while before < kept.len() and path_key(kept[before]) != path_key(marker) {
+    before += 1
+  }
+
+  {...plan, objects: [@kept |> take(before), @added, @kept |> drop(before)]}
 }
 
 ## Exported declaration `add_plan_objects`.
@@ -2005,12 +1994,10 @@ proc read_kbuild_source(dir_abs: Path) -> Result[KbuildSource] {
   {file: file, body: file.read_text()?}
 }
 
-proc emit_discover_progress(root: Path, options: DiscoverOptions, state: DiscoverState, rel: Path) {
+proc emit_discover_progress(root: Path, options: DiscoverOptions, count: Int, rel: Path) {
   if options.progress and options.progress_every > 0 {
-    let count = state.visited
-
     if count == 1 or count % options.progress_every == 0 {
-      let message = f"xsh-kbuild-discover {count} visited {state.plan.dirs.len()} dirs {state.plan.objects.len()} objects current={path_key(rel)}"
+      let message = f"xsh-kbuild-discover {count} visited current={path_key(rel)}"
 
       fp"{root}/.xsh-kbuild-progress".write(
         f"""{message}
@@ -2030,20 +2017,6 @@ proc emit_stage_progress(root: Path, options: DiscoverOptions, message: Str) {
     )
 
     print $message
-  }
-}
-
-proc emit_merge_progress(root: Path, options: DiscoverOptions, state: DiscoverState, rel: Path) {
-  if options.progress and options.progress_every > 0 {
-    let count = state.visited
-
-    if count == 1 or count % options.progress_every == 0 {
-      emit_stage_progress(
-        root,
-        options,
-        f"xsh-kbuild-merge {count} merged {state.plan.dirs.len()} dirs {state.plan.objects.len()} objects current={path_key(rel)}",
-      )
-    }
   }
 }
 
@@ -2342,69 +2315,46 @@ export proc scan_record_for_dir(
   local_record_record(scan)
 }
 
-## Exported declaration `plan_from_record_values`.
-export proc plan_from_record_values(records: List[ScanRecord]) [error] -> Result[KbuildPlan, Error] {
-  var scan_by_dir: Map[ScanRecord] = {item.dir: item for item in records}
+proc plan_in_link_order(scans: Map[DirScan]) -> Result[KbuildPlan] {
   var seen: Map[Bool] = {}
-  var frontier = [p"."]
-  var plan_dirs = []
-  var planned_objects = []
-  var plan_lib_objects = []
-  var plan_archive_owners: List[ArchiveOwnerRecord] = []
-  var plan_composites: List[CompositeRecord] = []
-  var plan_unsupported = []
+  var pending: List[ArchiveOwner] = [{object: p".", dir: p"."}]
+  var dirs: List[Path] = []
+  var objects: List[Path] = []
+  var lib_objects: List[Path] = []
+  var archive_owners: List[ArchiveOwner] = []
+  var composites: List[CompositeObject] = []
+  var unsupported: List[Str] = []
 
-  while ! frontier.is_empty() {
-    let pending = unique_unseen_paths(frontier, seen)
-    frontier = []
+  while ! pending.is_empty() {
+    let listed = pending[0]
+    let key = path_key(listed.object)
+    pending = pending |> drop(1)
 
-    for dir in pending {
-      let scan = scan_by_dir.get(path_key(dir))?
-      let {plan: {dirs, objects, lib_objects, archive_owners, composites, unsupported, ..}, ..} = scan
-
-      for item in dirs {
-        plan_dirs += [fp"{item}"]
-      }
-
-      for item in objects {
-        planned_objects += [fp"{item}"]
-      }
-
-      for item in lib_objects {
-        plan_lib_objects += [fp"{item}"]
-      }
-
-      for owner in archive_owners {
-        plan_archive_owners += [owner]
-      }
-
-      for composite in composites {
-        plan_composites += [composite]
-      }
-
-      for item in unsupported {
-        plan_unsupported += [item]
-      }
-
-      for child in scan.child_dirs {
-        let child_path = fp"{child}"
-        if ! (seen.get(path_key(child_path)) ?? false) {
-          frontier += [child_path]
-        }
-      }
+    if key.ends_with(".o") {
+      objects += [listed.object]
+      continue
     }
+
+    continue when key in seen
+    seen[key] = true
+    let {plan, child_dirs, entries, ..} = scans.get(key)?
+    dirs += plan.dirs
+    lib_objects += sorted_paths(plan.lib_objects)
+    archive_owners += plan.archive_owners
+    composites += plan.composites
+    unsupported += plan.unsupported
+
+    archive_owners += [listed] when key != "."
+    let children: List[ArchiveOwner] = [{object: child, dir: listed.object} for child in [@entries, @child_dirs]]
+    pending = [@children, @pending]
   }
 
-  let archive_owners = archive_owners_from_records(plan_archive_owners)?
-  let composites = composites_from_records(plan_composites)?
-  normalize_plan({
-    dirs: plan_dirs,
-    objects: planned_objects,
-    lib_objects: plan_lib_objects,
-    archive_owners: archive_owners,
-    composites: composites,
-    unsupported: plan_unsupported,
-  })
+  normalize_plan(KbuildPlan(dirs:, objects:, lib_objects:, archive_owners:, composites:, unsupported:))
+}
+
+## Exported declaration `plan_from_record_values`.
+export proc plan_from_record_values(records: List[ScanRecord]) [error] -> Result[KbuildPlan, Error] {
+  plan_in_link_order({[item.dir]: local_record_from_record(item)? for item in records})?
 }
 
 proc discover_records_process_pool(
@@ -2495,12 +2445,10 @@ export proc discover_plan_with_process_pool(
   discover_records_process_pool(root, config, srcarch, options, xsh_bin, worker)?
 }
 
-proc discover_scans(root: Path, config: Kconfig, srcarch: Str, options: DiscoverOptions) -> Result[DiscoverScans] {
+proc discover_scans(root: Path, config: Kconfig, srcarch: Str, options: DiscoverOptions) -> Result[Map[DirScan]] {
   var scans: Map[DirScan] = {}
   var seen: Map[Bool] = {}
   var frontier = [p"."]
-  var aggregate = empty_plan()
-  var visited = 0
 
   while ! frontier.is_empty() {
     emit_stage_progress(root, options, f"xsh-kbuild-frontier-start frontier={frontier.len()}")
@@ -2519,21 +2467,9 @@ proc discover_scans(root: Path, config: Kconfig, srcarch: Str, options: Discover
       scan_discover_batch_serial(root, pending, config, srcarch, options)?
     }
 
-    var batch_plan = empty_plan()
-    var batch_index = 0
-
-    for dir in pending {
-      let scan = batch.get(batch_index)?
-      batch_index += 1
-      scans[path_key(dir)] = scan
-      visited += 1
-      if options.local_records {
-        batch_plan = merge_plan(batch_plan, scan.plan)
-      }
-
-      if options.progress {
-        emit_discover_progress(root, options, {plan: aggregate, seen: seen, visited: visited}, dir)
-      }
+    for scan in batch {
+      scans[path_key(scan.dir)] = scan
+      emit_discover_progress(root, options, scans.len(), scan.dir)
 
       for child in scan.child_dirs {
         if ! (seen.get(path_key(child)) ?? false) {
@@ -2541,41 +2477,9 @@ proc discover_scans(root: Path, config: Kconfig, srcarch: Str, options: Discover
         }
       }
     }
-
-    if options.local_records {
-      aggregate = merge_plan(aggregate, batch_plan)
-    }
   }
 
-  {records: scans, plan: aggregate}
-}
-
-pure aggregate_barriers(dir: Path) -> AggregateBarriers {
-  let key = path_key(dir)
-
-  return {builtin_archive: p"built-in.a", module_order: p"modules.order"} when key == "."
-
-  {
-    builtin_archive: fp"{key}/built-in.a",
-    module_order: fp"{key}/modules.order",
-  }
-}
-
-proc discover_local_record_graph(
-  root: Path,
-  config: Kconfig,
-  srcarch: Str,
-  options: DiscoverOptions,
-) -> Result[LocalRecordGraph] {
-  let scans = discover_scans(root, config, srcarch, options)?
-  var barriers: Map[AggregateBarriers] = {}
-
-  for key in scans.records.keys() {
-    let scan = scans.records.get(key)?
-    barriers[key] = aggregate_barriers(scan.dir)
-  }
-
-  {records: scans.records, barriers: barriers, plan: scans.plan}
+  scans
 }
 
 pure local_record_cache_path(root: Path) -> Path {
@@ -2614,13 +2518,13 @@ proc local_record_from_record(item: ScanRecord) -> Result[DirScan] {
   }
 }
 
-proc write_local_record_graph(root: Path, config: Kconfig, srcarch: Str, graph: LocalRecordGraph) {
+proc write_local_records(root: Path, config: Kconfig, srcarch: Str, scans: Map[DirScan]) {
   let cache = local_record_cache_path(root)
   let key = local_record_cache_key(config, srcarch)?
   var records: List[ScanRecord] = []
 
-  for dir_key in graph.records.keys() {
-    let scan = graph.records.get(dir_key)?
+  for dir_key in scans.keys() {
+    let scan = scans.get(dir_key)?
     return Err(ScriptError.Failed(kind: "local-record-input-missing", message: f"cannot cache {dir_key} without its Kbuild input")) when scan.file_hash == ""
     records += [local_record_record(scan)]
   }
@@ -2628,7 +2532,7 @@ proc write_local_record_graph(root: Path, config: Kconfig, srcarch: Str, graph: 
   json.write(cache, LocalRecordCache(format: LOCAL_RECORD_FORMAT, key:, records:))
 }
 
-proc read_local_record_graph(root: Path, config: Kconfig, srcarch: Str) -> Result[LocalRecordGraph] {
+proc read_local_records(root: Path, config: Kconfig, srcarch: Str) -> Result[Map[DirScan]] {
   let cache = local_record_cache_path(root)
 
   if ! cache.exists() {
@@ -2649,8 +2553,7 @@ proc read_local_record_graph(root: Path, config: Kconfig, srcarch: Str) -> Resul
     return Err(ScriptError.Failed(kind: "local-record-cache-key", message: "local-record cache key does not match"))
   }
 
-  var record_map: Map[DirScan] = {}
-  var barriers: Map[AggregateBarriers] = {}
+  var scans: Map[DirScan] = {}
 
   for item in cached.records {
     let scan = local_record_from_record(item)?
@@ -2660,81 +2563,10 @@ proc read_local_record_graph(root: Path, config: Kconfig, srcarch: Str) -> Resul
       )
     }
 
-    let dir_key = path_key(scan.dir)
-    record_map[dir_key] = scan
-    barriers[dir_key] = aggregate_barriers(scan.dir)
+    scans[path_key(scan.dir)] = scan
   }
 
-  var plan = empty_plan()
-
-  for key in record_map.keys() {
-    plan = merge_plan(plan, record_map.get(key)?.plan)
-  }
-
-  {records: record_map, barriers: barriers, plan: plan}
-}
-
-proc merge_discovered_scans_with_options(
-  root: Path,
-  options: DiscoverOptions,
-  scan_by_dir: Map[DirScan],
-  rel: Path,
-  state: DiscoverState,
-) -> Result[DiscoverState] {
-  let rel_key = path_key(rel)
-
-  return state when state.seen.get(rel_key) ?? false
-
-  let scan = scan_by_dir.get(rel_key)?
-
-  var next: DiscoverState = DiscoverState(
-    plan: merge_plan(state.plan, scan.plan),
-    seen: state.seen.set(rel_key, true),
-    visited: state.visited + 1,
-  )
-
-  emit_merge_progress(root, options, next, rel)
-
-  for child in scan.child_dirs {
-    let child_next: DiscoverState = merge_discovered_scans_with_options(root, options, scan_by_dir, child, next)?
-    next = child_next
-  }
-
-  next
-}
-
-proc merge_local_record_graph_with_options(
-  root: Path,
-  options: DiscoverOptions,
-  graph: LocalRecordGraph,
-  rel: Path,
-  state: DiscoverState,
-) -> Result[DiscoverState] {
-  let rel_key = path_key(rel)
-
-  return state when state.seen.get(rel_key) ?? false
-
-  let scan = graph.records.get(rel_key)?
-  let next: DiscoverState = DiscoverState(
-    plan: merge_plan(state.plan, scan.plan),
-    seen: state.seen.set(rel_key, true),
-    visited: state.visited + 1,
-  )
-
-  if options.progress {
-    let barriers = graph.barriers.get(rel_key)?
-    let barrier_label = f"{path_key(barriers.builtin_archive)} {path_key(barriers.module_order)}"
-    emit_merge_progress(root, options, next, rel)
-    emit_stage_progress(root, options, f"xsh-kbuild-local-record {rel_key} barriers={barrier_label}")
-  }
-
-  var merged = next
-
-  for child in scan.child_dirs {
-    merged = merge_local_record_graph_with_options(root, options, graph, child, merged)?
-  }
-
-  merged
+  scans
 }
 
 ## Exported declaration `discover_plan`.
@@ -2764,46 +2596,21 @@ export proc discover_with_inputs(
   options: DiscoverOptions,
 ) [fs, error] -> Result[KbuildDiscovery, Error] {
   var scans: Map[DirScan] = {}
-  var local_graph = LocalRecordGraph(records: {}, barriers: {}, plan: empty_plan())
 
-  if options.local_records {
-    if options.local_record_cache {
-      if let Ok(cached) = read_local_record_graph(root, config, srcarch) {
-        local_graph = cached
-      } else {
-        local_graph = discover_local_record_graph(root, config, srcarch, options)?
-        write_local_record_graph(root, config, srcarch, local_graph)
-      }
+  if options.local_records and options.local_record_cache {
+    if let Ok(cached) = read_local_records(root, config, srcarch) {
+      scans = cached
     } else {
-      local_graph = discover_local_record_graph(root, config, srcarch, options)?
+      scans = discover_scans(root, config, srcarch, options)?
+      write_local_records(root, config, srcarch, scans)
     }
-
-    scans = local_graph.records
   } else {
-    scans = discover_scans(root, config, srcarch, options)?.records
+    scans = discover_scans(root, config, srcarch, options)?
   }
 
   emit_stage_progress(root, options, "xsh-kbuild-discover-scans complete")
 
-  let state = if options.local_records {
-    merge_local_record_graph_with_options(
-      root,
-      options,
-      local_graph,
-      p".",
-      {plan: empty_plan(), seen: map.empty(), visited: 0},
-    )?
-  } else {
-    merge_discovered_scans_with_options(
-      root,
-      options,
-      scans,
-      p".",
-      {plan: empty_plan(), seen: map.empty(), visited: 0},
-    )?
-  }
-
-  let plan = normalize_plan(state.plan)
+  let plan = plan_in_link_order(scans)?
 
   emit_stage_progress(
     root,
@@ -3041,7 +2848,7 @@ proc fingerprint_dir_line(root: Path, dir: Path, config: Kconfig, srcarch: Str, 
 pure plan_fingerprint_with_lines(config: Kconfig, plan: KbuildPlan, srcarch: Str, makefile_hash: Str, inputs: List[Str]) -> Result[Str] {
   let config_hash = bytes.from_text(json.encode(config)?).sha256().hex()
   let plan_hash = bytes.from_text(json.encode(plan_record(plan))?).sha256().hex()
-  f"""format linux-kbuild-plan-fingerprint-v12
+  f"""format linux-kbuild-plan-fingerprint-v13
 srcarch {srcarch}
 config {config_hash}
 makefile {makefile_hash}
@@ -3970,39 +3777,6 @@ pure dir_lib_archive(dir: Path) -> Path {
   fp".xsh-kbuild/{dir}/lib.a"
 }
 
-proc insert_archive_before(
-  objs: List[Path],
-  deps: List[Str],
-  archive_path: Path,
-  dep: Str,
-  marker: Path,
-) -> ArchiveInputs {
-  var out_objs = []
-  var out_deps = []
-  var inserted = false
-  var index = 0
-  let marker_key = path_key(marker)
-
-  for obj in objs {
-    if ! inserted and path_key(obj) == marker_key {
-      out_objs += [archive_path]
-      out_deps += [dep]
-      inserted = true
-    }
-
-    out_objs += [obj]
-    out_deps += [deps[index]]
-    index += 1
-  }
-
-  if ! inserted {
-    out_objs += [archive_path]
-    out_deps += [dep]
-  }
-
-  {objs: out_objs, deps: out_deps}
-}
-
 pure object_dir(obj: Path) -> Path {
   guard "/" in obj.display() else {
     return p"."
@@ -4757,7 +4531,7 @@ export pure vmlinux_x86_archive_inputs(link_inputs: List[Path]) -> List[Path] {
     ]
   }
 
-  [p".xsh-kbuild/built-in.a", p".xsh-kbuild/arch/x86/lib/lib.a", p".xsh-kbuild/lib/lib.a"]
+  [p".xsh-kbuild/built-in.a", p".xsh-kbuild/lib/lib.a", p".xsh-kbuild/arch/x86/lib/lib.a"]
 }
 
 pure efi_libstub_stems_x86() -> List[Str] {
@@ -6641,6 +6415,13 @@ proc assemble_builtin_archive_plan(
   var link_inputs = []
   var link_input_seen: Map[Bool] = {}
   var pi_relacheck_added = false
+  let plan_dirs = {[path_key(dir)]: true for dir in plan.dirs if path_key(dir) != "."}
+  let lister_by_dir = {
+    [path_key(owner.object)]: path_key(owner.dir)
+    for owner in plan.archive_owners
+    if path_key(owner.object) in plan_dirs
+  }
+  var archive_listed: Map[Bool] = {}
 
   for result in analysis_results {
     let {owner: owner_key, library, tasks: result_tasks, task_count: result_task_count, archive_outputs: result_archive_outputs, archive_deps: result_archive_deps, has_pi: result_has_pi, link_inputs: result_link_inputs, ..} = result
@@ -6781,6 +6562,17 @@ proc assemble_builtin_archive_plan(
       }
     }
 
+    var listed_dir = if owner_key in objects_by_dir { owner_key } else { "." }
+
+    while listed_dir in plan_dirs and ! (listed_dir in archive_listed) {
+      archive_listed[listed_dir] = true
+      let parent = lister_by_dir.get(listed_dir) ?? archive_parent_key(listed_dir)
+      let listed_archive = dir_archive(fp"{listed_dir}")
+      objects_by_dir = objects_by_dir.push(parent, listed_archive)
+      deps_by_dir = deps_by_dir.push(parent, listed_archive.display())
+      listed_dir = parent
+    }
+
     for item in result.generated_objects {
       generated_objects += [fp"{item}"]
     }
@@ -6794,55 +6586,7 @@ proc assemble_builtin_archive_plan(
     f"xsh-kbuild-archive-plan analysis-complete {analysis_results.len()} items {task_count} tasks",
   )
   archive_plan_timing_done("merge-results", result_merge_start)
-  let barrier_merge_start = archive_plan_timing_start("merge-barriers")
   var archives = []
-  let children_start = archive_plan_timing_start("merge-children")
-  var children_by_dir: Map[List[Path]] = {}
-  var parent_by_dir: Map[Str] = {}
-  var dir_count = 0
-
-  for dir in plan.dirs {
-    dir_count += 1
-
-    if dir_count % 100 == 0 {
-      archive_plan_progress(f"xsh-kbuild-archive-plan children {dir_count}/{plan.dirs.len()}")
-    }
-
-    if path_key(dir) != "." {
-      let dir_key = path_key(dir)
-      let parent_key = archive_parent_key(dir_key)
-      parent_by_dir[dir_key] = parent_key
-      children_by_dir = children_by_dir.push(parent_key, dir)
-    }
-  }
-
-  archive_plan_timing_done("merge-children", children_start)
-
-  let needed_start = archive_plan_timing_start("merge-needed")
-  var archive_needed: Map[Bool] = {}
-  var dir_index = plan.dirs.len()
-
-  while dir_index > 0 {
-    dir_index -= 1
-    let dir = plan.dirs[dir_index]
-    let dir_key = path_key(dir)
-    let needed = ! (objects_by_dir.get(dir_key) ?? []).is_empty() or (archive_needed.get(dir_key) ?? false)
-
-    archive_needed[dir_key] = needed
-
-    if needed {
-      let parent_key = parent_by_dir.get(dir_key) ?? ""
-      if parent_key != "" {
-        archive_needed[parent_key] = true
-      }
-    }
-  }
-
-  archive_plan_timing_done("merge-needed", needed_start)
-
-  archive_plan_progress("xsh-kbuild-archive-plan needed-complete")
-  archive_plan_timing_done("merge-barriers", barrier_merge_start)
-
   let archive_merge_start = archive_plan_timing_start("merge-archives")
   var archive_dir_count = 0
 
@@ -6870,49 +6614,10 @@ proc assemble_builtin_archive_plan(
       archives += [lib_archive]
     }
 
-    var objs = objects_by_dir.get(dir_key) ?? []
-    var deps = deps_by_dir.get(dir_key) ?? []
-    var marker_archive = p""
-    var marker_dep = ""
-    var has_marker_archive = false
-
-    let child_archives: List[Path] = collect {
-      for child in children_by_dir.get(dir_key) ?? [] {
-        if archive_needed.get(path_key(child)) ?? false {
-          let child_archive = dir_archive(child)
-
-          if dir_key == "arch/arm64/kernel" and path_key(child) == "arch/arm64/kernel/pi" {
-            marker_archive = child_archive
-            marker_dep = child_archive.display()
-            has_marker_archive = true
-          } else {
-            yield child_archive
-          }
-        }
-      }
-    }
-
-    if has_marker_archive {
-      let inserted = insert_archive_before(
-        objs,
-        deps,
-        marker_archive,
-        marker_dep,
-        p".xsh-kbuild/obj/arch/arm64/kernel/rsi.o",
-      )
-      objs = inserted.objs
-      deps = inserted.deps
-    }
-
-    for child_archive in child_archives {
-      objs += [child_archive]
-      deps += [child_archive.display()]
-    }
-
-    if archive_needed.get(dir_key) ?? false {
+    if dir_key in objects_by_dir {
       let built_archive = dir_archive(dir)
       if materialize_tasks {
-        tasks += [vmlinux_archive_argv_task(["llvm-ar"], objs, built_archive, deps)]
+        tasks += [vmlinux_archive_argv_task(["llvm-ar"], objects_by_dir.get(dir_key)?, built_archive, deps_by_dir.get(dir_key) ?? [])]
       }
 
       task_count += 1

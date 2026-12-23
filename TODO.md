@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 151
+Next: 152
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -39,6 +39,15 @@ and its remaining limits.
 - **Recommendation:** After the XSH substrate change, add an XSH-native `dhcp6-eth0` to laputa-net-ipv6 (not dhcpcd or odhcp6c) that contributes `eth0.dhcp6` resolvers from options 23 and 24; admit UDP 547 to 546 from link-local sources; bind oxish on `[::]`; and prove a /32 lease with an off-prefix gateway through classless routes. Prove it in an IPv6-only QEMU network on Linux x86_64/KVM with the same checks the Boxes Alpine image passed on Google Cloud (docs/development.md in joshuarli/boxes), reported separately for IPv4 and IPv6.
 - **Fix with:** architect
 - **Effort:** L
+
+### LAP-151 · P1 · The kernel links directories breadth-first, so PCI resources are assigned before the bus is scanned
+
+- **Area:** Linux kernel
+- **Where:** packages/linux/kbuild.xsh (`plan_from_record_values`, `discover_scans`, `assemble_builtin_archive_plan`)
+- **Problem:** Discovery visits directories breadth-first and the link follows that order, while Kbuild descends where each makefile lists a directory. Initcalls of one level run in link order, so `pci_subsys_init` (arch/x86/pci) runs before `acpi_init` (drivers/acpi). `pcibios_resource_survey` then finds no scanned bus, claims no firmware BAR, and the kernel reassigns them all. QEMU allows the move; Cloud Hypervisor refuses it, so a UEFI boot there loses its disks and console.
+- **Recommendation:** Order objects, archives and link inputs by Kbuild's depth-first descent on x86_64 and arm64, invalidate cached plans, compare the real plan with GNU make's own expansion, and boot the maintained image on QEMU to show the bus scan before `PCI: Using ACPI for IRQ routing` with firmware BARs kept.
+- **Fix with:** none
+- **Effort:** M
 
 ### LAP-91 · P2 · musl regcomp overflows the C stack on long literal patterns
 
@@ -101,6 +110,15 @@ and its remaining limits.
 - **Where:** `tests/pm/trust_update_cli.xsh` (`trust_update_killed_mid_transaction_recovers_cleanly`)
 - **Problem:** Master run 50650071855 (b5dcc71c, 2026-12-20) failed it at kill point 5: `fs-read: .../trust-update-kill-5-1/var/lib/laputa/trust/generations/1/ca-certificates.crt: No such file or directory`, after a `BrokenPipeError: [Errno 32] Broken pipe` from the fixture. The rerun of the same commit passed. Either recovery can leave generation 1 without its bundle when the kill lands at that point, which is a real defect, or the fixture races its own kill.
 - **Recommendation:** Reproduce by looping kill point 5, decide which side owns the missing file, and fix recovery or the fixture; keep the loop as a regression.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### LAP-150 · P2 · Three TLS client tests fail their handshake inside the Developer guest
+
+- **Area:** Self-hosting · TLS
+- **Where:** XSH `core/tests/test-curl.xsh` (`test_curl_tls_verification`, `test_curl_https_with_an_empty_trust_store_fails_unless_told_otherwise`) and `core/tests/test-wget.xsh` (`test_wget_tls_verification`), run by `tests/integration/developer_guest.xsh --tests`
+- **Problem:** In the x86_64 Developer guest the two curl tests fail with `curl: (35) TLS connect error: handshake failure` and the wget test exits 5, with or without the oracle disk. The client and the loopback server are both XSH. The cause is not established.
+- **Recommendation:** Run one test in the guest with the pinned XSH and compare the server's and client's TLS alerts with a passing host run of the same binary. Check the guest clock and trust store before changing TLS code, and file an XSH ticket if the binary is at fault.
 - **Fix with:** root-cause
 - **Effort:** S
 
@@ -329,15 +347,6 @@ and its remaining limits.
 - **Fix with:** root-cause
 - **Effort:** S
 
-### LAP-150 · P2 · Three TLS client tests fail their handshake inside the Developer guest
-
-- **Area:** Self-hosting · TLS
-- **Where:** XSH `core/tests/test-curl.xsh` (`test_curl_tls_verification`, `test_curl_https_with_an_empty_trust_store_fails_unless_told_otherwise`) and `core/tests/test-wget.xsh` (`test_wget_tls_verification`), run by `tests/integration/developer_guest.xsh --tests`
-- **Problem:** In the x86_64 Developer guest the two curl tests fail with `curl: (35) TLS connect error: handshake failure` and the wget test exits 5, with or without the oracle disk. The client and the loopback server are both XSH. The cause is not established.
-- **Recommendation:** Run one test in the guest with the pinned XSH and compare the server's and client's TLS alerts with a passing host run of the same binary. Check the guest clock and trust store before changing TLS code, and file an XSH ticket if the binary is at fault.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### LAP-148 · P3 · Permission tests are skipped in the Developer guest, which runs as root
 
 - **Area:** Self-hosting · test isolation
@@ -345,6 +354,15 @@ and its remaining limits.
 - **Problem:** Root ignores file modes, so some `test-system` cases that expect a refusal skip themselves and never run in the guest. The usr test with the same cause now fails its write in a way root cannot bypass ([usr #288](https://github.com/joshuarli/usr/pull/288)).
 - **Recommendation:** Run the guest suites as a non-root user with a writable work tree.
 - **Fix with:** test-audit
+- **Effort:** S
+
+### LAP-149 · P3 · The musl recipe downloads from musl.libc.org, which does not answer
+
+- **Area:** Packages
+- **Where:** packages/musl/PKGBUILD.xsh:33
+- **Problem:** On 2026-12-22 `musl.libc.org` was unreachable, so an aarch64 seed build on a host without a cached source failed. Buildlib consumers already fetch the same musl 1.2.6 archive (same sha256) from `https://distfiles.alpinelinux.org/distfiles/v3.24/`.
+- **Recommendation:** Switch the source URL with the next musl version or patch change. The URL enters the package fingerprint (pm/fingerprint.xsh:195), so changing it alone rebuilds every package.
+- **Fix with:** none
 - **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
@@ -365,11 +383,3 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-149 · P3 · The musl recipe downloads from musl.libc.org, which does not answer
-
-- **Area:** Packages
-- **Where:** packages/musl/PKGBUILD.xsh:33
-- **Problem:** On 2026-12-22 `musl.libc.org` was unreachable, so an aarch64 seed build on a host without a cached source failed. Buildlib consumers already fetch the same musl 1.2.6 archive (same sha256) from `https://distfiles.alpinelinux.org/distfiles/v3.24/`.
-- **Recommendation:** Switch the source URL with the next musl version or patch change. The URL enters the package fingerprint (pm/fingerprint.xsh:195), so changing it alone rebuilds every package.
-- **Fix with:** none
-- **Effort:** S

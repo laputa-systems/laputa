@@ -203,7 +203,7 @@ proc archive_plan_cache_fingerprint(
     {path: helper_path.display(), digest: hash.sha256(helper_path)?.hex()}
   }
   let inputs_hash = bytes.from_text(json.encode({cc: cc.display(), srcarch: srcarch, triple: triple, cflags: cflags, includes: includes, items: items, efi_stub_helper: helper})?).sha256().hex()
-  f"""format linux-archive-plan-cache-v4
+  f"""format linux-archive-plan-cache-v5
 srcarch {srcarch}
 triple {triple}
 inputs {inputs_hash}
