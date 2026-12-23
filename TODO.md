@@ -40,15 +40,6 @@ and its remaining limits.
 - **Fix with:** architect
 - **Effort:** L
 
-### LAP-152 · P1 · User space cannot write to ttyS0 on Cloud Hypervisor
-
-- **Area:** Linux kernel
-- **Where:** packages/linux/files/config/x86_64/base-x86_64.fragment (`CONFIG_SERIAL_8250_PNP`)
-- **Problem:** Cloud Hypervisor has no 8259 PIC, so the kernel preallocates no legacy interrupts and IRQ 4 has no descriptor. Without the 8250 PNP driver the port keeps the hardcoded IRQ 4, `request_irq` fails when user space opens it, and every write to ttyS0 returns EIO. Kernel messages still appear because printk polls. The installer and an installed system get no console and stop there.
-- **Recommendation:** Enable `CONFIG_SERIAL_8250_PNP` so the port takes the interrupt ACPI declares. Install from the default media on Cloud Hypervisor and QEMU, then boot the installed disk to its ready marker on Cloud Hypervisor.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-91 · P2 · musl regcomp overflows the C stack on long literal patterns
 
 - **Area:** Security
