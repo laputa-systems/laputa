@@ -123,8 +123,8 @@ test test_workstation_overlay_carries_the_desktop_files_and_the_developer_links 
   assert fp"{overlay}/etc/inittab".read_text()? == p"profiles/qemu-tinyland-ghostty/etc/inittab".read_text()?
 
   let links = fs.children(p"profiles/qemu-developer/usr/bin")? |> collect
-  assert (fs.children(fp"{overlay}/usr/bin")? |> collect).len() == links.len() + 1
-  assert fp"{overlay}/usr/bin/drives".executable()?, "the only program that isn't the developer profile's"
+  assert (fs.children(fp"{overlay}/usr/bin")? |> collect).len() == links.len() + 2
+  assert fp"{overlay}/usr/bin/drives".executable()? and fp"{overlay}/usr/bin/notify".executable()?, "the only programs that aren't the developer profile's"
   for link in links {
     assert fp"{overlay}/usr/bin/{link.name}".readlink()? == link.path.readlink()?, f"{link.name}"
   }

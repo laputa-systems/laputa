@@ -347,6 +347,15 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
+### LAP-167 · P4 · XSH can mount and unmount by path only
+
+- **Area:** Workstation · USB drives
+- **Where:** `profiles/qemu-workstation/usr/lib/laputa/usb_drives.xsh` (`target_of`, `mount_volume`, `eject_drive`); `linux.mount` and `linux.umount` in laputa-systems/xsh
+- **Problem:** The root step holds descriptors of `/run/media` and the drive's device, but `linux.mount` and `linux.umount` take paths, so it names both again. That is safe while only root can write to `/run` and `/run/media`, which the step checks. A mount point under a directory that a user can write to would not be.
+- **Recommendation:** When something needs such a mount point, give XSH a mount that takes a directory descriptor, with `fsopen`, `fsmount` and `move_mount`, and use it here too. Nothing needs it today.
+- **Fix with:** none
+- **Effort:** S
+
 ### LAP-157 · P3 · What Tinyland's remaining millisecond of CPU per frame goes to is unmeasured
 
 - **Area:** Desktop
