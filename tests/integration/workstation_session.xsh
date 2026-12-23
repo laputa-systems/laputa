@@ -23,8 +23,8 @@ const CLOCK_WIDTH = 100
 const BAR_STATES = ["bar", "bar-muted", "bar-offline", "bar-workspace"]
 const CAPTURES = 19
 
-# A bar without its clock, the clock, and how many of the bar's pixels have its background color.
-type Strip = {text: Bytes, clock: Bytes, background: Int}
+# A bar without its clock, the clock, and how many of its pixels have its background color and the color of the page.
+type Strip = {text: Bytes, clock: Bytes, background: Int, page: Int}
 
 type Shown = {total: Int, page: Int, curtain: Int, typing: Int, refused: Int}
 
@@ -68,15 +68,19 @@ proc shown(image: Path) -> Result[Shown, Error] {
   seen
 }
 
+pure count(pixels: Bytes, color: Bytes) -> Int {
+  [at for at in range(pixels.len() / 3) if pixels[at * 3..at * 3 + 3] == color].len()
+}
+
 proc strip(image: Path) -> Result[Strip, Error] {
-  let header = image.read_bytes()?[..20] as Str
-  let width = header.split("\n")[1].words()[0] as Int
+  let data = image.read_bytes()?
   let pixels = rgb(image)?
+  let header = data[..data.len() - pixels.len()] as Str
+  let width = header.split("\n")[1].words()[0] as Int
   let ends = (width - CLOCK_WIDTH) * 3
   let rows = [pixels[row * width * 3..(row + 1) * width * 3] for row in range(BAR_HEIGHT)]
   let all = bytes.concat(rows)
-  let background = [at for at in range(all.len() / 3) if all[at * 3..at * 3 + 3] == b"\x1a\x1c\x20"].len()
-  {text: bytes.concat([row[..ends] for row in rows]), clock: bytes.concat([row[ends..] for row in rows]), background}
+  {text: bytes.concat([row[..ends] for row in rows]), clock: bytes.concat([row[ends..] for row in rows]), background: count(all, b"\x1a\x1c\x20"), page: count(all, b"\x33\xcc\x66")}
 }
 
 # Whether the captures of the bar differ where they should.
@@ -117,7 +121,11 @@ proc check(outputs: build.ProfileOutputs, name: Str, digests: List[List[Str]]) -
       let above = strip(image)?.background
       (seen.curtain - above) * 2 > LAUNCHER_PIXELS and seen.curtain - above < LAUNCHER_PIXELS
     }
-    "bar-fullscreen" => seen.page * 100 > seen.total * 99 and seen.curtain == 0
+    # The browser's own notice about full screen lies below the bar's rows.
+    "bar-fullscreen" => {
+      let top = strip(image)?
+      top.page * 3 == top.text.len() + top.clock.len() and seen.page * 100 > seen.total * 95 and seen.curtain == 0
+    }
     "locked-refused" => only_lock and seen.refused > 0 and seen.typing == 0
     else => only_lock and seen.typing + seen.refused > 0
   }
