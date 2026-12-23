@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 159
+Next: 160
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -302,7 +302,7 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-157 · P2 · The Workstation lacks gh, ssh, tmux and other commands usr uses
+### LAP-158 · P2 · The Workstation lacks gh, ssh, tmux and other commands usr uses
 
 - **Area:** Workstation · provisioning
 - **Where:** `profiles/qemu-developer.xsh`; `host/laputa/optional.txt` in joshuarli/usr
@@ -311,7 +311,7 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-158 · P3 · epsh starts without PWD and refuses -l
+### LAP-159 · P3 · epsh starts without PWD and refuses -l
 
 - **Area:** Self-hosting · shell
 - **Where:** `packages/epsh/PKGBUILD.xsh`; `crates/epsh` in joshuarli/ish
