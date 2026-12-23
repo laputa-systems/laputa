@@ -23,6 +23,7 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "font-ttf-noto-sans-devanagari",
     "font-ttc-noto-sans-cjk",
     "font-ttf-noto-color-emoji",
+    "e2fsprogs",
     "laputa-efi-stub",
   ],
   kernel_package: "linux",
@@ -68,5 +69,6 @@ export let profile: types.SystemProfile = types.SystemProfile(
     input_mode: .ProofModifiers,
   },
   qemu_gpu: .Virgl,
+  qemu_audio: .NoAudio,
   development: true,
 )

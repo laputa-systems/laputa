@@ -1,6 +1,7 @@
 ##! Package recipe metadata and build operations.
-use pm.make
+use pm.env as pm_env
 use pm.util as pm_util
+use vmlib.c_build as make
 
 ## Package recipe export.
 export const name = "tmux"
@@ -171,7 +172,7 @@ compat/utf8proc.c
 
   let generated_sources = ["cmd-parse.c", "osdep-linux.c"]
   let tmux_sources = [fp"{source}" for source in [@core_sources, @generated_sources, @compat_sources]]
-  let pc = make.pkg_config_flags(["libevent_core", "libutf8proc"])?
+  let pc = make.pkg_config_flags(pm_env.pkg_config_context()?, ["libevent_core", "libutf8proc"])?
 
   let cflags = [
     "-std=gnu99",

@@ -172,7 +172,8 @@ The receipt's `check` is `rustic check`: it validates repository structure,
 indexes and blob membership, but reads no pack contents. The data scrub is a
 separate job, `/etc/laputa/timers/jobs.d/backup-scrub.json`, which runs
 `backup.xsh scrub` daily at 05:17 UTC, after the one-hour backup window and
-without quiescing services. It lists the snapshots, runs
+without quiescing services. It first replaces the scrub receipt with an
+unfinished one (`ok: false`), then lists the snapshots, runs
 `rustic check --read-data` over every retained pack, lists them again and
 atomically writes `laputa-backup-scrub-1` beside the backup receipt as
 `laputa-backup-scrub.json`:
@@ -181,9 +182,14 @@ atomically writes `laputa-backup-scrub-1` beside the backup receipt as
 {"format": "laputa-backup-scrub-1", "created_wall_ms": 1767225600000, "ok": true, "snapshot_ids": ["..."], "failure": ""}
 ```
 
-A failed read, or a snapshot set that changed during the scrub, replaces the
-receipt with `ok: false` and the failure text and exits nonzero, so an earlier
-success cannot stand. A scrub covers only the snapshots it lists: once a backup
+A missing password file or rustic, a failed listing or read, or a snapshot set
+that changed during the scrub replaces the receipt with `ok: false` and the
+failure text and exits nonzero. A killed scrub, or one that cannot write its
+final receipt, leaves the unfinished receipt. An earlier success therefore stops
+binding once a scrub starts. If the first receipt cannot be written, the scrub
+reports that and stops before it uses the repository; the earlier receipt then
+remains. When the receipt directory is missing, for example because the
+repository is not mounted, the scrub creates nothing there and fails. A scrub covers only the snapshots it lists: once a backup
 or retention prune changes that set, `backup_scrub_bind` reports the data as
 unchecked until the next scrub. The scrub always reads all data; there is no
 subset mode, so no partial run can claim completeness. It never prunes or
@@ -207,6 +213,10 @@ cancelled failing backup stops advancing its failure counter.
   `rustic check --read-data` and restic 0.18.1 `check --read-data` fail, the
   scrub receipt becomes `ok: false`, restoring a snapshot that uses the shared
   data fails, the unshared snapshot restores, and the corrupt pack remains.
+  Before that, a failed listing, a missing password file, a kill during the read,
+  a changed snapshot set and a failed final receipt write each withdraw an
+  earlier success, an unwritable first receipt stops the scrub before it uses the
+  repository, and a backup over its retention policy still runs its release hook.
 - `tests/system/backup.xsh` checks the shipped job and configuration, retention
   decisions, receipt decoding and binding, snapshot JSON shapes, path overlap,
   and configuration rejection with the injected values.

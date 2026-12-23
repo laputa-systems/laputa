@@ -101,6 +101,7 @@ proc seal_installed_base(
     qemu.Firmware(seal_firmware),
     qemu.Qcow2Overlay,
     qemu.NoExtraDisk,
+    qemu.InstalledState,
   )
   let argv = headless_seal_argv(qemu.append_kernel_words(base_argv, "LAPUTA_INSTALLED_DISK_PROBE=1 LAPUTA_INSTALLED_DISK_SEAL=1 LAPUTA_GENERATION_ID=current LAPUTA_BOOT_SERIAL=1"))
   print "seal qemu argv:" argv.join(" ")
@@ -211,6 +212,7 @@ proc run_scenario_boot(
     qemu.Firmware(firmware),
     qemu.Qcow2Overlay,
     extra,
+    if expected_root_arg == null { qemu.InstalledState } else { qemu.ProfileStateDisk },
   )
   let argv = qemu.append_kernel_words(base_argv, "LAPUTA_INSTALLED_DISK_PROBE=1 LAPUTA_GENERATION_ID=current LAPUTA_BOOT_SERIAL=1")
   print f"scenario {scenario}/{label} qemu argv:" argv.join(" ")
@@ -428,7 +430,7 @@ proc main(...argv: List[Str]) [fs, process, net, env, time, error] {
 
   installer_disk.installer_base_clean_staging(work)?
   let build_started = time.monotonic()?
-  installer_proof.installer_proof_build(root, arch, work, installer_iso, installer_kernel, profile_name, xsh)?
+  installer_proof.installer_proof_build(root, arch, work, installer_iso, installer_kernel, profile_name, xsh, installer_proof.proof_first_boot(root, profile))?
   let build_ms = (time.monotonic()? - build_started) / 1000000
   guard installer_iso.exists() and installer_iso.is_file() else {
     return Err(InstallerDiskTestError.Failed(kind: "installer-iso", message: f"missing {installer_iso}"))
@@ -444,7 +446,7 @@ proc main(...argv: List[Str]) [fs, process, net, env, time, error] {
   }
   let installer_image_sha256 = hash.sha256(installer_iso)?.hex()
   let installer_kernel_sha256 = hash.sha256(installer_kernel)?.hex()
-  let target_esp_mib = host.installer_env_value("LAPUTA_TARGET_ESP_MB", "16") as Int
+  let target_esp_mib = host.installer_target_esp_mib()?
   let partition = image.root_partition(outputs.disk)?
   let image_mib = (partition.length + 1MiB - 1) / 1MiB
   let shape = installer_disk.installer_disk_shape(arch, profile_name, target_esp_mib, image_mib, growth_mib)
@@ -492,7 +494,7 @@ proc main(...argv: List[Str]) [fs, process, net, env, time, error] {
       firmware,
       outputs.kernel,
       generation_sha256,
-      installer_disk.installer_installed_root_device(arch, profile.development),
+      installer_disk.installer_installed_root_device,
       timeout_seconds,
       fp"{staging}/base.qcow2",
       fp"{staging}/vars.fd",
@@ -553,7 +555,7 @@ proc main(...argv: List[Str]) [fs, process, net, env, time, error] {
     boot: "firmware",
     timeout_seconds: timeout_seconds,
     profile_root_partuuid: qemu.root_partuuid(),
-    installed_root_device: installer_disk.installer_installed_root_device(arch, profile.development),
+    installed_root_device: installer_disk.installer_installed_root_device,
     profile_root_device: installer_disk.installer_profile_root_device(arch, profile.development),
   )
   let plan_path = fp"{scenarios_root}/plan.json"

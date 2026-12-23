@@ -70,6 +70,8 @@ cp "$MOLD_TOOL" "$CONTEXT/bin/mold"
 chmod 0755 "$CONTEXT/bin/kache" "$CONTEXT/bin/mold"
 cp "$REPOSITORY/pm.xsh" "$CONTEXT/pm.xsh"
 cp -R "$REPOSITORY/pm" "$CONTEXT/pm"
+mkdir -p "$CONTEXT/vmlib"
+cp "$REPOSITORY/vmlib/c_build.xsh" "$CONTEXT/vmlib/c_build.xsh"
 cp -R "$REPOSITORY/tests/docker/fixtures/closed-build" "$CONTEXT/cohort"
 mkdir -p "$CONTEXT/cohort/pm"
 cp "$REPOSITORY/pm/proof.xsh" "$CONTEXT/cohort/pm/proof.xsh"
@@ -201,7 +203,7 @@ The `qemu-developer` profile boots a guest that clones XSH, builds it and runs `
 | --- | --- |
 | `git` 2.56.0 | `laputa-systems/git-build` `release-ce37e7876c0f365862c09b57805363e41acd6560`, sha256 per architecture in `packages/git/PKGBUILD.xsh` |
 | `jaq` 3.2.0 | `laputa-systems/jaq` `release-477b0407d558e61531336f9ac5040d200cf5d728`, sha256 per architecture in `packages/jaq/PKGBUILD.xsh` |
-| `buildlib` 0.16.1 | the Buildlib release `ci/vm-module.lock` pins (`release-6fb3e464401f481d7608989a4c22adf1566e0f5d`), `buildlib-xsh.zip` sha256 `ebcbcab8e8da51941cb871c09fc5c68042057d9e7c8be1b6d3022e44d4e9477c` |
+| `buildlib` 0.16.1 | the Buildlib release `ci/vm-module.lock` pins (`release-d144c814190ae21bed6c5e24176218b451284cbd`), `buildlib-xsh.zip` sha256 `f7286483d740b45df6cd99370032b2cd207298afa609d2aa82e87fa9817ac3a1` |
 | `epsh` 0.0.9 | built from source at `joshuarli/ish` `67b944be3413c14cd8fcb6f2390bab9c5aaf17b1` (the merge of [ish#113](https://github.com/joshuarli/ish/pull/113), which fixed traps, background lists, `printf`, word and parameter handling and process groups to match a POSIX `sh`; ish#112 made `cd` accept `--` and ish#111 added the `ulimit` semantics), the source archive and the `Cargo.lock` crate set pinned by sha256 in `packages/epsh/PKGBUILD.xsh`; crates resolve from the stuff mirror and the build uses `rust-nightly` because the crate needs unstable library features. Linked as `/usr/bin/sh` by the profile overlay. 21 s to build |
 | `gzip` 1.15 | GNU release `https://ftp.gnu.org/gnu/gzip/gzip-1.15.tar.xz`, sha256 `9aa0cc78...ff48` (`packages/gzip/PKGBUILD.xsh`), built with the packaged `cc` and `sh`/`make` from the tarball's own `configure`, linked statically against musl; no interpreter. 1.15's `gunzip` and `zcat` are shell scripts, so only `/usr/bin/gzip` is installed (`gzip -d`, `gzip -dc`) |
 | `make` 4.4.1 | GNU release `https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz`, sha256 `dd16fb1d...58fb` (`packages/make/PKGBUILD.xsh`), built with the packaged `cc` and `sh`, linked statically against musl, no Guile or gettext; installs `/usr/bin/make`. It runs the repositories' own `Makefile` targets, which are the test entry points |
@@ -272,6 +274,24 @@ Remaining failures after `--oracles`: the two `test-curl` TLS tests (`test_curl_
 
 Remaining skips all have environmental causes: 7 `fs_prims` skips are 6 macOS-only clonefile/hdiutil cases and 1 unprivileged-ownership case; 11 `test-gnu-rm`/`test-gnu-sort` skips are root bypassing permission checks; the 246 util-linux-group skips split into 126 requiring the XSH tests' hard-coded `/usr/bin/*` and `/bin/mountpoint` reference paths (the oracle tree is exposed only on `PATH`, so the disk carries no util-linux tools) and 120 requiring `XSH_UTIL_LINUX_PRIVATE=1` private namespace contexts (plain `xsht test` does not set the marker that XSH's dev runner sets). Making those util-linux groups pass needs XSH test-support changes or runner environment, which is outside this test-only disk's scope.
 
+### Build XSH on an installed Developer disk
+
+The same drill runs on a disk the installer wrote, as the unprivileged user the first-boot document creates. `--second-bundle` names a second published `qemu-developer` bundle with another kernel release.
+
+```sh
+LAPUTA_INSTALLER_GROWTH_MB=24576 LAPUTA_INSTALLED_MEMORY=3G make installer-qemu-test INSTALLER_PROFILE=qemu-developer
+xsh tests/integration/developer_guest.xsh -- --memory 5500M --jobs 1 --tests NONE \
+  --installed target/laputa-installer-x86_64-qemu/laputa-target.img --second-bundle DIR
+```
+
+The guest binds `/home/USER/developer`, on the state partition, over `/work`, and runs the drill there with that user's ids and no supplementary groups. Six boots of one copy of the disk follow: build, reboot, activate the second generation, confirm it, roll back, confirm the first one. Each boot after the first must find the checkout at the same commit and the same `xsh` binary, and Cargo must compile nothing again. Each boot also reports its kernel release, root slot and generation, which must change with the upgrade and return with the rollback.
+
+Qualified on 2026-12-23 on Linux x86_64 with KVM, XSH `50bcdcc51ee65cb8fbb4c5edc61b4c97367a336a`, four vCPUs and a 5.5 GiB guest in a 7 GiB leaf, as uid 1001:
+
+- The first build took 1,398 seconds on the installed disk, with a lowest `MemAvailable` of 408 MiB. The host was shared with other lanes. The leaf peaked at 7.5 GB, page cache included.
+- The builds of the five later boots took 0.3 to 1.4 seconds and compiled nothing, with the same `xsh` digest each time.
+- The disk ran 7.2.15 from slot A, then 7.2.15-second from slot B, then 7.2.15 from slot A again.
+
 ### Clone and test Laputa, Buildlib and usr in the Developer guest
 
 The second SH1 stage runs the sibling repositories' own test entry points in the same guest. `tests/integration/developer_guest.xsh` takes `--script FILE`, which attaches the file read-only as a third virtio disk (`/dev/vdc`); the guest proof runs it with the `xsh` it just built after the XSH build and prints its last 1,500 lines as `LAPUTA_DEVELOPER_SCRIPT` lines. `--tests NONE` skips the `xsht` quick gate for a stage-only run.
@@ -281,7 +301,7 @@ xsh tests/integration/developer_guest.xsh -- --memory 5500M --cpus 4 --jobs 1 --
   --script tests/integration/developer_laputa.xsh --script-minutes 90 --minutes 150
 ```
 
-`tests/integration/developer_laputa.xsh` is XSH like the rest of the fleet's automation; it clones Laputa, Buildlib and usr at their default branches with the packaged `git` (shallow fetch over HTTPS), copies the packaged `/usr/lib/buildlib/vm.xsh` to `vmlib/vm.xsh` (its digest equals the `ci/vm-module.lock` pin), links the guest-built `xsh`, `xshi` and `xsht` into `.out/host/x86_64`, and builds `laputa-mirror` from `mirror/` with the guest's own `rust-nightly` and `cargo` against the crate mirror (1 minute 42 seconds, a 6.5 MB static binary, no Docker). The guest has `make` (above), and `/usr/lib/xsh/core/` applets (`sed`, `awk`, `grep`, `find`, `xz`, `curl`, `sha256sum`, `install`, `xargs`, `diff`, `patch`, `mktemp`, `timeout`, `cmp`, `od`, `ps`, `unshare`) are linked into `/usr/bin` by the profile overlay because some tests run with a hermetic `PATH`.
+`tests/integration/developer_laputa.xsh` is XSH like the rest of the fleet's automation; it clones Laputa, Buildlib and usr at their default branches with the packaged `git` (shallow fetch over HTTPS), copies the packaged `/usr/lib/buildlib/vm.xsh` and `c_build.xsh` to `vmlib/` (their digests equal the `ci/vm-module.lock` pins), links the guest-built `xsh`, `xshi` and `xsht` into `.out/host/x86_64`, and builds `laputa-mirror` from `mirror/` with the guest's own `rust-nightly` and `cargo` against the crate mirror (1 minute 42 seconds, a 6.5 MB static binary, no Docker). The guest has `make` (above), and `/usr/lib/xsh/core/` applets (`sed`, `awk`, `grep`, `find`, `xz`, `curl`, `sha256sum`, `install`, `xargs`, `diff`, `patch`, `mktemp`, `timeout`, `cmp`, `od`, `ps`, `unshare`) are linked into `/usr/bin` by the profile overlay because some tests run with a hermetic `PATH`.
 
 What `make test-ci` needs and the guest does without: the `xsh-test` Docker image (the guest builds XSH itself and can attach the test-only oracle disk above), `host-mirror` and `mirror-crates` (replaced by the in-guest `laputa-mirror` build, passed as `MIRROR_BIN_DEPS=` empty so `make` does not rebuild it through Docker), and `prepare-xsh`, which is XSH now: the guest runs `make ci-pins`, the part of `test-ci` that prepares the pinned XSH source snapshot, and it passes.
 

@@ -308,7 +308,10 @@ and options used for payloads. A changed encoding changes every payload key.
 The XSH archive encoder writes tar entries with owner 0, mtime 0 and symlink
 mode `0777` on every host, so a macOS host plan computes the same keys as the
 Linux package-tools build that produced the artifacts.
-Metapackages do not include this fingerprint directly, but their keys change
+When a recipe module of the package imports `vmlib.c_build`, the digest also includes that
+module's `BUILD_EPOCH`, so a Buildlib pin that raises the epoch rebuilds those packages and
+their dependents, and a pin that keeps it reuses their artifacts.
+Metapackages do not include the encoder fingerprint directly, but their keys change
 when a build dependency key changes. Each dependency is
 installed into the build root with its runtime closure, because recipes link
 against libraries they declare only in `deps`; each dependency key covers that
@@ -323,14 +326,16 @@ reloading recipes. The proof key binds
 the payload key, proof input, and each proof dependency artifact key; changing
 a proof tool re-proves the payload without rebuilding it.
 
-Executor identity (XSH runners, PM tree, and core applets) is provenance; the
+Executor identity (XSH runners, PM tree, C build module, and core applets) is provenance; the
 payload encoding fingerprint is the exception in payload identity. Artifact
 metadata records the executor (`executor`), and receipts record its digest
 (`executor_sha256`). Artifact keys exclude both
 values. A changed executor does not automatically invalidate cache entries.
 Fingerprints cannot tell whether an executor change alters recipe meaning.
 
-If your executor change can alter payloads without changing recipe inputs,
+A change to the C build module that can alter payloads raises the module's own epoch in
+Buildlib, whose tests refuse changed commands under an old epoch. If any other executor
+change can alter payloads without changing recipe inputs,
 bump `pm/policy.xsh::BUILD_EPOCH` before you resolve a new plan. The new epoch
 changes every package artifact key. `repo build` rejects plans resolved at the
 previous epoch. Keep the epoch unchanged for provenance-only changes and other

@@ -333,7 +333,7 @@ export type BuildPolicy = {
   build_epoch: Int,
 }
 
-## The XSH runners, PM tree, and core applets that built an artifact.
+## The XSH runners, PM tree, Buildlib C build module, and core applets that built an artifact.
 ## This is provenance recorded in artifact metadata, never an artifact-key input:
 ## XSH and PM are co-developed, and rebuilding the world on every change to them
 ## would make that impractical. `core_sha256` is null when no core was seeded.
@@ -343,6 +343,7 @@ export type ExecutorProvenance = {
   xshi_sha256: Str,
   xsht_sha256: Str,
   pm_sha256: Str,
+  c_build_sha256: Str,
   core_sha256: Str?,
 }
 

@@ -279,3 +279,56 @@ test test_scrub_receipt_binds_only_a_successful_read_of_the_current_snapshots [e
     assert backup.backup_scrub_from_json(json.decode(json.encode(invalid)?)?) is Err(_)
   }
 }
+
+type ScrubFixture = {config: Path, receipt: Path, password: Path, rustic: Path}
+
+proc scrub_fixture(root: Path) -> Result[ScrubFixture, Error] {
+  let repository = fp"{root}/repo"
+  repository.mkdir()
+  let password = fp"{root}/password"
+  let rustic = fp"{root}/rustic"
+  password.write("password\n")
+  rustic.write("")
+  let config = fp"{root}/backup.json"
+  config.write(json.encode(raw_config({repository: repository.display(), password_file: password.display(), sources: ["/etc"], rustic: rustic.display()})?)?)
+  let receipt = fp"{repository}/laputa-backup-scrub.json"
+  receipt.write(json.encode({format: "laputa-backup-scrub-1", created_wall_ms: BASE, ok: true, snapshot_ids: [ID_A], failure: ""})?)
+  {config, receipt, password, rustic}
+}
+
+proc scrub_failure(config: Path) -> Result[Str, Error] {
+  match backup.backup_main("scrub", "--config", config.display()) {
+    Ok(_) => fail "the scrub succeeded",
+    Err(problem) => problem.message,
+  }
+}
+
+test test_scrub_that_cannot_start_withdraws_the_earlier_success [fs, process, time, io, env, error] { |ctx|
+  for missing in ["password", "rustic"] {
+    let fixture = scrub_fixture(test.temp_dir(ctx, name: f"scrub-without-{missing}")?)?
+    let earlier = backup.backup_scrub_from_json(json.read(fixture.receipt)?)?
+    assert backup.backup_scrub_bind(earlier, [ID_A]) is Ok(_)
+    let removed = if missing == "password" { fixture.password } else { fixture.rustic }
+    removed.remove()
+
+    let failure = scrub_failure(fixture.config)?
+    assert removed.display() in failure
+    let receipt = backup.backup_scrub_from_json(json.read(fixture.receipt)?)?
+    assert backup.backup_scrub_bind(receipt, [ID_A]) is Err(_)
+    assert receipt.failure == failure
+  }
+}
+
+test test_scrub_reports_an_unwritable_receipt_as_such [fs, process, time, io, env, error] { |ctx|
+  let fixture = scrub_fixture(test.temp_dir(ctx, name: "scrub-unwritable-receipt")?)?
+  fixture.receipt.remove()
+  fixture.receipt.mkdir()
+  assert f"cannot write the scrub receipt {fixture.receipt}: " in scrub_failure(fixture.config)?
+}
+
+test test_scrub_leaves_a_missing_repository_path_absent [fs, process, time, io, env, error] { |ctx|
+  let fixture = scrub_fixture(test.temp_dir(ctx, name: "scrub-unmounted")?)?
+  fixture.receipt.parent().remove()
+  let _ = scrub_failure(fixture.config)?
+  assert ! fixture.receipt.parent().exists()?
+}

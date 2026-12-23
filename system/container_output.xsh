@@ -17,6 +17,11 @@ proc bundle_verify_file(source: Path, output: Path) {
   }
 }
 
+## Write OUTPUT as the `sha256sum` file of FILES, so a bundle that was copied somewhere else can be checked there.
+export proc write_bundle_sums(output: Path, files: List[BundleFile]) [fs, error] -> Result[Unit, Error] {
+  output.write_lines([f"{hash.sha256(item.source)?.hex()}  {item.name}" for item in files])
+}
+
 ## Copy one fully produced regular file to its durable host-output destination without exposing a partial final.
 export proc publish_final_file(source: Path, output: Path) [fs, error] {
   if ! source.exists() or ! source.is_file() or source.metadata()?.size <= 0 {

@@ -43,6 +43,11 @@ export pure installer_manual_build_purpose() -> InstallerBuildPurpose {
   Manual
 }
 
+## The CI target's ESP size in MiB. It holds the running loader, the previous one, and the one being written.
+export proc installer_target_esp_mib() [env, error] -> Result[Int, Error] {
+  installer_env_value("LAPUTA_TARGET_ESP_MB", "48") as Int
+}
+
 ## Select the QEMU proof image build environment.
 export pure installer_qemu_proof_build_purpose() -> InstallerBuildPurpose {
   QemuProof
@@ -58,6 +63,7 @@ export pure installer_build_environment(
   installer_kernel: Path,
   profile: Str,
   kernel_source: Str?,
+  first_boot: Path? = null,
 ) -> Record {
   let shared = {
     XSH_HOST: xsh.display(),
@@ -66,6 +72,7 @@ export pure installer_build_environment(
     LAPUTA_INSTALLER_ISO: installer_iso.display(),
     LAPUTA_INSTALLER_KERNEL: installer_kernel.display(),
     LAPUTA_INSTALLER_PROFILE: profile,
+    LAPUTA_INSTALLER_FIRST_BOOT: if first_boot == null { "" } else { first_boot.display() },
   }
 
   let ci = match purpose {
@@ -100,11 +107,19 @@ export proc installer_run_argv(target: Path, argv: List[Str], cwd: Path, envs: R
 export proc install_installer_programs(root: Path, rootfs: Path) [fs, error] {
   let library = fp"{rootfs}/usr/lib/laputa-installer"
 
-  for name in ["setup-laputa.xsh", "disk_selection.xsh", "phase.xsh", "payload.xsh", "verify-medium.xsh"] {
+  for name in ["setup-laputa.xsh", "disk_layout.xsh", "disk_selection.xsh", "phase.xsh", "payload.xsh", "state_seed.xsh", "verify-medium.xsh"] {
     fs.install(fp"{root}/installer/{name}", fp"{library}/{name}", 0o644, parents: true, overwrite: true)
   }
 
-  for name in ["installer/rootfs_size.xsh", "system/efi.xsh", "system/image.xsh"] {
-    fs.install(fp"{root}/{name}", fp"{library}/{name}", 0o644, parents: true, overwrite: true)
+  fs.install(
+    fp"{root}/installer/rootfs_size.xsh",
+    fp"{library}/installer/rootfs_size.xsh",
+    0o644,
+    parents: true,
+    overwrite: true,
+  )
+
+  for name in ["activation.xsh", "efi.xsh", "first_boot.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "rescue.xsh"] {
+    fs.install(fp"{root}/system/{name}", fp"{library}/system/{name}", 0o644, parents: true, overwrite: true)
   }
 }

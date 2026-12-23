@@ -111,6 +111,40 @@ export proc efi_bundle(stub: Bytes, kernel: Bytes, cmdline: Str) [error] -> Resu
   bytes.concat([out, bytes.zero(align_up(file_end, file_alignment) - file_end)?, @payloads])
 }
 
+# The contents of section NAME, written to eight bytes with trailing zeros, of the PE image BUNDLE.
+proc bundle_section(bundle: Bytes, name: Bytes) -> Result[Bytes, Error] {
+  guard bundle.len() > 64 and bundle[..2] == b"MZ" else {
+    return Err(EfiError.Failed("EFI bundle is not a PE image"))
+  }
+
+  let coff = bytes.unpack_le(bundle, 4, offset: 60)? + 4
+  let count = bytes.unpack_le(bundle, 2, offset: coff + 2)?
+  let table = coff + 20 + bytes.unpack_le(bundle, 2, offset: coff + 16)?
+  for index in range(count) {
+    let entry = table + index * 40
+    if bundle[entry..entry + 8] == name {
+      let section = pe_section(bundle, entry)?
+      guard section.raw_offset + section.virtual_size <= bundle.len() else {
+        return Err(EfiError.Failed("EFI bundle is truncated"))
+      }
+      return bundle[section.raw_offset..section.raw_offset + section.virtual_size]
+    }
+  }
+
+  Err(EfiError.Failed("EFI bundle has no command line or no kernel"))
+}
+
+## The command line `efi_bundle` put in BUNDLE.
+export proc efi_bundle_cmdline(bundle: Bytes) [error] -> Result[Str, Error] {
+  let section = bundle_section(bundle, b".cmdline")?
+  section[..section.len() - 1].utf8()
+}
+
+## The kernel `efi_bundle` put in BUNDLE.
+export proc efi_bundle_kernel(bundle: Bytes) [error] -> Result[Bytes, Error] {
+  bundle_section(bundle, b".linux\0\0")
+}
+
 ## The laputa-fs FAT tools an ESP is written with, and the XSH that runs them.
 export type EfiFatTools = {xsh: Path, mkfs_vfat: Path, fat_put: Path}
 

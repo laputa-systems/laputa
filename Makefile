@@ -108,7 +108,7 @@ PNPM_ROOT ?= target/pnpm
 	profile-plan profile-build profile-test profile-boot profile-clean \
 	test-pm-native test-pm-docker xsh-native update-checksums \
 	installer-profile installer-image installer-qemu-test installer-disk-test \
-	installer-qemu-manual \
+	installer-generation-test installer-qemu-manual \
 	mirror mirror-build mirror-test mirror-frontend mirror-demo mirror-build-x86_64-musl deploy-mirror deploy-mirror-fresh preflight-mirror mirror-clean
 
 # xsht-config.ini owns the module path and the excluded fixture and mirror trees.
@@ -320,9 +320,9 @@ host-xsh:
 	    *) echo "make host-xsh: unsupported host $(HOST_OS)/$(HOST_ARCH)" >&2; exit 1 ;; esac
 	sh ci/xsh-release fetch "$(HOST_TOOLS_DIR)"
 
-# vmlib/vm.xsh, the pinned Buildlib module system/qemu.xsh imports as vmlib.vm. host-xsh
-# installs it with the host tools; this target covers a host XSH built elsewhere, and a
-# current install costs one digest comparison.
+# vmlib/vm.xsh and vmlib/c_build.xsh, the pinned Buildlib modules that system/qemu.xsh, PM
+# and the C recipes import. host-xsh installs them with the host tools; this target covers a
+# host XSH built elsewhere, and a current install costs two digest comparisons.
 vmlib:
 	XSH="$(XSH)" sh ci/xsh-release vmlib
 
@@ -545,6 +545,10 @@ installer-qemu-test: need-xsh installer-profile
 
 installer-disk-test: need-xsh installer-profile
 	$(HOST_XSH_ENV) $(INSTALLER_ENV) LAPUTA_INSTALLER_ARCH=$(ARCH) $(XSH_HOST) installer-disk-test.xsh
+
+# Run installer-qemu-test first; it leaves the installed disk this boots copies of.
+installer-generation-test: need-xsh
+	$(HOST_XSH_ENV) $(INSTALLER_ENV) LAPUTA_INSTALLER_ARCH=$(ARCH) LAPUTA_SECOND_BUNDLE='$(SECOND_BUNDLE)' $(XSH_HOST) installer-generation-test.xsh
 
 installer-qemu-manual: need-xsh installer-profile
 	$(HOST_XSH_ENV) $(INSTALLER_ENV) $(XSH_HOST) installer-qemu-manual.xsh

@@ -3,9 +3,9 @@
 ##! Mesa links them into libgallium and lavapipe, so no LLVM shared library
 ##! enters a runtime closure. Build-time consumers find LLVM through
 ##! `llvm-config`, as Mesa's config-tool lookup does.
-use pm.make
 use pm.target as pm_target
 use pm.util as pm_util
+use vmlib.c_build as make
 
 ## Package name.
 export const name = "llvm-static"

@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 151
+Next: 156
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -13,30 +13,21 @@ owns shared substrate changes; peer IDs below identify coordination, not authori
 to modify another checkout. Owning topic documents record qualified behavior
 and its remaining limits.
 
-### LAP-128 · P1 · The installer cannot install a non-development profile because nothing creates its state partition
-
-- **Area:** Installer
-- **Where:** profiles/qemu-maintained.xsh:51 (`development: false`); system/qemu.xsh:231-233 (attaches `{outputs.root}/state.ext4` for non-development profiles); installer/installer-qemu-test.xsh `run_until_ready`; installer/setup-laputa.xsh (no state partition)
-- **Problem:** After the installer switched to deploying the composed generation, a profile with `development: false`, such as aarch64's default `INSTALLER_PROFILE=qemu-maintained`, expects a `state.ext4` beside its root. The installer writes only the root and the ESP, and `run_until_ready` boots the installed disk with `outputs.root` set to the work directory, where no `state.ext4` exists. So the installed system lacks the state the profile proof gives it, and installing a maintained profile fails or boots without persistent state.
-- **Recommendation:** Decide the installed state layout (a third GPT partition the generation's fstab mounts, created and formatted by setup-laputa) and attach it in the installed-disk proof, or have the installer build reject non-development profiles with a clear error until state is designed. Prove it with the maintained profile on x86_64.
-- **Fix with:** architect
-- **Effort:** M
-
-### LAP-130 · P1 · Installed systems have no upgrade path, so their kernel never changes
-
-- **Area:** Installer
-- **Where:** installer/setup-laputa.xsh (`installed_loader_bundle`); system/profile.xsh (the kernel package is not a root package); system/efi.xsh; packages/baselayout (`etc/fstab`)
-- **Problem:** The installer writes the kernel into `EFI/BOOT/BOOTX64.EFI` once. Nothing can replace it: the installed root holds no kernel image, the generation activation code runs only on the host for managed VM images, and the installed system neither mounts its ESP nor ships `system/efi.xsh`. A security fix in the kernel therefore needs a reinstall. The kernel is built without modules, so there is no module mismatch.
-- **Recommendation:** Decided by the owner on 2026-12-21: an installed disk receives and rolls back a generation through R5's generation activation, the same model as the managed VM images, with the ESP loader replaced by an atomic bundle rename. Mount the ESP, write and sync a new bundle that keeps the disk's own `root=PARTUUID=` words, and rename it over the old one, keeping the previous bundle for rollback. An interrupted rewrite must leave a bootable loader. Prove it in a guest that activates a generation with another kernel, checks the booted release, and rolls back.
-- **Fix with:** architect
-- **Effort:** L
-
 ### LAP-143 · P1 · Maintained and server profiles have no DHCPv6, so Laputa cannot run on an IPv6-only host
 
 - **Area:** Networking
 - **Where:** packages/laputa-net/ (dhcp-eth0); packages/laputa-net-ipv6/ (ra-eth0); packages/crabtables/nftables.conf; packages/oxish (listens on 0.0.0.0); XSH core `lib.net_state` and `dhcpc`; docs/roadmap.md R2 network lifecycle
 - **Problem:** Slice 1 made IPv6 explicit policy: SLAAC, the advertised route and MTU, RDNSS and DNSSL through `ra-eth0`, an ICMPv6 firewall policy, and no Tailscale switch-off, proven by `tests/integration/ipv6_slaac.xsh`. The Boxes control host on Google Cloud still needs what slice 1 lacks: a DHCPv6 address, an IPv4 lease whose gateway lies outside its /32, the DHCPv4 interface MTU (1460), and SSH over IPv6. XSH's address requests carry no lifetimes or `IFA_F_NOPREFIXROUTE`, and `dhcpc` ignores option 26, so a DHCPv6 client cannot yet be written on the substrate.
 - **Recommendation:** After the XSH substrate change, add an XSH-native `dhcp6-eth0` to laputa-net-ipv6 (not dhcpcd or odhcp6c) that contributes `eth0.dhcp6` resolvers from options 23 and 24; admit UDP 547 to 546 from link-local sources; bind oxish on `[::]`; and prove a /32 lease with an off-prefix gateway through classless routes. Prove it in an IPv6-only QEMU network on Linux x86_64/KVM with the same checks the Boxes Alpine image passed on Google Cloud (docs/development.md in joshuarli/boxes), reported separately for IPv4 and IPv6.
+- **Fix with:** architect
+- **Effort:** L
+
+### LAP-154 · P1 · A generation whose kernel dies before userspace never falls back
+
+- **Area:** Installer · generation upgrades
+- **Where:** `system/installed_activation.xsh` (`select_slot`, `settle_boot`, `confirm_running`); `system/installed_loader.xsh` (`replace_loader`); `packages/laputa-efi-stub/files/stub.c`
+- **Problem:** `laputa-generation activate` makes the candidate the live `BOOTX64.EFI`, and the candidate's own early userspace counts its boots. A kernel that panics, hangs, or can't mount its root never counts, so the firmware starts it again on every boot. Recovery is manual, through `PREVIOUS.EFI` or other media.
+- **Recommendation:** Keep the confirmed loader as the firmware's default until `confirm`. Write the candidate's loader under its own name and start it once through a boot entry named by the one-shot `BootNext` variable, so any failure returns to the confirmed loader at the next reset. Check first what firmware does when its variables are not writable or not kept (OVMF with a read-only variable store, removable-media boot without entries), and refuse the activation or keep today's behaviour with a clear message there. A hang still needs a reset, so consider a watchdog. Prove it in `make installer-generation-test` with a candidate kernel that panics before `/init`.
 - **Fix with:** architect
 - **Effort:** L
 
@@ -103,6 +94,33 @@ and its remaining limits.
 - **Recommendation:** Reproduce by looping kill point 5, decide which side owns the missing file, and fix recovery or the fixture; keep the loop as a regression.
 - **Fix with:** root-cause
 - **Effort:** S
+
+### LAP-150 · P2 · Three TLS client tests fail their handshake inside the Developer guest
+
+- **Area:** Self-hosting · TLS
+- **Where:** XSH `core/tests/test-curl.xsh` (`test_curl_tls_verification`, `test_curl_https_with_an_empty_trust_store_fails_unless_told_otherwise`) and `core/tests/test-wget.xsh` (`test_wget_tls_verification`), run by `tests/integration/developer_guest.xsh --tests`
+- **Problem:** In the x86_64 Developer guest the two curl tests fail with `curl: (35) TLS connect error: handshake failure` and the wget test exits 5, with or without the oracle disk. The client and the loopback server are both XSH. The cause is not established.
+- **Recommendation:** Run one test in the guest with the pinned XSH and compare the server's and client's TLS alerts with a passing host run of the same binary. Check the guest clock and trust store before changing TLS code, and file an XSH ticket if the binary is at fault.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### LAP-153 · P2 · An installed system's state partition is not unmounted at shutdown
+
+- **Area:** Installer
+- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.shutdown`; `system/installed_state.xsh` (`mount_installed_state`); `xinit/xinit.xsh` shutdown
+- **Problem:** After a reboot through PID 1, the next boot's `e2fsck -p` prints `LAPUTA_STATE: recovering journal` in `make installer-qemu-test` with `qemu-maintained` (`installed-state/second/console.log`). The filesystem was still mounted when the machine restarted. `rc.shutdown` keeps the results of `umount_all` and the root remount without reporting them. The journal recovers and no data was lost in the proofs, but every clean shutdown looks like a power cut, so a real one can't be told apart. The cause is not established; processes that hold files under the bound `/etc`, `/home` and `/var` are one candidate.
+- **Recommendation:** Print the failed unmounts, find what holds them, and release it before `umount_all`, or remount state read-only when it can't be unmounted. Require a clean superblock without recovery on the second boot of the maintained installer proof.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### LAP-155 · P2 · Helium's GPU process crashes on llvmpipe in the browser guest
+
+- **Area:** Browser
+- **Where:** `profiles/qemu-tinyland-browser/usr/lib/laputa/tinyland-browser-client.xsh` (`--use-gl=angle --use-angle=gl`, `GALLIUM_DRIVER=llvmpipe`); the bundled Mesa in `packages/helium`
+- **Problem:** At startup the GPU process exits three times with `exit_code=11`, and Chromium then continues on its fallback. The proof passes because the page still renders, so GL in the guest is unproven. It happened in both runs of the `helium-0.20.3.1-r10` package on 2026-12-23 whose browser log was read, one without and one with `LD_LIBRARY_PATH` set to the bundle, so the library search path is not the cause. The crash site is not known.
+- **Recommendation:** Get a backtrace from the GPU process (crashpad minidump or `--gpu-startup-dialog`), and fix it in chromium-build's Mesa or in the flags the guest passes. Then make the proof fail when the browser log reports a GPU process crash.
+- **Fix with:** root-cause
+- **Effort:** M
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
@@ -203,15 +221,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-114 · P3 · A scrub that fails before its handled block leaves an earlier successful receipt standing
-
-- **Area:** System, backup
-- **Where:** system/backup.xsh `backup_scrub` (password, rustic and `snapshots-before-scrub` checks run before the block that replaces the receipt) and `backup_scrub_bind`; docs/BACKUP.md scrub section
-- **Problem:** `backup_scrub` lists the snapshots and writes its start log with `?` before the handled block that writes an `ok: false` receipt. A failure there (repository unreachable, missing password file, missing rustic) exits nonzero and leaves the previous `ok: true` receipt in place. `backup_scrub_bind` accepts any `ok` receipt whose snapshot IDs match the current listing, so when the repository returns unchanged, Monday's success still binds after Tuesday's failed attempt. docs/BACKUP.md says a failed verification replaces the receipt so an earlier success cannot stand. Source-read at 38956fe4, not executed. The timer records the nonzero exit, and no production caller of `backup_scrub_bind` was found, so no restore path is known to be affected.
-- **Recommendation:** Once the configuration is valid and the receipt directory is writable, publish a durable attempt-in-progress receipt before the first repository operation, and replace it with the success receipt only after the full read and the snapshot-set comparison pass. Keep the atomic replace and fsync. Extend the corruption drill: after a successful scrub, fail the first snapshot listing, remove the password file, kill the process mid-read and fail the receipt write; in each case the earlier success must not bind, and an unwritable receipt store must be reported as such, not as a verified failure.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-115 · P3 · Backup retries can run into the scrub window; only calendar spacing separates them
 
 - **Area:** System, backup, timers
@@ -227,15 +236,6 @@ and its remaining limits.
 - **Where:** packages/musl/PKGBUILD.xsh (1.2.6, seven local patches, none touching src/misc/nftw.c)
 - **Problem:** A report on the musl list (2026-12-03, confirmed 2026-12-04) shows `nftw()` returning without closing the directory it opened when the callback returns nonzero; the ancestor-cycle path returns early the same way. The packaged source has that pattern. No direct `nftw` caller was found in the distribution's own sources; third-party packages were not searched, and no upstream fix or CVE exists yet. Unverified on the packaged libc.
 - **Recommendation:** Watch for the upstream fix and carry it as a checksum-bound patch when it lands. Add a bounded regression against the packaged libc on both architectures: in a child with a low descriptor limit, stop a walk through a nonzero callback repeatedly and require the callback's value back and an unchanged descriptor count; add a cycle fixture if the second path is confirmed.
-- **Fix with:** none
-- **Effort:** S
-
-### LAP-117 · P3 · Metadata construction and root verification read whole files to hash them
-
-- **Area:** Package manager, hashing, memory
-- **Where:** `pm/local.xsh` metadata construction and `pm/root.xsh` payload verification (`root.read_bytes(rel)` followed by a digest)
-- **Problem:** Both paths read a complete file through `FsRoot` and hash the bytes, so peak memory follows the largest file. Measured on a rewritten copy of the consumer with XSH's fingerprint harness (`dev/performance/fingerprint.py`, 2026-12-05, verification build): peak RSS 61 MiB for a 16 MiB file and 336 MiB for a 150 MiB file, against about 29 MiB at any size when the file is streamed. XSH master now has `FsRoot.read_chunks(path) -> Result[Stream[Bytes], Error]` (64 KiB chunks, same confinement as `read_bytes`, regular files only) and `hash.digest_stream(chunks, algorithm)` (XSH master `4abb084a`); neither is in a released XSH yet, and the pinned XSH `70790e88` predates them.
-- **Recommendation:** After the pinned XSH carries both calls, replace each read-then-hash with `hash.digest_stream(root.read_chunks(rel)?, "sha256")?.hex()`. A read failure partway through returns an error and no digest, so keep the existing error handling around the call. Check that every digest is byte-identical on the existing fixtures and that a 150 MiB payload verifies in bounded memory. On many small files the streamed form costs about 3% more instructions than the whole-file read; the gain is memory, not time.
 - **Fix with:** none
 - **Effort:** S
 
@@ -315,17 +315,8 @@ and its remaining limits.
 
 - **Area:** Networking · VM drills
 - **Where:** `guest/qemu-developer-proof.xsh` (`wait_for_lease` polls `/run/dhcpc/eth0.status` for `bound` for 90 s); `tests/integration/developer_guest.xsh`
-- **Problem:** Four of about forty Developer drill boots ended with `LAPUTA_DEVELOPER_FAILED dhcp lease never bound`, each on a run launched right after another VM run (sh1-vm11 after a killed sh1-vm10, sh1-vm20 after sh1-vm19, and sh1-vm37 and sh1-vm38 back to back on 2026-12-21). The console shows `8021q: adding VLAN 0 to HW filter on device eth0` and then nothing until the 90 s deadline. The next run of the same generation bound at once (sh1-vm39 after the diagnostic below was added). The proof now prints `LAPUTA_DEVELOPER_DHCP status=<contents of /run/dhcpc/eth0.status>` before it fails, so the next occurrence names the client state. The guest uses QEMU user-mode networking inside a 4 to 6 GiB bench leaf on a busy host (load 14 to 20). Not root-caused: the failure could be a lost first DISCOVER (slirp is not yet answering), a dhcpc retry schedule that is longer than the window, or a host stall.
+- **Problem:** Four of about forty Developer drill boots ended with `LAPUTA_DEVELOPER_FAILED dhcp lease never bound`, each on a run launched right after another VM run (sh1-vm11 after a killed sh1-vm10, sh1-vm20 after sh1-vm19, and sh1-vm37 and sh1-vm38 back to back on 2026-12-21). The console shows `8021q: adding VLAN 0 to HW filter on device eth0` and then nothing until the 90 s deadline. The next run of the same generation bound at once (sh1-vm39 after the diagnostic below was added). The proof now prints `LAPUTA_DEVELOPER_DHCP status=<contents of /run/dhcpc/eth0.status>` before it fails, so the next occurrence names the client state. It did four times on 2026-12-23, in `make installer-qemu-test` with this profile and in the installed drill, on installed disks and once on `disk.img`: after 90 s the client was still in `no_link` with no counters, so it never saw a carrier and sent no DISCOVER. The guest uses QEMU user-mode networking inside a 4 to 6 GiB bench leaf on a busy host (load 14 to 20). Not root-caused: `no_link` rules out a lost DISCOVER and a slow retry schedule for those occurrences, and points at a missed link event or an interface that was never brought up.
 - **Recommendation:** Capture the dhcpc state and a packet trace on failure (guest side status file plus the client's log) and reproduce by booting the same generation back to back in a loop. Then decide between a client retry fix and a documented slirp readiness delay in the driver.
-- **Fix with:** root-cause
-- **Effort:** S
-
-### LAP-150 · P2 · Three TLS client tests fail their handshake inside the Developer guest
-
-- **Area:** Self-hosting · TLS
-- **Where:** XSH `core/tests/test-curl.xsh` (`test_curl_tls_verification`, `test_curl_https_with_an_empty_trust_store_fails_unless_told_otherwise`) and `core/tests/test-wget.xsh` (`test_wget_tls_verification`), run by `tests/integration/developer_guest.xsh --tests`
-- **Problem:** In the x86_64 Developer guest the two curl tests fail with `curl: (35) TLS connect error: handshake failure` and the wget test exits 5, with or without the oracle disk. The client and the loopback server are both XSH. The cause is not established.
-- **Recommendation:** Run one test in the guest with the pinned XSH and compare the server's and client's TLS alerts with a passing host run of the same binary. Check the guest clock and trust store before changing TLS code, and file an XSH ticket if the binary is at fault.
 - **Fix with:** root-cause
 - **Effort:** S
 
@@ -336,6 +327,15 @@ and its remaining limits.
 - **Problem:** Root ignores file modes, so some `test-system` cases that expect a refusal skip themselves and never run in the guest. The usr test with the same cause now fails its write in a way root cannot bypass ([usr #288](https://github.com/joshuarli/usr/pull/288)).
 - **Recommendation:** Run the guest suites as a non-root user with a writable work tree.
 - **Fix with:** test-audit
+- **Effort:** S
+
+### LAP-149 · P3 · The musl recipe downloads from musl.libc.org, which does not answer
+
+- **Area:** Packages
+- **Where:** packages/musl/PKGBUILD.xsh:33
+- **Problem:** On 2026-12-22 `musl.libc.org` was unreachable, so an aarch64 seed build on a host without a cached source failed. Buildlib consumers already fetch the same musl 1.2.6 archive (same sha256) from `https://distfiles.alpinelinux.org/distfiles/v3.24/`.
+- **Recommendation:** Switch the source URL with the next musl version or patch change. The URL enters the package fingerprint (pm/fingerprint.xsh:195), so changing it alone rebuilds every package.
+- **Fix with:** none
 - **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
@@ -353,14 +353,5 @@ and its remaining limits.
 - **Where:** packages/laputa-fs/files/fat-put.xsh
 - **Problem:** fat-put creates the EFI/BOOT directory chain and one file. A second loader, a config file or the kernel-update path in the ESP need more files, which today means rebuilding the image.
 - **Recommendation:** Let fat-put add several files in one run, with the 32-byte entry and '..' cluster tests extended to a directory holding two files.
-- **Fix with:** none
-- **Effort:** S
-
-### LAP-149 · P3 · The musl recipe downloads from musl.libc.org, which does not answer
-
-- **Area:** Packages
-- **Where:** packages/musl/PKGBUILD.xsh:33
-- **Problem:** On 2026-12-22 `musl.libc.org` was unreachable, so an aarch64 seed build on a host without a cached source failed. Buildlib consumers already fetch the same musl 1.2.6 archive (same sha256) from `https://distfiles.alpinelinux.org/distfiles/v3.24/`.
-- **Recommendation:** Switch the source URL with the next musl version or patch change. The URL enters the package fingerprint (pm/fingerprint.xsh:195), so changing it alone rebuilds every package.
 - **Fix with:** none
 - **Effort:** S

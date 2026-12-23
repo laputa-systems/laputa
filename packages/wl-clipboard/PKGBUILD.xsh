@@ -1,8 +1,8 @@
 ##! Package recipe metadata and build operations.
 use pm.env as pm_env
-use pm.make
 use pm.ninja as pm_ninja
 use pm.util as pm_util
+use vmlib.c_build as make
 
 ## Package recipe export.
 export const name = "wl-clipboard"

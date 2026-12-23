@@ -129,7 +129,10 @@ proc stage() [fs, process, env, error] {
   let bin = fp"{laputa}/.out/host/x86_64"
   bin.mkdir(parents: true)?
   fp"{laputa}/vmlib".mkdir()?
-  let _ = fs.copy_file(p"/usr/lib/buildlib/vm.xsh", fp"{laputa}/vmlib/vm.xsh", overwrite: true)?
+
+  for name in ["vm.xsh", "c_build.xsh"] {
+    let _ = fs.copy_file(fp"/usr/lib/buildlib/{name}", fp"{laputa}/vmlib/{name}", overwrite: true)?
+  }
 
   for tool in ["xsh", "xshi", "xsht"] {
     fp"{bin}/{tool}".remove()?
