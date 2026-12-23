@@ -10,6 +10,9 @@ const damaged_bytes = 1MiB
 const rescue_shell_seconds = 60
 const failure_marker = "LAPUTA_STATE_PROOF_FAILED"
 const rescue_marker = "LAPUTA_STATE_RESCUE"
+const shutdown_marker = "LAPUTA_SHUTDOWN_NOTICE"
+const recovery_line = "recovering journal"
+const clean_line = "LAPUTA_STATE: clean,"
 
 ## The raw installed disk under test and how to boot it.
 export type InstalledStateRequest = {plan: installed_boot.InstalledBootPlan, disk: Path}
@@ -31,11 +34,20 @@ proc prove_restart(request: InstalledStateRequest, overlay: Path) -> Result[List
   } else {
     let status = vm.wait_exit(first.guest, first.deadline)?
     guard status.ok else { return Err(installed_boot.fail_boot(first, "QEMU failed as the guest rebooted")) }
+    guard shutdown_marker not in installed_boot.boot_console(first)? else {
+      return Err(installed_boot.fail_boot(first, "the shutdown left something behind"))
+    }
   }
 
   let second = installed_boot.start_boot(request.plan, "second", overlay, qemu.Qcow2Overlay, [f"LAPUTA_STATE_PROOF_CHECK={token}"])?
   defer vm.stop(second.guest)
   let _ = installed_boot.await_marker(second, f"LAPUTA_STATE_PROOF_FOUND {token}", failures)?
+  if ! request.plan.profile.development {
+    let console = installed_boot.boot_console(second)?
+    guard clean_line in console and recovery_line not in console else {
+      return Err(installed_boot.fail_boot(second, "the state filesystem was not unmounted by the reboot"))
+    }
+  }
   let restarted_ms = installed_boot.await_marker(second, if request.plan.profile.development { proof.ready_marker } else { proof.success_marker }, failures)?
   [ready_ms, restarted_ms]
 }
@@ -64,7 +76,7 @@ proc prove_rescue(request: InstalledStateRequest) -> Result[Int, Error] {
   rescue_ms
 }
 
-## Write a token into every state tree on one boot of the installed disk and find it on the next, then boot with the start of the state partition zeroed and use the rescue shell. A maintained guest reboots itself between the two boots; a development guest loses power.
+## Write a token into every state tree on one boot of the installed disk and find it on the next, then boot with the start of the state partition zeroed and use the rescue shell. A maintained guest reboots itself between the two boots, and must leave a clean state filesystem although a user's process holds a file on it; a development guest loses power.
 export proc prove_installed_state(request: InstalledStateRequest) [fs, process, net, env, time, error] -> Result[InstalledStateTiming, Error] {
   request.plan.work.remove()
   request.plan.work.mkdir(parents: true)

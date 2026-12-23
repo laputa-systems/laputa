@@ -5,9 +5,9 @@ the composed generation of one profile ([QEMU](QEMU.md)) and is exercised under
 QEMU.
 
 **A new generation starts once.** Until it is confirmed, every reset returns to the
-generation that was confirmed last, even when the new kernel dies before userspace. A
-kernel that hangs or panics still needs someone to reset the machine
-([LAP-156](../TODO.md#lap-156--p2--a-hung-or-panicked-kernel-waits-for-a-manual-reset)).
+generation that was confirmed last, even when the new kernel dies before userspace. On
+x86_64 a panic, and [most hangs](#reset-without-anyone-at-the-machine), reset the machine
+by themselves.
 
 The generation is the profile build's own: the root filesystem inside
 its `disk.img` and its receipt are the payload, the installer writes that
@@ -44,6 +44,7 @@ laputa-fs laputa-net e2fsprogs`). The profile build needs no mirror.
   random version-4 root `PARTUUID` from the target's
   `/proc/sys/kernel/random/uuid`, and its loader is bundled at install time with
   `root=PARTUUID=<that PARTUUID> LAPUTA_INSTALLED_GENERATION=<generation id>`
+  and the [words that reset a failed kernel](#reset-without-anyone-at-the-machine)
   (`system/installed_loader.xsh`). The ISO bundle carries the installer command
   line (`payload_installer_kernel_cmdline` in `installer/payload.xsh`), whose
   `root=PARTUUID=` names the ISO's embedded installer root. The installer
@@ -191,6 +192,45 @@ What firmware does decides whether an activation is safe, never whether the mach
 | Accepts writes and loses them at power-off (OVMF with a read-only store) | It can't be told apart within one boot: writes read back correctly and even survive a warm reset. After a power-off the confirmed generation boots and reports the lost entry. Further activations are refused until an entry outlives a restart. |
 | Ignores `BootNext` | The confirmed generation boots, reports it, and withdraws the request. |
 
+### Reset without anyone at the machine
+
+Every installed x86_64 loader carries two kernel words
+(`system/installed_loader.xsh`):
+
+- **`panic=30`** reboots 30 seconds after a panic, which leaves the message readable.
+- **`softdog.soft_active_on_boot=1`** starts the kernel's software watchdog during boot. It
+  resets the machine after 60 seconds unless userspace keeps it alive. It needs no device,
+  and the word does nothing on a kernel without the driver.
+
+Confirmed generations carry them too, because `confirm` renames the loader that was tested
+instead of writing another. A confirmed generation that always panics therefore restarts in a
+loop instead of stopping at the message.
+
+The early boot hook starts `generation-watchdog.xsh` before it checks the state filesystem.
+That program keeps the watchdog alive until state is mounted, and then for as long as the
+running generation is unconfirmed. Once the generation is confirmed it stops the watchdog, so a
+confirmed system that is only slow is never reset. If the program dies on an unconfirmed
+generation, or the system stops running processes, the machine resets within 60 seconds.
+Shutdown ends the program too, so an unconfirmed generation has the same time to shut down.
+
+| Watchdog | Coverage | Outcome |
+| --- | --- | --- |
+| UEFI `SetWatchdogTimer`, armed by the stub | It stops at `ExitBootServices`, before the kernel proper runs. Firmware already arms it for five minutes when it starts a loader. | Rejected: adds nothing |
+| A chipset driver (`iTCO_wdt`, `sp5100_tco`) | It survives a CPU that stops completely, but these drivers do not start the timer when they probe. The stub would need code for each chipset. | Rejected for now |
+| `softdog`, started by the kernel | Everything after early kernel initialization while the boot CPU still takes timer interrupts. The `linux` recipe starts it before the device drivers; upstream starts it after most of them. | Chosen |
+
+These hangs still wait for someone to reset the machine:
+
+- in the kernel before `core_initcall`, which is before any device driver;
+- a CPU stuck with interrupts off, if it is the one that runs the watchdog's timer, or
+  hardware that stops completely;
+- in the last step of a restart, after the kernel has stopped the watchdog;
+- in a confirmed generation, once the hook has released the watchdog.
+
+A candidate that runs but doesn't work is not a hang. It stays up until someone confirms it or
+resets it. The rescue shell waits for its operator. An upgrade from a generation built before
+these words existed starts the candidate without them.
+
 ### Loader replacement
 
 All files are in `EFI/BOOT` on the ESP, which is mounted only for the operation.
@@ -212,8 +252,7 @@ from 16 to 48 MiB.
 
 ### Limits
 
-- The return to the confirmed generation needs a reset. The kernel does not reboot after
-  a panic, and nothing resets a machine that hangs.
+- Some hangs [need a manual reset](#reset-without-anyone-at-the-machine).
 - Every installed ESP has the same partition GUID. With two Laputa disks attached, the
   firmware can look for `NEXT.EFI` on the wrong one. It then boots its default.
 - A cut while a loader is copied or written can leave unreferenced clusters on the ESP. The next
@@ -296,7 +335,8 @@ and `installer-qemu-manual.xsh`.
     maintained guest then reboots through PID 1; a development guest loses power.
   - The second boot, of the same disk, must find the token in all three files. A
     maintained guest also runs to its success marker, which compares its identity
-    files with the first boot's.
+    files with the first boot's. Its first boot must unmount everything at shutdown, so the
+    state filesystem must be clean here, without journal recovery.
   - The third boot has the first MiB of the state partition zeroed. It must print
     `LAPUTA_STATE_RESCUE` and never the ready marker, evaluate an expression typed into
     the rescue shell, and reboot when the shell exits.
@@ -329,7 +369,12 @@ and `installer-qemu-manual.xsh`.
     same holds when the power goes as soon as that boot says it fell back.
   - A candidate whose kernel panics because its `/init` can't run is followed by the
     confirmed generation, which then activates a sound candidate. The proof makes that
-    bundle from DIR by breaking `/init` in the image.
+    bundle from DIR by breaking `/init` in the image. The guest resets itself; the proof
+    does not stop QEMU.
+  - A candidate whose kernel hangs before userspace, on a disk that never answers, and one
+    whose watchdog program is stopped, both reset themselves and are followed by the
+    confirmed generation.
+  - An unconfirmed candidate that works stays up for longer than the watchdog's 60 seconds.
   - Firmware whose variables are lost at power-off keeps the confirmed generation and
     refuses activations until it keeps an entry. A boot without UEFI firmware refuses one too.
   - A candidate that starts on a full state filesystem falls back, and the first

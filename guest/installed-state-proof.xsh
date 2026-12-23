@@ -21,6 +21,12 @@ proc require_state_file(file: Path) {
   }
 }
 
+# Leave a process in a session of its own with a file open for writing in a home directory, as a user who is logged in at shutdown does.
+proc hold_home() {
+  let file = fp"{proof_files()?[1].parent()}/laputa-state-held"
+  let _ = process.spawn(process.command_argv(p"/usr/bin/sleep", ["sleep", "86400"], file.parent(), stdout: file, detach: true, new_session: true))?
+}
+
 proc prove() {
   let cmdline = p"/proc/cmdline".read_text()?.trim()
   if let written = token(cmdline, "LAPUTA_STATE_PROOF_WRITE") {
@@ -30,6 +36,7 @@ proc prove() {
       fs.fsync(file)
       fs.fsync(file.parent())
     }
+    hold_home()
     p"/dev/console".write(f"LAPUTA_STATE_PROOF_WRITTEN {written}\n")
   }
 

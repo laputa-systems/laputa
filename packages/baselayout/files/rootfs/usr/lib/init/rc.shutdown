@@ -11,9 +11,40 @@ for hook in g"/etc/rc.d/*.pre.shutdown" {
   }
 }
 
-let swapoff_all_result = linux.swapoff_all()
-let umount_all_result = linux.umount_all(types: ["nosysfs", "proc", "devtmpfs", "tmpfs"])
-let remount_root_result = linux.mount(b"", p"/", fstype: "", options: ["remount", "ro"])
+proc report(message: Str) {
+  let _ = p"/dev/console".write(f"LAPUTA_SHUTDOWN_NOTICE {message}\n")
+}
+
+pure mount_point(field: Str) -> Path {
+  let text = field.replace("\\040", with: " ").replace("\\011", with: "\t").replace("\\012", with: "\n")
+  fp"{text.replace("\\043", with: "#").replace("\\134", with: "\\")}"
+}
+
+pure stays_mounted(target: Path) -> Bool {
+  return true when target in [p"/", p"/run"]
+  for kept in ["/dev", "/proc", "/sys"] {
+    return true when f"{target}/".starts_with(f"{kept}/")
+  }
+  false
+}
+
+# A mount point is chosen by where it is and not by its filesystem type: the generation's records are bound from /run over /var, so a tmpfs can hold the state filesystem.
+proc release_mounts() -> Result[Unit, Error] {
+  let mounts = [mount_point(line.split(" ")[4]) for line in p"/proc/self/mountinfo".read_text()?.lines()]
+  for index in range(mounts.len()) {
+    let target = mounts[mounts.len() - 1 - index]
+    continue when stays_mounted(target)
+    if let Err(problem) = linux.umount(target) {
+      let read_only = linux.mount(b"", target, options: ["remount", "ro"])
+      let left = if read_only is Err(_) { "is still writable" } else { "is now read-only" }
+      report(f"{target} was not unmounted and {left}: {problem.message}")
+    }
+  }
+}
+
+if let Err(problem) = linux.swapoff_all() { report(f"swap is still on: {problem.message}") }
+if let Err(problem) = release_mounts() { report(f"the mounts are not known: {problem.message}") }
+if let Err(problem) = linux.mount(b"", p"/", options: ["remount", "ro"]) { report(f"/ is still writable: {problem.message}") }
 fs.sync()
 
 for hook in g"/usr/lib/init/rc.d/*.post.shutdown" {

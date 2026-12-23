@@ -28,10 +28,12 @@ proc main() [fs, process, env, net, time, error] {
   installed_generation_proof.write_panicking_bundle(bundle, panicking)
   defer panicking.remove()
   let config = vm.qemu_config(host_target)?
+  let profile = system_profile.load_system_profile(profile_name, fp"{root}/profiles")?
   let result = installed_generation_proof.prove_installed_generation({
     plan: {
       config,
-      profile: system_profile.load_system_profile(profile_name, fp"{root}/profiles")?,
+      # The profile's own proof can reboot its guest, which would end a boot that must outlast the watchdog. No program answers to this flag.
+      profile: {...profile, proof: {...profile.proof, cmdline_flag: "LAPUTA_NO_PROFILE_PROOF"}},
       kernel_boot: qemu.Firmware(vm.firmware(config)?),
       kernel: system_build.outputs(fp"{root}/target/laputa/{profile_name}").kernel,
       work: fp"{work}/installed-generation",

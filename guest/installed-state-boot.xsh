@@ -1,9 +1,12 @@
 ##! Early boot on an installed disk: mount its state, or stop in a console rescue shell.
 use system.activation
 use system.installed_activation
+use system.installed_loader
 use system.installed_state
 
 const rescue_consoles = [p"/dev/console", p"/dev/tty1"]
+const watchdog = p"/dev/watchdog"
+const watchdog_program = "/usr/lib/laputa-lifecycle/generation-watchdog.xsh"
 
 proc announce(message: Str) {
   for console in rescue_consoles {
@@ -59,6 +62,18 @@ proc settle_generation() -> Result[Unit, Error] {
   }
 }
 
+# The installed loader has the kernel start its watchdog at boot. Take it over before anything here can take long, such as a check of the state filesystem.
+proc take_watchdog() -> Result[Unit, Error] {
+  let target = installed_loader.loader_target(p"/proc/cmdline".read_text()?.trim())
+  return Ok() when target == null or ! watchdog.exists()?
+
+  let keeper = process.command_argv(p"/bin/xsh", ["xsh", watchdog_program, "--", target.generation], p"/", stdout: watchdog, detach: true, new_session: true)
+  if let Err(problem) = process.spawn(keeper) {
+    watchdog.write("V")
+    return Err(problem)
+  }
+}
+
 proc start() -> Result[Unit, Error] {
   p"/run/laputa-running-generation.json".write(p"/var/lib/laputa/generation.json".read_text()?)
   let number = installed_state.root_device_number(p"/proc/self/mountinfo".read_text()?)?
@@ -75,6 +90,7 @@ proc start() -> Result[Unit, Error] {
 }
 
 proc main() [fs, process, time, error, io] {
+  if let Err(problem) = take_watchdog() { announce(f"LAPUTA_GENERATION_NOTICE the watchdog is off: {problem.message}") }
   if let Err(problem) = start() {
     rescue_shell(problem.message)
   }

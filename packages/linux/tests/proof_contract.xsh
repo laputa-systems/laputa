@@ -12,10 +12,11 @@ test test_linux_proof_checks_versioned_images_architecture_and_bzimage_headers [
   ])
   let source = p"packages/linux/proof.xsh".read_text()?
   for case in [
-    {arch: "x86_64", config: "CONFIG_X86_64=y\n", image, accepted: true, diagnostic: ""},
+    {arch: "x86_64", config: "CONFIG_X86_64=y\nCONFIG_SOFT_WATCHDOG=y\n", image, accepted: true, diagnostic: ""},
+    {arch: "x86_64", config: "CONFIG_X86_64=y\n", image, accepted: false, diagnostic: "expected CONFIG_SOFT_WATCHDOG=y"},
     {arch: "x86_64", config: "CONFIG_ARM64=y\n", image, accepted: false, diagnostic: "expected CONFIG_X86_64=y"},
-    {arch: "x86_64", config: "CONFIG_X86_64=y\n", image: bytes.from_ints([0 for index in range(518)])?, accepted: false, diagnostic: "missing MZ header"},
-    {arch: "x86_64", config: "CONFIG_X86_64=y\n", image: bytes.concat([bytes.from_text("MZ"), bytes.from_ints([0 for index in range(516)])?]), accepted: false, diagnostic: "missing HdrS setup header"},
+    {arch: "x86_64", config: "CONFIG_X86_64=y\nCONFIG_SOFT_WATCHDOG=y\n", image: bytes.from_ints([0 for index in range(518)])?, accepted: false, diagnostic: "missing MZ header"},
+    {arch: "x86_64", config: "CONFIG_X86_64=y\nCONFIG_SOFT_WATCHDOG=y\n", image: bytes.concat([bytes.from_text("MZ"), bytes.from_ints([0 for index in range(516)])?]), accepted: false, diagnostic: "missing HdrS setup header"},
     {arch: "aarch64", config: "CONFIG_ARM64=y\n", image: bytes.from_text("arm64 kernel"), accepted: true, diagnostic: ""},
     {arch: "aarch64", config: "CONFIG_X86_64=y\n", image, accepted: false, diagnostic: "expected CONFIG_ARM64=y"},
     {arch: "riscv64", config: "CONFIG_RISCV=y\n", image, accepted: false, diagnostic: "unsupported proof arch"},

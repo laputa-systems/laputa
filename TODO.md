@@ -95,24 +95,6 @@ and its remaining limits.
 - **Fix with:** root-cause
 - **Effort:** S
 
-### LAP-153 · P2 · An installed system's state partition is not unmounted at shutdown
-
-- **Area:** Installer
-- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.shutdown`; `system/installed_state.xsh` (`mount_installed_state`); `xinit/xinit.xsh` shutdown
-- **Problem:** After a reboot through PID 1, the next boot's `e2fsck -p` prints `LAPUTA_STATE: recovering journal` in `make installer-qemu-test` with `qemu-maintained` (`installed-state/second/console.log`). The filesystem was still mounted when the machine restarted. `rc.shutdown` keeps the results of `umount_all` and the root remount without reporting them. The journal recovers and no data was lost in the proofs, but every clean shutdown looks like a power cut, so a real one can't be told apart. The cause is not established; processes that hold files under the bound `/etc`, `/home` and `/var` are one candidate.
-- **Recommendation:** Print the failed unmounts, find what holds them, and release it before `umount_all`, or remount state read-only when it can't be unmounted. Require a clean superblock without recovery on the second boot of the maintained installer proof.
-- **Fix with:** root-cause
-- **Effort:** S
-
-### LAP-156 · P2 · A hung or panicked kernel waits for a manual reset
-
-- **Area:** Installer · generation upgrades
-- **Where:** `packages/linux` kernel configuration (`CONFIG_PANIC_TIMEOUT=0`, no `CONFIG_WATCHDOG`); `system/installed_loader.xsh` (`loader_cmdline`); `packages/laputa-efi-stub/files/stub.c`
-- **Problem:** The firmware starts an unconfirmed generation once, so any reset returns to the confirmed one. Nothing causes that reset: a panicked kernel stops, and a hung one stays hung. A machine without someone at its power button stays down.
-- **Recommendation:** Give a candidate's loader `panic=30` on its command line, so a panic reboots. For hangs, compare a hardware watchdog that the stub arms through the UEFI `SetWatchdogTimer` service, which stops at `ExitBootServices`, with a kernel watchdog driver that starts at probe and that userspace takes over. Prove both in `make installer-generation-test` without killing QEMU after the panic.
-- **Fix with:** architect
-- **Effort:** M
-
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
 - **Area:** Tests
