@@ -108,7 +108,7 @@ export proc container_install_lifecycle_programs(root: Path, overlay: Path) [fs,
   for name in ["activation.xsh", "boot_next.xsh", "efi.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "rescue.xsh"] {
     fs.install(fp"{root}/system/{name}", fp"{modules}/system/{name}", 0o644, parents: true, overwrite: true)
   }
-  for name in ["installed-state-boot.xsh", "laputa-generation.xsh"] {
+  for name in ["generation-watchdog.xsh", "installed-state-boot.xsh", "laputa-generation.xsh"] {
     fs.install(fp"{root}/guest/{name}", fp"{modules}/{name}", 0o644, parents: true, overwrite: true)
   }
 }

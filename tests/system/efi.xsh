@@ -73,7 +73,7 @@ test test_disk_image_bundle_holds_its_root_partuuid [error] {
 
 test test_installed_loader_names_its_root_and_generation [error] {
   let partuuid = "77777777-7777-4777-8777-777777777777"
-  let expected = f"root=PARTUUID={partuuid} LAPUTA_INSTALLED_GENERATION=first"
+  let expected = f"root=PARTUUID={partuuid} LAPUTA_INSTALLED_GENERATION=first panic=30 softdog.soft_active_on_boot=1"
   let cmdline_words = installed_loader.loader_cmdline(installed_loader.LoaderTarget(root_partuuid: partuuid, generation: "first"))
   let bundle = efi.efi_bundle(efi_stub.fixture_stub()?, bytes.from_text("MZ kernel image"), cmdline_words)?
   let cmdline = section(bundle, 1)?

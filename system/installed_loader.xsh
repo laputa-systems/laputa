@@ -11,6 +11,8 @@ const previous_copy_name = "PREVIOUS.NEW"
 ## The kernel word that names the generation a loader boots.
 export const generation_word = "LAPUTA_INSTALLED_GENERATION="
 const root_word = "root=PARTUUID="
+# A kernel that panics reboots after 30 seconds, and one that hangs before early boot takes the watchdog over is reset after softdog's 60. Every loader has the words, because confirming a generation renames the loader it was tested with.
+const recovery_words = "panic=30 softdog.soft_active_on_boot=1"
 
 ## The slot and generation a loader's command line names.
 export type LoaderTarget = {root_partuuid: Str, generation: Str}
@@ -56,7 +58,7 @@ export pure parse_loader_step(name: Str) -> Result[LoaderStep, Error] {
 
 ## The kernel command line that boots TARGET.
 export pure loader_cmdline(target: LoaderTarget) -> Str {
-  f"{root_word}{target.root_partuuid} {generation_word}{target.generation}"
+  f"{root_word}{target.root_partuuid} {generation_word}{target.generation} {recovery_words}"
 }
 
 pure word_value(cmdline: Str, prefix: Str) -> Str? {

@@ -3,6 +3,8 @@
 
 const bundle_device = p"/dev/vdb"
 const bundle_mount = p"/run/laputa-bundle"
+# Longer than the 60 seconds after which the kernel's watchdog resets the machine.
+const watchdog_outlasted = 90s
 
 pure word(cmdline: Str, name: Str) -> Str? {
   for item in cmdline.split(" ") {
@@ -44,6 +46,14 @@ proc fill_state() {
   fs.sync()
 }
 
+# Stop the program that keeps the watchdog from firing, as a system does that no longer runs its processes.
+proc stall() {
+  let keepers = [entry.pid for entry in process.list()? if "generation-watchdog.xsh" in entry.argv]
+  guard keepers.len() == 1 else { fail f"{keepers.len()} programs keep the watchdog" }
+  process.kill(keepers[0], signal: "STOP")
+  p"/dev/console".write("LAPUTA_GENERATION_STALLED\n")
+}
+
 proc prove() {
   let cmdline = p"/proc/cmdline".read_text()?.trim()
   let action = word(cmdline, "LAPUTA_GENERATION_PROOF")
@@ -60,6 +70,10 @@ proc prove() {
     laputa_generation(["activate", f"{bundle_mount}", @options])
     linux.umount(bundle_mount)
     fill_state() when action == "activate-and-fill"
+  } else if action == "stall" {
+    stall()
+  } else if action == "outlast" {
+    time.sleep(watchdog_outlasted)
   } else if action != "report" {
     laputa_generation([action, @options])
   }

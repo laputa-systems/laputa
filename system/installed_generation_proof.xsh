@@ -1,4 +1,4 @@
-##! Host proof that an installed disk starts a candidate generation once, confirms it, rolls it back, returns to the confirmed generation when a candidate is not confirmed or panics before userspace, refuses to activate on firmware that keeps no variables, survives a power cut at every step, and boots with a full state filesystem.
+##! Host proof that an installed disk starts a candidate generation once, confirms it, rolls it back, returns to the confirmed generation without a hand on the machine when a candidate is not confirmed, panics or hangs before userspace, or stops running its processes, refuses to activate on firmware that keeps no variables, survives a power cut at every step, and boots with a full state filesystem.
 use system.container_output
 use system.installed_activation
 use system.installed_boot
@@ -14,6 +14,7 @@ const bundle_slack_mib = 64
 const block_bytes = 4096
 const init_opening = b"#!/bin/xsh --\nerror XinitError"
 const init_panic = "Requested init /init failed"
+const watchdog_reset = "softdog: Initiating system reboot"
 
 ## What a guest reports about the generation it booted.
 export type RunningGeneration = {release: Str, root: Str, generation: Str}
@@ -172,14 +173,19 @@ pure fell_back(first: RunningGeneration, reason: Str) -> List[Str] {
   [f"LAPUTA_GENERATION_FELL_BACK {first.generation}", reason]
 }
 
+# Wait for the machine to reset itself, which ends QEMU.
+proc await_reset(boot: installed_boot.InstalledBoot, occasion: Str) {
+  if vm.wait_exit(boot.guest, boot.deadline) is Err(_) {
+    return Err(installed_boot.fail_boot(boot, f"the machine did not reboot {occasion}"))
+  }
+}
+
 # Boot DISK, wait for early boot to say MARKER, and for the reboot into the generation it returned to.
 proc expect_return(request: InstalledGenerationRequest, label: Str, disk: Path, marker: Str) {
   let boot = installed_boot.start_boot(request.plan, label, disk, qemu.Qcow2Overlay, [])?
   defer vm.stop(boot.guest)
   let _ = installed_boot.await_marker(boot, marker, failures(request))?
-  if vm.wait_exit(boot.guest, boot.deadline) is Err(_) {
-    return Err(installed_boot.fail_boot(boot, "the machine did not reboot into the fallback"))
-  }
+  await_reset(boot, "into the fallback")
 }
 
 # A candidate that nobody confirms runs once.
@@ -202,20 +208,56 @@ proc prove_fallback_cut(request: InstalledGenerationRequest, activated: Path, fi
   remove_machine(disk)
 }
 
-# The candidate's kernel panics before userspace, so nothing on the disk learns of the boot. The next one is the confirmed generation, which can still activate a sound one.
+# The candidate's kernel panics before userspace and reboots by itself, so nothing on the disk learns of the boot. The next one is the confirmed generation, which can still activate a sound one.
 proc prove_panic(request: InstalledGenerationRequest, base: Path, first: RunningGeneration, second: RunningGeneration) {
   let disk = fork_machine(request, base, "panic")?
   require_running("the panicking candidate's activation", run_action(request, "panic-activate", disk, "activate", bundle_disk: request.panicking_disk)?, first)
   let boot = installed_boot.start_boot(request.plan, "panic", disk, qemu.Qcow2Overlay, [])?
   defer vm.stop(boot.guest)
   let _ = installed_boot.await_marker(boot, init_panic, ["LAPUTA_STATE_MOUNTED", running_marker])?
-  boot.guest.handle.cancel(signal: "KILL")
+  await_reset(boot, "after the panic")
   guard second.release in installed_boot.boot_console(boot)? else { fail f"the panic was not on {second.release}" }
   print f"panic: {init_panic}"
 
   let after = run_action(request, "panic-after", disk, "activate", also: fell_back(first, "did not reach its early userspace"))?
   require_running("the boot after a panic", after, first)
   require_running("the next candidate", run_action(request, "panic-second", disk, "report")?, second)
+  remove_machine(disk)
+}
+
+# The candidate's kernel hangs in a driver's probe, before userspace: a disk never answers the read of its partition table. The watchdog resets the machine.
+proc prove_hang(request: InstalledGenerationRequest, activated: Path, first: RunningGeneration) {
+  let disk = fork_machine(request, activated, "hang")?
+  let boot = installed_boot.start_boot(request.plan, "hang", disk, qemu.Qcow2Overlay, [], qemu.UnansweringDisk)?
+  defer vm.stop(boot.guest)
+  let fired = installed_boot.await_marker(boot, watchdog_reset, ["LAPUTA_STATE_MOUNTED", running_marker])?
+  await_reset(boot, "after the hang")
+  print f"hang: the watchdog reset the machine {fired} ms after power-on"
+
+  let after = run_action(request, "hang-after", disk, "report", also: fell_back(first, "did not reach its early userspace"))?
+  require_running("the boot after a hang", after, first)
+  remove_machine(disk)
+}
+
+# A candidate whose processes stop running is reset too.
+proc prove_stall(request: InstalledGenerationRequest, activated: Path, first: RunningGeneration, second: RunningGeneration) {
+  let disk = fork_machine(request, activated, "stall")?
+  let boot = start_action(request, "stall", disk, "stall", [], request.bundle_disk)?
+  defer vm.stop(boot.guest)
+  for marker in ["LAPUTA_GENERATION_STALLED", watchdog_reset] {
+    let _ = installed_boot.await_marker(boot, marker, failures(request))?
+  }
+  await_reset(boot, "after the stall")
+  require_running("the stalled candidate", running_generation(installed_boot.boot_console(boot)?)?, second)
+  require_running("the boot after a stall", run_action(request, "stall-after", disk, "report", also: fell_back(first, "was not confirmed"))?, first)
+  remove_machine(disk)
+}
+
+# Neither a sound candidate nor the confirmed generation is reset when the watchdog's time is over.
+proc prove_watchdog_kept(request: InstalledGenerationRequest, activated: Path, first: RunningGeneration, second: RunningGeneration) {
+  let disk = fork_machine(request, activated, "outlast")?
+  require_running("the candidate past the watchdog's time", run_action(request, "outlast-candidate", disk, "outlast")?, second)
+  require_running("the confirmed generation past the watchdog's time", run_action(request, "outlast-confirmed", disk, "outlast")?, first)
   remove_machine(disk)
 }
 
@@ -346,6 +388,9 @@ export proc prove_installed_generation(request: InstalledGenerationRequest) [fs,
   prove_fallback(request, activated, pair[0], pair[1])
   prove_fallback_cut(request, activated, pair[0], pair[1])
   prove_panic(request, base, pair[0], pair[1])
+  prove_hang(request, activated, pair[0])
+  prove_stall(request, activated, pair[0], pair[1])
+  prove_watchdog_kept(request, activated, pair[0], pair[1])
   prove_lost_variables(request, activated, pair[0], pair[1])
   prove_no_variables(request, base, pair[0])
   prove_full_state(request, base, pair[0])

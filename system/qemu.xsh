@@ -80,8 +80,8 @@ error QmpFailure = OutcomeIndeterminate(operation: QmpOperation)
 ## How a profile root disk is attached: a raw image with `snapshot=on`, or an already-created QCOW2 overlay.
 export enum QemuDiskStorage { SnapshotRaw, Qcow2Overlay }
 
-## A second disk attached beside the root disk, with its own block device id.
-export enum QemuExtraDisk { NoExtraDisk, ExtraDisk(Str, Path) }
+## A second disk attached beside the root disk, with its own block device id, or one that takes two minutes to answer a request. QEMU waits for the open request before it exits, and reads the disk itself at startup unless it is told a geometry.
+export enum QemuExtraDisk { NoExtraDisk, ExtraDisk(Str, Path), UnansweringDisk }
 
 ## The block statistics one QMP `query-blockstats` device reports.
 export type QmpBlockStats = {
@@ -244,6 +244,7 @@ export pure qemu_command_argv(
   let root_drive = ["-drive", root_format, "-device", f"{target.block_device},drive=root{boot_order}"]
   let extra_drive = match extra_disk {
     NoExtraDisk => []
+    UnansweringDisk => ["-blockdev", "driver=null-co,node-name=unanswering,size=1048576,latency-ns=120000000000", "-device", f"{target.block_device},drive=unanswering,cyls=2,heads=16,secs=63"]
     ExtraDisk(id, backing) => ["-drive", f"if=none,id={id},format=qcow2,file={backing}", "-device", f"{target.block_device},drive={id}"]
   }
   let state_drive = if profile.development or state == .InstalledState { [] } else {
