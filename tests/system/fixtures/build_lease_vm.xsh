@@ -26,6 +26,7 @@ let profile: types.SystemProfile = {
     input_mode: types.ProofPlain,
   },
   qemu_gpu: types.Virtio2d,
+  qemu_audio: types.NoAudio,
   development: true,
 }
 let outputs = {...build.outputs(output_root), disk: fp"{build_dir}/disk.img", kernel: fp"{build_dir}/vmlinuz"}

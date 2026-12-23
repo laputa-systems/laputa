@@ -75,7 +75,7 @@ proc install_installer_tools(root: Path, rootfs: Path, arch: Str) [fs, env, erro
     )
   }
 
-  for name in ["activation.xsh", "efi.xsh", "first_boot.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "rescue.xsh"] {
+  for name in ["activation.xsh", "boot_next.xsh", "efi.xsh", "first_boot.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "rescue.xsh"] {
     fs.install(
       fp"{root}/system/{name}",
       fp"{rootfs}/usr/lib/laputa-installer/system/{name}",

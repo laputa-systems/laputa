@@ -4,11 +4,10 @@ A compact aarch64 or x86_64 hybrid ISO, written directly by XSH, that installs
 the composed generation of one profile ([QEMU](QEMU.md)) and is exercised under
 QEMU.
 
-**An upgrade that dies before userspace does not fall back.** A new generation
-whose kernel never starts early userspace boots again every time, because that
-userspace counts the attempts. Recovery is manual: have the firmware boot
-`EFI/BOOT/PREVIOUS.EFI`, or repair the disk from other media. See
-[LAP-154](../TODO.md#lap-154--p1--a-generation-whose-kernel-dies-before-userspace-never-falls-back).
+**A new generation starts once.** Until it is confirmed, every reset returns to the
+generation that was confirmed last, even when the new kernel dies before userspace. A
+kernel that hangs or panics still needs someone to reset the machine
+([LAP-156](../TODO.md#lap-156--p2--a-hung-or-panicked-kernel-waits-for-a-manual-reset)).
 
 The generation is the profile build's own: the root filesystem inside
 its `disk.img` and its receipt are the payload, the installer writes that
@@ -76,7 +75,7 @@ laputa-fs laputa-net e2fsprogs`). The profile build needs no mirror.
 
 | GPT entry | Name | Holds |
 | --- | --- | --- |
-| 1 | `LAPUTA_ESP` | The live loader bundle, the previous one, and room to write a third |
+| 1 | `LAPUTA_ESP` | The live loader bundle, the previous one, the next one, and room to replace them |
 | 2 | `LAPUTA_SWAP` | Swap |
 | 3 | `LAPUTA_ROOT` | Root slot A: one generation's root filesystem |
 | 4 | `LAPUTA_ROOT_B` | Root slot B, the same size, empty after an install |
@@ -109,9 +108,10 @@ is required: the XSH `mkfs.ext4` writes none, so `e2fsprogs` gains `mke2fs`.
   by its superblock, so an XFS state partition needs no new layout. The partition is
   at least 512 MiB because `mkfs.xfs` refuses less than 300 MiB. XFS can't be
   converted in place: an existing disk would be backed up, reformatted and restored.
-- **`usr`'s requirement stays open:** it asks for an XFS *root* with `reflink=1`.
-  An XFS state partition gives that to `/home`, `/etc` and `/var`, not to `/`, so
-  its check must accept the filesystem that holds the home directory.
+- **Root slots stay ext4:** a slot is replaced whole, so reflinks gain it nothing.
+- **`usr` checks the home directory, not `/`:** worktrees need reflinks where they
+  live. `usr`'s Alpine host requires an XFS root as well; its Laputa host will rely
+  on the reflink probe of the home directory it already has.
 - **Encryption later:** the filesystem ends 32 MiB before the partition does, which
   leaves the space an in-place LUKS2 conversion needs for its header. Encryption
   also needs a way to unlock state before the hook mounts it. Neither is implemented.
@@ -145,51 +145,78 @@ kernel together. `laputa-generation` runs on the installed system:
    `vmlinuz`, `disk.img`), checks each file against the bundle's `SHA256SUMS`, publishes its kernel and root image, and admits it.
 2. It writes the root image to the slot that is not running, reads the device back and
    compares it with the image, grows the filesystem, runs `e2fsck -fn` on it, and checks
-   the receipt there. It refuses if the live loader doesn't name the running slot. Then it
-   records the generation as pending.
-3. It replaces the loader (below). The next boot runs the candidate.
-4. `confirm` makes the running candidate current and keeps the old generation as the
-   fallback. An unconfirmed candidate gets two boots; the third returns to the fallback
-   and reboots.
-5. `rollback` abandons a candidate, or stages the fallback of a confirmed generation,
-   without a new bundle. A staged fallback is a candidate again: it needs `confirm`, or
-   its third boot goes back to the generation it replaced.
+   the receipt there. It refuses if the live loader doesn't name the running slot.
+3. It writes the candidate's loader as `NEXT.EFI`, records the generation as pending, and
+   has the firmware start that file at the next boot only (below). `BOOTX64.EFI` keeps
+   naming the confirmed generation.
+4. `confirm`, run on the candidate, makes it current, keeps the old generation as the
+   fallback, and replaces `BOOTX64.EFI` (below). The next boot after an unconfirmed
+   candidate is the confirmed generation again.
+5. `rollback` abandons a candidate, or has the firmware start the fallback of a confirmed
+   generation once, without a new bundle. A staged fallback is a candidate again: it
+   needs `confirm`.
 6. `status` prints the running generation, its slot, and the record.
 
-The early boot hook does the counting after it mounts state. It counts before it looks at
-any image, and it falls back to a slot recorded as complete without its disk image. The
-fallback's kernel comes from the retained copy, or from `PREVIOUS.EFI` when that copy is
-damaged. If a boot can't be counted, for example because state is full, the hook prints
-`LAPUTA_GENERATION_UNCOUNTED` and falls back at once. If the fallback itself fails, it
-prints `LAPUTA_GENERATION_ERROR` and the boot continues. If the loader names a generation that
-the record neither holds as current nor as pending, as after a cut between abandoning a
-candidate and replacing the loader, the hook restores the recorded one and reboots.
+The early boot hook settles every boot after it mounts state:
 
-Running `activate` or `rollback` again after an interruption finishes the operation.
+- **The candidate is running:** it records the boot. If it can't, for example because
+  state is full, it prints `LAPUTA_GENERATION_UNCOUNTED` and reboots into the confirmed
+  generation, because a candidate that can't be recorded can't be confirmed.
+- **The confirmed generation is running while a candidate is pending:** the candidate was
+  not confirmed. The hook drops it, prints `LAPUTA_GENERATION_FELL_BACK` and says why: it
+  ran and wasn't confirmed, never reached its early userspace, was never started by the
+  firmware, or lost its boot entry. The boot continues, also when state takes no record.
+- **The live loader names the running generation, but the record names another:** a
+  `confirm` was cut. The hook replaces the loader, prints
+  `LAPUTA_GENERATION_RESTORED` and reboots.
+
+If that fails, it prints `LAPUTA_GENERATION_ERROR` and the boot continues. Running
+`activate`, `rollback` or `confirm` again after an interruption finishes the operation.
+
+### Starting a loader once
+
+`system/boot_next.xsh` writes two UEFI variables through `efivarfs`: a boot entry
+`Laputa candidate` for `\EFI\BOOT\NEXT.EFI` on this disk's ESP, and `BootNext`, which
+names it. Firmware deletes `BootNext` before it starts the entry, so any reset after that
+boots the default again. The entry stays outside `BootOrder`, so nothing else starts it.
+Its number is 0080 or higher: EDK2 numbers the devices it finds with the lowest numbers
+missing from `BootOrder` and overwrites an entry that has one.
+
+What firmware does decides whether an activation is safe, never whether the machine boots:
+
+| Firmware | Result |
+| --- | --- |
+| Keeps its variables (OVMF with a writable store) | The candidate starts once. No other boot entry is needed, so a disk booted by its removable-media path works. |
+| Offers no variables (not started by UEFI) | `activate` is refused before it changes anything. |
+| Accepts writes and loses them at power-off (OVMF with a read-only store) | It can't be told apart within one boot: writes read back correctly and even survive a warm reset. After a power-off the confirmed generation boots and reports the lost entry. Further activations are refused until an entry outlives a restart. |
+| Ignores `BootNext` | The confirmed generation boots, reports it, and withdraws the request. |
 
 ### Loader replacement
 
-All files are in `EFI/BOOT` on the ESP, which is mounted only for the operation:
+All files are in `EFI/BOOT` on the ESP, which is mounted only for the operation.
+`activate` and `rollback` write the new bundle to `NEXT.EFI`, sync it, and read it back.
+`confirm` checks that `NEXT.EFI` is the running generation's loader, records the
+confirmation, and then replaces the live loader:
 
 1. Copy `BOOTX64.EFI` to a temporary name, sync it, and rename it to `PREVIOUS.EFI`.
-2. Write the new bundle to `NEXT.EFI`, sync it, and read it back.
-3. Rename `NEXT.EFI` over `BOOTX64.EFI` and sync, holding the old file open.
-4. Close the old file and unmount.
+2. Rename `NEXT.EFI` over `BOOTX64.EFI` and sync, holding the old file open.
+3. Close the old file and unmount.
 
 FAT has no journal. Renaming over a file normally frees its clusters at once, and the
 freed clusters could reach the disk before the new directory entry does, leaving
-`BOOTX64.EFI` pointing at nothing. An open file keeps its clusters until step 4. Every
+`BOOTX64.EFI` pointing at nothing. An open file keeps its clusters until step 3. Every
 sync is a `syncfs` and an `fsync`, because on FAT only `fsync` flushes the drive's cache. A
 cut at any step therefore leaves the old loader or the new one, each complete, and
-the slot it names intact. The ESP must hold three bundles, so the CI target ESP grows
+the slot it names intact. The ESP must hold four bundles for a moment, so the CI target ESP grows
 from 16 to 48 MiB.
 
 ### Limits
 
-- Boot attempts are counted by the candidate's own early userspace. A candidate that
-  never reaches it can't return to the fallback by itself. `PREVIOUS.EFI` is a
-  complete loader that firmware able to boot a chosen file can start.
-- A cut during step 1 or 2 can leave unreferenced clusters on the ESP. The next
+- The return to the confirmed generation needs a reset. The kernel does not reboot after
+  a panic, and nothing resets a machine that hangs.
+- Every installed ESP has the same partition GUID. With two Laputa disks attached, the
+  firmware can look for `NEXT.EFI` on the wrong one. It then boots its default.
+- A cut while a loader is copied or written can leave unreferenced clusters on the ESP. The next
   replacement reuses the file names but not those clusters, and nothing runs `fsck.vfat`,
   so many cuts in a row could fill the ESP. Replacement then fails and the live loader stays.
 - `disk.img` is copied whole through state, so state needs room for the retained images
@@ -296,16 +323,24 @@ and `installer-qemu-manual.xsh`.
   DIR is a published bundle (`target/laputa/PROFILE/current`) of the same profile whose
   kernel release and root both differ. In the guest it activates that generation, boots
   and confirms it, rolls back, and confirms the first one, checking `uname -r`, the root
-  device, and the state token on every boot. It leaves a candidate unconfirmed and
-  requires the third boot to fall back. A second candidate loses power after the fallback is
-  recorded and before the loader changes, and the next boot must finish the fallback. A
-  third fills the state filesystem, so its next boot can't be counted: it must fall back,
-  and the first generation must boot on the full filesystem. A cut halfway through a slot
-  write must leave the first generation running, and a second activation must succeed.
-  Then, for every step of the loader replacement, it
-  stops the guest at that step, kills QEMU, and requires the disk to boot the old
-  generation before the rename and the new one after it (either, between the rename and
-  its sync). Killing QEMU loses the guest's page cache, not the host's: it does not
+  device, and the state token on every boot. Each copy
+  of the disk keeps its own firmware variables from one boot to the next. Further stages:
+  - An unconfirmed candidate runs once, and the next boot is the confirmed generation. The
+    same holds when the power goes as soon as that boot says it fell back.
+  - A candidate whose kernel panics because its `/init` can't run is followed by the
+    confirmed generation, which then activates a sound candidate. The proof makes that
+    bundle from DIR by breaking `/init` in the image.
+  - Firmware whose variables are lost at power-off keeps the confirmed generation and
+    refuses activations until it keeps an entry. A boot without UEFI firmware refuses one too.
+  - A candidate that starts on a full state filesystem falls back, and the first
+    generation boots on that filesystem.
+  - After a cut halfway through a slot write, or at either step of writing `NEXT.EFI`, the
+    first generation boots and a second activation succeeds.
+  - At every step of the replacement in `confirm` it stops the guest and kills QEMU.
+    Before the rename the old generation boots, finishes the replacement and reboots into
+    the new one; after it the new one boots (either, between the rename and its sync).
+
+  Killing QEMU loses the guest's page cache, not the host's: it does not
   model a drive that loses or reorders writes it has acknowledged.
 - `make installer-disk-test` is the cached installed-disk proof for x86_64
   firmware boots. It builds the installer ISO through the same shared

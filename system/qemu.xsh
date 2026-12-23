@@ -73,7 +73,7 @@ export pure qemu_asterinas_reference_argv(value: vm.QemuConfig, input: QemuAster
   ].extend(data_disk).extend(network).extend(control)
 }
 
-enum QmpOperation { QmpReady, QmpInput, QmpInputModified, QmpScreenshot(Path) }
+enum QmpOperation { QmpReady, QmpInput, QmpInputModified, QmpInputBrowser, QmpScreenshot(Path) }
 enum QmpRetryOperation { QmpRetryReady, QmpRetryScreenshot(Path) }
 error QmpFailure = OutcomeIndeterminate(operation: QmpOperation)
 
@@ -143,11 +143,15 @@ export pure kernel_cmdline(target: vm.QemuTarget, mode: types.QemuMode, proof: t
 ## How the guest kernel starts: QEMU injects it with -kernel and -append, or UEFI firmware boots the disk's ESP and the EFI stub there reads the extra kernel words from an SMBIOS OEM string.
 export enum QemuKernelBoot { DirectKernel, Firmware(vm.Firmware) }
 
-## The firmware flash drives and the SMBIOS OEM string that carries WORDS to the EFI stub. The variable store opens with snapshot=on, so the template stays unwritten.
-export pure qemu_firmware_argv(firmware: vm.Firmware, words: Str) -> List[Str] {
+## What happens to the firmware variables a guest writes: they are gone when QEMU exits, or they stay in the machine's own variable store.
+export enum QemuVariables { DiscardVariables, KeepVariables }
+
+## The firmware flash drives and the SMBIOS OEM string that carries WORDS to the EFI stub. Discarded variables leave the store's file unwritten.
+export pure qemu_firmware_argv(firmware: vm.Firmware, words: Str, variables: QemuVariables = DiscardVariables) -> List[Str] {
+  let snapshot = if variables == .KeepVariables { "" } else { "snapshot=on," }
   [
     "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={vm.qemu_option_value(firmware.code.display())}",
-    "-drive", f"if=pflash,format=raw,unit=1,snapshot=on,file={vm.qemu_option_value(firmware.vars.display())}",
+    "-drive", f"if=pflash,format=raw,unit=1,{snapshot}file={vm.qemu_option_value(firmware.vars.display())}",
     "-smbios", f"type=11,value={efi.efi_cmdline_extra_prefix}{vm.qemu_option_value(words)}",
   ]
 }
@@ -199,6 +203,11 @@ pure gpu_args(profile: types.SystemProfile) -> List[Str] {
   }
 }
 
+## The WAV file the host audio backend records for a profile with a guest sound device.
+export pure audio_wav_path(outputs: build.ProfileOutputs) -> Path {
+  fp"{outputs.root}/audio.wav"
+}
+
 ## Where a maintained guest keeps its state: the profile's own state disk, or the state partition of the installed disk it boots.
 export enum QemuState { ProfileStateDisk, InstalledState }
 
@@ -212,6 +221,7 @@ export pure qemu_command_argv(
   storage: QemuDiskStorage = SnapshotRaw,
   extra_disk: QemuExtraDisk = NoExtraDisk,
   state: QemuState = ProfileStateDisk,
+  variables: QemuVariables = DiscardVariables,
 ) -> List[Str] {
   let target = value.target
   let display: List[Str] = match profile.qemu_gpu {
@@ -221,7 +231,7 @@ export pure qemu_command_argv(
   }
   let kernel_args = match kernel_boot {
     DirectKernel => ["-kernel", outputs.kernel.display(), "-append", kernel_cmdline(target, mode, profile.proof)]
-    Firmware(firmware) => qemu_firmware_argv(firmware, firmware_kernel_words(mode, profile.proof))
+    Firmware(firmware) => qemu_firmware_argv(firmware, firmware_kernel_words(mode, profile.proof), variables)
   }
   let boot_order = match kernel_boot {
     DirectKernel => ""
@@ -241,6 +251,15 @@ export pure qemu_command_argv(
   }
 
   let disks = if target.arch == "aarch64" { state_drive.extend(root_drive).extend(extra_drive) } else { root_drive.extend(extra_drive).extend(state_drive) }
+  let audio_args: List[Str] = match profile.qemu_audio {
+    types.NoAudio => []
+    types.VirtioSnd => [
+      "-audiodev",
+      f"wav,id=snd0,path={vm.qemu_option_value(audio_wav_path(outputs).display())}",
+      "-device",
+      "virtio-sound-pci,audiodev=snd0",
+    ]
+  }
 
   [
     value.qemu.display(),
@@ -257,6 +276,7 @@ export pure qemu_command_argv(
     @disks,
     @user_net_argv(),
     @gpu_args(profile),
+    @audio_args,
     "-device",
     "virtio-keyboard-pci",
     "-device",
@@ -388,6 +408,7 @@ pure qmp_mode(operation: QmpOperation) -> Str {
     QmpReady => "ready"
     QmpInput => "input"
     QmpInputModified => "input"
+    QmpInputBrowser => "input"
     QmpScreenshot(_) => "screenshot"
   }
 }
@@ -440,6 +461,52 @@ proc qmp_steps(operation: QmpOperation) -> Result[List[vm.QmpStep], Error] {
         }
 
         yield @[vm.key_step(["ret"], true)?, .QmpDelay(40), vm.key_step(["ret"], false)?]
+      }
+      Ok(steps)
+    },
+    QmpInputBrowser => {
+      let steps: List[vm.QmpStep] = collect {
+        yield .QmpExecute(
+          "input-send-event",
+          json.encode({events: [{type: "rel", data: {axis: "x", value: 0}}, {type: "rel", data: {axis: "y", value: -200}}]})?,
+          vm.QmpMutation,
+        )
+        yield .QmpDelay(150)
+        yield .QmpExecute(
+          "input-send-event",
+          json.encode({events: [{type: "btn", data: {button: "left", down: true}}]})?,
+          vm.QmpMutation,
+        )
+        yield .QmpDelay(100)
+        yield .QmpExecute(
+          "input-send-event",
+          json.encode({events: [{type: "btn", data: {button: "left", down: false}}]})?,
+          vm.QmpMutation,
+        )
+        yield .QmpDelay(200)
+        for key in ["l", "a", "p", "u", "t", "a"] {
+          yield @[vm.key_step([key], true)?, .QmpDelay(50), vm.key_step([key], false)?, .QmpDelay(50)]
+        }
+
+        yield .QmpDelay(300)
+        yield .QmpExecute(
+          "input-send-event",
+          json.encode({events: [{type: "rel", data: {axis: "x", value: 0}}, {type: "rel", data: {axis: "y", value: 400}}]})?,
+          vm.QmpMutation,
+        )
+        yield .QmpDelay(150)
+        yield .QmpExecute(
+          "input-send-event",
+          json.encode({events: [{type: "btn", data: {button: "left", down: true}}]})?,
+          vm.QmpMutation,
+        )
+        yield .QmpDelay(120)
+        yield .QmpExecute(
+          "input-send-event",
+          json.encode({events: [{type: "btn", data: {button: "left", down: false}}]})?,
+          vm.QmpMutation,
+        )
+        yield .QmpDelay(100)
       }
       Ok(steps)
     },
@@ -593,6 +660,53 @@ pure qemu_output_locations(outputs: build.ProfileOutputs) -> Str {
   f"console={outputs.console_log}; qemu-log={outputs.qemu_log}; screenshot={outputs.screenshot}"
 }
 
+## One profile audio recording's observable size and nonzero PCM samples.
+export type AudioWavCheck = {bytes: Int, nonzero: Int, peak: Int}
+
+pure wav_data_offset(data: Bytes) -> Int {
+  var index = 12
+  while index + 8 <= data.len() {
+    let is_data = (data.byte_at(index) ?? 0) == 100 and (data.byte_at(index + 1) ?? 0) == 97 and (data.byte_at(index + 2) ?? 0) == 116 and (data.byte_at(index + 3) ?? 0) == 97
+    return index + 8 when is_data
+    let size = (data.byte_at(index + 4) ?? 0) + (data.byte_at(index + 5) ?? 0) * 256 + (data.byte_at(index + 6) ?? 0) * 65536 + (data.byte_at(index + 7) ?? 0) * 16777216
+    index += 8 + size + size % 2
+  }
+  -1
+}
+
+## Require a QEMU WAV recording with actual nonzero PCM samples, not an empty header.
+export proc verify_audio_wav(outputs: build.ProfileOutputs) [fs, error] -> Result[AudioWavCheck, Error] {
+  let path_value = audio_wav_path(outputs)
+  guard path_value.exists() else {
+    return Err(types.LaputaError.Profile(f"QEMU recorded no WAV file at {path_value}"))
+  }
+  let data = path_value.read_bytes()?
+  guard data.len() >= 44 and data.slice(0, 4) == b"RIFF" and data.slice(8, 4) == b"WAVE" else {
+    return Err(types.LaputaError.Profile(f"QEMU audio recording at {path_value} is not a WAV file"))
+  }
+  let offset = wav_data_offset(data)
+  guard offset >= 0 and offset < data.len() else {
+    return Err(types.LaputaError.Profile(f"QEMU audio recording at {path_value} has no PCM data chunk"))
+  }
+  var nonzero = 0
+  var peak = 0
+  var index = offset
+  while index + 1 < data.len() {
+    let raw = (data.byte_at(index) ?? 0) + (data.byte_at(index + 1) ?? 0) * 256
+    let sample = if raw >= 32768 { raw - 65536 } else { raw }
+    let magnitude = if sample < 0 { -sample } else { sample }
+    if magnitude > 0 {
+      nonzero += 1
+      peak = magnitude when magnitude > peak
+    }
+    index += 2
+  }
+  guard nonzero >= 1000 and peak >= 32 else {
+    return Err(types.LaputaError.Profile(f"QEMU WAV recording at {path_value} has only {nonzero} nonzero samples (peak {peak})"))
+  }
+  Ok({bytes: data.len(), nonzero: nonzero, peak: peak})
+}
+
 pure requested_captures(console: Str) -> List[Str] {
   [
     line[capture_request_prefix.byte_len()..].trim()
@@ -608,6 +722,7 @@ proc verify_capture(name: Str, screenshot: Path, outputs: build.ProfileOutputs) 
   match name {
     "ghostty-text" => text_pixels.check_terminal_text(screenshot.read_bytes()?)
     "play-text" => text_pixels.check_player_text(screenshot.read_bytes()?)
+    "browser-page" => text_pixels.check_browser_page(screenshot.read_bytes()?)
     else => Err(types.LaputaError.Profile(f"the guest requested a screenshot named {name} that no check owns"))
   }
 }
@@ -675,6 +790,9 @@ export proc run_test(
 
   outputs.qmp_socket.remove()
   outputs.screenshot.remove()
+  if profile.qemu_audio != types.NoAudio {
+    audio_wav_path(outputs).remove()
+  }
   let guest = vm.start(
     value.qemu,
     append_kernel_words(qemu_command_argv(value, profile, outputs, types.Test), boot_selection_words("current", 1)),
@@ -690,6 +808,7 @@ export proc run_test(
   let input_operation = match profile.proof.input_mode {
     types.ProofPlain => QmpInput
     types.ProofModifiers => QmpInputModified
+    types.ProofBrowser => QmpInputBrowser
   }
   qemu_qmp(input_operation, outputs.qmp_socket, deadline)
 
@@ -729,6 +848,10 @@ export proc run_test(
     return Err(types.LaputaError.Profile(f"timed out waiting for {profile.name} proof; inspect {qemu_output_locations(outputs)}"))
   }
   vm.stop(guest)
+  if profile.qemu_audio != types.NoAudio {
+    let wav = verify_audio_wav(outputs)?
+    eprint f"laputa test {profile.name}: audio wav bytes={wav.bytes} nonzero_samples={wav.nonzero} peak={wav.peak}"
+  }
   proof.verify_console(profile.proof, vm.qemu_log_text(outputs.console_log, outputs.qemu_log)?)
 
   print f"laputa test {profile.name}: ok"

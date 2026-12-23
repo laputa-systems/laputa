@@ -5,8 +5,9 @@ export enum QemuMode { Test, Interactive }
 
 ## The keys the host injects when a profile's ready marker appears:
 ## `ProofPlain` types a lowercase line; `ProofModifiers` drives Caps Lock and
-## Shift and expects an uppercase line with punctuation.
-export enum ProofInputMode { ProofPlain, ProofModifiers }
+## Shift and expects an uppercase line with punctuation; `ProofBrowser` types a
+## lowercase line and then left-clicks the active surface.
+export enum ProofInputMode { ProofPlain, ProofModifiers, ProofBrowser }
 
 ## The guest proof markers owned by one system profile. The guest emits the
 ## ready marker when its session accepts input, the success marker only
@@ -28,6 +29,11 @@ export type ProofMarkers = {
 ## its payload is the host-visible blob window in MiB.
 export enum QemuGpu { Virtio2d, Virgl, Venus(Int) }
 
+## The guest sound device a profile requires. `VirtioSnd` adds QEMU's virtio
+## sound device backed by the WAV audiodev, which records the guest's PCM to
+## the profile's audio.wav.
+export enum QemuAudio { NoAudio, VirtioSnd }
+
 ## The data-only description of a supported Laputa system profile. The
 ## QEMU machine, CPU, and accelerator belong to the host (`system.qemu`).
 export type SystemProfile = {
@@ -43,6 +49,7 @@ export type SystemProfile = {
   forbidden_sonames: List[Str],
   proof: ProofMarkers,
   qemu_gpu: QemuGpu,
+  qemu_audio: QemuAudio,
   development: Bool,
 }
 
@@ -58,10 +65,19 @@ export pure qemu_gpu_text(gpu: QemuGpu) -> Str {
   }
 }
 
+## Render a guest audio device for diagnostics and the profile digest.
+export pure qemu_audio_text(audio: QemuAudio) -> Str {
+  match audio {
+    NoAudio => "none"
+    VirtioSnd => "virtio-snd"
+  }
+}
+
 ## Render the host input behavior selected by a profile's guest proof.
 export pure proof_input_mode_text(mode: ProofInputMode) -> Str {
   match mode {
     ProofPlain => "plain"
     ProofModifiers => "modifiers"
+    ProofBrowser => "browser"
   }
 }

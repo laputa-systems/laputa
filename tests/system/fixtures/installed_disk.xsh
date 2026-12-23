@@ -1,4 +1,4 @@
-##! A stand-in for `system.installed_disk` whose devices are ordinary files. An ESP is a directory. A slot is a file whose first line names the directory under `roots`, beside it, that its filesystem holds. A file DEVICE.corrupt damages what is written to DEVICE, and a file DEVICE.unsound fails its filesystem check.
+##! A stand-in for `system.installed_disk` whose devices are ordinary files. An ESP is a directory, and so are the firmware's variables. A slot is a file whose first line names the directory under `roots`, beside it, that its filesystem holds. A file DEVICE.corrupt damages what is written to DEVICE, and a file DEVICE.unsound fails its filesystem check.
 
 pure beside(device: Path, suffix: Str) -> Path {
   fp"{device}.{suffix}"
@@ -11,6 +11,17 @@ export proc open_esp(esp: Path, options: List[Str]) [fs, process, error] -> Resu
 
 ## Nothing is mounted.
 export proc close_esp(esp: Path) [process, error] -> Result[Unit, Error] {
+  Ok()
+}
+
+## The directory `variables`, unless the test wrote `variables.absent`.
+export proc open_variables() [fs, process, error] -> Result[Path, Error] {
+  guard ! p"variables.absent".exists()? else { fail "the fake firmware offers no variables" }
+  p"variables"
+}
+
+## Nothing is mounted.
+export proc close_variables() [process, error] -> Result[Unit, Error] {
   Ok()
 }
 

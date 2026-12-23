@@ -70,5 +70,6 @@ export let profile: types.SystemProfile = types.SystemProfile(
     input_mode: .ProofModifiers,
   },
   qemu_gpu: .Venus(256),
+  qemu_audio: .NoAudio,
   development: true,
 )

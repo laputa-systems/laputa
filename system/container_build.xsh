@@ -98,7 +98,7 @@ proc container_load_profile(name: Str) -> Result[types.SystemProfile] {
 proc container_install_state_lifecycle(overlay: Path) {
   let root = container_repo_root()
   let modules = fp"{overlay}/usr/lib/laputa-lifecycle"
-  for name in ["activation.xsh", "efi.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "rescue.xsh"] {
+  for name in ["activation.xsh", "boot_next.xsh", "efi.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "rescue.xsh"] {
     fs.install(fp"{root}/system/{name}", fp"{modules}/system/{name}", 0o644, parents: true, overwrite: true)
   }
   for name in ["installed-state-boot.xsh", "laputa-generation.xsh"] {
@@ -130,7 +130,7 @@ proc container_prepare_overlay(profile: types.SystemProfile, work: Path) -> Resu
     return Err(ContainerBuildError.Failed(f"guest proof source is missing: {guest_proof}"))
   }
 
-  let _ = fs.copy_tree(source, overlay, parents: true, overwrite: true)?
+  let _ = fs.copy_tree(source, overlay, parents: true, overwrite: true, follow_symlinks: true)?
   fs.install(guest_proof, fp"{overlay}/usr/lib/laputa/{profile.name}-proof.xsh", 0o755, parents: true, overwrite: true)
   fs.install(fp"{container_repo_root()}/system/guest_boot_probe.xsh", fp"{overlay}/usr/lib/init/rc.d/00-laputa-guest-boot-probe.boot", 0o755, parents: true, overwrite: true)
   if profile.name == "qemu-maintained" {

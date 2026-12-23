@@ -37,6 +37,7 @@ pure fixture_profile() -> types.SystemProfile {
     forbidden_sonames: [],
     proof: fixture_proof(),
     qemu_gpu: types.Virtio2d,
+    qemu_audio: types.NoAudio,
     development: true,
   }
 }
@@ -330,6 +331,37 @@ pure display_of(argv: List[Str]) -> Str {
   ""
 }
 
+test test_browser_profile_attaches_virtio_sound_and_its_wav_output [error] {
+  let config = fixture_qemu("Linux", "x86_64")?
+  let browser = {...fixture_profile(), qemu_audio: types.VirtioSnd}
+  let outputs = build.outputs(p"target/laputa/qemu-fixture")
+  let argv = qemu.qemu_command_argv(config, browser, outputs, types.Test)
+  assert "-audiodev" in argv, "audiodev"
+  assert "wav,id=snd0,path=target/laputa/qemu-fixture/audio.wav" in argv, "wav backend"
+  assert "virtio-sound-pci,audiodev=snd0" in argv, "virtio sound device"
+  assert qemu.audio_wav_path(outputs) == p"target/laputa/qemu-fixture/audio.wav"
+  assert ! ("virtio-sound-pci,audiodev=snd0" in qemu.qemu_command_argv(config, fixture_profile(), outputs, types.Test)), "no audio for a silent profile"
+}
+
+test test_audio_wav_check_requires_nonzero_samples [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "qemu-audio-wav")?
+  let outputs = build.outputs(root)
+  let wav = qemu.audio_wav_path(outputs)
+  var ints = [82, 73, 70, 70, 100, 0, 0, 0, 87, 65, 86, 69, 102, 109, 116, 32, 16, 0, 0, 0, 1, 0, 2, 0, 68, 172, 0, 0, 16, 177, 2, 0, 4, 0, 16, 0, 100, 97, 116, 97, 64, 0, 0, 0]
+  for _ in range(500) {
+    ints += [232, 3, 24, 252]
+  }
+  let samples = bytes.from_ints(ints)?
+  wav.write(samples)
+  let checked = qemu.verify_audio_wav(outputs)?
+  assert checked.bytes == samples.len() and checked.nonzero == 1000 and checked.peak == 1000
+  wav.write(bytes.from_ints(ints[0..44])?)
+  match qemu.verify_audio_wav(outputs) {
+    Ok(_) => test.fail("accepted a WAV file with no PCM samples"),
+    Err(_) => {}
+  }
+}
+
 test test_virgl_profile_selects_the_gl_device_and_a_gl_display [error] {
   let outputs = build.outputs(p"target/laputa/qemu-fixture")
   let virgl = {...fixture_profile(), qemu_gpu: types.Virgl}
@@ -542,6 +574,24 @@ test test_generation_overlay_binds_guest_proof_after_run_mount [fs, error] {
   assert "/usr/lib/laputa/tinyland-ghostty-read.xsh" in session
 }
 
+test test_browser_profile_shares_the_tinyland_overlay_and_owns_its_proof [fs, error] {
+  let profile_source = p"profiles/qemu-tinyland-browser.xsh".read_text()?
+  let proof = p"guest/qemu-tinyland-browser-proof.xsh".read_text()?
+  let builder = p"system/container_build.xsh".read_text()?
+  assert "use profiles.qemu-tinyland-ghostty as tinyland" in profile_source
+  assert "@tinyland.profile.package_roots" in profile_source
+  assert ! ("baselayout" in profile_source), "the browser profile copies the canonical roots"
+  assert "LAPUTA_TINYLAND_BROWSER_PROOF_OK" in proof
+  assert "LAPUTA_PROOF_SCREENSHOT browser-page" in proof
+  assert "LAPUTA_BROWSER_AUDIO_ENDED" in p"profiles/qemu-tinyland-browser/usr/lib/laputa/tinyland-browser-client.xsh".read_text()?
+  for shared in ["etc/inittab", "etc/mdev.conf", "usr/lib/laputa/tinyland-session.xsh", "usr/lib/xinit/services/tinyland.xsh"] {
+    let path_value = fp"profiles/qemu-tinyland-browser/{shared}"
+    assert path_value.is_symlink()?, shared
+    assert "qemu-tinyland-ghostty" in path_value.readlink()?.display(), shared
+  }
+  assert "follow_symlinks: true" in builder
+}
+
 test test_ready_wait_ends_with_the_guest_in_every_way_a_boot_can_end [fs, process, time, error] { |ctx|
   let stays_up = "exec sleep 30\n"
   for case in [
@@ -597,6 +647,9 @@ test test_firmware_boot_passes_no_kernel_and_carries_kernel_words_in_smbios [err
   assert "if=pflash,format=raw,unit=1,snapshot=on,file=/usr/share/qemu/edk2-i386-vars.fd" in argv, "disposable variable store"
   assert "type=11,value=laputa.cmdline-extra=LAPUTA_QEMU_FIXTURE_PROOF=1" in argv, "proof flag"
   assert "virtio-blk-pci,drive=root,bootindex=0" in argv, "root disk boots first"
+
+  let machine = qemu.qemu_command_argv(config, fixture_profile(), outputs, types.Test, qemu.Firmware(firmware), variables: qemu.KeepVariables)
+  assert "if=pflash,format=raw,unit=1,file=/usr/share/qemu/edk2-i386-vars.fd" in machine, "kept variable store"
 
   let selected = qemu.append_kernel_words(argv, "LAPUTA_GENERATION_ID=current LAPUTA_BOOT_SERIAL=1")
   assert "type=11,value=laputa.cmdline-extra=LAPUTA_QEMU_FIXTURE_PROOF=1 LAPUTA_GENERATION_ID=current LAPUTA_BOOT_SERIAL=1" in selected

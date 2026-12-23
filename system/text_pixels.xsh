@@ -8,6 +8,9 @@ const chroma_threshold = 60
 const emoji_chroma_pixels = 40
 const marker_cells = 40
 const marker_rgb = 16711935
+const browser_green = 3394662
+const browser_yellow = 16763904
+const browser_button = 13382502
 
 ## A decoded screenshot: the PPM bytes, where its pixels start, and its size.
 export type Raster = {data: Bytes, offset: Int, width: Int, height: Int}
@@ -217,4 +220,42 @@ export proc check_player_text(image: Bytes) [error] -> Result[Unit, Error] {
   check_line("Play CJK", lines[2], true)
   check_emoji_line("Play", lines[3], 2 * lines[3][1].width)
   check_line("Play uncovered-script", lines[4], false)
+}
+
+pure close_to(value: Int, expected: Int, tolerance: Int) -> Bool {
+  let red = value / 65536
+  let green = value / 256 % 256
+  let blue = value % 256
+  let want_red = expected / 65536
+  let want_green = expected / 256 % 256
+  let want_blue = expected % 256
+  let red_gap = if red > want_red { red - want_red } else { want_red - red }
+  let green_gap = if green > want_green { green - want_green } else { want_green - green }
+  let blue_gap = if blue > want_blue { blue - want_blue } else { want_blue - blue }
+  red_gap <= tolerance and green_gap <= tolerance and blue_gap <= tolerance
+}
+
+## The browser fixture fills the page with known green, a yellow input and a
+## pink button. A captured compositor frame shows those areas as the page.
+export proc check_browser_page(image: Bytes) [error] -> Result[Unit, Error] {
+  let frame = raster(image)?
+  var green = 0
+  var yellow = 0
+  var button = 0
+  let step = 4
+  var y = 0
+  while y < frame.height {
+    var x = 0
+    while x < frame.width {
+      let value = pixel(frame, x, y)
+      if close_to(value, browser_green, 24) { green += 1 }
+      if close_to(value, browser_yellow, 24) { yellow += 1 }
+      if close_to(value, browser_button, 24) { button += 1 }
+      x += step
+    }
+    y += step
+  }
+  require(green >= 4000, f"captured browser frame shows {green} fixture-green samples")
+  require(yellow >= 200, f"captured browser frame shows {yellow} fixture-yellow samples")
+  require(button >= 2000, f"captured browser frame shows {button} fixture-button samples")
 }

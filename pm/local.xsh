@@ -219,7 +219,7 @@ export proc collect_metadata_files(
       var sha256 = ""
 
       if meta.kind == "file" {
-        sha256 = root_handle.read_bytes(rel_path)?.sha256().hex()
+        sha256 = hash.digest_stream(root_handle.read_chunks(rel_path)?, "sha256")?.hex()
       }
 
       var kind = types.File
