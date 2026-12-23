@@ -22,7 +22,7 @@ proc main(repository: Path, artifacts: Path, output: Path, image: Str, architect
     owner: {uid: identity.uid, gid: identity.gid},
   )
   let intent = profile.load_system_profile("qemu-self-hosting", fp"{repository}/profiles")?
-  let result = build.build_profile(config, intent, 2)?
+  let result = build.build_profile(build.InDocker(config), intent, 2)?
   print "self-hosting system bundle" $result.current
 }
 

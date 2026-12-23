@@ -1,27 +1,32 @@
 ##! Seed entrypoint behind `make fetch`, `make seed`, and `make seed-smoke`.
 #!/bin/xsh
 use seed.images
+use seed.native_seed
 use seed.xsh_seed
 
 pure seed_usage() -> Str {
   """usage: seed.xsh <fetch|build|smoke> --arch ARCH --xsh-root PATH [--jobs N] [SUITE...]
+       seed.xsh <fetch|build> --arch ARCH --xsh-root PATH [--jobs N] --native
 
   fetch   networked: the xsh-test image, XSH's crates, and the published build images
   build   offline: the XSH seed under .out/seed/ARCH; require the package-tools image
           --asterinas-shell opts into xshi's Laputa Asterinas integration feature
   smoke   offline: run the package-tools image with the seed and prove it works;
           SUITE replaces the default PM test subset
+
+--native fetches XSH's crates or builds the seed with the Rust and LLVM of the
+Laputa Developer system it is started on, without Docker and its images.
 """
 }
 
-type SeedArgs = {command: Str, arch: Str, xsh_root: Str, jobs: Int, suites: List[Str], asterinas_shell: Bool}
+type SeedArgs = {command: Str, arch: Str, xsh_root: Str, jobs: Int, suites: List[Str], asterinas_shell: Bool, native: Bool}
 
 proc parse_seed_args(argv: List[Str]) -> Result[SeedArgs] {
   if argv.is_empty() or argv[0] not in ["fetch", "build", "smoke"] {
     return Err(xsh_seed.SeedError.Usage(seed_usage()))
   }
 
-  var parsed: SeedArgs = SeedArgs(command: argv[0], arch: "", xsh_root: "", jobs: 4, suites: [], asterinas_shell: false)
+  var parsed: SeedArgs = SeedArgs(command: argv[0], arch: "", xsh_root: "", jobs: 4, suites: [], asterinas_shell: false, native: false)
   var index = 1
 
   while index < argv.len() {
@@ -33,6 +38,12 @@ proc parse_seed_args(argv: List[Str]) -> Result[SeedArgs] {
 
     if argv[index] == "--asterinas-shell" {
       parsed = {...parsed, asterinas_shell: true}
+      index += 1
+      continue
+    }
+
+    if argv[index] == "--native" {
+      parsed = {...parsed, native: true}
       index += 1
       continue
     }
@@ -52,7 +63,7 @@ proc parse_seed_args(argv: List[Str]) -> Result[SeedArgs] {
     index += 2
   }
 
-  if parsed.arch == "" or parsed.xsh_root == "" or (parsed.command != "smoke" and ! parsed.suites.is_empty()) or (parsed.asterinas_shell and parsed.command != "build") {
+  if parsed.arch == "" or parsed.xsh_root == "" or (parsed.command != "smoke" and ! parsed.suites.is_empty()) or (parsed.asterinas_shell and parsed.command != "build") or (parsed.native and (parsed.command == "smoke" or parsed.asterinas_shell)) {
     return Err(xsh_seed.SeedError.Usage(seed_usage()))
   }
 
@@ -102,6 +113,17 @@ proc main(...argv: List[Str]) [fs, process, env, error] {
 
   let value = xsh_seed.xsh_seed_arch(args.arch)?
   let xsh_root = path.absolute(fp"{args.xsh_root}")?
+
+  if args.native {
+    if args.command == "fetch" {
+      native_seed.native_seed_fetch(laputa_root, xsh_root)
+    } else {
+      native_seed.native_seed_build(laputa_root, xsh_root, value, args.jobs)
+      print f"seed {xsh_seed.xsh_seed_dir(laputa_root, value.arch)}"
+    }
+    return
+  }
+
   let docker = images.docker_program()?
 
   match args.command {

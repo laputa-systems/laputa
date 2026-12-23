@@ -69,7 +69,8 @@ export proc build(dest: Path) [fs, process, env, error] {
 
   # rustc links a musl target against the libc bundled with the toolchain unless
   # link-self-contained is off; the shell must link the patched musl package.
-  let rustflags = f"-C panic=abort -C target-feature=+crt-static -C link-self-contained=no -C linker={cc} -L native={libdir}"
+  # The remap keeps the random build directory out of panic messages, so a rebuild gives the same bytes.
+  let rustflags = f"-C panic=abort -C target-feature=+crt-static -C link-self-contained=no -C linker={cc} -L native={libdir} --remap-path-prefix={fs.cwd()?}=/build/epsh"
 
   p".cargo/config.toml".remove()
 

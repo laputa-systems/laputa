@@ -130,42 +130,6 @@ proc main() {
   hook.chmod(0o755)
 }
 
-# Copies one entry of the profile overlay rooted at `profile_root`. A link inside that overlay is a link of the finished image, where packages may supply its target, so it is kept.
-# A link into another profile shares that profile's entry and has no meaning in the image, so what it names is copied under the other profile's root.
-proc copy_overlay_entry(profile_root: Path, source: Path, dest: Path) {
-  if ! source.is_symlink() {
-    if source.is_dir() {
-      dest.mkdir()
-      for entry in fs.children(source)? {
-        copy_overlay_entry(profile_root, entry.path, fp"{dest}/{entry.name}")
-      }
-    } else {
-      fs.install(source, dest, source.metadata()?.mode.bit_and(0o7777), parents: true, overwrite: true)
-    }
-    return
-  }
-
-  let target = source.readlink()?
-  let shared = fp"{source.parent}/{target}".normalize()
-  if target.starts_with(p"/") or shared.starts_with(profile_root) {
-    dest.symlink(to: target)
-    return
-  }
-
-  let profiles = profile_root.parent
-  guard shared.starts_with(profiles) and shared != profiles else {
-    return Err(ContainerBuildError.Failed(f"overlay link {source} leaves the profiles: {target}"))
-  }
-  let owner = shared.relative_to(profiles).display().split("/")[0]
-  copy_overlay_entry(fp"{profiles}/{owner}", shared, dest)
-}
-
-## Copies a profile's overlay to `dest`, resolving links into other profiles and keeping links within a profile.
-export proc container_copy_overlay(profile_root: Path, dest: Path) [fs, error] -> Result[Unit, Error] {
-  let root = profile_root.resolve()?
-  copy_overlay_entry(root, root, dest)
-}
-
 proc container_prepare_overlay(profile: types.SystemProfile, work: Path) -> Result[Path] {
   let source = container_overlay_root(profile.name)
   let overlay = fp"{work}/overlay"
@@ -179,7 +143,7 @@ proc container_prepare_overlay(profile: types.SystemProfile, work: Path) -> Resu
     return Err(ContainerBuildError.Failed(f"guest proof source is missing: {guest_proof}"))
   }
 
-  container_copy_overlay(source, overlay)
+  system_profile.copy_overlay(source, overlay)
   fs.install(guest_proof, fp"{overlay}/usr/lib/laputa/{profile.name}-proof.xsh", 0o755, parents: true, overwrite: true)
   fs.install(fp"{container_repo_root()}/system/guest_boot_probe.xsh", fp"{overlay}/usr/lib/init/rc.d/00-laputa-guest-boot-probe.boot", 0o755, parents: true, overwrite: true)
   if profile.name == "qemu-maintained" {
