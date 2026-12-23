@@ -8,6 +8,7 @@
 ##! LAPUTA_DEVELOPER_KEPT=1 requires the checkout and the finished build of an earlier boot and rebuilds nothing.
 
 const WORK = p"/work"
+const ORACLE_MOUNT = p"/run/developer-oracles"
 const RUST_BIN = "/usr/lib/rust-nightly/bin"
 const CARGO = "/usr/lib/rust-nightly/bin/cargo"
 const RUSTC = "/usr/lib/rust-nightly/bin/rustc"
@@ -161,6 +162,15 @@ proc mount_work(name: Str) {
   linux.mount(directory.bytes(), WORK, options: ["bind"])
 }
 
+# The disk of test-only oracle programs, when the host attached one.
+proc mount_oracles(device: Str) {
+  return when device == ""
+
+  ORACLE_MOUNT.mkdir()
+  linux.mount(bytes.from_text(device), ORACLE_MOUNT, fstype: "ext4", options: ["ro", "noload", "nosuid", "nodev"])
+  say(f"LAPUTA_DEVELOPER_STEP oracles ok device={device}")
+}
+
 # Run the drill as NAME, with the console handed to it as login would.
 proc run_as(name: Str) {
   let account = user.lookup(name)?
@@ -181,6 +191,7 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   let filters = cmdline_value("LAPUTA_DEVELOPER_TESTS", "core/tests/test-uu-sort-")?
   let kept = cmdline_value("LAPUTA_DEVELOPER_KEPT", "0")? == "1"
   say(f"LAPUTA_DEVELOPER_START generation={generation_sha256} xsh={revision} jobs={jobs} uid={unix.id()?.euid}")
+  let oracle_device = cmdline_value("LAPUTA_DEVELOPER_ORACLES", "")?
   let environment = {
     PATH: f"{RUST_BIN}:/usr/bin:/bin",
     HOME: "/work/home",
@@ -220,6 +231,12 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   let xsht = fp"{products}/xsht"
   guard xsht.exists()? else { fail f"cargo produced no {xsht}" }
   let tool_env = {...environment, PATH: f"{products}:{RUST_BIN}:/usr/bin:/bin"}
+  let test_path = if oracle_device == "" {
+    f"{products}:{RUST_BIN}:/usr/bin:/bin"
+  } else {
+    f"{products}:{ORACLE_MOUNT}/usr/bin:{ORACLE_MOUNT}/usr/sbin:{ORACLE_MOUNT}/bin:{RUST_BIN}:/usr/bin:/bin"
+  }
+  let test_env = {...tool_env, PATH: test_path}
   let script_device = cmdline_value("LAPUTA_DEVELOPER_SCRIPT", "")?
   let script_minutes = cmdline_value("LAPUTA_DEVELOPER_SCRIPT_MINUTES", "60")? as Int
   let laputa_ref = cmdline_value("LAPUTA_DEVELOPER_LAPUTA_REF", "HEAD")?
@@ -236,7 +253,7 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
 
   let selection: List[Str] = if filters == "ALL" { [] } else { filters.split(",") }
   let test_started = time.monotonic()?
-  let tested = cd (checkout) { env (tool_env) { run.capture --text $xsht "test" "--jobs" f"{jobs}" @selection } }?
+  let tested = cd (checkout) { env (test_env) { run.capture --text $xsht "test" "--jobs" f"{jobs}" @selection } }?
   let test_ms = (time.monotonic()? - test_started) / 1000000
   let report = f"{tested.stdout}{tested.stderr}".trim().split("\n")
   let summary = report[report.len() - 1]
@@ -272,6 +289,7 @@ proc supervise() -> Result[Bool, Error] {
 
   let name = cmdline_value("LAPUTA_DEVELOPER_USER", "")?
   mount_work(name)
+  mount_oracles(cmdline_value("LAPUTA_DEVELOPER_ORACLES", "")?)
   if name == "" { run_drill()? } else { run_as(name) }
   Ok(true)
 }

@@ -329,6 +329,15 @@ and its remaining limits.
 - **Fix with:** root-cause
 - **Effort:** S
 
+### LAP-150 · P2 · Three TLS client tests fail their handshake inside the Developer guest
+
+- **Area:** Self-hosting · TLS
+- **Where:** XSH `core/tests/test-curl.xsh` (`test_curl_tls_verification`, `test_curl_https_with_an_empty_trust_store_fails_unless_told_otherwise`) and `core/tests/test-wget.xsh` (`test_wget_tls_verification`), run by `tests/integration/developer_guest.xsh --tests`
+- **Problem:** In the x86_64 Developer guest the two curl tests fail with `curl: (35) TLS connect error: handshake failure` and the wget test exits 5, with or without the oracle disk. The client and the loopback server are both XSH. The cause is not established.
+- **Recommendation:** Run one test in the guest with the pinned XSH and compare the server's and client's TLS alerts with a passing host run of the same binary. Check the guest clock and trust store before changing TLS code, and file an XSH ticket if the binary is at fault.
+- **Fix with:** root-cause
+- **Effort:** S
+
 ### LAP-148 · P3 · Permission tests are skipped in the Developer guest, which runs as root
 
 - **Area:** Self-hosting · test isolation

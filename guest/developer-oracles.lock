@@ -1,0 +1,18 @@
+# Test-only oracle inputs for the Developer guest drill. Each row pins one
+# artifact by URL, byte size and SHA-256: kind NAME URL SIZE SHA256.
+# `apk` rows populate the oracle tree; `build-apk` rows are build-only headers
+# and libraries; `source` rows are the exact pinned tarballs XSH's Dockerfile.test
+# builds.
+#
+# The fleet Alpine mirror serves musl, zlib, libbz2 and perl. It does not serve
+# dnsmasq-2.92_p2-r0.apk, dnsmasq-common-2.92_p2-r0.apk, libpcap-1.10.7-r0.apk,
+# libpcap-dev-1.10.7-r0.apk or tcpdump-4.99.6-r1.apk; those rows therefore pin the exact upstream Alpine v3.24 packages instead.
+apk musl-1.2.6-r3 https://mirror.17166969.xyz/current/alpine/v3.24/main/x86_64/musl-1.2.6-r3.apk 415466 e142255d0fa397f14318996bc10378093dcc069dc3dd1b6818c8f28a789c21da
+apk zlib-1.4-r0 https://mirror.17166969.xyz/current/alpine/v3.24/main/x86_64/zlib-1.4-r0.apk 56761 7b05bc778b8b25cd880835b40114182bd4d1581717504d0129c810c0a14291cb
+apk libbz2-1.0.8-r6 https://mirror.17166969.xyz/current/alpine/v3.24/main/x86_64/libbz2-1.0.8-r6.apk 35467 2737e2b23ed08d4911ee62cd0163b5f4bf0379cacf4dc35b23a00209584c98fd
+apk perl-5.42.3-r0 https://mirror.17166969.xyz/current/alpine/v3.24/main/x86_64/perl-5.42.3-r0.apk 10175617 6bb4d744425b1689d54feece20bdd51f71508c4d23d1af5f66298f03f8310df7
+apk dnsmasq-2.92_p2-r0 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/dnsmasq-2.92_p2-r0.apk 224609 095f4f59a10275de669137318432de21c1da048bb5d840492a1964f5c3223e0a
+apk dnsmasq-common-2.92_p2-r0 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/dnsmasq-common-2.92_p2-r0.apk 12244 59ede554aec5ccf72602456b3a923c52842fd4a1f9114bc088ebef71609e8307
+apk libpcap-1.10.7-r0 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libpcap-1.10.7-r0.apk 110393 1883aff264d8b5901f6bbc3575929ad01855e24d06557b7d0ad9762241b7e3cf
+build-apk libpcap-dev-1.10.7-r0 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libpcap-dev-1.10.7-r0.apk 193966 d8f74e4772a233ebd3f397ea51d6e69f0e68af655b0d8e2581e23f90a2196e3b
+source tcpdump-4.99.6 https://www.tcpdump.org/release/tcpdump-4.99.6.tar.gz 2053753 5839921a0f67d7d8fa3dacd9cd41e44c89ccb867e8a6db216d62628c7fd14b09

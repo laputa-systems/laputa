@@ -1,13 +1,14 @@
 ##! Developer-guest drill: boot the built qemu-developer generation on KVM through Buildlib's vm.xsh, with a blank
 ##! work disk, and let the guest clone XSH, build it and run xsht from that build with only its installed tools.
 ##!   xsh tests/integration/developer_guest.xsh -- [--xsh-rev SHA] [--memory 12G] [--cpus 4] [--jobs 4]
-##!     [--tests PATH,PATH|ALL] [--minutes 120] [--fresh]
+##!     [--tests PATH,PATH|ALL] [--minutes 120] [--fresh] [--oracles]
 ##! With --installed DISK --second-bundle DIR it runs the drill on copies of an installed qemu-developer disk instead: the
 ##! unprivileged user builds XSH in its home directory, then a reboot, an upgrade to the generation in DIR and a rollback
 ##! must each find the same checkout and build. DISK is what installer-qemu-test leaves for INSTALLER_PROFILE=qemu-developer.
 use seed.xsh_seed
 use system.build
 use system.build_store
+use system.developer_oracles as developer_oracles
 use system.installed_boot
 use system.installed_generation_proof
 use system.installer_disk
@@ -45,6 +46,11 @@ proc script_drive(script: Path, disk: Path, minutes: Int) [fs, error] -> Result[
 pure script_drive_argv(device: Str, disk: Path, script: Str) -> List[Str] {
   return [] when script == ""
   ["-drive", f"if=none,id=script,format=raw,readonly=on,file={disk}", "-device", f"{device},drive=script"]
+}
+
+pure oracle_drive_argv(device: Str, disk: Path, enabled: Bool) -> List[Str] {
+  return [] unless enabled
+  ["-drive", f"if=none,id=oracles,format=raw,readonly=on,file={disk}", "-device", f"{device},drive=oracles"]
 }
 
 proc cgroup_peak() [fs, error] -> Result[Int] {
@@ -113,6 +119,7 @@ cli main(
   tests = "core/tests/test-uu-sort-",
   minutes = 120,
   fresh = false,
+  oracles = false,
   installed = "",
   second_bundle = "",
   user = "probe",
@@ -138,6 +145,7 @@ cli main(
   let drill_words = f"LAPUTA_DEVELOPER_XSH_REV={revision} LAPUTA_DEVELOPER_XSH_URL={url} LAPUTA_DEVELOPER_JOBS={jobs} LAPUTA_DEVELOPER_LAPUTA_REF={laputa_revision}"
   if installed != "" {
     guard second_bundle != "" else { fail "--installed needs --second-bundle" }
+    guard ! oracles else { fail "--oracles is for the drill on the work disk, not --installed" }
     let work = fp"{root}/target/laputa-installer-x86_64-qemu/installed-developer"
     work.remove()
     work.mkdir(parents: true)
@@ -155,12 +163,19 @@ cli main(
   outputs.qmp_socket.remove()
   let script_disk = fp"{root}/.work/tmp/developer/script.raw"
   let script_words = if script == "" { "" } else { script_drive(fp"{script}", script_disk, script_minutes)? }
-  let words = f"{script_words}{drill_words} LAPUTA_DEVELOPER_TESTS={tests}"
+  let oracle_disk = developer_oracles.oracle_disk_path(root)
+  if oracles {
+    developer_oracles.build_oracle_image(root, oracle_disk)?
+  }
+  let oracle_device = if script == "" { "/dev/vdc" } else { "/dev/vdd" }
+  let oracle_words = if oracles { f"LAPUTA_DEVELOPER_ORACLES={oracle_device} " } else { "" }
+  let words = f"{script_words}{oracle_words}{drill_words} LAPUTA_DEVELOPER_TESTS={tests}"
   let argv = [
     @qemu.append_kernel_words(qemu.qemu_command_argv(config, intent, outputs, types.Test), words),
     "-drive", f"if=none,id=work,format=raw,file={disk}",
     "-device", f"{config.target.block_device},drive=work",
     @script_drive_argv(config.target.block_device, script_disk, script),
+    @oracle_drive_argv(config.target.block_device, oracle_disk, oracles),
   ]
   let guest = vm.start(config.qemu, argv, outputs.console_log, outputs.qemu_log)?
   defer vm.stop(guest)

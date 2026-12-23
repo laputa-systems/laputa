@@ -230,15 +230,47 @@ Qualified on 2026-12-21 on Linux x86_64 with KVM, XSH `50bcdcc51ee65cb8fbb4c5edc
 
 - **Full suite, `--tests ALL --jobs 4`.** It does not pass and did not finish: after 350 seconds `xsht` aborted with `native test thread remains running after 6s of cancellation; process shutdown is required`. At least 264 tests had failed by then (the drill prints the first 400 non-passing lines), most of them for the same reason as the quick gate's. The failing groups are the `awk` matrix, the GNU-compat logs, `getent`, `ifup`/`ifdown`, and the `dev/`, `showcase/` and `bench/codemode` scripts, which need the POSIX `sh`, `gzip`, `perl`, `dnsmasq` and util-linux reference executables XSH's own test image supplies; many network and namespace tests skip. A green full suite needs the remaining oracles first; the quick gate is the meaningful acceptance bar until then.
 
-The oracles the full suite still lacks, by tests that skip or fail without them (counted from the test sources at the pinned commit; the util-linux figures are an upper bound because they count tests in a file that touch a reference executable):
+### Test-only oracle disk
 
-| Oracle | Groups | Tests |
+The full-suite oracles are a test-only input of the Developer drill, not part of the `qemu-developer` profile, its package roots, or its image. `guest/developer-oracles.lock` pins every input by URL, byte size and SHA-256. `guest/developer-oracles.xsh -- fetch` fills `.cache/sources/sha256/`; `guest/developer-oracles.xsh -- build [--image IMAGE]` builds the disk offline from that cache and verifies every lock row before use. The disk is a deterministic 256 MiB ext4 image written by `packages/laputa-fs/files/mkfs.ext4.xsh` and labelled `LAPUTA_ORACLES`; a second build inside `unshare -Urn` produced the byte-identical SHA-256 `9627b3f9bb04b5ca774658e32f7535429ff2dda9c1ccd723191305fbc01462a2`.
+
+```sh
+xsh guest/developer-oracles.xsh -- fetch
+unshare -Urn xsh guest/developer-oracles.xsh -- build --image .work/tmp/developer/oracles-offline.ext4
+xsh tests/integration/developer_guest.xsh -- --memory 5500M --cpus 4 --jobs 1 --tests core/tests/test-curl.xsh --oracles
+```
+
+It carries Alpine `perl` 5.42.3-r0, `dnsmasq` 2.92_p2-r0, and `tcpdump` 4.99.6 with `libpcap` 1.10.7-r0, together with their musl loader, `libperl`, `libz`, `libbz2` and `libpcap`. Wrapper scripts in the tree's `usr/bin`, `usr/sbin` and `bin` invoke the tree's loader with its library path; the `perl` wrapper also sets `PERL5LIB` to the tree's core module directories. The versions and build flags come from XSH's `Dockerfile.test` at `50bcdcc51ee65cb8fbb4c5edc61b4c97367a336a`.
+
+The fleet Alpine mirror serves `musl`, `zlib`, `libbz2` and `perl`. It does not serve these needed files: `dnsmasq-2.92_p2-r0.apk`, `dnsmasq-common-2.92_p2-r0.apk`, `libpcap-1.10.7-r0.apk`, `libpcap-dev-1.10.7-r0.apk` and `tcpdump-4.99.6-r1.apk`; the tcpdump source tarball `tcpdump-4.99.6.tar.gz` is not an Alpine repository file at all. The lock therefore pins the exact upstream Alpine v3.24 packages for the missing dnsmasq and libpcap files, and pins the exact checksummed tarball `Dockerfile.test` names for tcpdump 4.99.6; it uses no unpinned or upstream-latest input.
+
+`tests/integration/developer_guest.xsh` takes `--oracles`, which builds the disk offline from the lock and attaches it as an additional read-only virtio disk after the work disk and an optional `--script` disk (`/dev/vdc`, or `/dev/vdd` when `--script` is also present). Without `--oracles` nothing changes. `guest/qemu-developer-proof.xsh` mounts it at `/run/developer-oracles` with `ro,noload,nosuid,nodev` and adds `/run/developer-oracles/{usr/bin,usr/sbin,bin}` to the `PATH` of the `xsht` run only. The loader and libraries stay inside the tree.
+
+Measured on 2026-12-22 in a 5.5 GiB guest with four vCPUs, `--jobs 1`, a 6 GiB host leaf, XSH commit `50bcdcc51ee65cb8fbb4c5edc61b4c97367a336a`, generation `84074416f5ec33e6eb2548c35cf090286be68056771c47bbd876ae8a5246e855`. Each group ran alone through `xsht test` before and after adding `--oracles`:
+
+| Group | Before (pass/fail/skip) | With `--oracles` (pass/fail/skip) |
 | --- | --- | --- |
-| `perl` (loopback HTTP fixture, FIFO fixtures, GNU log scripts) | `test-curl` 29 of 40, `test-wget` 18 of 21, `stdlib/net_redirects` 6 of 6, `stdlib/fs_prims` 2 of 50, `test-gnu-env` 1, `test-gnu-rm` 1, `test-gnu-sort` 1 | about 58 |
-| `dnsmasq` and `tcpdump` (also real root) | `test-dhcp-reference` | 1 |
-| util-linux reference executables (`namei`, `mountpoint`, `lsipc`, `lsmem`, `lslocks`) | `test-namei` 25, `test-mountpoint` 26, `test-lsipc` 42, `test-lsmem` 25, `test-lslocks` 14, `test-storage` 4, `util-linux-io-boundaries` 6, `-contexts` 6, `-support` 6, `-storage-regressions` 1, `-race-boundaries` 1 | up to 156 |
+| `test-curl` | 9/2/29 | 38/2/0 |
+| `test-wget` | 2/1/18 | 20/1/0 |
+| `stdlib/net_redirects` | 0/0/6 | 6/0/0 |
+| `stdlib/fs_prims` | 41/0/9 | 43/0/7 |
+| `test-gnu-env` | 1/1/0 | 2/0/0 |
+| `test-gnu-rm` | 34/1/10 | 35/0/10 |
+| `test-gnu-sort` | 15/2/1 | 16/1/1 |
+| `test-namei` | 1/0/24 | 1/0/24 |
+| `test-mountpoint` | 1/0/25 | 1/0/25 |
+| `test-lsipc` | 1/0/50 | 1/0/50 |
+| `test-lsmem` | 0/0/57 | 0/0/57 |
+| `test-lslocks` | 0/1/69 | 0/1/69 |
+| `util-linux-*` | 13/0/21 | 13/0/21 |
+| `test-dhcp-reference` | 0/0/1 | 1/0/0 |
+| **Total** | **118/8/320** | **177/5/264** |
 
-XSH's own CI image supplies all three (`Dockerfile.test`: Alpine `perl` and `dnsmasq`, with util-linux 2.42.4 and tcpdump built into the image). They are test oracles, not build tools, so the profile adds none of them; the choice between packaging them and marking these groups as needing the CI image is open.
+The oracle disk fixes 59 previously skipped or failed tests: `perl` unskips the 29 `test-curl`, 18 `test-wget`, 6 `net_redirects`, 2 `fs_prims` and 1 `test-gnu-sort` cases and fixes the `perl: not found` failures in `test-gnu-env`, `test-gnu-rm` and `test-gnu-sort`; `dnsmasq` and `tcpdump` pass `test-dhcp-reference`.
+
+Remaining failures after `--oracles`: the two `test-curl` TLS tests (`test_curl_tls_verification`, `test_curl_https_with_an_empty_trust_store_fails_unless_told_otherwise`) fail with `curl: (35) TLS connect error: handshake failure` and `test-wget::test_wget_tls_verification` exits 5; all three fail identically before `--oracles` and are a guest XSH TLS handshake issue against the loopback XSH TLS fixture, unrelated to the oracle disk. `test-gnu-sort::test_gnu_sort_sort_locale_log` needs `/bin/bash`, which the profile does not install. `test-lslocks::test_lslocks_exited_flock_acquirer` needs `/usr/bin/python3`, which the profile forbids.
+
+Remaining skips all have environmental causes: 7 `fs_prims` skips are 6 macOS-only clonefile/hdiutil cases and 1 unprivileged-ownership case; 11 `test-gnu-rm`/`test-gnu-sort` skips are root bypassing permission checks; the 246 util-linux-group skips split into 126 requiring the XSH tests' hard-coded `/usr/bin/*` and `/bin/mountpoint` reference paths (the oracle tree is exposed only on `PATH`, so the disk carries no util-linux tools) and 120 requiring `XSH_UTIL_LINUX_PRIVATE=1` private namespace contexts (plain `xsht test` does not set the marker that XSH's dev runner sets). Making those util-linux groups pass needs XSH test-support changes or runner environment, which is outside this test-only disk's scope.
 
 ### Build XSH on an installed Developer disk
 
@@ -269,7 +301,7 @@ xsh tests/integration/developer_guest.xsh -- --memory 5500M --cpus 4 --jobs 1 --
 
 `tests/integration/developer_laputa.xsh` is XSH like the rest of the fleet's automation; it clones Laputa, Buildlib and usr at their default branches with the packaged `git` (shallow fetch over HTTPS), copies the packaged `/usr/lib/buildlib/vm.xsh` to `vmlib/vm.xsh` (its digest equals the `ci/vm-module.lock` pin), links the guest-built `xsh`, `xshi` and `xsht` into `.out/host/x86_64`, and builds `laputa-mirror` from `mirror/` with the guest's own `rust-nightly` and `cargo` against the crate mirror (1 minute 42 seconds, a 6.5 MB static binary, no Docker). The guest has `make` (above), and `/usr/lib/xsh/core/` applets (`sed`, `awk`, `grep`, `find`, `xz`, `curl`, `sha256sum`, `install`, `xargs`, `diff`, `patch`, `mktemp`, `timeout`, `cmp`, `od`, `ps`, `unshare`) are linked into `/usr/bin` by the profile overlay because some tests run with a hermetic `PATH`.
 
-What `make test-ci` needs and the guest does without: the `xsh-test` Docker image (the guest builds XSH itself and has the oracles listed in the table above), `host-mirror` and `mirror-crates` (replaced by the in-guest `laputa-mirror` build, passed as `MIRROR_BIN_DEPS=` empty so `make` does not rebuild it through Docker), and `prepare-xsh`, which is XSH now: the guest runs `make ci-pins`, the part of `test-ci` that prepares the pinned XSH source snapshot, and it passes.
+What `make test-ci` needs and the guest does without: the `xsh-test` Docker image (the guest builds XSH itself and can attach the test-only oracle disk above), `host-mirror` and `mirror-crates` (replaced by the in-guest `laputa-mirror` build, passed as `MIRROR_BIN_DEPS=` empty so `make` does not rebuild it through Docker), and `prepare-xsh`, which is XSH now: the guest runs `make ci-pins`, the part of `test-ci` that prepares the pinned XSH source snapshot, and it passes.
 
 Measured on 2026-12-22 in a 5.5 GiB guest with four vCPUs, as root, with Laputa at `acda1c5e`, Buildlib at `67e64710` and usr at `0a985d32`. On an empty work disk the whole run took 23 minutes, 20 of them building XSH, and the host side peaked at 7.7 GB. A second run on the kept disk took under two minutes and gave the same results:
 
@@ -295,7 +327,7 @@ The concrete gap list, with the follow-up in [TODO.md](../TODO.md):
 - **Session of the guest suites**: `xinit` gives only `respawn` entries their own session, so a suite started by the proof shared its session and the two `backup_quiesce.xsh` tests saw the wrong supervisor. `developer_laputa.xsh` now runs each suite under `setsid --wait`.
 - **Host-only dependencies**: 4 `test-system` skips need `LAPUTA_VM_BACKEND=firecracker-restore` and 7 need a host kernel at `/boot/vmlinuz-*`; the guest has no nested virtualization.
 - **usr's launcher**: `tools/sync/run-xsh.sh` runs `CDPATH='' cd -- "$(dirname -- "$0")"`, which the earlier pinned epsh rejected (`cd: --: No such file or directory`). [ish#112](https://github.com/joshuarli/ish/pull/112) fixed the `cd` builtin and [ish#113](https://github.com/joshuarli/ish/pull/113) further POSIX differences that the suites found; the `epsh` pin is now the latter's merge commit, so the stage runs the three usr modules through `sh tools/sync/run-xsh.sh MODULE` (with `SYNC_LINKS_XSH` and `SYNC_LINKS_XSH_BUILDLIB` naming the guest's `xsh` and Buildlib's modules) with the same results as running them directly.
-- **Full-suite oracles** (`perl`, `dnsmasq`, util-linux): unchanged from the table above, still the owner's decision.
+- **Full-suite oracles** (`perl`, `dnsmasq`, `tcpdump`): the test-only oracle disk above supplies them without changing the profile. The measured groups are recorded in the oracle disk section; the remaining util-linux skips are caused by XSH's absolute reference paths and private-namespace marker, and the remaining failures by the TLS handshake issue, `/bin/bash` and `/usr/bin/python3`.
 
 LAP-145 records the DHCP lease that sometimes never binds on a back-to-back boot; the proof prints the client's status file before it fails.
 
