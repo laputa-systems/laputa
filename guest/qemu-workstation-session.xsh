@@ -407,7 +407,7 @@ proc launcher(here: Desk) -> Result[Bool, Error] {
   let socket = here.session.socket
   let before = [window.id for window in desk.desktop(socket)?.windows]
   let names = [entry.name for entry in fs.children(ENTRIES)? |> sort-by .name]
-  var ok = report("launcher-entries", names == ["browser.desktop", "terminal.desktop"], names.join(" "))
+  var ok = report("launcher-entries", names == ["browser.desktop", "eject-drive.desktop", "mount-drive.desktop", "terminal.desktop"], names.join(" "))
 
   let window = open_launcher(here)?
   let output = desk.desktop(socket)?.output
@@ -436,9 +436,9 @@ proc launcher(here: Desk) -> Result[Bool, Error] {
   }
 
   let again = open_launcher(here)?
-  click(here, again.x + 60, again.y + ROWS_TOP + ROW_HEIGHT + ROW_HEIGHT / 2)
+  click(here, again.x + 60, again.y + ROWS_TOP + 3 * ROW_HEIGHT + ROW_HEIGHT / 2)
   let clicked = started(here, before)?
-  ok = report("launcher-click", clicked.len() == 1 and clicked[0].app_id == TERMINAL_APP, f"on the second row: {[window.app_id for window in clicked].join(" ")}") and ok
+  ok = report("launcher-click", clicked.len() == 1 and clicked[0].app_id == TERMINAL_APP, f"on the fourth row: {[window.app_id for window in clicked].join(" ")}") and ok
   time.sleep(2s)
   for window in clicked { close_window(here, window.id) }
   ok

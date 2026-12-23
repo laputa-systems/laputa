@@ -9,6 +9,8 @@ permit :wheel
 permit nopass root
 # The screen lock asks this program whether a password is right, without a terminal and without arguments.
 permit nopass :wheel as root cmd /usr/lib/laputa/check-password.xsh args
+# The drives command mounts and ejects USB drives through this program, which reads one request and takes no arguments.
+permit nopass :wheel as root cmd /usr/lib/laputa/drives-root.xsh args
 """
 
 ## Whether the system at ROOT has a desktop.

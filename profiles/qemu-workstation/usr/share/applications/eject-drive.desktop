@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Eject USB drive
+Exec=/usr/bin/drives --wait eject
+Terminal=true

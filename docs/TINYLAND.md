@@ -254,7 +254,7 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
 | Super+D | Opens the [launcher](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#launcher): type to filter, Enter or a click starts, Escape closes |
 
 - **The launcher lists `/usr/share/applications` and nothing else.** The generation brings
-  two entries, Terminal and Browser. The binding names the directory, the font and the
+  Terminal, Browser, Mount USB drive and Eject USB drive. The binding names the directory, the font and the
   terminal for entries that need one, so a changed binding in `/etc/tinyland/desktop.conf`
   can name others.
 - **The installer asks for the password,** and the installed session
@@ -271,10 +271,11 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
 - **A compositor that dies while locked comes back locked.** A reboot starts as
   `lock-at-start` says.
 - **With a password from the installer, `doas` asks for it.** The installer writes
-  `/etc/doas.conf` with `permit :wheel` and one free rule, for `check-password.xsh` without
-  arguments, which the lock runs without a terminal. So the user's own programs can test a
-  password, without a limit on tries, but can't become root without one. A program that
-  shows a false prompt can still learn it.
+  `/etc/doas.conf` with `permit :wheel` and a free rule for `check-password.xsh` without
+  arguments, which the lock runs without a terminal, and another for
+  [USB drives](#usb-drives). So the user's own programs can test a password, without a
+  limit on tries, but can't become root without one. A program that shows a false prompt
+  can still learn it.
 - **What runs `doas -n`, or has no terminal, gets no root there:** it ends with status 1
   and `doas: Authentication failed` or `tty required`. `doas` doesn't remember an answer.
 - **The live image and an unattended install keep `permit nopass :wheel`,** so
@@ -284,10 +285,12 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   ```
   permit :wheel
   permit nopass :wheel as root cmd /usr/lib/laputa/check-password.xsh args
+  permit nopass :wheel as root cmd /usr/lib/laputa/drives-root.xsh args
   ```
 
   The last matching rule wins, so keep them in this order. Without the second one, no
-  password ends the lock.
+  password ends the lock, and without the third, `drives` doesn't work. A system whose
+  installer set a password before `drives` existed needs the third line added by hand.
 - **Ctrl+Alt+Fn does nothing here.** The profile's seatd binds no virtual terminal.
 - **Text copied from a window survives that window,** up to 16 MiB. There is no primary
   selection, because Ghostty doesn't use it on Wayland.
@@ -304,7 +307,7 @@ $XSH_HOST tests/integration/workstation_session.xsh
   one of 2.9 MB. Both arrive byte for byte, also after the window they came from is closed.
 - The picture of the output has the same pixels as the capture QEMU takes of the display,
   and the picture of a window is that part of it.
-- The launcher opens in the middle of the output with the two entries, closes on Escape,
+- The launcher opens in the middle of the output with its entries, closes on Escape,
   after a click on another window and when the session locks, and starts the terminal and
   the browser by typing, and the terminal by a click.
 - While locked, the display holds only the lock's three colours: at rest, while a password is
@@ -335,6 +338,46 @@ with `doas passwd laputa`:
 ```sh
 $XSH_HOST tests/integration/workstation_doas.xsh -- target/laputa-installer-x86_64-manual/target.img
 ```
+
+### USB drives
+
+Nothing is mounted by itself. `drives` does it on request, and so do two launcher entries:
+
+| Command | What it does |
+| --- | --- |
+| `drives` | Lists the USB drives, their volumes and file systems |
+| `drives mount [sdb1]` | Mounts one volume, or all, below `/run/media` |
+| `drives eject [sdb]` | Writes everything out, unmounts and detaches one drive, or all |
+
+- **vfat, exfat, ext4 and xfs work.** Anything else is refused by name, such as NTFS, btrfs
+  or LUKS. On vfat and exfat the files belong to the user who asked. ext4 and xfs keep the
+  owners they have, so files of another user id stay closed.
+- **Programs on a drive don't run:** mounts are `nosuid`, `nodev` and `noexec`.
+- **A drive in use isn't ejected.** `drives eject` names the programs that hold it.
+- **Eject before you pull.** Pulling a drive during a write loses what was not written yet.
+  The writing program gets an error, and the next `drives` command removes the dead mount
+  and says so.
+- **A drive the system needs is kept back:** one that isn't on a USB port, one with a
+  partition that is mounted elsewhere, swapped to or held by the device mapper, and one that
+  starts a Laputa system, which has a partition named `LAPUTA_ESP`.
+- **The kernel still reads the partition table of any drive that is plugged in,** also while
+  the session is locked, so its USB, SCSI and partition code meets untrusted input then.
+
+The root step is `drives-root.xsh`, which `doas` runs without arguments. Its input is one
+request with at most a kernel name such as `sdb1`, checked against what the kernel reports
+before and after the device is opened. A label from a drive is only ever shown, cleaned of
+control characters.
+
+The proof plugs emulated drives into the built image, mounts, uses and ejects one of each
+file system, and pulls one of each during a write. It also tries drives with hostile names,
+links planted at the mount point, and the attacks of the third proof above, and boots the
+system from a USB drive, which must keep itself back:
+
+```sh
+$XSH_HOST tests/integration/workstation_drives.xsh
+```
+
+It needs `mkfs.vfat` on the host.
 
 ### Measure presentation
 
