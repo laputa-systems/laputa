@@ -3,7 +3,7 @@
 use pm.proof
 use pm.util as pm_util
 
-const tools = ["oxish", "oxish-keygen", "oxish-scp", "oxish-server", "oxish-session", "oxish-sftp"]
+const tools = ["oxish-keygen", "oxish-server", "oxish-session"]
 
 proc fingerprint(keygen: Path, key: Path) [fs, process, env, error] -> Result[Str] {
   let line = run.text $keygen "-l" "-f" $key
@@ -43,7 +43,7 @@ proc main(rootfs = p"/rootfs") [fs, process, env, time, error] {
 
   let keygen = fp"{rootfs}/usr/bin/oxish-keygen"
   let server = fp"{rootfs}/usr/bin/oxish-server"
-  let client = fp"{rootfs}/usr/bin/oxish"
+  let client = fp"{rootfs}/usr/bin/ssh"
   let tmp = fp"{rootfs}/tmp/oxish-proof-{process.current_pid()?}"
   tmp.mkdir()
   tmp.chmod(0o700)

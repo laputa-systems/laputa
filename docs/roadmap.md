@@ -289,8 +289,8 @@ across upgrades. Build it in this order:
    the GPU](BROWSER.md#profile-and-session).
 3. **Done 2026-12-23.** The installer puts state on [XFS with reflinks](INSTALLER.md#state-filesystem),
    and a fresh installed system runs [usr's setup and checks](TINYLAND.md#set-up-usr-on-an-installed-system).
-   The image carries [the commands usr uses](TINYLAND.md#use-the-interactive-tools) except
-   `ssh`: [LAP-160](../TODO.md#lap-160--p2--the-workstation-has-no-ssh-command).
+   The image carries [the commands usr uses](TINYLAND.md#use-the-interactive-tools), `ssh`
+   among them.
 
 **The browser is Hydrogen's desktop build.** Its bundle holds 21 shared libraries,
 including ALSA; the PDF viewer and DevTools are built in. It has no file chooser and no
@@ -1151,17 +1151,17 @@ the same OxiSH, built in [ssh-build](https://github.com/laputa-systems/ssh-build
 
 **Decision (SSHB-7): Laputa removes Dropbear and keeps no SSH implementation of its
 own.** ssh-build is the SSH implementation, and Laputa consumes only its release
-archive: the `oxish` package pins that archive by checksum and installs
+archive, which `packages/upstream_pins.xsh` pins by checksum. The `oxish` package installs
 `oxish-server` (run as `oxish-server --mode login`, supervised by xinit as the
-`oxish` service), its `oxish-session` helper, the `oxish`, `oxish-sftp` and
-`oxish-scp` clients and `oxish-keygen`. First boot's `oxish-hostkey` oneshot makes the host key with
+`oxish` service), its `oxish-session` helper and `oxish-keygen`. The `oxish-client` package
+installs the client as `ssh`, with `oxish-sftp` and `oxish-scp`. First boot's `oxish-hostkey` oneshot makes the host key with
 `oxish-keygen`. Login mode serves public-key logins for accounts listed in
 `/etc/oxish/accounts`, which first boot derives from the operator and
 `authorized-key` fields of its one document, and gives each the account's own
 login shell, and serves the `sftp` subsystem as the account (OpenSSH `sftp` and
 `scp`, and `oxish-sftp`/`oxish-scp`). It provides no forwarding, agent, X11 or
-password login; those stay out of scope until a consumer needs them. The package
-pins ssh-build `release-ba4e5e2`; the guest drills that need it passed on 2026-11-14 ([Remote administration](REMOTE-ADMIN.md#qualification)).
+password login; those stay out of scope until a consumer needs them. The
+guest drills that need the server passed on 2026-11-14 with ssh-build `release-ba4e5e2` ([Remote administration](REMOTE-ADMIN.md#qualification)).
 
 [xsh-infra](https://github.com/laputa-systems/xsh/blob/master/docs/rfc/XSH-56-xsh-infra.md)
 is a separate pyinfra-inspired tool over the same client, for hosts without a

@@ -191,48 +191,9 @@ proc prove_github(desk: Desk) {
   report("GH", f"ok {(run.text gh "--version").lines()[0]}; {requests.len()} public requests without a credential")
 }
 
-# git runs GIT_SSH_COMMAND through sh. oxish rejects the options git passes to OpenSSH, so git falls back to passing only the host and the command.
 proc prove_git_over_ssh(desk: Desk) {
-  let work = fp"{desk.home}/ssh"
-  work.mkdir()
-  work.chmod(0o700)
-  let bin = fp"{work}/bin"
-  bin.mkdir()
-  for name in ["oxish", "oxish-keygen", "oxish-server", "oxish-session"] {
-    fs.install(fp"{desk.program.parent()}/oxish/bin/{name}", fp"{bin}/{name}", 0o755)
-  }
-  run git init "--quiet" "--bare" "-b" main fp"{work}/srv/app.git"
-  run fp"{bin}/oxish-keygen" "-f" fp"{work}/key" "-C" drill
-  run fp"{bin}/oxish-keygen" "-f" fp"{work}/host" "-C" host
-  fp"{work}/authorized_keys".write(f"git-access=\"write\" {fp"{work}/key.pub".read_text()?}", mode: 0o600)
-  fp"{work}/known_hosts".write(f"[127.0.0.1]:3078 {fp"{work}/host.pub".read_text()?}")
-  let log = fp"{work}/server.log"
-  let server = spawn process.command_argv(fp"{bin}/oxish-server", ["oxish-server", "-p", "3078", "--host-key-file", f"{work}/host", "--repo-root", f"{work}/srv", "--git-dir", "/usr/bin", "--authorized-keys", f"{work}/authorized_keys"], work, {PATH: "/usr/bin:/bin"}, stdout: log, stderr: log)?
-  defer { let _ = server.cancel(signal: "TERM", kill_after: 5s) }
-  let remote = "git@127.0.0.1:app.git"
-  let identity = {GIT_AUTHOR_NAME: "Drill", GIT_AUTHOR_EMAIL: "drill@example.invalid", GIT_COMMITTER_NAME: "Drill", GIT_COMMITTER_EMAIL: "drill@example.invalid"}
-
-  env ({...identity, GIT_SSH_COMMAND: f"{bin}/oxish -T -p 3078 -i {work}/key --known-hosts {work}/known_hosts"}) {
-    var reached = false
-    for _ in range(50) {
-      reached = (run.capture --text git ls-remote $remote).status.ok
-      break when reached
-      time.sleep(100ms)
-    }
-    guard reached else { fail f"git cannot reach the server: {log.read_text()?}" }
-    run git clone "--quiet" $remote fp"{work}/one"
-    fp"{work}/one/file".write("pushed over ssh\n")
-    run git "-C" fp"{work}/one" add file
-    run git "-C" fp"{work}/one" commit "--quiet" "-m" "add file"
-    run git "-C" fp"{work}/one" push "--quiet" origin "HEAD:main"
-    run git clone "--quiet" $remote fp"{work}/two"
-    guard fp"{work}/two/file".read_text()? == "pushed over ssh\n" else { fail "the second clone lacks the pushed file" }
-
-    fp"{work}/known_hosts".write(f"[127.0.0.1]:3078 {fp"{work}/key.pub".read_text()?}")
-    let refused = run.capture --text git ls-remote $remote
-    guard ! refused.status.ok and "host key mismatch" in refused.stderr else { fail f"a changed host key was not refused: {refused.stderr}" }
-  }
-  report("SSH", "ok clone, push and clone again with the oxish client; a changed host key is refused")
+  let said = run.text xsh fp"{desk.program.parent()}/git_over_ssh.xsh"
+  report("SSH", f"ok {said.trim()}")
 }
 
 proc main(...argv: List[Str]) {

@@ -302,15 +302,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-160 · P2 · The Workstation has no ssh command
-
-- **Area:** Workstation · provisioning
-- **Where:** `profiles/qemu-workstation.xsh`; `client/` in laputa-systems/ssh-build; `host/laputa/optional.txt` in joshuarli/usr
-- **Problem:** `oxish`, the owned client, clones and pushes with git when `GIT_SSH_COMMAND` names the key, the port and the `known_hosts` file (`tests/integration/workstation_tools.xsh`). It can't stand in for `ssh`. It rejects every `-o`, so git's `-o SendEnv=GIT_PROTOCOL` fails and git falls back to protocol 0 and refuses a URL with a port. It reads neither `~/.ssh/config` nor `~/.ssh/known_hosts` unless told, fails on a `known_hosts` file with one hashed line, ignores `SSH_AUTH_SOCK`, and can't read an encrypted key. The package also installs the server and its xinit service, which the Workstation must not start.
-- **Recommendation:** Close those gaps in ssh-build, split the client from the server in `packages/oxish`, link it as `ssh` and move the name to usr's `required.txt`. Don't package OpenSSH.
-- **Fix with:** none
-- **Effort:** M
-
 ### LAP-162 · P2 · doas gives every program of an installed Workstation's user root without a password
 
 - **Area:** Workstation · privilege

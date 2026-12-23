@@ -7,11 +7,12 @@
 ##! an account: then the drill runs as that user in its home directory, which an installed disk keeps on its state partition.
 ##! LAPUTA_SUCCESSOR names the stages of the successor drill instead: that user runs the script on the read-only inputs disk,
 ##! and root then runs the laputa-generation operations LAPUTA_SUCCESSOR_THEN lists, on the bundle the user built.
+##! LAPUTA_DEVELOPER_SSH names the read-only inputs disk of the SSH drill instead, which uid 1000 runs.
 ##! LAPUTA_DEVELOPER_KEPT=1 requires the checkout and the finished build of an earlier boot and rebuilds nothing.
 
 const WORK = p"/work"
 const ORACLE_MOUNT = p"/run/developer-oracles"
-const SUCCESSOR_INPUTS = p"/run/laputa-inputs"
+const DRILL_INPUTS = p"/run/laputa-inputs"
 const RUST_BIN = "/usr/lib/rust-nightly/bin"
 const CARGO = "/usr/lib/rust-nightly/bin/cargo"
 const RUSTC = "/usr/lib/rust-nightly/bin/rustc"
@@ -275,14 +276,29 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   say(f"LAPUTA_DEVELOPER_OK build_ms={built.elapsed_ms} build_min_available_kib={built.min_available_kib} test_ms={test_ms}")
 }
 
+# Run the SSH drill on the disk DEVICE as a user with an empty home directory.
+proc run_ssh_drill(device: Str) {
+  DRILL_INPUTS.mkdir()
+  linux.mount(bytes.from_text(device), DRILL_INPUTS, fstype: "ext4", options: ["ro", "noload", "nosuid", "nodev"])
+  let home = p"/run/ssh-drill"
+  home.mkdir()
+  home.chmod(0o700)
+  fs.set_owner(home, uid: 1000, gid: 1000)
+  fs.set_owner(p"/dev/console", uid: 1000, gid: 1000)
+  let command = process.command_argv(p"/usr/bin/xsh", ["xsh", f"{DRILL_INPUTS}/git_over_ssh.xsh"], home, {HOME: home, USER: "drill", PATH: "/usr/bin:/bin"}, stdout: p"/dev/console", stderr: p"/dev/console")
+  let status = linux.run_in_namespaces(command, uid: 1000, gid: 1000, drop_groups: true)?
+  guard status.ok else { fail "git over ssh failed" }
+  say("LAPUTA_DEVELOPER_OK git clones and pushes over the packaged ssh")
+}
+
 # Hand the console to NAME, as login would, and run the stages of the drill as that user.
 proc run_successor(name: Str, stages: List[Str], operations: List[Str]) {
   let account = user.lookup(name)?
-  SUCCESSOR_INPUTS.mkdir()
-  linux.mount(b"/dev/vdb", SUCCESSOR_INPUTS, fstype: "ext4", options: ["ro", "noload", "nosuid", "nodev"])
+  DRILL_INPUTS.mkdir()
+  linux.mount(b"/dev/vdb", DRILL_INPUTS, fstype: "ext4", options: ["ro", "noload", "nosuid", "nodev"])
   fs.set_owner(p"/dev/console", uid: account.uid, gid: account.gid)
   for stage in stages {
-    let argv = ["xsh", f"{SUCCESSOR_INPUTS}/successor.xsh", "--", stage, account.home.display(), f"{SUCCESSOR_INPUTS}/request.json"]
+    let argv = ["xsh", f"{DRILL_INPUTS}/successor.xsh", "--", stage, account.home.display(), f"{DRILL_INPUTS}/request.json"]
     let status = linux.run_in_namespaces(process.command_argv(p"/usr/bin/xsh", argv, cwd: account.home), uid: account.uid, gid: account.gid, drop_groups: true)?
     guard status.ok else { fail f"successor stage {stage} failed" }
     say(f"LAPUTA_SUCCESSOR_STAGE_OK {stage}")
@@ -307,7 +323,7 @@ proc report_failure(outcome: Result[Unit, Error]) -> Result[Unit, Error] {
   outcome
 }
 
-# A boot that names neither an XSH revision nor a successor stage only has to come up.
+# A boot that names no XSH revision, successor stage or SSH drill only has to come up.
 proc supervise() -> Result[Bool, Error] {
   wait_for_lease()
   say("LAPUTA_DEVELOPER_STEP lease ok")
@@ -317,6 +333,12 @@ proc supervise() -> Result[Bool, Error] {
   if stages != "" {
     let operations = [operation for operation in cmdline_value("LAPUTA_SUCCESSOR_THEN", "")?.split(",") if operation != ""]
     run_successor(name, stages.split(","), operations)
+    return Ok(true)
+  }
+
+  let ssh_inputs = cmdline_value("LAPUTA_DEVELOPER_SSH", "")?
+  if ssh_inputs != "" {
+    run_ssh_drill(ssh_inputs)
     return Ok(true)
   }
 
