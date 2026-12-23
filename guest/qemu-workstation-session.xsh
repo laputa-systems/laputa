@@ -508,18 +508,18 @@ proc ip(...words: List[Str]) -> Result[Str, Error] {
 }
 
 proc is_online() -> Result[Bool, Error] {
-  ip("route")?.starts_with("default")
+  "\ndefault " in f"\n{ip("route")?}"
 }
 
 # QEMU's user network. The system configures it by DHCP, but may be slow to do so or, after the link was down, not do it again.
 proc go_online() {
-  let _ = ip("link", "set", "eth0", "up")?
+  let _ = ip("link", "set", "dev", "eth0", "up")?
   for _ in range(20) {
     return when is_online()?
     time.sleep(1s)
   }
-  let _ = ip("addr", "replace", "10.0.2.15/24", "dev", "eth0")?
-  let _ = ip("route", "replace", "default", "via", "10.0.2.2", "dev", "eth0")?
+  if "10.0.2.15" not in ip("addr", "show", "dev", "eth0")? { let _ = ip("addr", "add", "10.0.2.15/24", "dev", "eth0")? }
+  let _ = ip("route", "add", "default", "via", "10.0.2.2", "dev", "eth0")?
 }
 
 proc shared_switch() -> Result[Str, Error] {
@@ -543,7 +543,7 @@ proc status_bar(here: Desk) -> Result[Bool, Error] {
   input.chord(here.keyboard, [KEY_MUTE])
   time.sleep(1s)
   ok = report("bar-sound", sound == "on" and muted == "off" and shared_switch()? == "on", f"the mute key turns the sound from {sound} to {muted} and back") and ok
-  let _ = ip("link", "set", "eth0", "down")?
+  let _ = ip("link", "set", "dev", "eth0", "down")?
   capture("bar-offline")
   go_online()?
   capture("bar-online")
