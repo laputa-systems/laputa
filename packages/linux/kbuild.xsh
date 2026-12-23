@@ -1,5 +1,5 @@
 ##! XSH module `kbuild` package and build operations.
-use pm.make
+use vmlib.c_build as make
 
 ## Exported declaration `ScriptError`.
 export error ScriptError = Failed(kind: Str, message: Str)

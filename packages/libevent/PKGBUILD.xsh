@@ -1,6 +1,6 @@
 ##! XSH module `PKGBUILD` package and build operations.
 use pm.env as pm_env
-use pm.make
+use vmlib.c_build as make
 
 ## Exported declaration `name`.
 export const name = "libevent"

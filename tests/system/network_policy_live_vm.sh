@@ -29,7 +29,7 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 printf 'live-network evidence: %s\n' "$work"
 mkdir -p "$work/input/inputs/laputa/packages" "$work/input/tools/bin" "$work/vm/current"
-cp -a "$repository/pm" "$repository/pm.xsh" "$repository/tests" "$repository/xsht-config.ini" "$work/input/inputs/laputa/"
+cp -a "$repository/pm" "$repository/vmlib" "$repository/pm.xsh" "$repository/tests" "$repository/xsht-config.ini" "$work/input/inputs/laputa/"
 cp -a "$repository/packages/laputa-net" "$work/input/inputs/laputa/packages/"
 cp "$repository/tests/system/fixtures/network-policy-live-entry.xsh" "$work/input/inputs/entry.xsh"
 cp "$seed/xsh" "$seed/xsht" "$work/input/tools/bin/"

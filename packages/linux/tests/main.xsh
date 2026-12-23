@@ -1,6 +1,6 @@
 use packages.linux.PKGBUILD-shared as linux_shared
 use packages.linux.kbuild
-use pm.make
+use vmlib.c_build as make
 
 type ArchiveTaskReport = {argv: List[Str], outputs: List[Str]}
 

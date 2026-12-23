@@ -134,6 +134,7 @@ export proc seed_executor_substrate(root: Path) [fs, process, env, error] -> Res
   fs.install(fp"{pm_root}/pm.xsh", fp"{root}/usr/lib/pm/pm.xsh", 0o644, parents: true, overwrite: true)
   fp"{root}/usr/lib/pm/pm".remove()
   let _ = fs.copy_tree(fp"{pm_root}/pm", fp"{root}/usr/lib/pm/pm", parents: true, overwrite: true)?
+  fs.install(fp"{pm_root}/vmlib/c_build.xsh", fp"{root}/usr/lib/pm/vmlib/c_build.xsh", 0o644, parents: true, overwrite: true)
 
   for sh in [fp"{root}/usr/bin/sh", fp"{root}/bin/sh"] {
     sh.parent.mkdir()
