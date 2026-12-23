@@ -264,6 +264,10 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   `desktop.conf` names its place, its font and the card. A line in
   `/etc/tinyland/desktop.conf` can replace the bar but not remove it. If the bar dies, its
   rows go back to the windows and it stays away until the next session.
+- **`notify TEXT` shows a [short text](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#notifications)**
+  in place of the title for five seconds, such as `notify 'The build is done'`. It works for
+  any program of the session, and there is no history. While the session is locked or no
+  bar is shown, it fails and says why. Screenshots and [USB drives](#usb-drives) use it.
 - **The installer asks for the password,** and the installed session
   [starts locked](INSTALLER.md#install-flow): autologin stays, so the user types it once.
   The live image and an unattended install have none. There, locking fails and says to set
@@ -319,7 +323,8 @@ $XSH_HOST tests/integration/workstation_session.xsh
   the browser by typing, and the terminal by a click.
 - The bar's rows stay free of windows. The display shows it change when the sound is muted,
   the link goes down, another workspace is shown and the minute ends. A fullscreen window
-  and the lock hide it. After the bar is killed, the windows have its rows and the session
+  and the lock hide it. A notification takes the title's place and ends, and so does the
+  one of a screenshot. After the bar is killed, the windows have its rows and the session
   goes on.
 - The proof prints how often Tinyland and the bar wake up in two minutes without input, and
   fails if the bar does so more than once in five seconds.
@@ -370,6 +375,8 @@ Nothing is mounted by itself. `drives` does it on request, and so do two launche
 - **Eject before you pull.** Pulling a drive during a write loses what was not written yet.
   The writing program gets an error, and the next `drives` command removes the dead mount
   and says so.
+- **The status bar says it too** when a drive was mounted, ejected or found pulled out. The
+  user's own `drives` sends that, not the root step, and it never shows a label.
 - **A drive the system needs is kept back:** one that isn't on a USB port, one with a
   partition that is mounted elsewhere, swapped to or held by the device mapper, and one that
   starts a Laputa system, which has a partition named `LAPUTA_ESP`.
@@ -390,7 +397,7 @@ system from a USB drive, which must keep itself back:
 $XSH_HOST tests/integration/workstation_drives.xsh
 ```
 
-It needs `mkfs.vfat` on the host.
+It needs `mkfs.vfat` and `mkfs.ext4` on the host.
 
 ### Measure presentation
 

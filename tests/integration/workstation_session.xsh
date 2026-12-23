@@ -20,11 +20,11 @@ const LAUNCHER_PIXELS = 520 * 328
 const BAR_HEIGHT = 28
 const CLOCK_WIDTH = 100
 # The captures of the bar, in each of which it says something else, the clock left aside.
-const BAR_STATES = ["bar", "bar-muted", "bar-offline", "bar-workspace"]
-const CAPTURES = 19
+const BAR_STATES = ["bar", "bar-notified", "bar-muted", "bar-offline", "bar-workspace"]
+const CAPTURES = 20
 
-# A bar without its clock, the clock, and how many of its pixels have its background color and the color of the page.
-type Strip = {text: Bytes, clock: Bytes, background: Int, page: Int}
+# A bar without its clock, the clock, and how many of its pixels have its background color, the color of the page and the one behind a notification.
+type Strip = {text: Bytes, clock: Bytes, background: Int, page: Int, accent: Int}
 
 type Shown = {total: Int, page: Int, curtain: Int, typing: Int, refused: Int}
 
@@ -80,7 +80,7 @@ proc strip(image: Path) -> Result[Strip, Error] {
   let ends = (width - CLOCK_WIDTH) * 3
   let rows = [pixels[row * width * 3..(row + 1) * width * 3] for row in range(BAR_HEIGHT)]
   let all = bytes.concat(rows)
-  {text: bytes.concat([row[..ends] for row in rows]), clock: bytes.concat([row[ends..] for row in rows]), background: count(all, b"\x1a\x1c\x20"), page: count(all, b"\x33\xcc\x66")}
+  {text: bytes.concat([row[..ends] for row in rows]), clock: bytes.concat([row[ends..] for row in rows]), background: count(all, b"\x1a\x1c\x20"), page: count(all, b"\x33\xcc\x66"), accent: count(all, b"\x81\xa1\xc1")}
 }
 
 # Whether the captures of the bar differ where they should.
@@ -96,6 +96,7 @@ proc check_bar(outputs: build.ProfileOutputs) -> Result[Bool, Error] {
   let results = [
     {name: "drawn", ok: drawn.len() == states.len() + 1},
     {name: "changes", ok: different.len() == states.len()},
+    {name: "notified", ok: states[1].accent > states[0].accent + BAR_HEIGHT * 100},
     {name: "online-again", ok: online.text == states[0].text},
     {name: "clock", ok: later.text == last.text and later.clock != last.clock},
     {name: "gone", ok: gone.background == 0},

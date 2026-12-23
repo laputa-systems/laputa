@@ -1,0 +1,49 @@
+#!/bin/xsh
+##! Show a short text in the status bar of the session that this program runs in.
+const USAGE = """Usage: notify TEXT
+
+Shows TEXT in the status bar for five seconds. It has 1 to 256 bytes and no
+control characters. It is refused while the session is locked, while no bar is
+shown, and less than a second after the last one.
+
+Example:
+  notify 'The build is done'"""
+
+type Answer = {ok: Bool, error: Str?}
+
+proc send(text: Str) -> Result[Answer, Error] {
+  let socket = env.get("TINYLAND_CONTROL") ?? ""
+  guard socket != "" else { fail "TINYLAND_CONTROL is not set: this is not a Tinyland session" }
+  let fd = unix.connect_stream(Path(socket), timeout: 5s)?
+  defer unix.close_fd(fd)
+  let line = bytes.from_text(f"{json.encode({request: "notify", text})?}\n")
+  guard unix.write_fd(fd, line)? == line.len() else { fail "the control socket took part of the request" }
+  var answer = b""
+  while ! answer.ends_with(b"\n") {
+    guard ! unix.poll_fd(fd, ["readable"], timeout_ms: 5000)?.is_empty() else { fail "the control socket did not answer" }
+    let part = unix.read_fd(fd, 4096)?
+    guard ! part.is_empty() else { fail "the control socket closed without an answer" }
+    answer = bytes.concat([answer, part])
+  }
+  json.decode(answer as Str)?.require(Answer)?
+}
+
+proc main(...argv: List[Str]) [net, env, io, error] {
+  if argv == ["-h"] or argv == ["--help"] {
+    print $USAGE
+    return
+  }
+  guard argv.len() == 1 else {
+    eprint $USAGE
+    exit 2
+  }
+  let problem = match send(argv[0]) {
+    Ok(answer) => if answer.ok { null } else { answer.error ?? "refused" }
+    Err(problem) => problem.message
+  }
+  if problem != null {
+    eprint f"notify: {problem}"
+    exit 1
+  }
+}
+main(@args)

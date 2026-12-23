@@ -13,6 +13,7 @@ const BAR = "tinyland-bar"
 # The rows that the bar has at the top of the output.
 const BAR_HEIGHT = 28
 const BAR_COMMAND = ["/usr/bin/tinyland-bar", "--font", "/usr/share/fonts/TTF/DejaVuSans.ttf", "--volume", "/dev/snd/controlC0"]
+const NOTIFY = "/usr/bin/notify"
 const IDLE_SECONDS = 120
 const ENTRIES = p"/usr/share/applications"
 # The launcher's rows are 34 pixels high and start 48 below its top edge.
@@ -338,8 +339,10 @@ proc screenshots(here: Desk) -> Result[Bool, Error] {
   wait_early_minute()
   capture("picture")
   let whole = take_picture(here, [KEY_SYSRQ])?
+  let saved = f"Saved {whole.name}"
+  let said = desk.wait_notification(here.session.socket, saved)?
+  var ok = report("screenshot-notified", said == saved, said)
   let part = take_picture(here, [KEY_LEFTSHIFT, KEY_SYSRQ])?
-  var ok = true
   for picture in [whole, part] {
     let about = picture.metadata()?
     ok = report("screenshot-owner", about.uid == account.uid and about.mode.bit_and(0o777) == 0o600, f"{picture} uid={about.uid} bytes={about.size}") and ok
@@ -527,6 +530,20 @@ proc shared_switch() -> Result[Str, Error] {
   if "[on]" in text { "on" } else if "[off]" in text { "off" } else { fail f"Master has no switch: {text}" }
 }
 
+# A program of the session notifies, and a second notification right after it is refused.
+proc notifications(here: Desk) -> Result[Bool, Error] {
+  let socket = here.session.socket
+  let text = "The build is done"
+  desk.act(socket, ["spawn", NOTIFY, text])
+  let said = desk.wait_notification(socket, text)?
+  let refused = env ({TINYLAND_CONTROL: f"{socket}"}) { run.capture --text $NOTIFY "Too soon" }?
+  var ok = report("notify", said == text, said)
+  ok = report("notify-refused", refused.status.shell_code()? == 1 and "less than a second old" in refused.stderr and desk.notification(socket)? == text, refused.stderr.trim()) and ok
+  capture("bar-notified")
+  let after = desk.wait_notification(socket, "")?
+  report("notify-ends", after == "", after) and ok
+}
+
 proc status_bar(here: Desk) -> Result[Bool, Error] {
   let socket = here.session.socket
   let now = desk.desktop(socket)?
@@ -536,6 +553,7 @@ proc status_bar(here: Desk) -> Result[Bool, Error] {
 
   go_online()?
   capture("bar")
+  ok = notifications(here)? and ok
   let sound = shared_switch()?
   input.chord(here.keyboard, [KEY_MUTE])
   capture("bar-muted")

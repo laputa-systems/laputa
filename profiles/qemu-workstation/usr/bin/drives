@@ -1,6 +1,9 @@
 #!/bin/xsh
 ##! List, mount and eject USB drives. A drive is mounted only when someone asks for it.
 const ROOT_STEP = "/usr/lib/laputa/drives-root.xsh"
+# What the root step reports as done. A line of its list has other text after the name, so a drive's label or model can't pass for one.
+const DONE = rx"^sd[a-z]+[0-9]* (is mounted at /run/media/sd[a-z]+[0-9]*|can be unplugged|was pulled out before it was ejected\..*)$"
+const NOTIFICATION_BYTES = 256
 const USAGE = """Usage: drives [--wait] [list]
        drives [--wait] mount [NAME]
        drives [--wait] eject [NAME]
@@ -14,7 +17,16 @@ Examples:
   drives mount sdb1
   drives eject"""
 
-proc main(...argv: List[Str]) [process, io, error] {
+# Say in the status bar what was done. Without a session, or when it refuses, the terminal has said it already.
+proc notify(said: Str) {
+  let text = [line for line in said.lines() if DONE.matches(line)].join(" ")
+  if text != "" and env.get("TINYLAND_CONTROL") is Ok(_) {
+    let shown = text.byte_slice(0, NOTIFICATION_BYTES)
+    let _ = try run.capture --text /usr/bin/notify $shown
+  }
+}
+
+proc main(...argv: List[Str]) [process, env, io, error] {
   if "-h" in argv or "--help" in argv {
     print $USAGE
     return
@@ -26,11 +38,15 @@ proc main(...argv: List[Str]) [process, io, error] {
     eprint $USAGE
     exit 2
   }
-  let status = process.run(process.command_argv(p"/usr/bin/doas", ["doas", "-n", ROOT_STEP], stdin: bytes.from_text(request.join(" "))))?
+  let asked = bytes.from_text(request.join(" "))
+  let answer = run.capture --text /usr/bin/doas -n $ROOT_STEP < $asked
+  io.write_stdout(answer.stdout)
+  io.write_stderr(answer.stderr)
+  notify(answer.stdout)
   if pause {
     print "Press Enter to close."
     io.flush_stdout()
     let _ = io.stdin_line()
   }
-  exit status.shell_code()?
+  exit answer.status.shell_code()?
 }
