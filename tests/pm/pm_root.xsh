@@ -1,4 +1,5 @@
 ##! Behavior coverage for preflighted immutable roots composed from artifact-store receipts.
+use pm.local
 use pm.root
 use pm.store
 use pm.types
@@ -316,6 +317,28 @@ test test_root_preserves_file_mode_symlink_and_empty_directory [fs, error] { |ct
   assert empty_metadata.kind == "dir"
   assert empty_metadata.mode % 512 == 0o700
   root.verify(output, composed)
+}
+
+test test_root_verifies_every_byte_of_a_large_payload_file [fs, error] { |ctx|
+  let store_root = test.temp_dir(ctx, name: "root-large-store")?
+  let content = "0123456789abcdef".repeat(12800)? + "end"
+  let receipt = commit_artifact(ctx, store_root, "large", types.Payload, [payload_file("usr/share/large", content)])?
+  let plan = root.preflight(types.Aarch64LinuxMusl, [receipt])?
+  let output = fp"{test.temp_dir(ctx, name: "root-large-output")?}/root"
+  let composed = root.compose_artifacts(output, plan, [receipt])?
+  root.verify(output, composed)
+
+  let installed = fp"{output}/usr/share/large"
+  let recorded = local.collect_metadata_files(output, [p"usr/share/large"])?
+  assert recorded[0].sha256 == digest(content)
+
+  for damaged in ["X" + content[1..], content[..content.byte_len() - 1] + "X", content[..content.byte_len() - 1]] {
+    installed.write(damaged, mode: 0o644)
+    match root.verify(output, composed) {
+      Ok(_) => fail "a damaged payload file verified"
+      Err(problem) => assert problem == types.PmError.PackageContract("root file usr/share/large does not match metadata")
+    }
+  }
 }
 
 test test_root_rejects_cyclic_payload_link_that_differs_from_receipt [fs, error] { |ctx|
