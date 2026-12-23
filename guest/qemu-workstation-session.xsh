@@ -7,6 +7,9 @@ use qemu-workstation-proof as desk
 
 const SCRIPT = "/usr/lib/laputa/qemu-workstation-session.xsh"
 const TERMINAL = "/usr/bin/ghostty-custom"
+const TERMINAL_APP = "com.mitchellh.ghostty"
+# Names the process that owns the browser's profile, as HOST-PID.
+const BROWSER_LOCK = p"/home/laputa/.config/browser/SingletonLock"
 const DESKTOP_LOG = p"/var/log/tinyland/current"
 const CONFIG = p"/etc/tinyland/desktop.conf"
 const SEATD_LAUNCH = p"/usr/lib/laputa/seatd-launch.xsh"
@@ -138,6 +141,24 @@ proc open_window(here: Desk, command: List[Str]) -> Result[Int, Error] {
   [window.id for window in now.windows if window.id not in before][0]
 }
 
+# Open a browser window. A browser that has closed its last window still runs for a moment, and would take the request and exit without showing it.
+proc open_browser(here: Desk, address: Str) -> Result[Int, Error] {
+  let windows = desk.desktop(here.session.socket)?.windows
+  if [window for window in windows if window.app_id != TERMINAL_APP].is_empty() {
+    if let Ok(owner) = BROWSER_LOCK.readlink() {
+      let words = owner.display().split("-")
+      let process = fp"/proc/{words[words.len() - 1]}"
+      for _ in range(100) {
+        break when ! process.exists()?
+        time.sleep(200ms)
+      }
+      guard ! process.exists()? else { fail "the closed browser did not exit" }
+    }
+  }
+
+  open_window(here, [desk.BROWSER, "--new-window", address])
+}
+
 proc close_window(here: Desk, window: Int) {
   let socket = here.session.socket
   let count = desk.desktop(socket)?.windows.len()
@@ -175,7 +196,7 @@ proc copy_from_browser(here: Desk, sample: Sample) -> Result[Int, Error] {
 proc open_page(here: Desk, name: Str, text: Str) -> Result[Int, Error] {
   let page = fp"{here.session.runtime}/session-{name}.html"
   page.write(f"{PAGE_HEAD}{text}{PAGE_TAIL}")
-  let window = open_window(here, [desk.BROWSER, "--new-window", f"file://{page}"])?
+  let window = open_browser(here, f"file://{page}")?
   let _ = desk.wait_title(here.session.socket, window, "laputa-clipboard", 60)?
   time.sleep(2s)
   focus(here, window)
@@ -275,7 +296,7 @@ proc take_picture(here: Desk, chord: List[Int]) -> Result[Path, Error] {
 proc open_still_page(here: Desk, fragment: Str) -> Result[Int, Error] {
   let page = fp"{here.session.runtime}/session-still.html"
   page.write(STILL_PAGE)
-  let window = open_window(here, [desk.BROWSER, "--new-window", f"file://{page}{fragment}"])?
+  let window = open_browser(here, f"file://{page}{fragment}")?
   let _ = desk.wait_title(here.session.socket, window, "laputa-still", 60)?
   time.sleep(3s)
   focus(here, window)
@@ -297,7 +318,7 @@ proc screenshots(here: Desk) -> Result[Bool, Error] {
 
   let page = fp"{here.session.runtime}/session-picture.html"
   page.write(f"{PICTURE_HEAD}compare('{whole.read_bytes()?.base64()}', '{part.read_bytes()?.base64()}', {window.x}, {window.y});\n</script>\n")
-  let decoder = open_window(here, [desk.BROWSER, "--new-window", f"file://{page}"])?
+  let decoder = open_browser(here, f"file://{page}")?
   let _ = desk.wait_title(here.session.socket, decoder, "laputa-decoded ", 60)?
   time.sleep(2s)
   let words = desk.window_of(desk.desktop(here.session.socket)?, decoder)?.title.words()

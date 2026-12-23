@@ -51,6 +51,7 @@ tone.stop(audio.currentTime + 1);
 
 ## A window as Tinyland reports it.
 export type Window = {
+  app_id: Str,
   id: Int,
   title: Str,
   workspace: Int,
