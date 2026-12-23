@@ -1,0 +1,1 @@
+../../../../../qemu-tinyland-ghostty/usr/lib/init/rc.d/laputa-qemu-tinyland-ghostty.boot

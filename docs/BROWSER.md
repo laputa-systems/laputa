@@ -45,7 +45,7 @@ systemd, input, and wlroots packages forbidden.
 ## Profile and session
 
 `profiles/qemu-tinyland-browser.xsh` derives from
-`profiles/qemu-tinyland-ghostty.xsh` and adds `helium`, `alsa-lib`,
+`profiles/qemu-tinyland-ghostty.xsh` and adds `helium`, `laputa-audio`,
 `font-ttf-dejavu-sans` and `font-ttf-hack` to the canonical roots. The overlay
 shares the Tinyland session, service and boot-hook files by relative symlink;
 `system/container_build.xsh` materializes them into the generation overlay.
@@ -100,8 +100,8 @@ The proof runs as the ordinary `laputa` user and checks:
 - Every live renderer has `NoNewPrivs: 1`, `Seccomp: 2`, more than one
   `NSpid`, and its own PID namespace; its user and network namespace
   identities are distinct from the session baseline.
-- The button click plays a 440 Hz WAV through Chromium's ALSA backend to
-  virtio-snd. The guest observes `AUDIO_STARTED` and `AUDIO_ENDED`; the host
+- The button click plays a 440 Hz WAV through Chromium's ALSA backend and
+  the [shared mix](AUDIO.md) to virtio-snd. The guest observes `AUDIO_STARTED` and `AUDIO_ENDED`; the host
   requires the QEMU WAV recording to contain nonzero 16-bit PCM samples.
 - The browser log reports no GPU process exit.
 - Closing the browser's tabs exits the browser process with no browser
@@ -130,5 +130,5 @@ LAPUTA_TINYLAND_BROWSER_PROOF_OK
 - No D-Bus, portal, PipeWire, PulseAudio or hardware GPU; VA-API is absent.
 - The bundle has no GBM backend, so hardware buffers on a real GPU are unavailable ([LAP-155](../TODO.md)). In the guest ANGLE runs on Mesa llvmpipe; Chromium's blocklist keeps WebGL off there.
 - Tinyland lacks `wp_viewporter`, `zcr_alpha_compositing_v1`, `overlay_prioritizer`, `wp_content_type_v1`, `wp_color_management_surface_v1` and `text-input-v3`.
-- Audio is one virtio-snd playback stream to QEMU's WAV backend; capture, mixing and hotplug are untested.
+- The browser's own proof covers playback only. [Desktop sound](AUDIO.md) proves mixing, capture and hotplug with other programs.
 - Clipboard, file upload/download, extension loading, TLS, media codecs and the full Helium UI acceptance matrix remain unverified here.

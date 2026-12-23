@@ -258,7 +258,7 @@ export pure qemu_command_argv(
       "-audiodev",
       f"wav,id=snd0,path={vm.qemu_option_value(audio_wav_path(outputs).display())}",
       "-device",
-      "virtio-sound-pci,audiodev=snd0",
+      "virtio-sound-pci,streams=1,audiodev=snd0",
     ]
   }
 

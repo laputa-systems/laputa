@@ -1,5 +1,5 @@
 ##! Laputa kiosk profile: the canonical Tinyland desktop closure plus the
-##! released Helium browser, its ALSA configuration and the packaged fonts.
+##! released Helium browser, the desktop sound and the packaged fonts.
 use profiles.qemu-tinyland-ghostty as tinyland
 use system.types
 
@@ -10,7 +10,7 @@ export let profile: types.SystemProfile = {
   package_roots: [
     @tinyland.profile.package_roots,
     "helium",
-    "alsa-lib",
+    "laputa-audio",
     "font-ttf-dejavu-sans",
     "font-ttf-hack",
   ],
