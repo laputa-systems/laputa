@@ -64,26 +64,7 @@ pure serial_console(arch: Str) -> Str {
 
 proc install_installer_tools(root: Path, rootfs: Path, arch: Str) [fs, env, error] {
   let installer_root = fp"{root}/installer"
-
-  for name in ["setup-laputa.xsh", "disk_layout.xsh", "disk_selection.xsh", "rootfs_size.xsh", "phase.xsh", "payload.xsh", "state_seed.xsh", "verify-medium.xsh"] {
-    fs.install(
-      fp"{installer_root}/{name}",
-      fp"{rootfs}/usr/lib/laputa-installer/{name}",
-      0o644,
-      parents: true,
-      overwrite: true,
-    )
-  }
-
-  for name in ["activation.xsh", "boot_next.xsh", "efi.xsh", "first_boot.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "rescue.xsh"] {
-    fs.install(
-      fp"{root}/system/{name}",
-      fp"{rootfs}/usr/lib/laputa-installer/system/{name}",
-      0o644,
-      parents: true,
-      overwrite: true,
-    )
-  }
+  host.install_installer_programs(root, rootfs)
 
   let shells = fp"{rootfs}/etc/shells"
   let listed = shells.read_text()?
