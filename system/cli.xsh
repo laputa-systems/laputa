@@ -40,8 +40,8 @@ Build and test one reference system natively for this host:
 aarch64 under HVF on macOS, aarch64 or x86_64 under KVM on Linux.
 Profiles: qemu-tinyland-ghostty (canonical kiosk on virgl),
 qemu-tinyland-venus (experimental Play on Venus),
-qemu-maintained (long-lived services), qemu-self-hosting (self-hosting
-compose), qemu-developer (clone, build and test XSH with installed tools).
+qemu-maintained (long-lived services), qemu-self-hosting (disposable guest for
+the replay fixtures), qemu-developer (clone, build and test XSH with installed tools).
 
 --native runs the plan and the composition with the tools of the Laputa system
 it is started on, as an unprivileged user and without Docker or a network.

@@ -272,16 +272,12 @@ export pure qemu_command_argv(
   ]
 }
 
-## Whether the self-hosting guest builds into its output disk or inspects completed outputs.
-export enum QemuSelfHostingOutput { BuildOutput, InspectOutput }
-
-## Attach declared inputs and an output disk with explicit build or inspection authority.
-export pure qemu_self_hosting_disks_argv(target: vm.QemuTarget, inputs: Path, output: Path, output_access: QemuSelfHostingOutput = BuildOutput) -> List[Str] {
-  let access = if output_access == InspectOutput { ",readonly=on" } else { "" }
+## Attach read-only declared inputs and an output disk.
+export pure qemu_self_hosting_disks_argv(target: vm.QemuTarget, inputs: Path, output: Path) -> List[Str] {
   [
     "-drive", f"if=none,id=inputs,format=raw,file={inputs},readonly=on",
     "-device", f"{target.block_device},drive=inputs",
-    "-drive", f"if=none,id=output,format=raw,file={output}{access}",
+    "-drive", f"if=none,id=output,format=raw,file={output}",
     "-device", f"{target.block_device},drive=output",
   ]
 }

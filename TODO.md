@@ -131,12 +131,12 @@ and its remaining limits.
 - **Fix with:** reference-parity, dead-code-archaeology
 - **Effort:** L
 
-### LAP-83 · P3 · Self-hosting build copies the seed's musl rustflags and XSH features
+### LAP-83 · P3 · Guest drills copy the seed's musl rustflags and XSH features
 
 - **Area:** Build
-- **Where:** `guest/self-hosting-build.xsh:24-28` and `guest/qemu-developer-proof.xsh` (`STATIC_MUSL`, `FEATURES`), each with its own `CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS`, `--features` and `__isoc23_*` aliases; `seed/xsh_seed.xsh` (`xsh_seed_musl_rustflags`, `xsh_seed_features`)
-- **Problem:** The Makefile now reads the host XSH features and static-musl rustflags from `seed/xsh_seed.xsh`, and host-mirror refuses a mirror toolchain other than XSH_ROOT's. The guest self-hosting build still writes its own copy of the `__isoc23_*` aliases (in `-Wl,` form for its clang linker driver) and its own feature list, so a seed flag change does not reach the self-hosting proof. The Developer drill's `STATIC_MUSL` is a third copy of the aliases, with `xsht/native-tests` in its feature list.
-- **Recommendation:** Derive the self-hosting flags from the seed module's alias list and state the intentional feature difference (no ssh) where the self-hosting proof is defined; rerun the self-hosting proof.
+- **Where:** `guest/qemu-developer-proof.xsh` (`STATIC_MUSL`, `FEATURES`) and `tests/integration/fixtures/successor_guest.xsh` (`STATIC_MUSL`); `seed/xsh_seed.xsh` (`xsh_seed_clang_rustflags`, `xsh_seed_features`)
+- **Problem:** The seed builds, with Docker and with installed tools, take their flags and features from `seed/xsh_seed.xsh`. The two scripts that run in a guest without a checkout still write their own copy of the `__isoc23_*` aliases, and the Developer drill has its own feature list (no ssh, with `xsht/native-tests`). A seed flag change does not reach them.
+- **Recommendation:** Give both scripts the flags from the host, through the drill's kernel words or the inputs disk, and state the feature difference where the Developer drill is defined; rerun both drills.
 - **Fix with:** single-source-of-truth
 - **Effort:** S
 
