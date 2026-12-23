@@ -13,14 +13,14 @@ owns shared substrate changes; peer IDs below identify coordination, not authori
 to modify another checkout. Owning topic documents record qualified behavior
 and its remaining limits.
 
-### LAP-143 · P1 · Maintained and server profiles have no DHCPv6, so Laputa cannot run on an IPv6-only host
+### LAP-143 · P1 · Dual-stack networking is proven in QEMU but not on the Google Cloud host that needs it
 
 - **Area:** Networking
-- **Where:** packages/laputa-net/ (dhcp-eth0); packages/laputa-net-ipv6/ (ra-eth0); packages/crabtables/nftables.conf; packages/oxish (listens on 0.0.0.0); XSH core `lib.net_state` and `dhcpc`; docs/roadmap.md R2 network lifecycle
-- **Problem:** Slice 1 made IPv6 explicit policy: SLAAC, the advertised route and MTU, RDNSS and DNSSL through `ra-eth0`, an ICMPv6 firewall policy, and no Tailscale switch-off, proven by `tests/integration/ipv6_slaac.xsh`. The Boxes control host on Google Cloud still needs what slice 1 lacks: a DHCPv6 address, an IPv4 lease whose gateway lies outside its /32, the DHCPv4 interface MTU (1460), and SSH over IPv6. XSH's address requests carry no lifetimes or `IFA_F_NOPREFIXROUTE`, and `dhcpc` ignores option 26, so a DHCPv6 client cannot yet be written on the substrate.
-- **Recommendation:** After the XSH substrate change, add an XSH-native `dhcp6-eth0` to laputa-net-ipv6 (not dhcpcd or odhcp6c) that contributes `eth0.dhcp6` resolvers from options 23 and 24; admit UDP 547 to 546 from link-local sources; bind oxish on `[::]`; and prove a /32 lease with an off-prefix gateway through classless routes. Prove it in an IPv6-only QEMU network on Linux x86_64/KVM with the same checks the Boxes Alpine image passed on Google Cloud (docs/development.md in joshuarli/boxes), reported separately for IPv4 and IPv6.
-- **Fix with:** architect
-- **Effort:** L
+- **Where:** packages/laputa-net-ipv6/ (dhcp6-eth0, ra-eth0); packages/laputa-net/ (dhcp-eth0); tests/integration/dhcp6_lease.xsh and dhcp_host_route.xsh; docs/roadmap.md R2 network lifecycle
+- **Problem:** Slice 2 adds the DHCPv6 client, the UDP 547 to 546 firewall rule, SSH on `[::]`, and QEMU proofs of the DHCPv6 lease and of a /32 IPv4 lease with an off-prefix gateway and MTU 1460. The scripted routers and servers imitate Google Cloud; no Laputa image has yet run against its real DHCP, DHCPv6 and router advertisements.
+- **Recommendation:** Boot a Laputa image on Google Cloud and run the checks the Boxes Alpine image passed there (docs/development.md in joshuarli/boxes), reported separately for IPv4 and IPv6. Compare the observed lease, advertisement flags and options with the drill fixtures and correct a fixture that differs.
+- **Fix with:** worker
+- **Effort:** M
 
 ### LAP-91 · P2 · musl regcomp overflows the C stack on long literal patterns
 

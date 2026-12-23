@@ -57,8 +57,7 @@ inside Laputa) next, and a Laputa Server image on Google Cloud later. It
 extends the Maintained VM tracks rather than starting new ones. Here it adds
 LAP-143, the IPv6 lane under R2: slice 1 (SLAAC, router-advertised resolvers,
 the ICMPv6 firewall, in `laputa-net-ipv6`) landed in #81; slice 2 (DHCPv6, an
-XSH-native `dhcp6-eth0`) waits for `lib.net_state` address lifetimes and flags
-and dhcpc applying option 26, drafted in #81 for the XSH TODO. The
+XSH-native `dhcp6-eth0`) is proven in QEMU, not yet on Google Cloud. The
 2026-12-17 stabilization direction stands, and this is system scope, not
 desktop scope.
 
@@ -792,17 +791,17 @@ Tailscale no longer disables IPv6; `tailscaled` owns `tailscale0`, and
 MagicDNS against the coordinator is the open split-DNS boundary.
 `tests/integration/ipv6_slaac.xsh` proves this in an IPv6-only QEMU guest and
 reports IPv4 separately ([TESTING](TESTING.md#run-the-ipv6-slaac-proof)).
-SSH stays IPv4-only because oxish binds `0.0.0.0`.
 
-Slice 2 provides DHCPv6 with an XSH-native client, `dhcp6-eth0` in
-laputa-net, rather than packaging dhcpcd or odhcp6c, which are parallel network
-managers with shell hooks. It needs XSH substrate work first: `lib.net_state`
-address requests must carry preferred and valid lifetimes (`IFA_CACHEINFO`)
-and `IFA_F_NOPREFIXROUTE`, and `dhcpc` must apply the DHCPv4 interface MTU
-(option 26). Slice 2 then adds a firewall rule for UDP 547 to 546 from
-link-local sources, an `eth0.dhcp6` resolver contribution from options 23 and
-24, an oxish bind on `[::]`, and a guest proof of an IPv4 gateway outside a
-/32 lease through classless routes, the Google Cloud shape.
+Slice 2 adds a stateful DHCPv6 client written in XSH, `dhcp6-eth0` in
+laputa-net-ipv6, rather than packaging dhcpcd or odhcp6c, which are parallel
+network managers with shell hooks. It owns one leased /128 with its kernel
+lifetimes and the `eth0.dhcp6` resolver contribution; the kernel keeps the default
+route. Crabtables admits UDP 547 to 546 from link-local sources, and oxish listens
+on `[::]` for both families. `tests/integration/dhcp6_lease.xsh` proves it on an
+IPv6-only network, SSH included, and `tests/integration/dhcp_host_route.xsh` proves
+the IPv4 shape of Google Cloud: a /32 lease, an off-prefix gateway through
+classless routes, and MTU 1460 ([TESTING](TESTING.md#run-the-dhcpv6-lease-proof)).
+Neither has run on Google Cloud itself, which LAP-143 keeps open.
 
 #### Time discipline and bootstrap
 
