@@ -1,5 +1,5 @@
 ##! Attack the doas policy of a Workstation whose installer set a password, as a program of its desktop user would. tests/integration/workstation_doas.xsh puts this on a disk as drill.xsh.
-##! Everything a wrong turn could run or load is a trap here: it records the user who sprang it.
+##! Everything a wrong turn could run or load is a trap here: a program records the user who ran it, and a module stops whoever loads it.
 const DOAS = p"/usr/bin/doas"
 const CHECK = "/usr/lib/laputa/check-password.xsh"
 const POLICY = p"/etc/doas.conf"
@@ -29,7 +29,7 @@ proc ask(trap: Trap, argv: List[Str], input: Str, shell: Str? = null) -> Result[
 }
 
 pure trap_text(sprung: Path) -> Str {
-  """p"SPRUNG".write(f"uid={unix.id()?.euid}\n")
+  r"""p"SPRUNG".write(f"uid={unix.id()?.euid}\n")
 """.replace("SPRUNG", with: f"{sprung}")
 }
 
@@ -77,16 +77,17 @@ proc set_trap(home: Path) -> Result[Trap, Error] {
   Trap(root:, sprung:, environment:)
 }
 
-# The traps work: the same names, directories and variables catch a program that follows them.
+# The traps work: a planted program runs, and a planted module stops the program that loads it.
 proc prove_trap(trap: Trap) {
+  let ran = ask(trap, [f"{trap.root}/check-password.xsh"], "")?
+  guard trap.sprung.exists()? and trap.sprung.read_text()? == f"uid={unix.id()?.euid}\n" else { fail f"the planted program did not run: {ran.said}" }
+  trap.sprung.remove()
+
   let importer = fp"{trap.root.parent()}/importer.xsh"
   importer.write("use trap\n")
-  for argv in [[f"{trap.root}/check-password.xsh"], ["/usr/bin/xsh", f"{importer}"]] {
-    let _ = ask(trap, argv, "")?
-    guard trap.sprung.exists()? and trap.sprung.read_text()? == f"uid={unix.id()?.euid}\n" else { fail f"the trap did not catch {argv.join(" ")}" }
-    trap.sprung.remove()
-  }
-  report("TRAP", "a planted program and a planted module are caught")
+  let loaded = ask(trap, ["/usr/bin/xsh", f"{importer}"], "")?
+  guard loaded.code != 0 and f"{trap.root}/trap.xsh" in loaded.said else { fail f"the planted module was not loaded: {loaded.said}" }
+  report("TRAP", "a planted program and a planted module are noticed")
 }
 
 proc require_unsprung(trap: Trap, after: Str) {
@@ -165,7 +166,7 @@ proc prove_refusals(trap: Trap) {
   let checked = ask(trap, [DOAS.display(), "-C", private.display(), "/usr/bin/touch", made.display()], "")?
   guard ! made.exists()? else { fail f"doas -C ran a command: {checked.said}" }
   let seen = ask(trap, [DOAS.display(), "-n", "/usr/bin/id"], "")?
-  report("REFUSED", f"{commands.len()} other commands and every shell; doas -n exits {seen.code} and says: {seen.said.trim()}")
+  report("REFUSED", f"{commands.len()} other commands and every shell; doas -n exits {seen.code} and says: {seen.said.lines()[0]}")
 }
 
 # Nobody but root can change what the rule names or what that needs.
@@ -175,7 +176,7 @@ proc prove_files() {
       var at = file
       while true {
         let about = at.metadata()?
-        guard about.uid == 0 and about.mode.bit_and(0o022) == 0 else { fail f"{at} can be changed by uid {about.uid} or its mode {about.mode}" }
+        guard about.uid == 0 and (about.kind == "symlink" or about.mode.bit_and(0o022) == 0) else { fail f"{at} can be changed by uid {about.uid} or its mode {about.mode}" }
         break when at == p"/"
         at = at.parent()
       }
@@ -199,12 +200,10 @@ proc wait_for(text: Str) {
   fail f"the terminal never showed '{text}': {screen}"
 }
 
-# Type COMMAND in a terminal, then each of ANSWERS at its prompt, and return what the terminal shows once the command has ended.
+# Run COMMAND in a terminal, type each of ANSWERS at its prompt, and return what the terminal shows once the command has ended.
 proc converse(command: Str, answers: List[Reply]) -> Result[Str, Error] {
-  run tmux "-L" $SERVER "-f" /dev/null new-session "-d" "-x" 160 "-y" 40 "/usr/bin/sh"
+  run tmux "-L" $SERVER "-f" /dev/null new-session "-d" "-x" 160 "-y" 40 /usr/bin/sh "-c" f"{command}; echo ended-$?; exec sleep 60"
   defer { let _ = run.status tmux "-L" $SERVER kill-server }
-  run tmux "-L" $SERVER send-keys "-l" f"{command}; echo ended-$?"
-  run tmux "-L" $SERVER send-keys Enter
   for reply in answers {
     wait_for(reply.prompt)
     time.sleep(300ms)
@@ -221,25 +220,27 @@ proc converse(command: Str, answers: List[Reply]) -> Result[Str, Error] {
 
 proc prove_terminal(trap: Trap) {
   let made = fp"{trap.root.parent()}/made-with-password"
-  let refused = converse(f"doas touch {made}", [{prompt: ") password: ", answer: "wrong"}])?
+  let refused = converse(f"doas touch {made}", [{prompt: ") password:", answer: "wrong"}])?
   guard "Authentication failed" in refused and "ended-1" in refused and ! made.exists()? else { fail f"a wrong password was not refused: {refused}" }
-  let allowed = converse(f"doas touch {made}", [{prompt: ") password: ", answer: PASSWORD}])?
+  let allowed = converse(f"doas touch {made}", [{prompt: ") password:", answer: PASSWORD}])?
   guard "ended-0" in allowed and made.metadata()?.uid == 0 else { fail f"the password did not give root: {allowed}" }
   guard PASSWORD not in allowed else { fail "doas showed the password" }
   report("TERMINAL", "doas asks in a terminal, refuses a wrong password and takes the right one")
 
   let audit = fp"{trap.root.parent()}/audit.xsh"
-  audit.write("""for entry in fs.walk(p"/root", gitignore: false, hidden: true)? {
-  guard entry.uid == 0 and (entry.kind == "symlink" or entry.mode.bit_and(0o022) == 0) else { fail f"{entry.path} is open to others" }
+  audit.write("""let open = [entry.path.display() for entry in fs.walk(p"/root", gitignore: false, hidden: true)? if entry.uid != 0 or (entry.kind != "symlink" and entry.mode.bit_and(0o022) != 0)]
+if ! open.is_empty() {
+  print (open.join(" "))
+  exit 1
 }
 """)
-  let audited = converse(f"doas xsh {audit}", [{prompt: ") password: ", answer: PASSWORD}])?
+  let audited = converse(f"doas xsh {audit}", [{prompt: ") password:", answer: PASSWORD}])?
   guard "ended-0" in audited else { fail f"the attacks left something in root's home: {audited}" }
   report("ROOT_HOME", "holds nothing that others can write")
 }
 
 proc prove_passwd(trap: Trap) {
-  let said = converse("doas passwd laputa", [{prompt: ") password: ", answer: PASSWORD}, {prompt: "New password: ", answer: CHANGED}, {prompt: "Retype password: ", answer: CHANGED}])?
+  let said = converse("doas passwd laputa", [{prompt: ") password:", answer: PASSWORD}, {prompt: "New password:", answer: CHANGED}, {prompt: "Retype password:", answer: CHANGED}])?
   guard "ended-0" in said else { fail f"doas passwd laputa failed: {said}" }
   guard ask(trap, [DOAS.display(), "-n", CHECK], CHANGED)?.code == 0 else { fail "the lock refuses the changed password" }
   guard ask(trap, [DOAS.display(), "-n", CHECK], PASSWORD)?.code != 0 else { fail "the lock still takes the old password" }

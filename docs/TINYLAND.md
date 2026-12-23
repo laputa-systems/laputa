@@ -275,8 +275,8 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   arguments, which the lock runs without a terminal. So the user's own programs can test a
   password, without a limit on tries, but can't become root without one. A program that
   shows a false prompt can still learn it.
-- **What has no terminal, or runs `doas -n`, gets no root there:** it ends with
-  `doas: Authentication failed` and status 1. `doas` doesn't remember an answer.
+- **What runs `doas -n`, or has no terminal, gets no root there:** it ends with status 1
+  and `doas: Authentication failed` or `tty required`. `doas` doesn't remember an answer.
 - **The live image and an unattended install keep `permit nopass :wheel`,** so
   `doas passwd laputa` can set a first password. That leaves `/etc/doas.conf` as it is, and
   so does a new generation. To ask there too, replace `permit nopass :wheel` by hand with:
