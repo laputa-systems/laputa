@@ -6,12 +6,15 @@
 use lib.nettools
 
 ## What the router currently advertises. `withdrawn` servers are advertised
-## with lifetime zero; an empty list leaves that option out.
+## with lifetime zero; an empty list leaves that option out. `managed` sets the
+## M and O flags, and only an `autonomous` prefix lets hosts form addresses.
 export type RouterMode = {
   seq: Int,
   router_lifetime: Int,
   mtu: Int,
   prefix: Str,
+  managed: Bool,
+  autonomous: Bool,
   servers: List[Str],
   server_lifetime: Int,
   withdrawn: List[Str],
@@ -74,14 +77,14 @@ proc servers_option(servers: List[Str], lifetime: Int) -> Result[Bytes, Error] {
 
 proc advertisement(mode: RouterMode, mac: Bytes) -> Result[Bytes, Error] {
   var parts = [
-    bytes.from_ints([134, 0, 0, 0, 64, 0])?,
+    bytes.from_ints([134, 0, 0, 0, 64, if mode.managed { 192 } else { 0 }])?,
     bytes.pack_be(mode.router_lifetime, 2)?,
     bytes.zero(8)?,
     bytes.concat([bytes.from_ints([1, 1])?, mac]),
     bytes.concat([bytes.from_ints([5, 1, 0, 0])?, bytes.pack_be(mode.mtu, 4)?]),
     bytes.concat(
       [
-        bytes.from_ints([3, 4, 64, 192])?,
+        bytes.from_ints([3, 4, 64, if mode.autonomous { 192 } else { 128 }])?,
         bytes.pack_be(86400, 4)?,
         bytes.pack_be(14400, 4)?,
         bytes.zero(4)?,

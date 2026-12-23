@@ -4,6 +4,8 @@
 ##! privileged fixture actions, and answers with one JSON line. The host test
 ##! owns the other end of the port; this agent never uses the network under test.
 
+const RTN_UNICAST = 1
+
 proc control_port() -> Result[Path, Error] {
   for candidate in [p"/dev/vport0p1", p"/dev/virtio-ports/laputa-ctl", p"/dev/vport1p1", p"/dev/vport2p1"] {
     if candidate.exists()? { return Ok(candidate) }
@@ -193,18 +195,21 @@ proc ipv6_state() -> Result[Record, Error] {
     if address.family == "inet6" {
       addresses += 1
       if address.ifindex == ifindex and address.scope == 0 {
-        global += [{local: address.local ?? address.address ?? "", prefix: address.prefix_length, flags: address.flags, valid: address.valid_lifetime_seconds}]
+        global += [{local: address.local ?? address.address ?? "", prefix: address.prefix_length, flags: address.flags, preferred: address.preferred_lifetime_seconds, valid: address.valid_lifetime_seconds}]
       } else if address.ifindex == ifindex and address.scope == 253 {
         link_local += 1
       }
     }
   }
   var defaults: List[Record] = []
+  var host_routes = 0
   for route in dump.routes {
     if route.family == "inet6" {
       routes += 1
       if route.destination_prefix_length == 0 and route.table == 254 {
         defaults += [{gateway: route.gateway, protocol: route.protocol, ifindex: route.output_ifindex, priority: route.priority}]
+      } else if route.destination_prefix_length == 128 and route.table == 254 and route.route_type == RTN_UNICAST {
+        host_routes += 1
       }
     }
   }
@@ -222,6 +227,7 @@ proc ipv6_state() -> Result[Record, Error] {
     global,
     link_local,
     defaults,
+    host_routes,
     resolv: text_of(p"/etc/resolv.conf", 4096)?,
     ra_status: xinit_status("ra-eth0")?,
     ra_service: optional_json(p"/run/xinit/ra-eth0.json")?,
@@ -230,11 +236,20 @@ proc ipv6_state() -> Result[Record, Error] {
   })
 }
 
-proc ra_service(action: Str) -> Result[Record, Error] {
-  guard action == "stop" or action == "start" else { return Err(error.failure(f"unknown ra-eth0 action {action}")) }
-  let out = p"/run/dhcp-lifecycle-ra.out"
-  let err = p"/run/dhcp-lifecycle-ra.err"
-  let status = process.run(process.command_argv(p"/usr/bin/xinit", ["xinit", action, "ra-eth0"], p"/", {}, b"", out, err, timeout: 15s))?
+proc dhcp6_state() -> Result[Record, Error] {
+  Ok({
+    status: xinit_status("dhcp6-eth0")?,
+    service: optional_json(p"/run/xinit/dhcp6-eth0.json")?,
+    record: optional_json(p"/run/dhcp6/eth0.json")?,
+    log: text_of(p"/var/log/dhcp6-eth0/current", 65536)?,
+  })
+}
+
+proc service_action(name: Str, action: Str) -> Result[Record, Error] {
+  guard action == "stop" or action == "start" else { return Err(error.failure(f"unknown {name} action {action}")) }
+  let out = p"/run/dhcp-lifecycle-service.out"
+  let err = p"/run/dhcp-lifecycle-service.err"
+  let status = process.run(process.command_argv(p"/usr/bin/xinit", ["xinit", action, name], p"/", {}, b"", out, err, timeout: 15s))?
   Ok({exit: status.exit_code()?, stdout: text_of(out, 8192)?.trim(), stderr: text_of(err, 8192)?.trim()})
 }
 
@@ -263,7 +278,12 @@ proc handle(fd: Int, line: Str) -> Result[Unit, Error] {
     reply(fd, {ok: true, result: ipv6_state()?})?
   } else if op == "ra-service" {
     let action = json.get(request, ["action"], "").require(Str)?
-    reply(fd, {ok: true, result: ra_service(action)?})?
+    reply(fd, {ok: true, result: service_action("ra-eth0", action)?})?
+  } else if op == "dhcp6" {
+    reply(fd, {ok: true, result: dhcp6_state()?})?
+  } else if op == "dhcp6-service" {
+    let action = json.get(request, ["action"], "").require(Str)?
+    reply(fd, {ok: true, result: service_action("dhcp6-eth0", action)?})?
   } else if op == "resolve6" {
     let name = json.get(request, ["name"], "").require(Str)?
     reply(fd, {ok: true, result: resolve6(name)?})?
