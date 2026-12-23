@@ -563,6 +563,24 @@ proc shutdown_runtime(entries: List[InittabEntry], runtime: List[RuntimeEntry], 
   }
 }
 
+# Reap children until no process other than this one has memory, which leaves out kernel threads and zombies. A process that is gone no longer holds a filesystem.
+proc await_no_processes(limit_ms: Int) {
+  let deadline = elapsed_now_ms()? + limit_ms
+  while elapsed_now_ms()? < deadline {
+    let left = [entry.pid for entry in process.list()? if entry.pid != 1 and (entry.vsize_bytes ?? 0) > 0]
+    return when left.is_empty()
+    let _ = unix.wait_pid1_event(timeout: 50ms)?
+  }
+}
+
+# Stop what no inittab entry owns, such as the sessions of users who are logged in.
+proc stop_every_process() {
+  linux.kill_all(signal: "TERM", except_pid1: true)
+  await_no_processes(2000)
+  linux.kill_all(signal: "KILL", except_pid1: true)
+  await_no_processes(1000)
+}
+
 proc finalize(kind: Str) {
   let action_log = if test_mode() { env_value("XINIT_TEST_ACTION_LOG", "") } else { "" }
 
@@ -571,12 +589,6 @@ proc finalize(kind: Str) {
 """)
 
     return
-  }
-
-  if ! test_flag("XINIT_TEST_SKIP_FINAL_CLEANUP") {
-    linux.kill_all(signal: "TERM", except_pid1: true)
-    time.sleep(2s)
-    linux.kill_all(signal: "KILL", except_pid1: true)
   }
 
   if kind == "halt" {
@@ -658,6 +670,10 @@ proc run_pid1(inittab: Path, policy: InittabPolicy) {
     }
 
     return
+  }
+
+  if ! test_flag("XINIT_TEST_SKIP_FINAL_CLEANUP") {
+    if let Err(problem) = stop_every_process() { eprint $problem.message }
   }
 
   run_phase(entries, "shutdown")

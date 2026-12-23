@@ -35,13 +35,15 @@ quotes and escaped spaces work.
 - `respawn`: supervise with a flat launch delay.
 - `poweroff`: start once; when it exits, stop owned process groups and power off.
 - `restart`: exec on the restart lifecycle.
-- `shutdown`: run synchronously during shutdown after owned process groups stop.
+- `shutdown`: run synchronously on halt, poweroff and reboot, after every other process has stopped.
 
 Lifecycle signals: `SIGHUP` restarts, `SIGUSR1` halts, `SIGUSR2` and `SIGINT`
 power off, `SIGTERM` reboots. Child exits are drained before lifecycle signals.
-On Linux `xinit` becomes the child subreaper. Halt, poweroff, and reboot send
-`TERM` then `KILL` (after 2 seconds) to every remaining process before the
-kernel call.
+On Linux `xinit` becomes the child subreaper. Halt, poweroff, and reboot stop the
+owned process groups, then send `TERM` and, to what is left after at most 2 seconds,
+`KILL` to every remaining process. Only then do the `shutdown` entries run, so no
+process, such as the shell of a user who is logged in, holds a filesystem they
+unmount.
 
 ```text
 ::sysinit:/usr/lib/init/rc.boot
@@ -53,7 +55,7 @@ tty1::respawn:/bin/getty 38400 tty1
 
 The serial console is `ttyAMA0` on aarch64 `virt` (PL011) and `ttyS0` on
 x86_64. Example hooks: [boot](minimal-rc.boot.xsh),
-[shutdown](minimal-rc.shutdown.xsh).
+[shutdown](../../packages/baselayout/files/rootfs/usr/lib/init/rc.shutdown).
 
 ## Services
 
