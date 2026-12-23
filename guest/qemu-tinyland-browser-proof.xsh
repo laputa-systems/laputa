@@ -80,6 +80,15 @@ proc guest_fail(phase: Str, message: Str, runtime = fp"/run/user/1000") {
   fail f"{phase}: {message}"
 }
 
+# Chromium's --enable-logging text from content/browser/gpu/gpu_process_host.cc; the browser log is its only report of a GPU process exit.
+proc guest_require_gpu_process(runtime: Path) {
+  let crashes = [line for line in fp"{runtime}/laputa-browser.log".read_text()?.split("\n") if "GPU process exited unexpectedly" in line or "The GPU process has crashed" in line]
+  if ! crashes.is_empty() {
+    guest_fail("gpu-process", crashes[0], runtime)
+  }
+  guest_console("LAPUTA_BROWSER_GPU_PROCESS crashes=0 ok")
+}
+
 proc guest_wait_for(path_value: Path, phase: Str, seconds: Int) {
   var elapsed = 0
   while ! path_value.exists() {
@@ -331,6 +340,7 @@ proc main() [fs, process, time, error] {
     guest_fail("browser-client", "browser client did not report completion", runtime)
   }
 
+  guest_require_gpu_process(runtime)
   let remaining_browser = [entry for entry in process.list()? if entry.status != "Z" and ("helium" in entry.argv or "chrome_sandbox" in entry.argv or "helium_crashpad" in entry.argv)]
   if ! remaining_browser.is_empty() {
     guest_fail("browser-close", f"{remaining_browser.len()} browser processes remained after close", runtime)

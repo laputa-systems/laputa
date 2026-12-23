@@ -93,6 +93,8 @@ export let filetree = [
   {path: p"usr/lib/helium", kind: "tree"},
 ]
 
+# The bundled libgbm would otherwise load /usr/lib/gbm/dri_gbm.so from Laputa's Mesa.
+# That backend's private layout differs, and the bundled libEGL then calls a null pointer.
 const launcher = """#!/bin/xsh
 let root = "/usr/lib/helium"
 unix.exec(
@@ -102,6 +104,7 @@ unix.exec(
     env: {
       FONTCONFIG_FILE: f"{root}/fontconfig/helium.conf",
       FONTCONFIG_PATH: f"{root}/fontconfig",
+      GBM_BACKENDS_PATH: f"{root}/lib/gbm",
     },
   ),
 )?
