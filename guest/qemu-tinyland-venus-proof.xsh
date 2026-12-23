@@ -144,6 +144,17 @@ proc guest_rss_kb(pid: Int) -> Result[Int, Error] {
   0
 }
 
+# How many dma-bufs the compositor holds: one for each buffer a client gave it through linux-dmabuf, and none for shared memory.
+proc guest_dmabufs(pid: Int) -> Result[Int, Error] {
+  var held = 0
+  for entry in fs.children(fp"/proc/{pid}/fd")? {
+    if let Ok(target) = entry.path.readlink() {
+      held += 1 when target.display().starts_with("/dmabuf:")
+    }
+  }
+  held
+}
+
 proc guest_granted_device_control(runtime: Path) {
   let device = p"/dev/dri/card0"
   let original = fs.stat(device, follow_symlinks: false)?.mode % 4096
@@ -229,6 +240,9 @@ proc main() [fs, process, time, error] {
   guard "libvulkan_virtio.so" in session_log else { fail "the session Play did not load the Venus driver" }
   guard "libvulkan_lvp" not in session_log else { fail "the session Play loaded lavapipe" }
   guard "Virtio-GPU Venus" in session_log else { fail "the session Play device is not a Venus device" }
+  let held = guest_dmabufs(tinyland_pid)?
+  guest_console(f"LAPUTA_TINYLAND_DMABUF_COMPOSITOR held={held}")
+  guard held > 0 else { fail "the compositor holds no dma-buf of the session Play" }
   guest_console("LAPUTA_TINYLAND_VENUS_SESSION")
 
   guest_tick("play-fixture-start")
@@ -243,6 +257,7 @@ proc main() [fs, process, time, error] {
   guest_console("LAPUTA_TINYLAND_PLAY_VENUS_OK")
 
   guard guest_process_alive(tinyland_pid) else { fail "the compositor did not survive the Play proof" }
+  if "TINYLAND_DMABUF_" in p"/var/log/tinyland/current".read_text()? { guest_fail("dmabuf-import", "the compositor could not import a dma-buf") }
   guard fp"{runtime}/laputa-play-ready".exists() else { fail "the session Play did not survive the Play proof" }
   let players = [entry.pid for entry in process.list()? if entry.command == "player"]
   guard players.len() == 1 else { fail f"expected one session player after the proof, found {players.len()}" }
