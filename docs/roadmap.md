@@ -270,6 +270,29 @@ canonical generation. It is not a separate distribution.
 
 Stages run in parallel where their files are separate.
 
+**Next milestone: one Workstation system.** One installed VM runs Tinyland in
+desktop mode, Ghostty, Helium, the Developer closure and usr, and keeps its state
+across upgrades. Build it in this order:
+
+1. A `qemu-workstation` profile composes the Developer closure, the desktop and
+   the browser, with Tinyland repinned to the revision that has desktop mode. It is
+   installed, upgraded and rolled back like the Developer system. Later stages add
+   to this profile instead of starting another.
+2. Presentation is measured in that system before W6 adds a bar, animations or
+   other decoration: input-to-frame latency, frame times and compositor CPU while
+   typing, scrolling and moving windows. The same slice qualifies Venus without
+   `MESA_VK_WSI_DEBUG=sw` on a host with `/dev/dri`, and settles
+   [LAP-155](../TODO.md#lap-155--p2--heliums-gpu-process-crashes-on-llvmpipe-in-the-browser-guest).
+3. State moves to XFS with reflinks and W8 provisions the system, as one slice.
+
+**Helium is the interim browser.** Its library closure is a poor base for a daily
+system: the `r10` archive holds 127 distinct shared libraries, and Hydrogen's
+amd64 `r3` archive holds 69 at the same Chromium version. The 58 extra come from
+linking Alpine's FFmpeg, ALSA and VA-API. Hydrogen still carries GLib, D-Bus, X11,
+NSS and Mesa's LLVM, and leaves out ALSA, PDF and DevTools. A Hydrogen desktop
+build is the proposed replacement and needs the owner's decision. Until then keep
+Laputa's browser proof independent of Helium, and fix nothing that only Helium has.
+
 | Stage | Work | VM proof |
 |---|---|---|
 | W1 Installed system | LAP-128, LAP-130, then LAP-126: persistent state, kernel upgrade, rollback, failure recovery | An installed disk keeps its state, boots a new kernel, rolls back, and still boots after an interrupted upgrade. An upgrade that dies before userspace does not fall back yet ([LAP-154](../TODO.md#lap-154--p1--a-generation-whose-kernel-dies-before-userspace-never-falls-back)) |
@@ -291,7 +314,9 @@ The first install on a real machine waits for all of these in one VM build:
 1. The USB installer image boots through UEFI, installs, and reboots into the
    desktop with no manual step.
 2. The system upgrades its kernel, rolls back, and recovers from an upgrade cut
-   off by power loss. A rescue path works without the main system.
+   off by power loss. A new kernel that dies before userspace returns to the
+   confirmed generation by itself (LAP-154). A rescue path works without the main
+   system.
 3. Terminal, browser, audio, clipboard, windows, touchpad replay, USB drives,
    simulated Wi-Fi and suspend pass in that build.
 4. usr provisions it, and a session inside it builds and tests XSH.
