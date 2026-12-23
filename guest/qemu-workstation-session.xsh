@@ -18,6 +18,7 @@ const ABS_Y = 1
 const ABS_MAX = 32767
 const BTN_LEFT = 272
 const KEY_ESC = 1
+const KEY_1 = 2
 const KEY_3 = 4
 const KEY_ENTER = 28
 const KEY_LEFTCTRL = 29
@@ -347,10 +348,10 @@ proc set_password(name: Str, password: Str) {
   shadow.write(f"{lines.join("\n")}\n")
 }
 
-proc refuses(socket: Path, action: List[Str]) -> Bool {
+proc refuses(socket: Path, action: List[Str], reason: Str) -> Bool {
   match desk.request(socket, {request: "run", action}) {
     Ok(_) => false
-    Err(problem) => "the session is locked" in problem.message
+    Err(problem) => reason in problem.message
   }
 }
 
@@ -358,12 +359,14 @@ proc lock(here: Desk) -> Result[Bool, Error] {
   let socket = here.session.socket
   let lock_chord = [KEY_LEFTMETA, KEY_ESC]
   let still = open_still_page(here, "#count")?
-  input.chord(here.keyboard, lock_chord)
-  var ok = report("lock-binding", becomes(socket, true, 5)?, "super+esc")
-  input.chord(here.keyboard, [KEY_ENTER])
-  ok = report("lock-without-password", becomes(socket, false, 10)?, "an account that never had a password") and ok
+  var ok = report("lock-without-password", refuses(socket, ["lock"], "set a password first") and ! is_locked(socket)?, "refused for an account that never had a password")
 
   set_password("laputa", PASSWORD)
+  input.chord(here.keyboard, lock_chord)
+  ok = report("lock-binding", becomes(socket, true, 5)?, "super+esc") and ok
+  type_password(here)
+  input.chord(here.keyboard, [KEY_ENTER])
+  ok = report("lock-binding-unlocks", becomes(socket, false, 10)?, "with the password") and ok
   point(here, 40, 40)
   time.sleep(500ms)
   let locked = desk.request(socket, {request: "run", action: ["lock"]})
@@ -388,7 +391,7 @@ proc lock(here: Desk) -> Result[Bool, Error] {
   ok = report("lock-input", titles[0] == titles[1], titles.join(" -> ")) and ok
   ok = report("lock-bindings", is_locked(socket)? and after.workspace == before.workspace and after.windows.len() == before.windows.len() and pictures(here.session.home)? == kept, "workspace, terminal, screenshot") and ok
   let actions = [["exit"], ["spawn", "/bin/true"], ["screenshot", "output"], ["screenshot", "window"], ["close"], ["workspace", "3"], ["focus", "next"]]
-  let accepted = [action.join(" ") for action in actions if ! refuses(socket, action)]
+  let accepted = [action.join(" ") for action in actions if ! refuses(socket, action, "the session is locked")]
   ok = report("lock-control", accepted.is_empty() and is_locked(socket)?, f"accepted: [{accepted.join(", ")}]") and ok
 
   let intruder = spawn process.command_argv(
@@ -457,7 +460,7 @@ proc switch_terminals(here: Desk) -> Result[Bool, Error] {
 # The idle timeout, a seatd that switches virtual terminals, and a compositor that dies while locked. They need another compositor, so they come last.
 proc restarts(here: Desk) -> Result[Bool, Error] {
   let socket = here.session.socket
-  CONFIG.write(CONFIG.read_text()?.replace("# lock-after 600", with: "lock-after 20"))
+  CONFIG.write(f"{CONFIG.read_text()?}lock-after 20\nbind super+3 workspace 4\n")
   SEATD_LAUNCH.write(SEATD_LAUNCH.read_text()?.replace("SEATD_VTBOUND: \"0\"", with: "SEATD_VTBOUND: \"1\""))
   let first = desk.compositor()?
   for entry in process.list()? { process.kill(entry.pid, signal: "TERM") when entry.command == "seatd" }
@@ -465,6 +468,12 @@ proc restarts(here: Desk) -> Result[Bool, Error] {
   desk.wait_file(socket, "the desktop did not come back", 30)
   time.sleep(1s)
   var ok = report("idle-starts-unlocked", ! is_locked(socket)?, "after its seat was lost")
+  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_3])
+  time.sleep(500ms)
+  let changed = desk.desktop(socket)?.workspace
+  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_1])
+  time.sleep(500ms)
+  ok = report("changes-over-defaults", changed == 4 and desk.desktop(socket)?.workspace == 1, f"super+3 is changed and shows {changed}, super+1 is not") and ok
   let started = time.monotonic()?
   ok = report("idle-locks", becomes(socket, true, 40)?, f"after {(time.monotonic()? - started) / 1000000000} s") and ok
   capture("locked-idle")
@@ -537,25 +546,46 @@ proc supervise() -> Result[Bool, Error] {
   clipboard_ok and screenshots_ok and lock_ok and restarts_ok
 }
 
+# What the first start of an installed system shows. Its password came from the installer, which was told PASSWORD.
+proc installed() -> Result[Bool, Error] {
+  let current = desk.session()?
+  desk.wait_file(current.socket, "the desktop did not start", 90)
+  let here = {session: current, keyboard: input.open_device("QEMU Virtio Keyboard")?, tablet: input.open_device("QEMU Virtio Tablet")?}
+  var ok = report("installed-starts-locked", becomes(current.socket, true, 30)?, "before anything was typed")
+  time.sleep(3s)
+  input.chord(here.keyboard, [KEY_A])
+  input.chord(here.keyboard, [KEY_ENTER])
+  time.sleep(3s)
+  ok = report("installed-stays-locked", is_locked(current.socket)?, "after a wrong password") and ok
+  type_password(here)
+  input.chord(here.keyboard, [KEY_ENTER])
+  ok = report("installed-unlocks", becomes(current.socket, false, 10)?, "with the password") and ok
+  let opened = desk.wait_windows(current.socket, 1, "the session did not start with one terminal", 60)?
+  report("installed-desktop", opened.windows[0].visible, "one terminal is shown") and ok
+}
+
+proc finish(outcome: Result[Bool, Error]) {
+  match outcome {
+    Ok(true) => desk.say("LAPUTA_SESSION_OK")
+    Ok(false) => desk.say("LAPUTA_SESSION_FAILED a check failed")
+    Err(problem) => {
+      if let Ok(text) = DESKTOP_LOG.read_text() {
+        let lines = text.lines()
+        desk.say((if lines.len() > 40 { lines[lines.len() - 40..] } else { lines }).join("\n"))
+      }
+      desk.say(f"LAPUTA_SESSION_FAILED {problem.message}")
+    }
+  }
+}
+
 proc main(...argv: List[Str]) [fs, process, env, net, time, io, error] {
   match argv {
     ["show"] => show()
     ["read"] => read()
     ["intrude"] => intrude()
-    [] => {
-      match supervise() {
-        Ok(true) => desk.say("LAPUTA_SESSION_OK")
-        Ok(false) => desk.say("LAPUTA_SESSION_FAILED a check failed")
-        Err(problem) => {
-          if let Ok(text) = DESKTOP_LOG.read_text() {
-            let lines = text.lines()
-            desk.say((if lines.len() > 40 { lines[lines.len() - 40..] } else { lines }).join("\n"))
-          }
-          desk.say(f"LAPUTA_SESSION_FAILED {problem.message}")
-        }
-      }
-    }
-    else => { fail "usage: qemu-workstation-session [show|read|intrude]" }
+    ["installed"] => finish(installed())
+    [] => finish(supervise())
+    else => { fail "usage: qemu-workstation-session [show|read|intrude|installed]" }
   }
 }
 main(@args)

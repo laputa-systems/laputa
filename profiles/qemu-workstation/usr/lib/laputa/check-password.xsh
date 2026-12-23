@@ -1,6 +1,6 @@
 #!/bin/xsh
 ##! Decide whether the password on standard input unlocks the desktop of the user who asks. Tinyland runs it through doas, because only root reads /etc/shadow.
-##! An account that never had a password has none to ask for, so anything unlocks it.
+##! An account that never had a password has none to ask for, so this accepts anything, and Tinyland then refuses to lock.
 proc main() [fs, env, process, io, error] {
   let asking = env.get("DOAS_USER")?
   let password = io.stdin_text()?
