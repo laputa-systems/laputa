@@ -550,6 +550,11 @@ proc backup_new_snapshot(config: BackupConfig, before: List[Str]) -> Result[Str,
   Err(error.failure("backup produced no new snapshot"))
 }
 
+# `fail` leaves the enclosing proc, past any `try`; propagating this result does not.
+pure backup_require(ok: Bool, message: Str) -> Result[Unit, Error] {
+  if ok { Ok() } else { Err(error.failure(message)) }
+}
+
 proc backup_write_receipt(config: BackupConfig, receipt: BackupReceipt) {
   let file = fp"{config.receipt}"
   file.parent().mkdir()
@@ -563,33 +568,41 @@ proc backup_write_receipt(config: BackupConfig, receipt: BackupReceipt) {
 
 proc backup_write_scrub(config: BackupConfig, scrub: BackupScrub) {
   let file = backup_scrub_path(config)
-  file.parent().mkdir()
-  let body = json.encode(scrub)? + "\n"
-  atomically replace file as next {
-    next.write(body, mode: 0o600)
-    fs.fsync(next)
+  let written = try {
+    let body = json.encode(scrub)? + "\n"
+    atomically replace file as next {
+      next.write(body, mode: 0o600)
+      fs.fsync(next)
+    }
+    fs.fsync(file.parent())
   }
-  fs.fsync(file.parent())
+  if let Err(problem) = written {
+    fail f"cannot write the scrub receipt {file}: {problem.message}"
+  }
+}
+
+# A missing receipt directory holds no earlier success, and creating it could
+# write below an unmounted repository path.
+proc backup_write_unsuccessful_scrub(config: BackupConfig, snapshot_ids: List[Str], failure: Str) {
+  return unless backup_scrub_path(config).parent().exists()
+  backup_write_scrub(config, {format: BACKUP_SCRUB_FORMAT, created_wall_ms: time.now(), ok: false, snapshot_ids, failure})
 }
 
 proc backup_scrub(config: BackupConfig) [fs, process, time, io, error] {
   let job = e"LAPUTA_TIMER_NAME" ?? ""
-  guard fp"{config.password_file}".exists() else {
-    return Err(error.failure(f"backup password file is missing: {config.password_file}"))
-  }
-  guard fp"{config.rustic}".exists() else {
-    return Err(error.failure(f"rustic is missing: {config.rustic}"))
-  }
-  let before = backup_list_snapshots(config, "snapshots-before-scrub")?
-  backup_log(f"event=scrub-start job={job} repository={config.repository} snapshots={before.len()}")
+  backup_write_unsuccessful_scrub(config, [], "the scrub did not finish")
+  var before = []
   let outcome = try {
+    backup_require(fp"{config.password_file}".exists()?, f"backup password file is missing: {config.password_file}")
+    backup_require(fp"{config.rustic}".exists()?, f"rustic is missing: {config.rustic}")
+    before = backup_list_snapshots(config, "snapshots-before-scrub")?
+    backup_scrub_path(config).parent().mkdir()
+    backup_log(f"event=scrub-start job={job} repository={config.repository} snapshots={before.len()}")
     let _ = backup_rustic(config, ["check", "--read-data"], "scrub")?
     let after = backup_list_snapshots(config, "snapshots-after-scrub")?
     let listed_after = after |> sort
     let listed_before = before |> sort
-    guard listed_after == listed_before else {
-      fail "the repository changed during the scrub"
-    }
+    backup_require(listed_after == listed_before, "the repository changed during the scrub")?
   }
   match outcome {
     Ok(_) => {
@@ -599,8 +612,10 @@ proc backup_scrub(config: BackupConfig) [fs, process, time, io, error] {
     }
     Err(problem) => {
       let failure = if problem.message == "" { "scrub failed" } else { problem.message }
-      backup_write_scrub(config, {format: BACKUP_SCRUB_FORMAT, created_wall_ms: time.now(), ok: false, snapshot_ids: before, failure})
       backup_log(f"event=scrub-finish job={job} outcome=failed")
+      if let Err(unwritten) = backup_write_unsuccessful_scrub(config, before, failure) {
+        return Err(error.failure(f"{failure}; {unwritten.message}"))
+      }
       Err(problem)
     }
   }
@@ -641,12 +656,8 @@ proc backup_run(config: BackupConfig) [fs, process, time, io, error] {
     backup_log(f"event=backup-check job={job} outcome=ok")
     let _ = backup_rustic(config, ["forget", "--keep-last", f"{config.keep_last}", "--prune"], "forget")?
     let listed = backup_list_snapshots(config, "snapshots-after-prune")?
-    guard snapshot_id in listed else {
-      fail f"retention pruned the new snapshot {snapshot_id}"
-    }
-    guard listed.len() <= config.keep_last else {
-      fail f"retention kept {listed.len()} snapshots with keep_last={config.keep_last}"
-    }
+    backup_require(snapshot_id in listed, f"retention pruned the new snapshot {snapshot_id}")
+    backup_require(listed.len() <= config.keep_last, f"retention kept {listed.len()} snapshots with keep_last={config.keep_last}")
     backup_write_receipt(
       config,
       backup_receipt_new(time.now(), snapshot_id, config.sources, config.keep_last, listed, checked_wall_ms),

@@ -203,15 +203,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-114 · P3 · A scrub that fails before its handled block leaves an earlier successful receipt standing
-
-- **Area:** System, backup
-- **Where:** system/backup.xsh `backup_scrub` (password, rustic and `snapshots-before-scrub` checks run before the block that replaces the receipt) and `backup_scrub_bind`; docs/BACKUP.md scrub section
-- **Problem:** `backup_scrub` lists the snapshots and writes its start log with `?` before the handled block that writes an `ok: false` receipt. A failure there (repository unreachable, missing password file, missing rustic) exits nonzero and leaves the previous `ok: true` receipt in place. `backup_scrub_bind` accepts any `ok` receipt whose snapshot IDs match the current listing, so when the repository returns unchanged, Monday's success still binds after Tuesday's failed attempt. docs/BACKUP.md says a failed verification replaces the receipt so an earlier success cannot stand. Source-read at 38956fe4, not executed. The timer records the nonzero exit, and no production caller of `backup_scrub_bind` was found, so no restore path is known to be affected.
-- **Recommendation:** Once the configuration is valid and the receipt directory is writable, publish a durable attempt-in-progress receipt before the first repository operation, and replace it with the success receipt only after the full read and the snapshot-set comparison pass. Keep the atomic replace and fsync. Extend the corruption drill: after a successful scrub, fail the first snapshot listing, remove the password file, kill the process mid-read and fail the receipt write; in each case the earlier success must not bind, and an unwritable receipt store must be reported as such, not as a verified failure.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-115 · P3 · Backup retries can run into the scrub window; only calendar spacing separates them
 
 - **Area:** System, backup, timers
