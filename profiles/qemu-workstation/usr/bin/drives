@@ -7,10 +7,15 @@ const USAGE = """Usage: drives [--wait] [list]
 
 list shows the USB drives, mount puts one below /run/media, and eject writes
 everything to it and detaches it. Without a NAME, mount and eject take every USB
-drive. --wait keeps the terminal open until Enter is pressed."""
+drive. --wait keeps the terminal open until Enter is pressed.
+
+Examples:
+  drives
+  drives mount sdb1
+  drives eject"""
 
 proc main(...argv: List[Str]) [process, io, error] {
-  if "--help" in argv {
+  if "-h" in argv or "--help" in argv {
     print $USAGE
     return
   }
@@ -24,6 +29,7 @@ proc main(...argv: List[Str]) [process, io, error] {
   let status = process.run(process.command_argv(p"/usr/bin/doas", ["doas", "-n", ROOT_STEP], stdin: bytes.from_text(request.join(" "))))?
   if pause {
     print "Press Enter to close."
+    io.flush_stdout()
     let _ = io.stdin_line()
   }
   exit status.shell_code()?

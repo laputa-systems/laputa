@@ -41,7 +41,7 @@ proc list(system: usb_drives.System) {
 # The names NAME stands for: itself, or all that CHOICES offers.
 proc chosen(name: Str, choices: List[Str]) -> Result[List[Str], Error] {
   return [name] when name != ""
-  guard ! choices.is_empty() else { fail "no USB drive is connected" }
+  guard ! choices.is_empty() else { fail "there is no USB drive to use" }
   choices
 }
 

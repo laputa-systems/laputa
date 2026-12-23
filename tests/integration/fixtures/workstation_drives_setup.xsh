@@ -10,6 +10,7 @@ for entry in fs.children(p"/run")? {
 for name in ["qemu-workstation-input.xsh", "qemu-workstation-proof.xsh"] {
   fp"/usr/lib/laputa/{name}".copy(to: fp"{DRILL}/{name}")
 }
+for place in [DRILL, @[entry.path for entry in fs.children(DRILL)?]] { place.chmod(0o755) }
 desktop_account.set_password(p"/", applet.hash_password("aB3", "sha512")?)
 let table = p"/etc/inittab"
 table.write(f"{table.read_text()?}::once:/usr/bin/xsh {DRILL}/drill.xsh\n")

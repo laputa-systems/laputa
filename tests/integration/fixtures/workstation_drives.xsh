@@ -1,3 +1,4 @@
+#!/usr/bin/xsh
 ##! The USB drill inside a Workstation guest, as root: tests/integration/workstation_drives.xsh starts it and plugs and pulls the drives it asks for.
 ##! What a person does runs as the desktop user, with the doas policy of an installed system.
 use qemu-workstation-input as input
@@ -84,11 +85,7 @@ proc mounted_from(disk: Str) -> Result[List[Mounted], Error] {
 }
 
 proc prepare(volume: Str, kind: Str) {
-  if kind == "ext4" {
-    run mkfs.ext4 "-q" "-F" "-e" panic f"/dev/{volume}"
-  } else {
-    run mkfs.xfs "-q" "-f" f"/dev/{volume}"
-  }
+  if kind == "xfs" { run p"/usr/bin/mkfs.xfs" "-q" "-f" f"/dev/{volume}" }
   PREPARATION.mkdir()
   linux.mount(bytes.from_text(f"/dev/{volume}"), PREPARATION, fstype: kind)
   p"/usr/bin/sh".resolve()?.copy(to: fp"{PREPARATION}/root-sh")
@@ -149,7 +146,7 @@ proc use_drive(image: Str, kind: Str, partitioned: Bool) {
   let remounted = drives("mount")?
   let kept = as_user([SCRIPT, "check", if keeps_owners { f"{MEDIA}/{second}/mine" } else { f"{MEDIA}/{second}" }])?
   require(f"{kind}-kept", remounted.code == 0 and kept.code == 0, kept.said)
-  require(f"{kind}-owners", ! keeps_owners or owners(fp"{MEDIA}/{second}")? == before, before)
+  require(f"{kind}-owners", owners(fp"{MEDIA}/{second}")? == before, before) when keeps_owners
   let all = drives("eject")?
   require(f"{kind}-eject-all", all.code == 0 and again not in disks()?, all.said)
   unplug(again)
@@ -226,12 +223,11 @@ proc kept_back() {
   require("no-file-system", blank.code == 1 and "no file system" in blank.said, blank.said)
   let foreign = drives("mount", f"{disk}3")?
   require("ntfs", foreign.code == 1 and "ntfs" in foreign.said, foreign.said)
-  run mkswap f"/dev/{disk}2"
-  run swapon f"/dev/{disk}2"
+  run p"/usr/bin/xsh" p"/usr/lib/xsh/core/mkswap" f"/dev/{disk}2"
+  run p"/usr/bin/xsh" p"/usr/lib/xsh/core/swapon" f"/dev/{disk}2"
   refused("swap", disk, f"{disk}1", "is swap space")
-  run swapoff f"/dev/{disk}2"
-  run mkfs.ext4 "-q" "-F" f"/dev/{disk}1"
-  linux.mount(bytes.from_text(f"/dev/{disk}1"), PREPARATION, fstype: "ext4")
+  run p"/usr/bin/xsh" p"/usr/lib/xsh/core/swapoff" f"/dev/{disk}2"
+  linux.mount(bytes.from_text(f"/dev/{disk}4"), PREPARATION, fstype: "ext4")
   refused("root-mount", disk, f"{disk}3", "is in use at")
   linux.umount(PREPARATION)
   let free = drives("eject")?
@@ -334,7 +330,7 @@ proc drill() {
   pull("pull-ext4", "ext4", true)
   pull("pull-xfs", "xfs", true)
   use_drive("vfat", "vfat", true)
-  let attacks = as_user(["/usr/lib/laputa-drill/doas.xsh"])?
+  let attacks = as_user(["/usr/bin/xsh", "/usr/lib/laputa-drill/doas.xsh"])?
   require("doas", attacks.code == 0, attacks.said)
   require("session", desk.compositor()? == compositor and ! is_locked(session.socket)?, "the compositor never restarted")
 }
@@ -374,7 +370,11 @@ proc check_folder(folder: Path) {
 }
 
 proc abuse(place: Path) {
-  guard process.run(process.command_argv(fp"{place}/root-sh", ["sh", "-c", "exit 0"])) is Err(_) else { fail "a program on the drive ran" }
+  let ran = match process.run(process.command_argv(fp"{place}/root-sh", ["sh", "-c", "exit 0"])) {
+    Ok(status) => (status.shell_code() ?? 126) == 0
+    Err(_) => false
+  }
+  guard ! ran else { fail "a program on the drive ran" }
   guard fp"{place}/node".write("x") is Err(_) else { fail "a device node on the drive opened" }
   guard fp"{place}/stray".write("x") is Err(_) else { fail "the user wrote where only root may" }
   print "no program, no device node, and no write to root's directory"

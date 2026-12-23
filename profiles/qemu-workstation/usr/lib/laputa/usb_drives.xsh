@@ -173,7 +173,7 @@ export pure kept_back(system: System, drive: Drive) -> Str? {
     return f"{part.name} belongs to {part.holders.join(", ")}" when ! part.holders.is_empty()
     for mounted in system.mounts {
       continue when is_ours(mounted, part.name) and mounted.device == part.device
-      return f"{part.name} is in use at {mounted.place}" when mounted.device == part.device or mounted.source == f"/dev/{part.name}"
+      return f"{part.name} is in use at {mounted.place}" when mounted.device == part.device or Path(mounted.source).name() == part.name
     }
   }
   null
@@ -244,10 +244,10 @@ proc find_volume(name: Str) -> Result[Found, Error] {
   fail "there is no such partition on a USB drive"
 }
 
-# Open the volume NAME and return its descriptor. While it is open, the kernel gives neither the name nor the device number to another disk.
+# Open the volume NAME and return its descriptor. mdevd makes its name in /dev a link, so the device number decides whether it is the right one. While it is open, the kernel gives neither the name nor the device number to another disk.
 proc open_volume(name: Str) -> Result[Opened, Error] {
   let before = find_volume(name)?
-  let fd = unix.open_fd(fp"/dev/{name}", flags: ["nofollow"])?
+  let fd = unix.open_fd(fp"/dev/{name}")?
   let checked = try {
     let opened = fs.stat(fp"/proc/self/fd/{fd}", follow_symlinks: true)?
     let found = find_volume(name)?

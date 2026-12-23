@@ -62,7 +62,7 @@ test test_a_usb_disk_the_system_uses_is_kept_back [fs, error] { |ctx|
   let root = test.temp_dir(ctx, name: "usb")?
   add_disk(root, f"{PORT}/2-1:1.0/host1", "sdb", 16, ["one", "two"])
   assert reasons(a_system(root, mounts: ["30 20 8:18 / / rw - ext4 /dev/root rw"])?) == ["sdb2 is in use at /"]
-  assert reasons(a_system(root, mounts: ["30 20 0:44 / /home rw - btrfs /dev/sdb1 rw"])?) == ["sdb1 is in use at /home"]
+  assert reasons(a_system(root, mounts: ["30 20 0:44 / /home rw - btrfs /dev/disk/sdb1 rw"])?) == ["sdb1 is in use at /home"]
   assert reasons(a_system(root, swaps: ["sdb2"])?) == ["sdb2 is swap space"]
   assert reasons(a_system(root, mounts: ["30 20 8:17 / /run/media/sdb1 rw - vfat /dev/sdb1 rw"])?) == ["free"]
   assert reasons(a_system(root, mounts: ["30 20 8:17 / /run/media/sdb2 rw - vfat /dev/sdb1 rw"])?) == ["sdb1 is in use at /run/media/sdb2"]

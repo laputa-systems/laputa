@@ -28,7 +28,16 @@ proc fat_image(output: Path) -> Result[Path, Error] {
   output
 }
 
+# An ext4 file system that asks the kernel to panic on an error. The guest image has no mkfs.ext4.
+proc ext4_image(output: Path) -> Result[Path, Error] {
+  output.write(b"")
+  output.truncate(96MiB)
+  run mkfs.ext4 "-q" "-F" "-e" panic $output
+  output
+}
+
 proc write_drives(work: Path) {
+  let ext4 = ext4_image(fp"{work}/ext4.part")?
   let fat = fat_image(fp"{work}/fat.part")?
   let labelled = fat_image(fp"{work}/labelled.part")?
   let _ = bytes.write_at(labelled, 43, b"../../\x1b[2J\n")?
@@ -36,10 +45,10 @@ proc write_drives(work: Path) {
   ntfs.write(b"\xeb\x52\x90NTFS    ")
   usb_images.write_drive(fp"{work}/vfat.img", [{name: "Holiday photos", mib: 64, content: fat}])
   usb_images.write_drive(fp"{work}/pull-vfat.img", [{name: "photos", mib: 64, content: fat}])
-  usb_images.write_drive(fp"{work}/hostile.img", [{name: "../../../etc/x\u{1b}[31m\u{7}\n/\u{1}", mib: 64, content: labelled}])
+  usb_images.write_drive(fp"{work}/hostile.img", [{name: f"../../../etc/x\u{1b}[31m\u{7}\n/\u{1}{"A".repeat(14)?}", mib: 64, content: labelled}])
   usb_images.write_drive(fp"{work}/loader.img", [{name: "LAPUTA_ESP", mib: 64, content: fat}, {name: "LAPUTA_ROOT", mib: 8, content: null}])
-  usb_images.write_drive(fp"{work}/spare.img", [{name: "blank", mib: 32, content: null}, {name: "swap", mib: 32, content: null}, {name: "windows", mib: 8, content: ntfs}])
-  for name in ["ext4", "pull-ext4"] { usb_images.write_drive(fp"{work}/{name}.img", [{name: "data", mib: 96, content: null}]) }
+  usb_images.write_drive(fp"{work}/spare.img", [{name: "blank", mib: 32, content: null}, {name: "swap", mib: 32, content: null}, {name: "windows", mib: 8, content: ntfs}, {name: "linux", mib: 96, content: ext4}])
+  for name in ["ext4", "pull-ext4"] { usb_images.write_drive(fp"{work}/{name}.img", [{name: "data", mib: 96, content: ext4}]) }
   for name in ["xfs", "pull-xfs"] { usb_images.write_drive(fp"{work}/{name}.img", [{name: "data", mib: 320, content: null}]) }
   for name in ["exfat", "pull-exfat"] { usb_images.write_exfat(fp"{work}/{name}.img", 64) }
 }
@@ -87,7 +96,7 @@ proc boot(drill: Drill, label: Str, from_usb: Bool) -> Result[Int, Error] {
   outputs.qmp_socket.remove()
   let device = if from_usb { "/dev/vda" } else { "/dev/vdb" }
   let base = qemu.qemu_command_argv(drill.config, drill.declared, outputs, types.Test, extra_disk: .ExtraDisk("inputs", drill.inputs))
-  let words = f"LAPUTA_GENERATION_ID=current LAPUTA_BOOT_SERIAL=1 {if from_usb { "LAPUTA_DRIVES_LIVE " } else { "" }}init=/usr/bin/sh -- -c \"/usr/bin/mount -t ext4 -o ro {device} /run && /usr/bin/xsh /run/setup.xsh; exec /init\""
+  let words = f"LAPUTA_GENERATION_ID=current LAPUTA_BOOT_SERIAL=1 {if from_usb { "LAPUTA_DRIVES_LIVE " } else { "" }}init=/usr/bin/sh -- -c \"/usr/bin/xsh /usr/lib/xsh/core/mount -t ext4 -o ro {device} /run && /usr/bin/xsh /run/setup.xsh || echo LAPUTA_DRIVES'_'FAILED setup; exec /init\""
   let root_device = f"{drill.config.target.block_device},drive=root"
   let argv = [if from_usb and word == root_device { "usb-storage,drive=root,bus=xhci.0" } else { word } for word in qemu.append_kernel_words(base, words)]
   guard ! from_usb or root_device not in argv else { fail "the root disk is not on USB" }
