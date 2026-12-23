@@ -12,7 +12,7 @@ export const package_kind = "payload"
 export const ver = "156.0.8078.79"
 
 ## Package revision of the pinned release.
-export const rel = "1"
+export const rel = "2"
 
 ## The released archive exists for x86_64 musl only.
 export const architectures = ["x86_64"]
@@ -31,7 +31,7 @@ export const mkdeps_host: List[Str] = []
 export const nostrip = true
 
 # The pinned release archive SHA-256.
-const archive_sha256 = "f7f66b21c951bf0202625f0315c4cb167e4280cce9f34d74cc98a9bae9e6d65b"
+const archive_sha256 = "9387459bb944ae085a93e630ae71c2b4db7d09b50eb04778c2cd3efd93b348c7"
 
 let release = f"chromium-desktop-{ver}-r{rel}"
 
