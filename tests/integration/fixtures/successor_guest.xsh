@@ -1,7 +1,8 @@
 ##! What an unprivileged user of an installed Developer system does to build its successor. The drill in
 ##! tests/integration/installed_successor.xsh puts this file on the inputs disk, and guest/qemu-developer-proof.xsh runs
 ##! it as that user, once per stage and boot. Everything it leaves is in ~/successor, on the state partition.
-##!   build     clone Laputa and XSH, change one line of XSH, build the seed, admit the inputs and compose the successor
+##!   seed      clone Laputa and XSH, change one line of XSH and build the seed
+##!   build     admit the inputs, refuse to build without one of them, and compose the successor
 ##!   health    the running system is that successor: receipt, runners, the changed line and an ordinary lookup
 ##!   rebuild   build a C, a Rust and two XSH packages again on the successor and get the same bundle
 ##!   restored  the running system is the one the first build ran on
@@ -10,6 +11,9 @@
 const GIT = "/usr/bin/git"
 const PROFILE = "qemu-developer"
 const ARCH = "x86_64"
+const RUST_BIN = "/usr/lib/rust-nightly/bin"
+# The flags seed/native_seed.xsh builds the seed with.
+const STATIC_MUSL = "-C target-feature=+crt-static -C link-arg=-Wl,-u,sscanf -C link-arg=-Wl,-u,strtol -C link-arg=-Wl,--defsym=__isoc23_sscanf=sscanf -C link-arg=-Wl,--defsym=__isoc23_strtol=strtol"
 const RUNNERS = ["xsh", "xshi", "xsht"]
 const CHANGED_VERSION = "self-built"
 const REBUILT = ["epsh", "laputa-efi-stub", "baselayout", "xsh"]
@@ -17,7 +21,7 @@ const RUNNER_TESTS = ["test_printf_long_double", "test_seq_arbitrary_precision_a
 const NEVER_BUILT = "zlib"
 const receipt_path = p"/run/laputa-running-generation.json"
 
-type Request = {laputa_url: Str, laputa: Str, xsh_url: Str, xsh: Str, inputs: Path, inputs_sha256: Str, jobs: Int}
+type Request = {laputa_url: Str, laputa: Str, xsh_url: Str, xsh: Str, inputs: Str, inputs_sha256: Str, jobs: Int}
 
 # What a stage has to find again after a reboot.
 type Recorded = {generation: Str, xsh_head: Str, laputa_head: Str, runners: Map[Str]}
@@ -66,12 +70,16 @@ proc attempt(home: Path, name: Str, directory: Path, argv: List[Str]) [fs, proce
 
 proc step(home: Path, name: Str, directory: Path, argv: List[Str]) [fs, process, time, error] -> Result[Unit, Error] {
   return when attempt(home, name, directory, argv)?
+  say_log(home, name)
+  fail f"step {name} failed"
+}
+
+proc say_log(home: Path, name: Str) {
   let lines = fp"{base(home)}/logs/{name}.log".read_text()?.lines()
   let from = if lines.len() > 60 { lines.len() - 60 } else { 0 }
   for line in lines[from..] {
     say(f"LOG {line}")
   }
-  fail f"step {name} failed"
 }
 
 proc git_text(checkout: Path, argv: List[Str]) -> Result[Str, Error] {
@@ -169,23 +177,29 @@ proc require_missing_input_fails(home: Path, jobs: Int) [fs, process, time, erro
   guard ! built else { fail f"the profile was built without the {NEVER_BUILT} artifact" }
   guard ! fp"{outputs(home)}/current".exists()? else { fail "a failed build published a bundle" }
   let reason = [line for line in fp"{base(home)}/logs/build-without-input.log".lines()? if "is not in the source cache" in line]
-  let logged = [line for line in fp"{outputs(home)}/build.log".lines()? if "is not in the source cache" in line]
-  let named = [@reason, @logged]
-  guard ! named.is_empty() else { fail f"the build without {NEVER_BUILT} did not fail for its missing source" }
-  say(f"MISSING_INPUT refused {named[0]}")
+  if reason.is_empty() {
+    say_log(home, "build-without-input")
+    fail f"the build without {NEVER_BUILT} did not fail for its missing source"
+  }
+
+  say(f"MISSING_INPUT refused {reason[0]}")
 }
 
-proc build(home: Path, request: Request) [fs, process, time, error] -> Result[Unit, Error] {
+proc seed(home: Path, request: Request) [fs, process, time, error] -> Result[Unit, Error] {
   let laputa = fp"{base(home)}/laputa"
   let xsh = fp"{base(home)}/xsh"
   clone(home, "laputa", request.laputa_url, request.laputa)
   clone(home, "xsh", request.xsh_url, request.xsh)
   install_build_modules(laputa)
   change_line(home, xsh, "src/version.rs", "        None => format!(\"{program} {version}\"),", f"        None => format!(\"{{program}} {{version}} {CHANGED_VERSION}\"),")
-  let seed = ["--arch", ARCH, "--xsh-root", f"{xsh}", "--jobs", f"{request.jobs}", "--native"]
-  step(home, "seed-fetch", laputa, ["/usr/bin/xsh", "seed/seed.xsh", "--", "fetch", @seed])
-  step(home, "seed-build", laputa, ["/usr/bin/xsh", "seed/seed.xsh", "--", "build", @seed])
-  step(home, "inputs", laputa, ["/usr/bin/xsh", "seed/inputs.xsh", "--", "admit", ARCH, f"{request.inputs}", request.inputs_sha256])
+  let options = ["--arch", ARCH, "--xsh-root", f"{xsh}", "--jobs", f"{request.jobs}", "--native"]
+  step(home, "seed-fetch", laputa, ["/usr/bin/xsh", "seed/seed.xsh", "--", "fetch", @options])
+  step(home, "seed-build", laputa, ["/usr/bin/xsh", "seed/seed.xsh", "--", "build", @options])
+}
+
+proc build(home: Path, request: Request) [fs, process, time, error] -> Result[Unit, Error] {
+  let laputa = fp"{base(home)}/laputa"
+  step(home, "inputs", laputa, ["/usr/bin/xsh", "seed/inputs.xsh", "--", "admit", ARCH, request.inputs, request.inputs_sha256])
   require_missing_input_fails(home, request.jobs)
   step(home, "build", laputa, laputa_build(request.jobs))
   json.write(fp"{base(home)}/original-runners.json", runner_digests(p"/usr/bin")?)
@@ -235,6 +249,28 @@ proc executor_of(home: Path, name: Str) -> Result[Str, Error] {
   metadata.get("executor")?.require(Record)?.get("xsh_sha256")?.require(Str)
 }
 
+# XSH's own development driver, built with the dev profile and offline, has to run on an 8 MiB stack.
+proc run_dev_driver(home: Path) [fs, process, time, error] -> Result[Unit, Error] {
+  let target = fp"{base(home)}/dev-target"
+  let limit = process.rlimit("stack")?
+  process.set_rlimit("stack", soft: 8MiB, hard: limit.hard)
+  step(home, "dev-driver", fp"{base(home)}/xsh", [
+    "/usr/bin/env",
+    f"PATH={RUST_BIN}:/usr/bin",
+    f"CARGO_HOME={base(home)}/laputa/.cache/cargo",
+    f"CARGO_TARGET_DIR={target}",
+    "CARGO_BUILD_TARGET=x86_64-unknown-linux-musl",
+    "CARGO_BUILD_JOBS=1",
+    "CARGO_NET_OFFLINE=true",
+    "CC=/usr/bin/clang",
+    f"CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS={STATIC_MUSL}",
+    f"{RUST_BIN}/cargo",
+    "dev",
+    "--help",
+  ])
+  target.remove()
+}
+
 proc rebuild(home: Path, request: Request) [fs, process, time, error] -> Result[Unit, Error] {
   let laputa = fp"{base(home)}/laputa"
   let first = fp"{base(home)}/first-output"
@@ -259,6 +295,7 @@ proc rebuild(home: Path, request: Request) [fs, process, time, error] -> Result[
     guard summary.len() == 1 and " 0 passed" not in summary[0] else { fail f"the successor's xsht ran no {name} test" }
   }
 
+  run_dev_driver(home)
   let sums = fp"{outputs(home)}/current/SHA256SUMS".read_text()?
   guard sums == fp"{first}/current/SHA256SUMS".read_text()? else { fail "the bundle differs when it is built again" }
   first.remove()
@@ -276,6 +313,7 @@ proc run_stage(stage: Str, home: Path, request: Path) [fs, process, time, error]
   let value = json.read(request)?.require(Request)?
   fp"{base(home)}/tmp".mkdir(parents: true)
   match stage {
+    "seed" => seed(home, value)
     "build" => build(home, value)
     "health" => health(home)
     "rebuild" => rebuild(home, value)

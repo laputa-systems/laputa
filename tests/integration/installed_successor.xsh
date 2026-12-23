@@ -20,7 +20,8 @@ use vmlib.vm
 
 const PROFILE = "qemu-developer"
 const FAILURES = ["LAPUTA_STATE_RESCUE", "LAPUTA_STATE_PROOF_FAILED", "LAPUTA_GENERATION_PROOF_FAILED", "LAPUTA_GENERATION_ERROR", "Kernel panic", "Uncaught panic"]
-const STAGE_FAILURES = ["LAPUTA_SUCCESSOR_FAILED", "LAPUTA_DEVELOPER_FAILED"]
+# The guest prints this after it has synced the disk.
+const STAGE_FAILED = "LAPUTA_DEVELOPER_FAILED"
 const FELL_BACK = "LAPUTA_GENERATION_FELL_BACK "
 
 # How a boot of the drill has to end.
@@ -34,6 +35,7 @@ type Request = {laputa_url: Str, laputa: Str, xsh_url: Str, xsh: Str, inputs: St
 type Drill = {plan: installed_boot.InstalledBootPlan, inputs: Path, user: Str, token: Str}
 
 const BOOTS: List[Boot] = [
+  {label: "seed", stages: ["seed"], operations: [], ending: Completes},
   {label: "build", stages: ["build"], operations: ["activate"], ending: Completes},
   {label: "successor", stages: ["health"], operations: ["confirm"], ending: Completes},
   {label: "rebuild", stages: ["health", "rebuild"], operations: ["rollback"], ending: Completes},
@@ -93,12 +95,12 @@ proc run_boot(drill: Drill, disk: Path, boot: Boot) [fs, process, net, time, err
     FallsBack => installed_boot.await_marker(running, FELL_BACK, FAILURES)?
     FailsHealth => {
       let _ = installed_boot.await_marker(running, f"LAPUTA_STATE_PROOF_FOUND {drill.token}", FAILURES)?
-      installed_boot.await_marker(running, "LAPUTA_DEVELOPER_FAILED successor stage health failed", [@FAILURES, "LAPUTA_SUCCESSOR_OK"])?
+      installed_boot.await_marker(running, f"{STAGE_FAILED} successor stage health failed", [@FAILURES, "LAPUTA_SUCCESSOR_OK"])?
     }
     Completes => {
       let kept = if state == "WRITE" { "WRITTEN" } else { "FOUND" }
-      let _ = installed_boot.await_marker(running, f"LAPUTA_STATE_PROOF_{kept} {drill.token}", [@FAILURES, @STAGE_FAILURES])?
-      installed_boot.await_marker(running, "LAPUTA_SUCCESSOR_OK", [@FAILURES, @STAGE_FAILURES])?
+      let _ = installed_boot.await_marker(running, f"LAPUTA_STATE_PROOF_{kept} {drill.token}", [@FAILURES, STAGE_FAILED])?
+      installed_boot.await_marker(running, "LAPUTA_SUCCESSOR_OK", [@FAILURES, STAGE_FAILED])?
     }
   }
   if vm.wait_exit(running.guest, running.deadline) is Err(_) {
@@ -121,6 +123,7 @@ proc require_sequence(ran: Map[Str]) {
   let broken = ran["broken-first"]
   guard successor != original and broken != original and broken != successor else { fail "a successor did not run as another generation" }
   let expected: Map[Str] = {
+    seed: original,
     build: original,
     successor,
     rebuild: successor,
@@ -144,7 +147,7 @@ cli main(
   cpus = 4,
   jobs = 1,
   minutes = 240,
-  from = "build",
+  from = "seed",
   keep = false,
 ) [fs, process, net, env, time, error] {
   let root = repository_root()?
