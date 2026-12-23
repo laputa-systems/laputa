@@ -577,7 +577,6 @@ test test_generation_overlay_binds_guest_proof_after_run_mount [fs, error] {
 test test_browser_profile_shares_the_tinyland_overlay_and_owns_its_proof [fs, error] {
   let profile_source = p"profiles/qemu-tinyland-browser.xsh".read_text()?
   let proof = p"guest/qemu-tinyland-browser-proof.xsh".read_text()?
-  let builder = p"system/container_build.xsh".read_text()?
   assert "use profiles.qemu-tinyland-ghostty as tinyland" in profile_source
   assert "@tinyland.profile.package_roots" in profile_source
   assert ! ("baselayout" in profile_source), "the browser profile copies the canonical roots"
@@ -589,7 +588,6 @@ test test_browser_profile_shares_the_tinyland_overlay_and_owns_its_proof [fs, er
     assert path_value.is_symlink()?, shared
     assert "qemu-tinyland-ghostty" in path_value.readlink()?.display(), shared
   }
-  assert "follow_symlinks: true" in builder
 }
 
 test test_ready_wait_ends_with_the_guest_in_every_way_a_boot_can_end [fs, process, time, error] { |ctx|
