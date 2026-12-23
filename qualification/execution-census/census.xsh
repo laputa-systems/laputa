@@ -4,6 +4,7 @@
 ##! --previous prints what changed since an earlier report.json. --probe runs a program no package owns before the system starts, so the census must fail and name it.
 use pm.cli as pm_cli
 use system.build
+use system.build_store
 use system.execution_census as census
 use system.profile
 use system.qemu
@@ -12,6 +13,8 @@ use vmlib.vm
 
 const DATA = "LAPUTA_CENSUS_DATA "
 const END = "LAPUTA_CENSUS_END "
+
+type UsbStep = {name: Str, command: Str, arguments: Record}
 
 let tracing = [
   f"init={census.AGENT}",
@@ -38,6 +41,45 @@ proc record_of(console: Str, work: Path) -> Result[census.Observed, Error] {
   packed.write(data)
   compression.transform(source: packed, destination: plain, format: "gzip", decode: true, overwrite: true)
   json.read(plain)?.require()?
+}
+
+type Boot = {guest: vm.Guest, failures: List[Str], started: Int, deadline: Int}
+
+proc await_marker(boot: Boot, marker: Str, label: Str) {
+  match vm.watch(boot.guest, marker, boot.failures, boot.started, boot.deadline) {
+    Ok(ready) => print f"{label}: {ready.elapsed_ms} ms after power-on"
+    Err(problem) => fail f"no {marker}: {problem.message}; inspect {boot.guest.console_log}"
+  }
+}
+
+# Boots the image and plugs a virtual USB sound card in and out when the guest asks for it. The disk is a snapshot, so the image stays as it is.
+proc record_boot(config: vm.QemuConfig, counted: types.SystemProfile, outputs: build.ProfileOutputs, words: List[Str], minutes: Int) {
+  let argv = qemu.append_kernel_words(
+    [
+      @qemu.qemu_command_argv(config, counted, outputs, types.Test),
+      "-audiodev", "none,id=usb0",
+      "-device", "qemu-xhci,id=xhci",
+    ],
+    ["LAPUTA_GENERATION_ID=current", "LAPUTA_BOOT_SERIAL=1", @words].join(" "),
+  )
+  outputs.qmp_socket.remove()
+  let guest = vm.start(config.qemu, argv, outputs.console_log, outputs.qemu_log)?
+  defer vm.stop(guest)
+  let started = time.monotonic()?
+  let boot = {guest, failures: qemu.profile_failure_markers(counted), started, deadline: started + minutes * 60000000000}
+  let steps: List[UsbStep] = [
+    {name: "usb-insert", command: "device_add", arguments: {driver: "usb-audio", id: "headset", bus: "xhci.0", audiodev: "usb0"}},
+    {name: "usb-remove", command: "device_del", arguments: {id: "headset"}},
+  ]
+  await_marker(boot, "as init process", "the kernel started the first program")
+  for scenario in ["idle", "browser", "browser-close"] {
+    await_marker(boot, f"LAPUTA_CENSUS_SCENARIO {scenario}", scenario)
+  }
+  for step in steps {
+    await_marker(boot, f"LAPUTA_CENSUS_SCENARIO {step.name}", step.name)
+    vm.qmp_run(outputs.qmp_socket, [.QmpExecute(step.command, json.encode(step.arguments)?, vm.QmpMutation)], 20000)
+  }
+  await_marker(boot, counted.proof.ready_marker, "end")
 }
 
 # The packages whose native components are listed for the native-code census.
@@ -77,7 +119,13 @@ cli main(minutes = 8, probe = false, previous = "") [fs, process, net, env, time
   work.mkdir()
   let outputs = {...build.outputs(work), disk: image.disk, kernel: traced_kernel(root, config.target.arch, work)?}
   let words = if probe { [@tracing, "LAPUTA_CENSUS_PROBE=1"] } else { tracing }
-  let _ = qemu.run_until_ready(config, counted, outputs, minutes * 60, extra_words: words)?
+  let lease = build_store.lease_path(image.disk)?
+  defer {
+    if let held = lease {
+      let _ = build_store.release_build(held)
+    }
+  }
+  record_boot(config, counted, outputs, words, minutes)
   let generation = image.disk.resolve()?.parent.name
   let report = census.report_of(record_of(outputs.console_log.read_text()?, work)?, generation, described_packages(root)?)?
   json.write(fp"{work}/report.json", report)
