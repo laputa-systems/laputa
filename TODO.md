@@ -311,15 +311,14 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-157 · P3 · Tinyland spends half its CPU time mapping the framebuffer again for every frame
+### LAP-157 · P3 · What Tinyland's remaining millisecond of CPU per frame goes to is unmeasured
 
 - **Area:** Desktop
-- **Where:** `packages/upstream_pins.xsh` (Tinyland revision); Tinyland `tinyland/src/output.rs` (`queue_present`), `tinyland/src/shm.rs` (`read_rows`), `tinyland/src/server.rs` (`blit_clipped`); `tests/integration/workstation_presentation.xsh`
-- **Problem:** Ranked from the Workstation presentation measurement of 2026-12-23. 1: the pinned Tinyland maps and unmaps the scanout buffer for each frame, which costs about 2,000 page faults and half its CPU time: 1.9 to 3.3 ms per frame, against 0.8 to 1.9 ms with the mapping kept. 2: the rest is composing and copying on the CPU. A commit with full damage is read into a newly allocated buffer; how the remaining millisecond divides is unmeasured. 3: input-to-frame latency is mostly the wait for the next flip, plus the client's own drawing for typing and scrolling, so neither cost dominates it.
-- **Recommendation:** Move the pin to a Tinyland revision that keeps the scanout buffers mapped, then run the measurement again beside this one. Profile the remaining millisecond before changing the composition.
+- **Where:** Tinyland `tinyland/src/shm.rs` (`read_rows`), `tinyland/src/server.rs` (`blit_clipped`), `tinyland/src/output.rs` (`queue_present`); `tests/integration/workstation_presentation.xsh`
+- **Problem:** With the scanout buffers kept mapped, Tinyland spends 1.0 to 1.5 ms of CPU per 1280x800 frame in the Workstation guest. That is reading client buffers, composing and copying to the scanout, all on the CPU; the split is unmeasured. A commit with full damage is read into a newly allocated buffer. Input-to-frame latency is mostly the wait for the next flip and the client's drawing, so this cost does not dominate it.
+- **Recommendation:** Profile one scenario of the measurement in the guest before changing the composition, and reuse the read buffer first if allocation shows up.
 - **Fix with:** make-it-fast
 - **Effort:** S
-- **Blocked by:** laputa-systems/tinyland#48
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 

@@ -218,28 +218,31 @@ still desktop, then a steady stream for five seconds:
 - **CPU** is the scheduler's time for Tinyland's threads and for the desktop user's
   other processes, as a share of one core.
 
-Results on 2026-12-23, x86_64 KVM, 1280x800, on a shared host. Each cell gives the
-lowest and highest of four runs, from two invocations of the command:
+Results on 2026-12-23, x86_64 KVM, 1280x800, two runs on a shared host with the
+Tinyland revision `6ce3e7be`. The last column is the lowest and highest of four runs
+with the revision before it, `9a102852`:
 
-| Scenario | Input to frame, median ms | p95 ms | Frame, median ms | Frames in 5 s | Missed | Compositor CPU | per frame, ms |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Typing in the terminal, a key every 32 ms | 13.1 to 16.1 | 20.0 to 116.4 | 13 to 14 | 158 to 306 | 0 to 50 | 7.0% to 13.6% | 2.05 to 2.38 |
-| Scrolling the browser | 14.0 to 17.4 | 22.0 to 36.0 | 13 | 305 to 341 | 33 to 69 | 12.3% to 16.9% | 1.83 to 2.73 |
-| Moving a window | 7.9 to 9.0 | 13.6 to 15.2 | 13 | 375 | 0 | 14.2% to 17.4% | 1.90 to 2.32 |
-| Resizing a window | 7.2 to 8.2 | 13.6 to 14.3 | 13 | 369 to 375 | 0 to 6 | 16.9% to 22.8% | 2.25 to 3.04 |
-| Switching workspaces, every 100 ms | 8.0 to 8.5 | 14.3 to 14.8 | 13 to 14 | 222 to 234 | 0 | 10.4% to 11.4% | 2.23 to 2.56 |
+| Scenario | Input to frame, median ms | p95 ms | Frame, median ms | Frames in 5 s | Missed | Compositor CPU | per frame, ms | per frame before, ms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Typing in the terminal, a key every 32 ms | 13.8, 12.9 | 20.4, 85.2 | 13, 13 | 307, 263 | 0, 24 | 6.1%, 5.5% | 1.00, 1.05 | 2.05 to 2.38 |
+| Scrolling the browser | 15.4, 13.6 | 23.4, 31.1 | 14, 14 | 279, 281 | 95, 92 | 5.8%, 5.9% | 1.04, 1.05 | 1.83 to 2.73 |
+| Moving a window | 7.1, 6.8 | 13.0, 12.9 | 13, 13 | 375, 375 | 0, 0 | 7.3%, 8.1% | 0.97, 1.08 | 1.90 to 2.32 |
+| Resizing a window | 6.5, 6.7 | 12.8, 12.6 | 13, 13 | 375, 373 | 0, 2 | 11.5%, 11.3% | 1.53, 1.51 | 2.25 to 3.04 |
+| Switching workspaces, every 100 ms | 7.3, 7.5 | 13.0, 13.1 | 13, 13 | 233, 230 | 0, 0 | 6.6%, 6.3% | 1.42, 1.36 | 2.23 to 2.56 |
 
-So runs agree within 1.1 ms on the median latency of what the compositor does alone,
-within 3.4 ms where a client draws, within 1 ms on the median frame time, and within
-0.9 ms on the compositor's CPU time per frame. Its CPU share follows the number of
-frames, so compare the time per frame. The tails do not repeat: in two of the four runs
-typing had a p95 above 110 ms, and in one of them the terminal drew half as many
-frames in the steady stream. The cause was not looked into.
+These two runs agree within 1.8 ms on the median latency, on the median frame time, and
+within 0.11 ms on the compositor's CPU time per frame. The four earlier runs spread
+further: up to 3.4 ms and 0.9 ms. The CPU share follows the number of frames, so compare
+the time per frame. The tails do not repeat: in three of the six runs typing had a p95
+above 80 ms. The browser missed 33 to 69 frames in the earlier runs and more here. Neither
+was looked into.
 
-Moving a window needs no client, and its 8 ms is little more than half a refresh, the average wait for
-the next flip. Typing and scrolling add the client's own drawing. The compositor's largest
-cost was mapping the framebuffer again for every frame, which
-[LAP-157](../TODO.md#lap-157--p3--tinyland-spends-half-its-cpu-time-mapping-the-framebuffer-again-for-every-frame) tracks.
+The earlier revision mapped the scanout buffer again for every frame, which cost about
+2,000 page faults each time. What the rest goes to is
+[LAP-157](../TODO.md#lap-157--p3--what-tinylands-remaining-millisecond-of-cpu-per-frame-goes-to-is-unmeasured).
+
+Moving a window needs no client, and its 7 ms is about half a refresh, the average wait
+for the next flip. Typing and scrolling add the client's own drawing.
 
 **A VM on this host says nothing about a real display.** virtio-gpu has no scanout: it
 ends a page flip on a 75 Hz timer, not when light changes. The numbers leave out the
