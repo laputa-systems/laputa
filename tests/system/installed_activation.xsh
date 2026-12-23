@@ -1,5 +1,6 @@
 ##! The loader bundle an installed disk boots, and what early boot decides from the activation record.
 use system.activation
+use system.container_build
 use system.installed_activation
 use system.installed_loader
 use tests.system.fixtures.efi_stub
@@ -188,4 +189,19 @@ test test_the_retained_fallback_is_staged_and_confirmed_like_any_candidate [fs, 
   let returned = activation.activation_status(state)?
   assert returned.current == generation("a")
   assert returned.fallback == generation("b")
+}
+
+test test_lifecycle_programs_resolve_every_import_from_their_own_library [fs, process, env, error] { |ctx|
+  let overlay = test.temp_dir(ctx, name: "lifecycle-library")?
+  container_build.container_install_lifecycle_programs(p".", overlay)
+  # The nearest xsht-config.ini adds module roots, so without this one the checkout would supply a missing import.
+  fp"{overlay}/xsht-config.ini".write("")
+  let library = fp"{overlay}/usr/lib/laputa-lifecycle"
+  let xsh = ctx.xsh_bin
+
+  cd (library) {
+    let result = run.capture --text env f"XSH_MODULE_PATH={library}" $xsh laputa-generation.xsh
+    assert result.status.exited_with(2), result.stderr
+    assert "usage: laputa-generation COMMAND" in result.stderr, result.stderr
+  }
 }

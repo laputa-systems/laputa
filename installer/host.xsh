@@ -101,3 +101,25 @@ export proc installer_run_argv(target: Path, argv: List[Str], cwd: Path, envs: R
 
   fail f"{argv[0]} was signaled"
 }
+
+## Install the target installer's programs and their imports under
+## `/usr/lib/laputa-installer`, the only module path the installer medium has.
+export proc install_installer_programs(root: Path, rootfs: Path) [fs, error] {
+  let library = fp"{rootfs}/usr/lib/laputa-installer"
+
+  for name in ["setup-laputa.xsh", "disk_layout.xsh", "disk_selection.xsh", "phase.xsh", "payload.xsh", "state_seed.xsh", "verify-medium.xsh"] {
+    fs.install(fp"{root}/installer/{name}", fp"{library}/{name}", 0o644, parents: true, overwrite: true)
+  }
+
+  fs.install(
+    fp"{root}/installer/rootfs_size.xsh",
+    fp"{library}/installer/rootfs_size.xsh",
+    0o644,
+    parents: true,
+    overwrite: true,
+  )
+
+  for name in ["activation.xsh", "boot_next.xsh", "efi.xsh", "first_boot.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "rescue.xsh"] {
+    fs.install(fp"{root}/system/{name}", fp"{library}/system/{name}", 0o644, parents: true, overwrite: true)
+  }
+}
