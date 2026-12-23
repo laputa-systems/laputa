@@ -307,6 +307,20 @@ test test_a_failed_release_keeps_the_record_and_a_retry_completes [fs, process, 
   assert transitions(r)?.len() == 4
 }
 
+test test_a_failed_xinit_leaves_no_error_file [fs, process, time, io, error] { |ctx|
+  let r = rig(ctx, "quiesce-errors", {logger: "up"})?
+  let record = plan(r, ["logger"])?
+  let unreadable = fp"{r.root}/unreadable.xsh"
+  unreadable.write(r"""io.write_stderr_bytes(b"\xff")
+exit 1
+""")
+
+  for xinit in [[f"{r.root}/missing-xinit"], [r.env.xinit[0], f"{unreadable}"]] {
+    assert quiesce.quiesce_stop_service({...r.env, xinit: xinit}, record, "logger") is Err(_)
+    assert [entry.path for entry in fs.walk(r.env.scratch)?] == [r.env.scratch]
+  }
+}
+
 test test_transient_start_failures_are_retried_within_one_release [fs, process, time, io, error] { |ctx|
   test.timeout(ctx, 60s)
   let r = rig(ctx, "quiesce-release-transient", {logger: "up"})?
