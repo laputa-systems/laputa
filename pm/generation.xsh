@@ -7,7 +7,7 @@ use store as artifact_store
 use types
 use util
 
-type OverlayConfigDto = {format: Str, profile: Str, replacements: List[Str]}
+type OverlayConfigDto = {format: Str, profile: Str, replacements: List[Str], state_format: Str?}
 
 type GenerationArtifactDto = {package_name: Str, package_id: Str, artifact_key: Str}
 
@@ -19,6 +19,7 @@ export type GenerationPlanDto = {
   profile: Str,
   overlay_sha256: Str,
   replacements: List[Str],
+  state_format: Str?,
   runtime_roots: List[Str],
   artifacts: List[GenerationArtifactDto],
   generation_sha256: Str,
@@ -31,6 +32,7 @@ type GenerationReceiptDto = {
   profile: Str,
   overlay_sha256: Str,
   replacements: List[Str],
+  state_format: Str?,
   target: Str,
   runtime_roots: List[Str],
   artifacts: List[GenerationArtifactDto],
@@ -115,6 +117,9 @@ proc generation_validate_symlink_target(path_value: Str, target: Str) [error] {
 proc generation_validate_profile(value: types.GenerationProfile) {
   generation_require_profile_name(value.name)
   generation_require_sha256(value.overlay_sha256, "generation overlay_sha256")
+  guard value.state_format != "" else {
+    return Err(types.PmError.PackageContract("generation state format must not be empty"))
+  }
   let replacements = generation_sorted_unique(value.replacements)
 
   if replacements != value.replacements {
@@ -146,6 +151,10 @@ proc generation_digest(value: types.GenerationPlan) [error] -> Result[Str] {
 
   for replacement in value.profile.replacements {
     lines += [f"replacement\t{pm_digest.digest_canonical_field(replacement)}"]
+  }
+
+  if let state_format = value.profile.state_format {
+    lines += [f"state-format\t{pm_digest.digest_canonical_field(state_format)}"]
   }
 
   for artifact in value.artifacts {
@@ -255,7 +264,7 @@ export proc plan(
   plan_profile(
     value,
     runtime_roots,
-    {name: "default", overlay_sha256, replacements: []},
+    {name: "default", overlay_sha256, replacements: [], state_format: null},
   )
 }
 
@@ -295,6 +304,7 @@ pure generation_plan_dto(value: types.GenerationPlan) -> GenerationPlanDto {
     profile: value.profile.name,
     overlay_sha256: value.profile.overlay_sha256,
     replacements: value.profile.replacements,
+    state_format: value.profile.state_format,
     runtime_roots: value.runtime_roots,
     artifacts: [generation_artifact_dto(artifact) for artifact in value.artifacts],
     generation_sha256: value.generation_sha256,
@@ -306,7 +316,7 @@ proc generation_plan_from_dto(value: GenerationPlanDto) -> Result[types.Generati
     format: value.format,
     target: types.parse_target(value.target)?,
     build_plan_sha256: value.build_plan_sha256,
-    profile: {name: value.profile, overlay_sha256: value.overlay_sha256, replacements: value.replacements},
+    profile: {name: value.profile, overlay_sha256: value.overlay_sha256, replacements: value.replacements, state_format: value.state_format},
     runtime_roots: value.runtime_roots,
     artifacts: [generation_artifact_from_dto(artifact) for artifact in value.artifacts],
     generation_sha256: value.generation_sha256,
@@ -328,15 +338,8 @@ export proc read_generation_plan(path_value: Path) [fs, error] -> Result[types.G
   value
 }
 
-## Decodes profile-owned overlay metadata. An overlay without `overlay.json` is the strict default profile with no replacements.
-export proc overlay_profile(overlay_root: Path) [fs, error] -> Result[types.GenerationProfile, Error] {
-  let config = generation_overlay_config_path(overlay_root)
-
-  if ! config.exists() {
-    return {name: "default", overlay_sha256: overlay_digest(overlay_root)?, replacements: []}
-  }
-
-  if ! config.is_file() {
+proc generation_overlay_config(config: Path) -> Result[OverlayConfigDto] {
+  guard config.is_file() else {
     return Err(types.PmError.PackageContract("generation overlay.json must be a file"))
   }
 
@@ -346,7 +349,25 @@ export proc overlay_profile(overlay_root: Path) [fs, error] -> Result[types.Gene
     return Err(types.PmError.PackageContract(f"unsupported generation overlay format {dto.format}"))
   }
 
-  let profile = {name: dto.profile, overlay_sha256: overlay_digest(overlay_root)?, replacements: dto.replacements}
+  dto
+}
+
+## Declares in the metadata of the overlay, and so in the receipt of its generation, the shared state format the generation expects.
+export proc overlay_declare_state_format(overlay_root: Path, state_format: Str) [fs, error] -> Result[Unit, Error] {
+  let config = generation_overlay_config_path(overlay_root)
+  json.write(config, {...generation_overlay_config(config)?, state_format})
+}
+
+## Decodes profile-owned overlay metadata. An overlay without `overlay.json` is the strict default profile with no replacements.
+export proc overlay_profile(overlay_root: Path) [fs, error] -> Result[types.GenerationProfile, Error] {
+  let config = generation_overlay_config_path(overlay_root)
+
+  if ! config.exists() {
+    return {name: "default", overlay_sha256: overlay_digest(overlay_root)?, replacements: [], state_format: null}
+  }
+
+  let dto = generation_overlay_config(config)?
+  let profile = {name: dto.profile, overlay_sha256: overlay_digest(overlay_root)?, replacements: dto.replacements, state_format: dto.state_format}
   generation_validate_profile(profile)
   profile
 }
@@ -585,6 +606,7 @@ pure generation_receipt_dto(value: types.GenerationReceipt) -> GenerationReceipt
     profile: value.profile.name,
     overlay_sha256: value.profile.overlay_sha256,
     replacements: value.profile.replacements,
+    state_format: value.profile.state_format,
     target: types.target_text(value.target),
     runtime_roots: value.runtime_roots,
     artifacts: [generation_artifact_dto(artifact) for artifact in value.artifacts],
@@ -601,7 +623,7 @@ proc generation_receipt_from_dto(value: GenerationReceiptDto) -> Result[types.Ge
     format: value.format,
     generation_sha256: value.generation_sha256,
     build_plan_sha256: value.build_plan_sha256,
-    profile: {name: value.profile, overlay_sha256: value.overlay_sha256, replacements: value.replacements},
+    profile: {name: value.profile, overlay_sha256: value.overlay_sha256, replacements: value.replacements, state_format: value.state_format},
     target: types.parse_target(value.target)?,
     runtime_roots: value.runtime_roots,
     artifacts: [generation_artifact_from_dto(artifact) for artifact in value.artifacts],

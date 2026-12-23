@@ -22,6 +22,7 @@ type GenerationAdapterPlanDto = {
   profile: Str,
   overlay_sha256: Str,
   replacements: List[Str],
+  state_format: Str?,
   runtime_roots: List[Str],
   artifacts: List[GenerationAdapterArtifactDto],
   generation_sha256: Str,
@@ -48,6 +49,7 @@ pure generation_adapter_plan_dto(value: types.GenerationPlan) -> GenerationAdapt
     profile: value.profile.name,
     overlay_sha256: value.profile.overlay_sha256,
     replacements: value.profile.replacements,
+    state_format: value.profile.state_format,
     runtime_roots: value.runtime_roots,
     artifacts: [
       {
