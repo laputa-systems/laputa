@@ -241,6 +241,7 @@ proc quiesce_xinit(qe: QuiesceEnv, args: List[Str]) -> Result[Str, Error] {
   qe.scratch.mkdir()
   let errors = fp"{qe.scratch}/quiesce-xinit.err"
   errors.remove()
+  defer errors.remove()
   let status = process.run(process.command_argv(
     qe.xinit[0],
     qe.xinit + args,
@@ -250,7 +251,6 @@ proc quiesce_xinit(qe: QuiesceEnv, args: List[Str]) -> Result[Str, Error] {
     stderr: errors,
   ))?
   let text = if errors.exists() { errors.read_text()?.trim() } else { "" }
-  errors.remove()
   guard status.ok else {
     return Err(error.failure(f"xinit {args.join(" ")} failed: {text}"))
   }

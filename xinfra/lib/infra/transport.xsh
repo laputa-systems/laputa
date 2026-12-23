@@ -100,7 +100,7 @@ pure ssh_target(host: model.Host) -> Result[Record, TransportError] {
 }
 
 ## Open the authenticated session for a host. A local host needs none.
-export proc connect(host: model.Host) [error] -> Result[Connection, TransportError] {
+export proc connect(host: model.Host) [fs, net, error] -> Result[Connection, TransportError] {
   match host.transport {
     model.Local => Ok(local_connection(host))
     model.Ssh => {
@@ -116,7 +116,7 @@ export proc connect(host: model.Host) [error] -> Result[Connection, TransportErr
 ## Open every host, at most `jobs` at a time, and answer one result per host in
 ## order. The sessions belong to the calling scope. A host that stalls or fails
 ## fails only itself.
-export proc connect_all(hosts: List[model.Host], jobs: Int) [error] -> List[Result[Connection, TransportError]] {
+export proc connect_all(hosts: List[model.Host], jobs: Int) [fs, net, error] -> List[Result[Connection, TransportError]] {
   var refusals: Map[Str, TransportError] = {}
   let targets: List[Record] = collect {
     for host in hosts {
@@ -176,7 +176,7 @@ export proc usable(connection: Connection) [error] -> Bool {
 }
 
 ## Close a session early. Closing a local connection does nothing.
-export proc disconnect(connection: Connection) [error] -> Result[Unit, Error] {
+export proc disconnect(connection: Connection) [net, error] -> Result[Unit, Error] {
   guard let session = connection.session else {
     return
   }
@@ -273,7 +273,7 @@ proc exec_local(command: Str, dialect: model.Dialect, stdin: Bytes?, stdin_path:
   }
 }
 
-proc exec_ssh(session: Session, command: Str, stdin: Bytes?, stdin_path: Path?, timeout_ms: Int) [error] -> Result[Execution, TransportError] {
+proc exec_ssh(session: Session, command: Str, stdin: Bytes?, stdin_path: Path?, timeout_ms: Int) [fs, net, error] -> Result[Execution, TransportError] {
   let outcome = if stdin_path != null {
     ssh.exec(session, command, {timeout_ms: timeout_ms, stdin_path: stdin_path})
   } else if stdin != null {
@@ -304,7 +304,7 @@ proc exec_rendered(
   stdin: Bytes?,
   stdin_path: Path?,
   timeout_ms: Int?,
-) [fs, process, error] -> Result[Execution, TransportError] {
+) [fs, process, net, error] -> Result[Execution, TransportError] {
   let command = render(connection, script, args, privileged)?
   let limit = timeout_ms ?? connection.timeout_ms
   match connection.kind {
@@ -332,7 +332,7 @@ export proc exec(
   stdin: Bytes? = null,
   stdin_path: Path? = null,
   timeout_ms: Int? = null,
-) [fs, process, error] -> Result[Execution, TransportError] {
+) [fs, process, net, error] -> Result[Execution, TransportError] {
   let script = scripts.source(connection.dialect, operation) ?? { |error|
     return Err(.Refused(error.message), cause: error)
   }
@@ -350,7 +350,7 @@ export proc exec_script(
   stdin: Bytes? = null,
   stdin_path: Path? = null,
   timeout_ms: Int? = null,
-) [fs, process, error] -> Result[Execution, TransportError] {
+) [fs, process, net, error] -> Result[Execution, TransportError] {
   guard connection.dialect == .Posix else {
     fail .Refused("a raw POSIX script cannot run on an xsh target")
   }

@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 165
+Next: 166
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -302,21 +302,12 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-162 · P2 · doas gives every program of an installed Workstation's user root without a password
-
-- **Area:** Workstation · privilege
-- **Where:** `packages/baselayout/files/rootfs/etc/doas.conf` (`permit nopass :wheel`); `installer/state_seed.xsh`; `profiles/qemu-workstation/usr/share/tinyland/desktop.conf`
-- **Problem:** The desktop user is in `wheel`, so any program it runs is one `doas` away from root. The installer now sets a password and the desktop starts locked, but the lock keeps out only a person at the keyboard. These depend on `nopass` today: the desktop's `unlock-check`, which runs `doas check-password.xsh` without a terminal, so asking there would make every lock final; `doas passwd laputa` on an account without a password, which has nothing to answer with; `guest/doas-qualification.xsh`; and usr's `agent-admit` and xsh-infra, which run `doas -n`.
-- **Recommendation:** Where the installer sets a password, seed a `doas.conf` with `permit :wheel` and one `permit nopass` rule for exactly `/usr/lib/laputa/check-password.xsh` without arguments. Keep `nopass` on the live image and on unattended installs. First check that the rule can't be widened through `PATH`, the environment or arguments, and whether doas-rs should remember an answer for a while. `/etc/doas.conf` stays on an installed system, so an existing one needs the change by hand.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-164 · P2 · The shipped Workstation image runs qualification hooks at every boot
 
 - **Area:** Workstation · qualification
-- **Where:** `system/container_build.xsh` (`container_install_state_lifecycle`, `container_prepare_overlay`); `guest/installed-state-proof.xsh`; `guest/installed-generation-proof.xsh`; `system/guest_boot_probe.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-proof-launch.xsh`
-- **Problem:** The [execution census](docs/EXECUTION-CENSUS.md) shows four programs in every boot that serve only proofs. The image that is tested must not need them.
-- **Recommendation:** First move `01-installed-state-proof` and `02-installed-generation-proof` to the test's own state disk: `rc.boot` runs `/etc/rc.d/*.boot`, and `/etc` is on the state partition. `tests/integration/backup_recovery.xsh` supplies its agent this way. The boot probe and `tinyland-proof-launch` wait: guests booted directly from the image have no state disk.
+- **Where:** `system/container_build.xsh` (`container_prepare_overlay`); `system/guest_boot_probe.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-proof-launch.xsh`
+- **Problem:** The [execution census](docs/EXECUTION-CENSUS.md) shows two programs in every boot that serve only proofs, and the proof programs they start are in the image too. The image that is tested must not need them. The hooks for installed disks have moved to the [state partition of the proof's disk](docs/INSTALLER.md#install-flow).
+- **Recommendation:** Guests booted directly from the image have no state disk, so these two need another way in. An initramfs that mounts the root and puts the hook over `/etc/rc.d` is one; ask the owner before starting it. The probe also writes the boot timing that the Ghostty, browser and maintained guest proofs read.
 - **Fix with:** none
 - **Effort:** M
 
@@ -335,6 +326,24 @@ and its remaining limits.
 - **Where:** `installer/phase.xsh` (`phase_write_text`, `phase_parse`), `system/installer_proof.xsh` (`installer_phase_reports`)
 - **Problem:** The installer writes its `LAPUTA_INSTALL_PHASE` lines to the serial console the kernel also prints on. On 2026-12-23 `clocksource: Marking clocksource tsc unstable` followed a report's JSON before its newline, and `installer-qemu-test` failed after a complete install. The parser now ignores text after the object. A message inside the object still loses the report and fails the run; that has not been seen, and a rerun would pass.
 - **Recommendation:** Send the reports through `/dev/kmsg`, which the kernel prints as whole lines, or give them a virtio console of their own. Check the console loglevel and the `printk.devkmsg` rate limit first, and prove it with `make installer-qemu-test`.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-165 · P3 · xsh-infra can't administer a Workstation installed with a password
+
+- **Area:** Workstation · privilege
+- **Where:** `installer/desktop_account.xsh` (`DOAS_POLICY`); xsh-infra's Laputa commands and its `doctor`, which run `doas -n`
+- **Problem:** `doas` asks for the desktop user's password there, so `doas -n` ends with status 1 and `doas: Authentication failed`. xsh-infra would report that as a failed `privilege` check and change nothing. No one meets this today, because the Workstation has no SSH server. usr's `agent-admit` is not affected: without its cgroup tree it runs the command directly.
+- **Recommendation:** When a Workstation gets remote administration, give it an operator account with its own rule, as the maintained profile does with `xinit-admin`, instead of a free rule for `laputa`.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-166 · P3 · The Workstation's clock shows UTC because nothing sets a time zone
+
+- **Area:** Workstation · session
+- **Where:** `profiles/qemu-workstation.xsh`; `packages/tzdata`; `installer/`; `launcher/src/bar/status.rs` in laputa-systems/tinyland
+- **Problem:** The image has neither `tzdata` nor `/etc/localtime`, and no setting names a zone. So the status bar shows "UTC" beside the time, and programs in the session take local time for UTC.
+- **Recommendation:** Add `tzdata` to the profile, let the installer ask for a zone and link `/etc/localtime` to it on the state side, and have the bar read that file. Decide what [timers](docs/TIMERS.md) do with it: their schedules are in UTC today.
 - **Fix with:** none
 - **Effort:** S
 

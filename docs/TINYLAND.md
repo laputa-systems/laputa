@@ -257,6 +257,13 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   two entries, Terminal and Browser. The binding names the directory, the font and the
   terminal for entries that need one, so a changed binding in `/etc/tinyland/desktop.conf`
   can name others.
+- **The [status bar](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#bar)**
+  is `tinyland-bar`, which Tinyland starts with the session. It shows the workspaces, the
+  focused window's title, the volume of the first sound card, the network, a battery if
+  there is one, and the time in UTC (LAP-166). The `bar` line in the generation's
+  `desktop.conf` names its place, its font and the card. A line in
+  `/etc/tinyland/desktop.conf` can replace the bar but not remove it. If the bar dies, its
+  rows go back to the windows and it stays away until the next session.
 - **The installer asks for the password,** and the installed session
   [starts locked](INSTALLER.md#install-flow): autologin stays, so the user types it once.
   The live image and an unattended install have none. There, locking fails and says to set
@@ -270,8 +277,24 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   by default, and a playing video doesn't hold it off.
 - **A compositor that dies while locked comes back locked.** A reboot starts as
   `lock-at-start` says.
-- **The lock keeps out a person at the keyboard,** not the user's own programs, which can
-  become root without a password (LAP-162).
+- **With a password from the installer, `doas` asks for it.** The installer writes
+  `/etc/doas.conf` with `permit :wheel` and one free rule, for `check-password.xsh` without
+  arguments, which the lock runs without a terminal. So the user's own programs can test a
+  password, without a limit on tries, but can't become root without one. A program that
+  shows a false prompt can still learn it.
+- **What runs `doas -n`, or has no terminal, gets no root there:** it ends with status 1
+  and `doas: Authentication failed` or `tty required`. `doas` doesn't remember an answer.
+- **The live image and an unattended install keep `permit nopass :wheel`,** so
+  `doas passwd laputa` can set a first password. That leaves `/etc/doas.conf` as it is, and
+  so does a new generation. To ask there too, replace `permit nopass :wheel` by hand with:
+
+  ```
+  permit :wheel
+  permit nopass :wheel as root cmd /usr/lib/laputa/check-password.xsh args
+  ```
+
+  The last matching rule wins, so keep them in this order. Without the second one, no
+  password ends the lock.
 - **Ctrl+Alt+Fn does nothing here.** The profile's seatd binds no virtual terminal.
 - **Text copied from a window survives that window,** up to 16 MiB. There is no primary
   selection, because Ghostty doesn't use it on Wayland.
@@ -291,6 +314,12 @@ $XSH_HOST tests/integration/workstation_session.xsh
 - The launcher opens in the middle of the output with the two entries, closes on Escape,
   after a click on another window and when the session locks, and starts the terminal and
   the browser by typing, and the terminal by a click.
+- The bar's rows stay free of windows. The display shows it change when the sound is muted,
+  the link goes down, another workspace is shown and the minute ends. A fullscreen window
+  and the lock hide it. After the bar is killed, the windows have its rows and the session
+  goes on.
+- The proof prints how often Tinyland and the bar wake up in two minutes without input, and
+  fails if the bar does so more than once in five seconds.
 - While locked, the display holds only the lock's three colours: at rest, while a password is
   typed, after another window opened, after a wrong password, after a switch to another
   virtual terminal and back, and after the compositor was killed. The page counts no input,
@@ -308,6 +337,16 @@ which it fills about 11:
 
 ```sh
 $XSH_HOST tests/integration/workstation_installed.xsh
+```
+
+The third proof runs on a copy of that disk. As the desktop user, it tries to become root
+without the password: through other commands, arguments and spellings of the path, and
+through a planted `PATH`, home, module path, cache, shadow file, working directory, limits
+and umask. Then it types a wrong and the right password at `doas`, and changes the password
+with `doas passwd laputa`:
+
+```sh
+$XSH_HOST tests/integration/workstation_doas.xsh -- target/laputa-installer-x86_64-manual/target.img
 ```
 
 ### Measure presentation
