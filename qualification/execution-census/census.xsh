@@ -45,9 +45,10 @@ proc record_of(console: Str, work: Path) -> Result[census.Observed, Error] {
 
 type Boot = {guest: vm.Guest, failures: List[Str], started: Int, deadline: Int}
 
-proc await_marker(boot: Boot, marker: Str) {
-  if let Err(problem) = vm.watch(boot.guest, marker, boot.failures, boot.started, boot.deadline) {
-    fail f"no {marker}: {problem.message}; inspect {boot.guest.console_log}"
+proc await_marker(boot: Boot, marker: Str, label: Str) {
+  match vm.watch(boot.guest, marker, boot.failures, boot.started, boot.deadline) {
+    Ok(ready) => print f"{label}: {ready.elapsed_ms} ms after power-on"
+    Err(problem) => fail f"no {marker}: {problem.message}; inspect {boot.guest.console_log}"
   }
 }
 
@@ -70,11 +71,15 @@ proc record_boot(config: vm.QemuConfig, counted: types.SystemProfile, outputs: b
     {name: "usb-insert", command: "device_add", arguments: {driver: "usb-audio", id: "headset", bus: "xhci.0", audiodev: "usb0"}},
     {name: "usb-remove", command: "device_del", arguments: {id: "headset"}},
   ]
+  await_marker(boot, "as init process", "the kernel started the first program")
+  for scenario in ["idle", "browser", "browser-close"] {
+    await_marker(boot, f"LAPUTA_CENSUS_SCENARIO {scenario}", scenario)
+  }
   for step in steps {
-    await_marker(boot, f"LAPUTA_CENSUS_SCENARIO {step.name}")
+    await_marker(boot, f"LAPUTA_CENSUS_SCENARIO {step.name}", step.name)
     vm.qmp_run(outputs.qmp_socket, [.QmpExecute(step.command, json.encode(step.arguments)?, vm.QmpMutation)], 20000)
   }
-  await_marker(boot, counted.proof.ready_marker)
+  await_marker(boot, counted.proof.ready_marker, "end")
 }
 
 # The packages whose native components are listed for the native-code census.

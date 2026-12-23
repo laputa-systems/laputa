@@ -20,6 +20,11 @@ The run writes two files to `target/laputa/qemu-workstation/census/`:
   PSS; installed programs, scripts and libraries with owner and size.
 - `summary.txt`: the same as text, without the file list.
 
+The run prints when the guest reached each stage, in milliseconds after
+power-on. At a load of about 10 on a 32-thread host, the kernel started the first
+program after 18 seconds and the census ended after 159. If the first stage
+takes much longer, repeat the census on a less busy host.
+
 With `PREVIOUS`, the run also prints what changed since that report. Copy a
 report elsewhere before the next run, which replaces it.
 

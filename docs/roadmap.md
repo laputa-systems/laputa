@@ -343,6 +343,8 @@ the install gate and does not delay it.
 
 Measured 2026-12-23 on a settled idle desktop with one terminal: 13 processes,
 25 threads and about 140 MiB PSS, without the kernel. Ghostty holds 61 MiB of it.
+With the browser open on an empty page: 25 processes, 119 threads and about 445 MiB,
+of which Chromium's ten processes hold 315 MiB.
 
 Next: move the installed-disk proof hooks out of the image
 ([LAP-164](../TODO.md)), and cover the browser and USB sound, then usr's setup
