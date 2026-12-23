@@ -2,6 +2,9 @@
 ##! one RESULT line per proven behavior. The harness owns the guest and its keys.
 use system.remote
 
+# A service of the image that nothing else needs.
+const STOPPED = "laputa-timers"
+
 proc check(label: Str, ok: Bool) [io, error] {
   guard ok else { fail f"FAILED: {label}" }
   print f"RESULT {label}"
@@ -29,7 +32,13 @@ proc main(...argv: List[Str]) [fs, process, net, env, time, error, io] {
     check("host key verified against the provisioned fingerprint", info.host_key == host_key)?
     print f"INFO kex={info.kex} cipher={info.cipher_client_to_server}"
 
-    let inspection = remote.remote_inspect(session, program)?
+    var inspection = remote.remote_inspect(session, program)?
+    for _ in range(20) {
+      break when "starting" not in [service.state for service in inspection.services if service.name == "oxish"]
+      print "INFO oxish answers before xinit counts it as running"
+      time.sleep(500ms)
+      inspection = remote.remote_inspect(session, program)?
+    }
     check("running generation reported", json.get(inspection.generation, ["profile"], "").require(Str)? == "qemu-maintained")?
     check("guest identifies itself", inspection.hostname == "laputa-admin")?
     let oxish = inspection.services |> where .name == "oxish" |> collect
@@ -83,9 +92,18 @@ proc main(...argv: List[Str]) [fs, process, net, env, time, error, io] {
     check("an interrupted transfer cleans its scratch file", after.incoming.is_empty())?
   }
 
-  let diagnostics = remote.remote_diagnose_afresh(target, program)?
-  let dead = diagnostics.unhealthy |> where .name == "wpa_supplicant" |> collect
-  check("diagnostics name the dead service", dead.len() == 1)?
+  var diagnostics = remote.remote_diagnose_afresh(target, program)?
+  check("diagnostics count a running service as healthy", STOPPED in [service.name for service in diagnostics.services] and STOPPED not in [service.name for service in diagnostics.unhealthy])?
+  with session = remote.remote_connect(target)? {
+    let stop = remote.remote_run(session, program, ["/usr/bin/xinit", "stop", STOPPED])?
+    check("the operator stopped a service", stop.exit_code == 0 and ! stop.signaled)?
+  }
+  for _ in range(20) {
+    break when STOPPED in [service.name for service in diagnostics.unhealthy]
+    time.sleep(500ms)
+    diagnostics = remote.remote_diagnose_afresh(target, program)?
+  }
+  check("diagnostics name the stopped service", STOPPED in [service.name for service in diagnostics.unhealthy])?
   for log in diagnostics.logs {
     print f"INFO log {log.path}: readable={log.readable} lines={log.lines.len()}"
   }
