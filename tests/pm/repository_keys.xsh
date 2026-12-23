@@ -1,5 +1,6 @@
 ##! Artifact-key and runtime-closure behavior of the checked-in recipes.
 use pm.catalog
+use pm.fingerprint
 use pm.generation
 use pm.plan
 use pm.policy
@@ -109,4 +110,42 @@ test test_runtime_roots_compose_runtime_only_dependencies [fs, env, error] { |ct
   assert network == ["laputa-net", "xinit", "xsh"]
 
   assert "xkeyboard-config" in generation_names(generation.plan(value, ["tinyland"], overlay)?)
+}
+
+test test_c_build_epoch_enters_the_input_of_exactly_the_packages_that_build_with_the_module [fs, env, error] { |ctx|
+  let root = repository_with_seeds(ctx, "repository-keys-c-build")?
+  let recipes = catalog.load_for_target(root, types.X86_64LinuxMusl)?
+  var users: List[Str] = []
+
+  for listed in recipes.packages {
+    let pkg = {...listed, dir: fp"{recipes.root}/packages/{listed.name}"}
+    let digests = [
+      fingerprint.package_build_input_with_encoding(recipes.root, pkg, types.X86_64LinuxMusl, "encoding", c_build_epoch: epoch)?
+      for epoch in [1, 2]
+    ]
+    var mentions = false
+
+    for entry in fs.walk(pkg.dir) {
+      let rel = entry.path.strip_prefix(pkg.dir)?.display()
+      continue when entry.kind != "file" or ! rel.ends_with(".xsh") or rel.starts_with("tests/")
+      mentions = mentions or "vmlib.c_build" in entry.path.read_text()?
+    }
+
+    let follows_epoch = digests[0] != digests[1]
+    assert follows_epoch == mentions, f"{pkg.name} builds with the module: {mentions}"
+    users += [pkg.name] when mentions
+  }
+
+  for name in ["linux", "musl", "tmux", "zlib"] {
+    assert name in users, name
+  }
+
+  assert "buildlib" not in users and "laputa-pm" not in users
+}
+
+test test_no_pm_module_hides_the_c_build_module_from_recipe_inputs [fs, error] {
+  for source in p"pm".glob("*.xsh")? {
+    let imports = [line for line in source.read_lines()? if line.starts_with("use vmlib.c_build")]
+    assert imports.is_empty() or source.name == "fingerprint.xsh", f"{source}: a recipe importing it would build with the module and keep its key"
+  }
 }

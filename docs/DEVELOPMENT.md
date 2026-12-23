@@ -288,7 +288,7 @@ PM has no default remote; these make targets use the loopback mirror.
   The compile-flags cache binds parsed inputs and stored flags with format
   `linux-kbuild-compile-flags-v5`, and
   discovered-plan fingerprints use `linux-kbuild-plan-fingerprint-v12`.
-  Archive-plan cache format `linux-archive-plan-cache-v4` binds the compiler
+  Archive-plan cache format `linux-archive-plan-cache-v4` binds the C build module's epoch, the compiler
   path, prepared flags and source selections, EFI stub helper, and the report
   and summary.
   X86 EFI stub plans require `XSH_PM_RECIPE_DIR` to name the staged recipe;

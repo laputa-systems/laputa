@@ -1490,15 +1490,21 @@ test test_kbuild_archive_plan_cache_invalidates_when_source_appears [fs, process
     cd (root) {
       let first = linux_shared.cached_archive_plan(plan, p"/usr/bin/cc", "x86", "x86_64-linux-gnu", [], [])?
       assert p"foo.o" in first.missing_sources
-      for fingerprint in [p".xsh-kbuild-archive-plan.fingerprint", fp"{cache}/linux-x86.archive-plan.fingerprint"] {
-        let current = fingerprint.read_text()?
-        let legacy = current.replace("linux-archive-plan-cache-v4", with: "linux-archive-plan-cache-v3")
-        assert legacy != current
-        fingerprint.write(legacy)
+      let epoch = f"c-build-epoch {make.BUILD_EPOCH}"
+      for {current_line, stale_line} in [
+        {current_line: "linux-archive-plan-cache-v4", stale_line: "linux-archive-plan-cache-v3"},
+        {current_line: epoch, stale_line: f"c-build-epoch {make.BUILD_EPOCH - 1}"},
+      ] {
+        for fingerprint in [p".xsh-kbuild-archive-plan.fingerprint", fp"{cache}/linux-x86.archive-plan.fingerprint"] {
+          let current = fingerprint.read_text()?
+          let stale = current.replace(current_line, with: stale_line)
+          assert stale != current
+          fingerprint.write(stale)
+        }
+        let rebuilt = linux_shared.cached_archive_plan(plan, p"/usr/bin/cc", "x86", "x86_64-linux-gnu", [], [])?
+        assert p"foo.o" in rebuilt.missing_sources
+        assert current_line in p".xsh-kbuild-archive-plan.fingerprint".read_text()?
       }
-      let rebuilt = linux_shared.cached_archive_plan(plan, p"/usr/bin/cc", "x86", "x86_64-linux-gnu", [], [])?
-      assert p"foo.o" in rebuilt.missing_sources
-      assert "linux-archive-plan-cache-v4" in p".xsh-kbuild-archive-plan.fingerprint".read_text()?
       p"foo.c".write("int foo(void) { return 0; }\n")
       let second = linux_shared.cached_archive_plan(plan, p"/usr/bin/cc", "x86", "x86_64-linux-gnu", [], [])?
       assert p"foo.o" not in second.missing_sources

@@ -207,6 +207,7 @@ proc archive_plan_cache_fingerprint(
 srcarch {srcarch}
 triple {triple}
 inputs {inputs_hash}
+c-build-epoch {make.BUILD_EPOCH}
 plan
 {kbuild.plan_fingerprint(p".", p".config", plan, srcarch)?}
 cflags

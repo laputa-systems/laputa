@@ -20,6 +20,10 @@ export proc pm_source_root() [fs, env, error] -> Result[Path, Error] {
   p"/usr/lib/pm"
 }
 
+pure c_build_module(pm_root: Path) -> Path {
+  fp"{pm_root}/vmlib/c_build.xsh"
+}
+
 pure seeded_shell_script() -> Str {
   r"""#!/bin/xsh
 error ShError = Failed(message: Str)
@@ -134,7 +138,7 @@ export proc seed_executor_substrate(root: Path) [fs, process, env, error] -> Res
   fs.install(fp"{pm_root}/pm.xsh", fp"{root}/usr/lib/pm/pm.xsh", 0o644, parents: true, overwrite: true)
   fp"{root}/usr/lib/pm/pm".remove()
   let _ = fs.copy_tree(fp"{pm_root}/pm", fp"{root}/usr/lib/pm/pm", parents: true, overwrite: true)?
-  fs.install(fp"{pm_root}/vmlib/c_build.xsh", fp"{root}/usr/lib/pm/vmlib/c_build.xsh", 0o644, parents: true, overwrite: true)
+  fs.install(c_build_module(pm_root), fp"{root}/usr/lib/pm/vmlib/c_build.xsh", 0o644, parents: true, overwrite: true)
 
   for sh in [fp"{root}/usr/bin/sh", fp"{root}/bin/sh"] {
     sh.parent.mkdir()
@@ -177,17 +181,19 @@ export proc seed_executor_substrate(root: Path) [fs, process, env, error] -> Res
   }
 }
 
-## Records the XSH runners, PM tree, and core applets that `seed_executor_substrate`
+## Records the XSH runners, PM tree, C build module, and core applets that `seed_executor_substrate`
 ## installs, as artifact provenance. Builds compute this once per execution.
 export proc executor_provenance() [fs, process, env, error] -> Result[types.ExecutorProvenance, Error] {
   let xsh = xsh_runner()?
   let core = p"/usr/lib/xsh"
+  let pm_root = pm_source_root()?
   {
-    format: "laputa-executor-provenance-1",
+    format: "laputa-executor-provenance-2",
     xsh_sha256: hash.sha256(direct_xsh_source(xsh, "xsh")?)?.hex(),
     xshi_sha256: hash.sha256(direct_xsh_source(xsh, "xshi")?)?.hex(),
     xsht_sha256: hash.sha256(direct_xsh_source(xsh, "xsht")?)?.hex(),
-    pm_sha256: fingerprint.pm_tree(pm_source_root()?)?,
+    pm_sha256: fingerprint.pm_tree(pm_root)?,
+    c_build_sha256: hash.sha256(c_build_module(pm_root))?.hex(),
     core_sha256: if core.exists() { fingerprint.core_tree(core)? } else { null },
   }
 }

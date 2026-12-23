@@ -6,6 +6,10 @@ implement implicit rules, or run recursive make. `ci/vm-module.lock` pins it,
 `ci/xsh-release vmlib` installs it as `vmlib/c_build.xsh`, and recipes import it with
 `use vmlib.c_build as make`. Change it in Buildlib, then move the pin.
 
+The module exports `BUILD_EPOCH`, which Buildlib raises when a change can alter generated
+commands or outputs. PM puts it in the artifact key of the packages that import the module;
+see [PM](PM.md#identity-store-and-snapshots).
+
 ## Helpers
 
 - `MakeTask` is the low-level graph unit; `plan_tasks` validates and returns
