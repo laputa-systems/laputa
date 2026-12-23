@@ -65,7 +65,7 @@ pure serial_console(arch: Str) -> Str {
 proc install_installer_tools(root: Path, rootfs: Path, arch: Str) [fs, env, error] {
   let installer_root = fp"{root}/installer"
 
-  for name in ["setup-laputa.xsh", "disk_selection.xsh", "rootfs_size.xsh", "phase.xsh", "payload.xsh", "verify-medium.xsh"] {
+  for name in ["setup-laputa.xsh", "disk_layout.xsh", "disk_selection.xsh", "rootfs_size.xsh", "phase.xsh", "payload.xsh", "state_seed.xsh", "verify-medium.xsh"] {
     fs.install(
       fp"{installer_root}/{name}",
       fp"{rootfs}/usr/lib/laputa-installer/{name}",
@@ -75,7 +75,7 @@ proc install_installer_tools(root: Path, rootfs: Path, arch: Str) [fs, env, erro
     )
   }
 
-  for name in ["efi.xsh", "image.xsh"] {
+  for name in ["activation.xsh", "efi.xsh", "first_boot.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "rescue.xsh"] {
     fs.install(
       fp"{root}/system/{name}",
       fp"{rootfs}/usr/lib/laputa-installer/system/{name}",
@@ -564,6 +564,14 @@ proc build_filesystems(
   fp"{share}/esp".mkdir()
   fp"{work}/rootfs-installer/etc/laputa-installer".mkdir()
   fp"{work}/rootfs-installer/etc/laputa-installer/target-esp-mb".write(target_esp_mb)
+  let first_boot = host.installer_env_value("LAPUTA_INSTALLER_FIRST_BOOT", "")
+  let installed_document = fp"{work}/rootfs-installer/etc/laputa-installer/first-boot"
+  if first_boot == "" {
+    installed_document.remove(missing_ok: true)
+  } else {
+    fs.install(fp"{first_boot}", installed_document, 0o600, overwrite: true)
+  }
+
   match loaders.installed {
     BareKernel(kernel) => {
       fp"{share}/esp/EFI/BOOT".mkdir()
@@ -626,7 +634,7 @@ proc build_host() {
   let repo_url = host.installer_env_value("LAPUTA_REPO_URL", "http://127.0.0.1:3000")
   let profile = host.installer_profile()?
   let xsh = host.installer_env_path("XSH_HOST", process.which("xsh")?)?
-  let target_esp_mb = host.installer_env_value("LAPUTA_TARGET_ESP_MB", "16")
+  let target_esp_mb = f"{host.installer_target_esp_mib()?}"
   let installer_root_mb = host.installer_env_value("LAPUTA_INSTALLER_ROOT_MB", "")
   let installer_ci = host.installer_env_value("LAPUTA_INSTALLER_CI", "1")
   let outputs = system_build.outputs(fp"{root}/target/laputa/{profile}")

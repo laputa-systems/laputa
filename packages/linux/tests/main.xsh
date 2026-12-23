@@ -1,6 +1,6 @@
 use packages.linux.PKGBUILD-shared as linux_shared
 use packages.linux.kbuild
-use pm.make
+use vmlib.c_build as make
 
 type ArchiveTaskReport = {argv: List[Str], outputs: List[Str]}
 
@@ -320,13 +320,13 @@ test test_kbuild_rebuilds_legacy_local_records_after_make_semantics_change [fs, 
   let _ = kbuild.discover_plan_with_options(root, config, "arm64", options)?
   let cache = fp"{root}/.xsh-kbuild-local-records.json"
   let original = cache.read_text()?
-  let stale = original.replace("init/main.o", with: "init/stale.o").replace("linux-local-records-v4", with: "linux-local-records-v3")
+  let stale = original.replace("init/main.o", with: "init/stale.o").replace("linux-local-records-v5", with: "linux-local-records-v4")
   assert stale != original
   cache.write(stale)
   let refreshed = kbuild.discover_plan_with_options(root, config, "arm64", options)?
   assert contains_path(refreshed.objects, "init/main.o")
   assert ! contains_path(refreshed.objects, "init/stale.o")
-  assert "linux-local-records-v4" in cache.read_text()?
+  assert "linux-local-records-v5" in cache.read_text()?
 }
 
 test test_kbuild_rebuilds_legacy_discovered_plan_cache [fs, process, env, time, error] { |ctx|
@@ -347,12 +347,12 @@ test test_kbuild_rebuilds_legacy_discovered_plan_cache [fs, process, env, time, 
       }
       for fingerprint in [p".xsh-kbuild-plan.fingerprint", fp"{cache}/linux-arm64.plan.fingerprint"] {
         let current = fingerprint.read_text()?
-        fingerprint.write(current.replace("linux-kbuild-plan-fingerprint-v12", with: "linux-kbuild-plan-fingerprint-v11"))
+        fingerprint.write(current.replace("linux-kbuild-plan-fingerprint-v13", with: "linux-kbuild-plan-fingerprint-v12"))
       }
       let refreshed = linux_shared.cached_package_plan("arm64")?
       assert contains_path(refreshed.objects, "init/main.o")
       assert ! contains_path(refreshed.objects, "init/stale.o")
-      assert "linux-kbuild-plan-fingerprint-v12" in p".xsh-kbuild-plan.fingerprint".read_text()?
+      assert "linux-kbuild-plan-fingerprint-v13" in p".xsh-kbuild-plan.fingerprint".read_text()?
       for plan_file in [p".xsh-kbuild-plan.json", fp"{cache}/linux-arm64.plan.json"] {
         let original = plan_file.read_text()?
         plan_file.write(original.replace("init/main.o", with: "init/stale.o"))
@@ -412,6 +412,184 @@ test test_kbuild_plan_cache_invalidates_nested_and_included_makefiles [fs, proce
       let third = linux_shared.cached_package_plan("arm64")?
       assert contains_path(third.objects, "init/nested-added.o")
     }
+  }
+}
+
+pure archived_objects(plan: kbuild.BuiltinArchivePlan, archive: Str) -> List[Str] {
+  let members: List[Str] = collect {
+    for task in plan.tasks {
+      continue unless task.name == archive
+
+      for input in task.inputs {
+        if input.name == "built-in.a" {
+          yield @archived_objects(plan, input.display())
+        } else {
+          yield input.display()
+        }
+      }
+    }
+  }
+
+  members
+}
+
+proc write_descent_fixture(root: Path) {
+  for {file, body} in [
+    {
+      file: "Kbuild",
+      body: """obj-y += first.o arch/$(SRCARCH)/ kernel/
+obj-y += $(ARCH_LIB)
+obj-y += drivers/ $(ARCH_DRIVERS)
+""",
+    },
+    {file: "arch/x86/Kbuild", body: "obj-y += platform/pvh/ kernel/ platform/\n"},
+    {file: "arch/x86/platform/Makefile", body: "obj-y += quirk.o\n"},
+    {file: "arch/x86/platform/pvh/Makefile", body: "obj-y += enlighten.o\n"},
+    {file: "arch/x86/kernel/Makefile", body: "obj-y += setup.o\n"},
+    {file: "arch/x86/lib/Makefile", body: "obj-y += msr.o\nlib-y += memcpy.o delay.o\n"},
+    {file: "arch/x86/pci/Makefile", body: "obj-y += legacy.o\n"},
+    {file: "arch/x86/power/Makefile", body: "obj-y += cpu.o\n"},
+    {file: "arch/x86/video/Makefile", body: "obj-y += video-common.o\n"},
+    {file: "arch/arm64/Kbuild", body: "obj-y += kernel/ platform/pvh/ platform/\n"},
+    {file: "arch/arm64/platform/Makefile", body: "obj-y += quirk.o\n"},
+    {file: "arch/arm64/platform/pvh/Makefile", body: "obj-y += enlighten.o\n"},
+    {file: "arch/arm64/kernel/Makefile", body: "obj-y += setup.o pi/ rsi.o\n"},
+    {file: "arch/arm64/kernel/pi/Makefile", body: "obj-y += map.o\n"},
+    {file: "arch/arm64/lib/Makefile", body: "obj-y += insn.o\nlib-y += memcpy.o delay.o\n"},
+    {file: "kernel/Makefile", body: "obj-y += fork.o\n"},
+    {file: "lib/Makefile", body: "obj-y += devres.o\nlib-y += string.o ctype.o\n"},
+    {file: "drivers/Makefile", body: "obj-y += early.o acpi/ late.o\n"},
+    {file: "drivers/acpi/Makefile", body: "obj-y += acpica/ bus.o\n"},
+    {file: "drivers/acpi/acpica/Makefile", body: "obj-y += dsargs.o\n"},
+  ] {
+    let makefile = fp"{root}/{file}"
+    makefile.parent.mkdir()
+    makefile.write(body)
+
+    for word in body.words() {
+      if word.ends_with(".o") {
+        fp"{makefile.parent}/{word.replace(".o", with: ".c")}".write("int unused;\n")
+      }
+    }
+  }
+
+  fp"{root}/.config".write("")
+  fp"{root}/Makefile".write("")
+}
+
+test test_kbuild_links_objects_in_makefile_descent_order [fs, process, env, time, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "linux-kbuild-descent")?
+  let cache = test.temp_dir(ctx, name: "linux-kbuild-descent-cache")?
+  write_descent_fixture(root)
+  let config = kbuild.load_config(fp"{root}/.config")?
+
+  for {srcarch, triple, builtin, libraries} in [
+    {
+      srcarch: "x86",
+      triple: "x86_64-linux-gnu",
+      builtin: [
+        "first.o", "arch/x86/platform/pvh/enlighten.o", "arch/x86/kernel/setup.o", "arch/x86/platform/quirk.o",
+        "kernel/fork.o", "lib/devres.o", "arch/x86/lib/msr.o", "drivers/early.o", "drivers/acpi/acpica/dsargs.o",
+        "drivers/acpi/bus.o", "drivers/late.o", "arch/x86/pci/legacy.o", "arch/x86/power/cpu.o",
+        "arch/x86/video/video-common.o",
+      ],
+      libraries: ["lib/ctype.o", "lib/string.o", "arch/x86/lib/delay.o", "arch/x86/lib/memcpy.o"],
+    },
+    {
+      srcarch: "arm64",
+      triple: "aarch64-linux-gnu",
+      builtin: [
+        "first.o", "arch/arm64/kernel/setup.o", "arch/arm64/kernel/pi/map.o", "arch/arm64/kernel/rsi.o",
+        "arch/arm64/platform/pvh/enlighten.o", "arch/arm64/platform/quirk.o", "kernel/fork.o", "arch/arm64/lib/insn.o",
+        "lib/devres.o", "drivers/early.o", "drivers/acpi/acpica/dsargs.o", "drivers/acpi/bus.o", "drivers/late.o",
+      ],
+      libraries: ["arch/arm64/lib/delay.o", "arch/arm64/lib/memcpy.o", "lib/ctype.o", "lib/string.o"],
+    },
+  ] {
+    let options = {progress: false, progress_every: 100, jobs: 1, local_records: false, local_record_cache: false, build_plan: true}
+    let scanned = kbuild.discover_with_inputs(root, config, srcarch, options)?
+    let recorded = kbuild.discover_plan_with_options(root, config, srcarch, {...options, jobs: 4, local_records: true})?
+    let by_name = scanned.records |> sort-by .dir
+
+    for plan in [scanned.plan, recorded, kbuild.plan_from_record_values(by_name)?] {
+      test.eq([obj.display() for obj in plan.objects].join(" "), builtin.join(" "))
+      test.eq([obj.display() for obj in plan.lib_objects].join(" "), libraries.join(" "))
+
+      cd (root) {
+        let archive_plan = test_builtin_archive_plan(cache, plan, p"/usr/bin/cc", triple, [], [], [])?
+        assert archive_plan.missing_sources.is_empty()
+        test.eq(
+          [input.display() for input in archive_plan.link_inputs].join(" "),
+          [f".xsh-kbuild/obj/{obj}" for obj in builtin.extend(libraries)].join(" "),
+        )
+        test.eq(
+          archived_objects(archive_plan, ".xsh-kbuild/built-in.a").join(" "),
+          [f".xsh-kbuild/obj/{obj}" for obj in builtin].join(" "),
+        )
+      }
+    }
+  }
+}
+
+test test_kbuild_links_page_table_formats_where_iommu_lists_them [fs, process, env, time, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "linux-kbuild-iommu")?
+  let cache = test.temp_dir(ctx, name: "linux-kbuild-iommu-cache")?
+  fp"{root}/drivers/iommu/generic_pt/fmt".mkdir()
+  fp"{root}/.config".write(
+    """CONFIG_IOMMU_PT_AMDV1=y
+CONFIG_IOMMU_PT_VTDSS=y
+CONFIG_IOMMU_PT_X86_64=y
+""",
+  )
+  fp"{root}/Makefile".write("")
+  fp"{root}/Kbuild".write("obj-y += drivers/iommu/ last.o\n")
+  fp"{root}/drivers/iommu/Makefile".write("obj-y += first.o generic_pt/fmt/ iommu.o\n")
+  fp"{root}/drivers/iommu/generic_pt/fmt/Makefile".write("$(eval $(call create_format,amdv1,y))\n")
+  let names = [
+    "drivers/iommu/first.o", "drivers/iommu/generic_pt/fmt/iommu_amdv1.o", "drivers/iommu/generic_pt/fmt/iommu_vtdss.o",
+    "drivers/iommu/generic_pt/fmt/iommu_x86_64.o", "drivers/iommu/iommu.o", "last.o",
+  ]
+  for obj in names {
+    fp"{root}/{obj.replace(".o", with: ".c")}".write("int unused;\n")
+  }
+  let config = kbuild.load_config(fp"{root}/.config")?
+  let discovered = kbuild.discover_plan(root, config, "x86")?
+
+  cd (root) {
+    let plan = kbuild.refresh_x86_kernel_config_objects(config, discovered)?
+    test.eq([obj.display() for obj in plan.objects].join(" "), names.join(" "))
+    let archive_plan = test_builtin_archive_plan(cache, plan, p"/usr/bin/cc", "x86_64-linux-gnu", [], [], [])?
+    let linked = [f".xsh-kbuild/obj/{obj}" for obj in names].join(" ")
+    test.eq([input.display() for input in archive_plan.link_inputs].join(" "), linked)
+    test.eq(archived_objects(archive_plan, ".xsh-kbuild/built-in.a").join(" "), linked)
+  }
+}
+
+test test_builtin_initramfs_is_the_same_whenever_it_is_built [fs, process, env, time, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "linux-builtin-initramfs")?
+  fp"{root}/usr".mkdir()
+  fp"{root}/usr/default_cpio_list".write("dir /root 0700 0 0\n")
+  fp"{root}/usr/gen_init_cpio.c".write("")
+  let compiler = fp"{root}/cc"
+  compiler.write("#!/bin/sh\ncp generator \"$3\"\n", mode: 0o755)
+  fp"{root}/generator".write(
+    """#!/bin/sh
+stamp=$(cat clock)
+if [ "$1" = -t ]; then stamp=$2; shift 2; fi
+echo "mtime $stamp"
+cat "$1"
+""",
+    mode: 0o755,
+  )
+
+  cd (root) {
+    p"clock".write("1800000001")
+    linux_shared.write_default_builtin_initramfs(compiler)
+    let first = p"usr/initramfs_inc_data".read_text()?
+    p"clock".write("1800000002")
+    linux_shared.write_default_builtin_initramfs(compiler)
+    assert "dir /root 0700 0 0" in first
+    test.eq(p"usr/initramfs_inc_data".read_text()?, first)
   }
 }
 
@@ -1490,15 +1668,21 @@ test test_kbuild_archive_plan_cache_invalidates_when_source_appears [fs, process
     cd (root) {
       let first = linux_shared.cached_archive_plan(plan, p"/usr/bin/cc", "x86", "x86_64-linux-gnu", [], [])?
       assert p"foo.o" in first.missing_sources
-      for fingerprint in [p".xsh-kbuild-archive-plan.fingerprint", fp"{cache}/linux-x86.archive-plan.fingerprint"] {
-        let current = fingerprint.read_text()?
-        let legacy = current.replace("linux-archive-plan-cache-v4", with: "linux-archive-plan-cache-v3")
-        assert legacy != current
-        fingerprint.write(legacy)
+      let epoch = f"c-build-epoch {make.BUILD_EPOCH}"
+      for {current_line, stale_line} in [
+        {current_line: "linux-archive-plan-cache-v5", stale_line: "linux-archive-plan-cache-v4"},
+        {current_line: epoch, stale_line: f"c-build-epoch {make.BUILD_EPOCH - 1}"},
+      ] {
+        for fingerprint in [p".xsh-kbuild-archive-plan.fingerprint", fp"{cache}/linux-x86.archive-plan.fingerprint"] {
+          let current = fingerprint.read_text()?
+          let stale = current.replace(current_line, with: stale_line)
+          assert stale != current
+          fingerprint.write(stale)
+        }
+        let rebuilt = linux_shared.cached_archive_plan(plan, p"/usr/bin/cc", "x86", "x86_64-linux-gnu", [], [])?
+        assert p"foo.o" in rebuilt.missing_sources
+        assert current_line in p".xsh-kbuild-archive-plan.fingerprint".read_text()?
       }
-      let rebuilt = linux_shared.cached_archive_plan(plan, p"/usr/bin/cc", "x86", "x86_64-linux-gnu", [], [])?
-      assert p"foo.o" in rebuilt.missing_sources
-      assert "linux-archive-plan-cache-v4" in p".xsh-kbuild-archive-plan.fingerprint".read_text()?
       p"foo.c".write("int foo(void) { return 0; }\n")
       let second = linux_shared.cached_archive_plan(plan, p"/usr/bin/cc", "x86", "x86_64-linux-gnu", [], [])?
       assert p"foo.o" not in second.missing_sources

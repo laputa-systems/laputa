@@ -1,7 +1,7 @@
 ##! The Linux x86_64 Developer profile: the compiler, Git, jaq and Buildlib closure that builds and tests XSH inside the guest.
 use system.types
 
-## Runtime packages for a serial-only guest. The guest has the network service but no SSH and no state disk; its writable work disk is a host drill input.
+## Runtime packages for a serial-only guest. The guest has the network service but no SSH and no state disk; its writable work disk is a host drill input, or the home directory of an installed disk.
 export let profile: types.SystemProfile = types.SystemProfile(
   name: "qemu-developer",
   package_roots: [
@@ -10,6 +10,8 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "xsh",
     "laputa-pm",
     "xinit",
+    "e2fsprogs",
+    "laputa-efi-stub",
     "laputa-net",
     "build-essential-native",
     "rust-nightly",
@@ -36,5 +38,6 @@ export let profile: types.SystemProfile = types.SystemProfile(
     input_mode: .ProofPlain,
   },
   qemu_gpu: .Virtio2d,
+  qemu_audio: .NoAudio,
   development: true,
 )

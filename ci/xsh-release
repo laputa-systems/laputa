@@ -1,11 +1,11 @@
 #!/bin/sh
 # Acquire the pinned XSH release: xsh, xshi and xsht for this host, checked against
-# the digests in ci/xsh-release.sums, and the pinned Buildlib module vm.xsh, checked
-# against ci/vm-module.lock.
+# the digests in ci/xsh-release.sums, and the pinned Buildlib modules vm.xsh and
+# c_build.xsh, checked against ci/vm-module.lock.
 #
 #     sh ci/xsh-release fetch [DIR]   download, verify and install the tools into DIR
 #                                     (default .out/host/<host arch>), then vmlib
-#     sh ci/xsh-release vmlib [ZIP]   install vm.xsh into vmlib/ at the root, from the
+#     sh ci/xsh-release vmlib [ZIP]   install the modules into vmlib/ at the root, from the
 #                                     pinned release or from the already downloaded ZIP,
 #                                     which must match the pin; $XSH unpacks it, by
 #                                     default the xsh that fetch installed
@@ -15,8 +15,9 @@
 # The release is release-<XSH_COMMIT> of laputa-systems/xsh. infra/asterinas/inputs.lock
 # names the commit and ci/xsh-release.sums holds the release's SHA256SUMS verbatim, so
 # a pin move is one command and nothing else names the tag or a digest. ci/vm-module.lock
-# holds the archive and vm.xsh rows that Buildlib's scripts/package_xsh.py --url prints
-# for its release, verbatim; system/qemu.xsh imports the result as vmlib.vm. make host-xsh,
+# holds the archive, vm.xsh and c_build.xsh rows that Buildlib's scripts/package_xsh.xsh
+# --url prints for its release, verbatim; system/qemu.xsh imports vmlib.vm, and recipes and
+# PM import vmlib.c_build. make host-xsh,
 # every make target that runs host XSH and the CI paths step run this same script; nothing
 # compiles XSH from source here.
 set -eu
@@ -28,6 +29,7 @@ sums=$root/ci/xsh-release.sums
 repository=laputa-systems/xsh
 vm_lock=$root/ci/vm-module.lock
 vm_dir=$root/vmlib
+vm_modules='vm.xsh c_build.xsh'
 unpack=$root/ci/unpack-vm-module.xsh
 
 stage=
@@ -131,27 +133,44 @@ fetch_xsh() {
     echo "xsh release-$commit installed in $dir"
 }
 
-# The pin: `archive URL SIZE SHA256` and `module vm.xsh SHA256` rows.
+# The digest the pin records for one module.
+module_digest() {
+    digest=$(awk -v name="$1" '$1 == "module" && $2 == name { print $3 }' "$vm_lock")
+    is_sha256 "$digest" || fail "$vm_lock has no $1 SHA-256"
+    printf '%s\n' "$digest"
+}
+
+# The pin: `archive URL SIZE SHA256` and one `module NAME SHA256` row per module.
 vm_pin() {
-    vm_url='' vm_size='' vm_archive='' vm_module=''
+    vm_url='' vm_size='' vm_archive=''
     while read -r kind first second third _; do
-        case "$kind/$first" in
-            archive/*) vm_url=$first vm_size=$second vm_archive=$third ;;
-            module/vm.xsh) vm_module=$second ;;
+        case "$kind" in
+            archive) vm_url=$first vm_size=$second vm_archive=$third ;;
         esac
     done < "$vm_lock"
     case "$vm_size" in ''|*[!0-9]*) fail "$vm_lock has no archive row: archive URL SIZE SHA256" ;; esac
     is_sha256 "$vm_archive" || fail "$vm_lock has no archive SHA-256"
-    is_sha256 "$vm_module" || fail "$vm_lock has no vm.xsh SHA-256"
+    for module in $vm_modules; do
+        want=$(module_digest "$module")
+    done
 }
 
-# Install vm.xsh from the pinned archive, downloaded unless ARCHIVE names one that is
-# already here. Either way the archive's size and SHA-256 and the module's SHA-256 must
+vm_current() {
+    for module in $vm_modules; do
+        [ -f "$vm_dir/$module" ] || return 1
+        got=$(sha256 "$vm_dir/$module") || return 1
+        want=$(module_digest "$module") || return 1
+        [ "$got" = "$want" ] || return 1
+    done
+}
+
+# Install the modules from the pinned archive, downloaded unless ARCHIVE names one that is
+# already here. Either way the archive's size and SHA-256 and every module's SHA-256 must
 # match the pin before anything lands in vmlib/.
 vmlib() {
     vm_pin
-    if [ -z "${1:-}" ] && [ -f "$vm_dir/vm.xsh" ] && [ "$(sha256 "$vm_dir/vm.xsh")" = "$vm_module" ]; then
-        echo "vmlib/vm.xsh current"
+    if [ -z "${1:-}" ] && vm_current; then
+        echo "vmlib current"
         return 0
     fi
     xsh=${XSH:-$root/.out/host/$(host_arch)/xsh}
@@ -164,12 +183,21 @@ vmlib() {
     [ "$((size))" = "$vm_size" ] || fail "$archive is not the $vm_size bytes $vm_lock pins"
     got=$(sha256 "$archive")
     [ "$got" = "$vm_archive" ] || fail "$archive has SHA-256 $got; $vm_lock pins $vm_archive"
-    "$xsh" "$unpack" "$archive" "$stage/module" || fail "$archive has no vm.xsh"
-    got=$(sha256 "$stage/module/vm.xsh")
-    [ "$got" = "$vm_module" ] || fail "vm.xsh has SHA-256 $got; $vm_lock pins $vm_module"
-    mv -f "$stage/module/vm.xsh" "$vm_dir/vm.xsh"
+    set --
+    for module in $vm_modules; do
+        set -- "$@" "$module"
+    done
+    "$xsh" "$unpack" "$archive" "$stage/module" "$@" || fail "$archive does not hold $vm_modules"
+    for module in $vm_modules; do
+        want=$(module_digest "$module")
+        got=$(sha256 "$stage/module/$module")
+        [ "$got" = "$want" ] || fail "$module has SHA-256 $got; $vm_lock pins $want"
+    done
+    for module in $vm_modules; do
+        mv -f "$stage/module/$module" "$vm_dir/$module"
+    done
     rm -rf "$stage"
-    echo "vmlib/vm.xsh installed"
+    echo "vmlib installed"
 }
 
 pin() {

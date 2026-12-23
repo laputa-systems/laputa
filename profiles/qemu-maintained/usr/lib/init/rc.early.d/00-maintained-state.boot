@@ -1,6 +1,8 @@
 #!/bin/xsh
 
 proc main() {
+  return when p"/run/laputa-state/format".exists()
+
   let receipt = p"/var/lib/laputa/generation.json".read_text()?
   p"/run/laputa-running-generation.json".write(receipt)
   let state = p"/run/laputa-state"

@@ -33,6 +33,7 @@ COPY bin/ /bin/
 COPY core/ /usr/lib/xsh/core/
 COPY pm.xsh /pm/pm.xsh
 COPY pm/ /pm/pm/
+COPY vmlib/ /pm/vmlib/
 COPY cohort/ /cohort/
 ENV PATH=/bin:/usr/lib/xsh/core:/usr/bin
 ENV XSH_MODULE_PATH=/pm

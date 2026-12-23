@@ -286,7 +286,7 @@ proc root_verify_entry_in(root_handle: FsRoot, entry: types.ArtifactEntry) {
       return Err(types.PmError.PackageContract(f"root entry {entry.path} mode does not match metadata"))
     }
 
-    if meta.kind != "file" or root_handle.read_bytes(rel)?.sha256().hex() != entry.sha256 {
+    if meta.kind != "file" or hash.digest_stream(root_handle.read_chunks(rel)?, "sha256")?.hex() != entry.sha256 {
       return Err(types.PmError.PackageContract(f"root file {entry.path} does not match metadata"))
     }
   } else if entry.kind == .Tree {
@@ -947,7 +947,7 @@ export proc root_index_manual_pages(output: FsRoot, receipt: types.RootReceipt) 
     return Err(types.PmError.PackageContract("selected-root makewhatis failed; generation was not published"))
   }
   output.chmod(database, 0o644)
-  let generated: List[types.ArtifactEntry] = [{path: "usr/share/man/mandoc.db", kind: types.File, mode: 0o644, sha256: output.read_bytes(database)?.sha256().hex(), target: ""}]
+  let generated: List[types.ArtifactEntry] = [{path: "usr/share/man/mandoc.db", kind: types.File, mode: 0o644, sha256: hash.digest_stream(output.read_chunks(database)?, "sha256")?.hex(), target: ""}]
   let plan: types.RootPlan = {format: "laputa-root-plan-1", target: receipt.target, artifacts: receipt.artifacts, entries: receipt.entries, root_sha256: root_digest(receipt.target, receipt.artifacts, receipt.entries)}
   let completed: types.RootReceipt = {...receipt, generated_entries: generated, root_sha256: root_completed_digest(plan, generated)}
   root_validate_receipt(completed)

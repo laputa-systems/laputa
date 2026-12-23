@@ -127,6 +127,7 @@ memory\t{value.qemu_memory}
 width\t{value.qemu_width}
 height\t{value.qemu_height}
 gpu\t{types.qemu_gpu_text(value.qemu_gpu)}
+audio\t{types.qemu_audio_text(value.qemu_audio)}
 forbidden-packages\t{value.forbidden_packages.join(",")}
 forbidden-sonames\t{value.forbidden_sonames.join(",")}
 proof-flag\t{value.proof.cmdline_flag}
@@ -136,6 +137,11 @@ proof-failure\t{value.proof.failure_marker}
 proof-input-mode\t{types.proof_input_mode_text(value.proof.input_mode)}
 """
   bytes.from_text(body).sha256().hex()
+}
+
+## The package roots VALUE selects for ARCH. The EFI stub is built only for x86_64.
+export pure runtime_roots(value: types.SystemProfile, arch: Str) -> List[Str] {
+  [name for name in value.package_roots if arch == "x86_64" or name != "laputa-efi-stub"]
 }
 
 ## The runtime packages of a generation that the profile forbids, in generation order.

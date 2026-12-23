@@ -3,6 +3,9 @@ use payload_archive
 use pm.digest as pm_digest
 use types
 use util
+use vmlib.c_build
+
+const c_build_import = rx"^use vmlib\.c_build( as [a-z_]+)?$"
 
 pure ignored_tree_path(rel: Path) -> Bool {
   let key = rel.display()
@@ -136,6 +139,20 @@ proc repository_input_lines(repo_root: Path, pkg: types.Package, target: types.T
   lines
 }
 
+## True when a recipe module that is a build input of `pkg` imports Buildlib's C build module.
+export proc uses_c_build(pkg: types.Package) [fs, error] -> Result[Bool, Error] {
+  for entry in fs.walk(pkg.dir) {
+    let rel = entry.path.strip_prefix(pkg.dir)?
+    continue unless entry.kind == "file" and rel.name.ends_with(".xsh") and package_input_path(rel)
+
+    for line in entry.path.read_lines()? {
+      return true when c_build_import.matches(line)
+    }
+  }
+
+  false
+}
+
 ## Hashes every semantic package build input without absolute checkout state or modification times.
 export proc package_build_input(
   repo_root: Path,
@@ -146,12 +163,14 @@ export proc package_build_input(
   package_build_input_with_encoding(repo_root, pkg, target, encoding)?
 }
 
-## Hashes package build inputs using the supplied payload encoding fingerprint.
+## Hashes package build inputs using the supplied payload encoding fingerprint. `c_build_epoch`
+## enters the digest of exactly the packages whose recipes import `vmlib.c_build`.
 export proc package_build_input_with_encoding(
   repo_root: Path,
   pkg: types.Package,
   target: types.Target,
   encoding: Str,
+  c_build_epoch = c_build.BUILD_EPOCH,
 ) [fs, error] -> Result[Str, Error] {
   if types.pm_target_arch(target) == "" {
     return Err(types.PmError.PackageContract("package build input target is unsupported"))
@@ -167,6 +186,10 @@ export proc package_build_input_with_encoding(
 
   if pkg.kind != .Meta {
     lines += [f"payload-encoding\t{encoding}"]
+  }
+
+  if uses_c_build(pkg) {
+    lines += [f"c-build-epoch\t{c_build_epoch}"]
   }
 
   for dependency in pkg.deps {
@@ -284,6 +307,7 @@ export proc executor_provenance_sha256(value: types.ExecutorProvenance) [error] 
       f"runner\txshi\t{pm_digest.digest_canonical_field(value.xshi_sha256)}",
       f"runner\txsht\t{pm_digest.digest_canonical_field(value.xsht_sha256)}",
       f"pm\t{pm_digest.digest_canonical_field(value.pm_sha256)}",
+      f"c-build\t{pm_digest.digest_canonical_field(value.c_build_sha256)}",
       f"core\t{pm_digest.digest_canonical_field(value.core_sha256 ?? "none")}",
     ],
   )?

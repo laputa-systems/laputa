@@ -13,6 +13,7 @@ use pm.repo as execute_repo
 use pm.store
 use pm.types
 use pm.util as execute_util
+use vmlib.c_build
 
 pure fixture(name: Str) -> Path {
   fp"tests/pm/fixtures/{name}"
@@ -276,11 +277,12 @@ proc exact_remote_snapshot(
 proc executor_fixture_provenance(name: Str) -> Result[types.ExecutorProvenance] {
   let root = path.absolute(fixture(f"executor-validity/{name}"))?
   {
-    format: "laputa-executor-provenance-1",
+    format: "laputa-executor-provenance-2",
     xsh_sha256: bytes.from_text("xsh runner").sha256().hex(),
     xshi_sha256: bytes.from_text("xshi runner").sha256().hex(),
     xsht_sha256: bytes.from_text("xsht runner").sha256().hex(),
     pm_sha256: fingerprint.pm_tree(root)?,
+    c_build_sha256: bytes.from_text("c build module").sha256().hex(),
     core_sha256: null,
   }
 }
@@ -410,11 +412,12 @@ test test_execute_metadata_wire_schema_preserves_extensions_and_rejects_invalid_
     metadata_files: [{path: "usr/share/wire-package", kind: types.File, mode: 0o644, sha256: payload_hash, target: ""}],
   )
   let executor: types.ExecutorProvenance = types.ExecutorProvenance(
-    format: "laputa-executor-provenance-1",
+    format: "laputa-executor-provenance-2",
     xsh_sha256: payload_hash,
     xshi_sha256: payload_hash,
     xsht_sha256: payload_hash,
     pm_sha256: payload_hash,
+    c_build_sha256: payload_hash,
     core_sha256: null,
   )
   local.write_package_metadata(metadata, "x86_64", built, executor)
@@ -1057,14 +1060,16 @@ test test_execute_records_executor_provenance_outside_artifact_keys [fs, net, pr
     xsh: hash.sha256(configured_executor_binary("xsh")?)?.hex(),
     xshi: hash.sha256(configured_executor_binary("xshi")?)?.hex(),
     xsht: hash.sha256(configured_executor_binary("xsht")?)?.hex(),
+    c_build: hash.sha256(p"vmlib/c_build.xsh")?.hex(),
   }
 
   for receipt in result.artifacts {
     let executor = json.read(fp"{receipt.artifact_dir}/metadata.json")?.require(Record)?.get("executor")?.require(types.ExecutorProvenance)?
-    assert executor.format == "laputa-executor-provenance-1"
+    assert executor.format == "laputa-executor-provenance-2"
     assert executor.xsh_sha256 == expected.xsh
     assert executor.xshi_sha256 == expected.xshi
     assert executor.xsht_sha256 == expected.xsht
+    assert executor.c_build_sha256 == expected.c_build
     assert receipt.executor_sha256 == fingerprint.executor_provenance_sha256(executor)?
   }
 }
@@ -1085,6 +1090,81 @@ test test_execute_rejects_plan_from_another_build_epoch [fs, net, process, env, 
   }
 
   assert fp"{object_store}/v2".exists()? == false
+}
+
+type CBuildOutcome = {key: Str, untouched_key: Str, artifact_dir: Str, executor_sha256: Str, module_sha256: Str}
+
+proc build_with_c_module(ctx: TestContext, pm_root: Path, repo_root: Path, object_store: Path) -> Result[CBuildOutcome] {
+  let source = r"""use pm.build
+use pm.catalog
+use pm.execute
+use pm.plan
+use pm.policy
+use pm.types
+
+proc main(repo_root: Path, object_store: Path) [fs, net, process, env, time, error] {
+  let remote: types.RemoteSnapshot = {target: types.Aarch64LinuxMusl, index_sha256: "execute-c-remote", packages: []}
+  let value = plan.resolve(catalog.load(repo_root)?, remote, policy.aarch64_docker(), ["execute-c", "execute-dep"], false)?
+  let result = execute.build_plan(value, repo_root, object_store, "", 1)?
+  let receipts = {receipt.package_name: receipt for receipt in result.artifacts}
+  let built = receipts.get("execute-c")?
+  print json.encode({
+    key: built.key,
+    untouched_key: receipts.get("execute-dep")?.key,
+    artifact_dir: built.artifact_dir.display(),
+    executor_sha256: built.executor_sha256,
+    module_sha256: build.executor_provenance()?.c_build_sha256,
+  })?
+}
+
+main(@args)?
+"""
+  let outcome = test.run_xsh(ctx, source, [], [repo_root.display(), object_store.display()], {XSH_MODULE_PATH: pm_root.display()})?
+  assert outcome.success, outcome.stderr
+  let lines = outcome.stdout.trim().split("\n")
+  json.decode(lines[-1])?.require(CBuildOutcome)?
+}
+
+proc recorded_compile(ctx: TestContext, built: CBuildOutcome) -> Result[Str] {
+  let extracted = test.temp_dir(ctx, name: f"execute-c-{built.key}")?
+  archive.extract(fp"{built.artifact_dir}/payload.tar.gz", extracted, .Tar)
+  fp"{extracted}/usr/share/execute-c.txt".read_text()?
+}
+
+test test_execute_rebuilds_for_a_c_build_epoch_and_reuses_for_an_equivalent_module [fs, process, env, error] { |ctx|
+  let repo_root = copied_execute_repository(ctx, "execute-c-repo")?
+  let _ = fs.copy_tree(fixture("execute-c/packages"), fp"{repo_root}/packages", parents: true, overwrite: true)?
+  let object_store = execute_store(ctx, "execute-c-store")?
+  let pm_root = test.temp_dir(ctx, name: "execute-c-pm")?
+  p"pm.xsh".copy(to: fp"{pm_root}/pm.xsh")
+  let _ = fs.copy_tree(p"pm", fp"{pm_root}/pm", parents: true, overwrite: true)?
+  let c_module = fp"{pm_root}/vmlib/c_build.xsh"
+  fs.install(p"vmlib/c_build.xsh", c_module, 0o644, parents: true, overwrite: true)
+  let original = c_module.read_text()?
+
+  let first = build_with_c_module(ctx, pm_root, repo_root, object_store)?
+  assert "-MMD" in recorded_compile(ctx, first)?
+  assert "-pipe" not in recorded_compile(ctx, first)?
+
+  c_module.write(original + "\n# A module revision that generates the same commands.\n")
+  let equivalent = build_with_c_module(ctx, pm_root, repo_root, object_store)?
+  assert equivalent.module_sha256 != first.module_sha256
+  assert equivalent.key == first.key
+  assert equivalent.executor_sha256 == first.executor_sha256, "an equivalent module rebuilt a stored artifact"
+
+  let epoch = f"export const BUILD_EPOCH = {c_build.BUILD_EPOCH}\n"
+  let command = "[toolchain, \"-target\", triple, \"-c\"]"
+  assert original.split(epoch).len() == 2 and original.split(command).len() == 2
+  c_module.write(
+    original
+      .replace(epoch, with: f"export const BUILD_EPOCH = {c_build.BUILD_EPOCH + 1}\n")
+      .replace(command, with: "[toolchain, \"-target\", triple, \"-pipe\", \"-c\"]"),
+  )
+  let altered = build_with_c_module(ctx, pm_root, repo_root, object_store)?
+  assert altered.key != first.key
+  assert altered.executor_sha256 != first.executor_sha256
+  assert altered.untouched_key == first.untouched_key
+  assert "-pipe" in recorded_compile(ctx, altered)?
 }
 
 type TraceSpanDto = {file: Str}
