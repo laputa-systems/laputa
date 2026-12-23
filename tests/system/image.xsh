@@ -7,7 +7,23 @@ use vmlib.vm
 test test_rootfs_size_has_expected_margin_rounding_and_floor [error] {
   assert image.rootfs_size_bytes(0) == 256MiB
   assert image.rootfs_size_bytes(256MiB) == 384MiB
-  assert image.rootfs_size_bytes(257MiB) == 386MiB
+  assert image.rootfs_size_bytes(257MiB) == 387MiB
+}
+
+test test_rootfs_size_grows_only_a_final_group_too_small_for_metadata [error] {
+  for row in [
+    {used: 153MiB, size: 256MiB},
+    {used: 154MiB, size: 259MiB},
+    {used: 155MiB, size: 259MiB},
+    {used: 156MiB, size: 259MiB},
+    {used: 157MiB, size: 261MiB},
+    {used: 358MiB, size: 512MiB},
+    {used: 359MiB, size: 515MiB},
+    {used: 360MiB, size: 515MiB},
+    {used: 361MiB, size: 516MiB},
+  ] {
+    assert image.rootfs_size_bytes(row.used) == row.size, f"{row.used}"
+  }
 }
 
 test test_protective_mbr_has_signature_and_protective_partition [error] {

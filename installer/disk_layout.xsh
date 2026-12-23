@@ -1,5 +1,5 @@
 ##! The GPT layout of an installed disk: ESP, swap, two root slots, and the state partition.
-use rootfs_size
+use installer.rootfs_size
 
 ## A disk the installer cannot lay out.
 export error DiskLayoutError = TooSmall(message: Str) : InvalidData

@@ -1,4 +1,6 @@
 ##! Deterministic ext4 sizing and atomic GPT disk construction for Laputa generations.
+use installer.rootfs_size
+
 ## Image-construction failures retained at the narrow image boundary.
 export error ImageError = Failed : InvalidData
 
@@ -16,14 +18,14 @@ export pure image_root_cmdline() -> Str {
   f"root=PARTUUID={image_root_partuuid()}"
 }
 
-## Calculate a graphical rootfs size from used bytes, rounded to MiB with a 256-MiB floor.
+## Calculate a graphical rootfs size from used bytes, rounded to MiB with a 256-MiB floor and grown past a final ext4 group too small for its metadata.
 export pure rootfs_size_bytes(used_bytes: Int) -> Int {
   let raw = used_bytes + used_bytes / 4 + 64MiB
   let mib = 1MiB
-  let rounded = (raw + mib - 1) / mib * mib
-  return 256 * mib when rounded < 256 * mib
+  let required_mib = (raw + mib - 1) / mib
+  let floored_mib = if required_mib < 256 { 256 } else { required_mib }
 
-  rounded
+  rootfs_size.ext4_growable_mib(floored_mib) * mib
 }
 
 ## Sum regular-file payload bytes in a verified immutable generation before allocating its ext4 image.
