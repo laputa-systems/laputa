@@ -28,7 +28,9 @@ Libraries resolve through each ELF file's `RUNPATH`, which is relative to the
 file: `$ORIGIN/lib` for the programs and `$ORIGIN` for the files in `lib`. The six
 top-level libraries (ANGLE, Vulkan and SwiftShader) need only musl and have none.
 musl searches the program's `RUNPATH` for `dlopen` too, so the launcher sets no
-`LD_LIBRARY_PATH`. The only dependency outside the bundle is
+`LD_LIBRARY_PATH`. It does set `GBM_BACKENDS_PATH` to the bundle: without it the
+bundled Mesa loads `/usr/lib/gbm/dri_gbm.so` from Laputa's different Mesa release
+and the GPU process crashes. The only dependency outside the bundle is
 `libc.musl-x86_64.so.1`; the package proof checks every `DT_NEEDED` name of all 130
 ELF files. The package therefore declares `deps = ["musl"]` and installs nothing
 under `/etc`. The package's runtime-only
@@ -101,6 +103,7 @@ The proof runs as the ordinary `laputa` user and checks:
 - The button click plays a 440 Hz WAV through Chromium's ALSA backend to
   virtio-snd. The guest observes `AUDIO_STARTED` and `AUDIO_ENDED`; the host
   requires the QEMU WAV recording to contain nonzero 16-bit PCM samples.
+- The browser log reports no GPU process exit.
 - Closing the browser's tabs exits the browser process with no browser
   descendants, while the Tinyland PID, Ghostty terminal and final compositor
   screenshot remain healthy.
@@ -116,6 +119,7 @@ LAPUTA_BROWSER_SANDBOX
 LAPUTA_BROWSER_AUDIO_STARTED
 LAPUTA_BROWSER_AUDIO_ENDED
 LAPUTA_BROWSER_CLOSE
+LAPUTA_BROWSER_GPU_PROCESS
 LAPUTA_BROWSER_COMPOSITOR_ALIVE
 LAPUTA_TINYLAND_BROWSER_PROOF_OK
 ```
@@ -124,7 +128,7 @@ LAPUTA_TINYLAND_BROWSER_PROOF_OK
 
 - The package is x86_64-only because the release has no aarch64 asset here.
 - No D-Bus, portal, PipeWire, PulseAudio or hardware GPU; VA-API is absent.
-- The page renders through Chromium's fallback, not Mesa llvmpipe: with `--use-gl=angle --use-angle=gl` the GPU process dies three times with signal 11 at startup and Chromium restarts it on the fallback ([LAP-155](../TODO.md)). It does so with and without `LD_LIBRARY_PATH`.
+- The bundle has no GBM backend, so hardware buffers on a real GPU are unavailable ([LAP-155](../TODO.md)). In the guest ANGLE runs on Mesa llvmpipe; Chromium's blocklist keeps WebGL off there.
 - Tinyland lacks `wp_viewporter`, `zcr_alpha_compositing_v1`, `overlay_prioritizer`, `wp_content_type_v1`, `wp_color_management_surface_v1` and `text-input-v3`.
 - Audio is one virtio-snd playback stream to QEMU's WAV backend; capture, mixing and hotplug are untested.
 - Clipboard, file upload/download, extension loading, TLS, media codecs and the full Helium UI acceptance matrix remain unverified here.
