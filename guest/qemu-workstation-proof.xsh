@@ -1,7 +1,7 @@
 #!/bin/xsh
 ##! In-guest proof of the Workstation desktop, driven through Tinyland's control socket in the session every boot starts.
 ##! With LAPUTA_WORKSTATION_STATE on the kernel command line it proves what the desktop user keeps instead:
-##! write-TOKEN leaves a token in the home directory and in the browser profile, check-TOKEN finds both, and the guest then powers off.
+##! write-TOKEN leaves a token in the home directory and in the browser profile and changes the volume, check-TOKEN finds all three, and the guest then powers off.
 ##! It starts the browser through the desktop's own command and names no browser.
 const FLAG_STATE = "LAPUTA_WORKSTATION_STATE"
 const SCRIPT = "/usr/lib/laputa/qemu-workstation-proof.xsh"
@@ -313,7 +313,23 @@ proc prove_desktop(current: Session) {
   say("LAPUTA_WORKSTATION_CLOSE browser=closed terminal=open ok")
 }
 
-# What the desktop user keeps: a file and a compiled program in the home directory, and the browser's storage for the page.
+proc shared_volume() -> Result[Str, Error] {
+  wait_file(p"/run/laputa-audio/ready", "the sound routing did not start", 60)
+  let found = [line.trim() for line in (run.text /usr/bin/amixer "sget" "Master").lines() if line.trim().starts_with("Front Left:")]
+  guard found.len() == 1 else { fail "the shared volume has no left channel" }
+  found[0]
+}
+
+# Changes the volume just before the guest stops, so that the sound service's last save must keep it.
+proc change_volume(record: Path) {
+  let before = shared_volume()?
+  run /usr/bin/amixer "-q" "sset" "Master" "35%"
+  let after = shared_volume()?
+  guard after != before else { fail f"the shared volume was already {before}" }
+  record.write(after)
+}
+
+# What the desktop user keeps: a file and a compiled program in the home directory, the browser's storage for the page, and the volume.
 proc prove_state(current: Session, step: StateStep) {
   let note = fp"{current.home}/workstation-note.txt"
   let wanted = match step {
@@ -325,11 +341,18 @@ proc prove_state(current: Session, step: StateStep) {
     CheckState(token) => {token, mode: "terminal-kept", query: ""}
   }
   guard note.read_text()? == wanted.token else { fail "the home directory does not hold the token" }
+  let volume = fp"{current.home}/workstation-volume.txt"
+  if let CheckState(_) = step {
+    let now = shared_volume()?
+    guard volume.read_text()? == now else { fail f"the volume is '{now}', not '{volume.read_text()?}'" }
+    say(f"LAPUTA_WORKSTATION_VOLUME kept {now}")
+  }
   let terminal_window = open_terminal(current, wanted.mode)?
   let before = user_pids()?
   let browser = open_browser(current, terminal_window.id, wanted.query)?
   let _ = wait_title(current.socket, browser.id, f"{PAGE_TITLE} {wanted.token} ", 10)?
   close_browser(current, browser.id, terminal_window.id, before)
+  if let WriteState(_) = step { change_volume(volume) }
   fs.sync()
   say(f"LAPUTA_WORKSTATION_STATE_OK {wanted.mode} {wanted.token}")
 }

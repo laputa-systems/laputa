@@ -1,5 +1,5 @@
-##! Workstation drill: on copies of an installed qemu-workstation disk, the desktop user writes a file, compiles a program and stores a value in the browser,
-##! then a reboot, an upgrade to the generation in DIR and a rollback must each find all three, driven through the desktop's control socket.
+##! Workstation drill: on copies of an installed qemu-workstation disk, the desktop user writes a file, compiles a program, stores a value in the browser and changes the volume,
+##! then a reboot, an upgrade to the generation in DIR and a rollback must each find all four, driven through the desktop's control socket.
 ##!   xsh tests/integration/workstation_guest.xsh -- DISK DIR [--memory 4G] [--minutes 5]
 ##! DISK is what installer-qemu-test leaves for INSTALLER_PROFILE=qemu-workstation, and DIR a published qemu-workstation bundle with another kernel release. --minutes bounds each of the seven boots.
 use system.build
