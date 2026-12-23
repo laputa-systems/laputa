@@ -21,7 +21,7 @@ export const xsh_seed_binaries = ["xsh", "xshi", "xsht"]
 ## The XSH image whose toolchain and musl CRT objects every Linux XSH build links against.
 ## Each Dockerfile.test pins its own nightly and builds run offline, so the tag
 ## names the Dockerfile's digest; the Makefile's XSH_TEST_IMAGE derives the same tag.
-export proc xsh_seed_build_image(xsh_root: Path) [error] -> Result[Str, Error] {
+export proc xsh_seed_build_image(xsh_root: Path) [fs, error] -> Result[Str, Error] {
   let digest = hash.sha256(fp"{xsh_root}/Dockerfile.test")?.hex()
   f"xsh-test:{digest[..16]}"
 }
