@@ -1,4 +1,18 @@
-##! Inspect CI target partitions through the Linux block-device sysfs tree.
+##! Tell which disks an installation may erase, from the Linux block-device sysfs tree.
+use system.installed_state
+
+## A disk the installer refuses to write to.
+export error DiskSelectionError = Refused(message: Str)
+
+## What a disk holds. Occupied names its contents, and Busy who uses it.
+export enum DiskUse { Blank, Occupied(Str), Medium, Busy(Str) }
+
+## One disk and what it holds.
+export type DiskCandidate = {device: Path, use: DiskUse}
+
+## The next step towards a target: install on a disk, ask before erasing one that holds something, or ask for one, offering a blank default.
+export enum DiskChoice { Install(Path), Confirm(DiskCandidate), Ask(Path?) }
+
 ## The device node of the partition with PARTUUID on any disk under SYS_BLOCK. It is an error when no partition has it.
 export proc partition_device(sys_block: Path, partuuid: Str) [fs, error] -> Result[Path, Error] {
   for disk in fs.children(sys_block)? {
@@ -34,4 +48,113 @@ export proc ci_target_installed(
   }
 
   false
+}
+
+proc partition_directories(block: Path) -> Result[List[Path], Error] {
+  [
+    entry.path
+    for entry in fs.children(block)?
+    if entry.kind == "dir" and entry.name.starts_with(block.name()) and fp"{entry.path}/partition".exists()?
+  ]
+}
+
+proc device_user(directory: Path, mounted: List[Str], swaps: List[Path]) -> Result[Str?, Error] {
+  return Ok("it is mounted") when fp"{directory}/dev".read_text()?.trim() in mounted
+  return Ok("it holds swap in use") when fp"/dev/{directory.name()}" in swaps
+
+  let holders = fp"{directory}/holders"
+  if holders.exists()? {
+    for holder in fs.children(holders)? { return Ok(f"{holder.name} uses it") }
+  }
+  null
+}
+
+## The device numbers of the mounted filesystems in MOUNTINFO.
+export pure mounted_numbers(mountinfo: Str) -> List[Str] {
+  [fields[2] for fields in [line.split(" ") for line in mountinfo.lines()] if fields.len() > 4]
+}
+
+## The swap devices in SWAPS, the text of /proc/swaps.
+export pure swap_devices(swaps: Str) -> List[Path] {
+  [fp"{line.words()[0]}" for line in swaps.lines() if line.starts_with("/")]
+}
+
+## Describe DEVICE from its directory under SYS_BLOCK. MEDIUM_PARTUUID is the installer payload's partition, and SIGNATURES the kinds of partition table or filesystem on the whole disk.
+export proc disk_candidate(
+  sys_block: Path,
+  device: Path,
+  medium_partuuid: Str,
+  mounted: List[Str],
+  swaps: List[Path],
+  signatures: List[Str],
+) [fs, error] -> Result[DiskCandidate, Error] {
+  let block = fp"{sys_block}/{device.name()}"
+  let partitions = partition_directories(block)?
+  var names: List[Str] = []
+  for partition in partitions {
+    let uevent = fp"{partition}/uevent".read_text()?
+    return Ok(DiskCandidate(device:, use: Medium)) when installed_state.uevent_value(uevent, "PARTUUID") == medium_partuuid
+    let label = installed_state.uevent_value(uevent, "PARTNAME")
+    names += [if label == "" { partition.name() } else { label }]
+  }
+
+  for directory in [block, @partitions] {
+    if let user = device_user(directory, mounted, swaps)? {
+      return Ok(DiskCandidate(device:, use: Busy(f"{directory.name()}: {user}")))
+    }
+  }
+
+  return Ok(DiskCandidate(device:, use: Occupied(f"partitions {names.join(", ")}"))) when ! names.is_empty()
+  return Ok(DiskCandidate(device:, use: Occupied(signatures.join(", ")))) when ! signatures.is_empty()
+  DiskCandidate(device:, use: Blank)
+}
+
+## Say what CANDIDATE holds.
+export pure disk_use_text(candidate: DiskCandidate) -> Str {
+  match candidate.use {
+    Blank => "blank"
+    Occupied(contents) => f"holds {contents}"
+    Medium => "holds this installer"
+    Busy(user) => f"in use, {user}"
+  }
+}
+
+pure refuse(message: Str) -> Error {
+  DiskSelectionError.Refused(message)
+}
+
+## Choose the disk to install on. A disk with contents is erased only when ERASE is set or the operator confirms it by name, which an unattended installation, AUTO, cannot. The installer medium and a disk in use are always refused.
+export pure choose_disk(candidates: List[DiskCandidate], requested: Path?, auto: Bool, erase: Bool) -> Result[DiskChoice, Error] {
+  if requested != null {
+    for candidate in candidates {
+      continue unless candidate.device == requested
+
+      return match candidate.use {
+        Blank => Ok(Install(candidate.device))
+        Occupied(contents) => if erase {
+          Ok(Install(candidate.device))
+        } else if auto {
+          Err(refuse(f"{candidate.device} holds {contents}; pass --erase to destroy it"))
+        } else {
+          Ok(Confirm(candidate))
+        }
+        Medium | Busy(_) => Err(refuse(f"{candidate.device} {disk_use_text(candidate)}"))
+      }
+    }
+    return Err(refuse(f"{requested} is not an installable disk"))
+  }
+
+  for candidate in candidates {
+    if candidate.use == Blank {
+      return Ok(if auto { Install(candidate.device) } else { Ask(candidate.device) })
+    }
+  }
+  return Ok(Ask(null)) when ! auto
+
+  if erase {
+    for candidate in candidates {
+      if candidate.use is Occupied(_) { return Ok(Install(candidate.device)) }
+    }
+  }
+  Err(refuse("no blank disk found; pass --erase to destroy the contents of another one"))
 }

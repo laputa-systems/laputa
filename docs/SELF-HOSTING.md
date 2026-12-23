@@ -274,6 +274,24 @@ Remaining failures after `--oracles`: the two `test-curl` TLS tests (`test_curl_
 
 Remaining skips all have environmental causes: 7 `fs_prims` skips are 6 macOS-only clonefile/hdiutil cases and 1 unprivileged-ownership case; 11 `test-gnu-rm`/`test-gnu-sort` skips are root bypassing permission checks; the 246 util-linux-group skips split into 126 requiring the XSH tests' hard-coded `/usr/bin/*` and `/bin/mountpoint` reference paths (the oracle tree is exposed only on `PATH`, so the disk carries no util-linux tools) and 120 requiring `XSH_UTIL_LINUX_PRIVATE=1` private namespace contexts (plain `xsht test` does not set the marker that XSH's dev runner sets). Making those util-linux groups pass needs XSH test-support changes or runner environment, which is outside this test-only disk's scope.
 
+### Build XSH on an installed Developer disk
+
+The same drill runs on a disk the installer wrote, as the unprivileged user the first-boot document creates. `--second-bundle` names a second published `qemu-developer` bundle with another kernel release.
+
+```sh
+LAPUTA_INSTALLER_GROWTH_MB=24576 LAPUTA_INSTALLED_MEMORY=3G make installer-qemu-test INSTALLER_PROFILE=qemu-developer
+xsh tests/integration/developer_guest.xsh -- --memory 5500M --jobs 1 --tests NONE \
+  --installed target/laputa-installer-x86_64-qemu/laputa-target.img --second-bundle DIR
+```
+
+The guest binds `/home/USER/developer`, on the state partition, over `/work`, and runs the drill there with that user's ids and no supplementary groups. Six boots of one copy of the disk follow: build, reboot, activate the second generation, confirm it, roll back, confirm the first one. Each boot after the first must find the checkout at the same commit and the same `xsh` binary, and Cargo must compile nothing again. Each boot also reports its kernel release, root slot and generation, which must change with the upgrade and return with the rollback.
+
+Qualified on 2026-12-23 on Linux x86_64 with KVM, XSH `50bcdcc51ee65cb8fbb4c5edc61b4c97367a336a`, four vCPUs and a 5.5 GiB guest in a 7 GiB leaf, as uid 1001:
+
+- The first build took 1,398 seconds on the installed disk, with a lowest `MemAvailable` of 408 MiB. The host was shared with other lanes. The leaf peaked at 7.5 GB, page cache included.
+- The builds of the five later boots took 0.3 to 1.4 seconds and compiled nothing, with the same `xsh` digest each time.
+- The disk ran 7.2.15 from slot A, then 7.2.15-second from slot B, then 7.2.15 from slot A again.
+
 ### Clone and test Laputa, Buildlib and usr in the Developer guest
 
 The second SH1 stage runs the sibling repositories' own test entry points in the same guest. `tests/integration/developer_guest.xsh` takes `--script FILE`, which attaches the file read-only as a third virtio disk (`/dev/vdc`); the guest proof runs it with the `xsh` it just built after the XSH build and prints its last 1,500 lines as `LAPUTA_DEVELOPER_SCRIPT` lines. `--tests NONE` skips the `xsht` quick gate for a stage-only run.

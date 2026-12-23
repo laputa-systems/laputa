@@ -45,8 +45,8 @@ have landed. Two lanes follow, and they meet at the installer proof:
   [fleet contract](https://github.com/laputa-systems/stuff/blob/main/docs/vm-foundation.md).
   Laputa owns the machine shape, the base-disk key and promotion rule, and every
   installation, generation, graphical and lifecycle assertion.
-- **Boot media:** LAP-130. It decides the installed loader's `root=` words;
-  the two-disk scenario of `make installer-qemu-test` checks them. LAP-140
+- **Boot media:** Installed disks have state, two root slots, and generation activation
+  ([installer](INSTALLER.md#installed-state-and-generation-upgrades)). LAP-140
   moves the proof's QMP query into buildlib's `vm.xsh`.
 
 **Owner direction, 2026-12-21: Laputa self-hosting fleet OS, tier 1.** The
@@ -58,8 +58,7 @@ extends the Maintained VM tracks rather than starting new ones. Here it adds
 LAP-143, the IPv6 lane under R2: slice 1 (SLAAC, router-advertised resolvers,
 the ICMPv6 firewall, in `laputa-net-ipv6`) landed in #81; slice 2 (DHCPv6, an
 XSH-native `dhcp6-eth0`) waits for `lib.net_state` address lifetimes and flags
-and dhcpc applying option 26, drafted in #81 for the XSH TODO. It raises LAP-128 and
-LAP-130 to P1, and both stay with the installer and boot-media lanes. The
+and dhcpc applying option 26, drafted in #81 for the XSH TODO. The
 2026-12-17 stabilization direction stands, and this is system scope, not
 desktop scope.
 
@@ -273,7 +272,8 @@ Stages run in parallel where their files are separate.
 
 | Stage | Work | VM proof |
 |---|---|---|
-| W1 Installed system | LAP-128, LAP-130, then LAP-126: persistent state, kernel upgrade, rollback, failure recovery | An installed disk keeps its state, boots a new kernel, rolls back, and still boots after an interrupted upgrade |
+| W1 Installed system | LAP-128, LAP-130, then LAP-126: persistent state, kernel upgrade, rollback, failure recovery | An installed disk keeps its state, boots a new kernel, rolls back, and still boots after an interrupted upgrade. An upgrade that dies before userspace does not fall back yet ([LAP-154](../TODO.md#lap-154--p1--a-generation-whose-kernel-dies-before-userspace-never-falls-back)) |
+| W1 Installed Developer system | `qemu-developer` through the same installer, with no graphical dependency | [`developer_guest.xsh --installed`](SELF-HOSTING.md#build-xsh-on-an-installed-developer-disk): the unprivileged user builds XSH on the installed disk, and a reboot, an upgrade and a rollback keep the checkout and build cache |
 | W2 Windows | Tinyland: tiling, monocle, floating and fullscreen; nine workspaces; key bindings; a typed control socket. The kiosk mode stays for bctl | Headless layout and protocol tests, then two applications in a guest where closing one leaves the session running |
 | W3 Browser | Package the released browser and add it to a profile | It renders, takes keyboard and pointer input, plays audio, and shows its sandbox active in a guest |
 | W4 Touchpad | Two-finger scroll, tap, multi-finger click, palm and typing rejection, pinch, and swipes that follow the fingers | Recorded and synthetic touch traces give the expected events, compared with libinput |

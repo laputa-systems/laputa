@@ -45,7 +45,7 @@ export proc phase_write_line(line: Str) [fs, io, error] {
 }
 
 ## The install phases. The medium hash runs in the background and the ESP and image writes overlap, so the lines arrive in completion order.
-export enum InstallPhase { Partition, Medium, Esp, Image, Grow, Receipt, Complete }
+export enum InstallPhase { Partition, Medium, Esp, Image, Grow, Receipt, State, Complete }
 
 ## Whether a phase met its contract.
 export enum PhaseStatus { Passed, Failed }
@@ -59,6 +59,7 @@ export pure phase_name(phase: InstallPhase) -> Str {
     Image => "image"
     Grow => "grow"
     Receipt => "receipt"
+    State => "state"
     Complete => "complete"
   }
 }
@@ -72,7 +73,7 @@ pure phase_status_name(status: PhaseStatus) -> Str {
 
 ## Every install phase, in the order an install lists them.
 export pure phase_all() -> List[InstallPhase] {
-  [.Partition, .Medium, .Esp, .Image, .Grow, .Receipt, .Complete]
+  [.Partition, .Medium, .Esp, .Image, .Grow, .Receipt, .State, .Complete]
 }
 
 ## The phase a `LAPUTA_INSTALL_PHASE` line names.

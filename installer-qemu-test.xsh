@@ -3,6 +3,7 @@ use installer.host
 use installer.phase
 use system.build as system_build
 use system.build_store
+use system.installed_state_proof
 use system.installer_proof
 use system.profile as system_profile
 use system.qemu
@@ -36,7 +37,8 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
   let xsh = host.installer_env_path("XSH_HOST", process.which("xsh")?)?
   let timeout_seconds = env_int("LAPUTA_INSTALLER_QEMU_TIMEOUT", 600)?
   let growth_mib = env_int("LAPUTA_INSTALLER_GROWTH_MB", 256)?
-  let profile = system_profile.load_system_profile(profile_name, fp"{root}/profiles")?
+  let declared = system_profile.load_system_profile(profile_name, fp"{root}/profiles")?
+  let profile = {...declared, qemu_memory: host.installer_env_value("LAPUTA_INSTALLED_MEMORY", declared.qemu_memory)}
   let outputs = system_build.outputs(fp"{root}/target/laputa/{profile_name}")
 
   let install = installer_proof.installer_proof_build_and_install({
@@ -66,20 +68,29 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
   installer_proof.installer_proof_check_large_grow(root, work, arch, outputs.disk)
 
   let boot_outputs = {...system_build.outputs(work), disk: target_image, kernel: outputs.kernel}
-  if ! profile.development {
-    fp"{work}/state.ext4".remove(missing_ok: true)
-    run LAPUTA_XSH=$xsh $xsh fp"{root}/tests/integration/maintained_guest.xsh" -- --state-disk $work
-  }
-
   # An injected kernel gets no words from the installed loader, and the installer gives each root its own PARTUUID. The label is what an installed aarch64 kernel's built-in command line selects.
   let root_words = match install.kernel_boot {
     qemu.DirectKernel => ["root=PARTLABEL=LAPUTA_ROOT"]
     qemu.Firmware(_) => []
   }
-  print "installed disk qemu argv:" qemu.qemu_command_argv(install.qemu_config, profile, boot_outputs, types.Test, install.kernel_boot).join(" ") $root_words.join(" ")
-  let ready_ms = qemu.run_until_ready(install.qemu_config, profile, boot_outputs, timeout_seconds, install.kernel_boot, extra_words: root_words)?
+  print "installed disk qemu argv:" qemu.qemu_command_argv(install.qemu_config, profile, boot_outputs, types.Test, install.kernel_boot, state: qemu.InstalledState).join(" ") $root_words.join(" ")
+  let plan = {
+    config: install.qemu_config,
+    profile,
+    kernel_boot: install.kernel_boot,
+    kernel: outputs.kernel,
+    work: fp"{work}/installed-state",
+    root_words,
+    timeout_seconds,
+  }
+  let state = installed_state_proof.prove_installed_state({plan, disk: target_image})?
+  print "LAPUTA_INSTALLED_STATE_OK" json.encode(state)?
 
-  # The profile's own disk image boots the same way the installed disk does.
+  # The profile's own disk image boots the same way the installed disk does, with a maintained profile's state on a second disk.
+  if ! profile.development {
+    fp"{outputs.root}/state.ext4".remove(missing_ok: true)
+    run LAPUTA_XSH=$xsh $xsh fp"{root}/tests/integration/maintained_guest.xsh" -- --state-disk $outputs.root
+  }
   let disk_ready_ms = match install.kernel_boot {
     qemu.DirectKernel => 0
     qemu.Firmware(_) => {
@@ -102,11 +113,13 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
     boot,
     build_ms: install.build_ms,
     install_ms: install.install_ms,
-    ready_ms,
+    ready_ms: state.ready_ms,
+    restarted_ms: state.restarted_ms,
+    rescue_ms: state.rescue_ms,
     disk_ready_ms,
     total_ms,
     receipt_sha256: install.receipt_sha256,
   })?
   print "LAPUTA_INSTALLER_TIMING" $timing
-  print "installer qemu logs:" $installer_log $installer_qemu_log $boot_outputs.console_log $boot_outputs.qemu_log
+  print "installer qemu logs:" $installer_log $installer_qemu_log fp"{work}/installed-state"
 }

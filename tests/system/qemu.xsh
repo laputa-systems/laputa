@@ -112,6 +112,9 @@ test test_maintained_disk_order_matches_guest_enumeration [error] {
     let state = position(argv, f"{config.target.block_device},drive=state")
     assert root >= 0 and state >= 0
     if host[1] == "aarch64" { assert state < root } else { assert root < state }
+    let installed = qemu.qemu_command_argv(config, maintained, outputs, types.Test, state: qemu.InstalledState)
+    assert position(installed, f"{config.target.block_device},drive=root") >= 0
+    assert position(installed, f"{config.target.block_device},drive=state") < 0
   }
 }
 
