@@ -48,6 +48,7 @@ proc run_stage(drill: UpgradeDrill, stage: Stage) -> Result[installed_generation
 }
 
 ## Run every stage in order on one disk. The upgrade must change the kernel, the root slot and the generation, and the rollback must restore all three.
+## An unconfirmed generation starts once, so the boot after each confirmation shows that it is the default.
 export proc run_upgrade_drill(drill: UpgradeDrill) [fs, process, time, io, error] -> Result[Unit, Error] {
   let stages = [
     {label: "work", action: "report", kept: false},
@@ -56,6 +57,7 @@ export proc run_upgrade_drill(drill: UpgradeDrill) [fs, process, time, io, error
     {label: "confirm", action: "confirm", kept: true},
     {label: "rollback", action: "rollback", kept: true},
     {label: "confirm-rollback", action: "confirm", kept: true},
+    {label: "after-rollback", action: "report", kept: true},
   ]
   let ran = [run_stage(drill, stage)? for stage in stages]
   let first = ran[0]
@@ -64,5 +66,5 @@ export proc run_upgrade_drill(drill: UpgradeDrill) [fs, process, time, io, error
     fail "the upgrade did not change the kernel, the root slot and the generation"
   }
 
-  guard ran == [first, first, first, second, second, first] else { fail "the installed disk booted an unexpected generation" }
+  guard ran == [first, first, first, second, second, first, first] else { fail "the installed disk booted an unexpected generation" }
 }
