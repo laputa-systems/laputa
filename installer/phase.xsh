@@ -110,7 +110,13 @@ export pure phase_parse(line: Str) -> Result[PhaseReport, Error] {
     return Err(error.failure(f"not a phase report: {line}"))
   }
 
-  let body = json.decode(line.byte_slice(at + phase_marker.byte_len()).trim())?.require(Record)?
+  # The kernel writes to the same console and can start a message before this line's newline. The object is flat, so its first brace ends it.
+  let written = line.byte_slice(at + phase_marker.byte_len()).split("}")
+  guard written.len() > 1 else {
+    return Err(error.failure(f"phase report is cut short: {line}"))
+  }
+
+  let body = json.decode(f"{written[0]}}}")?.require(Record)?
   let status: Str = body.get("status")?.require()?
 
   guard status == phase_status_name(.Passed) or status == phase_status_name(.Failed) else {

@@ -1,5 +1,5 @@
 #!/bin/xsh
-##! In-guest Tinyland and Helium browser proof for qemu-tinyland-browser.
+##! In-guest Tinyland and browser proof for qemu-tinyland-browser.
 ##! seatd mediates as root; the compositor, Ghostty terminal and browser run
 ##! unprivileged as laputa. The browser serves its fixtures inside the guest,
 ##! takes native keyboard and pointer input through Tinyland, plays audio on
@@ -45,10 +45,8 @@ proc first_userspace_boottime_ns() -> Int {
 }
 
 proc guest_report_browser_log(runtime: Path) {
-  let log = fp"{runtime}/laputa-browser.log"
-  return unless log.exists()
   var count = 0
-  for line in log.read_text()?.split("\n") {
+  for line in [line for name in ["laputa-browser.log", "laputa-browser-2.log"] for line in fp"{runtime}/{name}".read_text()?.split("\n")] {
     let lower = line.lower()
     if "error" in lower or "warning" in lower or "dbus" in lower or "portal" in lower or "dri" in lower or "egl" in lower or "gpu" in lower or "alsa" in lower or "snd" in lower or "udev" in lower or "vulkan" in lower {
       guest_console(f"LAPUTA_BROWSER_RUNTIME {line}")
@@ -67,7 +65,7 @@ proc guest_asound_report() {
 }
 
 proc guest_logs(runtime: Path) {
-  for log in [p"/var/log/tinyland/current", p"/var/log/seatd/current", fp"{runtime}/laputa-browser.log", fp"{runtime}/laputa-browser-events.log", fp"{runtime}/laputa-browser-fixture-server.log"] {
+  for log in [p"/var/log/tinyland/current", p"/var/log/seatd/current", fp"{runtime}/laputa-browser.log", fp"{runtime}/laputa-browser-2.log", fp"{runtime}/laputa-browser-events.log", fp"{runtime}/laputa-browser-fixture-server.log"] {
     if log.exists() {
       guest_console(f"LAPUTA_BROWSER_LOG {log}\n{log.read_text()?}")
     }
@@ -82,7 +80,7 @@ proc guest_fail(phase: Str, message: Str, runtime = fp"/run/user/1000") {
 
 # Chromium's --enable-logging text from content/browser/gpu/gpu_process_host.cc; the browser log is its only report of a GPU process exit.
 proc guest_require_gpu_process(runtime: Path) {
-  let crashes = [line for line in fp"{runtime}/laputa-browser.log".read_text()?.split("\n") if "GPU process exited unexpectedly" in line or "The GPU process has crashed" in line]
+  let crashes = [line for name in ["laputa-browser.log", "laputa-browser-2.log"] for line in fp"{runtime}/{name}".read_text()?.split("\n") if "GPU process exited unexpectedly" in line or "The GPU process has crashed" in line]
   if ! crashes.is_empty() {
     guest_fail("gpu-process", crashes[0], runtime)
   }
@@ -341,7 +339,7 @@ proc main() [fs, process, time, error] {
   }
 
   guest_require_gpu_process(runtime)
-  let remaining_browser = [entry for entry in process.list()? if entry.status != "Z" and ("helium" in entry.argv or "chrome_sandbox" in entry.argv or "helium_crashpad" in entry.argv)]
+  let remaining_browser = [entry for entry in process.list()? if entry.status != "Z" and entry.command.starts_with("chrome")]
   if ! remaining_browser.is_empty() {
     guest_fail("browser-close", f"{remaining_browser.len()} browser processes remained after close", runtime)
   }
@@ -361,7 +359,7 @@ proc main() [fs, process, time, error] {
   let stat = fs.statvfs(p"/")?
   let used = (stat.blocks - stat.blocks_free) * stat.fragment_size
   let total = stat.blocks * stat.fragment_size
-  let binary = fs.stat(p"/usr/lib/helium/helium", follow_symlinks: false)?.size
+  let binary = fs.stat(p"/usr/lib/chromium/chrome", follow_symlinks: false)?.size
   guest_console(f"LAPUTA_BROWSER_DISK used_bytes={used} total_bytes={total} binary_bytes={binary}")
   let mem = p"/proc/meminfo".read_text()?
   for line in mem.split("\n") {

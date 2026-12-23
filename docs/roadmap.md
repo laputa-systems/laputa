@@ -253,9 +253,9 @@ canonical generation. It is not a separate distribution.
 - **Touchpad code is ours.** libinput is a test oracle on recorded traces, not a
   runtime dependency.
 - **Package the released browser.** [chromium-build](https://github.com/laputa-systems/chromium-build/releases)
-  publishes a musl Helium archive qualified on Wayland. It is interim: a Hydrogen
-  desktop build, approved by the owner on 2026-12-23, replaces it. Never run the
-  browser without its sandbox.
+  publishes a musl desktop Chromium, the workstation profile of Hydrogen. It brings
+  no graphics stack: [Laputa's Mesa](BROWSER.md#pinned-release) is the only one.
+  Never run the browser without its sandbox.
 - **Audio starts with ALSA's own sharing.** Add an owned audio service only when
   a real application fails without one.
 - **D-Bus-shaped needs get narrow adapters**, and only when an application in
@@ -272,7 +272,7 @@ canonical generation. It is not a separate distribution.
 Stages run in parallel where their files are separate.
 
 **Next milestone: one Workstation system.** One installed VM runs Tinyland in
-desktop mode, Ghostty, Helium, the Developer closure and usr, and keeps its state
+desktop mode, Ghostty, the browser, the Developer closure and usr, and keeps its state
 across upgrades. Build it in this order:
 
 1. **Done 2026-12-23.** The [`qemu-workstation` profile](TINYLAND.md#workstation-desktop)
@@ -285,21 +285,17 @@ across upgrades. Build it in this order:
    typing, scrolling, moving and resizing windows and switching workspaces. Run it
    before and after W6 adds a bar, animations or other decoration. Venus
    [presents dma-bufs](QEMU.md#venus-profile-experimental) without
-   `MESA_VK_WSI_DEBUG=sw`. The Hydrogen package settles
-   [LAP-155](../TODO.md#lap-155--p3--the-helium-bundle-has-no-gbm-backend-so-a-real-gpu-gets-no-mesa-buffers).
+   `MESA_VK_WSI_DEBUG=sw`, and the browser [composites on
+   the GPU](BROWSER.md#profile-and-session).
 3. **Done 2026-12-23.** The installer puts state on [XFS with reflinks](INSTALLER.md#state-filesystem),
    and a fresh installed system runs [usr's setup and checks](TINYLAND.md#set-up-usr-on-an-installed-system).
    The image carries [the commands usr uses](TINYLAND.md#use-the-interactive-tools) except
    `ssh`: [LAP-160](../TODO.md#lap-160--p2--the-workstation-has-no-ssh-command).
 
-**Helium is the interim browser.** Its library closure is a poor base for a daily
-system: the `r10` archive holds 127 distinct shared libraries, and Hydrogen's
-amd64 `r3` archive holds 69 at the same Chromium version. The 58 extra come from
-linking Alpine's FFmpeg, ALSA and VA-API. Hydrogen still carries GLib, D-Bus, X11,
-NSS and Mesa's LLVM, and leaves out ALSA, PDF and DevTools. The owner approved a
-Hydrogen desktop build on 2026-12-23. It restores those three, keeps the bundled
-FFmpeg, and drops libraries the browser doesn't need. Until it lands keep Laputa's
-browser proof independent of Helium, and fix nothing that only Helium has.
+**The browser is Hydrogen's desktop build.** Its bundle holds 21 shared libraries,
+including ALSA; the PDF viewer and DevTools are built in. It has no file chooser and no
+screen reader support yet. Keep Laputa's browser proof independent of the build that
+supplies the binary.
 
 | Stage | Work | VM proof |
 |---|---|---|
