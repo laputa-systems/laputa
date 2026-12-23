@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 160
+Next: 162
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -310,6 +310,15 @@ and its remaining limits.
 - **Recommendation:** Package the owned tools from their producers' static releases (`fastermod`, `fz`, `e`), add `tmux` to the profile, then decide on an SSH client before `gh`. Link `cargo` and `rustc` where every login finds them. Move each name to usr's `required.txt` as it lands. The gate is `tests/integration/usr_guest.xsh` without that warning.
 - **Fix with:** none
 - **Effort:** M
+
+### LAP-161 · P2 · doas gives every program of an installed Workstation's user root without a password
+
+- **Area:** Workstation · privilege
+- **Where:** `packages/baselayout/files/rootfs/etc/doas.conf` (`permit nopass :wheel`); `installer/state_seed.xsh`; `profiles/qemu-workstation/usr/share/tinyland/desktop.conf`
+- **Problem:** The desktop user is in `wheel`, so any program it runs is one `doas` away from root. The installer now sets a password and the desktop starts locked, but the lock keeps out only a person at the keyboard. These depend on `nopass` today: the desktop's `unlock-check`, which runs `doas check-password.xsh` without a terminal, so asking there would make every lock final; `doas passwd laputa` on an account without a password, which has nothing to answer with; `guest/doas-qualification.xsh`; and usr's `agent-admit` and xsh-infra, which run `doas -n`.
+- **Recommendation:** Where the installer sets a password, seed a `doas.conf` with `permit :wheel` and one `permit nopass` rule for exactly `/usr/lib/laputa/check-password.xsh` without arguments. Keep `nopass` on the live image and on unattended installs. First check that the rule can't be widened through `PATH`, the environment or arguments, and whether doas-rs should remember an answer for a while. `/etc/doas.conf` stays on an installed system, so an existing one needs the change by hand.
+- **Fix with:** none
+- **Effort:** S
 
 ### LAP-159 · P3 · epsh starts without PWD and refuses -l
 
