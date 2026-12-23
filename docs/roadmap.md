@@ -253,8 +253,9 @@ canonical generation. It is not a separate distribution.
 - **Touchpad code is ours.** libinput is a test oracle on recorded traces, not a
   runtime dependency.
 - **Package the released browser.** [chromium-build](https://github.com/laputa-systems/chromium-build/releases)
-  publishes a musl Helium archive qualified on Wayland. A new browser build is a
-  separate decision for the owner. Never run the browser without its sandbox.
+  publishes a musl Helium archive qualified on Wayland. It is interim: a Hydrogen
+  desktop build, approved by the owner on 2026-12-23, replaces it. Never run the
+  browser without its sandbox.
 - **Audio starts with ALSA's own sharing.** Add an owned audio service only when
   a real application fails without one.
 - **D-Bus-shaped needs get narrow adapters**, and only when an application in
@@ -269,6 +270,30 @@ canonical generation. It is not a separate distribution.
 ### Workstation stages
 
 Stages run in parallel where their files are separate.
+
+**Next milestone: one Workstation system.** One installed VM runs Tinyland in
+desktop mode, Ghostty, Helium, the Developer closure and usr, and keeps its state
+across upgrades. Build it in this order:
+
+1. A `qemu-workstation` profile composes the Developer closure, the desktop and
+   the browser, with Tinyland repinned to the revision that has desktop mode. It is
+   installed, upgraded and rolled back like the Developer system. Later stages add
+   to this profile instead of starting another.
+2. Presentation is measured in that system before W6 adds a bar, animations or
+   other decoration: input-to-frame latency, frame times and compositor CPU while
+   typing, scrolling and moving windows. The same slice qualifies Venus without
+   `MESA_VK_WSI_DEBUG=sw` on a host with `/dev/dri`, and settles
+   [LAP-155](../TODO.md#lap-155--p2--heliums-gpu-process-crashes-on-llvmpipe-in-the-browser-guest).
+3. State moves to XFS with reflinks and W8 provisions the system, as one slice.
+
+**Helium is the interim browser.** Its library closure is a poor base for a daily
+system: the `r10` archive holds 127 distinct shared libraries, and Hydrogen's
+amd64 `r3` archive holds 69 at the same Chromium version. The 58 extra come from
+linking Alpine's FFmpeg, ALSA and VA-API. Hydrogen still carries GLib, D-Bus, X11,
+NSS and Mesa's LLVM, and leaves out ALSA, PDF and DevTools. The owner approved a
+Hydrogen desktop build on 2026-12-23. It restores those three, keeps the bundled
+FFmpeg, and drops libraries the browser doesn't need. Until it lands keep Laputa's
+browser proof independent of Helium, and fix nothing that only Helium has.
 
 | Stage | Work | VM proof |
 |---|---|---|
@@ -291,7 +316,9 @@ The first install on a real machine waits for all of these in one VM build:
 1. The USB installer image boots through UEFI, installs, and reboots into the
    desktop with no manual step.
 2. The system upgrades its kernel, rolls back, and recovers from an upgrade cut
-   off by power loss. A rescue path works without the main system.
+   off by power loss. A new kernel that dies before userspace returns to the
+   confirmed generation by itself (LAP-154). A rescue path works without the main
+   system.
 3. Terminal, browser, audio, clipboard, windows, touchpad replay, USB drives,
    simulated Wi-Fi and suspend pass in that build.
 4. usr provisions it, and a session inside it builds and tests XSH.

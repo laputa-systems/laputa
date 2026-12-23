@@ -1,0 +1,37 @@
+##! Laputa kiosk profile: the canonical Tinyland desktop closure plus the
+##! released Helium browser, its ALSA configuration and the packaged fonts.
+use profiles.qemu-tinyland-ghostty as tinyland
+use system.types
+
+## The browser profile at the canonical Tinyland desktop closure.
+export let profile: types.SystemProfile = {
+  ...tinyland.profile,
+  name: "qemu-tinyland-browser",
+  package_roots: [
+    @tinyland.profile.package_roots,
+    "helium",
+    "alsa-lib",
+    "font-ttf-dejavu-sans",
+    "font-ttf-hack",
+  ],
+  qemu_memory: "4096M",
+  forbidden_sonames: [
+    "libclang",
+    "libpython",
+    "libgtk",
+    "libpango",
+    "libpipewire",
+    "libpulse",
+    "libwlroots",
+    "libinput",
+    "libsystemd",
+  ],
+  proof: {
+    cmdline_flag: "LAPUTA_QEMU_TINYLAND_BROWSER_PROOF",
+    ready_marker: "LAPUTA_TINYLAND_BROWSER_PROOF_READY",
+    success_marker: "LAPUTA_TINYLAND_BROWSER_PROOF_OK",
+    failure_marker: "LAPUTA_TINYLAND_BROWSER_PROOF_FAILED",
+    input_mode: .ProofBrowser,
+  },
+  qemu_audio: .VirtioSnd,
+}

@@ -108,9 +108,10 @@ is required: the XSH `mkfs.ext4` writes none, so `e2fsprogs` gains `mke2fs`.
   by its superblock, so an XFS state partition needs no new layout. The partition is
   at least 512 MiB because `mkfs.xfs` refuses less than 300 MiB. XFS can't be
   converted in place: an existing disk would be backed up, reformatted and restored.
-- **`usr`'s requirement stays open:** it asks for an XFS *root* with `reflink=1`.
-  An XFS state partition gives that to `/home`, `/etc` and `/var`, not to `/`, so
-  its check must accept the filesystem that holds the home directory.
+- **Root slots stay ext4:** a slot is replaced whole, so reflinks gain it nothing.
+- **`usr` checks the home directory, not `/`:** worktrees need reflinks where they
+  live. `usr`'s Alpine host requires an XFS root as well; its Laputa host will rely
+  on the reflink probe of the home directory it already has.
 - **Encryption later:** the filesystem ends 32 MiB before the partition does, which
   leaves the space an in-place LUKS2 conversion needs for its header. Encryption
   also needs a way to unlock state before the hook mounts it. Neither is implemented.

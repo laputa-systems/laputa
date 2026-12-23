@@ -113,6 +113,16 @@ and its remaining limits.
 - **Fix with:** root-cause
 - **Effort:** S
 
+### LAP-155 · P3 · The Helium bundle has no GBM backend, so a real GPU gets no Mesa buffers
+
+- **Area:** Browser
+- **Where:** `packages/helium/PKGBUILD.xsh` (`GBM_BACKENDS_PATH`); chromium-build `scripts/stage-runtime.py`, branch `fix/bundle-gbm-backend`
+- **Problem:** The GPU process used to die three times with SIGSEGV: the bundled Mesa 26.1.6 loaded `dri_gbm.so` from Laputa's Mesa 26.2.4. The launcher now points `libgbm` at `/usr/lib/helium/lib/gbm`, which `helium-0.20.3.1-r10` doesn't contain. In the guest the GPU process stays up and WebGL, with the blocklist ignored, reports llvmpipe. On a real GPU the browser would have no matching backend for hardware buffers.
+- **Ruled out:** the seccomp sandbox (no `seccomp-bpf failure` line, and the fault is a null call in `libEGL.so.1+0x196bf`), thread stacks, `LD_LIBRARY_PATH`, and the guest's flags.
+- **Recommendation:** Release a bundle built or repacked by that chromium-build branch and re-pin; add `lib/gbm/dri_gbm.so` to the recipe's ELF list. A local repack passes this guest proof with the profile's flags. With `--ignore-gpu-blocklist` it fails here, because that Mesa has no virtio_gpu driver and its fallback may not create dumb buffers on `/dev/dri`; check GPU raster on real hardware.
+- **Fix with:** none
+- **Effort:** S
+
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
 - **Area:** Tests
@@ -212,15 +222,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-114 · P3 · A scrub that fails before its handled block leaves an earlier successful receipt standing
-
-- **Area:** System, backup
-- **Where:** system/backup.xsh `backup_scrub` (password, rustic and `snapshots-before-scrub` checks run before the block that replaces the receipt) and `backup_scrub_bind`; docs/BACKUP.md scrub section
-- **Problem:** `backup_scrub` lists the snapshots and writes its start log with `?` before the handled block that writes an `ok: false` receipt. A failure there (repository unreachable, missing password file, missing rustic) exits nonzero and leaves the previous `ok: true` receipt in place. `backup_scrub_bind` accepts any `ok` receipt whose snapshot IDs match the current listing, so when the repository returns unchanged, Monday's success still binds after Tuesday's failed attempt. docs/BACKUP.md says a failed verification replaces the receipt so an earlier success cannot stand. Source-read at 38956fe4, not executed. The timer records the nonzero exit, and no production caller of `backup_scrub_bind` was found, so no restore path is known to be affected.
-- **Recommendation:** Once the configuration is valid and the receipt directory is writable, publish a durable attempt-in-progress receipt before the first repository operation, and replace it with the success receipt only after the full read and the snapshot-set comparison pass. Keep the atomic replace and fsync. Extend the corruption drill: after a successful scrub, fail the first snapshot listing, remove the password file, kill the process mid-read and fail the receipt write; in each case the earlier success must not bind, and an unwritable receipt store must be reported as such, not as a verified failure.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-115 · P3 · Backup retries can run into the scrub window; only calendar spacing separates them
 
 - **Area:** System, backup, timers
@@ -236,15 +237,6 @@ and its remaining limits.
 - **Where:** packages/musl/PKGBUILD.xsh (1.2.6, seven local patches, none touching src/misc/nftw.c)
 - **Problem:** A report on the musl list (2026-12-03, confirmed 2026-12-04) shows `nftw()` returning without closing the directory it opened when the callback returns nonzero; the ancestor-cycle path returns early the same way. The packaged source has that pattern. No direct `nftw` caller was found in the distribution's own sources; third-party packages were not searched, and no upstream fix or CVE exists yet. Unverified on the packaged libc.
 - **Recommendation:** Watch for the upstream fix and carry it as a checksum-bound patch when it lands. Add a bounded regression against the packaged libc on both architectures: in a child with a low descriptor limit, stop a walk through a nonzero callback repeatedly and require the callback's value back and an unchanged descriptor count; add a cycle fixture if the second path is confirmed.
-- **Fix with:** none
-- **Effort:** S
-
-### LAP-117 · P3 · Metadata construction and root verification read whole files to hash them
-
-- **Area:** Package manager, hashing, memory
-- **Where:** `pm/local.xsh` metadata construction and `pm/root.xsh` payload verification (`root.read_bytes(rel)` followed by a digest)
-- **Problem:** Both paths read a complete file through `FsRoot` and hash the bytes, so peak memory follows the largest file. Measured on a rewritten copy of the consumer with XSH's fingerprint harness (`dev/performance/fingerprint.py`, 2026-12-05, verification build): peak RSS 61 MiB for a 16 MiB file and 336 MiB for a 150 MiB file, against about 29 MiB at any size when the file is streamed. XSH master now has `FsRoot.read_chunks(path) -> Result[Stream[Bytes], Error]` (64 KiB chunks, same confinement as `read_bytes`, regular files only) and `hash.digest_stream(chunks, algorithm)` (XSH master `4abb084a`); neither is in a released XSH yet, and the pinned XSH `70790e88` predates them.
-- **Recommendation:** After the pinned XSH carries both calls, replace each read-then-hash with `hash.digest_stream(root.read_chunks(rel)?, "sha256")?.hex()`. A read failure partway through returns an error and no digest, so keep the existing error handling around the call. Check that every digest is byte-identical on the existing fixtures and that a 150 MiB payload verifies in bounded memory. On many small files the streamed form costs about 3% more instructions than the whole-file read; the gain is memory, not time.
 - **Fix with:** none
 - **Effort:** S
 
