@@ -186,7 +186,7 @@ The desktop user runs every tool the profile adds, on an installed disk, with no
 and no credential:
 
 ```sh
-xsh pm.xsh -- sources fetch oxish
+xsh pm.xsh -- sources fetch oxish-client
 xsh tests/integration/workstation_tools.xsh -- \
   target/laputa-installer-x86_64-qemu/laputa-target.img
 ```
@@ -201,9 +201,10 @@ xsh tests/integration/workstation_tools.xsh -- \
   refuses to print a raw file that contains them on a terminal. It passes a raw file
   through unchanged when its output is a pipe or `--allow-escape-sequences` is given.
   `gh repo view` and `gh pr list` use GitHub's GraphQL API, which needs a token.
-- **There is no `ssh`.** The drill clones and pushes with the packaged `oxish` client, which
-  it brings itself. What keeps that client out of the profile is
-  [LAP-160](../TODO.md#lap-160--p2--the-workstation-has-no-ssh-command).
+- **`ssh`** is the owned client from [ssh-build](https://github.com/laputa-systems/ssh-build),
+  not OpenSSH. git uses it without configuration. It refuses a host whose key is not in
+  `~/.ssh/known_hosts`, and `ssh --help` lists the options it knows. The profile has no SSH
+  server; the drill brings one. The Developer profile has [the same proof](SELF-HOSTING.md#git-over-ssh).
 
 These packages, with `libevent` and `utf8proc` for tmux, make the image 175,112,192 bytes
 larger (3,803,185,152 instead of 3,628,072,960). `fastermod` alone installs 107 MB.

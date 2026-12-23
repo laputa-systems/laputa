@@ -54,3 +54,20 @@ export let tinyland_workspace_sources = [
     checksums: [{arch: "all", sha256: "f100ee351808d32f0227d4f29938d51f266a83faea6d37615dd4893856d327f3"}],
   },
 ]
+
+## The `oxish` product version in the ssh-build release.
+export const oxish_version = "0.2.0"
+
+## The ssh-build release of the OxiSH server and its clients. The archive has no top-level directory: `bin/` and the documents below.
+export let oxish_release_source = {
+  source: p"https://github.com/laputa-systems/ssh-build/releases/download/release-14ef69a2b82eb04923d23e80135262862a54bcd4/oxish-VERSION-ARCH-unknown-linux-musl.tar.xz => oxish",
+  kind: "auto",
+  architectures: ["all"],
+  checksums: [
+    {arch: "aarch64", sha256: "8d74ccdd77f7c1a7e2017af5c7656817d01c7a3270eafa03e8d5f55cda4b56eb"},
+    {arch: "x86_64", sha256: "b051a4da080c5b238faa0d62cff1c2feed1a47eb1625834012b54b7048710b6a"},
+  ],
+}
+
+## The licenses, notices and provenance record at the top of the release archive.
+export const oxish_release_documents = ["LICENSE-APACHE", "LICENSE-MIT", "THIRD-PARTY.md", "provenance.json"]

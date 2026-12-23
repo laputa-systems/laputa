@@ -228,8 +228,9 @@ explicitly selected upstream release API.
 
 `packages/upstream_pins.xsh` owns shared upstream pins. `cargo` and `doas-rs`
 use its Rust distribution date and target standard-library checksums. `linux`,
-`linux-headers`, and `perf` use its kernel version and source record. Update
-those declarations once when changing a shared upstream release.
+`linux-headers`, and `perf` use its kernel version and source record. `oxish`
+and `oxish-client` install the server and the client of its ssh-build release.
+Update those declarations once when changing a shared upstream release.
 
 A `cargo-vendor` source names a Cargo.lock (a pinned URL or a recipe file) and
 a destination, `LOCK => vendor`. Its crates.io and owned registry `[[package]]`
