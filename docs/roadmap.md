@@ -344,9 +344,8 @@ the install gate and does not delay it.
 Measured 2026-12-23 on a settled idle desktop with one terminal: 13 processes,
 25 threads and about 140 MiB PSS, without the kernel. Ghostty holds 61 MiB of it.
 
-Next: move the installed-disk proof hooks out of the image
-([LAP-164](../TODO.md)), and cover the browser and USB sound, then usr's setup
-and a system upgrade. Rows marked `removal-candidate` are the queue. Each removal needs the owner's
+Next: cover the browser and USB sound, then usr's setup and a system upgrade.
+Rows marked `removal-candidate` are the queue. Each removal needs the owner's
 approval and a census before and after.
 
 ### Workstation needs
