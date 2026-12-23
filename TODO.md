@@ -113,15 +113,6 @@ and its remaining limits.
 - **Fix with:** root-cause
 - **Effort:** S
 
-### LAP-155 · P2 · Helium's GPU process crashes on llvmpipe in the browser guest
-
-- **Area:** Browser
-- **Where:** `profiles/qemu-tinyland-browser/usr/lib/laputa/tinyland-browser-client.xsh` (`--use-gl=angle --use-angle=gl`, `GALLIUM_DRIVER=llvmpipe`); the bundled Mesa in `packages/helium`
-- **Problem:** At startup the GPU process exits three times with `exit_code=11`, and Chromium then continues on its fallback. The proof passes because the page still renders, so GL in the guest is unproven. It happened in both runs of the `helium-0.20.3.1-r10` package on 2026-12-23 whose browser log was read, one without and one with `LD_LIBRARY_PATH` set to the bundle, so the library search path is not the cause. The crash site is not known.
-- **Recommendation:** Get a backtrace from the GPU process (crashpad minidump or `--gpu-startup-dialog`), and fix it in chromium-build's Mesa or in the flags the guest passes. Then make the proof fail when the browser log reports a GPU process crash.
-- **Fix with:** root-cause
-- **Effort:** M
-
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
 - **Area:** Tests
@@ -335,6 +326,15 @@ and its remaining limits.
 - **Where:** packages/musl/PKGBUILD.xsh:33
 - **Problem:** On 2026-12-22 `musl.libc.org` was unreachable, so an aarch64 seed build on a host without a cached source failed. Buildlib consumers already fetch the same musl 1.2.6 archive (same sha256) from `https://distfiles.alpinelinux.org/distfiles/v3.24/`.
 - **Recommendation:** Switch the source URL with the next musl version or patch change. The URL enters the package fingerprint (pm/fingerprint.xsh:195), so changing it alone rebuilds every package.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-155 · P3 · The Helium bundle has no GBM backend, so a real GPU gets no Mesa buffers
+
+- **Area:** Browser
+- **Where:** `packages/helium/PKGBUILD.xsh` (`GBM_BACKENDS_PATH`); chromium-build `scripts/stage-runtime.py`, branch `fix/bundle-gbm-backend`
+- **Problem:** The GPU process used to die three times with SIGSEGV: the bundled Mesa 26.1.6 loaded `dri_gbm.so` from Laputa's Mesa 26.2.4. The launcher now points `libgbm` at `/usr/lib/helium/lib/gbm`, which `helium-0.20.3.1-r10` doesn't contain. In the guest the GPU process stays up and WebGL, with the blocklist ignored, reports llvmpipe. On a real GPU the browser would have no matching backend for hardware buffers. Ruled out: the seccomp sandbox (no `seccomp-bpf failure` line, and the fault is a null call in `libEGL.so.1+0x196bf`), thread stacks, `LD_LIBRARY_PATH`, and the guest's flags.
+- **Recommendation:** Release a bundle built or repacked by that chromium-build branch and re-pin; add `lib/gbm/dri_gbm.so` to the recipe's ELF list. A local repack passes this guest proof with the profile's flags. With `--ignore-gpu-blocklist` it fails here, because that Mesa has no virtio_gpu driver and its fallback may not create dumb buffers on `/dev/dri`; check GPU raster on real hardware.
 - **Fix with:** none
 - **Effort:** S
 
