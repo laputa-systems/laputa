@@ -368,8 +368,9 @@ proc discard_partition_table(disk: Path) {
   }
 }
 
-# Partition the disk, deploy the generation, and wait for the medium hash that ran beside it. Once the partition table is written, any failure invalidates it. The medium hash child is always waited for, so no child outlives a failure.
+# Check the generation on the medium, partition the disk, deploy the generation, and wait for the medium hash that ran beside it. Once the partition table is written, any failure invalidates it. The medium hash child is always waited for, so no child outlives a failure.
 proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest, medium: Path, answers: Answers) {
+  check_medium_state_format(medium, manifest)
   let started = time.monotonic()?
   let parts = wipe_and_partition(disk, ci, manifest.image_bytes)?
   let medium_hash = spawn process.command_argv(
@@ -443,7 +444,6 @@ proc install_to_disk(disk: Path, ci: Bool, auto: Bool, document: Str?) {
   require_file(p"/usr/bin/mkfs.xfs")
   let manifest = payload.payload_read(fp"{PAYLOAD_DIR}/payload.json")?
   let medium = disk_selection.partition_device(p"/sys/block", payload.payload_image_partuuid())?
-  check_medium_state_format(medium, manifest)
   let answers = Answers(document:, password: desktop_password(medium, auto)?)
   phase.phase_write_line(f"Installing Laputa {manifest.profile} to {disk}")
   install_generation(disk, ci, manifest, medium, answers)
