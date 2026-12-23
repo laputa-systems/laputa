@@ -20,6 +20,7 @@ test test_input_devices_belong_to_the_input_group [fs, error] {
     p"packages/baselayout/files/rootfs/etc/mdev.conf",
     p"profiles/qemu-tinyland-ghostty/etc/mdev.conf",
     p"profiles/qemu-tinyland-venus/etc/mdev.conf",
+    p"profiles/qemu-workstation/etc/mdev.conf",
   ] {
     for devname in ["input/event0", "input/event12", "input/mouse0", "input/mice"] {
       let owner = owner_of(conf, "input", devname)?
