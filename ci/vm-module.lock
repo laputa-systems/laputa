@@ -1,3 +1,3 @@
-archive https://github.com/laputa-systems/buildlib/releases/download/release-595eeeb77822d9a696bbe7e0a6030afa28182dd3/buildlib-xsh.zip 313906 2867018997157d1d29e97bddcc5201e3327eb63f84f162c4a0a31a352dc32e44
+archive https://github.com/laputa-systems/buildlib/releases/download/release-d144c814190ae21bed6c5e24176218b451284cbd/buildlib-xsh.zip 314703 f7286483d740b45df6cd99370032b2cd207298afa609d2aa82e87fa9817ac3a1
 module c_build.xsh 67b879c3d48f7f5b87477eb7912cd1381b503f731a397a1568109b1a1f5023b7
 module vm.xsh 3980d97d2f9a62d1b09ba0c9fa49ad821b28afc23270ec981168675568525962

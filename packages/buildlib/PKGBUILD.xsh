@@ -22,7 +22,7 @@ export const mkdeps_host: List[Str] = []
 ## The modules run under the installed `xsh`.
 export const runtime_only_deps = ["xsh"]
 
-const release_tag = "release-595eeeb77822d9a696bbe7e0a6030afa28182dd3"
+const release_tag = "release-d144c814190ae21bed6c5e24176218b451284cbd"
 
 ## The release archive holds the top-level modules as regular files. `ci/vm-module.lock`
 ## pins this same release for the host's `vmlib/vm.xsh`.
@@ -36,7 +36,7 @@ export let upstream_sources = [
     checksums: [
       {
         arch: "all",
-        sha256: "2867018997157d1d29e97bddcc5201e3327eb63f84f162c4a0a31a352dc32e44",
+        sha256: "f7286483d740b45df6cd99370032b2cd207298afa609d2aa82e87fa9817ac3a1",
       },
     ],
   },
