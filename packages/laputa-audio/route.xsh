@@ -2,6 +2,11 @@
 ## One PCM device of one card, as /proc/asound lists it.
 export type SoundDevice = {card: Int, device: Int, name: Str, usb: Bool, playback: Bool, capture: Bool}
 
+# The kernel prints how many programs a card plays or records for at once after the direction, as in `playback 4`.
+pure offers(fields: List[Str], direction: Str) -> Bool {
+  ! [field for field in fields[3..] if field.starts_with(f"{direction} ")].is_empty()
+}
+
 ## The PCM devices in the text of /proc/asound/pcm. The cards in USB_CARDS are USB devices.
 export pure sound_devices(pcm: Str, usb_cards: List[Int]) -> List[SoundDevice] {
   collect {
@@ -17,8 +22,8 @@ export pure sound_devices(pcm: Str, usb_cards: List[Int]) -> List[SoundDevice] {
             device:,
             name: fields[1],
             usb: card in usb_cards,
-            playback: "playback 1" in fields,
-            capture: "capture 1" in fields,
+            playback: offers(fields, "playback"),
+            capture: offers(fields, "capture"),
           ) when card >= 0 and device >= 0
         }
       }

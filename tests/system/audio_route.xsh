@@ -26,6 +26,11 @@ test test_sound_goes_to_the_newest_usb_card_and_returns_to_the_built_in_one [err
   assert routes(f"{LAPTOP}{HEADSET}{WEBCAM}", [2, 3]) == "2,0 3,0"
 }
 
+test test_a_card_that_mixes_several_programs_itself_is_used [error] {
+  let mixing = "00-00: Loopback PCM : Loopback PCM : playback 8 : capture 8\n01-00: Mixing Card : Mixing Card : playback 32 : capture 2\n"
+  assert routes(mixing, []) == "1,0 1,0"
+}
+
 test test_hdmi_plays_only_when_nothing_else_does_and_the_loopback_never [error] {
   assert routes("00-00: Loopback PCM : Loopback PCM : playback 8 : capture 8\n01-03: HDMI 0 : HDMI 0 : playback 1\n", []) == "1,3 none"
   assert routes("00-00: Loopback PCM : Loopback PCM : playback 1 : capture 1\n", []) == "none none"
