@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 161
+Next: 162
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -310,6 +310,15 @@ and its remaining limits.
 - **Recommendation:** Close those gaps in ssh-build, split the client from the server in `packages/oxish`, link it as `ssh` and move the name to usr's `required.txt`. Don't package OpenSSH.
 - **Fix with:** none
 - **Effort:** M
+
+### LAP-161 · P3 · A kernel message can still cut into an installer phase report
+
+- **Area:** Installer · proof harness
+- **Where:** `installer/phase.xsh` (`phase_write_text`, `phase_parse`), `system/installer_proof.xsh` (`installer_phase_reports`)
+- **Problem:** The installer writes its `LAPUTA_INSTALL_PHASE` lines to the serial console the kernel also prints on. On 2026-12-23 `clocksource: Marking clocksource tsc unstable` followed a report's JSON before its newline, and `installer-qemu-test` failed after a complete install. The parser now ignores text after the object. A message inside the object still loses the report and fails the run; that has not been seen, and a rerun would pass.
+- **Recommendation:** Send the reports through `/dev/kmsg`, which the kernel prints as whole lines, or give them a virtio console of their own. Check the console loglevel and the `printk.devkmsg` rate limit first, and prove it with `make installer-qemu-test`.
+- **Fix with:** none
+- **Effort:** S
 
 ### LAP-157 · P3 · What Tinyland's remaining millisecond of CPU per frame goes to is unmeasured
 

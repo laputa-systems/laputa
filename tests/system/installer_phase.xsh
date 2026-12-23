@@ -23,6 +23,26 @@ test test_a_failed_phase_is_not_ok [error] {
   assert ! report.ok
 }
 
+test test_a_kernel_message_after_a_report_does_not_hide_it [error] {
+  let line = phase.phase_line(.Medium, .Passed, 3826, {bytes: 5, sha256: "ab", expected: "ab"})?
+  let report = phase.phase_parse(f"{line}clocksource: Marking clocksource tsc unstable due to frequency skew")?
+  assert report.phase == .Medium
+  assert report.ok
+  assert report.ms == 3826
+  assert report.detail == {bytes: 5, sha256: "ab", expected: "ab"}
+}
+
+test test_a_report_a_kernel_message_cuts_into_is_an_error [error] {
+  let line = phase.phase_line(.Medium, .Passed, 3826, {bytes: 5, sha256: "ab", expected: "ab"})?
+  let cut = line.byte_slice(0, 40)
+  for broken in [cut, f"{cut}clocksource: Marking clocksource tsc unstable", f"{cut}clocksource: tsc{line.byte_slice(40)}"] {
+    match phase.phase_parse(broken) {
+      Ok(_) => fail f"a report that was cut into must not parse: {broken}"
+      Err(_) => {}
+    }
+  }
+}
+
 test test_console_noise_and_unknown_phases_are_not_reports [error] {
   assert ! phase.phase_is_report("Laputa install complete.")
   match phase.phase_parse("Laputa install complete.") {
