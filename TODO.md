@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 156
+Next: 157
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -19,15 +19,6 @@ and its remaining limits.
 - **Where:** packages/laputa-net/ (dhcp-eth0); packages/laputa-net-ipv6/ (ra-eth0); packages/crabtables/nftables.conf; packages/oxish (listens on 0.0.0.0); XSH core `lib.net_state` and `dhcpc`; docs/roadmap.md R2 network lifecycle
 - **Problem:** Slice 1 made IPv6 explicit policy: SLAAC, the advertised route and MTU, RDNSS and DNSSL through `ra-eth0`, an ICMPv6 firewall policy, and no Tailscale switch-off, proven by `tests/integration/ipv6_slaac.xsh`. The Boxes control host on Google Cloud still needs what slice 1 lacks: a DHCPv6 address, an IPv4 lease whose gateway lies outside its /32, the DHCPv4 interface MTU (1460), and SSH over IPv6. XSH's address requests carry no lifetimes or `IFA_F_NOPREFIXROUTE`, and `dhcpc` ignores option 26, so a DHCPv6 client cannot yet be written on the substrate.
 - **Recommendation:** After the XSH substrate change, add an XSH-native `dhcp6-eth0` to laputa-net-ipv6 (not dhcpcd or odhcp6c) that contributes `eth0.dhcp6` resolvers from options 23 and 24; admit UDP 547 to 546 from link-local sources; bind oxish on `[::]`; and prove a /32 lease with an off-prefix gateway through classless routes. Prove it in an IPv6-only QEMU network on Linux x86_64/KVM with the same checks the Boxes Alpine image passed on Google Cloud (docs/development.md in joshuarli/boxes), reported separately for IPv4 and IPv6.
-- **Fix with:** architect
-- **Effort:** L
-
-### LAP-154 · P1 · A generation whose kernel dies before userspace never falls back
-
-- **Area:** Installer · generation upgrades
-- **Where:** `system/installed_activation.xsh` (`select_slot`, `settle_boot`, `confirm_running`); `system/installed_loader.xsh` (`replace_loader`); `packages/laputa-efi-stub/files/stub.c`
-- **Problem:** `laputa-generation activate` makes the candidate the live `BOOTX64.EFI`, and the candidate's own early userspace counts its boots. A kernel that panics, hangs, or can't mount its root never counts, so the firmware starts it again on every boot. Recovery is manual, through `PREVIOUS.EFI` or other media.
-- **Recommendation:** Keep the confirmed loader as the firmware's default until `confirm`. Write the candidate's loader under its own name and start it once through a boot entry named by the one-shot `BootNext` variable, so any failure returns to the confirmed loader at the next reset. Check first what firmware does when its variables are not writable or not kept (OVMF with a read-only variable store, removable-media boot without entries), and refuse the activation or keep today's behaviour with a clear message there. A hang still needs a reset, so consider a watchdog. Prove it in `make installer-generation-test` with a candidate kernel that panics before `/init`.
 - **Fix with:** architect
 - **Effort:** L
 
@@ -112,6 +103,15 @@ and its remaining limits.
 - **Recommendation:** Print the failed unmounts, find what holds them, and release it before `umount_all`, or remount state read-only when it can't be unmounted. Require a clean superblock without recovery on the second boot of the maintained installer proof.
 - **Fix with:** root-cause
 - **Effort:** S
+
+### LAP-156 · P2 · A hung or panicked kernel waits for a manual reset
+
+- **Area:** Installer · generation upgrades
+- **Where:** `packages/linux` kernel configuration (`CONFIG_PANIC_TIMEOUT=0`, no `CONFIG_WATCHDOG`); `system/installed_loader.xsh` (`loader_cmdline`); `packages/laputa-efi-stub/files/stub.c`
+- **Problem:** The firmware starts an unconfirmed generation once, so any reset returns to the confirmed one. Nothing causes that reset: a panicked kernel stops, and a hung one stays hung. A machine without someone at its power button stays down.
+- **Recommendation:** Give a candidate's loader `panic=30` on its command line, so a panic reboots. For hangs, compare a hardware watchdog that the stub arms through the UEFI `SetWatchdogTimer` service, which stops at `ExitBootServices`, with a kernel watchdog driver that starts at probe and that userspace takes over. Prove both in `make installer-generation-test` without killing QEMU after the panic.
+- **Fix with:** architect
+- **Effort:** M
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
@@ -306,8 +306,8 @@ and its remaining limits.
 
 - **Area:** Networking · VM drills
 - **Where:** `guest/qemu-developer-proof.xsh` (`wait_for_lease` polls `/run/dhcpc/eth0.status` for `bound` for 90 s); `tests/integration/developer_guest.xsh`
-- **Problem:** Four of about forty Developer drill boots ended with `LAPUTA_DEVELOPER_FAILED dhcp lease never bound`, each on a run launched right after another VM run (sh1-vm11 after a killed sh1-vm10, sh1-vm20 after sh1-vm19, and sh1-vm37 and sh1-vm38 back to back on 2026-12-21). The console shows `8021q: adding VLAN 0 to HW filter on device eth0` and then nothing until the 90 s deadline. The next run of the same generation bound at once (sh1-vm39 after the diagnostic below was added). The proof now prints `LAPUTA_DEVELOPER_DHCP status=<contents of /run/dhcpc/eth0.status>` before it fails, so the next occurrence names the client state. It did four times on 2026-12-23, in `make installer-qemu-test` with this profile and in the installed drill, on installed disks and once on `disk.img`: after 90 s the client was still in `no_link` with no counters, so it never saw a carrier and sent no DISCOVER. The guest uses QEMU user-mode networking inside a 4 to 6 GiB bench leaf on a busy host (load 14 to 20). Not root-caused: `no_link` rules out a lost DISCOVER and a slow retry schedule for those occurrences, and points at a missed link event or an interface that was never brought up.
-- **Recommendation:** Capture the dhcpc state and a packet trace on failure (guest side status file plus the client's log) and reproduce by booting the same generation back to back in a loop. Then decide between a client retry fix and a documented slirp readiness delay in the driver.
+- **Problem:** About one in ten Developer drill boots ended with `LAPUTA_DEVELOPER_FAILED dhcp lease never bound`: after 90 s the client was still in `no_link` although the interface had carrier. The cause is in XSH core. `dhcpc` read the interface before it subscribed to link events and never read it again without one. virtio-net raises carrier from a work item the first time the interface is opened, so on a booting guest the carrier can come up in between, and its event is lost. Rebinding virtio-net before each client start reproduced it in 36 of 150 starts at the pinned XSH and in 0 of 150 with the fix.
+- **Recommendation:** The fix is on XSH branch `fix/dhcp-link-race` (`c1fb31193`). Once it is released, move `XSH_COMMIT` in `infra/asterinas/inputs.lock` and the `packages/xsh` seed to it, then close this ticket after a run of back-to-back Developer boots without `no_link`.
 - **Fix with:** root-cause
 - **Effort:** S
 

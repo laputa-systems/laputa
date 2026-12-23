@@ -1,5 +1,6 @@
 ##! Activate, confirm, and roll back whole generations on an installed disk: the root slots, the loader that selects one, and the activation record that decides between them.
 use system.activation
+use system.boot_next
 use system.efi
 use system.image
 use system.installed_disk
@@ -15,11 +16,15 @@ export const bundle_sums_name = "SHA256SUMS"
 export const bundle_file_names = [receipt_name, kernel_name, disk_name]
 const receipt_path = "var/lib/laputa/generation.json"
 const lifecycle_path = "usr/lib/laputa-lifecycle/installed-state-boot.xsh"
+const esp_name = "LAPUTA_ESP"
 const slot_directory = "slots"
 const incoming_name = "incoming"
 const copy_chunk_bytes = 16MiB
+const next_loader_path = "\\EFI\\BOOT\\NEXT.EFI"
 const slot_stop_name = "slot-partial"
-const fallback_stop_name = "fallback-recorded"
+# Names the boot in which the firmware was found to have lost the boot entry of an earlier activation.
+const lost_entry_name = "boot-entry-lost"
+const boot_id_path = p"/proc/sys/kernel/random/boot_id"
 
 ## An activation the installed system refuses.
 export error InstalledActivationError = Refused(message: Str)
@@ -28,26 +33,26 @@ export error InstalledActivationError = Refused(message: Str)
 export type Slot = {device: Path, partuuid: Str, bytes: Int}
 
 ## The running generation and the disk it was booted from.
-export type InstalledSystem = {generation: Str, running: Slot, other: Slot, esp: Path, state_dir: Path}
+export type InstalledSystem = {generation: Str, running: Slot, other: Slot, esp: Path, esp_partition: boot_next.LoaderPartition, state_dir: Path}
 
 ## What early boot has to do about the generation it is running.
 export enum BootStanding {
   Settled,
   Attempt,
+  Unconfirmed(Str),
   Unselected(Str),
   Restore(Str),
 }
 
-## What early boot did about the generation it is running: whether the live loader now names another one, so the machine must reboot, and what to say on the console.
+## What early boot did about the generation it is running: whether the machine must reboot into the one the live loader names, and what to say on the console.
 export type BootSettled = {reboot: Bool, notices: List[Str]}
 
-## Where a proof can cut the power: halfway through a slot, between recording a fallback and selecting it, or at a step of the loader replacement.
-export enum ActivationStop { SlotPartial, FallbackRecorded, Loader(installed_loader.LoaderStep) }
+## Where a proof can cut the power: halfway through a slot, or at a step of writing or replacing a loader.
+export enum ActivationStop { SlotPartial, Loader(installed_loader.LoaderStep) }
 
 ## The stop NAME names.
 export pure parse_activation_stop(name: Str) -> Result[ActivationStop, Error] {
   return Ok(SlotPartial) when name == slot_stop_name
-  return Ok(FallbackRecorded) when name == fallback_stop_name
   Ok(Loader(installed_loader.parse_loader_step(name)?))
 }
 
@@ -56,7 +61,7 @@ pure loader_stop(stop_at: ActivationStop?) -> installed_loader.LoaderStep? {
 
   match stop_at {
     Loader(step) => step
-    SlotPartial | FallbackRecorded => null
+    SlotPartial => null
   }
 }
 
@@ -133,7 +138,9 @@ export proc installed_system() [fs, process, error] -> Result[InstalledSystem?, 
   let running_name = fp"/sys/dev/block/{number}".resolve()?.name()
   var running: Slot? = null
   var other: Slot? = null
+  var esp_partition: boot_next.LoaderPartition? = null
   for part in table.partitions {
+    esp_partition = boot_next.LoaderPartition(number: part.index, first_sector: part.start, sectors: part.size, partuuid: part.uuid.lower()) when part.name == esp_name
     continue unless part.name in ["LAPUTA_ROOT", installed_state.second_slot_name]
     let name = disk.partitions.get(part.name)?
     let slot = Slot(device: fp"/dev/{name}", partuuid: part.uuid.lower(), bytes: part.size * table.sector_size)
@@ -141,20 +148,23 @@ export proc installed_system() [fs, process, error] -> Result[InstalledSystem?, 
   }
 
   guard running != null and other != null else { return Err(refuse(f"{disk.disk} does not have two root slots")) }
+  guard esp_partition != null else { return Err(refuse(f"{disk.disk} has no {esp_name} partition")) }
   Ok(InstalledSystem(
     generation: target.generation,
     running:,
     other:,
-    esp: fp"/dev/{disk.partitions.get("LAPUTA_ESP")?}",
+    esp: fp"/dev/{disk.partitions.get(esp_name)?}",
+    esp_partition:,
     state_dir: generations_directory(installed_state.installed_state_root),
   ))
 }
 
-## Decide what a boot of generation RUNNING means for RECORD, when the live loader names LOADER. A loader that names another generation means the operator started PREVIOUS.EFI, which early boot leaves alone.
+## Decide what a boot of generation RUNNING means for RECORD, when the live loader names LOADER. The firmware starts a pending generation once, so the current one runs again when the pending one was not confirmed. A generation that is neither was started by hand, which early boot leaves alone, unless the live loader names it: then a confirmation was cut before it reached the loader.
 export pure boot_standing(record: activation.ActivationRecord, running: Str, loader: Str) -> BootStanding {
   if let pending = record.pending {
     return Attempt when pending.id == running
-    return Unselected(f"generation {pending.id} is pending but the loader does not select it; run the interrupted laputa-generation command again")
+    return Unconfirmed(pending.id) when record.current.id == running
+    return Unselected(f"generation {running} was started by hand; generation {pending.id} is pending")
   }
 
   return Settled when record.current.id == running
@@ -164,9 +174,48 @@ export pure boot_standing(record: activation.ActivationRecord, running: Str, loa
 
 proc live_target(system: InstalledSystem) -> Result[installed_loader.LoaderTarget, Error] {
   let boot = installed_disk.open_esp(system.esp, ["ro"])?
-  let target = installed_loader.live_loader_target(boot)
+  let live = installed_loader.loader_contents(boot, installed_loader.live_loader_name)
   installed_disk.close_esp(system.esp)
-  target?
+  live?.target
+}
+
+# Make sure the firmware can start a loader once, before anything on the disk changes. Some firmware accepts a variable and loses it at power-off, which shows only after a boot. Once early boot has seen that, a boot entry has to outlive a restart before it is trusted again.
+proc claim_boot_entry(system: InstalledSystem) {
+  let lost = fp"{system.state_dir}/{lost_entry_name}"
+  let boot_id = boot_id_path.read_text()?
+  let variables = installed_disk.open_variables()?
+  let claimed = try {
+    let _ = boot_next.withdraw(variables)?
+    let doubted = lost.exists()? and (lost.read_text()? == boot_id or ! boot_next.has_entry(variables)?)
+    boot_next.set_entry(variables, system.esp_partition, next_loader_path)
+    if doubted { lost.write(boot_id) } else { lost.remove() }
+    doubted
+  }
+  let closed = installed_disk.close_variables()
+  let doubted = claimed?
+  closed?
+  guard ! doubted else {
+    return Err(refuse("this firmware lost the boot entry of an earlier activation, so it cannot start a generation once; the entry was written again: reboot and try once more, and if this message returns, the firmware does not keep its variables"))
+  }
+}
+
+# Have the firmware start the next loader at the next boot only. The record already names its generation as pending, so a failure gives it up again.
+proc start_next(system: InstalledSystem) {
+  let variables = installed_disk.open_variables()?
+  let started = boot_next.start_next(variables)
+  let closed = installed_disk.close_variables()
+  activation.activation_abandon(system.state_dir) when started is Err(_)
+  started?
+  closed?
+}
+
+proc withdraw_next() -> Result[boot_next.BootNextOutcome, Error] {
+  let variables = installed_disk.open_variables()?
+  let outcome = boot_next.withdraw(variables)
+  let closed = installed_disk.close_variables()
+  let seen = outcome?
+  closed?
+  seen
 }
 
 # The retained kernel, or the one inside the loader that was live before this one when the retained copy is missing or damaged.
@@ -185,17 +234,36 @@ proc generation_kernel(system: InstalledSystem, receipt: activation.GenerationRe
   Err(refuse(f"no sound kernel of {receipt.id} is retained"))
 }
 
-proc select_slot(system: InstalledSystem, slot: Slot, receipt: activation.GenerationReceipt, stop_at: ActivationStop?) {
+proc write_next(system: InstalledSystem, slot: Slot, receipt: activation.GenerationReceipt, stop_at: ActivationStop?) {
   let stub = installed_disk.running_stub()?
   let target = installed_loader.LoaderTarget(root_partuuid: slot.partuuid, generation: receipt.id)
   let boot = installed_disk.open_esp(system.esp, [])?
-  let replaced = try {
+  let written = try {
     let kernel = generation_kernel(system, receipt, boot)?
     let bundle = efi.efi_bundle(stub, kernel, installed_loader.loader_cmdline(target))?
-    installed_loader.replace_loader(boot, bundle, loader_stop(stop_at))
+    installed_loader.write_next_loader(boot, bundle, loader_stop(stop_at))
   }
   let closed = installed_disk.close_esp(system.esp)
-  replaced?
+  written?
+  closed?
+}
+
+# Make RECEIPT's loader the live one, first recording RECEIPT as confirmed while it is pending. The firmware has already started the next loader, so it is promoted as it is. A cut after the record leaves the old loader live, and the old generation's early boot finishes the replacement.
+proc adopt(system: InstalledSystem, pending: Bool, receipt: activation.GenerationReceipt, stop_at: ActivationStop?) {
+  let boot = installed_disk.open_esp(system.esp, [])?
+  let adopted = try {
+    let finished = if let Ok(live) = installed_loader.loader_contents(boot, installed_loader.live_loader_name) { live.target.generation == receipt.id } else { false }
+    if ! finished {
+      let next = installed_loader.loader_contents(boot, installed_loader.next_loader_name)?
+      guard next.target.generation == receipt.id and next.kernel_sha256 == receipt.kernel else {
+        return Err(refuse(f"{installed_loader.next_loader_name} is not the loader of {receipt.id}"))
+      }
+    }
+    activation.activation_confirm_health(system.state_dir, receipt.id) when pending
+    if ! finished { installed_loader.promote_next_loader(boot, loader_stop(stop_at)) } else { Ok() }
+  }
+  let closed = installed_disk.close_esp(system.esp)
+  adopted?
   closed?
 }
 
@@ -264,7 +332,7 @@ proc prepare_slot(system: InstalledSystem, receipt: activation.GenerationReceipt
 
   let live = live_target(system)?
   guard live.root_partuuid == system.running.partuuid else {
-    return Err(refuse(f"the live loader names {system.other.device}, which this would overwrite; run laputa-generation rollback first"))
+    return Err(refuse(f"the live loader names {system.other.device}, which this would overwrite; reboot into it first"))
   }
 
   let image = activation.activation_verify_image(system.state_dir, receipt)?
@@ -337,7 +405,12 @@ proc admit_bundle(system: InstalledSystem, record: activation.ActivationRecord, 
   activation.activation_update_policy(state_dir, activation.AdmissionPolicy(revision: record.admission_policy.revision + 1, images: [@kept, admission]))
 }
 
-## Make the generation in BUNDLE, a published profile bundle, the next one to boot. Running it again after an interruption finishes the work.
+# Everything the firmware needs to start RECEIPT once, except the request itself.
+proc prepare_next(system: InstalledSystem, receipt: activation.GenerationReceipt, stop_at: ActivationStop?) {
+  write_next(system, prepare_slot(system, receipt, stop_at)?, receipt, stop_at)
+}
+
+## Have the firmware start the generation in BUNDLE, a published profile bundle, once at the next boot. The live loader keeps naming the current generation until the new one is confirmed. Running it again after an interruption finishes the work.
 export proc activate_bundle(system: InstalledSystem, bundle: Path, stop_at: ActivationStop? = null) [fs, process, time, error] -> Result[Str, Error] {
   let held = hold_operations(system.state_dir)?
   let digests = bundle_digests(bundle)?
@@ -349,82 +422,108 @@ export proc activate_bundle(system: InstalledSystem, bundle: Path, stop_at: Acti
     guard pending.id == candidate.id else {
       return Err(refuse(f"generation {pending.id} is pending; confirm it or roll back first"))
     }
-  } else {
-    admit_bundle(system, record, candidate, bundle, digests)
   }
+  guard record.current.id == system.generation else { return Err(refuse(f"generation {record.current.id} is current and not running; reboot into it first")) }
 
-  let slot = prepare_slot(system, candidate, stop_at)?
+  claim_boot_entry(system)
+  admit_bundle(system, record, candidate, bundle, digests) when record.pending == null
+  prepare_next(system, candidate, stop_at)
   activation.activation_stage(system.state_dir, candidate) when record.pending == null
-  select_slot(system, slot, candidate, stop_at)
+  start_next(system)
   candidate.id
 }
 
-## Make the running candidate current and keep the generation it replaces as the fallback.
-export proc confirm_running(system: InstalledSystem) [fs, time, error] -> Result[Str, Error] {
+## Make the running candidate current and its loader the live one, and keep the generation it replaces as the fallback. Running it again after an interruption finishes the work.
+export proc confirm_running(system: InstalledSystem, stop_at: ActivationStop? = null) [fs, process, time, error] -> Result[Str, Error] {
   let held = hold_operations(system.state_dir)?
-  activation.activation_confirm_health(system.state_dir, system.generation)
+  let record = activation.activation_status(system.state_dir)?
+  let receipt = record.pending ?? record.current
+  guard receipt.id == system.generation else { return Err(refuse(f"generation {system.generation} is not pending")) }
+  adopt(system, record.pending != null, receipt, stop_at)
   system.generation
 }
 
-## Return to the previous generation: abandon a candidate, or stage the retained fallback of a confirmed one. Running it again after an interruption finishes the work.
+## Return to the previous generation at the next boot: give up a candidate, or have the firmware start the retained fallback of a confirmed generation once. Running it again after an interruption finishes the work.
 export proc roll_back(system: InstalledSystem, stop_at: ActivationStop? = null) [fs, process, time, error] -> Result[Str, Error] {
   let held = hold_operations(system.state_dir)?
   let record = activation.activation_status(system.state_dir)?
-  let staged = record.last_operation == activation.ACTIVATION_ROLLBACK_STAGED
-  let given_up = record.last_operation in [activation.ACTIVATION_ABANDONED, activation.ACTIVATION_FELL_BACK]
-  guard record.pending != null or record.fallback.id != record.current.id or given_up else {
-    return Err(refuse("no earlier generation is retained"))
+  if record.pending != null and record.last_operation != activation.ACTIVATION_ROLLBACK_STAGED {
+    let _ = withdraw_next()?
+    activation.activation_abandon(system.state_dir)
+    return Ok(record.current.id)
   }
 
-  let target = if let pending = record.pending {
-    if staged { pending } else { record.current }
-  } else if given_up {
-    record.current
-  } else {
-    record.fallback
+  let target = record.pending ?? record.fallback
+  if target.id == record.current.id {
+    guard system.generation != record.current.id else { return Err(refuse("no earlier generation is retained")) }
+    return Ok(record.current.id)
   }
 
-  let slot = prepare_slot(system, target, stop_at)?
-  if record.pending != null {
-    activation.activation_abandon(system.state_dir) when ! staged
-  } else if ! given_up {
-    activation.activation_stage_fallback(system.state_dir)
-  }
-  select_slot(system, slot, target, stop_at)
+  claim_boot_entry(system)
+  prepare_next(system, target, stop_at)
+  activation.activation_stage_fallback(system.state_dir) when record.pending == null
+  start_next(system)
   target.id
 }
 
-proc return_to(system: InstalledSystem, receipt: activation.GenerationReceipt, notices: List[Str]) -> Result[BootSettled, Error] {
-  select_slot(system, prepare_slot(system, receipt, null)?, receipt, null)
-  BootSettled(reboot: true, notices:)
-}
-
-# A boot that cannot be counted falls back at once, because an uncounted candidate would run for good without a confirmation.
-proc settle_attempt(system: InstalledSystem, record: activation.ActivationRecord, stop_at: ActivationStop?) -> Result[BootSettled, Error] {
-  let fell_back = f"LAPUTA_GENERATION_FELL_BACK {record.fallback.id}"
+# A boot that cannot be counted is given up at once, because a candidate that cannot be recorded cannot be confirmed.
+proc settle_attempt(system: InstalledSystem, record: activation.ActivationRecord) -> Result[BootSettled, Error] {
+  let fell_back = f"LAPUTA_GENERATION_FELL_BACK {record.current.id}"
+  let withdrawn = withdraw_next()
   let counted = activation.activation_count_boot(system.state_dir)
   if let Err(problem) = counted {
-    return return_to(system, record.fallback, [f"LAPUTA_GENERATION_UNCOUNTED {problem.message}", fell_back])
+    return Ok(BootSettled(reboot: true, notices: [f"LAPUTA_GENERATION_UNCOUNTED {problem.message}", fell_back]))
   }
 
   match counted? {
-    activation.PendingBoot(boot) => Ok(BootSettled(reboot: false, notices: [f"LAPUTA_GENERATION_ATTEMPT {boot.id} {boot.serial}"]))
-    activation.FellBack(_) => {
-      installed_loader.halt_at(fallback_stop_name) when stop_at == FallbackRecorded
-      return_to(system, record.fallback, [fell_back])
+    activation.FellBack(_) => Ok(BootSettled(reboot: true, notices: [fell_back]))
+    activation.PendingBoot(boot) => {
+      let attempt = f"LAPUTA_GENERATION_ATTEMPT {boot.id} {boot.serial}"
+      Ok(BootSettled(reboot: false, notices: if let Err(problem) = withdrawn { [attempt, f"LAPUTA_GENERATION_NOTICE {problem.message}"] } else { [attempt] }))
     }
   }
 }
 
-## Count this boot of a pending generation, or return the disk to the generation its record names.
-export proc settle_boot(system: InstalledSystem, stop_at: ActivationStop? = null) [fs, process, time, error] -> Result[BootSettled, Error] {
+pure unconfirmed_reason(pending: Str, attempts: Int, outcome: boot_next.BootNextOutcome) -> Str {
+  return f"generation {pending} was not confirmed" when attempts > 0
+  match outcome {
+    boot_next.Taken => f"generation {pending} did not reach its early userspace"
+    boot_next.Ignored => f"the firmware did not start generation {pending} although BootNext asked for it"
+    boot_next.Forgotten => f"the firmware lost the boot entry of generation {pending}; it does not keep its variables"
+  }
+}
+
+# The current generation is live and running, so nothing but the record is left to settle, and a state filesystem that takes no record does not stop the boot.
+proc settle_unconfirmed(system: InstalledSystem, record: activation.ActivationRecord, pending: Str) -> Result[BootSettled, Error] {
+  var notices = [f"LAPUTA_GENERATION_FELL_BACK {record.current.id}"]
+  match withdraw_next() {
+    Ok(outcome) => {
+      notices += [f"LAPUTA_GENERATION_NOTICE {unconfirmed_reason(pending, record.boot_attempts, outcome)}"]
+      if outcome == .Forgotten {
+        let _ = fp"{system.state_dir}/{lost_entry_name}".write(boot_id_path.read_text()?)
+      }
+    }
+    Err(problem) => notices += [f"LAPUTA_GENERATION_NOTICE {problem.message}"]
+  }
+  if let Err(problem) = activation.activation_fall_back(system.state_dir) {
+    notices += [f"LAPUTA_GENERATION_UNRECORDED {problem.message}"]
+  }
+  BootSettled(reboot: false, notices:)
+}
+
+## Count this boot of a pending generation, record that one was not confirmed, or finish a confirmation that was cut.
+export proc settle_boot(system: InstalledSystem) [fs, process, time, error] -> Result[BootSettled, Error] {
   let held = hold_operations(system.state_dir)?
   let record = activation.activation_status(system.state_dir)?
   let loader = if let Ok(target) = live_target(system) { target.generation } else { "no generation" }
   match boot_standing(record, system.generation, loader) {
     Settled => Ok(BootSettled(reboot: false, notices: []))
     Unselected(message) => Ok(BootSettled(reboot: false, notices: [f"LAPUTA_GENERATION_NOTICE {message}"]))
-    Restore(_) => return_to(system, record.current, [f"LAPUTA_GENERATION_RESTORED {record.current.id}"])
-    Attempt => settle_attempt(system, record, stop_at)
+    Unconfirmed(pending) => settle_unconfirmed(system, record, pending)
+    Attempt => settle_attempt(system, record)
+    Restore(_) => {
+      adopt(system, false, record.current, null)
+      Ok(BootSettled(reboot: true, notices: [f"LAPUTA_GENERATION_RESTORED {record.current.id}"]))
+    }
   }
 }
