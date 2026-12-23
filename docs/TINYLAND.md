@@ -205,9 +205,46 @@ With one terminal open, the idle desktop uses 202 MB of a 4 GiB guest: `MemTotal
 `MemAvailable` is 196,944 KiB. Tinyland's resident set is 11,428 KiB and Ghostty's is
 63,032 KiB.
 
-Not shown: aarch64, a physical GPU, sound card or touchpad, and pressing the desktop's
-own key bindings. The guest has no touchpad, and the proof sends actions through the
-control socket.
+Not shown: aarch64, and a physical GPU, sound card or touchpad.
+
+### Copy, capture and lock
+
+| Key | What it does |
+| --- | --- |
+| Print Screen | Saves a [picture](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#screenshots) of the output in the home directory |
+| Shift+Print Screen | Saves one of the focused window |
+| Super+Escape | [Locks](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#lock) the session |
+
+- **Set a password** with `doas passwd laputa`. The image gives the account none, and
+  until it has one any answer unlocks. The lock takes the password that `login` takes:
+  Tinyland runs `check-password.xsh` through `doas`, which reads `/etc/shadow` as root
+  and answers with its exit status. Tinyland itself stays unprivileged.
+- **To lock an idle session,** set `lock-after` in `/etc/tinyland/desktop.conf`. It is off
+  by default, and a playing video doesn't hold it off.
+- **A compositor that dies while locked comes back locked.** A reboot does not: autologin
+  starts an unlocked session.
+- **Ctrl+Alt+Fn does nothing here.** The profile's seatd binds no virtual terminal.
+- **Text copied from a window survives that window,** up to 16 MiB. There is no primary
+  selection, because Ghostty doesn't use it on Wayland.
+
+The proof boots the image, types on the guest's own keyboard and compares what the display
+shows with what the guest reports:
+
+```sh
+$XSH_HOST laputa.xsh -- build qemu-workstation
+$XSH_HOST tests/integration/workstation_session.xsh
+```
+
+- The terminal and the browser copy to each other a short text with several scripts and
+  one of 2.9 MB. Both arrive byte for byte, also after the window they came from is closed.
+- The picture of the output has the same pixels as the capture QEMU takes of the display,
+  and the picture of a window is that part of it.
+- While locked, the display holds only the lock's three colours: at rest, while a password is
+  typed, after another window opened, after a wrong password, after a switch to another
+  virtual terminal and back, and after the compositor was killed. The page counts no input,
+  the bindings do nothing, and the control socket refuses every action.
+- An idle session locks itself, and the right password ends each lock. The proof changes
+  `desktop.conf` for the first and seatd's setting for the terminal switch.
 
 ### Measure presentation
 
