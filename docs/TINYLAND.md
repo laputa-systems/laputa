@@ -260,7 +260,7 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
 - **The [status bar](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#bar)**
   is `tinyland-bar`, which Tinyland starts with the session. It shows the workspaces, the
   focused window's title, the volume of the first sound card, the network, a battery if
-  there is one, and the time in UTC (LAP-163). The `bar` line in the generation's
+  there is one, and the time in UTC (LAP-165). The `bar` line in the generation's
   `desktop.conf` names its place, its font and the card. A line in
   `/etc/tinyland/desktop.conf` can replace the bar but not remove it. If the bar dies, its
   rows go back to the windows and it stays away until the next session.

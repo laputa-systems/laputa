@@ -1,0 +1,118 @@
+##! Behavior coverage for what the execution census concludes from a guest's record.
+use system.execution_census as census
+
+# A boot in which PID 1 is first the census agent and then the system's init, a script starts a program that ends within a millisecond, and the agent starts something itself.
+const TRACE = """# tracer: nop
+          <idle>-0       [000] d..1.     0.500000: sched_process_fork: comm=swapper/0 pid=0 child_comm=swapper/0 child_pid=1
+             xsh-1       [000] .....     1.000000: sched_process_exec: filename=/usr/lib/laputa/qemu-workstation-census.xsh pid=1 old_pid=1
+             xsh-1       [000] .....     1.100000: sched_process_exec: filename=/init pid=1 old_pid=1
+             xsh-1       [000] .....     1.100100: xsh: (0x7f0000001000) arg1="--" arg2="/init" arg3=(fault)
+             xsh-1       [000] .....     1.200000: sched_process_fork: comm=xsh pid=1 child_comm=xsh child_pid=20
+        two words-20     [001] .....     1.200500: sched_process_exec: filename=/bin/xsh pid=20 old_pid=20
+             xsh-20      [001] .....     1.200600: xsh: (0x7f0000001000) arg1="/usr/lib/laputa/service.xsh" arg2=(fault) arg3=(fault)
+             xsh-20      [001] .....     1.300000: sched_process_fork: comm=xsh pid=20 child_comm=xsh child_pid=21
+             xsh-21      [002] .....     1.300100: sched_process_exec: filename=/usr/bin/brief pid=21 old_pid=21
+           brief-21      [002] .....     1.300500: sched_process_exit: comm=brief pid=21 prio=120 group_dead=true
+             xsh-1       [000] .....     1.400000: sched_process_fork: comm=xsh pid=1 child_comm=xsh child_pid=30
+             xsh-30      [000] .....     1.400100: sched_process_exec: filename=/usr/bin/xsh pid=30 old_pid=30
+             xsh-30      [000] .....     1.400200: xsh: (0x7f0000001000) arg1="/usr/lib/laputa/hook.xsh" arg2=(fault) arg3=(fault)
+             xsh-30      [000] .....     1.500000: sched_process_fork: comm=xsh pid=30 child_comm=xsh child_pid=31
+             xsh-31      [000] .....     1.500100: sched_process_exec: filename=/usr/bin/xsh pid=31 old_pid=31
+             xsh-31      [000] .....     1.500200: xsh: (0x7f0000001000) arg1="/usr/lib/laputa/qemu-workstation-census.xsh" arg2=(fault) arg3=(fault)
+             xsh-31      [000] .....     1.600000: sched_process_fork: comm=xsh pid=31 child_comm=xsh child_pid=32
+             xsh-32      [000] .....     1.600100: sched_process_exec: filename=/usr/bin/only-the-census pid=32 old_pid=32
+             xsh-31      [000] .....     2.000000: 0xffffffff8142254a: census-scenario idle
+             xsh-31      [000] .....     3.000000: tracing_mark_write: census-scenario end
+"""
+
+pure resident(pid: Int, parent: Int, program: Str) -> census.Resident {
+  {pid, parent, uid: 0, program, argv: program, threads: 2, pss_kib: 100, rss_kib: 200}
+}
+
+pure observed(trace: Str, lost = 0) -> census.Observed {
+  {
+    trace,
+    lost,
+    snapshots: [{
+      scenario: "idle",
+      kernel_threads: 50,
+      processes: [resident(1, 0, "/usr/bin/xsh"), resident(20, 1, "/usr/bin/xsh"), resident(30, 1, "/usr/bin/xsh"), resident(31, 30, "/usr/bin/xsh")],
+    }],
+    files: [
+      {path: "/init", kind: .Link, package: "xinit", bytes: 0},
+      {path: "/usr/bin/brief", kind: .Executable, package: "tools", bytes: 10},
+    ],
+    packages: [{name: "tools", files: 1, bytes: 10}],
+  }
+}
+
+let listed: List[census.Known] = [
+  {program: "/init", package: "xinit", disposition: .Core, purpose: "PID 1"},
+  {program: "/usr/lib/laputa/service.xsh", package: "", disposition: .Core, purpose: "a service"},
+  {program: "/usr/bin/brief", package: "tools", disposition: .OnDemand, purpose: "ends at once"},
+  {program: "/usr/lib/laputa/hook.xsh", package: "", disposition: .Core, purpose: "starts proofs"},
+]
+
+test census_names_scripts_and_catches_a_program_that_ends_at_once [error] {
+  let report = census.report_of(observed(TRACE), "g1", [])?
+  assert [f"{one.scenario} {one.program} {one.count} {one.started_by.join(",")}" for one in report.executed] == [
+    "boot /init 1 /usr/lib/laputa/qemu-workstation-census.xsh",
+    "boot /usr/lib/laputa/service.xsh 1 /init",
+    "boot /usr/bin/brief 1 /usr/lib/laputa/service.xsh",
+    "boot /usr/lib/laputa/hook.xsh 1 /init",
+  ]
+  assert report.executed[2].shortest_ms == 0.4
+  assert report.executed[2].package == "tools"
+}
+
+test census_names_the_program_that_starts_itself_again [error] {
+  let again = "          brief-21      [002] .....     1.300400: sched_process_exec: filename=/proc/self/exe pid=21 old_pid=21\n"
+  let report = census.report_of(observed(TRACE.replace("          brief-21 ", with: f"{again}          brief-21 ")), "g1", [])?
+  assert [one.count for one in report.executed if one.program == "/usr/bin/brief"] == [2]
+}
+
+test census_lists_native_code_no_component_list_describes [error] {
+  assert census.report_of(observed(TRACE), "g1", ["tools"])?.native_gaps == []
+  assert census.report_of(observed(TRACE), "g1", [])?.native_gaps == [{package: "tools", files: 1, bytes: 10}]
+}
+
+test census_leaves_out_its_own_processes_and_the_hook_that_waits_for_them [error] {
+  let report = census.report_of(observed(TRACE), "g1", [])?
+  assert [one.program for one in report.resident] == ["/init", "/usr/lib/laputa/service.xsh"]
+  assert report.resident[0].threads == 2
+  assert census.problems_of(report, listed) == []
+}
+
+test census_names_what_the_list_does_not_explain [error] {
+  let report = census.report_of(observed(TRACE), "g1", [])?
+  let problems = census.problems_of(report, [row for row in listed if row.program not in ["/usr/bin/brief", "/usr/lib/laputa/service.xsh"]])
+  assert problems.len() == 3
+  assert "/usr/lib/laputa/service.xsh ran 1 times" in problems[0]
+  assert "/usr/bin/brief ran 1 times" in problems[1]
+  assert "idle: /usr/lib/laputa/service.xsh stayed resident" in problems[2]
+}
+
+test census_rejects_a_wrong_owner_and_a_row_without_a_purpose [error] {
+  let report = census.report_of(observed(TRACE), "g1", [])?
+  let rows = [{...row, package: if row.program == "/usr/bin/brief" { "other" } else { row.package }, purpose: if row.program == "/init" { " " } else { row.purpose }} for row in listed]
+  let problems = census.problems_of(report, rows)
+  assert problems == ["/init has no purpose", "/usr/bin/brief belongs to 'tools', not 'other'"]
+}
+
+test census_fails_on_a_record_it_cannot_trust [error] {
+  assert census.report_of(observed(TRACE, lost: 3), "g1", []) is Err(_)
+  assert census.report_of(observed(TRACE.replace("census-scenario end", with: "")), "g1", []) is Err(_)
+  let nameless = TRACE.replace("arg1=\"/usr/lib/laputa/service.xsh\" arg2=(fault) arg3=(fault)", with: "").replace(": xsh: (0x7f0000001000) \n", with: ": sched_process_exit: pid=999\n")
+  assert census.report_of(observed(nameless), "g1", []) is Err(_)
+}
+
+test census_reports_what_changed_between_two_boots [error] {
+  let before = census.report_of(observed(TRACE), "g1", [])?
+  let after = {
+    ...before,
+    executed: [one for one in before.executed if one.program != "/usr/bin/brief"],
+    packages: [{name: "tools", files: 1, bytes: 4}],
+  }
+  assert census.changes_of(before, before) == []
+  assert census.changes_of(before, after) == ["runs boot: /usr/bin/brief 1 -> 0", "installed tools -6 bytes"]
+}

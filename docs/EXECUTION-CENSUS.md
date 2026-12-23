@@ -1,0 +1,79 @@
+# Execution census
+
+`make census-workstation` boots the Workstation image in a guest and records
+every program the system executes, from its first process on. It fails when a
+program runs or stays resident that
+[`programs.json`](../qualification/execution-census/programs.json) does not
+list. Use it before and after you remove something from the system.
+
+## Run it
+
+```sh
+make census-workstation
+make census-workstation PREVIOUS=/path/to/report.json
+```
+
+The run writes two files to `target/laputa/qemu-workstation/census/`:
+
+- `report.json`: programs executed in each scenario with their count, what
+  started them and the shortest lifetime; resident processes with threads and
+  PSS; installed programs, scripts and libraries with owner and size.
+- `summary.txt`: the same as text, without the file list.
+
+With `PREVIOUS`, the run also prints what changed since that report. Copy a
+report elsewhere before the next run, which replaces it.
+
+To see the census fail, add a program that no package owns and that ends at
+once. The run must name `/usr/bin/census-probe`:
+
+```sh
+xsh qualification/execution-census/census.xsh -- --probe
+```
+
+## List a program
+
+Each row of `programs.json` names a program, the package that owns it, why it
+runs, and what should become of it. A program without a package comes from the
+profile or from the image build; its package is `""`.
+
+| Disposition | Meaning |
+| --- | --- |
+| `core` | The system does not work without it |
+| `security-boundary` | It separates privileges or guards a secret |
+| `on-demand` | A person or an application asked for it |
+| `removal-candidate` | It should go or be replaced |
+
+A row with the wrong package fails the census. A row whose program did not run
+is only printed, because a scenario can miss it.
+
+## Scenarios
+
+Cold boot to the desktop, 30 seconds idle, locking, 30 seconds locked,
+unlocking, a second terminal with two commands, and the volume keys. Memory and
+processes are counted at the end of the idle and locked periods.
+
+The browser, USB devices, usr's setup, a system upgrade, an agent's worktree and
+a self-hosted XSH build are not covered.
+
+## How it records
+
+The kernel that Laputa ships has no tracing. The census boots
+`linux-exec-trace`, the same kernel source and configuration plus the options
+in [`exec-trace.fragment`](../packages/linux-exec-trace/files/exec-trace.fragment).
+No profile installs it. Kernel memory and boot times from a census are
+therefore not those of the shipped kernel.
+
+- The kernel command line turns on the exec, fork and exit events before the
+  first process starts, so a program that lives for microseconds is recorded.
+- An exec of an XSH script names only `/usr/bin/xsh`. A probe at its first
+  instruction records the script. The guest agent sets it up as PID 1 and then
+  becomes `/init`.
+- The kernel counts events that it lost. The census fails if there is one, if
+  the trace stops early, or if a script has no name.
+- The agent, what it starts, and the hook that waits for it are left out.
+
+## Native code
+
+The report lists packages with ELF files that the component list of the
+[native-code census](NATIVE-CENSUS.md) does not describe. What is linked into
+them statically is unknown.
