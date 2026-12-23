@@ -372,6 +372,11 @@ bash tests/docker/ntpd_privileges.sh laputa-package-tools:TAG "$PWD/.out/seed/x8
 It checks the launched identity and capability sets and refuses a conflicting
 UID before changing the runtime directory. It does not qualify clock steering.
 
+### Run the desktop sound proof
+
+`xsh tests/integration/audio_guest.xsh` needs the built `qemu-tinyland-audio` image and KVM.
+[Desktop sound](AUDIO.md#proof) says what it covers.
+
 ### Run the DHCP lifecycle proof
 
 `xsh tests/integration/dhcp_lifecycle.xsh` needs the built `qemu-maintained` image, KVM
