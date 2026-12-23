@@ -125,12 +125,12 @@ export proc barrier_host_kernel() [fs, error] -> Result[Str, Error] {
 ## change what state a snapshot holds and what a restore accepts.
 export proc barrier_kvm_params() [fs, error] -> Result[Str, Error] {
   var lines: List[Str] = []
-  for module in fs.children(p"/sys/module")? {
-    guard module.name == "kvm" or module.name.starts_with("kvm_") else {
+  for kernel_module in fs.children(p"/sys/module")? {
+    guard kernel_module.name == "kvm" or kernel_module.name.starts_with("kvm_") else {
       continue
     }
 
-    let params = fp"{module.path}/parameters"
+    let params = fp"{kernel_module.path}/parameters"
     guard params.exists()? else {
       continue
     }
@@ -140,7 +140,7 @@ export proc barrier_kvm_params() [fs, error] -> Result[Str, Error] {
         Ok(text) => text.trim(),
         Err(_) => "?",
       }
-      lines += [f"{module.name}.{param.name}={value}"]
+      lines += [f"{kernel_module.name}.{param.name}={value}"]
     }
   }
 
