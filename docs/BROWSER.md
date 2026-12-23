@@ -124,7 +124,7 @@ LAPUTA_TINYLAND_BROWSER_PROOF_OK
 
 - The package is x86_64-only because the release has no aarch64 asset here.
 - No D-Bus, portal, PipeWire, PulseAudio or hardware GPU; VA-API is absent.
-- The page renders through Chromium's fallback, not Mesa llvmpipe: with `--use-gl=angle --use-angle=gl` the GPU process dies three times with signal 11 at startup and the browser continues without it ([LAP-155](../TODO.md)). It does so with and without `LD_LIBRARY_PATH`.
+- The page renders through Chromium's fallback, not Mesa llvmpipe: with `--use-gl=angle --use-angle=gl` the GPU process dies three times with signal 11 at startup and Chromium restarts it on the fallback ([LAP-155](../TODO.md)). It does so with and without `LD_LIBRARY_PATH`.
 - Tinyland lacks `wp_viewporter`, `zcr_alpha_compositing_v1`, `overlay_prioritizer`, `wp_content_type_v1`, `wp_color_management_surface_v1` and `text-input-v3`.
 - Audio is one virtio-snd playback stream to QEMU's WAV backend; capture, mixing and hotplug are untested.
 - Clipboard, file upload/download, extension loading, TLS, media codecs and the full Helium UI acceptance matrix remain unverified here.
