@@ -16,11 +16,13 @@ const index_page = """<!doctype html>
 </style>
 <input id="text" autofocus>
 <button id="button">fixture</button>
+<script src="/fixture.js"></script>
 <script>
-const send = (name, value) => fetch('/event?name=' + name + '&value=' + encodeURIComponent(value)).catch(() => {});
 const input = document.getElementById('text');
 const button = document.getElementById('button');
 input.focus();
+localStorage.setItem('laputa', 'kept');
+send('WEBGL', webgl());
 setTimeout(() => send('PAGE_LOADED', 'green_51_204_102_button_204_51_102_yellow_255_204_0_focus_' + (document.activeElement === input ? '1' : '0')), 100);
 input.addEventListener('focus', () => send('INPUT_FOCUS', 'yes'));
 input.addEventListener('input', () => send('INPUT', input.value));
@@ -62,6 +64,45 @@ async function playAudio() {
 </script>
 """
 
+const restart_page = """<!doctype html>
+<meta charset="utf-8">
+<title>Laputa browser restart</title>
+<script src="/fixture.js"></script>
+<script>
+send('STORED', localStorage.getItem('laputa') || 'none');
+send('WEBGL', webgl());
+</script>
+"""
+
+# Asks the browser itself, over the DevTools protocol, how it composites. The query names the browser's DevTools socket.
+const compositing_page = """<!doctype html>
+<meta charset="utf-8">
+<title>Laputa browser compositing</title>
+<script src="/fixture.js"></script>
+<script>
+const socket = new WebSocket(location.search.slice(1));
+socket.onopen = () => socket.send(JSON.stringify({id: 1, method: 'SystemInfo.getInfo'}));
+socket.onerror = () => send('COMPOSITING', 'unreachable');
+socket.onmessage = message => {
+  const gpu = JSON.parse(message.data).result.gpu;
+  send('COMPOSITING', gpu.featureStatus.gpu_compositing + ' raster ' + gpu.featureStatus.rasterization + ' ' + gpu.auxAttributes.glRenderer);
+};
+</script>
+"""
+
+const page_script = """const send = (name, value) => fetch('/event?name=' + name + '&value=' + encodeURIComponent(value)).catch(() => {});
+function webgl() {
+  const gl = document.createElement('canvas').getContext('webgl');
+  if (!gl) return 'none';
+  gl.clearColor(0.2, 0.8, 0.4, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  const pixel = new Uint8Array(4);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  return pixel.join('_') + ' ' + gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+}
+"""
+
 const tab2_page = """<!doctype html>
 <meta charset="utf-8">
 <title>Laputa second tab</title>
@@ -70,6 +111,25 @@ const tab2_page = """<!doctype html>
 fetch('/event?name=TAB2_LOADED&value=rgb_51_102_204').catch(() => {});
 </script>
 """
+
+# One Letter page filled with the second tab's blue.
+pure document() -> Str {
+  let fill = "0.2 0.4 0.8 rg 0 0 612 792 re f"
+  let objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+    f"<< /Length {fill.byte_len()} >>\nstream\n{fill}\nendstream",
+  ]
+  var text = "%PDF-1.4\n"
+  var table = "xref\n0 5\n0000000000 65535 f \n"
+  for index in range(objects.len()) {
+    let offset = f"{text.byte_len()}"
+    table += f"{"0000000000"[offset.byte_len()..]}{offset} 00000 n \n"
+    text += f"{index + 1} 0 obj\n{objects[index]}\nendobj\n"
+  }
+  f"{text}{table}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{text.byte_len()}\n%%EOF\n"
+}
 
 proc append_line(log: Path, line: Str) [fs, error] {
   let existing = if log.exists() { log.read_text()? } else { "" }
@@ -100,6 +160,14 @@ proc serve(connection: TcpConnection, log: Path) [fs, net, time, error] {
     send_text(connection, "200 OK", "text/html; charset=utf-8", index_page)?
   } else if target == "/tab2.html" {
     send_text(connection, "200 OK", "text/html; charset=utf-8", tab2_page)?
+  } else if target == "/restart.html" {
+    send_text(connection, "200 OK", "text/html; charset=utf-8", restart_page)?
+  } else if target.starts_with("/compositing.html?") {
+    send_text(connection, "200 OK", "text/html; charset=utf-8", compositing_page)?
+  } else if target == "/fixture.js" {
+    send_text(connection, "200 OK", "text/javascript", page_script)?
+  } else if target == "/document.pdf" {
+    send_text(connection, "200 OK", "application/pdf", document())?
   } else if target.starts_with("/event?") {
     append_line(log, f"EVENT {target}")?
     send_text(connection, "200 OK", "text/plain", "ok")?

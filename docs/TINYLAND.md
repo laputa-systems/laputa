@@ -123,7 +123,7 @@ the lock itself was not repinned.
 
 `qemu-workstation` is the system the [Workstation campaign](roadmap.md#campaign-laputa-workstation)
 builds on. `profiles/qemu-workstation.xsh` composes the browser profile and
-`qemu-developer`, and lists no package itself. Its overlay shares the kiosk's
+`qemu-developer`, and adds `tmux`, `e`, `fastermod`, `fz` and `gh`. Its overlay shares the kiosk's
 services and boot hooks by link, and starts Tinyland in
 [desktop mode](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md):
 windows tile, workspaces are numbered, and programs drive the compositor through its
@@ -135,7 +135,8 @@ control socket.
   installed system, whose `/etc` stays. A default binding can be replaced but not removed.
 
 - **The browser is one package root and one command.** Only
-  `usr/lib/laputa/browser.xsh` in the overlay names it. The key binding and the
+  [`usr/lib/laputa/browser.xsh`](BROWSER.md#profile-and-session), shared with the
+  browser profile, names it. The key binding and the
   proof start that command.
 - **The desktop user is `laputa`** (uid 1000) from the overlay. A boot hook gives it
   its home directory, because image files belong to root.
@@ -156,8 +157,10 @@ $XSH_HOST laputa.xsh -- test qemu-workstation
 - In the terminal, the unprivileged user compiles a Rust program with the installed
   `rustc`. The program then reads the line QEMU types.
 - The page plays a tone that the host finds in QEMU's audio recording.
+- The browser's processes pass the [browser profile's sandbox, Mesa
+  and GPU compositing checks](BROWSER.md#guest-proof).
 - Closing the browser ends its processes and leaves the terminal, the compositor's
-  process and the session running.
+  process and the session running. Its net log names no host.
 
 ### Keep the desktop's state across an upgrade
 
@@ -176,6 +179,34 @@ in the browser's local storage, then changes the [shared volume](AUDIO.md#volume
 before it stops. Six more boots each find all four: reboot, activate the second
 generation, confirm it, roll back, confirm the first one, and one more that must still
 run the first one.
+
+### Use the interactive tools
+
+The desktop user runs every tool the profile adds, on an installed disk, with no network
+and no credential:
+
+```sh
+xsh pm.xsh -- sources fetch oxish
+xsh tests/integration/workstation_tools.xsh -- \
+  target/laputa-installer-x86_64-qemu/laputa-target.img
+```
+
+- **`cargo`, `rustc` and `rustdoc`** are links in `/usr/bin` to `/usr/lib/rust-nightly/bin`,
+  so every login finds them. The desktop session's `PATH` still finds the versioned
+  directory first.
+- **A tmux session** keeps running after its only client detaches and the program that
+  started it ends, and another client can attach.
+- **`gh`** reads public data without a token. The image holds none, and there is no login
+  step. `gh api` shows the control characters in a JSON reply as text such as `^[`, and
+  refuses to print a raw file that contains them on a terminal. It passes a raw file
+  through unchanged when its output is a pipe or `--allow-escape-sequences` is given.
+  `gh repo view` and `gh pr list` use GitHub's GraphQL API, which needs a token.
+- **There is no `ssh`.** The drill clones and pushes with the packaged `oxish` client, which
+  it brings itself. What keeps that client out of the profile is
+  [LAP-160](../TODO.md#lap-160--p2--the-workstation-has-no-ssh-command).
+
+These packages, with `libevent` and `utf8proc` for tmux, make the image 175,112,192 bytes
+larger (3,803,185,152 instead of 3,628,072,960). `fastermod` alone installs 107 MB.
 
 ### Set up usr on an installed system
 
@@ -202,9 +233,9 @@ state partition, ext4 at the time, cleanly unmounted. The drill also passes with
 
 | Profile | Packages | Used in the root filesystem | Image |
 | --- | ---: | ---: | ---: |
-| `qemu-tinyland-browser` | 38 | 1.44 GB | 1.87 GB |
+| `qemu-tinyland-browser` | 39 | 0.88 GB | 1.17 GB |
 | `qemu-developer` | 27 | 1.67 GB | 2.12 GB |
-| `qemu-workstation` | 56 | 2.91 GB | 3.63 GB |
+| `qemu-workstation` | 65 | 2.48 GB | 3.11 GB |
 
 With one terminal open, the idle desktop uses 202 MB of a 4 GiB guest: `MemTotal` minus
 `MemAvailable` is 196,944 KiB. Tinyland's resident set is 11,428 KiB and Ghostty's is
@@ -234,7 +265,7 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
 - **A compositor that dies while locked comes back locked.** A reboot starts as
   `lock-at-start` says.
 - **The lock keeps out a person at the keyboard,** not the user's own programs, which can
-  become root without a password (LAP-161).
+  become root without a password (LAP-162).
 - **Ctrl+Alt+Fn does nothing here.** The profile's seatd binds no virtual terminal.
 - **Text copied from a window survives that window,** up to 16 MiB. There is no primary
   selection, because Ghostty doesn't use it on Wayland.

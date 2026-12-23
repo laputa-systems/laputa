@@ -11,6 +11,7 @@ const marker_rgb = 16711935
 const browser_green = 3394662
 const browser_yellow = 16763904
 const browser_button = 13382502
+const document_blue = 3368652
 
 ## A decoded screenshot: the PPM bytes, where its pixels start, and its size.
 export type Raster = {data: Bytes, offset: Int, width: Int, height: Int}
@@ -258,6 +259,18 @@ export proc check_browser_page(image: Bytes) [error] -> Result[Unit, Error] {
   require(green >= 4000, f"captured browser frame shows {green} fixture-green samples")
   require(yellow >= 200, f"captured browser frame shows {yellow} fixture-yellow samples")
   require(button >= 2000, f"captured browser frame shows {button} fixture-button samples")
+}
+
+## The browser's PDF viewer shows a page filled with the second tab's blue.
+export proc check_browser_pdf(image: Bytes) [error] -> Result[Unit, Error] {
+  let frame = raster(image)?
+  var blue = 0
+  for row in range(frame.height / 4) {
+    for column in range(frame.width / 4) {
+      if close_to(pixel(frame, column * 4, row * 4), document_blue, 24) { blue += 1 }
+    }
+  }
+  require(blue >= 4000, f"captured browser frame shows {blue} document-blue samples")
 }
 
 ## The desktop proof shows a page in the browser fixture's colors beside a terminal that prints a magenta marker.

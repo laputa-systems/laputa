@@ -60,7 +60,7 @@ Lines are of `.c` and `.h` files in the releases compared on 2026-12-23.
 | C added to the system | none | 25,204 lines | 384,728 + 59,247 lines, GLib and Lua | `alsaloop`, 3,697 lines, and `aloop.c`, 1,927 lines |
 | New upstream | none | one, and an alsa-lib plugin for ALSA programs | two and their libraries | none: both are in the pinned alsa-utils and kernel |
 | Pulling the card in use | programs get `ENODEV` and stop | the server can move to another device | handled | programs keep playing |
-| Helium and Play connect | directly | through the plugin | through its ALSA plugin | directly |
+| Chromium and Play connect | directly | through the plugin | through its ALSA plugin | directly |
 | One volume for everything | no | yes | yes | yes |
 
 - An owned daemon would repeat what `alsaloop` does and add a protocol and an

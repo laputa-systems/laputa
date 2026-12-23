@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 162
+Next: 163
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -302,16 +302,16 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-158 · P2 · The Workstation lacks gh, ssh, tmux and other commands usr uses
+### LAP-160 · P2 · The Workstation has no ssh command
 
 - **Area:** Workstation · provisioning
-- **Where:** `profiles/qemu-developer.xsh`; `host/laputa/optional.txt` in joshuarli/usr
-- **Problem:** On a fresh install `sh sync doctor` reports `cargo, e, fastermod, fz, gh, rustc, ssh, tmux` as missing. Laputa packages none of `gh`, `ssh` (the client), `fastermod`, `fz` and `e`, and no profile installs its `tmux`, so the user can't push over SSH or open a pull request there. `cargo` and `rustc` are installed in `/usr/lib/rust-nightly/bin`, which only the desktop session's `PATH` holds.
-- **Recommendation:** Package the owned tools from their producers' static releases (`fastermod`, `fz`, `e`), add `tmux` to the profile, then decide on an SSH client before `gh`. Link `cargo` and `rustc` where every login finds them. Move each name to usr's `required.txt` as it lands. The gate is `tests/integration/usr_guest.xsh` without that warning.
+- **Where:** `profiles/qemu-workstation.xsh`; `client/` in laputa-systems/ssh-build; `host/laputa/optional.txt` in joshuarli/usr
+- **Problem:** `oxish`, the owned client, clones and pushes with git when `GIT_SSH_COMMAND` names the key, the port and the `known_hosts` file (`tests/integration/workstation_tools.xsh`). It can't stand in for `ssh`. It rejects every `-o`, so git's `-o SendEnv=GIT_PROTOCOL` fails and git falls back to protocol 0 and refuses a URL with a port. It reads neither `~/.ssh/config` nor `~/.ssh/known_hosts` unless told, fails on a `known_hosts` file with one hashed line, ignores `SSH_AUTH_SOCK`, and can't read an encrypted key. The package also installs the server and its xinit service, which the Workstation must not start.
+- **Recommendation:** Close those gaps in ssh-build, split the client from the server in `packages/oxish`, link it as `ssh` and move the name to usr's `required.txt`. Don't package OpenSSH.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-161 · P2 · doas gives every program of an installed Workstation's user root without a password
+### LAP-162 · P2 · doas gives every program of an installed Workstation's user root without a password
 
 - **Area:** Workstation · privilege
 - **Where:** `packages/baselayout/files/rootfs/etc/doas.conf` (`permit nopass :wheel`); `installer/state_seed.xsh`; `profiles/qemu-workstation/usr/share/tinyland/desktop.conf`
@@ -320,21 +320,12 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-159 · P3 · epsh starts without PWD and refuses -l
+### LAP-161 · P3 · A kernel message can still cut into an installer phase report
 
-- **Area:** Self-hosting · shell
-- **Where:** `packages/epsh/PKGBUILD.xsh`; `crates/epsh` in joshuarli/ish
-- **Problem:** When its parent exports no `PWD`, `epsh` leaves it unset, while POSIX has `sh` set it at startup. A script with `set -u` then stops at `$PWD`: `epsh: 0:0: PWD: parameter not set`. usr's launcher did, and now falls back to `pwd`. `sh -l` fails with `unknown option: -l`, so `sh -lc COMMAND` doesn't work in the guest.
-- **Recommendation:** Set `PWD` at startup and accept `-l` in epsh, then move the pin.
-- **Fix with:** none
-- **Effort:** S
-
-### LAP-155 · P3 · The Helium bundle has no GBM backend, so a real GPU gets no Mesa buffers
-
-- **Area:** Browser
-- **Where:** `packages/helium/PKGBUILD.xsh` (`GBM_BACKENDS_PATH`); chromium-build `scripts/stage-runtime.py`, branch `fix/bundle-gbm-backend`
-- **Problem:** The GPU process used to die three times with SIGSEGV: the bundled Mesa 26.1.6 loaded `dri_gbm.so` from Laputa's Mesa 26.2.4. The launcher now points `libgbm` at `/usr/lib/helium/lib/gbm`, which `helium-0.20.3.1-r10` doesn't contain. In the guest the GPU process stays up and WebGL, with the blocklist ignored, reports llvmpipe. On a real GPU the browser would have no matching backend for hardware buffers. Ruled out: the seccomp sandbox (no `seccomp-bpf failure` line, and the fault is a null call in `libEGL.so.1+0x196bf`), thread stacks, `LD_LIBRARY_PATH`, and the guest's flags.
-- **Recommendation:** Release a bundle built or repacked by that chromium-build branch and re-pin; add `lib/gbm/dri_gbm.so` to the recipe's ELF list. A local repack passes this guest proof with the profile's flags. With `--ignore-gpu-blocklist` it fails here, because that Mesa has no virtio_gpu driver and its fallback may not create dumb buffers on `/dev/dri`; check GPU raster on real hardware.
+- **Area:** Installer · proof harness
+- **Where:** `installer/phase.xsh` (`phase_write_text`, `phase_parse`), `system/installer_proof.xsh` (`installer_phase_reports`)
+- **Problem:** The installer writes its `LAPUTA_INSTALL_PHASE` lines to the serial console the kernel also prints on. On 2026-12-23 `clocksource: Marking clocksource tsc unstable` followed a report's JSON before its newline, and `installer-qemu-test` failed after a complete install. The parser now ignores text after the object. A message inside the object still loses the report and fails the run; that has not been seen, and a rerun would pass.
+- **Recommendation:** Send the reports through `/dev/kmsg`, which the kernel prints as whole lines, or give them a virtio console of their own. Check the console loglevel and the `printk.devkmsg` rate limit first, and prove it with `make installer-qemu-test`.
 - **Fix with:** none
 - **Effort:** S
 

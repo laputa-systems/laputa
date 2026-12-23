@@ -14,5 +14,7 @@ proc main(rootfs = p"/rootfs") [fs, process, env, error] {
   let epsh = fp"{rootfs}/usr/bin/epsh"
   let limits = run.text $epsh "-c" "ulimit -Sn 27 && ulimit -Hn 27 && exec \"$@\"" "limited" $epsh "-c" "ulimit -Sn; ulimit -Hn"
   proof.ensure(limits == "27\n27\n", "epsh-ulimit", f"ulimit did not survive exec: {limits}")
-  print "epsh ok: ulimit then exec"
+  let started = run.text /usr/bin/env "-i" $epsh "-ulc" "printf '%s %s' \"\$PWD\" \"\$1\"" login argument
+  proof.ensure(started == f"{fs.cwd()?} argument", "epsh-startup", f"a login command without PWD in its environment printed {started}")
+  print "epsh ok: ulimit then exec, PWD at startup, login command"
 }
