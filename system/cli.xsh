@@ -1,6 +1,7 @@
 ##! Explicit command parsing for the Laputa QEMU profiles.
 use system.build
 use system.docker
+use system.native
 use system.profile
 use system.qemu
 use system.types
@@ -16,7 +17,7 @@ export enum LaputaCommand {
 }
 
 ## The parsed command and its profile-owned execution parameters.
-export type CliArgs = {command: LaputaCommand, profile_name: Str, jobs: Int, keep: Int}
+export type CliArgs = {command: LaputaCommand, profile_name: Str, jobs: Int, keep: Int, native: Bool}
 
 ## Render a parsed command at the user-facing boundary.
 export pure command_text(command: LaputaCommand) -> Str {
@@ -33,6 +34,7 @@ export pure command_text(command: LaputaCommand) -> Str {
 export pure usage() -> Str {
   """usage: laputa <plan|build|test|boot|clean> <profile>
        laputa <build|test|boot> <profile> [--jobs N] [--keep N]
+       laputa <plan|build> <profile> --native
 
 Build and test one reference system natively for this host:
 aarch64 under HVF on macOS, aarch64 or x86_64 under KVM on Linux.
@@ -40,6 +42,9 @@ Profiles: qemu-tinyland-ghostty (canonical kiosk on virgl),
 qemu-tinyland-venus (experimental Play on Venus),
 qemu-maintained (long-lived services), qemu-self-hosting (self-hosting
 compose), qemu-developer (clone, build and test XSH with installed tools).
+
+--native runs the plan and the composition with the tools of the Laputa system
+it is started on, as an unprivileged user and without Docker or a network.
 """
 }
 
@@ -81,10 +86,17 @@ export proc parse(argv: List[Str]) [error] -> Result[CliArgs, Error] {
   let profile_name = argv[1]
   var jobs = 1
   var keep = 1
+  var in_place = false
   var index = 2
 
   while index < argv.len() {
     let token = argv[index]
+
+    if token == "--native" and command_name in ["plan", "build"] {
+      in_place = true
+      index += 1
+      continue
+    }
 
     if token == "--jobs" or token == "-j" {
       if (command_name != "build" and command_name != "test" and command_name != "boot") or index + 1 >= argv.len() {
@@ -117,7 +129,12 @@ export proc parse(argv: List[Str]) [error] -> Result[CliArgs, Error] {
     )
   }
 
-  {command, profile_name, jobs, keep}
+  {command, profile_name, jobs, keep, native: in_place}
+}
+
+proc profile_runner(parsed: CliArgs, root: Path, arch: Str) -> Result[build.ProfileRunner, Error] {
+  return Ok(build.Installed(native.native_config(root, parsed.profile_name, arch)?)) when parsed.native
+  Ok(build.InDocker(docker.build_config(root, parsed.profile_name, arch)?))
 }
 
 ## Run the profile command through typed profile validation and Docker configuration.
@@ -133,19 +150,19 @@ export proc dispatch(argv: List[Str]) [fs, process, net, env, time, error] {
       print f"laputa clean {value.name}: ok"
     }
     LaputaPlan => {
-      let outputs = build.plan_system_profile(docker.build_config(root, value.name, target.arch)?, value)?
+      let outputs = build.plan_system_profile(profile_runner(parsed, root, target.arch)?, value)?
       print f"laputa plan {value.name} {profile.digest(value)?} {outputs.build_plan}"
     }
     LaputaTest => {
-      let outputs = build.build_profile(docker.build_config(root, value.name, target.arch)?, value, parsed.jobs, parsed.keep)?
+      let outputs = build.build_profile(profile_runner(parsed, root, target.arch)?, value, parsed.jobs, parsed.keep)?
       qemu.run_test(vm.qemu_config(target)?, value, outputs)
     }
     LaputaBoot => {
-      let outputs = build.build_profile(docker.build_config(root, value.name, target.arch)?, value, parsed.jobs, parsed.keep)?
+      let outputs = build.build_profile(profile_runner(parsed, root, target.arch)?, value, parsed.jobs, parsed.keep)?
       qemu.boot(vm.qemu_config(target)?, value, outputs)
     }
     LaputaBuild => {
-      let _ = build.build_profile(docker.build_config(root, value.name, target.arch)?, value, parsed.jobs, parsed.keep)?
+      let _ = build.build_profile(profile_runner(parsed, root, target.arch)?, value, parsed.jobs, parsed.keep)?
       print f"laputa build {value.name}: ok"
     }
   }

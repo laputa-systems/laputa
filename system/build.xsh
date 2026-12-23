@@ -2,7 +2,11 @@
 use system.build_store
 use system.docker
 use system.image
+use system.native
 use system.types
+
+## What runs the package plan and the image composition: the package-tools container, or the installed system's own tools.
+export enum ProfileRunner { InDocker(docker.DockerConfig), Installed(native.NativeConfig) }
 
 ## The durable host output paths owned by one system profile.
 export type ProfileOutputs = {
@@ -55,19 +59,51 @@ export proc clean(output_root: Path) [fs, error] -> Result[Unit, Error] {
   output_root.remove()
 }
 
-## Generate the profile's exact BuildPlan and its runtime-only GenerationPlan through the native PM container.
+pure runner_output_root(runner: ProfileRunner) -> Path {
+  match runner {
+    InDocker(value) => value.output_root
+    Installed(value) => value.output_root
+  }
+}
+
+proc run_plan(runner: ProfileRunner, profile: types.SystemProfile) {
+  match runner {
+    InDocker(value) => docker.docker_plan(value, profile)
+    Installed(value) => native.native_run(value, docker.docker_pm_plan_argv(profile, value.arch))
+  }
+}
+
+proc run_generation_plan(runner: ProfileRunner, profile: types.SystemProfile) {
+  match runner {
+    InDocker(value) => docker.docker_generation_plan(value, profile)
+    Installed(value) => native.native_run(value, docker.docker_generation_plan_argv(profile))
+  }
+}
+
+proc run_build(runner: ProfileRunner, profile: types.SystemProfile, jobs: Int, log: Path) {
+  match runner {
+    InDocker(value) => docker.docker_profile_build(value, profile, jobs, log)
+    Installed(value) => {
+      atomically replace log as temporary {
+        native.native_run(value, docker.docker_profile_build_argv(profile, jobs), temporary)
+      }
+    }
+  }
+}
+
+## Generate the profile's exact BuildPlan and its runtime-only GenerationPlan through RUNNER.
 export proc plan_system_profile(
-  value: docker.DockerConfig,
+  runner: ProfileRunner,
   profile: types.SystemProfile,
 ) [fs, process, error] -> Result[ProfileOutputs, Error] {
-  let result = outputs(value.output_root)
-  docker.docker_plan(value, profile)
+  let result = outputs(runner_output_root(runner))
+  run_plan(runner, profile)
 
   if ! result.build_plan.exists() {
     return Err(types.LaputaError.Docker(f"PM plan command did not write {result.build_plan}"))
   }
 
-  docker.docker_generation_plan(value, profile)
+  run_generation_plan(runner, profile)
 
   if ! result.generation_plan.exists() {
     return Err(types.LaputaError.Docker(f"PM generation plan command did not write {result.generation_plan}"))
@@ -78,13 +114,13 @@ export proc plan_system_profile(
 
 ## Execute the already-explicit package plan, compose its immutable generation, and atomically publish disk outputs.
 export proc build_profile(
-  value: docker.DockerConfig,
+  runner: ProfileRunner,
   profile: types.SystemProfile,
   jobs: Int,
   keep: Int = 1,
 ) [fs, process, error] -> Result[ProfileOutputs, Error] {
-  let result = plan_system_profile(value, profile)?
-  docker.docker_profile_build(value, profile, jobs, result.build_log)
+  let result = plan_system_profile(runner, profile)?
+  run_build(runner, profile, jobs, result.build_log)
 
   if ! result.current.exists() or ! result.current.is_symlink() {
     return Err(types.LaputaError.Docker(f"profile build did not atomically select {result.current}"))

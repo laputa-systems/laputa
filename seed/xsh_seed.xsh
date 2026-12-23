@@ -98,20 +98,26 @@ export pure xsh_seed_manifest_path(laputa_root: Path, arch: Str) -> Path {
   fp"{xsh_seed_dir(laputa_root, arch)}/manifest.json"
 }
 
-pure xsh_seed_cargo_target(laputa_root: Path) -> Path {
+## Where a seed build keeps Cargo's output between runs.
+export pure xsh_seed_cargo_target(laputa_root: Path) -> Path {
   fp"{laputa_root}/.out/xsh-target"
 }
 
+## The Cargo home whose registry and Git checkouts `fetch` fills.
+export pure xsh_seed_cargo_home(laputa_root: Path) -> Path {
+  fp"{laputa_root}/.cache/cargo"
+}
+
 pure xsh_seed_cargo_registry(laputa_root: Path) -> Path {
-  fp"{laputa_root}/.cache/cargo/registry"
+  fp"{xsh_seed_cargo_home(laputa_root)}/registry"
 }
 
 pure xsh_seed_cargo_git(laputa_root: Path) -> Path {
-  fp"{laputa_root}/.cache/cargo/git"
+  fp"{xsh_seed_cargo_home(laputa_root)}/git"
 }
 
 pure xsh_seed_registry_stamp(laputa_root: Path) -> Path {
-  fp"{laputa_root}/.cache/cargo/Cargo.lock.sha256"
+  fp"{xsh_seed_cargo_home(laputa_root)}/Cargo.lock.sha256"
 }
 
 proc xsh_seed_registry_key(xsh_root: Path) -> Result[Str] {
@@ -133,15 +139,66 @@ export pure xsh_seed_rustflags_env(value: SeedArch) -> Result[SeedEnvVar, Error]
   }
 }
 
+## The environment of every seed compilation, whatever runs it.
+export pure xsh_seed_cargo_environment(value: SeedArch) -> Result[List[SeedEnvVar], Error] {
+  [
+    {name: "CARGO_TARGET_DIR", value: "/target"},
+    {name: "CARGO_NET_OFFLINE", value: "true"},
+    {name: "CARGO_PROFILE_RELEASE_LTO", value: "false"},
+    {name: "CARGO_PROFILE_RELEASE_INCREMENTAL", value: "true"},
+    xsh_seed_rustflags_env(value)?,
+  ]
+}
+
+pure xsh_seed_cargo_command(value: SeedArch, jobs: Int) -> List[Str] {
+  ["cargo", "build", "--locked", "--offline", "--release", "-j", f"{jobs}", "--target", value.triple]
+}
+
+## Build the shipped XSH products, without the cached crates touching the network.
+export pure xsh_seed_products_command(value: SeedArch, jobs: Int, asterinas_shell: Bool) -> List[Str] {
+  [
+    @xsh_seed_cargo_command(value, jobs),
+    "-p",
+    "xsh",
+    "-p",
+    "xshi",
+    "--no-default-features",
+    "--features",
+    xsh_seed_features_for(asterinas_shell),
+    "--bin",
+    "xsh",
+    "--bin",
+    "xshi",
+  ]
+}
+
+## Build the distribution test tool, without the cached crates touching the network.
+export pure xsh_seed_test_tool_command(value: SeedArch, jobs: Int) -> List[Str] {
+  [
+    @xsh_seed_cargo_command(value, jobs),
+    "-p",
+    "xsht",
+    "--no-default-features",
+    "--features",
+    xsh_seed_test_tool_features,
+    "--bin",
+    "xsht",
+  ]
+}
+
 pure xsh_seed_docker_cargo_argv(
   docker: Path,
   image: Str,
   laputa_root: Path,
   xsh_root: Path,
   value: SeedArch,
-  jobs: Int,
+  command: List[Str],
 ) -> Result[List[Str], Error] {
-  let rustflags = xsh_seed_rustflags_env(value)?
+  let environment = collect {
+    for variable in xsh_seed_cargo_environment(value)? {
+      yield @["--env", f"{variable.name}={variable.value}"]
+    }
+  }
   [
     docker.display(),
     "run",
@@ -160,26 +217,9 @@ pure xsh_seed_docker_cargo_argv(
     f"type=bind,src={xsh_seed_cargo_git(laputa_root)},dst=/root/.cargo/git",
     "--workdir",
     "/work",
-    "--env",
-    "CARGO_TARGET_DIR=/target",
-    "--env",
-    "CARGO_NET_OFFLINE=true",
-    "--env",
-    "CARGO_PROFILE_RELEASE_LTO=false",
-    "--env",
-    "CARGO_PROFILE_RELEASE_INCREMENTAL=true",
-    "--env",
-    f"{rustflags.name}={rustflags.value}",
+    @environment,
     image,
-    "cargo",
-    "build",
-    "--locked",
-    "--offline",
-    "--release",
-    "-j",
-    f"{jobs}",
-    "--target",
-    value.triple,
+    @command,
   ]
 }
 
@@ -193,21 +233,7 @@ export pure xsh_seed_cargo_build_argv(
   jobs: Int,
   asterinas_shell: Bool,
 ) -> Result[List[Str], Error] {
-  var argv = xsh_seed_docker_cargo_argv(docker, image, laputa_root, xsh_root, value, jobs)?
-  argv += [
-    "-p",
-    "xsh",
-    "-p",
-    "xshi",
-    "--no-default-features",
-    "--features",
-    xsh_seed_features_for(asterinas_shell),
-    "--bin",
-    "xsh",
-    "--bin",
-    "xshi",
-  ]
-  Ok(argv)
+  xsh_seed_docker_cargo_argv(docker, image, laputa_root, xsh_root, value, xsh_seed_products_command(value, jobs, asterinas_shell))
 }
 
 ## Construct the offline build of the distribution test tool inside `xsh-test`.
@@ -219,17 +245,7 @@ export pure xsh_seed_cargo_test_tool_argv(
   value: SeedArch,
   jobs: Int,
 ) -> Result[List[Str], Error] {
-  var argv = xsh_seed_docker_cargo_argv(docker, image, laputa_root, xsh_root, value, jobs)?
-  argv += [
-    "-p",
-    "xsht",
-    "--no-default-features",
-    "--features",
-    xsh_seed_test_tool_features,
-    "--bin",
-    "xsht",
-  ]
-  Ok(argv)
+  xsh_seed_docker_cargo_argv(docker, image, laputa_root, xsh_root, value, xsh_seed_test_tool_command(value, jobs))
 }
 
 ## Construct the networked crate fetch that fills `.cache/cargo` for every target.
@@ -275,7 +291,8 @@ export proc xsh_seed_image_exists(docker: Path, image: Str, cwd: Path) [fs, proc
   status.ok
 }
 
-proc xsh_seed_require_checkout(xsh_root: Path) {
+## Require XSH_ROOT to be an XSH checkout.
+export proc xsh_seed_require_checkout(xsh_root: Path) [fs, error] -> Result[Unit, Error] {
   for required in [fp"{xsh_root}/Cargo.lock", fp"{xsh_root}/.cargo/config.toml", fp"{xsh_root}/Dockerfile.test", fp"{xsh_root}/core"] {
     guard required.exists() else {
       return Err(SeedError.Missing(f"XSH_ROOT is not an XSH checkout: {required} is missing"))
@@ -322,7 +339,22 @@ export proc xsh_seed_fetch(docker: Path, laputa_root: Path, xsh_root: Path, valu
     laputa_root,
     "fetching XSH crates",
   )
+  xsh_seed_record_registry(laputa_root, xsh_root)
+}
+
+## Record that the Cargo home holds every crate XSH_ROOT's lock and registry configuration name.
+export proc xsh_seed_record_registry(laputa_root: Path, xsh_root: Path) [fs, error] -> Result[Unit, Error] {
   xsh_seed_registry_stamp(laputa_root).write_atomic(xsh_seed_registry_key(xsh_root)?)
+}
+
+## Require a Cargo home that `fetch` filled for XSH_ROOT's lock and registry configuration.
+export proc xsh_seed_require_registry(laputa_root: Path, xsh_root: Path) [fs, error] -> Result[Unit, Error] {
+  let stamp = xsh_seed_registry_stamp(laputa_root)
+  let lock = xsh_seed_registry_key(xsh_root)?
+
+  if ! stamp.exists() or stamp.read_text()?.trim() != lock {
+    return Err(SeedError.Missing(f"the cached crate registry does not match {xsh_root}'s Cargo lock and configuration; run `make fetch`"))
+  }
 }
 
 proc xsh_seed_require_fetched(docker: Path, laputa_root: Path, xsh_root: Path) -> Result[Str] {
@@ -331,13 +363,7 @@ proc xsh_seed_require_fetched(docker: Path, laputa_root: Path, xsh_root: Path) -
     return Err(SeedError.Missing(f"Docker image {image} is missing; run `make fetch`"))
   }
 
-  let stamp = xsh_seed_registry_stamp(laputa_root)
-  let lock = xsh_seed_registry_key(xsh_root)?
-
-  if ! stamp.exists() or stamp.read_text()?.trim() != lock {
-    return Err(SeedError.Missing(f"the cached crate registry does not match {xsh_root}'s Cargo lock and configuration; run `make fetch`"))
-  }
-
+  xsh_seed_require_registry(laputa_root, xsh_root)
   image
 }
 
@@ -418,6 +444,20 @@ proc xsh_seed_previous_core_digest(manifest: Path) -> Result[Str] {
   digest
 }
 
+## Require XSH_ROOT to be a checkout that contains the pinned XSH commit, and make its Cargo target directory.
+export proc xsh_seed_prepare(laputa_root: Path, xsh_root: Path) [fs, process, error] -> Result[Unit, Error] {
+  xsh_seed_require_checkout(xsh_root)
+  let locked = locked_xsh_commit(laputa_root)?
+  let head = xsh_seed_git_text(xsh_root, ["rev-parse", "HEAD"])?
+  let status = process.run(process.command_argv(p"git", ["git", "-C", xsh_root, "merge-base", "--is-ancestor", locked, head], laputa_root))?
+  if ! status.ok {
+    return Err(SeedError.Failed(f"XSH checkout commit {head} does not contain locked XSH commit {locked}; update XSH_ROOT to a descendant of {locked}"))
+  }
+  let target = xsh_seed_cargo_target(laputa_root)
+  xsh_seed_clear_dangling_target(target)
+  target.mkdir()
+}
+
 ## Build the seed for one architecture from XSH_ROOT and record its manifest.
 export proc xsh_seed_build(
   docker: Path,
@@ -431,17 +471,8 @@ export proc xsh_seed_build(
     return Err(SeedError.Usage("seed build jobs must be positive"))
   }
 
-  xsh_seed_require_checkout(xsh_root)
-  let locked = locked_xsh_commit(laputa_root)?
-  let head = xsh_seed_git_text(xsh_root, ["rev-parse", "HEAD"])?
-  let status = process.run(process.command_argv(p"git", ["git", "-C", xsh_root, "merge-base", "--is-ancestor", locked, head], laputa_root))?
-  if ! status.ok {
-    return Err(SeedError.Failed(f"XSH checkout commit {head} does not contain locked XSH commit {locked}; update XSH_ROOT to a descendant of {locked}"))
-  }
+  xsh_seed_prepare(laputa_root, xsh_root)
   let image = xsh_seed_require_fetched(docker, laputa_root, xsh_root)?
-  let target = xsh_seed_cargo_target(laputa_root)
-  xsh_seed_clear_dangling_target(target)
-  target.mkdir()
   xsh_seed_run(
     docker,
     xsh_seed_cargo_build_argv(docker, image, laputa_root, xsh_root, value, jobs, asterinas_shell)?,
@@ -454,7 +485,11 @@ export proc xsh_seed_build(
     laputa_root,
     f"building the {value.arch} XSH distribution test tool",
   )
+  xsh_seed_publish(laputa_root, xsh_root, value, asterinas_shell)
+}
 
+## Publish the products Cargo left in the target directory, with XSH_ROOT's core applets and the manifest that records both.
+export proc xsh_seed_publish(laputa_root: Path, xsh_root: Path, value: SeedArch, asterinas_shell: Bool) [fs, process, error] -> Result[Unit, Error] {
   let out = xsh_seed_dir(laputa_root, value.arch)
   let manifest = xsh_seed_manifest_path(laputa_root, value.arch)
   out.mkdir()
