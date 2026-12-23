@@ -531,6 +531,17 @@ test test_qemu_supervisor_does_not_replay_input_and_reaps_qemu_after_disconnect 
   }
 }
 
+test test_qemu_supervisor_takes_a_capture_the_guest_asks_for_before_it_is_ready [fs, process, net, time, error] { |ctx|
+  let fixture = supervisor_fixture(ctx)?
+  fp"{fixture.outputs.root}/ready-after-capture".write("")
+  match qemu.run_test(fixture.config, fixture_profile(), fixture.outputs) {
+    Ok(_) => test.fail("supervisor accepted a frame without the page it was asked to show")
+    Err(problem) => assert "fixture-green" in problem.message, problem.message
+  }
+  let taken = qemu.capture_path(fixture.outputs, "browser-page")
+  assert fp"{fixture.outputs.root}/screenshot-requests".read_lines()? == [taken.display()]
+}
+
 test test_qemu_supervisor_rejects_capture_after_foot_reader_exits [fs, process, net, time, error] { |ctx|
   let fixture = supervisor_fixture(ctx)?
   fp"{fixture.outputs.root}/reader-exits".write("")
