@@ -247,8 +247,9 @@ closed there. PM therefore refuses a composition requesting a generated manual
 index, which requires Landlock ABI 6. Roots without selected mandoc or manual
 pages do not request that operation. See [the manual-index boundary](PM.md#root-composition).
 
-The Asterinas backend uses the exact kernel, toolchain, Firecracker, and XSH
-versions recorded in `infra/asterinas/inputs.lock`. Start on an x86-64 Linux
+The Asterinas backend uses the exact kernel, dev image, Firecracker, and XSH
+versions recorded in `infra/asterinas/inputs.lock`, and the Rust components in
+`infra/asterinas/rust-toolchain.lock`. Start on an x86-64 Linux
 host with usable `/dev/kvm`; `infra/asterinas/preflight.xsh` lists the required
 host tools:
 
@@ -266,6 +267,19 @@ checkout` (the `checkout_kernel` helper in `infra/asterinas/setup_inputs.xsh`), 
 lock files' contents only, so a checkout elsewhere reuses a fetched cache. `asterinas-build` builds or reuses the Asterinas PVH kernel and
 the Laputa generation, then publishes a content-addressed bundle. Changes in
 the sibling XSH working tree do not affect this pinned build.
+
+The kernel names its nightly in its own `rust-toolchain.toml`, which can be
+newer than the one upstream's dev image ships. `rust-toolchain.lock` lists the
+official component archives for that nightly with their SHA-256 values, taken
+from the dated channel manifest whose URL and hash its header records.
+`asterinas-fetch` downloads them over HTTPS and checks each hash. It then
+assembles one toolchain under
+`.cache/asterinas/rust-toolchain/<channel>/<lock digest>/`. Every kernel build
+container mounts that directory read-only as the rustup toolchain, with rustup's
+automatic installs off, so the build stays `--network none`. `asterinas-build`
+rechecks the archives and never downloads: a missing or altered archive stops it
+by name. A kernel pin whose `rust-toolchain.toml` names another nightly is
+refused until `rust-toolchain.lock` moves with it.
 
 The Asterinas Cargo configuration uses the mycrates archive and native
 registry. Its cached dependency set is bound to that configuration as well as

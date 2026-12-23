@@ -1,13 +1,14 @@
 ##! Run the kernel unit tests of one pinned-source Asterinas crate in QEMU with KVM. Usage: xsh infra/asterinas/run-ktest.xsh -- CRATE_DIR_UNDER_ASTERINAS (for example ostd)
 use cpu_budget
 use ktest
+use rust_toolchain
 
 proc refuse(message: Str, code: Int) [io, error] {
   eprint $message
   exit code
 }
 
-cli main(crate_dir: Str) [fs, process, env, io, error] {
+cli main(crate_dir: Str) [fs, process, env, io, time, error] {
   let repo_root = path.absolute(process.script_path()?)?.resolve()?.parent().parent().parent()
   let source_dir = fp"{repo_root}/asterinas"
   let cache_dir = fp"{repo_root}/.cache/asterinas"
@@ -27,7 +28,17 @@ cli main(crate_dir: Str) [fs, process, env, io, error] {
   let osdk = Path(osdk_bin)
   refuse("run-ktest: cargo-osdk is not installed; run make asterinas-build first", 1) unless osdk_bin != "" and osdk.executable()?
   let dev_image = f"asterinas/dev:{fp"{source_dir}/DOCKER_IMAGE_VERSION".read_text()?.trim_end()}"
-  let toolchain = ktest.toolchain(fp"{source_dir}/rust-toolchain.toml".read_text()?) ?? ""
+  let channel = ktest.toolchain(fp"{source_dir}/rust-toolchain.toml".read_text()?) ?? ""
+  let rust = match rust_toolchain.read_lock(repo_root, channel) {
+    Ok(value) => value
+    Err(problem) => {
+      refuse(f"run-ktest: {problem.message}", 1)
+      exit 1
+    }
+  }
+  if let Err(problem) = rust_toolchain.prepare(rust, cache_dir, false) {
+    refuse(f"run-ktest: {problem.message}", 1)
+  }
   fp"{source_dir}/test/initramfs/build".mkdir(parents: true)?
   for image in ["ext2", "exfat", "ltp_dev", "nvme0n1"] {
     let target = fp"{source_dir}/test/initramfs/build/{image}.img"
@@ -43,7 +54,7 @@ cli main(crate_dir: Str) [fs, process, env, io, error] {
   output.write("")?
   let jobs = env.get_or("CARGO_BUILD_JOBS", "")?
   let argv = cpu_budget.docker_args(
-    ktest.docker_args(source_dir, cache_dir, crate_dir, dev_image, toolchain, if jobs == "" { "8" } else { jobs }, osdk.parent().parent().name()),
+    ktest.docker_args(source_dir, cache_dir, crate_dir, dev_image, rust_toolchain.docker_args(rust, cache_dir), if jobs == "" { "8" } else { jobs }, osdk.parent().parent().name()),
     env.get_or("CPU_SLOT_CPUS", "")?,
   )
   let command = process.command_argv("docker", ["docker", @argv], env: {TMPDIR: f"{tmp}"}, stdout: output, stderr: output, stdout_append: true, stderr_append: true)

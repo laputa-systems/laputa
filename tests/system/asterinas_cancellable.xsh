@@ -266,7 +266,7 @@ test test_ktest_tail_keeps_the_last_lines [error] {
 }
 
 test test_ktest_docker_arguments_name_the_newest_osdk_and_the_toolchain [error] {
-  let argv = ktest.docker_args(p"/r/asterinas", p"/r/.cache/asterinas", "kernel/core", "asterinas/dev:0.1", "nightly-2025-02-01", "8", "0.10.0")
+  let argv = ktest.docker_args(p"/r/asterinas", p"/r/.cache/asterinas", "kernel/core", "asterinas/dev:0.1", ["--env", "RUSTUP_TOOLCHAIN=nightly-2025-02-01"], "8", "0.10.0")
   assert argv[0] == "run" and argv[1] == "--rm"
   assert "type=bind,src=/r/asterinas,dst=/src/asterinas" in argv
   assert "/src/asterinas/kernel/core" in argv
@@ -278,7 +278,7 @@ test test_ktest_docker_arguments_name_the_newest_osdk_and_the_toolchain [error] 
 proc ktest_root(ctx: TestContext) [fs, process, error] -> Result[Path, Error] {
   let root = test.temp_dir(ctx, name: "ktest")?
   fp"{root}/{INFRA}".mkdir(parents: true)?
-  for name in ["run-ktest.xsh", "ktest.xsh", "cpu_budget.xsh"] {
+  for name in ["run-ktest.xsh", "ktest.xsh", "cpu_budget.xsh", "rust_toolchain.xsh", "setup_inputs.xsh", "cancellable.xsh"] {
     fp"{INFRA}/{name}".copy(to: fp"{root}/{INFRA}/{name}")?
   }
   fp"{root}/asterinas/ostd".mkdir(parents: true)?
@@ -287,6 +287,12 @@ proc ktest_root(ctx: TestContext) [fs, process, error] -> Result[Path, Error] {
   fp"{root}/asterinas/.cargo/config.toml".write("cfg\n")?
   fp"{root}/asterinas/DOCKER_IMAGE_VERSION".write("0.1.0\n")?
   fp"{root}/asterinas/rust-toolchain.toml".write("[toolchain]\nchannel = \"nightly-2025-02-01\"\n")?
+  let rust_archive = fp"{root}/.cache/asterinas/rust-toolchain/nightly-2025-02-01/rustc-nightly.tar.xz"
+  rust_archive.parent().mkdir(parents: true)?
+  fp"{root}/rustc-nightly/rustc/bin".mkdir(parents: true)?
+  fp"{root}/rustc-nightly/rustc/bin/rustc".write("rustc\n")?
+  archive.create(rust_archive, root, [p"rustc-nightly/rustc/bin/rustc"], .Tar, compression: .Xz)?
+  fp"{root}/{INFRA}/rust-toolchain.lock".write(f"channel nightly-2025-02-01\narchive rustc-nightly.tar.xz {hash.digest_file(rust_archive, "sha256")?.hex()}\n")?
   for version in ["0.9.4", "0.10.0"] {
     fp"{root}/.cache/asterinas/osdk/{version}/bin".mkdir(parents: true)?
     fp"{root}/.cache/asterinas/osdk/{version}/bin/cargo-osdk".write("#!/bin/sh\n", mode: 0o755)?
@@ -333,6 +339,11 @@ test test_run_ktest_runs_the_newest_osdk_in_docker_and_reports_the_result [fs, p
   fp"{root}/output".write(OSDK_OUTPUT)?
   fake_docker(root, f"cat {root}/output; exit 3")?
   assert run_script(ctx, root, script, ["ostd"], {})?.code == 1
+  let rust_archive = fp"{root}/.cache/asterinas/rust-toolchain/nightly-2025-02-01/rustc-nightly.tar.xz"
+  rust_archive.remove()?
+  let unfetched = run_script(ctx, root, script, ["ostd"], {})?
+  assert unfetched.code == 1
+  assert "run-ktest: Rust archive rustc-nightly.tar.xz is not fetched; run make asterinas-fetch" in unfetched.err, unfetched.err
   fp"{root}/.cache/asterinas/osdk".remove()?
   let absent = run_script(ctx, root, script, ["ostd"], {})?
   assert absent.code == 1

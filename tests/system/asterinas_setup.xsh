@@ -6,6 +6,9 @@ const VERSION = "v1.19.0"
 const ARCHIVE_NAME = "firecracker-v1.19.0-x86_64.tgz"
 const IMAGE_ID = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const IMAGE_DIGEST = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const RUST_CHANNEL = "nightly-2026-09-01"
+const RUST_ARCHIVE = "rustc-nightly-x86_64-unknown-linux-gnu.tar.xz"
+const RUST_SRC_ARCHIVE = "rust-src-nightly.tar.xz"
 const SOURCE_COMMIT = "2c23992d3249880f4089fa774d8246bc4f09e6d0"
 
 type Ran = {code: Int, out: Str, err: Str}
@@ -21,6 +24,9 @@ type SetupFixture = {
   marker: Path,
   hash_tool: Str,
   sysroot: Path,
+  rust_archives: Path,
+  docker_log: Path,
+  curl_log: Path,
 }
 
 proc overlay(root: Path, extra: Map[Str, Str]) -> Result[Map[Str, Bytes], Error] {
@@ -119,6 +125,23 @@ XSH_COMMIT=0000000000000000000000000000000000000000
   )
 }
 
+proc write_rust_archives(root: Path, archives: Path) [fs, error] {
+  let tree = archives / "tree"
+  var rows = f"# fixture\nchannel {RUST_CHANNEL}\n"
+  for {name, member} in [
+    {name: RUST_ARCHIVE, member: "rustc/bin/rustc"},
+    {name: RUST_SRC_ARCHIVE, member: "rust-src/lib/rustlib/src/rust/library/Cargo.lock"},
+  ] {
+    let entry = fp"{name.replace(".tar.xz", with: "")}/{member}"
+    let source = fp"{tree}/{entry}"
+    source.parent().mkdir(parents: true)?
+    source.write(f"{member}\n")?
+    archive.create(archives / name, tree, [entry], .Tar, compression: .Xz)?
+    rows += f"archive {name} {hash.digest_file(archives / name, "sha256")?.hex()}\n"
+  }
+  fp"{root}/{INFRA}/rust-toolchain.lock".write(rows)?
+}
+
 proc setup_fixture(ctx: TestContext, root: Path) [fs, process, env, error] -> Result[SetupFixture, Error] {
   root.mkdir(parents: true)?
   let base = root.resolve()?
@@ -127,14 +150,15 @@ proc setup_fixture(ctx: TestContext, root: Path) [fs, process, env, error] -> Re
   let archive_dir = base / "archive"
   let source = fixture / "asterinas"
   let toolchain = fixture / "toolchain"
-  copy_files(fixture, ["setup.xsh", "setup_inputs.xsh", "cancellable.xsh", "cpu_budget.xsh", "ktest.xsh"])
+  copy_files(fixture, ["setup.xsh", "setup_inputs.xsh", "rust_toolchain.xsh", "cancellable.xsh", "cpu_budget.xsh", "ktest.xsh"])
   copy_seed(fixture)
   fp"{source}/osdk".mkdir(parents: true)?
   fp"{source}/.cargo".mkdir(parents: true)?
   fp"{toolchain}/lib/rustlib/src/rust/library".mkdir(parents: true)?
   fake_bin.mkdir(parents: true)?
   archive_dir.mkdir(parents: true)?
-  fp"{source}/rust-toolchain.toml".write("[toolchain]\nchannel = \"nightly-2026-09-01\"\n")
+  write_rust_archives(fixture, base / "rust-archives")
+  fp"{source}/rust-toolchain.toml".write(f"[toolchain]\nchannel = \"{RUST_CHANNEL}\"\n")
   fp"{source}/DOCKER_IMAGE_VERSION".write("0.18.1-test\n")
   fp"{source}/Cargo.lock".write("version = 4\n")
   fp"{source}/osdk/Cargo.lock".write("version = 4\n")
@@ -165,6 +189,7 @@ proc setup_fixture(ctx: TestContext, root: Path) [fs, process, env, error] -> Re
     fake_bin / "docker",
     r"""#!/bin/sh
 set -eu
+printf '%s\n' "$*" >> "$ASTERINAS_TEST_DOCKER_LOG"
 if [ "${1:-}" = image ] && [ "${2:-}" = inspect ]; then
   case "$*" in
     *RepoDigests*) printf 'asterinas/dev@%s\n' "$ASTERINAS_TEST_IMAGE_DIGEST" ;;
@@ -241,9 +266,11 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -n "$output" ] && [ -n "$url" ] || exit 2
+printf '%s\n' "$url" >> "$ASTERINAS_TEST_CURL_LOG"
 case "$url" in
   *.sha256.txt) cp "$ASTERINAS_TEST_FIRECRACKER_CHECKSUM" "$output" ;;
   */"$ASTERINAS_TEST_FIRECRACKER_ARCHIVE_NAME") cp "$ASTERINAS_TEST_FIRECRACKER_ARCHIVE" "$output" ;;
+  https://static.rust-lang.org/dist/2026-09-01/*) cp "$ASTERINAS_TEST_RUST_ARCHIVES/${url##*/}" "$output" ;;
   *) exit 2 ;;
 esac
 """,
@@ -263,6 +290,9 @@ esac
     marker: marker,
     hash_tool: f"{hash_tool}",
     sysroot: toolchain,
+    rust_archives: base / "rust-archives",
+    docker_log: base / "docker.log",
+    curl_log: base / "curl.log",
   )
 }
 
@@ -277,6 +307,9 @@ proc setup_environment(fixture: SetupFixture) [env, error] -> Result[Map[Str, St
     ASTERINAS_TEST_FIRECRACKER_CHECKSUM: f"{fixture.checksum}",
     ASTERINAS_TEST_FIRECRACKER_MARKER: f"{fixture.marker}",
     ASTERINAS_TEST_HASH_TOOL_PATH: fixture.hash_tool,
+    ASTERINAS_TEST_RUST_ARCHIVES: f"{fixture.rust_archives}",
+    ASTERINAS_TEST_DOCKER_LOG: f"{fixture.docker_log}",
+    ASTERINAS_TEST_CURL_LOG: f"{fixture.curl_log}",
   })
 }
 
@@ -325,7 +358,7 @@ test test_setup_installs_matching_firecracker_and_reuses_an_existing_output [fs,
   assert first.code == 0, first.err
   assert first.err == ""
   let expected_installed = f"Installed Firecracker {VERSION} at {fixture.root}/.out/asterinas-firecracker/bin/firecracker.\n"
-  let expected_summary = f"Fetched pinned Asterinas Cargo inputs, dev image, and Firecracker {VERSION}.\n"
+  let expected_summary = f"Fetched pinned Asterinas Cargo inputs, Rust {RUST_CHANNEL}, dev image, and Firecracker {VERSION}.\n"
   assert first.out.ends_with(f"{expected_installed}{expected_summary}"), first.out
   assert fixture.marker.exists()? and fixture.marker.read_text()? == "ran\n"
   let binary = fixture.root / ".out/asterinas-firecracker/bin/firecracker"
@@ -342,6 +375,97 @@ test test_setup_installs_matching_firecracker_and_reuses_an_existing_output [fs,
   assert second.out.ends_with(f"Firecracker {VERSION} is already installed.\n{expected_summary}"), second.out
   assert fixture.marker.exists()?
   assert hash.digest_file(binary, "sha256")?.hex() == fixture.binary_hash
+}
+
+proc rust_cache(fixture: SetupFixture) -> Path {
+  fixture.root / f".cache/asterinas/rust-toolchain/{RUST_CHANNEL}"
+}
+
+proc rust_directories(fixture: SetupFixture) [fs, error] -> Result[List[Path], Error] {
+  fs.children(rust_cache(fixture))? |> where .kind == "dir" |> map .path |> collect()
+}
+
+test test_setup_fetches_the_locked_rust_and_builds_with_it_offline [fs, process, env, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "asterinas-setup-rust")?
+  let fixture = setup_fixture(ctx, root)?
+  let fetched = run_setup(ctx, fixture, ["fetch"], {})?
+  assert fetched.code == 0, fetched.err
+  let directories = rust_directories(fixture)?
+  assert directories.len() == 1
+  let toolchain = directories[0]
+  assert (toolchain / "bin/rustc").read_text()? == "rustc/bin/rustc\n"
+  assert (toolchain / "lib/rustlib/src/rust/library/Cargo.lock").exists()?
+  let urls = [url for url in fixture.curl_log.read_text()?.split("\n") if "static.rust-lang.org" in url]
+  assert urls == [
+    f"https://static.rust-lang.org/dist/2026-09-01/{RUST_ARCHIVE}",
+    f"https://static.rust-lang.org/dist/2026-09-01/{RUST_SRC_ARCHIVE}",
+  ]
+
+  fixture.docker_log.write("")?
+  fixture.curl_log.write("")?
+  let _ = run_setup(ctx, fixture, ["build"], {})?
+  assert fixture.curl_log.read_text()? == ""
+  let runs = [line for line in fixture.docker_log.read_text()?.split("\n") if " rustc " in line or " cargo " in line]
+  assert !runs.is_empty()
+  for line in runs {
+    assert "--network none" in line, line
+    assert f"--mount type=bind,src={toolchain},dst=/root/.rustup/toolchains/{RUST_CHANNEL}-x86_64-unknown-linux-gnu,readonly" in line, line
+    assert f"--env RUSTUP_TOOLCHAIN={RUST_CHANNEL} --env RUSTUP_AUTO_INSTALL=0" in line, line
+  }
+}
+
+test test_setup_refuses_a_missing_corrupt_or_unlocked_rust_archive [fs, process, env, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "asterinas-setup-rust-refusals")?
+  let fixture = setup_fixture(ctx, root)?
+  let unfetched = run_setup(ctx, fixture, ["build"], {})?
+  assert unfetched.code == 1
+  assert unfetched.err == f"asterinas-setup: Rust archive {RUST_ARCHIVE} is not fetched; run make asterinas-fetch\n"
+
+  let served = fixture.rust_archives / RUST_SRC_ARCHIVE
+  let expected = hash.digest_file(served, "sha256")?.hex()
+  let good = served.read_bytes()?
+  served.write("tampered\n")?
+  let tampered = hash.digest_file(served, "sha256")?.hex()
+  let mismatch = run_setup(ctx, fixture, ["fetch"], {})?
+  assert mismatch.code == 1
+  assert mismatch.err == f"asterinas-setup: Rust archive checksum mismatch for {RUST_SRC_ARCHIVE}: expected {expected}, found {tampered}\n"
+  assert ! (rust_cache(fixture) / RUST_SRC_ARCHIVE).exists()?
+  assert rust_directories(fixture)? == []
+
+  served.remove()?
+  let absent = run_setup(ctx, fixture, ["fetch"], {})?
+  assert absent.code == 1
+  assert f"asterinas-setup: could not fetch Rust archive {RUST_SRC_ARCHIVE} from https://static.rust-lang.org/dist/2026-09-01/{RUST_SRC_ARCHIVE}\n" in absent.err, absent.err
+
+  served.write(good)?
+  assert run_setup(ctx, fixture, ["fetch"], {})?.code == 0
+  let cached = rust_cache(fixture) / RUST_ARCHIVE
+  cached.write("tampered\n")?
+  let corrupt = run_setup(ctx, fixture, ["build"], {})?
+  assert corrupt.code == 1
+  assert f"Rust archive checksum mismatch for {RUST_ARCHIVE}: " in corrupt.err, corrupt.err
+}
+
+test test_setup_refuses_a_kernel_that_needs_another_rust_than_the_lock [fs, process, env, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "asterinas-setup-rust-channel")?
+  let fixture = setup_fixture(ctx, root)?
+  let lock = fixture.root / INFRA / "rust-toolchain.lock"
+  lock.write(lock.read_text()?.replace(RUST_CHANNEL, with: "nightly-2026-08-31"))?
+  for mode in ["fetch", "build"] {
+    let ran = run_setup(ctx, fixture, [mode], {})?
+    assert ran.code == 1
+    assert ran.err == f"asterinas-setup: Asterinas source needs Rust {RUST_CHANNEL}, but rust-toolchain.lock provides nightly-2026-08-31; update the lock with the kernel pin\n"
+    assert !fixture.curl_log.exists()?
+    assert " run " not in f" {fixture.docker_log.read_text()?}"
+  }
+  lock.write(f"channel {RUST_CHANNEL}\narchive ../rustc.tar.xz 0\n")?
+  let malformed = run_setup(ctx, fixture, ["fetch"], {})?
+  assert malformed.code == 1
+  assert malformed.err == "asterinas-setup: invalid row in rust-toolchain.lock: archive ../rustc.tar.xz 0\n"
+  lock.remove()?
+  let missing = run_setup(ctx, fixture, ["fetch"], {})?
+  assert missing.code == 1
+  assert missing.err == f"asterinas-setup: Rust toolchain lock is missing: {lock}\n"
 }
 
 test test_setup_rejects_archive_and_checksum_failures_before_installing [fs, process, env, error] { |ctx|
@@ -474,6 +598,9 @@ XSH_COMMIT=0000000000000000000000000000000000000000
     marker: base / "marker",
     hash_tool: f"{process.which("sha256sum")?}",
     sysroot: base,
+    rust_archives: base,
+    docker_log: base / "docker.log",
+    curl_log: base / "curl.log",
   )
 }
 
