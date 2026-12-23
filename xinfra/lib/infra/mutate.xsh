@@ -44,7 +44,7 @@ proc output(
   stdin: Bytes? = null,
   stdin_path: Path? = null,
   timeout_ms: Int? = null,
-) [fs, process, error] -> Result[transport.Execution, outcome.StepError] {
+) [fs, process, net, error] -> Result[transport.Execution, outcome.StepError] {
   match transport.exec(connection, operation, args, privileged: true, stdin:, stdin_path:, timeout_ms:) {
     Err(error) => Err(transport_failure(phase, error, applied))
     Ok(execution) => {
@@ -66,7 +66,7 @@ proc step(
   stdin: Bytes? = null,
   stdin_path: Path? = null,
   timeout_ms: Int? = null,
-) [fs, process, error] -> Result[Unit, outcome.StepError] {
+) [fs, process, net, error] -> Result[Unit, outcome.StepError] {
   let _ = output(connection, phase, operation, args, applied, stdin:, stdin_path:, timeout_ms:)?
 }
 
@@ -95,7 +95,7 @@ pure changes_field(drift: compare.Drift, field: Str) -> Bool {
   drift.changes |> any .field == field
 }
 
-proc apply_directory(connection: transport.Connection, spec: model.DirectorySpec, drift: compare.Drift) [fs, process, error] -> Result[Unit, outcome.StepError] {
+proc apply_directory(connection: transport.Connection, spec: model.DirectorySpec, drift: compare.Drift) [fs, process, net, error] -> Result[Unit, outcome.StepError] {
   if drift.act == .Remove {
     step(connection, .Apply, .RemoveDirectory, [spec.path], false)
     return
@@ -137,7 +137,7 @@ pure staged_path(execution: transport.Execution) -> Result[Str, outcome.StepErro
   }
 }
 
-proc discard(connection: transport.Connection, stage: Str, cause: outcome.StepError) [fs, process, error] -> outcome.StepError {
+proc discard(connection: transport.Connection, stage: Str, cause: outcome.StepError) [fs, process, net, error] -> outcome.StepError {
   match step(connection, .Cleanup, .DiscardStage, [stage], false) {
     Ok(_) => cause
     Err(cleanup) => {
@@ -159,7 +159,7 @@ proc stream_content(
   stage: Str,
   source: model.Content,
   expected: compare.Material,
-) [fs, env, process, error] -> Result[Unit, outcome.StepError] {
+) [fs, env, process, net, error] -> Result[Unit, outcome.StepError] {
   let streamed = content.streamed_path(source)
   let data = content.inline_bytes(source) ?? { |error|
     return Err(failure(.Stage, error.message, false))
@@ -193,7 +193,7 @@ proc replace_file(
   state: fact.PathState,
   source: model.Content,
   expected: compare.Material,
-) [fs, env, process, error] -> Result[Unit, outcome.StepError] {
+) [fs, env, process, net, error] -> Result[Unit, outcome.StepError] {
   let existing = existing_info(state)
   let owner = owner_spec(spec.owner ?? existing?.owner ?? "", spec.group ?? existing?.group ?? "")
   let mode = spec.mode ?? existing?.mode ?? 0o644
@@ -225,7 +225,7 @@ proc apply_file(
   drift: compare.Drift,
   source: model.Content?,
   expected: compare.Material?,
-) [fs, env, process, error] -> Result[Unit, outcome.StepError] {
+) [fs, env, process, net, error] -> Result[Unit, outcome.StepError] {
   if drift.act == .Remove {
     step(connection, .Apply, .RemoveFile, [spec.path], false)
     return
@@ -256,7 +256,7 @@ proc apply_file(
   }
 }
 
-proc apply_link(connection: transport.Connection, spec: model.SymlinkSpec, drift: compare.Drift) [fs, process, error] -> Result[Unit, outcome.StepError] {
+proc apply_link(connection: transport.Connection, spec: model.SymlinkSpec, drift: compare.Drift) [fs, process, net, error] -> Result[Unit, outcome.StepError] {
   match drift.act {
     compare.Remove => {
       step(connection, .Apply, .RemoveLink, [spec.path], false)
@@ -274,7 +274,7 @@ pure package_argument(spec: model.PackageSpec) -> Str {
   if spec.constraint == null { spec.name } else { f"{spec.name}{spec.constraint.op}{spec.constraint.version}" }
 }
 
-proc apply_package(connection: transport.Connection, spec: model.PackageSpec, drift: compare.Drift) [fs, process, error] -> Result[Unit, outcome.StepError] {
+proc apply_package(connection: transport.Connection, spec: model.PackageSpec, drift: compare.Drift) [fs, process, net, error] -> Result[Unit, outcome.StepError] {
   if drift.act == .Remove {
     step(connection, .Apply, .ApkDel, [spec.name], false, timeout_ms: 600000)
   } else {
@@ -282,11 +282,11 @@ proc apply_package(connection: transport.Connection, spec: model.PackageSpec, dr
   }
 }
 
-proc refresh_index(connection: transport.Connection) [fs, process, error] -> Result[Unit, outcome.StepError] {
+proc refresh_index(connection: transport.Connection) [fs, process, net, error] -> Result[Unit, outcome.StepError] {
   step(connection, .Apply, .ApkUpdate, [], false, timeout_ms: 600000)
 }
 
-proc apply_group(connection: transport.Connection, spec: model.GroupSpec, drift: compare.Drift) [fs, process, error] -> Result[Unit, outcome.StepError] {
+proc apply_group(connection: transport.Connection, spec: model.GroupSpec, drift: compare.Drift) [fs, process, net, error] -> Result[Unit, outcome.StepError] {
   if drift.act == .Remove {
     step(connection, .Apply, .DeleteGroup, [spec.name], false)
   } else {
@@ -295,7 +295,7 @@ proc apply_group(connection: transport.Connection, spec: model.GroupSpec, drift:
   }
 }
 
-proc apply_user(connection: transport.Connection, spec: model.UserSpec, state: fact.Fact, drift: compare.Drift) [fs, process, error] -> Result[Unit, outcome.StepError] {
+proc apply_user(connection: transport.Connection, spec: model.UserSpec, state: fact.Fact, drift: compare.Drift) [fs, process, net, error] -> Result[Unit, outcome.StepError] {
   if drift.act == .Remove {
     step(connection, .Apply, .DeleteUser, [spec.name], false)
     return
@@ -343,7 +343,7 @@ pure control_operation(adapter: model.ServiceAdapter) -> scripts.Operation {
   }
 }
 
-proc apply_service(connection: transport.Connection, spec: model.ServiceSpec, drift: compare.Drift) [fs, process, error] -> Result[Unit, outcome.StepError] {
+proc apply_service(connection: transport.Connection, spec: model.ServiceSpec, drift: compare.Drift) [fs, process, net, error] -> Result[Unit, outcome.StepError] {
   var applied = false
   for change in drift.changes {
     if change.field == "enabled" {
@@ -371,7 +371,7 @@ proc apply_service(connection: transport.Connection, spec: model.ServiceSpec, dr
   }
 }
 
-proc apply_command(connection: transport.Connection, spec: model.CommandSpec) [env, fs, process, error] -> Result[Unit, outcome.StepError] {
+proc apply_command(connection: transport.Connection, spec: model.CommandSpec) [env, fs, process, net, error] -> Result[Unit, outcome.StepError] {
   var input = null
   if spec.stdin_env != null {
     match env.get(spec.stdin_env) {
@@ -411,7 +411,7 @@ export proc apply(
   drift: compare.Drift,
   source: model.Content?,
   expected: compare.Material?,
-) [fs, env, process, error] -> Result[Unit, outcome.StepError] {
+) [fs, env, process, net, error] -> Result[Unit, outcome.StepError] {
   match resource.spec {
     model.Directory(spec) => apply_directory(connection, spec, drift)
     model.File(spec) => {

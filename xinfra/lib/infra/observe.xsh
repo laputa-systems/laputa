@@ -25,12 +25,12 @@ pure report(execution: transport.Execution) -> Result[Str, fact.Unreadable] {
   }
 }
 
-proc read(connection: transport.Connection, operation: scripts.Operation, args: List[Str]) [fs, process, error] -> Result[transport.Execution, transport.TransportError] {
+proc read(connection: transport.Connection, operation: scripts.Operation, args: List[Str]) [fs, process, net, error] -> Result[transport.Execution, transport.TransportError] {
   transport.exec(connection, operation, args, privileged: connection.escalate_reads)
 }
 
 ## The state of one path as the host reports it.
-export proc path_state(connection: transport.Connection, target: Str) [fs, process, error] -> Result[fact.PathState, transport.TransportError] {
+export proc path_state(connection: transport.Connection, target: Str) [fs, process, net, error] -> Result[fact.PathState, transport.TransportError] {
   let execution = read(connection, .PathState, [target])?
   match report(execution) {
     Ok(text) => Ok(probe.path_fact(text))
@@ -38,7 +38,7 @@ export proc path_state(connection: transport.Connection, target: Str) [fs, proce
   }
 }
 
-proc package_state(connection: transport.Connection, spec: model.PackageSpec) [fs, process, error] -> Result[fact.PackageState, transport.TransportError] {
+proc package_state(connection: transport.Connection, spec: model.PackageSpec) [fs, process, net, error] -> Result[fact.PackageState, transport.TransportError] {
   let wanted = if spec.constraint == null { "" } else { spec.constraint.version }
   let execution = read(connection, .PackageState, [spec.name, wanted])?
   match report(execution) {
@@ -47,7 +47,7 @@ proc package_state(connection: transport.Connection, spec: model.PackageSpec) [f
   }
 }
 
-proc accounts(connection: transport.Connection) [fs, process, error] -> Result[probe.AccountsState, transport.TransportError] {
+proc accounts(connection: transport.Connection) [fs, process, net, error] -> Result[probe.AccountsState, transport.TransportError] {
   let execution = read(connection, .AccountsState, [])?
   match report(execution) {
     Ok(text) => Ok(probe.accounts(text))
@@ -55,7 +55,7 @@ proc accounts(connection: transport.Connection) [fs, process, error] -> Result[p
   }
 }
 
-proc service_state(connection: transport.Connection, spec: model.ServiceSpec) [fs, process, error] -> Result[fact.ServiceState, transport.TransportError] {
+proc service_state(connection: transport.Connection, spec: model.ServiceSpec) [fs, process, net, error] -> Result[fact.ServiceState, transport.TransportError] {
   match spec.adapter {
     model.OpenRc => {
       let execution = read(connection, .ServiceState, [spec.name, spec.runlevel])?
@@ -74,7 +74,7 @@ proc service_state(connection: transport.Connection, spec: model.ServiceSpec) [f
   }
 }
 
-proc guard_state(connection: transport.Connection, invocation: model.Invocation) [fs, process, error] -> Result[fact.GuardState, transport.TransportError] {
+proc guard_state(connection: transport.Connection, invocation: model.Invocation) [fs, process, net, error] -> Result[fact.GuardState, transport.TransportError] {
   let execution = match invocation {
     model.Argv(argv) => read(connection, .RunArgv, argv)?
     model.Shell(text) => read(connection, .RunShell, [text])?
@@ -83,7 +83,7 @@ proc guard_state(connection: transport.Connection, invocation: model.Invocation)
 }
 
 ## Read the fact a resource's spec is compared with.
-export proc observe(connection: transport.Connection, spec: model.Spec) [fs, process, error] -> Result[fact.Fact, transport.TransportError] {
+export proc observe(connection: transport.Connection, spec: model.Spec) [fs, process, net, error] -> Result[fact.Fact, transport.TransportError] {
   match spec {
     model.Directory(directory) => Ok(.OnPath(path_state(connection, directory.path)?))
     model.File(file) => Ok(.OnPath(path_state(connection, file.path)?))
@@ -116,7 +116,7 @@ export proc observe(connection: transport.Connection, spec: model.Spec) [fs, pro
 }
 
 ## The tools a host has and the authority it runs as, for `doctor`.
-export proc capabilities(connection: transport.Connection) [fs, process, error] -> Result[probe.Capabilities, transport.TransportError] {
+export proc capabilities(connection: transport.Connection) [fs, process, net, error] -> Result[probe.Capabilities, transport.TransportError] {
   let execution = transport.exec(connection, .Capabilities)?
   guard execution.code == 0 else {
     return Err(transport.TransportError.Abnormal(f"the capability probe exited {execution.code}"))

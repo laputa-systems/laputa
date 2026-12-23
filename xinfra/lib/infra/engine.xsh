@@ -69,7 +69,7 @@ pure material_for(prepared: workload.Prepared, host: Str, resource: model.Resour
   }
 }
 
-proc survey_host(mode: Mode, entry: workload.Workload, prepared: workload.Prepared) [fs, env, process, error] -> report.HostReport {
+proc survey_host(mode: Mode, entry: workload.Workload, prepared: workload.Prepared) [fs, env, process, net, error] -> report.HostReport {
   let name = entry.host.name
   let secrets = prepared.secrets
   let connection = transport.connect(entry.host) ?? {
@@ -98,7 +98,7 @@ proc survey_host(mode: Mode, entry: workload.Workload, prepared: workload.Prepar
 
 ## Observe every selected host and report what apply would change. Nothing is
 ## mutated, no lock is taken, and each host is connected only for the read.
-export proc survey(mode: Mode, prepared: workload.Prepared, settings: Settings) [fs, env, process, error] -> report.Report {
+export proc survey(mode: Mode, prepared: workload.Prepared, settings: Settings) [fs, env, process, net, error] -> report.Report {
   let hosts = prepared.workloads |> par-map(jobs: settings.jobs) { |entry| survey_host(mode, entry, prepared) } |> collect()
   report.Report(mode: f"{mode}", hosts:)
 }
@@ -174,7 +174,7 @@ proc verify(
   resource: model.Resource,
   applied: compare.Drift,
   material: compare.Material?,
-) [fs, env, process, error] -> outcome.Outcome {
+) [fs, env, process, net, error] -> outcome.Outcome {
   let confirmed = outcome.Changed(outcome.Applied(changes: applied.changes, verified: true))
   match observe.observe(connection, resource.spec) {
     Err(error) => unknown_at(.Verify, f"the change was applied but could not be checked: {error.message}")
@@ -200,7 +200,7 @@ proc confirm(
   resource: model.Resource,
   drift: compare.Drift,
   material: compare.Material?,
-) [fs, env, process, error] -> outcome.Outcome {
+) [fs, env, process, net, error] -> outcome.Outcome {
   guard verifiable(resource.spec) else {
     return .Changed(outcome.Applied(changes: drift.changes, verified: false))
   }
@@ -214,7 +214,7 @@ proc run_drift(
   state: fact.Fact,
   drift: compare.Drift,
   material: compare.Material?,
-) [fs, env, process, error] -> outcome.Outcome {
+) [fs, env, process, net, error] -> outcome.Outcome {
   if let Err(failure) = mutate.apply(connection, resource, state, drift, declared_content(resource), material) {
     outcome.of_error(failure)
   } else {
@@ -259,7 +259,7 @@ proc settle(
   state: fact.Fact,
   material: compare.Material?,
   changed: List[Str],
-) [fs, env, process, error] -> outcome.Outcome {
+) [fs, env, process, net, error] -> outcome.Outcome {
   match compare.verdict(resource.spec, state, material, changed) {
     compare.Satisfied => {
       match resource.spec {
@@ -277,7 +277,7 @@ proc settle(
   }
 }
 
-proc reconcile_one(connection: transport.Connection, resource: model.Resource, changed: List[Str]) [fs, env, process, error] -> outcome.Outcome {
+proc reconcile_one(connection: transport.Connection, resource: model.Resource, changed: List[Str]) [fs, env, process, net, error] -> outcome.Outcome {
   match fresh_material(resource) {
     Err(error) => failed_at(.Stage, error.message)
     Ok(material) => {
@@ -289,7 +289,7 @@ proc reconcile_one(connection: transport.Connection, resource: model.Resource, c
   }
 }
 
-proc attempt(step: Step) [fs, env, process, error] -> outcome.Outcome {
+proc attempt(step: Step) [fs, env, process, net, error] -> outcome.Outcome {
   guard let connection = step.state.connection else {
     return failed_at(.Connect, "the host has no connection")
   }
@@ -297,7 +297,7 @@ proc attempt(step: Step) [fs, env, process, error] -> outcome.Outcome {
   reconcile_one(connection, step.resource, step.state.changed)
 }
 
-proc run_step(step: Step, secrets: List[Str]) [fs, env, process, error] -> Reconciled {
+proc run_step(step: Step, secrets: List[Str]) [fs, env, process, net, error] -> Reconciled {
   let name = step.state.workload.host.name
   let result = attempt(step)
   Reconciled(host: name, id: step.resource.id, outcome: result, entry: outcome_entry(name, step.resource, result, secrets))
@@ -305,7 +305,7 @@ proc run_step(step: Step, secrets: List[Str]) [fs, env, process, error] -> Recon
 
 type Locked = {host: Str, held: lock.Held?, failure: Str?}
 
-proc take_lock(state: HostState, lock_path: Str, secrets: List[Str]) [fs, env, process, time, error] -> Locked {
+proc take_lock(state: HostState, lock_path: Str, secrets: List[Str]) [fs, env, process, time, net, error] -> Locked {
   let host = state.workload.host.name
   guard let connection = state.connection else {
     return Locked(host:, held: null, failure: "the host has no connection")
@@ -367,7 +367,7 @@ pure blocked_state(state: HostState, resource: model.Resource, reason: Str, secr
   {...state, unsettled: [@state.unsettled, resource.id], entries: state.entries + [entry]}
 }
 
-proc release_all(states: Map[Str, HostState]) [fs, env, process, error] {
+proc release_all(states: Map[Str, HostState]) [fs, env, process, net, error] {
   for state in states.values() {
     if state.connection != null {
       if state.held != null {
@@ -382,11 +382,11 @@ proc release_all(states: Map[Str, HostState]) [fs, env, process, error] {
   }
 }
 
-proc release_on(connection: transport.Connection, held: lock.Held) [fs, process, error] -> Bool {
+proc release_on(connection: transport.Connection, held: lock.Held) [fs, process, net, error] -> Bool {
   lock.release(connection, held) is Ok(_)
 }
 
-proc release_fresh(host: model.Host, held: lock.Held) [fs, env, process, error] -> Bool {
+proc release_fresh(host: model.Host, held: lock.Held) [fs, env, process, net, error] -> Bool {
   match transport.connect(host) {
     Err(_) => false
     Ok(connection) => {
@@ -397,7 +397,7 @@ proc release_fresh(host: model.Host, held: lock.Held) [fs, env, process, error] 
   }
 }
 
-proc settle_lock(state: HostState, secrets: List[Str]) [fs, env, process, error] -> HostState {
+proc settle_lock(state: HostState, secrets: List[Str]) [fs, env, process, net, error] -> HostState {
   guard let held = state.held else {
     return state
   }
@@ -470,7 +470,7 @@ pure cancelled_report(states: Map[Str, HostState], secrets: List[Str]) -> report
 ## a host that cannot be reached or locked gets no mutations and is reported
 ## failed. Operations then run one at a time across hosts. Locks and sessions
 ## are released however the run ends.
-export proc apply(prepared: workload.Prepared, settings: Settings) [fs, env, process, time, io, error] -> report.Report {
+export proc apply(prepared: workload.Prepared, settings: Settings) [fs, env, process, time, io, net, error] -> report.Report {
   let secrets = prepared.secrets
   var states: Map[Str, HostState] = {entry.host.name: initial_state(entry) for entry in prepared.workloads}
   var completed = false

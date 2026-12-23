@@ -80,7 +80,7 @@ pure settings_of(options: Options) -> engine.Settings {
 }
 
 ## Validate configuration and remote capabilities of the selected hosts.
-export proc doctor_command(inventory_file: Path, options: Options) [fs, env, process, error] -> Result[Int, Error] {
+export proc doctor_command(inventory_file: Path, options: Options) [fs, env, process, net, error] -> Result[Int, Error] {
   let loaded = inventory.load(inventory_file)?
   let hosts = inventory.select(loaded, options.limit)?
   let result = doctor.inspect(hosts, options.lock_path, options.jobs)
@@ -89,7 +89,7 @@ export proc doctor_command(inventory_file: Path, options: Options) [fs, env, pro
 }
 
 ## Run `plan` or `check`: validate, observe and report. Nothing is mutated.
-export proc survey_command(mode: engine.Mode, inventory_file: Path, deploy_file: Path, options: Options) [fs, env, process, error] -> Result[Int, Error] {
+export proc survey_command(mode: engine.Mode, inventory_file: Path, deploy_file: Path, options: Options) [fs, env, process, net, error] -> Result[Int, Error] {
   let prepared = prepare(inventory_file, deploy_file, options)?
   let result = engine.survey(mode, prepared, settings_of(options))
   print (render(result, options)?)
@@ -97,7 +97,7 @@ export proc survey_command(mode: engine.Mode, inventory_file: Path, deploy_file:
 }
 
 ## Run `apply`: validate, lock, reconcile and verify.
-export proc apply_command(inventory_file: Path, deploy_file: Path, options: Options) [fs, env, process, time, io, error] -> Result[Int, Error] {
+export proc apply_command(inventory_file: Path, deploy_file: Path, options: Options) [fs, env, process, time, io, net, error] -> Result[Int, Error] {
   let prepared = prepare(inventory_file, deploy_file, options)?
   let result = engine.apply(prepared, settings_of(options))
   print (render(result, options)?)
@@ -105,7 +105,7 @@ export proc apply_command(inventory_file: Path, deploy_file: Path, options: Opti
 }
 
 ## Show a host's lock holder, or release it when `token` is the one on the host.
-export proc unlock_command(inventory_file: Path, host_name: Str, token: Str?, lock_path: Str) [fs, env, process, error] -> Result[Int, Error] {
+export proc unlock_command(inventory_file: Path, host_name: Str, token: Str?, lock_path: Str) [fs, env, process, net, error] -> Result[Int, Error] {
   let loaded = inventory.load(inventory_file)?
   let hosts = inventory.select(loaded, [host_name])?
   guard hosts.len() == 1 else {

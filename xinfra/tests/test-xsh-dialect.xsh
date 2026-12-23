@@ -50,7 +50,7 @@ proc xinit_fixture(dir: Path) [fs, error] {
   }
 }
 
-proc connect(host: model.Host) [fs, process, error] -> Result[transport.Connection, transport.TransportError] {
+proc connect(host: model.Host) [fs, process, net, error] -> Result[transport.Connection, transport.TransportError] {
   transport.connect(host)
 }
 
@@ -71,7 +71,7 @@ pure service_description(state: fact.ServiceState) -> Str {
   }
 }
 
-proc path_from(connection: transport.Connection, target: Str) [fs, process, error] -> Result[fact.PathState, Error] {
+proc path_from(connection: transport.Connection, target: Str) [fs, process, net, error] -> Result[fact.PathState, Error] {
   let execution = transport.exec(connection, .PathState, [target])?
   guard execution.code == 0 else {
     fail f"path state exited {execution.code}: {execution.stderr.utf8() ?? ""}"
