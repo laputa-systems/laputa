@@ -285,6 +285,14 @@ across upgrades. Build it in this order:
    [LAP-155](../TODO.md#lap-155--p2--heliums-gpu-process-crashes-on-llvmpipe-in-the-browser-guest).
 3. State moves to XFS with reflinks and W8 provisions the system, as one slice.
 
+**Helium is the interim browser.** Its library closure is a poor base for a daily
+system: the `r10` archive holds 127 distinct shared libraries, and Hydrogen's
+amd64 `r3` archive holds 69 at the same Chromium version. The 58 extra come from
+linking Alpine's FFmpeg, ALSA and VA-API. Hydrogen still carries GLib, D-Bus, X11,
+NSS and Mesa's LLVM, and leaves out ALSA, PDF and DevTools. A Hydrogen desktop
+build is the proposed replacement and needs the owner's decision. Until then keep
+Laputa's browser proof independent of Helium, and fix nothing that only Helium has.
+
 | Stage | Work | VM proof |
 |---|---|---|
 | W1 Installed system | LAP-128, LAP-130, then LAP-126: persistent state, kernel upgrade, rollback, failure recovery | An installed disk keeps its state, boots a new kernel, rolls back, and still boots after an interrupted upgrade. An upgrade that dies before userspace does not fall back yet ([LAP-154](../TODO.md#lap-154--p1--a-generation-whose-kernel-dies-before-userspace-never-falls-back)) |
