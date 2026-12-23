@@ -59,7 +59,7 @@ pure partition_path(disk: Path, index: Int) -> Path {
 }
 
 proc usage() {
-  phase.phase_write_line("usage: setup-laputa [--auto] [--ci] [--disk DEV] [--first-boot FILE]")
+  phase.phase_write_line("usage: setup-laputa [--auto] [--ci] [--disk DEV] [--erase] [--first-boot FILE]")
 }
 
 proc require_file(path_value: Path) {
@@ -68,60 +68,76 @@ proc require_file(path_value: Path) {
   }
 }
 
-proc list_disks() -> Result[List[Path]] {
-  var blank = []
-  var partitioned = []
-  let devices = linux.block_devices()?
+# Every disk that can be written to, with what it holds. A disk whose contents cannot be read is reported as in use, because it is not known to be blank.
+proc list_disks() -> Result[List[disk_selection.DiskCandidate]] {
+  let mounted = disk_selection.mounted_numbers(p"/proc/self/mountinfo".read_text()?)
+  let swaps = disk_selection.swap_devices(p"/proc/swaps".read_text()?)
+  let medium = payload.payload_image_partuuid()
+  let devices = linux.block_devices()? |> collect
+  collect {
+    for device in devices {
+      continue unless is_disk_name(device.name) and device.size > 0
+      continue when fp"/sys/block/{device.name}/ro".read_text()?.trim() == "1"
 
-  for device in devices {
-    if is_disk_name(device.name) {
-      if device.partitioned {
-        partitioned += [device.path]
+      let probed = linux.block_signatures(device.path)
+      let signatures = if let Ok(found) = probed { [signature.type for signature in found] } else { [] }
+      let candidate = disk_selection.disk_candidate(p"/sys/block", device.path, medium, mounted, swaps, signatures)?
+      yield if probed is Err(_) and candidate.use == disk_selection.Blank {
+        {...candidate, use: disk_selection.Busy("its contents cannot be read")}
       } else {
-        blank += [device.path]
+        candidate
       }
     }
   }
-
-  blank.extend(partitioned)
 }
 
-proc print_disks(disks: List[Path]) {
+proc print_disks(candidates: List[disk_selection.DiskCandidate]) {
   phase.phase_write_line("Available disks:")
 
-  for disk in disks {
-    phase.phase_write_line(f"  {disk}")
+  for candidate in candidates {
+    phase.phase_write_line(f"  {candidate.device}  {disk_selection.disk_use_text(candidate)}")
   }
 }
 
-proc disk_has_partitions(disk: Path) -> Result[Bool] {
-  for entry in fs.children(fp"/sys/block/{disk.name}")? {
-    if entry.kind == "dir" and entry.name.starts_with(disk.name) and fp"/sys/block/{disk.name}/{entry.name}/partition".exists() {
-      return true
+proc prompt_disk(blank: Path?) [fs, process, error, io] -> Result[Path] {
+  phase.phase_write_text(if blank == null { "Install to disk: " } else { f"Install to disk [{blank}]: " })
+  let answer = io.stdin_line()?.trim()
+  if answer != "" { return fp"{answer}".resolve() }
+
+  guard blank != null else { return Err(InstallerError.Failed(kind: "no-disk", message: "no disk was named")) }
+  blank
+}
+
+proc confirm_erase(candidate: disk_selection.DiskCandidate) [fs, process, error, io] -> Result[Path] {
+  phase.phase_write_line(f"{candidate.device} {disk_selection.disk_use_text(candidate)}. Installing destroys all of it.")
+  phase.phase_write_text(f"Type {candidate.device} to erase it: ")
+  guard io.stdin_line()?.trim() == candidate.device.display() else {
+    return Err(InstallerError.Failed(kind: "not-confirmed", message: f"{candidate.device} was left alone"))
+  }
+  candidate.device
+}
+
+proc target_disk(candidates: List[disk_selection.DiskCandidate], requested: Path?, auto: Bool, erase: Bool) -> Result[Path] {
+  match disk_selection.choose_disk(candidates, requested, auto, erase)? {
+    disk_selection.Install(disk) => Ok(disk)
+    disk_selection.Confirm(candidate) => confirm_erase(candidate)
+    disk_selection.Ask(blank) => target_disk(candidates, prompt_disk(blank)?, auto, erase)
+  }
+}
+
+# Rereading the partition table needs the whole disk to itself, so it fails with EBUSY while anything has the disk or a partition of it mounted or open, and it writes nothing. A device manager may hold a new disk open for a moment.
+proc require_unused(disk: Path) {
+  for _ in range(20) {
+    match linux.blockdev_reread_partition_table(disk) {
+      Ok(_) => return
+      Err(problem) => {
+        return Err(problem) when problem.errno != 16
+      }
     }
+    time.sleep(100ms)
   }
 
-  false
-}
-
-proc ci_default_disk(disks: List[Path]) -> Result[Path] {
-  for disk in disks {
-    guard disk_has_partitions(disk) else {
-      return disk
-    }
-  }
-
-  Err(InstallerError.Failed(kind: "no-blank-disk", message: "no blank CI install disk found"))
-}
-
-proc prompt_disk(default_disk: Path) [fs, process, error, io] -> Result[Path] {
-  phase.phase_write_text(f"Install to disk [{default_disk}]: ")
-  let answer = io.stdin_line()?
-  let trimmed = answer.trim()
-
-  return default_disk when trimmed == ""
-
-  fp"{trimmed}"
+  return Err(InstallerError.Failed(kind: "disk-busy", message: f"{disk} is in use"))
 }
 
 proc wait_for(path_value: Path) {
@@ -157,6 +173,7 @@ proc wipe_and_partition(disk: Path, ci: Bool, image_bytes: Int) -> Result[DiskPa
   let swap_bytes = if ci { disk_layout.ci_swap_bytes } else { linux.meminfo()?.total * 2 }
   let layout = disk_layout.disk_layout(total_sectors, esp_bytes, swap_bytes, image_bytes)?
   let identities = disk_layout.LayoutIdentities(root_a: new_partuuid()?, root_b: new_partuuid()?, state: new_partuuid()?)
+  require_unused(disk)
   linux.write_partition_table(disk, disk_layout.incomplete_partition_table(layout, identities))
   DiskParts(
     esp: partition_path(disk, 1),
@@ -243,8 +260,7 @@ proc copy_image(medium: Path, root: Path, length: Int) {
 
 # Retain the installed generation as the current one of a new activation record, which later activations fall back to.
 proc retain_generation(state: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, generation: activation.GenerationReceipt) {
-  let generations = installed_activation.generations_directory(state)
-  generations.mkdir()
+  let generations = installed_activation.create_generations_directory(state)?
   let root_image = fp"{generations}/root.ext4"
   root_image.write(b"")
   copy_image(medium, root_image, manifest.image_bytes)
@@ -410,6 +426,7 @@ proc first_boot_document(source: Path?) -> Result[Str?, Error] {
 proc run_installer(argv: List[Str]) {
   var ci = false
   var auto = false
+  var erase = false
   var disk_text = ""
   var document_source: Path? = null
   var index = 0
@@ -425,6 +442,8 @@ proc run_installer(argv: List[Str]) {
       auto = true
     } else if arg == "--auto" {
       auto = true
+    } else if arg == "--erase" {
+      erase = true
     } else if arg == "--disk" {
       index += 1
 
@@ -457,21 +476,13 @@ proc run_installer(argv: List[Str]) {
 
   print_disks(disks)
 
-  if ci and disk_text == "" and disk_selection.ci_target_installed(p"/sys/block", disks) {
+  if ci and disk_text == "" and disk_selection.ci_target_installed(p"/sys/block", [candidate.device for candidate in disks]) {
     phase.phase_write_line("Laputa CI target already installed.")
     return
   }
 
-  let disk = if disk_text != "" {
-    fp"{disk_text}"
-  } else if ci {
-    ci_default_disk(disks)?
-  } else if auto {
-    disks[0]
-  } else {
-    prompt_disk(disks[0])?
-  }
-
+  let requested = if disk_text == "" { null } else { fp"{disk_text}".resolve()? }
+  let disk = target_disk(disks, requested, auto, erase)?
   install_to_disk(disk, ci, document)
 }
 
