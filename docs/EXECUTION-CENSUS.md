@@ -49,11 +49,13 @@ is only printed, because a scenario can miss it.
 ## Scenarios
 
 Cold boot to the desktop, 30 seconds idle, locking, 30 seconds locked,
-unlocking, a second terminal with two commands, and the volume keys. Memory and
-processes are counted at the end of the idle and locked periods.
+unlocking, a second terminal with two commands, the volume keys, opening and
+closing the browser, and a virtual USB sound card plugged in and pulled out.
+Memory and processes are counted at the end of the idle and locked periods and
+while the browser shows an empty page.
 
-The browser, USB devices, usr's setup, a system upgrade, an agent's worktree and
-a self-hosted XSH build are not covered.
+usr's setup, a system upgrade, an agent's worktree and a self-hosted XSH build
+are not covered.
 
 ## How it records
 
