@@ -242,7 +242,7 @@ proc main() [fs, process, time, error] {
   guard "Virtio-GPU Venus" in session_log else { fail "the session Play device is not a Venus device" }
   let held = guest_dmabufs(tinyland_pid)?
   guest_console(f"LAPUTA_TINYLAND_DMABUF_COMPOSITOR held={held}")
-  guard held > 0 else { fail "the compositor holds no dma-buf of the session Play" }
+  if held == 0 { guest_fail("dmabuf-import", "the compositor holds no dma-buf of the session Play") }
   guest_console("LAPUTA_TINYLAND_VENUS_SESSION")
 
   guest_tick("play-fixture-start")

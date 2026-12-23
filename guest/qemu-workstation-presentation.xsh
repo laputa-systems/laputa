@@ -262,7 +262,14 @@ proc open_windows(session: desk.Session) -> Result[Opened, Error] {
   {terminal, browser}
 }
 
+# Keep the kernel's messages off the console, where one could land inside a sample line. They stay in its log.
+proc quiet_kernel() {
+  p"/sys/module/printk/parameters/ignore_loglevel".write("N")
+  p"/proc/sys/kernel/printk".write("1")
+}
+
 proc present() {
+  quiet_kernel()
   let session = desk.session()?
   let uid = user.lookup("laputa")?.uid
   desk.wait_file(session.socket, "the desktop did not start", 90)
