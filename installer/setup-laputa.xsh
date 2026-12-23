@@ -21,7 +21,6 @@ const ROOT_PARTUUID_SOURCE = "/proc/sys/kernel/random/uuid"
 const PAYLOAD_DIR = "/usr/share/laputa-installer"
 const SECTOR_BYTES = disk_layout.layout_sector_bytes
 const FIRST_BOOT_DOCUMENT = p"/etc/laputa-installer/first-boot"
-const state_block_bytes = 4096
 const COPY_CHUNK_BYTES = 4194304
 
 pure is_disk_name(name: Str) -> Bool {
@@ -272,16 +271,16 @@ proc retain_generation(state: Path, parts: DiskParts, manifest: payload.PayloadM
   installed_activation.record_slot(generations, slot, generation.id)
 }
 
-# Format the state partition with a journal, short of its end by the space a later LUKS2 conversion needs, and seed it from the installed root.
+# Format the state partition as XFS, short of its end by the space a later LUKS2 conversion needs, and seed it from the installed root.
 proc write_state(parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, document: Str?, generation: activation.GenerationReceipt?) {
-  let blocks = (disk_layout.extent_bytes(parts.layout.state) - installed_state.state_reserved_tail_bytes) / state_block_bytes
+  let size = disk_layout.extent_bytes(parts.layout.state) - installed_state.state_reserved_tail_bytes
   let formatted = process.run(process.command_argv(
-    p"/usr/bin/mke2fs",
-    ["mke2fs", "-q", "-F", "-t", "ext4", "-b", f"{state_block_bytes}", "-L", installed_state.state_partition_name, parts.state, f"{blocks}"],
+    p"/usr/bin/mkfs.xfs",
+    ["mkfs.xfs", "-q", "-f", "-L", installed_state.state_partition_name, "-d", f"size={size}", parts.state],
     p"/",
   ))?
   guard formatted.ok else {
-    return Err(InstallerError.Failed(kind: "state-format", message: f"mke2fs failed on {parts.state}"))
+    return Err(InstallerError.Failed(kind: "state-format", message: f"mkfs.xfs failed on {parts.state}"))
   }
 
   let root = p"/mnt/target"
@@ -290,7 +289,7 @@ proc write_state(parts: DiskParts, manifest: payload.PayloadManifest, medium: Pa
   state.mkdir()
   linux.mount(parts.root.bytes(), root, fstype: "ext4", options: ["ro"])
   defer linux.umount(root)
-  linux.mount(parts.state.bytes(), state, fstype: "ext4")
+  linux.mount(parts.state.bytes(), state, fstype: "xfs")
   defer linux.umount(state)
   if generation != null {
     retain_generation(state, parts, manifest, medium, generation)
@@ -406,7 +405,7 @@ proc install_generation(disk: Path, ci: Bool, manifest: payload.PayloadManifest,
 proc install_to_disk(disk: Path, ci: Bool, document: Str?) {
   require_file(p"/usr/bin/mkfs.vfat")
   require_file(p"/usr/bin/resize2fs")
-  require_file(p"/usr/bin/mke2fs")
+  require_file(p"/usr/bin/mkfs.xfs")
   let manifest = payload.payload_read(fp"{PAYLOAD_DIR}/payload.json")?
   let medium = disk_selection.partition_device(p"/sys/block", payload.payload_image_partuuid())?
   phase.phase_write_line(f"Installing Laputa {manifest.profile} to {disk}")

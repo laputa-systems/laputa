@@ -183,7 +183,26 @@ export proc partition_start(disk: Path, index: Int) [fs, error] -> Result[Int, E
 
 proc check_installed_filesystem(root: Path, work: Path, arch: Str, target_image: Path) {
   check_clean(root, work, arch, f"{target_image}?offset={partition_start(target_image, 3)?}", "the grown root filesystem is not clean")
-  check_clean(root, work, arch, f"{target_image}?offset={partition_start(target_image, 5)?}", "the seeded state filesystem is not clean")
+  check_state_clean(root, work, arch, target_image, target_image, "raw", "the seeded state filesystem is not clean")
+}
+
+## Fail unless the packaged xfs_repair finds nothing to replay or repair in the state partition of IMAGE, a FORMAT image with the partition table of the raw DISK. It checks a sparse copy, because it reads a filesystem only from the start of a file.
+export proc check_state_clean(root: Path, work: Path, arch: Str, disk: Path, image: Path, format: Str, failure: Str) [fs, process, env, error] {
+  let entry = bytes.read_at(disk, 2 * 512 + 4 * 128, 128)?
+  let start = partition_start(disk, 5)?
+  let length = (bytes.unpack_le(entry, 8, offset: 40)? + 1) * 512 - start
+  let copy = fp"{work}/state.xfs"
+  defer copy.remove()
+  run qemu-img convert -O raw "--image-opts" f"driver=raw,offset={start},size={length},file.driver={format},file.file.filename={image}" $copy
+  # xfs_repair -n ignores a log with changes to replay; without it, that log makes xfs_repair exit 2.
+  for options in [["-n"], []] {
+    let argv = packaged_argv(root, work, arch, "xfs_repair", [@options, "-f", copy.display()])?
+    let checked = run.capture --text @argv
+    guard checked.status.ok else {
+      print f"{checked.stdout}{checked.stderr}"
+      return Err(InstallerProofError.Failed(kind: "xfs_repair", message: failure))
+    }
+  }
 }
 
 # A packaged Linux program from the installer root: run directly on Linux, and on macOS in package-tools with the work directory at the same path.

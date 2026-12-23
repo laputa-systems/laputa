@@ -119,7 +119,7 @@ export proc install_installer_programs(root: Path, rootfs: Path) [fs, error] {
     overwrite: true,
   )
 
-  for name in ["activation.xsh", "boot_next.xsh", "efi.xsh", "first_boot.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "rescue.xsh"] {
+  for name in ["activation.xsh", "boot_next.xsh", "efi.xsh", "first_boot.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh"] {
     fs.install(fp"{root}/system/{name}", fp"{library}/system/{name}", 0o644, parents: true, overwrite: true)
   }
 }

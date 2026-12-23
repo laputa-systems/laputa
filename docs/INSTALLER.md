@@ -19,7 +19,7 @@ installer plans no system of its own. `INSTALLER_PROFILE` selects the profile:
 The installer's own root (the environment that runs `setup-laputa`) comes from
 the local mirror, like `make root`'s, so build and publish its packages first
 (`make build`, `make mirror`, `make publish` for `baselayout xsh xinit
-laputa-fs laputa-net e2fsprogs`). The profile build needs no mirror.
+laputa-fs laputa-net e2fsprogs xfsprogs`). The profile build needs no mirror.
 
 ## Boot model
 
@@ -100,32 +100,41 @@ laputa-fs laputa-net e2fsprogs`). The profile build needs no mirror.
 
 ### State filesystem
 
-State is journaled ext4 for now. The kernel has it built in, and `e2fsprogs` is
-already packaged and has power-loss evidence under R3. XFS needs a kernel option on
-both architectures, an `xfsprogs` package, and its own recovery proof. The journal
-is required: the XSH `mkfs.ext4` writes none, so `e2fsprogs` gains `mke2fs`.
+State is XFS with reflinks, so a copy of a file or a worktree in a home directory
+shares its blocks until one side changes. The kernel has XFS built in, without
+quotas, realtime volumes, POSIX ACLs, online scrub or the V4 format.
 
-- **XFS later:** the hook identifies the partition by its GPT name and the filesystem
-  by its superblock, so an XFS state partition needs no new layout. The partition is
-  at least 512 MiB because `mkfs.xfs` refuses less than 300 MiB. XFS can't be
-  converted in place: an existing disk would be backed up, reformatted and restored.
+- **One small package:** `xfsprogs` installs only `mkfs.xfs` and `xfs_repair`, and
+  depends on musl alone. Its recipe links userspace-rcu, inih and libuuid statically
+  from pinned sources. Its release must not be newer than the kernel, because a newer
+  `mkfs.xfs` can enable features the kernel refuses. It doesn't recognize a foreign
+  filesystem, so it always needs `-f`, which the installer passes.
+- **At least 512 MiB:** `mkfs.xfs` refuses less than 300 MiB.
+- **Writers must sync:** XFS doesn't write a new file out when it is renamed over an
+  old one, as ext4 does. A program that replaces a file has to `fsync` it first.
+- **No conversion:** a disk installed with ext4 state stops in the rescue shell. Back
+  it up and install again.
 - **Root slots stay ext4:** a slot is replaced whole, so reflinks gain it nothing.
 - **`usr` checks the home directory, not `/`:** worktrees need reflinks where they
-  live. `usr`'s Alpine host requires an XFS root as well; its Laputa host will rely
-  on the reflink probe of the home directory it already has.
+  live. `usr`'s Alpine host requires an XFS root as well; its Laputa host relies on
+  the reflink probe of the home directory.
 - **Encryption later:** the filesystem ends 32 MiB before the partition does, which
   leaves the space an in-place LUKS2 conversion needs for its header. Encryption
   also needs a way to unlock state before the hook mounts it. Neither is implemented.
 
 ### Damaged state
 
-The hook runs `e2fsck -p` on the unmounted partition and then mounts it. If the
-partition is missing, unrecognized, beyond automatic repair, or has the wrong format
-file, the hook prints `LAPUTA_STATE_RESCUE` with the reason and the device, mounts no
+The hook mounts the partition, and the kernel replays the log that a power loss left.
+Nothing repairs it automatically. If the partition is missing, holds no XFS, can't be
+mounted, or has the wrong format file, the hook prints `LAPUTA_STATE_RESCUE` with the reason and the device, mounts no
 state, starts no service, and opens a root shell on the console. If a mount can't be undone,
 the console says which one. Leaving the shell
 reboots. It never formats the partition or continues with empty state. The shell needs
 no password: whoever holds an unencrypted disk can already read it.
+
+`xfs_repair DEVICE` repairs an unmounted partition. It refuses one whose log still has
+changes to replay. If mounting can't replay that log, `xfs_repair -L DEVICE` discards it
+and loses the last changes.
 
 A full state partition is not damage, and any user can fill it. Mounting writes nothing to
 it: the running generation's receipts are bound over `/var/lib/laputa` from copies in
@@ -328,18 +337,20 @@ and `installer-qemu-manual.xsh`.
   `LAPUTA_INSTALL_PHASE` line per phase, requires the receipt the installer read
   back from the installed root to equal the SHA-256 of the profile's
   `generation.json`, runs the packaged `e2fsck -fn` on the grown root
-  partition, and boots the installed disk through `system/qemu.xsh` with the
+  partition and `xfs_repair` on a copy of the state partition, and boots the installed disk through `system/qemu.xsh` with the
   profile's proof flag (`system/installed_state_proof.xsh`):
   - The first boot writes a token to a file in `/etc`, `/home` and `/var`, each
-    checked to be on the state partition, and runs to the profile's ready marker. A
+    checked to be on the state partition. The unprivileged user then copies a file in its
+    home directory with `cp --reflink=always`, and the copy must take no space until it changes. The boot runs to the profile's ready marker. A
     maintained guest then reboots through PID 1; a development guest loses power.
   - The second boot, of the same disk, must find the token in all three files. A
     maintained guest also runs to its success marker, which compares its identity
-    files with the first boot's. Its first boot must unmount everything at shutdown, so the
-    state filesystem must be clean here, without journal recovery.
-  - The third boot has the first MiB of the state partition zeroed. It must print
-    `LAPUTA_STATE_RESCUE` and never the ready marker, evaluate an expression typed into
-    the rescue shell, and reboot when the shell exits.
+    files with the first boot's. Its first boot must unmount everything at shutdown, so
+    between the two boots `xfs_repair` must find no log to replay.
+  - The third boot, of a disk as installed, has a damaged primary superblock on the state
+    partition. It must print `LAPUTA_STATE_RESCUE` and never the ready marker, evaluate
+    an expression typed into the rescue shell, repair the partition with `xfs_repair`
+    there, and reboot when the shell exits. The fourth boot must reach the ready marker.
 
   `qemu-maintained` and `qemu-developer` are installed with `tests/integration/fixtures/first-boot.document`,
   whose operator is the unprivileged user of the [installed Developer drill](SELF-HOSTING.md#build-xsh-on-an-installed-developer-disk).
@@ -444,16 +455,17 @@ and `installer-qemu-manual.xsh`.
   builders use it for the installer root and for every profile root. It
   normalizes ownership to root and mtimes to a fixed timestamp so image builds
   are reproducible. `fsck.ext4` only checks the superblock.
-- `e2fsprogs` provides `e2fsck`, `mke2fs` and `resize2fs`. The installer runs `resize2fs`
-  on the written image, offline, to fill its root slot, and `mke2fs` to format state. Repair is `e2fsck`,
-  on a detached or read-only volume.
+- `e2fsprogs` provides `e2fsck` and `resize2fs`. The installer runs `resize2fs` on the
+  written image, offline, to fill its root slot. Repair of a root slot is `e2fsck`, on a
+  detached or read-only volume.
+- `xfsprogs` provides `mkfs.xfs`, which formats state, and `xfs_repair`.
 
 `installer/package_roots_host.xsh` plans the installer and image-tools roots
 against the mirror on the host, requires every node to be an exact mirror
 artifact, imports them into a fresh store under the work tree's `packages/`,
 and composes both roots from that one plan. Composition is file extraction on
 the host; no container writes into the work tree. The installer root is
-`baselayout xsh xinit laputa-fs laputa-net e2fsprogs` with their closure, and the
+`baselayout xsh xinit laputa-fs laputa-net e2fsprogs xfsprogs` with their closure, and the
 tools root is `xsh laputa-fs`. Installer files are overlaid after composition.
 `LAPUTA_INSTALLER_JOBS` sets import concurrency (default 4).
 
@@ -502,7 +514,7 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
 5. Grows the written filesystem to its partition with `resize2fs` (a failure is
    an install failure), mounts it read-only, and checks that
    `/var/lib/laputa/generation.json` is the receipt the manifest names.
-6. Formats the state partition with `mke2fs`, copies the installed root's `/etc`, `/home`
+6. Formats the state partition with `mkfs.xfs`, copies the installed root's `/etc`, `/home`
    and `/var` into it, and applies the first-boot document (`system/first_boot.xsh`)
    when there is one: `--first-boot FILE`, or the one the medium was built with
    (`LAPUTA_INSTALLER_FIRST_BOOT`). On x86_64 it also retains the kernel and root image as

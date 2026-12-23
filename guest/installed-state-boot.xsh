@@ -28,7 +28,7 @@ proc state_standing() -> Str {
 proc rescue_shell(reason: Str) {
   announce(f"LAPUTA_STATE_RESCUE {reason}")
   announce(f"{state_standing()} No service was started. Your data was not changed further.")
-  announce("Repair it with e2fsck, or restore a backup, then leave this shell to reboot.")
+  announce("Repair it with xfs_repair, or restore a backup, then leave this shell to reboot.")
   let shells = collect {
     for console in rescue_consoles {
       if console.exists() ?? false {
@@ -62,7 +62,7 @@ proc settle_generation() -> Result[Unit, Error] {
   }
 }
 
-# The installed loader has the kernel start its watchdog at boot. Take it over before anything here can take long, such as a check of the state filesystem.
+# The installed loader has the kernel start its watchdog at boot. Take it over before anything here can take long, such as replaying the log of the state filesystem.
 proc take_watchdog() -> Result[Unit, Error] {
   let target = installed_loader.loader_target(p"/proc/cmdline".read_text()?.trim())
   return Ok() when target == null or ! watchdog.exists()?

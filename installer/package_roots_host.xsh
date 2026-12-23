@@ -6,9 +6,9 @@ error InstallerPackageHostError = Failed : InvalidData
 ## Where `prepare` composes the installer's two roots.
 export type InstallerRoots = {installer: Path, tools: Path}
 
-## The installer root's packages. `e2fsprogs` carries the `resize2fs` that grows the written generation image to its partition.
+## The installer root's packages. `e2fsprogs` carries the `resize2fs` that grows the written generation image to its partition, and `xfsprogs` the `mkfs.xfs` that formats state.
 export pure installer_roots() -> List[Str] {
-  ["baselayout", "xsh", "xinit", "laputa-fs", "laputa-net", "e2fsprogs"]
+  ["baselayout", "xsh", "xinit", "laputa-fs", "laputa-net", "e2fsprogs", "xfsprogs"]
 }
 
 pure tools_roots() -> List[Str] {

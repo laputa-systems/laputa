@@ -1,5 +1,4 @@
 ##! Find, check, and mount the state partition of an installed disk.
-use system.rescue
 
 ## Where the state filesystem is mounted before its trees are bound over the root's.
 export const installed_state_root = p"/run/laputa-state"
@@ -21,7 +20,7 @@ export const state_minimum_bytes = 512MiB
 export error InstalledStateError = Unusable(message: Str)
 
 ## What the superblock of a state partition says it holds.
-export enum StateContent { Ext4State, XfsState, LuksState, UnknownState }
+export enum StateContent { XfsState, LuksState, UnknownState }
 
 ## The partitions of the disk that holds a root partition, by GPT name.
 export type InstalledDisk = {disk: Str, partitions: Map[Str]}
@@ -30,14 +29,12 @@ export type InstalledDisk = {disk: Str, partitions: Map[Str]}
 export proc state_content(head: Bytes) [error] -> Result[StateContent, Error] {
   return Ok(XfsState) when head[..4] == b"XFSB"
   return Ok(LuksState) when head[..4] == b"LUKS"
-  return Ok(Ext4State) when bytes.unpack_le(head, 2, offset: 1080)? == 61267
   Ok(UnknownState)
 }
 
 ## Name CONTENT in a rescue message.
 export pure state_content_text(content: StateContent) -> Str {
   match content {
-    Ext4State => "ext4"
     XfsState => "XFS"
     LuksState => "a LUKS volume"
     UnknownState => "no filesystem this system recognizes"
@@ -99,17 +96,10 @@ export pure installed_state_device(disk: InstalledDisk) -> Result[Path?, Error] 
   Ok(null)
 }
 
-proc check_state(device: Path) {
+proc require_xfs(device: Path) {
   let content = state_content(bytes.read_at(device, 0, 4096)?)?
-  guard content == .Ext4State else {
-    return Err(InstalledStateError.Unusable(f"{device} holds {state_content_text(content)}, not ext4"))
-  }
-
-  let status = process.run(process.command_argv(p"/usr/bin/e2fsck", ["e2fsck", "-p", device], p"/"))?
-  let code = if status.exited() { status.exit_code()? } else { 8 }
-  let class = rescue.rescue_classify(code, rescue.RescueUnmounted)?
-  guard class == rescue.RescueClean or class == rescue.RescueRepaired else {
-    return Err(InstalledStateError.Unusable(f"{device} needs manual repair: e2fsck -p exited {code}"))
+  guard content == .XfsState else {
+    return Err(InstalledStateError.Unusable(f"{device} holds {state_content_text(content)}, not XFS"))
   }
 }
 
@@ -213,11 +203,13 @@ export proc bind_state(state: Path, root: Path) [fs, process, error] -> Result[L
   notices
 }
 
-## Check and mount DEVICE, then bind its trees over the root's. Returns what the running system goes without. A failure leaves nothing mounted, or says what is.
+## Mount DEVICE, which replays the log a power loss left, then bind its trees over the root's. Returns what the running system goes without. A failure leaves nothing mounted, or says what is.
 export proc mount_installed_state(device: Path) [fs, process, error] -> Result[List[Str], Error] {
-  check_state(device)
+  require_xfs(device)
   installed_state_root.mkdir()
-  linux.mount(device.bytes(), installed_state_root, fstype: "ext4", options: ["nosuid", "nodev"])
+  if let Err(problem) = linux.mount(device.bytes(), installed_state_root, fstype: "xfs", options: ["nosuid", "nodev"]) {
+    return Err(InstalledStateError.Unusable(f"{device} needs manual repair: {problem.message}"))
+  }
   let bound = try {
     check_state_trees(installed_state_root)
     bind_state(installed_state_root, p"/")?
