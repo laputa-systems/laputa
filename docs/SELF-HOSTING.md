@@ -71,6 +71,25 @@ The guest gets 5.5 GiB and one build job by default, because `rustc` needs about
 is a firmware boot of the machine the boot before it left: a new overlay on its disk, and a copy of its firmware variables.
 `--keep` leaves them, and `--from LABEL` then continues at that boot.
 
+The drill also takes an installed Workstation. Its desktop then has to run after every activation. The Workstation image
+does not contain the guest half; the CI medium puts it into `/etc/rc.d` of the disk it installs.
+
+```sh
+LAPUTA_INSTALLER_GROWTH_MB=32768 make installer-qemu-test INSTALLER_PROFILE=qemu-workstation
+xsh tests/integration/installed_successor.xsh -- --profile qemu-workstation --user laputa --memory 6G --keep \
+  --installed target/laputa-installer-x86_64-qemu/laputa-target.img
+```
+
+Qualified on the Workstation on 2026-12-24 on Linux x86_64 with KVM: Laputa `ff730bedc0349d07fc77239b0904ba0005f581cc`, XSH
+`bdeeeab1ff98881f3c215de3288c4fb39c2e911d`, four vCPUs and a 6 GiB guest in a 7 GiB leaf, as uid 1000. The host was shared with
+other lanes.
+
+- All seven boots passed in one run of 82 minutes, 52 of them the seed build. The guest had at least 1,036 MiB available.
+- The desktop ran after every activation, the rollback and the fallback.
+- The declared inputs were 1,144 MB. Building B took 175 seconds and building C took 152.
+- The four rebuilt packages and the bundle were identical, as on the Developer disk.
+- C failed at `getent does not find user 1000`, and the next boot fell back to A.
+
 | Boot | Runs | What it does |
 | --- | --- | --- |
 | `seed` | A | The user clones Laputa and XSH, changes one line of XSH, and builds the seed |
@@ -210,6 +229,15 @@ Qualified on 2026-12-23 on Linux x86_64 with KVM, XSH `50bcdcc51ee65cb8fbb4c5edc
 - The first build took 1,398 seconds on the installed disk, with a lowest `MemAvailable` of 408 MiB. The host was shared with other lanes. The leaf peaked at 7.5 GB, page cache included.
 - The builds of the five later boots took 0.3 to 1.4 seconds and compiled nothing, with the same `xsh` digest each time.
 - The disk ran 7.2.15 from slot A, then 7.2.15-second from slot B, then 7.2.15 from slot A again.
+
+An installed Workstation runs the same drill with `--profile qemu-workstation --user laputa`. Qualified on 2026-12-24 with XSH
+`bdeeeab1ff98881f3c215de3288c4fb39c2e911d`, four vCPUs and a 6 GiB guest in a 7 GiB leaf, as uid 1000. Both bundles declared
+the state format `laputa-maintained-state-1`:
+
+- The first build took 1,722 seconds, with a lowest `MemAvailable` of 803 MiB. The leaf peaked at 7.5 GB, page cache included.
+- All seven boots passed, and every later boot found the same checkout and the same `xsh` digest.
+- The disk ran 7.2.15 from slot A, then 7.2.15-lap164b from slot B, then 7.2.15 from slot A again.
+- The drill does not check the desktop.
 
 ### Clone and test Laputa, Buildlib and usr in the Developer guest
 

@@ -579,7 +579,7 @@ proc build_filesystems(
   boot_hooks.remove()
   if installer_ci == "1" {
     fp"{work}/rootfs-installer/etc/laputa-installer/ci".write("")
-    for hook in [{source: "installed-state-proof.xsh", name: "01-installed-state-proof.boot"}, {source: "installed-generation-proof.xsh", name: "02-installed-generation-proof.boot"}] {
+    for hook in [{source: "installed-state-proof.xsh", name: "01-installed-state-proof.boot"}, {source: "installed-generation-proof.xsh", name: "02-installed-generation-proof.boot"}, {source: "qemu-developer-proof.xsh", name: "03-developer-proof.boot"}] {
       fs.install(fp"{root}/guest/{hook.source}", fp"{boot_hooks}/{hook.name}", 0o755)
     }
   } else {
