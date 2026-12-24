@@ -179,14 +179,14 @@ proc main() [fs, process, env, time, error, io] {
   var case_dir = ""
   var modes = []
   var tap_modes = []
-  var failing_modes = []
+  var failing_modes: Map[Str, Str] = {}
   var compare_transcripts = false
   var transcript_prefix = "NET_"
   if cohort == "device" {
     witnesses = ["device/block_uevent", "device/kmsg", "fs/sync/writeback"]
     case_dir = "device"
     modes = ["sysfs", "add", "nodes", "missing"]
-    failing_modes = ["missing"]
+    failing_modes = {missing: "DEV_EVENT_MISSING"}
     compare_transcripts = true
     transcript_prefix = "DEV_"
   } else if cohort == "clock-abi" {
@@ -243,6 +243,16 @@ proc main() [fs, process, env, time, error, io] {
       "syslog",
     ]
     compare_transcripts = true
+  } else if cohort == "ssh-login" {
+    case_dir = "ssh-login"
+    modes = ["login", "root-allowed", "groups-dropped", "window-frozen"]
+    failing_modes = {
+      "root-allowed": "SSH_CHECK_FAILED root-account-refused",
+      "groups-dropped": "SSH_CHECK_FAILED exec-identity",
+      "window-frozen": "SSH_CHECK_FAILED pty-window-change",
+    }
+    compare_transcripts = true
+    transcript_prefix = "SSH_"
   } else {
     refuse(f"qualification: unknown cohort: {cohort}", 2)
   }
@@ -328,12 +338,12 @@ proc main() [fs, process, env, time, error, io] {
     for mode in modes {
       continue when selected != "" and selected != mode
       let label = f"mode-{mode}"
-      if mode in failing_modes {
+      if let Ok(marker) = failing_modes.get(mode) {
         var ok = true
         for side in backends {
           let dir = f"{work}/{label}-{side}"
           let job = guest_mode_argv(repo_root, case_dir, tap_modes, side, dir, mode)
-          if ! run_expecting_failure(label, side, work, job, "DEV_EVENT_MISSING") {
+          if ! run_expecting_failure(label, side, work, job, marker) {
             failed = true
             ok = false
           }
