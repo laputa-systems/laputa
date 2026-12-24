@@ -8,17 +8,32 @@ inside an overlay. At this pin `make asterinas-fetch`, `make asterinas-build` an
 regression in the Laputa guest (`run-witness.xsh`). The kernel ELF SHA-256 is
 `3f70a29ae03c3724b2bbd5f2ab6fb5b96b779c2bef1ca35048146708fe027f7d`.
 
+On 2026-12-24 every cohort in `all` passed on both backends at this pin, `ssh-login` included, with
+three recovery rounds: `qualify.xsh -- all --backend both` on a build from empty compiler caches with
+`ASTERINAS_EXTRA_PACKAGES="ntpd-rs oxish oxish-client"`. That kernel ELF is
+`e3be8ef75e8c3304d6ea22f343a11cee0e4ee110d30afee760c864f671542bad`; both ELFs were compiled by
+rustc `5f4effd57` (2026-11-13), not by the pinned nightly (LAP-169).
+
+The pin lacks two fixes the earlier pin `2c23992d3` had. No cohort covers either:
+- `2c23992d3` itself: concurrent `open(O_CREAT)` calls without `O_EXCL` on a new name can fail
+  with `EEXIST`. Four processes in 20,000 rounds got it on 15,484 of 80,000 opens; the earlier
+  pin and Linux got none.
+- `a3fa9d456`: after a `#!` script is executed, `/proc/self/exe` names the script instead of the
+  interpreter.
+
 **Every move of this pin reruns the recovery rounds and the full native XSH
-corpus**, compared per test ID with the last run. Neither has run at `37b7b61cc`
-yet:
+corpus**, compared per test ID with the last run. At `37b7b61cc` only three of the
+ten recovery rounds have run, and the corpus has not:
 
 | Check | Command | Last run |
 | --- | --- | --- |
 | Recovery rounds, with all cohorts | `LAPUTA_RECOVERY_REPEATS=10 .out/host/x86_64/xsh infra/asterinas/qualify.xsh -- all --backend asterinas`, after `ASTERINAS_EXTRA_PACKAGES=ntpd-rs .out/host/x86_64/xsh infra/asterinas/viability.xsh -- build` | 2026-11-21 at `21c9e9fb4`: all passed, 10 rounds |
 | Native corpus | [Full native qualification fixture](#full-native-qualification-fixture) | 2026-11-16 at `d27b665aa`: 15,670 passed, 5 failed under load and passed alone, 300 skipped |
 
-The kernel builds in upstream's dev image, but not with the Rust that image
-ships. The fork stays on the fleet's nightly, which no upstream image contains.
+The kernel builds in upstream's dev image. Laputa pins its own Rust for that
+build, but today only `cargo-osdk` uses it: the kernel is compiled by the
+image's default nightly, `nightly-2026-11-16` (LAP-169). The fork stays on the
+fleet's nightly, which no upstream image contains.
 `make asterinas-fetch` downloads the archives in
 `infra/asterinas/rust-toolchain.sums`, checks each SHA-256 and unpacks them under
 `.cache/asterinas/toolchains/`; the offline build mounts that directory into the
