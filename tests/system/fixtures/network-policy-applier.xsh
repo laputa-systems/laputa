@@ -113,7 +113,7 @@ pure route6(ifindex: Int, destination: Str?, prefix: Int, gateway: Str?, metric:
 }
 
 pure address6(ifindex: Int, local: Str, prefix: Int) -> net_state.Address {
-  {ifindex, family: .Inet6, local, prefix, peer: null, broadcast: null, scope: 0, flags: 0}
+  {ifindex, family: .Inet6, local, prefix, peer: null, broadcast: null, scope: 0, flags: 0, lifetimes: null}
 }
 
 pure intent6(ifindex: Int, local: Str, gateway: Str, metric: Int) -> policy.NetworkIntent {
@@ -462,7 +462,7 @@ proc main(scope: Str) [fs, process, env, net, io, time, error] {
   let c = linux.net_constants()
   linux.setsockopt_int(overrun, c.SOL_SOCKET, c.SO_RCVBUF, 1)?
   for index in range(64) {
-    net_state.apply(net_state.AddAddress({ifindex, family: .Inet, local: f"10.1.{index}.1", prefix: 32, peer: null, broadcast: null, scope: 0, flags: 0}))?
+    net_state.apply(net_state.AddAddress({ifindex, family: .Inet, local: f"10.1.{index}.1", prefix: 32, peer: null, broadcast: null, scope: 0, flags: 0, lifetimes: null}))?
   }
   let lost = kernel.network_apply_plan(planned, overrun, 41)?
   verdict("lost", lost)

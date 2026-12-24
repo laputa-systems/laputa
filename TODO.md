@@ -113,15 +113,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-172 · P3 · The next XSH pin move breaks the network policy code
-
-- **Area:** Networking
-- **Where:** packages/laputa-net/network_kernel.xsh (the address record near line 254); tests/system/network_policy_kernel.xsh; tests/system/fixtures/network-policy-applier.xsh and network-policy-writer.xsh; ci/xsh-release.sums
-- **Problem:** XSH `2d4011e71` added the field `lifetimes` to `net_state.Address`. Laputa's pin is older, so CI passes. With XSH's current master as `XSH_ROOT`, the default for a local checkout beside it, `make test-system` fails to compile `network_policy_applier.xsh` and `network_policy_kernel.xsh` (2026-12-24: 642 passed, 2 failed). With `XSH_ROOT` at the pinned revision all 684 pass.
-- **Recommendation:** In the commit that moves the pin, add `lifetimes: null` to these records and run `make test-system`.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
 - **Area:** Tests
