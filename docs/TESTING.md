@@ -479,6 +479,22 @@ guest's network clients, reports IPv4 and IPv6 separately, prints a `DIFFERENCE`
 each value that is not what the scripted networks give, and exits 1 only if something
 does not work. A renewal that is not due within four minutes is printed as `NOT OBSERVED`.
 
+The image passed both families on Google Cloud on 2026-12-24 (e2-standard-2, us-west1). Both
+leases were renewed there: IPv4 while the check watched, and IPv6 between two checks, where the
+same client process held a lease 34 s old. After a restart each client had its address back and
+reached `www.googleapis.com` within 1.1 s. What Google gives, beside the scripted networks:
+
+| | Google Cloud | Scripted |
+| --- | --- | --- |
+| Lease, both families | 3600 s, renewed after 1800 s | 20 s and 40 s, to watch a renewal |
+| IPv4 server and resolver | `169.254.169.254` | documentation addresses |
+| Router advertisement flags | managed | managed and other |
+| Router lifetime | 69 and 84 s in two readings | 1800 s |
+| Advertised prefix | none | an on-link /64 without autoconfiguration |
+| DHCPv6 resolvers and search list | none; IPv4's resolver answers AAAA queries | one of each |
+
+An IPv6-only guest there would have no resolver from the network.
+
 ### Run the backup recovery drill
 
 `xsh tests/integration/backup_recovery.xsh` needs the built `qemu-maintained` image and
