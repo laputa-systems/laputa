@@ -6,7 +6,7 @@ const VERSION = "v1.19.0"
 const ARCHIVE_NAME = "firecracker-v1.19.0-x86_64.tgz"
 const IMAGE_ID = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const IMAGE_DIGEST = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-const SOURCE_COMMIT = "2c23992d3249880f4089fa774d8246bc4f09e6d0"
+const SOURCE_COMMIT = "37b7b61cc31ff564965366e7b29afb23eb6cda9c"
 
 type Ran = {code: Int, out: Str, err: Str}
 type SetupFixture = {
