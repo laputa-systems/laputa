@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 168
+Next: 170
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -21,6 +21,15 @@ and its remaining limits.
 - **Recommendation:** After the XSH substrate change, add an XSH-native `dhcp6-eth0` to laputa-net-ipv6 (not dhcpcd or odhcp6c) that contributes `eth0.dhcp6` resolvers from options 23 and 24; admit UDP 547 to 546 from link-local sources; bind oxish on `[::]`; and prove a /32 lease with an off-prefix gateway through classless routes. Prove it in an IPv6-only QEMU network on Linux x86_64/KVM with the same checks the Boxes Alpine image passed on Google Cloud (docs/development.md in joshuarli/boxes), reported separately for IPv4 and IPv6.
 - **Fix with:** architect
 - **Effort:** L
+
+### LAP-169 · P1 · The Asterinas kernel is not compiled by the Rust nightly Laputa pins and records
+
+- **Area:** Build inputs / Asterinas
+- **Where:** `infra/asterinas/setup.xsh` (`kernel_build_args`, the `Rust toolchain channel` and `Rustc` lines); `infra/asterinas/rust_toolchain.xsh` (`docker_args`); `infra/asterinas/published-inputs.xsh`; `infra/asterinas/rust-toolchain.sums`; `asterinas/osdk/src/commands/build/mod.rs:249`
+- **Problem:** Setup mounts the pinned `nightly-2026-11-09` and records `rustc 1.102.0-nightly (5b7b37aef 2026-11-08)`, but the kernel is compiled by the development image's own default, `nightly-2026-11-16`. `strings -a .out/asterinas-firecracker/current/kernel.elf | grep 'rustc version'` prints `rustc version 1.102.0-nightly (5f4effd57 2026-11-13)`, for the ELF docs/ASTERINAS.md names at `37b7b61cc` (`3f70a29a`) and for a build from empty caches (`e3be8ef7`). `cargo osdk build` removes `RUSTUP_TOOLCHAIN` before it calls cargo, and the crate it generates is in `/work/asterinas/osdk-output`, outside the source tree, so `rust-toolchain.toml` does not apply and rustup falls back to the image default. Only `cargo-osdk` itself uses the pinned nightly. The build and `published-inputs` both pass, so the recorded compiler is silently wrong, and a new development image changes the kernel's compiler without a pin change.
+- **Recommendation:** Make the pinned nightly the rustup default in the build container, and make `published-inputs` fail when the rustc string in `kernel.elf` differs from the recorded one. Accept when that check fails on today's kernel and passes after the fix, and `qualify.xsh -- all --backend both` has been rerun on the new kernel.
+- **Fix with:** root-cause
+- **Effort:** M
 
 ### LAP-91 · P2 · musl regcomp overflows the C stack on long literal patterns
 
@@ -94,6 +103,15 @@ and its remaining limits.
 - **Recommendation:** Run one test in the guest with the pinned XSH and compare the server's and client's TLS alerts with a passing host run of the same binary. Check the guest clock and trust store before changing TLS code, and file an XSH ticket if the binary is at fault.
 - **Fix with:** root-cause
 - **Effort:** S
+
+### LAP-164 · P2 · The shipped Workstation image runs qualification hooks at every boot
+
+- **Area:** Workstation · qualification
+- **Where:** `system/container_build.xsh` (`container_prepare_overlay`); `system/guest_boot_probe.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-proof-launch.xsh`
+- **Problem:** The [execution census](docs/EXECUTION-CENSUS.md) shows two programs in every boot that serve only proofs, and the proof programs they start are in the image too. The image that is tested must not need them. The hooks for installed disks have moved to the [state partition of the proof's disk](docs/INSTALLER.md#install-flow).
+- **Recommendation:** Guests booted directly from the image have no state disk, so these two need another way in. An initramfs that mounts the root and puts the hook over `/etc/rc.d` is one; ask the owner before starting it. The probe also writes the boot timing that the Ghostty, browser and maintained guest proofs read.
+- **Fix with:** none
+- **Effort:** M
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
@@ -302,22 +320,13 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-164 · P2 · The shipped Workstation image runs qualification hooks at every boot
+### LAP-157 · P3 · What Tinyland's remaining millisecond of CPU per frame goes to is unmeasured
 
-- **Area:** Workstation · qualification
-- **Where:** `system/container_build.xsh` (`container_prepare_overlay`); `system/guest_boot_probe.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-proof-launch.xsh`
-- **Problem:** The [execution census](docs/EXECUTION-CENSUS.md) shows two programs in every boot that serve only proofs, and the proof programs they start are in the image too. The image that is tested must not need them. The hooks for installed disks have moved to the [state partition of the proof's disk](docs/INSTALLER.md#install-flow).
-- **Recommendation:** Guests booted directly from the image have no state disk, so these two need another way in. An initramfs that mounts the root and puts the hook over `/etc/rc.d` is one; ask the owner before starting it. The probe also writes the boot timing that the Ghostty, browser and maintained guest proofs read.
-- **Fix with:** none
-- **Effort:** M
-
-### LAP-163 · P3 · The Workstation scans its devices twice at boot
-
-- **Area:** Workstation · boot
-- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.boot` (`mdev -s`); `profiles/qemu-workstation/usr/lib/laputa/coldplug.xsh`
-- **Problem:** `rc.boot` waits for `mdev -s`, which took 0.49 to 0.79 seconds in three census boots on a busy host with tracing on. `mdevd-coldplug` then announces the same devices to `mdevd`, which has the last word on their owner and mode.
-- **Recommendation:** Skip `mdev -s` where `mdevd` runs. First check what the boot hooks between the two need from `mdev.conf`, such as the `disk/` names and the mode of `/dev/ptmx`, and measure an untraced boot before and after.
-- **Fix with:** none
+- **Area:** Desktop
+- **Where:** Tinyland `tinyland/src/shm.rs` (`read_rows`), `tinyland/src/server.rs` (`blit_clipped`), `tinyland/src/output.rs` (`queue_present`); `tests/integration/workstation_presentation.xsh`
+- **Problem:** With the scanout buffers kept mapped, Tinyland spends 1.0 to 1.5 ms of CPU per 1280x800 frame in the Workstation guest. That is reading client buffers, composing and copying to the scanout, all on the CPU; the split is unmeasured. A commit with full damage is read into a newly allocated buffer. Input-to-frame latency is mostly the wait for the next flip and the client's drawing, so this cost does not dominate it.
+- **Recommendation:** Profile one scenario of the measurement in the guest before changing the composition, and reuse the read buffer first if allocation shows up.
+- **Fix with:** make-it-fast
 - **Effort:** S
 
 ### LAP-161 · P3 · A kernel message can still cut into an installer phase report
@@ -326,6 +335,15 @@ and its remaining limits.
 - **Where:** `installer/phase.xsh` (`phase_write_text`, `phase_parse`), `system/installer_proof.xsh` (`installer_phase_reports`)
 - **Problem:** The installer writes its `LAPUTA_INSTALL_PHASE` lines to the serial console the kernel also prints on. On 2026-12-23 `clocksource: Marking clocksource tsc unstable` followed a report's JSON before its newline, and `installer-qemu-test` failed after a complete install. The parser now ignores text after the object. A message inside the object still loses the report and fails the run; that has not been seen, and a rerun would pass.
 - **Recommendation:** Send the reports through `/dev/kmsg`, which the kernel prints as whole lines, or give them a virtio console of their own. Check the console loglevel and the `printk.devkmsg` rate limit first, and prove it with `make installer-qemu-test`.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-163 · P3 · The Workstation scans its devices twice at boot
+
+- **Area:** Workstation · boot
+- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.boot` (`mdev -s`); `profiles/qemu-workstation/usr/lib/laputa/coldplug.xsh`
+- **Problem:** `rc.boot` waits for `mdev -s`, which took 0.49 to 0.79 seconds in three census boots on a busy host with tracing on. `mdevd-coldplug` then announces the same devices to `mdevd`, which has the last word on their owner and mode.
+- **Recommendation:** Skip `mdev -s` where `mdevd` runs. First check what the boot hooks between the two need from `mdev.conf`, such as the `disk/` names and the mode of `/dev/ptmx`, and measure an untraced boot before and after.
 - **Fix with:** none
 - **Effort:** S
 
@@ -347,24 +365,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-168 · P4 · XSH can mount and unmount by path only
-
-- **Area:** Workstation · USB drives
-- **Where:** `profiles/qemu-workstation/usr/lib/laputa/usb_drives.xsh` (`target_of`, `mount_volume`, `eject_drive`); `linux.mount` and `linux.umount` in laputa-systems/xsh
-- **Problem:** The root step holds descriptors of `/run/media` and the drive's device, but `linux.mount` and `linux.umount` take paths, so it names both again. That is safe while only root can write to `/run` and `/run/media`, which the step checks. A mount point under a directory that a user can write to would not be.
-- **Recommendation:** When something needs such a mount point, give XSH a mount that takes a directory descriptor, with `fsopen`, `fsmount` and `move_mount`, and use it here too. Nothing needs it today.
-- **Fix with:** none
-- **Effort:** S
-
-### LAP-157 · P3 · What Tinyland's remaining millisecond of CPU per frame goes to is unmeasured
-
-- **Area:** Desktop
-- **Where:** Tinyland `tinyland/src/shm.rs` (`read_rows`), `tinyland/src/server.rs` (`blit_clipped`), `tinyland/src/output.rs` (`queue_present`); `tests/integration/workstation_presentation.xsh`
-- **Problem:** With the scanout buffers kept mapped, Tinyland spends 1.0 to 1.5 ms of CPU per 1280x800 frame in the Workstation guest. That is reading client buffers, composing and copying to the scanout, all on the CPU; the split is unmeasured. A commit with full damage is read into a newly allocated buffer. Input-to-frame latency is mostly the wait for the next flip and the client's drawing, so this cost does not dominate it.
-- **Recommendation:** Profile one scenario of the measurement in the guest before changing the composition, and reuse the read buffer first if allocation shows up.
-- **Fix with:** make-it-fast
-- **Effort:** S
-
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
 - **Area:** Build
@@ -382,3 +382,13 @@ and its remaining limits.
 - **Recommendation:** Let fat-put add several files in one run, with the 32-byte entry and '..' cluster tests extended to a directory holding two files.
 - **Fix with:** none
 - **Effort:** S
+
+### LAP-168 · P4 · XSH can mount and unmount by path only
+
+- **Area:** Workstation · USB drives
+- **Where:** `profiles/qemu-workstation/usr/lib/laputa/usb_drives.xsh` (`target_of`, `mount_volume`, `eject_drive`); `linux.mount` and `linux.umount` in laputa-systems/xsh
+- **Problem:** The root step holds descriptors of `/run/media` and the drive's device, but `linux.mount` and `linux.umount` take paths, so it names both again. That is safe while only root can write to `/run` and `/run/media`, which the step checks. A mount point under a directory that a user can write to would not be.
+- **Recommendation:** When something needs such a mount point, give XSH a mount that takes a directory descriptor, with `fsopen`, `fsmount` and `move_mount`, and use it here too. Nothing needs it today.
+- **Fix with:** none
+- **Effort:** S
+
