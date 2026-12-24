@@ -30,10 +30,12 @@ ten recovery rounds have run, and the corpus has not:
 | Recovery rounds, with all cohorts | `LAPUTA_RECOVERY_REPEATS=10 .out/host/x86_64/xsh infra/asterinas/qualify.xsh -- all --backend asterinas`, after `ASTERINAS_EXTRA_PACKAGES=ntpd-rs .out/host/x86_64/xsh infra/asterinas/viability.xsh -- build` | 2026-11-21 at `21c9e9fb4`: all passed, 10 rounds |
 | Native corpus | [Full native qualification fixture](#full-native-qualification-fixture) | 2026-11-16 at `d27b665aa`: 15,670 passed, 5 failed under load and passed alone, 300 skipped |
 
-The kernel builds in upstream's dev image. Laputa pins its own Rust for that
-build, but today only `cargo-osdk` uses it: the kernel is compiled by the
-image's default nightly, `nightly-2026-11-16` (LAP-169). The fork stays on the
-fleet's nightly, which no upstream image contains.
+The kernel builds in upstream's dev image with Rust that Laputa pins: the fork
+stays on the fleet's nightly, which no upstream image contains. Setup mounts
+that nightly and makes it the image's rustup default, because `cargo osdk build`
+drops `RUSTUP_TOOLCHAIN` and builds outside the source tree, where
+`rust-toolchain.toml` does not apply. `published-inputs` refuses a built kernel
+whose `.comment` section names another rustc than its manifest records.
 `make asterinas-fetch` downloads the archives in
 `infra/asterinas/rust-toolchain.sums`, checks each SHA-256 and unpacks them under
 `.cache/asterinas/toolchains/`; the offline build mounts that directory into the

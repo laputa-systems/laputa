@@ -633,7 +633,7 @@ proc build_kernel(
 ) [fs, process, env, io, time, error] -> Kernel {
   let kernel_key = hash.sha256(
     bytes.from_text(
-      f"{pins.asterinas_commit}\n{dev.source_snapshot_hash}\n{pins.source_state}\n{pins.dev_version}\n{dev.image_id}\n{dev.digest}\n{pins.toolchain_channel}\n{initramfs.hash}\n{KERNEL_BUILD_CONFIG}\n",
+      f"{pins.asterinas_commit}\n{dev.source_snapshot_hash}\n{pins.source_state}\n{pins.dev_version}\n{dev.image_id}\n{dev.digest}\n{pins.toolchain_channel}\n{dev.rustc_version}\n{initramfs.hash}\n{KERNEL_BUILD_CONFIG}\n",
     ),
   ).hex()
   let kernel_source = ctx.osdk_output_dir / "asterinas/asterinas-osdk-bin.elf"
