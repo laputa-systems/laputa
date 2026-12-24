@@ -21,6 +21,8 @@ type SetupFixture = {
   marker: Path,
   hash_tool: Str,
   sysroot: Path,
+  rust_archive: Path,
+  docker_log: Path,
 }
 
 proc overlay(root: Path, extra: Map[Str, Str]) -> Result[Map[Str, Bytes], Error] {
@@ -119,6 +121,10 @@ XSH_COMMIT=0000000000000000000000000000000000000000
   )
 }
 
+proc write_rust_sums(root: Path, date: Str, sha256: Str) {
+  fp"{root}/{INFRA}/rust-toolchain.sums".write(f"{sha256}  https://static.rust-lang.org/dist/{date}/rustc-nightly.tar.xz\n")
+}
+
 proc setup_fixture(ctx: TestContext, root: Path) [fs, process, env, error] -> Result[SetupFixture, Error] {
   root.mkdir(parents: true)?
   let base = root.resolve()?
@@ -127,7 +133,7 @@ proc setup_fixture(ctx: TestContext, root: Path) [fs, process, env, error] -> Re
   let archive_dir = base / "archive"
   let source = fixture / "asterinas"
   let toolchain = fixture / "toolchain"
-  copy_files(fixture, ["setup.xsh", "setup_inputs.xsh", "cancellable.xsh", "cpu_budget.xsh", "ktest.xsh"])
+  copy_files(fixture, ["setup.xsh", "setup_inputs.xsh", "cancellable.xsh", "cpu_budget.xsh", "ktest.xsh", "rust_toolchain.xsh"])
   copy_seed(fixture)
   fp"{source}/osdk".mkdir(parents: true)?
   fp"{source}/.cargo".mkdir(parents: true)?
@@ -160,6 +166,12 @@ proc setup_fixture(ctx: TestContext, root: Path) [fs, process, env, error] -> Re
   let checksum = base / f"{ARCHIVE_NAME}.sha256.txt"
   checksum.write(f"{archive_hash} *{ARCHIVE_NAME}\n")
   let binary_hash = hash.digest_file(fake_firecracker, "sha256")?.hex()
+  fp"{archive_dir}/rustc-nightly/rustc/bin".mkdir(parents: true)?
+  fp"{archive_dir}/rustc-nightly/rustc/bin/rustc".write("pinned rustc\n")
+  let rust_archive = base / "rustc-nightly.tar.xz"
+  let rust_status = run.status tar -cJf $rust_archive -C $archive_dir rustc-nightly
+  assert rust_status.ok
+  write_rust_sums(fixture, "2026-09-01", hash.digest_file(rust_archive, "sha256")?.hex())
   let hash_tool = process.which("sha256sum")?
   write_script(
     fake_bin / "docker",
@@ -175,6 +187,7 @@ if [ "${1:-}" = image ] && [ "${2:-}" = inspect ]; then
 fi
 if [ "${1:-}" = info ] && [ $# = 1 ]; then exit 0; fi
 [ "${1:-}" = run ] || exit 2
+printf '%s\n' "$*" >> "$ASTERINAS_TEST_DOCKER_LOG"
 shift
 entrypoint=''
 while [ $# -gt 0 ]; do
@@ -244,6 +257,7 @@ done
 case "$url" in
   *.sha256.txt) cp "$ASTERINAS_TEST_FIRECRACKER_CHECKSUM" "$output" ;;
   */"$ASTERINAS_TEST_FIRECRACKER_ARCHIVE_NAME") cp "$ASTERINAS_TEST_FIRECRACKER_ARCHIVE" "$output" ;;
+  https://static.rust-lang.org/dist/2026-09-01/rustc-nightly.tar.xz) cp "$ASTERINAS_TEST_RUST_ARCHIVE" "$output" ;;
   *) exit 2 ;;
 esac
 """,
@@ -263,6 +277,8 @@ esac
     marker: marker,
     hash_tool: f"{hash_tool}",
     sysroot: toolchain,
+    rust_archive: rust_archive,
+    docker_log: base / "docker.log",
   )
 }
 
@@ -277,6 +293,8 @@ proc setup_environment(fixture: SetupFixture) [env, error] -> Result[Map[Str, St
     ASTERINAS_TEST_FIRECRACKER_CHECKSUM: f"{fixture.checksum}",
     ASTERINAS_TEST_FIRECRACKER_MARKER: f"{fixture.marker}",
     ASTERINAS_TEST_HASH_TOOL_PATH: fixture.hash_tool,
+    ASTERINAS_TEST_RUST_ARCHIVE: f"{fixture.rust_archive}",
+    ASTERINAS_TEST_DOCKER_LOG: f"{fixture.docker_log}",
   })
 }
 
@@ -342,6 +360,52 @@ test test_setup_installs_matching_firecracker_and_reuses_an_existing_output [fs,
   assert second.out.ends_with(f"Firecracker {VERSION} is already installed.\n{expected_summary}"), second.out
   assert fixture.marker.exists()?
   assert hash.digest_file(binary, "sha256")?.hex() == fixture.binary_hash
+}
+
+test test_setup_installs_the_pinned_rust_and_every_rust_step_uses_it [fs, process, env, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "asterinas-setup-rust")?
+  let fixture = setup_fixture(ctx, root.resolve()?)?
+  let installed = "Installed Rust nightly-2026-09-01 from its pinned archives.\n"
+  let first = run_setup(ctx, fixture, ["fetch"], {})?
+  assert first.code == 0, first.err
+  assert installed in first.out, first.out
+  let toolchain = fixture.root / ".cache/asterinas/toolchains/nightly-2026-09-01"
+  assert (toolchain / "bin/rustc").read_text()? == "pinned rustc\n"
+  let mount = f"src={toolchain},dst=/root/.rustup/toolchains/nightly-2026-09-01-x86_64-unknown-linux-gnu,readonly"
+  let rust_steps = [
+    line for line in fixture.docker_log.read_text()?.split("\n") if " cargo " in line or " rustc " in line
+  ]
+  assert rust_steps.len() == 6
+  for line in rust_steps {
+    assert mount in line and "RUSTUP_TOOLCHAIN=nightly-2026-09-01" in line, line
+    let offline = "--network none" in line
+    let fetches = " cargo fetch " in line
+    assert offline != fetches, line
+  }
+  let second = run_setup(ctx, fixture, ["fetch"], {})?
+  assert second.code == 0, second.err
+  assert installed not in second.out, second.out
+}
+
+test test_setup_refuses_a_rust_nightly_it_does_not_pin_or_cannot_verify [fs, process, env, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "asterinas-setup-rust-refused")?
+  let fixture = setup_fixture(ctx, root.resolve()?)?
+  let toolchain = fixture.root / ".cache/asterinas/toolchains/nightly-2026-09-01"
+  let offline = run_setup(ctx, fixture, ["build"], {})?
+  assert offline.code == 1
+  assert offline.err == "asterinas-setup: Rust nightly-2026-09-01 is not fetched; run make asterinas-fetch\n"
+
+  let zeros = "0000000000000000000000000000000000000000000000000000000000000000"
+  write_rust_sums(fixture.root, "2026-09-01", zeros)
+  let mismatch = run_setup(ctx, fixture, ["fetch"], {})?
+  assert mismatch.code == 1
+  assert "asterinas-setup: Rust archive checksum mismatch for https://static.rust-lang.org/dist/2026-09-01/" in mismatch.err, mismatch.err
+
+  write_rust_sums(fixture.root, "2026-09-02", zeros)
+  let other = run_setup(ctx, fixture, ["fetch"], {})?
+  assert other.code == 1
+  assert "the kernel names Rust nightly-2026-09-01, but infra/asterinas/rust-toolchain.sums pins https://static.rust-lang.org/dist/2026-09-02/" in other.err, other.err
+  assert !toolchain.exists()?
 }
 
 test test_setup_rejects_archive_and_checksum_failures_before_installing [fs, process, env, error] { |ctx|
@@ -474,6 +538,8 @@ XSH_COMMIT=0000000000000000000000000000000000000000
     marker: base / "marker",
     hash_tool: f"{process.which("sha256sum")?}",
     sysroot: base,
+    rust_archive: p"",
+    docker_log: p"",
   )
 }
 

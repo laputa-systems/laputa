@@ -22,6 +22,7 @@ export pure strip_newlines(text: Str) -> Str {
   while end > 0 and text.byte_slice(end - 1, 1) == "\n" {
     end -= 1
   }
+
   text[0..end]
 }
 
@@ -30,7 +31,7 @@ export proc must(
   argv: List[Str],
   clear_environment = false,
   environment: Map[Str, Bytes]? = null,
-) [process, io, time, error] {
+) [process, time, error, io] {
   let status = cancellable.run_container(
     "",
     argv,
@@ -41,15 +42,17 @@ export proc must(
 }
 
 ## Run a host command, forwarding its stderr and exiting with its status on failure, returning trimmed stdout.
-export proc capture_text(argv: List[Str]) [process, io, error] -> Str {
+export proc capture_text(argv: List[Str]) [process, error, io] -> Str {
   let out = run.capture --text @argv
   if out.stderr != "" {
     io.write_stderr(out.stderr)
     io.flush_stderr()
   }
-  if !out.status.ok {
+
+  if ! out.status.ok {
     exit out.status.shell_code()?
   }
+
   strip_newlines(out.stdout)
 }
 
@@ -83,23 +86,23 @@ export proc make_writable(path: Path) [fs, error] {
 
 ## The process environment with XSH_BIN_DIR and XSH_HOST removed.
 export proc inherited_environment() [env, error] -> Result[Map[Str, Bytes], Error] {
-  var cleaned: Map[Str, Bytes] = {}
-  for {name, value} in env.entries()? {
-    if name != b"XSH_BIN_DIR" and name != b"XSH_HOST" {
-      cleaned[name.decode_lossy()] = value
-    }
+  var cleaned = {
+    [name.decode_lossy()]: value
+    for {name, value} in env.entries()?
+    if name != b"XSH_BIN_DIR" and name != b"XSH_HOST"
   }
   Ok(cleaned)
 }
 
 ## Split text at newlines, dropping the delimiter that ends the text.
 export pure split_lines(text: Str) -> List[Str] {
-  var lines: List[Str] = []
-  if text != "" {
-    let parts = text.split("\n")
-    let count = if text.ends_with("\n") { parts.len() - 1 } else { parts.len() }
-    for index in range(count) {
-      lines += [parts[index]]
+  let lines: List[Str] = collect {
+    if text != "" {
+      let parts = text.split("\n")
+      let count = if text.ends_with("\n") { parts.len() - 1 } else { parts.len() }
+      for index in range(count) {
+        yield parts[index]
+      }
     }
   }
   lines
@@ -127,7 +130,7 @@ export pure host_error(sysname: Str, machine: Str, prefix: Str) -> Str? {
   }
 }
 
-proc refuse(message: Str) [io, error] {
+proc refuse(message: Str) [error, io] {
   io.write_stderr(f"{message}\n")
   io.flush_stderr()
   exit 1
@@ -137,17 +140,18 @@ proc command_code(status: Status) [error] -> Int {
   status.shell_code()?
 }
 
-proc git_quiet(argv: List[Str]) [process, io, error] -> Str {
+proc git_quiet(argv: List[Str]) [process, error, io] -> Str {
   let out = run.capture --text git @argv
   if out.stderr != "" {
     io.write_stderr(out.stderr)
     io.flush_stderr()
   }
+
   guard out.status.ok else { exit command_code(out.status) }
   strip_newlines(out.stdout)
 }
 
-proc git_run(argv: List[Str]) [process, io, time, error] -> Int {
+proc git_run(argv: List[Str]) [process, time, error, io] -> Int {
   cancellable.run_container("", ["git", @argv])?
 }
 
@@ -164,50 +168,55 @@ export proc cargo_input_digest(source_dir: Path) [fs, process, env, error] -> Re
 }
 
 ## Check out the Asterinas gitlink with plain git commands, without requiring `git submodule`.
-export proc checkout_kernel(repo_root: Path) [fs, process, env, io, time, error] {
+export proc checkout_kernel(repo_root: Path) [fs, process, env, time, error, io] {
   let source_dir = fp"{repo_root}/asterinas"
   let stage = git_quiet(["-C", f"{repo_root}", "ls-files", "--stage", "--", "asterinas"])
-  var pins: List[Str] = []
-  for line in stage.split("\n") {
-    let words = line.words()
-    if words.len() >= 4 and words[words.len() - 1] == "asterinas" {
-      pins += [words[1]]
+  let pins: List[Str] = collect {
+    for line in stage.split("\n") {
+      let words = line.words()
+      yield words[1] when words.len() >= 4 and words[-1] == "asterinas"
     }
   }
   let pin = pins.join("\n")
-  if !FULL_COMMIT.matches(pin) {
+  if ! FULL_COMMIT.matches(pin) {
     refuse("asterinas-checkout: asterinas is not a gitlink of this repository")
   }
+
   let config_out = run.capture --text git config --file f"{repo_root}/.gitmodules" --get submodule.asterinas.url
   if config_out.stderr != "" {
     io.write_stderr(config_out.stderr)
     io.flush_stderr()
   }
-  if !config_out.status.ok {
+
+  if ! config_out.status.ok {
     refuse("asterinas-checkout: asterinas has no url in .gitmodules")
   }
+
   let url = config_out.stdout.trim()
 
   var cloned = false
-  if !fp"{source_dir}/.git".exists()? {
+  if ! fp"{source_dir}/.git".exists() {
     var empty = true
-    if source_dir.exists()? {
+    if source_dir.exists() {
       for entry in fs.children(source_dir)? {
-        if entry.kind != "" {
+        guard entry.kind == "" else {
           empty = false
           break
         }
       }
     }
-    if !empty {
+
+    if ! empty {
       refuse(f"asterinas-checkout: {source_dir} is not a git checkout and is not empty")
     }
+
     let git_dir = git_quiet(["-C", f"{repo_root}", "rev-parse", "--absolute-git-dir"])
     let module_dir = fp"{git_dir}/modules/asterinas"
-    if module_dir.exists()? {
+    if module_dir.exists() {
       refuse(f"asterinas-checkout: {module_dir} exists without a checkout; remove it to clone again")
     }
-    module_dir.parent().mkdir(parents: true)?
+
+    module_dir.parent().mkdir()
     let status = git_run(["clone", "--no-checkout", "--separate-git-dir", f"{module_dir}", url, f"{source_dir}"])
     exit status unless status == 0
     cloned = true
@@ -221,6 +230,7 @@ export proc checkout_kernel(repo_root: Path) [fs, process, env, io, time, error]
       let fetched = git_run(["-C", f"{source_dir}", "fetch", "origin", pin])
       exit fetched unless fetched == 0
     }
+
     let checked = git_run(["-C", f"{source_dir}", "checkout", "--detach", pin])
     exit checked unless checked == 0
   }
@@ -229,21 +239,41 @@ export proc checkout_kernel(repo_root: Path) [fs, process, env, io, time, error]
 proc install_firecracker_into(
   config: FirecrackerInstall,
   scratch: Path,
-) [fs, process, env, io, time, error] -> Result[Bool, Error] {
+) [fs, process, env, time, error, io] -> Result[Bool, Error] {
   let binary = config.output_dir / "bin/firecracker"
   let archive_name = f"firecracker-{config.version}-x86_64.tgz"
   let release_base = f"https://github.com/firecracker-microvm/firecracker/releases/download/{config.version}"
   let archive_path = scratch / archive_name
-  must([
-    "curl", "--retry", "3", "--fail", "--location", "--silent", "--show-error",
-    f"{release_base}/{archive_name}", "--output", f"{archive_path}",
-  ])
+  must(
+    [
+      "curl",
+      "--retry",
+      "3",
+      "--fail",
+      "--location",
+      "--silent",
+      "--show-error",
+      f"{release_base}/{archive_name}",
+      "--output",
+      f"{archive_path}",
+    ],
+  )
   if config.mode == "setup" {
     let checksum_path = scratch / f"{archive_name}.sha256.txt"
-    must([
-      "curl", "--retry", "3", "--fail", "--location", "--silent", "--show-error",
-      f"{release_base}/{archive_name}.sha256.txt", "--output", f"{checksum_path}",
-    ])
+    must(
+      [
+        "curl",
+        "--retry",
+        "3",
+        "--fail",
+        "--location",
+        "--silent",
+        "--show-error",
+        f"{release_base}/{archive_name}.sha256.txt",
+        "--output",
+        f"{checksum_path}",
+      ],
+    )
     let checksum_text = checksum_path.read_text()?
     let checksum_lines = checksum_text.split("\n")
     let checksum_fields = if checksum_lines.is_empty() { [] } else { checksum_lines[0].words() }
@@ -252,9 +282,11 @@ proc install_firecracker_into(
     if expected_archive_name.starts_with("*") {
       expected_archive_name = expected_archive_name[1..]
     }
-    if !SHA256.matches(expected_archive_hash) or expected_archive_name != archive_name {
+
+    if ! SHA256.matches(expected_archive_hash) or expected_archive_name != archive_name {
       fail f"invalid checksum file for {archive_name}"
     }
+
     let actual_archive_hash = file_sha256(archive_path)?
     if actual_archive_hash != expected_archive_hash {
       fail f"Firecracker archive checksum mismatch for {config.version}"
@@ -264,7 +296,7 @@ proc install_firecracker_into(
   var candidate = p""
   if config.mode == "setup" {
     let extract_dir = scratch / "firecracker"
-    extract_dir.mkdir()?
+    extract_dir.mkdir()
     must(["tar", "-xzf", f"{archive_path}", "-C", f"{extract_dir}"])
     let candidate_name = f"firecracker-{config.version}-x86_64"
     let candidates = fs.walk(extract_dir, gitignore: false, hidden: true)?
@@ -275,6 +307,7 @@ proc install_firecracker_into(
     if candidates.is_empty() {
       fail "Firecracker archive did not contain the expected x86_64 executable"
     }
+
     candidate = candidates[0]
   } else {
     let member = f"release-{config.version}-x86_64/firecracker-{config.version}-x86_64"
@@ -283,31 +316,35 @@ proc install_firecracker_into(
   }
 
   let install_tmp = fp"{binary}.tmp.{process.current_pid()?}"
-  candidate.copy(to: install_tmp, overwrite: true)?
-  install_tmp.chmod(0o755)?
+  candidate.copy(to: install_tmp, overwrite: true)
+  install_tmp.chmod(0o755)
   let binary_hash = file_sha256(install_tmp)?
   if binary_hash != config.binary_sha256 {
     if config.mode == "setup" {
       fail f"Firecracker binary checksum mismatch for {config.version}: expected {config.binary_sha256}, found {binary_hash}"
     }
+
     install_tmp.remove()
     fail f"binary checksum mismatch for {config.version}: expected {config.binary_sha256}, found {binary_hash}"
   }
+
   let version_out = run.capture --text $install_tmp --version
   if version_out.stderr != "" {
     io.write_stderr(version_out.stderr)
     io.flush_stderr()
   }
+
   let reported = config.version in version_out.stdout
   if config.mode == "setup" {
-    if !version_out.status.ok or !reported {
+    if ! version_out.status.ok or ! reported {
       fail f"downloaded Firecracker binary does not report {config.version}"
     }
-  } else if !reported {
+  } else if ! reported {
     install_tmp.remove()
     fail f"downloaded binary does not report {config.version}"
   }
-  install_tmp.rename(to: binary, overwrite: true)?
+
+  install_tmp.rename(to: binary, overwrite: true)
   let version_file = config.output_dir / "firecracker.version"
   let sha_file = config.output_dir / "firecracker.sha256"
   let version_tmp = fp"{version_file}.tmp"
@@ -320,15 +357,12 @@ proc install_firecracker_into(
 }
 
 ## Install the pinned Firecracker binary when it is not already present, returning whether it was installed.
-export proc install_firecracker(config: FirecrackerInstall) [fs, process, env, io, time, error] -> Result[Bool, Error] {
+export proc install_firecracker(config: FirecrackerInstall) [fs, process, env, time, error, io] -> Result[Bool, Error] {
   let binary = config.output_dir / "bin/firecracker"
   let version_file = config.output_dir / "firecracker.version"
   let sha_file = config.output_dir / "firecracker.sha256"
   if (fs.access(binary, execute: true) ?? false) and (sha_file.kind(follow_symlinks: true)? ?? "") == "file" {
-    let installed_hash = match hash.digest_file(binary, "sha256") {
-      Ok(digest) => digest.hex()
-      Err(_) => ""
-    }
+    let installed_hash = if let Ok(digest) = hash.digest_file(binary, "sha256") { digest.hex() } else { "" }
     let recorded_hash = read_or_empty(sha_file)?
     let recorded_version = read_or_empty(version_file)?
     if installed_hash == config.binary_sha256
@@ -340,24 +374,30 @@ export proc install_firecracker(config: FirecrackerInstall) [fs, process, env, i
           io.write_stderr(out.stderr)
           io.flush_stderr()
         }
-        if !out.status.ok or !(config.version in out.stdout) {
+
+        if ! out.status.ok or ! (config.version in out.stdout) {
           fail f"installed Firecracker does not report {config.version}"
         }
       }
+
       return Ok(false)
     }
   }
+
   for tool in config.tools {
     if let Err(_) = process.which(tool) {
       fail f"required host command is missing: {tool}"
     }
   }
+
   for directory in config.directories {
-    directory.mkdir(parents: true)?
+    directory.mkdir()
   }
+
   if let configured = config.scratch {
     return install_firecracker_into(config, configured)
   }
+
   let scratch_handle = fs.tempdir_in(config.scratch_parent)?
   let scratch = scratch_handle.host_path()?
   install_firecracker_into(config, scratch)

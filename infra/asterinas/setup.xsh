@@ -2,6 +2,7 @@
 use cancellable
 use cpu_budget
 use ktest
+use rust_toolchain
 use seed.xsh_seed
 use setup_inputs
 
@@ -352,8 +353,17 @@ proc resolve_dev_image_and_toolchain(ctx: Setup, pins: Pins) [fs, process, env, 
       ctx.output_dir,
     )
   }
-  let sysroot_args = docker_base() + [
-    "--env", f"RUSTUP_TOOLCHAIN={pins.toolchain_channel}",
+  let sums = setup_inputs.read_or_empty(ctx.repo_root / "infra/asterinas/rust-toolchain.sums")?
+  match rust_toolchain.install(ctx.cache_dir, sums, pins.toolchain_channel, ctx.scratch, ctx.mode != "build") {
+    Ok(installed) => {
+      if installed {
+        print f"Installed Rust {pins.toolchain_channel} from its pinned archives."
+      }
+    }
+    Err(problem) => fail_setup(problem.message, ctx.output_dir)
+  }
+  let rust_base = docker_base() + rust_toolchain.docker_args(ctx.cache_dir, pins.toolchain_channel)
+  let sysroot_args = rust_base + [
     "--entrypoint", "/usr/bin/env", dev_image_id, "rustc", "--print", "sysroot",
   ]
   let sysroot = command_text(docker_argv(sysroot_args, ctx.cpus), fp"{ctx.scratch}/sysroot")
@@ -363,11 +373,11 @@ proc resolve_dev_image_and_toolchain(ctx: Setup, pins: Pins) [fs, process, env, 
   if !SHA256.matches(source_snapshot_hash) {
     fail_setup("could not fingerprint Asterinas source", ctx.output_dir)
   }
-  let cargo_version_args = docker_base() + [
+  let cargo_version_args = rust_base + [
     "--entrypoint", "/usr/bin/env", dev_image_id, "cargo", "--version",
   ]
   let cargo_version = command_text(docker_argv(cargo_version_args, ctx.cpus), fp"{ctx.scratch}/cargo-version")
-  let rustc_version_args = docker_base() + [
+  let rustc_version_args = rust_base + [
     "--entrypoint", "/usr/bin/env", dev_image_id, "rustc", "--version",
   ]
   let rustc_version = command_text(docker_argv(rustc_version_args, ctx.cpus), fp"{ctx.scratch}/rustc-version")
@@ -390,7 +400,7 @@ proc resolve_dev_image_and_toolchain(ctx: Setup, pins: Pins) [fs, process, env, 
     "--entrypoint", "/usr/bin/test", dev_image_id, "-d", "/root/linux_vdso",
   ]
   must_docker(vdso_args, ctx.cpus)
-  let sysroot_hash_args = docker_base() + [
+  let sysroot_hash_args = rust_base + [
     "--entrypoint", "/usr/bin/sha256sum", dev_image_id, sysroot_lock,
   ]
   let sysroot_hash_line = command_text(
@@ -430,12 +440,11 @@ proc prepare_cargo_inputs(ctx: Setup, pins: Pins, dev: DevImage) [fs, process, e
     directory.mkdir(parents: true)?
   }
   if ctx.mode == "fetch" or ctx.mode == "setup" {
-    let base = docker_base(network_none: false) + [
+    let base = docker_base(network_none: false) + rust_toolchain.docker_args(ctx.cache_dir, pins.toolchain_channel) + [
       "--mount", f"type=bind,src={ctx.source_dir},dst=/src/asterinas,readonly",
       "--mount", f"type=bind,src={ctx.cache_dir},dst=/work/asterinas",
       "--workdir", "/src/asterinas",
       "--env", "CARGO_HOME=/work/asterinas/cargo",
-      "--env", f"RUSTUP_TOOLCHAIN={pins.toolchain_channel}",
       "--entrypoint", "/usr/bin/env", dev.image_id, "cargo", "fetch", "--locked",
     ]
     must_docker(base, ctx.cpus)
@@ -692,7 +701,7 @@ proc build_kernel(
     let osdk_install = ctx.cache_dir / f"osdk/{osdk_key}"
     if !(fs.access(osdk_install / "bin/cargo-osdk", execute: true) ?? false) {
       osdk_install.mkdir(parents: true)?
-      let osdk_install_args = docker_base() + [
+      let osdk_install_args = docker_base() + rust_toolchain.docker_args(ctx.cache_dir, pins.toolchain_channel) + [
         "--mount", f"type=bind,src={ctx.source_dir},dst=/src/asterinas,readonly",
         "--mount", f"type=bind,src={ctx.cache_dir},dst=/work/asterinas",
         "--mount", f"type=bind,src={host_kache},dst=/usr/local/bin/kache,readonly",
@@ -707,7 +716,6 @@ proc build_kernel(
         "--env", "KACHE_RUNTIME_DIR=/work/laputa-tmp/asterinas-kache-runtime",
         "--env", "KACHE_AUTO_GC=0",
         "--env", "TMPDIR=/work/laputa-tmp",
-        "--env", f"RUSTUP_TOOLCHAIN={pins.toolchain_channel}",
         "--env", "OSDK_LOCAL_DEV=1",
         "--env", f"OSDK_INSTALL_ROOT=/work/asterinas/osdk/{osdk_key}",
         "--entrypoint", "/usr/bin/env", dev.image_id,
@@ -719,7 +727,7 @@ proc build_kernel(
         fail_setup("OSDK install did not produce cargo-osdk", ctx.output_dir)
       }
     }
-    let kernel_build_args = docker_base() + [
+    let kernel_build_args = docker_base() + rust_toolchain.docker_args(ctx.cache_dir, pins.toolchain_channel) + [
       "--mount", f"type=bind,src={ctx.source_dir},dst=/src/asterinas,readonly",
       "--mount", f"type=bind,src={ctx.cache_dir},dst=/work/asterinas",
       "--mount", f"type=bind,src={host_kache},dst=/usr/local/bin/kache,readonly",
@@ -737,7 +745,6 @@ proc build_kernel(
       "--env", "TMPDIR=/work/laputa-tmp",
       "--env", "CARGO_NET_OFFLINE=true",
       "--env", "KACHE_RUSTC_PATH_NORMALIZE=0",
-      "--env", f"RUSTUP_TOOLCHAIN={pins.toolchain_channel}",
       "--env", "VDSO_LIBRARY_DIR=/root/linux_vdso",
       "--entrypoint", f"/work/asterinas/osdk/{osdk_key}/bin/cargo-osdk", dev.image_id,
       "osdk", "build", "--initramfs=/work/asterinas/smoke-initramfs.cpio.gz",
