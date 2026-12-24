@@ -69,6 +69,36 @@ test test_gpt_disk_places_an_esp_after_the_root [fs, error] { |ctx|
   }
 }
 
+test test_gpt_disk_places_a_named_state_partition_after_the_esp_and_rounds_its_size [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "image-state")?
+  let rootfs = fp"{root}/rootfs.ext4"
+  let esp = fp"{root}/esp.img"
+  let state = fp"{root}/state.ext4"
+  let disk = fp"{root}/disk.img"
+  rootfs.write(bytes.zero(4096)?)
+  esp.write(bytes.zero(1024)?)
+  state.write(bytes.concat([b"STATE-PAYLOAD", bytes.zero(1011)?]))
+  image.write_disk(rootfs, disk, esp:, state:, size_unit: 1GiB)
+  image.verify_disk(disk, 4096)
+  assert disk.metadata()?.size == 1GiB
+
+  let entry = bytes.read_at(disk, 2 * 512 + 256, 128)?
+  let start = bytes.unpack_le(entry, 8, offset: 32)?
+  assert entry[..16] == image.image_linux_partition_type_guid()?
+  assert start == 6144
+  assert bytes.unpack_le(entry, 8, offset: 40)? == start + 1
+  assert bytes.read_at(disk, start * 512, 13)? == b"STATE-PAYLOAD"
+  let name = bytes.from_text(image.vm_state_label)
+  assert [entry.byte_at(56 + 2 * index) for index in range(name.len())] == [name.byte_at(index) for index in range(name.len())]
+  let hook = p"profiles/qemu-maintained/usr/lib/init/rc.early.d/00-maintained-state.boot".read_text()?
+  assert f"\"PARTNAME={image.vm_state_label}\"" in hook
+
+  match image.write_disk(rootfs, disk, state:) {
+    Ok(_) => test.fail("a state partition without an ESP was accepted")
+    Err(_) => {}
+  }
+}
+
 test test_kernel_manifest_path_is_relative_existing_and_nonempty [fs, error] { |ctx|
   let root = test.temp_dir(ctx, name: "kernel-source")?
   fp"{root}/boot".mkdir()
