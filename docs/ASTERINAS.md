@@ -1,28 +1,25 @@
 # Asterinas and Firecracker
 
 The kernel pin is `ASTERINAS_COMMIT` in `infra/asterinas/inputs.lock`, and the
-`asterinas` gitlink must match it. The pin of 2026-12-24 is `37b7b61cc`, the
-fork's `main` with upstream through `e28896bbd`. It fixes a hang on any rename
-inside an overlay. At this pin `make asterinas-fetch`, `make asterinas-build` and
-`make asterinas-test` pass, and so does the kernel's `fs/overlayfs/rename`
-regression in the Laputa guest (`run-witness.xsh`). The kernel ELF SHA-256 is
-`3f70a29ae03c3724b2bbd5f2ab6fb5b96b779c2bef1ca35048146708fe027f7d`.
+`asterinas` gitlink must match it. The pin of 2026-12-24 is `680d844df`, the
+fork's `main` with upstream through `18c40bd24`. The kernel ELF SHA-256 is
+`2094ddbf806ecab05c7956424fb5ba5805b5ce0c50fd16f9059925f799d5aceb`, compiled by the pinned
+rustc `1.102.0-nightly (5b7b37aef 2026-11-08)`.
 
-On 2026-12-24 every cohort in `all` passed on both backends at this pin, `ssh-login` included, with
-three recovery rounds: `qualify.xsh -- all --backend both` on a build from empty compiler caches with
-`ASTERINAS_EXTRA_PACKAGES="ntpd-rs oxish oxish-client"`. That kernel ELF is
-`e3be8ef75e8c3304d6ea22f343a11cee0e4ee110d30afee760c864f671542bad`; both ELFs were compiled by
-rustc `5f4effd57` (2026-11-13), not by the pinned nightly (LAP-169).
+On 2026-12-24 every cohort in `all` passed on both backends with that kernel, `ssh-login` included,
+with three recovery rounds: `qualify.xsh -- all --backend both` on a build from empty compiler caches
+with `ASTERINAS_EXTRA_PACKAGES="ntpd-rs oxish oxish-client"`. `published-inputs` passed too.
 
-The pin lacks two fixes the earlier pin `2c23992d3` had. No cohort covers either:
-- `2c23992d3` itself: concurrent `open(O_CREAT)` calls without `O_EXCL` on a new name can fail
-  with `EEXIST`. Four processes in 20,000 rounds got it on 15,484 of 80,000 opens; the earlier
-  pin and Linux got none.
-- `a3fa9d456`: after a `#!` script is executed, `/proc/self/exe` names the script instead of the
-  interpreter.
+The pin has two fixes that the one before it, `37b7b61cc`, lacked. No cohort covers either, so each
+was checked in the Laputa guest with `run-witness.xsh`:
+- Concurrent `open(O_CREAT)` calls without `O_EXCL` on a new name all open the file, and with
+  `O_EXCL` one of them wins. The witness is the fork's `fs/ramfs/open_create_race`.
+- After a `#!` script is executed, `/proc/self/exe` names the interpreter. The fork's
+  `process/execve/script_exe` does not finish in the Laputa guest, so the witness was a program
+  that runs itself as the interpreter of a script and compares the two paths.
 
 **Every move of this pin reruns the recovery rounds and the full native XSH
-corpus**, compared per test ID with the last run. At `37b7b61cc` only three of the
+corpus**, compared per test ID with the last run. At `680d844df` only three of the
 ten recovery rounds have run, and the corpus has not:
 
 | Check | Command | Last run |
@@ -30,10 +27,12 @@ ten recovery rounds have run, and the corpus has not:
 | Recovery rounds, with all cohorts | `LAPUTA_RECOVERY_REPEATS=10 .out/host/x86_64/xsh infra/asterinas/qualify.xsh -- all --backend asterinas`, after `ASTERINAS_EXTRA_PACKAGES=ntpd-rs .out/host/x86_64/xsh infra/asterinas/viability.xsh -- build` | 2026-11-21 at `21c9e9fb4`: all passed, 10 rounds |
 | Native corpus | [Full native qualification fixture](#full-native-qualification-fixture) | 2026-11-16 at `d27b665aa`: 15,670 passed, 5 failed under load and passed alone, 300 skipped |
 
-The kernel builds in upstream's dev image. Laputa pins its own Rust for that
-build, but today only `cargo-osdk` uses it: the kernel is compiled by the
-image's default nightly, `nightly-2026-11-16` (LAP-169). The fork stays on the
-fleet's nightly, which no upstream image contains.
+The kernel builds in upstream's dev image with Rust that Laputa pins: the fork
+stays on the fleet's nightly, which no upstream image contains. Setup mounts
+that nightly and makes it the image's rustup default, because `cargo osdk build`
+drops `RUSTUP_TOOLCHAIN` and builds outside the source tree, where
+`rust-toolchain.toml` does not apply. `published-inputs` refuses a built kernel
+whose `.comment` section names another rustc than its manifest records.
 `make asterinas-fetch` downloads the archives in
 `infra/asterinas/rust-toolchain.sums`, checks each SHA-256 and unpacks them under
 `.cache/asterinas/toolchains/`; the offline build mounts that directory into the

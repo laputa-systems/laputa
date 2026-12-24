@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 171
+Next: 172
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -21,15 +21,6 @@ and its remaining limits.
 - **Recommendation:** After the XSH substrate change, add an XSH-native `dhcp6-eth0` to laputa-net-ipv6 (not dhcpcd or odhcp6c) that contributes `eth0.dhcp6` resolvers from options 23 and 24; admit UDP 547 to 546 from link-local sources; bind oxish on `[::]`; and prove a /32 lease with an off-prefix gateway through classless routes. Prove it in an IPv6-only QEMU network on Linux x86_64/KVM with the same checks the Boxes Alpine image passed on Google Cloud (docs/development.md in joshuarli/boxes), reported separately for IPv4 and IPv6.
 - **Fix with:** architect
 - **Effort:** L
-
-### LAP-169 · P1 · The Asterinas kernel is not compiled by the Rust nightly Laputa pins and records
-
-- **Area:** Build inputs / Asterinas
-- **Where:** `infra/asterinas/setup.xsh` (`kernel_build_args`, the `Rust toolchain channel` and `Rustc` lines); `infra/asterinas/rust_toolchain.xsh` (`docker_args`); `infra/asterinas/published-inputs.xsh`; `infra/asterinas/rust-toolchain.sums`; `asterinas/osdk/src/commands/build/mod.rs:249`
-- **Problem:** Setup mounts the pinned `nightly-2026-11-09` and records `rustc 1.102.0-nightly (5b7b37aef 2026-11-08)`, but the kernel is compiled by the development image's own default, `nightly-2026-11-16`. `strings -a .out/asterinas-firecracker/current/kernel.elf | grep 'rustc version'` prints `rustc version 1.102.0-nightly (5f4effd57 2026-11-13)`, for the ELF docs/ASTERINAS.md names at `37b7b61cc` (`3f70a29a`) and for a build from empty caches (`e3be8ef7`). `cargo osdk build` removes `RUSTUP_TOOLCHAIN` before it calls cargo, and the crate it generates is in `/work/asterinas/osdk-output`, outside the source tree, so `rust-toolchain.toml` does not apply and rustup falls back to the image default. Only `cargo-osdk` itself uses the pinned nightly. The build and `published-inputs` both pass, so the recorded compiler is silently wrong, and a new development image changes the kernel's compiler without a pin change.
-- **Recommendation:** Make the pinned nightly the rustup default in the build container, and make `published-inputs` fail when the rustc string in `kernel.elf` differs from the recorded one. Accept when that check fails on today's kernel and passes after the fix, and `qualify.xsh -- all --backend both` has been rerun on the new kernel.
-- **Fix with:** root-cause
-- **Effort:** M
 
 ### LAP-91 · P2 · musl regcomp overflows the C stack on long literal patterns
 
@@ -372,6 +363,15 @@ and its remaining limits.
 - **Problem:** XSH's core suite compares its tools with util-linux reference binaries. The guest has none, so 126 tests are skipped there. XSH has accepted a test-only reference root since laputa-systems/xsh#1232, but nothing in Laputa supplies one. The counts were taken at XSH 50bcdcc5.
 - **Recommendation:** Add the final layer of XSH's pinned reference image (`sha256:f83f6813c93c2ff8e234d74993e3671d180c0c2d631a4c2347a818af0d06451a`, 2,431,184 bytes) to the offline lock. Stage `mountpoint`, `namei`, `lsipc`, `lsmem` and `lslocks` on the test-oracle disk, not on `PATH` and not in the Developer image. They are dynamic musl binaries, so the disk must also hold the loader from the locked `musl-1.2.6-r3.apk`. All five ran against that loader outside a guest. Accept when the guest drill reports the named tests as passed. The 120 private-namespace skips are a separate matter.
 - **Fix with:** none
+- **Effort:** M
+
+### LAP-171 · P3 · Asterinas looks up exFAT names case-sensitively
+
+- **Area:** Asterinas fork · exFAT
+- **Where:** `asterinas/kernel/core/src/fs/fs_impls/exfat/inode.rs` (`lookup` at line 1687, `create` at 1589, `rename` at 1732); `asterinas/kernel/core/src/fs/vfs/path/dentry.rs`; `asterinas/test/initramfs/src/regression/fs/exfat/open_create_case.c`
+- **Problem:** exFAT names are case-insensitive on Linux. In Asterinas `create` and `rename` compare them that way, but `lookup` compares exact bytes. With `FOO` in a directory, `open("foo")` fails with `ENOENT` and `open("foo", O_CREAT)` with `EEXIST`; Linux opens `FOO` both times. Only the Workstation mounts exFAT, for USB drives, and it runs Linux. Found on 2026-12-24 by reading the source; the `EEXIST` was seen in the fork's regression suite.
+- **Recommendation:** Make lookup case-insensitive. The dentry cache is keyed by exact name, so changing only the `lookup` call would give one file two cached names, and removing one would leave the other behind; decide how exFAT names share an entry first. Accept when the regression opens an existing file by another case with and without `O_CREAT`, gets `ENOENT` for both names after an unlink through either, still gets `EEXIST` with `O_EXCL`, and behaves the same on Linux.
+- **Fix with:** reference-parity
 - **Effort:** M
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
