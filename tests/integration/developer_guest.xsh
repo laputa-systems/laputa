@@ -84,7 +84,8 @@ cli main(
   let laputa_revision = xsh_seed.developer_revision(laputa_ref)?
   let revision = if xsh_rev == "" { xsh_seed.locked_xsh_commit(root)? } else { xsh_rev }
   let declared = system_profile.load_system_profile(profile, fp"{root}/profiles")?
-  let intent = {...declared, qemu_memory: memory, qemu_smp: cpus}
+  # The desktop's own proof would run beside the drill. No program answers to this flag.
+  let intent = {...declared, qemu_memory: memory, qemu_smp: cpus, proof: {...declared.proof, cmdline_flag: "LAPUTA_NO_PROFILE_PROOF"}}
   let config = vm.qemu_config(vm.host_target()?)?
   let outputs = build.outputs(fp"{root}/target/laputa/{profile}")
   guard outputs.kernel.exists()? and outputs.disk.exists()? else {

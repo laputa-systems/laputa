@@ -162,7 +162,8 @@ cli main(
   let declared = system_profile.load_system_profile(profile, fp"{root}/profiles")?
   let plan = {
     config,
-    profile: {...declared, qemu_memory: memory, qemu_smp: cpus},
+    # The desktop's own proof would run beside the drill. No program answers to this flag.
+    profile: {...declared, qemu_memory: memory, qemu_smp: cpus, proof: {...declared.proof, cmdline_flag: "LAPUTA_NO_PROFILE_PROOF"}},
     kernel_boot: qemu.Firmware(vm.firmware(config)?),
     kernel: build.outputs(fp"{root}/target/laputa/{profile}").kernel,
     work,
