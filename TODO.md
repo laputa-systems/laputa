@@ -104,6 +104,15 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
+### LAP-171 · P2 · xsh-infra skips a restart for good when a deploy stops before it
+
+- **Area:** xsh-infra · convergence
+- **Where:** `xinfra/lib/infra/engine.xsh` (`absorb`, `HostState.changed`); `xinfra/lib/infra/compare.xsh` (`any_changed`); `xinfra/docs/OPERATIONS.md` ("Applying again converges")
+- **Problem:** Which resources changed is kept only in the memory of one `apply`. When a file changes and a later resource fails or the controller is interrupted before the service that names the file in `restart_on`, the next `apply` sees the file as unchanged, skips the restart and exits 0. The service keeps running with its old configuration. The same happens to a `command` with `run_on`. Seen at `cfa40704` with a local host: a file, a failing command and a command with `run_on` the file. First apply: `conf=changed gate=failed restart=blocked`, exit 3. After the cause was fixed: `conf=unchanged gate=changed restart=skipped`, exit 0.
+- **Recommendation:** Before changing a resource that others name as a trigger, record on the host which triggered resources are owed a run, and remove each record after its run succeeds. Treat a recorded resource as triggered. Add the case above to `test-engine-semantics`, and correct the two sentences in `OPERATIONS.md` that promise a second apply converges, or make them true.
+- **Fix with:** none
+- **Effort:** M
+
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
 - **Area:** Tests
