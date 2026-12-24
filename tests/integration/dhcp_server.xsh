@@ -14,7 +14,7 @@ const DHCPNAK = 6
 
 type Via = {destination: Str, prefix: Int, gateway: Str}
 
-type Config = {lease: Int, t1: Int, t2: Int, dns: List[Str], routes: List[Via]}
+type Config = {lease: Int, t1: Int, t2: Int, prefix: Int, mtu: Int?, dns: List[Str], routes: List[Via]}
 
 type Reply = {kind: Int, type_name: guest_drill.ReplyType, address: Str, config: Config}
 
@@ -37,6 +37,8 @@ pure config(lease: Int, t1: Int, t2: Int, resolver: Str, route: guest_drill.Dest
     lease,
     t1,
     t2,
+    prefix: 24,
+    mtu: null,
     dns: [
       resolver,
     ],
@@ -69,6 +71,23 @@ pure cfg_b() -> Config {
 
 pure cfg_long() -> Config {
   config(60, 20, 50, guest_drill.SERVER_IP, guest_drill.ROUTE_B)
+}
+
+# The lease Google Cloud gives a VM: a /32, an on-link host route to a gateway
+# outside it, a default route through that gateway, and a lowered MTU.
+pure cfg_host_route() -> Config {
+  {
+    lease: 20,
+    t1: 6,
+    t2: 15,
+    prefix: 32,
+    mtu: guest_drill.HOST_ROUTE_MTU,
+    dns: [guest_drill.OFF_PREFIX_GATEWAY],
+    routes: [
+      {destination: guest_drill.OFF_PREFIX_GATEWAY, prefix: 32, gateway: "0.0.0.0"},
+      {destination: "0.0.0.0", prefix: 0, gateway: guest_drill.OFF_PREFIX_GATEWAY},
+    ],
+  }
 }
 
 pure answer(kind: Int, address: Str, settings: Config) -> Reply {
@@ -165,6 +184,11 @@ pure decide(mode: guest_drill.Mode, hold_until: Int, now: Int, message: Request)
         reply = answer(kind, guest_drill.LEASE_B, cfg_long())
       }
     }
+    guest_drill.HostRoute => {
+      if acquiring {
+        reply = answer(kind, guest_drill.LEASE_A, cfg_host_route())
+      }
+    }
   }
 
   {mode: next, hold_until: hold, reply}
@@ -223,9 +247,16 @@ pure build_reply(reply: Reply, request: Request, server: Str) -> Result[Bytes] {
       option(51, bytes.pack_be(settings.lease, 4)?)?,
       option(58, bytes.pack_be(settings.t1, 4)?)?,
       option(59, bytes.pack_be(settings.t2, 4)?)?,
-      option(1, ip_bytes("255.255.255.0")?)?,
-      option(28, ip_bytes("192.0.2.255")?)?,
+      option(1, ip_bytes(if settings.prefix == 32 { "255.255.255.255" } else { "255.255.255.0" })?)?,
     ]
+    if settings.prefix != 32 {
+      parts += [option(28, ip_bytes("192.0.2.255")?)?]
+    }
+
+    if let mtu = settings.mtu {
+      parts += [option(26, bytes.pack_be(mtu, 2)?)?]
+    }
+
     if ! settings.dns.is_empty() {
       parts += [option(6, bytes.concat([ip_bytes(item)? for item in settings.dns]))?]
     }

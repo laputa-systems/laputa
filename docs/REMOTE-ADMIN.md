@@ -157,7 +157,11 @@ verified connection to recover on the declared address and reads the guest's own
 `xinit status dhcp-eth0` and `xinit status ra-eth0` there. The same run checks
 the profile's IPv6 policy on a network without an IPv6 router: autoconfiguration
 is on, no global address or advertised route appears, and `ra-eth0` reports
-`ipv6=waiting` explicitly. SSH itself is IPv4 only: `oxish` binds `0.0.0.0`.
+`ipv6=waiting` explicitly.
+
+`tests/integration/dhcp6_lease.xsh` qualifies SSH over IPv6: `oxish` listens on
+`[::]` and serves both families from it, or IPv4 alone where the kernel has no
+IPv6.
 
 `tests/integration/g2_lifecycle.xsh` reuses this library for the roadmap G2
 inspect/run/stage/diagnose and link-loss work on the same maintained guest (see

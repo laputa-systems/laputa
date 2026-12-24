@@ -69,7 +69,10 @@ test test_oxish_argv_serves_login_mode_with_persistent_key_and_accounts [error] 
   assert argv[1..3] == ["--mode", "login"]
   assert ["--host-key-file", "/etc/oxish/host_ed25519_key"] |> all { |word| word in argv }
   assert ["--accounts", "/etc/oxish/accounts", "--passwd-file", "/etc/passwd", "--group-file", "/etc/group"] |> all { |word| word in argv }
-  assert ["--bind", "0.0.0.0", "--port", "22"] |> all { |word| word in argv }
+  assert ["--bind", "::", "--port", "22"] |> all { |word| word in argv }
+  assert oxish_service.serves_bind("::", "tcp6", "::") and oxish_service.serves_bind("::", "tcp", "0.0.0.0")
+  assert ! oxish_service.serves_bind("::", "tcp", "127.0.0.1") and ! oxish_service.serves_bind("::", "udp6", "::")
+  assert ! oxish_service.serves_bind("127.0.0.1", "tcp", "0.0.0.0") and ! oxish_service.serves_bind("0.0.0.0", "tcp6", "::")
   assert ! ("--allow-root-login" in argv)
   assert ! ("--generate-host-key" in argv)
   let loopback = oxish_service.oxish_argv("127.0.0.1", 2222, p"/tmp/key", p"/tmp/accounts")

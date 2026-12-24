@@ -10,7 +10,8 @@
 ##! under its lifetime. This service owns only the resolver information the
 ##! advertisements carry (RDNSS and DNSSL), which it hands to dhcpc's resolver
 ##! coordinator as the contribution `eth0.ra`; the coordinator stays the single
-##! writer of /etc/resolv.conf. DHCPv6 is not configured here.
+##! writer of /etc/resolv.conf. The DHCPv6 lease belongs to dhcp6-eth0, and
+##! this status counts no address of it.
 ##!
 ##! Three levels stay separate: the process runs and is armed (`state`,
 ##! `ready`), the kernel holds an advertised address and route (`ipv6=`
@@ -24,6 +25,7 @@ const ipv6_policy = p"/usr/lib/sysctl.d/30-ipv6-autoconf.conf"
 ## owner.
 export const CONTRIBUTION_FILE = p"/run/dhcpc/dns/eth0.ra.dns"
 const IFA_F_PERMANENT = 128
+const IFA_F_NOPREFIXROUTE = 512
 const RT_SCOPE_UNIVERSE = 0
 const RTPROT_RA = 9
 
@@ -42,7 +44,8 @@ export const POLICY: List[Setting] = [
 ## What one status report observed. `settings` holds the value in force for
 ## each POLICY key, or "?" when it could not be read; `slaac` counts global
 ## addresses the kernel formed from an advertisement, `static` permanent
-## global addresses, and `defaults` advertised default routes.
+## global addresses, and `defaults` advertised default routes. A DHCPv6 lease
+## is in neither count.
 export type Ipv6Observation = {
   policy: Bool,
   settings: List[Str],
@@ -120,6 +123,13 @@ proc contribution_counts() -> Result[List[Int], Error] {
   Ok([servers.len(), search.len()])
 }
 
+## Whether an address is the one dhcp6-eth0 installs: a host address without a
+## prefix route. The kernel gives an address it forms from an advertisement the
+## advertised prefix length.
+export pure is_dhcp6_lease(prefix: Int, flags: Int) -> Bool {
+  prefix == 128 and flags.bit_and(IFA_F_NOPREFIXROUTE) != 0
+}
+
 proc observe() [fs, process, env, error] -> Result[Ipv6Observation, Error] {
   let dump = linux.network_dump()?
   let links = [link for link in dump.links if link.name == interface]
@@ -128,6 +138,7 @@ proc observe() [fs, process, env, error] -> Result[Ipv6Observation, Error] {
   var slaac = 0
   var static = 0
   for address in dump.addresses {
+    continue when is_dhcp6_lease(address.prefix_length, address.flags)
     if address.family == "inet6" and address.ifindex == ifindex and address.scope == RT_SCOPE_UNIVERSE {
       if address.flags.bit_and(IFA_F_PERMANENT) == 0 { slaac += 1 } else { static += 1 }
     }

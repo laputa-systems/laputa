@@ -291,7 +291,7 @@ and routes scanner diagnostics to ttyS0. `laputa.xsh -- build qemu-maintained`
 builds the immutable generation image. The image contains no operator keys or
 machine host key.
 
-The boot target supervises three foreground XSH services. The
+The boot target supervises five foreground XSH services. The
 `logger` service runs `syslogd --state /run --socket /dev/log` with notify
 readiness and always-restart; its captured output lands in
 `/var/log/logger/current` on the state disk under xinit's bounded
@@ -309,10 +309,11 @@ or login: dependents use `after` at most, and the `oxish` service's `need` set s
 `firewall`, `oxish-hostkey`, and `net`. The loopback-only `net` oneshot is
 unchanged and the interfaces file carries no `eth0` or `inet6` stanza, so no
 second client contends for the lease. The profile installs laputa-net-ipv6,
-which requires crabtables, so IPv6 is stateless autoconfiguration:
+which requires crabtables, so IPv6 is on:
 the kernel takes addresses, the default route and the IPv6 MTU from router
 advertisements, and the `ra-eth0` longrun carries advertised resolvers into the
-same resolver coordinator; no DHCPv6 is configured (see the
+same resolver coordinator; the `dhcp6-eth0` longrun takes one address and its
+resolvers from a DHCPv6 server where the network has one (see the
 [laputa-net-ipv6 README](../packages/laputa-net-ipv6/README.md)). Service
 declarations and the resolver split are pinned by
 `tests/system/maintained_services.xsh`. `tests/integration/maintained_guest.xsh`

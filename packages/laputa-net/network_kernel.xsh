@@ -251,7 +251,7 @@ pure text_family(text: Str) -> net_state.Family {
 }
 
 pure typed_address(address: policy.NetworkAddress, ifindex: Int) -> net_state.Address {
-  {ifindex, family: text_family(address.local), local: address.local, prefix: address.prefix, peer: null, broadcast: null, scope: 0, flags: 0}
+  {ifindex, family: text_family(address.local), local: address.local, prefix: address.prefix, peer: null, broadcast: null, scope: 0, flags: 0, lifetimes: null}
 }
 
 pure typed_default_route(route: policy.NetworkDefaultRoute, ifindex: Int) -> net_state.Route {

@@ -5,7 +5,7 @@ or `dummy` virtual Ethernet interface and one address family, IPv4 or IPv6. The
 package's installed `ifup` service continues to own boot setup. The planner and
 the controller are source-tree development tools; nothing here is wired into
 boot. laputa-net alone keeps IPv6 off; with laputa-net-ipv6 the installed
-policy is stateless autoconfiguration (see [IPv6 policy](#ipv6-policy)), and
+policy is stateless autoconfiguration and DHCPv6 (see [IPv6 policy](#ipv6-policy)), and
 everything it makes the kernel create is foreign state to this controller (see [IPv6 cohort](#ipv6-cohort)).
 
 ```sh
@@ -25,10 +25,10 @@ laputa-net alone keeps IPv6 off: `ipv6.conf` installs as
 autoconfiguration on `all` and `default`. The installer root takes laputa-net
 without a firewall, so it has no IPv6. A profile that installs
 [laputa-net-ipv6](../laputa-net-ipv6/README.md), which requires crabtables,
-runs IPv6 as stateless autoconfiguration instead; today that is
+runs IPv6 with stateless autoconfiguration and DHCPv6 instead; today that is
 `qemu-maintained`. `interfaces` configures only loopback, and `dhcp-eth0`
 configures IPv4 only. `dhcp-eth0`'s `resolver_paths()` owns the resolver
-coordinator's layout, which laputa-net-ipv6's listener also uses.
+coordinator's layout, which laputa-net-ipv6's two services also use.
 
 ## Input contract
 
@@ -172,10 +172,11 @@ measured on Linux 7.2.9 in a private network namespace.
   never a plan operand, and they survive every plan. An intent address in
   `fe80::/10` is invalid.
 - **Lifetime-managed addresses.** An address without `IFA_F_PERMANENT` (SLAAC,
-  temporary) appears and expires without a request. It is foreign state outside
-  the cohort. A permanent address that is point-to-point, scoped other than
-  global, or flagged `HOMEADDRESS`, `MANAGETEMPADDR`, `NOPREFIXROUTE`,
-  `MCAUTOJOIN` or `SECONDARY`, is refused with an explicit conflict.
+  temporary, DHCPv6) appears and expires without a request here. It is
+  foreign state outside the cohort. A permanent address that is
+  point-to-point, scoped other than global, or flagged `HOMEADDRESS`,
+  `MANAGETEMPADDR`, `NOPREFIXROUTE`, `MCAUTOJOIN` or `SECONDARY`, is refused
+  with an explicit conflict.
 - **Duplicate address detection.** A new static address is observed with
   `IFA_F_TENTATIVE` set until detection completes, and the cohort treats it as
   present: acknowledgement and a fresh observation establish that the kernel

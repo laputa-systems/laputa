@@ -23,6 +23,10 @@ export const DNS_NAME = "dhcp-test.laputa"
 export const DNS_A_ANSWER = "192.0.2.71"
 ## The second resolver's answer for DNS_NAME.
 export const DNS_B_ANSWER = "192.0.2.72"
+## The gateway of a host-route lease, outside the leased /32.
+export const OFF_PREFIX_GATEWAY = "198.51.100.1"
+## The MTU of a host-route lease.
+export const HOST_ROUTE_MTU = 1460
 ## The size of the disposable state disk in bytes.
 export const STATE_SIZE = 268435456
 
@@ -64,6 +68,7 @@ export enum Mode: Str {
   Expire = "expire",
   NormalLong = "normal_long",
   SteadyLong = "steady_long",
+  HostRoute = "host_route",
 }
 ## The server mode request; a new `seq` restarts the mode.
 export type ModeCommand = {seq: Int, mode: Mode}
@@ -84,11 +89,11 @@ export const ROUTE_NEW = {destination: "203.0.114.0", prefix: 24}
 export const ROUTE_B = {destination: "203.0.115.0", prefix: 24}
 
 ## One address the guest reports.
-export type Address = {ifindex: Int, family: Str, local: Str?}
+export type Address = {ifindex: Int, family: Str, local: Str?, prefix: Int}
 ## One next hop of a guest route.
-export type Hop = {ifindex: Int}
+export type Hop = {ifindex: Int, gateway: Str?}
 ## One route the guest reports.
-export type Route = {family: Str, destination: Str?, prefix: Int, output_ifindex: Int?, hops: List[Hop]}
+export type Route = {family: Str, destination: Str?, prefix: Int, output_ifindex: Int?, gateway: Str?, hops: List[Hop]}
 ## The guest control agent's view of the DHCP client.
 export type Observation = {
   status: Any,

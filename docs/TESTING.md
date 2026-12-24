@@ -381,8 +381,8 @@ UID before changing the runtime directory. It does not qualify clock steering.
 
 `xsh tests/integration/dhcp_lifecycle.xsh` needs the built `qemu-maintained` image, KVM
 and the host's iproute2 `ip`, which every tap drill uses to make its tap inside the namespace.
-Run it, and the other drills named `dhcp_lifecycle`, `ssh_network_recovery`, `backup_recovery`,
-`backup_schedule`, `timers_guest` and `maintained_ntp_offline`, from the checkout root with
+Run it, and the other drills named `dhcp_lifecycle`, `ssh_network_recovery`, `dhcp6_lease`,
+`dhcp_host_route`, `backup_recovery`, `backup_schedule`, `timers_guest` and `maintained_ntp_offline`, from the checkout root with
 `XSH_MODULE_PATH="$PWD:$PWD/.out/seed/x86_64/core"`. It owns one unprivileged user and network namespace, a tap, a scripted DHCPv4/DNS
 server, and a virtio-serial control agent installed only on the disposable state disk, so
 lease expiry and link loss never cut the control channel. Pass `--xsh` and `--core` for
@@ -432,6 +432,29 @@ expiry; and `xinit stop ra-eth0`, after which the advertised resolver is gone
 from `/etc/resolv.conf` before anything restarts the listener, then
 `xinit start ra-eth0`, after which a new listener relearns it.
 It prints `PASS ipv6 slaac` on success.
+
+### Run the DHCPv6 lease proof
+
+`xsh tests/integration/dhcp6_lease.xsh` needs what the SSH network-recovery proof
+needs, `oxish-keygen` included. Its network has no DHCPv4 server; the scripted
+router advertises M=1, a prefix without the autonomous flag and no resolver; and a
+scripted DHCPv6 server (`tests/integration/fixtures/dhcp6-server.xsh`), which has a
+codec of its own, grants 40 s leases. The guest can therefore get an address and
+resolvers only from DHCPv6. It requires, in order: a boot that a silent server
+does not hold back; a Decline for an address already in use; the leased /128 with
+its lifetimes and resolvers; a renewal in place that changes the resolver; Renew,
+Rebind, expiry and re-acquisition around a lost server; a Confirm after link loss;
+SSH to the leased address; an SSH session that survives a stop and start of
+`dhcp6-eth0`; and the IPv6 firewall. IPv4 has its own line, which must read
+unconfigured.
+
+### Run the IPv4 host-route proof
+
+`xsh tests/integration/dhcp_host_route.xsh` gives the same image the IPv4 lease a
+Google Cloud VM gets: a /32 address, a gateway outside it that only the classless
+routes (option 121) reach, and MTU 1460 (option 26). It requires the on-link route
+to the gateway before the default route through it, the link MTU, a name lookup
+through the gateway, and a renewal that changes none of them. IPv6 has its own line.
 
 ### Run the backup recovery drill
 

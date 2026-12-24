@@ -224,6 +224,15 @@ export pure next_expiry(known: Knowledge) -> Int? {
   earliest
 }
 
+## Whether the text is a link-local address (fe80::/10).
+export pure link_local_address(text: Str) -> Bool {
+  guard let raw = nettools.ipv6_parse(text) else {
+    return false
+  }
+
+  raw.byte_at(0) == 254 and (raw.byte_at(1) ?? 0) / 64 == 2
+}
+
 ## Whether a learned server can stand in the resolver file: a unicast address
 ## that needs no zone. Link-local servers (fe80::/10) would need one, and the
 ## resolver file this coordinator writes carries none.
@@ -231,10 +240,7 @@ export pure usable_server(text: Str) -> Bool {
   guard let raw = nettools.ipv6_parse(text) else {
     return false
   }
-  let first = raw.byte_at(0) ?? 0
-  let second = raw.byte_at(1) ?? 0
-  return false when first == 255
-  return false when first == 254 and second >= 128 and second < 192
+  return false when raw.byte_at(0) == 255 or link_local_address(text)
   var total = 0
   for index in range(raw.len()) {
     total += raw.byte_at(index) ?? 0
@@ -243,15 +249,15 @@ export pure usable_server(text: Str) -> Bool {
   total > 0
 }
 
-## The contribution the knowledge asks for, or null when it asks for nothing.
-## Servers keep advertisement order up to the coordinator's limit; search
-## names follow while the coordinator still accepts the contribution.
-export pure contribution(interface: Str, known: Knowledge) -> dhcp_dns.Contribution? {
-  let name = contribution_interface(interface)
-  let servers = [entry.value for entry in known.servers if usable_server(entry.value)] |> take(dhcp_dns.MAX_SERVERS)
+## The contribution called `name` for these servers and search names, or null
+## when none can be used. Servers keep their order up to the coordinator's
+## limit; search names follow while the coordinator still accepts the
+## contribution.
+export pure resolver_contribution(name: Str, offered: List[Str], names: List[Str]) -> dhcp_dns.Contribution? {
+  let servers = [server for server in offered if usable_server(server)] |> take(dhcp_dns.MAX_SERVERS)
   var search = []
-  for entry in known.search {
-    let candidate = [@search, entry.value]
+  for entry in names {
+    let candidate = [@search, entry]
     if dhcp_dns.contribution_ok({interface: name, servers, search: candidate}) {
       search = candidate
     }
@@ -259,6 +265,15 @@ export pure contribution(interface: Str, known: Knowledge) -> dhcp_dns.Contribut
 
   return null when servers.is_empty() and search.is_empty()
   {interface: name, servers, search}
+}
+
+## The contribution the knowledge asks for, or null when it asks for nothing.
+export pure contribution(interface: Str, known: Knowledge) -> dhcp_dns.Contribution? {
+  resolver_contribution(
+    contribution_interface(interface),
+    [entry.value for entry in known.servers],
+    [entry.value for entry in known.search],
+  )
 }
 
 ## The coordinator paths, as laputa-net's dhcp-eth0 gives them in its
@@ -284,17 +299,27 @@ export pure solicitation_wanted(present: Bool, servers_known: Bool, recovering: 
   present and sent < SOLICITATIONS and (recovering or ! servers_known)
 }
 
+## Publishes the contribution called `name`, or withdraws it when `item` is
+## null, and says what happened.
+export proc publish_contribution(
+  layout: dhcp_dns.Layout,
+  name: Str,
+  item: dhcp_dns.Contribution?,
+) [fs, time, error] -> Result[Str, Error] {
+  match dhcp_dns.update(layout, name, item)? {
+    dhcp_dns.Published => Ok("published")
+    dhcp_dns.Unchanged => Ok("unchanged")
+    dhcp_dns.Conflict(reason) => Ok(f"conflict: {reason}")
+  }
+}
+
 ## Publishes or withdraws this interface's contribution and says what happened.
 export proc publish(
   layout: dhcp_dns.Layout,
   interface: Str,
   item: dhcp_dns.Contribution?,
 ) [fs, time, error] -> Result[Str, Error] {
-  match dhcp_dns.update(layout, contribution_interface(interface), item)? {
-    dhcp_dns.Published => Ok("published")
-    dhcp_dns.Unchanged => Ok("unchanged")
-    dhcp_dns.Conflict(reason) => Ok(f"conflict: {reason}")
-  }
+  publish_contribution(layout, contribution_interface(interface), item)
 }
 
 ## The interface's current index, or null while it does not exist.
@@ -318,7 +343,8 @@ export proc solicit(ifindex: Int) [net, process, error] {
   let _ = linux.sendto(fd, ROUTER_SOLICITATION, {family: "inet6", address: "ff02::2", port: 0, scope_id: ifindex})?
 }
 
-proc notify_ready() {
+## Tells xinit that the service is ready, once, on its NOTIFY_FD.
+export proc notify_service_ready() {
   let channel = e"NOTIFY_FD" ?? ""
   return when channel.is_empty()
   let fd = channel as Int
@@ -326,13 +352,17 @@ proc notify_ready() {
   unix.close_fd(fd)
 }
 
-# xinit captures stdout as the service log; write each line unbuffered.
-proc say(message: Str) {
-  let line = bytes.from_text(f"ra-resolver: {message}\n")
+## Writes one service log line, which xinit captures from stdout, unbuffered.
+export proc log_service_line(program: Str, message: Str) {
+  let line = bytes.from_text(f"{program}: {message}\n")
   var sent = 0
   while sent < line.len() {
     sent += unix.write_fd(1, line[sent..line.len()])?
   }
+}
+
+proc say(message: Str) {
+  log_service_line("ra-resolver", message)
 }
 
 ## Runs the listener for one interface on the coordinator at `paths`.
@@ -353,7 +383,7 @@ export proc listen(interface: Str, layout: dhcp_dns.Layout) [fs, net, process, e
   let fd = linux.netlink_open(c.NETLINK_ROUTE, ND_USEROPT_GROUPS)?
   defer unix.close_fd(fd)
   say(f"withdrew the earlier contribution: {publish(layout, interface, null)?}")
-  notify_ready()
+  notify_service_ready()
   var known = NOTHING
   var ifindex = null
   var solicitations = 0
