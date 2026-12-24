@@ -62,7 +62,7 @@ type Pins = {
   firecracker_version: Str,
   firecracker_pin: Str,
   source_state: Str,
-  rust: rust_toolchain.Lock,
+  toolchain_channel: Str,
   dev_image: Str,
 }
 
@@ -294,13 +294,6 @@ proc validate_pins_and_checkout(ctx: Setup) [fs, process, env, io, time, error] 
   if channel == "" {
     fail_setup("Asterinas Rust toolchain pin is missing", ctx.output_dir)
   }
-  let rust = match rust_toolchain.read_lock(ctx.repo_root, channel) {
-    Ok(value) => value
-    Err(problem) => {
-      fail_setup(problem.message, ctx.output_dir)
-      exit 1
-    }
-  }
 
   let dockerfile_version = if let Ok(text) = (ctx.source_dir / "DOCKER_IMAGE_VERSION").read_text() {
     setup_inputs.strip_newlines(text)
@@ -317,7 +310,7 @@ proc validate_pins_and_checkout(ctx: Setup) [fs, process, env, io, time, error] 
     firecracker_version: firecracker_version,
     firecracker_pin: firecracker_pin,
     source_state: source_state,
-    rust: rust,
+    toolchain_channel: channel,
     dev_image: f"asterinas/dev:{dev_version}",
   )
 }
@@ -360,8 +353,17 @@ proc resolve_dev_image_and_toolchain(ctx: Setup, pins: Pins) [fs, process, env, 
       ctx.output_dir,
     )
   }
-  let rust_args = rust_toolchain.docker_args(pins.rust, ctx.cache_dir)
-  let sysroot_args = docker_base() + rust_args + [
+  let sums = setup_inputs.read_or_empty(ctx.repo_root / "infra/asterinas/rust-toolchain.sums")?
+  match rust_toolchain.install(ctx.cache_dir, sums, pins.toolchain_channel, ctx.scratch, ctx.mode != "build") {
+    Ok(installed) => {
+      if installed {
+        print f"Installed Rust {pins.toolchain_channel} from its pinned archives."
+      }
+    }
+    Err(problem) => fail_setup(problem.message, ctx.output_dir)
+  }
+  let rust_base = docker_base() + rust_toolchain.docker_args(ctx.cache_dir, pins.toolchain_channel)
+  let sysroot_args = rust_base + [
     "--entrypoint", "/usr/bin/env", dev_image_id, "rustc", "--print", "sysroot",
   ]
   let sysroot = command_text(docker_argv(sysroot_args, ctx.cpus), fp"{ctx.scratch}/sysroot")
@@ -371,11 +373,11 @@ proc resolve_dev_image_and_toolchain(ctx: Setup, pins: Pins) [fs, process, env, 
   if !SHA256.matches(source_snapshot_hash) {
     fail_setup("could not fingerprint Asterinas source", ctx.output_dir)
   }
-  let cargo_version_args = docker_base() + rust_args + [
+  let cargo_version_args = rust_base + [
     "--entrypoint", "/usr/bin/env", dev_image_id, "cargo", "--version",
   ]
   let cargo_version = command_text(docker_argv(cargo_version_args, ctx.cpus), fp"{ctx.scratch}/cargo-version")
-  let rustc_version_args = docker_base() + rust_args + [
+  let rustc_version_args = rust_base + [
     "--entrypoint", "/usr/bin/env", dev_image_id, "rustc", "--version",
   ]
   let rustc_version = command_text(docker_argv(rustc_version_args, ctx.cpus), fp"{ctx.scratch}/rustc-version")
@@ -398,7 +400,7 @@ proc resolve_dev_image_and_toolchain(ctx: Setup, pins: Pins) [fs, process, env, 
     "--entrypoint", "/usr/bin/test", dev_image_id, "-d", "/root/linux_vdso",
   ]
   must_docker(vdso_args, ctx.cpus)
-  let sysroot_hash_args = docker_base() + rust_args + [
+  let sysroot_hash_args = rust_base + [
     "--entrypoint", "/usr/bin/sha256sum", dev_image_id, sysroot_lock,
   ]
   let sysroot_hash_line = command_text(
@@ -430,7 +432,7 @@ proc prepare_cargo_inputs(ctx: Setup, pins: Pins, dev: DevImage) [fs, process, e
   }
   let cargo_lock_hash = hash.sha256(
     bytes.from_text(
-      f"{cargo_digest}\n{dev.sysroot_lock_hash}\n{pins.rust.digest}\n{dev.digest}\n",
+      f"{cargo_digest}\n{dev.sysroot_lock_hash}\n{pins.toolchain_channel}\n{dev.digest}\n",
     ),
   ).hex()
   let cargo_lock_stamp = ctx.cache_dir / "cargo.lock.sha256"
@@ -438,7 +440,7 @@ proc prepare_cargo_inputs(ctx: Setup, pins: Pins, dev: DevImage) [fs, process, e
     directory.mkdir(parents: true)?
   }
   if ctx.mode == "fetch" or ctx.mode == "setup" {
-    let base = docker_base(network_none: false) + rust_toolchain.docker_args(pins.rust, ctx.cache_dir) + [
+    let base = docker_base(network_none: false) + rust_toolchain.docker_args(ctx.cache_dir, pins.toolchain_channel) + [
       "--mount", f"type=bind,src={ctx.source_dir},dst=/src/asterinas,readonly",
       "--mount", f"type=bind,src={ctx.cache_dir},dst=/work/asterinas",
       "--workdir", "/src/asterinas",
@@ -631,7 +633,7 @@ proc build_kernel(
 ) [fs, process, env, io, time, error] -> Kernel {
   let kernel_key = hash.sha256(
     bytes.from_text(
-      f"{pins.asterinas_commit}\n{dev.source_snapshot_hash}\n{pins.source_state}\n{pins.dev_version}\n{dev.image_id}\n{dev.digest}\n{pins.rust.digest}\n{initramfs.hash}\n{KERNEL_BUILD_CONFIG}\n",
+      f"{pins.asterinas_commit}\n{dev.source_snapshot_hash}\n{pins.source_state}\n{pins.dev_version}\n{dev.image_id}\n{dev.digest}\n{pins.toolchain_channel}\n{initramfs.hash}\n{KERNEL_BUILD_CONFIG}\n",
     ),
   ).hex()
   let kernel_source = ctx.osdk_output_dir / "asterinas/asterinas-osdk-bin.elf"
@@ -693,13 +695,13 @@ proc build_kernel(
     }
     let osdk_key = hash.sha256(
       bytes.from_text(
-        f"{pins.asterinas_commit}\n{dev.source_snapshot_hash}\n{dev.image_id}\n{pins.rust.digest}\n",
+        f"{pins.asterinas_commit}\n{dev.source_snapshot_hash}\n{dev.image_id}\n{pins.toolchain_channel}\n",
       ),
     ).hex()
     let osdk_install = ctx.cache_dir / f"osdk/{osdk_key}"
     if !(fs.access(osdk_install / "bin/cargo-osdk", execute: true) ?? false) {
       osdk_install.mkdir(parents: true)?
-      let osdk_install_args = docker_base() + rust_toolchain.docker_args(pins.rust, ctx.cache_dir) + [
+      let osdk_install_args = docker_base() + rust_toolchain.docker_args(ctx.cache_dir, pins.toolchain_channel) + [
         "--mount", f"type=bind,src={ctx.source_dir},dst=/src/asterinas,readonly",
         "--mount", f"type=bind,src={ctx.cache_dir},dst=/work/asterinas",
         "--mount", f"type=bind,src={host_kache},dst=/usr/local/bin/kache,readonly",
@@ -725,7 +727,7 @@ proc build_kernel(
         fail_setup("OSDK install did not produce cargo-osdk", ctx.output_dir)
       }
     }
-    let kernel_build_args = docker_base() + rust_toolchain.docker_args(pins.rust, ctx.cache_dir) + [
+    let kernel_build_args = docker_base() + rust_toolchain.docker_args(ctx.cache_dir, pins.toolchain_channel) + [
       "--mount", f"type=bind,src={ctx.source_dir},dst=/src/asterinas,readonly",
       "--mount", f"type=bind,src={ctx.cache_dir},dst=/work/asterinas",
       "--mount", f"type=bind,src={host_kache},dst=/usr/local/bin/kache,readonly",
@@ -817,7 +819,7 @@ proc setup_summary(
   f"""Asterinas commit: {pins.asterinas_commit}
 Asterinas source snapshot SHA-256: {dev.source_snapshot_hash}
 Asterinas source state: {pins.source_state}
-Rust toolchain channel: {pins.rust.channel}
+Rust toolchain channel: {pins.toolchain_channel}
 Asterinas dev image: {pins.dev_version} ({dev.digest})
 Kernel build config: {KERNEL_BUILD_CONFIG}
 Cargo: {dev.cargo_version}
@@ -997,14 +999,11 @@ proc main() [fs, process, env, io, time, error] {
     firecracker_log: firecracker_log,
   )
   let pins = validate_pins_and_checkout(ctx)
-  if let Err(problem) = rust_toolchain.prepare(pins.rust, cache_dir, mode != "build") {
-    fail_setup(problem.message, output_dir)
-  }
   let dev = resolve_dev_image_and_toolchain(ctx, pins)
   prepare_cargo_inputs(ctx, pins, dev)
   ensure_firecracker(ctx, pins)
   if mode == "fetch" {
-    print f"Fetched pinned Asterinas Cargo inputs, Rust {pins.rust.channel}, dev image, and Firecracker {pins.firecracker_version}."
+    print f"Fetched pinned Asterinas Cargo inputs, dev image, and Firecracker {pins.firecracker_version}."
     exit 0
   }
   let initramfs = prepare_smoke_initramfs(ctx, dev)

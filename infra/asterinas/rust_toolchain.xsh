@@ -1,116 +1,108 @@
-##! The locked Rust toolchain that builds the pinned Asterinas kernel: fetch and verify its component archives, assemble them, and mount them in the Asterinas dev image.
-use cancellable
+##! The Rust nightly the pinned kernel names, installed from the archives `rust-toolchain.sums` pins and mounted into the Asterinas development image.
 use setup_inputs
 
-const CHANNEL = rx"^nightly-([0-9]{4}-[0-9]{2}-[0-9]{2})$"
-const ARCHIVE_NAME = rx"^[a-z0-9_-]+\.tar\.xz$"
-const SHA256 = rx"^[0-9a-f]{64}$"
-const HOST = "x86_64-unknown-linux-gnu"
+const NIGHTLY = rx"^nightly-([0-9]{4}-[0-9]{2}-[0-9]{2})$"
+const PIN = rx"^[0-9a-f]{64}  https://"
 
-type Archive = {name: Str, sha256: Str}
+type Pin = {sha256: Str, url: Str}
 
-## The toolchain `rust-toolchain.lock` records. `digest` identifies its channel and archives.
-export type Lock = {channel: Str, date: Str, archives: List[Archive], digest: Str}
-
-## Parse the text of `rust-toolchain.lock`: one `channel NAME` row and `archive NAME SHA256` rows.
-export proc parse_lock(text: Str) [error] -> Result[Lock, Error] {
-  var channel = ""
-  var date = ""
-  var archives: List[Archive] = []
-  for line in setup_inputs.split_lines(text) {
-    let words = line.words()
-    if words.is_empty() or line.starts_with("#") {
-      continue
+## The archives `sums` pins, refused unless every one belongs to the distribution date `channel` names.
+export pure pinned_archives(sums: Str, channel: Str) -> Result[List[Pin], Error] {
+  guard NIGHTLY.matches(channel) else {
+    fail f"the kernel's Rust channel is not a dated nightly: {channel}"
+  }
+  let date = channel["nightly-".byte_len()..]
+  var pins: List[Pin] = []
+  for line in setup_inputs.split_lines(sums) {
+    guard PIN.matches(line) else {
+      fail f"infra/asterinas/rust-toolchain.sums has a line that is not SHA256  URL: {line}"
     }
-    if words.len() == 2 and words[0] == "channel" and channel == "" and CHANNEL.matches(words[1]) {
-      channel = words[1]
-      date = CHANNEL.captures(channel)[1]
-    } else if words.len() == 3 and words[0] == "archive" and ARCHIVE_NAME.matches(words[1]) and SHA256.matches(words[2]) {
-      archives += [Archive(name: words[1], sha256: words[2])]
-    } else {
-      fail f"invalid row in rust-toolchain.lock: {line}"
+    let url = line[66..]
+    if ! url.starts_with(f"https://static.rust-lang.org/dist/{date}/") {
+      fail f"the kernel names Rust {channel}, but infra/asterinas/rust-toolchain.sums pins {url}"
     }
+
+    pins += [Pin(sha256: line[0..64], url:)]
   }
-  if channel == "" or archives.is_empty() {
-    fail "rust-toolchain.lock must name a dated nightly channel and its archives"
+
+  if pins.is_empty() {
+    fail "infra/asterinas/rust-toolchain.sums pins no archives"
   }
-  let rows = [f"{item.name} {item.sha256}\n" for item in archives].join("")
-  Ok(Lock(channel:, date:, archives:, digest: hash.sha256(bytes.from_text(f"{channel}\n{rows}")).hex()))
+
+  Ok(pins)
 }
 
-## Read the lock beside `inputs.lock`, refusing it when the kernel's `rust-toolchain.toml` names another `channel`.
-export proc read_lock(repo_root: Path, channel: Str) [fs, error] -> Result[Lock, Error] {
-  let lock = fp"{repo_root}/infra/asterinas/rust-toolchain.lock"
-  if !lock.exists()? {
-    fail f"Rust toolchain lock is missing: {lock}"
-  }
-  let parsed = parse_lock(lock.read_text()?)?
-  if parsed.channel != channel {
-    fail f"Asterinas source needs Rust {channel}, but rust-toolchain.lock provides {parsed.channel}; update the lock with the kernel pin"
-  }
-  Ok(parsed)
+pure toolchain_dir(cache_dir: Path, channel: Str) -> Path {
+  cache_dir / f"toolchains/{channel}"
 }
 
-## The assembled toolchain directory for `lock`.
-export pure directory(lock: Lock, cache_dir: Path) -> Path {
-  cache_dir / f"rust-toolchain/{lock.channel}/{lock.digest}"
-}
-
-## The docker arguments that make the assembled toolchain the dev image's Rust.
-## `RUSTUP_AUTO_INSTALL=0` keeps rustup from downloading components the kernel's `rust-toolchain.toml` lists and the lock omits.
-export pure docker_args(lock: Lock, cache_dir: Path) -> List[Str] {
+## The `docker run` arguments that make the installed `channel` the image's Rust.
+export pure docker_args(cache_dir: Path, channel: Str) -> List[Str] {
   [
-    "--mount", f"type=bind,src={directory(lock, cache_dir)},dst=/root/.rustup/toolchains/{lock.channel}-{HOST},readonly",
-    "--env", f"RUSTUP_TOOLCHAIN={lock.channel}",
-    "--env", "RUSTUP_AUTO_INSTALL=0",
+    "--mount",
+    f"type=bind,src={toolchain_dir(cache_dir, channel)},dst=/root/.rustup/toolchains/{channel}-x86_64-unknown-linux-gnu,readonly",
+    "--env",
+    f"RUSTUP_TOOLCHAIN={channel}",
   ]
 }
 
-proc download(item: Archive, url: Str, scratch: Path, path: Path) [fs, process, io, time, error] -> Result[Unit, Error] {
-  let partial = scratch / item.name
-  let status = cancellable.run_container(
-    "",
-    [
-      "curl", "--proto", "=https", "--proto-redir", "=https", "--retry", "3", "--fail", "--location",
-      "--silent", "--show-error", url, "--output", f"{partial}",
-    ],
-  )?
-  if status != 0 {
-    fail f"could not fetch Rust archive {item.name} from {url}"
-  }
-  let found = setup_inputs.file_sha256(partial)?
-  if found != item.sha256 {
-    fail f"Rust archive checksum mismatch for {item.name}: expected {item.sha256}, found {found}"
-  }
-  partial.rename(to: path, overwrite: true)
+proc installed(cache_dir: Path, sums: Str, channel: Str) [fs, error] -> Result[Bool, Error] {
+  setup_inputs.read_or_empty(toolchain_dir(cache_dir, channel) / "laputa.sums")? == setup_inputs.strip_newlines(sums)
 }
 
-## Verify every locked archive and return the toolchain directory assembled from them. Only `fetch` may use the network.
-export proc prepare(lock: Lock, cache_dir: Path, fetch: Bool) [fs, process, io, time, error] -> Result[Path, Error] {
-  let toolchain = directory(lock, cache_dir)
-  let archives = toolchain.parent()
-  archives.mkdir(parents: true)?
-  let scratch_handle = fs.tempdir_in(archives)?
-  let scratch = scratch_handle.host_path()?
-  for item in lock.archives {
-    let path = archives / item.name
-    if !path.exists()? {
-      if !fetch {
-        fail f"Rust archive {item.name} is not fetched; run make asterinas-fetch"
-      }
-      download(item, f"https://static.rust-lang.org/dist/{lock.date}/{item.name}", scratch, path)?
-    }
-    let found = setup_inputs.file_sha256(path)?
-    if found != item.sha256 {
-      fail f"Rust archive checksum mismatch for {item.name}: expected {item.sha256}, found {found}; remove {path} and run make asterinas-fetch"
+## Install `channel` into `cache_dir` unless it is there from these `sums`, returning whether it was installed. Without `download`, a missing toolchain is an error.
+export proc install(
+  cache_dir: Path,
+  sums: Str,
+  channel: Str,
+  scratch: Path,
+  download: Bool,
+) [fs, process, env, time, error, io] -> Result[Bool, Error] {
+  let pins = pinned_archives(sums, channel)?
+  return Ok(false) when installed(cache_dir, sums, channel)
+  if ! download {
+    fail f"Rust {channel} is not fetched; run make asterinas-fetch"
+  }
+
+  let target = toolchain_dir(cache_dir, channel)
+  let staged = fs.temp_sibling(target)?
+  staged.mkdir()
+  defer {
+    match staged.remove() {
+      Ok(_) => {}
+      Err(_) => {}
     }
   }
-  if !toolchain.exists()? {
-    let staging = scratch / "toolchain"
-    for item in lock.archives {
-      archive.extract(archives / item.name, staging, .Tar, compression: .Xz, strip_components: 2, collision: .Replace)?
+  for pin in pins {
+    let archive = scratch / fp"{pin.url}".name()
+    setup_inputs.must(
+      [
+        "curl",
+        "--retry",
+        "3",
+        "--fail",
+        "--location",
+        "--silent",
+        "--show-error",
+        pin.url,
+        "--output",
+        f"{archive}",
+      ],
+    )
+    let actual = setup_inputs.file_sha256(archive)?
+    if actual != pin.sha256 {
+      fail f"Rust archive checksum mismatch for {pin.url}: expected {pin.sha256}, found {actual}"
     }
-    staging.rename(to: toolchain)?
+
+    setup_inputs.must(["tar", "-xJf", f"{archive}", "-C", f"{staged}", "--strip-components=2"])
+    archive.remove()
   }
-  Ok(toolchain)
+
+  (staged / "laputa.sums").write(sums)
+  if target.exists() {
+    target.remove()
+  }
+
+  staged.rename(to: target)
+  Ok(true)
 }

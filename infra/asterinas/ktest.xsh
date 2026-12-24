@@ -1,4 +1,5 @@
 ##! The pure parts of `run-ktest.xsh`: the OSDK test container command line and what its output means.
+use rust_toolchain
 
 const ANSI = rx"\x1b\[[0-9;]*m"
 const NIGHTLY = rx"nightly-[0-9-]+"
@@ -12,18 +13,17 @@ export pure toolchain(text: Str) -> Str? {
   if found.is_empty() { null } else { found[0].text }
 }
 
-## The `docker` arguments that run `osdk test` for `crate_dir` in the Asterinas development image, with the Rust that `rust_args` mounts.
-export pure docker_args(source_dir: Path, cache_dir: Path, crate_dir: Str, dev_image: Str, rust_args: List[Str], jobs: Str, osdk_version: Str) -> List[Str] {
+## The `docker` arguments that run `osdk test` for `crate_dir` in the Asterinas development image.
+export pure docker_args(source_dir: Path, cache_dir: Path, crate_dir: Str, dev_image: Str, toolchain: Str, jobs: Str, osdk_version: Str) -> List[Str] {
   [
     "run", "--rm", "--pull", "never", "--platform", "linux/amd64", "--network", "none", "--device", "/dev/kvm",
-    @rust_args,
     "--mount", f"type=bind,src={source_dir},dst=/src/asterinas",
     "--mount", f"type=bind,src={cache_dir},dst=/work/asterinas",
     "--mount", f"type=bind,src={source_dir}/.cargo/config.toml,dst=/work/asterinas/cargo/config.toml,readonly",
     "--workdir", f"/src/asterinas/{crate_dir}",
     "--env", "CARGO_HOME=/work/asterinas/cargo", "--env", "CARGO_TARGET_DIR=/work/asterinas/target-ktest",
     "--env", "CARGO_NET_OFFLINE=true", "--env", "KACHE_RUSTC_PATH_NORMALIZE=0", "--env", f"CARGO_BUILD_JOBS={jobs}",
-    "--env", "VDSO_LIBRARY_DIR=/root/linux_vdso",
+    @rust_toolchain.docker_args(cache_dir, toolchain), "--env", "VDSO_LIBRARY_DIR=/root/linux_vdso",
     "--env", "CONSOLE=ttyS0", "--env", "MEM=2G", "--env", "SMP=2", "--env", "ENABLE_KVM=1",
     "--entrypoint", f"/work/asterinas/osdk/{osdk_version}/bin/cargo-osdk", dev_image,
     "osdk", "test", "--target-arch=x86_64",

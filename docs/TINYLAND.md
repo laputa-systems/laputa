@@ -254,7 +254,7 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
 | Super+D | Opens the [launcher](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#launcher): type to filter, Enter or a click starts, Escape closes |
 
 - **The launcher lists `/usr/share/applications` and nothing else.** The generation brings
-  two entries, Terminal and Browser. The binding names the directory, the font and the
+  Terminal, Browser, Mount USB drive and Eject USB drive. The binding names the directory, the font and the
   terminal for entries that need one, so a changed binding in `/etc/tinyland/desktop.conf`
   can name others.
 - **The [status bar](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#bar)**
@@ -264,6 +264,10 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   `desktop.conf` names its place, its font and the card. A line in
   `/etc/tinyland/desktop.conf` can replace the bar but not remove it. If the bar dies, its
   rows go back to the windows and it stays away until the next session.
+- **`notify TEXT` shows a [short text](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#notifications)**
+  in place of the title for five seconds, such as `notify 'The build is done'`. It works for
+  any program of the session, and there is no history. While the session is locked or no
+  bar is shown, it fails and says why. Screenshots and [USB drives](#usb-drives) use it.
 - **The installer asks for the password,** and the installed session
   [starts locked](INSTALLER.md#install-flow): autologin stays, so the user types it once.
   The live image and an unattended install have none. There, locking fails and says to set
@@ -278,10 +282,11 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
 - **A compositor that dies while locked comes back locked.** A reboot starts as
   `lock-at-start` says.
 - **With a password from the installer, `doas` asks for it.** The installer writes
-  `/etc/doas.conf` with `permit :wheel` and one free rule, for `check-password.xsh` without
-  arguments, which the lock runs without a terminal. So the user's own programs can test a
-  password, without a limit on tries, but can't become root without one. A program that
-  shows a false prompt can still learn it.
+  `/etc/doas.conf` with `permit :wheel` and a free rule for `check-password.xsh` without
+  arguments, which the lock runs without a terminal, and others for
+  [USB drives](#usb-drives) and [Wi-Fi](#wi-fi). So the user's own programs can test a
+  password, without a limit on tries, but can't become root without one. A program that shows a false prompt
+  can still learn it.
 - **What runs `doas -n`, or has no terminal, gets no root there:** it ends with status 1
   and `doas: Authentication failed` or `tty required`. `doas` doesn't remember an answer.
 - **The live image and an unattended install keep `permit nopass :wheel`,** so
@@ -291,10 +296,14 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   ```
   permit :wheel
   permit nopass :wheel as root cmd /usr/lib/laputa/check-password.xsh args
+  permit nopass :wheel as root cmd /usr/lib/laputa/drives-root.xsh args
+  permit nopass :wheel as root cmd /usr/lib/laputa/wifi-root.xsh args
   ```
 
   The last matching rule wins, so keep them in this order. Without the second one, no
-  password ends the lock.
+  password ends the lock, and without the other two, `drives` and `wifi` don't work. A
+  system whose installer set a password before one of them existed needs its line added by
+  hand.
 - **Ctrl+Alt+Fn does nothing here.** The profile's seatd binds no virtual terminal.
 - **Text copied from a window survives that window,** up to 16 MiB. There is no primary
   selection, because Ghostty doesn't use it on Wayland.
@@ -311,12 +320,13 @@ $XSH_HOST tests/integration/workstation_session.xsh
   one of 2.9 MB. Both arrive byte for byte, also after the window they came from is closed.
 - The picture of the output has the same pixels as the capture QEMU takes of the display,
   and the picture of a window is that part of it.
-- The launcher opens in the middle of the output with the two entries, closes on Escape,
+- The launcher opens in the middle of the output with its entries, closes on Escape,
   after a click on another window and when the session locks, and starts the terminal and
   the browser by typing, and the terminal by a click.
 - The bar's rows stay free of windows. The display shows it change when the sound is muted,
   the link goes down, another workspace is shown and the minute ends. A fullscreen window
-  and the lock hide it. After the bar is killed, the windows have its rows and the session
+  and the lock hide it. A notification takes the title's place and ends, and so does the
+  one of a screenshot. After the bar is killed, the windows have its rows and the session
   goes on.
 - The proof prints how often Tinyland and the bar wake up in two minutes without input, and
   fails if the bar does so more than once in five seconds.
@@ -347,6 +357,86 @@ with `doas passwd laputa`:
 
 ```sh
 $XSH_HOST tests/integration/workstation_doas.xsh -- target/laputa-installer-x86_64-manual/target.img
+```
+
+### USB drives
+
+Nothing is mounted by itself. `drives` does it on request, and so do two launcher entries:
+
+| Command | What it does |
+| --- | --- |
+| `drives` | Lists the USB drives, their volumes and file systems |
+| `drives mount [sdb1]` | Mounts one volume, or all, below `/run/media` |
+| `drives eject [sdb]` | Writes everything out, unmounts and detaches one drive, or all |
+
+- **vfat, exfat, ext4 and xfs work.** Anything else is refused by name, such as NTFS, btrfs
+  or LUKS. On vfat and exfat the files belong to the user who asked. ext4 and xfs keep the
+  owners they have, so files of another user id stay closed.
+- **Programs on a drive don't run:** mounts are `nosuid`, `nodev` and `noexec`.
+- **A drive in use isn't ejected.** `drives eject` names the programs that hold it.
+- **Eject before you pull.** Pulling a drive during a write loses what was not written yet.
+  The writing program gets an error, and the next `drives` command removes the dead mount
+  and says so.
+- **The status bar says it too** when a drive was mounted, ejected or found pulled out. The
+  user's own `drives` sends that, not the root step, and it never shows a label.
+- **A drive the system needs is kept back:** one that isn't on a USB port, one with a
+  partition that is mounted elsewhere, swapped to or held by the device mapper, and one that
+  starts a Laputa system, which has a partition named `LAPUTA_ESP`.
+- **The kernel still reads the partition table of any drive that is plugged in,** also while
+  the session is locked, so its USB, SCSI and partition code meets untrusted input then.
+
+The root step is `drives-root.xsh`, which `doas` runs without arguments. Its input is one
+request with at most a kernel name such as `sdb1`, checked against what the kernel reports
+before and after the device is opened. A label from a drive is only ever shown, cleaned of
+control characters.
+
+The proof plugs emulated drives into the built image, mounts, uses and ejects one of each
+file system, and pulls one of each during a write. It also tries drives with hostile names,
+links planted at the mount point, and the attacks of the third proof above, and boots the
+system from a USB drive, which must keep itself back:
+
+```sh
+$XSH_HOST tests/integration/workstation_drives.xsh
+```
+
+It needs `mkfs.vfat` and `mkfs.ext4` on the host.
+
+### Wi-Fi
+
+| Command | What it does |
+| --- | --- |
+| `wifi` | Lists the networks in range and the saved ones |
+| `wifi join [NAME]` | Joins a network and saves it. Without a name, it asks which one |
+| `wifi forget NAME` | Leaves a network and removes its key |
+
+- **A saved network is joined again by itself,** after a restart and after the access point
+  was away. When several are in range, the one joined last is taken.
+- **WPA2 with a password and open networks work.** WPA3 without WPA2, WPA, WEP and networks
+  with a user name are listed as not supported.
+- **The password is asked for without showing it,** and travels on standard input. What is
+  saved is the key derived from it, in `/etc/wpa_supplicant/wpa_supplicant.conf`, which only
+  root reads. That key is enough to join the network, so treat it as a password. A wrong
+  password is refused, and nothing is saved.
+- **An open network doesn't replace a saved one** that has a password and the same name.
+- **A name is chosen by whoever runs the network.** One with control or invisible characters
+  is shown as bytes and can't be joined.
+- **A cable is preferred:** its default route has metric 100, and the one of Wi-Fi 600.
+- **Nothing waits for Wi-Fi.** Without an adapter, `wpa_supplicant` and the DHCP client of
+  `wlan0` sleep until the kernel reports one. The kernel has no driver or firmware of a real
+  adapter yet: those come with roadmap stage W10.
+
+The launcher entry is "Join Wi-Fi". The root step is `wifi-root.xsh`, which `doas` runs
+without arguments. Its input is one request: look, join or forget, the name in hex and the
+password.
+
+The proof boots the built image with a kernel that has two simulated radios and that no
+profile installs. The access point is the same `wpa_supplicant` source with its access point
+mode, in a network namespace of its own. The user joins with a wrong and the right password,
+the access point goes away and comes back, and the machine restarts. An open network with the
+name of a saved one, hostile names, and the attacks of the third proof above get nowhere:
+
+```sh
+make wifi-workstation
 ```
 
 ### Measure presentation

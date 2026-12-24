@@ -2,8 +2,8 @@
 # No IPv6, no D-Bus, no EAP, no WPS, no P2P, no AP mode.
 # The nl80211 driver links libnl3 (libnl-3 and libnl-genl-3).
 #
-# This file is the build's source of truth: the recipe's object list and
-# defines are what upstream's wpa_supplicant/Makefile derives from it. Keep
+# This file is the build's source of truth: the sources and defines in
+# objects.xsh are what upstream's wpa_supplicant/Makefile derives from it. Keep
 # them in step when it changes.
 
 CONFIG_TLS=internal
@@ -14,6 +14,7 @@ CONFIG_DRIVER_NL80211=y
 CONFIG_LIBNL32=y
 
 CONFIG_CTRL_IFACE=y
+CONFIG_MATCH_IFACE=y
 CONFIG_WPA_CLI_EDIT=y
 CONFIG_BACKEND=file
 

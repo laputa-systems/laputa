@@ -13,6 +13,7 @@ const BAR = "tinyland-bar"
 # The rows that the bar has at the top of the output.
 const BAR_HEIGHT = 28
 const BAR_COMMAND = ["/usr/bin/tinyland-bar", "--font", "/usr/share/fonts/TTF/DejaVuSans.ttf", "--volume", "/dev/snd/controlC0"]
+const NOTIFY = "/usr/bin/notify"
 const IDLE_SECONDS = 120
 const ENTRIES = p"/usr/share/applications"
 # The launcher's rows are 34 pixels high and start 48 below its top edge.
@@ -338,8 +339,10 @@ proc screenshots(here: Desk) -> Result[Bool, Error] {
   wait_early_minute()
   capture("picture")
   let whole = take_picture(here, [KEY_SYSRQ])?
+  let saved = f"Saved {whole.name}"
+  let said = desk.wait_notification(here.session.socket, saved)?
+  var ok = report("screenshot-notified", said == saved, said)
   let part = take_picture(here, [KEY_LEFTSHIFT, KEY_SYSRQ])?
-  var ok = true
   for picture in [whole, part] {
     let about = picture.metadata()?
     ok = report("screenshot-owner", about.uid == account.uid and about.mode.bit_and(0o777) == 0o600, f"{picture} uid={about.uid} bytes={about.size}") and ok
@@ -423,7 +426,7 @@ proc launcher(here: Desk) -> Result[Bool, Error] {
   let socket = here.session.socket
   let before = [window.id for window in desk.desktop(socket)?.windows]
   let names = [entry.name for entry in fs.children(ENTRIES)? |> sort-by .name]
-  var ok = report("launcher-entries", names == ["browser.desktop", "terminal.desktop"], names.join(" "))
+  var ok = report("launcher-entries", names == ["browser.desktop", "eject-drive.desktop", "mount-drive.desktop", "terminal.desktop", "wifi.desktop"], names.join(" "))
 
   let window = open_launcher(here)?
   let output = desk.desktop(socket)?.output
@@ -452,9 +455,9 @@ proc launcher(here: Desk) -> Result[Bool, Error] {
   }
 
   let again = open_launcher(here)?
-  click(here, again.x + 60, again.y + ROWS_TOP + ROW_HEIGHT + ROW_HEIGHT / 2)
+  click(here, again.x + 60, again.y + ROWS_TOP + 4 * ROW_HEIGHT + ROW_HEIGHT / 2)
   let clicked = started(here, before)?
-  ok = report("launcher-click", clicked.len() == 1 and clicked[0].app_id == TERMINAL_APP, f"on the second row: {[window.app_id for window in clicked].join(" ")}") and ok
+  ok = report("launcher-click", clicked.len() == 1 and clicked[0].app_id == TERMINAL_APP, f"on the fifth row: {[window.app_id for window in clicked].join(" ")}") and ok
   time.sleep(2s)
   for window in clicked { close_window(here, window.id) }
   ok
@@ -527,6 +530,20 @@ proc shared_switch() -> Result[Str, Error] {
   if "[on]" in text { "on" } else if "[off]" in text { "off" } else { fail f"Master has no switch: {text}" }
 }
 
+# A program of the session notifies, and a second notification right after it is refused.
+proc notifications(here: Desk) -> Result[Bool, Error] {
+  let socket = here.session.socket
+  let text = "The build is done"
+  desk.act(socket, ["spawn", NOTIFY, text])
+  let said = desk.wait_notification(socket, text)?
+  let refused = env ({TINYLAND_CONTROL: f"{socket}"}) { run.capture --text $NOTIFY "Too soon" }?
+  var ok = report("notify", said == text, said)
+  ok = report("notify-refused", refused.status.shell_code()? == 1 and "less than a second old" in refused.stderr and desk.notification(socket)? == text, refused.stderr.trim()) and ok
+  capture("bar-notified")
+  let after = desk.wait_notification(socket, "")?
+  report("notify-ends", after == "", after) and ok
+}
+
 proc status_bar(here: Desk) -> Result[Bool, Error] {
   let socket = here.session.socket
   let now = desk.desktop(socket)?
@@ -536,6 +553,7 @@ proc status_bar(here: Desk) -> Result[Bool, Error] {
 
   go_online()?
   capture("bar")
+  ok = notifications(here)? and ok
   let sound = shared_switch()?
   input.chord(here.keyboard, [KEY_MUTE])
   capture("bar-muted")
@@ -775,20 +793,37 @@ proc read() {
   while true { time.sleep(60s) }
 }
 
+# The two services of a Wi-Fi adapter. Both wait for one without being restarted.
+proc wifi_services() -> Result[List[Int], Error] {
+  [entry.pid for entry in process.list()? if entry.command == "wpa_supplicant" or "/usr/lib/laputa/when-link.xsh" in (fp"/proc/{entry.pid}/cmdline".read_bytes() ?? b"").decode_lossy().split("\0")] |> sort
+}
+
+# This machine has no Wi-Fi adapter.
+proc without_wifi(before: List[Int]) -> Result[Bool, Error] {
+  let output = p"/run/session-wifi.txt"
+  let status = process.run(process.command_argv(p"/usr/bin/su", ["su", "-p", "laputa", "-s", "/usr/bin/xsh", "/usr/bin/wifi"], env: {HOME: "/home/laputa", PATH: "/usr/bin:/bin"}, stdout: output, stderr: output))?
+  let said = output.read_text()?.trim().replace("\n", with: " | ")
+  let ok = report("wifi-no-adapter", status.shell_code()? == 1 and "this machine has no Wi-Fi adapter" in said, said)
+  let now = wifi_services()?
+  report("wifi-services-wait", now.len() == 2 and now == before, f"{before.len()} processes at the start and {now.len()} at the end, the same ones: {now == before}") and ok
+}
+
 proc supervise() -> Result[Bool, Error] {
   let session = desk.session()?
   desk.wait_file(session.socket, "the desktop did not start", 90)
   let started = desk.compositor()?
   let _ = desk.wait_windows(session.socket, 1, "the session did not start with one terminal", 60)?
   let here = {session, keyboard: input.open_device("QEMU Virtio Keyboard")?, tablet: input.open_device("QEMU Virtio Tablet")?}
+  let waiting = wifi_services()?
   let clipboard_ok = clipboard(here)?
   let screenshots_ok = screenshots(here)?
   let launcher_ok = launcher(here)?
   let bar_ok = status_bar(here)?
   let lock_ok = lock(here)?
+  let wifi_ok = without_wifi(waiting)?
   guard desk.compositor()? == started else { fail "the compositor was restarted" }
   let restarts_ok = restarts(here)?
-  clipboard_ok and screenshots_ok and launcher_ok and bar_ok and lock_ok and restarts_ok
+  clipboard_ok and screenshots_ok and launcher_ok and bar_ok and lock_ok and wifi_ok and restarts_ok
 }
 
 # What the first start of an installed system shows. Its password came from the installer, which was told PASSWORD.

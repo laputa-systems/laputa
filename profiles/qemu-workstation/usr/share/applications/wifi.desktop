@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Join Wi-Fi
+Exec=/usr/bin/wifi --wait join
+Terminal=true

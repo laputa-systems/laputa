@@ -1,40 +1,39 @@
 # Asterinas and Firecracker
 
-The checked-in kernel pin is `cd753fd09`, with XSH `bdeeeab1f`, recorded with
-the other inputs in `infra/asterinas/inputs.lock`; both are published
-(`.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- published-inputs --backend asterinas`). It is a commit of the
-fork's `main` from 2026-12-23, based on upstream Asterinas `7cdfd3df8`
-(2026-12-05). It is built in upstream's dev image `0.19.0-20261119` with the
-`nightly-2026-11-09` components in `infra/asterinas/rust-toolchain.lock`, the
-nightly the fork shares with the fleet.
+The kernel pin is `ASTERINAS_COMMIT` in `infra/asterinas/inputs.lock`, and the
+`asterinas` gitlink must match it. The pin of 2026-12-24 is `37b7b61cc`, the
+fork's `main` with upstream through `e28896bbd`. It fixes a hang on any rename
+inside an overlay. At this pin `make asterinas-fetch`, `make asterinas-build` and
+`make asterinas-test` pass, and so does the kernel's `fs/overlayfs/rename`
+regression in the Laputa guest (`run-witness.xsh`). The kernel ELF SHA-256 is
+`3f70a29ae03c3724b2bbd5f2ab6fb5b96b779c2bef1ca35048146708fe027f7d`.
 
-Its kernel ELF SHA-256 is
-`3c4e9843beabc3a2c70207b8ce8c1fce118edc66b88e60f4742eb05626d824a6`. On
-2026-12-24 both backends passed every cohort with three recovery rounds:
-`.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- all --backend both`,
-after `ASTERINAS_EXTRA_PACKAGES="ntpd-rs oxish oxish-client" make asterinas-build`.
-The Linux reference was the store's `linux` 7.2.9-1 artifact. The `resources`
-cohort and the native corpus were not run at this pin.
+**Every move of this pin reruns the recovery rounds and the full native XSH
+corpus**, compared per test ID with the last run. Neither has run at `37b7b61cc`
+yet:
 
-This pin loses two kernel fixes that the previous pin, `2c23992d3`, carried and
-the fork's `main` does not. No cohort covers either. Each was reproduced with a
-C program that passes on Linux and on `2c23992d3` and fails on `cd753fd09`:
+| Check | Command | Last run |
+| --- | --- | --- |
+| Recovery rounds, with all cohorts | `LAPUTA_RECOVERY_REPEATS=10 .out/host/x86_64/xsh infra/asterinas/qualify.xsh -- all --backend asterinas`, after `ASTERINAS_EXTRA_PACKAGES=ntpd-rs .out/host/x86_64/xsh infra/asterinas/viability.xsh -- build` | 2026-11-21 at `21c9e9fb4`: all passed, 10 rounds |
+| Native corpus | [Full native qualification fixture](#full-native-qualification-fixture) | 2026-11-16 at `d27b665aa`: 15,670 passed, 5 failed under load and passed alone, 300 skipped |
 
-- `open(O_CREAT)` without `O_EXCL` returns `EEXIST` when another process creates
-  the file first: 1323 of 80000 opens with four processes racing on one name,
-  against none on the other two kernels. This is the failure that broke
-  concurrent DHCP DNS writers. Fixed by `2c23992d3`.
-- `/proc/PID/exe` of a running script names the script instead of its
-  interpreter. Fixed by `a3fa9d456`.
+The kernel builds in upstream's dev image, but not with the Rust that image
+ships. The fork stays on the fleet's nightly, which no upstream image contains.
+`make asterinas-fetch` downloads the archives in
+`infra/asterinas/rust-toolchain.sums`, checks each SHA-256 and unpacks them under
+`.cache/asterinas/toolchains/`; the offline build mounts that directory into the
+image. The fetch, the build and `published-inputs` refuse a kernel whose
+`rust-toolchain.toml` names a nightly the file does not pin. For a new nightly,
+take the `xz_url` and `xz_hash` of the same five components from
+`https://static.rust-lang.org/dist/DATE/channel-rust-nightly.toml`. The current
+hashes come from the manifest whose SHA-256 Forge pins in its `sources.lock.json`.
 
-Both belong in the fork's `main`, with a regression test for the open race; the
-pin should then move to a commit that contains them.
-
-An earlier pin, `21c9e9fb4`, with XSH `748dc69e5`, was the fork's 186
+An earlier pin was `21c9e9fb4`, with XSH `748dc69e5`; both are published
+(`.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- published-inputs --backend asterinas`). It is the fork's 186
 commits rebased onto upstream Asterinas `12374d133` (2026-11-21), built in
-upstream's dev image `0.19.0-20261012`. That image shipped only
-`nightly-2026-07-21`, so the fork reverted upstream's two toolchain bumps
-(`12599001c`, `7c3c8a9ad`). The rebase
+upstream's dev image `0.19.0-20261012`. That image ships only
+`nightly-2026-07-21`, so the fork reverts upstream's two toolchain bumps
+(`12599001c`, `7c3c8a9ad`) until a matching image is published. The rebase
 ports the fork onto upstream's new APIs: `errno!` and `Error::new`, the
 thread-local, timer and path interfaces, the netlink framework
 (`SegmentBody`, `AttrValidation`, `SendOptions`) and `append_uevent_vars` for
@@ -46,7 +45,7 @@ it, LAP-86). The fork also clears its clippy backlog and replaces upstream's
 CI with `ci.yml` (unit tests, the PVH kernel and a Firecracker boot) and
 `lint.yml` (`make lint`).
 
-Its kernel ELF SHA-256 was
+The kernel ELF SHA-256 is
 `2fee2ecbcd444f34d6a1c4486abd4d03ce05c5c5869e3edd0081cd11644175af`. On
 2026-11-21 the Asterinas backend passed every cohort, including all ten
 recovery rounds and the clock and `rtnl_ack` witnesses:
@@ -64,7 +63,7 @@ the primary checkout, with ELF SHA-256
 two builds of this pin are not bit-identical. The native corpus was not rerun
 at this pin. No cohort assertion, deadline or poweroff requirement changed.
 
-The pin before it, `d27b665aa`, with XSH `748dc69e5`, added four lanes to
+The previous pin `d27b665aa`, with XSH `748dc69e5`, added four lanes to
 `c505c5dc6`:
 - TCP telemetry for inet_diag (LAP-60): `struct tcp_info` at Linux's size,
   `INET_DIAG_CONG`, the cgroup attribute and the armed timer. smoltcp 0.11.0
@@ -275,9 +274,8 @@ closed there. PM therefore refuses a composition requesting a generated manual
 index, which requires Landlock ABI 6. Roots without selected mandoc or manual
 pages do not request that operation. See [the manual-index boundary](PM.md#root-composition).
 
-The Asterinas backend uses the exact kernel, dev image, Firecracker, and XSH
-versions recorded in `infra/asterinas/inputs.lock`, and the Rust components in
-`infra/asterinas/rust-toolchain.lock`. Start on an x86-64 Linux
+The Asterinas backend uses the exact kernel, toolchain, Firecracker, and XSH
+versions recorded in `infra/asterinas/inputs.lock`. Start on an x86-64 Linux
 host with usable `/dev/kvm`; `infra/asterinas/preflight.xsh` lists the required
 host tools:
 
@@ -295,19 +293,6 @@ checkout` (the `checkout_kernel` helper in `infra/asterinas/setup_inputs.xsh`), 
 lock files' contents only, so a checkout elsewhere reuses a fetched cache. `asterinas-build` builds or reuses the Asterinas PVH kernel and
 the Laputa generation, then publishes a content-addressed bundle. Changes in
 the sibling XSH working tree do not affect this pinned build.
-
-The kernel names its nightly in its own `rust-toolchain.toml`, which can be
-newer than the one upstream's dev image ships. `rust-toolchain.lock` lists the
-official component archives for that nightly with their SHA-256 values, taken
-from the dated channel manifest whose URL and hash its header records.
-`asterinas-fetch` downloads them over HTTPS and checks each hash. It then
-assembles one toolchain under
-`.cache/asterinas/rust-toolchain/<channel>/<lock digest>/`. Every kernel build
-container mounts that directory read-only as the rustup toolchain, with rustup's
-automatic installs off, so the build stays `--network none`. `asterinas-build`
-rechecks the archives and never downloads: a missing or altered archive stops it
-by name. A kernel pin whose `rust-toolchain.toml` names another nightly is
-refused until `rust-toolchain.lock` moves with it.
 
 The Asterinas Cargo configuration uses the mycrates archive and native
 registry. Its cached dependency set is bound to that configuration as well as

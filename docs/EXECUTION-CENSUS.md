@@ -20,6 +20,11 @@ The run writes two files to `target/laputa/qemu-workstation/census/`:
   PSS; installed programs, scripts and libraries with owner and size.
 - `summary.txt`: the same as text, without the file list.
 
+The run prints when the guest reached each stage, in milliseconds after
+power-on. At a load of about 10 on a 32-thread host, the kernel started the first
+program after 18 seconds and the census ended after 159. If the first stage
+takes much longer, repeat the census on a less busy host.
+
 With `PREVIOUS`, the run also prints what changed since that report. Copy a
 report elsewhere before the next run, which replaces it.
 
@@ -49,11 +54,13 @@ is only printed, because a scenario can miss it.
 ## Scenarios
 
 Cold boot to the desktop, 30 seconds idle, locking, 30 seconds locked,
-unlocking, a second terminal with two commands, and the volume keys. Memory and
-processes are counted at the end of the idle and locked periods.
+unlocking, a second terminal with two commands, the volume keys, opening and
+closing the browser, and a virtual USB sound card plugged in and pulled out.
+Memory and processes are counted at the end of the idle and locked periods and
+while the browser shows an empty page.
 
-The browser, USB devices, usr's setup, a system upgrade, an agent's worktree and
-a self-hosted XSH build are not covered.
+usr's setup, a system upgrade, an agent's worktree and a self-hosted XSH build
+are not covered.
 
 ## How it records
 

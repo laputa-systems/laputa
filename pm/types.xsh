@@ -481,7 +481,8 @@ export type BuildResult = {format: Str, plan_sha256: Str, artifacts: List[Artifa
 export type GenerationArtifact = {package_name: Str, package_id: Str, artifact_key: Str}
 
 ## Explicit profile-owned overlay metadata bound into a generation identity.
-export type GenerationProfile = {name: Str, overlay_sha256: Str, replacements: List[Str]}
+## `state_format` names the shared state the generation expects, or is null when it declares none.
+export type GenerationProfile = {name: Str, overlay_sha256: Str, replacements: List[Str], state_format: Str?}
 
 ## The deterministic runtime-only projection of one verified BuildPlan.
 export type GenerationPlan = {
