@@ -998,19 +998,6 @@ must match. The other modes are negative controls that must fail on their own ch
 backends: `root-allowed` starts the server with `--allow-root-login`, `groups-dropped` gives it a
 group file without `tty`, and `window-frozen` never resizes the terminal.
 
-`login` fails on the pinned kernel `2c23992d3` at `pty-window-change`, after the ten checks before it pass,
-so `all` fails with it on Asterinas. It needs two kernel fixes, both in the fork by
-`20f901216`, and passes on the pinned kernel with only those two applied:
-
-- `TIOCSWINSZ` stores the new size without sending `SIGWINCH` to the foreground process group, so
-  `ssh` never reports a resize. Fixed by `7fcd207a1`.
-- A process whose last thread to exit is not its leader deadlocks while its children are
-  reparented, and later exits and waits block behind it. With only the first fix, the guest sometimes
-  hangs after `SSH_DONE` and the case times out. Fixed by `20f901216`.
-
-Until the pin includes both, `window-frozen` on Asterinas does not tell a terminal that was never
-resized from the first defect.
-
 Run the ext2 storage cohort with
 `.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- storage --backend both [--case dirty|full|unclean|corrupt]`.
 It creates disposable 4096-byte-block ext2 images and runs the

@@ -91,8 +91,7 @@ x86_64/KVM at Laputa `98e9f542` with the XSH seed built from `befe5ced1`, each p
 `diagnostics_reboot.py`, `backup_schedule.py`, `timers_guest.py` and
 `installer-qemu-test.xsh`. Per-drill results are in [QEMU](QEMU.md#oxish-and-nfcrt-guest-qualification).
 On Asterinas, the `ssh-login` cohort covers login, privilege drop and terminal sessions, but not
-these drills. On the pinned kernel it stops at the terminal window change; see
-[Asterinas](ASTERINAS.md) for the two kernel defects and their fixes.
+these drills. It passes on the pinned kernel and on Linux; see [Asterinas](ASTERINAS.md).
 The `.py` drills named in this record are now the `.xsh` files of the same name under `tests/integration`.
 
 The first runs found three Laputa defects, fixed with regression tests where code was
