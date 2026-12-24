@@ -1,4 +1,6 @@
 ##! Check that the pinned Asterinas and XSH commits are published and match the lock and the gitlink. Usage: xsh infra/asterinas/published-inputs.xsh
+use ktest
+use rust_toolchain
 use seed.xsh_seed
 use setup_inputs
 
@@ -90,6 +92,13 @@ proc main() [fs, process, env, io, error] {
   ])
   if kernel_image_version != dev_version {
     refuse(f"the published kernel expects dev image {kernel_image_version}, the lock selects {dev_version}")
+  }
+  let toolchain_file = setup_inputs.capture_text([
+    "git", "--git-dir", f"{work}/asterinas.git", "show", f"{asterinas_commit}:rust-toolchain.toml",
+  ])
+  let sums = setup_inputs.read_or_empty(fp"{repo_root}/infra/asterinas/rust-toolchain.sums")?
+  if let Err(problem) = rust_toolchain.pinned_archives(sums, ktest.toolchain(toolchain_file) ?? "") {
+    refuse(problem.message)
   }
   let has_dockerfile = run_status([
     "git", "--git-dir", f"{work}/xsh.git", "cat-file", "-e", f"{xsh_commit}:Dockerfile.test",

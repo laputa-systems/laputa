@@ -460,15 +460,22 @@ exec "$ASTERINAS_TEST_REAL_GIT" "$@"
   assert "asterinas is not a gitlink of this repository" in rejected.err
 }
 
+proc write_rust_sums(root: Path, date: Str) {
+  let sha256 = hash.sha256(b"rustc").hex()
+  fp"{root}/{INFRA}/rust-toolchain.sums".write(f"{sha256}  https://static.rust-lang.org/dist/{date}/rustc-nightly.tar.xz\n")
+}
+
 proc published_fixture(ctx: TestContext, root: Path) -> Result[Published, Error] {
-  copy_files(root, ["published-inputs.xsh", "setup_inputs.xsh", "cancellable.xsh"])
+  copy_files(root, ["published-inputs.xsh", "setup_inputs.xsh", "cancellable.xsh", "ktest.xsh", "rust_toolchain.xsh"])
+  write_rust_sums(root, "2026-09-01")
   copy_seed(root)
   let kernel = root / "origin-kernel"
   let xsh = root / "origin-xsh"
   init_repo(kernel)
   init_repo(xsh)
   fp"{kernel}/DOCKER_IMAGE_VERSION".write("1.2.3\n")
-  let _ = git(kernel, ["add", "DOCKER_IMAGE_VERSION"])?
+  fp"{kernel}/rust-toolchain.toml".write("[toolchain]\nchannel = \"nightly-2026-09-01\"\n")
+  let _ = git(kernel, ["add", "DOCKER_IMAGE_VERSION", "rust-toolchain.toml"])?
   let _ = git(kernel, ["commit", "-qm", "kernel"])?
   fp"{xsh}/Dockerfile.test".write("FROM scratch\n")
   let _ = git(xsh, ["add", "Dockerfile.test"])?
@@ -541,6 +548,13 @@ test test_published_inputs_accepts_matching_pins_and_rejects_unpublished_or_mism
   let wrong_version = run_script(ctx, fixture_root, script, [], {})?
   assert wrong_version.code == 1
   assert "the published kernel expects dev image 1.2.3, the lock selects 1.2.4" in wrong_version.err
+
+  write_published_lock(fixture_root, published.kernel, published.kernel_commit, published.xsh, published.xsh_commit)
+  write_rust_sums(fixture_root, "2026-09-02")
+  let wrong_rust = run_script(ctx, fixture_root, script, [], {})?
+  assert wrong_rust.code == 1
+  assert "the kernel names Rust nightly-2026-09-01, but infra/asterinas/rust-toolchain.sums pins" in wrong_rust.err, wrong_rust.err
+  write_rust_sums(fixture_root, "2026-09-01")
 
   write_published_lock(fixture_root, published.kernel, published.kernel_commit, published.xsh, published.xsh_commit)
   write_published_lock(fixture_root, published.kernel, published.kernel_commit, published.xsh, "abc")
