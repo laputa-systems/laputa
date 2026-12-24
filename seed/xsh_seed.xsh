@@ -9,7 +9,7 @@ export type SeedEnvVar = {name: Str, value: Str}
 ## Errors raised when the seed inputs, build, or outputs violate their contract.
 export error SeedError = Usage : Usage | Missing : NotFound | Failed : ProcessFailure
 
-const xsh_seed_manifest_format = "laputa-xsh-seed-1"
+const xsh_seed_manifest_format = "laputa-xsh-seed-2"
 const xsh_seed_features = "xsh/net xsh/ssh xsh/tools"
 const xsh_seed_test_tool_features = "xsht/native-tests"
 const xsh_seed_asterinas_shell_feature = "xshi/laputa-asterinas"
@@ -535,6 +535,7 @@ export proc xsh_seed_publish(laputa_root: Path, xsh_root: Path, value: SeedArch,
     features: f"{xsh_seed_features_for(asterinas_shell)} {xsh_seed_test_tool_features}",
     xsh_commit: xsh_seed_git_text(xsh_root, ["rev-parse", "HEAD"])?,
     xsh_dirty: dirty,
+    xsh_locked: locked_xsh_commit(laputa_root)?,
     core_sources_sha256: core_digest,
     files,
   }
@@ -558,6 +559,12 @@ export proc xsh_seed_require(laputa_root: Path, arch: Str) [fs, error] -> Result
   let format: Str = value.get("format")?.require()?
   if format != xsh_seed_manifest_format {
     return Err(SeedError.Failed(f"{manifest} has format {format}; run `make seed`"))
+  }
+
+  let built_for: Str = value.get("xsh_locked")?.require()?
+  let locked = locked_xsh_commit(laputa_root)?
+  if built_for != locked {
+    return Err(SeedError.Failed(f"the {arch} XSH seed was built for locked XSH commit {built_for}, and the lock now names {locked}; run `make seed`"))
   }
 
   let files = value.get("files")?.require(Record)?
