@@ -419,15 +419,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-163 · P3 · The Workstation scans its devices twice at boot
-
-- **Area:** Workstation · boot
-- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.boot` (`mdev -s`); `profiles/qemu-workstation/usr/lib/laputa/coldplug.xsh`
-- **Problem:** `rc.boot` waits for `mdev -s`, which took 0.49 to 0.79 seconds in three census boots on a busy host with tracing on. `mdevd-coldplug` then announces the same devices to `mdevd`, which has the last word on their owner and mode.
-- **Recommendation:** Skip `mdev -s` where `mdevd` runs. First check what the boot hooks between the two need from `mdev.conf`, such as the `disk/` names and the mode of `/dev/ptmx`, and measure an untraced boot before and after.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-165 · P3 · xsh-infra can't administer a Workstation installed with a password
 
 - **Area:** Workstation · privilege

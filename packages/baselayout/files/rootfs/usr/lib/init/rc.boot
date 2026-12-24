@@ -57,7 +57,8 @@ for hook in g"/usr/lib/init/rc.early.d/*.boot" {
   }
 }
 
-if p"/usr/bin/mdev".exists() {
+# mdevd announces the same devices to itself when the boot services start. Until then every name and mode is the kernel's.
+if p"/usr/bin/mdev".exists() and ! p"/usr/lib/xinit/services/mdevd.xsh".exists() {
   run /usr/bin/mdev -s
 }
 
