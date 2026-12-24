@@ -26,7 +26,7 @@ const TRACE = """# tracer: nop
 """
 
 pure resident(pid: Int, parent: Int, program: Str) -> census.Resident {
-  {pid, parent, uid: 0, program, argv: program, threads: 2, pss_kib: 100, rss_kib: 200}
+  {pid, parent, uid: 0, program, argv: program, threads: 2, pss_kib: 100, private_kib: 60, rss_kib: 200}
 }
 
 pure observed(trace: Str, lost = 0) -> census.Observed {

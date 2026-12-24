@@ -305,7 +305,7 @@ supplies the binary.
 | W4 Touchpad | Two-finger scroll, tap, multi-finger click, palm and typing rejection, pinch, and swipes that follow the fingers | Recorded and synthetic touch traces give the expected events, compared with libinput |
 | W5 Audio | Several applications at once, capture, volume keys, saved levels, hotplug | [`audio_guest.xsh`](AUDIO.md#proof): two players are mixed in the WAV that QEMU records; a USB audio device is added and removed |
 | W6 Session | Autologin, lock, clipboard, launcher, status bar, screenshots, notifications, USB drives mounted and ejected safely | Each works in a guest, including pulling a virtual USB drive during a write. [`workstation_session.xsh`](TINYLAND.md#start-copy-capture-and-lock) covers clipboard, screenshots, launcher, status bar, notifications and lock, and [`workstation_drives.xsh`](TINYLAND.md#usb-drives) USB drives. Complete on x86_64 in guests; no physical drive or display was used |
-| W7 Network | Wi-Fi with reconnection, wired and wireless changeover, Tailscale | Simulated radios (`mac80211_hwsim`) join, lose and rejoin an access point; boot never waits for the network. [`make wifi-workstation`](TINYLAND.md#wi-fi) covers Wi-Fi on x86_64; changeover and Tailscale are open |
+| W7 Network | Wi-Fi with reconnection, wired and wireless changeover, Tailscale | Simulated radios (`mac80211_hwsim`) join, lose and rejoin an access point; boot never waits for the network. [`make wifi-workstation`](TINYLAND.md#wi-fi) covers all of it on x86_64, with [one lookup question left](#changeover-and-boot); Tailscale is open |
 | W8 usr | `usr` provisions Laputa as it does Alpine | [`usr_guest.xsh`](TINYLAND.md#set-up-usr-on-an-installed-system): a fresh install runs usr's setup as uid 1000 and passes its own checks, and a second run changes nothing |
 | W9 Boot | LAP-139 and LAP-141: measure the critical path, then shorten it | Before and after timings on a quiet host |
 | W10 Hardware readiness | Suspend, battery, lid and backlight handling, full-disk encryption, a USB stick that boots, firmware for the reference laptop | S3 suspend and simulated power devices in QEMU; the installer boots from an emulated USB stick |
@@ -332,6 +332,17 @@ What only the laptop can show stays open: touchpad feel, the real GPU, Wi-Fi
 firmware, battery life, suspend, and heat. After that comes daily use, for 30
 days in a row.
 
+### Changeover and boot
+
+`make wifi-workstation` proves both: new connections move to Wi-Fi when the cable is pulled and
+back when it returns, and the desktop starts as soon without an adapter, a DHCP server or the access
+point as with a cable. One thing is open:
+
+- **Name lookups.** `dhcpc` keeps the resolver of a pulled cable in `/etc/resolv.conf`, before the
+  one of Wi-Fi. musl asks all of them at once, but a program that asks them in order, as
+  Chromium may, waits for the dead one first. The fix would be in `dhcpc`: withdraw the
+  contribution when the carrier is lost.
+
 ### Execution closure
 
 Run only what the Workstation needs, and remove the rest on evidence.
@@ -344,6 +355,10 @@ Measured 2026-12-23 on a settled idle desktop with one terminal: 13 processes,
 25 threads and about 140 MiB PSS, without the kernel. Ghostty holds 61 MiB of it.
 With the browser open on an empty page: 25 processes, 119 threads and about 445 MiB,
 of which Chromium's ten processes hold 315 MiB.
+
+Wi-Fi, measured 2026-12-24 on a machine without an adapter: two more idle processes and
+3.7 MiB more private memory (119.0 to 122.7 MiB; PSS 141.4 to 146.1 MiB). `when-link.xsh` holds
+2.8 MiB of it and `wpa_supplicant` 0.8 MiB. The wired DHCP client holds 16.3 MiB.
 
 Next: cover usr's setup and a system upgrade.
 Rows marked `removal-candidate` are the queue. Each removal needs the owner's
