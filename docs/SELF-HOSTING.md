@@ -80,8 +80,15 @@ xsh tests/integration/installed_successor.xsh -- --profile qemu-workstation --us
   --installed target/laputa-installer-x86_64-qemu/laputa-target.img
 ```
 
-No run on the Workstation has finished yet. The one on 2026-12-24 was stopped 26 minutes into the seed build because the host
-had to restart.
+Qualified on the Workstation on 2026-12-24 on Linux x86_64 with KVM: Laputa `ff730bedc0349d07fc77239b0904ba0005f581cc`, XSH
+`bdeeeab1ff98881f3c215de3288c4fb39c2e911d`, four vCPUs and a 6 GiB guest in a 7 GiB leaf, as uid 1000. The host was shared with
+other lanes.
+
+- All seven boots passed in one run of 82 minutes, 52 of them the seed build. The guest had at least 1,036 MiB available.
+- The desktop ran after every activation, the rollback and the fallback.
+- The declared inputs were 1,144 MB. Building B took 175 seconds and building C took 152.
+- The four rebuilt packages and the bundle were identical, as on the Developer disk.
+- C failed at `getent does not find user 1000`, and the next boot fell back to A.
 
 | Boot | Runs | What it does |
 | --- | --- | --- |
