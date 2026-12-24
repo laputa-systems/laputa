@@ -306,7 +306,7 @@ supplies the binary.
 | W4 Touchpad | Two-finger scroll, tap, multi-finger click, palm and typing rejection, pinch, and swipes that follow the fingers | Recorded and synthetic touch traces give the expected events, compared with libinput |
 | W5 Audio | Several applications at once, capture, volume keys, saved levels, hotplug | [`audio_guest.xsh`](AUDIO.md#proof): two players are mixed in the WAV that QEMU records; a USB audio device is added and removed |
 | W6 Session | Autologin, lock, clipboard, launcher, status bar, screenshots, notifications, USB drives mounted and ejected safely | Each works in a guest, including pulling a virtual USB drive during a write. [`workstation_session.xsh`](TINYLAND.md#start-copy-capture-and-lock) covers clipboard, screenshots, launcher, status bar, notifications and lock, and [`workstation_drives.xsh`](TINYLAND.md#usb-drives) USB drives. Complete on x86_64 in guests; no physical drive or display was used |
-| W7 Network | Wi-Fi with reconnection, wired and wireless changeover, Tailscale | Simulated radios (`mac80211_hwsim`) join, lose and rejoin an access point; boot never waits for the network. [`make wifi-workstation`](TINYLAND.md#wi-fi) covers Wi-Fi on x86_64. Changeover and boot are written, and [their proof has not run yet](#changeover-and-boot); Tailscale is open |
+| W7 Network | Wi-Fi with reconnection, wired and wireless changeover, Tailscale | Simulated radios (`mac80211_hwsim`) join, lose and rejoin an access point; boot never waits for the network. [`make wifi-workstation`](TINYLAND.md#wi-fi) covers all of it on x86_64, with [one lookup question left](#changeover-and-boot); Tailscale is open |
 | W8 usr | `usr` provisions Laputa as it does Alpine | [`usr_guest.xsh`](TINYLAND.md#set-up-usr-on-an-installed-system): a fresh install runs usr's setup as uid 1000 and passes its own checks, and a second run changes nothing |
 | W9 Boot | LAP-139 and LAP-141: measure the critical path, then shorten it | Before and after timings on a quiet host |
 | W10 Hardware readiness | Suspend, battery, lid and backlight handling, full-disk encryption, a USB stick that boots, firmware for the reference laptop | S3 suspend and simulated power devices in QEMU; the installer boots from an emulated USB stick |
@@ -335,24 +335,14 @@ days in a row.
 
 ### Changeover and boot
 
-Branch `feat/workstation-changeover` has the setting that skips the routes of a link without
-a carrier (`40-changeover.conf`), and the checks for it in the Wi-Fi drill. The checks compile,
-but no guest has run them. The drill now also shares its host loop and guest helpers with the USB
-drill, which has to pass again too:
-
-```sh
-make wifi-workstation
-$XSH_HOST tests/integration/workstation_drives.xsh
-```
-
-Look at two things in the first run:
+`make wifi-workstation` proves both: new connections move to Wi-Fi when the cable is pulled and
+back when it returns, and the desktop starts as soon without an adapter, a DHCP server or the access
+point as with a cable. One thing is open:
 
 - **Name lookups.** `dhcpc` keeps the resolver of a pulled cable in `/etc/resolv.conf`, before the
   one of Wi-Fi. musl asks all of them at once, but a program that asks them in order, as
   Chromium may, waits for the dead one first. The fix would be in `dhcpc`: withdraw the
   contribution when the carrier is lost.
-- **A machine without a cable socket.** `dhcp-eth0` has no interface there. The check `quiet`
-  fails if its service is started over and over. The service belongs to `laputa-net`.
 
 ### Execution closure
 
