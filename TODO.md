@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 173
+Next: 177
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -12,6 +12,46 @@ parallel managers or frameworks. [XSH's queue](https://github.com/laputa-systems
 owns shared substrate changes; peer IDs below identify coordination, not authority
 to modify another checkout. Owning topic documents record qualified behavior
 and its remaining limits.
+
+### LAP-173 · P2 · Make service execution identity native and declarative
+
+- **Area:** xinit · Service authoring
+- **Where:** `xinit/xinit.xsh`, `xinit/docs/INIT.md`, `profiles/qemu-tinyland-ghostty/usr/lib/laputa/tinyland-launch.xsh`; XSH-631 owns the shared Command credential boundary.
+- **Problem:** There is no native equivalent of OpenRC command_user. Tinyland invokes su through its launcher; a simple unprivileged longrun should not need a wrapper for identity alone.
+- **Recommendation:** Adopt the qualified XSH Command credential policy, exposing a concise declarative identity in service authoring without a duplicate xinit privilege implementation. Prefer direct typed argv, explicit environment/cwd, and opt-in supplementary-group behavior. Keep root defaults and existing service hooks intact. Replace identity-only wrappers, not launchers with genuine session preparation.
+- **Acceptance:** In a disposable guest, run a representative longrun under a non-root account and verify its identity, groups, environment, restart, readiness, logs and descendant cleanup; unknown accounts fail without starting the service. The scanner retains its identity. Add a documented service example and preserve desktop boot.
+- **Fix with:** architect, os-boundaries
+- **Effort:** M
+
+### LAP-174 · P2 · xinit logging loses records during rotation and has limited inspection
+
+- **Area:** xinit · Logging
+- **Where:** `xinit/xinit.xsh` (log rotation, spawn and show_logs), `xinit/docs/INIT.md#logs`, `tests/integration/log_pressure.xsh`.
+- **Problem:** Combined stdout/stderr goes directly to a file; copy-truncate can lose writes, unlink can strand output, and logs reads only the current file in full. No capture timestamp, stream attribution, or follow mode exists.
+- **Recommendation:** Keep a bounded plain-file per-service log owned by xinit, without a new daemon, database or mandatory syslog. Establish a single writer/rotation boundary that permits rename-and-reopen without losing accepted records; reuse narrow XSH stream/event operations if necessary. Preserve arbitrary output bytes, define timestamp and stream metadata for records, handle partial lines and log pressure explicitly, and bound memory/backpressure so other services remain responsive. Add logs -f, -n N and --since DURATION covering retained rotations; define access permissions and compatibility/migration.
+- **Acceptance:** Sequence-numbered concurrent stdout/stderr writers survive multiple rotations without missing or duplicated accepted records in the normal writable-filesystem case; follow crosses rotation, tail/since agree with retained records, and deletion/reopen, disk-full recovery, partial records and shutdown are covered. Existing log-pressure and lifecycle proofs remain green. Document any unavoidable loss and durability boundaries rather than promising lossless power-failure behavior.
+- **Fix with:** architect, os-boundaries
+- **Effort:** L
+
+### LAP-175 · P3 · Notify readiness still polls every 100 ms
+
+- **Area:** xinit · Boot latency
+- **Where:** `xinit/xinit.xsh` scanner event loop and `xinit/docs/SUPERVISION.md#backoff-without-blocking`; XSH-632 owns the shared event primitive.
+- **Problem:** Notify-fd readiness is checked on a 100 ms cadence even though the scanner already has a signal/child/control/deadline wait boundary.
+- **Recommendation:** Adopt the qualified XSH descriptor-ready event API; wake directly for notify data or closure, remove the periodic poll for notify-only services, retain bounded polling for programmable ready hooks, and preserve the single scanner and monotonic budgets.
+- **Acceptance:** Extend existing lifecycle replays with simultaneous notifications, closure, timeouts, crashes and control requests. Measure notification-to-dependent-start latency and idle wakeups before/after in the same guest, showing no fixed readiness-poll delay or periodic notify-only wakeup; preserve shutdown and dependency semantics.
+- **Fix with:** os-boundaries
+- **Effort:** S
+
+### LAP-176 · P3 · Qualify complete service-tree ownership beyond process groups
+
+- **Area:** xinit · Lifecycle correctness
+- **Where:** `xinit/xinit.xsh` (session/group cleanup and cgroup resource handling), `xinit/docs/INIT.md#scanner-and-control`, `xinit/tests/fixtures/signal_storm.xsh`.
+- **Problem:** Documented session cleanup does not cover descendants that leave their original session. Current CPU cgroup policy is optional; full service-tree ownership is not qualified.
+- **Recommendation:** Evaluate one per-service cgroup v2 ownership model on Linux, reusing existing cgroup support and shared XSH operations. Establish membership before service execution, preserve CPU limits and readiness, and reap descendants on stop, leader crash, scanner replacement and shutdown. Explicitly qualify delegation, unavailable controllers and Asterinas behavior; retain the current group model only where its documented limits are acceptable, with no silent backend fallback.
+- **Acceptance:** Disposable Linux guest fixtures include descendants creating independent sessions and process groups, scanner interruption, repeated restart and foreign services. Require no surviving owned tasks, no disturbance to foreign services, and no leaked service cgroups. Record capability/platform limits and keep existing lifecycle proofs passing. No general sandbox framework or systemd-style scope expansion.
+- **Fix with:** architect, os-boundaries
+- **Effort:** L
 
 ### LAP-91 · P2 · musl regcomp overflows the C stack on long literal patterns
 
