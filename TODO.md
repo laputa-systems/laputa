@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 170
+Next: 171
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -364,6 +364,15 @@ and its remaining limits.
 - **Recommendation:** Add `tzdata` to the profile, let the installer ask for a zone and link `/etc/localtime` to it on the state side, and have the bar read that file. Decide what [timers](docs/TIMERS.md) do with it: their schedules are in UTC today.
 - **Fix with:** none
 - **Effort:** S
+
+### LAP-170 · P3 · The guest XSH drill skips 126 util-linux reference tests
+
+- **Area:** Test images
+- **Where:** the test-oracle disk and its offline lock; the skip counts in the self-hosting guide; XSH `dev/images.lock`
+- **Problem:** XSH's core suite compares its tools with util-linux reference binaries. The guest has none, so 126 tests are skipped there. XSH has accepted a test-only reference root since laputa-systems/xsh#1232, but nothing in Laputa supplies one. The counts were taken at XSH 50bcdcc5.
+- **Recommendation:** Add the final layer of XSH's pinned reference image (`sha256:f83f6813c93c2ff8e234d74993e3671d180c0c2d631a4c2347a818af0d06451a`, 2,431,184 bytes) to the offline lock. Stage `mountpoint`, `namei`, `lsipc`, `lsmem` and `lslocks` on the test-oracle disk, not on `PATH` and not in the Developer image. They are dynamic musl binaries, so the disk must also hold the loader from the locked `musl-1.2.6-r3.apk`. All five ran against that loader outside a guest. Accept when the guest drill reports the named tests as passed. The 120 private-namespace skips are a separate matter.
+- **Fix with:** none
+- **Effort:** M
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
