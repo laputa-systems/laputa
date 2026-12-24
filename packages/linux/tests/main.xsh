@@ -877,6 +877,22 @@ test test_kbuild_plans_pi_relacheck_after_objcopy [fs, process, env, time, error
   }
 }
 
+test test_kbuild_declares_the_files_an_assembly_source_embeds [fs, process, env, time, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "linux-embedded-files")?
+  let cache = test.temp_dir(ctx, name: "linux-embedded-cache")?
+  fp"{root}/usr".mkdir()
+  fp"{root}/.config".write("")
+  fp"{root}/Kbuild".write("obj-y += usr/\n")
+  fp"{root}/usr/Makefile".write("obj-y += initramfs_data.o\n")
+  fp"{root}/usr/initramfs_data.S".write(".incbin \"usr/initramfs_inc_data\"\n")
+  cd (root) {
+    let plan = kbuild.discover_plan(p".", kbuild.load_config(p".config")?, "x86")?
+    let archive_plan = test_builtin_archive_plan(cache, plan, p"/usr/bin/cc", "x86_64-linux-gnu", [], [], [])?
+    let inputs = [task.inputs for task in archive_plan.tasks if p".xsh-kbuild/obj/usr/initramfs_data.o" in task.outputs]
+    assert inputs == [[p"usr/initramfs_data.S", p"usr/initramfs_inc_data"]]
+  }
+}
+
 test test_kbuild_runs_archive_plan_output_from_json [fs, process, env, time, error] { |ctx|
   let root = test.temp_dir(ctx, name: "linux-archive-runner")?
   let first = fp"{root}/first.txt"
@@ -1677,7 +1693,7 @@ test test_kbuild_archive_plan_cache_invalidates_when_source_appears [fs, process
       assert p"foo.o" in first.missing_sources
       let epoch = f"c-build-epoch {make.BUILD_EPOCH}"
       for {current_line, stale_line} in [
-        {current_line: "linux-archive-plan-cache-v5", stale_line: "linux-archive-plan-cache-v4"},
+        {current_line: "linux-archive-plan-cache-v6", stale_line: "linux-archive-plan-cache-v5"},
         {current_line: epoch, stale_line: f"c-build-epoch {make.BUILD_EPOCH - 1}"},
       ] {
         for fingerprint in [p".xsh-kbuild-archive-plan.fingerprint", fp"{cache}/linux-x86.archive-plan.fingerprint"] {

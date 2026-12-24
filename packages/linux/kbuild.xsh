@@ -3620,6 +3620,7 @@ proc pi_relacheck_build_task(cc: Path) -> make.MakeTask {
   let src = p"arch/arm64/kernel/pi/relacheck.c"
   let out = pi_relacheck_path()
 
+  # Clang adds `-z now` by itself only where `/etc/os-release` names a distribution that wants it, and a confined build cannot read that file.
   {
     name: out.display(),
     outputs: [
@@ -3637,6 +3638,7 @@ proc pi_relacheck_build_task(cc: Path) -> make.MakeTask {
       "-O2",
       "-fomit-frame-pointer",
       "-std=gnu11",
+      "-Wl,-z,now",
       "-I",
       "./scripts/include",
       "-o",
@@ -6399,6 +6401,15 @@ proc archive_analysis_process_pool(
   results
 }
 
+# Files that an assembly source embeds. The compiler writes no depfile entry for them.
+pure embedded_files(source: Str) -> List[Path] {
+  match source {
+    "arch/x86/realmode/rmpiggy.S" => [p"arch/x86/realmode/rm/realmode.bin", p"arch/x86/realmode/rm/realmode.relocs"]
+    "usr/initramfs_data.S" => [p"usr/initramfs_inc_data"]
+    else => []
+  }
+}
+
 pure archive_compile_task_from_spec(spec: ArchiveCompileTaskSpec) -> make.MakeTask {
   let source = fp"{spec.source}"
   let output = fp"{spec.output}"
@@ -6408,9 +6419,7 @@ pure archive_compile_task_from_spec(spec: ArchiveCompileTaskSpec) -> make.MakeTa
     outputs: [
       output,
     ],
-    inputs: [
-      source,
-    ],
+    inputs: [source, @embedded_files(spec.source)],
     deps: [],
     argv: [@spec.argv],
     cwd: p".",

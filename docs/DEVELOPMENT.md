@@ -293,9 +293,10 @@ PM has no default remote; these make targets use the loopback mirror.
   The compile-flags cache binds parsed inputs and stored flags with format
   `linux-kbuild-compile-flags-v7`, and
   discovered-plan fingerprints use `linux-kbuild-plan-fingerprint-v14`.
-  Archive-plan cache format `linux-archive-plan-cache-v5` binds the C build module's epoch, the compiler
+  Archive-plan cache format `linux-archive-plan-cache-v6` binds the C build module's epoch, the compiler
   path, prepared flags and source selections, EFI stub helper, and the report
   and summary.
+  A file that an assembly source embeds must be an input in `kbuild.xsh`, because no depfile records it.
   X86 EFI stub plans require `XSH_PM_RECIPE_DIR` to name the staged recipe;
   the copy task binds the helper digest and checks stripped objects for absolute
   relocations before running the stub copy.
