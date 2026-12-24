@@ -3,22 +3,18 @@
 ##!   xsh tests/integration/workstation_drives.xsh -- [--memory 4G] [--minutes 20]
 ##! The image stays as it is. The drill is put on the guest's own copy before its init starts, so the image holds no part of it.
 use system.build
-use system.installed_drill
 use system.profile
 use system.qemu
 use system.types
 use tests.integration.fixtures.usb_images
+use tests.integration.fixtures.workstation_drill
 use vmlib.vm
 
-const REQUEST = "LAPUTA_DRIVES_HOST "
-const CAPTURE = "LAPUTA_PROOF_SCREENSHOT "
-const DONE = "LAPUTA_DRIVES_OK"
-const FAILURES = ["LAPUTA_DRIVES_FAILED", "Kernel panic", "Oops", "BUG:", "blocked for more than", "general protection"]
 const SLOW_BYTES = 8000000
 const DRIVES = ["vfat", "exfat", "ext4", "xfs", "hostile", "spare", "loader"]
 const PULLED = ["pull-vfat", "pull-exfat", "pull-ext4", "pull-xfs"]
 
-type Drill = {root: Path, work: Path, config: vm.QemuConfig, declared: types.SystemProfile, image: build.ProfileOutputs, inputs: Path, minutes: Int}
+type Drill = {work: Path, config: vm.QemuConfig, declared: types.SystemProfile, image: build.ProfileOutputs, inputs: Path, minutes: Int}
 
 # A FAT16 file system of 64 MiB, whose label is at byte 43.
 proc fat_image(output: Path) -> Result[Path, Error] {
@@ -72,7 +68,7 @@ pure step(command: Str, arguments: Record) -> Result[vm.QmpStep, Error] {
   Ok(.QmpExecute(command, json.encode(arguments)?, vm.QmpMutation))
 }
 
-proc plug_steps(name: Str) -> Result[List[vm.QmpStep], Error] {
+pure plug_steps(name: Str) -> Result[List[vm.QmpStep], Error] {
   if name == "hostile" {
     return Ok([
       step("device_add", {driver: "usb-bot", id: "stick", bus: "xhci.0"})?,
@@ -83,56 +79,21 @@ proc plug_steps(name: Str) -> Result[List[vm.QmpStep], Error] {
   Ok([step("device_add", {driver: "usb-storage", id: "stick", bus: "xhci.0", drive: name})?])
 }
 
-proc serve(outputs: build.ProfileOutputs, request: Str) {
-  let words = request.words()
-  let steps = if words[1] == "plug" { plug_steps(words[2])? } else { [step("device_del", {id: "stick"})?] }
-  vm.qmp_run(outputs.qmp_socket, steps, 20000)
+pure steps(request: List[Str]) -> Result[List[vm.QmpStep], Error] {
+  if request[0] == "plug" { plug_steps(request[1]) } else { Ok([step("device_del", {id: "stick"})?]) }
 }
 
 proc boot(drill: Drill, label: Str, from_usb: Bool) -> Result[Int, Error] {
   let directory = fp"{drill.work}/{label}"
   directory.mkdir()
   let outputs = {...build.outputs(directory), disk: drill.image.disk, kernel: drill.image.kernel}
-  outputs.qmp_socket.remove()
   let device = if from_usb { "/dev/vda" } else { "/dev/vdb" }
   let base = qemu.qemu_command_argv(drill.config, drill.declared, outputs, types.Test, extra_disk: .ExtraDisk("inputs", drill.inputs))
-  let words = f"LAPUTA_GENERATION_ID=current LAPUTA_BOOT_SERIAL=1 {if from_usb { "LAPUTA_DRIVES_LIVE " } else { "" }}init=/usr/bin/sh -- -c \"/usr/bin/xsh /usr/lib/xsh/core/mount -t ext4 -o ro {device} /run && /usr/bin/xsh /run/setup.xsh || echo LAPUTA_DRIVES'_'FAILED setup; exec /init\""
+  let words = f"{if from_usb { "LAPUTA_DRIVES_LIVE " } else { "" }}{workstation_drill.setup_words(device)}"
   let root_device = f"{drill.config.target.block_device},drive=root"
-  let argv = [if from_usb and word == root_device { "usb-storage,drive=root,bus=xhci.0" } else { word } for word in qemu.append_kernel_words(base, words)]
+  let argv = [if from_usb and word == root_device { "usb-storage,drive=root,bus=xhci.0" } else { word } for word in base]
   guard ! from_usb or root_device not in argv else { fail "the root disk is not on USB" }
-  let guest = vm.start(drill.config.qemu, [argv[0], "-device", "qemu-xhci,id=xhci", @blockdevs(drill.work)?, @argv[1..]], outputs.console_log, outputs.qemu_log)?
-  defer vm.stop(guest)
-  let started = time.monotonic()?
-  let deadline = started + drill.minutes * 60000000000
-  var served = 0
-  loop {
-    let tick = time.monotonic()? + 300000000
-    let seen = vm.watch(guest, DONE, FAILURES, started, if tick < deadline { tick } else { deadline })
-    let lines = vm.qemu_log_text(outputs.console_log, outputs.qemu_log)?.replace("\r", with: "").lines()
-    let requests = [line for line in lines if line.starts_with(REQUEST) or line.starts_with(CAPTURE)]
-    match seen {
-      Ok(ready) => {
-        for line in lines { print $line when line.starts_with("LAPUTA_DRIVES_CHECK") }
-        return Ok(ready.elapsed_ms)
-      }
-      Err(vm.VmError.Deadline {phase: _}) => {
-        guard tick < deadline else { fail f"the drill took too long; inspect {outputs.console_log}" }
-      }
-      Err(problem) => {
-        for line in lines { print $line when line.starts_with("LAPUTA_DRIVES_") }
-        fail f"{problem.message}; inspect {outputs.console_log}"
-      }
-    }
-    while served < requests.len() {
-      let line = requests[served]
-      if line.starts_with(CAPTURE) {
-        qemu.qmp_screenshot(outputs.qmp_socket, qemu.capture_path(outputs, line[CAPTURE.byte_len()..].trim()), 10000)
-      } else {
-        serve(outputs, line[REQUEST.byte_len()..])
-      }
-      served += 1
-    }
-  }
+  workstation_drill.run_drill(drill.config, [argv[0], "-device", "qemu-xhci,id=xhci", @blockdevs(drill.work)?, @argv[1..]], words, outputs, drill.minutes, steps)?.elapsed_ms
 }
 
 cli main(memory = "4G", minutes = 20) [fs, process, net, env, time, io, error] {
@@ -140,21 +101,11 @@ cli main(memory = "4G", minutes = 20) [fs, process, net, env, time, io, error] {
   let profile_root = fp"{root}/target/laputa/qemu-workstation"
   let work = fp"{profile_root}/drives"
   work.remove()
-  let staging = fp"{work}/inputs"
-  staging.mkdir()
-  let fixtures = fp"{root}/tests/integration/fixtures"
-  for file in [
-    {from: fp"{fixtures}/workstation_drives.xsh", to: "drill.xsh"},
-    {from: fp"{fixtures}/workstation_drill_setup.xsh", to: "setup.xsh"},
-    {from: fp"{fixtures}/workstation_doas.xsh", to: "doas.xsh"},
-    {from: fp"{root}/installer/desktop_account.xsh", to: "desktop_account.xsh"},
-    {from: fp"{root}/installer/phase.xsh", to: "phase.xsh"},
-  ] { file.from.copy(to: fp"{staging}/{file.to}") }
+  work.mkdir()
   write_drives(work)
-  let inputs = installed_drill.inputs_disk(work, staging)?
+  let inputs = workstation_drill.inputs(root, work, fp"{root}/tests/integration/fixtures/workstation_drives.xsh")?
   let declared = profile.load_system_profile("qemu-workstation", fp"{root}/profiles")?
   let drill = Drill(
-    root:,
     work:,
     config: vm.qemu_config(vm.host_target()?)?,
     declared: {...declared, qemu_memory: memory, proof.cmdline_flag: "LAPUTA_WORKSTATION_DRIVES"},

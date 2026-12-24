@@ -420,7 +420,10 @@ It needs `mkfs.vfat` and `mkfs.ext4` on the host.
 - **An open network doesn't replace a saved one** that has a password and the same name.
 - **A name is chosen by whoever runs the network.** One with control or invisible characters
   is shown as bytes and can't be joined.
-- **A cable is preferred:** its default route has metric 100, and the one of Wi-Fi 600.
+- **A cable is preferred:** its default route has metric 100, and the one of Wi-Fi 600. When
+  the cable is pulled, new connections go through Wi-Fi, and through the cable again once it is
+  back. The kernel skips the routes of a link without a carrier for this (`40-changeover.conf`).
+  An open connection stays on the link it began on.
 - **Nothing waits for Wi-Fi.** Without an adapter, `wpa_supplicant` and the DHCP client of
   `wlan0` sleep until the kernel reports one. The kernel has no driver or firmware of a real
   adapter yet: those come with roadmap stage W10.
@@ -430,7 +433,9 @@ without arguments. Its input is one request: look, join or forget, the name in h
 password.
 
 The proof boots the built image with a kernel that has two simulated radios and that no
-profile installs. The access point is the same `wpa_supplicant` source with its access point
+profile installs, and pulls the cable while Wi-Fi is up. It also compares when the desktop is
+there on a machine with a cable, without any adapter, with a cable that nothing answers DHCP
+on, and with a saved network out of range. The access point is the same `wpa_supplicant` source with its access point
 mode, in a network namespace of its own. The user joins with a wrong and the right password,
 the access point goes away and comes back, and the machine restarts. An open network with the
 name of a saved one, hostile names, and the attacks of the third proof above get nowhere:
