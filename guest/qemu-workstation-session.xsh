@@ -426,7 +426,7 @@ proc launcher(here: Desk) -> Result[Bool, Error] {
   let socket = here.session.socket
   let before = [window.id for window in desk.desktop(socket)?.windows]
   let names = [entry.name for entry in fs.children(ENTRIES)? |> sort-by .name]
-  var ok = report("launcher-entries", names == ["browser.desktop", "eject-drive.desktop", "mount-drive.desktop", "terminal.desktop"], names.join(" "))
+  var ok = report("launcher-entries", names == ["browser.desktop", "eject-drive.desktop", "mount-drive.desktop", "terminal.desktop", "wifi.desktop"], names.join(" "))
 
   let window = open_launcher(here)?
   let output = desk.desktop(socket)?.output
@@ -455,9 +455,9 @@ proc launcher(here: Desk) -> Result[Bool, Error] {
   }
 
   let again = open_launcher(here)?
-  click(here, again.x + 60, again.y + ROWS_TOP + 3 * ROW_HEIGHT + ROW_HEIGHT / 2)
+  click(here, again.x + 60, again.y + ROWS_TOP + 4 * ROW_HEIGHT + ROW_HEIGHT / 2)
   let clicked = started(here, before)?
-  ok = report("launcher-click", clicked.len() == 1 and clicked[0].app_id == TERMINAL_APP, f"on the fourth row: {[window.app_id for window in clicked].join(" ")}") and ok
+  ok = report("launcher-click", clicked.len() == 1 and clicked[0].app_id == TERMINAL_APP, f"on the fifth row: {[window.app_id for window in clicked].join(" ")}") and ok
   time.sleep(2s)
   for window in clicked { close_window(here, window.id) }
   ok
@@ -793,20 +793,37 @@ proc read() {
   while true { time.sleep(60s) }
 }
 
+# The two services of a Wi-Fi adapter. Both wait for one without being restarted.
+proc wifi_services() -> Result[List[Int], Error] {
+  [entry.pid for entry in process.list()? if entry.command == "wpa_supplicant" or "/usr/lib/laputa/when-link.xsh" in (fp"/proc/{entry.pid}/cmdline".read_bytes() ?? b"").decode_lossy().split("\0")] |> sort
+}
+
+# This machine has no Wi-Fi adapter.
+proc without_wifi(before: List[Int]) -> Result[Bool, Error] {
+  let output = p"/run/session-wifi.txt"
+  let status = process.run(process.command_argv(p"/usr/bin/su", ["su", "-p", "laputa", "-s", "/usr/bin/xsh", "/usr/bin/wifi"], env: {HOME: "/home/laputa", PATH: "/usr/bin:/bin"}, stdout: output, stderr: output))?
+  let said = output.read_text()?.trim().replace("\n", with: " | ")
+  let ok = report("wifi-no-adapter", status.shell_code()? == 1 and "this machine has no Wi-Fi adapter" in said, said)
+  let now = wifi_services()?
+  report("wifi-services-wait", now.len() == 2 and now == before, f"{before.len()} processes at the start and {now.len()} at the end, the same ones: {now == before}") and ok
+}
+
 proc supervise() -> Result[Bool, Error] {
   let session = desk.session()?
   desk.wait_file(session.socket, "the desktop did not start", 90)
   let started = desk.compositor()?
   let _ = desk.wait_windows(session.socket, 1, "the session did not start with one terminal", 60)?
   let here = {session, keyboard: input.open_device("QEMU Virtio Keyboard")?, tablet: input.open_device("QEMU Virtio Tablet")?}
+  let waiting = wifi_services()?
   let clipboard_ok = clipboard(here)?
   let screenshots_ok = screenshots(here)?
   let launcher_ok = launcher(here)?
   let bar_ok = status_bar(here)?
   let lock_ok = lock(here)?
+  let wifi_ok = without_wifi(waiting)?
   guard desk.compositor()? == started else { fail "the compositor was restarted" }
   let restarts_ok = restarts(here)?
-  clipboard_ok and screenshots_ok and launcher_ok and bar_ok and lock_ok and restarts_ok
+  clipboard_ok and screenshots_ok and launcher_ok and bar_ok and lock_ok and wifi_ok and restarts_ok
 }
 
 # What the first start of an installed system shows. Its password came from the installer, which was told PASSWORD.

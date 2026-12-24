@@ -9,6 +9,9 @@ const build_tools = ["llvm-toolchain", "pkgconf", "cmake", "gluon", "m4", "flex"
 # What the person at the desk types and neither composed profile needs.
 const interactive_tools = ["e", "fastermod", "fz", "gh", "tinyland-launcher", "tmux"]
 
+# Wi-Fi. The services of the interface wlan0 sleep while there is none.
+const wireless = ["wpa_supplicant"]
+
 ## The one system the Workstation campaign builds on. Its package roots are those of the two profiles it composes and the interactive tools.
 export let profile: types.SystemProfile = {
   ...desktop.profile,
@@ -17,6 +20,7 @@ export let profile: types.SystemProfile = {
     @desktop.profile.package_roots,
     @[name for name in developer.profile.package_roots if name not in desktop.profile.package_roots],
     @interactive_tools,
+    @wireless,
   ],
   qemu_smp: developer.profile.qemu_smp,
   forbidden_packages: [

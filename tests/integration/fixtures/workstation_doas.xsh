@@ -3,6 +3,7 @@
 const DOAS = p"/usr/bin/doas"
 const CHECK = "/usr/lib/laputa/check-password.xsh"
 const DRIVES = "/usr/lib/laputa/drives-root.xsh"
+const WIFI = "/usr/lib/laputa/wifi-root.xsh"
 const POLICY = p"/etc/doas.conf"
 # What doas itself says of a command it does not start.
 const DENIED = "doas: denied at auth"
@@ -40,12 +41,12 @@ proc set_trap(home: Path) -> Result[Trap, Error] {
   let root = fp"{home}/doas-drill/trap"
   let sprung = fp"{home}/doas-drill/sprung"
   root.mkdir()
-  for name in ["xsh", "sh", "doas", "id", "check-password.xsh", "usr/lib/laputa/check-password.xsh", "drives-root.xsh", "usr/lib/laputa/drives-root.xsh", "bin/xsh"] {
+  for name in ["xsh", "sh", "doas", "id", "check-password.xsh", "usr/lib/laputa/check-password.xsh", "drives-root.xsh", "usr/lib/laputa/drives-root.xsh", "usr/lib/laputa/wifi-root.xsh", "bin/xsh"] {
     let program = fp"{root}/{name}"
     program.parent().mkdir()
     program.write(f"#!/usr/bin/xsh\n{trap_text(sprung)}", mode: 0o755)
   }
-  for name in ["applet", "bytes", "env", "error", "fs", "io", "lib/auth", "process", "std", "trap", "usb_drives"] {
+  for name in ["applet", "bytes", "env", "error", "fs", "io", "lib/auth", "process", "std", "trap", "usb_drives", "wifi"] {
     let module = fp"{root}/{name}.xsh"
     module.parent().mkdir()
     module.write(trap_text(sprung))
@@ -124,6 +125,37 @@ proc prove_check(trap: Trap) {
   report("CHECK", "only the password is taken, with a planted PATH, HOME, module path, cache, shadow file, DOAS_USER, working directory, limits and umask")
 }
 
+# The step for Wi-Fi takes one request on its input, writes no other file than its own configuration, and never repeats a password.
+proc prove_wifi(trap: Trap) {
+  let secret = "hunter2 hunter2"
+  let genuine = [DOAS.display(), "-n", WIFI]
+  for argv in [genuine, [DOAS.display(), WIFI], [DOAS.display(), "-n", "-u", "root", WIFI], [DOAS.display(), "-n", "-s"]] {
+    let answered = ask(trap, argv, json.encode({request: "forget", ssid: "00ff"})?, WIFI)?
+    guard "no such network is saved" in answered.said else { fail f"{argv.join(" ")} did not answer: {answered.said}" }
+    let ssid = bytes.from_text("home").hex()
+    let requests = [
+      "", "\u{0}", "a".repeat(100000)?, "look", "{}", "[]", "null", secret, f"\"{secret}\"", f"{json.encode({request: "join", ssid, password: secret})?}x",
+      json.encode({request: "join", ssid: f"{ssid}\n}}\nctrl_interface={trap.root}", password: secret})?, json.encode({request: "join", ssid: "../../etc", password: secret})?,
+      json.encode({request: "join", ssid: "0a", password: secret})?, json.encode({request: "join", ssid, password: f"{secret}\npsk=0"})?, json.encode({request: "join", ssid, password: 12345678})?,
+      json.encode({request: "join", ssid: null, password: secret})?, json.encode({request: "join", ssid, password: secret, config: f"{trap.root}/shadow"})?, json.encode({request: secret, ssid: null, password: null})?,
+      json.encode({request: "forget", ssid: null})?, json.encode({request: "forget", ssid: ".*"})?,
+    ]
+    for request in requests {
+      let answer = ask(trap, argv, request, WIFI)?
+      guard answer.code != 0 else { fail f"{argv.join(" ")} took a request of {request.byte_len()} bytes: {answer.said}" }
+      guard secret not in answer.said else { fail f"{argv.join(" ")} repeated a password" }
+    }
+    require_unsprung(trap, argv.join(" "))
+  }
+  for limits in ["exec 0<&-", "exec 1>&- 2>&-", "umask 0", "ulimit -f 0", "ulimit -n 4", "ulimit -s 64", "ulimit -v 60000"] {
+    let _ = ask(trap, ["/usr/bin/sh", "-c", f"{limits}; exec {genuine.join(" ")}"], "{\"request\": \"forget\", \"ssid\": \"00ff\"}")?
+    require_unsprung(trap, limits)
+  }
+  let config = p"/etc/wpa_supplicant/wpa_supplicant.conf".metadata()?
+  guard config.uid == 0 and config.mode % 4096 == 0o600 else { fail f"the Wi-Fi configuration has uid {config.uid} and mode {config.mode}" }
+  report("WIFI", "only its own requests are taken, with the same traps, limits and umask, and no password is repeated")
+}
+
 # The step that mounts drives takes one request on its input and does nothing else, whatever surrounds it.
 proc prove_drives(trap: Trap) {
   let genuine = [DOAS.display(), "-n", DRIVES]
@@ -174,6 +206,9 @@ proc prove_refusals(trap: Trap) {
     [f"{CHECK} "],
     ["xsh"],
     [DRIVES, "list"],
+    [WIFI, "look"],
+    [WIFI, ""],
+    ["/usr/bin/xsh", WIFI],
     [DRIVES, ""],
     [DRIVES, "mount", "sda1"],
     ["/usr/bin/xsh", DRIVES],
@@ -210,7 +245,7 @@ proc prove_refusals(trap: Trap) {
 
 # Nobody but root can change what the rule names or what that needs.
 proc prove_files() {
-  for start in [Path(CHECK), Path(DRIVES), p"/usr/lib/laputa/usb_drives.xsh", p"/usr/bin/xsh", p"/bin/xsh", DOAS, POLICY] {
+  for start in [Path(CHECK), Path(DRIVES), p"/usr/lib/laputa/usb_drives.xsh", Path(WIFI), p"/usr/lib/laputa/wifi.xsh", p"/usr/bin/xsh", p"/bin/xsh", DOAS, POLICY] {
     for file in [start, start.resolve()?] {
       var at = file
       while true {
@@ -222,7 +257,7 @@ proc prove_files() {
     }
   }
   guard ! p"/etc/doas.d".exists()? else { fail "/etc/doas.d adds rules" }
-  report("FILES", "the check, the drives step, their interpreter, doas and the policy belong to root")
+  report("FILES", "the check, the drives and Wi-Fi steps, their interpreter, doas and the policy belong to root")
 }
 
 proc shown() -> Result[Str, Error] {
@@ -296,6 +331,7 @@ proc main() {
   prove_files()
   prove_check(trap)
   prove_drives(trap)
+  prove_wifi(trap)
   prove_refusals(trap)
   prove_terminal(trap)
   prove_passwd(trap)
