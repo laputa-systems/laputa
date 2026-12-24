@@ -306,7 +306,7 @@ supplies the binary.
 | W4 Touchpad | Two-finger scroll, tap, multi-finger click, palm and typing rejection, pinch, and swipes that follow the fingers | Recorded and synthetic touch traces give the expected events, compared with libinput |
 | W5 Audio | Several applications at once, capture, volume keys, saved levels, hotplug | [`audio_guest.xsh`](AUDIO.md#proof): two players are mixed in the WAV that QEMU records; a USB audio device is added and removed |
 | W6 Session | Autologin, lock, clipboard, launcher, status bar, screenshots, notifications, USB drives mounted and ejected safely | Each works in a guest, including pulling a virtual USB drive during a write. [`workstation_session.xsh`](TINYLAND.md#start-copy-capture-and-lock) covers clipboard, screenshots, launcher, status bar, notifications and lock, and [`workstation_drives.xsh`](TINYLAND.md#usb-drives) USB drives. Complete on x86_64 in guests; no physical drive or display was used |
-| W7 Network | Wi-Fi with reconnection, wired and wireless changeover, Tailscale | Simulated radios (`mac80211_hwsim`) join, lose and rejoin an access point; boot never waits for the network |
+| W7 Network | Wi-Fi with reconnection, wired and wireless changeover, Tailscale | Simulated radios (`mac80211_hwsim`) join, lose and rejoin an access point; boot never waits for the network. [`make wifi-workstation`](TINYLAND.md#wi-fi) covers Wi-Fi on x86_64; changeover and Tailscale are open |
 | W8 usr | `usr` provisions Laputa as it does Alpine | [`usr_guest.xsh`](TINYLAND.md#set-up-usr-on-an-installed-system): a fresh install runs usr's setup as uid 1000 and passes its own checks, and a second run changes nothing |
 | W9 Boot | LAP-139 and LAP-141: measure the critical path, then shorten it | Before and after timings on a quiet host |
 | W10 Hardware readiness | Suspend, battery, lid and backlight handling, full-disk encryption, a USB stick that boots, firmware for the reference laptop | S3 suspend and simulated power devices in QEMU; the installer boots from an emulated USB stick |
@@ -1508,8 +1508,9 @@ and the topic documents linked in each track.
 - LAP-20: retire gnu-stubs when a source-built Rust toolchain is viable.
 - LAP-83: derive the guest self-hosting build flags from the seed module.
 - [LAP-16](../TODO.md#lap-16--p3--exercise-sound-and-wireless-device-support):
-  Wi-Fi is Workstation stage W7. For the long term, use a Rust userspace daemon for
-  station and access-point roles in place of `wpa_supplicant` and `hostapd`.
+  Workstation stage W7 takes `wpa_supplicant` now, and oxwifid stays a later candidate.
+  For the long term, use a Rust userspace daemon for station and access-point roles in
+  place of `wpa_supplicant` and `hostapd`.
   The candidate is the owned [laputa-systems/oxwifid fork](https://github.com/laputa-systems/oxwifid/tree/3d31255b3c098488b678a9d991d8d963bd673b4c).
   Adoption requires confirmed license coverage, an independent audit of its
   protocol and cryptographic code, and station and access-point qualification

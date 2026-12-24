@@ -1,0 +1,151 @@
+#!/bin/xsh
+##! List, join and forget Wi-Fi networks. A joined network is saved, and from then on joined by itself.
+const ROOT_STEP = "/usr/lib/laputa/wifi-root.xsh"
+const LEASE = p"/run/dhcpc/wlan0.status"
+const LEASE_SECONDS = 30
+const NAMES = "/usr/lib/laputa/wifi.xsh"
+const USAGE = """Usage: wifi [--wait] [list]
+       wifi [--wait] join [NAME]
+       wifi [--wait] forget NAME
+
+list shows the networks in range and the saved ones. join connects to a network
+and saves it, so that it is joined again after a restart. Without a NAME it asks
+which one. It asks for the password too, or reads it as one line from standard
+input when that isn't a terminal. forget leaves a network and removes its key.
+--wait keeps the terminal open until Enter is pressed.
+
+Examples:
+  wifi
+  wifi join 'Café Berlin'
+  wifi forget 'Café Berlin'"""
+
+type Network = {ssid: Str, signal: Int, protection: Str}
+
+type Overview = {networks: List[Network], saved: List[Str], connected: Str}
+
+type Names = module {
+  export pure name_of(hex: Str) -> Str?
+  export pure hex_of(name: Str) -> Result[Str, Error]
+}
+
+proc ask_root(request: Record) -> Result[Str, Error] {
+  let input = bytes.from_text(json.encode(request)?)
+  let answer = run.capture --text /usr/bin/doas -n $ROOT_STEP < $input
+  guard answer.status.ok else { fail answer.stderr.trim().replace("wifi: ", with: "") }
+  answer.stdout
+}
+
+proc look() -> Result[Overview, Error] {
+  print "Looking for networks..."
+  io.flush_stdout()
+  json.decode(ask_root({request: "look", ssid: null, password: null})?)?.require(Overview)?
+}
+
+pure strength(signal: Int) -> Str {
+  if signal >= -60 { "strong" } else if signal >= -75 { "good" } else { "weak" }
+}
+
+pure state_of(seen: Overview, network: Network) -> Str {
+  if network.ssid == seen.connected {
+    "connected"
+  } else if network.ssid in seen.saved {
+    "saved"
+  } else if network.protection == "other" {
+    "not supported"
+  } else {
+    network.protection
+  }
+}
+
+# The name comes last in a row, so what it says can't pass for something that wifi says.
+proc list(names: Names, seen: Overview, networks: List[Network], numbered: Bool) {
+  for index in range(networks.len()) {
+    let network = networks[index]
+    let name = names.name_of(network.ssid) ?? f"(a name in bytes: {network.ssid})"
+    print f"{if numbered { f"{index + 1:>3}  " } else { "" }}{strength(network.signal):<7} {state_of(seen, network):<14} {name}"
+  }
+}
+
+proc show(names: Names) {
+  let seen = look()?
+  print "No network is in range." when seen.networks.is_empty()
+  list(names, seen, seen.networks, false)
+  let heard = [network.ssid for network in seen.networks]
+  for ssid in seen.saved {
+    print f"{"absent":<7} {"saved":<14} {names.name_of(ssid) ?? ssid}" when ssid not in heard
+  }
+}
+
+proc choose(names: Names, seen: Overview) -> Result[Network, Error] {
+  let usable = [network for network in seen.networks if network.protection != "other" and names.name_of(network.ssid) != null]
+  guard ! usable.is_empty() else { fail "there is no network that can be joined" }
+  list(names, seen, usable, true)
+  io.write_stdout("Number: ")
+  io.flush_stdout()
+  let number = (io.stdin_line()? ?? "").trim().parse_int() ?? 0
+  guard number >= 1 and number <= usable.len() else { fail "that is no number of a network" }
+  usable[number - 1]
+}
+
+proc read_password(name: Str) -> Result[Str, Error] {
+  if unix.isatty(0) { tui.read_secret(f"Password for {name}: ")? } else { io.stdin_line()? ?? "" }
+}
+
+proc join(names: Names, wanted: Str) {
+  let ssid = if wanted == "" { "" } else { names.hex_of(wanted)? }
+  let seen = look()?
+  let found = if wanted == "" { choose(names, seen)? } else {
+    let named = [network for network in seen.networks if network.ssid == ssid]
+    guard ! named.is_empty() else { fail f"{wanted} is not in range" }
+    named[0]
+  }
+  let name = names.name_of(found.ssid) ?? ""
+  let password = if found.protection == "password" and found.ssid not in seen.saved { read_password(name)? } else { null }
+  print f"{name} has no password, so others nearby can read what isn't encrypted." when found.protection == "open"
+  print f"Joining {name}..."
+  io.flush_stdout()
+  let _ = ask_root({request: "join", ssid: found.ssid, password})?
+  for _ in range(LEASE_SECONDS * 2) {
+    if let Ok(lease) = json.read(LEASE) {
+      if json.get(lease, ["state"], "") == "bound" {
+        print f"Connected to {name}."
+        return
+      }
+    }
+    time.sleep(500ms)
+  }
+  print f"Connected to {name}, but it has given no address yet."
+}
+
+proc serve(words: List[Str]) {
+  let names = module.load(Path(NAMES))?.require(Names)?
+  match words {
+    [] | ["list"] => show(names)
+    ["join"] => join(names, "")
+    ["join", name] => join(names, name)
+    ["forget", name] => {
+      let _ = ask_root({request: "forget", ssid: names.hex_of(name)?, password: null})?
+      print f"{name} is forgotten."
+    }
+    else => {
+      eprint $USAGE
+      exit 2
+    }
+  }
+}
+
+proc main(...argv: List[Str]) [fs, process, net, env, io, time, error] {
+  if "-h" in argv or "--help" in argv {
+    print $USAGE
+    return
+  }
+  let served = serve([word for word in argv if word != "--wait"])
+  if let Err(problem) = served { eprint f"wifi: {problem.message}" }
+  if "--wait" in argv {
+    print "Press Enter to close."
+    io.flush_stdout()
+    let _ = io.stdin_line()
+  }
+  exit if served is Ok(_) { 0 } else { 1 }
+}
+main(@args)

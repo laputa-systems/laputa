@@ -283,9 +283,9 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   `lock-at-start` says.
 - **With a password from the installer, `doas` asks for it.** The installer writes
   `/etc/doas.conf` with `permit :wheel` and a free rule for `check-password.xsh` without
-  arguments, which the lock runs without a terminal, and another for
-  [USB drives](#usb-drives). So the user's own programs can test a password, without a
-  limit on tries, but can't become root without one. A program that shows a false prompt
+  arguments, which the lock runs without a terminal, and others for
+  [USB drives](#usb-drives) and [Wi-Fi](#wi-fi). So the user's own programs can test a
+  password, without a limit on tries, but can't become root without one. A program that shows a false prompt
   can still learn it.
 - **What runs `doas -n`, or has no terminal, gets no root there:** it ends with status 1
   and `doas: Authentication failed` or `tty required`. `doas` doesn't remember an answer.
@@ -297,11 +297,13 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   permit :wheel
   permit nopass :wheel as root cmd /usr/lib/laputa/check-password.xsh args
   permit nopass :wheel as root cmd /usr/lib/laputa/drives-root.xsh args
+  permit nopass :wheel as root cmd /usr/lib/laputa/wifi-root.xsh args
   ```
 
   The last matching rule wins, so keep them in this order. Without the second one, no
-  password ends the lock, and without the third, `drives` doesn't work. A system whose
-  installer set a password before `drives` existed needs the third line added by hand.
+  password ends the lock, and without the other two, `drives` and `wifi` don't work. A
+  system whose installer set a password before one of them existed needs its line added by
+  hand.
 - **Ctrl+Alt+Fn does nothing here.** The profile's seatd binds no virtual terminal.
 - **Text copied from a window survives that window,** up to 16 MiB. There is no primary
   selection, because Ghostty doesn't use it on Wayland.
@@ -398,6 +400,44 @@ $XSH_HOST tests/integration/workstation_drives.xsh
 ```
 
 It needs `mkfs.vfat` and `mkfs.ext4` on the host.
+
+### Wi-Fi
+
+| Command | What it does |
+| --- | --- |
+| `wifi` | Lists the networks in range and the saved ones |
+| `wifi join [NAME]` | Joins a network and saves it. Without a name, it asks which one |
+| `wifi forget NAME` | Leaves a network and removes its key |
+
+- **A saved network is joined again by itself,** after a restart and after the access point
+  was away. When several are in range, the one joined last is taken.
+- **WPA2 with a password and open networks work.** WPA3 without WPA2, WPA, WEP and networks
+  with a user name are listed as not supported.
+- **The password is asked for without showing it,** and travels on standard input. What is
+  saved is the key derived from it, in `/etc/wpa_supplicant/wpa_supplicant.conf`, which only
+  root reads. That key is enough to join the network, so treat it as a password. A wrong
+  password is refused, and nothing is saved.
+- **An open network doesn't replace a saved one** that has a password and the same name.
+- **A name is chosen by whoever runs the network.** One with control or invisible characters
+  is shown as bytes and can't be joined.
+- **A cable is preferred:** its default route has metric 100, and the one of Wi-Fi 600.
+- **Nothing waits for Wi-Fi.** Without an adapter, `wpa_supplicant` and the DHCP client of
+  `wlan0` sleep until the kernel reports one. The kernel has no driver or firmware of a real
+  adapter yet: those come with roadmap stage W10.
+
+The launcher entry is "Join Wi-Fi". The root step is `wifi-root.xsh`, which `doas` runs
+without arguments. Its input is one request: look, join or forget, the name in hex and the
+password.
+
+The proof boots the built image with a kernel that has two simulated radios and that no
+profile installs. The access point is the same `wpa_supplicant` source with its access point
+mode, in a network namespace of its own. The user joins with a wrong and the right password,
+the access point goes away and comes back, and the machine restarts. An open network with the
+name of a saved one, hostile names, and the attacks of the third proof above get nowhere:
+
+```sh
+make wifi-workstation
+```
 
 ### Measure presentation
 
