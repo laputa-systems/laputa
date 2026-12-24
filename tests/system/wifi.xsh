@@ -67,6 +67,7 @@ test test_an_answer_of_the_supplicant_becomes_a_network [error] {
     assert found != null and found.ssid == name and found.signal == -61 and found.protection == case.protection, case.flags
   }
   assert wifi.parse_network(f"{answer}age=3\nflags=[ESS]\n") != null and wifi.parse_network(f"{answer}age=30\nflags=[ESS]\n") == null
+  assert wifi.parse_network(f"id=7\n{answer}age=30\nflags=[ESS]\n", "7") != null and wifi.parse_network(f"id=7\n{answer}age=30\nflags=[ESS]\n", "8") == null
   for elements in ["0000", "0004000000000301", "0020aa", "00", ""] {
     assert wifi.parse_network(f"id=1\nlevel=-50\nie={elements}\nflags=[ESS]\n") == null, elements
   }
