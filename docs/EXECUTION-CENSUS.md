@@ -16,8 +16,8 @@ make census-workstation PREVIOUS=/path/to/report.json
 The run writes two files to `target/laputa/qemu-workstation/census/`:
 
 - `report.json`: programs executed in each scenario with their count, what
-  started them and the shortest lifetime; resident processes with threads and
-  PSS; installed programs, scripts and libraries with owner and size.
+  started them and the shortest lifetime; resident processes with threads, PSS
+  and private memory; installed programs, scripts and libraries with owner and size.
 - `summary.txt`: the same as text, without the file list.
 
 The run prints when the guest reached each stage, in milliseconds after

@@ -168,10 +168,12 @@ pure protection_of(flags: Str) -> Protection {
 }
 
 ## One network from an answer to BSS, or null when its name is hidden or it was not heard lately. wpa_supplicant remembers a network for minutes after it is gone.
-export pure parse_network(answer: Str) -> Network? {
+## CURRENT is the id of the one that wlan0 is connected to, which counts as heard, or "".
+export pure parse_network(answer: Str, current: Str = "") -> Network? {
   let lines = answer.lines() |> collect
   let ssid = element_ssid(value_of(lines, "ie"))
-  return null when rx"^(00)*$".matches(ssid) or (value_of(lines, "age").parse_int() ?? 0) > HEARD_SECONDS
+  return null when rx"^(00)*$".matches(ssid)
+  return null when (value_of(lines, "age").parse_int() ?? 0) > HEARD_SECONDS and (current == "" or value_of(lines, "id") != current)
   Network(ssid:, signal: value_of(lines, "level").parse_int() ?? -100, protection: protection_of(value_of(lines, "flags")))
 }
 
@@ -232,7 +234,14 @@ pure stronger(known: Network, found: Network) -> Network {
   }
 }
 
-proc scan(control: Control) -> Result[List[Network], Error] {
+# Look for networks, and once more when WANTED was not heard, or nothing was without a WANTED: an access point's answer can get lost.
+proc scan(control: Control, wanted: Str = "") -> Result[List[Network], Error] {
+  let heard = sweep(control)?
+  return Ok(heard) when if wanted == "" { ! heard.is_empty() } else { wanted in [network.ssid for network in heard] }
+  sweep(control)
+}
+
+proc sweep(control: Control) -> Result[List[Network], Error] {
   let deadline = time.monotonic()? + SCAN_SECONDS * 1000000000
   while true {
     let answer = ask(control, "SCAN")?
@@ -241,10 +250,11 @@ proc scan(control: Control) -> Result[List[Network], Error] {
     time.sleep(500ms)
   }
   let _ = await_event(control, ["CTRL-EVENT-SCAN-RESULTS", "CTRL-EVENT-SCAN-FAILED"], deadline)?
+  let current = if is_connected(control)? { value_of(ask(control, "BSS CURRENT")?.lines() |> collect, "id") } else { "" }
   var best: Map[Network] = {}
   var answer = ask(control, "BSS FIRST")?
   while answer != "" {
-    if let found = parse_network(answer) {
+    if let found = parse_network(answer, current) {
       let known = best.get(found.ssid) ?? {...found, signal: -1000}
       best[found.ssid] = stronger(known, found)
     }
@@ -254,9 +264,13 @@ proc scan(control: Control) -> Result[List[Network], Error] {
   [weakest_first[weakest_first.len() - 1 - index] for index in range(weakest_first.len())]
 }
 
+proc is_connected(control: Control) -> Result[Bool, Error] {
+  "wpa_state=COMPLETED" in ask(control, "STATUS")?.lines()
+}
+
 # The network that wlan0 is connected to, or "".
 proc connected(control: Control) -> Result[Str, Error] {
-  return "" unless "wpa_state=COMPLETED" in ask(control, "STATUS")?.lines()
+  return "" unless is_connected(control)?
   element_ssid(value_of(ask(control, "BSS CURRENT")?.lines() |> collect, "ie"))
 }
 
@@ -297,7 +311,7 @@ export proc join(ssid: Str, password: Str?) [fs, net, process, time, error] -> R
   guard let name = name_of(ssid) else { fail "this network's name isn't text that can be typed" }
   let control = open_control()?
   defer close_control(control)
-  let found = [network for network in scan(control)? if network.ssid == ssid]
+  let found = [network for network in scan(control, ssid)? if network.ssid == ssid]
   guard ! found.is_empty() else { fail f"{name} is not in range" }
   let before = read_config()?
   let key = if let given = password { derive_key(name, given)? } else { null }

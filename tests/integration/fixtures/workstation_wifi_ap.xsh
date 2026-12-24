@@ -1,9 +1,12 @@
 #!/usr/bin/xsh
-##! The access point and DHCP server of the Wi-Fi drill, in a network namespace of its own, so that what the desktop reaches there went through the radio.
+##! The access point of the Wi-Fi drill, with a DHCP and a DNS server and a machine behind it, in a network namespace of its own, so that what the desktop reaches there went through the radio.
 ##!   ap.xsh NETWORK STARTED
 ##! NETWORK holds what to send as JSON, or doesn't exist while the access point is off. STARTED gets a copy of it once the network is up.
 const INTERFACE = "wlan1"
 const PROGRAM = "/usr/lib/laputa-drill/wpa_supplicant-ap"
+# What every name resolves to: a machine that only this side reaches. It takes connections on port 80.
+const FAR = [203, 0, 113, 9]
+const FAR_ADDRESS = "203.0.113.9"
 
 # SUBNET is the first three bytes of its addresses: the access point is .1 and its one lease .100.
 type Network = {ssid: Str, security: List[Str], subnet: List[Int]}
@@ -42,12 +45,42 @@ pure reply_to(data: Bytes, discovers: Bool, subnet: List[Int]) -> Result[Bytes, 
 }
 
 proc serve_dhcp(fd: Int, subnet: List[Int]) {
-  return when unix.poll_fd(fd, ["readable"], timeout_ms: 200)?.is_empty()
   let data = linux.recvfrom(fd, 4096)?.data
   let kind = option_of(data, 53).byte_at(0) ?? 0
   return unless kind in [1, 3] and ! subnet.is_empty()
   # Nobody is there to answer when the access point has just been switched off.
   let _ = linux.sendto(fd, reply_to(data, kind == 1, subnet)?, {family: "inet", address: "255.255.255.255", port: 68, scope_id: 0})
+}
+
+# The answer to the DNS question in DATA: the one address for any name, and no other kind of record.
+pure answer_to(data: Bytes) -> Result[Bytes, Error] {
+  var end = 12
+  while (data.byte_at(end) ?? 0) != 0 { end += 1 + (data.byte_at(end) ?? 0) }
+  let question = data[12..end + 5]
+  let wants_address = data.byte_at(end + 2) == 1
+  let record = if wants_address { [192, 12, 0, 1, 0, 1, 0, 0, 0, 0, 0, 4, @FAR] } else { [] }
+  bytes.concat([data[0..2], bytes.from_ints([129, 128, 0, 1, 0, if wants_address { 1 } else { 0 }, 0, 0, 0, 0])?, question, bytes.from_ints(record)?])
+}
+
+proc serve_dns(fd: Int) {
+  let asked = linux.recvfrom(fd, 512)?
+  # The one who asked may be gone, as in serve_dhcp.
+  let _ = linux.sendto(fd, answer_to(asked.data)?, asked.address)
+}
+
+proc dns_socket() -> Result[Int, Error] {
+  let numbers = linux.net_constants()
+  let fd = linux.socket(numbers.AF_INET, numbers.SOCK_DGRAM)?
+  linux.bind(fd, {family: "inet", address: "0.0.0.0", port: 53, scope_id: 0})
+  fd
+}
+
+proc web_socket() -> Result[Int, Error] {
+  let numbers = linux.net_constants()
+  let fd = linux.socket(numbers.AF_INET, numbers.SOCK_STREAM)?
+  linux.bind(fd, {family: "inet", address: FAR_ADDRESS, port: 80, scope_id: 0})
+  linux.listen(fd)
+  fd
 }
 
 pure address_of(subnet: List[Int]) -> Str {
@@ -75,7 +108,10 @@ proc main(wanted: Path, started: Path) [fs, process, net, env, time, error] {
   while ! fp"/sys/class/net/{INTERFACE}".exists()? { time.sleep(50ms) }
   run p"/usr/bin/ip" "link" "set" "dev" "lo" "up"
   run p"/usr/bin/ip" "link" "set" "dev" $INTERFACE "up"
-  let socket = dhcp_socket()?
+  run p"/usr/bin/ip" "addr" "add" f"{FAR_ADDRESS}/32" "dev" "lo"
+  let dhcp = dhcp_socket()?
+  let names = dns_socket()?
+  let web = web_socket()?
   var sent = ""
   var subnet: List[Int] = []
   var program: ProcessHandle? = null
@@ -101,7 +137,10 @@ proc main(wanted: Path, started: Path) [fs, process, net, env, time, error] {
       sent = text
       started.write(text)
     }
-    serve_dhcp(socket, subnet)
+    let ready = [one.fd for one in unix.poll_fds([{fd, events: ["readable"]} for fd in [dhcp, names, web]], 200ms)?]
+    if dhcp in ready { serve_dhcp(dhcp, subnet) }
+    if names in ready { serve_dns(names) }
+    if web in ready { unix.close_fd(linux.accept(web)?.fd) }
   }
 }
 main(@args)

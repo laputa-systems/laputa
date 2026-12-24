@@ -26,8 +26,8 @@ export enum FileKind: Str { Executable = "executable", Script = "script", Librar
 ## One row of the committed list.
 export type Known = {program: Str, package: Str, disposition: Disposition, purpose: Str}
 
-## A process the guest saw at the end of a scenario.
-export type Resident = {pid: Int, parent: Int, uid: Int, program: Str, argv: Str, threads: Int, pss_kib: Int, rss_kib: Int}
+## A process the guest saw at the end of a scenario. Its private memory is what the system gets back when it ends.
+export type Resident = {pid: Int, parent: Int, uid: Int, program: Str, argv: Str, threads: Int, pss_kib: Int, private_kib: Int, rss_kib: Int}
 
 ## Every process at the end of a scenario.
 export type Snapshot = {scenario: Str, kernel_threads: Int, processes: List[Resident]}
@@ -45,7 +45,7 @@ export type Observed = {trace: Str, lost: Int, snapshots: List[Snapshot], files:
 export type Executed = {scenario: Str, program: Str, package: Str, count: Int, started_by: List[Str], shortest_ms: Float?}
 
 ## One program's processes at the end of a scenario.
-export type Residency = {scenario: Str, program: Str, package: Str, processes: Int, threads: Int, pss_kib: Int}
+export type Residency = {scenario: Str, program: Str, package: Str, processes: Int, threads: Int, pss_kib: Int, private_kib: Int}
 
 ## Kernel threads at the end of a scenario.
 export type KernelThreads = {scenario: Str, count: Int}
@@ -206,12 +206,14 @@ pure residency_of(snapshot: Snapshot, moment: Moment, owner: Map[Str]) -> List[R
         processes: 0,
         threads: 0,
         pss_kib: 0,
+        private_kib: 0,
       }
       found[program] = {
         ...so_far,
         processes: so_far.processes + 1,
         threads: so_far.threads + one.threads,
         pss_kib: so_far.pss_kib + one.pss_kib,
+        private_kib: so_far.private_kib + one.private_kib,
       }
     }
   }
@@ -285,6 +287,10 @@ pure total_kib(report: Report, scenario: Str) -> Int {
   [one.pss_kib for one in report.resident if one.scenario == scenario] |> sum
 }
 
+pure private_total_kib(report: Report, scenario: Str) -> Int {
+  [one.private_kib for one in report.resident if one.scenario == scenario] |> sum
+}
+
 pure signed(value: Int) -> Str {
   if value > 0 { f"+{value}" } else { f"{value}" }
 }
@@ -311,7 +317,8 @@ export pure changes_of(before: Report, after: Report) -> List[Str] {
     }
     for scenario in [one.scenario for one in after.kernel_threads] {
       let change = total_kib(after, scenario) - total_kib(before, scenario)
-      yield f"resident {scenario}: {signed(change)} KiB in all" when change != 0
+      let alone = private_total_kib(after, scenario) - private_total_kib(before, scenario)
+      yield f"resident {scenario}: {signed(change)} KiB in all, {signed(alone)} KiB private" when change != 0 or alone != 0
     }
     for name in [@size_before.keys(), @[name for name in size_after.keys() if name not in size_before]] {
       let change = (size_after.get(name) ?? 0) - (size_before.get(name) ?? 0)
@@ -347,9 +354,9 @@ export pure summary_of(report: Report, known: List[Known]) -> Str {
     for threads in report.kernel_threads {
       let here = [one for one in report.resident if one.scenario == threads.scenario]
       yield ""
-      yield f"resident, {threads.scenario}: {[one.processes for one in here] |> sum} processes, {[one.threads for one in here] |> sum} threads, {total_kib(report, threads.scenario)} KiB PSS, {threads.count} kernel threads"
+      yield f"resident, {threads.scenario}: {[one.processes for one in here] |> sum} processes, {[one.threads for one in here] |> sum} threads, {total_kib(report, threads.scenario)} KiB PSS, {private_total_kib(report, threads.scenario)} KiB private, {threads.count} kernel threads"
       for one in here |> sort-by 0 - .pss_kib {
-        yield f"  {one.pss_kib} KiB  processes={one.processes} threads={one.threads}  {one.program} [{named(one.package)}, {disposition.get(one.program) ?? "NOT LISTED"}]"
+        yield f"  {one.pss_kib} KiB  private={one.private_kib} processes={one.processes} threads={one.threads}  {one.program} [{named(one.package)}, {disposition.get(one.program) ?? "NOT LISTED"}]"
       }
     }
     var scenario = ""
