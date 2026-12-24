@@ -6,7 +6,7 @@ const INFRA = "infra/asterinas"
 const FIXTURES = "tests/system/fixtures/asterinas_viability"
 const SCRIPTS = [
   "viability.xsh", "viability_bundle.xsh", "setup_inputs.xsh", "cancellable.xsh",
-  "ktest.xsh", "xsh_source.xsh",
+  "ktest.xsh", "rust_toolchain.xsh", "xsh_source.xsh",
 ]
 const HASHES = {
   prep: "1111111111111111111111111111111111111111111111111111111111111111",

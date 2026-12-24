@@ -271,6 +271,7 @@ test test_ktest_docker_arguments_name_the_newest_osdk_and_the_toolchain [error] 
   assert "type=bind,src=/r/asterinas,dst=/src/asterinas" in argv
   assert "/src/asterinas/kernel/core" in argv
   assert "RUSTUP_TOOLCHAIN=nightly-2025-02-01" in argv
+  assert argv |> any "src=/r/.cache/asterinas/toolchains/nightly-2025-02-01,dst=/root/.rustup/toolchains/nightly-2025-02-01-" in .
   assert "/work/asterinas/osdk/0.10.0/bin/cargo-osdk" in argv
   assert argv[argv.len() - 4..] == ["asterinas/dev:0.1", "osdk", "test", "--target-arch=x86_64"]
 }
@@ -278,7 +279,7 @@ test test_ktest_docker_arguments_name_the_newest_osdk_and_the_toolchain [error] 
 proc ktest_root(ctx: TestContext) [fs, process, error] -> Result[Path, Error] {
   let root = test.temp_dir(ctx, name: "ktest")?
   fp"{root}/{INFRA}".mkdir(parents: true)?
-  for name in ["run-ktest.xsh", "ktest.xsh", "cpu_budget.xsh"] {
+  for name in ["run-ktest.xsh", "ktest.xsh", "cpu_budget.xsh", "rust_toolchain.xsh", "setup_inputs.xsh", "cancellable.xsh"] {
     fp"{INFRA}/{name}".copy(to: fp"{root}/{INFRA}/{name}")?
   }
   fp"{root}/asterinas/ostd".mkdir(parents: true)?

@@ -1,7 +1,34 @@
 # Asterinas and Firecracker
 
-The checked-in kernel pin is `21c9e9fb4`, with XSH `748dc69e5`, recorded with
-the other inputs in `infra/asterinas/inputs.lock`; both are published
+The kernel pin is `ASTERINAS_COMMIT` in `infra/asterinas/inputs.lock`, and the
+`asterinas` gitlink must match it. The pin of 2026-12-24 is `37b7b61cc`, the
+fork's `main` with upstream through `e28896bbd`. It fixes a hang on any rename
+inside an overlay. At this pin `make asterinas-fetch`, `make asterinas-build` and
+`make asterinas-test` pass, and so does the kernel's `fs/overlayfs/rename`
+regression in the Laputa guest (`run-witness.xsh`). The kernel ELF SHA-256 is
+`3f70a29ae03c3724b2bbd5f2ab6fb5b96b779c2bef1ca35048146708fe027f7d`.
+
+**Every move of this pin reruns the recovery rounds and the full native XSH
+corpus**, compared per test ID with the last run. Neither has run at `37b7b61cc`
+yet:
+
+| Check | Command | Last run |
+| --- | --- | --- |
+| Recovery rounds, with all cohorts | `LAPUTA_RECOVERY_REPEATS=10 .out/host/x86_64/xsh infra/asterinas/qualify.xsh -- all --backend asterinas`, after `ASTERINAS_EXTRA_PACKAGES=ntpd-rs .out/host/x86_64/xsh infra/asterinas/viability.xsh -- build` | 2026-11-21 at `21c9e9fb4`: all passed, 10 rounds |
+| Native corpus | [Full native qualification fixture](#full-native-qualification-fixture) | 2026-11-16 at `d27b665aa`: 15,670 passed, 5 failed under load and passed alone, 300 skipped |
+
+The kernel builds in upstream's dev image, but not with the Rust that image
+ships. The fork stays on the fleet's nightly, which no upstream image contains.
+`make asterinas-fetch` downloads the archives in
+`infra/asterinas/rust-toolchain.sums`, checks each SHA-256 and unpacks them under
+`.cache/asterinas/toolchains/`; the offline build mounts that directory into the
+image. The fetch, the build and `published-inputs` refuse a kernel whose
+`rust-toolchain.toml` names a nightly the file does not pin. For a new nightly,
+take the `xz_url` and `xz_hash` of the same five components from
+`https://static.rust-lang.org/dist/DATE/channel-rust-nightly.toml`. The current
+hashes come from the manifest whose SHA-256 Forge pins in its `sources.lock.json`.
+
+An earlier pin was `21c9e9fb4`, with XSH `748dc69e5`; both are published
 (`.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- published-inputs --backend asterinas`). It is the fork's 186
 commits rebased onto upstream Asterinas `12374d133` (2026-11-21), built in
 upstream's dev image `0.19.0-20261012`. That image ships only
