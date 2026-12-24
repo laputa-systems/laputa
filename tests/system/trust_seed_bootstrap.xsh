@@ -34,3 +34,16 @@ test trust_bootstrap_reports_functional_generation_one_status [fs, time, error] 
   assert status.generation == "1"
   assert status.provenance == "package-seed"
 }
+
+test trust_bootstrap_refuses_and_keeps_a_damaged_accepted_generation [fs, error] { |ctx|
+  let root = stage_target(ctx, "trust damaged accepted")?
+  let generation = trust_store.trust_store_bootstrap_from_seeds(root)?
+  let paths = trust_store.trust_store_paths(root)
+  assert trust_store.trust_store_read_accepted(paths)? == generation
+  let bundle = fp"{trust_store.trust_store_generation_dir(paths, generation)}/{trust_store.TRUST_BUNDLE_NAME}"
+  bundle.write("damaged\n")
+  paths.active.remove()
+
+  assert trust_store.trust_store_bootstrap_from_seeds(root) is Err(_)
+  assert bundle.read_text()? == "damaged\n"
+}
