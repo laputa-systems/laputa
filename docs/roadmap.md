@@ -485,7 +485,7 @@ owners, not a new message bus or resident fleet-management service.
 | Storage | Native image/installer filesystem tools | Installer `mkfs.ext4` is journal-less and `fsck.ext4` does not repair. See [installer](INSTALLER.md). |
 | Networking and logging | XSH records supervised DHCPv4 and syslog (XSH-53/54) as implemented; Laputa has network policy, xinit, OxiSH, Tailscale, and firewall (`crabtables`/`nfcrt`) foundations | Adopt matching XSH products, roll out the services, and qualify leases/resolver ownership, time, and persistent logs in the installed image. See [XSH roadmap](https://github.com/laputa-systems/xsh/blob/master/docs/ROADMAP%2Emd). |
 | Trust | Signed repository snapshots with mandatory durable acceptance, guest HTTP/reboot proof, signed certificate releases and intermediate distrust in XSH and Tailscale | Provision production repository keys through image/first boot; upstream prebuilt uv lacks intermediate distrust. See [PM](PM.md#snapshot-authentication) and [certificate trust](CERTIFICATE-TRUST.md). |
-| Self-hosting | An installed Developer disk builds, activates, confirms and rolls back its own successor (Linux x86_64, QEMU) | Shrink the declared bootstrap inputs and qualify a second target without overstating bootstrap closure or production admission. See [self-hosting](SELF-HOSTING.md). |
+| Self-hosting | An installed Developer or Workstation disk builds, activates, confirms and rolls back its own successor (Linux x86_64, QEMU) | Shrink the declared bootstrap inputs and qualify a second target without overstating bootstrap closure or production admission. See [self-hosting](SELF-HOSTING.md). |
 | Verification | Package tests, installer/SSH and graphical QEMU proofs, pinned Asterinas guest tests | Existing smoke proofs do not establish long-lived operation, recovery, or platform parity. See [testing](TESTING.md), [QEMU](QEMU.md), and [Asterinas](ASTERINAS.md). |
 
 The baseline is deliberately narrow. A package name, successful `--version`,
@@ -1367,7 +1367,7 @@ Additional utility ports and desktop features do not hold G2 hostage.
 ### R10: Close the self-hosting loop
 
 **Status: the Linux x86_64 loop passes on an installed disk under QEMU (SH2).**
-[`installed_successor.xsh`](SELF-HOSTING.md) boots an installed Developer disk;
+[`installed_successor.xsh`](SELF-HOSTING.md) boots an installed Developer or Workstation disk;
 its unprivileged user clones XSH and Laputa, changes one line of XSH, builds the
 seed and the profile with the installed tools and no network, and activates the
 bundle with `laputa-generation`. The successor's receipt and changed behaviour

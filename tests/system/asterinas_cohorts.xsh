@@ -98,6 +98,7 @@ proc write_console(result: Path, side: Str) [fs, process, env, error] {
     "DEV_DONE",
     "NET_state_ADDR eth0 ipv4 192.0.2.2/24",
     f"NET_state_ADDR eth0 inet6 ::{side}",
+    "SSH_OK exec-login",
     "noise line",
   ]
   if mode == "differ" {
@@ -173,6 +174,7 @@ proc write_console(result: Path, side: Str) [fs, process, env, error] {
     "DEV_DONE",
     "NET_state_ADDR eth0 ipv4 192.0.2.2/24",
     f"NET_state_ADDR eth0 inet6 ::{side}",
+    "SSH_OK exec-login",
     "noise line",
   ]
   if mode == "differ" {
@@ -199,15 +201,21 @@ proc main() [fs, process, env, io, net, time, error] {
   }
   let mode = env.get_or("COHORT_STUB", "quick")?
   let pids = env.get_or("COHORT_PIDS", "")?
-  if mode_name == "missing" {
+  if mode_name in ["missing", "root-allowed", "groups-dropped", "window-frozen"] {
+    let marker = match mode_name {
+      "missing" => "DEV_EVENT_MISSING name=missing"
+      "root-allowed" => "SSH_CHECK_FAILED root-account-refused: detail"
+      "groups-dropped" => "SSH_CHECK_FAILED exec-identity: detail"
+      else => "SSH_CHECK_FAILED pty-window-change: detail"
+    }
     if mode == "missing-pass" {
-      (result / "console.log").write("DEV_EVENT_MISSING name=missing\n")?
+      (result / "console.log").write(f"{marker}\n")?
       exit 0
     }
     if mode == "no-marker" {
-      (result / "console.log").write("failed without marker\n")?
+      (result / "console.log").write("SSH_CHECK_FAILED exec-login: detail\n")?
     } else {
-      (result / "console.log").write("DEV_EVENT_MISSING name=missing\n")?
+      (result / "console.log").write(f"{marker}\n")?
     }
     io.write_stderr("stub guest failure\n")?
     io.flush_stderr()
@@ -257,7 +265,7 @@ proc cohort_root(ctx: TestContext) [fs, process, error] -> Result[Path, Error] {
   fp"{root}/.out/asterinas-firecracker/current".symlink(to: p"builds/fake")
   fp"{root}/asterinas/test/initramfs/src/regression".mkdir()
   fp"{root}/asterinas/DOCKER_IMAGE_VERSION".write("0.19.0\n")
-  for name in ["device", "clock", "network-state", "dhcp"] {
+  for name in ["device", "clock", "network-state", "dhcp", "ssh-login"] {
     fp"{root}/guest/asterinas/{name}".mkdir()
   }
 
@@ -370,6 +378,10 @@ test test_qualify_cohort_orders_backends_compares_transcripts_and_reports_cases 
   assert witness.code == 0, witness.err
   assert witness.out == "qualification: network-state witness route_types passed for both\nqualification: network-state passed 1 cases for both\n", witness.out
 
+  let ssh_login = run_script(ctx, root, script, ["ssh-login", "both", ""], {COHORT_STUB: "quick"})?
+  assert ssh_login.code == 0, ssh_login.err
+  assert ssh_login.out == "qualification: ssh-login case login passed for both\nqualification: ssh-login case root-allowed failed as required for both\nqualification: ssh-login case groups-dropped failed as required for both\nqualification: ssh-login case window-frozen failed as required for both\nqualification: ssh-login passed 4 cases for both\n", ssh_login.out
+
   for mode in ["behind", "pause"] {
     let net_trace = fp"{root}/net-trace"
     net_trace.write("")
@@ -452,6 +464,13 @@ test test_qualify_cohort_reports_failed_children_timeouts_and_transcript_differe
     "qualification: mode-missing failed on linux without reporting DEV_EVENT_MISSING\nstub guest failure\n",
   ), no_marker.err
   assert "qualification: mode-missing failed on asterinas without reporting DEV_EVENT_MISSING\n" in no_marker.err
+  reset_tmp(root)
+
+  let wrong_check = run_script(ctx, root, script, ["ssh-login", "both", "window-frozen"], {COHORT_STUB: "no-marker"})?
+  assert wrong_check.code == 1
+  assert wrong_check.err.starts_with(
+    "qualification: mode-window-frozen failed on linux without reporting SSH_CHECK_FAILED pty-window-change\nstub guest failure\n",
+  ), wrong_check.err
   reset_tmp(root)
 
   let unexpected_pass = run_script(ctx, root, script, ["device", "both", "missing"], {COHORT_STUB: "missing-pass"})?

@@ -361,7 +361,7 @@ proc discard_partition_table(disk: Path) {
   let discarded = try {
     let _ = bytes.zero_at(disk, SECTOR_BYTES, SECTOR_BYTES)?
     let _ = bytes.zero_at(disk, (sectors - 1) * SECTOR_BYTES, SECTOR_BYTES)?
-    linux.blockdev_flush(disk)
+    linux.blockdev_flush(disk)?
   }
 
   match discarded {

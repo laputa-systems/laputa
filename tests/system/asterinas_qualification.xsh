@@ -844,13 +844,13 @@ test test_qualify_dispatches_cohorts_and_exports_packages [fs, process, env, err
   clean_qualify(root)
   let device_case = run_script(ctx, root, script, ["device", "--backend", "linux", "--case", "sysfs"], {})?
   assert device_case.code == 0, device_case.err
-  assert device_case.out == "cohort device linux sysfs extra=ntpd-rs\n"
+  assert device_case.out == "cohort device linux sysfs extra=ntpd-rs oxish oxish-client\n"
   let clock = run_script(ctx, root, script, ["clock-abi", "--backend", "both"], {})?
   assert clock.code == 0, clock.err
-  assert clock.out == "cohort clock-abi both  extra=ntpd-rs\n"
+  assert clock.out == "cohort clock-abi both  extra=ntpd-rs oxish oxish-client\n"
   let resources = run_script(ctx, root, script, ["resources", "--backend", "both", "--case", "boot"], {})?
   assert resources.code == 0, resources.err
-  assert resources.out == "resources both boot extra=ntpd-rs\n"
+  assert resources.out == "resources both boot extra=ntpd-rs oxish oxish-client\n"
   let custom = run_script(ctx, root, script, ["resources", "--backend", "asterinas"], {ASTERINAS_EXTRA_PACKAGES: "custom"})?
   assert custom.code == 0, custom.err
   assert custom.out == "resources asterinas  extra=custom\n"
@@ -858,7 +858,7 @@ test test_qualify_dispatches_cohorts_and_exports_packages [fs, process, env, err
   assert resource_failure.code == 6
   let published = run_script(ctx, root, script, ["published-inputs", "--backend", "asterinas"], {})?
   assert published.code == 0, published.err
-  assert published.out == "published-inputs extra=ntpd-rs\n"
+  assert published.out == "published-inputs extra=ntpd-rs oxish oxish-client\n"
   let published_failure = run_script(ctx, root, script, ["published-inputs", "--backend", "asterinas"], {FAKE_PUBLISHED_EXIT: "3"})?
   assert published_failure.code == 3
   clean_qualify(root)

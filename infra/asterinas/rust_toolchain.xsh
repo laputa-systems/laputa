@@ -3,6 +3,7 @@ use setup_inputs
 
 const NIGHTLY = rx"^nightly-([0-9]{4}-[0-9]{2}-[0-9]{2})$"
 const PIN = rx"^[0-9a-f]{64}  https://"
+const COMPILER = rx"\]  rustc version (.+)$"
 
 type Pin = {sha256: Str, url: Str}
 
@@ -36,11 +37,22 @@ pure toolchain_dir(cache_dir: Path, channel: Str) -> Path {
   cache_dir / f"toolchains/{channel}"
 }
 
-## The `docker run` arguments that make the installed `channel` the image's Rust.
+pure rustup_settings(cache_dir: Path, channel: Str) -> Path {
+  cache_dir / f"toolchains/{channel}.settings.toml"
+}
+
+## The rustc versions the objects linked into a kernel name, as `rustc --version` prints them, from `readelf -p .comment` output.
+export pure kernel_compilers(comment: Str) -> List[Str] {
+  [f"rustc {COMPILER.captures(line)[1]}" for line in setup_inputs.split_lines(comment) if COMPILER.matches(line)]
+}
+
+## The `docker run` arguments that make the installed `channel` the image's Rust. The OSDK drops `RUSTUP_TOOLCHAIN` and builds the kernel outside the source tree, so `channel` must be the rustup default too.
 export pure docker_args(cache_dir: Path, channel: Str) -> List[Str] {
   [
     "--mount",
     f"type=bind,src={toolchain_dir(cache_dir, channel)},dst=/root/.rustup/toolchains/{channel}-x86_64-unknown-linux-gnu,readonly",
+    "--mount",
+    f"type=bind,src={rustup_settings(cache_dir, channel)},dst=/root/.rustup/settings.toml,readonly",
     "--env",
     f"RUSTUP_TOOLCHAIN={channel}",
   ]
@@ -59,6 +71,9 @@ export proc install(
   download: Bool,
 ) [fs, process, env, time, error, io] -> Result[Bool, Error] {
   let pins = pinned_archives(sums, channel)?
+  let settings = rustup_settings(cache_dir, channel)
+  settings.parent().mkdir(parents: true)?
+  setup_inputs.write_temp(settings, f"version = \"12\"\ndefault_toolchain = \"{channel}-x86_64-unknown-linux-gnu\"\n")
   return Ok(false) when installed(cache_dir, sums, channel)
   if ! download {
     fail f"Rust {channel} is not fetched; run make asterinas-fetch"
