@@ -33,9 +33,9 @@ const PASSWORD = "aB3"
 
 type Segment = {offset: Int, address: Int, bytes: Int}
 
-type Resident = {pid: Int, parent: Int, uid: Int, program: Str, argv: Str, threads: Int, pss_kib: Int, rss_kib: Int}
+type Resident = {pid: Int, parent: Int, uid: Int, program: Str, argv: Str, threads: Int, pss_kib: Int, private_kib: Int, rss_kib: Int}
 
-type Measured = {program: Str, pss_kib: Int}
+type Measured = {program: Str, pss_kib: Int, private_kib: Int}
 
 type Snapshot = {scenario: Str, kernel_threads: Int, processes: List[Resident]}
 
@@ -124,16 +124,13 @@ proc set_password(name: Str) {
   shadow.write(f"{lines.join("\n")}\n")
 }
 
-proc pss_kib(pid: Int) -> Result[Int, Error] {
-  for line in fp"/proc/{pid}/smaps_rollup".lines()? {
-    return line.words()[1] as Int when line.starts_with("Pss:")
-  }
-
-  fail f"process {pid} has no Pss"
-}
-
 proc measure(pid: Int) -> Result[Measured, Error] {
-  {program: fp"/proc/{pid}/exe".readlink()?.display(), pss_kib: pss_kib(pid)?}
+  var kib: Map[Int] = {}
+  for line in fp"/proc/{pid}/smaps_rollup".lines()? {
+    let words = line.words()
+    kib[words[0]] = words[1] as Int when words[0] in ["Pss:", "Private_Clean:", "Private_Dirty:"]
+  }
+  {program: fp"/proc/{pid}/exe".readlink()?.display(), pss_kib: kib.get("Pss:")?, private_kib: kib.get("Private_Clean:")? + kib.get("Private_Dirty:")?}
 }
 
 proc snapshot(scenario: Str) -> Result[Snapshot, Error] {
@@ -156,6 +153,7 @@ proc snapshot(scenario: Str) -> Result[Snapshot, Error] {
         argv: entry.argv,
         threads: entry.thread_count ?? 1,
         pss_kib: measured?.pss_kib,
+        private_kib: measured?.private_kib,
         rss_kib: (entry.rss_bytes ?? 0) / 1024,
       }
     }
