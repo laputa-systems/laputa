@@ -1,8 +1,9 @@
 ##! Scripted IPv6 router and resolver for the SLAAC drill. On one interface it
 ##! multicasts a router advertisement every second (prefix, MTU, RDNSS and
 ##! DNSSL as the control file says) and answers AAAA queries on the resolver
-##! addresses it is given. It logs one JSON line per event and exits when its
-##! parent does.
+##! addresses it is given: an `address` alone knows DNS_NAME, and
+##! `address=answer` gives every name that answer. It logs one JSON line per
+##! event and exits when its parent does.
 use lib.nettools
 
 ## What the router currently advertises. `withdrawn` servers are advertised
@@ -142,18 +143,19 @@ proc question(packet: Bytes) -> Result[Record, Error] {
   Ok({name: labels.join(".").lower(), qtype: bytes.unpack_be(packet, 2, offset)?, end: offset + 4})
 }
 
-proc answer(packet: Bytes) -> Result[Bytes, Error] {
+proc answer(packet: Bytes, fixed: Str) -> Result[Bytes, Error] {
   let asked = question(packet)?
   let name = asked.name.require(Str)?
   let qtype = asked.qtype.require(Int)?
   let end = asked.end.require(Int)?
-  let matched = name == DNS_NAME and qtype == 28
-  let rcode = if name == DNS_NAME { 0 } else { 3 }
+  let known = name == DNS_NAME or fixed != ""
+  let matched = known and qtype == 28
+  let rcode = if known { 0 } else { 3 }
   let header = bytes.concat(
     [packet[0..2], bytes.from_ints([129, 128 + rcode, 0, 1, 0, if matched { 1 } else { 0 }, 0, 0, 0, 0])?],
   )
   let record = if matched {
-    bytes.concat([bytes.from_ints([192, 12, 0, 28, 0, 1, 0, 0, 0, 60, 0, 16])?, address_bytes(DNS_ANSWER)?])
+    bytes.concat([bytes.from_ints([192, 12, 0, 28, 0, 1, 0, 0, 0, 60, 0, 16])?, address_bytes(if fixed == "" { DNS_ANSWER } else { fixed })?])
   } else {
     b""
   }
@@ -169,12 +171,15 @@ proc main(interface: Str, control: Path, ...resolvers: List[Str]) [fs, net, proc
   linux.setsockopt_int(router, c.IPPROTO_IPV6, c.IPV6_MULTICAST_HOPS, 255)
   linux.setsockopt_int(router, c.IPPROTO_IPV6, c.IPV6_MULTICAST_IF, ifindex)
   var servers: Map[Str] = {}
+  var answers: Map[Str] = {}
   let waits: List[Wait] = collect {
     for item in resolvers {
+      let pair = item.split("=")
       let fd = linux.socket(c.AF_INET6, c.SOCK_DGRAM)?
-      linux.bind(fd, {family: "inet6", address: item, port: 53, scope_id: 0})
+      linux.bind(fd, {family: "inet6", address: pair[0], port: 53, scope_id: 0})
       yield {fd, events: ["readable"]}
-      servers[f"{fd}"] = item
+      servers[f"{fd}"] = pair[0]
+      answers[f"{fd}"] = pair[1] when pair.len() > 1
     }
   }
   var mode = json.read(control)?.require(RouterMode)?
@@ -210,7 +215,7 @@ proc main(interface: Str, control: Path, ...resolvers: List[Str]) [fs, net, proc
       continue unless "readable" in ready.events
       let received = linux.recvfrom(ready.fd, 4096)?
       let server = servers.get(f"{ready.fd}") ?? ""
-      match answer(received.data) {
+      match answer(received.data, answers.get(f"{ready.fd}") ?? "") {
         Ok(response) => {
           let _ = linux.sendto(ready.fd, response, received.address)?
           emit({record: "dns", server, client: received.address.address, name: question(received.data)?.name})

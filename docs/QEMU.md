@@ -363,7 +363,8 @@ First boot assigns new operators `/usr/bin/xsh-login`, which accepts remote `-c`
 commands as XSH source. The standard seed does not provide an interactive login
 shell. Existing operator accounts keep their configured shell. The DHCP client
 creates only its own leaf directory, so provisioning owns the parents. The guest
-mounts the state image on virtio vdb and binds the three directories before
+mounts the state image from the partition named `LAPUTA_VM_STATE` or, where no disk has
+one, from virtio vdb, and binds the three directories before
 starting services. Configuration belongs to this shared state. There is no
 automatic configuration merge or state migration.
 A candidate requiring incompatible state must not be admitted for automatic rollback.
