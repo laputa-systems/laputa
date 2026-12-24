@@ -8,8 +8,11 @@
 ##! LAPUTA_SUCCESSOR names the stages of the successor drill instead: that user runs the script on the read-only inputs disk,
 ##! and root then runs the laputa-generation operations LAPUTA_SUCCESSOR_THEN lists, on the bundle the user built.
 ##! LAPUTA_DEVELOPER_SSH names the read-only inputs disk of the SSH drill instead, which uid 1000 runs.
+##! The Workstation image does not contain this file. The CI installer puts it into /etc/rc.d of the disk it writes, where a
+##! boot that names LAPUTA_DEVELOPER_USER starts it.
 ##! LAPUTA_DEVELOPER_KEPT=1 requires the checkout and the finished build of an earlier boot and rebuilds nothing.
 
+const IMAGE_COPY = p"/usr/lib/laputa/qemu-developer-proof.xsh"
 const WORK = p"/work"
 const ORACLE_MOUNT = p"/run/developer-oracles"
 const DRILL_INPUTS = p"/run/laputa-inputs"
@@ -187,7 +190,7 @@ proc run_as(name: Str) {
 proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   let running = p"/run/laputa-running-generation.json"
   let receipt = json.read(if running.exists()? { running } else { p"/var/lib/laputa/generation.json" })?
-  guard json.get(receipt, ["profile"], "").require(Str)? == "qemu-developer" else { fail "the generation receipt is not qemu-developer's" }
+  guard json.get(receipt, ["profile"], "").require(Str)? in ["qemu-developer", "qemu-workstation"] else { fail "the generation receipt is of a profile without the Developer closure" }
   let generation_sha256 = json.get(receipt, ["generation_sha256"], "").require(Str)?
   let revision = cmdline_value("LAPUTA_DEVELOPER_XSH_REV", "")?
   let url = cmdline_value("LAPUTA_DEVELOPER_XSH_URL", DEFAULT_URL)?
@@ -304,8 +307,10 @@ proc run_successor(name: Str, stages: List[Str], operations: List[Str]) {
     say(f"LAPUTA_SUCCESSOR_STAGE_OK {stage}")
   }
 
+  let receipt = json.read(p"/run/laputa-running-generation.json")?
+  let bundle = fp"{account.home}/successor/laputa/target/laputa/{json.get(receipt, ["profile"])?.require(Str)?}/current"
   for operation in operations {
-    let argv = if operation == "activate" { [operation, f"{account.home}/successor/laputa/target/laputa/qemu-developer/current"] } else { [operation] }
+    let argv = if operation == "activate" { [operation, bundle.display()] } else { [operation] }
     let result = run.capture --text /usr/bin/laputa-generation @argv
     say(f"{result.stdout}{result.stderr}".trim())
     guard result.status.ok else { fail f"laputa-generation {operation} failed" }
@@ -350,9 +355,21 @@ proc supervise() -> Result[Bool, Error] {
   Ok(true)
 }
 
+# The boot waits for its hooks, and the network comes up after them.
+proc start_from_hook(script: Path) {
+  return when IMAGE_COPY.exists()? or cmdline_value("LAPUTA_DEVELOPER_USER", "")? == ""
+  let _ = process.spawn(process.command_argv(p"/usr/bin/xsh", ["xsh", script, "supervise"], detach: true, new_session: true))?
+}
+
 proc main(...argv: List[Str]) [fs, process, env, time, error] {
   if argv == ["drill"] {
     report_failure(run_drill())
+    return
+  }
+
+  let script = process.script_path()?
+  if argv.is_empty() and script.name.ends_with(".boot") {
+    start_from_hook(script)
     return
   }
 
