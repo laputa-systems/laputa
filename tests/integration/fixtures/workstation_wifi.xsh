@@ -112,6 +112,23 @@ proc key_of(ssid: Str) -> Result[Str, Error] {
   ""
 }
 
+# What Ctrl-C does to the root step after it has written the network that it tries.
+proc interrupted(before: Bytes) {
+  let output = p"/run/laputa-drill-join"
+  let child = spawn process.command_argv(p"/usr/bin/su", ["su", "-p", "laputa", "-s", "/usr/bin/xsh", WIFI, "join", NAME], p"/home/laputa", {HOME: "/home/laputa", PATH: "/usr/bin:/bin"}, stdin: bytes.from_text(f"{WRONG}\n"), stdout: output, stderr: output)?
+  for _ in range(600) {
+    break when CONFIG.read_bytes()? != before
+    time.sleep(20ms)
+  }
+  let tried = CONFIG.read_bytes()? != before
+  for entry in process.list()? {
+    let words = (fp"/proc/{entry.pid}/cmdline".read_bytes() ?? b"").decode_lossy().split("\0")
+    if "/usr/lib/laputa/wifi-root.xsh" in words and entry.command != "doas" { process.kill(entry.pid, signal: "INT") }
+  }
+  let _ = process.wait_timeout([child], 20s)?
+  require("join-interrupted", tried and CONFIG.read_bytes()? == before, f"the network it tried is gone again: {output.read_text()?}")
+}
+
 # Join NAME while looking at the arguments of every process, which any user can read.
 proc join_watched(name: Str, password: Str) -> Result[Answer, Error] {
   let output = p"/run/laputa-drill-join"
@@ -166,6 +183,7 @@ proc wrong_and_right() {
   require("join-short-password", short.code == 1 and "8 to 63" in short.said, short.said)
   let refused = wifi(["join", NAME], f"{WRONG}\n")?
   require("join-wrong-password", refused.code == 1 and "refused the password" in refused.said and CONFIG.read_bytes()? == before and ! reaches()?, refused.said)
+  interrupted(before)
   let joined = join_watched(NAME, PASSWORD)?
   require("join", joined.code == 0 and f"Connected to {NAME}." in joined.said, joined.said)
   require("ping", reached_within(5)? != null, f"{ACCESS_POINT} answers")
@@ -175,7 +193,7 @@ proc wrong_and_right() {
   let text = CONFIG.read_text()?
   let key = key_of(hex(NAME))?
   require("key", held.uid == 0 and held.mode % 4096 == 0o600 and rx"^[0-9a-f]{64}$".matches(key) and PASSWORD not in text, f"derived, mode {held.mode % 4096}, owner {held.uid}")
-  let reading = as_user(["/usr/bin/xsh", "-c", f"print p\"{CONFIG}\".read_text()?"])?
+  let reading = as_user(["/usr/lib/xsh/core/cat", f"{CONFIG}"])?
   require("key-unreadable", reading.code != 0 and "ermission denied" in reading.said and key not in reading.said, reading.said)
   let places = found_in_files([PASSWORD, WRONG, key])?
   require("secrets-not-in-files", places.is_empty(), if places.is_empty() { "no log, state or temporary file has a password or the key" } else { places.join(" ") })

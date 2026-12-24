@@ -292,7 +292,7 @@ export proc look() [fs, net, process, time, error] -> Result[Overview, Error] {
   Overview(networks:, saved: [network.ssid for network in read_config()?.networks], connected: connected(control)?)
 }
 
-## Join the network SSID and save it. PASSWORD is null for a network without one, and for one that is saved. When joining fails, the configuration is as it was.
+## Join the network SSID and save it. PASSWORD is null for a network without one, and for one that is saved. When joining fails or is interrupted, the configuration is as it was.
 export proc join(ssid: Str, password: Str?) [fs, net, process, time, error] -> Result[Unit, Error] {
   guard let name = name_of(ssid) else { fail "this network's name isn't text that can be typed" }
   let control = open_control()?
@@ -301,13 +301,14 @@ export proc join(ssid: Str, password: Str?) [fs, net, process, time, error] -> R
   guard ! found.is_empty() else { fail f"{name} is not in range" }
   let before = read_config()?
   let key = if let given = password { derive_key(name, given)? } else { null }
-  write_config(joined(before, found[0], key)?)
+  let after = joined(before, found[0], key)?
   let refusal = if password == null { f"{name} refused the saved password; forget it and join it again" } else { f"{name} refused the password" }
-  if let Err(problem) = connect(control, ssid, name, refusal) {
+  errdefer {
     write_config(before)
     let _ = ask(control, "RECONFIGURE")?
-    fail problem.message
   }
+  write_config(after)
+  connect(control, ssid, name, refusal)
 }
 
 proc connect(control: Control, ssid: Str, name: Str, refusal: Str) -> Result[Unit, Error] {

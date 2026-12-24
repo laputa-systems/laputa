@@ -91,8 +91,10 @@ proc main(wanted: Path, started: Path) [fs, process, net, env, time, error] {
         let network = json.decode(text)?.require(Network)?
         program = start(network, wanted.parent())?
         if network.subnet != subnet {
-          run p"/usr/bin/ip" "addr" "del" (address_of(subnet)) "dev" $INTERFACE unless subnet.is_empty()
-          run p"/usr/bin/ip" "addr" "add" (address_of(network.subnet)) "dev" $INTERFACE
+          let old = address_of(subnet)
+          let new = address_of(network.subnet)
+          if ! subnet.is_empty() { run p"/usr/bin/ip" "addr" "del" $old "dev" $INTERFACE }
+          run p"/usr/bin/ip" "addr" "add" $new "dev" $INTERFACE
           subnet = network.subnet
         }
       }
