@@ -374,7 +374,7 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-171 · P3 · Asterinas looks up exFAT names case-sensitively
+### LAP-173 · P3 · Asterinas looks up exFAT names case-sensitively
 
 - **Area:** Asterinas fork · exFAT
 - **Where:** `asterinas/kernel/core/src/fs/fs_impls/exfat/inode.rs` (`lookup` at line 1687, `create` at 1589, `rename` at 1732); `asterinas/kernel/core/src/fs/vfs/path/dentry.rs`; `asterinas/test/initramfs/src/regression/fs/exfat/open_create_case.c`

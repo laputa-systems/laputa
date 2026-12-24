@@ -167,8 +167,15 @@ test test_seed_core_layout_matches_xsh_release_packaging [error] {
   assert xsh_seed.xsh_seed_core_install_path(p"lib/auth.xsh") == p"core/lib/auth.xsh"
 }
 
+proc lock_xsh(root: Path, commit: Str) [fs, error] {
+  fp"{root}/infra/asterinas".mkdir()
+  fp"{root}/infra/asterinas/inputs.lock".write(f"XSH_COMMIT={commit}\n")
+}
+
 proc write_seed(ctx: TestContext) -> Result[Path] {
   let root = test.temp_dir(ctx, name: "seed-root")?
+  let locked = "0123456789abcdef0123456789abcdef01234567"
+  lock_xsh(root, locked)
   let seed = xsh_seed.xsh_seed_dir(root, "aarch64")
   fp"{seed}/core".mkdir()
   var files: Map[Str] = {}
@@ -178,7 +185,7 @@ proc write_seed(ctx: TestContext) -> Result[Path] {
     files[name] = hash.sha256(fp"{seed}/{name}")?.hex()
   }
 
-  json.write(xsh_seed.xsh_seed_manifest_path(root, "aarch64"), {format: "laputa-xsh-seed-1", files})
+  json.write(xsh_seed.xsh_seed_manifest_path(root, "aarch64"), {format: "laputa-xsh-seed-2", xsh_locked: locked, files})
   root
 }
 
@@ -193,6 +200,35 @@ test test_seed_require_rejects_a_missing_seed [fs, error] { |ctx|
   match xsh_seed.xsh_seed_require(root, "aarch64") {
     Ok(_) => test.fail("a missing seed was accepted")
     Err(problem) => assert "make seed" in problem.message
+  }
+}
+
+test test_seed_require_rejects_a_seed_built_for_another_lock [fs, error] { |ctx|
+  let root = write_seed(ctx)?
+  let moved = "89abcdef0123456789abcdef0123456789abcdef"
+  lock_xsh(root, moved)
+
+  match xsh_seed.xsh_seed_require(root, "aarch64") {
+    Ok(_) => test.fail("a seed for an older lock was accepted")
+    Err(problem) => {
+      assert moved in problem.message
+      assert "make seed" in problem.message
+    }
+  }
+}
+
+test test_seed_prepare_refuses_a_checkout_without_the_locked_commit [fs, process, error] { |ctx|
+  let root = write_seed(ctx)?
+  let checkout = fp"{root}/xsh"
+  fp"{checkout}/.cargo".mkdir()
+  fp"{checkout}/core".mkdir()
+  for name in ["Cargo.lock", ".cargo/config.toml", "Dockerfile.test"] { fp"{checkout}/{name}".write("") }
+  run git -C $checkout init -q
+  run git -C $checkout -c user.name=Seed -c "user.email=seed@example.invalid" commit -q --allow-empty -m fixture
+
+  match xsh_seed.xsh_seed_prepare(root, checkout) {
+    Ok(_) => test.fail("a checkout without the locked commit was accepted")
+    Err(problem) => assert "update XSH_ROOT to a descendant of 0123456789abcdef0123456789abcdef01234567" in problem.message
   }
 }
 
