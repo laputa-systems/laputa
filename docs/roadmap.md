@@ -57,7 +57,7 @@ inside Laputa) next, and a Laputa Server image on Google Cloud later. It
 extends the Maintained VM tracks rather than starting new ones. Here it adds
 LAP-143, the IPv6 lane under R2: slice 1 (SLAAC, router-advertised resolvers,
 the ICMPv6 firewall, in `laputa-net-ipv6`) landed in #81; slice 2 (DHCPv6, an
-XSH-native `dhcp6-eth0`) is proven in QEMU, not yet on Google Cloud. The
+XSH-native `dhcp6-eth0`) passed on Google Cloud on 2026-12-24, which closed LAP-143. The
 2026-12-17 stabilization direction stands, and this is system scope, not
 desktop scope.
 
@@ -132,7 +132,6 @@ is bounded in [the font contract](FONT-STACK.md).
 | LAP-111 | Owned desktop | mdevd-rs upstream, then `packages/mdevd-rs/` | Coldplug regression and real-kernel proof upstream | `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus` with the repaired mdevd-rs pin. |
 | LAP-92 / LAP-51 C | Owned desktop | zlib-rs fork; `qualification/zlib-rs/`, `packages/zlib-rs/` | Fix four candidate defects and missing ABI before promotion | `xsh qualification/zlib-rs/run.xsh -- x86_64` and aarch64 when available. |
 | LAP-51 D | Owned desktop | Play upstream; shared provider recipes | Qualified shared font baseline | Differential and final-pixel gates in [native census](NATIVE-CENSUS.md#replacement-gates); exact command not yet defined. |
-| LAP-143 | Maintained VM (R2) | `packages/laputa-net/`, `packages/tailscale/`, `system/`, `tests/` | none | An IPv6-only QEMU guest on Linux x86_64/KVM passes the Boxes Alpine image's Google Cloud network checks, reported separately for IPv4 and IPv6; the exact command is not yet defined. |
 | R6, R1–R5, R7, R10 | Maintained VM | `system/`, `installer/`, `xinit/`, `pm/`, `tests/` | See track dependencies below | `python3 tests/integration/g2_lifecycle.py --xsh PATH/TO/xsh --bundle target/laputa/qemu-maintained/current`; see [QEMU](QEMU.md) for prerequisites and coverage. |
 
 ## Campaign: Owned desktop
@@ -756,8 +755,7 @@ expired owned addresses/routes and reconcile state after VM pause/resume. Start
 with one supported virtual Ethernet path. Add explicit IPv6 policy and tests for
 SLAAC/router advertisements and resolver information before claiming dual-stack
 support; add DHCPv6 only where the selected profile requires it. Wi-Fi remains
-excluded and IPv6 is not an entry fee for the first IPv4 remote-management slice. The self-hosting fleet OS campaign needs IPv6 on Google Cloud: LAP-143 owns that lane.
-
+excluded and IPv6 is not an entry fee for the first IPv4 remote-management slice.
 Give resolver configuration one owner, atomic updates, and per-interface state.
 Define how DHCP, static settings, and Tailscale coexist, including the supported
 split-DNS boundary; do not let independent writers race on `resolv.conf`.
@@ -833,7 +831,7 @@ on `[::]` for both families. `tests/integration/dhcp6_lease.xsh` proves it on an
 IPv6-only network, SSH included, and `tests/integration/dhcp_host_route.xsh` proves
 the IPv4 shape of Google Cloud: a /32 lease, an off-prefix gateway through
 classless routes, and MTU 1460 ([TESTING](TESTING.md#run-the-dhcpv6-lease-proof)).
-Neither has run on Google Cloud itself, which LAP-143 keeps open.
+Both passed on Google Cloud on 2026-12-24 ([what it gives](TESTING.md#run-the-cloud-image-proof)).
 
 #### Time discipline and bootstrap
 

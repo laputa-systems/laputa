@@ -456,6 +456,45 @@ routes (option 121) reach, and MTU 1460 (option 26). It requires the on-link rou
 to the gateway before the default route through it, the link MTU, a name lookup
 through the gateway, and a renewal that changes none of them. IPv6 has its own line.
 
+### Run the cloud image proof
+
+`tests/integration/cloud_image.xsh` packs the built `qemu-maintained` image the way Google
+Cloud takes one: a `disk.tar.gz` that holds a sparse `disk.raw` with an ESP, the root
+and a state partition on one GPT disk. The state has a trust store and one operator,
+`laputa`, whose public key is an argument. `tests/integration/cloud_network.xsh` boots
+that archive in QEMU with UEFI, virtio-scsi and virtio-net on the scripted networks of
+the DHCPv6 lease and IPv4 host-route proofs, and runs `guest/cloud-network-check.xsh`
+in it over SSH:
+
+```sh
+export XSH_MODULE_PATH="$PWD:$PWD/.out/seed/x86_64/core"
+xsh tests/integration/cloud_image.xsh -- --key KEY.pub --output DIRECTORY
+xsh tests/integration/cloud_network.xsh -- --archive DIRECTORY/disk.tar.gz --key KEY
+```
+
+The second command also needs `socat`, `ssh` and a route to the Internet, because the guest
+verifies the real certificate of `www.googleapis.com` through a relay. Run the check on a
+cloud guest with `ssh GUEST xsh /dev/stdin <guest/cloud-network-check.xsh`. It restarts the
+guest's network clients, reports IPv4 and IPv6 separately, prints a `DIFFERENCE` line for
+each value that is not what the scripted networks give, and exits 1 only if something
+does not work. A renewal that is not due within four minutes is printed as `NOT OBSERVED`.
+
+The image passed both families on Google Cloud on 2026-12-24 (e2-standard-2, us-west1). Both
+leases were renewed there: IPv4 while the check watched, and IPv6 between two checks, where the
+same client process held a lease 34 s old. After a restart each client had its address back and
+reached `www.googleapis.com` within 1.1 s. What Google gives, beside the scripted networks:
+
+| | Google Cloud | Scripted |
+| --- | --- | --- |
+| Lease, both families | 3600 s, renewed after 1800 s | 20 s and 40 s, to watch a renewal |
+| IPv4 server and resolver | `169.254.169.254` | documentation addresses |
+| Router advertisement flags | managed | managed and other |
+| Router lifetime | 69 and 84 s in two readings | 1800 s |
+| Advertised prefix | none | an on-link /64 without autoconfiguration |
+| DHCPv6 resolvers and search list | none; IPv4's resolver answers AAAA queries | one of each |
+
+An IPv6-only guest there would have no resolver from the network.
+
 ### Run the backup recovery drill
 
 `xsh tests/integration/backup_recovery.xsh` needs the built `qemu-maintained` image and

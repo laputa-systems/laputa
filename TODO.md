@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 173
+Next: 183
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -13,14 +13,95 @@ owns shared substrate changes; peer IDs below identify coordination, not authori
 to modify another checkout. Owning topic documents record qualified behavior
 and its remaining limits.
 
-### LAP-143 · P1 · Dual-stack networking is proven in QEMU but not on the Google Cloud host that needs it
+### LAP-178 · P1 · Document the complete installed boot chain in BOOT.md
 
-- **Area:** Networking
-- **Where:** packages/laputa-net-ipv6/ (dhcp6-eth0, ra-eth0); packages/laputa-net/ (dhcp-eth0); tests/integration/dhcp6_lease.xsh and dhcp_host_route.xsh; docs/roadmap.md R2 network lifecycle
-- **Problem:** Slice 2 adds the DHCPv6 client, the UDP 547 to 546 firewall rule, SSH on `[::]`, and QEMU proofs of the DHCPv6 lease and of a /32 IPv4 lease with an off-prefix gateway and MTU 1460. The scripted routers and servers imitate Google Cloud; no Laputa image has yet run against its real DHCP, DHCPv6 and router advertisements.
-- **Recommendation:** Boot a Laputa image on Google Cloud and run the checks the Boxes Alpine image passed there (docs/development.md in joshuarli/boxes), reported separately for IPv4 and IPv6. Compare the observed lease, advertisement flags and options with the drill fixtures and correct a fixture that differs.
-- **Fix with:** worker
+- **Area:** Architecture · Boot · Operator documentation
+- **Where:** new `docs/BOOT.md`; `packages/baselayout/files/rootfs/etc/inittab`, `usr/lib/init/rc.boot` and `rc.shutdown` under that root, `xinit/xinit.xsh`, profile overlays, installed EFI loader and installer, package-owned service modules, account files and session launchers.
+- **Problem:** Boot knowledge is dispersed across INIT, SUPERVISION, INSTALLER, CORE-INFRASTRUCTURE, TINYLAND and profile-specific source. There is no single source-grounded serial walkthrough of the actual files, procs, commands and process/credential boundaries from PID 1 to a usable login/session. Existing proof-only boot hooks can obscure the normal installed path.
+- **Recommendation:** Write one canonical BOOT.md, linked from the README and relevant topic docs. Start at the installed UEFI/kernel handoff, follow /init through xinit's inittab interpretation and rc.boot in execution order, enumerate the mounts, device setup, fstab/swap, clock, sysctl and hook phases, then show the scanner's actual dependency graph, readiness, supervision and failure behavior. Continue through mdevd/coldplug/seatd, network policy, account/environment/credential changes and the actual shell or desktop entry. Include short real source excerpts with paths and proc names; label parallel branches and profile differences rather than inventing a serial order for concurrent services. Cover the base/minimal fixture, Maintained remote administration and installed Workstation; distinguish Developer, installer, rescue and qualification-only paths when relevant. Record deliberate userspace decisions (XSH applets, doas/su, no systemd/D-Bus/Polkit/logind) and explain what is absent versus merely optional. Link to existing authoritative contracts instead of duplicating their full contents. Do not redesign boot to write the document.
+- **Acceptance:** Every illustrated step resolves to the current source and the composed installed profile, with concrete command lines and paths. Compare the normal Workstation chain with execution-census evidence and the installed guest proof; account for extra proof processes separately (LAP-164). State where a profile does not offer an interactive shell rather than assuming login. A reader can follow power-on to a usable session and identify who owns each transition, what blocks it, and where to inspect a failure. Record the inspected revision, update links, and keep the document maintainable with a small source/manifest consistency check where useful.
+- **Fix with:** none
 - **Effort:** M
+
+### LAP-179 · P2 · Extend execution census to real development and maintenance workloads
+
+- **Area:** Workstation · Userspace audit
+- **Where:** `qualification/execution-census/census.xsh`, `programs.json`, `system/execution_census.xsh`, `docs/EXECUTION-CENSUS.md`, installed Developer/Workstation proofs.
+- **Problem:** The current census covers boot, idle, lock, terminal, browser, audio and hotplug, but explicitly excludes usr provisioning, agent worktrees, system upgrade and self-hosted XSH builds. Package and runtime minimization decisions therefore lack evidence for the owner's everyday workloads.
+- **Recommendation:** Reuse the existing census and disposition schema; add independently selectable, deterministic scenarios for usr provisioning, a bounded offline coding-agent/worktree workflow, a self-hosted XSH build/test, and generation upgrade/rollback. Use pinned inputs and distinguish fixture-only processes, build-only tools, security boundaries and ordinary runtime dependencies. Keep traces bounded; no permanent tracing kernel or agent is required. Report installed-but-unobserved executables as candidates, never automatically remove them.
+- **Acceptance:** Each scenario produces a reproducible report with execution counts/parents, ownership, resident process memory, and the installed-file inventory; unknown executions and lost events fail closed. Prove a deliberately unlisted executable is detected, maintain existing desktop coverage, and record cold/warm cost and any unqualified workloads. Use the results to propose removals with real workload evidence.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-180 · P3 · Add opt-in USB automount using existing drive policy
+
+- **Area:** Workstation · Removable storage
+- **Where:** `profiles/qemu-workstation/usr/lib/laputa/usb_drives.xsh`, `drives-root.xsh`, mdevd/coldplug integration; `docs/TINYLAND.md#usb-drives`.
+- **Problem:** The existing drives command safely mounts and ejects volumes on request, but does not automatically mount a newly connected supported USB volume.
+- **Recommendation:** Add an explicit opt-in Workstation policy using the existing device event path and drive validation/mount implementation. Prefer a short event-triggered reconciliation over a separate resident mntd. Keep manual mounting as the default; never automatically mount system disks, swap, unsupported or ambiguous devices. Preserve existing mount restrictions, safe eject, identity checks and failure reporting. Reuse the existing privilege boundary and account for boot enumeration, event duplication and removal races.
+- **Acceptance:** In disposable guests, demonstrate opt-in versus default-off behavior, duplicate insertion events, multiple partitions, unsupported volumes, rapid removal, manual eject without immediate remount, and recovery from mount failure. Preserve all existing drive tests and prove no extra always-running daemon is necessary. Physical hardware remains a separate qualification.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-181 · P3 · Expose and qualify Wake-on-LAN configuration
+
+- **Area:** Networking · Physical hardware
+- **Where:** XSH `core/ethtool.xsh` and its tests, Laputa `packages/xsh/PKGBUILD.xsh`, `packages/laputa-net` and Workstation network policy.
+- **Problem:** XSH has an ethtool applet, but it is not in Laputa's declared /usr/bin applet set. The old requirement to configure Wake-on-LAN has no documented installed-system path.
+- **Recommendation:** Check the pinned applet's actual Wake-on-LAN get/set coverage; expose it through the existing applet packaging only when useful and coordinate any missing reusable operation with XSH. Add explicit per-interface opt-in policy applied at the correct device lifecycle boundary, not a general ifup shell-hook framework. Handle unsupported adapters cleanly and avoid changing defaults.
+- **Acceptance:** Validate query/configuration and failure paths against existing XSH tests and an installed guest; show persistence/reapplication after interface recreation or reboot. Where a physical NIC supports it, qualify actual wake from the intended power state with the supported firmware/driver and record evidence. Do not claim simulated configuration proves physical wake.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-182 · P3 · Qualify a small typed service-event stream for system diagnostics
+
+- **Area:** xinit · Observability
+- **Where:** `xinit/xinit.xsh`, `packages/laputa-diagnostics`, `system/diagnostics.xsh`, existing XSH trace surfaces and fleet stats SDK; LAP-174 owns service output capture.
+- **Problem:** Human-oriented logs and status snapshots do not provide one simple queryable timeline of service state transitions, readiness, restart and boot failure. Existing diagnostics, XSH traces and execution census already offer pieces; a new telemetry platform would duplicate them.
+- **Recommendation:** Pilot a bounded, versioned typed event record for xinit lifecycle transitions, using existing diagnostic persistence and XSH facilities. Include boot/session identity, service, transition/reason, monotonic ordering and optional wall time; keep command secrets out. Keep this distinct from stdout/stderr logs. Demonstrate local inspection and an optional consumer/export adapter compatible with the existing stats direction, without making network telemetry, a database, OTel or an eBPF daemon a boot dependency. Coordinate rather than implement a parallel stats SDK.
+- **Acceptance:** Replay startup, readiness timeout, crash/backoff, operator restart and shutdown in a disposable guest; correlate event order and reasons with scanner state and retained diagnostics across reboot, bound disk use, and show tracing failure cannot prevent normal service operation. Document event schema, ordering/durability limits and a concrete debugging query. Expand beyond the pilot only on evidence.
+- **Fix with:** architect
+- **Effort:** M
+
+### LAP-177 · P2 · Make service execution identity native and declarative
+
+- **Area:** xinit · Service authoring
+- **Where:** `xinit/xinit.xsh`, `xinit/docs/INIT.md`, `profiles/qemu-tinyland-ghostty/usr/lib/laputa/tinyland-launch.xsh`; XSH-631 owns the shared Command credential boundary.
+- **Problem:** There is no native equivalent of OpenRC command_user. Tinyland invokes su through its launcher; a simple unprivileged longrun should not need a wrapper for identity alone.
+- **Recommendation:** Adopt the qualified XSH Command credential policy, exposing a concise declarative identity in service authoring without a duplicate xinit privilege implementation. Prefer direct typed argv, explicit environment/cwd, and opt-in supplementary-group behavior. Keep root defaults and existing service hooks intact. Replace identity-only wrappers, not launchers with genuine session preparation.
+- **Acceptance:** In a disposable guest, run a representative longrun under a non-root account and verify its identity, groups, environment, restart, readiness, logs and descendant cleanup; unknown accounts fail without starting the service. The scanner retains its identity. Add a documented service example and preserve desktop boot.
+- **Fix with:** architect, os-boundaries
+- **Effort:** M
+
+### LAP-174 · P2 · xinit logging loses records during rotation and has limited inspection
+
+- **Area:** xinit · Logging
+- **Where:** `xinit/xinit.xsh` (log rotation, spawn and show_logs), `xinit/docs/INIT.md#logs`, `tests/integration/log_pressure.xsh`.
+- **Problem:** Combined stdout/stderr goes directly to a file; copy-truncate can lose writes, unlink can strand output, and logs reads only the current file in full. No capture timestamp, stream attribution, or follow mode exists.
+- **Recommendation:** Keep a bounded plain-file per-service log owned by xinit, without a new daemon, database or mandatory syslog. Establish a single writer/rotation boundary that permits rename-and-reopen without losing accepted records; reuse narrow XSH stream/event operations if necessary. Preserve arbitrary output bytes, define timestamp and stream metadata for records, handle partial lines and log pressure explicitly, and bound memory/backpressure so other services remain responsive. Add logs -f, -n N and --since DURATION covering retained rotations; define access permissions and compatibility/migration.
+- **Acceptance:** Sequence-numbered concurrent stdout/stderr writers survive multiple rotations without missing or duplicated accepted records in the normal writable-filesystem case; follow crosses rotation, tail/since agree with retained records, and deletion/reopen, disk-full recovery, partial records and shutdown are covered. Existing log-pressure and lifecycle proofs remain green. Document any unavoidable loss and durability boundaries rather than promising lossless power-failure behavior.
+- **Fix with:** architect, os-boundaries
+- **Effort:** L
+
+### LAP-175 · P3 · Notify readiness still polls every 100 ms
+
+- **Area:** xinit · Boot latency
+- **Where:** `xinit/xinit.xsh` scanner event loop and `xinit/docs/SUPERVISION.md#backoff-without-blocking`; XSH-632 owns the shared event primitive.
+- **Problem:** Notify-fd readiness is checked on a 100 ms cadence even though the scanner already has a signal/child/control/deadline wait boundary.
+- **Recommendation:** Adopt the qualified XSH descriptor-ready event API; wake directly for notify data or closure, remove the periodic poll for notify-only services, retain bounded polling for programmable ready hooks, and preserve the single scanner and monotonic budgets.
+- **Acceptance:** Extend existing lifecycle replays with simultaneous notifications, closure, timeouts, crashes and control requests. Measure notification-to-dependent-start latency and idle wakeups before/after in the same guest, showing no fixed readiness-poll delay or periodic notify-only wakeup; preserve shutdown and dependency semantics.
+- **Fix with:** os-boundaries
+- **Effort:** S
+
+### LAP-176 · P3 · Qualify complete service-tree ownership beyond process groups
+
+- **Area:** xinit · Lifecycle correctness
+- **Where:** `xinit/xinit.xsh` (session/group cleanup and cgroup resource handling), `xinit/docs/INIT.md#scanner-and-control`, `xinit/tests/fixtures/signal_storm.xsh`.
+- **Problem:** Documented session cleanup does not cover descendants that leave their original session. Current CPU cgroup policy is optional; full service-tree ownership is not qualified.
+- **Recommendation:** Evaluate one per-service cgroup v2 ownership model on Linux, reusing existing cgroup support and shared XSH operations. Establish membership before service execution, preserve CPU limits and readiness, and reap descendants on stop, leader crash, scanner replacement and shutdown. Explicitly qualify delegation, unavailable controllers and Asterinas behavior; retain the current group model only where its documented limits are acceptable, with no silent backend fallback.
+- **Acceptance:** Disposable Linux guest fixtures include descendants creating independent sessions and process groups, scanner interruption, repeated restart and foreign services. Require no surviving owned tasks, no disturbance to foreign services, and no leaked service cgroups. Record capability/platform limits and keep existing lifecycle proofs passing. No general sandbox framework or systemd-style scope expansion.
+- **Fix with:** architect, os-boundaries
+- **Effort:** L
 
 ### LAP-91 · P2 · musl regcomp overflows the C stack on long literal patterns
 
@@ -365,7 +446,7 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-171 · P3 · Asterinas looks up exFAT names case-sensitively
+### LAP-173 · P3 · Asterinas looks up exFAT names case-sensitively
 
 - **Area:** Asterinas fork · exFAT
 - **Where:** `asterinas/kernel/core/src/fs/fs_impls/exfat/inode.rs` (`lookup` at line 1687, `create` at 1589, `rename` at 1732); `asterinas/kernel/core/src/fs/vfs/path/dentry.rs`; `asterinas/test/initramfs/src/regression/fs/exfat/open_create_case.c`

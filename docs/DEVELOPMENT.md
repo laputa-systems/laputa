@@ -119,8 +119,9 @@ make seed-smoke  # the seed runs, plans, and passes a PM subset in the image wit
 ```
 
 `make seed` requires `XSH_ROOT` HEAD to contain the XSH commit pinned in
-`infra/asterinas/inputs.lock`. The host checks an existing seed manifest against
-that pin before other `need-xsh` targets; rebuild a stale seed with `make seed`.
+`infra/asterinas/inputs.lock` and records that pin in the seed's manifest. Every
+build that uses the seed refuses one built for another pin, also when it is
+started without `make`; rebuild a stale seed with `make seed`.
 A moved checkout keeps the relative `.out/xsh-target` cache link usable, and
 the seed build removes an obsolete dangling link before creating its target.
 

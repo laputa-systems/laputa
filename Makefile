@@ -268,12 +268,6 @@ distclean: clean
 # Every target that runs host XSH names this first, so a fresh Linux host
 # learns to run `make host-xsh` instead of failing on a missing binary.
 need-xsh: need-host-xsh vmlib
-	@if [ -f ".out/seed/$(ARCH)/manifest.json" ]; then \
-	    locked="$$( $(HOST_XSH_ENV) $(XSH) seed/locked-xsh.xsh -- "$(CURDIR)" )" || exit 1; \
-	    commit="$$( $(HOST_XSH_ENV) $(XSH) seed/manifest-commit.xsh -- ".out/seed/$(ARCH)/manifest.json" )" || exit 1; \
-	    git -C "$(XSH_ROOT_ABS)" merge-base --is-ancestor "$$locked" "$$commit" || { \
-	        echo "XSH seed commit $$commit does not contain locked XSH commit $$locked; run \`make seed\`" >&2; exit 1; }; \
-	fi
 
 need-host-xsh:
 	@for tool in "$(XSH)" "$(XSHT)"; do \

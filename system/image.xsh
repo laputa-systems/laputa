@@ -8,6 +8,9 @@ const sector_size = 512
 
 const root_start_lba = 2048
 
+## The name of the partition that holds a VM's writable state. The maintained profile's state hook mounts it in place of the second disk.
+export const vm_state_label = "LAPUTA_VM_STATE"
+
 ## Return the fixed root partition UUID shared by the image GPT and the x86_64 disk image loader command line.
 export pure image_root_partuuid() -> Str {
   "33333333-3333-3333-3333-333333333333"
@@ -206,10 +209,15 @@ export proc esp_partition_guid() [error] -> Result[Bytes, Error] {
   bytes.from_ints([17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17])
 }
 
+## Return the state partition GUID in GPT byte order.
+export proc state_partition_guid() [error] -> Result[Bytes, Error] {
+  bytes.from_ints([68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68, 68])
+}
+
 ## The root filesystem partition's byte range inside a GPT disk image.
 export type RootPartition = {offset: Int, length: Int}
 
-## Verify the GPT signatures, root GUID, partition bounds, and the ESP entry when there is one, before publication.
+## Verify the GPT signatures, root GUID, partition bounds, and the ESP and state entries when there are any, before publication.
 export proc verify_disk(image: Path, rootfs_bytes: Int? = null) [fs, error] -> Result[Unit, Error] {
   let metadata = image.metadata()?
   if let expected = rootfs_bytes {
@@ -248,6 +256,15 @@ export proc verify_disk(image: Path, rootfs_bytes: Int? = null) [fs, error] -> R
   let esp_end = bytes.unpack_le(esp, 8, offset: 40)?
   if esp[..16] != image_esp_partition_type_guid()? or esp[16..32] != esp_partition_guid()? or esp_start <= end or esp_end < esp_start or (esp_end + 1) * sector_size > metadata.size {
     return Err(ImageError.Failed(f"{image} has an invalid ESP entry"))
+  }
+
+  let state = bytes.read_at(image, 2 * sector_size + 256, 128)?
+  return when state == bytes.zero(128)?
+
+  let state_start = bytes.unpack_le(state, 8, offset: 32)?
+  let state_end = bytes.unpack_le(state, 8, offset: 40)?
+  if state[..16] != image_linux_partition_type_guid()? or state[16..32] != state_partition_guid()? or state_start <= esp_end or state_end < state_start or (state_end + 1) * sector_size > metadata.size {
+    return Err(ImageError.Failed(f"{image} has an invalid state entry"))
   }
 }
 
@@ -306,8 +323,14 @@ export proc extract_root_partition(disk: Path, output: Path) [fs, error] -> Resu
   Ok()
 }
 
-## Write and fully verify a GPT disk in a sibling temporary path before atomic publication. With ESP, a FAT image, the disk gets an EFI system partition after the root.
-export proc write_disk(rootfs: Path, image: Path, esp: Path? = null) [fs, error] -> Result[Unit, Error] {
+## Write and fully verify a GPT disk in a sibling temporary path before atomic publication. With ESP, a FAT image, the disk gets an EFI system partition after the root; with STATE as well, an ext4 image, a state partition after that. The disk size is a multiple of SIZE_UNIT bytes.
+export proc write_disk(
+  rootfs: Path,
+  image: Path,
+  esp: Path? = null,
+  state: Path? = null,
+  size_unit = 512,
+) [fs, error] -> Result[Unit, Error] {
   let rootfs_bytes = rootfs.metadata()?.size
   if rootfs_bytes <= 0 or rootfs_bytes % sector_size != 0 {
     return Err(ImageError.Failed(f"rootfs must be nonempty and sector aligned: {rootfs}"))
@@ -318,6 +341,15 @@ export proc write_disk(rootfs: Path, image: Path, esp: Path? = null) [fs, error]
     return Err(ImageError.Failed("ESP image must be sector aligned"))
   }
 
+  let state_bytes = if state == null { 0 } else { state.metadata()?.size }
+  if state_bytes % sector_size != 0 or (state_bytes > 0 and esp_bytes == 0) {
+    return Err(ImageError.Failed("a state image must be sector aligned and needs an ESP before it"))
+  }
+
+  if size_unit <= 0 or size_unit % sector_size != 0 {
+    return Err(ImageError.Failed(f"disk size unit must be whole sectors: {size_unit}"))
+  }
+
   let rootfs_sectors = rootfs_bytes / sector_size
   let esp_sectors = esp_bytes / sector_size
   let entry_count = 128
@@ -326,16 +358,24 @@ export proc write_disk(rootfs: Path, image: Path, esp: Path? = null) [fs, error]
   let root_end = root_start_lba + rootfs_sectors - 1
   let esp_start = (root_end + root_start_lba) / root_start_lba * root_start_lba
   let esp_end = esp_start + esp_sectors - 1
-  let total_sectors = if esp_sectors == 0 { rootfs_sectors + 65536 } else { esp_end + 1 + 65536 - root_start_lba }
+  let state_start = (esp_end + root_start_lba) / root_start_lba * root_start_lba
+  let state_end = state_start + state_bytes / sector_size - 1
+  let last_end = if state_bytes == 0 { esp_end } else { state_end }
+  let least_sectors = if esp_sectors == 0 { rootfs_sectors + 65536 } else { last_end + 1 + 65536 - root_start_lba }
+  let unit_sectors = size_unit / sector_size
+  let total_sectors = (least_sectors + unit_sectors - 1) / unit_sectors * unit_sectors
   let first_usable = 2 + entry_sectors
   let last_usable = total_sectors - entry_sectors - 2
-  if root_end > last_usable or esp_end > last_usable {
+  if root_end > last_usable or last_end > last_usable {
     return Err(ImageError.Failed("root filesystem does not fit GPT disk layout"))
   }
 
   let partitions = [image_gpt_entry(image_linux_partition_type_guid()?, root_partition_guid()?, root_start_lba, root_end, "LAPUTA_ROOT")?]
-  let entries_used = if esp_sectors == 0 { partitions } else {
+  let with_esp = if esp_sectors == 0 { partitions } else {
     [@partitions, image_gpt_entry(image_esp_partition_type_guid()?, esp_partition_guid()?, esp_start, esp_end, "LAPUTA_ESP")?]
+  }
+  let entries_used = if state_bytes == 0 { with_esp } else {
+    [@with_esp, image_gpt_entry(image_linux_partition_type_guid()?, state_partition_guid()?, state_start, state_end, vm_state_label)?]
   }
 
   let backup_entries_lba = total_sectors - entry_sectors - 1
@@ -376,6 +416,9 @@ export proc write_disk(rootfs: Path, image: Path, esp: Path? = null) [fs, error]
     copy_sparse_range(rootfs, tmp, 0, root_start_lba * sector_size, rootfs_bytes)
     if esp != null {
       copy_sparse_range(esp, tmp, 0, esp_start * sector_size, esp_bytes)
+    }
+    if state != null {
+      copy_sparse_range(state, tmp, 0, state_start * sector_size, state_bytes)
     }
     fs.fsync(tmp)
     verify_disk(tmp, rootfs_bytes)
