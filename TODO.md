@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 166
+Next: 168
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -99,8 +99,8 @@ and its remaining limits.
 
 - **Area:** Tests
 - **Where:** `system/qemu.xsh:1`, `packages/linux/files/config/aarch64/base-aarch64.fragment:1885`, `packages/linux/files/config/x86_64/base-x86_64.fragment:2092`
-- **Problem:** The graphical proof covers neither sound nor wireless devices. WLAN is disabled in the kernel fragments, and QEMU does not exercise the installed audio tools.
-- **Recommendation:** When hardware work is admitted, qualify audio on the supported device path. Keep Wi-Fi deferred under the [roadmap decision](docs/roadmap.md#later). Confirm the owned oxwifid fork's license coverage and obtain an independent protocol and crypto audit before adoption. Qualify it on supported hardware for the station and access-point roles in place of the profile-selected `wpa_supplicant` and `hostapd`.
+- **Problem:** The graphical proof covers neither sound nor wireless devices. WLAN has no hardware driver in the kernel fragments, and QEMU does not exercise the installed audio tools.
+- **Recommendation:** When hardware work is admitted, qualify audio on the supported device path. The Workstation takes `wpa_supplicant` now (W7), and oxwifid stays a later candidate under the [roadmap decision](docs/roadmap.md#later). Confirm the owned oxwifid fork's license coverage and obtain an independent protocol and crypto audit before adoption. Qualify it on supported hardware for the station and access-point roles in place of the profile-selected `wpa_supplicant` and `hostapd`.
 - **Fix with:** reference-parity
 - **Effort:** M
 
@@ -305,9 +305,9 @@ and its remaining limits.
 ### LAP-164 · P2 · The shipped Workstation image runs qualification hooks at every boot
 
 - **Area:** Workstation · qualification
-- **Where:** `system/container_build.xsh` (`container_install_state_lifecycle`, `container_prepare_overlay`); `guest/installed-state-proof.xsh`; `guest/installed-generation-proof.xsh`; `system/guest_boot_probe.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-proof-launch.xsh`
-- **Problem:** The [execution census](docs/EXECUTION-CENSUS.md) shows four programs in every boot that serve only proofs. The image that is tested must not need them.
-- **Recommendation:** First move `01-installed-state-proof` and `02-installed-generation-proof` to the test's own state disk: `rc.boot` runs `/etc/rc.d/*.boot`, and `/etc` is on the state partition. `tests/integration/backup_recovery.xsh` supplies its agent this way. The boot probe and `tinyland-proof-launch` wait: guests booted directly from the image have no state disk.
+- **Where:** `system/container_build.xsh` (`container_prepare_overlay`); `system/guest_boot_probe.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-proof-launch.xsh`
+- **Problem:** The [execution census](docs/EXECUTION-CENSUS.md) shows two programs in every boot that serve only proofs, and the proof programs they start are in the image too. The image that is tested must not need them. The hooks for installed disks have moved to the [state partition of the proof's disk](docs/INSTALLER.md#install-flow).
+- **Recommendation:** Guests booted directly from the image have no state disk, so these two need another way in. An initramfs that mounts the root and puts the hook over `/etc/rc.d` is one; ask the owner before starting it. The probe also writes the boot timing that the Ghostty, browser and maintained guest proofs read.
 - **Fix with:** none
 - **Effort:** M
 
@@ -335,6 +335,24 @@ and its remaining limits.
 - **Where:** `installer/desktop_account.xsh` (`DOAS_POLICY`); xsh-infra's Laputa commands and its `doctor`, which run `doas -n`
 - **Problem:** `doas` asks for the desktop user's password there, so `doas -n` ends with status 1 and `doas: Authentication failed`. xsh-infra would report that as a failed `privilege` check and change nothing. No one meets this today, because the Workstation has no SSH server. usr's `agent-admit` is not affected: without its cgroup tree it runs the command directly.
 - **Recommendation:** When a Workstation gets remote administration, give it an operator account with its own rule, as the maintained profile does with `xinit-admin`, instead of a free rule for `laputa`.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-166 · P3 · The Workstation's clock shows UTC because nothing sets a time zone
+
+- **Area:** Workstation · session
+- **Where:** `profiles/qemu-workstation.xsh`; `packages/tzdata`; `installer/`; `launcher/src/bar/status.rs` in laputa-systems/tinyland
+- **Problem:** The image has neither `tzdata` nor `/etc/localtime`, and no setting names a zone. So the status bar shows "UTC" beside the time, and programs in the session take local time for UTC.
+- **Recommendation:** Add `tzdata` to the profile, let the installer ask for a zone and link `/etc/localtime` to it on the state side, and have the bar read that file. Decide what [timers](docs/TIMERS.md) do with it: their schedules are in UTC today.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-168 · P4 · XSH can mount and unmount by path only
+
+- **Area:** Workstation · USB drives
+- **Where:** `profiles/qemu-workstation/usr/lib/laputa/usb_drives.xsh` (`target_of`, `mount_volume`, `eject_drive`); `linux.mount` and `linux.umount` in laputa-systems/xsh
+- **Problem:** The root step holds descriptors of `/run/media` and the drive's device, but `linux.mount` and `linux.umount` take paths, so it names both again. That is safe while only root can write to `/run` and `/run/media`, which the step checks. A mount point under a directory that a user can write to would not be.
+- **Recommendation:** When something needs such a mount point, give XSH a mount that takes a directory descriptor, with `fsopen`, `fsmount` and `move_mount`, and use it here too. Nothing needs it today.
 - **Fix with:** none
 - **Effort:** S
 

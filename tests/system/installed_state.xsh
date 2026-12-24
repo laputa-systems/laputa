@@ -131,7 +131,7 @@ test test_a_password_from_the_installer_reaches_the_seeded_desktop_and_locks_its
   let defaults = p"profiles/qemu-workstation/usr/share/tinyland/desktop.conf".read_lines()?
   assert "unlock-check /usr/bin/doas /usr/lib/laputa/check-password.xsh" in defaults
   let policy = [line for line in fp"{state}/etc/doas.conf".read_lines()? if ! line.starts_with("#")]
-  assert policy == ["permit :wheel", "permit nopass root", "permit nopass :wheel as root cmd /usr/lib/laputa/check-password.xsh args"]
+  assert policy == ["permit :wheel", "permit nopass root", "permit nopass :wheel as root cmd /usr/lib/laputa/check-password.xsh args", "permit nopass :wheel as root cmd /usr/lib/laputa/drives-root.xsh args", "permit nopass :wheel as root cmd /usr/lib/laputa/wifi-root.xsh args"]
 
   fp"{root}/etc/shadow".write("root:!:1::::::\n")
   let nobody = fp"{work}/nobody"
@@ -161,6 +161,22 @@ test test_seeded_state_is_the_generation_without_its_package_records [fs, error]
 
   fp"{state}/format".write("laputa-maintained-state-2\n")
   assert installed_state.check_state_trees(state) is Err(installed_state.InstalledStateError.Unusable {message: _})
+}
+
+test test_boot_hooks_go_to_the_state_and_not_to_the_generation [fs, error] { |ctx|
+  let work = test.temp_dir(ctx, name: "seed-hooks")?
+  let root = fp"{work}/root"
+  let state = fp"{work}/state"
+  let hooks = fp"{work}/hooks"
+  state.mkdir()
+  hooks.mkdir()
+  fixture_generation(root)
+  fp"{hooks}/01-proof.boot".write("#!/bin/xsh\n", mode: 0o600)
+  state_seed.seed_state(root, state, null, boot_hooks: hooks)
+
+  assert fp"{state}/etc/rc.d/01-proof.boot".read_text()? == "#!/bin/xsh\n"
+  assert fp"{state}/etc/rc.d/01-proof.boot".metadata()?.mode % 512 == 0o755
+  assert ! fp"{root}/etc/rc.d".exists()?
 }
 
 test test_a_first_boot_document_changes_only_state [fs, error] { |ctx|

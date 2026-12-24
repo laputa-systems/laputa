@@ -7,8 +7,6 @@
   {"program": "/usr/bin/mdev", "package": "xsh", "disposition": "removal-candidate", "purpose": "scans devices in rc.boot; mdevd and mdevd-coldplug do the same moments later"},
   {"program": "/usr/lib/init/rc.d/00-laputa-guest-boot-probe.boot", "package": "", "disposition": "removal-candidate", "purpose": "qualification only: reports the boot to a proof"},
   {"program": "/usr/lib/init/rc.d/00-workstation-home.boot", "package": "", "disposition": "core", "purpose": "gives the desktop user its home directory"},
-  {"program": "/usr/lib/init/rc.d/01-installed-state-proof.boot", "package": "", "disposition": "removal-candidate", "purpose": "qualification only: hook of the installer proofs"},
-  {"program": "/usr/lib/init/rc.d/02-installed-generation-proof.boot", "package": "", "disposition": "removal-candidate", "purpose": "qualification only: hook of the generation proofs"},
   {"program": "/usr/lib/init/rc.d/laputa-qemu-tinyland-ghostty.boot", "package": "", "disposition": "core", "purpose": "starts tinyland-runtime-setup.xsh"},
   {"program": "/usr/lib/laputa/tinyland-runtime-setup.xsh", "package": "", "disposition": "security-boundary", "purpose": "creates the desktop user's private runtime directory"},
   {"program": "/usr/lib/laputa/tinyland-proof-launch.xsh", "package": "", "disposition": "removal-candidate", "purpose": "qualification only: starts the proof the kernel command line names"},
@@ -35,5 +33,9 @@
   {"program": "/usr/bin/ls", "package": "xsh", "disposition": "on-demand", "purpose": "typed by the census"},
   {"program": "/usr/bin/less", "package": "less", "disposition": "on-demand", "purpose": "typed by the census"},
   {"program": "/usr/bin/doas", "package": "doas-rs", "disposition": "security-boundary", "purpose": "lets the desktop ask root to check a password"},
-  {"program": "/usr/lib/laputa/check-password.xsh", "package": "", "disposition": "security-boundary", "purpose": "checks the password that unlocks the screen"}
+  {"program": "/usr/lib/laputa/check-password.xsh", "package": "", "disposition": "security-boundary", "purpose": "checks the password that unlocks the screen"},
+  {"program": "/usr/lib/laputa/browser.xsh", "package": "", "disposition": "on-demand", "purpose": "picks the render node and starts the browser"},
+  {"program": "/usr/bin/chromium", "package": "chromium", "disposition": "on-demand", "purpose": "starts Chromium with its own font configuration"},
+  {"program": "/usr/lib/chromium/chrome", "package": "chromium", "disposition": "on-demand", "purpose": "the browser and its helper processes"},
+  {"program": "/usr/lib/chromium/chrome_crashpad_handler", "package": "chromium", "disposition": "on-demand", "purpose": "waits for crashes of the browser, and stays resident while it runs"}
 ]

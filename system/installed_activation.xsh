@@ -14,7 +14,8 @@ const receipt_name = "generation.json"
 export const bundle_sums_name = "SHA256SUMS"
 ## The files of a published profile bundle that an activation reads.
 export const bundle_file_names = [receipt_name, kernel_name, disk_name]
-const receipt_path = "var/lib/laputa/generation.json"
+## Where a generation's root filesystem holds its receipt.
+export const installed_receipt_path = "var/lib/laputa/generation.json"
 const lifecycle_path = "usr/lib/laputa-lifecycle/installed-state-boot.xsh"
 const esp_name = "LAPUTA_ESP"
 const slot_directory = "slots"
@@ -64,6 +65,8 @@ pure loader_stop(stop_at: ActivationStop?) -> installed_loader.LoaderStep? {
     SlotPartial => null
   }
 }
+
+type DeclaredState = {state_format: Str?}
 
 ## Where the activation record and images of the state filesystem mounted at STATE are.
 export pure generations_directory(state: Path) -> Path {
@@ -270,7 +273,7 @@ proc adopt(system: InstalledSystem, pending: Bool, receipt: activation.Generatio
 proc check_slot(slot: Slot, receipt: activation.GenerationReceipt) {
   let root = installed_disk.open_slot(slot.device)?
   let checked = try {
-    guard hash.sha256(fp"{root}/{receipt_path}")?.hex() == receipt.root_digest else {
+    guard hash.sha256(fp"{root}/{installed_receipt_path}")?.hex() == receipt.root_digest else {
       return Err(refuse(f"{slot.device} does not hold the generation written to it"))
     }
     for needed in [lifecycle_path, efi.efi_stub_path] {
@@ -351,13 +354,18 @@ proc clear_leftovers(state_dir: Path) {
   }
 }
 
-## Publish the kernel and root filesystem image of a generation into STATE_DIR unless they are already there, and return their admission.
-export proc publish_generation(state_dir: Path, receipt: activation.GenerationReceipt, kernel: Path, root_image: Path) [fs, error] -> Result[activation.ImageAdmission, Error] {
+## The state format the generation receipt RECEIPT declares, refused unless it is this system's. The caller has checked the receipt's digest. GENERATION names it in the refusal.
+export proc receipt_state_format(receipt: Bytes, generation: Str) [error] -> Result[Str, Error] {
+  activation.activation_require_state_format(generation, json.decode(receipt as Str)?.require(DeclaredState)?.state_format)
+}
+
+## Publish the kernel and root filesystem image of a generation that expects STATE_FORMAT into STATE_DIR unless they are already there, and return their admission.
+export proc publish_generation(state_dir: Path, receipt: activation.GenerationReceipt, kernel: Path, root_image: Path, state_format: Str) [fs, error] -> Result[activation.ImageAdmission, Error] {
   if fp"{state_dir}/images/{receipt.id}".exists()? {
     return activation.activation_image_admission(state_dir, receipt)
   }
 
-  activation.activation_publish_image(state_dir, receipt, kernel, root_image, activation.ACTIVATION_STATE_FORMAT)
+  activation.activation_publish_image(state_dir, receipt, kernel, root_image, state_format)
 }
 
 # The digests a bundle was published with. Without them damage to the bundle could not be told from another generation.
@@ -383,7 +391,14 @@ proc bundle_file(bundle: Path, digests: Map[Str], name: Str) -> Result[Str, Erro
   actual
 }
 
-proc admit_bundle(system: InstalledSystem, record: activation.ActivationRecord, candidate: activation.GenerationReceipt, bundle: Path, digests: Map[Str]) {
+# The receipt is read once, so the state format comes from the bytes whose digest was checked.
+proc bundle_receipt(bundle: Path, digests: Map[Str]) -> Result[Bytes, Error] {
+  let receipt = fp"{bundle}/{receipt_name}".read_bytes()?
+  guard receipt.sha256().hex() == digests.get(receipt_name)? else { return Err(refuse(f"{bundle}/{receipt_name} is damaged")) }
+  receipt
+}
+
+proc admit_bundle(system: InstalledSystem, record: activation.ActivationRecord, candidate: activation.GenerationReceipt, state_format: Str, bundle: Path, digests: Map[Str]) {
   let state_dir = system.state_dir
   let _ = activation.activation_collect_images(state_dir)?
   clear_leftovers(state_dir)
@@ -394,7 +409,7 @@ proc admit_bundle(system: InstalledSystem, record: activation.ActivationRecord, 
     let _ = bundle_file(bundle, digests, disk_name)?
     image.extract_root_partition(fp"{bundle}/{disk_name}", root_image)
   }
-  let admission = publish_generation(state_dir, candidate, fp"{bundle}/{kernel_name}", root_image)?
+  let admission = publish_generation(state_dir, candidate, fp"{bundle}/{kernel_name}", root_image, state_format)?
   incoming.remove()
 
   let kept = [
@@ -414,7 +429,9 @@ proc prepare_next(system: InstalledSystem, receipt: activation.GenerationReceipt
 export proc activate_bundle(system: InstalledSystem, bundle: Path, stop_at: ActivationStop? = null) [fs, process, time, error] -> Result[Str, Error] {
   let held = hold_operations(system.state_dir)?
   let digests = bundle_digests(bundle)?
-  let candidate = installed_generation(bundle_file(bundle, digests, receipt_name)?, bundle_file(bundle, digests, kernel_name)?)
+  let receipt = bundle_receipt(bundle, digests)?
+  let state_format = receipt_state_format(receipt, f"the generation in {bundle}")?
+  let candidate = installed_generation(receipt.sha256().hex(), bundle_file(bundle, digests, kernel_name)?)
   let record = activation.activation_status(system.state_dir)?
   guard candidate.id != record.current.id else { return Err(refuse(f"generation {candidate.id} is already current")) }
   guard candidate.id != system.generation else { return Err(refuse(f"generation {candidate.id} is already running; confirm it or roll back")) }
@@ -426,7 +443,7 @@ export proc activate_bundle(system: InstalledSystem, bundle: Path, stop_at: Acti
   guard record.current.id == system.generation else { return Err(refuse(f"generation {record.current.id} is current and not running; reboot into it first")) }
 
   claim_boot_entry(system)
-  admit_bundle(system, record, candidate, bundle, digests) when record.pending == null
+  admit_bundle(system, record, candidate, state_format, bundle, digests) when record.pending == null
   prepare_next(system, candidate, stop_at)
   activation.activation_stage(system.state_dir, candidate) when record.pending == null
   start_next(system)

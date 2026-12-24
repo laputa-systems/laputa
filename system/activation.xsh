@@ -17,7 +17,7 @@ export const ACTIVATION_ABANDONED = "abandoned"
 export const ACTIVATION_FELL_BACK = "fell-back"
 ## The last operation of a record whose pending generation is its former fallback.
 export const ACTIVATION_ROLLBACK_STAGED = "rollback-staged"
-## Shared state format accepted for every admitted generation; migrations are refused.
+## The shared state format this system reads and every image it builds declares; migrations are refused.
 export const ACTIVATION_STATE_FORMAT = "laputa-maintained-state-1"
 
 ## One installed generation the launcher can select.
@@ -87,6 +87,13 @@ export enum ActivationBoot {
 
 pure activation_reject(message: Str) -> Error {
   ActivationError.Rejected(message)
+}
+
+## Return DECLARED, the shared state format GENERATION expects, or refuse it unless it is this system's.
+export pure activation_require_state_format(generation: Str, declared: Str?) -> Result[Str, Error] {
+  return Ok(ACTIVATION_STATE_FORMAT) when declared == ACTIVATION_STATE_FORMAT
+  let expects = if declared == null { "declares no state format" } else { f"expects state format {declared}" }
+  Err(activation_reject(f"{generation} {expects} and this system has {ACTIVATION_STATE_FORMAT}; nothing was changed"))
 }
 
 pure activation_digest_ok(digest: Str) -> Bool {
@@ -256,6 +263,9 @@ export proc activation_status(state_dir: Path) [fs, error] -> Result[ActivationR
     return Err(activation_reject("activation record is unreadable"))
   }
   let record = checked?
+  for image in record.admission_policy.images {
+    let _ = activation_require_state_format(f"generation {image.generation.id}", image.state_format)?
+  }
   guard activation_record_ok(record) else {
     return Err(activation_reject("activation record is unreadable"))
   }

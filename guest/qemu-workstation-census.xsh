@@ -35,6 +35,8 @@ type Segment = {offset: Int, address: Int, bytes: Int}
 
 type Resident = {pid: Int, parent: Int, uid: Int, program: Str, argv: Str, threads: Int, pss_kib: Int, rss_kib: Int}
 
+type Measured = {program: Str, pss_kib: Int}
+
 type Snapshot = {scenario: Str, kernel_threads: Int, processes: List[Resident]}
 
 type Installed = {path: Str, kind: Str, package: Str, bytes: Int}
@@ -102,6 +104,15 @@ proc wait_locked(socket: Path, locked: Bool) {
   fail f"the session did not become {if locked { "locked" } else { "unlocked" }}"
 }
 
+proc wait_usb_card(present: Bool) {
+  for _ in range(200) {
+    return when present == ! [card for card in g"/proc/asound/card[0-9]*/usbid"].is_empty()
+    time.sleep(100ms)
+  }
+
+  fail f"the USB sound card was not {if present { "added" } else { "removed" }}"
+}
+
 proc set_password(name: Str) {
   let shadow = p"/etc/shadow"
   let lines: List[Str] = collect {
@@ -121,6 +132,10 @@ proc pss_kib(pid: Int) -> Result[Int, Error] {
   fail f"process {pid} has no Pss"
 }
 
+proc measure(pid: Int) -> Result[Measured, Error] {
+  {program: fp"/proc/{pid}/exe".readlink()?.display(), pss_kib: pss_kib(pid)?}
+}
+
 proc snapshot(scenario: Str) -> Result[Snapshot, Error] {
   var kernel_threads = 0
   let processes: List[Resident] = collect {
@@ -130,14 +145,17 @@ proc snapshot(scenario: Str) -> Result[Snapshot, Error] {
         continue
       }
       continue when entry.status == "Z"
+      let measured = measure(entry.pid)
+      # The browser ends processes while this reads them.
+      continue when measured is Err(_) and ! fp"/proc/{entry.pid}".exists()
       yield {
         pid: entry.pid,
         parent: entry.parent_pid,
         uid: entry.uid,
-        program: fp"/proc/{entry.pid}/exe".readlink()?.display(),
+        program: measured?.program,
         argv: entry.argv,
         threads: entry.thread_count ?? 1,
-        pss_kib: pss_kib(entry.pid)?,
+        pss_kib: measured?.pss_kib,
         rss_kib: (entry.rss_bytes ?? 0) / 1024,
       }
     }
@@ -198,7 +216,26 @@ proc scenarios() -> Result[List[Snapshot], Error] {
     press(keyboard, [key])
     time.sleep(1s)
   }
-  [idle, locked]
+
+  mark("browser")
+  desk.act(current.socket, ["spawn", desk.BROWSER, "--new-window", "about:blank"])
+  let _ = desk.wait_windows(current.socket, 2, "no browser window opened", 120)?
+  time.sleep(SETTLE)
+  let browsing = snapshot("browser")?
+
+  mark("browser-close")
+  desk.act(current.socket, ["close"])
+  let _ = desk.wait_windows(current.socket, 1, "the browser window did not close", 30)?
+  time.sleep(5s)
+
+  mark("usb-insert")
+  wait_usb_card(true)
+  time.sleep(5s)
+
+  mark("usb-remove")
+  wait_usb_card(false)
+  time.sleep(5s)
+  [idle, locked, browsing]
 }
 
 # The kernel's own count of what each processor's buffer lost.

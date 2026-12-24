@@ -4,6 +4,7 @@ use pm.generation as pm_generation
 use pm.plan_json as pm_plan_json
 use pm.types as pm_types
 use pm.util as pm_util
+use system.activation
 use system.container_output
 use system.efi
 use system.image
@@ -113,12 +114,10 @@ export proc container_install_lifecycle_programs(root: Path, overlay: Path) [fs,
   }
 }
 
-# What a generation needs to run from an installed disk: the early boot hook that mounts state and settles a pending generation, laputa-generation, and the hooks the installer proofs drive.
+# What a generation needs to run from an installed disk: the early boot hook that mounts state and settles a pending generation, and laputa-generation.
 proc container_install_state_lifecycle(overlay: Path) {
   let root = container_repo_root()
   container_install_lifecycle_programs(root, overlay)
-  fs.install(fp"{root}/guest/installed-state-proof.xsh", fp"{overlay}/usr/lib/init/rc.d/01-installed-state-proof.boot", 0o755, parents: true, overwrite: true)
-  fs.install(fp"{root}/guest/installed-generation-proof.xsh", fp"{overlay}/usr/lib/init/rc.d/02-installed-generation-proof.boot", 0o755, parents: true, overwrite: true)
   fs.install(fp"{root}/guest/laputa-generation", fp"{overlay}/usr/bin/laputa-generation", 0o755, parents: true, overwrite: true)
   let hook = fp"{overlay}/usr/lib/init/rc.early.d/00-installed-state.boot"
   hook.parent.mkdir()
@@ -144,6 +143,7 @@ proc container_prepare_overlay(profile: types.SystemProfile, work: Path) -> Resu
   }
 
   system_profile.copy_overlay(source, overlay)
+  pm_generation.overlay_declare_state_format(overlay, activation.ACTIVATION_STATE_FORMAT)
   fs.install(guest_proof, fp"{overlay}/usr/lib/laputa/{profile.name}-proof.xsh", 0o755, parents: true, overwrite: true)
   fs.install(fp"{container_repo_root()}/system/guest_boot_probe.xsh", fp"{overlay}/usr/lib/init/rc.d/00-laputa-guest-boot-probe.boot", 0o755, parents: true, overwrite: true)
   if profile.name == "qemu-maintained" {

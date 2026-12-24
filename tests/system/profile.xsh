@@ -104,7 +104,7 @@ test test_workstation_profile_composes_the_desktop_and_the_developer_closure [fs
   for name in composed {
     assert [root for root in value.package_roots if root == name].len() == 1, name
   }
-  assert ([name for name in value.package_roots if name not in composed] |> sort) == ["e", "fastermod", "fz", "gh", "tinyland-launcher", "tmux"]
+  assert ([name for name in value.package_roots if name not in composed] |> sort) == ["e", "fastermod", "fz", "gh", "tinyland-launcher", "tmux", "wpa_supplicant"]
   for name in ["dbus", "pulseaudio", "pipewire", "xwayland", "gtk", "pango", "systemd"] {
     assert name in value.forbidden_packages, name
   }
@@ -123,7 +123,8 @@ test test_workstation_overlay_carries_the_desktop_files_and_the_developer_links 
   assert fp"{overlay}/etc/inittab".read_text()? == p"profiles/qemu-tinyland-ghostty/etc/inittab".read_text()?
 
   let links = fs.children(p"profiles/qemu-developer/usr/bin")? |> collect
-  assert (fs.children(fp"{overlay}/usr/bin")? |> collect).len() == links.len()
+  assert (fs.children(fp"{overlay}/usr/bin")? |> collect).len() == links.len() + 3
+  assert fp"{overlay}/usr/bin/drives".executable()? and fp"{overlay}/usr/bin/notify".executable()? and fp"{overlay}/usr/bin/wifi".executable()?, "the only programs that aren't the developer profile's"
   for link in links {
     assert fp"{overlay}/usr/bin/{link.name}".readlink()? == link.path.readlink()?, f"{link.name}"
   }

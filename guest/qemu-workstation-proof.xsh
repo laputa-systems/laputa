@@ -104,6 +104,20 @@ export proc session() -> Result[Session, Error] {
   {home: account.home, runtime, socket: fp"{runtime}/tinyland-wayland-0.sock"}
 }
 
+## The text the bar shows in place of the title, or "" when it shows none.
+export proc notification(socket: Path) -> Result[Str, Error] {
+  json.get(request(socket, {request: "state"})?, ["state", "notification"])?.require(Str?)? ?? ""
+}
+
+## Wait until the bar shows TEXT, or no notification when it is "", and return what it shows then.
+export proc wait_notification(socket: Path, text: Str) -> Result[Str, Error] {
+  for _ in range(100) {
+    break when notification(socket)? == text
+    time.sleep(100ms)
+  }
+  notification(socket)?
+}
+
 ## One request on its own connection. The answer is one line.
 export proc request(socket: Path, body: Record) -> Result[Any, Error] {
   let fd = unix.connect_stream(socket, timeout: 5s)?
@@ -410,7 +424,7 @@ proc report_idle() {
   let parts = [
     f"{entry.command}_kib={(entry.rss_bytes ?? 0) / 1024}"
     for entry in process.list()?
-    if entry.command == "tinyland" or entry.command == "ghostty-custom"
+    if entry.command in ["tinyland", "tinyland-bar", "ghostty-custom"]
   ]
   let total = memory_kib("MemTotal:")?
   let available = memory_kib("MemAvailable:")?

@@ -1382,7 +1382,8 @@ test test_kbuild_applies_object_and_subdir_cflags [fs, process, env, time, error
 
   fp"{root}/sound/hda/controllers/Makefile".write(
     """subdir-ccflags-y += -I$(src)/../common
-CFLAGS_intel.o := -I$(src)
+subdir-ccflags-y += -DDEFAULT_SYMBOL_NAMESPACE='"SOUND"'
+CFLAGS_intel.o := -I$(src) -DLABEL='"intel"'
 """,
   )
 
@@ -1426,6 +1427,8 @@ CFLAGS_intel.o := -I$(src)
         saw_intel = true
         assert "-I./sound/hda/controllers" in task.argv
         assert "-I./sound/hda/controllers/../common" in task.argv
+        assert "-DDEFAULT_SYMBOL_NAMESPACE=\"SOUND\"" in task.argv
+        assert "-DLABEL=\"intel\"" in task.argv
       }
     }
 
@@ -1539,7 +1542,7 @@ test test_kbuild_rebuilds_legacy_compile_flags_cache [fs, process, env, time, er
     let stable = fp"{cache}/linux-x86.compile-flags.json"
     for cache_file in [local, stable] {
       let original = cache_file.read_text()?
-      let stale = original.replace("-DVALID", with: "-DSTALE").replace("linux-kbuild-compile-flags-v6", with: "linux-kbuild-compile-flags-v5")
+      let stale = original.replace("-DVALID", with: "-DSTALE").replace("linux-kbuild-compile-flags-v7", with: "linux-kbuild-compile-flags-v6")
       assert stale != original
       cache_file.write(stale)
     }
@@ -1548,7 +1551,7 @@ test test_kbuild_rebuilds_legacy_compile_flags_cache [fs, process, env, time, er
     assert tasks.len() == 1
     assert "-DVALID" in tasks[0].argv
     assert "-DSTALE" not in tasks[0].argv
-    assert "linux-kbuild-compile-flags-v6" in local.read_text()?
+    assert "linux-kbuild-compile-flags-v7" in local.read_text()?
     for cache_file in [local, stable] {
       cache_file.write(cache_file.read_text()?.replace("-DVALID", with: "-DSTALE"))
     }
@@ -1867,6 +1870,23 @@ __SYSCALL_NORETURN(3, sys_exit)
   assert "#define __NR_exit 3" in observed_output_2
   let observed_output_3 = numbers.read_text()?
   assert "#define __NR_syscalls 4" in observed_output_3
+}
+
+test test_kbuild_generates_scsi_devinfo_table [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "linux-scsi-devinfo")?
+  fp"{root}/include/scsi".mkdir()
+  fp"{root}/include/scsi/scsi_devinfo.h".write("""/* Only scan LUN 0 */
+#define BLIST_NOLUN		((__force blist_flags_t)(1ULL << 0))
+#define __BLIST_UNUSED_14	((__force blist_flags_t)(1ULL << 14))
+#define BLIST_SKIP_IO_HINTS	((__force blist_flags_t)(1ULL << 34))
+#define __BLIST_LAST_USED BLIST_SKIP_IO_HINTS
+""")
+
+  kbuild.generate_scsi_devinfo_table(root)
+
+  assert fp"{root}/drivers/scsi/scsi_devinfo_tbl.c".read_text()? == """BLIST_FLAG_NAME(NOLUN),
+BLIST_FLAG_NAME(SKIP_IO_HINTS),
+"""
 }
 
 test test_kbuild_generates_offsets_header [fs, error] { |ctx|
