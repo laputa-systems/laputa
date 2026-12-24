@@ -105,7 +105,7 @@ PNPM_ROOT ?= target/pnpm
 	test-firecracker-persistent bench-firecracker-persistent \
 	asterinas-setup asterinas-preflight asterinas-fetch asterinas-build \
 	asterinas-test asterinas-boot asterinas-clean asterinas-viability asterinas-shell \
-	profile-plan profile-build profile-test profile-boot profile-clean census-workstation \
+	profile-plan profile-build profile-test profile-boot profile-clean census-workstation wifi-workstation \
 	test-pm-native test-pm-docker xsh-native update-checksums \
 	installer-profile installer-image installer-qemu-test installer-disk-test \
 	installer-generation-test installer-qemu-manual \
@@ -473,6 +473,13 @@ census-workstation: need-xsh
 	$(WORLD) build --arch $(ARCH) --jobs $(JOBS) --package linux-exec-trace
 	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build qemu-workstation
 	$(HOST_XSH_ENV) $(XSH) qualification/execution-census/census.xsh -- $(if $(PREVIOUS),--previous "$(PREVIOUS)")
+
+# Join, leave and rejoin Wi-Fi networks in the Workstation guest (docs/TINYLAND.md).
+# The guest boots a kernel with simulated radios and gets an access point for them.
+wifi-workstation: need-xsh
+	$(WORLD) build --arch $(ARCH) --jobs $(JOBS) --package linux-hwsim --package wpa_supplicant-ap
+	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build qemu-workstation
+	$(HOST_XSH_ENV) $(XSH) tests/integration/workstation_wifi.xsh
 
 # Install Firecracker locally, build the pinned Asterinas PVH kernel, and boot
 # a small serial smoke initramfs under KVM.

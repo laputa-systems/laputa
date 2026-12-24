@@ -145,7 +145,7 @@ cli main(memory = "4G", minutes = 20) [fs, process, net, env, time, io, error] {
   let fixtures = fp"{root}/tests/integration/fixtures"
   for file in [
     {from: fp"{fixtures}/workstation_drives.xsh", to: "drill.xsh"},
-    {from: fp"{fixtures}/workstation_drives_setup.xsh", to: "setup.xsh"},
+    {from: fp"{fixtures}/workstation_drill_setup.xsh", to: "setup.xsh"},
     {from: fp"{fixtures}/workstation_doas.xsh", to: "doas.xsh"},
     {from: fp"{root}/installer/desktop_account.xsh", to: "desktop_account.xsh"},
     {from: fp"{root}/installer/phase.xsh", to: "phase.xsh"},

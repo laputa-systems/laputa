@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 168
+Next: 172
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -95,12 +95,21 @@ and its remaining limits.
 - **Fix with:** root-cause
 - **Effort:** S
 
+### LAP-164 · P2 · The shipped Workstation image runs qualification hooks at every boot
+
+- **Area:** Workstation · qualification
+- **Where:** `system/container_build.xsh` (`container_prepare_overlay`); `system/guest_boot_probe.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-proof-launch.xsh`
+- **Problem:** The [execution census](docs/EXECUTION-CENSUS.md) shows two programs in every boot that serve only proofs, and the proof programs they start are in the image too. The image that is tested must not need them. The hooks for installed disks have moved to the [state partition of the proof's disk](docs/INSTALLER.md#install-flow).
+- **Recommendation:** Guests booted directly from the image have no state disk, so these two need another way in. An initramfs that mounts the root and puts the hook over `/etc/rc.d` is one; ask the owner before starting it. The probe also writes the boot timing that the Ghostty, browser and maintained guest proofs read.
+- **Fix with:** none
+- **Effort:** M
+
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
 - **Area:** Tests
 - **Where:** `system/qemu.xsh:1`, `packages/linux/files/config/aarch64/base-aarch64.fragment:1885`, `packages/linux/files/config/x86_64/base-x86_64.fragment:2092`
-- **Problem:** The graphical proof covers neither sound nor wireless devices. WLAN is disabled in the kernel fragments, and QEMU does not exercise the installed audio tools.
-- **Recommendation:** When hardware work is admitted, qualify audio on the supported device path. Keep Wi-Fi deferred under the [roadmap decision](docs/roadmap.md#later). Confirm the owned oxwifid fork's license coverage and obtain an independent protocol and crypto audit before adoption. Qualify it on supported hardware for the station and access-point roles in place of the profile-selected `wpa_supplicant` and `hostapd`.
+- **Problem:** The graphical proof covers neither sound nor wireless devices. WLAN has no hardware driver in the kernel fragments, and QEMU does not exercise the installed audio tools.
+- **Recommendation:** When hardware work is admitted, qualify audio on the supported device path. The Workstation takes `wpa_supplicant` now (W7), and oxwifid stays a later candidate under the [roadmap decision](docs/roadmap.md#later). Confirm the owned oxwifid fork's license coverage and obtain an independent protocol and crypto audit before adoption. Qualify it on supported hardware for the station and access-point roles in place of the profile-selected `wpa_supplicant` and `hostapd`.
 - **Fix with:** reference-parity
 - **Effort:** M
 
@@ -302,22 +311,13 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-164 · P2 · The shipped Workstation image runs qualification hooks at every boot
+### LAP-157 · P3 · What Tinyland's remaining millisecond of CPU per frame goes to is unmeasured
 
-- **Area:** Workstation · qualification
-- **Where:** `system/container_build.xsh` (`container_prepare_overlay`); `system/guest_boot_probe.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-proof-launch.xsh`
-- **Problem:** The [execution census](docs/EXECUTION-CENSUS.md) shows two programs in every boot that serve only proofs, and the proof programs they start are in the image too. The image that is tested must not need them. The hooks for installed disks have moved to the [state partition of the proof's disk](docs/INSTALLER.md#install-flow).
-- **Recommendation:** Guests booted directly from the image have no state disk, so these two need another way in. An initramfs that mounts the root and puts the hook over `/etc/rc.d` is one; ask the owner before starting it. The probe also writes the boot timing that the Ghostty, browser and maintained guest proofs read.
-- **Fix with:** none
-- **Effort:** M
-
-### LAP-163 · P3 · The Workstation scans its devices twice at boot
-
-- **Area:** Workstation · boot
-- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.boot` (`mdev -s`); `profiles/qemu-workstation/usr/lib/laputa/coldplug.xsh`
-- **Problem:** `rc.boot` waits for `mdev -s`, which took 0.49 to 0.79 seconds in three census boots on a busy host with tracing on. `mdevd-coldplug` then announces the same devices to `mdevd`, which has the last word on their owner and mode.
-- **Recommendation:** Skip `mdev -s` where `mdevd` runs. First check what the boot hooks between the two need from `mdev.conf`, such as the `disk/` names and the mode of `/dev/ptmx`, and measure an untraced boot before and after.
-- **Fix with:** none
+- **Area:** Desktop
+- **Where:** Tinyland `tinyland/src/shm.rs` (`read_rows`), `tinyland/src/server.rs` (`blit_clipped`), `tinyland/src/output.rs` (`queue_present`); `tests/integration/workstation_presentation.xsh`
+- **Problem:** With the scanout buffers kept mapped, Tinyland spends 1.0 to 1.5 ms of CPU per 1280x800 frame in the Workstation guest. That is reading client buffers, composing and copying to the scanout, all on the CPU; the split is unmeasured. A commit with full damage is read into a newly allocated buffer. Input-to-frame latency is mostly the wait for the next flip and the client's drawing, so this cost does not dominate it.
+- **Recommendation:** Profile one scenario of the measurement in the guest before changing the composition, and reuse the read buffer first if allocation shows up.
+- **Fix with:** make-it-fast
 - **Effort:** S
 
 ### LAP-161 · P3 · A kernel message can still cut into an installer phase report
@@ -326,6 +326,15 @@ and its remaining limits.
 - **Where:** `installer/phase.xsh` (`phase_write_text`, `phase_parse`), `system/installer_proof.xsh` (`installer_phase_reports`)
 - **Problem:** The installer writes its `LAPUTA_INSTALL_PHASE` lines to the serial console the kernel also prints on. On 2026-12-23 `clocksource: Marking clocksource tsc unstable` followed a report's JSON before its newline, and `installer-qemu-test` failed after a complete install. The parser now ignores text after the object. A message inside the object still loses the report and fails the run; that has not been seen, and a rerun would pass.
 - **Recommendation:** Send the reports through `/dev/kmsg`, which the kernel prints as whole lines, or give them a virtio console of their own. Check the console loglevel and the `printk.devkmsg` rate limit first, and prove it with `make installer-qemu-test`.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-163 · P3 · The Workstation scans its devices twice at boot
+
+- **Area:** Workstation · boot
+- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.boot` (`mdev -s`); `profiles/qemu-workstation/usr/lib/laputa/coldplug.xsh`
+- **Problem:** `rc.boot` waits for `mdev -s`, which took 0.49 to 0.79 seconds in three census boots on a busy host with tracing on. `mdevd-coldplug` then announces the same devices to `mdevd`, which has the last word on their owner and mode.
+- **Recommendation:** Skip `mdev -s` where `mdevd` runs. First check what the boot hooks between the two need from `mdev.conf`, such as the `disk/` names and the mode of `/dev/ptmx`, and measure an untraced boot before and after.
 - **Fix with:** none
 - **Effort:** S
 
@@ -347,14 +356,23 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-157 · P3 · What Tinyland's remaining millisecond of CPU per frame goes to is unmeasured
+### LAP-170 · P3 · The guest XSH drill skips 126 util-linux reference tests
 
-- **Area:** Desktop
-- **Where:** Tinyland `tinyland/src/shm.rs` (`read_rows`), `tinyland/src/server.rs` (`blit_clipped`), `tinyland/src/output.rs` (`queue_present`); `tests/integration/workstation_presentation.xsh`
-- **Problem:** With the scanout buffers kept mapped, Tinyland spends 1.0 to 1.5 ms of CPU per 1280x800 frame in the Workstation guest. That is reading client buffers, composing and copying to the scanout, all on the CPU; the split is unmeasured. A commit with full damage is read into a newly allocated buffer. Input-to-frame latency is mostly the wait for the next flip and the client's drawing, so this cost does not dominate it.
-- **Recommendation:** Profile one scenario of the measurement in the guest before changing the composition, and reuse the read buffer first if allocation shows up.
-- **Fix with:** make-it-fast
-- **Effort:** S
+- **Area:** Test images
+- **Where:** the test-oracle disk and its offline lock; the skip counts in the self-hosting guide; XSH `dev/images.lock`
+- **Problem:** XSH's core suite compares its tools with util-linux reference binaries. The guest has none, so 126 tests are skipped there. XSH has accepted a test-only reference root since laputa-systems/xsh#1232, but nothing in Laputa supplies one. The counts were taken at XSH 50bcdcc5.
+- **Recommendation:** Add the final layer of XSH's pinned reference image (`sha256:f83f6813c93c2ff8e234d74993e3671d180c0c2d631a4c2347a818af0d06451a`, 2,431,184 bytes) to the offline lock. Stage `mountpoint`, `namei`, `lsipc`, `lsmem` and `lslocks` on the test-oracle disk, not on `PATH` and not in the Developer image. They are dynamic musl binaries, so the disk must also hold the loader from the locked `musl-1.2.6-r3.apk`. All five ran against that loader outside a guest. Accept when the guest drill reports the named tests as passed. The 120 private-namespace skips are a separate matter.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-171 · P3 · Asterinas looks up exFAT names case-sensitively
+
+- **Area:** Asterinas fork · exFAT
+- **Where:** `asterinas/kernel/core/src/fs/fs_impls/exfat/inode.rs` (`lookup` at line 1687, `create` at 1589, `rename` at 1732); `asterinas/kernel/core/src/fs/vfs/path/dentry.rs`; `asterinas/test/initramfs/src/regression/fs/exfat/open_create_case.c`
+- **Problem:** exFAT names are case-insensitive on Linux. In Asterinas `create` and `rename` compare them that way, but `lookup` compares exact bytes. With `FOO` in a directory, `open("foo")` fails with `ENOENT` and `open("foo", O_CREAT)` with `EEXIST`; Linux opens `FOO` both times. Only the Workstation mounts exFAT, for USB drives, and it runs Linux. Found on 2026-12-24 by reading the source; the `EEXIST` was seen in the fork's regression suite.
+- **Recommendation:** Make lookup case-insensitive. The dentry cache is keyed by exact name, so changing only the `lookup` call would give one file two cached names, and removing one would leave the other behind; decide how exFAT names share an entry first. Accept when the regression opens an existing file by another case with and without `O_CREAT`, gets `ENOENT` for both names after an unlink through either, still gets `EEXIST` with `O_EXCL`, and behaves the same on Linux.
+- **Fix with:** reference-parity
+- **Effort:** M
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
@@ -373,3 +391,13 @@ and its remaining limits.
 - **Recommendation:** Let fat-put add several files in one run, with the 32-byte entry and '..' cluster tests extended to a directory holding two files.
 - **Fix with:** none
 - **Effort:** S
+
+### LAP-168 · P4 · XSH can mount and unmount by path only
+
+- **Area:** Workstation · USB drives
+- **Where:** `profiles/qemu-workstation/usr/lib/laputa/usb_drives.xsh` (`target_of`, `mount_volume`, `eject_drive`); `linux.mount` and `linux.umount` in laputa-systems/xsh
+- **Problem:** The root step holds descriptors of `/run/media` and the drive's device, but `linux.mount` and `linux.umount` take paths, so it names both again. That is safe while only root can write to `/run` and `/run/media`, which the step checks. A mount point under a directory that a user can write to would not be.
+- **Recommendation:** When something needs such a mount point, give XSH a mount that takes a directory descriptor, with `fsopen`, `fsmount` and `move_mount`, and use it here too. Nothing needs it today.
+- **Fix with:** none
+- **Effort:** S
+

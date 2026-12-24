@@ -1,7 +1,48 @@
 # Asterinas and Firecracker
 
-The checked-in kernel pin is `21c9e9fb4`, with XSH `748dc69e5`, recorded with
-the other inputs in `infra/asterinas/inputs.lock`; both are published
+The kernel pin is `ASTERINAS_COMMIT` in `infra/asterinas/inputs.lock`, and the
+`asterinas` gitlink must match it. The pin of 2026-12-24 is `680d844df`, the
+fork's `main` with upstream through `18c40bd24`. The kernel ELF SHA-256 is
+`2094ddbf806ecab05c7956424fb5ba5805b5ce0c50fd16f9059925f799d5aceb`, compiled by the pinned
+rustc `1.102.0-nightly (5b7b37aef 2026-11-08)`.
+
+On 2026-12-24 every cohort in `all` passed on both backends with that kernel, `ssh-login` included,
+with three recovery rounds: `qualify.xsh -- all --backend both` on a build from empty compiler caches
+with `ASTERINAS_EXTRA_PACKAGES="ntpd-rs oxish oxish-client"`. `published-inputs` passed too.
+
+The pin has two fixes that the one before it, `37b7b61cc`, lacked. No cohort covers either, so each
+was checked in the Laputa guest with `run-witness.xsh`:
+- Concurrent `open(O_CREAT)` calls without `O_EXCL` on a new name all open the file, and with
+  `O_EXCL` one of them wins. The witness is the fork's `fs/ramfs/open_create_race`.
+- After a `#!` script is executed, `/proc/self/exe` names the interpreter. The fork's
+  `process/execve/script_exe` does not finish in the Laputa guest, so the witness was a program
+  that runs itself as the interpreter of a script and compares the two paths.
+
+**Every move of this pin reruns the recovery rounds and the full native XSH
+corpus**, compared per test ID with the last run. At `680d844df` only three of the
+ten recovery rounds have run, and the corpus has not:
+
+| Check | Command | Last run |
+| --- | --- | --- |
+| Recovery rounds, with all cohorts | `LAPUTA_RECOVERY_REPEATS=10 .out/host/x86_64/xsh infra/asterinas/qualify.xsh -- all --backend asterinas`, after `ASTERINAS_EXTRA_PACKAGES=ntpd-rs .out/host/x86_64/xsh infra/asterinas/viability.xsh -- build` | 2026-11-21 at `21c9e9fb4`: all passed, 10 rounds |
+| Native corpus | [Full native qualification fixture](#full-native-qualification-fixture) | 2026-11-16 at `d27b665aa`: 15,670 passed, 5 failed under load and passed alone, 300 skipped |
+
+The kernel builds in upstream's dev image with Rust that Laputa pins: the fork
+stays on the fleet's nightly, which no upstream image contains. Setup mounts
+that nightly and makes it the image's rustup default, because `cargo osdk build`
+drops `RUSTUP_TOOLCHAIN` and builds outside the source tree, where
+`rust-toolchain.toml` does not apply. `published-inputs` refuses a built kernel
+whose `.comment` section names another rustc than its manifest records.
+`make asterinas-fetch` downloads the archives in
+`infra/asterinas/rust-toolchain.sums`, checks each SHA-256 and unpacks them under
+`.cache/asterinas/toolchains/`; the offline build mounts that directory into the
+image. The fetch, the build and `published-inputs` refuse a kernel whose
+`rust-toolchain.toml` names a nightly the file does not pin. For a new nightly,
+take the `xz_url` and `xz_hash` of the same five components from
+`https://static.rust-lang.org/dist/DATE/channel-rust-nightly.toml`. The current
+hashes come from the manifest whose SHA-256 Forge pins in its `sources.lock.json`.
+
+An earlier pin was `21c9e9fb4`, with XSH `748dc69e5`; both are published
 (`.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- published-inputs --backend asterinas`). It is the fork's 186
 commits rebased onto upstream Asterinas `12374d133` (2026-11-21), built in
 upstream's dev image `0.19.0-20261012`. That image ships only
@@ -942,6 +983,20 @@ with the case's `syslog-client` C program and one kernel-ring record, and compar
 records it writes apart from times, sequence numbers and process ids.
 The `NET_` transcripts of the two kernels must match. A mode takes 40 to 80 s per backend.
 
+Run the login server cohort with
+`.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- ssh-login --backend both [--case NAME]`.
+The bundle must hold the `oxish` and `oxish-client` packages. The `guest/asterinas/ssh-login`
+case starts the packaged `oxish-server --mode login` as root and connects to it with the
+packaged `ssh` over loopback TCP. `login` requires that the server refuses an accounts file others can
+write and an accounts file that names root; that an unknown key and a `root` login are refused;
+that a command runs with the `laputa` account's exact uid, gid and supplementary groups and cannot
+regain root or read the host key; that an exit status and a fatal signal reach the client; and
+that a terminal session gets its own `/dev/pts` device as controlling terminal, the client's
+window size, a later window change and the login shell's exit status. The two `SSH_` transcripts
+must match. The other modes are negative controls that must fail on their own check on both
+backends: `root-allowed` starts the server with `--allow-root-login`, `groups-dropped` gives it a
+group file without `tty`, and `window-frozen` never resizes the terminal.
+
 Run the ext2 storage cohort with
 `.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- storage --backend both [--case dirty|full|unclean|corrupt]`.
 It creates disposable 4096-byte-block ext2 images and runs the
@@ -981,10 +1036,10 @@ missing add event on both backends. `clock-abi` runs the `time/clock_adjust` wit
 `behind`, `ahead`, `frequency`, `pause` and `jump` (the last two on a TAP-backed network
 with an outside peer). `recovery` repeats the boot proof and the DHCP `restart` and
 `carrier` modes `LAPUTA_RECOVERY_REPEATS` times (3 by default; set 10 when a change touches boot, DHCP or the recovery path). `all` runs `baseline`,
-`device`, `clock-abi`, `clock`, `network-state`, `network`, `storage` and `recovery` serially and
-exits nonzero if any cohort failed. The wrapper exports `ASTERINAS_EXTRA_PACKAGES=ntpd-rs`
-unless the caller sets it, because the clock cases need the daemon in the generation and a
-bundle built without it would replace the current one. A cohort names each case it passes
+`device`, `clock-abi`, `clock`, `network-state`, `network`, `ssh-login`, `storage` and `recovery` serially and
+exits nonzero if any cohort failed. The wrapper exports `ASTERINAS_EXTRA_PACKAGES="ntpd-rs oxish oxish-client"`
+unless the caller sets it, because the clock and login server cases need those packages in the
+generation and a bundle built without them would replace the current one. A cohort names each case it passes
 and fails when it ran none.
 
 Account for the cost of the paired boot and numeric guests with

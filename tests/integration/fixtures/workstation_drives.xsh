@@ -57,9 +57,14 @@ proc unplug(disk: Str) {
 
 proc as_user(argv: List[Str], input_text: Str = "", cwd: Path = p"/home/laputa") -> Result[Answer, Error] {
   let output = p"/run/laputa-drill-output"
-  let environment = {HOME: "/home/laputa", USER: "laputa", LOGNAME: "laputa", SHELL: "/bin/xshi", PATH: "/usr/bin:/bin", LANG: "C.UTF-8", TERM: "linux"}
+  let environment = {HOME: "/home/laputa", USER: "laputa", LOGNAME: "laputa", SHELL: "/bin/xshi", PATH: "/usr/bin:/bin", LANG: "C.UTF-8", TERM: "linux", TINYLAND_CONTROL: f"{desk.session()?.socket}"}
   let status = process.run(process.command_argv(p"/usr/bin/su", ["su", "-p", "laputa", "-s", "/usr/bin/xsh", @argv], cwd, environment, stdin: bytes.from_text(input_text), stdout: output, stderr: output))?
   Answer(code: status.shell_code()?, said: output.read_bytes()?.decode_lossy())
+}
+
+proc notified(name: Str, text: Str) {
+  let shown = desk.wait_notification(desk.session()?.socket, text)?
+  require(f"{name}-notified", shown == text, shown)
 }
 
 proc drives(...words: List[Str]) -> Result[Answer, Error] {
@@ -116,6 +121,7 @@ proc use_drive(image: Str, kind: Str, partitioned: Bool) {
   let mounted = drives("mount", volume)?
   let entries = mounted_from(disk)?
   require(f"{kind}-mount", mounted.code == 0 and entries.len() == 1 and entries[0].place == f"{place}" and entries[0].kind == kind, mounted.said)
+  notified(f"{kind}-mount", f"{volume} is mounted at {place}")
   let options = entries[0].options
   require(f"{kind}-options", "nosuid" in options and "nodev" in options and "noexec" in options, options.join(","))
   require(f"{kind}-ext4-errors", "errors=remount-ro" in entries[0].details or "errors=panic" not in entries[0].details, entries[0].details.join(",")) when kind == "ext4"
@@ -139,6 +145,7 @@ proc use_drive(image: Str, kind: Str, partitioned: Bool) {
   time.sleep(500ms)
   let ejected = drives("eject", volume)?
   require(f"{kind}-eject", ejected.code == 0 and mounted_from(disk)?.is_empty() and ! place.exists()? and disk not in disks()?, ejected.said)
+  notified(f"{kind}-eject", f"{disk} can be unplugged")
   unplug(disk)
 
   let again = plug(image)?
@@ -193,6 +200,7 @@ proc hostile() {
   let mounted = drives("mount")?
   let entries = mounted_from(disk)?
   require("hostile-mount", mounted.code == 0 and plain(mounted.said) and [entry.place for entry in entries] == [point.display()], mounted.said)
+  notified("hostile-mount", f"{volume} is mounted at {point}")
   let ejected = drives("eject")?
   require("hostile-eject", ejected.code == 0 and plain(ejected.said) and names_in(MEDIA)? == "", ejected.said)
   MEDIA.remove()
@@ -266,6 +274,7 @@ proc pull(image: Str, kind: Str, partitioned: Bool) {
   progress.remove()
   let listed = drives("list")?
   require(f"pull-{kind}-cleared", listed.code == 0 and f"{volume} was pulled out" in listed.said and mounted_from(disk)?.is_empty() and ! place.exists()?, listed.said)
+  notified(f"pull-{kind}", f"{volume} was pulled out before it was ejected. What was written last may be missing.")
   time.sleep(2s)
   require(f"pull-{kind}-nothing-hangs", stuck()? == "", stuck()?)
 }
@@ -282,12 +291,13 @@ proc is_locked(socket: Path) -> Result[Bool, Error] {
 }
 
 # What the launcher starts: the command of its entry, in a terminal that waits for Enter.
-proc from_launcher(session: desk.Session, keyboard: Int, entry: Str) {
+proc from_launcher(session: desk.Session, keyboard: Int, entry: Str, said: Str) {
   let command = [line for line in fp"/usr/share/applications/{entry}.desktop".read_text()?.lines() if line.starts_with("Exec=")][0][5..]
   let count = desk.desktop(session.socket)?.windows.len()
   desk.act(session.socket, ["spawn", "/usr/bin/ghostty-custom", "-e", @command.words()])
   let _ = desk.wait_windows(session.socket, count + 1, f"{entry} opened no window", 30)?
-  time.sleep(4s)
+  notified(entry, said)
+  time.sleep(1s)
   desk.say(f"LAPUTA_PROOF_SCREENSHOT {entry}")
   time.sleep(3s)
   input.chord(keyboard, [KEY_ENTER])
@@ -303,9 +313,9 @@ proc desktop_steps(session: desk.Session) {
   unlock(keyboard)
   time.sleep(3s)
   require("unlocked", ! is_locked(session.socket)?, "with the password")
-  from_launcher(session, keyboard, "mount-drive")
+  from_launcher(session, keyboard, "mount-drive", f"{disk}1 is mounted at {MEDIA}/{disk}1")
   require("launcher-mount", mounted_from(disk)?.len() == 1, "the entry mounted it")
-  from_launcher(session, keyboard, "eject-drive")
+  from_launcher(session, keyboard, "eject-drive", f"{disk} can be unplugged")
   require("launcher-eject", disk not in disks()?, "the entry ejected it")
   unplug(disk)
 }

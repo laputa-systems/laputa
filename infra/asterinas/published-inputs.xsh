@@ -1,4 +1,6 @@
-##! Check that the pinned Asterinas and XSH commits are published and match the lock and the gitlink. Usage: xsh infra/asterinas/published-inputs.xsh
+##! Check that the pinned Asterinas and XSH commits are published and match the lock and the gitlink, and that the built kernel's compiler is the recorded one. Usage: xsh infra/asterinas/published-inputs.xsh
+use ktest
+use rust_toolchain
 use seed.xsh_seed
 use setup_inputs
 
@@ -49,6 +51,22 @@ proc fetch_pin(name: Str, repository: Str, commit: Str, work: Path) [fs, process
   }
 }
 
+proc check_kernel_compiler(bundle: Path) [fs, process, io, error] {
+  let kernel = bundle / "kernel.elf"
+  if !kernel.exists()? {
+    print "published-inputs: no kernel is built, so its compiler was not checked"
+    return
+  }
+  let recorded = json.get(json.read(bundle / "manifest.json")?, ["toolchain", "rustc"])?.require(Str)?
+  let comment = setup_inputs.capture_text(["readelf", "-p", ".comment", f"{kernel}"])
+  let compilers = rust_toolchain.kernel_compilers(comment)
+  if compilers != [recorded] {
+    let found = if compilers.is_empty() { "no named rustc" } else { compilers.join(", ") }
+    refuse(f"{kernel} was compiled by {found}, but its manifest records {recorded}")
+  }
+  print f"published-inputs: the built kernel was compiled by the recorded {recorded}"
+}
+
 proc main() [fs, process, env, io, error] {
   let repo_root = path.absolute(process.script_path()?)?.resolve()?.parent().parent().parent()
   let asterinas_repository = lock_value(repo_root, "ASTERINAS_REPOSITORY")
@@ -91,6 +109,13 @@ proc main() [fs, process, env, io, error] {
   if kernel_image_version != dev_version {
     refuse(f"the published kernel expects dev image {kernel_image_version}, the lock selects {dev_version}")
   }
+  let toolchain_file = setup_inputs.capture_text([
+    "git", "--git-dir", f"{work}/asterinas.git", "show", f"{asterinas_commit}:rust-toolchain.toml",
+  ])
+  let sums = setup_inputs.read_or_empty(fp"{repo_root}/infra/asterinas/rust-toolchain.sums")?
+  if let Err(problem) = rust_toolchain.pinned_archives(sums, ktest.toolchain(toolchain_file) ?? "") {
+    refuse(problem.message)
+  }
   let has_dockerfile = run_status([
     "git", "--git-dir", f"{work}/xsh.git", "cat-file", "-e", f"{xsh_commit}:Dockerfile.test",
   ])
@@ -98,6 +123,7 @@ proc main() [fs, process, env, io, error] {
     refuse("the published XSH pin has no Dockerfile.test")
   }
 
+  check_kernel_compiler(repo_root / ".out/asterinas-firecracker/current")
   print f"published-inputs: kernel {asterinas_commit} and XSH {xsh_commit} match the lock and the gitlink"
 }
 
