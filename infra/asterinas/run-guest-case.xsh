@@ -5,7 +5,7 @@ use cpu_budget
 const USAGE = "usage: run-guest-case.xsh asterinas|linux CASE_DIR MODE RESULT_DIR"
 const MODE = rx"^[a-z0-9-]+$"
 const ANSI = rx"\x1b\[[0-9;]*m"
-const SUMMARY = rx"CASE_|NTP_|FREQUENCY_|NET_|panic"
+const SUMMARY = rx"CASE_|NTP_|FREQUENCY_|NET_|SSH_|panic"
 
 proc refuse(message: Str, code: Int) [io, error] {
   io.write_stderr(f"{message}\n")

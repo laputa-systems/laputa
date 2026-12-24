@@ -574,7 +574,7 @@ proc backup_write_scrub(config: BackupConfig, scrub: BackupScrub) {
       next.write(body, mode: 0o600)
       fs.fsync(next)
     }
-    fs.fsync(file.parent())
+    fs.fsync(file.parent())?
   }
   if let Err(problem) = written {
     fail f"cannot write the scrub receipt {file}: {problem.message}"

@@ -6,7 +6,7 @@ const VERSION = "v1.19.0"
 const ARCHIVE_NAME = "firecracker-v1.19.0-x86_64.tgz"
 const IMAGE_ID = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const IMAGE_DIGEST = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-const SOURCE_COMMIT = "37b7b61cc31ff564965366e7b29afb23eb6cda9c"
+const SOURCE_COMMIT = "680d844df49b5636b5742afa85783a2ec152c4dc"
 
 type Ran = {code: Int, out: Str, err: Str}
 type SetupFixture = {
@@ -376,8 +376,11 @@ test test_setup_installs_the_pinned_rust_and_every_rust_step_uses_it [fs, proces
     line for line in fixture.docker_log.read_text()?.split("\n") if " cargo " in line or " rustc " in line
   ]
   assert rust_steps.len() == 6
+  let settings = fixture.root / ".cache/asterinas/toolchains/nightly-2026-09-01.settings.toml"
+  assert "default_toolchain = \"nightly-2026-09-01-x86_64-unknown-linux-gnu\"\n" in settings.read_text()?
+  let default_mount = f"src={settings},dst=/root/.rustup/settings.toml,readonly"
   for line in rust_steps {
-    assert mount in line and "RUSTUP_TOOLCHAIN=nightly-2026-09-01" in line, line
+    assert mount in line and default_mount in line and "RUSTUP_TOOLCHAIN=nightly-2026-09-01" in line, line
     let offline = "--network none" in line
     let fetches = " cargo fetch " in line
     assert offline != fetches, line

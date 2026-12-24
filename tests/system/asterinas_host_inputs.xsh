@@ -509,7 +509,22 @@ test test_published_inputs_accepts_matching_pins_and_rejects_unpublished_or_mism
   let script = fixture_root / INFRA / "published-inputs.xsh"
   let ok = run_script(ctx, fixture_root, script, [], {})?
   assert ok.code == 0, ok.err
-  assert ok.out == f"published-inputs: kernel {published.kernel_commit} and XSH {published.xsh_commit} match the lock and the gitlink\n"
+  assert ok.out == f"published-inputs: no kernel is built, so its compiler was not checked\npublished-inputs: kernel {published.kernel_commit} and XSH {published.xsh_commit} match the lock and the gitlink\n"
+
+  let bundle = fixture_root / ".out/asterinas-firecracker/current"
+  bundle.mkdir(parents: true)?
+  (bundle / "kernel.elf").write("elf\n")
+  (bundle / "manifest.json").write("{\"toolchain\": {\"rustc\": \"rustc 1.0.0-nightly (aaaaaaaaa 2026-08-31)\"}}\n")
+  let tools = base / "tools"
+  tools.mkdir(parents: true)?
+  write_script(tools / "readelf", "#!/bin/sh\nprintf '  [     0]  rustc version %s\\n  [    36]  Linker: LLD 1\\n' \"$FAKE_KERNEL_RUSTC\"\n")
+  let tool_path = f"{tools}:{env.get_or("PATH", "/usr/bin:/bin")?}"
+  let recorded = run_script(ctx, fixture_root, script, [], {PATH: tool_path, FAKE_KERNEL_RUSTC: "1.0.0-nightly (aaaaaaaaa 2026-08-31)"})?
+  assert recorded.code == 0, recorded.err
+  let other = run_script(ctx, fixture_root, script, [], {PATH: tool_path, FAKE_KERNEL_RUSTC: "1.0.0-nightly (bbbbbbbbb 2026-09-05)"})?
+  assert other.code == 1
+  assert "was compiled by rustc 1.0.0-nightly (bbbbbbbbb 2026-09-05), but its manifest records rustc 1.0.0-nightly (aaaaaaaaa 2026-08-31)" in other.err, other.err
+  bundle.remove()
   assert ok.err == ""
   let work_entries = fs.children(fixture_root / ".work/tmp")?
   var leftovers = 0
