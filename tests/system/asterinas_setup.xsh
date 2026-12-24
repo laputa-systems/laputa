@@ -9,7 +9,7 @@ const IMAGE_DIGEST = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 const RUST_CHANNEL = "nightly-2026-09-01"
 const RUST_ARCHIVE = "rustc-nightly-x86_64-unknown-linux-gnu.tar.xz"
 const RUST_SRC_ARCHIVE = "rust-src-nightly.tar.xz"
-const SOURCE_COMMIT = "2c23992d3249880f4089fa774d8246bc4f09e6d0"
+const SOURCE_COMMIT = "cd753fd096ab1fd165d3a897912ccb907be62bc6"
 
 type Ran = {code: Int, out: Str, err: Str}
 type SetupFixture = {

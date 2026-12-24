@@ -1,12 +1,40 @@
 # Asterinas and Firecracker
 
-The checked-in kernel pin is `21c9e9fb4`, with XSH `748dc69e5`, recorded with
+The checked-in kernel pin is `cd753fd09`, with XSH `bdeeeab1f`, recorded with
 the other inputs in `infra/asterinas/inputs.lock`; both are published
-(`.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- published-inputs --backend asterinas`). It is the fork's 186
+(`.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- published-inputs --backend asterinas`). It is a commit of the
+fork's `main` from 2026-12-23, based on upstream Asterinas `7cdfd3df8`
+(2026-12-05). It is built in upstream's dev image `0.19.0-20261119` with the
+`nightly-2026-11-09` components in `infra/asterinas/rust-toolchain.lock`, the
+nightly the fork shares with the fleet.
+
+Its kernel ELF SHA-256 is
+`3c4e9843beabc3a2c70207b8ce8c1fce118edc66b88e60f4742eb05626d824a6`. On
+2026-12-24 both backends passed every cohort with three recovery rounds:
+`.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- all --backend both`,
+after `ASTERINAS_EXTRA_PACKAGES="ntpd-rs oxish oxish-client" make asterinas-build`.
+The Linux reference was the store's `linux` 7.2.9-1 artifact. The `resources`
+cohort and the native corpus were not run at this pin.
+
+This pin loses two kernel fixes that the previous pin, `2c23992d3`, carried and
+the fork's `main` does not. No cohort covers either. Each was reproduced with a
+C program that passes on Linux and on `2c23992d3` and fails on `cd753fd09`:
+
+- `open(O_CREAT)` without `O_EXCL` returns `EEXIST` when another process creates
+  the file first: 1323 of 80000 opens with four processes racing on one name,
+  against none on the other two kernels. This is the failure that broke
+  concurrent DHCP DNS writers. Fixed by `2c23992d3`.
+- `/proc/PID/exe` of a running script names the script instead of its
+  interpreter. Fixed by `a3fa9d456`.
+
+Both belong in the fork's `main`, with a regression test for the open race; the
+pin should then move to a commit that contains them.
+
+An earlier pin, `21c9e9fb4`, with XSH `748dc69e5`, was the fork's 186
 commits rebased onto upstream Asterinas `12374d133` (2026-11-21), built in
-upstream's dev image `0.19.0-20261012`. That image ships only
-`nightly-2026-07-21`, so the fork reverts upstream's two toolchain bumps
-(`12599001c`, `7c3c8a9ad`) until a matching image is published. The rebase
+upstream's dev image `0.19.0-20261012`. That image shipped only
+`nightly-2026-07-21`, so the fork reverted upstream's two toolchain bumps
+(`12599001c`, `7c3c8a9ad`). The rebase
 ports the fork onto upstream's new APIs: `errno!` and `Error::new`, the
 thread-local, timer and path interfaces, the netlink framework
 (`SegmentBody`, `AttrValidation`, `SendOptions`) and `append_uevent_vars` for
@@ -18,7 +46,7 @@ it, LAP-86). The fork also clears its clippy backlog and replaces upstream's
 CI with `ci.yml` (unit tests, the PVH kernel and a Firecracker boot) and
 `lint.yml` (`make lint`).
 
-The kernel ELF SHA-256 is
+Its kernel ELF SHA-256 was
 `2fee2ecbcd444f34d6a1c4486abd4d03ce05c5c5869e3edd0081cd11644175af`. On
 2026-11-21 the Asterinas backend passed every cohort, including all ten
 recovery rounds and the clock and `rtnl_ack` witnesses:
@@ -36,7 +64,7 @@ the primary checkout, with ELF SHA-256
 two builds of this pin are not bit-identical. The native corpus was not rerun
 at this pin. No cohort assertion, deadline or poweroff requirement changed.
 
-The previous pin `d27b665aa`, with XSH `748dc69e5`, added four lanes to
+The pin before it, `d27b665aa`, with XSH `748dc69e5`, added four lanes to
 `c505c5dc6`:
 - TCP telemetry for inet_diag (LAP-60): `struct tcp_info` at Linux's size,
   `INET_DIAG_CONG`, the cgroup attribute and the armed timer. smoltcp 0.11.0
