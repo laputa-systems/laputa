@@ -246,12 +246,19 @@ proc strangers() {
 proc from_launcher(session: desk.Session, keyboard: Int) {
   let _ = wifi(["forget", NAME])?
   on_air(hex(NAME), protected(TYPED))
-  time.sleep(15s)
+  var listed = ""
+  for _ in range(20) {
+    listed = wifi([])?.said
+    break when NAME in listed
+    time.sleep(1s)
+  }
+  guest.expect("launcher-listed", NAME in listed, listed)
   let count = guest.start_entry(session, "wifi")?
   time.sleep(12s)
   input.chord(keyboard, [KEY_1])
   input.chord(keyboard, [KEY_ENTER])
   time.sleep(2s)
+  guest.expect("launcher-asks", desk.desktop(session.socket)?.windows.len() == count + 1, "its window waits for the password")
   for _ in range(4) {
     input.chord(keyboard, [KEY_3])
     input.chord(keyboard, [KEY_B])
@@ -282,8 +289,9 @@ proc connects(address: Str) -> Result[Bool, Error] {
   let fd = linux.socket(numbers.AF_INET, numbers.SOCK_STREAM.bit_or(numbers.SOCK_NONBLOCK))?
   defer unix.close_fd(fd)
   let _ = linux.connect(fd, {family: "inet", address, port: 80, scope_id: 0})
-  let ready = unix.poll_fds([{fd, events: ["writable"]}], 300ms)?
-  ready.len() == 1 and ready[0].events == ["writable"]
+  # A refused connection is writable too, but has no peer.
+  let _ = unix.poll_fds([{fd, events: ["writable"]}], 300ms)?
+  linux.getpeername(fd) is Ok(_)
 }
 
 proc since(started: Int) -> Result[Int, Error] {
@@ -312,7 +320,10 @@ proc back_on_cable() {
 
 # Wi-Fi is joined and the cable is in.
 proc changes_over() {
-  guest.expect("cable-first", source_to(FAR)? == CABLE_ADDRESS and reaches(CABLE_GATEWAY)? and ! connects(FAR)?, "with both links up, new connections take the cable")
+  let source = source_to(FAR)?
+  let gateway = reaches(CABLE_GATEWAY)?
+  let leaves = connects(FAR)?
+  guest.expect("cable-first", source == CABLE_ADDRESS and gateway and ! leaves, f"with both links up, new connections come from {source}, the cable's gateway {if gateway { "answers" } else { "is silent" }}, and what only Wi-Fi reaches is {if leaves { "reached" } else { "not reached" }}")
   let pulled = cable(false)?
   while since(pulled)? < 30000 {
     break when connects(FAR)?
@@ -389,7 +400,7 @@ proc desktop_start(session: desk.Session) {
 proc main() [fs, process, env, net, time, io, error] {
   let session = desk.session()?
   desk.wait_file(session.socket, "the desktop did not start", 90)
-  if "LAPUTA_DRILL_START" in p"/proc/cmdline".read_text()?.words() {
+  if "LAPUTA_DRILL_START=1" in p"/proc/cmdline".read_text()?.words() {
     guest.finish(desktop_start(session))
     return
   }

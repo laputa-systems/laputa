@@ -12,8 +12,8 @@ use system.types
 use tests.integration.fixtures.workstation_drill
 use vmlib.vm
 
-# QEMU's own network, which answers DHCP and pings and leads nowhere else.
-const CABLE = ["-netdev", "user,id=net0,restrict=on", "-device", "virtio-net-pci,netdev=net0"]
+# QEMU's own network. With restrict=on its DHCP answer would name no router and no name server.
+const CABLE = ["-netdev", "user,id=net0", "-device", "virtio-net-pci,netdev=net0"]
 const CABLE_WITHOUT_DHCP = ["-netdev", "hubport,id=net0,hubid=1", "-device", "virtio-net-pci,netdev=net0"]
 const NO_SOCKET = ["-nic", "none"]
 # A wait for an address would take at least the ten seconds of the first DHCP retries.
@@ -56,7 +56,7 @@ proc boot(drill: Drill, machine: Machine, words: Str) -> Result[workstation_dril
 
 # How long after its kernel the desktop was there.
 proc started_ms(drill: Drill, machine: Machine) -> Result[Int, Error] {
-  for line in boot(drill, machine, "LAPUTA_DRILL_START")?.checks {
+  for line in boot(drill, machine, "LAPUTA_DRILL_START=1")?.checks {
     return DESKTOP.captures(line)[1] as Int when DESKTOP.matches(line)
   }
   fail f"{machine.label}: no desktop was reported"
@@ -90,13 +90,25 @@ cli main(memory = "4G", minutes = 15) [fs, process, net, env, time, io, error] {
   let radios = fp"{composed}/boot/vmlinuz"
   let first = boot(drill, {label: "first", kernel: radios, network: CABLE}, workstation_drill.setup_words("/dev/vdb"))?
 
-  let usual = started_ms(drill, {label: "cable", kernel: image.kernel, network: CABLE})?
-  for machine in [
+  # A busy host slows a boot down by seconds, but a wait is in every boot: compare the fastest ones.
+  let cable = Machine(label: "cable", kernel: image.kernel, network: CABLE)
+  let before = started_ms(drill, cable)?
+  let others = [
     Machine(label: "no-adapter", kernel: image.kernel, network: NO_SOCKET),
     Machine(label: "no-dhcp", kernel: image.kernel, network: CABLE_WITHOUT_DHCP),
     Machine(label: "access-point-away", kernel: radios, network: NO_SOCKET),
-  ] {
-    let took = started_ms(drill, machine)?
+  ]
+  let times = [started_ms(drill, machine)? for machine in others]
+  let after = started_ms(drill, {...cable, label: "cable-2"})?
+  let usual = if after < before { after } else { before }
+  for index in range(others.len()) {
+    let machine = others[index]
+    var took = times[index]
+    for again in range(2) {
+      break when took < usual + LATER_MS
+      let next = started_ms(drill, {...machine, label: f"{machine.label}-{again + 2}"})?
+      if next < took { took = next }
+    }
     guard took < usual + LATER_MS else { fail f"{machine.label}: the desktop took {took} ms, and {usual} ms with a cable" }
   }
 
