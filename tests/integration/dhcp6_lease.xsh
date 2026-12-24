@@ -16,7 +16,8 @@ use guest_drill
 use ipv6_drill
 use ssh_drill
 
-const LEASE = "2001:db8:6::1000"
+## The address the scripted DHCPv6 server leases.
+export const LEASE = "2001:db8:6::1000"
 const TAKEN = "2001:db8:6::dad"
 const GUEST_LINK_LOCAL = "fe80::ff:fe00:1"
 const HOST_LINK_LOCAL = "fe80::1"
@@ -32,7 +33,8 @@ const T2 = 24
 const PREFERRED = 30
 const VALID = 40
 
-type LeaseMode = {
+## What the scripted DHCPv6 server grants; fixtures/dhcp6-server.xsh reads it.
+export type LeaseMode = {
   seq: Int,
   answer: Bool,
   address: Str,
@@ -44,7 +46,8 @@ type LeaseMode = {
   search: List[Str],
 }
 
-type LeaseServer = {child: ProcessHandle, log: Path, control: Path}
+## The scripted DHCPv6 server process.
+export type LeaseServer = {child: ProcessHandle, log: Path, control: Path}
 
 type Heard = {
   record: Str,
@@ -85,7 +88,8 @@ proc require_prerequisites(drill: guest_drill.Drill, keygen: Path) [fs, process,
   guest_drill.skip_if_missing(missing)
 }
 
-pure managed_router() -> ipv6_drill.RouterMode {
+## A router that leaves addresses and resolvers to DHCPv6.
+export pure managed_router() -> ipv6_drill.RouterMode {
   {
     seq: 0,
     router_lifetime: 1800,
@@ -101,7 +105,8 @@ pure managed_router() -> ipv6_drill.RouterMode {
   }
 }
 
-pure short_lease(seq: Int, address: Str, server: Str) -> LeaseMode {
+## A lease short enough to watch its renewal.
+export pure short_lease(seq: Int, address: Str, server: Str) -> LeaseMode {
   {seq, answer: true, address, preferred: PREFERRED, valid: VALID, t1: T1, t2: T2, servers: [server], search: [SEARCH]}
 }
 
@@ -113,7 +118,8 @@ proc set_lease(server: LeaseServer, mode: LeaseMode) [fs, error] {
   server.control.write_atomic(json.encode(mode)?)
 }
 
-proc start_dhcp6(drill: guest_drill.Drill, scratch: Path, first: LeaseMode) [fs, process, env, time, error] -> Result[LeaseServer, Error] {
+## Start the scripted DHCPv6 server on the router's tap as its own process.
+export proc start_dhcp6(drill: guest_drill.Drill, scratch: Path, first: LeaseMode) [fs, process, env, time, error] -> Result[LeaseServer, Error] {
   let control = fp"{scratch}/dhcp6-mode.json"
   let log_path = fp"{scratch}/dhcp6-server.log"
   let error_path = fp"{scratch}/dhcp6-server.err"

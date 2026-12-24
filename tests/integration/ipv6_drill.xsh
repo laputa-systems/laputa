@@ -90,8 +90,14 @@ export proc set_router_mode(router: Router, value: RouterMode) [fs, error] {
   router.control.write_atomic(json.encode(value)?)
 }
 
-## Start the scripted router and resolver as its own process.
-export proc start_router(drill: guest_drill.Drill, scratch: Path, first: RouterMode) [fs, process, env, time, error] -> Result[Router, Error] {
+## Start the scripted router and its resolvers as their own process. A
+## resolver given as `address=answer` answers every AAAA query with `answer`.
+export proc start_router(
+  drill: guest_drill.Drill,
+  scratch: Path,
+  first: RouterMode,
+  resolvers: List[Str] = [DNS_A, DNS_B],
+) [fs, process, env, time, error] -> Result[Router, Error] {
   let control = fp"{scratch}/router-mode.json"
   let log_path = fp"{scratch}/router.log"
   let error_path = fp"{scratch}/router.err"
@@ -99,7 +105,7 @@ export proc start_router(drill: guest_drill.Drill, scratch: Path, first: RouterM
   log_path.write("")
   let interpreter = p"/proc/self/exe".readlink()?
   let program = fp"{drill.root}/tests/integration/fixtures/ipv6-router.xsh"
-  let argv = [f"{interpreter}", f"{program}", "--", ROUTER_TAP, f"{control}", DNS_A, DNS_B]
+  let argv = [f"{interpreter}", f"{program}", "--", ROUTER_TAP, f"{control}", @resolvers]
   let child = spawn process.command_argv(interpreter, argv, stdout: log_path, stderr: error_path, same_group: true)?
   let router: Router = Router(child:, log: log_path, control:)
   let deadline = guest_drill.deadline_after(20)?

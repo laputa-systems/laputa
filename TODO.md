@@ -17,8 +17,8 @@ and its remaining limits.
 
 - **Area:** Networking
 - **Where:** packages/laputa-net-ipv6/ (dhcp6-eth0, ra-eth0); packages/laputa-net/ (dhcp-eth0); tests/integration/dhcp6_lease.xsh and dhcp_host_route.xsh; docs/roadmap.md R2 network lifecycle
-- **Problem:** Slice 2 adds the DHCPv6 client, the UDP 547 to 546 firewall rule, SSH on `[::]`, and QEMU proofs of the DHCPv6 lease and of a /32 IPv4 lease with an off-prefix gateway and MTU 1460. The scripted routers and servers imitate Google Cloud; no Laputa image has yet run against its real DHCP, DHCPv6 and router advertisements.
-- **Recommendation:** Boot a Laputa image on Google Cloud and run the checks the Boxes Alpine image passed there (docs/development.md in joshuarli/boxes), reported separately for IPv4 and IPv6. Compare the observed lease, advertisement flags and options with the drill fixtures and correct a fixture that differs.
+- **Problem:** Slice 2 adds the DHCPv6 client, the UDP 547 to 546 firewall rule, SSH on `[::]`, and QEMU proofs of the DHCPv6 lease and of a /32 IPv4 lease with an off-prefix gateway and MTU 1460. The scripted routers and servers imitate Google Cloud; no Laputa image has yet run against its real DHCP, DHCPv6 and router advertisements. The image and the check exist and pass in QEMU ([cloud image proof](docs/TESTING.md#run-the-cloud-image-proof)).
+- **Recommendation:** Boot that image on Google Cloud and run `guest/cloud-network-check.xsh` in it, which covers the checks the Boxes Alpine image passed there (docs/development.md in joshuarli/boxes) and reports IPv4 and IPv6 separately. Compare the observed lease, advertisement flags and options with the drill fixtures and correct a fixture that differs.
 - **Fix with:** worker
 - **Effort:** M
 
