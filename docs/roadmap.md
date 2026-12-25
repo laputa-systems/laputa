@@ -1524,7 +1524,6 @@ and the topic documents linked in each track.
 
 ## Later
 
-- LAP-91: bound musl regular-expression compilation stack use.
 - LAP-86: resolve Asterinas netlink attribute compatibility.
 - LAP-20: retire gnu-stubs when a source-built Rust toolchain is viable.
 - LAP-83: derive the guest self-hosting build flags from the seed module.

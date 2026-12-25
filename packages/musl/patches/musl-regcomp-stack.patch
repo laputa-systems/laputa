@@ -1,0 +1,138 @@
+Subject: [PATCH] regcomp: build the TNFA without recursion
+
+tre_ast_to_tnfa called itself for every child. The parser builds
+left-deep trees, so the depth equalled the length of a literal pattern:
+200000 characters overflowed an 8 MiB stack and killed the process
+instead of returning an error. Walk the tree with the parser's own
+bounded stack, which reports REG_ESPACE when it is full.
+
+--- a/src/regex/regcomp.c
++++ b/src/regex/regcomp.c
+@@ -2637,59 +2637,65 @@
+    strings).  The TNFA takes O(n^2) space in the worst case, `n' is size of
+    the regexp. */
+ static reg_errcode_t
+-tre_ast_to_tnfa(tre_ast_node_t *node, tre_tnfa_transition_t *transitions,
+-		int *counts, int *offs)
++tre_ast_to_tnfa(tre_stack_t *stack, tre_ast_node_t *node,
++		tre_tnfa_transition_t *transitions, int *counts, int *offs)
+ {
+   tre_union_t *uni;
+   tre_catenation_t *cat;
+   tre_iteration_t *iter;
+-  reg_errcode_t errcode = REG_OK;
++  reg_errcode_t errcode;
++  int bottom = tre_stack_num_objects(stack);
+ 
+-  /* XXX - recurse using a stack!. */
+-  switch (node->type)
+-    {
+-    case LITERAL:
+-      break;
+-    case UNION:
+-      uni = (tre_union_t *)node->obj;
+-      errcode = tre_ast_to_tnfa(uni->left, transitions, counts, offs);
+-      if (errcode != REG_OK)
+-	return errcode;
+-      errcode = tre_ast_to_tnfa(uni->right, transitions, counts, offs);
+-      break;
++  STACK_PUSHR(stack, voidptr, node);
+ 
+-    case CATENATION:
+-      cat = (tre_catenation_t *)node->obj;
+-      /* Add a transition from each position in cat->left->lastpos
+-	 to each position in cat->right->firstpos. */
+-      errcode = tre_make_trans(cat->left->lastpos, cat->right->firstpos,
+-			       transitions, counts, offs);
+-      if (errcode != REG_OK)
+-	return errcode;
+-      errcode = tre_ast_to_tnfa(cat->left, transitions, counts, offs);
+-      if (errcode != REG_OK)
+-	return errcode;
+-      errcode = tre_ast_to_tnfa(cat->right, transitions, counts, offs);
+-      break;
+-
+-    case ITERATION:
+-      iter = (tre_iteration_t *)node->obj;
+-      assert(iter->max == -1 || iter->max == 1);
+-
+-      if (iter->max == -1)
++  /* The parser builds left-deep trees, so the right child is handled first:
++     a sequence or alternation then needs a constant amount of stack. The two
++     children have no positions in common, so their order does not change the
++     transitions of any state. */
++  while (tre_stack_num_objects(stack) > bottom)
++    {
++      node = tre_stack_pop_voidptr(stack);
++      switch (node->type)
+ 	{
+-	  assert(iter->min == 0 || iter->min == 1);
+-	  /* Add a transition from each last position in the iterated
+-	     expression to each first position. */
+-	  errcode = tre_make_trans(iter->arg->lastpos, iter->arg->firstpos,
++	case LITERAL:
++	  break;
++	case UNION:
++	  uni = (tre_union_t *)node->obj;
++	  STACK_PUSHR(stack, voidptr, uni->left);
++	  STACK_PUSHR(stack, voidptr, uni->right);
++	  break;
++
++	case CATENATION:
++	  cat = (tre_catenation_t *)node->obj;
++	  /* Add a transition from each position in cat->left->lastpos
++	     to each position in cat->right->firstpos. */
++	  errcode = tre_make_trans(cat->left->lastpos, cat->right->firstpos,
+ 				   transitions, counts, offs);
+ 	  if (errcode != REG_OK)
+ 	    return errcode;
+-	}
+-      errcode = tre_ast_to_tnfa(iter->arg, transitions, counts, offs);
+-      break;
++	  STACK_PUSHR(stack, voidptr, cat->left);
++	  STACK_PUSHR(stack, voidptr, cat->right);
++	  break;
++
++	case ITERATION:
++	  iter = (tre_iteration_t *)node->obj;
++	  assert(iter->max == -1 || iter->max == 1);
++
++	  if (iter->max == -1)
++	    {
++	      assert(iter->min == 0 || iter->min == 1);
++	      /* Add a transition from each last position in the iterated
++		 expression to each first position. */
++	      errcode = tre_make_trans(iter->arg->lastpos, iter->arg->firstpos,
++				       transitions, counts, offs);
++	      if (errcode != REG_OK)
++		return errcode;
++	    }
++	  STACK_PUSHR(stack, voidptr, iter->arg);
++	  break;
++	}
+     }
+-  return errcode;
++  return REG_OK;
+ }
+ 
+ 
+@@ -2844,7 +2850,9 @@
+   if (offs == NULL)
+     ERROR_EXIT(REG_ESPACE);
+ 
+-  tre_ast_to_tnfa(tree, NULL, counts, NULL);
++  errcode = tre_ast_to_tnfa(stack, tree, NULL, counts, NULL);
++  if (errcode != REG_OK)
++    ERROR_EXIT(errcode);
+ 
+   add = 0;
+   for (i = 0; i < parse_ctx.position; i++)
+@@ -2861,7 +2869,7 @@
+   tnfa->transitions = transitions;
+   tnfa->num_transitions = add;
+ 
+-  errcode = tre_ast_to_tnfa(tree, transitions, counts, offs);
++  errcode = tre_ast_to_tnfa(stack, tree, transitions, counts, offs);
+   if (errcode != REG_OK)
+     ERROR_EXIT(errcode);
+ 
