@@ -1,4 +1,5 @@
 ##! XSH module `kbuild` package and build operations.
+use confine
 use vmlib.c_build as make
 
 ## Exported declaration `ScriptError`.
@@ -3132,7 +3133,7 @@ export proc run_archive_tasks_output(
   output: Path,
   jobs_count = 1,
 ) [fs, process, env, error] {
-  make.run_tasks(select_archive_tasks_outputs(tasks, [output])?, jobs_count)
+  confine.run_tasks(select_archive_tasks_outputs(tasks, [output])?, jobs_count)
 }
 
 ## Exported declaration `run_archive_plan_output`.
@@ -4817,7 +4818,7 @@ proc build_x86_compressed_kernel(cc: Path, unstripped: Path, vmlinux: Path, efi_
   let compressed_lds = fp"{compressed}/vmlinux.lds"
   let compressed_vmlinux = fp"{compressed}/vmlinux"
   let boot_vmlinux_bin = p"arch/x86/boot/vmlinux.bin"
-  make.run_tasks([x86_compressed_vmlinux_bin_task(objcopy, vmlinux, kernel_bin)], 1)
+  confine.run_tasks([x86_compressed_vmlinux_bin_task(objcopy, vmlinux, kernel_bin)], 1)
   append_x86_relocs(relocs, vmlinux, kernel_all)
   archive.compress(kernel_all, kernel_gz, format: .Gzip, level: 9, collision: .Replace)
   run $cc "-O2" "-std=gnu11" "-Wall" "-I./tools/include" "-o" $mkpiggy "arch/x86/boot/compressed/mkpiggy.c"
@@ -4924,7 +4925,7 @@ proc build_x86_compressed_kernel(cc: Path, unstripped: Path, vmlinux: Path, efi_
     objects += [item.object]
   }
 
-  make.run_tasks(tasks, jobs_count)
+  confine.run_tasks(tasks, jobs_count)
 
   var argv = [
     ld.display(),
@@ -4950,7 +4951,7 @@ proc build_x86_compressed_kernel(cc: Path, unstripped: Path, vmlinux: Path, efi_
   argv += [".xsh-kbuild/arch/x86/boot/startup/lib.a"]
   run $ld ${argv |> drop(1)}
   write_x86_zoffset_header(nm, compressed_vmlinux)
-  make.run_tasks([image_task(objcopy, compressed_vmlinux, boot_vmlinux_bin)], 1)
+  confine.run_tasks([image_task(objcopy, compressed_vmlinux, boot_vmlinux_bin)], 1)
 }
 
 proc build_x86_setup_image(cc: Path, jobs_count: Int) {
@@ -5100,7 +5101,7 @@ proc build_x86_setup_image(cc: Path, jobs_count: Int) {
     objects += [item.object]
   }
 
-  make.run_tasks(tasks, jobs_count)
+  confine.run_tasks(tasks, jobs_count)
 
   var argv = [
     ld.display(),
@@ -5260,7 +5261,7 @@ export proc build_scratch_x86_final(
   let strip_task = x86_vmlinux_strip_argv_task(objcopy_argv, unstripped, vmlinux, [linked_task.name])
   tasks += [linked_task]
   tasks += [strip_task]
-  make.run_tasks(tasks, jobs_count)
+  confine.run_tasks(tasks, jobs_count)
   build_x86_compressed_kernel(cc, unstripped, vmlinux, efi_lib, jobs_count)
   build_x86_setup_image(cc, jobs_count)
   write_x86_bzimage(p"arch/x86/boot/setup.bin", p"arch/x86/boot/vmlinux.bin", image)
@@ -5672,7 +5673,7 @@ export proc run_builtin_archive_plan(
     )
   }
 
-  make.run_tasks(archive_plan.tasks, jobs_count)
+  confine.run_tasks(archive_plan.tasks, jobs_count)
   archive_plan.archives
 }
 
@@ -5758,7 +5759,7 @@ pure archive_rerun_tasks(tasks: List[make.MakeTask]) -> List[make.MakeTask] {
 proc rerun_x86_jump_label_archives(tasks: List[make.MakeTask], jobs_count: Int) {
   let archive_tasks = archive_rerun_tasks(tasks)
   archive_plan_progress(f"xsh-kbuild-x86-jump-label-archive-rerun start {archive_tasks.len()} archives")
-  make.run_tasks(archive_tasks, jobs_count)
+  confine.run_tasks(archive_tasks, jobs_count)
   archive_plan_progress(f"xsh-kbuild-x86-jump-label-archive-rerun complete {archive_tasks.len()} archives")
 }
 

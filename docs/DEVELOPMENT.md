@@ -296,7 +296,10 @@ PM has no default remote; these make targets use the loopback mirror.
   Archive-plan cache format `linux-archive-plan-cache-v6` binds the C build module's epoch, the compiler
   path, prepared flags and source selections, EFI stub helper, and the report
   and summary.
-  A file that an assembly source embeds must be an input in `kbuild.xsh`, because no depfile records it.
+  With `XSH_LINUX_KBUILD_CONFINE=1` in the recipe's environment, every scheduled task of the x86_64 kernel
+  that writes below the top of the source tree runs confined by Landlock ABI 6 to its declared paths
+  (`packages/linux/confine.xsh`), and an undeclared read fails that task. It is off by default. A file that an
+  assembly source embeds must be an input in `kbuild.xsh`, because no depfile records it.
   X86 EFI stub plans require `XSH_PM_RECIPE_DIR` to name the staged recipe;
   the copy task binds the helper digest and checks stripped objects for absolute
   relocations before running the stub copy.

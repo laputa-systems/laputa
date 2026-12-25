@@ -893,6 +893,60 @@ test test_kbuild_declares_the_files_an_assembly_source_embeds [fs, process, env,
   }
 }
 
+const FAKE_COMPILER = r"""for path in args[2..] {
+  let _ = Path(path).read_text()?
+}
+Path(args[1]).write("object")
+"""
+
+test test_kbuild_confined_tasks_read_only_what_they_declare [fs, process, env, error] { |ctx|
+  if system.uname()?.sysname != "Linux" {
+    test.skip("confinement is Linux-only")
+    return
+  }
+  let root = test.temp_dir(ctx, name: "linux-confined")?
+  let tools = fp"{root}/build-root"
+  let tree = fp"{root}/source"
+  let compiler = fp"{tools}/usr/bin/cc.xsh"
+  for {path, text} in [
+    {path: compiler, text: FAKE_COMPILER},
+    {path: fp"{tools}/usr/bin/xsht-config.ini", text: ""},
+    {path: fp"{tree}/include/shared.h", text: "header"},
+    {path: fp"{tree}/usr/data.S", text: "source"},
+    {path: fp"{tree}/usr/beside.h", text: "header"},
+    {path: fp"{tree}/usr/embedded", text: "data"},
+    {path: fp"{tree}/mm/internal.h", text: "header"},
+    {path: fp"{tree}/mm/vma.h", text: "header"},
+    {path: fp"{tree}/fs/file.c", text: "source"},
+  ] {
+    path.parent.mkdir()
+    path.write(text)
+  }
+  fs.install(ctx.xsh_bin, fp"{tools}/bin/xsh", 0o755)
+  let modules = path.absolute(p".")?
+  cd (tree) {
+    env ({XSH_LINUX_KBUILD_CONFINE: "1", XSH_PM_BUILD_ROOT: tools.display(), XSH_MODULE_PATH: modules.display()}) {
+      for {source, reads, declared, allowed} in [
+        {source: p"usr/data.S", reads: ["usr/data.S", "usr/beside.h", "include/shared.h"], declared: false, allowed: true},
+        {source: p"usr/data.S", reads: ["usr/embedded"], declared: false, allowed: false},
+        {source: p"usr/data.S", reads: ["usr/embedded"], declared: true, allowed: true},
+        {source: p"usr/data.S", reads: ["mm/internal.h"], declared: false, allowed: false},
+        {source: p"fs/file.c", reads: ["fs/file.c", "mm/internal.h"], declared: false, allowed: true},
+        {source: p"fs/file.c", reads: ["usr/beside.h"], declared: false, allowed: false},
+      ] {
+        let out = p"obj/out.o"
+        let compile: make.MakeTask = {
+          name: "compile", outputs: [out], inputs: [source, @[p"usr/embedded" for _ in range(1) if declared]], deps: [],
+          argv: [fp"{tools}/bin/xsh", compiler, "--", "-Iinclude", out, @reads],
+          cwd: p".", env: {}, depfile: p"obj/out.o.d", stamp: p"",
+        }
+        let result = kbuild.run_archive_tasks_output([compile], out)
+        assert result is Ok(_) == allowed, f"{source} reads {reads.join(" ")}"
+      }
+    }
+  }
+}
+
 test test_kbuild_runs_archive_plan_output_from_json [fs, process, env, time, error] { |ctx|
   let root = test.temp_dir(ctx, name: "linux-archive-runner")?
   let first = fp"{root}/first.txt"
