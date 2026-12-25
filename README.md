@@ -20,8 +20,9 @@ make installer-qemu-manual
 
 Inside the guest, run `setup-laputa` to choose an installation disk, or
 `setup-laputa --ci` for the harness's small test disk. Installation repartitions
-the selected disk. The installed system creates user `pazu`, serial and tty1
-autologin, and passwordless wheel doas.
+the selected disk. The installed user is `laputa`. A desktop install asks for that
+user's password, and `doas` then requires it; without one, wheel members use
+`doas` without a password.
 
 The manual harness writes its ISO, matching kernel, and target disk under
 `target/laputa-installer/`. Image creation and the automated installation

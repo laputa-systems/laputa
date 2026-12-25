@@ -54,7 +54,7 @@ Fontconfig can use `/var/cache/fontconfig` and an XDG user cache. A writable
 user cache permits an unprivileged process to cache fonts when the system cache
 is not writable. Fontconfig can still scan fonts when a cache is unavailable.
 The `ghostty-custom` package pins the joshuarli/ghostty release built at
-`c4f036c72` with `-Dfont-backend=rust_fontconfig_freetype`. Its executable
+`9438d6d83` with `-Dfont-backend=rust_fontconfig_freetype`. Its executable
 needs `libfreetype.so.6`, `libharfbuzz.so.0`, `librust_fontconfig.so.5.0.2`,
 `libEGL.so.1`, `libwayland-client.so.0`, `libxkbcommon.so.0`, and musl, with no
 RPATH or RUNPATH. Its package proof rejects `libfontconfig.so.1`.
@@ -251,9 +251,7 @@ current local graphical proof and package results remain valid within their
 stated scope. Native ARM package and graphical qualification remain open.
 No release was published and the production package pin remains unchanged.
 
-After this baseline and Play's SRT/Core Text migrations qualify, execute
-[LAP-52](rfc/LAP-52-rust-fontconfig.md) before the broader
-[C-free roadmap](rfc/LAP-51-c-free-userspace.md). The cross-repository
+The broader work is the [C-free roadmap](rfc/LAP-51-c-free-userspace.md). The cross-repository
 [XSH queue](https://github.com/laputa-systems/xsh/blob/master/TODO.md)
 records retained source and outstanding checks. macOS execution remains outside this Linux campaign.
 

@@ -261,8 +261,8 @@ cancelled failing backup stops advancing its failure counter.
   bounded release to retain its record, resumes the scanner, and requires retry
   to complete within the fixture's declared policy. All twelve cases pass;
   evidence is in `.work/archive/backup-recovery-windows/recovery-windows-complete.log`.
-- `tests/integration/backup_schedule.py` (now `.xsh`) passed on the same date with exit 0 in 103 s
+- `tests/integration/backup_schedule.xsh` passed on the same date with exit 0 in 103 s
   (five scheduled runs, three snapshots kept, receipt-bound restore of the quiesced
-  state). `tests/integration/timers_guest.py` (now `.xsh`) passed in 91 s.
+  state). `tests/integration/timers_guest.xsh` passed in 91 s.
 - `tests/integration/restore_drill.xsh` remains the primary manual restore
   proof, including the two-key and masterkey recovery checks.

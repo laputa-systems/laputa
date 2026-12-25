@@ -58,12 +58,13 @@ global concurrency cap; one process per due occurrence is the only bound.
 
 ## Maintained jobs
 
-`qemu-maintained` ships two calendar jobs:
+`qemu-maintained` ships three calendar jobs:
 
 - `daily-sync` runs `/usr/bin/sync` daily at 03:17 UTC.
 - `backup` runs `/usr/bin/xsh /usr/lib/laputa/backup.xsh run` daily at 03:47
   UTC with a one-hour timeout, `skip` overlap, `coalesce` missed runs, and two
   retries five minutes apart.
+- `backup-scrub` runs the [data scrub](BACKUP.md#data-scrub) daily at 05:17 UTC.
 
 The backup job reads `/etc/laputa/backup.json`: repository and key paths,
 `/etc /home /var` sources, keep-last retention, quiesce and release hooks, and
