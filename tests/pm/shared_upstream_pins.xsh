@@ -150,3 +150,14 @@ test test_kernel_source_record_and_release_are_shared_by_all_recipes [fs, env, e
   assert fingerprint.package_build_input(root, changed_headers, arm_target)? != arm_key
   assert fingerprint.package_build_input(root, changed_headers, x86_target)? != x86_key
 }
+
+test test_every_recipe_source_url_is_fully_interpolated [fs, env, error] {
+  let root = path.absolute(p".")?
+  for entry in fs.children(fp"{root}/packages")? |> sort-by .name {
+    continue unless entry.kind == "dir" and fp"{entry.path}/PKGBUILD.xsh".exists()?
+    let pkg = recipe.load_package_for_target(entry.path, types.X86_64LinuxMusl)?
+    for source in pkg.upstream_sources {
+      assert ! ("{" in source.source.display()), f"{entry.name}: {source.source}"
+    }
+  }
+}

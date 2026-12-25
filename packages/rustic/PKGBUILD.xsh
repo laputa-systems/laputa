@@ -28,7 +28,7 @@ export const mkdeps_host = ["cargo", "llvm-toolchain"]
 export let mkdeps_target = []
 
 ## Exported declaration `upstream_sources`.
-export const upstream_sources = [
+export let upstream_sources = [
   {
     source: p"https://github.com/rustic-rs/rustic/archive/v0.11.4.tar.gz => source",
     kind: "auto",
@@ -56,7 +56,7 @@ export const upstream_sources = [
     ],
   },
   {
-    source: p"https://static.rust-lang.org/dist/{upstream_pins.rust_distribution_date}/rust-std-1.99.0-ARCH-unknown-linux-musl.tar.xz => rust-std",
+    source: fp"https://static.rust-lang.org/dist/{upstream_pins.rust_distribution_date}/rust-std-1.99.0-ARCH-unknown-linux-musl.tar.xz => rust-std",
     kind: "auto",
     architectures: [
       "all",
