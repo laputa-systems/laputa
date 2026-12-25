@@ -333,7 +333,7 @@ export pure capabilities(stdout: Str) -> Result[Capabilities, Error] {
 
 pure owed_record(line: Str) -> Result[fact.OwedRecord, Error] {
   let parts = line.split(" ")
-  guard parts.len() == 3 and parts[0] == "owed" else {
+  guard parts.len() == 3 and parts[0] == "owed" and parts[1] != "" and parts[2] != "" else {
     fail f"malformed owed record line: {line}"
   }
   Ok(fact.OwedRecord(triggered: decode_hex(parts[1])?, trigger: decode_hex(parts[2])?))

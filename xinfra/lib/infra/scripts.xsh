@@ -428,26 +428,28 @@ done < "$1"
 ## Add owed runs to the host record, deduplicated. Arguments: owed record path,
 ## then triggered and trigger pairs.
 export const record_owed = r"""
-set -e
+set -eu
 path=$1
 shift
 dir=${path%/*}
 if [ "$dir" = "$path" ]; then dir=.; fi
 umask 022
 t=$(mktemp "$dir/.xinfra-owed.XXXXXX") || exit 70
-trap 'rm -f -- "$t" || true' 0 1 2 15
-{
-  if [ -f "$path" ]; then cat -- "$path"; fi
-  while [ $# -ge 2 ]; do printf '%s %s\n' "$1" "$2"; shift 2; done
-} | awk 'NF == 0 { next } NF == 2 && !seen[$0]++' > "$t"
-chmod 0644 -- "$t"
+trap 'rm -f -- "$t"' 0
+trap 'exit 1' 1 2 15
+if [ -f "$path" ]; then cat -- "$path" > "$t"; fi
+while [ $# -ge 2 ]; do
+  grep -qxF -e "$1 $2" "$t" || printf '%s %s\n' "$1" "$2" >> "$t"
+  shift 2
+done
+chmod -- 0644 "$t"
 mv -f -- "$t" "$path"
 """
 
 ## Remove every owed record for a triggered resource. Arguments: owed record
 ## path, triggered resource id.
 export const clear_owed = r"""
-set -e
+set -eu
 path=$1
 drop=$2
 if [ ! -f "$path" ]; then exit 0; fi
@@ -458,10 +460,11 @@ dir=${path%/*}
 if [ "$dir" = "$path" ]; then dir=.; fi
 umask 022
 t=$(mktemp "$dir/.xinfra-owed.XXXXXX") || exit 70
-trap 'rm -f -- "$t" || true' 0 1 2 15
+trap 'rm -f -- "$t"' 0
+trap 'exit 1' 1 2 15
 awk -v drop="$drop" 'NF == 2 && $1 != drop { print $0 }' "$path" > "$t"
 if [ -s "$t" ]; then
-  chmod 0644 -- "$t"
+  chmod -- 0644 "$t"
   mv -f -- "$t" "$path"
 else
   rm -f -- "$path"

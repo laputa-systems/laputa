@@ -184,6 +184,19 @@ test service_reports_map_status_codes {
   }
 }
 
+test an_owed_report_names_every_run_or_says_why_it_cannot {
+  assert probe.owed_fact("state empty\n") is .OwedFound([])
+  if let .OwedFound(records) = probe.owed_fact("state found\nowed 73736864 636f6e66\n") {
+    assert records == [fact.OwedRecord(triggered: "sshd", trigger: "conf")]
+  } else {
+    assert false, "not found"
+  }
+
+  for report in ["state malformed\n", "state found\nowed 73736864\n", "state found\nowed  636f6e66\n", "state found\nowed 73736864 \n", "state found\nowed zz 63\n", "state denied\n", "state error\ndetail 6e6f\n", ""] {
+    assert probe.owed_fact(report) is .OwedUnseen(_), f"accepted {report}"
+  }
+}
+
 test xinit_status_reports_existence_running_and_readiness {
   if let .ServiceFound(info) = probe.xinit_service_fact("state found\nrunning running\nready true\n") {
     assert info.enabled == null

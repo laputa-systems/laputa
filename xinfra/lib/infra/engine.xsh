@@ -363,7 +363,7 @@ proc settle(
     return base
   }
 
-  match mutate.clear_owed(connection, records_path, resource.id) {
+  match mutate.clear_owed(connection, records_path, resource.id, base.outcome is .Changed(_)) {
     Ok(_) => {...base, cleared: [resource.id]}
     Err(error) => {...base, outcome: outcome.of_error(error)}
   }
