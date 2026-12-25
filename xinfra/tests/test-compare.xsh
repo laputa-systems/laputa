@@ -256,6 +256,44 @@ test a_triggered_command_runs_only_after_a_listed_resource_changed {
   assert act(compare.verdict(resource.spec, fact.Nothing, null, ["b"])) == .Run
 }
 
+test owed_triggers_are_reported_as_owed_changes {
+  let command = declare.command(id: "c", argv: ["x"], run_on: ["a"])?
+  let ran = compare.verdict(command.spec, fact.Nothing, null, none, ["a"])
+  assert act(ran) == .Run
+  if let .Drifted(drift) = ran {
+    assert drift.changes.len() == 1
+    assert drift.changes[0].field == "trigger"
+    assert drift.changes[0].from == "owed"
+    assert drift.changes[0].to == "changed"
+  } else {
+    assert false, "no owed command drift"
+  }
+
+  let service = declare.service(id: "s", name: "sshd", running: true, reload_on: ["a"], restart_on: ["b"])?
+  let up: fact.Fact = .OnService(.ServiceFound(fact.ServiceInfo(enabled: true, running: .Started, ready: null)))
+  let reloaded = compare.verdict(service.spec, up, null, none, ["a"])
+  if let .Drifted(drift) = reloaded {
+    assert drift.changes.len() == 1
+    assert drift.changes[0].field == "notify"
+    assert drift.changes[0].from == "owed"
+    assert drift.changes[0].to == "reload"
+  } else {
+    assert false, "no owed reload drift"
+  }
+
+  let restarted = compare.verdict(service.spec, up, null, none, ["a", "b"])
+  if let .Drifted(drift) = restarted {
+    assert drift.changes.len() == 1
+    assert drift.changes[0].to == "restart"
+  } else {
+    assert false, "no owed restart drift"
+  }
+
+  let down: fact.Fact = .OnService(.ServiceFound(fact.ServiceInfo(enabled: true, running: .Stopped, ready: null)))
+  let reloaded_only = declare.service(id: "s", name: "sshd", reload_on: ["a"])?
+  assert compare.verdict(reloaded_only.spec, down, null, none, ["a"]) is .Satisfied
+}
+
 pure service_fact(enabled: Bool, running: fact.Running) -> fact.Fact {
   .OnService(.ServiceFound(fact.ServiceInfo(enabled:, running:, ready: null)))
 }

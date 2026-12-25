@@ -330,3 +330,40 @@ export pure capabilities(stdout: Str) -> Result[Capabilities, Error] {
 
   Ok(Capabilities(present:, absent:, uid: found_uid))
 }
+
+pure owed_record(line: Str) -> Result[fact.OwedRecord, Error] {
+  let parts = line.split(" ")
+  guard parts.len() == 3 and parts[0] == "owed" else {
+    fail f"malformed owed record line: {line}"
+  }
+  Ok(fact.OwedRecord(triggered: decode_hex(parts[1])?, trigger: decode_hex(parts[2])?))
+}
+
+## Parse the `read_owed` script output into the owed runs recorded on a host.
+export pure owed_fact(stdout: Str) -> fact.OwedState {
+  let lines = stdout.lines()
+  let table = fields(stdout)
+  match table.get("state") ?? "" {
+    "empty" => fact.OwedFound([])
+    "denied" => .OwedUnseen(fact.Unreadable(cause: .Denied, detail: detail_of(table)))
+    "error" => .OwedUnseen(fact.Unreadable(cause: .Unavailable, detail: detail_of(table)))
+    "malformed" => .OwedUnseen(malformed("the owed record is malformed"))
+    "found" => {
+      var records: List[fact.OwedRecord] = []
+      for index in range(lines.len()) {
+        continue when index == 0
+        let line = lines[index]
+        continue when line.trim() == ""
+        if line.trim() == "state malformed" {
+          return .OwedUnseen(malformed("the owed record is malformed"))
+        }
+        match owed_record(line) {
+          Ok(record) => records += [record]
+          Err(error) => return .OwedUnseen(malformed(error.message))
+        }
+      }
+      .OwedFound(records)
+    }
+    else => .OwedUnseen(malformed(f"owed record report has no state: {stdout}"))
+  }
+}

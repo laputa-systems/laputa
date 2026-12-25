@@ -49,6 +49,12 @@ description.
 A second apply sees `another apply holds ...` and fails that host. Plan, check
 and doctor take no lock.
 
+While the lock is held, `apply` records owed triggered runs in a sibling file
+`LOCK_PATH.owed` before it changes a resource that others name as a trigger,
+and clears each record only after that triggered resource's run succeeds. Plan
+and check read the file without taking the lock and report an owed run as
+drift.
+
 A controller killed with `SIGKILL` or a power loss leaves the lock. xsh-infra
 never steals a lock because it looks old or its holder looks gone. Inspect and
 release it yourself:
@@ -75,8 +81,10 @@ report. A second signal escalates and may skip cleanup, as XSH documents.
 
 Re-run `check` or `apply` afterwards. Every action is recomputed from fresh
 facts, so an interrupted request that did reach the host is observed as
-`unchanged` or repaired. A killed streamed file leaves the destination
-untouched and may leave a private `.xinfra.XXXXXX` file that you remove by hand.
+`unchanged` or repaired; a service restart or triggered command owed by a
+change that already landed is recorded on the host and runs on the next apply.
+A killed streamed file leaves the destination untouched and may leave a private
+`.xinfra.XXXXXX` file that you remove by hand.
 An OpenRC start interrupted inside `start_pre` can leave OpenRC's `starting`
 state; stop the service before re-running. Other in-flight reloads leave the
 running service intact.
@@ -86,7 +94,8 @@ running service intact.
 - `failed`: the step did not take effect. Fix the cause and apply again.
 - `partial`: earlier steps of this resource took effect (for example a user was
   created and joining a group failed). Applying again converges, because every
-  step is recomputed from fresh facts.
+  step is recomputed from fresh facts and a restart or triggered command owed by
+  an applied change is recorded on the host until it succeeds.
 - `unknown`: the request may have reached the host and the connection or
   command timed out or died. xsh-infra never replays it. Re-run `check`; a plan
   or apply re-observes and acts only on what still differs. A file transfer that

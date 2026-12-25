@@ -9,6 +9,36 @@ proc settings(dir: Path, jobs: Int = 4, policy: engine.FailurePolicy = .Host) ->
   engine.Settings(jobs:, policy:, lock_path: f"{dir}/.lock-{{host}}")
 }
 
+const fake_xinit = r"""
+#!/bin/sh
+dir=$XINIT_FAKE_DIR
+name=$2
+state=down
+if [ -f "$dir/$name.state" ]; then state=$(cat "$dir/$name.state"); fi
+if [ "$1" = status ]; then
+  if [ "$state" = running ]; then ready=true; else ready=false; fi
+  printf '%s %s pid=1 ready=%s log=append desired=up restarts=0\n' "$name" "$state" "$ready"
+  exit 0
+fi
+printf '%s %s\n' "$1" "$name" >> "$dir/actions.log"
+case $1 in
+  start|restart) printf 'running\n' > "$dir/$name.state" ;;
+  stop) printf 'down\n' > "$dir/$name.state" ;;
+  reload) ;;
+  *) echo "unexpected action $1" >&2; exit 64 ;;
+esac
+"""
+
+proc xinit_fixture(dir: Path) [fs, error] {
+  let bin = fp"{dir}/bin"
+  bin.mkdir()
+  fp"{bin}/xinit".write(fake_xinit, mode: 0o755)
+  let services = fp"{dir}/services"
+  services.mkdir()
+  fp"{services}/logger.xsh".write("service\n")
+  fp"{dir}/logger.state".write("running\n")
+}
+
 proc prepare(hosts: List[workload.Workload]) [fs, env, error] -> Result[workload.Prepared, Error] {
   workload.prepare(hosts)
 }
@@ -241,6 +271,82 @@ test a_binary_source_file_is_replaced_atomically_and_streamed { |ctx|
   assert hash.sha256(fp"{dir}/blob")?.hex() == hash.sha256(source)?.hex()
   let second = engine.apply(prepared, settings(dir))
   assert testing.status_of(second, "h", "blob") == "unchanged"
+}
+
+test an_owed_restart_and_triggered_command_survive_a_failed_apply { |ctx|
+  testing.require_linux_target()
+  let dir = test.temp_dir(ctx)?
+  xinit_fixture(dir)
+  let conf = fp"{dir}/conf"
+  let marker = fp"{dir}/ready"
+  let notified = fp"{dir}/notify.log"
+  let search = e"PATH"?
+  env ({PATH: f"{dir}/bin:{search}", XINIT_SERVICE_DIR: f"{dir}/services", XINIT_FAKE_DIR: f"{dir}"}) {
+    let resources = [
+      declare.file(id: "conf", at: f"{conf}", text: "one\n")?,
+      declare.command(id: "gate", argv: ["sh", "-c", "test -e \"$0\"", f"{marker}"], always: true)?,
+      declare.xinit_service(id: "restart", name: "logger", running: true, restart_on: ["conf"])?,
+      declare.command(id: "notify", argv: ["sh", "-c", "echo run >> \"$0\"", f"{notified}"], run_on: ["conf"])?,
+    ]
+    let prepared = prepare([on("h", resources)])?
+    let first = engine.apply(prepared, settings(dir))
+    assert testing.status_of(first, "h", "conf") == "changed"
+    assert testing.status_of(first, "h", "gate") == "failed"
+    assert testing.status_of(first, "h", "restart") == "blocked"
+    assert testing.status_of(first, "h", "notify") == "blocked"
+    assert report.exit_status(first) == 3
+    assert lines_of(fp"{dir}/actions.log") == []
+    assert ! notified.exists()?
+    assert fp"{dir}/.lock-h.owed".exists()?
+
+    let planned = engine.survey(.Plan, prepared, settings(dir))
+    assert testing.status_of(planned, "h", "restart") == "drift"
+    assert testing.status_of(planned, "h", "notify") == "drift"
+    guard let restart_plan = testing.entry_of(planned, "h", "restart") else {
+      assert false, "no restart plan"
+      return
+    }
+
+    assert restart_plan.changes.len() == 1
+    assert restart_plan.changes[0].field == "notify"
+    assert restart_plan.changes[0].from == "owed"
+    assert restart_plan.changes[0].to == "restart"
+    guard let notify_plan = testing.entry_of(planned, "h", "notify") else {
+      assert false, "no notify plan"
+      return
+    }
+
+    assert notify_plan.act == "run"
+    assert notify_plan.changes.len() == 1
+    assert notify_plan.changes[0].field == "trigger"
+    assert notify_plan.changes[0].from == "owed"
+    assert notify_plan.changes[0].to == "changed"
+    let checked = engine.survey(.Check, prepared, settings(dir))
+    assert report.exit_status(checked) == 1
+    assert testing.status_of(checked, "h", "restart") == "drift"
+    assert testing.status_of(checked, "h", "notify") == "drift"
+
+    marker.write("fixed\n")
+    let second = engine.apply(prepared, settings(dir))
+    assert testing.status_of(second, "h", "conf") == "unchanged"
+    assert testing.status_of(second, "h", "gate") == "changed"
+    assert testing.status_of(second, "h", "restart") == "changed"
+    assert testing.status_of(second, "h", "notify") == "changed"
+    assert report.exit_status(second) == 0
+    assert lines_of(fp"{dir}/actions.log") == ["restart logger"]
+    assert lines_of(notified) == ["run"]
+    assert ! fp"{dir}/.lock-h.owed".exists()?
+
+    let third = engine.apply(prepared, settings(dir))
+    assert testing.status_of(third, "h", "conf") == "unchanged"
+    assert testing.status_of(third, "h", "gate") == "changed"
+    assert testing.status_of(third, "h", "restart") == "unchanged"
+    assert testing.status_of(third, "h", "notify") == "skipped"
+    assert report.exit_status(third) == 0
+    assert lines_of(fp"{dir}/actions.log") == ["restart logger"]
+    assert lines_of(notified) == ["run"]
+    assert ! fp"{dir}/.lock-h.owed".exists()?
+  }
 }
 
 test the_abort_policy_stops_every_host_after_a_failure { |ctx|

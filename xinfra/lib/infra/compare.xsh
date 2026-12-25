@@ -303,7 +303,7 @@ pure any_changed(triggers: List[Str], changed: List[Str]) -> Bool {
   triggers |> any { |id| id in changed }
 }
 
-pure compare_service(spec: model.ServiceSpec, state: fact.ServiceState, changed: List[Str]) -> Verdict {
+pure compare_service(spec: model.ServiceSpec, state: fact.ServiceState, changed: List[Str], owed: List[Str]) -> Verdict {
   match state {
     fact.ServiceUnseen(unreadable) => Uncertain(unreadable)
     fact.NoService => {
@@ -328,14 +328,18 @@ pure compare_service(spec: model.ServiceSpec, state: fact.ServiceState, changed:
 
       let restart = any_changed(spec.restart_on, changed)
       let reload = any_changed(spec.reload_on, changed)
+      let owed_restart = any_changed(spec.restart_on, owed)
+      let owed_reload = any_changed(spec.reload_on, owed)
       if spec.running == true and info.running != .Started {
         changes += [change("running", f"{info.running}", "started")]
       } else if spec.running == false and info.running != .Stopped {
         changes += [change("running", f"{info.running}", "stopped")]
-      } else if restart and spec.running != false {
-        changes += [change("notify", "running", "restart")]
-      } else if reload and spec.running != false and info.running == .Started {
-        changes += [change("notify", "running", "reload")]
+      } else if (restart or owed_restart) and spec.running != false {
+        let from = if restart { "running" } else { "owed" }
+        changes += [change("notify", from, "restart")]
+      } else if (reload or owed_reload) and spec.running != false and info.running == .Started {
+        let from = if reload { "running" } else { "owed" }
+        changes += [change("notify", from, "reload")]
       }
 
       if changes.is_empty() { Satisfied } else { drift(.Update, changes) }
@@ -347,12 +351,14 @@ pure guard_unreadable(code: Int) -> Bool {
   code >= 126
 }
 
-pure compare_command(spec: model.CommandSpec, state: fact.Fact, changed: List[Str]) -> Verdict {
+pure compare_command(spec: model.CommandSpec, state: fact.Fact, changed: List[Str], owed: List[Str]) -> Verdict {
   match spec.guard {
     model.Always => Unevaluated("runs on every apply")
     model.OnChange => {
       if any_changed(spec.triggers, changed) {
         drift(.Run, [change("trigger", "unchanged", "changed")])
+      } else if any_changed(spec.triggers, owed) {
+        drift(.Run, [change("trigger", "owed", "changed")])
       } else {
         Satisfied
       }
@@ -399,8 +405,9 @@ pure compare_command(spec: model.CommandSpec, state: fact.Fact, changed: List[St
 
 ## Compare one resource's spec with the fact observed for it. `changed` lists
 ## the identifiers of resources that have changed, or are planned to, before
-## this one; triggers read it. `material` is the declared content of a file.
-export pure verdict(spec: model.Spec, state: fact.Fact, material: Material?, changed: List[Str]) -> Verdict {
+## this one; `owed` lists the trigger identifiers recorded as owed on the host.
+## Triggers read both. `material` is the declared content of a file.
+export pure verdict(spec: model.Spec, state: fact.Fact, material: Material?, changed: List[Str], owed: List[Str] = []) -> Verdict {
   match spec {
     model.Directory(directory) => {
       if let .OnPath(path_state) = state {
@@ -445,10 +452,10 @@ export pure verdict(spec: model.Spec, state: fact.Fact, material: Material?, cha
         mismatch("user")
       }
     }
-    model.Exec(command) => compare_command(command, state, changed)
+    model.Exec(command) => compare_command(command, state, changed, owed)
     model.Service(service) => {
       if let .OnService(service_state) = state {
-        compare_service(service, service_state, changed)
+        compare_service(service, service_state, changed, owed)
       } else {
         mismatch("service")
       }

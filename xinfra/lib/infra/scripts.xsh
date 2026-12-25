@@ -397,6 +397,77 @@ fi
 printf 'state held\nholder %s\n' "$(cat "$1/owner" 2>/dev/null | tr '\n' ' ' | od -An -v -tx1 | tr -d ' \n')"
 """
 
+## Print the host's owed runs as hex-encoded pairs. Arguments: owed record path.
+export const read_owed = r"""
+LC_ALL=C
+export LC_ALL
+hex() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
+if [ ! -e "$1" ] && [ ! -L "$1" ]; then
+  printf 'state empty\n'
+  exit 0
+fi
+if [ ! -f "$1" ]; then
+  printf 'state error\ndetail %s\n' "$(hex 'the owed record is not a regular file')"
+  exit 0
+fi
+if [ ! -r "$1" ]; then
+  printf 'state denied\n'
+  exit 0
+fi
+if ! awk 'NF == 0 { next } NF != 2 { exit 1 }' "$1"; then
+  printf 'state malformed\n'
+  exit 0
+fi
+printf 'state found\n'
+while IFS=' ' read -r triggered trigger rest; do
+  [ -z "$triggered" ] && continue
+  printf 'owed %s %s\n' "$(hex "$triggered")" "$(hex "$trigger")"
+done < "$1"
+"""
+
+## Add owed runs to the host record, deduplicated. Arguments: owed record path,
+## then triggered and trigger pairs.
+export const record_owed = r"""
+set -e
+path=$1
+shift
+dir=${path%/*}
+if [ "$dir" = "$path" ]; then dir=.; fi
+umask 022
+t=$(mktemp "$dir/.xinfra-owed.XXXXXX") || exit 70
+trap 'rm -f -- "$t" || true' 0 1 2 15
+{
+  if [ -f "$path" ]; then cat -- "$path"; fi
+  while [ $# -ge 2 ]; do printf '%s %s\n' "$1" "$2"; shift 2; done
+} | awk 'NF == 0 { next } NF == 2 && !seen[$0]++' > "$t"
+chmod 0644 -- "$t"
+mv -f -- "$t" "$path"
+"""
+
+## Remove every owed record for a triggered resource. Arguments: owed record
+## path, triggered resource id.
+export const clear_owed = r"""
+set -e
+path=$1
+drop=$2
+if [ ! -f "$path" ]; then exit 0; fi
+if ! awk -v drop="$drop" 'NF == 2 && $1 == drop { found = 1 } END { exit !found }' "$path"; then
+  exit 0
+fi
+dir=${path%/*}
+if [ "$dir" = "$path" ]; then dir=.; fi
+umask 022
+t=$(mktemp "$dir/.xinfra-owed.XXXXXX") || exit 70
+trap 'rm -f -- "$t" || true' 0 1 2 15
+awk -v drop="$drop" 'NF == 2 && $1 != drop { print $0 }' "$path" > "$t"
+if [ -s "$t" ]; then
+  chmod 0644 -- "$t"
+  mv -f -- "$t" "$path"
+else
+  rm -f -- "$path"
+fi
+"""
+
 ## The closed set of operations a resource needs from a target. One source
 ## exists per operation and dialect; `source` selects it.
 export enum Operation: Str {
@@ -439,6 +510,9 @@ export enum Operation: Str {
   AcquireLock = "acquire-lock",
   ReleaseLock = "release-lock",
   InspectLock = "inspect-lock",
+  ReadOwed = "read-owed",
+  RecordOwed = "record-owed",
+  ClearOwed = "clear-owed",
 }
 
 ## Why a dialect could not provide an operation.
@@ -904,6 +978,142 @@ proc xinfra_main(xinfra_args: List[Str]) [fs, error] {
 xinfra_main(xinfra_args)
 """
 
+const xsh_read_owed = r"""
+proc xinfra_main(xinfra_args: List[Str]) [fs, error] {
+  let target = fp"{xinfra_args[0]}"
+  match fs.stat(target, follow_symlinks: false) {
+    Err(error) => {
+      let code = error.errno ?? 0
+      if code == 2 {
+        print "state empty"
+      } else if code == 13 {
+        print f"state denied\ndetail {xinfra_hex(bytes.from_text(error.message))}"
+      } else {
+        print f"state error\ndetail {xinfra_hex(bytes.from_text(error.message))}"
+      }
+    }
+    Ok(info) => {
+      if info.kind != "file" {
+        let message = "the owed record is not a regular file"
+        print f"state error\ndetail {xinfra_hex(bytes.from_text(message))}"
+        return
+      }
+      var raw = ""
+      match target.read_text() {
+        Ok(found) => { raw = found }
+        Err(error) => {
+          print f"state denied\ndetail {xinfra_hex(bytes.from_text(error.message))}"
+          return
+        }
+      }
+      var rows: List[Str] = []
+      var malformed = false
+      for line in raw.lines() {
+        if line.trim() == "" { continue }
+        let fields = line.words()
+        if fields.len() != 2 {
+          malformed = true
+        } else {
+          rows += [f"owed {xinfra_hex(bytes.from_text(fields[0]))} {xinfra_hex(bytes.from_text(fields[1]))}"]
+        }
+      }
+      if malformed {
+        print "state malformed"
+        return
+      }
+      print "state found"
+      for row in rows {
+        print $row
+      }
+    }
+  }
+}
+xinfra_main(xinfra_args)
+"""
+
+const xsh_record_owed = r"""
+proc xinfra_main(xinfra_args: List[Str]) [fs, error] {
+  let target = fp"{xinfra_args[0]}"
+  var rows: List[Str] = []
+  var existing = ""
+  match target.read_text() {
+    Ok(found) => { existing = found }
+    Err(error) => {
+      if (error.errno ?? 0) != 2 {
+        return Err(error)
+      }
+    }
+  }
+  for line in existing.lines() {
+    let fields = line.words()
+    if fields.len() == 2 {
+      let row = f"{fields[0]} {fields[1]}"
+      if row not in rows {
+        rows += [row]
+      }
+    }
+  }
+  var index = 1
+  while index + 1 < xinfra_args.len() {
+    let row = f"{xinfra_args[index]} {xinfra_args[index + 1]}"
+    if row not in rows {
+      rows += [row]
+    }
+    index += 2
+  }
+  if rows.is_empty() {
+    return
+  }
+  target.write_atomic(rows.join("\n") + "\n")
+}
+xinfra_main(xinfra_args)
+"""
+
+const xsh_clear_owed = r"""
+proc xinfra_main(xinfra_args: List[Str]) [fs, error] {
+  let target = fp"{xinfra_args[0]}"
+  let drop = xinfra_args[1]
+  var existing = ""
+  match target.read_text() {
+    Ok(found) => { existing = found }
+    Err(error) => {
+      if (error.errno ?? 0) == 2 {
+        return
+      }
+      return Err(error)
+    }
+  }
+  var kept: List[Str] = []
+  var removed = false
+  for line in existing.lines() {
+    let fields = line.words()
+    if fields.len() == 2 {
+      if fields[0] == drop {
+        removed = true
+      } else {
+        kept += [f"{fields[0]} {fields[1]}"]
+      }
+    }
+  }
+  if ! removed {
+    return
+  }
+  if kept.is_empty() {
+    match target.unlink() {
+      Ok(_) => {}
+      Err(error) => {
+        if (error.errno ?? 0) != 2 {
+          return Err(error)
+        }
+      }
+    }
+    return
+  }
+  target.write_atomic(kept.join("\n") + "\n")
+}
+xinfra_main(xinfra_args)
+"""
+
 pure posix_source(operation: Operation) -> Str {
   match operation {
     PathState => path_state
@@ -945,6 +1155,9 @@ pure posix_source(operation: Operation) -> Str {
     AcquireLock => acquire_lock
     ReleaseLock => release_lock
     InspectLock => inspect_lock
+    ReadOwed => read_owed
+    RecordOwed => record_owed
+    ClearOwed => clear_owed
   }
 }
 
@@ -973,6 +1186,9 @@ pure xsh_source(operation: Operation) -> Result[Str, ScriptError] {
     AcquireLock => xsh_acquire_lock
     ReleaseLock => xsh_release_lock
     InspectLock => xsh_inspect_lock
+    ReadOwed => xsh_read_owed
+    RecordOwed => xsh_record_owed
+    ClearOwed => xsh_clear_owed
     else => {
       return Err(ScriptError.Missing(dialect: .Xsh, operation:, message: f"the xsh dialect has no script for {operation}"))
     }
@@ -1017,6 +1233,9 @@ export pure supports(dialect: model.Dialect, operation: Operation) -> Bool {
       AcquireLock => true
       ReleaseLock => true
       InspectLock => true
+      ReadOwed => true
+      RecordOwed => true
+      ClearOwed => true
       else => false
     }
   }

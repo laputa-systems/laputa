@@ -81,3 +81,10 @@ export enum Fact {
   Nothing,
 }
 
+## One run owed on a host: the triggered resource and the trigger whose change
+## owes it.
+export type OwedRecord = {triggered: Str, trigger: Str}
+
+## The host's record of owed runs.
+export enum OwedState { OwedFound(List[OwedRecord]), OwedUnseen(Unreadable) }
+
