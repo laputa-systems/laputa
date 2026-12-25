@@ -607,3 +607,121 @@ test test_a_snapshot_tool_in_its_own_group_is_still_the_attempts_writer [fs, pro
   assert ! writer_group_live(record.pid)?
   assert writer_foreign_groups(record.pid)? == 0
 }
+
+const READY_JOB = """##! Test job that records each start and waits for the release file.
+proc main(...argv: List[Str]) [fs, process, time, error] {
+  let root = fp"{argv[0]}"
+  let pid = process.current_pid()?
+  let log = fp"{root}/starts.log"
+  let before = if log.exists()? { log.read_text()? } else { "" }
+  log.write(before + f"{pid}\\n")?
+  while ! fp"{root}/go".exists()? {
+    time.sleep(25ms)
+  }
+}
+"""
+
+type ProbeStatus = {state: Str, outcome: Str}
+
+proc started_pids(log: Path) -> Result[List[Str], Error] {
+  guard log.exists()? else {
+    return Ok([])
+  }
+  Ok(log.read_lines()? |> where .trim() != "" |> collect)
+}
+
+proc wait_started(log: Path, count: Int, limit_ms: Int) -> Result[Bool, Error] {
+  var waited = 0
+  while waited < limit_ms {
+    if started_pids(log)?.len() >= count {
+      return Ok(true)
+    }
+    time.sleep(50ms)
+    waited += 50
+  }
+  Ok(false)
+}
+
+proc probe_status(path: Path, name: Str) -> Result[ProbeStatus, Error] {
+  guard path.exists()? else {
+    return Ok(ProbeStatus(state: "", outcome: ""))
+  }
+  let value = json.read(path)?
+  let jobs = json.get(value, ["jobs"], []).require(List[Any]) ?? []
+  for job in jobs {
+    if (json.get(job, ["name"], "").require(Str) ?? "") == name {
+      return Ok(ProbeStatus(
+        state: json.get(job, ["state"], "").require(Str) ?? "",
+        outcome: json.get(job, ["last", "outcome"], "").require(Str) ?? "",
+      ))
+    }
+  }
+  Ok(ProbeStatus(state: "", outcome: ""))
+}
+
+test test_run_now_during_a_run_queues_and_keeps_running_status [fs, process, time, io, env, error] { |ctx|
+  test.timeout(ctx, 60s)
+  let root = test.temp_dir(ctx, name: "run-now-overlap")?
+  let jobs_dir = fp"{root}/jobs"
+  let state_dir = fp"{root}/state"
+  let run_dir = fp"{root}/run"
+  jobs_dir.mkdir()
+  let host = e"XSH_HOST" ?? "xsh"
+  let modules = e"XSH_MODULE_PATH" ?? "."
+  let repo = modules.split(":")[0]
+  let script = path.absolute(fp"{repo}/system/timers.xsh")?
+  let job_script = fp"{root}/job.xsh"
+  job_script.write(READY_JOB)?
+  let definition = {
+    format: "laputa-timer-job-1",
+    name: "probe",
+    schedule: {kind: "interval", every_ms: 600000},
+    command: [host, f"{job_script}", f"{root}"],
+    timeout_ms: 0,
+    overlap: "skip",
+    missed: "coalesce",
+    retries: {max: 0, delay_ms: 0},
+  }
+  fp"{jobs_dir}/probe.json".write(json.encode(definition)? + "\n")?
+  let scheduler = spawn process.command_argv(
+    host,
+    [host, f"{script}", "run", "--jobs", f"{jobs_dir}", "--state", f"{state_dir}", "--run-dir", f"{run_dir}"],
+    cwd: root,
+    stdin: p"/dev/null",
+    new_session: true,
+  )?
+  defer {
+    let _ = fp"{root}/go".write("")
+    let _ = process.kill(scheduler.pid, signal: "KILL")
+    let _ = process.wait_timeout([scheduler], 5s)
+  }
+  let starts = fp"{root}/starts.log"
+  let status_path = fp"{run_dir}/status.json"
+  let trigger = fp"{state_dir}/trigger/probe"
+  let args = ["run-now", "probe", "--jobs", f"{jobs_dir}", "--state", f"{state_dir}", "--run-dir", f"{run_dir}"]
+  let _ = run.text $host $script @args
+  assert wait_started(starts, 1, 10000)?, "the first run-now attempt did not start"
+  assert started_pids(starts)?.len() == 1, "expected one attempt before the overlap request"
+
+  let _ = run.text $host $script @args
+  time.sleep(800ms)
+  let during = started_pids(starts)?
+  assert during.len() == 1, f"run-now during a run started {during.len()} attempts"
+  assert trigger.exists()?, "the queued run-now request was consumed during the run"
+  let running = probe_status(status_path, "probe")?
+  assert running.state == "running", f"status state while running is {running.state}"
+  assert running.outcome == "running", f"durable outcome while running is {running.outcome}"
+
+  fp"{root}/go".write("")?
+  assert wait_started(starts, 2, 10000)?, "the queued run-now request did not start after the run"
+  var idle = probe_status(status_path, "probe")?
+  var waited = 0
+  while idle.state != "idle" and waited < 10000 {
+    time.sleep(50ms)
+    waited += 50
+    idle = probe_status(status_path, "probe")?
+  }
+  assert idle.state == "idle", f"status did not return to idle: {idle.state}"
+  assert idle.outcome == "ok", f"second run outcome is {idle.outcome}"
+  assert ! trigger.exists()?, "the queued run-now marker was not removed"
+}
