@@ -75,7 +75,10 @@ export type BackupReceipt = {
 ## The outcome of one full read of every retained pack. A successful scrub covers exactly the listed snapshots.
 export type BackupScrub = {format: Str, created_wall_ms: Int, ok: Bool, snapshot_ids: List[Str], failure: Str}
 
-type BackupOptions = {action: Str, config: Str, help: Bool}
+## What one invocation does to the repository.
+export enum BackupAction { Run, Scrub, Init }
+
+type BackupOptions = {action: BackupAction, config: Str, help: Bool}
 
 ## Whether a value is a repository snapshot id.
 export pure backup_snapshot_id_ok(value: Str) -> Bool {
@@ -415,8 +418,17 @@ export pure backup_receipt_bind(receipt: BackupReceipt, available: List[Str]) ->
   Ok()
 }
 
+pure backup_action_named(word: Str) -> Result[BackupAction, Str] {
+  match word {
+    "run" => Ok(.Run)
+    "scrub" => Ok(.Scrub)
+    "init" => Ok(.Init)
+    else => Err(f"unexpected argument {word}")
+  }
+}
+
 pure backup_options(argv: List[Str]) -> Result[BackupOptions, Str] {
-  var options = BackupOptions(action: "run", config: BACKUP_CONFIG_PATH.display(), help: false)
+  var options = BackupOptions(action: .Run, config: BACKUP_CONFIG_PATH.display(), help: false)
   var saw_action = false
   var index = 0
   while index < argv.len() {
@@ -439,10 +451,8 @@ pure backup_options(argv: List[Str]) -> Result[BackupOptions, Str] {
       continue
     }
     return Err(f"unknown option {word}") when word.starts_with("-")
-    guard ! saw_action and word in ["run", "scrub", "init"] else {
-      return Err(f"unexpected argument {word}")
-    }
-    options.action = word
+    return Err(f"unexpected argument {word}") when saw_action
+    options.action = backup_action_named(word)?
     saw_action = true
   }
   Ok(options)
@@ -718,20 +728,19 @@ proc backup_lock_repository(config: BackupConfig, wait_limit: Duration) [fs, tim
   }
 }
 
-## Run ACTION ("run", "scrub" or "init") while holding the repository, after waiting at most WAIT_LIMIT for it.
-export proc backup_action(config: BackupConfig, action: Str, wait_limit: Duration) [fs, process, time, io, env, error] -> Result[Unit, Error] {
-  if action == "init" { fp"{config.repository}".mkdir() }
+## Do ACTION while holding the repository, after waiting at most WAIT_LIMIT for it.
+export proc backup_action(config: BackupConfig, action: BackupAction, wait_limit: Duration) [fs, process, time, io, env, error] -> Result[Unit, Error] {
+  if action == .Init { fp"{config.repository}".mkdir() }
   let locked = backup_lock_repository(config, wait_limit)
   if let Err(problem) = locked {
-    return backup_fail_scrub(config, [], problem) when action == "scrub"
+    return backup_fail_scrub(config, [], problem) when action == .Scrub
     return Err(problem)
   }
   let _held = locked?
   match action {
-    "run" => backup_run(config),
-    "scrub" => backup_scrub(config),
-    "init" => backup_init(config),
-    else => Err(error.failure(f"unknown backup action {action}")),
+    Run => backup_run(config)
+    Scrub => backup_scrub(config)
+    Init => backup_init(config)
   }
 }
 

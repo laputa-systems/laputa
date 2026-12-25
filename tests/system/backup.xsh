@@ -348,19 +348,20 @@ test test_a_held_repository_keeps_every_action_out [fs, process, time, io, env, 
   })?)?
 
   let held = fs.lock(repository)?
-  for action in ["run", "init", "scrub"] {
+  let actions: List[backup.BackupAction] = [.Run, .Init, .Scrub]
+  for action in actions {
     let earlier = fixture.receipt.read_text()?
     match backup.backup_action(config, action, 1ms) {
       Err(backup.BackupLockError.Busy {..}) => {}
-      Err(problem) => fail f"{action} failed for another reason: {problem.message}"
-      Ok(_) => fail f"{action} used a held repository"
+      Err(problem) => fail f"a held repository failed an action for another reason: {problem.message}"
+      Ok(_) => fail "an action used a held repository"
     }
-    assert (fixture.receipt.read_text()? == earlier) == (action != "scrub")
+    assert (fixture.receipt.read_text()? == earlier) == (action != .Scrub)
   }
   assert ! used.exists()?
   let receipt = backup.backup_scrub_from_json(json.read(fixture.receipt)?)?
   assert receipt.failure == f"backup repository is busy: {repository}"
 
   fs.unlock(held)
-  assert ! (backup.backup_action(config, "scrub", 1ms) is Err(backup.BackupLockError.Busy {..}))
+  assert ! (backup.backup_action(config, .Scrub, 1ms) is Err(backup.BackupLockError.Busy {..}))
 }

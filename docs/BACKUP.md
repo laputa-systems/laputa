@@ -198,14 +198,17 @@ repairs, so a corrupt pack stays in place for inspection.
 
 ## One operation at a time
 
-`run`, `scrub` and `init` each lock the repository directory before they do
-anything else and hold it until they end, so a backup retry, a missed run or a
+`run`, `scrub` and `init` each lock the repository directory before they use
+the repository and hold it until they end (`init` first creates the directory), so a backup retry, a missed run or a
 manual run cannot overlap a scrub. The lock covers one host. An operation that
 finds the repository held logs `event=repository-wait` and waits up to 30
 minutes, half of the shipped jobs' timeout. After that it exits nonzero with
 `backup repository is busy`, and the job's own retries apply. A waiting backup
 has not quiesced any service. A scrub that gives up logs
-`event=scrub-finish outcome=busy` and records the same text in its receipt.
+`event=scrub-finish outcome=busy` and, without the lock, replaces the scrub
+receipt with a failed one that holds the same text. This can only withdraw a
+success. A scrub that is killed while it waits has read nothing and leaves the
+receipt as it was.
 
 The kernel releases the lock when the holder ends, however it ends. Cancelling
 the runner or its timer job also ends its rustic. If only the runner is killed
