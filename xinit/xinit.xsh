@@ -74,6 +74,8 @@ type SpawnResult = {status: SavedStatus, notify_fd: Int}
 
 type ChildExit = {pid: Int, status: Status}
 
+type KilledUnit = {children: List[ChildExit], failed: Bool}
+
 type ServiceUnit = {
   service: Service,
   desired: Str,
@@ -1000,6 +1002,39 @@ proc all_services() -> Result[List[Service]] {
     |> sort-by .name]
 }
 
+proc scan_services() -> Result[List[Service]] {
+  let dir = service_dir()?
+
+  return [] unless dir.exists()
+
+  let services: List[Service] = collect {
+    for entry in fs.children(dir)? |> where .kind == "file" and .name.ends_with(".xsh") |> sort-by .name {
+      let name = entry.name.byte_slice(0, entry.name.byte_len() - 4)
+
+      match load_service(name) {
+        Ok(service) => { yield service }
+        Err(problem) => {
+          if let Ok(service) = unloaded_service(entry.path, name) {
+            yield service
+          } else {
+            report_unit_failure(name, "load", problem)
+          }
+        }
+      }
+    }
+  }
+
+  services
+}
+
+proc unloaded_service(path_value: Path, name: Str) -> Result[Service] {
+  let service = service_from_record(
+    path_value,
+    {name, command: process.command_argv(name, [name]), restart: {mode: "never"}, logging: "off"},
+  )?
+  {...service, kind: "unloaded"}
+}
+
 pure service_names(services: List[Service]) -> List[Str] {
   [service.name for service in services]
 }
@@ -1129,13 +1164,16 @@ proc plan_service_start(name: Str) -> Result[List[Str]] {
 }
 
 proc plan_target_start(target: Str) -> Result[List[Str]] {
-  let services = all_services()?
+  plan_target(all_services()?, target)?
+}
+
+proc plan_target(services: List[Service], target: Str) -> Result[List[Str]] {
   check_service_graph(services)
   var out = []
   var done = []
 
   for service in services {
-    if target in service.targets {
+    if target in service.targets or service.kind == "unloaded" {
       let planned = visit_plan(services, service.name, [], done, out)?
       done = planned.done
       out = planned.out
@@ -1867,7 +1905,7 @@ pure reverse_units(units: List[ServiceUnit]) -> List[ServiceUnit] {
 
 pure all_units_stopped(units: List[ServiceUnit]) -> Bool {
   for unit in units {
-    guard unit.state == "stopped" else {
+    guard unit.state == "stopped" or (unit.state == "failed" and unit.desired == "down") else {
       return false
     }
   }
@@ -1877,7 +1915,7 @@ pure all_units_stopped(units: List[ServiceUnit]) -> Bool {
 
 proc advance_readiness(unit: ServiceUnit, now: Int) -> Result[ServiceUnit] {
   let notified = unit.notify_fd > 0 and unix.notify_ready(unit.notify_fd)?
-  let answered = unit.service.readiness != "notify" and unit.notify_fd <= 0 and hook_ready(unit.service)?
+  let answered = unit.service.readiness != "notify" and unit.notify_fd <= 0 and (hook_ready(unit.service) ?? false)
   let ready = notified or answered
   let timed_out = now - unit.started_at >= unit.service.ready_timeout_ms
 
@@ -1943,8 +1981,12 @@ pure unit_blocked(units: List[ServiceUnit], unit: ServiceUnit) -> Bool {
   unit.desired == "up" and unit.state == "pending" and ! gate_satisfied(units, unit.service)
 }
 
-proc mark_unit_failed(unit: ServiceUnit, restarts: Int, problem: Error) -> Result[ServiceUnit] {
-  eprint --flush f"xinit-start-failed: service={unit.service.name} {problem.message}"
+proc report_unit_failure(name: Str, step: Str, problem: Error) {
+  eprint --flush f"xinit-{step}-failed: service={name} {problem.message}"
+}
+
+proc mark_unit_failed(unit: ServiceUnit, restarts: Int, step: Str, problem: Error) -> Result[ServiceUnit] {
+  report_unit_failure(unit.service.name, step, problem)
   let failed: ServiceUnit = {
     ...unit,
     state: "failed",
@@ -1975,11 +2017,18 @@ proc reconcile_one(unit: ServiceUnit, units: List[ServiceUnit], now: Int) -> Res
 
   return unit unless spawn_due(unit.pid, now, unit.next_ms)
 
+  if unit.service.kind == "unloaded" {
+    return match load_service(unit.service.name) {
+      Ok(service) => {...unit_init(service), restarts: unit.restarts}
+      Err(problem) => mark_unit_failed(unit, unit.restarts, "load", problem)?
+    }
+  }
+
   let restarts = if unit.state == "pending" { unit.restarts } else { unit.restarts + 1 }
   let spawned = match spawn_service(unit.service, restarts, true) {
     Ok(result) => result
     Err(XinitError.Cleanup {message}) => { return Err(XinitError.Cleanup(message:)) }
-    Err(problem) => { return mark_unit_failed(unit, restarts, problem)? }
+    Err(problem) => { return mark_unit_failed(unit, restarts, "start", problem)? }
   }
   let state = if spawned.notify_fd > 0 or spawned.status.state == "starting" { "starting" } else { "running" }
 
@@ -2036,7 +2085,11 @@ proc mark_unit_dead(unit: ServiceUnit, child_status: Status, now: Int) -> Result
     unix.notify_close(unit.notify_fd)
   }
 
-  run_finish(unit)
+  let delay = restart_delay(unit.service, current_delay: unit.current_delay, started_at: unit.started_at, now:)
+
+  if let Err(problem) = run_finish(unit) {
+    return mark_unit_failed({...unit, current_delay: delay}, unit.restarts, "finish", problem)?
+  }
 
   if ! restart_wanted(unit.service.restart_mode, child_status.exited_with(0)) {
     let stopped: ServiceUnit = ServiceUnit(
@@ -2056,8 +2109,6 @@ proc mark_unit_dead(unit: ServiceUnit, child_status: Status, now: Int) -> Result
     write_status(unit_saved_status(stopped))
     return stopped
   }
-
-  let delay = restart_delay(unit.service, current_delay: unit.current_delay, started_at: unit.started_at, now:)
 
   let dead: ServiceUnit = ServiceUnit(
     service: unit.service,
@@ -2123,16 +2174,23 @@ proc reconcile_child_exits(units: List[ServiceUnit], children: List[ChildExit], 
   out
 }
 
-proc kill_unit(unit: ServiceUnit) -> Result[List[ChildExit]] {
-  return [] when unit.pid <= 0 and unit.state not in ["running", "starting"]
+proc kill_unit(unit: ServiceUnit) -> Result[KilledUnit] {
+  return {children: [], failed: false} when unit.pid <= 0 and unit.state not in ["running", "starting"]
 
   var children: List[ChildExit] = []
+  var failed = false
 
   if unit.notify_fd > 0 {
     unix.notify_close(unit.notify_fd)
   }
 
-  if run_stop_proc(unit.service) {} else if unit.pid > 0 {
+  let stopped_by_hook = run_stop_proc(unit.service) ?? { |problem|
+    report_unit_failure(unit.service.name, "stop", problem)
+    failed = true
+    false
+  }
+
+  if ! stopped_by_hook and unit.pid > 0 {
     let cleanup = unix.shutdown_process_groups(
       [unit.pid], time.millis(unit.service.stop_timeout_ms), kill_timeout: 100ms,
     )?
@@ -2144,15 +2202,19 @@ proc kill_unit(unit: ServiceUnit) -> Result[List[ChildExit]] {
     children = cleanup.reaped
   }
 
-  run_finish(unit)
-  children
+  if let Err(problem) = run_finish(unit) {
+    report_unit_failure(unit.service.name, "finish", problem)
+    failed = true
+  }
+
+  {children, failed}
 }
 
-proc mark_unit_stopped(unit: ServiceUnit) -> Result[ServiceUnit] {
+proc mark_unit_stopped(unit: ServiceUnit, failed: Bool) -> Result[ServiceUnit] {
   let stopped: ServiceUnit = ServiceUnit(
     service: unit.service,
     desired: "down",
-    state: "stopped",
+    state: if failed { "failed" } else { "stopped" },
     pid: 0,
     restarts: unit.restarts,
     ready: false,
@@ -2171,8 +2233,9 @@ proc shutdown_all(units: List[ServiceUnit]) -> Result[List[ServiceUnit]] {
   var children: List[ChildExit] = []
   let reversed: List[ServiceUnit] = collect {
     for unit in reverse_units(units) {
-      children += kill_unit(unit)?
-      yield mark_unit_stopped(unit)?
+      let killed = kill_unit(unit)?
+      children += killed.children
+      yield mark_unit_stopped(unit, killed.failed)?
     }
   }
   reconcile_child_exits(reverse_units(reversed), children, elapsed_now_ms()?)?
@@ -2185,14 +2248,14 @@ proc write_scanner_marker() {
   scanner_marker_path()?.write_atomic(json.encode({pid: pid, start_time_ms: pid_start_time(pid)?})?)
 }
 
-proc apply_one(unit: ServiceUnit, name: Str, desired: Str) -> Result[ServiceUnit] {
+proc apply_one(unit: ServiceUnit, name: Str, desired: Str, stop_failed: Bool) -> Result[ServiceUnit] {
   guard unit.service.name == name else {
     return unit
   }
 
   if desired == "down" {
     if unit.pid > 0 or unit.state == "running" or unit.state == "starting" {
-      return mark_unit_stopped(unit)?
+      return mark_unit_stopped(unit, stop_failed)?
     }
 
     let stopped: ServiceUnit = ServiceUnit(
@@ -2215,7 +2278,9 @@ proc apply_one(unit: ServiceUnit, name: Str, desired: Str) -> Result[ServiceUnit
 
   if desired == "reload" {
     if unit.state == "running" or unit.state == "starting" {
-      reload_unit(unit.service, unit.pid)
+      if let Err(problem) = reload_unit(unit.service, unit.pid) {
+        report_unit_failure(unit.service.name, "reload", problem)
+      }
     }
 
     return unit
@@ -2261,15 +2326,16 @@ proc apply_one(unit: ServiceUnit, name: Str, desired: Str) -> Result[ServiceUnit
 }
 
 proc apply_request(units: List[ServiceUnit], name: Str, desired: Str) -> Result[List[ServiceUnit]] {
-  let children: List[ChildExit] = collect {
-    for unit in units {
-      if unit.service.name == name and desired in ["down", "restart"] {
-        yield @kill_unit(unit)?
-      }
+  var killed = KilledUnit(children: [], failed: false)
+
+  for unit in units {
+    if unit.service.name == name and desired in ["down", "restart"] {
+      killed = kill_unit(unit)?
     }
   }
-  let updated = [apply_one(unit, name, desired)? for unit in units]
-  reconcile_child_exits(updated, children, elapsed_now_ms()?)?
+
+  let updated = [apply_one(unit, name, desired, killed.failed)? for unit in units]
+  reconcile_child_exits(updated, killed.children, elapsed_now_ms()?)?
 }
 
 pure control_verb_word(word: Str) -> Result[Str] {
@@ -2507,9 +2573,9 @@ proc enforce_log_caps(units: List[ServiceUnit]) {
   }
 }
 
-proc scan_units(names: List[Str]) {
+proc scan_units(services: List[Service]) {
   unix.pid1_setup(["HUP", "TERM", "INT"], subreaper: true, allow_non_pid1: true)
-  var units = [unit_init(load_service(name)?) for name in names]
+  var units = [unit_init(service) for service in services]
   var remaining = if test_mode() { env_int("XINIT_TEST_MAX_EVENTS", -1)? } else { -1 }
   var shutting_down = false
   prepare_control_inbox()
@@ -2560,12 +2626,25 @@ proc scan_units(names: List[Str]) {
 }
 
 proc supervise_service(name: Str) {
-  scan_units([name])
+  scan_units([load_service(name)?])
 }
 
 proc scan_command(target: Str) {
-  let names = match load_service(target) { Ok(_) => plan_service_start(target)?, Err(_) => plan_target_start(target)? }
-  scan_units(names)
+  var services = scan_services()?
+
+  if ! contains_name(services, target) {
+    if let Ok(service) = load_service(target) {
+      services += [service]
+    }
+  }
+
+  let names = if contains_name(services, target) {
+    check_service_graph(services)
+    visit_plan(services, target, [], [], [])?.out
+  } else {
+    plan_target(services, target)?
+  }
+  scan_units([find_loaded_service(services, name)? for name in names])
 }
 
 proc boot_target(target: Str) {

@@ -2952,6 +2952,146 @@ assert unit.state == "running" and unit.ready and unit.restarts == 2
   assert result.success, result.stderr
 }
 
+const containment_driver = """
+let runner = Path(args[0])
+let xinit = args[1]
+let root = Path(args[2])
+let run_dir = fp"{root}/run"
+let services = fp"{root}/services"
+let log = fp"{root}/scanner.log"
+let settings = {
+  XINIT_SERVICE_DIR: services.display(), XINIT_RUN_DIR: run_dir.display(),
+  XINIT_LOG_ROOT: fp"{root}/logs".display(), XINIT_TEST_ALLOW_NON_PID1: "1",
+}
+
+type Saved = {state: Str, desired: Str, pid: Int, ready: Bool}
+
+proc unit(name: Str) -> Result[Saved] {
+  json.read(fp"{run_dir}/{name}.json")?.require(Saved)?
+}
+
+proc in_state(name: Str, state: Str, previous: Int) -> Bool {
+  if let Ok(found) = unit(name) { found.state == state and found.pid != previous } else { false }
+}
+
+proc await_state(name: Str, state: Str, previous = -1) -> Result[Saved] {
+  match try { wait until in_state(name, state, previous) within 10s every 10ms } {
+    Ok(_) => unit(name)?
+    Err(_) => fail f"{name} never became {state}: {log.read_text()?}"
+  }
+}
+
+proc await_log(text: Str) {
+  if try { wait until text in log.read_text()? within 10s every 10ms } is Err(_) {
+    fail f"no '{text}' in: {log.read_text()?}"
+  }
+}
+
+proc request(verb: Str, name: Str) {
+  let status = process.run(process.command_argv(runner, ["xsh", xinit, "--", verb, name], env: settings, stdout: p"/dev/null"))?
+  assert status.ok, f"xinit {verb} {name} failed"
+}
+
+unix.pid1_setup([], subreaper: true, allow_non_pid1: true)
+let scanner = unix.spawn_process_group_log(process.command_argv(runner, ["xsh", xinit, "--", "scan", "boot"], env: settings), log)?
+var groups = [scanner.pid]
+defer { let _ = unix.shutdown_process_groups(groups, 0ms, 1s) }
+let healthy = await_state("healthy", "running")?
+assert healthy.pid > 0
+groups += [healthy.pid]
+STEPS
+assert unit("healthy")? == healthy, "the healthy unit was disturbed"
+assert process.kill(healthy.pid, signal: "0") is Ok(_)
+let stopped = unix.shutdown_process_groups([scanner.pid], 5s, 100ms)?
+assert stopped.remaining.is_empty()
+let exits = [child.status.exited_with(0) for child in stopped.reaped if child.pid == scanner.pid]
+assert exits == [true], f"the scanner did not finish cleanly: {log.read_text()?}"
+for group in groups {
+  assert process.kill_group(group, "0") is Err(_), f"process group {group} survived the scanner"
+}
+"""
+
+proc check_containment(ctx: TestContext, name: Str, broken: Str, steps: Str) {
+  test.timeout(ctx, 60s)
+  let root = test.temp_dir(ctx, name:)?
+  fp"{root}/services".mkdir()
+  write_named_service(fp"{root}/services/healthy.xsh", "healthy", "process.command_argv(\"sleep\", [\"sleep\", \"600\"])", ["boot"], "")
+  fp"{root}/services/broken.xsh".write(broken)
+  let result = test.run_xsh(
+    ctx,
+    containment_driver.replace("STEPS", with: steps),
+    [],
+    [ctx.xsh_bin.display(), path.absolute(xinit_script())?.display(), root.display()],
+    {},
+    name: f"{name}.xsh",
+  )?
+  assert result.success, result.stderr
+}
+
+pure unit_with_failing_hook(hook: Str, effects: Str) -> Str {
+  f"""##! A healthy command with one failing hook.
+
+## The service declaration.
+export let service = {{
+  name: "broken",
+  command: process.command_argv("sleep", ["sleep", "600"]),
+  targets: ["boot"],
+  restart: {{mode: "always", delay_ms: 600000, max_delay_ms: 600000}},
+}}
+
+## The hook under test.
+export proc {hook}() [{effects}] -> Result[Unit, Error] {{
+  Err(error.failure("hook refused"))
+}}
+"""
+}
+
+test test_a_module_that_does_not_load_fails_alone_and_starts_once_it_is_repaired [fs, process, error] { |ctx|
+  check_containment(ctx, "contain-load", "##! A module that names an unknown binding.\n\n## The service declaration.\nexport let service = {name: missing_name}\n", """
+let failed = await_state("broken", "failed")?
+assert failed.desired == "up" and failed.pid == 0
+await_log("xinit-load-failed: service=broken ")
+fp"{services}/broken.xsh".write(fp"{services}/healthy.xsh".read_text()?.replace("healthy", with: "broken"))
+request("start", "broken")
+groups += [await_state("broken", "running")?.pid]
+""")
+}
+
+test test_a_failing_finish_hook_fails_its_unit_alone [fs, process, error] { |ctx|
+  check_containment(ctx, "contain-finish", unit_with_failing_hook("finish", "fs, process, env, error"), """
+let crashed = await_state("broken", "running")?.pid
+process.kill(crashed, signal: "KILL")
+let failed = await_state("broken", "failed")?
+assert failed.desired == "up" and failed.pid == 0
+await_log("xinit-finish-failed: service=broken hook refused")
+""")
+}
+
+test test_a_failing_stop_hook_fails_its_unit_alone_and_leaves_no_process [fs, process, error] { |ctx|
+  check_containment(ctx, "contain-stop", unit_with_failing_hook("stop", "fs, process, env, time, error"), """
+let first = await_state("broken", "running")?.pid
+request("stop", "broken")
+let failed = await_state("broken", "failed")?
+assert failed.desired == "down" and failed.pid == 0
+assert process.kill_group(first, "0") is Err(_), "the failed stop left its process group"
+await_log("xinit-stop-failed: service=broken hook refused")
+request("start", "broken")
+let second = await_state("broken", "running")?.pid
+request("restart", "broken")
+groups += [second, await_state("broken", "running", second)?.pid]
+""")
+}
+
+test test_a_failing_reload_hook_leaves_its_unit_running [fs, process, error] { |ctx|
+  check_containment(ctx, "contain-reload", unit_with_failing_hook("reload", "fs, process, env, error"), """
+let before = await_state("broken", "running")?
+groups += [before.pid]
+request("reload", "broken")
+await_log("xinit-reload-failed: service=broken hook refused")
+assert unit("broken")? == before
+""")
+}
+
 test test_pid1_survives_a_failed_spawn_and_finishes_a_failed_shutdown [fs, process, error] { |ctx|
   let root = test.temp_dir(ctx, name: "pid1-failures")?
   let inittab = fp"{root}/inittab"

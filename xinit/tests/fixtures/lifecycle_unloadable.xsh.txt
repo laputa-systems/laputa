@@ -1,0 +1,6 @@
+##! Lifecycle service fixture that does not load: it names an unknown binding.
+## The service record.
+export let service = {
+  name: "r1-unloadable",
+  command: missing_command,
+}

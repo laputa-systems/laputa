@@ -245,6 +245,20 @@ units that `need` this one stay `pending`. The start is retried with the delays
 below when `restart.mode` is `on_failure` or `always`. Otherwise the unit stays
 `failed` until `xinit start` or `xinit restart`.
 
+A broken module or hook is contained to its own unit in the same way. The scanner prints
+`xinit-STEP-failed: service=NAME MESSAGE` and keeps every other unit running:
+
+| `STEP` | What failed | The unit afterwards |
+|---|---|---|
+| `load` | The module does not load, or its declaration is invalid | `failed`. Its targets are unknown, so every `scan TARGET` reports it. `xinit start` loads it again. |
+| `finish` | `finish()` after an exit | `failed`, and retried like a failed start; after `xinit restart` it starts again. |
+| `stop` | `stop()` | The process group is stopped as if there were no hook. `failed` after `xinit stop`; `xinit restart` starts it again. |
+| `reload` | `reload()` | Still `running` with the same process. |
+
+A `ready()` that fails counts as not ready yet. Hooks run inside the scanner: one that hangs
+stops the scanner, and one that calls `exit` or fails with a runtime error such as an index out
+of range ends it. An owned process that survives cleanup still ends the scanner.
+
 After a crash the scanner waits `delay_ms`, doubles the delay on each further
 crash up to `max_delay_ms` (`0` is uncapped), and resets it to `delay_ms` after a
 run of at least `stable_after_ms`. `delay_ms: 0` restarts immediately. A unit
