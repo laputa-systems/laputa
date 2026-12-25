@@ -365,12 +365,12 @@ and its remaining limits.
 - **Fix with:** make-it-fast
 - **Effort:** M
 
-### LAP-144 · P3 · The DHCP VM pause and wall scenarios fail before the guest starts
+### LAP-144 · P3 · The DHCP VM pause and wall scenarios have not run since their guest was repaired
 
 - **Area:** xinit tests
-- **Where:** xinit/tests/fixtures/dhcp_vm_host.xsh (`SCENARIO=pause|wall`); the clock guest's import of `tests.support.dhcp_scenario`
-- **Problem:** The clock guest imports `tests.support.dhcp_scenario`, which needs the `test` module that exists only under `xsht`. The staged initramfs runs plain `xsh`, so `pause` and `wall` fail on master with the pinned core and with the core at the revision `docs/QEMU.md` cites. Only `nic` runs. laputa #86 moved the host side to `vm.xsh`, and its QMP `stop` and `cont` calls are proven by `set_link`, not on a real guest.
-- **Recommendation:** Move what the clock guest needs out of the `test`-dependent support module (or stage the module it needs), then run `pause` and `wall` inside an admitted bench leaf.
+- **Where:** xinit/tests/fixtures/dhcp_vm_host.xsh (`SCENARIO=pause|wall`)
+- **Problem:** The clock guest used to import a module that only `xsht` can load, so both scenarios stopped before they began. It now loads under plain `xsh`, which a test checks, but neither scenario has run on a real guest since. `docs/QEMU.md` reports both as requalified at XSH `b6b5e5a1d`, although the guest already imported that module there, so its record needs the same run. laputa #86 moved the host side to `vm.xsh`, and its QMP `stop` and `cont` calls are proven by `set_link` only.
+- **Recommendation:** Run `pause` and `wall` on a host with KVM, inside an admitted bench leaf.
 - **Fix with:** root-cause
 - **Effort:** S
 
