@@ -62,10 +62,10 @@ and its remaining limits.
 ### LAP-164 · P2 · The shipped Workstation image runs qualification hooks at every boot
 
 - **Area:** Workstation · qualification
-- **Where:** `system/container_build.xsh` (`container_prepare_overlay`); `system/guest_boot_probe.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-proof-launch.xsh`
+- **Where:** `system/workstation_proof.xsh`, `guest/workstation-proof-setup.xsh`, `system/qemu.xsh` (`with_proof_disk`); branch `fix/lap-164-workstation-hooks`
 - **Problem:** The [execution census](docs/EXECUTION-CENSUS.md) shows two programs in every boot that serve only proofs, and the proof programs they start are in the image too. The image that is tested must not need them. The hooks for installed disks have moved to the [state partition of the proof's disk](docs/INSTALLER.md#install-flow).
-- **Recommendation:** Decided (owner, 2026-12-25): take the qualification hooks out of the shipped image. Guests booted directly from the image have no state disk, so these two need another way in (such as an initramfs that mounts the root and puts the hook over `/etc/rc.d`). The probe also writes the boot timing that the Ghostty, browser and maintained guest proofs read.
-- **Acceptance:** The shipped Workstation image contains neither qualification hook nor the proof programs they start, and the Ghostty, browser and maintained guest proofs still pass using out-of-image hook injection.
+- **Recommendation:** Decided (owner, 2026-12-25): take the qualification hooks out of the shipped image. Implemented on the branch: the harness attaches the proof on a read-only disk that the kernel's `init=` words set up ([boot](docs/BOOT.md)). On x86_64 with XSH b247c165 at 764bc973, the image's `/usr/lib/laputa`, `rc.d` and `inittab` hold no proof, probe or launcher, and these pass: `laputa test qemu-workstation`, `workstation_session`, `workstation_presentation`, `workstation_drives` and `make census-workstation`. Still to run: `make wifi-workstation` (stopped during its first boot, no result); `installer-qemu-test` with `INSTALLER_PROFILE=qemu-workstation`; `workstation_installed`; `workstation_guest`, which needs a second bundle with another kernel release; and one profile that keeps its proof in the image. The installed boots are the first to pass the `init=` words through firmware. Then run the coding-standards gate and open the pull request.
+- **Acceptance:** The shipped Workstation image contains neither qualification hook nor the proof programs they start, and the direct-boot and installed Workstation proofs pass with the proof attached from outside.
 - **Fix with:** none
 - **Effort:** M
 
