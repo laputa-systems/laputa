@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 185
+Next: 196
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -23,85 +23,15 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-179 · P2 · Extend execution census to real development and maintenance workloads
+### LAP-185 · P1 · One failing boot oneshot makes the xinit scanner exit and restart the whole session
 
-- **Area:** Workstation · Userspace audit
-- **Where:** `qualification/execution-census/census.xsh`, `programs.json`, `system/execution_census.xsh`, `docs/EXECUTION-CENSUS.md`, installed Developer/Workstation proofs.
-- **Problem:** The current census covers boot, idle, lock, terminal, browser, audio and hotplug, but explicitly excludes usr provisioning, agent worktrees, system upgrade and self-hosted XSH builds. Package and runtime minimization decisions therefore lack evidence for the owner's everyday workloads.
-- **Recommendation:** Reuse the existing census and disposition schema; add independently selectable, deterministic scenarios for usr provisioning, a bounded offline coding-agent/worktree workflow, a self-hosted XSH build/test, and generation upgrade/rollback. Use pinned inputs and distinguish fixture-only processes, build-only tools, security boundaries and ordinary runtime dependencies. Keep traces bounded; no permanent tracing kernel or agent is required. Report installed-but-unobserved executables as candidates, never automatically remove them.
-- **Acceptance:** Each scenario produces a reproducible report with execution counts/parents, ownership, resident process memory, and the installed-file inventory; unknown executions and lost events fail closed. Prove a deliberately unlisted executable is detected, maintain existing desktop coverage, and record cold/warm cost and any unqualified workloads. Use the results to propose removals with real workload evidence.
-- **Fix with:** none
+- **Area:** Boot · xinit
+- **Where:** `xinit/xinit.xsh:1391-1397,1896,1918,2446` (scanner), `194-223,637-639` (PID 1); line 2 of `packages/baselayout/files/rootfs/etc/inittab`
+- **Problem:** `spawn_service` returns an error when a oneshot exits nonzero, and `?` carries it through `reconcile_one`, `reconcile_all` and `scan_units`, so the scanner exits. Reproduced: a scanner with one failing oneshot ends with exit 3. By source, PID 1 then sweeps the session and starts the scanner again, which runs the same oneshot again, so one bad unit takes down healthy services in a loop. The PID 1 part was not run in a guest.
+- **Recommendation:** Record the failure in that unit's status, block only its dependents, and keep scanning. Apply the existing restart policy to oneshots that ask for a retry.
+- **Acceptance:** A scanner test with one failing oneshot and one healthy service keeps the healthy service's PID, reports the failed unit and does not exit. A guest run boots with a failing oneshot and reaches login.
+- **Fix with:** lifecycle-concurrency
 - **Effort:** M
-
-### LAP-180 · P3 · Add opt-in USB automount using existing drive policy
-
-- **Area:** Workstation · Removable storage
-- **Where:** `profiles/qemu-workstation/usr/lib/laputa/usb_drives.xsh`, `drives-root.xsh`, mdevd/coldplug integration; `docs/TINYLAND.md#usb-drives`.
-- **Problem:** The existing drives command safely mounts and ejects volumes on request, but does not automatically mount a newly connected supported USB volume.
-- **Recommendation:** Add an explicit opt-in Workstation policy using the existing device event path and drive validation/mount implementation. Prefer a short event-triggered reconciliation over a separate resident mntd. Keep manual mounting as the default; never automatically mount system disks, swap, unsupported or ambiguous devices. Preserve existing mount restrictions, safe eject, identity checks and failure reporting. Reuse the existing privilege boundary and account for boot enumeration, event duplication and removal races.
-- **Acceptance:** In disposable guests, demonstrate opt-in versus default-off behavior, duplicate insertion events, multiple partitions, unsupported volumes, rapid removal, manual eject without immediate remount, and recovery from mount failure. Preserve all existing drive tests and prove no extra always-running daemon is necessary. Physical hardware remains a separate qualification.
-- **Fix with:** none
-- **Effort:** M
-
-### LAP-181 · P3 · Expose and qualify Wake-on-LAN configuration
-
-- **Area:** Networking · Physical hardware
-- **Where:** XSH `core/ethtool.xsh` and its tests, Laputa `packages/xsh/PKGBUILD.xsh`, `packages/laputa-net` and Workstation network policy.
-- **Problem:** XSH has an ethtool applet, but it is not in Laputa's declared /usr/bin applet set. The old requirement to configure Wake-on-LAN has no documented installed-system path.
-- **Recommendation:** Check the pinned applet's actual Wake-on-LAN get/set coverage; expose it through the existing applet packaging only when useful and coordinate any missing reusable operation with XSH. Add explicit per-interface opt-in policy applied at the correct device lifecycle boundary, not a general ifup shell-hook framework. Handle unsupported adapters cleanly and avoid changing defaults.
-- **Acceptance:** Validate query/configuration and failure paths against existing XSH tests and an installed guest; show persistence/reapplication after interface recreation or reboot. Where a physical NIC supports it, qualify actual wake from the intended power state with the supported firmware/driver and record evidence. Do not claim simulated configuration proves physical wake.
-- **Fix with:** none
-- **Effort:** M
-
-### LAP-182 · P3 · Qualify a small typed service-event stream for system diagnostics
-
-- **Area:** xinit · Observability
-- **Where:** `xinit/xinit.xsh`, `packages/laputa-diagnostics`, `system/diagnostics.xsh`, existing XSH trace surfaces and fleet stats SDK; LAP-174 owns service output capture.
-- **Problem:** Human-oriented logs and status snapshots do not provide one simple queryable timeline of service state transitions, readiness, restart and boot failure. Existing diagnostics, XSH traces and execution census already offer pieces; a new telemetry platform would duplicate them.
-- **Recommendation:** Pilot a bounded, versioned typed event record for xinit lifecycle transitions, using existing diagnostic persistence and XSH facilities. Include boot/session identity, service, transition/reason, monotonic ordering and optional wall time; keep command secrets out. Keep this distinct from stdout/stderr logs. Demonstrate local inspection and an optional consumer/export adapter compatible with the existing stats direction, without making network telemetry, a database, OTel or an eBPF daemon a boot dependency. Coordinate rather than implement a parallel stats SDK.
-- **Acceptance:** Replay startup, readiness timeout, crash/backoff, operator restart and shutdown in a disposable guest; correlate event order and reasons with scanner state and retained diagnostics across reboot, bound disk use, and show tracing failure cannot prevent normal service operation. Document event schema, ordering/durability limits and a concrete debugging query. Expand beyond the pilot only on evidence.
-- **Fix with:** architect
-- **Effort:** M
-
-### LAP-177 · P2 · Make service execution identity native and declarative
-
-- **Area:** xinit · Service authoring
-- **Where:** `xinit/xinit.xsh`, `xinit/docs/INIT.md`, `profiles/qemu-tinyland-ghostty/usr/lib/laputa/tinyland-launch.xsh`; XSH-631 owns the shared Command credential boundary.
-- **Problem:** There is no native equivalent of OpenRC command_user. Tinyland invokes su through its launcher; a simple unprivileged longrun should not need a wrapper for identity alone.
-- **Recommendation:** Adopt the qualified XSH Command credential policy, exposing a concise declarative identity in service authoring without a duplicate xinit privilege implementation. Prefer direct typed argv, explicit environment/cwd, and opt-in supplementary-group behavior. Keep root defaults and existing service hooks intact. Replace identity-only wrappers, not launchers with genuine session preparation.
-- **Acceptance:** In a disposable guest, run a representative longrun under a non-root account and verify its identity, groups, environment, restart, readiness, logs and descendant cleanup; unknown accounts fail without starting the service. The scanner retains its identity. Add a documented service example and preserve desktop boot.
-- **Fix with:** architect, os-boundaries
-- **Effort:** M
-
-### LAP-174 · P2 · xinit logging loses records during rotation and has limited inspection
-
-- **Area:** xinit · Logging
-- **Where:** `xinit/xinit.xsh` (log rotation, spawn and show_logs), `xinit/docs/INIT.md#logs`, `tests/integration/log_pressure.xsh`.
-- **Problem:** Combined stdout/stderr goes directly to a file; copy-truncate can lose writes, unlink can strand output, and logs reads only the current file in full. No capture timestamp, stream attribution, or follow mode exists.
-- **Recommendation:** Keep a bounded plain-file per-service log owned by xinit, without a new daemon, database or mandatory syslog. Establish a single writer/rotation boundary that permits rename-and-reopen without losing accepted records; reuse narrow XSH stream/event operations if necessary. Preserve arbitrary output bytes, define timestamp and stream metadata for records, handle partial lines and log pressure explicitly, and bound memory/backpressure so other services remain responsive. Add logs -f, -n N and --since DURATION covering retained rotations; define access permissions and compatibility/migration.
-- **Acceptance:** Sequence-numbered concurrent stdout/stderr writers survive multiple rotations without missing or duplicated accepted records in the normal writable-filesystem case; follow crosses rotation, tail/since agree with retained records, and deletion/reopen, disk-full recovery, partial records and shutdown are covered. Existing log-pressure and lifecycle proofs remain green. Document any unavoidable loss and durability boundaries rather than promising lossless power-failure behavior.
-- **Fix with:** architect, os-boundaries
-- **Effort:** L
-
-### LAP-175 · P3 · Notify readiness still polls every 100 ms
-
-- **Area:** xinit · Boot latency
-- **Where:** `xinit/xinit.xsh` scanner event loop and `xinit/docs/SUPERVISION.md#backoff-without-blocking`; XSH-632 owns the shared event primitive.
-- **Problem:** Notify-fd readiness is checked on a 100 ms cadence even though the scanner already has a signal/child/control/deadline wait boundary.
-- **Recommendation:** Adopt the qualified XSH descriptor-ready event API; wake directly for notify data or closure, remove the periodic poll for notify-only services, retain bounded polling for programmable ready hooks, and preserve the single scanner and monotonic budgets.
-- **Acceptance:** Extend existing lifecycle replays with simultaneous notifications, closure, timeouts, crashes and control requests. Measure notification-to-dependent-start latency and idle wakeups before/after in the same guest, showing no fixed readiness-poll delay or periodic notify-only wakeup; preserve shutdown and dependency semantics.
-- **Fix with:** os-boundaries
-- **Effort:** S
-
-### LAP-176 · P3 · Qualify complete service-tree ownership beyond process groups
-
-- **Area:** xinit · Lifecycle correctness
-- **Where:** `xinit/xinit.xsh` (session/group cleanup and cgroup resource handling), `xinit/docs/INIT.md#scanner-and-control`, `xinit/tests/fixtures/signal_storm.xsh`.
-- **Problem:** Documented session cleanup does not cover descendants that leave their original session. Current CPU cgroup policy is optional; full service-tree ownership is not qualified.
-- **Recommendation:** Evaluate one per-service cgroup v2 ownership model on Linux, reusing existing cgroup support and shared XSH operations. Establish membership before service execution, preserve CPU limits and readiness, and reap descendants on stop, leader crash, scanner replacement and shutdown. Explicitly qualify delegation, unavailable controllers and Asterinas behavior; retain the current group model only where its documented limits are acceptable, with no silent backend fallback.
-- **Acceptance:** Disposable Linux guest fixtures include descendants creating independent sessions and process groups, scanner interruption, repeated restart and foreign services. Require no surviving owned tasks, no disturbance to foreign services, and no leaked service cgroups. Record capability/platform limits and keep existing lifecycle proofs passing. No general sandbox framework or systemd-style scope expansion.
-- **Fix with:** architect, os-boundaries
-- **Effort:** L
 
 ### LAP-91 · P2 · musl regcomp overflows the C stack on long literal patterns
 
@@ -193,6 +123,86 @@ and its remaining limits.
 - **Recommendation:** Before changing a resource that others name as a trigger, record on the host which triggered resources are owed a run, and remove each record after its run succeeds. Treat a recorded resource as triggered. Add the case above to `test-engine-semantics`, and correct the two sentences in `OPERATIONS.md` that promise a second apply converges, or make them true.
 - **Fix with:** none
 - **Effort:** M
+
+### LAP-174 · P2 · xinit logging loses records during rotation and has limited inspection
+
+- **Area:** xinit · Logging
+- **Where:** `xinit/xinit.xsh` (log rotation, spawn and show_logs), `xinit/docs/INIT.md#logs`, `tests/integration/log_pressure.xsh`.
+- **Problem:** Combined stdout/stderr goes directly to a file; copy-truncate can lose writes, unlink can strand output, and logs reads only the current file in full. No capture timestamp, stream attribution, or follow mode exists.
+- **Recommendation:** Keep a bounded plain-file per-service log owned by xinit, without a new daemon, database or mandatory syslog. Establish a single writer/rotation boundary that permits rename-and-reopen without losing accepted records; reuse narrow XSH stream/event operations if necessary. Preserve arbitrary output bytes, define timestamp and stream metadata for records, handle partial lines and log pressure explicitly, and bound memory/backpressure so other services remain responsive. Add logs -f, -n N and --since DURATION covering retained rotations; define access permissions and compatibility/migration.
+- **Acceptance:** Sequence-numbered concurrent stdout/stderr writers survive multiple rotations without missing or duplicated accepted records in the normal writable-filesystem case; follow crosses rotation, tail/since agree with retained records, and deletion/reopen, disk-full recovery, partial records and shutdown are covered. Existing log-pressure and lifecycle proofs remain green. Document any unavoidable loss and durability boundaries rather than promising lossless power-failure behavior.
+- **Fix with:** architect, os-boundaries
+- **Effort:** L
+
+### LAP-177 · P2 · Make service execution identity native and declarative
+
+- **Area:** xinit · Service authoring
+- **Where:** `xinit/xinit.xsh`, `xinit/docs/INIT.md`, `profiles/qemu-tinyland-ghostty/usr/lib/laputa/tinyland-launch.xsh`; XSH-631 owns the shared Command credential boundary.
+- **Problem:** There is no native equivalent of OpenRC command_user. Tinyland invokes su through its launcher; a simple unprivileged longrun should not need a wrapper for identity alone.
+- **Recommendation:** Adopt the qualified XSH Command credential policy, exposing a concise declarative identity in service authoring without a duplicate xinit privilege implementation. Prefer direct typed argv, explicit environment/cwd, and opt-in supplementary-group behavior. Keep root defaults and existing service hooks intact. Replace identity-only wrappers, not launchers with genuine session preparation.
+- **Acceptance:** In a disposable guest, run a representative longrun under a non-root account and verify its identity, groups, environment, restart, readiness, logs and descendant cleanup; unknown accounts fail without starting the service. The scanner retains its identity. Add a documented service example and preserve desktop boot.
+- **Fix with:** architect, os-boundaries
+- **Effort:** M
+
+### LAP-179 · P2 · Extend execution census to real development and maintenance workloads
+
+- **Area:** Workstation · Userspace audit
+- **Where:** `qualification/execution-census/census.xsh`, `programs.json`, `system/execution_census.xsh`, `docs/EXECUTION-CENSUS.md`, installed Developer/Workstation proofs.
+- **Problem:** The current census covers boot, idle, lock, terminal, browser, audio and hotplug, but explicitly excludes usr provisioning, agent worktrees, system upgrade and self-hosted XSH builds. Package and runtime minimization decisions therefore lack evidence for the owner's everyday workloads.
+- **Recommendation:** Reuse the existing census and disposition schema; add independently selectable, deterministic scenarios for usr provisioning, a bounded offline coding-agent/worktree workflow, a self-hosted XSH build/test, and generation upgrade/rollback. Use pinned inputs and distinguish fixture-only processes, build-only tools, security boundaries and ordinary runtime dependencies. Keep traces bounded; no permanent tracing kernel or agent is required. Report installed-but-unobserved executables as candidates, never automatically remove them.
+- **Acceptance:** Each scenario produces a reproducible report with execution counts/parents, ownership, resident process memory, and the installed-file inventory; unknown executions and lost events fail closed. Prove a deliberately unlisted executable is detected, maintain existing desktop coverage, and record cold/warm cost and any unqualified workloads. Use the results to propose removals with real workload evidence.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-186 · P2 · timers run-now during a run starts a second attempt of the same job
+
+- **Area:** Timers
+- **Where:** `system/timers.xsh:1904,1944-1947,2026-2029`
+- **Problem:** The scheduler stores the job's runtime before it sets `running = true`, so a request that arrives during a run sees an idle job and starts another. The overlap and the wrong status were reproduced. By source, on Linux the second start can also kill the first run's process group; that was not run.
+- **Recommendation:** Store one state for a job, set it before the attempt starts, and derive `running` from it.
+- **Acceptance:** A test requests `run-now` while a job runs and sees one process, a refusal or a queued request, and a status that stays `running` until the first attempt ends.
+- **Fix with:** single-source-of-truth
+- **Effort:** S
+
+### LAP-187 · P2 · A rollback that is not confirmed loses the only known-good generation
+
+- **Area:** Activation · rollback
+- **Where:** `system/activation.xsh:345-363,375-381,551-568`
+- **Problem:** Rolling back overwrites the record's fallback before the rolled-back generation is confirmed. If that boot also fails, the record no longer names a generation that worked. Reproduced at the record level with the module's own functions; not run as a boot.
+- **Recommendation:** Keep the last confirmed generation in its own field that only confirmation can change, and make a pending rollback a distinct state. This changes the activation record format, so older records need a reader.
+- **Acceptance:** Record tests cover activate, fail, roll back, fail again: the last confirmed generation is still selectable at every step. A record written by the current version still loads.
+- **Fix with:** make-invalid-states-unrepresentable
+- **Effort:** M
+
+### LAP-188 · P2 · PID 1 returns on recoverable errors, and a failing shutdown hook skips unmount and sync
+
+- **Area:** Boot · xinit · shutdown
+- **Where:** `xinit/xinit.xsh:214-219,404-411,474-476,561,623-680`; `packages/baselayout/files/rootfs/usr/lib/init/rc.shutdown`
+- **Problem:** Unproven at run time; read in source. Errors from ordinary steps in the PID 1 loop propagate out of the main procedure, and the kernel panics when PID 1 exits. On shutdown a failing pre-shutdown hook returns before the unmount, sync and finalize steps, so a hook error can cost unsynced data.
+- **Recommendation:** Handle errors inside the loop, log them and continue. Make shutdown run every later step whatever a hook returned, and report the first failure at the end.
+- **Acceptance:** Tests inject a failing hook and see terminate, sync and unmount still run in order; an injected error in the PID 1 loop is logged and the loop continues.
+- **Fix with:** error-model
+- **Effort:** M
+
+### LAP-189 · P2 · The rustic recipe asks for a URL with literal braces
+
+- **Area:** Packages
+- **Where:** `packages/rustic/PKGBUILD.xsh:59`; the same pin is formatted correctly in the other Rust recipes
+- **Problem:** The source is written `p"…{upstream_pins.rust_distribution_date}…"` without the `f`, so the URL holds the braces and not the date. It has been so since `3fd798e5`. Machines that already cached the same checksum for another package do not notice; a clean builder would fail to fetch it. Read in source; no download was tried. XSH's lint does not see this form yet.
+- **Recommendation:** Write `fp"…"`, or take the source from the shared Rust toolchain helper if one exists.
+- **Acceptance:** The evaluated recipe's source URL holds the pinned date and a fetch with an empty cache succeeds.
+- **Fix with:** single-source-of-truth
+- **Effort:** S
+
+### LAP-190 · P2 · The production mirror is built with a different Rust nightly than the one that is tested
+
+- **Area:** Mirror · release
+- **Where:** `mirror/Dockerfile:36` (`nightly-2026-04-20`); `mirror/rust-toolchain.toml` (`nightly-2026-11-09`)
+- **Problem:** The image that is deployed uses a compiler almost seven months older than the one developers and tests use. A compiler defect or a behavior change between them reaches production untested, and code that needs the newer nightly fails only when the image is built.
+- **Recommendation:** Take the toolchain in the Dockerfile from `rust-toolchain.toml` and delete the second pin.
+- **Acceptance:** The nightly date appears once in `mirror/`, and the image build reports the version in `rust-toolchain.toml`.
+- **Fix with:** single-source-of-truth
+- **Effort:** S
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
@@ -455,6 +465,56 @@ and its remaining limits.
 - **Fix with:** reference-parity
 - **Effort:** M
 
+### LAP-175 · P3 · Notify readiness still polls every 100 ms
+
+- **Area:** xinit · Boot latency
+- **Where:** `xinit/xinit.xsh` scanner event loop and `xinit/docs/SUPERVISION.md#backoff-without-blocking`; XSH-632 owns the shared event primitive.
+- **Problem:** Notify-fd readiness is checked on a 100 ms cadence even though the scanner already has a signal/child/control/deadline wait boundary.
+- **Recommendation:** Adopt the qualified XSH descriptor-ready event API; wake directly for notify data or closure, remove the periodic poll for notify-only services, retain bounded polling for programmable ready hooks, and preserve the single scanner and monotonic budgets.
+- **Acceptance:** Extend existing lifecycle replays with simultaneous notifications, closure, timeouts, crashes and control requests. Measure notification-to-dependent-start latency and idle wakeups before/after in the same guest, showing no fixed readiness-poll delay or periodic notify-only wakeup; preserve shutdown and dependency semantics.
+- **Fix with:** os-boundaries
+- **Effort:** S
+
+### LAP-176 · P3 · Qualify complete service-tree ownership beyond process groups
+
+- **Area:** xinit · Lifecycle correctness
+- **Where:** `xinit/xinit.xsh` (session/group cleanup and cgroup resource handling), `xinit/docs/INIT.md#scanner-and-control`, `xinit/tests/fixtures/signal_storm.xsh`.
+- **Problem:** Documented session cleanup does not cover descendants that leave their original session. Current CPU cgroup policy is optional; full service-tree ownership is not qualified.
+- **Recommendation:** Evaluate one per-service cgroup v2 ownership model on Linux, reusing existing cgroup support and shared XSH operations. Establish membership before service execution, preserve CPU limits and readiness, and reap descendants on stop, leader crash, scanner replacement and shutdown. Explicitly qualify delegation, unavailable controllers and Asterinas behavior; retain the current group model only where its documented limits are acceptable, with no silent backend fallback.
+- **Acceptance:** Disposable Linux guest fixtures include descendants creating independent sessions and process groups, scanner interruption, repeated restart and foreign services. Require no surviving owned tasks, no disturbance to foreign services, and no leaked service cgroups. Record capability/platform limits and keep existing lifecycle proofs passing. No general sandbox framework or systemd-style scope expansion.
+- **Fix with:** architect, os-boundaries
+- **Effort:** L
+
+### LAP-180 · P3 · Add opt-in USB automount using existing drive policy
+
+- **Area:** Workstation · Removable storage
+- **Where:** `profiles/qemu-workstation/usr/lib/laputa/usb_drives.xsh`, `drives-root.xsh`, mdevd/coldplug integration; `docs/TINYLAND.md#usb-drives`.
+- **Problem:** The existing drives command safely mounts and ejects volumes on request, but does not automatically mount a newly connected supported USB volume.
+- **Recommendation:** Add an explicit opt-in Workstation policy using the existing device event path and drive validation/mount implementation. Prefer a short event-triggered reconciliation over a separate resident mntd. Keep manual mounting as the default; never automatically mount system disks, swap, unsupported or ambiguous devices. Preserve existing mount restrictions, safe eject, identity checks and failure reporting. Reuse the existing privilege boundary and account for boot enumeration, event duplication and removal races.
+- **Acceptance:** In disposable guests, demonstrate opt-in versus default-off behavior, duplicate insertion events, multiple partitions, unsupported volumes, rapid removal, manual eject without immediate remount, and recovery from mount failure. Preserve all existing drive tests and prove no extra always-running daemon is necessary. Physical hardware remains a separate qualification.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-181 · P3 · Expose and qualify Wake-on-LAN configuration
+
+- **Area:** Networking · Physical hardware
+- **Where:** XSH `core/ethtool.xsh` and its tests, Laputa `packages/xsh/PKGBUILD.xsh`, `packages/laputa-net` and Workstation network policy.
+- **Problem:** XSH has an ethtool applet, but it is not in Laputa's declared /usr/bin applet set. The old requirement to configure Wake-on-LAN has no documented installed-system path.
+- **Recommendation:** Check the pinned applet's actual Wake-on-LAN get/set coverage; expose it through the existing applet packaging only when useful and coordinate any missing reusable operation with XSH. Add explicit per-interface opt-in policy applied at the correct device lifecycle boundary, not a general ifup shell-hook framework. Handle unsupported adapters cleanly and avoid changing defaults.
+- **Acceptance:** Validate query/configuration and failure paths against existing XSH tests and an installed guest; show persistence/reapplication after interface recreation or reboot. Where a physical NIC supports it, qualify actual wake from the intended power state with the supported firmware/driver and record evidence. Do not claim simulated configuration proves physical wake.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-182 · P3 · Qualify a small typed service-event stream for system diagnostics
+
+- **Area:** xinit · Observability
+- **Where:** `xinit/xinit.xsh`, `packages/laputa-diagnostics`, `system/diagnostics.xsh`, existing XSH trace surfaces and fleet stats SDK; LAP-174 owns service output capture.
+- **Problem:** Human-oriented logs and status snapshots do not provide one simple queryable timeline of service state transitions, readiness, restart and boot failure. Existing diagnostics, XSH traces and execution census already offer pieces; a new telemetry platform would duplicate them.
+- **Recommendation:** Pilot a bounded, versioned typed event record for xinit lifecycle transitions, using existing diagnostic persistence and XSH facilities. Include boot/session identity, service, transition/reason, monotonic ordering and optional wall time; keep command secrets out. Keep this distinct from stdout/stderr logs. Demonstrate local inspection and an optional consumer/export adapter compatible with the existing stats direction, without making network telemetry, a database, OTel or an eBPF daemon a boot dependency. Coordinate rather than implement a parallel stats SDK.
+- **Acceptance:** Replay startup, readiness timeout, crash/backoff, operator restart and shutdown in a disposable guest; correlate event order and reasons with scanner state and retained diagnostics across reboot, bound disk use, and show tracing failure cannot prevent normal service operation. Document event schema, ordering/durability limits and a concrete debugging query. Expand beyond the pilot only on evidence.
+- **Fix with:** architect
+- **Effort:** M
+
 ### LAP-183 · P3 · Nothing says quickly whether this machine can build with the network off
 
 - **Area:** Package manager · offline builds
@@ -471,6 +531,36 @@ and its remaining limits.
 - **Problem:** The test stops with "mock result for `net.request` must match Result[Record, Error]". It fails the same way with XSH `be6de066` and `93f6b993`. `make test` does not run it, so nothing reported it.
 - **Recommendation:** Give the mock a result of the type `net.request` returns now, and run `tests/bench/` from `make test`.
 - **Fix with:** root-cause
+- **Effort:** S
+
+### LAP-191 · P3 · make mirror-frontend installs pnpm without a digest the repository checks
+
+- **Area:** Mirror · supply chain
+- **Where:** `Makefile:98,602-605`
+- **Problem:** The recipe installs pnpm by version from npm, so the tool that builds the deployed frontend is trusted on the registry's word. Other downloads in the repository are checked against a digest.
+- **Recommendation:** Fetch the pinned pnpm archive and verify its SHA-256 or SHA-512 from the repository before it runs.
+- **Acceptance:** The target fails when the digest does not match and succeeds with the pinned archive.
+- **Fix with:** security
+- **Effort:** S
+
+### LAP-192 · P3 · Two publishers of one bundle key can share a staging directory
+
+- **Area:** Build store · concurrency
+- **Where:** `system/container_output.xsh:69-94`; `system/build_store.xsh:82-89`
+- **Problem:** Unproven: read in source, not raced. The staging path depends only on the bundle key and the publishers hold a shared lock, so two concurrent builds of one key can clear or mix each other's staged files before publication.
+- **Recommendation:** Give each publisher its own staging directory and keep the no-replace publish that `pm/confined.xsh` already uses.
+- **Acceptance:** A test runs two publishers of one key together; both end in success or already-present and the published bundle verifies.
+- **Fix with:** durable-state
+- **Effort:** S
+
+### LAP-193 · P3 · An interrupted store GC or an unsynced proof cache can block a package key
+
+- **Area:** Package store · crash recovery
+- **Where:** `pm/store.xsh:656-689`; `pm/execute.xsh:219-240,307-341`
+- **Problem:** Unproven: read in source, no crash was injected. Garbage collection can stop between its steps and leave a key that is neither present nor absent, and a proof file is published without a sync, so a power loss can leave it empty. Later builds of that key then fail until someone repairs the store.
+- **Recommendation:** Treat an incomplete key or an unreadable proof as absent and rebuild it, and sync a proof before it is published.
+- **Acceptance:** Tests stop GC between each step and truncate a proof file; the next build of that key succeeds.
+- **Fix with:** durable-state
 - **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
@@ -490,3 +580,24 @@ and its remaining limits.
 - **Recommendation:** When something needs such a mount point, give XSH a mount that takes a directory descriptor, with `fsopen`, `fsmount` and `move_mount`, and use it here too. Nothing needs it today.
 - **Fix with:** none
 - **Effort:** S
+
+### LAP-194 · P4 · xinfra reports every mkdir failure as another deploy holding the lock
+
+- **Area:** xinfra · operability
+- **Where:** `acquire_lock` in `xinfra/lib/infra/scripts.xsh:366-377,844-870`
+- **Problem:** The lock is a directory, and any failure to create it is reported as contention. On a full disk, a read-only filesystem or a permission error the operator is told to wait for a deploy that does not exist.
+- **Recommendation:** Report contention only when the lock directory exists, and otherwise pass the error on.
+- **Acceptance:** A test with an unwritable lock parent reports the permission error and not contention.
+- **Fix with:** error-model
+- **Effort:** S
+
+### LAP-195 · P4 · Storage::presign_put has no callers
+
+- **Area:** Mirror · dead code
+- **Where:** `mirror/src/s3.rs:481-486`
+- **Problem:** The method can sign upload URLs but nothing calls it, so it widens what the storage type offers without a consumer.
+- **Recommendation:** Delete it with anything only it uses.
+- **Acceptance:** `presign_put` no longer appears in `mirror/` and the mirror builds.
+- **Fix with:** delete
+- **Effort:** S
+
