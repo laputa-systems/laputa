@@ -7,7 +7,6 @@
 ##! consecutive samples, the requests the server saw with their guest-boot-clock
 ##! times, and the client's counters. The mode is the `dhcpmode=` kernel argument
 ##! (`pause` or `wall`).
-use tests.support.dhcp_scenario as scenario
 use tests.support.dhcp_script as script
 use tests.support.dhcp_types as types
 
@@ -19,6 +18,40 @@ type Clocks = {monotonic_ms: Int, boottime_ms: Int, wall_ms: Int, rtc_ms: Int}
 type Steps = {monotonic: Int, boottime: Int, wall: Int, rtc: Int, samples: Int}
 
 type Seen = {at_ms: Int, kind: Str}
+
+# The same builders in dhcp_scenario cannot be used: that module needs the
+# TestContext type, which only xsht has, and this guest runs under plain xsh.
+pure scenario_step(action: Str) -> types.Step {
+  types.Step(do: action, name: null, file: null, ms: null, args: [], text: null, signal: null, side: null)
+}
+
+pure server_xsh(rules_file: Path) -> types.Step {
+  {...scenario_step("server_xsh"), file: rules_file.display()}
+}
+
+pure wait_for(file: Str, text: Str, ms: Int) -> types.Step {
+  {...scenario_step("wait_for"), file: file, text: text, ms: ms}
+}
+
+pure write(file: Str, text: Str) -> types.Step {
+  {...scenario_step("write"), file: file, text: text}
+}
+
+pure client(name: Str, args: List[Str]) -> types.Step {
+  {...scenario_step("client"), name: name, args: args}
+}
+
+pure mark(text: Str) -> types.Step {
+  {...scenario_step("mark"), text: text}
+}
+
+pure sample_clocks(file: Str, ms: Int) -> types.Step {
+  {...scenario_step("sample"), file: file, ms: ms}
+}
+
+pure wall_step(ms: Int) -> types.Step {
+  {...scenario_step("wall_step"), ms: ms}
+}
 
 pure client_args() -> List[Str] {
   ["--lease-dir", "{dir}/lease", "--run-dir", "{dir}/run", "--resolv-dir", "{dir}/etc", "--static-file", "{dir}/etc/resolv.static", "eth0"]
@@ -33,28 +66,28 @@ pure rules() -> List[types.Rule] {
 
 pure bound_steps(rules_file: Path) -> List[types.Step] {
   [
-    scenario.server_xsh(rules_file),
-    scenario.wait_for("server.requests", "", 5000),
-    scenario.write("etc/resolv.static", ""),
-    scenario.client("client", client_args()),
-    scenario.wait_for("run/eth0.status", "\"state\":\"bound\"", 20000),
-    scenario.mark("bound"),
+    server_xsh(rules_file),
+    wait_for("server.requests", "", 5000),
+    write("etc/resolv.static", ""),
+    client("client", client_args()),
+    wait_for("run/eth0.status", "\"state\":\"bound\"", 20000),
+    mark("bound"),
   ]
 }
 
 pure mode_steps(mode: Str) -> List[types.Step] {
   if mode == "wall" {
     [
-      scenario.sample_clocks("c1.json", 8000),
-      scenario.wall_step(86400000),
-      scenario.sample_clocks("c2.json", 8000),
-      scenario.wall_step(-172800000),
-      scenario.sample_clocks("c3.json", 8000),
-      scenario.wall_step(86400000),
-      scenario.sample_clocks("c4.json", 22000),
+      sample_clocks("c1.json", 8000),
+      wall_step(86400000),
+      sample_clocks("c2.json", 8000),
+      wall_step(-172800000),
+      sample_clocks("c3.json", 8000),
+      wall_step(86400000),
+      sample_clocks("c4.json", 22000),
     ]
   } else {
-    [scenario.mark("sampling"), scenario.sample_clocks("c1.json", SAMPLE_WINDOW_MS)]
+    [mark("sampling"), sample_clocks("c1.json", SAMPLE_WINDOW_MS)]
   }
 }
 

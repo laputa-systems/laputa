@@ -297,8 +297,8 @@ fallback-booted kernel its command line were compared:
 | Option | Fit with the existing code | Outcome |
 | --- | --- | --- |
 | A second built-in command line: a kernel build per root | The ISO would stop booting the profile's own kernel, the `linux` package would encode the installer's PARTUUID, each build costs about 9 minutes (554 s in the world rebuild below), and the proof flag would need yet another kernel. | Rejected |
-| A loader that reads the kernel and a command line file from the ESP and passes `LoadOptions` | `fat-put` writes one file. The loader needs device paths, file I/O, and two ESP files kept in step. | Rejected |
-| A UKI-style bundle: a stub with the kernel and command line as PE sections | One file per ESP, so `fat-put` stays single-file. The command line is fixed when the image is built, beside the image it names. The stub is owned C built with the packaged `llvm-toolchain`. | Chosen |
+| A loader that reads the kernel and a command line file from the ESP and passes `LoadOptions` | The loader needs device paths, file I/O, and two ESP files kept in step. | Rejected |
+| A UKI-style bundle: a stub with the kernel and command line as PE sections | One file per ESP. The command line is fixed when the image is built, beside the image it names. The stub is owned C built with the packaged `llvm-toolchain`. | Chosen |
 
 The installed disk uses a bundle whose `.cmdline` names that disk's fresh root
 `PARTUUID`, bundled at install time; it also lets SMBIOS extras reach the
