@@ -1562,6 +1562,12 @@ test test_service_configuration_rejects_invalid_fields_before_application [fs, p
     {fields: "dependencies: {need: [1]},", field: "dependencies.need"},
     {fields: "logging: null,", field: "logging"},
     {fields: "targets: null,", field: "targets"},
+    {fields: "run_as: \"nobody\",", field: "run_as"},
+    {fields: "run_as: {},", field: "run_as.user"},
+    {fields: "run_as: {user: \"\"},", field: "run_as.user"},
+    {fields: "run_as: {user: \"nobody\", group: \"\"},", field: "run_as.group"},
+    {fields: "run_as: {user: \"nobody\", uid: 1},", field: "run_as.uid"},
+    {fields: "run_as: {user: \"nobody\", supplementary_groups: 1},", field: "run_as.supplementary_groups"},
   ]
   for item in cases {
     let fixture = fp"{service_dir}/demo.xsh"
@@ -1603,6 +1609,38 @@ export let service = {{{declaration}}}
     assert fixture.display() in result.stderr, result.stderr
     assert ! run_dir.exists()?
   }
+}
+
+test test_run_as_conflicts_with_start_and_fails_an_unknown_account [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "run-as")?
+  let service_dir = fp"{root}/services"
+  let unix_log = fp"{root}/unix.jsonl"
+  service_dir.mkdir()
+  let vars = {
+    XINIT_SERVICE_DIR: service_dir.display(),
+    XINIT_RUN_DIR: fp"{root}/run".display(),
+    XINIT_LOG_ROOT: fp"{root}/logs".display(),
+    XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1",
+  }
+  let fixture = fp"{service_dir}/demo.xsh"
+  fixture.write("""##! Service fixture.
+
+## The service declaration.
+export let service = {
+  name: "demo",
+  command: process.command_argv("demo", ["demo"]),
+  run_as: {user: "nobody"},
+}
+
+## Replaces the command.
+export proc start() [fs, process, env, error] -> Result[Unit, Error] {}
+""")
+  assert_failed_with(run_xinit(ctx, ["check"], vars)?, "conflicts with a start() hook")
+
+  test.unix_fake(ctx, {log: unix_log})
+  write_named_service(fixture, "demo", "process.command_argv(\"demo\", [\"demo\"])", ["boot"], "", extra: "  run_as: {user: \"no-such-account\"},\n")
+  assert_failed_with(run_xinit(ctx, ["start", "demo"], vars)?, "demo: run_as.user 'no-such-account'")
+  assert ! unix_log.exists()?
 }
 
 test test_check_detects_cycles_and_duplicate_service_names [fs, process, error] { |ctx|
