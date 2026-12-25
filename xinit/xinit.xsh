@@ -1764,6 +1764,8 @@ pure unit_init(service: Service) -> ServiceUnit {
 }
 
 pure unit_state_label(unit: ServiceUnit) -> Str {
+  return "failed" when unit.state == "failed"
+
   return "running" when unit.state == "running"
 
   return "starting" when unit.state == "starting"
@@ -1871,7 +1873,7 @@ pure gate_satisfied(units: List[ServiceUnit], service: Service) -> Bool {
   for dep in service.uses.extend(service.after) {
     let state = unit_state_of(units, dep)
 
-    return false when state != "" and state != "running" and state != "stopped"
+    return false when state not in ["", "running", "stopped", "failed"]
   }
 
   true
@@ -1881,19 +1883,44 @@ pure unit_blocked(units: List[ServiceUnit], unit: ServiceUnit) -> Bool {
   unit.desired == "up" and unit.state == "pending" and ! gate_satisfied(units, unit.service)
 }
 
+proc mark_unit_failed(unit: ServiceUnit, restarts: Int, problem: Error) -> Result[ServiceUnit] {
+  eprint --flush f"xinit-start-failed: service={unit.service.name} {problem.message}"
+  let failed: ServiceUnit = {
+    ...unit,
+    state: "failed",
+    pid: 0,
+    restarts,
+    ready: false,
+    cgroup_path: "",
+    next_ms: elapsed_now_ms()? + unit.current_delay,
+    current_delay: escalate_delay(unit.current_delay, unit.service.max_delay_ms),
+    notify_fd: -1,
+  }
+  write_status(unit_saved_status(failed))
+  failed
+}
+
+pure retry_failed_start(unit: ServiceUnit) -> Bool {
+  unit.state == "failed" and restart_wanted(unit.service.restart_mode, false)
+}
+
 proc reconcile_one(unit: ServiceUnit, units: List[ServiceUnit], now: Int) -> Result[ServiceUnit] {
   return advance_readiness(unit, now)? when unit.state == "starting"
 
   return unit when unit.desired != "up"
 
-  return unit when unit.state != "pending" and unit.state != "dead"
+  return unit when unit.state not in ["pending", "dead"] and ! retry_failed_start(unit)
 
   return unit when unit.state == "pending" and ! gate_satisfied(units, unit.service)
 
   return unit unless spawn_due(unit.pid, now, unit.next_ms)
 
-  let restarts = if unit.state == "dead" { unit.restarts + 1 } else { unit.restarts }
-  let spawned = spawn_service(unit.service, restarts, true)?
+  let restarts = if unit.state == "pending" { unit.restarts } else { unit.restarts + 1 }
+  let spawned = match spawn_service(unit.service, restarts, true) {
+    Ok(result) => result
+    Err(XinitError.Failed {kind: "xinit-cleanup", message}) => { return Err(XinitError.Failed(kind: "xinit-cleanup", message: message)) }
+    Err(problem) => { return mark_unit_failed(unit, restarts, problem)? }
+  }
   let state = if spawned.notify_fd > 0 or spawned.status.state == "starting" { "starting" } else { "running" }
 
   let started: ServiceUnit = ServiceUnit(
@@ -2394,7 +2421,7 @@ pure next_wait_ms(units: List[ServiceUnit], now: Int) -> Int {
       readiness_poll_ms()
     } else if unit.desired != "up" {
       -1
-    } else if unit.state == "dead" {
+    } else if unit.state == "dead" or retry_failed_start(unit) {
       due_ms(unit, now)
     } else if unit.state == "pending" and ! unit_blocked(units, unit) {
       due_ms(unit, now)

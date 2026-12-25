@@ -222,11 +222,18 @@ Status, list, logs, and inspect reads do not require control authority and are
 unchanged.
 
 A scanner gates each unit's first start. A `need` dependency must be
-`running`; `uses` and `after` dependencies may also be `stopped`. Dependencies
+`running`; `uses` and `after` dependencies may also be `stopped` or `failed`. Dependencies
 outside the scanned set impose no gate. Respawns are not re-gated, and a
 dependency crashing does not stop a running dependent.
 
 ### Restart
+
+A start that fails, such as a oneshot that exits nonzero or a command that does not
+exist, makes the unit `failed`. The scanner prints
+`xinit-start-failed: service=NAME MESSAGE` and keeps running the other units; only
+units that `need` this one stay `pending`. The start is retried with the delays
+below when `restart.mode` is `on_failure` or `always`. Otherwise the unit stays
+`failed` until `xinit start` or `xinit restart`.
 
 After a crash the scanner waits `delay_ms`, doubles the delay on each further
 crash up to `max_delay_ms` (`0` is uncapped), and resets it to `delay_ms` after a

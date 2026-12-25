@@ -48,6 +48,7 @@ the only writer of the status JSON for the units it owns.
 ```text
 pending -> starting -> running -> dead -> running ...
                           \-> finishing -> stopped
+pending -> failed -> running ...
 ```
 
 - `pending`: not yet started; the first start waits for the dependency gate.
@@ -55,6 +56,8 @@ pending -> starting -> running -> dead -> running ...
   `ready()` hook to answer true; the hook is evaluated once per scanner pass.
 - `running`: up (and ready, unless a readiness timeout promoted it; a promoted
   unit does not satisfy a dependent's `need`).
+- `failed`: the last start did not succeed. It is retried on the restart policy's
+  backoff, or waits for an operator when the policy declines.
 - `dead`: the child exited and a backoff respawn is scheduled. Callers see
   `dead` so they can tell a unit awaiting respawn from one that is up.
 - `finishing`: the service's `finish()` hook is running after its child

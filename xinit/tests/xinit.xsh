@@ -1798,6 +1798,7 @@ for item in [
   {state: "running", ready: true, required: true, tolerated: true},
   {state: "running", ready: false, required: false, tolerated: true},
   {state: "stopped", ready: false, required: false, tolerated: true},
+  {state: "failed", ready: false, required: false, tolerated: true},
 ] {
   let observed = [{...base, state: item.state, ready: item.ready}]
   assert gate_satisfied(observed, dependent) == item.required
@@ -2859,4 +2860,94 @@ test test_dhcp_vm_guests_load_under_plain_xsh [fs, process, error] { |ctx|
     let loaded = test.run_xsh(ctx, without_entry, [], [], {}, name: fixture.name())?
     assert loaded.success, f"{fixture}: {loaded.stderr}"
   }
+}
+
+proc write_oneshot(service_dir: Path, name: Str, command: Str, extra: Str) {
+  fp"{service_dir}/{name}.xsh".write(f"""##! Service fixture.
+
+## The service declaration.
+export let service = {{
+  name: "{name}",
+  kind: "oneshot",
+  command: process.command_argv("{command}", ["{command}"]),
+  targets: ["boot"],
+{extra}}}
+""")
+}
+
+test test_a_failing_oneshot_blocks_only_the_units_that_need_it [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "failing-oneshot")?
+  let service_dir = fp"{root}/services"
+  let run_dir = fp"{root}/run"
+  service_dir.mkdir()
+  write_oneshot(service_dir, "broken", "false", "")
+  write_oneshot(service_dir, "absent", "/nonexistent/program", "")
+  write_named_service(fp"{service_dir}/healthy.xsh", "healthy", "process.command_argv(\"sleep\", [\"sleep\", \"30\"])", ["boot"], "after: [\"broken\"]")
+  write_named_service(fp"{service_dir}/needy.xsh", "needy", "process.command_argv(\"sleep\", [\"sleep\", \"30\"])", ["boot"], "need: [\"broken\"]")
+  let source = xinit_policy_source()? + """
+prepare_control_inbox()
+var units = [unit_init(load_service(name)?) for name in ["broken", "absent", "healthy", "needy"]]
+units = reconcile_all(units, elapsed_now_ms()?)?
+units = reconcile_all(units, elapsed_now_ms()?)?
+defer { let _ = shutdown_all(units) }
+let healthy = units[2].pid
+assert healthy > 0 and units[2].state == "running", units[2].state
+assert units[0].state == "failed" and units[0].desired == "up" and units[0].restarts == 0
+assert units[1].state == "failed"
+assert units[3].state == "pending" and units[3].pid == 0
+assert next_wait_ms(units, elapsed_now_ms()?) == 3600000
+units = reconcile_all(units, elapsed_now_ms()? + 100000)?
+assert units[2].pid == healthy and units[0].restarts == 0
+assert read_status("broken")?.state == "failed"
+fp"{inbox_dir()?}/broken".write("up", mode: 0o770)
+units = drain_inbox(units)?
+assert units[0].state == "pending"
+"""
+  let result = test.run_xsh(ctx, source, env: {
+    XINIT_SERVICE_DIR: service_dir.display(),
+    XINIT_RUN_DIR: run_dir.display(),
+    XINIT_LOG_ROOT: fp"{root}/logs".display(),
+    XINIT_TEST_ALLOW_NON_PID1: "1",
+  }, name: "failing-oneshot.xsh")?
+  assert result.success, result.stderr
+  assert "xinit-start-failed: service=broken broken: start failed" in result.stderr, result.stderr
+  assert "xinit-start-failed: service=absent" in result.stderr, result.stderr
+}
+
+test test_a_failed_oneshot_that_asks_for_a_retry_backs_off_and_recovers [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "retried-oneshot")?
+  let service_dir = fp"{root}/services"
+  let run_dir = fp"{root}/run"
+  let marker = fp"{root}/ready"
+  service_dir.mkdir()
+  fp"{service_dir}/flaky.xsh".write(f"""##! Service fixture.
+
+## The service declaration.
+export let service = {{
+  name: "flaky",
+  kind: "oneshot",
+  command: process.command_argv("test", ["test", "-e", {json.encode(marker.display())?}]),
+  restart: {{mode: "on_failure", delay_ms: 5000, max_delay_ms: 60000}},
+}}
+""")
+  let source = xinit_policy_source()? + f"""
+let started = elapsed_now_ms()?
+var unit = unit_init(load_service("flaky")?)
+unit = reconcile_one(unit, [unit], started)?
+assert unit.state == "failed" and unit.next_ms >= started + 5000 and unit.current_delay == 10000
+assert next_wait_ms([unit], unit.next_ms - 40) == 40
+unit = reconcile_one(unit, [unit], unit.next_ms - 1)?
+assert unit.restarts == 0
+unit = reconcile_one(unit, [unit], unit.next_ms)?
+assert unit.state == "failed" and unit.restarts == 1 and unit.current_delay == 20000
+Path({json.encode(marker.display())?}).write("")
+unit = reconcile_one(unit, [unit], unit.next_ms)?
+assert unit.state == "running" and unit.ready and unit.restarts == 2
+"""
+  let result = test.run_xsh(ctx, source, env: {
+    XINIT_SERVICE_DIR: service_dir.display(),
+    XINIT_RUN_DIR: run_dir.display(),
+    XINIT_TEST_ALLOW_NON_PID1: "1",
+  }, name: "retried-oneshot.xsh")?
+  assert result.success, result.stderr
 }
