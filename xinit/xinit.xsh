@@ -1047,7 +1047,7 @@ proc scan_services() -> Result[List[Service]] {
       match load_service(name) {
         Ok(service) => { yield service }
         Err(problem) => {
-          if let Ok(service) = unloaded_service(entry.path, name) {
+          if let Ok(service) = unloaded_service(entry.path, name, []) {
             yield service
           } else {
             report_unit_failure(name, "load", problem)
@@ -1060,10 +1060,10 @@ proc scan_services() -> Result[List[Service]] {
   services
 }
 
-proc unloaded_service(path_value: Path, name: Str) -> Result[Service] {
+proc unloaded_service(path_value: Path, name: Str, targets: List[Str]) -> Result[Service] {
   let service = service_from_record(
     path_value,
-    {name, command: process.command_argv(name, [name]), restart: {mode: "never"}, logging: "off"},
+    {name, targets, command: process.command_argv(name, [name]), restart: {mode: "never"}, logging: "off"},
   )?
   {...service, kind: "unloaded"}
 }
@@ -1096,10 +1096,61 @@ pure dependency_edges(service: Service) -> List[Str] {
   [@service.need, @service.uses, @service.after]
 }
 
-proc check_service_graph(services: List[Service]) {
-  let names = service_names(services)
-  let facilities = builtin_facilities()
+pure preceding_services(services: List[Service], name: Str) -> Result[List[Str]] {
+  let deps = [dep for dep in dependency_edges(find_loaded_service(services, name)?) if contains_name(services, dep)]
+  deps.extend([service.name for service in services if name in service.before])
+}
 
+pure all_preceding_services(services: List[Service], name: Str) -> Result[List[Str]] {
+  var found = preceding_services(services, name)?
+  var next = 0
+
+  while next < found.len() {
+    found = found.extend([dep for dep in preceding_services(services, found[next])? if dep not in found])
+    next += 1
+  }
+
+  found
+}
+
+pure dependency_cycle(services: List[Service], name: Str) -> Result[List[Str]] {
+  let preceding = all_preceding_services(services, name)?
+
+  return [] when name not in preceding
+
+  [other for other in service_names(services) if other in preceding and name in all_preceding_services(services, other)?]
+}
+
+proc check_service_edges(services: List[Service], service: Service) {
+  let known = service_names(services).extend(builtin_facilities())
+
+  for dep in dependency_edges(service).extend(service.before) {
+    if dep not in known {
+      return Err(XinitError.Failed(kind: "xinit-deps", message: f"{field_context(service.path, "dependencies")}: unknown dependency '{dep}'"))
+    }
+  }
+
+  let cycle = dependency_cycle(services, service.name)?
+
+  if ! cycle.is_empty() {
+    return Err(XinitError.Failed(kind: "xinit-deps", message: f"{field_context(service.path, "dependencies")}: dependency cycle between {cycle.join(", ")}"))
+  }
+}
+
+proc contain_service_graph(services: List[Service]) -> Result[List[Service]] {
+  [match check_service_edges(services, service) {
+    Ok(_) => service
+    Err(_) => unloaded_service(service.path, service.name, service.targets)?
+  } for service in services]
+}
+
+proc load_contained_service(name: Str) -> Result[Service] {
+  let service = load_service(name)?
+  check_service_edges([service, @[other for other in scan_services()? if other.name != name]], service)
+  service
+}
+
+proc check_service_graph(services: List[Service]) {
   var seen = []
 
   for service in services {
@@ -1108,16 +1159,7 @@ proc check_service_graph(services: List[Service]) {
     }
 
     seen += [service.name]
-
-    for dep in dependency_edges(service).extend(service.before) {
-      if dep not in names and dep not in facilities {
-        return Err(XinitError.Failed(kind: "xinit-deps", message: f"{field_context(service.path, "dependencies")}: unknown dependency '{dep}'"))
-      }
-    }
-  }
-
-  for service in services {
-    let _ = visit_plan(services, service.name, [], [], []).context("xinit-deps", field_context(service.path, "dependencies"))?
+    check_service_edges(services, service)
   }
 }
 
@@ -1134,24 +1176,13 @@ pure visit_plan(
     return Err(XinitError.Failed(kind: "xinit-deps", message: f"dependency cycle: {stack.push(name).join(" -> ")}"))
   }
 
-  let service = find_loaded_service(services, name)?
   var next_done = done
   var next_out = out
 
-  for dep in dependency_edges(service) {
-    if contains_name(services, dep) {
-      let planned = visit_plan(services, dep, stack.push(name), next_done, next_out)?
-      next_done = planned.done
-      next_out = planned.out
-    }
-  }
-
-  for candidate in services {
-    if name in candidate.before {
-      let planned = visit_plan(services, candidate.name, stack.push(name), next_done, next_out)?
-      next_done = planned.done
-      next_out = planned.out
-    }
+  for dep in preceding_services(services, name)? {
+    let planned = visit_plan(services, dep, stack.push(name), next_done, next_out)?
+    next_done = planned.done
+    next_out = planned.out
   }
 
   next_done += [name]
@@ -1197,16 +1228,17 @@ proc plan_service_start(name: Str) -> Result[List[Str]] {
 }
 
 proc plan_target_start(target: Str) -> Result[List[Str]] {
-  plan_target(all_services()?, target)?
+  let services = all_services()?
+  check_service_graph(services)
+  plan_target(services, target)?
 }
 
-proc plan_target(services: List[Service], target: Str) -> Result[List[Str]] {
-  check_service_graph(services)
+pure plan_target(services: List[Service], target: Str) -> Result[List[Str]] {
   var out = []
   var done = []
 
   for service in services {
-    if target in service.targets or service.kind == "unloaded" {
+    if target in service.targets or (service.kind == "unloaded" and service.targets.is_empty()) {
       let planned = visit_plan(services, service.name, [], done, out)?
       done = planned.done
       out = planned.out
@@ -2077,7 +2109,7 @@ proc reconcile_one(unit: ServiceUnit, units: List[ServiceUnit], now: Int) -> Res
   return unit unless spawn_due(unit.pid, now, unit.next_ms)
 
   if unit.service.kind == "unloaded" {
-    return match load_service(unit.service.name) {
+    return match load_contained_service(unit.service.name) {
       Ok(service) => {...unit_init(service), restarts: unit.restarts}
       Err(problem) => mark_unit_failed(unit, unit.restarts, "load", problem)?
     }
@@ -2697,8 +2729,8 @@ proc scan_command(target: Str) {
     }
   }
 
+  services = contain_service_graph(services)?
   let names = if contains_name(services, target) {
-    check_service_graph(services)
     visit_plan(services, target, [], [], [])?.out
   } else {
     plan_target(services, target)?

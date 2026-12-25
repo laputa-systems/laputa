@@ -351,7 +351,7 @@ and its remaining limits.
 - **Fix with:** os-boundaries
 - **Effort:** S
 
-### LAP-176 · P3 · Qualify complete service-tree ownership beyond process groups
+### LAP-176 · P2 · Qualify complete service-tree ownership beyond process groups
 
 - **Area:** xinit · Lifecycle correctness
 - **Where:** `xinit/xinit.xsh` (session/group cleanup and cgroup resource handling), `xinit/docs/INIT.md#scanner-and-control`, `xinit/tests/fixtures/signal_storm.xsh`.
@@ -429,7 +429,7 @@ and its remaining limits.
 - **Fix with:** durable-state
 - **Effort:** S
 
-### LAP-197 · P3 · A service hook that hangs or crashes still stops the whole scanner
+### LAP-197 · P2 · A service hook that hangs or crashes still stops the whole scanner
 
 - **Area:** Boot · xinit
 - **Where:** `xinit/xinit.xsh`: `run_start_proc`, `run_stop_proc`, `run_reload_proc`, `run_finish`, `hook_ready`
@@ -438,16 +438,6 @@ and its remaining limits.
 - **Acceptance:** Scanner tests with a healthy unit beside units whose hooks hang, call `exit` and index out of range keep the healthy unit's PID, apply a request to it within its usual time, and report the broken unit.
 - **Fix with:** architect
 - **Effort:** M
-
-### LAP-198 · P3 · One service with an unknown or cyclic dependency stops every service
-
-- **Area:** Boot · xinit
-- **Where:** `xinit/xinit.xsh`: `scan_command`, `check_service_graph`, `visit_plan`
-- **Problem:** `xinit scan boot` ends with `xinit-deps` when any service names a dependency that has no module, or when two services depend on each other, so PID 1 restarts the scanner forever and no service runs. Reproduced with `need: ["nope"]` in one service, and with two services that are `after` each other, beside a healthy one. A module that does not load is already contained to its own unit.
-- **Recommendation:** Report the services with the bad edge as failed, as `scan_services` does for a module that does not load, and start the others. `xinit check` keeps rejecting such a graph.
-- **Acceptance:** Scanner tests with a healthy unit beside each kind of bad graph run the healthy unit and report the bad ones.
-- **Fix with:** none
-- **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 

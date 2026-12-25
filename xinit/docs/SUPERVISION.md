@@ -56,7 +56,8 @@ pending -> failed -> running ...
   `ready()` hook to answer true; the hook is evaluated once per scanner pass.
 - `running`: up (and ready, unless a readiness timeout promoted it; a promoted
   unit does not satisfy a dependent's `need`).
-- `failed`: the last start did not succeed, the module does not load, or a
+- `failed`: the last start did not succeed, the module does not load, the
+  service has an unknown dependency or is part of a dependency cycle, or a
   `stop()` or `finish()` hook failed. It is retried on the restart policy's
   backoff, or waits for an operator when the policy declines or the unit was
   stopped.

@@ -166,8 +166,9 @@ requires a qualified XSH observation primitive; it is not a production fallback.
 - `after`, `before`: ordering only.
 
 The built-in facility names `logger`, `net`, `dns`, and `firewall` need no
-service file. Any other dependency must resolve to a service file; cycles and
-missing dependencies are errors. `boot` starts all services declaring the
+service file. Any other dependency must resolve to a service file. `check`, `start`
+and `boot` refuse a graph with a missing dependency or a cycle; `scan` starts it
+without the services at fault (see [Restart](#restart)). `boot` starts all services declaring the
 target. `stop` refuses while running services `need` the target, unless a
 scanner owns the run directory.
 
@@ -252,6 +253,7 @@ A broken module or hook is contained to its own unit in the same way. The scanne
 | `STEP` | What failed | The unit afterwards |
 |---|---|---|
 | `load` | The module does not load, or its declaration is invalid | `failed`. Its targets are unknown, so every `scan TARGET` reports it. `xinit start` loads it again. |
+| `load` | The service names an unknown dependency, or is part of a dependency cycle | `failed`, without its dependencies: services ordered after it still start, and services that `need` it stay `pending`. `xinit start` checks it again. |
 | `finish` | `finish()` after an exit | `failed`, and retried like a failed start; after `xinit restart` it starts again. |
 | `stop` | `stop()` | The process group is stopped as if there were no hook. `failed` after `xinit stop`; `xinit restart` starts it again. |
 | `reload` | `reload()` | Still `running` with the same process. |

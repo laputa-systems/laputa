@@ -3049,12 +3049,17 @@ for group in groups {
 }
 """
 
-proc check_containment(ctx: TestContext, name: Str, broken: Str, steps: Str) {
+proc check_containment(ctx: TestContext, name: Str, broken: Str, steps: Str, partner = "", healthy_deps = "") {
   test.timeout(ctx, 60s)
   let root = test.temp_dir(ctx, name:)?
   fp"{root}/services".mkdir()
-  write_named_service(fp"{root}/services/healthy.xsh", "healthy", "process.command_argv(\"sleep\", [\"sleep\", \"600\"])", ["boot"], "")
+  write_named_service(fp"{root}/services/healthy.xsh", "healthy", "process.command_argv(\"sleep\", [\"sleep\", \"600\"])", ["boot"], healthy_deps)
   fp"{root}/services/broken.xsh".write(broken)
+
+  if partner != "" {
+    fp"{root}/services/partner.xsh".write(partner)
+  }
+
   let result = test.run_xsh(
     ctx,
     containment_driver.replace("STEPS", with: steps),
@@ -3093,6 +3098,64 @@ fp"{services}/broken.xsh".write(fp"{services}/healthy.xsh".read_text()?.replace(
 request("start", "broken")
 groups += [await_state("broken", "running")?.pid]
 """)
+}
+
+pure unit_with_dependencies(name: Str, deps: Str, targets = "\"boot\"") -> Str {
+  f"""##! A command with the dependencies under test.
+
+## The service declaration.
+export let service = {{
+  name: "{name}",
+  command: process.command_argv("sleep", ["sleep", "600"]),
+  targets: [{targets}],
+  dependencies: {{{deps}}},
+}}
+"""
+}
+
+test test_a_service_with_an_unknown_dependency_fails_alone_until_it_is_repaired [fs, process, error] { |ctx|
+  check_containment(
+    ctx,
+    "contain-unknown",
+    unit_with_dependencies("broken", "need: [\"nope\"]"),
+    """
+let failed = await_state("broken", "failed")?
+assert failed.desired == "up" and failed.pid == 0
+await_log("xinit-load-failed: service=broken ")
+await_log("unknown dependency 'nope'")
+request("start", "broken")
+assert await_state("broken", "failed")?.pid == 0
+assert unit("partner") is Err(_), "a service of another target was scanned"
+fp"{services}/broken.xsh".write(fp"{services}/broken.xsh".read_text()?.replace("nope", with: "dns"))
+request("start", "broken")
+groups += [await_state("broken", "running")?.pid]
+""",
+    partner: unit_with_dependencies("partner", "need: [\"nope\"]", targets: "\"other\""),
+    healthy_deps: "after: [\"broken\"]",
+  )
+}
+
+test test_a_dependency_cycle_fails_its_members_and_no_service_behind_it [fs, process, error] { |ctx|
+  check_containment(
+    ctx,
+    "contain-cycle",
+    unit_with_dependencies("broken", "after: [\"partner\"]"),
+    """
+for name in ["broken", "partner"] {
+  let failed = await_state(name, "failed")?
+  assert failed.desired == "up" and failed.pid == 0
+  await_log(f"xinit-load-failed: service={name} ")
+}
+await_log("dependency cycle between broken, partner")
+fp"{services}/partner.xsh".write(fp"{services}/partner.xsh".read_text()?.replace("after:", with: "before:"))
+for name in ["partner", "broken"] {
+  request("start", name)
+  groups += [await_state(name, "running")?.pid]
+}
+""",
+    partner: unit_with_dependencies("partner", "after: [\"broken\"]"),
+    healthy_deps: "after: [\"broken\"]",
+  )
 }
 
 test test_a_failing_finish_hook_fails_its_unit_alone [fs, process, error] { |ctx|
