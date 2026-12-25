@@ -430,3 +430,20 @@ export proc apply(
     model.Exec(spec) => apply_command(connection, spec)
   }
 }
+
+## Record triggered resources as owed before their trigger changes.
+export proc record_owed(connection: transport.Connection, path: Str, records: List[fact.OwedRecord]) [fs, process, net, error] -> Result[Unit, outcome.StepError] {
+  let args = collect {
+    yield path
+    for record in records {
+      yield record.triggered
+      yield record.trigger
+    }
+  }
+  step(connection, .Apply, .RecordOwed, args, false)
+}
+
+## Remove the owed records of a triggered resource after its run succeeds.
+export proc clear_owed(connection: transport.Connection, path: Str, triggered: Str) [fs, process, net, error] -> Result[Unit, outcome.StepError] {
+  step(connection, .Cleanup, .ClearOwed, [path, triggered], false)
+}

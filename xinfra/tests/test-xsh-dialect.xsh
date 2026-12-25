@@ -290,3 +290,45 @@ test a_local_xsh_host_converges_file_directory_link_command_and_service_and_reru
     assert ! site.exists()?
   }
 }
+
+test an_owed_restart_and_triggered_command_run_once_on_an_xsh_host { |ctx|
+  testing.require_linux_target()
+  let dir = test.temp_dir(ctx)?
+  xinit_fixture(dir)
+  fp"{dir}/logger.state".write("running\n")
+  let conf = fp"{dir}/conf"
+  let marker = fp"{dir}/ready"
+  let notified = fp"{dir}/notify.log"
+  let search = e"PATH"?
+  env ({PATH: f"{dir}/bin:{search}", XINIT_SERVICE_DIR: f"{dir}/services", XINIT_FAKE_DIR: f"{dir}"}) {
+    let resources = [
+      declare.file(id: "conf", at: f"{conf}", text: "one\n")?,
+      declare.command(id: "gate", argv: ["sh", "-c", "test -e \"$0\"", f"{marker}"], always: true)?,
+      declare.xinit_service(id: "restart", name: "logger", running: true, restart_on: ["conf"])?,
+      declare.command(id: "notify", argv: ["sh", "-c", "echo run >> \"$0\"", f"{notified}"], run_on: ["conf"])?,
+    ]
+    let prepared = workload.prepare([workload.Workload(host: testing.local_xsh_host(), resources:)])?
+    let first = engine.apply(prepared, settings(dir))
+    assert generated_statuses(first, ["conf", "gate", "restart", "notify"]) == ["changed", "failed", "blocked", "blocked"], report.text(first, true)
+    assert report.exit_status(first) == 3
+    assert ! notified.exists()?
+
+    let planned = engine.survey(.Plan, prepared, settings(dir))
+    assert generated_statuses(planned, ["restart", "notify"]) == ["drift", "drift"]
+    let checked = engine.survey(.Check, prepared, settings(dir))
+    assert report.exit_status(checked) == 1
+
+    marker.write("fixed\n")
+    let second = engine.apply(prepared, settings(dir))
+    assert generated_statuses(second, ["conf", "gate", "restart", "notify"]) == ["unchanged", "changed", "changed", "changed"]
+    assert report.exit_status(second) == 0
+    assert actions(dir) == ["restart logger"]
+    assert (notified.read_text() ?? "").lines() == ["run"]
+
+    let third = engine.apply(prepared, settings(dir))
+    assert generated_statuses(third, ["conf", "gate", "restart", "notify"]) == ["unchanged", "changed", "unchanged", "skipped"]
+    assert report.exit_status(third) == 0
+    assert actions(dir) == ["restart logger"]
+    assert (notified.read_text() ?? "").lines() == ["run"]
+  }
+}

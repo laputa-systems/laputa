@@ -115,6 +115,15 @@ export proc observe(connection: transport.Connection, spec: model.Spec) [fs, pro
   }
 }
 
+## The owed runs recorded on a host, read without mutating it.
+export proc owed_state(connection: transport.Connection, path: Str) [fs, process, net, error] -> Result[fact.OwedState, transport.TransportError] {
+  let execution = read(connection, .ReadOwed, [path])?
+  match report(execution) {
+    Ok(text) => Ok(probe.owed_fact(text))
+    Err(reason) => Ok(.OwedUnseen(reason))
+  }
+}
+
 ## The tools a host has and the authority it runs as, for `doctor`.
 export proc capabilities(connection: transport.Connection) [fs, process, net, error] -> Result[probe.Capabilities, transport.TransportError] {
   let execution = transport.exec(connection, .Capabilities)?
