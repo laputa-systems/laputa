@@ -2538,7 +2538,7 @@ proc maintain_log(unit: ServiceUnit) -> Result[ServiceUnit] {
   return unit when unit.log.out_fd < 0
 
   let log = if unit.log.notify_fd > 0 and unix.notify_ready(unit.log.notify_fd)? { end_notify(unit.log)? } else { unit.log }
-  let ended = unit.state == "stopped" or (unit.state == "failed" and ! retry_failed_start(unit))
+  let ended = unit.state == "stopped" or (unit.state == "failed" and (unit.desired == "down" or ! retry_failed_start(unit)))
   return {...unit, log: close_log(log)?} when ended and log.pid > 0 and log.notify_fd < 0
 
   match ensure_log(unit.service, log) {

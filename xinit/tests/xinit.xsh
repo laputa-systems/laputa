@@ -3154,9 +3154,19 @@ await_log("xinit-finish-failed: service=broken hook refused")
 test test_a_failing_stop_hook_fails_its_unit_alone_and_leaves_no_process [fs, process, error] { |ctx|
   check_containment(ctx, "contain-stop", unit_with_failing_hook("stop", "fs, process, env, time, error"), """
 let first = await_state("broken", "running")?.pid
+proc scanner_children() -> Result[Int] {
+  [entry for entry in process.list()? if entry.parent_pid == scanner.pid].len()
+}
+proc await_scanner_children(count: Int) {
+  if try { wait until scanner_children()? == count within 10s every 10ms } is Err(_) {
+    fail f"the scanner has {scanner_children()?} children, not {count}"
+  }
+}
+await_scanner_children(4)
 request("stop", "broken")
 let failed = await_state("broken", "failed")?
 assert failed.desired == "down" and failed.pid == 0
+await_scanner_children(2)
 assert process.kill_group(first, "0") is Err(_), "the failed stop left its process group"
 await_log("xinit-stop-failed: service=broken hook refused")
 request("start", "broken")
