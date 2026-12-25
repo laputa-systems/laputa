@@ -13,6 +13,16 @@ owns shared substrate changes; peer IDs below identify coordination, not authori
 to modify another checkout. Owning topic documents record qualified behavior
 and its remaining limits.
 
+### LAP-196 · P1 · A failing service hook or service module still ends the xinit scanner
+
+- **Area:** Boot · xinit
+- **Where:** `xinit/xinit.xsh`: `scan_units`, `run_finish`, `reconcile_child_exits`, `drain_claim`
+- **Problem:** A failed start is now contained to its unit, but by source these errors still leave `scan_units`: a service module that does not load, and a `finish`, `stop` or `reload` hook that returns an error. PID 1 then sweeps the session and starts the scanner again, so one broken unit restarts every service. Reproduced: with one module that does not load, no service starts at all.
+- **Recommendation:** Report the error as that unit's failure, as `mark_unit_failed` does for a start, and keep scanning. Keep cleanup errors, which mean owned processes survived, fatal.
+- **Acceptance:** Scanner tests with one healthy unit beside a unit whose module does not load, and beside units whose `finish`, `stop` and `reload` hooks fail, keep the healthy unit's PID and report the failed unit.
+- **Fix with:** none
+- **Effort:** S
+
 ### LAP-94 · P2 · Seed host-tools still installs build-base instead of the owned clang
 
 - **Area:** Build images / OT7
@@ -436,16 +446,6 @@ and its remaining limits.
 - **Recommendation:** Treat an incomplete key or an unreadable proof as absent and rebuild it, and sync a proof before it is published.
 - **Acceptance:** Tests stop GC between each step and truncate a proof file; the next build of that key succeeds.
 - **Fix with:** durable-state
-- **Effort:** S
-
-### LAP-196 · P3 · A failing service hook or service module still ends the xinit scanner
-
-- **Area:** Boot · xinit
-- **Where:** `xinit/xinit.xsh`: `scan_units`, `run_finish`, `reconcile_child_exits`, `drain_claim`
-- **Problem:** A failed start is now contained to its unit, but by source these errors still leave `scan_units`: a service module that does not load, and a `finish`, `stop` or `reload` hook that returns an error. PID 1 then sweeps the session and starts the scanner again, so one broken unit restarts every service. Not reproduced.
-- **Recommendation:** Report the error as that unit's failure, as `mark_unit_failed` does for a start, and keep scanning. Keep cleanup errors, which mean owned processes survived, fatal.
-- **Acceptance:** Scanner tests with one healthy unit beside a unit whose module does not load, and beside units whose `finish`, `stop` and `reload` hooks fail, keep the healthy unit's PID and report the failed unit.
-- **Fix with:** none
 - **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
