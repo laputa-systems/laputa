@@ -13,15 +13,6 @@ owns shared substrate changes; peer IDs below identify coordination, not authori
 to modify another checkout. Owning topic documents record qualified behavior
 and its remaining limits.
 
-### LAP-91 · P2 · musl regcomp overflows the C stack on long literal patterns
-
-- **Area:** Security
-- **Where:** `packages/musl/PKGBUILD.xsh` (musl 1.2.6 `src/regex/regcomp.c`, TRE's recursive parse and position passes)
-- **Problem:** `regcomp()` on a pattern of 200,000 literal `a` characters (`REG_EXTENDED|REG_NOSUB`) segfaults under an 8 MiB stack with unpatched musl 1.2.6; 100,000 and 150,000 compile, and 300,000 returns `REG_ESPACE`. Upstream commit 7813e911 (the regcomp integer-overflow fix) raises the stack limit, so with it 300,000 also segfaults. A program that compiles an untrusted regex can be crashed rather than handed an error. Reproduced on 2026-11-23 with static test programs linked against both builds; the recursing function was not identified, and both cases compile under `ulimit -s unlimited`.
-- **Recommendation:** Find the recursing pass, bound its depth so oversized patterns fail with `REG_ESPACE`, and carry it as a checksum-bound patch in a `laputa-systems` musl fork with an upstream draft. Keep a child-process regression for each length above.
-- **Fix with:** security, os-boundaries
-- **Effort:** M
-
 ### LAP-92 · P2 · zlib-rs crashes or corrupts output on four paths zlib 1.4 handles safely
 
 - **Area:** Security
@@ -201,8 +192,8 @@ and its remaining limits.
 
 - **Area:** Security
 - **Where:** `packages/musl/PKGBUILD.xsh:13` (1.2.6), `:49-140` (existing patches); musl `src/regex/regcomp.c:1051` (`tre_ast_new_union` result unchecked), `:1067` (passed to `marksub`), `:759` (`node->submatch_id` dereference), and the unchecked `tre_ast_new_catenation` call above; musl list 2026-11-29 messages 5-14
-- **Problem:** A failed `tre_ast_new_union` leaves `nunion` NULL, `marksub` dereferences it at `node->submatch_id`, and `regcomp` terminates the process instead of returning `REG_ESPACE`; Felker also flagged the unchecked `tre_ast_new_catenation` one line above, which can misparse silently. The pinned 1.2.6 carries seven local patches (regcomp integer-overflow, GB18030 iconv decoder, floatscan wrap, resolv zero attempts, timer create thread, fnmatch ranges, and decimal underflow errno) and is affected. Szabolcs Nagy posted `0001-regex-fix-missing-alloc-failure-checks-in-regcomp.patch` to the list on 2026-11-29 20:07, but it is not in 1.2.6 and its merge was not confirmable. This is a second `regcomp` crash path, distinct from LAP-91's stack exhaustion: it needs allocation failure rather than a long pattern, and no maintained service is shown to compile an attacker-controlled regex. Felker asked that no LLM-generated patch be sent to the list, so only the maintainer patch is in scope.
-- **Recommendation:** Wait for the list patch to merge, then backport it as a checksum-bound patch beside the existing seven. Add a deterministic allocation-failure regression to the musl proof: in a child process with a bounded address space, compile a pattern sized to exhaust the remaining heap and assert `REG_ESPACE` and no signal, then verify ordinary alternation and grouping still compile and match. Run it on x86_64 and aarch64 like the other musl regressions, and keep LAP-91's stack-depth case separate.
+- **Problem:** A failed `tre_ast_new_union` leaves `nunion` NULL, `marksub` dereferences it at `node->submatch_id`, and `regcomp` terminates the process instead of returning `REG_ESPACE`; Felker also flagged the unchecked `tre_ast_new_catenation` one line above, which can misparse silently. The pinned 1.2.6 carries eight local patches (regcomp integer-overflow, GB18030 iconv decoder, floatscan wrap, resolv zero attempts, timer create thread, fnmatch ranges, decimal underflow errno, and regcomp stack) and is affected. Szabolcs Nagy posted `0001-regex-fix-missing-alloc-failure-checks-in-regcomp.patch` to the list on 2026-11-29 20:07, but it is not in 1.2.6 and its merge was not confirmable. This is a second `regcomp` crash path, distinct from LAP-91's stack exhaustion: it needs allocation failure rather than a long pattern, and no maintained service is shown to compile an attacker-controlled regex. Felker asked that no LLM-generated patch be sent to the list, so only the maintainer patch is in scope.
+- **Recommendation:** Wait for the list patch to merge, then backport it as a checksum-bound patch beside the existing eight. Add a deterministic allocation-failure regression to the musl proof: in a child process with a bounded address space, compile a pattern sized to exhaust the remaining heap and assert `REG_ESPACE` and no signal, then verify ordinary alternation and grouping still compile and match. Run it on x86_64 and aarch64 like the other musl regressions, and keep the long-literal cases separate.
 - **Fix with:** security
 - **Effort:** M
 
@@ -218,7 +209,7 @@ and its remaining limits.
 ### LAP-116 · P3 · musl 1.2.6 nftw can leak a directory descriptor when the callback stops the walk
 
 - **Area:** Packages, musl
-- **Where:** packages/musl/PKGBUILD.xsh (1.2.6, seven local patches, none touching src/misc/nftw.c)
+- **Where:** packages/musl/PKGBUILD.xsh (1.2.6, eight local patches, none touching src/misc/nftw.c)
 - **Problem:** A report on the musl list (2026-12-03, confirmed 2026-12-04) shows `nftw()` returning without closing the directory it opened when the callback returns nonzero; the ancestor-cycle path returns early the same way. The packaged source has that pattern. No direct `nftw` caller was found in the distribution's own sources; third-party packages were not searched, and no upstream fix or CVE exists yet. Unverified on the packaged libc.
 - **Recommendation:** Watch for the upstream fix and carry it as a checksum-bound patch when it lands. Add a bounded regression against the packaged libc on both architectures: in a child with a low descriptor limit, stop a walk through a nonzero callback repeatedly and require the callback's value back and an unchanged descriptor count; add a cycle fixture if the second path is confirmed.
 - **Fix with:** none

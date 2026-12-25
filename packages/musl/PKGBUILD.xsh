@@ -13,7 +13,7 @@ export const package_kind = "payload"
 export const ver = "1.2.6"
 
 ## Package release revision.
-export const rel = "19"
+export const rel = "20"
 
 ## Runtime package dependencies.
 export let deps = []
@@ -137,6 +137,19 @@ export const upstream_sources = [
       },
     ],
   },
+  {
+    source: p"patches/musl-regcomp-stack.patch",
+    kind: "auto",
+    architectures: [
+      "all",
+    ],
+    checksums: [
+      {
+        arch: "all",
+        sha256: "9a5d41121f14831176d6ddd8f70651c41ace719afbfc2cff405f108ef49f4f6d",
+      },
+    ],
+  },
 ]
 
 const filetree_common = [
@@ -249,7 +262,7 @@ export proc build(dest: Path) [fs, process, env, error] {
   let arch = types.pm_target_arch(package_target)
   let triple = f"{arch}-linux-musl"
 
-  for patch_file in [p"musl-regcomp-int-overflow.patch", p"musl-gb18030-iconv-decoder.patch", p"musl-floatscan-wrap.patch", p"musl-resolv-zero-attempts.patch", p"musl-timer-create-thread.patch", p"musl-fnmatch-ranges-invalid.patch", p"musl-decimal-underflow-errno.patch"] {
+  for patch_file in [p"musl-regcomp-int-overflow.patch", p"musl-gb18030-iconv-decoder.patch", p"musl-floatscan-wrap.patch", p"musl-resolv-zero-attempts.patch", p"musl-timer-create-thread.patch", p"musl-fnmatch-ranges-invalid.patch", p"musl-decimal-underflow-errno.patch", p"musl-regcomp-stack.patch"] {
     let _ = patch.apply(p".", patch_file.read_text()?, 1)?
   }
 

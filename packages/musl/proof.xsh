@@ -313,7 +313,7 @@ int main(void) { puts(clone_entry ? "hello musl" : "no clone"); return 0; }
 #include <sys/resource.h>
 #include <sys/wait.h>
 
-enum { INPUT_LIMIT = 1024000, CASES = 6 };
+enum { INPUT_LIMIT = 1024000, CASES = 10 };
 
 static const char *names[CASES] = {
   "ordinary patterns compile and match",
@@ -322,6 +322,10 @@ static const char *names[CASES] = {
   "nested {255} repetitions are refused",
   "nested {255,} alternation repetitions are refused",
   "three nested {255} repetitions are refused",
+  "100000 literals compile in an 8 MiB stack",
+  "150000 literals compile in an 8 MiB stack",
+  "200000 literals compile in an 8 MiB stack",
+  "300000 literals compile in an 8 MiB stack",
 };
 
 static void say(const char *msg) {
@@ -382,6 +386,20 @@ static int nested(const char *pattern) {
   return rc == REG_ESPACE ? 0 : 3;
 }
 
+static int long_literal(size_t n) {
+  struct rlimit cap = { 8UL << 20, 8UL << 20 };
+  if (setrlimit(RLIMIT_STACK, &cap)) return 1;
+  char *pattern = malloc(n + 1);
+  if (!pattern) return 2;
+  memset(pattern, 'a', n);
+  pattern[n] = 0;
+  regex_t re;
+  if (regcomp(&re, pattern, REG_EXTENDED | REG_NOSUB)) return 3;
+  int miss = regexec(&re, "aaa", 0, 0, 0);
+  regfree(&re);
+  return miss == REG_NOMATCH ? 0 : 4;
+}
+
 static int run_case(int id) {
   switch (id) {
   case 0: return ordinary();
@@ -390,6 +408,10 @@ static int run_case(int id) {
   case 3: return nested("(((a{255}){255}){255}){255}");
   case 4: return nested("((a|b*){255,}){255,}");
   case 5: return nested("((a{255}){255}){255}");
+  case 6: return long_literal(100000);
+  case 7: return long_literal(150000);
+  case 8: return long_literal(200000);
+  case 9: return long_literal(300000);
   }
   return 99;
 }
