@@ -418,19 +418,23 @@ test test_world_args_reject_ambiguous_or_incomplete_commands [error] {
   }
 }
 
-test test_world_containers_are_offline_with_a_read_only_checkout [error] {
-  let value = xsh_seed.xsh_seed_arch("aarch64")?
-  let argv = world.world_container_argv(
+pure offline_world_argv(confine_kernel: Bool) -> Result[List[Str], Error] {
+  world.world_container_argv(
     p"docker",
     p"/work/laputa",
     p"/s",
-    value,
+    xsh_seed.xsh_seed_arch("aarch64")?,
     "laputa-package-tools:aarch64-b",
     p"/work/laputa/.out/world/aarch64",
     p"/work/laputa/.out/artifacts/aarch64",
     {uid: 1000, gid: 1000},
     ["/bin/xsh", "pm.xsh"],
+    confine_kernel:,
   )
+}
+
+test test_world_containers_are_offline_with_a_read_only_checkout [error] {
+  let argv = offline_world_argv(confine_kernel: false)?
   assert [item for item in argv if item == "--network"].len() == 1
   assert "none" in argv
   assert "linux/arm64" in argv
@@ -443,6 +447,13 @@ test test_world_containers_are_offline_with_a_read_only_checkout [error] {
   assert argv[-2] == "/bin/xsh"
   assert "/src/laputa/seed/container_entry.xsh" in argv
   assert "1000" in argv
+}
+
+test test_world_containers_confine_the_kernel_tasks_only_when_asked [error] {
+  let ordinary = offline_world_argv(confine_kernel: false)?
+  let confined = offline_world_argv(confine_kernel: true)?
+  assert "XSH_LINUX_KBUILD_CONFINE=1" not in ordinary
+  assert "--env XSH_LINUX_KBUILD_CONFINE=1 --workdir /src/laputa laputa-package-tools:aarch64-b" in confined.join(" ")
 }
 
 test test_host_mirror_refuses_a_toolchain_other_than_xsh_roots [fs, process, error] { |ctx|

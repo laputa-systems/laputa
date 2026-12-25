@@ -141,6 +141,7 @@ export pure world_owned_argv(owner: WorldOwner, inner: List[Str]) -> List[Str] {
 }
 
 ## Construct one offline package-tools run: `output` at /output, `store` at /artifacts, owned by `owner` afterwards.
+## With `confine_kernel`, a kernel recipe it runs confines each build task to its declared paths.
 export pure world_container_argv(
   docker: Path,
   laputa_root: Path,
@@ -151,6 +152,7 @@ export pure world_container_argv(
   store: Path,
   owner: WorldOwner,
   inner: List[Str],
+  confine_kernel = false,
 ) -> List[Str] {
   [
     docker.display(),
@@ -168,6 +170,7 @@ export pure world_container_argv(
     "--mount",
     f"type=bind,src={store},dst=/artifacts",
     @world_kbuild_cache_mount_argv(laputa_root),
+    @(if confine_kernel { ["--env", "XSH_LINUX_KBUILD_CONFINE=1"] } else { [] }),
     "--workdir",
     "/src/laputa",
     tag,
@@ -181,6 +184,7 @@ type WorldContainer = {
   seed: Path,
   value: xsh_seed.SeedArch,
   tag: Str,
+  confine_kernel: Bool,
   owner: WorldOwner,
 }
 
@@ -189,7 +193,8 @@ proc world_container(laputa_root: Path, value: xsh_seed.SeedArch) -> Result[Worl
   let seed = xsh_seed.xsh_seed_require(laputa_root, value.arch)?
   let tag = images.ensure_package_tools(docker, laputa_root, value)?
   let id = unix.id()?
-  {docker, laputa_root, seed, value, tag, owner: {uid: id.uid, gid: id.gid}}
+  let confine_kernel = (e"XSH_LINUX_KBUILD_CONFINE" ?? "") == "1"
+  {docker, laputa_root, seed, value, tag, confine_kernel, owner: {uid: id.uid, gid: id.gid}}
 }
 
 proc world_run(container: WorldContainer, output: Path, store: Path, inner: List[Str], label: Str) {
@@ -206,6 +211,7 @@ proc world_run(container: WorldContainer, output: Path, store: Path, inner: List
     store,
     container.owner,
     inner,
+    confine_kernel: container.confine_kernel,
   )
   let status = process.run(process.command_argv(container.docker, argv, container.laputa_root))?
 
