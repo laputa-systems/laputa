@@ -69,11 +69,66 @@ pure material_for(prepared: workload.Prepared, host: Str, resource: model.Resour
   }
 }
 
-proc survey_host(mode: Mode, entry: workload.Workload, prepared: workload.Prepared) [fs, env, process, net, error] -> report.HostReport {
+## The host's record of owed runs, beside the lock. A reboot empties /run but does not run an owed command, so the record of a lock there goes to /var/lib.
+export pure owed_path(lock_path: Str, host: Str) -> Str {
+  let target = lock_path.replace("{host}", with: host)
+  if target.starts_with("/run/") { f"/var/lib/{fp"{target}".name}.owed" } else { f"{target}.owed" }
+}
+
+pure owed_triggers(owed: List[fact.OwedRecord], id: Str) -> List[Str] {
+  owed |> where { |record| record.triggered == id } |> map .trigger |> collect()
+}
+
+pure has_owed(owed: List[fact.OwedRecord], id: Str) -> Bool {
+  owed |> any { |record| record.triggered == id }
+}
+
+pure triggered_resources(resources: List[model.Resource], trigger_id: Str) -> List[Str] {
+  resources
+    |> where { |resource| trigger_id in model.triggers(resource.spec) }
+    |> map .id
+    |> collect()
+}
+
+pure owed_records(trigger_id: Str, triggered: List[Str]) -> List[fact.OwedRecord] {
+  triggered |> map { |id| fact.OwedRecord(triggered: id, trigger: trigger_id) } |> collect()
+}
+
+pure added_owed(owed: List[fact.OwedRecord], added: List[fact.OwedRecord]) -> List[fact.OwedRecord] {
+  var result = owed
+  for record in added {
+    if ! (result |> any { |item| item.triggered == record.triggered and item.trigger == record.trigger }) {
+      result += [record]
+    }
+  }
+  result
+}
+
+pure cleared_owed(owed: List[fact.OwedRecord], cleared: List[Str]) -> List[fact.OwedRecord] {
+  owed |> where { |record| record.triggered not in cleared } |> collect()
+}
+
+proc survey_host(mode: Mode, entry: workload.Workload, prepared: workload.Prepared, settings: Settings) [fs, env, process, net, error] -> report.HostReport {
   let name = entry.host.name
   let secrets = prepared.secrets
   let connection = transport.connect(entry.host) ?? {
     return report.HostReport(host: name, ok: false, phase: "connect", detail: clean(.message, secrets), entries: [])
+  }
+
+  let records_path = owed_path(settings.lock_path, name)
+  let found: Result[List[fact.OwedRecord], Str] = match observe.owed_state(connection, records_path) {
+    Err(error) => Err(clean(f"owed runs: {error.message}", secrets))
+    Ok(read) => match read {
+      fact.OwedFound(records) => Ok(records)
+      fact.OwedUnseen(reason) => Err(clean(f"owed runs: {reason.detail}", secrets))
+    }
+  }
+  let owed = match found {
+    Ok(records) => records
+    Err(message) => {
+      let _ = transport.disconnect(connection)
+      return report.HostReport(host: name, ok: false, phase: "observe", detail: message, entries: [])
+    }
   }
 
   var entries: List[report.Entry] = []
@@ -84,7 +139,7 @@ proc survey_host(mode: Mode, entry: workload.Workload, prepared: workload.Prepar
       return report.HostReport(host: name, ok: false, phase: "observe", detail: clean(f"{resource.id}: {.message}", secrets), entries:)
     }
 
-    let verdict = compare.verdict(resource.spec, state, material_for(prepared, name, resource), planned)
+    let verdict = compare.verdict(resource.spec, state, material_for(prepared, name, resource), planned, owed_triggers(owed, resource.id))
     let conditional = intersects(model.dependencies(resource), planned)
     entries += [verdict_entry(name, resource, verdict, conditional, secrets)]
     if planned_change(mode, verdict) {
@@ -99,7 +154,7 @@ proc survey_host(mode: Mode, entry: workload.Workload, prepared: workload.Prepar
 ## Observe every selected host and report what apply would change. Nothing is
 ## mutated, no lock is taken, and each host is connected only for the read.
 export proc survey(mode: Mode, prepared: workload.Prepared, settings: Settings) [fs, env, process, net, error] -> report.Report {
-  let hosts = prepared.workloads |> par-map(jobs: settings.jobs) { |entry| survey_host(mode, entry, prepared) } |> collect()
+  let hosts = prepared.workloads |> par-map(jobs: settings.jobs) { |entry| survey_host(mode, entry, prepared, settings) } |> collect()
   report.Report(mode: f"{mode}", hosts:)
 }
 
@@ -112,13 +167,23 @@ type HostState = {
   stopped: Str?,
   active: Str?,
   changed: List[Str],
+  owed: List[fact.OwedRecord],
   unsettled: List[Str],
   entries: List[report.Entry],
 }
 
 type Step = {state: HostState, resource: model.Resource}
 
-type Reconciled = {host: Str, id: Str, outcome: outcome.Outcome, entry: report.Entry}
+type Attempted = {outcome: outcome.Outcome, recorded: List[fact.OwedRecord], cleared: List[Str]}
+
+type Reconciled = {
+  host: Str,
+  id: Str,
+  outcome: outcome.Outcome,
+  entry: report.Entry,
+  recorded: List[fact.OwedRecord],
+  cleared: List[Str],
+}
 
 pure outcome_entry(host: Str, resource: model.Resource, result: outcome.Outcome, secrets: List[Str]) -> report.Entry {
   let kind = model.kind(resource.spec)
@@ -214,12 +279,25 @@ proc run_drift(
   state: fact.Fact,
   drift: compare.Drift,
   material: compare.Material?,
-) [fs, env, process, net, error] -> outcome.Outcome {
-  if let Err(failure) = mutate.apply(connection, resource, state, drift, declared_content(resource), material) {
+  records_path: Str,
+  triggered: List[Str],
+) [fs, env, process, net, error] -> Attempted {
+  let owed = owed_records(resource.id, triggered)
+  if ! owed.is_empty() {
+    match mutate.record_owed(connection, records_path, owed) {
+      Err(error) => {
+        return Attempted(outcome: outcome.of_error(error), recorded: [], cleared: [])
+      }
+      Ok(_) => {}
+    }
+  }
+
+  let result = if let Err(failure) = mutate.apply(connection, resource, state, drift, declared_content(resource), material) {
     outcome.of_error(failure)
   } else {
     confirm(connection, resource, drift, material)
   }
+  Attempted(outcome: result, recorded: owed, cleared: [])
 }
 
 pure declared_content(resource: model.Resource) -> model.Content? {
@@ -253,54 +331,81 @@ proc fresh_material(resource: model.Resource) [fs, env, error] -> Result[compare
   Ok(measured)
 }
 
+pure satisfied_outcome(resource: model.Resource) -> outcome.Outcome {
+  match resource.spec {
+    model.Exec(_) => .Skipped(skip_reason(resource.spec))
+    else => outcome.Unchanged
+  }
+}
+
 proc settle(
   connection: transport.Connection,
   resource: model.Resource,
   state: fact.Fact,
   material: compare.Material?,
   changed: List[Str],
-) [fs, env, process, net, error] -> outcome.Outcome {
-  match compare.verdict(resource.spec, state, material, changed) {
-    compare.Satisfied => {
-      match resource.spec {
-        model.Exec(_) => .Skipped(skip_reason(resource.spec))
-        else => outcome.Unchanged
-      }
-    }
-    compare.Conflicting(reason) => failed_at(.Apply, f"refusing to change: {reason}")
-    compare.Uncertain(reason) => failed_at(.Observe, f"cannot establish the current state ({reason.cause}): {reason.detail}")
+  owed: List[Str],
+  had_owed: Bool,
+  records_path: Str,
+  triggered: List[Str],
+) [fs, env, process, net, error] -> Attempted {
+  let base = match compare.verdict(resource.spec, state, material, changed, owed) {
+    compare.Satisfied => Attempted(outcome: satisfied_outcome(resource), recorded: [], cleared: [])
+    compare.Conflicting(reason) => Attempted(outcome: failed_at(.Apply, f"refusing to change: {reason}"), recorded: [], cleared: [])
+    compare.Uncertain(reason) => Attempted(outcome: failed_at(.Observe, f"cannot establish the current state ({reason.cause}): {reason.detail}"), recorded: [], cleared: [])
     compare.Unevaluated(reason) => {
       let drift = compare.Drift(act: .Run, changes: [compare.Change(field: "run", from: "-", to: reason)])
-      run_drift(connection, resource, state, drift, material)
+      run_drift(connection, resource, state, drift, material, records_path, triggered)
     }
-    compare.Drifted(drift) => run_drift(connection, resource, state, drift, material)
+    compare.Drifted(drift) => run_drift(connection, resource, state, drift, material, records_path, triggered)
+  }
+  if ! had_owed or ! outcome.settled(base.outcome) {
+    return base
+  }
+
+  match mutate.clear_owed(connection, records_path, resource.id, base.outcome is .Changed(_)) {
+    Ok(_) => {...base, cleared: [resource.id]}
+    Err(error) => {...base, outcome: outcome.of_error(error)}
   }
 }
 
-proc reconcile_one(connection: transport.Connection, resource: model.Resource, changed: List[Str]) [fs, env, process, net, error] -> outcome.Outcome {
+proc reconcile_one(
+  connection: transport.Connection,
+  resource: model.Resource,
+  changed: List[Str],
+  owed: List[Str],
+  had_owed: Bool,
+  records_path: Str,
+  triggered: List[Str],
+) [fs, env, process, net, error] -> Attempted {
   match fresh_material(resource) {
-    Err(error) => failed_at(.Stage, error.message)
+    Err(error) => Attempted(outcome: failed_at(.Stage, error.message), recorded: [], cleared: [])
     Ok(material) => {
       match observe.observe(connection, resource.spec) {
-        Err(error) => failed_at(.Observe, error.message)
-        Ok(state) => settle(connection, resource, state, material, changed)
+        Err(error) => Attempted(outcome: failed_at(.Observe, error.message), recorded: [], cleared: [])
+        Ok(state) => settle(connection, resource, state, material, changed, owed, had_owed, records_path, triggered)
       }
     }
   }
 }
 
-proc attempt(step: Step) [fs, env, process, net, error] -> outcome.Outcome {
+proc attempt(step: Step, settings: Settings) [fs, env, process, net, error] -> Attempted {
   guard let connection = step.state.connection else {
-    return failed_at(.Connect, "the host has no connection")
+    return Attempted(outcome: failed_at(.Connect, "the host has no connection"), recorded: [], cleared: [])
   }
 
-  reconcile_one(connection, step.resource, step.state.changed)
+  let resource = step.resource
+  let owed = owed_triggers(step.state.owed, resource.id)
+  let had_owed = has_owed(step.state.owed, resource.id)
+  let triggered = triggered_resources(step.state.workload.resources, resource.id)
+  let records_path = owed_path(settings.lock_path, step.state.workload.host.name)
+  reconcile_one(connection, resource, step.state.changed, owed, had_owed, records_path, triggered)
 }
 
-proc run_step(step: Step, secrets: List[Str]) [fs, env, process, net, error] -> Reconciled {
+proc run_step(step: Step, settings: Settings, secrets: List[Str]) [fs, env, process, net, error] -> Reconciled {
   let name = step.state.workload.host.name
-  let result = attempt(step)
-  Reconciled(host: name, id: step.resource.id, outcome: result, entry: outcome_entry(name, step.resource, result, secrets))
+  let attempted = attempt(step, settings)
+  Reconciled(host: name, id: step.resource.id, outcome: attempted.outcome, entry: outcome_entry(name, step.resource, attempted.outcome, secrets), recorded: attempted.recorded, cleared: attempted.cleared)
 }
 
 type Locked = {host: Str, held: lock.Held?, failure: Str?}
@@ -319,6 +424,26 @@ proc take_lock(state: HostState, lock_path: Str, secrets: List[Str]) [fs, env, p
   }
 }
 
+type Loaded = {host: Str, owed: List[fact.OwedRecord], failure: Str?}
+
+proc load_owed(state: HostState, settings: Settings, secrets: List[Str]) [fs, env, process, net, error] -> Loaded {
+  let host = state.workload.host.name
+  guard let connection = state.connection else {
+    return Loaded(host:, owed: [], failure: "the host has no connection")
+  }
+
+  let records_path = owed_path(settings.lock_path, host)
+  match observe.owed_state(connection, records_path) {
+    Err(error) => Loaded(host:, owed: [], failure: clean(f"owed runs: {error.message}", secrets))
+    Ok(read) => {
+      match read {
+        fact.OwedFound(records) => Loaded(host:, owed: records, failure: null)
+        fact.OwedUnseen(reason) => Loaded(host:, owed: [], failure: clean(f"owed runs: {reason.detail}", secrets))
+      }
+    }
+  }
+}
+
 pure initial_state(entry: workload.Workload) -> HostState {
   HostState(
     workload: entry,
@@ -329,6 +454,7 @@ pure initial_state(entry: workload.Workload) -> HostState {
     stopped: null,
     active: null,
     changed: [],
+    owed: [],
     unsettled: [],
     entries: [],
   )
@@ -359,7 +485,8 @@ pure absorb(state: HostState, done: Reconciled, policy: FailurePolicy) -> HostSt
   } else {
     state.stopped
   }
-  {...state, changed: changed, unsettled: unsettled, stopped: stopped, entries: state.entries + [done.entry]}
+  let owed = cleared_owed(added_owed(state.owed, done.recorded), done.cleared)
+  {...state, changed: changed, owed: owed, unsettled: unsettled, stopped: stopped, entries: state.entries + [done.entry]}
 }
 
 pure blocked_state(state: HostState, resource: model.Resource, reason: Str, secrets: List[Str]) -> HostState {
@@ -504,6 +631,17 @@ export proc apply(prepared: workload.Prepared, settings: Settings) [fs, env, pro
     }
   }
 
+  let owing = states.values() |> where .fatal == null |> collect()
+  let reads = owing |> par-map(jobs: settings.jobs) { |state| load_owed(state, settings, secrets) } |> collect()
+  for item in reads {
+    let state = states.get(item.host) ?? initial_state(prepared.workloads[0])
+    if item.failure != null {
+      states[item.host] = with_fatal(state, "observe", item.failure)
+    } else {
+      states[item.host] = {...state, owed: item.owed}
+    }
+  }
+
   var aborted = null
   for id in prepared.operations {
     let steps: List[Step] = collect {
@@ -528,7 +666,7 @@ export proc apply(prepared: workload.Prepared, settings: Settings) [fs, env, pro
       states[name] = {...state, active: id}
     }
 
-    let results = steps |> par-map(jobs: settings.jobs) { |step| run_step(step, secrets) } |> collect()
+    let results = steps |> par-map(jobs: settings.jobs) { |step| run_step(step, settings, secrets) } |> collect()
     for done in results {
       let state = states.get(done.host) ?? initial_state(prepared.workloads[0])
       states[done.host] = {...absorb(state, done, settings.policy), active: null}

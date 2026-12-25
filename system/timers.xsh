@@ -204,7 +204,6 @@ export type TimerView = {
 export type TimerRuntime = {
   next_mono_ms: Int,
   next_wall_ms: Int,
-  running: Bool,
   pending_start: Bool,
   pending_missed: Int,
   queued: Bool,
@@ -504,6 +503,11 @@ export pure timer_state_started(previous: TimerState, wall_ms: Int) -> TimerStat
     cancelled: previous.cancelled,
     calendar_next_wall_ms: previous.calendar_next_wall_ms,
   }
+}
+
+## Whether the durable record says its attempt is still live.
+export pure timer_state_running(state: TimerState) -> Bool {
+  state.last_outcome == "running"
 }
 
 ## The durable record after one run finishes.
@@ -1424,8 +1428,9 @@ proc timer_start(
   now: TimerClock,
   store: TimerWriterStore,
 ) -> Result[TimerStartOutcome, Error] {
+  let started_state = timer_state_started(state, now.wall_ms)
   match timer_launch(job, occurrence_wall_ms, attempt, missed, now, store) {
-    Ok(started) => Ok({started: started, state: timer_state_started(state, now.wall_ms), runtime: runtime})
+    Ok(started) => Ok({started: started, state: started_state, runtime: runtime})
     Err(problem) => {
       timer_log(f"event=job-spawn-error name={job.name} attempt={attempt} message={problem.message}")
       var next = runtime
@@ -1515,7 +1520,6 @@ proc timer_initial_runtime(job: TimerJob, state: TimerState, armed: TimerClock) 
   {
     next_mono_ms: due.next_mono_ms,
     next_wall_ms: due.next_wall_ms,
-    running: false,
     pending_start: pending,
     pending_missed: due.missed,
     queued: false,
@@ -1544,7 +1548,8 @@ proc timer_views(
 ) -> Map[TimerView] {
   var views: Map[TimerView] = {}
   for job in jobs {
-    let runtime = runtimes.get(job.name) ?? timer_initial_runtime(job, states.get(job.name) ?? timer_state_new(job.name), now)
+    let state = states.get(job.name) ?? timer_state_new(job.name)
+    let runtime = runtimes.get(job.name) ?? timer_initial_runtime(job, state, now)
     if job.name in cancelled {
       views[job.name] = TimerView(state: "cancelled", next_wall_ms: null, next_in_ms: 0, next_source: "cancelled", retry_attempt: 0, retry_in_ms: 0)
       continue
@@ -1573,7 +1578,7 @@ proc timer_views(
       )
       continue
     }
-    if runtime.running {
+    if timer_state_running(state) {
       if job.schedule == "calendar" {
         let wait_ms = if runtime.next_wall_ms > now.wall_ms { runtime.next_wall_ms - now.wall_ms } else { 0 }
         views[job.name] = TimerView(state: "running", next_wall_ms: runtime.next_wall_ms, next_in_ms: wait_ms, next_source: "calendar", retry_attempt: 0, retry_in_ms: 0)
@@ -1758,7 +1763,6 @@ proc timers_run(config: SchedulerConfig) [fs, process, time, env, io, error] {
         var state = states.get(entry.name) ?? timer_state_new(entry.name)
         state = timer_state_finished(state, now.wall_ms, "timeout", null)
         var runtime = runtimes.get(entry.name) ?? timer_initial_runtime(job, state, now)
-        runtime.running = false
         timer_log(f"event=job-timeout name={entry.name} attempt={entry.attempt} timeout_ms={job.timeout_ms}")
         let _ = timer_writer_settle(store, entry.name)?
         if ! (entry.name in cancelled) {
@@ -1768,7 +1772,6 @@ proc timers_run(config: SchedulerConfig) [fs, process, time, env, io, error] {
             runtime = attempt.runtime
             runtime.queued = false
             if let launched = attempt.started {
-              runtime.running = true
               started_now += [launched]
               timer_log(f"event=job-start name={entry.name} attempt=1 queued=1 pid={launched.handle.pid}")
             }
@@ -1810,7 +1813,6 @@ proc timers_run(config: SchedulerConfig) [fs, process, time, env, io, error] {
         var state = states.get(entry.name) ?? timer_state_new(entry.name)
         state = timer_state_finished(state, now.wall_ms, outcome, code)
         var runtime = runtimes.get(entry.name) ?? timer_initial_runtime(job, state, now)
-        runtime.running = false
         timer_log(f"event=job-finish name={entry.name} attempt={entry.attempt} outcome={outcome} exit={code ?? -1}")
         let _ = timer_writer_settle(store, entry.name)?
         if ! (entry.name in cancelled) {
@@ -1820,7 +1822,6 @@ proc timers_run(config: SchedulerConfig) [fs, process, time, env, io, error] {
             runtime = attempt.runtime
             runtime.queued = false
             if let launched = attempt.started {
-              runtime.running = true
               started_now += [launched]
               timer_log(f"event=job-start name={entry.name} attempt=1 queued=1 pid={launched.handle.pid}")
             }
@@ -1857,7 +1858,6 @@ proc timers_run(config: SchedulerConfig) [fs, process, time, env, io, error] {
         fp"{config.state_dir}/{TIMER_TRIGGER_DIR}/{job.name}".remove()
         var changed = false
         if timer_is_running(running, job.name) {
-          runtime.running = false
           let kept: List[TimerRunning] = collect {
             for entry in running {
               if entry.name == job.name {
@@ -1901,7 +1901,7 @@ proc timers_run(config: SchedulerConfig) [fs, process, time, env, io, error] {
         continue
       }
       let trigger = fp"{config.state_dir}/{TIMER_TRIGGER_DIR}/{job.name}"
-      if trigger.exists() and ! runtime.running and ! runtime.queued and ! runtime.pending_start and runtime.retry_at_mono_ms == 0 {
+      if trigger.exists() and ! timer_state_running(state) and ! runtime.queued and ! runtime.pending_start and runtime.retry_at_mono_ms == 0 {
         trigger.remove()
         fs.fsync(trigger.parent())
         runtime.pending_start = true
@@ -1917,7 +1917,6 @@ proc timers_run(config: SchedulerConfig) [fs, process, time, env, io, error] {
         state = attempt.state
         runtime = attempt.runtime
         if let launched = attempt.started {
-          runtime.running = true
           runtime.retry_at_mono_ms = 0
           runtime.retry_attempt = 0
           runtime.retry_missed = 0
@@ -1944,7 +1943,6 @@ proc timers_run(config: SchedulerConfig) [fs, process, time, env, io, error] {
         runtimes[job.name] = runtime
         dirty = true
         if let launched = attempt.started {
-          runtime.running = true
           due_starts += [launched]
           timer_log(f"event=job-start name={job.name} attempt=1 missed={launched.missed} scheduled_wall_ms={launched.occurrence_wall_ms} pid={launched.handle.pid}")
         }
@@ -2026,7 +2024,6 @@ proc timers_run(config: SchedulerConfig) [fs, process, time, env, io, error] {
       runtimes[job.name] = runtime
       dirty = true
       if let launched = attempt.started {
-        runtime.running = true
         due_starts += [launched]
         timer_log(f"event=job-start name={job.name} attempt=1 missed={due.missed} scheduled_wall_ms={scheduled_wall} pid={launched.handle.pid}")
       }

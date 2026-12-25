@@ -7,7 +7,8 @@ PID 1 mechanics live in `xinit.xsh` and the XSH `unix` and `linux` module
 APIs it calls; `xsh --pid1` is not supported.
 
 This is the contract for inittab authors and service authors. The
-[supervision model](SUPERVISION.md) explains the design behind the scanner.
+[supervision model](SUPERVISION.md) explains the design behind the scanner, and the
+[boot chain](../../docs/BOOT.md) shows what runs before and after it on an installed system.
 The command list is in the [README](../README.md); `xinit help` prints it.
 
 ## Paths
@@ -56,6 +57,15 @@ tty1::respawn:/bin/getty 38400 tty1
 The serial console is `ttyAMA0` on aarch64 `virt` (PL011) and `ttyS0` on
 x86_64. Example hooks: [boot](minimal-rc.boot.xsh),
 [shutdown](../../packages/baselayout/files/rootfs/usr/lib/init/rc.shutdown).
+
+A failing `sysinit` or `wait` entry ends PID 1, so the kernel panics instead of
+starting sessions on a system that did not finish booting. After those phases PID 1
+logs a failure as `xinit-failure: step=STEP MESSAGE` and goes on: an entry that
+cannot be started is tried again after the respawn delay, and a failing `shutdown`
+entry does not stop the later entries or the final halt, poweroff or reboot. If no
+`restart` entry can be executed, PID 1 starts its entries again. `rc.shutdown` runs every
+hook, unmount and sync whatever an earlier hook returned, then exits with status 1 if
+a hook failed.
 
 ## Services
 
@@ -170,7 +180,7 @@ When a service leader exits, the scanner stops and reaps its remaining process
 group before `finish()` and respawn. Scanner shutdown reaps owned groups before
 returning. Group cleanup allows up to `stop_timeout_ms` for TERM and up to
 100 ms after KILL. It returns early after every owned group is reaped.
-A group surviving that bound produces an `xinit-cleanup` error.
+A group surviving that bound produces an `XinitError.Cleanup` error, which ends the scanner.
 
 PID 1 starts every `respawn` inittab entry, gettys included, as the leader of
 a new session. When that leader exits, PID 1 sends TERM to every live process
@@ -222,11 +232,18 @@ Status, list, logs, and inspect reads do not require control authority and are
 unchanged.
 
 A scanner gates each unit's first start. A `need` dependency must be
-`running`; `uses` and `after` dependencies may also be `stopped`. Dependencies
+`running`; `uses` and `after` dependencies may also be `stopped` or `failed`. Dependencies
 outside the scanned set impose no gate. Respawns are not re-gated, and a
 dependency crashing does not stop a running dependent.
 
 ### Restart
+
+A start that fails, such as a oneshot that exits nonzero or a command that does not
+exist, makes the unit `failed`. The scanner prints
+`xinit-start-failed: service=NAME MESSAGE` and keeps running the other units; only
+units that `need` this one stay `pending`. The start is retried with the delays
+below when `restart.mode` is `on_failure` or `always`. Otherwise the unit stays
+`failed` until `xinit start` or `xinit restart`.
 
 After a crash the scanner waits `delay_ms`, doubles the delay on each further
 crash up to `max_delay_ms` (`0` is uncapped), and resets it to `delay_ms` after a
@@ -269,7 +286,7 @@ Four levels stay distinct, and only the first three are ever reported:
 
 `need` waits until the provider is `running` and ready. A provider whose
 readiness timed out does not satisfy `need`, so a dependent that has not
-started stays pending; `uses` and `after` wait only for `running` or `stopped`. A
+started stays pending; `uses` and `after` wait only for `running`, `stopped` or `failed`. A
 service file named `logger`, `net`, `dns` or `firewall` is an ordinary service
 and takes precedence over the built-in facility of that name; without such a
 file the name resolves to nothing and gates nothing.

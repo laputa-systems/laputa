@@ -1798,6 +1798,7 @@ for item in [
   {state: "running", ready: true, required: true, tolerated: true},
   {state: "running", ready: false, required: false, tolerated: true},
   {state: "stopped", ready: false, required: false, tolerated: true},
+  {state: "failed", ready: false, required: false, tolerated: true},
 ] {
   let observed = [{...base, state: item.state, ready: item.ready}]
   assert gate_satisfied(observed, dependent) == item.required
@@ -2685,7 +2686,7 @@ test test_session_sweep_terminates_groups_no_record_names_and_spares_other_sessi
   let leader_script = fp"{root}/leader.xsh"
   leader_script.write(r"""let marker = Path(args[0])
 let helper = unix.spawn_process_group(process.command_argv("sleep", ["sleep", "300"]))?
-marker.write(f"{helper.pid}")?
+marker.write_atomic(f"{helper.pid}")?
 while true { time.sleep(500ms) }
 """)
   let marker_literal = json.encode(fp"{root}/helper".display())?
@@ -2859,4 +2860,168 @@ test test_dhcp_vm_guests_load_under_plain_xsh [fs, process, error] { |ctx|
     let loaded = test.run_xsh(ctx, without_entry, [], [], {}, name: fixture.name())?
     assert loaded.success, f"{fixture}: {loaded.stderr}"
   }
+}
+
+proc write_oneshot(service_dir: Path, name: Str, command: Str, extra: Str) {
+  fp"{service_dir}/{name}.xsh".write(f"""##! Service fixture.
+
+## The service declaration.
+export let service = {{
+  name: "{name}",
+  kind: "oneshot",
+  command: process.command_argv("{command}", ["{command}"]),
+  targets: ["boot"],
+{extra}}}
+""")
+}
+
+test test_a_failing_oneshot_blocks_only_the_units_that_need_it [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "failing-oneshot")?
+  let service_dir = fp"{root}/services"
+  let run_dir = fp"{root}/run"
+  service_dir.mkdir()
+  write_oneshot(service_dir, "broken", "false", "")
+  write_oneshot(service_dir, "absent", "/nonexistent/program", "")
+  write_named_service(fp"{service_dir}/healthy.xsh", "healthy", "process.command_argv(\"sleep\", [\"sleep\", \"30\"])", ["boot"], "after: [\"broken\"]")
+  write_named_service(fp"{service_dir}/needy.xsh", "needy", "process.command_argv(\"sleep\", [\"sleep\", \"30\"])", ["boot"], "need: [\"broken\"]")
+  let source = xinit_policy_source()? + """
+prepare_control_inbox()
+var units = [unit_init(load_service(name)?) for name in ["broken", "absent", "healthy", "needy"]]
+units = reconcile_all(units, elapsed_now_ms()?)?
+units = reconcile_all(units, elapsed_now_ms()?)?
+defer { let _ = shutdown_all(units) }
+let healthy = units[2].pid
+assert healthy > 0 and units[2].state == "running", units[2].state
+assert units[0].state == "failed" and units[0].desired == "up" and units[0].restarts == 0
+assert units[1].state == "failed"
+assert units[3].state == "pending" and units[3].pid == 0
+assert next_wait_ms(units, elapsed_now_ms()?) == 3600000
+units = reconcile_all(units, elapsed_now_ms()? + 100000)?
+assert units[2].pid == healthy and units[0].restarts == 0
+assert read_status("broken")?.state == "failed"
+fp"{inbox_dir()?}/broken".write("up", mode: 0o770)
+units = drain_inbox(units)?
+assert units[0].state == "pending"
+"""
+  let result = test.run_xsh(ctx, source, env: {
+    XINIT_SERVICE_DIR: service_dir.display(),
+    XINIT_RUN_DIR: run_dir.display(),
+    XINIT_LOG_ROOT: fp"{root}/logs".display(),
+    XINIT_TEST_ALLOW_NON_PID1: "1",
+  }, name: "failing-oneshot.xsh")?
+  assert result.success, result.stderr
+  assert "xinit-start-failed: service=broken broken: start failed" in result.stderr, result.stderr
+  assert "xinit-start-failed: service=absent" in result.stderr, result.stderr
+}
+
+test test_a_failed_oneshot_that_asks_for_a_retry_backs_off_and_recovers [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "retried-oneshot")?
+  let service_dir = fp"{root}/services"
+  let run_dir = fp"{root}/run"
+  let marker = fp"{root}/ready"
+  service_dir.mkdir()
+  fp"{service_dir}/flaky.xsh".write(f"""##! Service fixture.
+
+## The service declaration.
+export let service = {{
+  name: "flaky",
+  kind: "oneshot",
+  command: process.command_argv("test", ["test", "-e", {json.encode(marker.display())?}]),
+  restart: {{mode: "on_failure", delay_ms: 5000, max_delay_ms: 60000}},
+}}
+""")
+  let source = xinit_policy_source()? + f"""
+let started = elapsed_now_ms()?
+var unit = unit_init(load_service("flaky")?)
+unit = reconcile_one(unit, [unit], started)?
+assert unit.state == "failed" and unit.next_ms >= started + 5000 and unit.current_delay == 10000
+assert next_wait_ms([unit], unit.next_ms - 40) == 40
+unit = reconcile_one(unit, [unit], unit.next_ms - 1)?
+assert unit.restarts == 0
+unit = reconcile_one(unit, [unit], unit.next_ms)?
+assert unit.state == "failed" and unit.restarts == 1 and unit.current_delay == 20000
+Path({json.encode(marker.display())?}).write("")
+unit = reconcile_one(unit, [unit], unit.next_ms)?
+assert unit.state == "running" and unit.ready and unit.restarts == 2
+"""
+  let result = test.run_xsh(ctx, source, env: {
+    XINIT_SERVICE_DIR: service_dir.display(),
+    XINIT_RUN_DIR: run_dir.display(),
+    XINIT_TEST_ALLOW_NON_PID1: "1",
+  }, name: "retried-oneshot.xsh")?
+  assert result.success, result.stderr
+}
+
+test test_pid1_survives_a_failed_spawn_and_finishes_a_failed_shutdown [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "pid1-failures")?
+  let inittab = fp"{root}/inittab"
+  let action = fp"{root}/action"
+  inittab.write("""::sysinit:/bin/echo boot
+::respawn:/nonexistent/daemon
+::poweroff:sleep 1
+::shutdown:/nonexistent/hook
+::shutdown:false
+::shutdown:/bin/echo down
+""")
+  test.linux_fake(ctx, {})
+  let result = run_xinit(ctx, [inittab.display(), "--respawn-delay-ms", "300"], {
+    XINIT_TEST_ALLOW_NON_PID1: "1",
+    XINIT_TEST_SKIP_FINAL_CLEANUP: "1",
+    XINIT_TEST_ACTION_LOG: action.display(),
+  })?
+  assert result.success, result.stderr
+  assert result.stdout == "boot\ndown\n", result.stdout
+  assert action.read_text()?.trim() == "poweroff"
+  assert result.stderr.split("xinit-failure: step=spawn 2:").len() > 2, result.stderr
+  assert result.stderr.split("xinit-failure: step=shutdown").len() == 3, result.stderr
+}
+
+test test_pid1_starts_its_entries_again_when_no_restart_entry_can_run [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "restart-failure")?
+  let inittab = fp"{root}/inittab"
+  let action = fp"{root}/action"
+  let script = fp"{root}/signal"
+  let seen = fp"{root}/seen"
+  script.write(f"#!/bin/sh\nif [ -e '{seen}' ]; then kill -USR2 \$PPID; else : > '{seen}'; kill -HUP \$PPID; fi\nsleep 5\n")
+  script.chmod(0o755)
+  inittab.write(f"::once:{script}\n::restart:/nonexistent/xinit\n::shutdown:/bin/echo down\n")
+  test.linux_fake(ctx, {})
+  let result = run_xinit(ctx, [inittab.display()], {
+    XINIT_TEST_ALLOW_NON_PID1: "1",
+    XINIT_TEST_FAST_SHUTDOWN: "1",
+    XINIT_TEST_SKIP_FINAL_CLEANUP: "1",
+    XINIT_TEST_ACTION_LOG: action.display(),
+  })?
+  assert result.success, result.stderr
+  assert "xinit-failure: step=restart" in result.stderr, result.stderr
+  assert result.stdout == "down\n", result.stdout
+  assert action.read_text()?.trim() == "poweroff"
+}
+
+test test_a_failing_shutdown_hook_does_not_stop_the_unmount_and_the_later_hooks [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "shutdown-hooks")?
+  let hooks = fp"{root}/hooks"
+  let trail = fp"{root}/trail"
+  let linux_log = fp"{root}/linux.jsonl"
+  hooks.mkdir()
+  for hook in [
+    {name: "1.pre.shutdown", status: 7},
+    {name: "2.pre.shutdown", status: 0},
+    {name: "3.post.shutdown", status: 8},
+    {name: "4.post.shutdown", status: 0},
+  ] {
+    let path_value = fp"{hooks}/{hook.name}"
+    path_value.write(f"#!/bin/sh\necho {hook.name} >> '{trail}'\nexit {hook.status}\n")
+    path_value.chmod(0o755)
+  }
+  let shipped = p"packages/baselayout/files/rootfs/usr/lib/init/rc.shutdown".read_text()?
+  let source = shipped.replace("/usr/lib/init/rc.d", with: hooks.display()).replace("/etc/rc.d", with: fp"{root}/none".display()).replace("/proc/self/mountinfo", with: fp"{root}/no-mounts".display())
+  test.linux_fake(ctx, {log: linux_log})
+  let result = test.run_xsh(ctx, source, name: "rc.shutdown.xsh")?
+  assert ! result.success
+  assert "1.pre.shutdown failed" in result.stderr, result.stderr
+  assert "3.post.shutdown failed" not in result.stderr, result.stderr
+  assert trail.read_text()? == "1.pre.shutdown\n2.pre.shutdown\n3.post.shutdown\n4.post.shutdown\n"
+  let calls = linux_log.read_text()?
+  assert "\"op\":\"swapoff_all\"" in calls and "remount" in calls, calls
 }

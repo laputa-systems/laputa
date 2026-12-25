@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 196
+Next: 197
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -12,26 +12,6 @@ parallel managers or frameworks. [XSH's queue](https://github.com/laputa-systems
 owns shared substrate changes; peer IDs below identify coordination, not authority
 to modify another checkout. Owning topic documents record qualified behavior
 and its remaining limits.
-
-### LAP-178 · P1 · Document the complete installed boot chain in BOOT.md
-
-- **Area:** Architecture · Boot · Operator documentation
-- **Where:** new `docs/BOOT.md`; `packages/baselayout/files/rootfs/etc/inittab`, `usr/lib/init/rc.boot` and `rc.shutdown` under that root, `xinit/xinit.xsh`, profile overlays, installed EFI loader and installer, package-owned service modules, account files and session launchers.
-- **Problem:** Boot knowledge is dispersed across INIT, SUPERVISION, INSTALLER, CORE-INFRASTRUCTURE, TINYLAND and profile-specific source. There is no single source-grounded serial walkthrough of the actual files, procs, commands and process/credential boundaries from PID 1 to a usable login/session. Existing proof-only boot hooks can obscure the normal installed path.
-- **Recommendation:** Write one canonical BOOT.md, linked from the README and relevant topic docs. Start at the installed UEFI/kernel handoff, follow /init through xinit's inittab interpretation and rc.boot in execution order, enumerate the mounts, device setup, fstab/swap, clock, sysctl and hook phases, then show the scanner's actual dependency graph, readiness, supervision and failure behavior. Continue through mdevd/coldplug/seatd, network policy, account/environment/credential changes and the actual shell or desktop entry. Include short real source excerpts with paths and proc names; label parallel branches and profile differences rather than inventing a serial order for concurrent services. Cover the base/minimal fixture, Maintained remote administration and installed Workstation; distinguish Developer, installer, rescue and qualification-only paths when relevant. Record deliberate userspace decisions (XSH applets, doas/su, no systemd/D-Bus/Polkit/logind) and explain what is absent versus merely optional. Link to existing authoritative contracts instead of duplicating their full contents. Do not redesign boot to write the document.
-- **Acceptance:** Every illustrated step resolves to the current source and the composed installed profile, with concrete command lines and paths. Compare the normal Workstation chain with execution-census evidence and the installed guest proof; account for extra proof processes separately (LAP-164). State where a profile does not offer an interactive shell rather than assuming login. A reader can follow power-on to a usable session and identify who owns each transition, what blocks it, and where to inspect a failure. Record the inspected revision, update links, and keep the document maintainable with a small source/manifest consistency check where useful.
-- **Fix with:** none
-- **Effort:** M
-
-### LAP-185 · P1 · One failing boot oneshot makes the xinit scanner exit and restart the whole session
-
-- **Area:** Boot · xinit
-- **Where:** `xinit/xinit.xsh:1391-1397,1896,1918,2446` (scanner), `194-223,637-639` (PID 1); line 2 of `packages/baselayout/files/rootfs/etc/inittab`
-- **Problem:** `spawn_service` returns an error when a oneshot exits nonzero, and `?` carries it through `reconcile_one`, `reconcile_all` and `scan_units`, so the scanner exits. Reproduced: a scanner with one failing oneshot ends with exit 3. By source, PID 1 then sweeps the session and starts the scanner again, which runs the same oneshot again, so one bad unit takes down healthy services in a loop. The PID 1 part was not run in a guest.
-- **Recommendation:** Record the failure in that unit's status, block only its dependents, and keep scanning. Apply the existing restart policy to oneshots that ask for a retry.
-- **Acceptance:** A scanner test with one failing oneshot and one healthy service keeps the healthy service's PID, reports the failed unit and does not exit. A guest run boots with a failing oneshot and reaches login.
-- **Fix with:** lifecycle-concurrency
-- **Effort:** M
 
 ### LAP-91 · P2 · musl regcomp overflows the C stack on long literal patterns
 
@@ -88,15 +68,6 @@ and its remaining limits.
 - **Effort:** M
 - **Design:** [Draft RFC](docs/rfc/LAP-112-signing-migration.md)
 
-### LAP-142 · P2 · trust_update_killed_mid_transaction_recovers_cleanly fails intermittently
-
-- **Area:** Tests · PM trust
-- **Where:** `tests/pm/trust_update_cli.xsh` (`trust_update_killed_mid_transaction_recovers_cleanly`)
-- **Problem:** Master run 50650071855 (b5dcc71c, 2026-12-20) failed it at kill point 5: `fs-read: .../trust-update-kill-5-1/var/lib/laputa/trust/generations/1/ca-certificates.crt: No such file or directory`, after a `BrokenPipeError: [Errno 32] Broken pipe` from the fixture. The rerun of the same commit passed. Either recovery can leave generation 1 without its bundle when the kill lands at that point, which is a real defect, or the fixture races its own kill.
-- **Recommendation:** Reproduce by looping kill point 5, decide which side owns the missing file, and fix recovery or the fixture; keep the loop as a regression.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### LAP-150 · P2 · Three TLS client tests fail their handshake inside the Developer guest
 
 - **Area:** Self-hosting · TLS
@@ -112,15 +83,6 @@ and its remaining limits.
 - **Where:** `system/container_build.xsh` (`container_prepare_overlay`); `system/guest_boot_probe.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-proof-launch.xsh`
 - **Problem:** The [execution census](docs/EXECUTION-CENSUS.md) shows two programs in every boot that serve only proofs, and the proof programs they start are in the image too. The image that is tested must not need them. The hooks for installed disks have moved to the [state partition of the proof's disk](docs/INSTALLER.md#install-flow).
 - **Recommendation:** Guests booted directly from the image have no state disk, so these two need another way in. An initramfs that mounts the root and puts the hook over `/etc/rc.d` is one; ask the owner before starting it. The probe also writes the boot timing that the Ghostty, browser and maintained guest proofs read.
-- **Fix with:** none
-- **Effort:** M
-
-### LAP-171 · P2 · xsh-infra skips a restart for good when a deploy stops before it
-
-- **Area:** xsh-infra · convergence
-- **Where:** `xinfra/lib/infra/engine.xsh` (`absorb`, `HostState.changed`); `xinfra/lib/infra/compare.xsh` (`any_changed`); `xinfra/docs/OPERATIONS.md` ("Applying again converges")
-- **Problem:** Which resources changed is kept only in the memory of one `apply`. When a file changes and a later resource fails or the controller is interrupted before the service that names the file in `restart_on`, the next `apply` sees the file as unchanged, skips the restart and exits 0. The service keeps running with its old configuration. The same happens to a `command` with `run_on`. Seen at `cfa40704` with a local host: a file, a failing command and a command with `run_on` the file. First apply: `conf=changed gate=failed restart=blocked`, exit 3. After the cause was fixed: `conf=unchanged gate=changed restart=skipped`, exit 0.
-- **Recommendation:** Before changing a resource that others name as a trigger, record on the host which triggered resources are owed a run, and remove each record after its run succeeds. Treat a recorded resource as triggered. Add the case above to `test-engine-semantics`, and correct the two sentences in `OPERATIONS.md` that promise a second apply converges, or make them true.
 - **Fix with:** none
 - **Effort:** M
 
@@ -153,56 +115,6 @@ and its remaining limits.
 - **Acceptance:** Each scenario produces a reproducible report with execution counts/parents, ownership, resident process memory, and the installed-file inventory; unknown executions and lost events fail closed. Prove a deliberately unlisted executable is detected, maintain existing desktop coverage, and record cold/warm cost and any unqualified workloads. Use the results to propose removals with real workload evidence.
 - **Fix with:** none
 - **Effort:** M
-
-### LAP-186 · P2 · timers run-now during a run starts a second attempt of the same job
-
-- **Area:** Timers
-- **Where:** `system/timers.xsh:1904,1944-1947,2026-2029`
-- **Problem:** The scheduler stores the job's runtime before it sets `running = true`, so a request that arrives during a run sees an idle job and starts another. The overlap and the wrong status were reproduced. By source, on Linux the second start can also kill the first run's process group; that was not run.
-- **Recommendation:** Store one state for a job, set it before the attempt starts, and derive `running` from it.
-- **Acceptance:** A test requests `run-now` while a job runs and sees one process, a refusal or a queued request, and a status that stays `running` until the first attempt ends.
-- **Fix with:** single-source-of-truth
-- **Effort:** S
-
-### LAP-187 · P2 · A rollback that is not confirmed loses the only known-good generation
-
-- **Area:** Activation · rollback
-- **Where:** `system/activation.xsh:345-363,375-381,551-568`
-- **Problem:** Rolling back overwrites the record's fallback before the rolled-back generation is confirmed. If that boot also fails, the record no longer names a generation that worked. Reproduced at the record level with the module's own functions; not run as a boot.
-- **Recommendation:** Keep the last confirmed generation in its own field that only confirmation can change, and make a pending rollback a distinct state. This changes the activation record format, so older records need a reader.
-- **Acceptance:** Record tests cover activate, fail, roll back, fail again: the last confirmed generation is still selectable at every step. A record written by the current version still loads.
-- **Fix with:** make-invalid-states-unrepresentable
-- **Effort:** M
-
-### LAP-188 · P2 · PID 1 returns on recoverable errors, and a failing shutdown hook skips unmount and sync
-
-- **Area:** Boot · xinit · shutdown
-- **Where:** `xinit/xinit.xsh:214-219,404-411,474-476,561,623-680`; `packages/baselayout/files/rootfs/usr/lib/init/rc.shutdown`
-- **Problem:** Unproven at run time; read in source. Errors from ordinary steps in the PID 1 loop propagate out of the main procedure, and the kernel panics when PID 1 exits. On shutdown a failing pre-shutdown hook returns before the unmount, sync and finalize steps, so a hook error can cost unsynced data.
-- **Recommendation:** Handle errors inside the loop, log them and continue. Make shutdown run every later step whatever a hook returned, and report the first failure at the end.
-- **Acceptance:** Tests inject a failing hook and see terminate, sync and unmount still run in order; an injected error in the PID 1 loop is logged and the loop continues.
-- **Fix with:** error-model
-- **Effort:** M
-
-### LAP-189 · P2 · The rustic recipe asks for a URL with literal braces
-
-- **Area:** Packages
-- **Where:** `packages/rustic/PKGBUILD.xsh:59`; the same pin is formatted correctly in the other Rust recipes
-- **Problem:** The source is written `p"…{upstream_pins.rust_distribution_date}…"` without the `f`, so the URL holds the braces and not the date. It has been so since `3fd798e5`. Machines that already cached the same checksum for another package do not notice; a clean builder would fail to fetch it. Read in source; no download was tried. XSH's lint does not see this form yet.
-- **Recommendation:** Write `fp"…"`, or take the source from the shared Rust toolchain helper if one exists.
-- **Acceptance:** The evaluated recipe's source URL holds the pinned date and a fetch with an empty cache succeeds.
-- **Fix with:** single-source-of-truth
-- **Effort:** S
-
-### LAP-190 · P2 · The production mirror is built with a different Rust nightly than the one that is tested
-
-- **Area:** Mirror · release
-- **Where:** `mirror/Dockerfile:36` (`nightly-2026-04-20`); `mirror/rust-toolchain.toml` (`nightly-2026-11-09`)
-- **Problem:** The image that is deployed uses a compiler almost seven months older than the one developers and tests use. A compiler defect or a behavior change between them reaches production untested, and code that needs the newer nightly fails only when the image is built.
-- **Recommendation:** Take the toolchain in the Dockerfile from `rust-toolchain.toml` and delete the second pin.
-- **Acceptance:** The nightly date appears once in `mirror/`, and the image build reports the version in `rust-toolchain.toml`.
-- **Fix with:** single-source-of-truth
-- **Effort:** S
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
@@ -552,6 +464,16 @@ and its remaining limits.
 - **Recommendation:** Treat an incomplete key or an unreadable proof as absent and rebuild it, and sync a proof before it is published.
 - **Acceptance:** Tests stop GC between each step and truncate a proof file; the next build of that key succeeds.
 - **Fix with:** durable-state
+- **Effort:** S
+
+### LAP-196 · P3 · A failing service hook or service module still ends the xinit scanner
+
+- **Area:** Boot · xinit
+- **Where:** `xinit/xinit.xsh`: `scan_units`, `run_finish`, `reconcile_child_exits`, `drain_claim`
+- **Problem:** A failed start is now contained to its unit, but by source these errors still leave `scan_units`: a service module that does not load, and a `finish`, `stop` or `reload` hook that returns an error. PID 1 then sweeps the session and starts the scanner again, so one broken unit restarts every service. Not reproduced.
+- **Recommendation:** Report the error as that unit's failure, as `mark_unit_failed` does for a start, and keep scanning. Keep cleanup errors, which mean owned processes survived, fatal.
+- **Acceptance:** Scanner tests with one healthy unit beside a unit whose module does not load, and beside units whose `finish`, `stop` and `reload` hooks fail, keep the healthy unit's PID and report the failed unit.
+- **Fix with:** none
 - **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer

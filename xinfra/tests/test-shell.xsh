@@ -1,3 +1,4 @@
+use infra.scripts
 use infra.shell
 
 const hostile = [
@@ -76,4 +77,38 @@ test random_hostile_words_round_trip_through_a_real_shell_as_single_arguments {
   assert out.status.ok
   let expected = words |> map { |word| word + "\0" } |> collect()
   assert out.stdout as Str == expected.join("")
+}
+
+test an_interrupted_clear_keeps_the_other_owed_runs [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "interrupted-clear")?
+  let record = fp"{root}/lock.owed"
+  record.write("nginx conf\nsshd conf\n")
+  let bin = fp"{root}/bin"
+  bin.mkdir()
+  let awk = fp"{bin}/awk"
+  awk.write("""#!/bin/sh
+case "$*" in
+  *found*) exec /usr/bin/awk "$@" ;;
+esac
+kill -TERM "$PPID"
+""")
+  awk.chmod(0o755)
+
+  let command = shell.command(scripts.clear_owed, [f"{record}", "sshd"])?
+  let search = f"PATH={bin}:/usr/bin:/bin"
+  let out = run.capture --text env $search sh -c $command
+  assert ! out.status.ok
+  assert record.read_text()? == "nginx conf\nsshd conf\n"
+  assert (fs.children(root)? |> collect()).len() == 2
+}
+
+test recording_owed_runs_keeps_what_was_there_once [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "record-owed")?
+  let record = fp"{root}/lock.owed"
+  for _ in [1, 2] {
+    let command = shell.command(scripts.record_owed, [f"{record}", "sshd", "conf", "nginx", "conf"])?
+    let out = run.capture --text sh -c $command
+    assert out.status.ok, out.stderr
+  }
+  assert record.read_text()? == "sshd conf\nnginx conf\n"
 }

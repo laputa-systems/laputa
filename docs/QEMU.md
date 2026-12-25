@@ -405,6 +405,9 @@ delete the guest state disk. Installing that fresh record discards the previous
 selection and failure history, so read status first and keep the old host record
 separately until the replacement is verified. Before first installation, stop
 every pre-v3 writer and use one writer version per state directory.
+`current` is the last confirmed generation and `fallback` the one confirmed before
+it. Only confirmation changes them, so a candidate or rollback that fails leaves both
+selectable. A pending rollback is a `pending` equal to `fallback`.
 The earlier writer uses `activation.lock`; it cannot coordinate with
 `activation.flock`. Format rejection protects an existing record but does not
 serialize first installation by mixed writer versions. Every pending boot
@@ -416,11 +419,11 @@ stale required-service observation prevents confirmation. The caller must obtain
 a fresh report through its trusted guest channel. The lower-level
 `activation_confirm_health` remains an explicitly trusted manual transition.
 Both confirmation APIs require an active pending boot and recheck host admission.
-They also verify the retained fallback remains admitted and intact. If policy
+They also verify the current generation remains admitted and intact. If policy
 revokes recovery, confirmation fails even when the candidate reports healthy.
 This guard does not depend on successfully saving a failed-boot marker when
 storage is unavailable.
-After exhausting attempts, an inadmissible fallback closes that boot's health
+After exhausting attempts, an inadmissible current generation closes that boot's health
 window and returns an error requiring independent recovery.
 
 `AdmissionPolicy` lives in the host activation record, outside immutable guest
@@ -439,7 +442,7 @@ before authorizing the exact artifacts. Do not copy authorization from untrusted
 image metadata. Host pins are an operator authorization mechanism, not a substitute
 for signed repository metadata or TLS distrust enforcement.
 
-Staging retains the current healthy generation as fallback. Confirmation and
+Staging leaves the current and fallback generations in place. Confirmation and
 fallback preserve the latest host policy. Revoked content remains inadmissible
 even if its files are retained; changing guest generations never restores old
 pins. If current selection or fallback is inadmissible, use independent rescue

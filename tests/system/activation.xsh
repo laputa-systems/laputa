@@ -118,9 +118,9 @@ test test_gc_preserves_current_fallback_and_pending_images [fs, time, error] { |
   prepare_image(state, generation("orphan"))
   let before = record_text(state)?
   let removed = activation.activation_collect_images(state)?
-  assert removed.len() == 2 and "a" in removed and "orphan" in removed
+  assert removed == ["orphan"]
   assert record_text(state)? == before
-  for id in ["b", "c"] {
+  for id in ["a", "b", "c"] {
     let _ = activation.activation_verify_image(state, generation(id))?
   }
   assert activation.activation_collect_images(state)?.is_empty()
@@ -607,4 +607,90 @@ test test_failed_terminal_write_cannot_reopen_health_confirmation [fs, process, 
   assert activation.activation_confirm_guest_health(state, report, {profile: "qemu-maintained", critical_services: ["oxish"]}) is Err(_)
   assert activation.activation_confirm_health(state, "b") is Err(_)
   assert record_text(state)? == before
+}
+
+test test_a_failed_rollback_keeps_the_last_confirmed_generation [fs, time, error] { |ctx|
+  let state = state_dir(ctx, "activation-failed-rollback")?
+  install(state, generation("a"))
+  stage(state, generation("b"))
+  let _ = activation.activation_begin_boot(state)?
+  activation.activation_confirm_health(state, "b")
+  assert activation.activation_status(state)?.current == generation("b")
+  assert activation.activation_status(state)?.fallback == generation("a")
+
+  activation.activation_stage_fallback(state)
+  let rolled_back = activation.activation_status(state)?
+  assert rolled_back.current == generation("b")
+  assert rolled_back.fallback == generation("a")
+  assert_pending(rolled_back, "a")
+
+  let _ = activation.activation_begin_boot(state)?
+  activation.activation_boot_failed(state)
+  let _ = activation.activation_begin_boot(state)?
+  activation.activation_boot_failed(state)
+  let restored = activation.activation_status(state)?
+  assert restored.current == generation("b")
+  assert restored.fallback == generation("a")
+  assert restored.pending == null
+  assert restored.last_operation == activation.ACTIVATION_FELL_BACK
+  assert restored.failure == activation.ActivationFailure(generation("a"), 2)
+  assert activation.activation_select_image(state)?.image.id == "b"
+  assert ! ("a" in activation.activation_collect_images(state)?)
+}
+
+test test_confirmed_generation_survives_failed_activation_and_rollback [fs, time, error] { |ctx|
+  let state = state_dir(ctx, "activation-known-good")?
+  install(state, generation("a"))
+  stage(state, generation("b"))
+  let _ = activation.activation_begin_boot(state)?
+  activation.activation_confirm_health(state, "b")
+  assert activation.activation_select_image(state)?.image.id == "b"
+
+  stage(state, generation("c"))
+  let _ = activation.activation_begin_boot(state)?
+  activation.activation_boot_failed(state)
+  let _ = activation.activation_begin_boot(state)?
+  activation.activation_boot_failed(state)
+  let after_failure = activation.activation_status(state)?
+  assert after_failure.current == generation("b")
+  assert after_failure.fallback == generation("a")
+  assert after_failure.pending == null
+  assert activation.activation_select_image(state)?.image.id == "b"
+
+  activation.activation_stage_fallback(state)
+  assert_pending(activation.activation_status(state)?, "a")
+  let _ = activation.activation_begin_boot(state)?
+  activation.activation_boot_failed(state)
+  let _ = activation.activation_begin_boot(state)?
+  activation.activation_boot_failed(state)
+  let after_rollback = activation.activation_status(state)?
+  assert after_rollback.current == generation("b")
+  assert after_rollback.fallback == generation("a")
+  assert after_rollback.pending == null
+  assert activation.activation_select_image(state)?.image.id == "b"
+  activation.activation_stage_fallback(state)
+  assert_pending(activation.activation_status(state)?, "a")
+}
+
+test test_a_record_staged_by_an_earlier_release_still_loads_and_falls_back [fs, time, error] { |ctx|
+  let state = state_dir(ctx, "activation-earlier-release")?
+  install(state, generation("a"))
+  stage(state, generation("b"))
+  let _ = activation.activation_begin_boot(state)?
+  activation.activation_confirm_health(state, "b")
+  let confirmed = activation.activation_status(state)?
+  fp"{state}/{activation.ACTIVATION_RECORD_NAME}".write(json.encode({
+    ...confirmed,
+    fallback: generation("b"),
+    pending: generation("a"),
+    last_operation: activation.ACTIVATION_ROLLBACK_STAGED,
+  })?)
+
+  assert_pending(activation.activation_status(state)?, "a")
+  for _ in [1, activation.ACTIVATION_MAX_BOOT_ATTEMPTS] {
+    let _ = activation.activation_begin_boot(state)?
+    activation.activation_boot_failed(state)
+  }
+  let restored = activation.activation_status(state)?
+  assert restored.current == generation("b") and restored.pending == null
 }

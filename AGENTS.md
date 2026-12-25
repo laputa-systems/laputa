@@ -81,6 +81,7 @@ Host-tool setup, the full target reference, and cleanup are in
 | xinfra Alpine host configuration management (imported from laputa-systems/xsh-infra at e293bfd) | [xinfra](xinfra/AGENTS.md) |
 | ntpd-rs clock service (Graviola profile, in-tree) | [ntpd-rs](ntpd-rs/AGENTS.md) |
 | xinit command line | [xinit](xinit/README.md) |
+| Power-on to desktop, step by step | [Boot chain](docs/BOOT.md) |
 | PID 1, inittab, service fields and commands | [xinit contract](xinit/docs/INIT.md) |
 | Scanner, readiness, status, control plane | [xinit supervision](xinit/docs/SUPERVISION.md) |
 | WebAuthn API used by the mirror | [WebAuthn](mirror/webauthn-minimal/README.md) |

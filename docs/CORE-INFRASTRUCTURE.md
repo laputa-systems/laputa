@@ -93,6 +93,8 @@ profiles have their own guest-marker contracts; see [QEMU proof](QEMU.md) and
 
 ## Boot device policy
 
+The [boot chain](BOOT.md#6-services) shows when `mdevd` applies this policy.
+
 `packages/baselayout/files/rootfs/etc/mdev.conf` assigns `root:root` mode `0666`
 to `null`, `zero`, `full`, `random`, and `urandom`. Unprivileged processes need
 these nodes for standard I/O redirection and random data. The first matching
