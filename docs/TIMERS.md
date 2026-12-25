@@ -190,10 +190,14 @@ boot id, and xinit's ownership files in `/run` are gone, so the release finds
 nothing to restart and retires the record.
 
 `xsh /usr/lib/laputa/timers.xsh run-now NAME` writes
-`/var/lib/laputa-timers/trigger/NAME`; the next pass starts the job as an
-immediate attempt unless it is running, queued, awaiting a retry, or cancelled
-(cancellation discards the marker). An interval job's next deadline is
-re-anchored from that start. Quiescing backups started by hand use this path.
+`/var/lib/laputa-timers/trigger/NAME` and returns without waiting. When the job
+is idle, the next pass starts it as an immediate attempt. While the job is
+running, has a queued occurrence, or awaits a retry, the request is queued
+rather than refused: the marker stays and starts one immediate attempt on the
+first pass after the job is free. The job's status stays `running` until its
+current attempt ends, and cancellation discards the marker. An interval job's
+next deadline is re-anchored from that start. Quiescing backups started by hand
+use this path.
 
 ## Inspection
 
