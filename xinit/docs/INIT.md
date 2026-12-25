@@ -180,7 +180,7 @@ When a service leader exits, the scanner stops and reaps its remaining process
 group before `finish()` and respawn. Scanner shutdown reaps owned groups before
 returning. Group cleanup allows up to `stop_timeout_ms` for TERM and up to
 100 ms after KILL. It returns early after every owned group is reaped.
-A group surviving that bound produces an `xinit-cleanup` error.
+A group surviving that bound produces an `XinitError.Cleanup` error, which ends the scanner.
 
 PID 1 starts every `respawn` inittab entry, gettys included, as the leader of
 a new session. When that leader exits, PID 1 sends TERM to every live process

@@ -1,5 +1,5 @@
 #!/bin/xsh --
-error XinitError = Failed(kind: Str, message: Str)
+error XinitError = Failed(kind: Str, message: Str) | Cleanup(message: Str)
 
 const control_group_name = "xinit-admin"
 const control_request_limit = 64
@@ -209,11 +209,11 @@ proc sweep_session(session: Int) -> Result[List[ChildExit]] {
   var rounds = 0
   while ! groups.is_empty() {
     guard rounds < 10 else {
-      return Err(XinitError.Failed(kind: "xinit-cleanup", message: f"session {session} kept starting process groups"))
+      return Err(XinitError.Cleanup(message: f"session {session} kept starting process groups"))
     }
     let cleanup = unix.shutdown_process_groups(groups, 0ms, 100ms)?
     guard cleanup.remaining.is_empty() else {
-      return Err(XinitError.Failed(kind: "xinit-cleanup", message: f"session {session} retained {cleanup.remaining.len()} process groups"))
+      return Err(XinitError.Cleanup(message: f"session {session} retained {cleanup.remaining.len()} process groups"))
     }
     reaped += cleanup.reaped
     groups = live_session_groups(session)?
@@ -1421,11 +1421,11 @@ proc cleanup_failed_start(service: Service, pid: Int, failure: Error) {
     match unix.shutdown_process_groups([pid], time.millis(service.stop_timeout_ms), 100ms) {
       Ok(cleanup) => {
         guard cleanup.remaining.is_empty() else {
-          return Err(XinitError.Failed(kind: "xinit-cleanup", message: f"{service.name}: {failure.message}; retained process group {pid}"))
+          return Err(XinitError.Cleanup(message: f"{service.name}: {failure.message}; retained process group {pid}"))
         }
       }
       Err(cleanup_failure) => {
-        return Err(XinitError.Failed(kind: "xinit-cleanup", message: f"{service.name}: {failure.message}; cleanup failed: {cleanup_failure.message}"))
+        return Err(XinitError.Cleanup(message: f"{service.name}: {failure.message}; cleanup failed: {cleanup_failure.message}"))
       }
     }
   }
@@ -1978,7 +1978,7 @@ proc reconcile_one(unit: ServiceUnit, units: List[ServiceUnit], now: Int) -> Res
   let restarts = if unit.state == "pending" { unit.restarts } else { unit.restarts + 1 }
   let spawned = match spawn_service(unit.service, restarts, true) {
     Ok(result) => result
-    Err(XinitError.Failed {kind: "xinit-cleanup", message}) => { return Err(XinitError.Failed(kind: "xinit-cleanup", message: message)) }
+    Err(XinitError.Cleanup {message}) => { return Err(XinitError.Cleanup(message:)) }
     Err(problem) => { return mark_unit_failed(unit, restarts, problem)? }
   }
   let state = if spawned.notify_fd > 0 or spawned.status.state == "starting" { "starting" } else { "running" }
@@ -2110,7 +2110,7 @@ proc reconcile_child_exits(units: List[ServiceUnit], children: List[ChildExit], 
         let cleanup = unix.shutdown_process_groups([unit.pid], time.millis(unit.service.stop_timeout_ms), 100ms)?
 
         guard cleanup.remaining.is_empty() else {
-          return Err(XinitError.Failed(kind: "xinit-cleanup", message: f"service {unit.service.name} retained process group {unit.pid}"))
+          return Err(XinitError.Cleanup(message: f"service {unit.service.name} retained process group {unit.pid}"))
         }
 
         pending = pending + cleanup.reaped
@@ -2138,7 +2138,7 @@ proc kill_unit(unit: ServiceUnit) -> Result[List[ChildExit]] {
     )?
 
     guard cleanup.remaining.is_empty() else {
-      return Err(XinitError.Failed(kind: "xinit-cleanup", message: f"service {unit.service.name} retained process group {unit.pid}"))
+      return Err(XinitError.Cleanup(message: f"service {unit.service.name} retained process group {unit.pid}"))
     }
 
     children = cleanup.reaped
@@ -2549,7 +2549,7 @@ proc scan_units(names: List[Str]) {
       let cleanup = unix.shutdown_process_groups(groups, 0ms, 100ms)?
 
       guard cleanup.remaining.is_empty() else {
-        return Err(XinitError.Failed(kind: "xinit-cleanup", message: "scanner retained owned process groups during shutdown"))
+        return Err(XinitError.Cleanup(message: "scanner retained owned process groups during shutdown"))
       }
 
       shutting_down = true
