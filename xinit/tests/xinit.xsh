@@ -2686,7 +2686,7 @@ test test_session_sweep_terminates_groups_no_record_names_and_spares_other_sessi
   let leader_script = fp"{root}/leader.xsh"
   leader_script.write(r"""let marker = Path(args[0])
 let helper = unix.spawn_process_group(process.command_argv("sleep", ["sleep", "300"]))?
-marker.write(f"{helper.pid}")?
+marker.write_atomic(f"{helper.pid}")?
 while true { time.sleep(500ms) }
 """)
   let marker_literal = json.encode(fp"{root}/helper".display())?
