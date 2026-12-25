@@ -300,36 +300,60 @@ sends `SIGHUP` to the saved process group; it does not change state.
 
 ### Logs
 
-Append logging is owned by `xinit`: stdout and stderr go as raw combined bytes
-to `${XINIT_LOG_ROOT}/SERVICE/current` (directory `0755`, file `0600`). If the
-file cannot be created or opened, start fails. `logging: "off"` disables
-capture and shows as `log=none` in status.
+A longrun with append logging, the default, has one logger: a separate `xinit log-writer` process that is the only
+writer of `${XINIT_LOG_ROOT}/SERVICE/current` (directory `0755`, file `0600`). `logging: "off"` starts no
+logger and shows as `log=none` in status. A oneshot has no log: its output goes where xinit's own goes.
 
-Stdout is the only channel a service has: it should write one line per record
-and never send its own diagnostics to a syslog socket. The file is opened
-`O_APPEND` before the spawn, so each write lands at the current end. Rotation is
-copy-then-truncate, at service start and on every scanner pass once the file
-reaches `log.max_size` (default 1 MiB, `log.keep` copies, default 3): the
-content is copied to `current.1`, older copies shift up, and `current` is
-truncated in place. The service keeps writing to the same inode, which is why a
-live writer is undisturbed. A removed `current` is not noticed by `xinit`: the
-service keeps writing to an unlinked inode without an error, so a service that
-cares must watch its own output (`syslogd` does, and exits so the supervisor
-reopens the file). The reference modules [syslog-service.xsh](syslog-service.xsh)
-(service `logger`) and [dhcp-service.xsh](dhcp-service.xsh) (service
-`dhcp-IFACE`) show a longrun with `readiness: "notify"`, `restart.mode:
-"always"`, a `stop_timeout_ms` of 2000 and a `status()` hook.
+The service writes to two FIFOs, one for stdout and one for stderr, in `${XINIT_RUN_DIR}/log` (`0700`). It
+should write one line per record and never send its own diagnostics to a syslog socket. The logger stores each line as
 
-`current` rotates to `current.1` and shifts older copies up to
-`current.<keep>` when it reaches `max_size` bytes; defaults are 1 MiB and 3.
-`max_size: 0` disables rotation. Rotation runs before each start and, under a
-scanner, each pass by copy-truncate, so a write between copy and truncate may
-be lost. There is no compression or timestamping. A failed rotation degrades
-instead of failing its caller: the current file stays in place, a partial copy is removed, a service
-still starts, and the scanner stays alive to retry on the next pass. Log
-pressure itself stays visible at the writers (a syslog receiver counts its
-blocked and failed sinks) rather than in the supervisor.
-`tests/integration/log_pressure.xsh` proves this on Linux with an unprivileged user namespace: it fills a tmpfs log volume, shows the service starting degraded with the log intact, kills the writer so scanner passes re-enforce the cap, and shows rotation resuming after space is freed.
+```text
+2026-12-25T13:48:39.123Z out F listening on port 22
+```
+
+- The time is UTC, taken when the logger read the line.
+- The stream is `out`, `err`, or `xinit` for a note from the logger itself.
+- `F` ends a line. `P` marks a piece of a line that goes on in the next record of the same stream: a line is
+  cut at 16 KiB, after one second without its newline, and when the output ends.
+- The text is the service's bytes, unchanged.
+
+Each stream keeps its order. Between the two, only the times tell what came first.
+
+`xinit logs SERVICE` prints the text of every retained record, oldest first, without the header:
+
+| Option | Meaning |
+| --- | --- |
+| `-f`, `--follow` | Print new records as they arrive, across rotations. |
+| `-n`, `--lines LINES` | Only the last `LINES` lines. |
+| `--since DURATION` | Only records from the last `DURATION`, such as `90s` or `2h`. |
+| `-t`, `--timestamps` | Start each line with its time and stream. |
+
+Before a record that would take `current` past `log.max_size` (default 1 MiB), the logger renames it to
+`current.1` and shifts older files up to `current.<keep>` (`log.keep`, default 3). A `max_size` or `keep` of 0
+disables rotation. There is no compression. If something removes `current`, the next record creates it again.
+
+A log from before records had a header is moved to `current.1` whole when its logger starts. `logs` prints such
+lines as they are, and `--since` leaves them out because they have no time.
+
+What can be lost:
+
+- **A full or failing disk.** The logger drops records rather than block the service, and counts them. When it
+  can write again, its next record is a note such as `dropped 12 records, 940 bytes: No space left on device`.
+- **A killed logger.** The scanner holds both FIFOs open and starts a new logger, at most once a second. What
+  waits in the FIFOs is kept; what the old logger had read but not written is lost.
+- **A slow logger.** A FIFO holds 64 KiB on Linux. A service that writes faster than the logger waits on its write.
+- **Power failure.** Records are not synced.
+
+The logger lives as long as its service is wanted, across crashes and restarts. When the service stops, the
+logger stores what is left and ends; a process that kept the output open past the stop cannot hold it longer
+than 1.5 seconds after the next logger or the scanner's shutdown asks it to finish. After a direct `xinit start`, without a scanner, nothing
+restarts a killed logger, and the service gets `SIGPIPE` on its next write.
+
+`tests/integration/log_pressure.xsh` fills a log volume in an unprivileged Linux namespace, and the `logs` proof of
+[`service_vm_host.xsh`](../tests/README.md#prove-services-in-a-disposable-vm) covers the rest under PID 1. The
+reference modules [syslog-service.xsh](syslog-service.xsh) (service `logger`) and
+[dhcp-service.xsh](dhcp-service.xsh) (service `dhcp-IFACE`) show a longrun with `readiness: "notify"`,
+`restart.mode: "always"`, a `stop_timeout_ms` of 2000 and a `status()` hook.
 
 ### Resources
 
@@ -346,7 +370,7 @@ groups the account is a member of. [unprivileged-service.xsh](unprivileged-servi
 - Names are looked up at each start. An unknown user or group fails that start with
   `xinit-run-as`, and the command does not run. `check` does not look names up.
 - Only the IDs change. `HOME`, `USER` and the working directory are what `command` sets.
-- xinit opens the log and the readiness pipe itself, so the account needs no access to `/var/log`.
+- xinit opens the log FIFOs and the readiness pipe itself, so the account needs no access to `/var/log`.
 - `stop()`, `ready()`, `status()`, `reload()` and `finish()` still run as root. A `start()` hook
   replaces `command`, so declaring both it and `run_as` is an error.
 

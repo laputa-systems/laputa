@@ -5,10 +5,13 @@
 
 const SELF = "/guest/service_guest.xsh"
 const STATE = p"/run/proof"
+const FLOOD_LOG = p"/var/log/flood"
 
 type UnitStatus = {state: Str, pid: Int, ready: Bool, restarts: Int}
 
 type Identity = {uids: List[Str], gids: List[Str], groups: List[Str]}
+
+type FloodAccount = {kept: Int, dropped: Int, total: Int}
 
 type Report = {pid: Int, child: Int, cwd: Str, home: Str, identity: Identity}
 
@@ -90,7 +93,7 @@ proc gone(pid: Int) {
 }
 
 proc run_as_services() {
-  let ready = "  readiness: \"notify\",\n  restart: {mode: \"always\", delay_ms: 50},"
+  let ready = "  readiness: \"notify\",\n  ready_timeout_ms: 60000,\n  restart: {mode: \"always\", delay_ms: 50},"
   service("plain", ready, "\"worker\", \"plain\"")
   service("operator", f"{ready}\n  run_as: {{user: \"laputa\"}},", "\"worker\", \"operator\"")
   service("member", f"{ready}\n  run_as: {{user: \"laputa\", group: \"seat\", supplementary_groups: true}},", "\"worker\", \"member\"")
@@ -140,6 +143,114 @@ proc prove_run_as() {
   say("PASS stop ends the descendants and the scanner keeps its identity")
 }
 
+proc wait_for(path_value: Path) {
+  wait until path_value.exists()? within 30s every 20ms
+}
+
+## Write numbered lines to both streams, in bursts that wait for a file when `gate` names one.
+proc counter(name: Str, count: Int, gate: Int) {
+  for index in range(count) {
+    if index == gate {
+      fp"{STATE}/{name}.gate".write("")
+      wait_for(fp"{STATE}/{name}.go")
+    }
+    unix.write_all_fd(1, bytes.from_text(f"out-{index}\n"))
+    unix.write_all_fd(2, bytes.from_text(f"err-{index}\n"))
+  }
+  fp"{STATE}/{name}.done".write("")
+  idle()
+}
+
+proc polite() {
+  unix.signal_setup(["TERM"])
+  print --flush "hello"
+  fp"{STATE}/polite.up".write("")
+  while "TERM" not in unix.take_signals()? { time.sleep(20ms) }
+  print --flush "goodbye"
+}
+
+proc log_services() {
+  let never = "  restart: {mode: \"never\"},"
+  service("counter", f"{never}\n  run_as: {{user: \"laputa\"}},\n  log: {{mode: \"append\", max_size: 20000, keep: 50}},", "\"counter\", \"counter\", \"3000\", \"1500\"")
+  service("flood", f"{never}\n  log: {{mode: \"append\", max_size: 0, keep: 0}},", "\"counter\", \"flood\", \"4000\", \"3000\"")
+  service("brief", never, "\"brief\"")
+  service("polite", "  restart: {mode: \"always\"},", "\"polite\"")
+  FLOOD_LOG.mkdir()
+  linux.mount(b"flood", FLOOD_LOG, fstype: "tmpfs", options: ["size=64k", "mode=0700"])
+}
+
+proc numbers(name: Str, prefix: Str) -> Result[List[Int]] {
+  [line.byte_slice(4) as Int for line in xinit("logs", name)?.lines() if line.starts_with(prefix)]
+}
+
+proc logger_pid(name: Str) -> Result[Int] {
+  fp"/run/xinit/log/{name}.lock".read_text()?.trim().parse_int()?
+}
+
+proc flood_account() -> Result[FloodAccount] {
+  var kept = 0
+  var dropped = 0
+  for line in xinit("logs", "flood")?.lines() {
+    if line.starts_with("dropped ") {
+      dropped += line.words()[1] as Int
+    } else {
+      kept += 1
+    }
+  }
+  FloodAccount(kept:, dropped:, total: kept + dropped)
+}
+
+proc prove_logs() {
+  wait_for(p"/run/proof/counter.gate")
+  wait until xinit("logs", "-n", "1", "counter")? in ["out-1499\n", "err-1499\n"] within 20s every 50ms
+  let first = logger_pid("counter")?
+  process.kill(first, signal: "KILL")
+  p"/run/proof/counter.go".write("")
+  wait_for(p"/run/proof/counter.done")
+  let all = [index for index in range(3000)]
+  wait until numbers("counter", "err-")?.len() == 3000 within 30s every 100ms
+  assert numbers("counter", "out-")? == all and numbers("counter", "err-")? == all
+  assert logger_pid("counter")? != first and p"/var/log/counter/current.3".exists()?
+  say("PASS both streams stay complete and ordered across rotations and a killed logger")
+
+  wait until unit("brief")?.state == "down" within 20s every 20ms
+  wait until xinit("logs", "-t", "brief")?.ends_with(" err last words\n") within 20s every 50ms
+  wait until ! fp"/proc/{logger_pid("brief")?}".exists()? within 20s every 20ms
+  say("PASS a service that fails at once keeps its message, and its logger ends")
+
+  wait_for(p"/run/proof/flood.gate")
+  p"/run/proof/flood.go".write("")
+  wait_for(p"/run/proof/flood.done")
+  linux.mount(b"flood", FLOOD_LOG, fstype: "tmpfs", options: ["remount", "size=4m", "mode=0700"])
+  wait until flood_account()?.total == 8000 within 20s every 200ms
+  let account = flood_account()?
+  assert account.dropped > 0 and account.kept > 0
+  say(f"PASS a full disk never blocks the service, and the log counts what it lost ({account.kept} kept, {account.dropped} dropped)")
+
+  let current = p"/var/log/polite/current"
+  wait_for(p"/run/proof/polite.up")
+  wait until xinit("logs", "polite")? == "hello\n" within 20s every 50ms
+  current.remove()
+  p"/run/proof/polite.up".remove()
+  let polite_logger = logger_pid("polite")?
+  let _ = xinit("restart", "polite")?
+  wait_for(p"/run/proof/polite.up")
+  wait until xinit("logs", "polite")? == "goodbye\nhello\n" within 20s every 50ms
+  assert logger_pid("polite")? == polite_logger
+  assert current.metadata()?.mode % 0o1000 == 0o600
+  say("PASS a removed log is created again, and one logger spans a restart")
+
+  let scanner = json.get(json.read(p"/run/xinit/scanner.json")?, ["pid"])?.require(Int)?
+  let loggers = [logger_pid(name)? for name in ["counter", "flood", "polite"]]
+  p"/run/proof/polite.up".remove()
+  process.kill(scanner, signal: "TERM")
+  gone(scanner)
+  for pid in loggers { assert ! fp"/proc/{pid}".exists()? }
+  wait_for(p"/run/proof/polite.up")
+  wait until xinit("logs", "polite")? == "goodbye\nhello\ngoodbye\nhello\n" within 20s every 50ms
+  say("PASS scanner shutdown stores the last output and leaves no logger")
+}
+
 proc boot() {
   linux.mount(b"proc", p"/proc", fstype: "proc")
   linux.mount(b"sysfs", p"/sys", fstype: "sysfs")
@@ -151,7 +262,10 @@ proc boot() {
   p"/etc/passwd".write("root:x:0:0:root:/root:/bin/false\nlaputa:x:1000:1000:user:/home/laputa:/bin/false\n")
   p"/etc/group".write("root:x:0:\nwheel:x:4:laputa\ntty:x:5:laputa\nseat:x:26:laputa\nlaputa:x:1000:\nxinit-admin:x:124:\n")
   p"/etc/inittab".write(f"::respawn:/bin/xsh /usr/bin/xinit -- scan boot\n::once:/bin/xsh {SELF} -- proof\n")
-  run_as_services()
+  match proof_name()? {
+    "logs" => log_services()
+    else => run_as_services()
+  }
   unix.exec(process.command_argv(p"/bin/xsh", ["xsh", "/usr/bin/xinit"], env: {PATH: "/bin:/usr/bin"}))
 }
 
@@ -166,6 +280,7 @@ proc prove() {
   wait until p"/run/xinit/scanner.json".exists()? within 20s every 20ms
   match proof_name()? {
     "run-as" => prove_run_as()
+    "logs" => prove_logs()
     other => fail f"unknown proof {other}"
   }
 }
@@ -179,6 +294,12 @@ proc main(...argv: List[Str]) {
   match argv[0] {
     "worker" => worker(argv[1])
     "idle" => idle()
+    "counter" => counter(argv[1], argv[2] as Int, argv[3] as Int)
+    "polite" => polite()
+    "brief" => {
+      eprint --flush "last words"
+      exit 1
+    }
     "proof" => {
       match prove() {
         Ok(_) => say("XINIT_GUEST_OK")

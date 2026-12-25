@@ -10,7 +10,8 @@ to it.
 xinit [INITTAB] [--respawn-delay-ms N] [--launch-limit N]
 xinit boot [TARGET]
 xinit scan [SERVICE|TARGET]
-xinit <start|up|stop|down|restart|reload|status|logs|supervise> SERVICE
+xinit <start|up|stop|down|restart|reload|status|supervise> SERVICE
+xinit logs [-f] [-n LINES] [--since DURATION] [-t] SERVICE
 xinit start --if-owner TOKEN SERVICE
 xinit stop --owner TOKEN SERVICE
 xinit list

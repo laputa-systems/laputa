@@ -19,7 +19,7 @@ The roadmap entry is [R7](roadmap.md#r7-backups-timers-and-persistent-diagnostic
 | `/var/lib/laputa-timers/cancel/NAME` | operator | Cancellation marker; its presence cancels one job. |
 | `/run/laputa-timers/status.json` | scheduler | Live inspection snapshot; lost at reboot. |
 | `/run/laputa-timers/scheduler.lock` | scheduler | Exclusive lock; a second scheduler refuses to start. |
-| `/var/log/laputa-timers/current` | xinit | Captured scheduler and job output, copied-truncated by xinit. |
+| `/var/log/laputa-timers/current` | xinit | Captured scheduler and job output, rotated by xinit. |
 
 The maintained profile mounts its administered `/etc` from the state disk
 over the generation's `/etc`, so its job definitions are provisioned there with
@@ -250,7 +250,7 @@ and that write can lose one start observation; the resulting catch-up is still
 bounded by one run per job. A damaged state file
 fails the scheduler loudly instead of silently resetting schedules. Counters
 are observations, not an audit log. Job standard output shares the service's
-single bounded xinit log, and xinit's copy-truncate rotation can lose a write;
+single bounded xinit log, which drops records on a full disk;
 this is not a lossless event log.
 
 ## Verification

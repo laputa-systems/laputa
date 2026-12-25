@@ -5,6 +5,11 @@ const control_group_name = "xinit-admin"
 const control_request_limit = 64
 const control_token_re = rx"^[A-Za-z0-9_.-]{1,32}$"
 const signal_permission_denied = 1
+const log_chunk_bytes = 65536
+const log_line_bytes = 16384
+const log_partial_wait = 1s
+const log_drain_ns = 1500000000
+const log_record_re = rx"^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z) (out|err|xinit) ([FP]) $"
 
 type InittabEntry = {key: Str, id: Str, action: Str, command: Str, argv: List[Str]}
 
@@ -89,7 +94,25 @@ type ServiceUnit = {
   current_delay: Int,
   started_at: Int,
   notify_fd: Int,
+  log: ServiceLog,
 }
+
+## The logger of a unit and the scanner's own ends of its two FIFOs. While they are open the FIFOs outlive the logger, so one that dies loses no output that it had not read. They stay open until `notify_fd` says that the logger has opened the FIFOs too.
+type ServiceLog = {pid: Int, out_fd: Int, err_fd: Int, notify_fd: Int, next_ms: Int}
+
+type LogRecord = {time: Str, channel: Str, partial: Bool, body: Bytes}
+
+type LogStream = {name: Str, fd: Int, pending: Bytes}
+
+type LogCut = {channel: LogStream, records: List[Bytes]}
+
+type LogDrops = {records: Int, bytes: Int, reason: Str}
+
+type OpenLog = {file: FsFile, inode: Int}
+
+type LogFiles = {files: List[OpenLog], found: Bool}
+
+type LogView = {follow: Bool, lines: Int?, since: Duration?, timestamps: Bool}
 
 pure usage_text() -> Str {
   """xinit 0.0.1
@@ -98,7 +121,8 @@ Usage:
   xinit [INITTAB] [--respawn-delay-ms N] [--launch-limit N]
   xinit boot [TARGET]
   xinit scan [SERVICE|TARGET]
-  xinit <start|up|stop|down|restart|reload|status|logs|supervise> SERVICE
+  xinit <start|up|stop|down|restart|reload|status|supervise> SERVICE
+  xinit logs [-f] [-n LINES] [--since DURATION] [-t] SERVICE
   xinit <list|graph> [SERVICE|TARGET]
   xinit check [SERVICE|PATH]
   xinit inspect SERVICE
@@ -1319,11 +1343,9 @@ proc rotated_log_path(current: Path, index: Int) [error] -> Result[Path] {
   fp"{current}.{index}"
 }
 
+## Move the current file and every older copy up by one name. Nothing is copied, so this also works on a full disk.
 proc rotate_log(name: Str, keep: Int) {
   let current = log_path(name)?
-  let first = rotated_log_path(current, 1)?
-  let had_first = first.exists()
-  rotated_log_path(current, keep)?.remove(missing_ok: true)
   var index = keep - 1
 
   while index >= 1 {
@@ -1336,38 +1358,303 @@ proc rotate_log(name: Str, keep: Int) {
     index -= 1
   }
 
-  match current.copy(to: first, overwrite: true) {
-    Ok(_) => {}
-    Err(failure) => {
-      if ! had_first {
-        first.remove()
-      }
-
-      return Err(failure)
-    }
-  }
-
-  current.truncate(0)
+  current.rename(to: rotated_log_path(current, 1)?, overwrite: true)
 }
 
-## Copy-truncate the named log once it reaches its cap. A failed rotation
-## (a full disk, say) degrades instead of failing the caller: the current
-## file stays in place, writers keep failing or counting against it, and the
-## next pass retries. Rotation must never take down the supervisor that owns
-## the logs, and a failed service start must not be caused by a log that
-## could not be rotated.
-proc maybe_rotate_log(name: Str, max_size: Int, keep: Int) {
-  return when max_size <= 0 or keep <= 0
+pure no_log() -> ServiceLog {
+  ServiceLog(pid: 0, out_fd: -1, err_fd: -1, notify_fd: -1, next_ms: 0)
+}
 
+proc log_fifo(name: Str, channel: Str) -> Result[Path] {
+  fp"{run_dir()?}/log/{name}.{channel}"
+}
+
+proc prepare_log_dir(name: Str) -> Result[Path] {
   let current = log_path(name)?
 
-  return unless current.exists()
+  match current.parent.mkdir() {
+    Ok(_) => current
+    Err(problem) => Err(XinitError.Failed(kind: "xinit-log", message: problem.message))
+  }
+}
 
-  if current.metadata()?.size >= max_size {
-    let _ = try {
-      rotate_log(name, keep)
+## Create the FIFOs of one service and hold them open. Earlier FIFOs of that name keep belonging to the logger that has them open.
+proc open_log(name: Str) -> Result[ServiceLog] {
+  let _ = prepare_log_dir(name)?
+  let dir = fp"{run_dir()?}/log"
+  dir.mkdir()
+  dir.chmod(0o700)
+
+  for channel in ["out", "err"] {
+    let fifo = log_fifo(name, channel)?
+    fifo.remove(missing_ok: true)
+    fs.mkfifo(fifo, 0o600)
+  }
+
+  let out_fd = unix.open_fd(log_fifo(name, "out")?, write: true, nonblock: true, flags: ["nofollow"])?
+  let err_fd = match unix.open_fd(log_fifo(name, "err")?, write: true, nonblock: true, flags: ["nofollow"]) {
+    Ok(fd) => fd
+    Err(problem) => {
+      unix.close_fd(out_fd)
+      return Err(problem)
     }
   }
+  ServiceLog(pid: 0, out_fd:, err_fd:, notify_fd: -1, next_ms: 0)
+}
+
+## Close the scanner's ends. The logger ends once the service's own ends are closed too.
+proc close_log(log: ServiceLog) -> Result[ServiceLog] {
+  if log.out_fd >= 0 {
+    unix.close_fd(log.out_fd)
+    unix.close_fd(log.err_fd)
+  }
+
+  {...log, out_fd: -1, err_fd: -1}
+}
+
+proc end_notify(log: ServiceLog) -> Result[ServiceLog] {
+  if log.notify_fd > 0 {
+    unix.notify_close(log.notify_fd)
+  }
+
+  {...log, notify_fd: -1}
+}
+
+proc spawn_logger(service: Service) {
+  let argv = [
+    "xsh", "--", process.script_path()?.display(), "log-writer", service.name,
+    "--max-size", f"{service.log_max_size}", "--keep", f"{service.log_keep}",
+  ]
+  unix.spawn_process_group(process.command_argv(applet.current_exe()?, argv), notify: true)?
+}
+
+## A log with a logger, started or restarted when it has none.
+proc ensure_log(service: Service, log: ServiceLog) -> Result[ServiceLog] {
+  return log when service.log == "none" or service.kind != "longrun" or fake_pids()
+
+  let opened = if log.out_fd < 0 { open_log(service.name)? } else { log }
+
+  let now = elapsed_now_ms()?
+
+  return opened when opened.pid > 0 or now < opened.next_ms
+
+  match spawn_logger(service) {
+    Ok(child) => {...opened, pid: child.pid, notify_fd: child.notify_fd, next_ms: now + 1000}
+    Err(problem) => {
+      if log.out_fd < 0 {
+        let _ = close_log(opened)
+      }
+      Err(problem)
+    }
+  }
+}
+
+pure log_record(time: Str, channel: Str, partial: Bool, body: Bytes) -> Bytes {
+  bytes.concat([bytes.from_text(f"{time} {channel} {if partial { "P" } else { "F" }} "), body, b"\n"])
+}
+
+## Cut a chunk into records. Text after the last newline waits in `pending` until it is a full line, too long, or flushed.
+pure log_records(channel: LogStream, chunk: Bytes, time: Str, flush: Bool) -> LogCut {
+  let parts = bytes.concat([channel.pending, chunk]).split(b"\n")
+  var rest = b""
+  let records = collect {
+    for index, part in parts {
+      let complete = index < parts.len() - 1
+      var at = 0
+      while part.len() - at > log_line_bytes {
+        yield log_record(time, channel.name, true, part[at..at + log_line_bytes])
+        at += log_line_bytes
+      }
+      let tail = part[at..]
+      if complete {
+        yield log_record(time, channel.name, false, tail)
+      } else if flush and ! tail.is_empty() {
+        yield log_record(time, channel.name, true, tail)
+      } else {
+        rest = tail
+      }
+    }
+  }
+  {channel: {...channel, pending: rest}, records}
+}
+
+## Append whole records, or none: a write that fails part way is cut off again.
+proc append_records(name: Str, data: Bytes) {
+  let current = log_path(name)?
+
+  if ! current.exists() {
+    current.write(b"", mode: 0o600)
+  }
+
+  let size = current.metadata()?.size
+
+  match bytes.write_at(current, size, data) {
+    Ok(_) => {}
+    Err(problem) => {
+      let _ = current.truncate(size)
+      return Err(problem)
+    }
+  }
+}
+
+## Write records, rotating before one that would pass the cap. Records that cannot be written are dropped and counted, and the count is the next record once the log is writable again.
+proc store_records(name: Str, records: List[Bytes], time: Str, drops: LogDrops, max_size: Int, keep: Int) -> LogDrops {
+  let current = log_path(name)?
+  let rotates = max_size > 0 and keep > 0
+  var lost = drops
+  var index = 0
+
+  while index < records.len() or (records.is_empty() and lost.records > 0) {
+    let used = if let Ok(info) = current.metadata() { info.size } else { 0 }
+    var batch: List[Bytes] = []
+    var length = 0
+
+    if lost.records > 0 {
+      let notice = f"dropped {lost.records} records, {lost.bytes} bytes: {lost.reason}"
+      batch += [log_record(time, "xinit", false, bytes.from_text(notice))]
+      length = batch[0].len()
+    }
+
+    let first = index
+
+    while index < records.len() {
+      let size = records[index].len()
+      break when rotates and index > first and used + length + size > max_size
+      break when length > log_chunk_bytes
+      batch += [records[index]]
+      length += size
+      index += 1
+    }
+
+    if rotates and used > 0 and used + length > max_size {
+      let _ = rotate_log(name, keep)
+    }
+
+    match append_records(name, bytes.concat(batch)) {
+      Ok(_) => { lost = LogDrops(records: 0, bytes: 0, reason: "") }
+      Err(problem) => {
+        let count = index - first
+        let notice_bytes = if lost.records > 0 { batch[0].len() } else { 0 }
+        lost = LogDrops(records: lost.records + count, bytes: lost.bytes + length - notice_bytes, reason: problem.message.replace("\n", with: " "))
+        break when records.is_empty()
+      }
+    }
+  }
+
+  lost
+}
+
+## Take the write lock of a service's log. A logger that still holds it belongs to an earlier start: it is told to finish, which it does within its drain limit.
+proc lock_log(name: Str) -> Result[FsFile] {
+  let file = fs.open_file(fp"{run_dir()?}/log/{name}.lock", create: true)?
+  let asked_after = time.monotonic()? + 200000000
+  var asked = false
+
+  while fs.set_range(file, 0, 1, .Exclusive) is Err(_) {
+    if ! asked and time.monotonic()? > asked_after {
+      if let Ok(pid) = (file.read_at(0, 32)? as Str).trim().parse_int() {
+        asked = true
+        let _ = process.kill(pid, signal: "TERM")
+      }
+    }
+    time.sleep(20ms)
+  }
+
+  file.resize(0)
+  file.write_at(0, f"{process.current_pid()?}\n")
+  file
+}
+
+## A log written before records had a header moves aside whole, and one that a crash cut off gets its newline.
+proc adopt_log(name: Str, keep: Int) {
+  let current = log_path(name)?
+
+  if ! current.exists() {
+    current.write(b"", mode: 0o600)
+    return
+  }
+
+  let data = current.read_bytes()?
+  return when data.is_empty()
+
+  if parse_log_line(data[..33]).time == "" {
+    rotate_log(name, if keep > 0 { keep } else { 1 })
+  } else if ! data.ends_with(b"\n") {
+    append_records(name, b"\n")
+  }
+}
+
+proc log_time(epoch_ms: Int) -> Result[Str] {
+  time.format_ms(epoch_ms, "%Y-%m-%dT%H:%M:%S.%3NZ", utc: true)?
+}
+
+## The logger of one service: the only process that writes or rotates its log. It ends when every writer has closed both FIFOs, or soon after TERM.
+proc write_log(name: Str, max_size: Int, keep: Int) {
+  unix.signal_setup(["TERM", "INT", "HUP"])
+  var channels = [
+    LogStream(name: channel, fd: unix.open_fd(log_fifo(name, channel)?, nonblock: true, flags: ["nofollow"])?, pending: b"")
+    for channel in ["out", "err"]
+  ]
+
+  if let Ok(fd) = env_value("NOTIFY_FD", "").parse_int() {
+    unix.write_all_fd(fd, b"r")
+    unix.close_fd(fd)
+  }
+
+  let lock = lock_log(name)?
+  let _ = adopt_log(name, keep)
+  var drops = LogDrops(records: 0, bytes: 0, reason: "")
+  var deadline = 0
+
+  while ! channels.is_empty() {
+    let waiting = drops.records > 0 or (channels |> any { ! .pending.is_empty() })
+    let timeout = if deadline > 0 { 50ms } else if waiting { log_partial_wait } else { null }
+    let events = unix.poll_fds([{fd: channel.fd, events: ["readable"]} for channel in channels], timeout:)?
+
+    if "TERM" in unix.take_signals()? and deadline == 0 {
+      deadline = time.monotonic()? + log_drain_ns
+    }
+
+    let expired = deadline > 0 and time.monotonic()? >= deadline
+    let ready = [event.fd for event in events]
+    let now = log_time(time.now())?
+    var records: List[Bytes] = []
+    var open: List[LogStream] = []
+
+    for channel in channels {
+      var chunk = b""
+      var ended = expired
+
+      if channel.fd in ready {
+        match unix.read_fd(channel.fd, log_chunk_bytes) {
+          Ok(data) => {
+            chunk = data
+            ended = expired or data.is_empty()
+          }
+          Err(problem) => {
+            return Err(problem) unless problem.errno == 11 or problem.errno == 35
+          }
+        }
+      }
+
+      let cut = log_records(channel, chunk, now, ended or ready.is_empty())
+      records += cut.records
+
+      if ended {
+        unix.close_fd(channel.fd)
+      } else {
+        open += [cut.channel]
+      }
+    }
+
+    channels = open
+
+    if ! records.is_empty() or drops.records > 0 {
+      drops = store_records(name, records, now, drops, max_size, keep)
+    }
+  }
+
+  lock.close()
 }
 
 proc wait_ready(service: Service) -> Result[Bool] {
@@ -1499,7 +1786,7 @@ proc service_command(service: Service) -> Result[Command] {
   process.with_credentials(service.command, uid: account.uid, gid:, groups:)?
 }
 
-proc spawn_service(service: Service, restarts: Int, notify: Bool) -> Result[SpawnResult] {
+proc spawn_service(service: Service, restarts: Int, notify: Bool, log: ServiceLog) -> Result[SpawnResult] {
   let cgroup_path = if service.cpu_max > 0 and fake_pids() and env_value("XSH_CGROUP_ROOT", "") == "" {
     f"dry-run:/xinit/{service.name}"
   } else {
@@ -1558,15 +1845,14 @@ proc spawn_service(service: Service, restarts: Int, notify: Bool) -> Result[Spaw
   }
 
   let command = service_command(service)?
-  let path_value = log_path(service.name)?
-
-  match path_value.parent.mkdir() {
-    Ok(_) => {}
-    Err(err) => return Err(XinitError.Failed(kind: "xinit-log", message: err.message))
+  let child = if log.out_fd >= 0 {
+    unix.spawn_process_group_log(
+      command, log_fifo(service.name, "out")?, notify: use_notify, stderr: log_fifo(service.name, "err")?,
+    )?
+  } else {
+    let current = prepare_log_dir(service.name)?
+    unix.spawn_process_group_log(command, current, notify: use_notify)?
   }
-
-  maybe_rotate_log(service.name, service.log_max_size, service.log_keep)
-  let child = unix.spawn_process_group_log(command, path_value, notify: use_notify)?
   let ready = if use_notify or defer_ready { false } else { spawned_readiness(service, child.pid)? }
 
   {
@@ -1586,6 +1872,25 @@ proc spawn_service(service: Service, restarts: Int, notify: Bool) -> Result[Spaw
   }
 }
 
+## The log of a service that no scanner owns. Its logger must have both FIFOs open before this process lets go of them.
+proc start_log(service: Service) -> Result[ServiceLog] {
+  return no_log() when service.log == "none" or service.kind != "longrun" or fake_pids()
+
+  let log = open_log(service.name)?
+  let started = try {
+    let child = spawn_logger(service)
+    defer unix.notify_close(child.notify_fd)
+    wait until unix.notify_ready(child.notify_fd)? within 5s every 10ms
+  }
+
+  if let Err(problem) = started {
+    let _ = close_log(log)
+    return Err(XinitError.Failed(kind: "xinit-log", message: f"{service.name}: logger did not start: {problem.message}"))
+  }
+
+  log
+}
+
 proc start_one_service(name: Str) -> Result[SavedStatus] {
   let current = read_status(name)?
 
@@ -1593,8 +1898,10 @@ proc start_one_service(name: Str) -> Result[SavedStatus] {
 
   let service = load_service(name)?
 
-  let spawned = spawn_service(service, current.restarts, false)?
-  let base = spawned.status
+  let log = start_log(service)?
+  let started = spawn_service(service, current.restarts, false, log)
+  let _ = close_log(log)
+  let base = started?.status
 
   let recorded = try {
     let start_time_ms = if base.pid > 0 { pid_start_time(base.pid)? } else { 0 }
@@ -1830,11 +2137,178 @@ proc show_status(name: Str) {
   print status_line(current)
 }
 
-proc show_logs(name: Str) {
+## The retained files of a log, oldest first. They are opened newest first, because a rotation only moves a file to a higher number; one seen twice counts once. With `after`, only files newer than that inode, and `found` tells whether it still exists.
+proc open_logs(name: Str, after = 0) -> LogFiles {
   let current = log_path(name)?
+  var files: List[OpenLog] = []
+  var index = 0
+  var gaps = 0
 
-  if current.exists() {
-    io.write_stdout(current.read_text()?)
+  while gaps < 2 {
+    match fs.open_file(if index == 0 { current } else { rotated_log_path(current, index)? }, writable: false) {
+      Ok(file) => {
+        let inode = file.identity()?.ino
+        return {files, found: true} when after > 0 and inode == after
+        if files |> any { .inode == inode } {
+          file.close()
+        } else {
+          files = [OpenLog(file:, inode:)] + files
+        }
+        gaps = 0
+      }
+      Err(_) => { gaps += 1 }
+    }
+    index += 1
+  }
+
+  {files, found: false}
+}
+
+## Read whole lines from an offset. A line still being written is left for the next read.
+proc read_log(log: OpenLog, offset: Int, whole: Bool) -> Result[Bytes] {
+  let size = log.file.size()?
+  return b"" when size <= offset
+  let data = log.file.read_at(offset, size - offset)?
+  return data when whole or data.ends_with(b"\n")
+  let tail = (data.split(b"\n") |> last) ?? b""
+  data[..data.len() - tail.len()]
+}
+
+## The header of a record is 31 bytes for the service's own output and 33 for xinit's notes. Any other line has no time.
+pure parse_log_line(line: Bytes) -> LogRecord {
+  for width in [31, 33] {
+    if let Ok(head) = line[..width].utf8() {
+      if log_record_re.matches(head) {
+        let parts = head.split(" ")
+        return {time: parts[0], channel: parts[1], partial: parts[2] == "P", body: line[width..]}
+      }
+    }
+  }
+
+  {time: "", channel: "", partial: false, body: line}
+}
+
+pure log_lines(data: Bytes) -> List[LogRecord] {
+  return [] when data.is_empty()
+  let text = if data.ends_with(b"\n") { data[..data.len() - 1] } else { data }
+  [parse_log_line(line) for line in text.split(b"\n")]
+}
+
+## Print records. `open` is the channel whose last piece had no newline yet, and the new one is returned.
+proc print_log(records: List[LogRecord], timestamps: Bool, open: Str) -> Str {
+  var channel = open
+  let out = collect {
+    for record in records {
+      let continues = channel != "" and channel == record.channel
+      if channel != "" and ! continues {
+        yield b"\n"
+      }
+      if timestamps and ! continues and record.time != "" {
+        yield bytes.from_text(f"{record.time} {record.channel} ")
+      }
+      yield record.body
+      if record.partial {
+        channel = record.channel
+      } else {
+        yield b"\n"
+        channel = ""
+      }
+    }
+  }
+  unix.write_all_fd(1, bytes.concat(out))
+  channel
+}
+
+## The last `count` lines, counting the pieces of one long line as one.
+pure last_log_lines(records: List[LogRecord], count: Int) -> List[LogRecord] {
+  return [] when count == 0
+  var index = records.len()
+  var seen = 0
+
+  while index > 0 {
+    index -= 1
+    let continues = index > 0 and records[index - 1].partial and records[index - 1].channel == records[index].channel
+    if ! continues {
+      seen += 1
+      break when seen == count
+    }
+  }
+
+  records[index..]
+}
+
+proc show_logs(name: Str, view: LogView) {
+  let logs = open_logs(name).files
+  var records: List[LogRecord] = []
+  var offset = 0
+
+  for index, log in logs {
+    let data = read_log(log, 0, index < logs.len() - 1)?
+    offset = data.len()
+    records += log_lines(data)
+  }
+
+  if let since = view.since {
+    let cutoff = log_time(time.now() - since / 1ms)?
+    records = [record for record in records if record.time >= cutoff]
+  }
+
+  if let count = view.lines {
+    records = last_log_lines(records, count)
+  }
+
+  let open = print_log(records, view.timestamps, "")
+
+  if view.follow {
+    follow_log(name, if logs.is_empty() { null } else { logs[logs.len() - 1] }, offset, view.timestamps, open)
+  } else if open != "" {
+    unix.write_all_fd(1, b"\n")
+  }
+}
+
+## The inode at a path, or 0 while a rotation has nothing there.
+proc log_inode(path_value: Path) -> Int {
+  if let Ok(info) = fs.stat(path_value) { info.ino } else { 0 }
+}
+
+## Print records as they arrive. A rotated file is read to its end before the files that came after it.
+proc follow_log(name: Str, last_log: OpenLog?, start: Int, timestamps: Bool, open_stream: Str) {
+  let current = log_path(name)?
+  var log = last_log
+  var offset = start
+  var open = open_stream
+
+  while true {
+    let rotated = if let info = log { log_inode(current) not in [0, info.inode] } else { true }
+
+    if let info = log {
+      let data = read_log(info, offset, rotated)?
+      offset += data.len()
+      open = print_log(log_lines(data), timestamps, open)
+    }
+
+    if rotated {
+      let newer = open_logs(name, if let info = log { info.inode } else { 0 })
+      if let info = log {
+        info.file.close()
+        if ! newer.found {
+          eprint --flush f"xinit: {name}: records may be missing: the log rotated past this reader"
+        }
+      }
+      if newer.files.is_empty() {
+        time.sleep(200ms)
+      }
+      for index, next in newer.files {
+        log = next
+        offset = 0
+        if index < newer.files.len() - 1 {
+          open = print_log(log_lines(read_log(next, 0, true)?), timestamps, open)
+          next.file.close()
+        }
+      }
+    } else {
+      time.sleep(200ms)
+    }
   }
 }
 
@@ -1879,6 +2353,7 @@ pure unit_init(service: Service) -> ServiceUnit {
     current_delay: service.delay_ms,
     started_at: 0,
     notify_fd: -1,
+    log: no_log(),
   }
 }
 
@@ -1950,19 +2425,12 @@ proc advance_readiness(unit: ServiceUnit, now: Int) -> Result[ServiceUnit] {
     eprint --flush f"xinit-readiness-timeout: service={unit.service.name} timeout_ms={unit.service.ready_timeout_ms}"
   }
 
-  let running: ServiceUnit = ServiceUnit(
-    service: unit.service,
-    desired: unit.desired,
+  let running: ServiceUnit = {
+    ...unit,
     state: "running",
-    pid: unit.pid,
-    restarts: unit.restarts,
-    ready:,
-    cgroup_path: unit.cgroup_path,
-    next_ms: unit.next_ms,
-    current_delay: unit.current_delay,
-    started_at: unit.started_at,
+    ready,
     notify_fd: -1,
-  )
+  }
 
   write_status(unit_saved_status(running))
   running
@@ -2023,6 +2491,23 @@ pure retry_failed_start(unit: ServiceUnit) -> Bool {
   unit.state == "failed" and restart_wanted(unit.service.restart_mode, false)
 }
 
+## Close the log of a unit that will not run again, and give one that lost its logger a new one.
+proc maintain_log(unit: ServiceUnit) -> Result[ServiceUnit] {
+  return unit when unit.log.out_fd < 0
+
+  let log = if unit.log.notify_fd > 0 and unix.notify_ready(unit.log.notify_fd)? { end_notify(unit.log)? } else { unit.log }
+  let ended = unit.state == "stopped" or (unit.state == "failed" and ! retry_failed_start(unit))
+  return {...unit, log: close_log(log)?} when ended and log.pid > 0 and log.notify_fd < 0
+
+  match ensure_log(unit.service, log) {
+    Ok(log) => {...unit, log}
+    Err(problem) => {
+      eprint --flush f"xinit-log-failed: service={unit.service.name} {problem.message}"
+      {...unit, log: {...log, next_ms: elapsed_now_ms()? + 1000}}
+    }
+  }
+}
+
 proc reconcile_one(unit: ServiceUnit, units: List[ServiceUnit], now: Int) -> Result[ServiceUnit] {
   return advance_readiness(unit, now)? when unit.state == "starting"
 
@@ -2035,49 +2520,40 @@ proc reconcile_one(unit: ServiceUnit, units: List[ServiceUnit], now: Int) -> Res
   return unit unless spawn_due(unit.pid, now, unit.next_ms)
 
   let restarts = if unit.state == "pending" { unit.restarts } else { unit.restarts + 1 }
-  let spawned = match spawn_service(unit.service, restarts, true) {
+  let log = match ensure_log(unit.service, unit.log) {
+    Ok(ready) => ready
+    Err(problem) => { return mark_unit_failed(unit, restarts, problem)? }
+  }
+  let logged: ServiceUnit = {...unit, log}
+  let spawned = match spawn_service(unit.service, restarts, true, log) {
     Ok(result) => result
     Err(XinitError.Cleanup {message}) => { return Err(XinitError.Cleanup(message:)) }
-    Err(problem) => { return mark_unit_failed(unit, restarts, problem)? }
+    Err(problem) => { return mark_unit_failed(logged, restarts, problem)? }
   }
   let state = if spawned.notify_fd > 0 or spawned.status.state == "starting" { "starting" } else { "running" }
 
-  let started: ServiceUnit = ServiceUnit(
-    service: unit.service,
+  let started: ServiceUnit = {
+    ...logged,
     desired: "up",
-    state:,
+    state,
     pid: spawned.status.pid,
-    restarts:,
+    restarts,
     ready: spawned.status.ready,
     cgroup_path: spawned.status.cgroup_path,
-    next_ms: unit.next_ms,
-    current_delay: unit.current_delay,
     started_at: now,
     notify_fd: spawned.notify_fd,
-  )
+  }
 
   write_status(unit_saved_status(started))
   started
 }
 
 proc reconcile_all(units: List[ServiceUnit], now: Int) -> Result[List[ServiceUnit]] {
-  [reconcile_one(unit, units, now)? for unit in units]
+  [maintain_log(reconcile_one(unit, units, now)?)? for unit in units]
 }
 
 pure finishing_unit(unit: ServiceUnit) -> ServiceUnit {
-  {
-    service: unit.service,
-    desired: unit.desired,
-    state: "finishing",
-    pid: 0,
-    restarts: unit.restarts,
-    ready: false,
-    cgroup_path: "",
-    next_ms: unit.next_ms,
-    current_delay: unit.current_delay,
-    started_at: unit.started_at,
-    notify_fd: -1,
-  }
+  {...unit, state: "finishing", pid: 0, ready: false, cgroup_path: "", notify_fd: -1}
 }
 
 proc run_finish(unit: ServiceUnit) {
@@ -2098,19 +2574,18 @@ proc mark_unit_dead(unit: ServiceUnit, child_status: Status, now: Int) -> Result
   run_finish(unit)
 
   if ! restart_wanted(unit.service.restart_mode, child_status.exited_with(0)) {
-    let stopped: ServiceUnit = ServiceUnit(
-      service: unit.service,
+    let stopped: ServiceUnit = {
+      ...unit,
       desired: "down",
       state: "stopped",
       pid: 0,
-      restarts: unit.restarts,
       ready: false,
       cgroup_path: "",
       next_ms: 0,
       current_delay: unit.service.delay_ms,
       started_at: 0,
       notify_fd: -1,
-    )
+    }
 
     write_status(unit_saved_status(stopped))
     return stopped
@@ -2118,19 +2593,17 @@ proc mark_unit_dead(unit: ServiceUnit, child_status: Status, now: Int) -> Result
 
   let delay = restart_delay(unit.service, current_delay: unit.current_delay, started_at: unit.started_at, now:)
 
-  let dead: ServiceUnit = ServiceUnit(
-    service: unit.service,
+  let dead: ServiceUnit = {
+    ...unit,
     desired: "up",
     state: "dead",
     pid: 0,
-    restarts: unit.restarts,
     ready: false,
     cgroup_path: "",
     next_ms: now + delay,
     current_delay: escalate_delay(delay, unit.service.max_delay_ms),
-    started_at: unit.started_at,
     notify_fd: -1,
-  )
+  }
 
   write_status(unit_saved_status(dead))
   dead
@@ -2146,6 +2619,8 @@ proc mark_children_dead(
     for unit in units {
       if unit.pid > 0 and unit.pid == child_pid and (unit.state == "running" or unit.state == "starting") {
         yield mark_unit_dead(unit, child_status, now)?
+      } else if unit.log.pid > 0 and unit.log.pid == child_pid {
+        yield {...unit, log: {...end_notify(unit.log)?, pid: 0}}
       } else {
         yield unit
       }
@@ -2208,19 +2683,18 @@ proc kill_unit(unit: ServiceUnit) -> Result[List[ChildExit]] {
 }
 
 proc mark_unit_stopped(unit: ServiceUnit) -> Result[ServiceUnit] {
-  let stopped: ServiceUnit = ServiceUnit(
-    service: unit.service,
+  let stopped: ServiceUnit = {
+    ...unit,
     desired: "down",
     state: "stopped",
     pid: 0,
-    restarts: unit.restarts,
     ready: false,
     cgroup_path: "",
     next_ms: 0,
     current_delay: unit.service.delay_ms,
     started_at: 0,
     notify_fd: -1,
-  )
+  }
 
   write_status(unit_saved_status(stopped))
   stopped
@@ -2254,19 +2728,18 @@ proc apply_one(unit: ServiceUnit, name: Str, desired: Str) -> Result[ServiceUnit
       return mark_unit_stopped(unit)?
     }
 
-    let stopped: ServiceUnit = ServiceUnit(
-      service: unit.service,
+    let stopped: ServiceUnit = {
+      ...unit,
       desired: "down",
       state: "stopped",
       pid: 0,
-      restarts: unit.restarts,
       ready: false,
       cgroup_path: "",
       next_ms: 0,
       current_delay: unit.service.delay_ms,
       started_at: 0,
       notify_fd: -1,
-    )
+    }
 
     write_status(unit_saved_status(stopped))
     return stopped
@@ -2281,19 +2754,18 @@ proc apply_one(unit: ServiceUnit, name: Str, desired: Str) -> Result[ServiceUnit
   }
 
   if desired == "restart" {
-    let restarted: ServiceUnit = ServiceUnit(
-      service: unit.service,
+    let restarted: ServiceUnit = {
+      ...unit,
       desired: "up",
       state: "pending",
       pid: 0,
-      restarts: unit.restarts,
       ready: false,
       cgroup_path: "",
       next_ms: 0,
       current_delay: unit.service.delay_ms,
       started_at: 0,
       notify_fd: -1,
-    )
+    }
 
     write_status(unit_saved_status(restarted))
     return restarted
@@ -2301,19 +2773,18 @@ proc apply_one(unit: ServiceUnit, name: Str, desired: Str) -> Result[ServiceUnit
 
   return unit when unit.state == "running" or unit.state == "starting"
 
-  let pending: ServiceUnit = ServiceUnit(
-    service: unit.service,
+  let pending: ServiceUnit = {
+    ...unit,
     desired: "up",
     state: "pending",
     pid: 0,
-    restarts: unit.restarts,
     ready: false,
     cgroup_path: "",
     next_ms: 0,
     current_delay: unit.service.delay_ms,
     started_at: 0,
     notify_fd: -1,
-  )
+  }
 
   write_status(unit_saved_status(pending))
   pending
@@ -2551,6 +3022,11 @@ pure next_wait_ms(units: List[ServiceUnit], now: Int) -> Int {
     if candidate >= 0 and (soonest < 0 or candidate < soonest) {
       soonest = candidate
     }
+
+    if unit.log.out_fd >= 0 and (unit.log.pid == 0 or (unit.log.notify_fd > 0 and unit.state in ["stopped", "failed"])) {
+      let due = if unit.log.pid > 0 { readiness_poll_ms() } else if unit.log.next_ms > now { unit.log.next_ms - now } else { 0 }
+      soonest = if soonest < 0 or due < soonest { due } else { soonest }
+    }
   }
 
   return 3600000 when soonest < 0
@@ -2558,11 +3034,30 @@ pure next_wait_ms(units: List[ServiceUnit], now: Int) -> Int {
   soonest
 }
 
-proc enforce_log_caps(units: List[ServiceUnit]) {
+## A logger that has not opened its FIFOs yet would lose them, with what they hold, if this process let go.
+proc await_loggers(units: List[ServiceUnit]) {
   for unit in units {
-    if unit.state == "running" and unit.service.log == "append" {
-      maybe_rotate_log(unit.service.name, unit.service.log_max_size, unit.service.log_keep)
+    if unit.log.notify_fd > 0 {
+      let _ = try {
+        wait until unix.notify_ready(unit.log.notify_fd)? within 2s every 10ms
+      }
     }
+  }
+}
+
+## Wait for the loggers of stopped units to store what is left. Each ends by itself once its FIFOs close; the limit covers one that cannot.
+proc stop_loggers(units: List[ServiceUnit]) {
+  await_loggers(units)
+
+  for unit in units {
+    let _ = close_log(unit.log)
+  }
+
+  let groups = [unit.log.pid for unit in units if unit.log.pid > 0]
+  let cleanup = unix.shutdown_process_groups(groups, 3s, 100ms)?
+
+  guard cleanup.remaining.is_empty() else {
+    return Err(XinitError.Cleanup(message: "scanner retained logger process groups during shutdown"))
   }
 }
 
@@ -2590,11 +3085,16 @@ proc scan_units(names: List[Str]) {
     }
 
     units = reconcile_all(units, elapsed_now_ms()?)?
-    enforce_log_caps(units)
 
-    return when shutting_down and all_units_stopped(units)
+    if shutting_down and all_units_stopped(units) {
+      stop_loggers(units)
+      return
+    }
 
-    return when remaining == 0
+    if remaining == 0 {
+      await_loggers(units)
+      return
+    }
 
     let event = unix.wait_pid1_event(timeout: time.millis(next_wait_ms(units, elapsed_now_ms()?)), wake_fd:)?
 
@@ -2723,15 +3223,13 @@ proc control(verb: Str, name: Str, qualifier = "") {
     reload_service(name)
   } else if verb == "status" {
     show_status(name)
-  } else if verb == "logs" {
-    show_logs(name)
   } else if verb == "supervise" {
     supervise_service(name)
   } else {
     return Err(
       XinitError.Failed(
         kind: "xinit-control",
-        message: "usage: xinit <start|stop|restart|reload|status|logs|supervise> SERVICE",
+        message: "usage: xinit <start|stop|restart|reload|status|supervise> SERVICE",
       ),
     )
   }
@@ -2804,7 +3302,9 @@ proc main(...argv: List[Str]) [fs, process, env, time, error, io, net] {
         rest: "args",
       },
       logs: {
-        form: "logs SERVICE",
+        rest: "args",
+      },
+      "log-writer": {
         rest: "args",
       },
       supervise: {
@@ -2869,12 +3369,34 @@ proc main(...argv: List[Str]) [fs, process, env, time, error, io, net] {
       Ok(_) => graph_service(target)
       Err(_) => graph_target(target)
     }
-  } else if parsed.command == "start" or parsed.command == "stop" or parsed.command == "restart" or parsed.command == "reload" or parsed.command == "status" or parsed.command == "logs" or parsed.command == "supervise" {
+  } else if parsed.command == "start" or parsed.command == "stop" or parsed.command == "restart" or parsed.command == "reload" or parsed.command == "status" or parsed.command == "supervise" {
     guard parsed.args.is_empty() else {
       return Err(XinitError.Failed(kind: "xinit-control", message: "usage: xinit <action> SERVICE"))
     }
 
     control(parsed.action, parsed_raw.get("service")?.require()?, control_qualifier(parsed_raw)?)
+  } else if parsed.command == "logs" {
+    let view = cli.parse(
+      parsed.args,
+      {
+        follow: {form: "-f --follow", default: false},
+        lines: {form: "-n --lines LINES", kind: "UInt"},
+        since: {form: "--since DURATION", kind: "Duration"},
+        timestamps: {form: "-t --timestamps", default: false},
+        service: {form: "SERVICE", required: true},
+      },
+    )?
+    show_logs(view.service, {follow: view.follow, lines: view.lines, since: view.since, timestamps: view.timestamps})
+  } else if parsed.command == "log-writer" {
+    let writer = cli.parse(
+      parsed.args,
+      {
+        max_size: {form: "--max-size BYTES", kind: "UInt", required: true},
+        keep: {form: "--keep COUNT", kind: "UInt", required: true},
+        service: {form: "SERVICE", required: true},
+      },
+    )?
+    write_log(writer.service, writer.max_size, writer.keep)
   } else if parsed.command == "check" {
     if parsed.args.len() > 1 {
       return Err(XinitError.Failed(kind: "xinit-control", message: "usage: xinit check [SERVICE|PATH]"))

@@ -171,7 +171,11 @@ xsh xinit/tests/fixtures/service_vm_host.xsh -- --xsh "$linux_xsh" --kernel "$ke
 
 `run-as` starts services as an account, with a named group and with supplementary groups. It checks their
 IDs in `/proc`, their descendants, environment and directory, a restart after a crash, their logs and stop. It also checks
-that an unknown name starts nothing and that the scanner's identity never changes. Require `XINIT_GUEST_OK`.
+that an unknown name starts nothing and that the scanner's identity never changes.
+
+`logs` checks that numbered lines on both streams stay complete across rotations and a killed logger, that a service
+which fails at once keeps its message, that a full log volume never blocks a service and its losses are counted, that a
+removed log comes back, and that scanner shutdown stores the last output. Require `XINIT_GUEST_OK` from either proof.
 
 ## Qualify nonroot control wakeups
 

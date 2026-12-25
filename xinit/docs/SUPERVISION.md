@@ -376,7 +376,7 @@ Deliberately not borrowed, to keep xinit small and inspectable:
   service files, which is more inspectable for a small system.
 - **execline.** XSH already gives structured, no-shell-string execution at
   PID 1.
-- **A separate logging service layer (runit-style `log/` dirs).** xinit owns
-  log capture in-process. Rotation and retention extend the built-in log path
-  rather than adding a per-service logger to wire by hand.
+- **A separate logging service layer (runit-style `log/` dirs).** xinit starts
+  and supervises each service's [logger](INIT.md#logs) itself, so there is no
+  second service to declare or wire by hand.
 - **Socket activation.** A systemd concept, not an s6 one, and out of scope.

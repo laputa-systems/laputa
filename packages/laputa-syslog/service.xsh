@@ -6,8 +6,7 @@
 ##! maintained state disk. Four levels stay separate: the process runs
 ##! (`state`, `pid`), the socket is ready (the notify byte, shown as `ready`),
 ##! messages are being accepted (`socket=` below), and nothing claims that logs
-##! reach a remote host. Log rotation is xinit's copy-truncate path, so the
-##! receiver keeps writing the same inode across rotation.
+##! reach a remote host. xinit's logger owns the file and its rotation.
 ##!
 ##! Delivery is not lossless: the kernel drops datagrams from a full socket
 ##! queue without telling the receiver, and the receiver drops by rate, size,

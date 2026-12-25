@@ -424,7 +424,7 @@ test test_append_logs_and_log_none [fs, process, time, error] { |ctx|
 
   write_demo_service(
     fp"{service_dir}/demo.xsh",
-    "process.command_argv(\"/bin/sh\", [\"sh\", \"-c\", \"printf service-out; printf service-err >&2\"])",
+    "process.command_argv(\"/bin/sh\", [\"sh\", \"-c\", \"echo service-out; printf service-err >&2\"])",
     "never",
     false,
     0,
@@ -436,12 +436,18 @@ test test_append_logs_and_log_none [fs, process, time, error] { |ctx|
     {XINIT_SERVICE_DIR: service_dir.display(), XINIT_RUN_DIR: run_dir.display(), XINIT_LOG_ROOT: log_root.display()},
   )?
   assert "demo running" in started
-  time.sleep(100ms)
-  let log_text = fp"{log_root}/demo/current".read_text()?
-  assert "service-out" in log_text
-  assert "service-err" in log_text
+  let current = fp"{log_root}/demo/current"
+  wait until "service-out" in current.read_text()? and "service-err" in current.read_text()? within 5s every 20ms
+  let records = current.read_lines()? |> sort
+  assert records.len() == 2
+  assert records |> any { rx"^[-0-9]{10}T[:0-9]{8}\.[0-9]{3}Z out F service-out$".matches(.) }
+  assert records |> any { rx"^[-0-9]{10}T[:0-9]{8}\.[0-9]{3}Z err P service-err$".matches(.) }
+  assert current.metadata()?.mode % 0o1000 == 0o600
   let logs = xinit_text(ctx, ["logs", "demo"], {XINIT_LOG_ROOT: log_root.display()})?
-  assert logs == log_text
+  assert logs == "service-out\nservice-err\n"
+  let last = xinit_text(ctx, ["logs", "-t", "-n", "1", "demo"], {XINIT_LOG_ROOT: log_root.display()})?
+  assert rx"^[^ ]+Z err service-err\n$".matches(last), last
+  assert xinit_text(ctx, ["logs", "--since", "1h", "demo"], {XINIT_LOG_ROOT: log_root.display()})? == logs
   let none_service_dir = fp"{root}/none-services"
   let none_run_dir = fp"{root}/none-run"
   let none_log_root = fp"{root}/none-logs"
@@ -473,42 +479,101 @@ test test_append_logs_and_log_none [fs, process, time, error] { |ctx|
   assert ! fp"{none_log_root}/demo/current".exists()?
 }
 
-test test_append_log_rotates_over_size_cap [fs, process, error] { |ctx|
-  let root = test.temp_dir(ctx, name: "rotate")?
+test test_log_records_keep_every_byte_and_rotate_whole [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "records")?
+  let source = xinit_policy_source()? + """
+let time = "2026-01-02T03:04:05.678Z"
+let empty = LogStream(name: "out", fd: 0, pending: b"")
+let first = log_records(empty, b"one\\n\\ntw", time, false)
+assert first.records == [b"2026-01-02T03:04:05.678Z out F one\\n", b"2026-01-02T03:04:05.678Z out F \\n"]
+assert first.channel.pending == b"tw"
+let second = log_records(first.channel, b"o\\xff\\n", time, false)
+assert second.records == [b"2026-01-02T03:04:05.678Z out F two\\xff\\n"]
+assert parse_log_line(bytes.concat([log_record(time, "out", false, b""), b"\\xe2\\x82"])).channel == "out"
+assert parse_log_line(b"2026-01-02T03:04:05.678Z said F so").time == ""
+assert log_records(first.channel, b"", time, true).records == [b"2026-01-02T03:04:05.678Z out P tw\\n"]
+let long = bytes.from_text("x".repeat(log_line_bytes + 5)?)
+let pieces = log_records(empty, bytes.concat([long, b"\\n"]), time, false).records
+assert [piece.len() for piece in pieces] == [32 + log_line_bytes, 32 + 5]
+assert [parse_log_line(piece[..piece.len() - 1]).partial for piece in pieces] == [true, false]
+
+let none = LogDrops(records: 0, bytes: 0, reason: "")
+let current = log_path("demo")?
+current.parent.mkdir()
+let records = [log_record(time, "out", false, bytes.from_text(f"line-{i}")) for i in range(7)]
+assert store_records("demo", records, time, none, 3 * records[0].len(), 5) == none
+assert rotated_log_path(current, 2)?.read_bytes()? == bytes.concat(records[0..3])
+assert rotated_log_path(current, 1)?.read_bytes()? == bytes.concat(records[3..6])
+assert current.read_bytes()? == records[6]
+assert store_records("demo", records, time, none, 1, 2) == none
+assert current.read_bytes()? == records[6] and ! rotated_log_path(current, 6)?.exists()?
+
+current.parent.remove()
+let lost = store_records("demo", records, time, none, 0, 0)
+assert lost.records == 7 and lost.bytes == 7 * records[0].len()
+current.parent.mkdir()
+assert store_records("demo", records[0..1], time, lost, 0, 0) == none
+let kept = log_lines(current.read_bytes()?)
+assert kept.len() == 2 and kept[0].channel == "xinit" and kept[1].body == b"line-0"
+assert kept[0].body.utf8()?.starts_with(f"dropped 7 records, {lost.bytes} bytes: ")
+
+current.write("written before records had a header\\n")
+adopt_log("demo", 3)
+assert ! current.exists()? and rotated_log_path(current, 1)?.read_text()? == "written before records had a header\\n"
+current.write(bytes.concat([records[0], b"2026-01-02T03:04:05.678Z out F cut"]))
+adopt_log("demo", 3)
+assert current.read_bytes()?.ends_with(b"cut\\n")
+"""
+  let result = test.run_xsh(ctx, source, env: {XINIT_LOG_ROOT: fp"{root}/logs", XINIT_RUN_DIR: fp"{root}/run"}, name: "log-records.xsh")?
+  assert result.success, result.stderr
+}
+
+test test_a_log_stays_complete_across_rotation_and_a_killed_logger [fs, process, time, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "log-complete")?
   let service_dir = fp"{root}/services"
   let run_dir = fp"{root}/run"
   let log_root = fp"{root}/logs"
   service_dir.mkdir()
+  let resume = fp"{root}/resume"
+  let script = f"i=0; while [ $i -lt 400 ]; do echo out-$i; echo err-$i >&2; i=$((i+1)); [ $i -ne 200 ] || while [ ! -e '{resume}' ]; do sleep 0.02; done; done; sleep 60"
 
-  fp"{service_dir}/demo.xsh".write(
-    """##! Service fixture.
+  fp"{service_dir}/chatty.xsh".write(f"""##! Service fixture.
 
 ## The service declaration.
-export let service = {
-  name: "demo",
+export let service = {{
+  name: "chatty",
   kind: "longrun",
-  command: process.command_argv("/bin/true", ["true"]),
-  log: {mode: "append", max_size: 10, keep: 2},
-  restart: {mode: "never"},
-}
-""",
-  )
+  command: process.command_argv("sh", ["sh", "-c", {json.encode(script)?}]),
+  log: {{mode: "append", max_size: 4000, keep: 40}},
+  restart: {{mode: "never"}},
+}}
+""")
 
-  fp"{log_root}/demo".mkdir()
-  fp"{log_root}/demo/current".write("0123456789AB")
-  test.unix_fake(ctx, {})
-  let _ = xinit_text(
-    ctx,
-    ["start", "demo"],
-    {
-      XINIT_SERVICE_DIR: service_dir.display(),
-      XINIT_RUN_DIR: run_dir.display(),
-      XINIT_LOG_ROOT: log_root.display(),
-      XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1",
-    },
-  )?
-  assert fp"{log_root}/demo/current.1".read_text()? == "0123456789AB"
-  assert fp"{log_root}/demo/current".read_text()? == ""
+  let control = {XINIT_SERVICE_DIR: service_dir.display(), XINIT_RUN_DIR: run_dir.display(), XINIT_LOG_ROOT: log_root.display(), XINIT_TEST_ALLOW_NON_PID1: "1"}
+  let program = [ctx.xsh_bin.display(), "--", xinit_script().display()]
+  let scan = spawn process.command_argv(ctx.xsh_bin, program + ["scan", "chatty"], env: control)?
+  let current = fp"{log_root}/chatty/current"
+  wait until current.exists()? and current.metadata()?.size > 0 within 20s every 20ms
+  let followed = fp"{root}/followed"
+  let _follow = spawn process.command_argv(ctx.xsh_bin, program + ["logs", "-f", "chatty"], env: control, stdout: followed)?
+
+  wait until "err-199" in xinit_text(ctx, ["logs", "-n", "4", "chatty"], control)? within 30s every 100ms
+  let lock = fp"{run_dir}/log/chatty.lock"
+  let first = lock.read_text()?.trim().parse_int()?
+  process.kill(first, signal: "KILL")
+  resume.write("")
+  wait until lock.read_text()?.trim() != f"{first}" within 20s every 20ms
+
+  let expected = [f"out-{i}" for i in range(400)]
+  let errors = [f"err-{i}" for i in range(400)]
+  wait until "err-399" in xinit_text(ctx, ["logs", "-n", "4", "chatty"], control)? within 30s every 200ms
+  let lines = xinit_text(ctx, ["logs", "chatty"], control)?.lines()
+  assert [line for line in lines if line.starts_with("out-")] == expected
+  assert [line for line in lines if line.starts_with("err-")] == errors
+  assert fp"{current}.2".exists()?
+  wait until followed.read_text()?.lines().len() >= 800 within 10s every 50ms
+  assert followed.read_text()?.lines() == lines
+  scan.cancel()
 }
 
 test test_status_compat_cgroup_and_log_open_failure [fs, process, error] { |ctx|
@@ -2200,25 +2265,6 @@ test test_a_logger_service_file_resolves_before_the_facility_name_and_gates_need
   assert ! fp"{run_dir}/app.json".exists()? or "pending" in fp"{run_dir}/app.json".read_text()?
 }
 
-test test_rotation_by_copy_and_truncate_keeps_a_live_append_writer_intact [fs, process, error] { |ctx|
-  let root = test.temp_dir(ctx, name: "live-rotation")?
-  let log_root = fp"{root}/logs"
-  let source = xinit_policy_source()? + """
-let current = log_path("demo")?
-current.parent.mkdir()
-current.write("")
-let writer = unix.open_fd(current, write: true, flags: ["append"])?
-assert unix.write_fd(writer, b"before rotation\\n")? == 16
-rotate_log("demo", 2)
-assert unix.write_fd(writer, b"after rotation\\n")? == 15
-unix.close_fd(writer)
-assert current.read_text()? == "after rotation\\n"
-assert fp"{current}.1".read_text()? == "before rotation\\n"
-"""
-  let result = test.run_xsh(ctx, source, env: {XINIT_LOG_ROOT: log_root, XINIT_RUN_DIR: fp"{root}/run"}, name: "live-rotation.xsh")?
-  assert result.success, result.stderr
-}
-
 test test_prompt_scanner_shutdown_reaps_before_the_outer_deadline [fs, process, time, error] { |ctx|
   let root = test.temp_dir(ctx, name: "prompt-scanner-shutdown")?
   let services = fp"{root}/services"
@@ -2407,7 +2453,7 @@ export let service = {{
   assert ! alive, "the TERM-ignoring service survived the stop"
 }
 
-test test_a_crashing_service_is_respawned_with_real_processes [fs, process, error] { |ctx|
+test test_a_crashing_service_is_respawned_with_real_processes [fs, process, time, error] { |ctx|
   let root = test.temp_dir(ctx, name: "real-crash")?
   let service_dir = fp"{root}/services"
   let run_dir = fp"{root}/run"
@@ -2436,7 +2482,7 @@ export let service = {
   let saved = fp"{run_dir}/crasher.json".read_text()?
   let restarts = rx"\x22restarts\x22:([0-9]+)".captures(saved)[1] as Int
   assert restarts >= 1, saved
-  assert fp"{log_root}/crasher/current".read_lines()?.len() >= 2
+  wait until fp"{log_root}/crasher/current".read_lines()?.len() >= 2 within 5s every 20ms
 }
 
 test test_control_requests_parse_owner_qualifiers [fs, process, error] { |ctx|

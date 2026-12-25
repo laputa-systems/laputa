@@ -295,7 +295,7 @@ The boot target supervises five foreground XSH services. The
 `logger` service runs `syslogd --state /run --socket /dev/log` with notify
 readiness and always-restart; its captured output lands in
 `/var/log/logger/current` on the state disk under xinit's bounded
-copy-truncate rotation. The `dhcp-eth0` service runs the supervised DHCPv4
+rotation. The `dhcp-eth0` service runs the supervised DHCPv4
 client with its lease directory in `/var/lib/dhcpc` on the state disk, run
 state in `/run/dhcpc`, and the resolver composed into `/etc`; the operator
 static file at `/etc/dhcpc/resolv.static` is read-only input, so dhcpc is the
@@ -655,9 +655,8 @@ A failed write leaves the previous file in place: replacement is one atomic
 rename and each file is fsynced with its parent. A full state disk reports
 `LAPUTA_DIAGNOSTICS_DEGRADED ... preserved=1` and leaves the prior bundle and
 events intact; freeing space lets the next collection publish again. This is
-bounded retention, not lossless logging. xinit copies `current` to `current.1`
-and truncates in place, so a write between copy and truncate can be lost; a
-failed rotation leaves `current` in place and keeps the supervisor alive. The
+bounded retention, not lossless logging. xinit's logger drops and counts
+records that it cannot write, and never blocks the service on a full disk. The
 syslog receiver drops datagrams from a full socket queue, by sender/global
 rate, by oversize, by descriptor passing, and at a blocked sink, and counts
 each. Kernel records the ring has already overwritten are reported as an
