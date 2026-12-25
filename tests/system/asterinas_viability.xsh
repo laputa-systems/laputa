@@ -485,7 +485,7 @@ test test_viability_build_stops_on_sigterm [fs, process, env, time, error] { |ct
   assert !(fx.repo / ".out/asterinas-firecracker/generation.path").exists()?
 }
 
-test test_viability_restores_the_seed_when_the_test_seed_fails [fs, process, env, error] { |ctx|
+test test_viability_builds_the_ordinary_seed_once_for_an_xsh_test [fs, process, env, error] { |ctx|
   test.skip("needs a writable /dev/kvm") unless kvm_host.kvm_usable()?
   let restore_root = test.temp_dir(ctx, name: "viability-restore")?
   let restore_fx = fixture(restore_root)?
@@ -494,5 +494,5 @@ test test_viability_restores_the_seed_when_the_test_seed_fails [fs, process, env
     FAKE_COMPOSE_FAIL: "3",
   })?
   assert failed.code == 3
-  assert (restore_fx.repo / ".out/seed-runs").read_text()? == "seed-asterinas-shell\nseed\n"
+  assert (restore_fx.repo / ".out/seed-runs").read_text()? == "seed\n"
 }

@@ -81,6 +81,18 @@ is the remaining oracles (the owner decides between packaging and the CI image) 
 (LAP-148). On 2026-12-22 the XSH pin, snapshot and target scripts that `make test-ci` ran with bash became XSH, and the guest runs `make ci-pins`; the remaining `bash` is the Asterinas backend's 17 scripts and the three tests that drive them, to be ported in four slices (LAP-147). usr's launcher now runs in the guest on the epsh pinned at the ish#112 merge. The measurements and gap list are in
 [self-hosting](SELF-HOSTING.md#clone-and-test-laputa-buildlib-and-usr-in-the-developer-guest).
 
+**Pins, confined kernel, one XSH program and offline build, 2026-12-25.** XSH is pinned at `93f6b993` and Buildlib at
+release `ef0be031`. The package manager builds the x86_64 kernel with its tasks confined
+([how](DEVELOPMENT.md#local-bootstrap)): 3,497 of 3,501 tasks ran confined, and four confined and four ordinary
+builds from the same Kbuild cache gave one byte-identical package. Three alternating pairs took 214, 189 and 210 s
+confined and 198, 187 and 214 s ordinary, on a host with a load of 38 to 95, so the added time (12 s between the
+medians) is not separable from noise. The canonical profile's QEMU proof passes with that kernel. Confinement stays off
+by default; turning it on is the owner's decision, because a build then needs a host with Landlock ABI 6.
+`xshi` is a link to `xsh` in the seed, the package and the build root (XSH-639), which takes the canonical disk image
+from 688,914,432 to 612,368,384 bytes. With the network off, the seed and the canonical image build from what
+`make fetch` stored; a machine whose last fetch is older than its pins cannot build, and learns that slowly (LAP-183).
+The drill did not cover testing XSH or staging a release.
+
 **Owner steering, 2026-12-21 (P1): Firecracker restore density.** Restoring 4, 8, 16 and 32
 guests at once from one barrier snapshot finishes the trust-journal preparation phase in about
 75 to 90 ms per guest against 700 to 970 ms cold, with 290 MiB of Pss for 32 against 5087 MiB; the

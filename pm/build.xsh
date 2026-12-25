@@ -116,12 +116,16 @@ proc seed_xsh_runners(root: Path, xsh: Path) {
   let bin = fp"{root}/bin"
   bin.mkdir()
 
-  for name in ["xsh", "xshi", "xsht"] {
+  for name in ["xsh", "xsht"] {
     let source = direct_xsh_source(xsh, name)?
     let dest = fp"{bin}/{name}"
     dest.remove()
     fs.install(source, dest, 0o755, parents: true, overwrite: true)
   }
+
+  let shell = fp"{bin}/xshi"
+  shell.remove()
+  shell.symlink(to: p"xsh")
 }
 
 ## Seeds the explicitly selected XSH/PM substrate into an executor-local mutable work root.
@@ -182,15 +186,16 @@ export proc seed_executor_substrate(root: Path) [fs, process, env, error] -> Res
 }
 
 ## Records the XSH runners, PM tree, C build module, and core applets that `seed_executor_substrate`
-## installs, as artifact provenance. Builds compute this once per execution.
+## installs, as artifact provenance; `xshi` is a link to `xsh` and has its digest. Builds compute this once per execution.
 export proc executor_provenance() [fs, process, env, error] -> Result[types.ExecutorProvenance, Error] {
   let xsh = xsh_runner()?
   let core = p"/usr/lib/xsh"
   let pm_root = pm_source_root()?
+  let xsh_sha256 = hash.sha256(direct_xsh_source(xsh, "xsh")?)?.hex()
   {
     format: "laputa-executor-provenance-2",
-    xsh_sha256: hash.sha256(direct_xsh_source(xsh, "xsh")?)?.hex(),
-    xshi_sha256: hash.sha256(direct_xsh_source(xsh, "xshi")?)?.hex(),
+    xsh_sha256,
+    xshi_sha256: xsh_sha256,
     xsht_sha256: hash.sha256(direct_xsh_source(xsh, "xsht")?)?.hex(),
     pm_sha256: fingerprint.pm_tree(pm_root)?,
     c_build_sha256: hash.sha256(c_build_module(pm_root))?.hex(),

@@ -319,6 +319,32 @@ test test_root_preserves_file_mode_symlink_and_empty_directory [fs, error] { |ct
   root.verify(output, composed)
 }
 
+test test_a_program_that_an_upgrade_turns_into_a_link_installs_and_verifies [fs, error] { |ctx|
+  let program = payload_file("usr/bin/tool", "tool", mode: 0o755)
+  let releases = [payload_file("usr/bin/shell", "shell", mode: 0o755), payload_symlink("usr/bin/shell", "tool")]
+  var outputs: List[Path] = []
+  var receipts: List[types.RootReceipt] = []
+
+  for shell in releases {
+    let store_root = test.temp_dir(ctx, name: "root-link-upgrade-store")?
+    let receipt = commit_artifact(ctx, store_root, "tools", types.Payload, [program, shell])?
+    let plan = root.preflight(types.Aarch64LinuxMusl, [receipt])?
+    let output = fp"{test.temp_dir(ctx, name: "root-link-upgrade-output")?}/root"
+    receipts += [root.compose_artifacts(output, plan, [receipt])?]
+    outputs += [output]
+    root.verify(output, receipts[-1])
+  }
+
+  let upgraded = fp"{outputs[1]}/usr/bin/shell"
+  assert upgraded.readlink()? == p"tool"
+  assert upgraded.read_text()? == "tool"
+  assert root.verify(outputs[0], receipts[1]) is Err(_), "the previous program verified as the link"
+
+  upgraded.remove()
+  upgraded.write("tool", mode: 0o755)
+  assert root.verify(outputs[1], receipts[1]) is Err(_), "a copy of the program verified as the link"
+}
+
 test test_root_verifies_every_byte_of_a_large_payload_file [fs, error] { |ctx|
   let store_root = test.temp_dir(ctx, name: "root-large-store")?
   let content = "0123456789abcdef".repeat(12800)? + "end"

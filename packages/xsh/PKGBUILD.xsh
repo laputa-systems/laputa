@@ -11,7 +11,7 @@ export const package_kind = "payload"
 export const ver = "0.0.0"
 
 ## Package recipe export.
-export const rel = "19"
+export const rel = "20"
 
 ## Package recipe export.
 export let deps = []
@@ -147,12 +147,12 @@ export const filetree = [
   {path: p"usr/bin/yes", kind: "symlink"},
   {path: p"usr/bin/xsh-login", kind: "file"},
   {path: p"usr/bin/xsh", kind: "binary"},
-  {path: p"usr/bin/xshi", kind: "binary"},
+  {path: p"usr/bin/xshi", kind: "symlink"},
   {path: p"usr/bin/xsht", kind: "binary"},
   {path: p"usr/lib/xsh/core", kind: "tree"},
 ]
 
-const seed_products = ["xsh", "xshi", "xsht", "core.tar.xz"]
+const seed_products = ["xsh", "xsht", "core.tar.xz"]
 
 proc verified_seed(arch: Str) -> Result[Path] {
   let seed = p"seed"
@@ -183,15 +183,15 @@ proc verified_seed(arch: Str) -> Result[Path] {
 export proc build(dest: Path) [fs, env, error] {
   let seed = verified_seed(pm_util.target_arch()?)?
 
-  for product in ["xsh", "xshi", "xsht"] {
+  for product in ["xsh", "xsht"] {
     fs.install(fp"{seed}/{product}", fp"{dest}/usr/bin/{product}", 0o755, parents: true, overwrite: true)
   }
 
   fs.install(p"xsh-login.xsh", fp"{dest}/usr/bin/xsh-login", 0o755, parents: true, overwrite: true)
 
-  let shell = fp"{dest}/usr/bin/sh"
-  shell.remove()
-  shell.symlink(to: p"xshi")
+  # XSH is the interactive shell when it starts as `xshi` or `sh`.
+  fp"{dest}/usr/bin/xshi".symlink(to: p"xsh")
+  fp"{dest}/usr/bin/sh".symlink(to: p"xshi")
 
   let core = fp"{dest}/usr/lib/xsh/core"
   core.parent.mkdir()

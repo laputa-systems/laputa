@@ -49,7 +49,7 @@ The x86_64 compiler wrapper defaults to `-march=x86-64-v3`
 (`packages/llvm-toolchain/PKGBUILD.xsh::default_march`). Native package proofs
 need a CPU that supports that baseline.
 
-On macOS (Apple Silicon), build XSH's release binaries (`xsh`, `xshi`, `xsht`)
+On macOS (Apple Silicon), build XSH's release binaries (`xsh` and `xsht`)
 with `cargo build --release` in `XSH_ROOT`. The mirror and `make mirror-test`
 run through `cargo`. Docker must run `linux/arm64` natively (for example
 OrbStack).
@@ -68,12 +68,12 @@ otherwise from the XSH release that `make host-xsh` writes to
 the release's `SHA256SUMS`. `sh ci/xsh-release pin COMMIT` moves the pin: it
 rewrites `XSH_COMMIT` and the sums together. `make test-ci`, the CI path filter and
 `make host-xsh` run this one script. Override the directory with `XSH_BIN_DIR`.
-The same script installs Buildlib's `vm.xsh` and `c_build.xsh` into `vmlib/` at the root
+The same script installs Buildlib's `vm.xsh`, `c_build.xsh` and `confined_task.xsh` into `vmlib/` at the root
 (git-ignored). `system/qemu.xsh` imports `vmlib.vm`; PM and the C recipes import
-`vmlib.c_build`. `ci/vm-module.lock` pins the release archive's URL,
+`vmlib.c_build`, which runs a confined task through `confined_task.xsh`. `ci/vm-module.lock` pins the release archive's URL,
 size and SHA-256 and each module's SHA-256, and nothing lands in `vmlib/` unless all match. Every
 Make target that runs host XSH runs `sh ci/xsh-release vmlib` first, so a host XSH built elsewhere
-gets it too. Move the pin by pasting the `archive`, `module c_build.xsh` and `module vm.xsh` rows that
+gets it too. Move the pin by pasting the `archive` row and the `module` rows of those three files that
 Buildlib's `scripts/package_xsh.xsh -- --url URL OUT` prints for the release, and give
 `packages/buildlib/PKGBUILD.xsh` the same release and archive digest. The pinned `xsh` unpacks the archive.
 The ordinary Make targets use this checkout for `core/` (XSH's modules and test
@@ -88,7 +88,6 @@ export XSH_ROOT="$PWD/../xsh"
 XSH_BIN_DIR="$XSH_ROOT/target/release"
 if [ "$(uname -s)" = Linux ] &&
    { [ ! -f "$XSH_BIN_DIR/xsh" ] ||
-     [ ! -f "$XSH_BIN_DIR/xshi" ] ||
      [ ! -f "$XSH_BIN_DIR/xsht" ]; }; then
   XSH_BIN_DIR="$PWD/.out/host/$(uname -m | sed 's/^arm64$/aarch64/; s/^amd64$/x86_64/')"
 fi
@@ -113,8 +112,7 @@ XSH's lockfile and its Cargo source configuration.
 Then, offline:
 
 ```bash
-make seed        # static musl xsh/xshi/xsht + core.tar.xz under .out/seed/<arch>/
-make seed-asterinas-shell # opt-in xshi integration variant; the pinned backend builds its own seed
+make seed        # static musl xsh and xsht, xshi as a link to xsh, core.tar.xz under .out/seed/<arch>/
 make seed-smoke  # the seed runs, plans, and passes a PM subset in the image with --network none
 ```
 
@@ -127,8 +125,10 @@ the seed build removes an obsolete dangling link before creating its target.
 
 `make seed` builds `XSH_ROOT` with the release profile inside `xsh-test`,
 reusing the cargo target `.out/xsh-target`.
-`.out/seed/<arch>/manifest.json` records each product's sha256 and the XSH
-commit and dirty flag. The `laputa-package-tools` image adds only the LLVM seed
+`.out/seed/<arch>/manifest.json` records the sha256 of `xsh`, `xsht` and `core.tar.xz` and the XSH
+commit and dirty flag. `xshi` is a link to `xsh`, which is the interactive shell when it starts
+as `xshi` or `sh`; the `xsh` package and every build root install the same link, and a seed whose
+`xshi` is anything else is refused. The `laputa-package-tools` image adds only the LLVM seed
 from the source cache. Containers mount the seed at `/bin/{xsh,xshi,xsht}` and
 `/usr/lib/xsh/core`, so an XSH or PM change rebuilds no image. Image tags are
 derived from the published host-tools digest and the package-tools inputs (`seed/images.xsh`).
@@ -293,9 +293,16 @@ PM has no default remote; these make targets use the loopback mirror.
   The compile-flags cache binds parsed inputs and stored flags with format
   `linux-kbuild-compile-flags-v7`, and
   discovered-plan fingerprints use `linux-kbuild-plan-fingerprint-v14`.
-  Archive-plan cache format `linux-archive-plan-cache-v5` binds the C build module's epoch, the compiler
+  Archive-plan cache format `linux-archive-plan-cache-v6` binds the C build module's epoch, the compiler
   path, prepared flags and source selections, EFI stub helper, and the report
   and summary.
+  With `XSH_LINUX_KBUILD_CONFINE=1`, which `make build PKGS=linux XSH_LINUX_KBUILD_CONFINE=1` puts in the
+  recipe's environment, every scheduled task of the x86_64 kernel
+  that writes below the top of the source tree runs confined by Landlock ABI 6 to its declared paths
+  (`packages/linux/confine.xsh`), and an undeclared read fails that task. It is off by default and does not
+  change the artifact key, so a stored kernel is not built again; the confined and ordinary packages are
+  byte-identical. A file that an
+  assembly source embeds must be an input in `kbuild.xsh`, because no depfile records it.
   X86 EFI stub plans require `XSH_PM_RECIPE_DIR` to name the staged recipe;
   the copy task binds the helper digest and checks stripped objects for absolute
   relocations before running the stub copy.
@@ -510,7 +517,7 @@ below carry behavior not stated elsewhere in this guide.
 | Command | Does |
 |---|---|
 | `make host-xsh` | the pinned XSH release's static musl `xsh`/`xshi`/`xsht` for the host arch in `.out/host/<arch>/`, downloaded and checked by `ci/xsh-release`; a current install is a stamp comparison. It also runs `make vmlib` |
-| `make vmlib` | `vmlib/vm.xsh` and `vmlib/c_build.xsh`, from the release `ci/vm-module.lock` pins; a current install is two digest comparisons, and every target that runs host XSH depends on it |
+| `make vmlib` | `vmlib/vm.xsh`, `vmlib/c_build.xsh` and `vmlib/confined_task.xsh`, from the release `ci/vm-module.lock` pins; a current install is three digest comparisons, and every target that runs host XSH depends on it |
 | `make ci-host-tools` | what `make test-ci` runs for the host tools: `host-xsh`, then `xsh-test-pull`, `mirror-crates` and `host-mirror` only when the digest in `.out/host/<arch>/laputa-mirror.inputs` (the mirror's tracked files and build commands, which name the `xsh-test` image; needs `XSH_ROOT`) is missing or differs |
 | `make xsh-test-image` | build the `xsh-test` image from `XSH_ROOT`'s `Dockerfile.test` with Docker Buildx unless it exists (`make fetch` and `xsh-test-pull` provide it too; `host-mirror` needs it and names these targets when it is missing) |
 | `make check` | `xsht check` over the tree, plus XSH scripts without a `.xsh` name, found by their `#!/bin/xsh` shebang |
@@ -519,7 +526,6 @@ below carry behavior not stated elsewhere in this guide.
 | `make fetch-mirror` | fetch the mirror's locked crates into the shared Cargo registry using the local `xsh-test` image |
 | `make mirror-crates` | the crate fetch of `make fetch-mirror` alone, without the seed inputs |
 | `make xsh-test-pull` | pull the `xsh-test` image that `XSH_ROOT`'s `dev/images.lock` publishes and tag it as the image `make xsh-test-image` would build; refuses a lock whose digest is not `Dockerfile.test`'s |
-| `make seed-asterinas-shell` | opt-in xshi integration seed; the pinned Asterinas backend builds its own seed |
 | `make seed-smoke` | the seed in package-tools with `--network none`: offline plan plus a PM subset |
 | `make mirror-build` | host `cargo build` for `mirror/`; needs a host Rust toolchain |
 | `make update-checksums` | `pm repo update-checksums` for every recipe (networked) |

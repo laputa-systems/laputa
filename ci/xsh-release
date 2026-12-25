@@ -1,7 +1,7 @@
 #!/bin/sh
 # Acquire the pinned XSH release: xsh, xshi and xsht for this host, checked against
-# the digests in ci/xsh-release.sums, and the pinned Buildlib modules vm.xsh and
-# c_build.xsh, checked against ci/vm-module.lock.
+# the digests in ci/xsh-release.sums, and the pinned Buildlib modules vm.xsh,
+# c_build.xsh and confined_task.xsh, checked against ci/vm-module.lock.
 #
 #     sh ci/xsh-release fetch [DIR]   download, verify and install the tools into DIR
 #                                     (default .out/host/<host arch>), then vmlib
@@ -15,9 +15,10 @@
 # The release is release-<XSH_COMMIT> of laputa-systems/xsh. infra/asterinas/inputs.lock
 # names the commit and ci/xsh-release.sums holds the release's SHA256SUMS verbatim, so
 # a pin move is one command and nothing else names the tag or a digest. ci/vm-module.lock
-# holds the archive, vm.xsh and c_build.xsh rows that Buildlib's scripts/package_xsh.xsh
-# --url prints for its release, verbatim; system/qemu.xsh imports vmlib.vm, and recipes and
-# PM import vmlib.c_build. make host-xsh,
+# holds the archive row and a row for each of the three modules that Buildlib's
+# scripts/package_xsh.xsh --url prints for its release, verbatim; system/qemu.xsh imports
+# vmlib.vm, recipes and PM import vmlib.c_build, and c_build runs confined_task.xsh for a
+# confined task. make host-xsh,
 # every make target that runs host XSH and the CI paths step run this same script; nothing
 # compiles XSH from source here.
 set -eu
@@ -29,7 +30,7 @@ sums=$root/ci/xsh-release.sums
 repository=laputa-systems/xsh
 vm_lock=$root/ci/vm-module.lock
 vm_dir=$root/vmlib
-vm_modules='vm.xsh c_build.xsh'
+vm_modules='vm.xsh c_build.xsh confined_task.xsh'
 unpack=$root/ci/unpack-vm-module.xsh
 
 stage=

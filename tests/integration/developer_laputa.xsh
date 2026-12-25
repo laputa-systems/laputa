@@ -130,7 +130,7 @@ proc stage() [fs, process, env, error] {
   bin.mkdir(parents: true)?
   fp"{laputa}/vmlib".mkdir()?
 
-  for name in ["vm.xsh", "c_build.xsh"] {
+  for name in ["vm.xsh", "c_build.xsh", "confined_task.xsh"] {
     let _ = fs.copy_file(fp"/usr/lib/buildlib/{name}", fp"{laputa}/vmlib/{name}", overwrite: true)?
   }
 

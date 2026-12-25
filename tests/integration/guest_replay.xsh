@@ -24,7 +24,7 @@ proc write_inputs(root: Path, work: Path) -> Result[Path, Error] {
   image.remove()
   let checkout = fp"{staging}/inputs/laputa"
   let tracked = run.text git "-C" $root ls-files
-  for name in [@tracked.lines(), "vmlib/vm.xsh", "vmlib/c_build.xsh"] {
+  for name in [@tracked.lines(), "vmlib/vm.xsh", "vmlib/c_build.xsh", "vmlib/confined_task.xsh"] {
     let source = fp"{root}/{name}"
     continue unless source.is_file()
     fs.install(source, fp"{checkout}/{name}", 0o644, parents: true)

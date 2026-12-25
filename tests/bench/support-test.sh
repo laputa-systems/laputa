@@ -16,8 +16,8 @@ git -C "$fixture/xsh" init -q
 git -C "$fixture/xsh" -c user.name=test -c user.email=test@example.invalid commit -q --allow-empty -m pin
 pin=$(git -C "$fixture/xsh" rev-parse HEAD)
 printf 'XSH_COMMIT=%s\n' "$pin" > "$fixture/repo/infra/asterinas/inputs.lock"
-for name in xsh xshi xsht core.tar.xz; do printf '%s\n' "$name" > "$fixture/seed/$name"; done
-jaq -n --arg commit "$pin" --arg xsh "$(sha256sum "$fixture/seed/xsh" | cut -d' ' -f1)" --arg xshi "$(sha256sum "$fixture/seed/xshi" | cut -d' ' -f1)" --arg xsht "$(sha256sum "$fixture/seed/xsht" | cut -d' ' -f1)" --arg core "$(sha256sum "$fixture/seed/core.tar.xz" | cut -d' ' -f1)" '{xsh_commit:$commit,xsh_dirty:false,files:{xsh:$xsh,xshi:$xshi,xsht:$xsht,"core.tar.xz":$core}}' > "$fixture/seed/manifest.json"
+for name in xsh xsht core.tar.xz; do printf '%s\n' "$name" > "$fixture/seed/$name"; done
+jaq -n --arg commit "$pin" --arg xsh "$(sha256sum "$fixture/seed/xsh" | cut -d' ' -f1)" --arg xsht "$(sha256sum "$fixture/seed/xsht" | cut -d' ' -f1)" --arg core "$(sha256sum "$fixture/seed/core.tar.xz" | cut -d' ' -f1)" '{xsh_commit:$commit,xsh_dirty:false,files:{xsh:$xsh,xsht:$xsht,"core.tar.xz":$core}}' > "$fixture/seed/manifest.json"
 export BENCH_XSH_ROOT="$fixture/xsh" BENCH_SEED="$fixture/seed"
 cd "$fixture/repo"
 support="$repo/bench/support.sh"

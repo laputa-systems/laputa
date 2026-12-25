@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 183
+Next: 185
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -454,6 +454,24 @@ and its remaining limits.
 - **Recommendation:** Make lookup case-insensitive. The dentry cache is keyed by exact name, so changing only the `lookup` call would give one file two cached names, and removing one would leave the other behind; decide how exFAT names share an entry first. Accept when the regression opens an existing file by another case with and without `O_CREAT`, gets `ENOENT` for both names after an unlink through either, still gets `EEXIST` with `O_EXCL`, and behaves the same on Linux.
 - **Fix with:** reference-parity
 - **Effort:** M
+
+### LAP-183 · P3 · Nothing says quickly whether this machine can build with the network off
+
+- **Area:** Package manager · offline builds
+- **Where:** `pm_cli_sources_fetch` in `pm/cli.xsh`; `fetch_source_item` and `cargo_crate_fetch_items` in `pm/sources.xsh`; the `fetch` target of the `Makefile`; `xsh_seed_require_registry` in `seed/xsh_seed.xsh`
+- **Problem:** Pins move with every merge, and stored inputs only with `make fetch`. On 2026-12-25 a store that had been complete for the previous pins lacked, for the new ones, 18 pinned sources (155,658,323 bytes: 16 files on GitHub for `buildlib`, `chromium`, `e`, `epsh`, `fastermod`, `fz`, `gh`, `oxish`, `tinyland` and the `inih` of `xfsprogs`; `xfsprogs` on kernel.org; `userspace-rcu` on lttng.org), 6 crates of `tinyland` and 23 of XSH's dependencies. After `make fetch` (13 s) the seed and the canonical image built with no network. Without a network `pm sources fetch --all` took 247 s to say so, because it retries each dead URL for 22 s, and it could not name the 6 crates, because their lockfile was itself missing. `make seed` only says that the crate registry does not match.
+- **Recommendation:** Give `pm sources fetch` a mode that reads the store alone, lists every missing source and each lockfile whose crates it therefore cannot list, and exits nonzero; let `make` check XSH's crates in the same step. Then run `make fetch` on prepared machines when master's pins move. Whether our own registries should also serve these files is the owner's decision under the fleet's outage drill.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-184 · P3 · A benchmark scenario test fails on its network mock
+
+- **Area:** Tests · benchmarks
+- **Where:** `tests/bench/scenario-test.xsh` (`test_scenario_publish_oracle`), run by `tests/bench/support-test.sh`
+- **Problem:** The test stops with "mock result for `net.request` must match Result[Record, Error]". It fails the same way with XSH `be6de066` and `93f6b993`. `make test` does not run it, so nothing reported it.
+- **Recommendation:** Give the mock a result of the type `net.request` returns now, and run `tests/bench/` from `make test`.
+- **Fix with:** root-cause
+- **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 

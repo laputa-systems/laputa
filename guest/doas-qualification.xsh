@@ -30,7 +30,7 @@ proc qualification_laputa(terminal: Bool) {
   assert identity.gid == laputa.gid and identity.egid == laputa.gid
   assert identity.supplementary.len() == groups.len()
   for gid in groups { assert gid in identity.supplementary }
-  assert process.session_id()? == process.parent_pid()?
+  assert process.session_id()? == process.current_pid()?
   if terminal {
     assert unix.isatty(0) and unix.isatty(1) and unix.isatty(2)
     let _ = unix.controlling_tty()?

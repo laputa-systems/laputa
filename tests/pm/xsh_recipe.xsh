@@ -14,10 +14,11 @@ test xsh_seed_installs_declared_applet_links_and_keeps_libraries_private [fs, en
   seed.mkdir()
   archive.create(fp"{seed}/core.tar.xz", fp"{workspace}/archive", [p"core"], .Tar, compression: .Xz)
 
-  for binary in ["xsh", "xshi", "xsht"] {
+  for binary in ["xsh", "xsht"] {
     fp"{seed}/{binary}".write(f"fixture {binary}\n", mode: 0o755)
   }
-  let files = {product: hash.sha256(fp"{seed}/{product}")?.hex() for product in ["xsh", "xshi", "xsht", "core.tar.xz"]}
+  fp"{seed}/xshi".symlink(to: p"xsh")
+  let files = {product: hash.sha256(fp"{seed}/{product}")?.hex() for product in ["xsh", "xsht", "core.tar.xz"]}
   json.write(fp"{seed}/manifest.json", {files})
   p"packages/xsh/xsh-login.xsh".copy(to: fp"{workspace}/xsh-login.xsh")
   let dest = fp"{workspace}/dest"
@@ -34,5 +35,6 @@ test xsh_seed_installs_declared_applet_links_and_keeps_libraries_private [fs, en
   }
   assert ! fp"{dest}/usr/bin/identity.xsh".exists()?
   assert fp"{dest}/usr/lib/xsh/core/lib/identity.xsh".exists()?
+  assert fp"{dest}/usr/bin/xshi".readlink()? == p"xsh"
   assert fp"{dest}/usr/bin/sh".readlink()? == p"xshi"
 }

@@ -135,7 +135,9 @@ test test_laputa_pm_repository_inputs_stage_and_fingerprint_from_an_isolated_rec
   let _ = fs.copy_tree(p"packages/laputa-pm", package_dir, parents: true, overwrite: true)?
   p"pm.xsh".copy(to: fp"{root}/pm.xsh", overwrite: true)
   let _ = fs.copy_tree(p"pm", fp"{root}/pm", parents: true, overwrite: true)?
-  fs.install(p"vmlib/c_build.xsh", fp"{root}/vmlib/c_build.xsh", 0o644, parents: true, overwrite: true)
+  for module in ["c_build.xsh", "confined_task.xsh"] {
+    fs.install(fp"vmlib/{module}", fp"{root}/vmlib/{module}", 0o644, parents: true, overwrite: true)
+  }
   p"trust.xsh".copy(to: fp"{root}/trust.xsh", overwrite: true)
   let _ = fs.copy_tree(p"trust", fp"{root}/trust", parents: true, overwrite: true)?
   source.mkdir()
@@ -151,6 +153,7 @@ test test_laputa_pm_repository_inputs_stage_and_fingerprint_from_an_isolated_rec
   assert fp"{source}/pm.xsh".exists()?
   assert fp"{source}/pm/execute.xsh".exists()?
   assert fp"{source}/vmlib/c_build.xsh".is_file()?
+  assert fp"{source}/vmlib/confined_task.xsh".is_file()?
   assert fp"{source}/trust.xsh".exists()?
   assert fp"{source}/trust/store.xsh".exists()?
   fp"{root}/pm/execute.xsh".write("changed PM executor input\n")
@@ -326,7 +329,6 @@ test test_xsh_proof_uses_declared_usr_bin_runners_without_baselayout [fs, proces
   for path_value in [
     fp"{root}/usr/bin/sh",
     fp"{root}/usr/bin/xsh",
-    fp"{root}/usr/bin/xshi",
     fp"{root}/usr/bin/xsht",
     fp"{root}/usr/bin/cat",
     fp"{root}/usr/bin/ifup",
@@ -337,6 +339,7 @@ test test_xsh_proof_uses_declared_usr_bin_runners_without_baselayout [fs, proces
     path_value.write("typed xsh proof fixture\n")
   }
 
+  fp"{root}/usr/bin/xshi".symlink(to: p"xsh")
   fp"{root}/var/lib/xsh-pm/packages/xsh/metadata.json".write("{}\n")
   let status = process.run(
     process.command_argv(
