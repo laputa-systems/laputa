@@ -7,7 +7,8 @@ PID 1 mechanics live in `xinit.xsh` and the XSH `unix` and `linux` module
 APIs it calls; `xsh --pid1` is not supported.
 
 This is the contract for inittab authors and service authors. The
-[supervision model](SUPERVISION.md) explains the design behind the scanner.
+[supervision model](SUPERVISION.md) explains the design behind the scanner, and the
+[boot chain](../../docs/BOOT.md) shows what runs before and after it on an installed system.
 The command list is in the [README](../README.md); `xinit help` prints it.
 
 ## Paths
@@ -285,7 +286,7 @@ Four levels stay distinct, and only the first three are ever reported:
 
 `need` waits until the provider is `running` and ready. A provider whose
 readiness timed out does not satisfy `need`, so a dependent that has not
-started stays pending; `uses` and `after` wait only for `running` or `stopped`. A
+started stays pending; `uses` and `after` wait only for `running`, `stopped` or `failed`. A
 service file named `logger`, `net`, `dns` or `firewall` is an ordinary service
 and takes precedence over the built-in facility of that name; without such a
 file the name resolves to nothing and gates nothing.

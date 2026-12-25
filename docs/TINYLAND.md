@@ -6,7 +6,8 @@ out on a 2D GPU and Ghostty rendering on virgl. It requires a host GPU render
 node (`docs/QEMU.md`).
 
 `qemu-workstation` runs the same session with Tinyland's desktop mode instead of
-the kiosk: [Workstation desktop](#workstation-desktop).
+the kiosk: [Workstation desktop](#workstation-desktop). The [boot chain](BOOT.md) shows what
+starts before the session.
 
 ## Source and artifact contract
 

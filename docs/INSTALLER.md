@@ -23,6 +23,9 @@ laputa-fs laputa-net e2fsprogs xfsprogs`). The profile build needs no mirror.
 
 ## Boot model
 
+The [boot chain](BOOT.md) follows an installed disk from firmware to its desktop. This section
+covers how the installer's media and disks boot.
+
 - Every x86_64 boot the proof runs is a firmware boot: OVMF loads
   `EFI/BOOT/BOOTX64.EFI` from an ESP, with no `-kernel` or `-append`. The
   ISO's hybrid GPT carries the installer ESP (`LAPUTA_INSTALLER_ESP`), and

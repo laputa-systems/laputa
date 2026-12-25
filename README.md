@@ -63,7 +63,8 @@ xinit start SERVICE
 xinit stop SERVICE
 ```
 
-The [xinit guide](xinit/docs/INIT.md) covers service configuration and output.
+The [xinit guide](xinit/docs/INIT.md) covers service configuration and output, and the
+[boot chain](docs/BOOT.md) follows a machine from power-on to its desktop.
 The [certificate-trust guide](docs/CERTIFICATE-TRUST.md) records root updates and TLS consumer coverage.
 The [mirror guide](mirror/README.md) covers running a package mirror.
 
