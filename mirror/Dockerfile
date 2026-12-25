@@ -31,17 +31,15 @@ ENV PATH="/opt/llvm-musl/bin:/root/.cargo/bin:$PATH" \
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="rust-lld" \
     CFLAGS_x86_64_unknown_linux_musl="--target=x86_64-unknown-linux-musl -I/usr/include"
 
-# The local toolchain pin is for native development; pin the MUSL build to a
-# nightly that publishes the cross-target component and invoke it explicitly.
-ARG MUSL_TOOLCHAIN=nightly-2026-04-20
-RUN rustup toolchain install "$MUSL_TOOLCHAIN" \
-    --target x86_64-unknown-linux-musl \
+WORKDIR /build
+COPY rust-toolchain.toml .
+RUN rustup toolchain install \
     && mkdir /tmp/cargo-component /tmp/curl-companion \
     && tar -xJf /cargo-component.tar.xz -C /tmp/cargo-component \
     && tar -xJf /curl-companion.tar.xz -C /tmp/curl-companion \
     && echo '87faf4f2d5d07639acbcceb3fab6b00fffc1cdde3ffde5f503b17e71749da489  /tmp/cargo-component/cargo-nightly-x86_64-unknown-linux-musl/cargo/bin/cargo' | sha256sum -c - \
     && echo 'e76ade4400b61036c0b23d8fba923e2d2f48f9d52f128f01fb93f46b6a0efec6  /tmp/curl-companion/curl-companion/lib/libcurl.so.4' | sha256sum -c - \
-    && destination="$(rustup which --toolchain "$MUSL_TOOLCHAIN" cargo)" \
+    && destination="$(rustup which cargo)" \
     && install -m755 /tmp/cargo-component/cargo-nightly-x86_64-unknown-linux-musl/cargo/bin/cargo "$destination" \
     && install -m755 /tmp/curl-companion/curl-companion/lib/libcurl.so.4 /usr/lib/libcurl.so.4 \
     && ldd "$destination" > /tmp/cargo-runtime-libraries \
@@ -59,10 +57,10 @@ RUN host_libdir="$(rustc --print target-libdir)" \
     && ln -sf /usr/lib/libgcc_s.so.1 "${host_libdir}/libgcc_s.so.1" \
     && ln -sf /usr/lib/libc.so "${host_libdir}/libc.so"
 
-WORKDIR /build
 COPY . .
 
-RUN cargo +"$MUSL_TOOLCHAIN" build --locked --bins --target x86_64-unknown-linux-musl --release
+RUN rustc -V \
+    && cargo build --locked --bins --target x86_64-unknown-linux-musl --release
 
 FROM scratch
 # Build-only artifact image: `mirror-build-x86_64-musl` copies the static
