@@ -64,7 +64,8 @@ and its remaining limits.
 - **Area:** Workstation · qualification
 - **Where:** `system/container_build.xsh` (`container_prepare_overlay`); `system/guest_boot_probe.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-proof-launch.xsh`
 - **Problem:** The [execution census](docs/EXECUTION-CENSUS.md) shows two programs in every boot that serve only proofs, and the proof programs they start are in the image too. The image that is tested must not need them. The hooks for installed disks have moved to the [state partition of the proof's disk](docs/INSTALLER.md#install-flow).
-- **Recommendation:** Guests booted directly from the image have no state disk, so these two need another way in. An initramfs that mounts the root and puts the hook over `/etc/rc.d` is one; ask the owner before starting it. The probe also writes the boot timing that the Ghostty, browser and maintained guest proofs read.
+- **Recommendation:** Decided (owner, 2026-12-25): take the qualification hooks out of the shipped image. Guests booted directly from the image have no state disk, so these two need another way in (such as an initramfs that mounts the root and puts the hook over `/etc/rc.d`). The probe also writes the boot timing that the Ghostty, browser and maintained guest proofs read.
+- **Acceptance:** The shipped Workstation image contains neither qualification hook nor the proof programs they start, and the Ghostty, browser and maintained guest proofs still pass using out-of-image hook injection.
 - **Fix with:** none
 - **Effort:** M
 
