@@ -14,7 +14,7 @@ pins.
 ```sh
 cd LAPUTA
 export XSH_MODULE_PATH="$PWD" CARGO_HTTP_CAINFO=/etc/ssl/cert.pem
-mkdir vmlib && cp /usr/lib/buildlib/vm.xsh /usr/lib/buildlib/c_build.xsh vmlib/
+mkdir vmlib && cp /usr/lib/buildlib/vm.xsh /usr/lib/buildlib/c_build.xsh /usr/lib/buildlib/confined_task.xsh vmlib/
 xsh seed/seed.xsh -- fetch --native --arch x86_64 --xsh-root XSH
 xsh seed/seed.xsh -- build --native --arch x86_64 --xsh-root XSH --jobs 1
 xsh seed/inputs.xsh -- admit x86_64 INPUTS SHA256
@@ -129,7 +129,7 @@ The `qemu-developer` profile boots a guest that clones XSH, builds it and runs `
 | `git` 2.56.0 | `laputa-systems/git-build` `release-ce37e7876c0f365862c09b57805363e41acd6560`, sha256 per architecture in `packages/git/PKGBUILD.xsh` |
 | `oxish-client` 0.2.0 | `/usr/bin/ssh`, `oxish-scp` and `oxish-sftp` from the ssh-build release that `packages/upstream_pins.xsh` pins for it and the `oxish` server package |
 | `jaq` 3.2.0 | `laputa-systems/jaq` `release-477b0407d558e61531336f9ac5040d200cf5d728`, sha256 per architecture in `packages/jaq/PKGBUILD.xsh` |
-| `buildlib` 0.16.1 | the Buildlib release `ci/vm-module.lock` pins (`release-98694998a54830ed971465229cd3d173d60a9390`), `buildlib-xsh.zip` sha256 `3d4f994dd0ac830665a46a4c1c11cdeaa8ce03a5a42f6b360424c9e7f28aa183` |
+| `buildlib` 0.16.1 | the Buildlib release `ci/vm-module.lock` pins (`release-ef0be031244793fd40dc6b1e00a9ddc3bfa83d2d`), `buildlib-xsh.zip` sha256 `53471bac97791290c5c38bb7619cfe767f4ebf4310ba6424fb5ae774fd4a37c3` |
 | `epsh` 0.0.9 | built from source at `joshuarli/ish` `d01404dc9c889286e36f0de80e2b2df1d5ec7d96` (the merge of [ish#116](https://github.com/joshuarli/ish/pull/116), which sets `PWD` at startup and accepts `-l`; [ish#113](https://github.com/joshuarli/ish/pull/113) fixed traps, background lists, `printf`, word and parameter handling and process groups to match a POSIX `sh`; ish#112 made `cd` accept `--` and ish#111 added the `ulimit` semantics), the source archive and the `Cargo.lock` crate set pinned by sha256 in `packages/epsh/PKGBUILD.xsh`; crates resolve from the stuff mirror and the build uses `rust-nightly` because the crate needs unstable library features. Linked as `/usr/bin/sh` by the profile overlay. 21 s to build |
 | `gzip` 1.15 | GNU release `https://ftp.gnu.org/gnu/gzip/gzip-1.15.tar.xz`, sha256 `9aa0cc78...ff48` (`packages/gzip/PKGBUILD.xsh`), built with the packaged `cc` and `sh`/`make` from the tarball's own `configure`, linked statically against musl; no interpreter. 1.15's `gunzip` and `zcat` are shell scripts, so only `/usr/bin/gzip` is installed (`gzip -d`, `gzip -dc`) |
 | `make` 4.4.1 | GNU release `https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz`, sha256 `dd16fb1d...58fb` (`packages/make/PKGBUILD.xsh`), built with the packaged `cc` and `sh`, linked statically against musl, no Guile or gettext; installs `/usr/bin/make`. It runs the repositories' own `Makefile` targets, which are the test entry points |

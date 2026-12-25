@@ -59,7 +59,7 @@ names the commit: `ci/xsh-release` downloads the archive for the host and checks
 against `ci/xsh-release.sums`, the release's `SHA256SUMS`, then checks that the
 installed `xsh` reports that commit. `make host-xsh`, the CI path filter and
 `make test-ci` all run that script, so nothing compiles XSH and a clean download
-takes about two seconds. The script also installs Buildlib's `vm.xsh` and `c_build.xsh` into `vmlib/` from the
+takes about two seconds. The script also installs Buildlib's `vm.xsh`, `c_build.xsh` and `confined_task.xsh` into `vmlib/` from the
 archive `ci/vm-module.lock` pins. `sh ci/xsh-release pin COMMIT` moves the pin: it rewrites
 `XSH_COMMIT` and the sums together, and the tests read both. `make test-ci` also
 checks out the pinned commit's source (`infra/asterinas/prepare-xsh.xsh`, a shallow

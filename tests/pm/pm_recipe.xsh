@@ -544,7 +544,7 @@ test test_laputa_pm_ships_the_trust_command {
     assert expected in paths
   }
   let staged = [source.source.display() for source in pkg.upstream_sources]
-  for expected in ["repository/pm.xsh", "repository/pm => pm", "repository/vmlib/c_build.xsh => vmlib", "repository/trust.xsh", "repository/trust => trust"] {
+  for expected in ["repository/pm.xsh", "repository/pm => pm", "repository/vmlib/c_build.xsh => vmlib", "repository/vmlib/confined_task.xsh => vmlib", "repository/trust.xsh", "repository/trust => trust"] {
     assert expected in staged, expected
   }
 }

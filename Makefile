@@ -314,9 +314,9 @@ host-xsh:
 	    *) echo "make host-xsh: unsupported host $(HOST_OS)/$(HOST_ARCH)" >&2; exit 1 ;; esac
 	sh ci/xsh-release fetch "$(HOST_TOOLS_DIR)"
 
-# vmlib/vm.xsh and vmlib/c_build.xsh, the pinned Buildlib modules that system/qemu.xsh, PM
-# and the C recipes import. host-xsh installs them with the host tools; this target covers a
-# host XSH built elsewhere, and a current install costs two digest comparisons.
+# vmlib/vm.xsh, vmlib/c_build.xsh and vmlib/confined_task.xsh, the pinned Buildlib modules that
+# system/qemu.xsh, PM and the C recipes use. host-xsh installs them with the host tools; this
+# target covers a host XSH built elsewhere, and a current install costs three digest comparisons.
 vmlib:
 	XSH="$(XSH)" sh ci/xsh-release vmlib
 
