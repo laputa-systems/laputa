@@ -172,7 +172,8 @@ The receipt's `check` is `rustic check`: it validates repository structure,
 indexes and blob membership, but reads no pack contents. The data scrub is a
 separate job, `/etc/laputa/timers/jobs.d/backup-scrub.json`, which runs
 `backup.xsh scrub` daily at 05:17 UTC, after the one-hour backup window and
-without quiescing services. It first replaces the scrub receipt with an
+without quiescing services. [One at a time](#one-operation-at-a-time) covers a
+backup that is still running then. The scrub first replaces the scrub receipt with an
 unfinished one (`ok: false`), then lists the snapshots, runs
 `rustic check --read-data` over every retained pack, lists them again and
 atomically writes `laputa-backup-scrub-1` beside the backup receipt as
@@ -195,6 +196,25 @@ unchecked until the next scrub. The scrub always reads all data; there is no
 subset mode, so no partial run can claim completeness. It never prunes or
 repairs, so a corrupt pack stays in place for inspection.
 
+## One operation at a time
+
+`run`, `scrub` and `init` each lock the repository directory before they use
+the repository and hold it until they end (`init` first creates the directory), so a backup retry, a missed run or a
+manual run cannot overlap a scrub. The lock covers one host. An operation that
+finds the repository held logs `event=repository-wait` and waits up to 30
+minutes, half of the shipped jobs' timeout. After that it exits nonzero with
+`backup repository is busy`, and the job's own retries apply. A waiting backup
+has not quiesced any service. A scrub that gives up logs
+`event=scrub-finish outcome=busy` and, without the lock, replaces the scrub
+receipt with a failed one that holds the same text. This can only withdraw a
+success. A scrub that is killed while it waits has read nothing and leaves the
+receipt as it was.
+
+The kernel releases the lock when the holder ends, however it ends. Cancelling
+the runner or its timer job also ends its rustic. If only the runner is killed
+with SIGKILL, its rustic can outlive the lock; rustic itself tolerates such an
+overlap by delaying pack deletion.
+
 ## Failure reporting
 
 The runner never retries by itself. A nonzero exit becomes the timer job's
@@ -216,10 +236,13 @@ cancelled failing backup stops advancing its failure counter.
   Before that, a failed listing, a missing password file, a kill during the read,
   a changed snapshot set and a failed final receipt write each withdraw an
   earlier success, an unwritable first receipt stops the scrub before it uses the
-  repository, and a backup over its retention policy still runs its release hook.
+  repository, a backup over its retention policy still runs its release hook, and
+  a scrub that comes due during a backup waits, then succeeds once that backup is
+  cancelled and its rustic is gone.
 - `tests/system/backup.xsh` checks the shipped job and configuration, retention
   decisions, receipt decoding and binding, snapshot JSON shapes, path overlap,
-  and configuration rejection with the injected values.
+  configuration rejection with the injected values, and that a held repository
+  keeps out every action.
 - `tests/integration/backup_schedule.xsh` runs on a rebuilt `qemu-maintained`
   bundle under KVM: a timer interval job invokes the shipped runner, the
   fixture application is stopped at the snapshot boundary, the repository is

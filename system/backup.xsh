@@ -27,6 +27,10 @@ export const BACKUP_DEFAULT_HOOK_TIMEOUT_MS = 60000
 ## The packaged rustic binary.
 export const BACKUP_RUSTIC = "/usr/bin/rustic"
 
+# Half of the shipped jobs' timeout, so a run or scrub that had to wait still has the other half for its work.
+const BACKUP_LOCK_WAIT = 30m
+const BACKUP_LOCK_POLL = 200ms
+
 const BACKUP_SNAPSHOT_ID_RE = rx"^[0-9a-f]{64}$"
 const BACKUP_USAGE = """usage: backup [run|scrub|init] [--config PATH] [--help]
 
@@ -34,6 +38,9 @@ run   quiesce, back up, check the repository, prune to retention, write a receip
 scrub read every retained pack, write a scrub receipt that records the outcome
 init  initialize the configured repository (operator key ceremony is separate)
 """
+
+## A repository that another backup, scrub or init held for the whole wait.
+export error BackupLockError = Busy(message: Str)
 
 ## One quiesce or release hook.
 export type BackupHook = {command: List[Str], timeout_ms: Int}
@@ -68,7 +75,10 @@ export type BackupReceipt = {
 ## The outcome of one full read of every retained pack. A successful scrub covers exactly the listed snapshots.
 export type BackupScrub = {format: Str, created_wall_ms: Int, ok: Bool, snapshot_ids: List[Str], failure: Str}
 
-type BackupOptions = {action: Str, config: Str, help: Bool}
+## What one invocation does to the repository.
+export enum BackupAction { Run, Scrub, Init }
+
+type BackupOptions = {action: BackupAction, config: Str, help: Bool}
 
 ## Whether a value is a repository snapshot id.
 export pure backup_snapshot_id_ok(value: Str) -> Bool {
@@ -408,8 +418,17 @@ export pure backup_receipt_bind(receipt: BackupReceipt, available: List[Str]) ->
   Ok()
 }
 
+pure backup_action_named(word: Str) -> Result[BackupAction, Str] {
+  match word {
+    "run" => Ok(.Run)
+    "scrub" => Ok(.Scrub)
+    "init" => Ok(.Init)
+    else => Err(f"unexpected argument {word}")
+  }
+}
+
 pure backup_options(argv: List[Str]) -> Result[BackupOptions, Str] {
-  var options = BackupOptions(action: "run", config: BACKUP_CONFIG_PATH.display(), help: false)
+  var options = BackupOptions(action: .Run, config: BACKUP_CONFIG_PATH.display(), help: false)
   var saw_action = false
   var index = 0
   while index < argv.len() {
@@ -432,10 +451,8 @@ pure backup_options(argv: List[Str]) -> Result[BackupOptions, Str] {
       continue
     }
     return Err(f"unknown option {word}") when word.starts_with("-")
-    guard ! saw_action and word in ["run", "scrub", "init"] else {
-      return Err(f"unexpected argument {word}")
-    }
-    options.action = word
+    return Err(f"unexpected argument {word}") when saw_action
+    options.action = backup_action_named(word)?
     saw_action = true
   }
   Ok(options)
@@ -588,6 +605,18 @@ proc backup_write_unsuccessful_scrub(config: BackupConfig, snapshot_ids: List[St
   backup_write_scrub(config, {format: BACKUP_SCRUB_FORMAT, created_wall_ms: time.now(), ok: false, snapshot_ids, failure})
 }
 
+# Record why a scrub did not succeed and return that failure.
+proc backup_fail_scrub(config: BackupConfig, snapshot_ids: List[Str], problem: Error) [fs, time, io, error] -> Result[Unit, Error] {
+  let failure = if problem.message == "" { "scrub failed" } else { problem.message }
+  let job = e"LAPUTA_TIMER_NAME" ?? ""
+  let outcome = if problem is BackupLockError.Busy { "busy" } else { "failed" }
+  backup_log(f"event=scrub-finish job={job} outcome={outcome}")
+  if let Err(unwritten) = backup_write_unsuccessful_scrub(config, snapshot_ids, failure) {
+    return Err(error.failure(f"{failure}; {unwritten.message}"))
+  }
+  Err(problem)
+}
+
 proc backup_scrub(config: BackupConfig) [fs, process, time, io, error] {
   let job = e"LAPUTA_TIMER_NAME" ?? ""
   backup_write_unsuccessful_scrub(config, [], "the scrub did not finish")
@@ -610,14 +639,7 @@ proc backup_scrub(config: BackupConfig) [fs, process, time, io, error] {
       backup_log(f"event=scrub-finish job={job} outcome=ok snapshots={before.len()}")
       Ok()
     }
-    Err(problem) => {
-      let failure = if problem.message == "" { "scrub failed" } else { problem.message }
-      backup_log(f"event=scrub-finish job={job} outcome=failed")
-      if let Err(unwritten) = backup_write_unsuccessful_scrub(config, before, failure) {
-        return Err(error.failure(f"{failure}; {unwritten.message}"))
-      }
-      Err(problem)
-    }
+    Err(problem) => backup_fail_scrub(config, before, problem)
   }
 }
 
@@ -628,7 +650,6 @@ proc backup_init(config: BackupConfig) {
     backup_log(f"event=backup-init repository={config.repository} state=already-initialized")
     return
   }
-  repository.mkdir()
   let text = backup_rustic(config, ["init"], "init")?
   backup_log(f"event=backup-init repository={config.repository} state=initialized bytes={text.byte_len()}")
   Ok()
@@ -682,6 +703,47 @@ proc backup_read_config(options: BackupOptions) -> Result[BackupConfig, Error] {
   backup_config_from_json(json.read(file)?)
 }
 
+# The lock is the repository directory's own, so every configuration that names the repository shares it. The kernel releases it when the holder dies.
+proc backup_lock_repository(config: BackupConfig, wait_limit: Duration) [fs, time, io, error] -> Result[FsLock, Error] {
+  let named = fp"{config.repository}"
+  guard named.is_dir()? else {
+    return Err(error.failure(f"backup repository is missing: {config.repository}"))
+  }
+  let repository = named.resolve()?
+  let started = time.monotonic()?
+  var announced = false
+  loop {
+    match fs.lock(repository, nonblocking: true) {
+      Ok(lock) => return Ok(lock)
+      Err(problem) => return Err(problem) unless problem is WouldBlock
+    }
+    if time.millis((time.monotonic()? - started) / 1000000) >= wait_limit {
+      return Err(BackupLockError.Busy(f"backup repository is busy: {config.repository}"))
+    }
+    if ! announced {
+      backup_log(f"event=repository-wait repository={config.repository}")
+      announced = true
+    }
+    time.sleep(BACKUP_LOCK_POLL)
+  }
+}
+
+## Do ACTION while holding the repository, after waiting at most WAIT_LIMIT for it.
+export proc backup_action(config: BackupConfig, action: BackupAction, wait_limit: Duration) [fs, process, time, io, env, error] -> Result[Unit, Error] {
+  if action == .Init { fp"{config.repository}".mkdir() }
+  let locked = backup_lock_repository(config, wait_limit)
+  if let Err(problem) = locked {
+    return backup_fail_scrub(config, [], problem) when action == .Scrub
+    return Err(problem)
+  }
+  let _held = locked?
+  match action {
+    Run => backup_run(config)
+    Scrub => backup_scrub(config)
+    Init => backup_init(config)
+  }
+}
+
 ## Run or initialize one configured backup.
 export proc backup_main(...argv: List[Str]) [fs, process, time, io, env, error] -> Result[Unit, Error] {
   let parsed = backup_options(argv) ?? { |problem|
@@ -694,12 +756,7 @@ export proc backup_main(...argv: List[Str]) [fs, process, time, io, env, error] 
     return
   }
   let config = backup_read_config(parsed)?
-  match parsed.action {
-    "run" => backup_run(config),
-    "scrub" => backup_scrub(config),
-    "init" => backup_init(config),
-    else => Err(error.failure(f"unknown backup action {parsed.action}")),
-  }
+  backup_action(config, parsed.action, BACKUP_LOCK_WAIT)
 }
 
 ## Entry point when this module runs as a script.
