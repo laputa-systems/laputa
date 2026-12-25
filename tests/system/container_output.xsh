@@ -91,3 +91,24 @@ test test_publish_bundle_preserves_sparse_holes [fs, error] { |ctx|
   assert hash.sha256(published)?.hex() == hash.sha256(disk)?.hex()
   assert fs.stat(published)?.blocks_512 < 8MiB / 512
 }
+
+test test_two_publishers_of_one_bundle_key_both_succeed [fs, process, time, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "container-bundle-race")?
+  let workspace = fp"{root}/workspace"
+  workspace.mkdir()
+  let disk = fp"{workspace}/disk.img"
+  disk.write(bytes.zero(64MiB)?)
+  let key = bytes.from_text("raced system bundle").sha256().hex()
+  let fixture = p"tests/system/fixtures/publish_bundle_runner.xsh".resolve()?
+  let argv = [ctx.xsh_bin.display(), fixture.display(), root.display(), key, disk.display(), "disk.img"]
+  let first = spawn process.command_argv(ctx.xsh_bin, argv)?
+  defer first.cancel(signal: "KILL", kill_after: 1s)
+  let second = spawn process.command_argv(ctx.xsh_bin, argv)?
+  defer second.cancel(signal: "KILL", kill_after: 1s)
+  for publisher in [first, second] {
+    let done = process.wait_timeout([publisher], 60s)?
+    assert done != null and done.status.ok, "a publisher of the shared key failed"
+  }
+  assert hash.sha256(fp"{root}/current/disk.img")?.hex() == hash.sha256(disk)?.hex()
+  assert [child.name for child in fs.children(fp"{root}/builds")? if child.name != ".locks"] == [key]
+}

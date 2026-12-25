@@ -3,14 +3,17 @@
 ##! Each published generation lives under `builds/<key>/`. A consumer holds a
 ##! shared flock on `builds/.locks/<key>` for as long as it uses that generation;
 ##! the pruner takes the exclusive lock without blocking and skips a generation
-##! it cannot lock. `current` and every symlink beside it that names a
-##! `builds/<key>` entry are references, as is any generation a rollback pointer
+##! it cannot lock. A publisher also holds the exclusive lock on
+##! `builds/.locks/.publish`, so only one build is staged at a time and a second
+##! publisher of a key finds the finished generation. `current` and every
+##! symlink beside it that names a `builds/<key>` entry are references, as is any generation a rollback pointer
 ##! names through the same symlink form. No entry is removed by age. An entry
 ##! being pruned is first renamed to a `.prune-<key>` sibling under its lock, so
 ##! an interruption leaves the published name absent and the next prune finishes
 ##! the leftover.
 
 const LOCKS_DIR = ".locks"
+const PUBLICATION_LOCK = ".publish"
 const PRUNE_PREFIX = ".prune-"
 
 ## The published build a path belongs to, when the path resolves inside one.
@@ -86,6 +89,11 @@ export proc lease_key(output_root: Path, key: Str) [fs, error] -> Result[BuildLe
   let builds = fp"{output_root}/builds"
   let lock = lock_named(builds, key, shared: true)?
   Ok({key: key, dir: fp"{builds}/{key}", lock: lock})
+}
+
+## Wait to be the only publisher of builds under OUTPUT_ROOT until the returned lock is released.
+export proc lock_publication(output_root: Path) [fs, error] -> Result[FsLock, Error] {
+  lock_named(fp"{output_root}/builds", PUBLICATION_LOCK)
 }
 
 ## Hold the published generation that BUNDLE (a bundle directory, `current`, or
