@@ -9,9 +9,8 @@ for FFmpeg, graphics enablement, musl, and Linux. Target actual remaining
 implementation dependencies while preserving a usable accelerated system.
 A C calling convention does not require C implementation code.
 
-Complete the shared native font stack and Play's SRT/native-text migrations,
-then execute [LAP-52](LAP-52-rust-fontconfig.md). The broader tracks below
-follow that qualified discovery baseline. Preserve native Core Text on macOS.
+The broader tracks below follow the [shared native font stack](../FONT-STACK.md)
+and Play's SRT/native-text migrations. Preserve native Core Text on macOS.
 The current campaign executes on Linux only.
 
 FFmpeg and codec replacement are explicitly out of scope. Keep `ffmpeg-build`
@@ -64,15 +63,14 @@ an aarch64 Play target is separate work. Treat `ffmpeg-build` as a maintained
 exception and measure its installed contribution without replacing its codecs.
 
 Audit the `wayland-libs-client` Expat edge against actual runtime and scanner
-use. Remove Expat from a root only when no consumer remains. Its current
-Fontconfig use persists until LAP-52 passes.
+use. Remove Expat from a root only when no consumer remains.
 
 ### Track A: finish the selected text architecture
 
 The order is shared native FreeType/HarfBuzz/Fontconfig, Play SRT/native text,
 shared rust-fontconfig, HarfRust, then a qualified FreeType replacement.
-LAP-52 owns discovery adoption. Both applications must dynamically consume the
-same distribution-owned upstream library. Keep shaping, bidi, line breaking,
+Both applications dynamically consume the same distribution-owned discovery
+library. Keep shaping, bidi, line breaking,
 rasterization, and composition with their respective owners.
 
 Measure the combined application and font closure. Retain the known-working

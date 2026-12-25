@@ -80,13 +80,13 @@ Linux aarch64 and unsupported VT infrastructure require separate evidence.
 
 ## Current qualification
 
-`make profile-test` builds the canonical image from the published
-`ghostty-custom-1.4.1-2` and passes on Linux x86_64/KVM. The guest exercises
+`make profile-test` builds the canonical image; its last recorded pass on Linux
+x86_64/KVM used `ghostty-custom` 1.4.1-2 and Play 0.43.1. The guest exercises
 the installed doas and XSH su paths, permitted and denied identities, live
 TIOCSTI policy, runtime-directory attacks, the same-device access-granted
 negative control, compositor crash, single keyboard removal, broker loss,
 application exit, scanner shutdown, Ghostty on a 4.3 core context, and
-modifier input. After the input proof, `play-0.43.1` renders an FFmpeg-made
+modifier input. After the input proof, Play renders an FFmpeg-made
 320x240 PNG-in-Matroska fixture as laputa through `--vo=gpu-next
 --gpu-context=waylandvk` on lavapipe, the only Vulkan device the loader finds,
 and exits; tinyland then returns to Ghostty, whose marker the host screenshot
@@ -512,8 +512,7 @@ host.
   predate the upstream migration and require fresh installed-artifact checks.
 - `ghostty-custom` is a prebuilt musl release of the `joshuarli/ghostty` fork,
   pinned per architecture with SHA-256 in `packages/ghostty-custom/`. Its
-  declared `DT_NEEDED` set is `libEGL.so.1`, `libwayland-client.so.0`,
-  `libxkbcommon.so.0`, and `libc.so`. The `xterm-ghostty` terminfo entry is
+  declared `DT_NEEDED` set is listed in the [font stack](FONT-STACK.md). The `xterm-ghostty` terminfo entry is
   compiled with the XSH `tic` from a source-matched fixture; a cross-arch
   binary is never executed to produce it.
 - Ghostty renders with virgl on an OpenGL 4.3 core context; softpipe tops out

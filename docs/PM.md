@@ -671,7 +671,7 @@ direct tool entrypoints, or `#!/bin/xsh` wrappers. Inputs under
 document their regeneration path beside them.
 
 The `xsh` recipe exposes only the core applets declared in its `filetree`. Add
-command links only when Laputa needs them, and keep `su` outside `/usr/bin`.
+command links only when Laputa needs them. The profile launchers need `/usr/bin/su`.
 
 ## Filesystem authority limits
 

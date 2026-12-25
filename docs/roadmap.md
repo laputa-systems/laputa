@@ -144,7 +144,7 @@ is bounded in [the font contract](FONT-STACK.md).
 | LAP-111 | Owned desktop | mdevd-rs upstream, then `packages/mdevd-rs/` | Coldplug regression and real-kernel proof upstream | `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus` with the repaired mdevd-rs pin. |
 | LAP-92 / LAP-51 C | Owned desktop | zlib-rs fork; `qualification/zlib-rs/`, `packages/zlib-rs/` | Fix four candidate defects and missing ABI before promotion | `xsh qualification/zlib-rs/run.xsh -- x86_64` and aarch64 when available. |
 | LAP-51 D | Owned desktop | Play upstream; shared provider recipes | Qualified shared font baseline | Differential and final-pixel gates in [native census](NATIVE-CENSUS.md#replacement-gates); exact command not yet defined. |
-| R6, R1–R5, R7, R10 | Maintained VM | `system/`, `installer/`, `xinit/`, `pm/`, `tests/` | See track dependencies below | `python3 tests/integration/g2_lifecycle.py --xsh PATH/TO/xsh --bundle target/laputa/qemu-maintained/current`; see [QEMU](QEMU.md) for prerequisites and coverage. |
+| R6, R1–R5, R7, R10 | Maintained VM | `system/`, `installer/`, `xinit/`, `pm/`, `tests/` | See track dependencies below | `xsh tests/integration/g2_lifecycle.xsh --xsh PATH/TO/xsh --bundle target/laputa/qemu-maintained/current`; see [QEMU](QEMU.md) for prerequisites and coverage. |
 
 ## Campaign: Owned desktop
 
@@ -236,7 +236,7 @@ land upstream first. Hardware enablement is deferred.
 
 ### Reference
 
-[LAP-51 design](rfc/LAP-51-c-free-userspace.md), [LAP-52 design](rfc/LAP-52-rust-fontconfig.md),
+[LAP-51 design](rfc/LAP-51-c-free-userspace.md), [font stack](FONT-STACK.md),
 [native census](NATIVE-CENSUS.md), and [ticket backlog](../TODO.md).
 
 ## Campaign: Laputa Workstation
@@ -633,7 +633,7 @@ in a quiet-host accounting run.
 ### G2: The remotely maintainable VM
 
 **Status: steps 1-6 pass on Linux x86_64/KVM under the no-root model for one
-prebuilt `qemu-maintained` generation.** `tests/integration/g2_lifecycle.py`
+prebuilt `qemu-maintained` generation.** `tests/integration/g2_lifecycle.xsh`
 provisions a unique host key and key-only credentials on a fresh state disk,
 installs A and boots the independent rescue root, inspects services, lease,
 resolver and diagnostics over verified native SSH, restarts supervised services
@@ -725,7 +725,7 @@ readiness produce explicit status. Reboot stops owned services before filesystem
 shutdown. Existing xinit proofs and the graphical reference remain valid.
 
 **Status: lifecycle contract proven and shipped inittabs converged.**
-`tests/integration/xinit_lifecycle.py` boots an x86_64/KVM guest with this
+`tests/integration/xinit_lifecycle.xsh` boots an x86_64/KVM guest with this
 checkout's xinit as PID 1, the production `rc.boot` and `rc.shutdown`, and one
 `xinit scan` entry. It proves one graph start, a delayed restart without a
 dependency cascade, a SIGTERM scanner restart with one worker per unit, explicit
@@ -752,11 +752,8 @@ XSH commit (LAP-58).
 #### Network lifecycle
 
 Roll out the existing XSH-53/54 foreground services, rather than starting another
-DHCP or logging implementation. XSH's
-[roadmap](https://github.com/laputa-systems/xsh/blob/master/docs/ROADMAP%2Emd)
-records supervised DHCPv4 and local syslog as implemented; the
-[integration RFC](https://github.com/laputa-systems/xsh/blob/master/docs/rfc/XSH-53-supervised-dhcp-and-syslog.md)
-records their consumer contract and rollout steps. Laputa owns package/profile
+DHCP or logging implementation. Both
+are implemented in XSH. Laputa owns package/profile
 selection and xinit service configuration. Keep protocol/policy in ordinary XSH
 and only reusable missing OS mechanisms in the substrate.
 
@@ -794,7 +791,7 @@ local rescue still work offline. Qualify IPv4 and IPv6 separately and report
 unsupported modes explicitly.
 
 **Status: IPv4 lifecycle, SSH recovery through the declared network, and an
-explicit IPv6 policy are proven on Linux x86_64/KVM.** `tests/integration/dhcp_lifecycle.py`
+explicit IPv6 policy are proven on Linux x86_64/KVM.** `tests/integration/dhcp_lifecycle.xsh`
 boots the built `qemu-maintained`
 image against a scripted DHCPv4/DNS server with short leases and passes initial
 bind, renewal with changed DNS and routes, rebind, NAK, a replacement lease,
@@ -804,7 +801,7 @@ sample with no duplicate or stale configuration, and an offline boot that stays
 locally administrable. The run found two XSH client defects, fixed upstream: a
 negative wait after a slow re-acquisition and a re-created NIC left down.
 
-`tests/integration/ssh_network_recovery.py` reaches the same guest over XSH's
+`tests/integration/ssh_network_recovery.xsh` reaches the same guest over XSH's
 native SSH client on the address the scripted server declares (`192.0.2.100/24`
 on the tap), not over the control channel, with a pinned OxiSH host key. It
 proves a verified session, then a fresh verified connection after each
@@ -987,7 +984,7 @@ reboots, exercise rotation/revocation, and qualify the production fetch path
 inside the installed guest. The fetch has a real Linux x86_64/KVM HTTP/reboot
 proof with fixture keys, and the installed maintained image fetches, rejects
 tampering and rejects rollback across reboots with first-boot-provisioned keys
-(`tests/integration/repo_snapshot_installed.py`). Keep parser/size limits, expiry, rollback/freeze
+(`tests/integration/repo_snapshot_installed.xsh`). Keep parser/size limits, expiry, rollback/freeze
 handling, and publication consistency explicit. Existing metadata is not a claim
 of full TUF role/threshold support; evaluate any extension against established
 update-metadata designs rather than adding ad-hoc cryptography.
@@ -1081,10 +1078,10 @@ mutable state. Rescue still works when neither normal generation boots. Linux
 and Asterinas results are recorded separately; Linux aarch64 is deferred pending
 a macOS aarch64 host via Docker.
 
-`tests/integration/g2_lifecycle.py` drives the integrated install, stage, two
+`tests/integration/g2_lifecycle.xsh` drives the integrated install, stage, two
 bounded startup failures, fallback with preserved state, and a health-confirmed
 commit through the same host APIs on one KVM guest, chaining
-`activation_recovery.py` and `activation_ssh.py`. After fallback the host record
+`activation_recovery.xsh` and `activation_ssh.xsh`. After fallback the host record
 keeps current, fallback and policy and names the failed generation with the
 attempts it consumed, until the next stage or confirmation clears it; the
 launcher selection and the guest boot markers carry the same identity.
@@ -1184,7 +1181,7 @@ and system-report owners. Do not create a generic Ansible replacement, a second
 service schema, or a mandatory resident fleet agent inside Laputa.
 
 The transport is XSH's native Graviola/OxiSH-backed client
-([XSH-55](https://github.com/laputa-systems/xsh/blob/master/docs/rfc/XSH-55-native-ssh-client.md)),
+([Native SSH](https://github.com/laputa-systems/xsh/blob/master/docs/ssh.md)),
 which never invokes an external `ssh`. The OpenSSL-less client in
 [ssh-build](https://github.com/laputa-systems/ssh-build) is its test oracle, not
 a production fallback. The client has landed in XSH (experimental) and
@@ -1206,7 +1203,7 @@ login shell, and serves the `sftp` subsystem as the account (OpenSSH `sftp` and
 password login; those stay out of scope until a consumer needs them. The
 guest drills that need the server passed on 2026-11-14 with ssh-build `release-ba4e5e2` ([Remote administration](REMOTE-ADMIN.md#qualification)).
 
-[xsh-infra](https://github.com/laputa-systems/xsh/blob/master/docs/rfc/XSH-56-xsh-infra.md)
+[xsh-infra](../xinfra/docs/ARCHITECTURE.md)
 is a separate pyinfra-inspired tool over the same client, for hosts without a
 remote XSH runtime. Laputa does not depend on it, its OpenRC adapter does not
 bring OpenRC into Laputa, and any Laputa service adapter it adds goes through
@@ -1284,7 +1281,7 @@ retention, a pre-backup stop of `logger` and `dhcp-eth0`, a post-backup
 on any failed step and the timer records the outcome under its bounded
 retries. `tests/system/backup.xsh` covers the shipped job and configuration,
 retention, receipt binding, and configuration boundaries.
-`tests/integration/backup_schedule.py` on a rebuilt `qemu-maintained` image
+`tests/integration/backup_schedule.xsh` on a rebuilt `qemu-maintained` image
 proves the timer-driven backup, the quiesced snapshot boundary, the repository
 check, keep-last pruning, a bounded failure in timer state, and a second boot
 that restores the receipt's snapshot onto a blank disk and verifies identity
@@ -1319,7 +1316,7 @@ cancellation terminates a running process group and survives reboot. The local
 status (last/next, counters, invalid definitions) is the same data read through
 the existing remote `run` operation. `tests/system/timers.xsh` covers the pure
 decisions with an injected clock, including forward and backward wall steps and
-bounded retries. `tests/integration/timers_guest.py` on a rebuilt
+bounded retries. `tests/integration/timers_guest.xsh` on a rebuilt
 `qemu-maintained` image runs a three-second interval job, bounds a failing job
 at three attempts, holds cancellation for two intervals and resumes, pauses the
 VM through QMP, cold-boots the same state disk, restarts the scheduler through
@@ -1328,7 +1325,7 @@ The QMP pause froze every guest clock (`resume=steady`; 7.29 s of both wall and
 boottime elapsed only across the post-pause window), so no guest time passed,
 no occurrence was due, and no burst occurred. The cold boot's 13 missed
 intervals coalesced into one catch-up with the calendar anchor unchanged.
-`tests/integration/backup_schedule.py` adds the timer-driven backup, retention,
+`tests/integration/backup_schedule.xsh` adds the timer-driven backup, retention,
 failure-state, and receipt-bound restore proof. Open:
 aarch64 and Asterinas guests. Jobs must be idempotent;
 exactly-once side effects across a crash are not promised. See
@@ -1348,7 +1345,7 @@ is required. Basic diagnostics arrive before update-failure tests, not after G2.
 `packages/laputa-diagnostics` adds a boot oneshot that writes a bounded event
 log, boot history, lease summary and redacted support bundle to
 `/var/log/diagnostics` ([QEMU](QEMU.md#persistent-diagnostics)).
-`tests/integration/diagnostics_reboot.py` forces a generation fallback and
+`tests/integration/diagnostics_reboot.xsh` forces a generation fallback and
 checks that the store names the failed generation and its service history,
 stays bounded through ENOSPC, and holds no seeded secret. The maintained profile
 selects the package, whose collector reuses the XSH system-report collectors.
