@@ -69,9 +69,7 @@ export proc publish_bundle(output_root: Path, key: Str, files: List[BundleFile])
   let temporary = fp"{builds}/.{key}.tmp"
   builds.mkdir()
   let publication = build_store.lock_publication(output_root)?
-  defer {
-    let _ = fs.unlock(publication)
-  }
+  defer fs.unlock(publication)
   let lease = build_store.lease_key(output_root, key)?
   defer {
     let _ = build_store.release_build(lease)

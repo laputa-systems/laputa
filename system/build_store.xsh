@@ -13,6 +13,7 @@
 ##! the leftover.
 
 const LOCKS_DIR = ".locks"
+const PUBLICATION_LOCK = ".publish"
 const PRUNE_PREFIX = ".prune-"
 
 ## The published build a path belongs to, when the path resolves inside one.
@@ -92,7 +93,7 @@ export proc lease_key(output_root: Path, key: Str) [fs, error] -> Result[BuildLe
 
 ## Wait to be the only publisher of builds under OUTPUT_ROOT until the returned lock is released.
 export proc lock_publication(output_root: Path) [fs, error] -> Result[FsLock, Error] {
-  lock_named(fp"{output_root}/builds", ".publish")
+  lock_named(fp"{output_root}/builds", PUBLICATION_LOCK)
 }
 
 ## Hold the published generation that BUNDLE (a bundle directory, `current`, or
