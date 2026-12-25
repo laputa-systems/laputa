@@ -9,6 +9,7 @@ use system.execution_census as census
 use system.profile
 use system.qemu
 use system.types
+use system.workstation_proof
 use vmlib.vm
 
 const DATA = "LAPUTA_CENSUS_DATA "
@@ -17,7 +18,6 @@ const END = "LAPUTA_CENSUS_END "
 type UsbStep = {name: Str, command: Str, arguments: Record}
 
 let tracing = [
-  f"init={census.AGENT}",
   "trace_event=sched:sched_process_exec,sched:sched_process_fork,sched:sched_process_exit",
   "trace_buf_size=16M",
 ]
@@ -53,7 +53,7 @@ proc await_marker(boot: Boot, marker: Str, label: Str) {
 }
 
 # Boots the image and plugs a virtual USB sound card in and out when the guest asks for it. The disk is a snapshot, so the image stays as it is.
-proc record_boot(config: vm.QemuConfig, counted: types.SystemProfile, outputs: build.ProfileOutputs, words: List[Str], minutes: Int) {
+proc record_boot(config: vm.QemuConfig, counted: types.SystemProfile, outputs: build.ProfileOutputs, words: List[Str], proof: qemu.ProofDisk?, minutes: Int) {
   let argv = qemu.append_kernel_words(
     [
       @qemu.qemu_command_argv(config, counted, outputs, types.Test),
@@ -61,7 +61,7 @@ proc record_boot(config: vm.QemuConfig, counted: types.SystemProfile, outputs: b
       "-device", "qemu-xhci,id=xhci",
     ],
     ["LAPUTA_GENERATION_ID=current", "LAPUTA_BOOT_SERIAL=1", @words].join(" "),
-  )
+  ) |> qemu.with_proof_disk(_, config.target, proof)
   outputs.qmp_socket.remove()
   let guest = vm.start(config.qemu, argv, outputs.console_log, outputs.qemu_log)?
   defer vm.stop(guest)
@@ -109,7 +109,6 @@ cli main(minutes = 8, probe = false, previous = "") [fs, process, net, env, time
   let declared = profile.load_system_profile("qemu-workstation", fp"{root}/profiles")?
   let counted = {
     ...declared,
-    proof.cmdline_flag: "LAPUTA_WORKSTATION_CENSUS",
     proof.ready_marker: "LAPUTA_CENSUS_OK",
     proof.failure_marker: "LAPUTA_CENSUS_FAILED",
   }
@@ -125,7 +124,9 @@ cli main(minutes = 8, probe = false, previous = "") [fs, process, net, env, time
       let _ = build_store.release_build(held)
     }
   }
-  record_boot(config, counted, outputs, words, minutes)
+  let agent = Path(census.AGENT)
+  let proof = workstation_proof.proof_disk(declared, root, work, [agent.name])?
+  record_boot(config, counted, outputs, words, if let disk = proof { {...disk, init: agent} } else { null }, minutes)
   let generation = image.disk.resolve()?.parent.name
   let report = census.report_of(record_of(outputs.console_log.read_text()?, work)?, generation, described_packages(root)?)?
   json.write(fp"{work}/report.json", report)

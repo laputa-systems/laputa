@@ -120,7 +120,11 @@ test test_workstation_profile_composes_the_desktop_and_the_developer_closure [fs
 test test_workstation_overlay_carries_the_desktop_files_and_the_developer_links [fs, error] { |ctx|
   let overlay = fp"{test.temp_dir(ctx, name: "workstation")?}/overlay"
   profile.copy_overlay(p"profiles/qemu-workstation", overlay)
-  assert fp"{overlay}/etc/inittab".read_text()? == p"profiles/qemu-tinyland-ghostty/etc/inittab".read_text()?
+  let desktop = p"profiles/qemu-tinyland-ghostty/etc/inittab".read_lines()?
+  assert fp"{overlay}/etc/inittab".read_lines()? == [line for line in desktop if "tinyland-proof-launch" not in line]
+  assert ! profile.image_carries_proof(profile.load_system_profile("qemu-workstation", profiles_root())?)
+  let proofs = [entry.path for entry in fs.walk(overlay, hidden: true)? if "proof" in entry.name or entry.name.starts_with("qemu-workstation-")]
+  assert proofs == [], "a proof ships in the Workstation image"
 
   let links = fs.children(p"profiles/qemu-developer/usr/bin")? |> collect
   assert (fs.children(fp"{overlay}/usr/bin")? |> collect).len() == links.len() + 3

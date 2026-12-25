@@ -73,11 +73,11 @@ therefore not those of the shipped kernel.
 - The kernel command line turns on the exec, fork and exit events before the
   first process starts, so a program that lives for microseconds is recorded.
 - An exec of an XSH script names only `/usr/bin/xsh`. A probe at its first
-  instruction records the script. The guest agent sets it up as PID 1 and then
-  becomes `/init`.
+  instruction records the script. The guest agent sets it up as PID 1, drops the
+  record of how it was put into the guest, and then becomes `/init`.
 - The kernel counts events that it lost. The census fails if there is one, if
   the trace stops early, or if a script has no name.
-- The agent, what it starts, and the hook that waits for it are left out.
+- The agent and what it starts are left out.
 
 ## Native code
 

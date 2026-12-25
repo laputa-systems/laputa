@@ -76,10 +76,6 @@ panics, and `panic=30` reboots the machine 30 seconds later. After that phase PI
 failure and continues. It restarts the scanner whenever the scanner exits, after stopping what
 the old one left running.
 
-The Workstation inittab adds one line, `::once:/usr/bin/xsh
-/usr/lib/laputa/tinyland-proof-launch.xsh`. It belongs to the
-[qualification programs](#qualification-only-programs), not to the desktop.
-
 No shipped inittab starts a getty or a login prompt. See [the inittab contract](../xinit/docs/INIT.md#inittab).
 
 ## 4. System setup
@@ -117,8 +113,7 @@ if p"/usr/bin/doas".exists() {
 `require_safe_terminal_policy` refuses to continue unless `dev.tty.legacy_tiocsti` is 0.
 
 The Workstation's `rc.d` hooks set the owner and mode of `/home/laputa` and create
-`/run/user/1000` for the `laputa` user. `00-laputa-guest-boot-probe.boot` also runs, but is a
-qualification program.
+`/run/user/1000` for the `laputa` user.
 
 ## 5. Installed state
 
@@ -270,19 +265,16 @@ The SSH server runs as root and hands each session to the operator account that 
 document created. That account's shell, `/usr/bin/xsh-login`, accepts only a command to run. See
 [remote administration](REMOTE-ADMIN.md).
 
-## Qualification-only programs
+## Qualification programs
 
-These ship in the Workstation image and start during a normal boot, but no part of the desktop
-depends on them:
+The Workstation image has none, so the image that a proof tests is the one that ships. A proof comes
+on a read-only disk of its own. The kernel command line makes the first program mount that disk, copy
+the proof into the guest's root file system, add a `once` line for it to `/etc/inittab`, and then
+become `/init`. `system/workstation_proof.xsh` writes the disk and
+`guest/workstation-proof-setup.xsh` runs in the guest. The profiles that exist only for proofs still
+carry theirs in the image.
 
-- `rc.d/00-laputa-guest-boot-probe.boot`, which reports the boot to a test harness;
-- `tinyland-proof-launch.xsh`, started `once` by the inittab. It runs the graphical proof when the
-  kernel command line asks for one.
-
-With a proof word on the command line, `tinyland-launch.xsh` also waits for the proof's setup and
-runs `tinyland-session.xsh` instead of the interactive session. LAP-164 in the [TODO](../TODO.md)
-covers removing them from the shipped image. The
-[execution census](EXECUTION-CENSUS.md) lists every program a Workstation boot executes, and
+The [execution census](EXECUTION-CENSUS.md) lists every program a Workstation boot executes, and
 `tests/integration/workstation_installed.xsh` proves the installed boot.
 
 ## Left out on purpose

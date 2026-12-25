@@ -7,9 +7,6 @@ DRILL.mkdir()
 for entry in fs.children(p"/run")? {
   entry.path.copy(to: fp"{DRILL}/{entry.name}") when entry.kind == "file"
 }
-for name in ["qemu-workstation-input.xsh", "qemu-workstation-proof.xsh"] {
-  fp"/usr/lib/laputa/{name}".copy(to: fp"{DRILL}/{name}")
-}
 fp"{DRILL}/start.xsh".write(f"""let output = p"/run/laputa-drill.log"
 let status = process.run(process.command_argv(p"/usr/bin/xsh", ["xsh", "{DRILL}/drill.xsh"], env: {{PATH: "/usr/bin:/bin", XSH_MODULE_PATH: "/usr/lib/xsh/core"}}, stdout: output, stderr: output))?
 p"/dev/console".write("BUG: the drill ended early: " + output.read_text()?) unless status.ok

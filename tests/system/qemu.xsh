@@ -684,6 +684,25 @@ test test_firmware_boot_passes_no_kernel_and_carries_kernel_words_in_smbios [err
   assert "type=11,value=laputa.cmdline-extra=a,,b" in qemu.append_kernel_words(interactive, "a,b"), "commas escaped"
 }
 
+test test_a_proof_disk_is_the_last_disk_and_its_setup_the_last_kernel_words [error] {
+  let config = fixture_qemu("Linux", "x86_64")?
+  let outputs = build.outputs(p"/work/fixture")
+  let firmware = {code: p"/usr/share/qemu/edk2-x86_64-code.fd", vars: p"/usr/share/qemu/edk2-i386-vars.fd"}
+  let proof = qemu.ProofDisk(disk: p"/work/inputs.qcow2", program: ["proof.xsh", "installed"], init: "/agent")
+  for kernel_boot in [qemu.DirectKernel, qemu.Firmware(firmware)] {
+    let argv = qemu.append_kernel_words(
+      qemu.qemu_command_argv(config, fixture_profile(), outputs, types.Test, kernel_boot, extra_disk: .ExtraDisk("bundle", p"/work/bundle.qcow2")),
+      "LAPUTA_BOOT_SERIAL=1",
+    )
+    assert qemu.with_proof_disk(argv, config.target, null) == argv
+    let attached = qemu.with_proof_disk(argv, config.target, proof)
+    assert attached[attached.len() - 4..] == ["-drive", "if=none,id=proof,format=qcow2,readonly=on,file=/work/inputs.qcow2", "-device", "virtio-blk-pci,drive=proof"]
+    let words = [word for word in attached if "LAPUTA_BOOT_SERIAL=1" in word]
+    assert words.len() == 1
+    assert words[0].ends_with(" LAPUTA_BOOT_SERIAL=1 init=/usr/bin/sh -- -c \"/usr/bin/xsh /usr/lib/xsh/core/mount -t ext4 -o ro /dev/vdc /run && /usr/bin/xsh /run/setup.xsh proof.xsh installed && exec /agent\""), words[0]
+  }
+}
+
 test test_installer_argv_keeps_x86_64_firmware_boot [error] {
   let config = fixture_qemu("Linux", "x86_64")?
   let firmware = {code: p"/usr/share/qemu/edk2-x86_64-code.fd", vars: p"/usr/share/qemu/edk2-i386-vars.fd"}

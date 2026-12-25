@@ -169,6 +169,7 @@ cli main(
     work,
     root_words: [],
     timeout_seconds: minutes * 60,
+    proof_disk: null,
   }
   var token = random.bytes(8)?.hex()
   var ran: Map[Str] = {}

@@ -1,1 +1,0 @@
-../../../../../guest/qemu-workstation-input.xsh

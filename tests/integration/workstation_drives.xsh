@@ -108,7 +108,7 @@ cli main(memory = "4G", minutes = 20) [fs, process, net, env, time, io, error] {
   let drill = Drill(
     work:,
     config: vm.qemu_config(vm.host_target()?)?,
-    declared: {...declared, qemu_memory: memory, proof.cmdline_flag: "LAPUTA_WORKSTATION_DRIVES"},
+    declared: {...declared, qemu_memory: memory},
     image: build.outputs(profile_root),
     inputs:,
     minutes:,

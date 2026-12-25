@@ -96,6 +96,11 @@ export proc validate_system_profile(value: types.SystemProfile) [error] -> Resul
   }
 }
 
+## Whether the image of VALUE holds its guest proof and what starts it. The Workstation is a system that ships, so its proofs come on a disk of their own.
+export pure image_carries_proof(value: types.SystemProfile) -> Bool {
+  value.name != "qemu-workstation"
+}
+
 ## Load one named profile from `profiles_root` and validate its typed export.
 export proc load_system_profile(name: Str, profiles_root: Path) [fs, error] -> Result[types.SystemProfile, Error] {
   guard valid_profile_name(name) else {

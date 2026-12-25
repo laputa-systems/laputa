@@ -119,6 +119,7 @@ cli main(
         work,
         root_words: [],
         timeout_seconds: minutes * 60,
+        proof_disk: null,
       },
       disk: copy,
       bundle_disk,

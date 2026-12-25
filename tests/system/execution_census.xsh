@@ -13,10 +13,7 @@ const TRACE = """# tracer: nop
              xsh-20      [001] .....     1.300000: sched_process_fork: comm=xsh pid=20 child_comm=xsh child_pid=21
              xsh-21      [002] .....     1.300100: sched_process_exec: filename=/usr/bin/brief pid=21 old_pid=21
            brief-21      [002] .....     1.300500: sched_process_exit: comm=brief pid=21 prio=120 group_dead=true
-             xsh-1       [000] .....     1.400000: sched_process_fork: comm=xsh pid=1 child_comm=xsh child_pid=30
-             xsh-30      [000] .....     1.400100: sched_process_exec: filename=/usr/bin/xsh pid=30 old_pid=30
-             xsh-30      [000] .....     1.400200: xsh: (0x7f0000001000) arg1="/usr/lib/laputa/hook.xsh" arg2=(fault) arg3=(fault)
-             xsh-30      [000] .....     1.500000: sched_process_fork: comm=xsh pid=30 child_comm=xsh child_pid=31
+             xsh-1       [000] .....     1.500000: sched_process_fork: comm=xsh pid=1 child_comm=xsh child_pid=31
              xsh-31      [000] .....     1.500100: sched_process_exec: filename=/usr/bin/xsh pid=31 old_pid=31
              xsh-31      [000] .....     1.500200: xsh: (0x7f0000001000) arg1="/usr/lib/laputa/qemu-workstation-census.xsh" arg2=(fault) arg3=(fault)
              xsh-31      [000] .....     1.600000: sched_process_fork: comm=xsh pid=31 child_comm=xsh child_pid=32
@@ -36,7 +33,7 @@ pure observed(trace: Str, lost = 0) -> census.Observed {
     snapshots: [{
       scenario: "idle",
       kernel_threads: 50,
-      processes: [resident(1, 0, "/usr/bin/xsh"), resident(20, 1, "/usr/bin/xsh"), resident(30, 1, "/usr/bin/xsh"), resident(31, 30, "/usr/bin/xsh")],
+      processes: [resident(1, 0, "/usr/bin/xsh"), resident(20, 1, "/usr/bin/xsh"), resident(31, 1, "/usr/bin/xsh")],
     }],
     files: [
       {path: "/init", kind: .Link, package: "xinit", bytes: 0},
@@ -50,7 +47,6 @@ let listed: List[census.Known] = [
   {program: "/init", package: "xinit", disposition: .Core, purpose: "PID 1"},
   {program: "/usr/lib/laputa/service.xsh", package: "", disposition: .Core, purpose: "a service"},
   {program: "/usr/bin/brief", package: "tools", disposition: .OnDemand, purpose: "ends at once"},
-  {program: "/usr/lib/laputa/hook.xsh", package: "", disposition: .Core, purpose: "starts proofs"},
 ]
 
 test census_names_scripts_and_catches_a_program_that_ends_at_once [error] {
@@ -59,7 +55,6 @@ test census_names_scripts_and_catches_a_program_that_ends_at_once [error] {
     "boot /init 1 /usr/lib/laputa/qemu-workstation-census.xsh",
     "boot /usr/lib/laputa/service.xsh 1 /init",
     "boot /usr/bin/brief 1 /usr/lib/laputa/service.xsh",
-    "boot /usr/lib/laputa/hook.xsh 1 /init",
   ]
   assert report.executed[2].shortest_ms == 0.4
   assert report.executed[2].package == "tools"
@@ -76,7 +71,7 @@ test census_lists_native_code_no_component_list_describes [error] {
   assert census.report_of(observed(TRACE), "g1", [])?.native_gaps == [{package: "tools", files: 1, bytes: 10}]
 }
 
-test census_leaves_out_its_own_processes_and_the_hook_that_waits_for_them [error] {
+test census_leaves_out_its_own_processes [error] {
   let report = census.report_of(observed(TRACE), "g1", [])?
   assert [one.program for one in report.resident] == ["/init", "/usr/lib/laputa/service.xsh"]
   assert report.resident[0].threads == 2

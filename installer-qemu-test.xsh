@@ -8,6 +8,7 @@ use system.installer_proof
 use system.profile as system_profile
 use system.qemu
 use system.types
+use system.workstation_proof
 use vmlib.vm
 
 error InstallerQemuTestError = Failed(kind: Str, message: Str)
@@ -73,6 +74,7 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
     qemu.DirectKernel => ["root=PARTLABEL=LAPUTA_ROOT"]
     qemu.Firmware(_) => []
   }
+  let proof = workstation_proof.proof_disk(profile, root, work)?
   print "installed disk qemu argv:" qemu.qemu_command_argv(install.qemu_config, profile, boot_outputs, types.Test, install.kernel_boot, state: qemu.InstalledState).join(" ") $root_words.join(" ")
   let plan = {
     config: install.qemu_config,
@@ -82,6 +84,7 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
     work: fp"{work}/installed-state",
     root_words,
     timeout_seconds,
+    proof_disk: proof,
   }
   let state = installed_state_proof.prove_installed_state({plan, disk: target_image, root, work, arch})?
   print "LAPUTA_INSTALLED_STATE_OK" json.encode(state)?
@@ -95,7 +98,7 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
     qemu.DirectKernel => 0
     qemu.Firmware(_) => {
       print "profile disk qemu argv:" qemu.qemu_command_argv(install.qemu_config, profile, outputs, types.Test, install.kernel_boot).join(" ")
-      qemu.run_until_ready(install.qemu_config, profile, outputs, timeout_seconds, install.kernel_boot)?
+      qemu.run_until_ready(install.qemu_config, profile, outputs, timeout_seconds, install.kernel_boot, proof_disk: proof)?
     }
   }
   let total_ms = (time.monotonic()? - total_started) / 1000000

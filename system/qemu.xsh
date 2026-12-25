@@ -83,6 +83,9 @@ export enum QemuDiskStorage { SnapshotRaw, Qcow2Overlay }
 ## A second disk attached beside the root disk, with its own block device id, or one that takes two minutes to answer a request. QEMU waits for the open request before it exits, and reads the disk itself at startup unless it is told a geometry.
 export enum QemuExtraDisk { NoExtraDisk, ExtraDisk(Str, Path), UnansweringDisk }
 
+## A disk whose setup puts a guest proof into the root file system, the program and arguments that the guest's init then starts once, and that init.
+export type ProofDisk = {disk: Path, program: List[Str], init: Path}
+
 ## The block statistics one QMP `query-blockstats` device reports.
 export type QmpBlockStats = {
   device: Str,
@@ -182,6 +185,19 @@ export pure append_kernel_words(argv: List[Str], words: Str) -> List[Str] {
     }
   }
   appended
+}
+
+## Attach PROOF as the last disk of ARGV and set it up before the guest's init starts. The kernel gives what follows `--` to that first program, so no words may be added after these.
+export pure with_proof_disk(argv: List[Str], target: vm.QemuTarget, proof: ProofDisk?) -> List[Str] {
+  return argv when proof == null
+
+  let attached = [word for word in argv if word.starts_with(f"{target.block_device},drive=")].len()
+  let device = f"/dev/vd{"abcdefgh"[attached..attached + 1]}"
+  let setup = f"/usr/bin/xsh /usr/lib/xsh/core/mount -t ext4 -o ro {device} /run && /usr/bin/xsh /run/setup.xsh {proof.program.join(" ")} && exec {proof.init}"
+  append_kernel_words(
+    [@argv, "-drive", f"if=none,id=proof,format=qcow2,readonly=on,file={proof.disk}", "-device", f"{target.block_device},drive=proof"],
+    f"init=/usr/bin/sh -- -c \"{setup}\"",
+  )
 }
 
 # A virgl profile gets a 2D scanout device first so card0 stays host-readable:
@@ -808,6 +824,7 @@ export proc run_test(
   value: vm.QemuConfig,
   profile: types.SystemProfile,
   outputs: build.ProfileOutputs,
+  proof_disk: ProofDisk? = null,
 ) [fs, process, net, time, error] {
   if ! outputs.kernel.exists() or ! outputs.disk.exists() {
     return Err(types.LaputaError.Profile(f"{profile.name} image is missing; run laputa build first"))
@@ -827,7 +844,7 @@ export proc run_test(
   }
   let guest = vm.start(
     value.qemu,
-    append_kernel_words(qemu_command_argv(value, profile, outputs, types.Test), boot_selection_words("current", 1)),
+    append_kernel_words(qemu_command_argv(value, profile, outputs, types.Test), boot_selection_words("current", 1)) |> with_proof_disk(_, value.target, proof_disk),
     outputs.console_log,
     outputs.qemu_log,
   )?
@@ -879,6 +896,7 @@ export proc run_until_ready(
   timeout_seconds: Int,
   kernel_boot: QemuKernelBoot = DirectKernel,
   extra_words: List[Str] = [],
+  proof_disk: ProofDisk? = null,
 ) [fs, process, time, error] -> Result[Int, Error] {
   let kernel_missing = match kernel_boot {
     DirectKernel => ! outputs.kernel.exists()?
@@ -902,7 +920,7 @@ export proc run_until_ready(
     append_kernel_words(
       qemu_command_argv(value, profile, outputs, types.Test, kernel_boot),
       [@extra_words, boot_selection_words("current", 1)].join(" "),
-    ),
+    ) |> with_proof_disk(_, value.target, proof_disk),
     outputs.console_log,
     outputs.qemu_log,
   )?

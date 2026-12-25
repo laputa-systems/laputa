@@ -14,6 +14,7 @@ export type InstalledBootPlan = {
   work: Path,
   root_words: List[Str],
   timeout_seconds: Int,
+  proof_disk: qemu.ProofDisk?,
 }
 
 ## One running boot. SOCKET is its serial console.
@@ -70,7 +71,7 @@ export proc start_boot(
     {kernel_boot: plan.kernel_boot, variables: qemu.DiscardVariables}
   }
   let base = qemu.qemu_command_argv(plan.config, plan.profile, outputs, types.Test, machine.kernel_boot, storage, extra_disk, qemu.InstalledState, machine.variables)
-  let argv = qemu.append_kernel_words(base, [@plan.root_words, @words, "LAPUTA_GENERATION_ID=current", "LAPUTA_BOOT_SERIAL=1"].join(" "))
+  let argv = qemu.append_kernel_words(base, [@plan.root_words, @words, "LAPUTA_GENERATION_ID=current", "LAPUTA_BOOT_SERIAL=1"].join(" ")) |> qemu.with_proof_disk(_, plan.config.target, plan.proof_disk)
   let serial = [index for index in range(argv.len()) if argv[index] == "-serial"]
   guard serial.len() == 1 else { fail "the QEMU argv must have one serial console" }
   let console = vm.console_argv(socket, outputs.console_log)?

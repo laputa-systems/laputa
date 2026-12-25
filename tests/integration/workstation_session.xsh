@@ -6,6 +6,7 @@ use system.build
 use system.profile
 use system.qemu
 use system.types
+use system.workstation_proof
 use vmlib.vm
 
 const CAPTURE = "LAPUTA_PROOF_SCREENSHOT "
@@ -32,7 +33,6 @@ proc system_of(root: Path) -> Result[types.SystemProfile, Error] {
   let declared = profile.load_system_profile("qemu-workstation", fp"{root}/profiles")?
   {
     ...declared,
-    proof.cmdline_flag: "LAPUTA_WORKSTATION_SESSION",
     proof.ready_marker: "LAPUTA_SESSION_OK",
     proof.failure_marker: "LAPUTA_SESSION_FAILED",
   }
@@ -140,7 +140,9 @@ cli main(minutes = 15, guest = false) [fs, process, net, env, time, io, error] {
   let root = script.parent().parent().parent()
   let outputs = outputs_of(root)?
   if guest {
-    let _ = qemu.run_until_ready(vm.qemu_config(vm.host_target()?)?, system_of(root)?, outputs, minutes * 60)?
+    let system = system_of(root)?
+    let proof = workstation_proof.proof_disk(system, root, outputs.root, ["qemu-workstation-session.xsh"])?
+    let _ = qemu.run_until_ready(vm.qemu_config(vm.host_target()?)?, system, outputs, minutes * 60, proof_disk: proof)?
     return
   }
 

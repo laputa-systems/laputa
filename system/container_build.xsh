@@ -129,23 +129,28 @@ proc main() {
   hook.chmod(0o755)
 }
 
-proc container_prepare_overlay(profile: types.SystemProfile, work: Path) -> Result[Path] {
-  let source = container_overlay_root(profile.name)
-  let overlay = fp"{work}/overlay"
+proc container_install_proof(profile: types.SystemProfile, overlay: Path) {
   let guest_proof = container_guest_proof_source(profile)
-
-  if ! source.exists() or ! source.is_dir() {
-    return Err(ContainerBuildError.Failed(f"profile overlay is missing: {source}"))
-  }
-
   if ! guest_proof.exists() or ! guest_proof.is_file() {
     return Err(ContainerBuildError.Failed(f"guest proof source is missing: {guest_proof}"))
   }
 
-  system_profile.copy_overlay(source, overlay)
-  pm_generation.overlay_declare_state_format(overlay, activation.ACTIVATION_STATE_FORMAT)
   fs.install(guest_proof, fp"{overlay}/usr/lib/laputa/{profile.name}-proof.xsh", 0o755, parents: true, overwrite: true)
   fs.install(fp"{container_repo_root()}/system/guest_boot_probe.xsh", fp"{overlay}/usr/lib/init/rc.d/00-laputa-guest-boot-probe.boot", 0o755, parents: true, overwrite: true)
+}
+
+proc container_prepare_overlay(profile: types.SystemProfile, work: Path) -> Result[Path] {
+  let source = container_overlay_root(profile.name)
+  let overlay = fp"{work}/overlay"
+  if ! source.exists() or ! source.is_dir() {
+    return Err(ContainerBuildError.Failed(f"profile overlay is missing: {source}"))
+  }
+
+  system_profile.copy_overlay(source, overlay)
+  pm_generation.overlay_declare_state_format(overlay, activation.ACTIVATION_STATE_FORMAT)
+  if system_profile.image_carries_proof(profile) {
+    container_install_proof(profile, overlay)
+  }
   if profile.name == "qemu-maintained" {
     fs.install(fp"{container_repo_root()}/guest/qemu-maintained-health.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-health.xsh", 0o755, parents: true, overwrite: true)
     fs.install(fp"{container_repo_root()}/guest/qemu-maintained-restore.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-restore.xsh", 0o755, parents: true, overwrite: true)
