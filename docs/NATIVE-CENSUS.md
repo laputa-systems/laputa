@@ -439,7 +439,7 @@ replaces nothing.
 ## zlib gate evidence (zlib-rs)
 
 The `zlib-rs` package (`packages/zlib-rs`) builds `libz.so.1` from
-laputa-systems/zlib-rs at `496c33cd8c5f3fa2ef688498533981d22a07593f`
+laputa-systems/zlib-rs at `7495b3eda94f4f37a6e0fa88c20aa678a6e30d91`
 (zlib-rs 0.6.8, the `libz-rs-sys` C API with the `gz` feature, stable Rust 1.99.0). Cargo
 builds a static archive and the C toolchain links it under the fork's
 `zlib.map` version script, because Rust cannot version symbols itself. The
@@ -450,7 +450,7 @@ lockfile is `libc 0.2.172`, which the `gz` feature needs.
 Run from the checkout root with host XSH tools:
 
 ```bash
-xsh qualification/zlib-rs/run.xsh -- x86_64
+xsh qualification/zlib-rs/run.xsh -- x86_64   # or aarch64
 ```
 
 It builds `zlib`, `zlib-rs` and `llvm-toolchain`, composes a root of the three,
@@ -460,7 +460,14 @@ no longer matches `packages/llvm-toolchain`, so `make build` stops with `stale
 image lock`; the run below used a scratch copy of that commit with only that
 key set to the current one, and the local package-tools image digest unchanged.
 
-**What ran (x86_64, 2026-11-22; exit 0).**
+**What ran (aarch64, 2026-12-25; exit 0).** The current fork commit, in arm64
+Linux containers on Apple Silicon: the interface and ABI checks below with the
+same two missing exports, and the differential with 56,540 checks, 0 failures
+and 9 recorded divergences. This commit fixes the four defects listed after the
+table, which are required matches now. This commit has not run on x86_64.
+
+**What ran (x86_64, 2026-11-22; exit 0).** Fork commit `496c33cd`, before those
+fixes.
 
 - Interface. SONAME is `libz.so.1` in both. `DT_NEEDED` is `libc.so` alone in
   both, with no `RUNPATH`. The C library exports 95 versioned dynamic symbols
@@ -552,11 +559,6 @@ or fails in a way neither 1.3.2 nor 1.4 does.
 | `deflateResetKeep` mid-stream, then a raw stream | does not decode | decodes | does not decode | 1.4 change; candidate lags |
 | `inflateSetDictionary` with a NULL dictionary | segmentation fault | `Z_STREAM_ERROR` | `Z_OK`, no read | 1.4 hardening; candidate lags, no fault |
 | `inflateCopy` of an invalid source | leaves `dest->state` | sets it NULL | leaves it | 1.4 hardening; candidate lags |
-| `deflatePrime` repeated with memLevel 1 | heap overflow | `Z_BUF_ERROR` after 256 calls | panics and aborts the process | candidate defect: an abort where 1.4 returns an error |
-| `inflateBack` on corrupt streams | output depends on the window fill | `Z_DATA_ERROR`, never reads the window | accepts the streams, output depends on the window fill (23 of 600 random, 216 of 600 mutated) | 1.4 change; candidate lags and still reads stale window bytes |
-| `gzwrite` of a large buffer into a full nonblocking pipe (the CVE-2026-85091 path) | use-after-free of the caller's buffer | consumes the accepted bytes and recovers | segmentation fault | 1.4 change; candidate lags and is not safe |
-| `gzwrite` into a stalling nonblocking pipe, small writes | accepts everything | same | stops accepting after the first stall; the file holds 112 bytes more than it reported accepted | candidate defect |
-| the same with `gzflush` | segmentation fault | accepts everything | stops after 60,000 bytes; the file holds 80,000 | candidate defect |
 
 Inputs where the candidate already matches 1.4 and 1.3.2 does not:
 `inflateGetDictionary` after an invalid window size and a reset (32,768 bytes,
@@ -565,9 +567,14 @@ guard bytes intact), `inflateSync` with an automatic window, whole-byte
 `gzseek` zero fill, `total_in` after `Z_NEED_DICT`, and `deflateSetDictionary`
 misuse. Inputs that do not separate 1.3.2 from 1.4, and so say nothing about
 those fixes: the `inflateSync` inputs with a zlib, raw or gzip window, and the
-repeated `inflatePrime` return-code sequence. The `inflateBack` fix for
-distances before the start of output and the `gzwrite` fix are the two that
-matter if zlib-rs ever replaces `libz.so.1`; neither is in the candidate.
+repeated `inflatePrime` return-code sequence.
+
+Until `7495b3ed` the candidate also aborted on repeated `deflatePrime` with
+memLevel 1, copied stale window bytes from `inflateBack` on corrupt streams,
+crashed in `gzwrite` of a large buffer into a full nonblocking pipe (the
+CVE-2026-85091 path), and lost count of the bytes after a stalled `gzwrite`. It
+now gives the zlib 1.4 result for each. The fork also corrects one flaw that
+zlib 1.4 still has: `gzprintf` there can report an error for text it accepted.
 
 **Exposure of the installed consumers to the 1.4 fixes** (source greps of the
 cached FreeType 2.15.0, libpng 1.6.59 and mandoc 1.14.6 sources, and the
@@ -604,9 +611,8 @@ Qualification on the zlib 1.4 build (`make build JOBS=1`, x86_64): `zlib` (`zlib
 ok`), `libpng` (`libpng ok: PNG RGBA round trip`), `freetype` (`freetype ok`),
 `mandoc` (`mandoc ok`), `play` and `build-essential-native` all build and pass
 their proofs. The installed `player` also runs `--version` and plays a
-half-second WAV headlessly against `libz.so.1.4`, printing `duration=0.5`. The
-aarch64 build of zlib 1.4 is unverified: cross-architecture builds are
-unsupported on this x86_64 host.
+half-second WAV headlessly against `libz.so.1.4`, printing `duration=0.5`. zlib 1.4
+also builds and passes its proof on aarch64.
 
 Other observations. `compressBound` differs from the oracle but never falls
 below the size of a real compression; the candidate's `zlibVersion()` is
@@ -616,8 +622,8 @@ test corpus at level 6 the candidate's streams total 621,141 bytes against
 bytes against 106,224 for `libz.so.1.4`.
 
 **Not run.** Play screenshots through `compress2` and the font stack's libpng
-and FreeType in the guest, including the PCF gzip path. The aarch64 build and
-run of zlib 1.4 and of zlib-rs. The fuzz corpus run. The interleaved
+and FreeType in the guest, including the PCF gzip path. The x86_64 run
+of the current fork commit. The fuzz corpus run. The interleaved
 performance gate. The closure gate with an installed root, so `census.xsh` is
 unchanged and unique installed bytes before and after are not measured.
 Acceptance of the divergences above. No gate is closed and no default changes.

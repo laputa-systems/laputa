@@ -32,6 +32,6 @@ offline package-tools container. It exits 0 only when `check.xsh` does.
 - A `KNOWN DIVERGENCE` line is a behavior where the candidate is known to
   differ from the oracle; each is matched against the exact recorded outcome of
   both libraries, so a different outcome fails instead of being absorbed.
-  Thirteen are recorded, and the exit status does not say whether they are
+  Nine are recorded, and the exit status does not say whether they are
   acceptable. The classification of each is in
   [Native census](../../docs/NATIVE-CENSUS.md#zlib-gate-evidence-zlib-rs).

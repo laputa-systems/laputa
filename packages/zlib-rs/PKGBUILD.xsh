@@ -11,14 +11,14 @@ export const name = "zlib-rs"
 export const package_kind = "payload"
 
 ## Package recipe export.
-## Fork commit 496c33cd8c5f3fa2ef688498533981d22a07593f of laputa-systems/zlib-rs
+## Fork commit 7495b3eda94f4f37a6e0fa88c20aa678a6e30d91 of laputa-systems/zlib-rs
 ## (zlib-rs 0.6.8, libz-rs-sys C API). The package is a promotion candidate:
 ## no profile installs it and it installs under usr/lib/zlib-rs so it never
 ## shares a path with the zlib package.
 export const ver = "0.6.8"
 
 ## Package recipe export.
-export const rel = "1"
+export const rel = "2"
 
 ## Package recipe export.
 export const deps = ["musl"]
@@ -34,7 +34,7 @@ export let mkdeps_target = []
 ## which the `gz` feature needs for the gz* exports.
 export let upstream_sources = [
   {
-    source: p"https://github.com/laputa-systems/zlib-rs/archive/496c33cd8c5f3fa2ef688498533981d22a07593f.tar.gz => source",
+    source: p"https://github.com/laputa-systems/zlib-rs/archive/7495b3eda94f4f37a6e0fa88c20aa678a6e30d91.tar.gz => source",
     kind: "auto",
     architectures: [
       "all",
@@ -42,12 +42,12 @@ export let upstream_sources = [
     checksums: [
       {
         arch: "all",
-        sha256: "c89fab88035451291ebc544d4d6080d1433dc2565e72737f14ca7109814e57f1",
+        sha256: "daef4010c94bd572ac77333db4a1eaa29086ce9cd27f0055f2fecc3db9e54839",
       },
     ],
   },
   {
-    source: p"https://raw.githubusercontent.com/laputa-systems/zlib-rs/496c33cd8c5f3fa2ef688498533981d22a07593f/libz-rs-sys-cdylib/Cargo.lock => vendor",
+    source: p"https://raw.githubusercontent.com/laputa-systems/zlib-rs/7495b3eda94f4f37a6e0fa88c20aa678a6e30d91/libz-rs-sys-cdylib/Cargo.lock => vendor",
     kind: "cargo-vendor",
     architectures: [
       "all",
