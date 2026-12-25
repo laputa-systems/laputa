@@ -437,16 +437,6 @@ and its remaining limits.
 - **Fix with:** security
 - **Effort:** S
 
-### LAP-192 · P3 · Two publishers of one bundle key can share a staging directory
-
-- **Area:** Build store · concurrency
-- **Where:** `system/container_output.xsh:69-94`; `system/build_store.xsh:82-89`
-- **Problem:** Unproven: read in source, not raced. The staging path depends only on the bundle key and the publishers hold a shared lock, so two concurrent builds of one key can clear or mix each other's staged files before publication.
-- **Recommendation:** Give each publisher its own staging directory and keep the no-replace publish that `pm/confined.xsh` already uses.
-- **Acceptance:** A test runs two publishers of one key together; both end in success or already-present and the published bundle verifies.
-- **Fix with:** durable-state
-- **Effort:** S
-
 ### LAP-193 · P3 · An interrupted store GC or an unsynced proof cache can block a package key
 
 - **Area:** Package store · crash recovery
