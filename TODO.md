@@ -536,7 +536,7 @@ and its remaining limits.
 ### LAP-191 · P3 · make mirror-frontend installs pnpm without a digest the repository checks
 
 - **Area:** Mirror · supply chain
-- **Where:** `Makefile:98,602-605`
+- **Where:** `Makefile:97-98,598-600`
 - **Problem:** The recipe installs pnpm by version from npm, so the tool that builds the deployed frontend is trusted on the registry's word. Other downloads in the repository are checked against a digest.
 - **Recommendation:** Fetch the pinned pnpm archive and verify its SHA-256 or SHA-512 from the repository before it runs.
 - **Acceptance:** The target fails when the digest does not match and succeeds with the pinned archive.
