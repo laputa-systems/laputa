@@ -170,9 +170,11 @@ kernel together. `laputa-generation` runs on the installed system:
 4. `confirm`, run on the candidate, makes it current, keeps the old generation as the
    fallback, and replaces `BOOTX64.EFI` (below). The next boot after an unconfirmed
    candidate is the confirmed generation again.
-5. `rollback` abandons a candidate, or has the firmware start the fallback of a confirmed
-   generation once, without a new bundle. A staged fallback is a candidate again: it
-   needs `confirm`.
+5. `rollback` abandons a candidate, or has the firmware start the retained fallback of
+   a confirmed generation once, without a new bundle. Only confirmation changes the
+   confirmed current and retained fallback, so an unconfirmed rollback returns to the
+   confirmed generation and keeps the fallback selectable for another attempt. A staged
+   fallback needs `confirm`.
 6. `status` prints the running generation, its slot, and the record.
 
 The early boot hook settles every boot after it mounts state:
@@ -180,10 +182,11 @@ The early boot hook settles every boot after it mounts state:
 - **The candidate is running:** it records the boot. If it can't, for example because
   state is full, it prints `LAPUTA_GENERATION_UNCOUNTED` and reboots into the confirmed
   generation, because a candidate that can't be recorded can't be confirmed.
-- **The confirmed generation is running while a candidate is pending:** the candidate was
-  not confirmed. The hook drops it, prints `LAPUTA_GENERATION_FELL_BACK` and says why: it
-  ran and wasn't confirmed, never reached its early userspace, was never started by the
-  firmware, or lost its boot entry. The boot continues, also when state takes no record.
+- **The confirmed generation is running while a candidate or rollback is pending:** the
+  pending generation was not confirmed. The hook drops it, prints
+  `LAPUTA_GENERATION_FELL_BACK` and says why: it ran and wasn't confirmed, never reached
+  its early userspace, was never started by the firmware, or lost its boot entry. The boot
+  continues, also when state takes no record.
 - **The live loader names the running generation, but the record names another:** a
   `confirm` was cut. The hook replaces the loader, prints
   `LAPUTA_GENERATION_RESTORED` and reboots.

@@ -186,7 +186,8 @@ test test_the_retained_fallback_is_staged_and_confirmed_like_any_candidate [fs, 
   activation.activation_stage_fallback(state)
   let staged = activation.activation_status(state)?
   assert staged.pending == generation("a")
-  assert staged.fallback == generation("b")
+  assert staged.current == generation("b")
+  assert staged.fallback == generation("a")
   assert staged.last_operation == activation.ACTIVATION_ROLLBACK_STAGED
   let _ = activation.activation_begin_boot(state)?
   activation.activation_confirm_health(state, generation("a").id)
