@@ -9,8 +9,9 @@ export const ACTIVATION_RECORD_NAME = "activation.json"
 export const ACTIVATION_LOCK_NAME = "activation.flock"
 ## Boot attempts allowed before the launcher selects the fallback.
 export const ACTIVATION_MAX_BOOT_ATTEMPTS = 2
-## Activation record version containing host admission policy and failure history.
-export const ACTIVATION_FORMAT = "laputa-activation-5"
+## Activation record version containing host admission policy, failure history, and a distinct pending rollback.
+export const ACTIVATION_FORMAT = "laputa-activation-6"
+const ACTIVATION_FORMAT_V5 = "laputa-activation-5"
 ## The last operation of a record whose pending generation was given up.
 export const ACTIVATION_ABANDONED = "abandoned"
 ## The last operation of a record whose pending generation used up its boots.
@@ -44,8 +45,22 @@ export type ActivationLaunch = {image: GenerationImage, boot_serial: Int, failed
 ## the attempts consumed. The next stage or confirmation clears it.
 export type ActivationFailure = {generation: GenerationReceipt, attempts: Int}
 
-## Durable current, fallback, and pending generation selection.
+## Durable selection whose confirmed `current` and retained `fallback` generations change only on confirmation, plus a pending candidate or rollback.
 export type ActivationRecord = {
+  format: Str,
+  admission_policy: AdmissionPolicy,
+  boot_serial: Int,
+  current: GenerationReceipt,
+  fallback: GenerationReceipt,
+  pending: GenerationReceipt?,
+  pending_rollback: Bool,
+  boot_attempts: Int,
+  max_boot_attempts: Int,
+  last_operation: Str,
+  failure: ActivationFailure?,
+}
+
+type ActivationRecordV5 = {
   format: Str,
   admission_policy: AdmissionPolicy,
   boot_serial: Int,
@@ -132,8 +147,33 @@ pure activation_failure_ok(failure: ActivationFailure?, current: GenerationRecei
   }
 }
 
+pure activation_pending_state_ok(record: ActivationRecord) -> Bool {
+  if let pending = record.pending {
+    return false when ! activation_receipt_ok(pending) or pending.id == record.current.id
+    if record.pending_rollback {
+      return pending.id == record.fallback.id and record.fallback.id != record.current.id
+    }
+    return pending.id != record.fallback.id
+  }
+  ! record.pending_rollback
+}
+
 pure activation_record_ok(record: ActivationRecord) -> Bool {
-  record.format == ACTIVATION_FORMAT and activation_policy_ok(record.admission_policy) and record.boot_serial >= record.boot_attempts and activation_receipt_ok(record.current) and activation_receipt_ok(record.fallback) and activation_pending_ok(record.pending) and activation_failure_ok(record.failure, record.current) and record.boot_attempts >= 0 and record.max_boot_attempts == ACTIVATION_MAX_BOOT_ATTEMPTS and record.last_operation != ""
+  record.format == ACTIVATION_FORMAT and activation_policy_ok(record.admission_policy) and record.boot_serial >= record.boot_attempts and activation_receipt_ok(record.current) and activation_receipt_ok(record.fallback) and activation_pending_state_ok(record) and activation_failure_ok(record.failure, record.current) and record.boot_attempts >= 0 and record.max_boot_attempts == ACTIVATION_MAX_BOOT_ATTEMPTS and record.last_operation != ""
+}
+
+pure activation_record_v5_ok(record: ActivationRecordV5) -> Bool {
+  record.format == ACTIVATION_FORMAT_V5 and activation_policy_ok(record.admission_policy) and record.boot_serial >= record.boot_attempts and activation_receipt_ok(record.current) and activation_receipt_ok(record.fallback) and activation_pending_ok(record.pending) and activation_failure_ok(record.failure, record.current) and record.boot_attempts >= 0 and record.max_boot_attempts == ACTIVATION_MAX_BOOT_ATTEMPTS and record.last_operation != ""
+}
+
+pure activation_upgrade_v5(record: ActivationRecordV5) -> ActivationRecord {
+  if let pending = record.pending {
+    if record.last_operation == ACTIVATION_ROLLBACK_STAGED and record.fallback.id == record.current.id and pending.id != record.current.id {
+      return {...record, format: ACTIVATION_FORMAT, fallback: pending, pending_rollback: true}
+    }
+    return {...record, format: ACTIVATION_FORMAT, pending_rollback: pending.id == record.fallback.id and pending.id != record.current.id}
+  }
+  {...record, format: ACTIVATION_FORMAT, pending_rollback: false}
 }
 
 pure activation_policy_ok(policy: AdmissionPolicy) -> Bool {
@@ -255,6 +295,24 @@ export proc activation_status(state_dir: Path) [fs, error] -> Result[ActivationR
     return Err(activation_reject("activation record is unreadable"))
   }
   let format = header?.format
+  if format == ACTIVATION_FORMAT_V5 {
+    let checked = parsed?.require_exact(ActivationRecordV5)
+    if let Err(_) = checked {
+      return Err(activation_reject("activation record is unreadable"))
+    }
+    let legacy = checked?
+    for image in legacy.admission_policy.images {
+      let _ = activation_require_state_format(f"generation {image.generation.id}", image.state_format)?
+    }
+    guard activation_record_v5_ok(legacy) else {
+      return Err(activation_reject("activation record is unreadable"))
+    }
+    let record = activation_upgrade_v5(legacy)
+    guard activation_record_ok(record) else {
+      return Err(activation_reject("activation record is unreadable"))
+    }
+    return record
+  }
   guard format == ACTIVATION_FORMAT else {
     return Err(activation_reject(f"activation record format {format} is not {ACTIVATION_FORMAT}; stop all activation writers and install a fresh record"))
   }
@@ -314,6 +372,7 @@ export proc activation_install(
     current: receipt,
     fallback: receipt,
     pending: null,
+    pending_rollback: false,
     boot_attempts: 0,
     max_boot_attempts: ACTIVATION_MAX_BOOT_ATTEMPTS,
     last_operation: "installed",
@@ -337,8 +396,11 @@ export proc activation_stage(
   guard record.pending == null else {
     return Err(activation_reject("a generation is already pending"))
   }
+  guard candidate.id != record.fallback.id else {
+    return Err(activation_reject("refusing to stage the retained fallback; roll back to it instead"))
+  }
   let _ = activation_admitted_image(state_dir, record.admission_policy, candidate)?
-  activation_write(state_dir, {...record, fallback: record.current, pending: candidate, boot_attempts: 0, last_operation: "staged", failure: null})
+  activation_write(state_dir, {...record, pending: candidate, pending_rollback: false, boot_attempts: 0, last_operation: "staged", failure: null})
 }
 
 ## Stage the retained fallback, so that the generation confirmed over it can be rolled back.
@@ -354,8 +416,8 @@ export proc activation_stage_fallback(state_dir: Path) [fs, time, error] -> Resu
   let _ = activation_admitted_image(state_dir, record.admission_policy, record.fallback)?
   activation_write(state_dir, {
     ...record,
-    fallback: record.current,
     pending: record.fallback,
+    pending_rollback: true,
     boot_attempts: 0,
     last_operation: ACTIVATION_ROLLBACK_STAGED,
     failure: null,
@@ -377,7 +439,7 @@ proc activation_give_up(state_dir: Path, operation: Str) -> Result[Unit, Error] 
   let record = activation_status(state_dir)?
   let pending = activation_require_pending(record)?
   let failure: ActivationFailure? = if record.boot_attempts == 0 { null } else { ActivationFailure(generation: pending, attempts: record.boot_attempts) }
-  activation_write(state_dir, {...record, pending: null, boot_attempts: 0, last_operation: operation, failure: failure})
+  activation_write(state_dir, {...record, pending: null, pending_rollback: false, boot_attempts: 0, last_operation: operation, failure: failure})
 }
 
 ## Count one boot of the pending generation, or select the fallback when another attempt would pass the cap.
@@ -397,7 +459,7 @@ export proc activation_count_boot(state_dir: Path) [fs, time, error] -> Result[A
 }
 
 pure activation_next_receipt(record: ActivationRecord) -> GenerationReceipt {
-  if record.pending == null { record.current } else if record.boot_attempts >= ACTIVATION_MAX_BOOT_ATTEMPTS { record.fallback } else { record.pending }
+  if record.pending == null { record.current } else if record.boot_attempts >= ACTIVATION_MAX_BOOT_ATTEMPTS { record.current } else { record.pending }
 }
 
 proc activation_admitted_selection(state_dir: Path, record: ActivationRecord) -> Result[GenerationImage, Error] {
@@ -434,12 +496,12 @@ proc activation_begin_boot_record(state_dir: Path, record: ActivationRecord) -> 
   if record.boot_attempts >= ACTIVATION_MAX_BOOT_ATTEMPTS {
     activation_write(state_dir, {
       ...record,
-      current: record.fallback,
       pending: null,
+      pending_rollback: false,
       last_operation: ACTIVATION_FELL_BACK,
       failure: {generation: pending, attempts: record.boot_attempts},
     })
-    return FellBack({id: record.fallback.id, serial: record.boot_serial})
+    return FellBack({id: record.current.id, serial: record.boot_serial})
   }
   activation_write(state_dir, {
     ...record,
@@ -468,7 +530,7 @@ export proc activation_confirm_health(
     return Err(activation_reject("generation boot is no longer confirmable"))
   }
   let _ = activation_admitted_image(state_dir, record.admission_policy, pending)?
-  let _ = activation_admitted_image(state_dir, record.admission_policy, record.fallback)?
+  let _ = activation_admitted_image(state_dir, record.admission_policy, record.current)?
   activation_write(state_dir, {
     format: record.format,
     admission_policy: record.admission_policy,
@@ -476,6 +538,7 @@ export proc activation_confirm_health(
     current: pending,
     fallback: record.current,
     pending: null,
+    pending_rollback: false,
     boot_attempts: 0,
     max_boot_attempts: record.max_boot_attempts,
     last_operation: "confirmed",
@@ -500,7 +563,7 @@ export proc activation_confirm_guest_health(
   }
   guard ! policy.critical_services.is_empty() else { fail "critical service health policy is empty" }
   let _ = activation_admitted_image(state_dir, record.admission_policy, pending)?
-  let _ = activation_admitted_image(state_dir, record.admission_policy, record.fallback)?
+  let _ = activation_admitted_image(state_dir, record.admission_policy, record.current)?
   for name in policy.critical_services {
     let matches = report.services |> where .name == name |> collect
     guard matches.len() == 1 else { fail f"critical service observation is missing or duplicated: {name}" }
@@ -511,6 +574,7 @@ export proc activation_confirm_guest_health(
     current: pending,
     fallback: record.current,
     pending: null,
+    pending_rollback: false,
     boot_attempts: 0,
     last_operation: "confirmed",
     failure: null,
@@ -530,7 +594,7 @@ export proc activation_boot_failed(
   if record.boot_attempts < record.max_boot_attempts {
     return activation_write(state_dir, {...record, last_operation: "boot-failed"})
   }
-  match activation_admitted_image(state_dir, record.admission_policy, record.fallback) {
+  match activation_admitted_image(state_dir, record.admission_policy, record.current) {
     Ok(_) => {}
     Err(problem) => {
       activation_write(state_dir, {...record, last_operation: "boot-failed"})
@@ -539,15 +603,15 @@ export proc activation_boot_failed(
   }
   activation_write(state_dir, {
     ...record,
-    current: record.fallback,
     pending: null,
+    pending_rollback: false,
     last_operation: ACTIVATION_FELL_BACK,
     failure: {generation: pending, attempts: record.boot_attempts},
   })
 }
 
 
-## Collect only complete image ids outside current, fallback, and pending under the writer lock.
+## Collect only complete image ids outside the confirmed current and fallback generations and any pending generation under the writer lock.
 export proc activation_collect_images(state_dir: Path) [fs, error] -> Result[List[Str], Error] {
   let lock = activation_acquire_lock(state_dir)?
   let record = activation_status(state_dir)?

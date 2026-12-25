@@ -391,17 +391,24 @@ before counting an attempt. Missing metadata or changed image bytes fail closed.
 These local checks do not authenticate a downloaded release or defend against an
 administrator who can rewrite both image and receipt.
 
-Activation records use `laputa-activation-5` and include `boot_serial` plus an
-optional `failure` record. A fallback writes `failure` with the abandoned
-generation receipt and the attempts it consumed, so the host record names what
-did not boot after `pending` is cleared. The next stage or confirmation clears
-`failure`; a fallback boot of the retained current generation leaves it in
-place. Older records, including v4, are rejected with an error naming the found
-and required formats, with no silent migration. Before upgrading an existing
-installation, stop all activation writers, including v4 writers, and retain an
-independent rescue route. Re-publish verified images with v2 receipts and install
-a fresh v5 host record with explicit admission pins; do not relabel old JSON or
-delete the guest state disk. Installing that fresh record discards the previous
+Activation records use `laputa-activation-6`. `current` is the last confirmed
+generation and `fallback` the generation confirmed before it; only confirmation
+changes either, and collection retains both. `pending_rollback` makes a pending
+rollback to `fallback` distinct from a candidate, so an unconfirmed rollback
+returns to the confirmed `current` and keeps the retained fallback selectable.
+A record also carries `boot_serial` plus an optional `failure` record. A
+fallback writes `failure` with the abandoned generation receipt and the attempts
+it consumed, so the host record names what did not boot after `pending` is
+cleared. The next stage or confirmation clears `failure`; a fallback boot of the
+retained current generation leaves it in place. Records written as
+`laputa-activation-5` load through a reader; an interrupted v5 rollback stage
+restores its retained fallback. Any other record format, including v4, is
+rejected with an error naming the found and required formats, with no silent
+migration. Before upgrading an existing installation, stop all activation
+writers, including v4 writers, and retain an independent rescue route. Re-publish
+verified images with v2 receipts; install a fresh host record with explicit
+admission pins only when its version cannot be read; do not relabel old JSON or
+delete the guest state disk. Installing a fresh record discards the previous
 selection and failure history, so read status first and keep the old host record
 separately until the replacement is verified. Before first installation, stop
 every pre-v3 writer and use one writer version per state directory.
@@ -416,12 +423,12 @@ stale required-service observation prevents confirmation. The caller must obtain
 a fresh report through its trusted guest channel. The lower-level
 `activation_confirm_health` remains an explicitly trusted manual transition.
 Both confirmation APIs require an active pending boot and recheck host admission.
-They also verify the retained fallback remains admitted and intact. If policy
-revokes recovery, confirmation fails even when the candidate reports healthy.
-This guard does not depend on successfully saving a failed-boot marker when
-storage is unavailable.
-After exhausting attempts, an inadmissible fallback closes that boot's health
-window and returns an error requiring independent recovery.
+They also verify the generation being displaced, which becomes the retained
+fallback, remains admitted and intact. If policy revokes recovery, confirmation
+fails even when the candidate reports healthy. This guard does not depend on
+successfully saving a failed-boot marker when storage is unavailable.
+After exhausting attempts, an inadmissible confirmed generation closes that
+boot's health window and returns an error requiring independent recovery.
 
 `AdmissionPolicy` lives in the host activation record, outside immutable guest
 images and the guest state disk. It has a strictly increasing revision and an
@@ -439,12 +446,14 @@ before authorizing the exact artifacts. Do not copy authorization from untrusted
 image metadata. Host pins are an operator authorization mechanism, not a substitute
 for signed repository metadata or TLS distrust enforcement.
 
-Staging retains the current healthy generation as fallback. Confirmation and
-fallback preserve the latest host policy. Revoked content remains inadmissible
-even if its files are retained; changing guest generations never restores old
-pins. If current selection or fallback is inadmissible, use independent rescue
-to inspect state and authorize verified replacement inputs. There is no automatic
-unsigned exception, policy rollback, or shared-state migration.
+Staging and a pending rollback leave the confirmed current and retained fallback
+unchanged; confirmation keeps the displaced current generation as the new
+fallback. Confirmation and fallback preserve the latest host policy. Revoked
+content remains inadmissible even if its files are retained; changing guest
+generations never restores old pins. If current selection or fallback is
+inadmissible, use independent rescue to inspect state and authorize verified
+replacement inputs. There is no automatic unsigned exception, policy rollback,
+or shared-state migration.
 
 For trusted local build inputs, initial installation is explicit:
 
@@ -459,21 +468,23 @@ Adding a candidate requires publishing it, authorizing its returned pin through
 `activation_update_policy` at a higher revision, and then calling
 `activation_stage`. A stale policy-update request fails instead of overwriting
 a newer revision. After losing a reply, read status and reconcile its revision.
-An older caller must upgrade before writing: a v4 record cannot express the v5
-failure history. Policy revisions and shared-state compatibility need explicit
-review during replacement; recreating the record must not restore revoked pins,
-authorize an incompatible retained image, or claim a failure history it did not
-observe.
-An operator can stage an already retained, still-admitted generation through
-the same API to request rollback. This preserves the current policy revision
-and does not authorize replaying stale remote repository metadata.
+An older caller must upgrade before writing: a v5 record cannot express the v6
+pending rollback state. Policy revisions and shared-state compatibility need
+explicit review during replacement; recreating the record must not restore
+revoked pins, authorize an incompatible retained image, or claim a failure
+history it did not observe.
+An operator stages the retained fallback through `activation_stage_fallback` to
+request rollback. This preserves the current policy revision, the confirmed
+current generation, and the retained fallback, and does not authorize replaying
+stale remote repository metadata.
 
 Activation mutations and `activation_collect_images` share the OS-backed
 `activation.flock` writer lock. Process death releases the lock automatically;
 its file stays in place and must not be unlinked while writers can run.
 Install and stage verify a published image under that lock before recording it.
-Collection retains current, fallback, and pending images. A candidate collected
-before staging is rejected without changing the record and must be republished.
+Collection retains the confirmed current and fallback generations and any
+pending candidate or rollback image. A candidate collected before staging is
+rejected without changing the record and must be republished.
 Publication and verification belong to `system/activation.xsh`; the launcher
 consumes verified images for boot selection.
 
