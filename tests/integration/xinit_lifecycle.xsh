@@ -44,6 +44,8 @@ type Malformed = {status: Int, field: Str, source: Str}
 
 type Readiness = {ready: Bool, state: Str}
 
+type Containment = {scanner_kept: Bool, healthy_kept: Bool, healthy_workers: Int, broken_workers: Int}
+
 type PreShutdown = {survivors: Int, root_rw: Bool}
 
 type Guest = {seed: Path, kernel: Path, qemu: Path, timeout: Int}
@@ -106,10 +108,11 @@ proc stage_root(root: Path, seed: Path, stage: Path) {
   fail "baselayout inittab must name exactly one boot scanner" unless shipped.len() == 1
 
   let fixtures = fp"{root}/xinit/tests/fixtures"
-  for name in ["base", "app", "slow"] {
+  for name in ["base", "app", "slow", "hooks"] {
     copy(fp"{fixtures}/lifecycle_{name}.xsh", stage, f"/usr/lib/xinit/services/r1-{name}.xsh", 0o644)
   }
 
+  copy(fp"{fixtures}/lifecycle_unloadable.xsh.txt", stage, "/usr/lib/xinit/services/r1-unloadable.xsh", 0o644)
   copy(fp"{fixtures}/lifecycle_broken.xsh", stage, "/etc/r1/broken.xsh", 0o644)
   copy(fp"{fixtures}/lifecycle_worker.xsh", stage, "/etc/r1/worker.xsh", 0o755)
   copy(fp"{fixtures}/lifecycle_proof.xsh", stage, "/etc/r1/proof.xsh", 0o755)
@@ -268,6 +271,14 @@ proc check_guest(guest: Guest, child: ProcessHandle, console: Path) {
   let readiness = json.decode(readiness_lines[0])?.require(Readiness)?
   require(! readiness.ready and readiness.state == "running", "readiness timeout was not explicit", console)
 
+  let contained_lines = markers(console, "R1_CONTAINMENT")?
+  require(contained_lines.len() == 1, "missing containment marker", console)
+  let contained = json.decode(contained_lines[0])?.require(Containment)?
+  require(
+    contained == Containment(scanner_kept: true, healthy_kept: true, healthy_workers: 1, broken_workers: 0),
+    f"a broken unit disturbed the scanner or a healthy unit: {contained_lines[0]}",
+    console,
+  )
   require(PRE_SHUTDOWN in text, "reboot did not report owned services stopped before filesystem shutdown", console)
   let pre_lines = markers(console, "R1_REBOOT_PRE")?
   require(pre_lines.len() == 1, "shutdown hook saw a wrong state", console)
@@ -278,7 +289,7 @@ proc check_guest(guest: Guest, child: ProcessHandle, console: Path) {
     "reboot began before the proof finished",
     console,
   )
-  print f"PASS graph={graph_lines[0]} backoff={backoff_lines[0]} scanner={restart_lines[0]} malformed={malformed_lines[0]} readiness={readiness_lines[0]} shutdown={pre_lines[0]}"
+  print f"PASS graph={graph_lines[0]} backoff={backoff_lines[0]} scanner={restart_lines[0]} malformed={malformed_lines[0]} readiness={readiness_lines[0]} containment={contained_lines[0]} shutdown={pre_lines[0]}"
 }
 
 proc run_guest(root: Path, guest: Guest) {
