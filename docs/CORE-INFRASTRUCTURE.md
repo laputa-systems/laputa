@@ -96,8 +96,19 @@ profiles have their own guest-marker contracts; see [QEMU proof](QEMU.md) and
 `packages/baselayout/files/rootfs/etc/mdev.conf` assigns `root:root` mode `0666`
 to `null`, `zero`, `full`, `random`, and `urandom`. Unprivileged processes need
 these nodes for standard I/O redirection and random data. The first matching
-whole-name rule applies when `rc.boot` runs the installed `mdev` applet after
-mounting devtmpfs.
+whole-name rule applies.
+
+One program applies the rules at boot:
+
+- **With `mdevd-rs`** (the Tinyland profiles and the Workstation): `mdevd`, when its
+  `coldplug` service has the kernel announce every device again. `rc.boot` sees
+  `/usr/lib/xinit/services/mdevd.xsh` and doesn't scan.
+- **Without it** (the Developer, maintained and self-hosting profiles and the installer):
+  `rc.boot` runs `mdev -s` after mounting devtmpfs, before `fstab` and the `rc.d` hooks.
+
+With `mdevd`, devices have the kernel's names, owners and modes until `coldplug` ends.
+There, `fstab` must name a disk as `/dev/sda1`, not `/dev/disk/sda1`, and a service that
+opens a device without being root must depend on `coldplug`.
 
 ## Implementation constraints
 
