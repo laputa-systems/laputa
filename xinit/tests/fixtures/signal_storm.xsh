@@ -240,8 +240,11 @@ proc find_process(pid: Int) -> Result[ProcStat?] {
 
 ## True once a direct child has exited, without consuming its exit status.
 proc has_exited(pid: Int) -> Result[Bool] {
-  let found = find_process(pid)?
-  found == null or found.state == "Z"
+  for entry in process.list()? {
+    return entry.status == "Z" when entry.pid == pid
+  }
+
+  true
 }
 
 proc same_process(identity: ProcStat) -> Result[Bool] {
@@ -402,7 +405,7 @@ export let service = {{
   dependencies: {dependencies},
   readiness: "notify",
   ready_timeout_ms: 2000,
-  stop_timeout_ms: 50,
+  stop_timeout_ms: 1000,
   restart: {{mode: "always", delay_ms: 1000, max_delay_ms: 2000, stable_after_ms: 1000}},
   logging: "off",
 }}
