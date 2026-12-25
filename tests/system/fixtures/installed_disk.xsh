@@ -1,4 +1,4 @@
-##! A stand-in for `system.installed_disk` whose devices are ordinary files. An ESP is a directory, and so are the firmware's variables. A slot is a file whose first line names the directory under `roots`, beside it, that its filesystem holds. A file DEVICE.corrupt damages what is written to DEVICE, and a file DEVICE.unsound fails its filesystem check.
+##! A stand-in for `system.installed_disk` whose devices are ordinary files. An ESP is a directory, and so are the firmware's variables. A slot is a file whose first line names the directory under `roots`, beside it, that its filesystem holds. A file DEVICE.corrupt damages what is written to DEVICE, a file DEVICE.unflushed fails its flush, and a file DEVICE.unsound fails its filesystem check.
 
 pure beside(device: Path, suffix: Str) -> Path {
   fp"{device}.{suffix}"
@@ -36,8 +36,9 @@ export proc close_slot() [process, error] -> Result[Unit, Error] {
   Ok()
 }
 
-## Damage DEVICE when the test asked for it.
+## Fail when the test marked DEVICE unflushed, and damage DEVICE when the test asked for it.
 export proc flush_device(device: Path) [fs, process, error] -> Result[Unit, Error] {
+  guard ! beside(device, "unflushed").exists()? else { fail "the fake device lost its writes" }
   if beside(device, "corrupt").exists()? {
     let _ = bytes.write_at(device, 100, b"damage", create: false)?
   }

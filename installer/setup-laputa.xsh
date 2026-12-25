@@ -355,16 +355,11 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
   phase.phase_emit(.State, .Passed, elapsed_ms(state_started)?, {bytes: disk_layout.extent_bytes(parts.layout.state), sha256: "", expected: ""})
 }
 
-# Invalidate both GPT headers, the primary at LBA 1 and the backup at the last LBA, so a failed install is never mistaken for a finished one. A failure to do so is reported, since the disk then still parses as partitioned.
+# Invalidate the partition table, so a failed install is never mistaken for a finished one, and report a failure to do so.
 proc discard_partition_table(disk: Path) {
   let sectors = fp"/sys/block/{disk.name}/size".read_text()?.trim() as Int
-  let discarded = try {
-    let _ = bytes.zero_at(disk, SECTOR_BYTES, SECTOR_BYTES)?
-    let _ = bytes.zero_at(disk, (sectors - 1) * SECTOR_BYTES, SECTOR_BYTES)?
-    linux.blockdev_flush(disk)?
-  }
 
-  match discarded {
+  match disk_layout.invalidate_partition_table(disk, sectors) {
     Ok(_) => {}
     Err(problem) => phase.phase_report_failure(f"setup-laputa: could not invalidate the partition table of {disk}: {problem.message}")
   }

@@ -1,5 +1,6 @@
 ##! The GPT layout of an installed disk: ESP, swap, two root slots, and the state partition.
 use installer.rootfs_size
+use system.installed_disk
 
 ## A disk the installer cannot lay out.
 export error DiskLayoutError = TooSmall(message: Str) : InvalidData
@@ -119,6 +120,13 @@ pure partition_table(layout: Layout, identities: LayoutIdentities, root_name: St
 ## The finished table: root slot A has the name and PARTUUID the system boots by.
 export pure final_partition_table(layout: Layout, identities: LayoutIdentities) -> PartitionTable {
   partition_table(layout, identities, "LAPUTA_ROOT")
+}
+
+## Zero both GPT headers of DISK, the primary at LBA 1 and the backup at the last of its TOTAL_SECTORS, and write that out. A failed flush is an error, since the disk may then still parse as partitioned.
+export proc invalidate_partition_table(disk: Path, total_sectors: Int) [fs, process, error] -> Result[Unit, Error] {
+  let _ = bytes.zero_at(disk, layout_sector_bytes, layout_sector_bytes)?
+  let _ = bytes.zero_at(disk, (total_sectors - 1) * layout_sector_bytes, layout_sector_bytes)?
+  installed_disk.flush_device(disk)
 }
 
 ## The table while an install runs. Slot A carries a placeholder, so an interrupted install never answers to the target root.
