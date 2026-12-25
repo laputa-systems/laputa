@@ -35,13 +35,9 @@ case "$target" in
     if [ "${FAKE_FETCH_SEED_FAIL:-0}" != 0 ]; then exit "$FAKE_FETCH_SEED_FAIL"; fi
     mkdir -p "$root/.cache/sources"
     ;;
-  seed-asterinas-shell|seed)
+  seed)
     mkdir -p "$root/.out"
     printf '%s\n' "$target" >> "$root/.out/seed-runs"
-    if [ "$target" = seed-asterinas-shell ] && [ "${FAKE_XSHI_SEED_FAIL:-0}" != 0 ]; then
-      printf 'make: seed-asterinas-shell fixture failed\n' >&2
-      exit "$FAKE_XSHI_SEED_FAIL"
-    fi
     if [ "${FAKE_SEED_FAIL:-0}" != 0 ]; then
       printf 'make: seed fixture failed\n' >&2
       exit "$FAKE_SEED_FAIL"

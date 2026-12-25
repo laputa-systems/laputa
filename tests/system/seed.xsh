@@ -83,7 +83,7 @@ test test_developer_revisions_are_refs_or_commit_ids_only [error] {
 
 test test_seed_build_is_an_offline_static_release_build_in_xsh_test [error] {
   let value = xsh_seed.xsh_seed_arch("aarch64")?
-  let argv = xsh_seed.xsh_seed_cargo_build_argv(p"docker", "xsh-test:0123456789abcdef", p"/work/laputa", p"/work/xsh", value, 4, false)?
+  let argv = xsh_seed.xsh_seed_cargo_build_argv(p"docker", "xsh-test:0123456789abcdef", p"/work/laputa", p"/work/xsh", value, 4)?
   assert "xsh-test:0123456789abcdef" in argv
   assert "--network" in argv and "none" in argv
   assert "--locked" in argv and "--offline" in argv and "--release" in argv
@@ -99,19 +99,13 @@ test test_seed_build_is_an_offline_static_release_build_in_xsh_test [error] {
   assert rustflags.len() == 1
   assert "+crt-static" in rustflags[0]
   assert "__isoc23_sscanf=sscanf" in rustflags[0]
-  assert ! ("xshi/laputa-asterinas" in argv.join(" "))
+  let programs = [argv[index + 1] for index in range(argv.len()) if argv[index] == "--bin"]
+  assert programs == ["xsh"], "xshi is a link to xsh, not a program of its own"
   assert "xsht/native-tests" not in argv.join(" ")
 
   let test_tool = xsh_seed.xsh_seed_cargo_test_tool_argv(p"docker", "xsh-test:0123456789abcdef", p"/work/laputa", p"/work/xsh", value, 4)?
   assert "-p" in test_tool and "xsht" in test_tool
   assert "xsht/native-tests" in test_tool
-  assert "xshi/laputa-asterinas" not in test_tool.join(" ")
-}
-
-test test_xshi_asterinas_feature_is_opt_in [error] {
-  let value = xsh_seed.xsh_seed_arch("x86_64")?
-  let argv = xsh_seed.xsh_seed_cargo_build_argv(p"docker", "xsh-test:0123456789abcdef", p"/work/laputa", p"/work/xsh", value, 4, true)?
-  assert "xshi/laputa-asterinas" in argv.join(" ")
 }
 
 test test_seed_fetch_retains_cargo_git_checkouts [error] {
@@ -141,7 +135,7 @@ test test_seed_rejects_registry_cache_after_cargo_source_changes [fs, process, e
   xsh_seed.xsh_seed_fetch(p"/bin/true", root, xsh_root, arch)
   config.write("different source")
 
-  match xsh_seed.xsh_seed_build(p"/bin/true", root, xsh_root, arch, 1, false) {
+  match xsh_seed.xsh_seed_build(p"/bin/true", root, xsh_root, arch, 1) {
     Ok(_) => test.fail("a cache for a different Cargo source was accepted")
     Err(problem) => assert "cached crate registry" in problem.message
   }
@@ -180,12 +174,13 @@ proc write_seed(ctx: TestContext) -> Result[Path] {
   fp"{seed}/core".mkdir()
   var files: Map[Str] = {}
 
-  for name in ["xsh", "xshi", "xsht", "core.tar.xz"] {
+  for name in ["xsh", "xsht", "core.tar.xz"] {
     fp"{seed}/{name}".write(f"{name} bytes\n")
     files[name] = hash.sha256(fp"{seed}/{name}")?.hex()
   }
+  fp"{seed}/xshi".symlink(to: p"xsh")
 
-  json.write(xsh_seed.xsh_seed_manifest_path(root, "aarch64"), {format: "laputa-xsh-seed-2", xsh_locked: locked, files})
+  json.write(xsh_seed.xsh_seed_manifest_path(root, "aarch64"), {format: "laputa-xsh-seed-3", xsh_locked: locked, files})
   root
 }
 
@@ -234,11 +229,24 @@ test test_seed_prepare_refuses_a_checkout_without_the_locked_commit [fs, process
 
 test test_seed_require_rejects_a_product_that_differs_from_its_manifest [fs, error] { |ctx|
   let root = write_seed(ctx)?
-  fp"{xsh_seed.xsh_seed_dir(root, "aarch64")}/xshi".write("a different build\n")
+  fp"{xsh_seed.xsh_seed_dir(root, "aarch64")}/xsht".write("a different build\n")
 
   match xsh_seed.xsh_seed_require(root, "aarch64") {
     Ok(_) => test.fail("a mismatched seed product was accepted")
-    Err(problem) => assert "xshi" in problem.message
+    Err(problem) => assert "xsht" in problem.message
+  }
+}
+
+test test_seed_require_rejects_a_shell_that_is_not_a_link_to_xsh [fs, error] { |ctx|
+  let root = write_seed(ctx)?
+  let shell = fp"{xsh_seed.xsh_seed_dir(root, "aarch64")}/xshi"
+  shell.remove()
+  assert xsh_seed.xsh_seed_require(root, "aarch64") is Err(_), "a seed without xshi was accepted"
+
+  shell.write("xsh bytes\n")
+  match xsh_seed.xsh_seed_require(root, "aarch64") {
+    Ok(_) => test.fail("a copy of xsh was accepted as xshi")
+    Err(problem) => assert "not a link to xsh" in problem.message
   }
 }
 
@@ -368,16 +376,17 @@ test test_xsh_package_key_follows_the_seed_bytes [fs, env, error] { |ctx|
   let seed = xsh_seed.xsh_seed_dir(root, "aarch64")
   fp"{seed}/core".mkdir()
 
-  for name in ["xsh", "xshi", "xsht", "core.tar.xz", "manifest.json", "core/ls"] {
+  for name in ["xsh", "xsht", "core.tar.xz", "manifest.json", "core/ls"] {
     fp"{seed}/{name}".write(f"first {name}\n")
   }
+  fp"{seed}/xshi".symlink(to: p"xsh")
 
   let target = pm_types.parse_target("aarch64")?
   let pkg = pm_recipe.load_package_for_target(fp"{root}/packages/xsh", target)?
   let first = pm_fingerprint.package_build_input(root, pkg, target)?
   assert pm_fingerprint.package_build_input(root, pkg, target)? == first
 
-  fp"{seed}/xshi".write("rebuilt xshi\n")
+  fp"{seed}/xsh".write("rebuilt xsh\n")
   assert pm_fingerprint.package_build_input(root, pkg, target)? != first
 }
 

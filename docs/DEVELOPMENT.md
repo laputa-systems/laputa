@@ -49,7 +49,7 @@ The x86_64 compiler wrapper defaults to `-march=x86-64-v3`
 (`packages/llvm-toolchain/PKGBUILD.xsh::default_march`). Native package proofs
 need a CPU that supports that baseline.
 
-On macOS (Apple Silicon), build XSH's release binaries (`xsh`, `xshi`, `xsht`)
+On macOS (Apple Silicon), build XSH's release binaries (`xsh` and `xsht`)
 with `cargo build --release` in `XSH_ROOT`. The mirror and `make mirror-test`
 run through `cargo`. Docker must run `linux/arm64` natively (for example
 OrbStack).
@@ -88,7 +88,6 @@ export XSH_ROOT="$PWD/../xsh"
 XSH_BIN_DIR="$XSH_ROOT/target/release"
 if [ "$(uname -s)" = Linux ] &&
    { [ ! -f "$XSH_BIN_DIR/xsh" ] ||
-     [ ! -f "$XSH_BIN_DIR/xshi" ] ||
      [ ! -f "$XSH_BIN_DIR/xsht" ]; }; then
   XSH_BIN_DIR="$PWD/.out/host/$(uname -m | sed 's/^arm64$/aarch64/; s/^amd64$/x86_64/')"
 fi
@@ -113,8 +112,7 @@ XSH's lockfile and its Cargo source configuration.
 Then, offline:
 
 ```bash
-make seed        # static musl xsh/xshi/xsht + core.tar.xz under .out/seed/<arch>/
-make seed-asterinas-shell # opt-in xshi integration variant; the pinned backend builds its own seed
+make seed        # static musl xsh and xsht, xshi as a link to xsh, core.tar.xz under .out/seed/<arch>/
 make seed-smoke  # the seed runs, plans, and passes a PM subset in the image with --network none
 ```
 
@@ -127,8 +125,10 @@ the seed build removes an obsolete dangling link before creating its target.
 
 `make seed` builds `XSH_ROOT` with the release profile inside `xsh-test`,
 reusing the cargo target `.out/xsh-target`.
-`.out/seed/<arch>/manifest.json` records each product's sha256 and the XSH
-commit and dirty flag. The `laputa-package-tools` image adds only the LLVM seed
+`.out/seed/<arch>/manifest.json` records the sha256 of `xsh`, `xsht` and `core.tar.xz` and the XSH
+commit and dirty flag. `xshi` is a link to `xsh`, which is the interactive shell when it starts
+as `xshi` or `sh`; the `xsh` package and every build root install the same link, and a seed whose
+`xshi` is anything else is refused. The `laputa-package-tools` image adds only the LLVM seed
 from the source cache. Containers mount the seed at `/bin/{xsh,xshi,xsht}` and
 `/usr/lib/xsh/core`, so an XSH or PM change rebuilds no image. Image tags are
 derived from the published host-tools digest and the package-tools inputs (`seed/images.xsh`).
@@ -523,7 +523,6 @@ below carry behavior not stated elsewhere in this guide.
 | `make fetch-mirror` | fetch the mirror's locked crates into the shared Cargo registry using the local `xsh-test` image |
 | `make mirror-crates` | the crate fetch of `make fetch-mirror` alone, without the seed inputs |
 | `make xsh-test-pull` | pull the `xsh-test` image that `XSH_ROOT`'s `dev/images.lock` publishes and tag it as the image `make xsh-test-image` would build; refuses a lock whose digest is not `Dockerfile.test`'s |
-| `make seed-asterinas-shell` | opt-in xshi integration seed; the pinned Asterinas backend builds its own seed |
 | `make seed-smoke` | the seed in package-tools with `--network none`: offline plan plus a PM subset |
 | `make mirror-build` | host `cargo build` for `mirror/`; needs a host Rust toolchain |
 | `make update-checksums` | `pm repo update-checksums` for every recipe (networked) |

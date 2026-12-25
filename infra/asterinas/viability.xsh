@@ -361,10 +361,9 @@ proc extra_packages() [env, error] -> Result[List[Str], Error] {
   Ok(configured.words())
 }
 
-proc seed_and_packages(ctx: Context, prepared: Prepared, use_xshi_seed: Bool) [fs, process, env, time, error, io] -> Result[Unit, Error] {
+proc seed_and_packages(ctx: Context, prepared: Prepared) [fs, process, env, time, error, io] -> Result[Unit, Error] {
   let environment = prepared.environment
-  let seed_target = if use_xshi_seed { "seed-asterinas-shell" } else { "seed" }
-  let seed_code = run_make(ctx, environment, prepared.xsh_root, [seed_target])?
+  let seed_code = run_make(ctx, environment, prepared.xsh_root, ["seed"])?
   exit seed_code unless seed_code == 0
   let extras = extra_packages()?
   let packages = [@BASE_PACKAGES, @extras]
@@ -835,31 +834,11 @@ proc main() [fs, process, env, io, time, error] {
     firecracker_log: fp"{output_dir}/{options.action}-firecracker.log",
     firecracker_bin: fp"{output_dir}/bin/firecracker",
   )
-  var environment = setup_inputs.inherited_environment()?
-  var xsh_root = ""
-  var restore_standard_seed = false
-  defer {
-    if restore_standard_seed {
-      let seed_code = run_make(ctx, environment, xsh_root, ["seed"])?
-      if seed_code != 0 {
-        io.write_stderr("asterinas-boot: could not restore the ordinary XSH seed\n")
-        io.flush_stderr()
-      }
-    }
-  }
+  let environment = setup_inputs.inherited_environment()?
   host_checks(ctx, environment)
   let prepared = prepare_inputs(ctx, environment)?
-  environment = prepared.environment
-  xsh_root = prepared.xsh_root
-  let use_xshi_seed = ctx.mode == "shell" or ctx.requested_xsh_test != ""
   fetch_seed_inputs(ctx, prepared)?
-  restore_standard_seed = use_xshi_seed
-  seed_and_packages(ctx, prepared, use_xshi_seed)?
-  if use_xshi_seed {
-    let seed_code = run_make(ctx, environment, xsh_root, ["seed"])?
-    exit seed_code unless seed_code == 0
-    restore_standard_seed = false
-  }
+  seed_and_packages(ctx, prepared)?
   let image = build_image(ctx, prepared)?
   let init = prepare_initramfs(ctx, prepared)?
   let bundle = build_bundle(ctx, prepared, image, init)?

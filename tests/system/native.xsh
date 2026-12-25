@@ -28,7 +28,7 @@ test test_a_profile_build_sees_the_docker_runners_paths_and_the_checkouts_own_se
 
 test test_a_native_seed_build_is_offline_static_and_uses_the_installed_toolchain [error] {
   let value = xsh_seed.xsh_seed_arch("x86_64")?
-  let command = native_seed.native_seed_command(p"/l", p"/x", value, xsh_seed.xsh_seed_products_command(value, 2, false))?
+  let command = native_seed.native_seed_command(p"/l", p"/x", value, xsh_seed.xsh_seed_products_command(value, 2))?
   assert command.checkout == p"/x"
   assert command.argv[0] == "/usr/lib/rust-nightly/bin/cargo"
   assert "--offline" in command.argv and "--locked" in command.argv

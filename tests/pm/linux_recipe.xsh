@@ -329,7 +329,6 @@ test test_xsh_proof_uses_declared_usr_bin_runners_without_baselayout [fs, proces
   for path_value in [
     fp"{root}/usr/bin/sh",
     fp"{root}/usr/bin/xsh",
-    fp"{root}/usr/bin/xshi",
     fp"{root}/usr/bin/xsht",
     fp"{root}/usr/bin/cat",
     fp"{root}/usr/bin/ifup",
@@ -340,6 +339,7 @@ test test_xsh_proof_uses_declared_usr_bin_runners_without_baselayout [fs, proces
     path_value.write("typed xsh proof fixture\n")
   }
 
+  fp"{root}/usr/bin/xshi".symlink(to: p"xsh")
   fp"{root}/var/lib/xsh-pm/packages/xsh/metadata.json".write("{}\n")
   let status = process.run(
     process.command_argv(

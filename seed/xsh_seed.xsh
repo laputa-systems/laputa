@@ -1,4 +1,4 @@
-##! The local XSH seed: static musl `xsh`, `xshi`, `xsht` and the core applet tarball built from the XSH_ROOT checkout.
+##! The local XSH seed: static musl `xsh` and `xsht`, `xshi` as a link to `xsh`, and the core applet tarball, built from the XSH_ROOT checkout.
 
 ## One supported seed architecture and the names each tool uses for it.
 export type SeedArch = {arch: Str, triple: Str, docker_platform: Str}
@@ -9,13 +9,15 @@ export type SeedEnvVar = {name: Str, value: Str}
 ## Errors raised when the seed inputs, build, or outputs violate their contract.
 export error SeedError = Usage : Usage | Missing : NotFound | Failed : ProcessFailure
 
-const xsh_seed_manifest_format = "laputa-xsh-seed-2"
+const xsh_seed_manifest_format = "laputa-xsh-seed-3"
 const xsh_seed_features = "xsh/net xsh/ssh xsh/tools"
 const xsh_seed_test_tool_features = "xsht/native-tests"
-const xsh_seed_asterinas_shell_feature = "xshi/laputa-asterinas"
 const xsh_seed_musl_rustflags = "-C target-feature=+crt-static -C link-arg=--defsym=__isoc23_sscanf=sscanf -C link-arg=--defsym=__isoc23_strtol=strtol"
 
-## The products a seed directory holds beside its manifest; `core` is the tarball's extracted tree.
+# The programs a seed build compiles.
+const xsh_seed_programs = ["xsh", "xsht"]
+
+## The runners a seed directory holds beside its manifest: the programs, and `xshi`, a link to `xsh`, which is the interactive shell under that name. `core` is the tarball's extracted tree.
 export const xsh_seed_binaries = ["xsh", "xshi", "xsht"]
 
 ## The XSH image whose toolchain and musl CRT objects every Linux XSH build links against.
@@ -72,11 +74,6 @@ export pure developer_revision(revision: Str) -> Result[Str, Error] {
 ## Remove a dangling symbolic link where the seed's Cargo target directory belongs; any other state is left alone.
 export proc xsh_seed_clear_dangling_target(target: Path) [fs, error] -> Result[Unit, Error] {
   target.unlink() when (target.is_symlink() ?? false) and !target.exists()
-}
-
-pure xsh_seed_features_for(asterinas_shell: Bool) -> Str {
-  return f"{xsh_seed_features} {xsh_seed_asterinas_shell_feature}" when asterinas_shell
-  xsh_seed_features
 }
 
 ## Resolve a seed architecture name.
@@ -161,21 +158,17 @@ pure xsh_seed_cargo_command(value: SeedArch, jobs: Int) -> List[Str] {
   ["cargo", "build", "--locked", "--offline", "--release", "-j", f"{jobs}", "--target", value.triple]
 }
 
-## Build the shipped XSH products, without the cached crates touching the network.
-export pure xsh_seed_products_command(value: SeedArch, jobs: Int, asterinas_shell: Bool) -> List[Str] {
+## Build the shipped `xsh`, without the cached crates touching the network.
+export pure xsh_seed_products_command(value: SeedArch, jobs: Int) -> List[Str] {
   [
     @xsh_seed_cargo_command(value, jobs),
     "-p",
     "xsh",
-    "-p",
-    "xshi",
     "--no-default-features",
     "--features",
-    xsh_seed_features_for(asterinas_shell),
+    xsh_seed_features,
     "--bin",
     "xsh",
-    "--bin",
-    "xshi",
   ]
 }
 
@@ -238,9 +231,8 @@ export pure xsh_seed_cargo_build_argv(
   xsh_root: Path,
   value: SeedArch,
   jobs: Int,
-  asterinas_shell: Bool,
 ) -> Result[List[Str], Error] {
-  xsh_seed_docker_cargo_argv(docker, image, laputa_root, xsh_root, value, xsh_seed_products_command(value, jobs, asterinas_shell))
+  xsh_seed_docker_cargo_argv(docker, image, laputa_root, xsh_root, value, xsh_seed_products_command(value, jobs))
 }
 
 ## Construct the offline build of the distribution test tool inside `xsh-test`.
@@ -426,6 +418,10 @@ proc xsh_seed_write_core(xsh_root: Path, sources: List[Path], archive_path: Path
   }
 }
 
+proc xsh_seed_is_shell_link(shell: Path) -> Result[Bool] {
+  (shell.is_symlink() ?? false) and shell.readlink()? == p"xsh"
+}
+
 proc xsh_seed_publish_binary(source: Path, dest: Path) {
   guard source.exists() else {
     return Err(SeedError.Missing(f"cargo did not produce {source}"))
@@ -472,7 +468,6 @@ export proc xsh_seed_build(
   xsh_root: Path,
   value: SeedArch,
   jobs: Int,
-  asterinas_shell: Bool,
 ) [fs, process, error] {
   guard jobs >= 1 else {
     return Err(SeedError.Usage("seed build jobs must be positive"))
@@ -482,7 +477,7 @@ export proc xsh_seed_build(
   let image = xsh_seed_require_fetched(docker, laputa_root, xsh_root)?
   xsh_seed_run(
     docker,
-    xsh_seed_cargo_build_argv(docker, image, laputa_root, xsh_root, value, jobs, asterinas_shell)?,
+    xsh_seed_cargo_build_argv(docker, image, laputa_root, xsh_root, value, jobs)?,
     laputa_root,
     f"building the {value.arch} XSH seed",
   )
@@ -492,20 +487,26 @@ export proc xsh_seed_build(
     laputa_root,
     f"building the {value.arch} XSH distribution test tool",
   )
-  xsh_seed_publish(laputa_root, xsh_root, value, asterinas_shell)
+  xsh_seed_publish(laputa_root, xsh_root, value)
 }
 
 ## Publish the products Cargo left in the target directory, with XSH_ROOT's core applets and the manifest that records both.
-export proc xsh_seed_publish(laputa_root: Path, xsh_root: Path, value: SeedArch, asterinas_shell: Bool) [fs, process, error] -> Result[Unit, Error] {
+export proc xsh_seed_publish(laputa_root: Path, xsh_root: Path, value: SeedArch) [fs, process, error] -> Result[Unit, Error] {
   let out = xsh_seed_dir(laputa_root, value.arch)
   let manifest = xsh_seed_manifest_path(laputa_root, value.arch)
   out.mkdir()
 
-  for product in xsh_seed_binaries {
+  for product in xsh_seed_programs {
     xsh_seed_publish_binary(
       fp"{xsh_seed_cargo_target(laputa_root)}/{value.triple}/release/{product}",
       fp"{out}/{product}",
     )
+  }
+
+  let shell = fp"{out}/xshi"
+  if ! xsh_seed_is_shell_link(shell)? {
+    shell.remove()
+    shell.symlink(to: p"xsh")
   }
 
   let core_archive = fp"{out}/core.tar.xz"
@@ -523,7 +524,7 @@ export proc xsh_seed_publish(laputa_root: Path, xsh_root: Path, value: SeedArch,
     archive.extract(core_archive, out, .Tar, compression: .Xz, collision: .Replace)
   }
 
-  var files: Map[Str] = {product: hash.sha256(fp"{out}/{product}")?.hex() for product in xsh_seed_binaries}
+  var files: Map[Str] = {product: hash.sha256(fp"{out}/{product}")?.hex() for product in xsh_seed_programs}
   files["core.tar.xz"] = hash.sha256(core_archive)?.hex()
 
   let dirty = xsh_seed_git_text(xsh_root, ["status", "--porcelain"])? != ""
@@ -532,7 +533,7 @@ export proc xsh_seed_publish(laputa_root: Path, xsh_root: Path, value: SeedArch,
     arch: value.arch,
     triple: value.triple,
     cargo_profile: "release, lto=false, incremental",
-    features: f"{xsh_seed_features_for(asterinas_shell)} {xsh_seed_test_tool_features}",
+    features: f"{xsh_seed_features} {xsh_seed_test_tool_features}",
     xsh_commit: xsh_seed_git_text(xsh_root, ["rev-parse", "HEAD"])?,
     xsh_dirty: dirty,
     xsh_locked: locked_xsh_commit(laputa_root)?,
@@ -568,13 +569,17 @@ export proc xsh_seed_require(laputa_root: Path, arch: Str) [fs, error] -> Result
   }
 
   let files = value.get("files")?.require(Record)?
-  for name in xsh_seed_binaries.push("core.tar.xz") {
+  for name in xsh_seed_programs.push("core.tar.xz") {
     let expected: Str = files.get(name)?.require()?
     let file = fp"{out}/{name}"
 
     if ! file.exists() or hash.sha256(file)?.hex() != expected {
       return Err(SeedError.Failed(f"{file} does not match {manifest}; run `make seed`"))
     }
+  }
+
+  if ! xsh_seed_is_shell_link(fp"{out}/xshi")? {
+    return Err(SeedError.Failed(f"{out}/xshi is not a link to xsh; run `make seed`"))
   }
 
   if ! fp"{out}/core".exists() {

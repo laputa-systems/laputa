@@ -49,9 +49,8 @@ TLS_FIXTURE_BIN = $(CURDIR)/$(MIRROR)/target/debug/trust-fixture-server
 endif
 
 XSH_RELEASE_DIR := $(XSH_ROOT_ABS)/target/release
-# Only a complete release build counts: a partial one (say, cargo built xsh and
-# xsht for docs) would run PM's runners against a missing xshi.
-XSH_BIN_DIR ?= $(if $(and $(wildcard $(XSH_RELEASE_DIR)/xsh),$(wildcard $(XSH_RELEASE_DIR)/xshi),$(wildcard $(XSH_RELEASE_DIR)/xsht)),$(XSH_RELEASE_DIR),$(HOST_TOOLS_DIR))
+# Only a complete release build counts.
+XSH_BIN_DIR ?= $(if $(and $(wildcard $(XSH_RELEASE_DIR)/xsh),$(wildcard $(XSH_RELEASE_DIR)/xsht)),$(XSH_RELEASE_DIR),$(HOST_TOOLS_DIR))
 XSH ?= $(XSH_BIN_DIR)/xsh
 XSHT ?= $(XSH_BIN_DIR)/xsht
 XSH_HOST ?= $(XSH)
@@ -98,7 +97,7 @@ endif
 PNPM_VERSION ?= 12.18.0
 PNPM_ROOT ?= target/pnpm
 
-.PHONY: check lint test test-ci ci-pins ci-keys ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux verify store-gc clean distclean fetch fetch-seed seed seed-asterinas-shell seed-smoke \
+.PHONY: check lint test test-ci ci-pins ci-keys ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux verify store-gc clean distclean fetch fetch-seed seed seed-smoke \
 	need-xsh need-host-xsh host-xsh vmlib host-mirror fetch-mirror mirror-crates xsh-test-pull xsh-test-image \
 	plan build publish root \
 	firecracker-fetch test-trust-guest-qemu test-firecracker-proof test-firecracker test-firecracker-restore test-firecracker-density \
@@ -367,16 +366,11 @@ host-mirror:
 	    mv -f "$(HOST_TOOLS_DIR)/$$bin.tmp" "$(HOST_TOOLS_DIR)/$$bin" || exit 1; \
 	done
 
-# Offline: static musl xsh/xshi/xsht and core.tar.xz from XSH_ROOT under
-# .out/seed/$(ARCH), requiring the published package-tools image. Incremental through the
+# Offline: static musl xsh and xsht, xshi as a link to xsh, and core.tar.xz from XSH_ROOT
+# under .out/seed/$(ARCH), requiring the published package-tools image. Incremental through the
 # cargo target dir in .out/xsh-target.
 seed: need-host-xsh
 	$(SEED) build $(SEED_ARGS) --jobs $(CARGO_JOBS)
-
-# Offline: build the ordinary seed plus xshi's Laputa Asterinas integration
-# feature. Only the Asterinas shell proof consumes this variant.
-seed-asterinas-shell: need-host-xsh
-	$(SEED) build $(SEED_ARGS) --jobs $(CARGO_JOBS) --asterinas-shell
 
 # Offline proof that the seed runs in package-tools with --network none.
 seed-smoke: need-xsh
@@ -524,7 +518,8 @@ test-pm-native: xsh-native
 	done
 
 xsh-native:
-	$(CARGO) build -j $(CARGO_JOBS) --manifest-path "$(XSH_ROOT_ABS)/Cargo.toml" -p xsh -p xshi -p xsht --bin xsh --bin xshi --bin xsht
+	$(CARGO) build -j $(CARGO_JOBS) --manifest-path "$(XSH_ROOT_ABS)/Cargo.toml" -p xsh -p xsht --bin xsh --bin xsht
+	ln -sf xsh "$(XSH_NATIVE_BIN_DIR)/xshi"
 
 # The full PM suite inside package-tools with the seed mounted, offline.
 test-pm-docker: need-xsh

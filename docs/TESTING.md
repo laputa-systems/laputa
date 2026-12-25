@@ -742,7 +742,7 @@ and dependency inventory. The execution case prepares two dependencies in a
 disposable store, builds one fresh application, and reuses all three on rerun.
 Each fixture build fails if executed twice. Root composition checks the exact
 path owners, package manifests, symlink target, and runtime payloads.
-The executor requires sibling `xsh`, `xshi`, and `xsht` products.
+The executor requires sibling `xsh` and `xsht` products and links `xshi` to `xsh` itself.
 
 The kernel stop cases discover and plan one synthetic object without compiling it.
 `packages/linux/kbuild_verify.xsh::linux_kbuild_verify_stopped` accepts the

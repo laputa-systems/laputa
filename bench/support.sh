@@ -25,7 +25,7 @@ resolve_packages() {
     packages+=("$key")
   done
 }
-products=(xsh xshi xsht core.tar.xz)
+products=(xsh xsht core.tar.xz)
 file_size() {
   local size
   size=$(wc -c < "$1")

@@ -231,7 +231,9 @@ proc run_drill() [fs, process, env, time, error] -> Result[Unit, Error] {
   let _ = measure("git-checkout", ["/usr/bin/git", "checkout", "--quiet", "--detach", "FETCH_HEAD"], checkout, environment, 300)?
   let head = cd (checkout) { env (environment) { run.text /usr/bin/git rev-parse HEAD }? }?
   guard head.trim() == revision else { fail f"checked out {head.trim()}, not {revision}" }
-  let built = measure("cargo-build", [CARGO, "build", "--locked", "--profile", "verification", "-p", "xsh", "-p", "xshi", "-p", "xsht", "--no-default-features", "--features", FEATURES, "--bin", "xsh", "--bin", "xshi", "--bin", "xsht"], checkout, environment, 10800)?
+  let built = measure("cargo-build", [CARGO, "build", "--locked", "--profile", "verification", "-p", "xsh", "-p", "xsht", "--no-default-features", "--features", FEATURES, "--bin", "xsh", "--bin", "xsht"], checkout, environment, 10800)?
+  fp"{products}/xshi".remove()
+  fp"{products}/xshi".symlink(to: p"xsh")
   if earlier != null {
     require_kept(earlier, kept_build(checkout, fp"{products}/xsh")?)
   }

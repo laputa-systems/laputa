@@ -41,10 +41,10 @@ export proc native_seed_build(laputa_root: Path, xsh_root: Path, value: xsh_seed
   xsh_seed.xsh_seed_prepare(laputa_root, xsh_root)
   xsh_seed.xsh_seed_require_registry(laputa_root, xsh_root)
   let xsh = applet.current_exe()?
-  for argv in [xsh_seed.xsh_seed_products_command(value, jobs, false), xsh_seed.xsh_seed_test_tool_command(value, jobs)] {
+  for argv in [xsh_seed.xsh_seed_products_command(value, jobs), xsh_seed.xsh_seed_test_tool_command(value, jobs)] {
     let command = native_seed_command(laputa_root, xsh_root, value, argv)?
     let status = native.native_enter(xsh, laputa_root, p"/", fp"{laputa_root}/.out/native-seed", command)?
     return Err(xsh_seed.SeedError.Failed(f"the {value.arch} XSH seed did not build: {argv.join(" ")}")) unless status.ok
   }
-  xsh_seed.xsh_seed_publish(laputa_root, xsh_root, value, false)
+  xsh_seed.xsh_seed_publish(laputa_root, xsh_root, value)
 }
