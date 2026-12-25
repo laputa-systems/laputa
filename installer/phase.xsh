@@ -110,7 +110,7 @@ export pure phase_parse(line: Str) -> Result[PhaseReport, Error] {
     return Err(error.failure(f"not a phase report: {line}"))
   }
 
-  # The kernel writes to the same console and can start a message before this line's newline. The object is flat, so its first brace ends it.
+  # Without a usable /dev/kmsg a report goes straight to the console, where a kernel message can start before its newline. The object is flat, so its first brace ends it.
   let written = line.byte_slice(at + phase_marker.byte_len()).split("}")
   guard written.len() > 1 else {
     return Err(error.failure(f"phase report is cut short: {line}"))
@@ -137,7 +137,12 @@ export pure phase_parse(line: Str) -> Result[PhaseReport, Error] {
   reported
 }
 
-## Print the line for one finished phase.
+## Print the line for one finished phase. It goes through the kernel log, which puts whole lines on the console, so an ordinary kernel message cannot cut into it. The alert priority passes every console loglevel the installer boots with.
 export proc phase_emit(phase: InstallPhase, status: PhaseStatus, ms: Int, detail: PhaseDetail) [fs, io, error] {
-  phase_write_line(phase_line(phase, status, ms, detail)?)
+  let line = phase_line(phase, status, ms, detail)?
+  let kmsg = p"/dev/kmsg"
+
+  if !kmsg.exists() or kmsg.write(f"<1>{line}\n") is Err(_) {
+    phase_write_line(line)
+  }
 }

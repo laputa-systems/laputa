@@ -548,8 +548,8 @@ are the generation's and its overlay's, and a first-boot document changes only s
 activation and the ESP mount are not part of the generation yet; the installer
 formats both partitions and leaves first-boot activation to the system.
 
-Each phase prints one `LAPUTA_INSTALL_PHASE {json}` line on the serial console
-when it finishes: `phase` (`partition`, `medium`, `esp`, `image`, `grow`,
+Each phase prints one `LAPUTA_INSTALL_PHASE {json}` line on the consoles
+when it finishes, through the kernel log where that can be written: `phase` (`partition`, `medium`, `esp`, `image`, `grow`,
 `receipt`, `state`, `complete`), `status` (`ok` or `failed`), `ms`, and the `bytes`,
 `sha256` and `expected` it measured (zero or empty when a phase has none). The
 medium hash and the ESP format overlap the image write, so lines arrive in

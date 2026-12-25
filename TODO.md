@@ -410,12 +410,12 @@ and its remaining limits.
 - **Fix with:** make-it-fast
 - **Effort:** S
 
-### LAP-161 · P3 · A kernel message can still cut into an installer phase report
+### LAP-161 · P3 · Installer phase reports through the kernel log are not proven by an install
 
 - **Area:** Installer · proof harness
-- **Where:** `installer/phase.xsh` (`phase_write_text`, `phase_parse`), `system/installer_proof.xsh` (`installer_phase_reports`)
-- **Problem:** The installer writes its `LAPUTA_INSTALL_PHASE` lines to the serial console the kernel also prints on. On 2026-12-23 `clocksource: Marking clocksource tsc unstable` followed a report's JSON before its newline, and `installer-qemu-test` failed after a complete install. The parser now ignores text after the object. A message inside the object still loses the report and fails the run; that has not been seen, and a rerun would pass.
-- **Recommendation:** Send the reports through `/dev/kmsg`, which the kernel prints as whole lines, or give them a virtio console of their own. Check the console loglevel and the `printk.devkmsg` rate limit first, and prove it with `make installer-qemu-test`.
+- **Where:** `installer/phase.xsh` (`phase_emit`), `system/installer_proof.xsh` (`installer_phase_reports`)
+- **Problem:** The installer now writes its `LAPUTA_INSTALL_PHASE` lines to `/dev/kmsg` at alert priority, so that an ordinary kernel message cannot cut into one. A small aarch64 guest with a virtio console at `loglevel=4` showed all 320 of its reports whole between kernel messages, but no real install has run with it. On aarch64 the kernel can print the last report after the installer has written its next line to the console, which only that run can judge.
+- **Recommendation:** Run `make installer-qemu-test` on both architectures and close this.
 - **Fix with:** none
 - **Effort:** S
 
