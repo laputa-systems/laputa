@@ -76,7 +76,7 @@ installed ones. `xinit check` validates the files and the dependency graph.
 
 `service_from_record` in `xinit.xsh` constructs the normalized `Service` used
 by validation, planning, and execution. Unknown fields are errors at the top
-level and inside `dependencies`, `restart`, `log`, and `resources`. Supplying
+level and inside `dependencies`, `restart`, `log`, `resources`, and `run_as`. Supplying
 both `logging` and `log` is an error. A present field must have its declared
 type. Explicit `null` never selects a default.
 
@@ -98,6 +98,7 @@ values before application. `check` also rejects missing dependencies and cycles.
 | `logging` | `"append"` (default) or `"off"`. |
 | `log` | `{mode, max_size, keep}`; `mode` is required and must be `"append"` or `"off"`. Conflicts with `logging`. |
 | `resources` | `{cpu_max: N}`. |
+| `run_as` | `{user, group, supplementary_groups}`: the [identity](#identity) `command` runs under. Default: xinit's own, root. |
 
 Timing values, log size and retention, and CPU percentages must be nonnegative.
 `restart.max_delay_ms` must be zero or at least `restart.delay_ms`. Zero retains
@@ -349,6 +350,21 @@ blocked and failed sinks) rather than in the supervisor.
 `resources: {cpu_max: N}` limits the process tree to N percent of one CPU
 through cgroups v2, matching `run --cpumax`. macOS accepts it as a no-op. No
 other cgroup policy exists.
+
+### Identity
+
+`run_as: {user: "NAME"}` starts `command` with that account's user ID and primary group and no
+supplementary groups. `group` names another primary group, and `supplementary_groups: true` adds the
+groups the account is a member of. [unprivileged-service.xsh](unprivileged-service.xsh) is a complete example.
+
+- Names are looked up at each start. An unknown user or group fails that start with
+  `xinit-run-as`, and the command does not run. `check` does not look names up.
+- Only the IDs change. `HOME`, `USER` and the working directory are what `command` sets.
+- xinit opens the log and the readiness pipe itself, so the account needs no access to `/var/log`.
+- `stop()`, `ready()`, `status()`, `reload()` and `finish()` still run as root. A `start()` hook
+  replaces `command`, so declaring both it and `run_as` is an error.
+
+A service that must prepare a session as root first, such as Tinyland, keeps its launcher.
 
 ### Status
 

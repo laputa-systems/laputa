@@ -78,16 +78,6 @@ and its remaining limits.
 - **Fix with:** architect, os-boundaries
 - **Effort:** L
 
-### LAP-177 · P2 · Make service execution identity native and declarative
-
-- **Area:** xinit · Service authoring
-- **Where:** `xinit/xinit.xsh`, `xinit/docs/INIT.md`, `profiles/qemu-tinyland-ghostty/usr/lib/laputa/tinyland-launch.xsh`; XSH-631 owns the shared Command credential boundary.
-- **Problem:** There is no native equivalent of OpenRC command_user. Tinyland invokes su through its launcher; a simple unprivileged longrun should not need a wrapper for identity alone.
-- **Recommendation:** Adopt the qualified XSH Command credential policy, exposing a concise declarative identity in service authoring without a duplicate xinit privilege implementation. Prefer direct typed argv, explicit environment/cwd, and opt-in supplementary-group behavior. Keep root defaults and existing service hooks intact. Replace identity-only wrappers, not launchers with genuine session preparation.
-- **Acceptance:** In a disposable guest, run a representative longrun under a non-root account and verify its identity, groups, environment, restart, readiness, logs and descendant cleanup; unknown accounts fail without starting the service. The scanner retains its identity. Add a documented service example and preserve desktop boot.
-- **Fix with:** architect, os-boundaries
-- **Effort:** M
-
 ### LAP-179 · P2 · Extend execution census to real development and maintenance workloads
 
 - **Area:** Workstation · Userspace audit

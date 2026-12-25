@@ -31,11 +31,14 @@ type Service = {
   cpu_max: Int,
   ready_timeout_ms: Int,
   readiness: Str,
+  run_as: RunAs?,
 }
 
 type ServiceIdentity = {name: Str}
 
 type LogPolicy = {mode: Str}
+
+type RunAs = {user: Str, group: Str, supplementary_groups: Bool}
 
 type ServiceFile = module {
   export let service: Record
@@ -885,8 +888,30 @@ proc check_service_values(service: Service) {
   }
 }
 
+proc run_as_from_record(raw: Record, path_value: Path) [process, error] -> Result[RunAs?] {
+  return null unless "run_as" in raw
+
+  let run_as = field_record(raw, "run_as", path_value)?
+  check_service_fields(run_as, ["user", "group", "supplementary_groups"], path_value, scope: "run_as")
+  let account = field_str(run_as, "user", "", path_value, scope: "run_as")?
+  let group_name = field_str(run_as, "group", "", path_value, scope: "run_as")?
+
+  if account == "" {
+    service_field_error(path_value, "run_as.user", "must name an account")
+  }
+
+  if "group" in run_as and group_name == "" {
+    service_field_error(path_value, "run_as.group", "must name a group")
+  }
+
+  let supplementary_groups = json.get(run_as, ["supplementary_groups"], false)
+    .require(Bool)
+    .context("xinit-service", field_context(path_value, "run_as.supplementary_groups"))?
+  RunAs(user: account, group: group_name, supplementary_groups:)
+}
+
 proc service_from_record(path_value: Path, raw: Record) [process, error] -> Result[Service] {
-  check_service_fields(raw, ["name", "command", "kind", "targets", "dependencies", "restart", "readiness", "ready_timeout_ms", "stop_timeout_ms", "logging", "log", "resources"], path_value)
+  check_service_fields(raw, ["name", "command", "kind", "targets", "dependencies", "restart", "readiness", "ready_timeout_ms", "stop_timeout_ms", "logging", "log", "resources", "run_as"], path_value)
   let identity = raw.require(ServiceIdentity).context("xinit-service", field_context(path_value, "name"))?
   let kind = field_str(raw, "kind", "longrun", path_value)?
 
@@ -944,6 +969,7 @@ proc service_from_record(path_value: Path, raw: Record) [process, error] -> Resu
   let ready_timeout_ms = field_int(raw, "ready_timeout_ms", 5000, path_value)?
   let stop_timeout_ms = field_int(raw, "stop_timeout_ms", 200, path_value)?
   let readiness = field_str(raw, "readiness", "auto", path_value)?
+  let run_as = run_as_from_record(raw, path_value)?
 
   let service: Service = Service(
     name: identity.name,
@@ -966,6 +992,7 @@ proc service_from_record(path_value: Path, raw: Record) [process, error] -> Resu
     cpu_max:,
     ready_timeout_ms:,
     readiness:,
+    run_as:,
   )
 
   check_service_values(service)
@@ -975,7 +1002,13 @@ proc service_from_record(path_value: Path, raw: Record) [process, error] -> Resu
 proc load_service_path(path_value: Path) [fs, process, env, error] -> Result[Service] {
   require_service_file(path_value)
   let loaded = module.load(path_value)?.require(ServiceFile)?
-  service_from_record(path_value, loaded.service)?
+  let service = service_from_record(path_value, loaded.service)?
+
+  if service.run_as != null and "start" in loaded.keys() {
+    service_field_error(path_value, "run_as", "conflicts with a start() hook, which replaces the command it applies to")
+  }
+
+  service
 }
 
 proc load_service(target: Str) -> Result[Service] {
@@ -1479,6 +1512,31 @@ proc spawned_readiness(service: Service, pid: Int) -> Result[Bool] {
   }
 }
 
+proc account_failure(service: Service, field: Str, account: Str, failure: Error) -> Result[Command] {
+  Err(XinitError.Failed(kind: "xinit-run-as", message: f"{service.name}: {field} '{account}': {failure.message}"))
+}
+
+## The command a service starts. Accounts are resolved on every start, so a name that is unknown now fails this start alone.
+proc service_command(service: Service) -> Result[Command] {
+  let run_as = service.run_as
+  return service.command when run_as == null
+
+  let account = match user.lookup(run_as.user) {
+    Ok(found) => found
+    Err(failure) => { return account_failure(service, "run_as.user", run_as.user, failure) }
+  }
+  let gid = if run_as.group == "" {
+    account.gid
+  } else {
+    match group.lookup(run_as.group) {
+      Ok(found) => found.gid
+      Err(failure) => { return account_failure(service, "run_as.group", run_as.group, failure) }
+    }
+  }
+  let groups = if run_as.supplementary_groups { user.groups(account.name, primary_gid: gid)? } else { [] }
+  process.with_credentials(service.command, uid: account.uid, gid:, groups:)?
+}
+
 proc spawn_service(service: Service, restarts: Int, notify: Bool) -> Result[SpawnResult] {
   let cgroup_path = if service.cpu_max > 0 and fake_pids() and env_value("XSH_CGROUP_ROOT", "") == "" {
     f"dry-run:/xinit/{service.name}"
@@ -1488,7 +1546,7 @@ proc spawn_service(service: Service, restarts: Int, notify: Bool) -> Result[Spaw
 
   if service.kind == "oneshot" or service.kind == "scripted" {
     if ! run_start_proc(service) {
-      let status = process.run(service.command)?
+      let status = process.run(service_command(service)?)?
 
       if ! status.ok {
         return Err(XinitError.Failed(kind: "xinit-service", message: f"{service.name}: start failed"))
@@ -1517,7 +1575,7 @@ proc spawn_service(service: Service, restarts: Int, notify: Bool) -> Result[Spaw
   let settled_state = if defer_ready { "starting" } else { "running" }
 
   if service.log == "none" {
-    let child = unix.spawn_process_group(service.command, notify: use_notify)?
+    let child = unix.spawn_process_group(service_command(service)?, notify: use_notify)?
     let ready = if use_notify or defer_ready { false } else { spawned_readiness(service, child.pid)? }
 
     return {
@@ -1537,6 +1595,7 @@ proc spawn_service(service: Service, restarts: Int, notify: Bool) -> Result[Spaw
     }
   }
 
+  let command = service_command(service)?
   let path_value = log_path(service.name)?
 
   match path_value.parent.mkdir() {
@@ -1545,7 +1604,7 @@ proc spawn_service(service: Service, restarts: Int, notify: Bool) -> Result[Spaw
   }
 
   maybe_rotate_log(service.name, service.log_max_size, service.log_keep)
-  let child = unix.spawn_process_group_log(service.command, path_value, notify: use_notify)?
+  let child = unix.spawn_process_group_log(command, path_value, notify: use_notify)?
   let ready = if use_notify or defer_ready { false } else { spawned_readiness(service, child.pid)? }
 
   {
@@ -2671,6 +2730,7 @@ pure service_configuration(service: Service) -> Record {
     stop_timeout_ms: service.stop_timeout_ms,
     log: {mode: service.log, max_size: service.log_max_size, keep: service.log_keep},
     resources: {cpu_max: service.cpu_max},
+    run_as: service.run_as,
   }
 }
 
