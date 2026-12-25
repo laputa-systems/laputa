@@ -167,38 +167,45 @@ test trust_update_interrupted_download_leaves_no_store_mutation [fs, process, en
   assert trust_update.trust_status(root)?.generation == "2"
 }
 
+proc assert_killed_update_recovers(ctx: TestContext, name: Str, delay_ms: Int) {
+  let root = stage_system(ctx, name, "signing-key")?
+  let source = stage_release(ctx, f"{name}-source", "release-b")?
+  let xsh = runner()?
+  let modules = module_root()?
+  let child = spawn run XSH_MODULE_PATH=$modules XSH_HOST=$xsh $xsh trust.xsh -- update --from $source --root $root ?
+  time.sleep(time.millis(delay_ms))
+  process.kill(child.pid, signal: "KILL")
+  let _ = wait [child]?
+
+  let active = if let Ok(generation) = trust_store.trust_store_read_active(
+    trust_store.trust_store_paths(root),
+  ) {
+    generation
+  } else {
+    "none"
+  }
+  if active == "none" {
+    assert ! fp"{root}/var/lib/laputa/trust/generations/2".exists()?
+  } else {
+    assert active == "1" or active == "2"
+    if active == "1" {
+      assert active_bundle(root)? == fixture("release-a-stale/ca-certificates.crt").read_bytes()?
+    } else {
+      assert active_bundle(root)? == fixture("release-b/ca-certificates.crt").read_bytes()?
+    }
+  }
+
+  let resumed = trust_update.trust_update_from_dir(root, source)?
+  assert resumed.generation == "2"
+  assert trust_store.trust_store_read_journal(trust_store.trust_store_paths(root))?.present == false
+}
+
 test trust_update_killed_mid_transaction_recovers_cleanly [fs, process, env, time, error] { |ctx|
   for delay_ms in [5, 15, 30, 60, 120, 250] {
-    let root = stage_system(ctx, f"trust-update-kill-{delay_ms}", "signing-key")?
-    let source = stage_release(ctx, f"trust-update-kill-source-{delay_ms}", "release-b")?
-    let xsh = runner()?
-    let modules = module_root()?
-    let child = spawn run XSH_MODULE_PATH=$modules XSH_HOST=$xsh $xsh trust.xsh -- update --from $source --root $root ?
-    time.sleep(time.millis(delay_ms))
-    process.kill(child.pid, signal: "KILL")
-    let _ = wait [child]?
-
-    let active = if let Ok(generation) = trust_store.trust_store_read_active(
-      trust_store.trust_store_paths(root),
-    ) {
-      generation
-    } else {
-      "none"
-    }
-    if active == "none" {
-      assert ! fp"{root}/var/lib/laputa/trust/generations/2".exists()?
-    } else {
-      assert active == "1" or active == "2"
-      if active == "1" {
-        assert active_bundle(root)? == fixture("release-a-stale/ca-certificates.crt").read_bytes()?
-      } else {
-        assert active_bundle(root)? == fixture("release-b/ca-certificates.crt").read_bytes()?
-      }
-    }
-
-    let resumed = trust_update.trust_update_from_dir(root, source)?
-    assert resumed.generation == "2"
-    assert trust_store.trust_store_read_journal(trust_store.trust_store_paths(root))?.present == false
+    assert_killed_update_recovers(ctx, f"trust-update-kill-{delay_ms}", delay_ms)
+  }
+  for iteration in range(12) {
+    assert_killed_update_recovers(ctx, f"trust-update-kill-point-5-{iteration}", 4 + iteration % 3)
   }
 }
 
@@ -208,10 +215,12 @@ test trust_update_killed_while_writing_the_seed_generation_recovers [fs, process
   let xsh = runner()?
   let modules = module_root()?
   let update = [f"{xsh}", "trust.xsh", "--", "update", "--from", f"{source}", "--root", f"{root}"]
-  # Without a cache directory, XSH does not write its program cache, which the limit below could cut instead.
-  let overlay = {XSH_MODULE_PATH: modules, XSH_HOST: xsh, XDG_CACHE_HOME: "/dev/null"}
-  # One 512-byte block less than the seed bundle needs, so the run dies inside its write.
-  let blocks = (trust_store.seed_bundle_path(root).metadata()?.size - 1) / 512
+  # Turn off XSH's prepared program cache, which the file-size limit below could cut instead.
+  let overlay = {XSH_MODULE_PATH: modules, XSH_HOST: xsh, XSH_PREPARED_CACHE: "off"}
+  # The file-size limit is one block less than the seed bundle needs, so the run dies inside its write.
+  # POSIX sh counts 512-byte blocks, but macOS /bin/sh counts 1024-byte blocks.
+  let block_bytes = if system.uname()?.sysname == "Darwin" { 1024 } else { 512 }
+  let blocks = (trust_store.seed_bundle_path(root).metadata()?.size - 1) / block_bytes
   let err = test.temp_path(ctx, name: "trust-update-seed-cut.err")
   let cut = process.run(
     process.command_argv("sh", ["sh", "-c", f"ulimit -f {blocks}; exec \"$@\"", "sh", @update], modules, overlay,
@@ -219,8 +228,9 @@ test trust_update_killed_while_writing_the_seed_generation_recovers [fs, process
   )?
   assert ! cut.ok
   let paths = trust_store.trust_store_paths(root)
+  assert ! trust_store.trust_store_generation_dir(paths, "1").exists()?
   let torn = [entry.size for entry in fs.walk(paths.store, hidden: true)? if entry.name == trust_store.TRUST_BUNDLE_NAME]
-  assert torn == [blocks * 512], err.read_text()?
+  assert torn == [blocks * block_bytes], err.read_text()?
 
   assert trust_update.trust_update_from_dir(root, source)?.generation == "2"
   let left = [entry.name for entry in fs.children(paths.staging)?]
