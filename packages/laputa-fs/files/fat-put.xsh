@@ -60,28 +60,35 @@ proc write_cluster(image: Path, data_offset: Int, cluster: Int, data: Bytes, clu
   let _ = written
 }
 
-pure fallback_fat_name(path_value: Str) -> Result[Str] {
-  return "BOOTAA64EFI" when path_value == "EFI/BOOT/BOOTAA64.EFI"
+type FatPutFile = {name: Str, data: Bytes, first_cluster: Int, clusters: Int}
 
-  return "BOOTX64 EFI" when path_value == "EFI/BOOT/BOOTX64.EFI"
+pure fat_name(path_value: Str) -> Result[Str] {
+  let parts = path_value.split("/")
+  if parts.len() != 3 or parts[0] != "EFI" or parts[1] != "BOOT" {
+    return Err(FatPutError.Failed(kind: "unsupported-path", message: path_value))
+  }
 
-  Err(FatPutError.Failed(kind: "unsupported-path", message: path_value))
+  let filename = parts[2].upper()
+  guard rx"^[A-Z0-9_-]{1,8}(\.[A-Z0-9_-]{1,3})?$".matches(filename) else {
+    return Err(FatPutError.Failed(kind: "unsupported-name", message: f"{parts[2]} is not an 8.3 name of letters, digits, _ and -"))
+  }
+
+  let components = filename.split(".")
+  let extension = if components.len() == 2 { components[1] } else { "" }
+  Ok(components[0] + " ".repeat(8 - components[0].byte_len())? + extension + " ".repeat(3 - extension.byte_len())?)
 }
 
 type FatPutOptions = {operands: List[Str]}
 
 proc main(...argv: List[Str]) [fs, error] {
   let opts: FatPutOptions = cli.applet(argv, {operands: {form: "...ARG"}})?
-  if opts.operands.len() != 3 {
+  if opts.operands.len() < 3 or opts.operands.len() % 2 != 1 {
     return Err(
-      FatPutError.Failed(kind: "usage", message: "usage: fat-put IMAGE SOURCE EFI/BOOT/{BOOTAA64.EFI,BOOTX64.EFI}"),
+      FatPutError.Failed(kind: "usage", message: "usage: fat-put IMAGE SOURCE EFI/BOOT/NAME [SOURCE EFI/BOOT/NAME ...]"),
     )
   }
 
-  let fat_name = fallback_fat_name(opts.operands[2])?
   let image = fp"{opts.operands[0]}"
-  let source = fp"{opts.operands[1]}"
-  let data = source.read_bytes()?
   let boot = bytes.read_at(image, 0, 512)?
   let bytes_per_sector = bytes.unpack_le(boot, 2, offset: 11)?
   let sectors_per_cluster = bytes.unpack_le(boot, 1, offset: 13)?
@@ -98,24 +105,62 @@ proc main(...argv: List[Str]) [fs, error] {
 
   let cluster_size = sectors_per_cluster * 512
   let fat_offset = reserved * 512
+
+  if bytes.unpack_le(bytes.read_at(image, fat_offset + 4, 2)?, 2)? != 0 {
+    return Err(FatPutError.Failed(kind: "image-in-use", message: f"{image} already holds files; make the filesystem again"))
+  }
   let root_offset = (reserved + fats * fat_sectors) * 512
   let root_size = root_entries * 32
   let data_offset = root_offset + root_size
-  let file_clusters = ceil_div(data.len(), cluster_size)
   let efi_cluster = 2
   let boot_cluster = 3
-  let first_file_cluster = 4
+  var next_cluster = 4
+  var files: List[FatPutFile] = []
+
+  for pair in range((opts.operands.len() - 1) / 2) {
+    let source = fp"{opts.operands[1 + pair * 2]}"
+    let destination = opts.operands[2 + pair * 2]
+    let name = fat_name(destination)?
+    if name in [file.name for file in files] {
+      return Err(FatPutError.Failed(kind: "duplicate-name", message: destination))
+    }
+    let data = source.read_bytes()?
+    let clusters = ceil_div(data.len(), cluster_size)
+    files += [FatPutFile(name:, data:, first_cluster: if clusters == 0 { 0 } else { next_cluster }, clusters:)]
+    next_cluster += clusters
+  }
+
+  if (files.len() + 2) * 32 > cluster_size {
+    return Err(FatPutError.Failed(kind: "too-many-files", message: f"EFI/BOOT holds at most {cluster_size / 32 - 2} files"))
+  }
+
+  let short_sectors = bytes.unpack_le(boot, 2, offset: 19)?
+  let total_sectors = if short_sectors == 0 { bytes.unpack_le(boot, 4, offset: 32)? } else { short_sectors }
+  let data_end = 2 + (total_sectors * 512 - data_offset) / cluster_size
+  let fat_end = fat_sectors * 256
+  let end_cluster = if data_end < fat_end { data_end } else { fat_end }
+  if next_cluster > end_cluster {
+    return Err(
+      FatPutError.Failed(
+        kind: "image-full",
+        message: f"the files need {next_cluster - 4} clusters and the image has {end_cluster - 4}",
+      ),
+    )
+  }
+
   set_fat(image, fat_offset, fat_sectors, efi_cluster, 65535)
   set_fat(image, fat_offset, fat_sectors, boot_cluster, 65535)
-  var index = 0
 
-  while index < file_clusters {
-    let cluster = first_file_cluster + index
-    let value = if index + 1 == file_clusters { 65535 } else { cluster + 1 }
-    set_fat(image, fat_offset, fat_sectors, cluster, value)
-    let chunk = data[index * cluster_size..(index + 1) * cluster_size]
-    write_cluster(image, data_offset, cluster, chunk, cluster_size)
-    index += 1
+  for file in files {
+    var index = 0
+    while index < file.clusters {
+      let cluster = file.first_cluster + index
+      let value = if index + 1 == file.clusters { 65535 } else { cluster + 1 }
+      set_fat(image, fat_offset, fat_sectors, cluster, value)
+      let chunk = file.data[index * cluster_size..(index + 1) * cluster_size]
+      write_cluster(image, data_offset, cluster, chunk, cluster_size)
+      index += 1
+    }
   }
 
   let root = bytes.concat([dir_entry("EFI        ", 16, efi_cluster, 0)?, bytes.zero(root_size - 32)?])
@@ -130,11 +175,12 @@ proc main(...argv: List[Str]) [fs, error] {
     cluster_size,
   )
 
+  let entries = [dir_entry(file.name, 32, file.first_cluster, file.data.len())? for file in files]
   write_cluster(
     image,
     data_offset,
     boot_cluster,
-    dir_block(boot_cluster, efi_cluster, [dir_entry(fat_name, 32, first_file_cluster, data.len())?], cluster_size)?,
+    dir_block(boot_cluster, efi_cluster, entries, cluster_size)?,
     cluster_size,
   )
 }

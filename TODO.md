@@ -464,15 +464,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-133 · P4 · fat-put writes only a single file into a FAT image
-
-- **Area:** Filesystem tools
-- **Where:** packages/laputa-fs/files/fat-put.xsh
-- **Problem:** fat-put creates the EFI/BOOT directory chain and one file. A second loader, a config file or the kernel-update path in the ESP need more files, which today means rebuilding the image.
-- **Recommendation:** Let fat-put add several files in one run, with the 32-byte entry and '..' cluster tests extended to a directory holding two files.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-168 · P4 · XSH can mount and unmount by path only
 
 - **Area:** Workstation · USB drives
@@ -481,4 +472,3 @@ and its remaining limits.
 - **Recommendation:** When something needs such a mount point, give XSH a mount that takes a directory descriptor, with `fsopen`, `fsmount` and `move_mount`, and use it here too. Nothing needs it today.
 - **Fix with:** none
 - **Effort:** S
-
