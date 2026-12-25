@@ -158,6 +158,21 @@ These Linux x86_64 proofs do not qualify scanner SIGKILL, disk power loss,
 Asterinas, or architecture parity. The drivers run on the mounted XSH tools;
 installed packages gain no dependency.
 
+## Prove services in a disposable VM
+
+`service_vm_host.xsh` boots the checkout's `xinit.xsh` as PID 1 from an initramfs, under HVF on macOS
+arm64 or KVM on Linux, and runs one proof of `service_guest.xsh` there. It needs a static Linux
+`xsh` and a kernel with an initramfs for the host's architecture, such as Alpine's `linux-virt`. The guest has no
+disk and no network, and takes a few seconds:
+
+```bash
+xsh xinit/tests/fixtures/service_vm_host.xsh -- --xsh "$linux_xsh" --kernel "$kernel" --proof run-as
+```
+
+`run-as` starts services as an account, with a named group and with supplementary groups. It checks their
+IDs in `/proc`, their descendants, environment and directory, a restart after a crash, their logs and stop. It also checks
+that an unknown name starts nothing and that the scanner's identity never changes. Require `XINIT_GUEST_OK`.
+
 ## Qualify nonroot control wakeups
 
 Run the root scanner and an `xinit-admin` member in a disposable Linux container
