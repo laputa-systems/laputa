@@ -2846,3 +2846,17 @@ test test_xinit_accepts_the_run_directory_it_creates_under_a_group_writable_umas
   let mode = run_dir.metadata()?.mode
   assert mode.bit_and(0o022) == 0, f"run directory mode {mode}"
 }
+
+test test_dhcp_vm_guests_load_under_plain_xsh [fs, process, error] { |ctx|
+  let fixtures = [entry.path for entry in fs.children(p"xinit/tests/fixtures")? if rx"^dhcp_.*_guest\.xsh$".matches(entry.name)]
+  assert fixtures.len() == 3
+
+  for fixture in fixtures {
+    let source = fixture.read_text()?
+    let parts = source.split("\nproc main() {\n")
+    assert parts.len() == 2 and parts[1].ends_with("\nmain()?\n"), f"{fixture} has another entry point"
+    let without_entry = f"{parts[0]}\nproc never_called() {{\n{parts[1].byte_slice(0, parts[1].byte_len() - 9)}\n"
+    let loaded = test.run_xsh(ctx, without_entry, [], [], {}, name: fixture.name())?
+    assert loaded.success, f"{fixture}: {loaded.stderr}"
+  }
+}
