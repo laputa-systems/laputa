@@ -401,12 +401,30 @@ proc parse_inittab(path_value: Path) -> Result[List[InittabEntry]] {
   entries
 }
 
+# PID 1 has nobody to return an error to, and a console that refuses the message must not end it either.
+proc report_init_failure(step: Str, problem: Error) {
+  let _ = try { eprint --flush f"xinit-failure: step={step} {problem.message}" }
+}
+
 proc run_phase(entries: List[InittabEntry], action: Str) {
   for entry in entries {
     if entry.action == action {
       let status = process.run(command_from_argv(entry.argv))?
 
       return Err(XinitError.Failed(kind: "init-entry-failed", message: entry.command)) unless status.ok
+    }
+  }
+}
+
+proc run_shutdown_entries(entries: List[InittabEntry]) {
+  for entry in entries {
+    if entry.action == "shutdown" {
+      match process.run(command_from_argv(entry.argv)) {
+        Ok(status) => {
+          if ! status.ok { report_init_failure("shutdown", XinitError.Failed(kind: "init-entry-failed", message: entry.command)) }
+        }
+        Err(problem) => report_init_failure("shutdown", problem)
+      }
     }
   }
 }
@@ -470,18 +488,25 @@ proc spawn_entries(
       if spawn_due(current.pid, now, current.next_ms) and launch_allowed {
         let command = command_from_argv(entry.argv)
 
-        let child = if entry.id == "" {
-          unix.spawn_process_group(command, new_session: entry.action == "respawn")?
+        let spawned = if entry.id == "" {
+          unix.spawn_process_group(command, new_session: entry.action == "respawn")
         } else {
-          unix.spawn_with_tty(command, tty: entry.id)?
+          unix.spawn_with_tty(command, tty: entry.id)
+        }
+        let pid = match spawned {
+          Ok(child) => child.pid
+          Err(problem) => {
+            report_init_failure(f"spawn {entry.key}", problem)
+            -1
+          }
         }
 
         out = runtime_set(
           out,
           {
             key: entry.key,
-            pid: child.pid,
-            launches: current.launches + 1,
+            pid,
+            launches: if pid > 0 { current.launches + 1 } else { current.launches },
             next_ms: now + policy.delay_ms,
             action: entry.action,
           },
@@ -553,12 +578,12 @@ proc shutdown_runtime(entries: List[InittabEntry], runtime: List[RuntimeEntry], 
 
   if ! groups.is_empty() {
     let timeout = if fast { 0ms } else { 2s }
-    let _ = unix.shutdown_process_groups(groups, timeout)?
+    if let Err(problem) = unix.shutdown_process_groups(groups, timeout) { report_init_failure("stop", problem) }
   }
 
   for current in runtime {
     if current.pid > 0 and current.action == "respawn" {
-      let _ = sweep_session(current.pid)?
+      if let Err(problem) = sweep_session(current.pid) { report_init_failure("sweep", problem) }
     }
   }
 }
@@ -610,6 +635,55 @@ pure signal_event(signal: Str) -> Str {
   }
 }
 
+# One wait for a child exit or a lifecycle signal, and what it changes.
+proc next_init_state(entries: List[InittabEntry], runtime: List[RuntimeEntry], policy: InittabPolicy) -> Result[DeadMark] {
+  var out = runtime
+  var event = ""
+  let pid_event = unix.wait_pid1_event()?
+
+  if pid_event.kind == "signal" {
+    event = signal_event(pid_event.signal)
+  } else if pid_event.kind == "children" {
+    var pending = pid_event.children
+    var index = 0
+    while index < pending.len() {
+      let child = pending[index]
+      index += 1
+      if respawn_pid(out, child.pid) {
+        match sweep_session(child.pid) {
+          Ok(reaped) => pending += reaped
+          Err(problem) => report_init_failure("sweep", problem)
+        }
+        match unix.wait_pid1_event(timeout: 0ms) {
+          Ok(drained) => {
+            if drained.kind == "children" {
+              pending += drained.children
+            } else if drained.kind == "signal" and signal_event(drained.signal) != "" {
+              event = signal_event(drained.signal)
+            }
+          }
+          Err(problem) => report_init_failure("reap", problem)
+        }
+      }
+      let marked = mark_dead(entries, out, child.pid)
+      out = marked.runtime
+
+      if marked.event != "" {
+        event = marked.event
+      }
+    }
+  }
+
+  if event == "" {
+    match spawn_entries(entries, out, policy) {
+      Ok(started) => out = started
+      Err(problem) => report_init_failure("spawn", problem)
+    }
+  }
+
+  {runtime: out, event}
+}
+
 proc run_pid1(inittab: Path, policy: InittabPolicy) {
   let allow = test_mode()?
   unix.pid1_setup(["HUP", "TERM", "USR1", "USR2", "INT"], subreaper: true, allow_non_pid1: allow)
@@ -624,59 +698,45 @@ proc run_pid1(inittab: Path, policy: InittabPolicy) {
 
   return when should_exit_idle(entries, runtime, exit_when_idle, policy.launch_limit)
 
-  while event == "" {
-    let pid_event = unix.wait_pid1_event()?
+  while true {
+    event = ""
 
-    if pid_event.kind == "signal" {
-      event = signal_event(pid_event.signal)
-    } else if pid_event.kind == "children" {
-      var pending = pid_event.children
-      var index = 0
-      while index < pending.len() {
-        let child = pending[index]
-        index += 1
-        if respawn_pid(runtime, child.pid) {
-          pending += sweep_session(child.pid)?
-          let drained = unix.wait_pid1_event(timeout: 0ms)?
-          if drained.kind == "children" {
-            pending += drained.children
-          } else if drained.kind == "signal" and signal_event(drained.signal) != "" {
-            event = signal_event(drained.signal)
-          }
+    while event == "" {
+      match next_init_state(entries, runtime, policy) {
+        Ok(next) => {
+          runtime = next.runtime
+          event = next.event
         }
-        let marked = mark_dead(entries, runtime, child.pid)
-        runtime = marked.runtime
-
-        if marked.event != "" {
-          event = marked.event
+        Err(problem) => {
+          report_init_failure("supervise", problem)
+          time.sleep(100ms)
         }
       }
+
+      return when event == "" and should_exit_idle(entries, runtime, exit_when_idle, policy.launch_limit)
     }
 
-    if event == "" {
-      runtime = spawn_entries(entries, runtime, policy)?
+    if let Err(problem) = shutdown_runtime(entries, runtime, fast) { report_init_failure("stop", problem) }
 
-      return when should_exit_idle(entries, runtime, exit_when_idle, policy.launch_limit)
-    }
-  }
+    break when event != "restart"
 
-  shutdown_runtime(entries, runtime, fast)
-
-  if event == "restart" {
     for entry in entries {
       if entry.action == "restart" {
-        unix.exec(command_from_argv(entry.argv))
+        match unix.exec(command_from_argv(entry.argv)) {
+          Ok(_) => return
+          Err(problem) => report_init_failure("restart", problem)
+        }
       }
     }
 
-    return
+    runtime = []
   }
 
   if ! test_flag("XINIT_TEST_SKIP_FINAL_CLEANUP") {
-    if let Err(problem) = stop_every_process() { eprint $problem.message }
+    if let Err(problem) = stop_every_process() { report_init_failure("stop", problem) }
   }
 
-  run_phase(entries, "shutdown")
+  run_shutdown_entries(entries)
   finalize(event)
 }
 

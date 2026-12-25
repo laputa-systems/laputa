@@ -2951,3 +2951,77 @@ assert unit.state == "running" and unit.ready and unit.restarts == 2
   }, name: "retried-oneshot.xsh")?
   assert result.success, result.stderr
 }
+
+test test_pid1_survives_a_failed_spawn_and_finishes_a_failed_shutdown [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "pid1-failures")?
+  let inittab = fp"{root}/inittab"
+  let action = fp"{root}/action"
+  inittab.write("""::sysinit:/bin/echo boot
+::respawn:/nonexistent/daemon
+::poweroff:sleep 1
+::shutdown:/nonexistent/hook
+::shutdown:false
+::shutdown:/bin/echo down
+""")
+  test.linux_fake(ctx, {})
+  let result = run_xinit(ctx, [inittab.display(), "--respawn-delay-ms", "300"], {
+    XINIT_TEST_ALLOW_NON_PID1: "1",
+    XINIT_TEST_SKIP_FINAL_CLEANUP: "1",
+    XINIT_TEST_ACTION_LOG: action.display(),
+  })?
+  assert result.success, result.stderr
+  assert result.stdout == "boot\ndown\n", result.stdout
+  assert action.read_text()?.trim() == "poweroff"
+  assert result.stderr.split("xinit-failure: step=spawn 2:").len() > 2, result.stderr
+  assert result.stderr.split("xinit-failure: step=shutdown").len() == 3, result.stderr
+}
+
+test test_pid1_starts_its_entries_again_when_no_restart_entry_can_run [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "restart-failure")?
+  let inittab = fp"{root}/inittab"
+  let action = fp"{root}/action"
+  let script = fp"{root}/signal"
+  let seen = fp"{root}/seen"
+  script.write(f"#!/bin/sh\nif [ -e '{seen}' ]; then kill -USR2 \$PPID; else : > '{seen}'; kill -HUP \$PPID; fi\nsleep 5\n")
+  script.chmod(0o755)
+  inittab.write(f"::once:{script}\n::restart:/nonexistent/xinit\n::shutdown:/bin/echo down\n")
+  test.linux_fake(ctx, {})
+  let result = run_xinit(ctx, [inittab.display()], {
+    XINIT_TEST_ALLOW_NON_PID1: "1",
+    XINIT_TEST_FAST_SHUTDOWN: "1",
+    XINIT_TEST_SKIP_FINAL_CLEANUP: "1",
+    XINIT_TEST_ACTION_LOG: action.display(),
+  })?
+  assert result.success, result.stderr
+  assert "xinit-failure: step=restart" in result.stderr, result.stderr
+  assert result.stdout == "down\n", result.stdout
+  assert action.read_text()?.trim() == "poweroff"
+}
+
+test test_a_failing_shutdown_hook_does_not_stop_the_unmount_and_the_later_hooks [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "shutdown-hooks")?
+  let hooks = fp"{root}/hooks"
+  let trail = fp"{root}/trail"
+  let linux_log = fp"{root}/linux.jsonl"
+  hooks.mkdir()
+  for hook in [
+    {name: "1.pre.shutdown", status: 7},
+    {name: "2.pre.shutdown", status: 0},
+    {name: "3.post.shutdown", status: 8},
+    {name: "4.post.shutdown", status: 0},
+  ] {
+    let path_value = fp"{hooks}/{hook.name}"
+    path_value.write(f"#!/bin/sh\necho {hook.name} >> '{trail}'\nexit {hook.status}\n")
+    path_value.chmod(0o755)
+  }
+  let shipped = p"packages/baselayout/files/rootfs/usr/lib/init/rc.shutdown".read_text()?
+  let source = shipped.replace("/usr/lib/init/rc.d", with: hooks.display()).replace("/etc/rc.d", with: fp"{root}/none".display()).replace("/proc/self/mountinfo", with: fp"{root}/no-mounts".display())
+  test.linux_fake(ctx, {log: linux_log})
+  let result = test.run_xsh(ctx, source, name: "rc.shutdown.xsh")?
+  assert ! result.success
+  assert "1.pre.shutdown failed" in result.stderr, result.stderr
+  assert "3.post.shutdown failed" not in result.stderr, result.stderr
+  assert trail.read_text()? == "1.pre.shutdown\n2.pre.shutdown\n3.post.shutdown\n4.post.shutdown\n"
+  let calls = linux_log.read_text()?
+  assert "\"op\":\"swapoff_all\"" in calls and "remount" in calls, calls
+}

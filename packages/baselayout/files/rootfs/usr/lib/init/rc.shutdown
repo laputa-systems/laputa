@@ -1,19 +1,21 @@
 #!/bin/xsh
-for hook in g"/usr/lib/init/rc.d/*.pre.shutdown" {
-  if hook.is_file() {
-    run $hook
-  }
-}
-
-for hook in g"/etc/rc.d/*.pre.shutdown" {
-  if hook.is_file() {
-    run $hook
-  }
-}
+var failures: List[Str] = []
 
 proc report(message: Str) {
   let _ = p"/dev/console".write(f"LAPUTA_SHUTDOWN_NOTICE {message}\n")
 }
+
+proc run_hook(hook: Path) {
+  return unless hook.is_file() ?? false
+  if let Err(problem) = try { run $hook } {
+    let failure = f"hook {hook} failed: {problem.message}"
+    report(failure)
+    failures += [failure]
+  }
+}
+
+for hook in g"/usr/lib/init/rc.d/*.pre.shutdown" { run_hook(hook) }
+for hook in g"/etc/rc.d/*.pre.shutdown" { run_hook(hook) }
 
 pure mount_point(field: Str) -> Path {
   let text = field.replace("\\040", with: " ").replace("\\011", with: "\t").replace("\\012", with: "\n")
@@ -47,14 +49,10 @@ if let Err(problem) = release_mounts() { report(f"the mounts are not known: {pro
 if let Err(problem) = linux.mount(b"", p"/", options: ["remount", "ro"]) { report(f"/ is still writable: {problem.message}") }
 fs.sync()
 
-for hook in g"/usr/lib/init/rc.d/*.post.shutdown" {
-  if hook.is_file() {
-    run $hook
-  }
-}
+for hook in g"/usr/lib/init/rc.d/*.post.shutdown" { run_hook(hook) }
+for hook in g"/etc/rc.d/*.post.shutdown" { run_hook(hook) }
 
-for hook in g"/etc/rc.d/*.post.shutdown" {
-  if hook.is_file() {
-    run $hook
-  }
+if ! failures.is_empty() {
+  eprint (failures[0])
+  exit 1
 }

@@ -57,6 +57,15 @@ The serial console is `ttyAMA0` on aarch64 `virt` (PL011) and `ttyS0` on
 x86_64. Example hooks: [boot](minimal-rc.boot.xsh),
 [shutdown](../../packages/baselayout/files/rootfs/usr/lib/init/rc.shutdown).
 
+A failing `sysinit` or `wait` entry ends PID 1, so the kernel panics instead of
+starting sessions on a system that did not finish booting. After those phases PID 1
+logs a failure as `xinit-failure: step=STEP MESSAGE` and goes on: an entry that
+cannot be started is tried again after the respawn delay, and a failing `shutdown`
+entry does not stop the later entries or the final halt, poweroff or reboot. If no
+`restart` entry can be executed, PID 1 starts its entries again. `rc.shutdown` runs every
+hook, unmount and sync whatever an earlier hook returned, then exits with status 1 if
+a hook failed.
+
 ## Services
 
 `xinit start demo` and `xinit supervise demo` load
