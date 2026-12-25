@@ -326,6 +326,32 @@ test test_scrub_reports_an_unwritable_receipt_as_such [fs, process, time, io, en
   assert f"cannot write the scrub receipt {fixture.receipt}: " in scrub_failure(fixture.config)?
 }
 
+test test_scrub_whose_receipt_directory_cannot_be_synced_stops_before_reading [fs, process, time, io, env, error] { |ctx|
+  guard unix.id()?.euid != 0 else {
+    test.skip("root opens the directory despite the mode this test relies on")
+    return
+  }
+  let fixture = scrub_fixture(test.temp_dir(ctx, name: "scrub-unsynced-receipt")?)?
+  let marker = fp"{fixture.rustic.parent()}/used"
+  fixture.rustic.write(f"#!/bin/sh\n: > {marker}\nexit 1\n", mode: 0o700)
+  let receipts = fp"{fixture.config.parent()}/receipts"
+  receipts.mkdir()
+  fixture.config.write(json.encode(raw_config({
+    repository: fixture.receipt.parent().display(),
+    password_file: fixture.password.display(),
+    rustic: fixture.rustic.display(),
+    receipt: f"{receipts}/backup.json",
+  })?)?)
+  receipts.chmod(0o300)
+  defer receipts.chmod(0o700)
+
+  let written = fp"{receipts}/laputa-backup-scrub.json"
+  assert f"cannot write the scrub receipt {written}: " in scrub_failure(fixture.config)?
+  let receipt = backup.backup_scrub_from_json(json.read(written)?)?
+  assert receipt.failure == "the scrub did not finish"
+  assert ! marker.exists()?
+}
+
 test test_scrub_leaves_a_missing_repository_path_absent [fs, process, time, io, env, error] { |ctx|
   let fixture = scrub_fixture(test.temp_dir(ctx, name: "scrub-unmounted")?)?
   fixture.receipt.parent().remove()
