@@ -117,7 +117,7 @@ and `.out/mirror` dated from November 14.
 
 - active: LAP-51 desktop, Tracks C, D and F; Venus needs dma-buf and recovery qualification.
 - Last integrated revision: `2c1a87600d9ce4a924f30156e4f39e72afa47bb5` (post-stabilization benchmark repair); the exact XSH `ae9c0c31f4c6bb02a31f8cc1cf58c8aaac578176` seed and warm-rebuild baseline are recorded in [Testing](TESTING.md#post-stabilization-seed-baseline-2026-12-04). The stabilization commits ran their owning gates, not a whole-integration suite. The earlier `300a59cd` zlib qualification likewise does not establish whole-integration green status.
-- Parked: Ghostty's libxkbcommon and OpenGL qualification until Ghostty returns to scope; zlib-rs promotion until LAP-92 and missing ABI are resolved.
+- Parked: Ghostty's libxkbcommon and OpenGL qualification until Ghostty returns to scope; zlib-rs promotion until its missing ABI is resolved.
 - Track F's Venus guest [presents dma-bufs](QEMU.md#venus-profile-experimental) since 2026-12-23, without `MESA_VK_WSI_DEBUG=sw`. Next slice: compare its frame times with the shared-memory path on a `/dev/dri`-capable host.
 - Near-term desktop work includes the [Play direct PCM spike](../TODO.md#lap-119--p3--qualify-direct-pcm-for-play), starting on Linux.
 - aarch64 guest and macOS runs are deferred pending the appropriate environment and scope.
@@ -142,7 +142,7 @@ is bounded in [the font contract](FONT-STACK.md).
 | W3 | Laputa Workstation | `packages/` browser recipe; its profile and guest proof | none | A guest proof this lane adds |
 | LAP-51 F | Owned desktop | Tinyland upstream; `packages/mesa-venus/`, `system/`, `guest/` | Venus pilot; upstream Tinyland change first | `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus`, plus recovery and measured comparison; the new dma-buf gate command is not yet defined. |
 | LAP-111 | Owned desktop | mdevd-rs upstream, then `packages/mdevd-rs/` | Coldplug regression and real-kernel proof upstream | `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus` with the repaired mdevd-rs pin. |
-| LAP-92 / LAP-51 C | Owned desktop | zlib-rs fork; `qualification/zlib-rs/`, `packages/zlib-rs/` | Fix four candidate defects and missing ABI before promotion | `xsh qualification/zlib-rs/run.xsh -- x86_64` and aarch64 when available. |
+| LAP-51 C | Owned desktop | zlib-rs fork; `qualification/zlib-rs/`, `packages/zlib-rs/` | Resolve the missing ABI before promotion | `xsh qualification/zlib-rs/run.xsh -- ARCH` on x86_64 and aarch64; the current fork commit has passed on aarch64. |
 | LAP-51 D | Owned desktop | Play upstream; shared provider recipes | Qualified shared font baseline | Differential and final-pixel gates in [native census](NATIVE-CENSUS.md#replacement-gates); exact command not yet defined. |
 | R6, R1–R5, R7, R10 | Maintained VM | `system/`, `installer/`, `xinit/`, `pm/`, `tests/` | See track dependencies below | `xsh tests/integration/g2_lifecycle.xsh --xsh PATH/TO/xsh --bundle target/laputa/qemu-maintained/current`; see [QEMU](QEMU.md) for prerequisites and coverage. |
 
@@ -178,8 +178,8 @@ WSI copies each frame on the CPU. Mesa needs a Vulkan 1.3 renderer instance to
 avoid the virglrenderer 1.3.0 `vkQueueSubmit2` crash; retain this workaround
 until another host driver establishes the contract. See [QEMU](QEMU.md).
 
-The zlib 1.4 oracle reveals thirteen differences, including four candidate
-defects in LAP-92; zlib-rs also lacks `gzprintf` and `gzvprintf`. See the
+The zlib 1.4 oracle reveals nine differences, none of them a crash;
+zlib-rs also lacks `gzprintf` and `gzvprintf`. See the
 [census](NATIVE-CENSUS.md#zlib-gate-evidence-zlib-rs) and [backlog](../TODO.md).
 
 ### Acceptance

@@ -13,15 +13,6 @@ owns shared substrate changes; peer IDs below identify coordination, not authori
 to modify another checkout. Owning topic documents record qualified behavior
 and its remaining limits.
 
-### LAP-92 · P2 · zlib-rs crashes or corrupts output on four paths zlib 1.4 handles safely
-
-- **Area:** Security
-- **Where:** `packages/zlib-rs/PKGBUILD.xsh`; `qualification/zlib-rs/differential.c` (known-divergence table); `docs/NATIVE-CENSUS.md` (zlib-rs differential); LAP-51 Track C
-- **Problem:** Against the zlib 1.4 oracle, zlib-rs segfaults when `gzwrite` writes a large buffer into a full nonblocking pipe (the CVE-2026-85091 path), aborts on repeated `deflatePrime` with memLevel 1, returns stale window bytes from `inflateBack` on corrupt streams (23 of 600 random and 216 of 600 mutated inputs), and, after a stalled `gzwrite`, stops writing or leaves more bytes in the file than it accepted (80,000 bytes after accepting 60,000 with flushes). The differential records each as a known divergence, so it passes. No shipped profile links zlib-rs today, so this blocks Track C's replacement of C zlib rather than exposing a running system. Found 2026-11-23 by the zlib-rs qualification on x86_64.
-- **Recommendation:** Fix each in a `laputa-systems` zlib-rs fork with an upstream draft, add the reproducing input to the differential as a required match, and remove its known-divergence entry. Track C must not ship zlib-rs while any of the four remain.
-- **Fix with:** security
-- **Effort:** M
-
 ### LAP-94 · P2 · Seed host-tools still installs build-base instead of the owned clang
 
 - **Area:** Build images / OT7
@@ -82,7 +73,7 @@ and its remaining limits.
 - **Area:** xinit · Logging
 - **Where:** `xinit/xinit.xsh` (log rotation, spawn and show_logs), `xinit/docs/INIT.md#logs`, `tests/integration/log_pressure.xsh`.
 - **Problem:** Combined stdout/stderr goes directly to a file; copy-truncate can lose writes, unlink can strand output, and logs reads only the current file in full. No capture timestamp, stream attribution, or follow mode exists.
-- **Recommendation:** Keep a bounded plain-file per-service log owned by xinit, without a new daemon, database or mandatory syslog. Establish a single writer/rotation boundary that permits rename-and-reopen without losing accepted records; reuse narrow XSH stream/event operations if necessary. Preserve arbitrary output bytes, define timestamp and stream metadata for records, handle partial lines and log pressure explicitly, and bound memory/backpressure so other services remain responsive. Add logs -f, -n N and --since DURATION covering retained rotations; define access permissions and compatibility/migration.
+- **Recommendation:** Keep a bounded plain-file per-service log owned by xinit, without a new daemon, database or mandatory syslog. Establish a single writer/rotation boundary that permits rename-and-reopen without losing accepted records; reuse narrow XSH stream/event operations if necessary. Preserve arbitrary output bytes, define timestamp and stream metadata for records, handle partial lines and log pressure explicitly, and bound memory/backpressure so other services remain responsive. Add logs -f, -n N and --since DURATION covering retained rotations; define access permissions and compatibility/migration. Decide first who reads the pipes, because the file cannot keep a single writer while services hold it open themselves. (1) The scanner reads them: no extra process, but `unix.wait_pid1_event` waits on one descriptor, `spawn_process_group_log` opens the file and offers no separate stdout and stderr pipes, a slow disk stalls supervision, and a scanner restart closes every pipe. (2) One logger process per service: isolation and simple rotation, at the cost of one resident `xsh` per logged service. (3) One log process for all services: one resident process, but it needs the pipes handed over and kept open across its own restart. Timestamps and stream names also change the bytes in `current`, which `logs` and the guest proofs read raw today, so the format needs a migration rule.
 - **Acceptance:** Sequence-numbered concurrent stdout/stderr writers survive multiple rotations without missing or duplicated accepted records in the normal writable-filesystem case; follow crosses rotation, tail/since agree with retained records, and deletion/reopen, disk-full recovery, partial records and shutdown are covered. Existing log-pressure and lifecycle proofs remain green. Document any unavoidable loss and durability boundaries rather than promising lossless power-failure behavior.
 - **Fix with:** architect, os-boundaries
 - **Effort:** L

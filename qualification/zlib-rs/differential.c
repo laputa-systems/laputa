@@ -64,8 +64,8 @@ static const char *g_tmp = ".";
 
 enum {
   KD_UNCOMPRESS_ZERO, KD_GZ_SHORT_HEADER, KD_GZ_TOLERANT, KD_GZ_DELIVER_ALL,
-  KD_GETDICT_SMALL_WINDOW, KD_RESET_AUTO_WINDOW, KD_RESET_KEEP, KD_DEFLATE_PRIME, KD_INFLATE_BACK,
-  KD_GZWRITE_LARGE, KD_GZWRITE_ACCOUNT, KD_INFLATE_NULL_DICT, KD_INFLATE_COPY_STATE, KD_COUNT
+  KD_GETDICT_SMALL_WINDOW, KD_RESET_AUTO_WINDOW, KD_RESET_KEEP,
+  KD_INFLATE_NULL_DICT, KD_INFLATE_COPY_STATE, KD_COUNT
 };
 static int kd_count[KD_COUNT];
 static const char *kd_text[KD_COUNT] = {
@@ -76,10 +76,6 @@ static const char *kd_text[KD_COUNT] = {
   "inflateGetDictionary with windowBits below 15: zlib 1.4 returns at most the 2^windowBits window, the candidate returns all history up to 32768 bytes with correct contents. Unchanged since 1.3.2: candidate defect, no memory effect",
   "inflateReset on a windowBits=0 stream: zlib 1.4 restores the automatic window so a second stream with a larger window inflates, the candidate keeps the first stream's window and returns Z_DATA_ERROR (invalid window size). Intended 1.4 change that the candidate lags",
   "deflateResetKeep in the middle of a stream, then a new raw stream: zlib 1.4 output decodes standalone, the candidate output fails Z_DATA_ERROR. Intended 1.4 change (read outside window after deflateResetKeep; 1.3.2 also fails here) that the candidate lags",
-  "repeated deflatePrime with memLevel 1: zlib 1.4 returns Z_BUF_ERROR once the pending buffer is full, the candidate panics and aborts the process (SIGABRT). Intended 1.4 change (write past pending buffer; 1.3.2 overflows the heap); the candidate aborts instead of returning an error: candidate defect",
-  "inflateBack on corrupt streams: zlib 1.4 returns Z_DATA_ERROR for distances before the start of output and never reads the caller's window, the candidate copies stale window bytes and accepts the stream, so its output depends on the window contents. Intended 1.4 change (uninitialized memory copy by inflateBack) that the candidate lags: candidate defect",
-  "gzwrite of a large buffer to a full nonblocking descriptor: zlib 1.4 returns the bytes consumed and recovers, the candidate dies with SIGSEGV. This is the CVE-2026-85091 path; the candidate lags the 1.4 fix and is not safe here: candidate defect",
-  "gzwrite to a nonblocking descriptor that stalls: zlib 1.4 returns the bytes consumed and the file holds exactly the accepted bytes, the candidate stops accepting after the first stall and its file holds more bytes than it reported accepted. The candidate has no nonblocking write support: candidate defect",
   "inflateSetDictionary with a NULL dictionary and nonzero length: zlib 1.4 returns Z_STREAM_ERROR, the candidate returns Z_OK without reading it. 1.4 hardening (1.3.2 faults here) that the candidate lags",
   "inflateCopy with an invalid source: zlib 1.4 sets dest->state to NULL, the candidate leaves it untouched. 1.4 hardening that the candidate lags",
 };
@@ -2184,18 +2180,18 @@ static void fixed_paths(void) {
   run_case("repeated inflatePrime", case_inflate_prime, NO_KD, "split-prime=Z_OK,Z_OK inflate=Z_STREAM_END match=1", NULL);
   run_case("inflatePrime with whole bytes before the inflate_fast path", case_inflate_prime_fast_path, NO_KD, "[primed-bytes=1 prime=0 inflate=Z_STREAM_END out=8000 match=1] [primed-bytes=2 prime=0 inflate=Z_STREAM_END out=8000 match=1] [primed-bytes=3 prime=0 inflate=Z_STREAM_END out=8000 match=1] [primed-bytes=4 prime=0 inflate=Z_STREAM_END out=8000 match=1] ", NULL);
   run_case("repeated deflatePrime, raw, memLevel 8", case_deflate_prime_raw8, NO_KD, "first-fail=", NULL);
-  run_case("repeated deflatePrime, raw, memLevel 1", case_deflate_prime_raw1, KD_DEFLATE_PRIME, "[wbits=-15 mem=1 first-fail=256/Z_BUF_ERROR pending=512/0 then-deflate=Z_OK] ", " CRASH signal 6");
-  run_case("repeated deflatePrime, raw 9-bit window, memLevel 1", case_deflate_prime_raw9bit1, KD_DEFLATE_PRIME, "[wbits=-9 mem=1 first-fail=256/Z_BUF_ERROR pending=512/0 then-deflate=Z_OK] ", " CRASH signal 6");
+  run_case("repeated deflatePrime, raw, memLevel 1", case_deflate_prime_raw1, NO_KD, "[wbits=-15 mem=1 first-fail=256/Z_BUF_ERROR pending=512/0 then-deflate=Z_OK] ", NULL);
+  run_case("repeated deflatePrime, raw 9-bit window, memLevel 1", case_deflate_prime_raw9bit1, NO_KD, "[wbits=-9 mem=1 first-fail=256/Z_BUF_ERROR pending=512/0 then-deflate=Z_OK] ", NULL);
   run_case("repeated deflatePrime, zlib, memLevel 8", case_deflate_prime_zlib8, NO_KD, "first-fail=", NULL);
   run_case("repeated deflatePrime, gzip, memLevel 8", case_deflate_prime_gzip8, NO_KD, "first-fail=", NULL);
   run_case("repeated deflatePrime, raw, memLevel 9", case_deflate_prime_raw9, NO_KD, "first-fail=", NULL);
-  run_case("inflateBack on random garbage", case_inflate_back_random, KD_INFLATE_BACK, "end=2 data=560 buf=38 other=0 window-dependent=0 hash=9dd19bbf7601b27b", "end=2 data=540 buf=58 other=0 window-dependent=23 hash=4525a1151a545c55");
-  run_case("inflateBack on mutated valid streams", case_inflate_back_mutated, KD_INFLATE_BACK, "end=142 data=449 buf=9 other=0 window-dependent=0 hash=a1463d1e71c39c69", "end=319 data=265 buf=16 other=0 window-dependent=216 hash=79930244ffc1653d");
+  run_case("inflateBack on random garbage", case_inflate_back_random, NO_KD, "end=2 data=560 buf=38 other=0 window-dependent=0 hash=9dd19bbf7601b27b", NULL);
+  run_case("inflateBack on mutated valid streams", case_inflate_back_mutated, NO_KD, "end=142 data=449 buf=9 other=0 window-dependent=0 hash=a1463d1e71c39c69", NULL);
   run_case("inflateBack on a stream that needs a dictionary", case_inflate_back_far_distance, NO_KD, "inflateBack=Z_DATA_ERROR", NULL);
   run_case("gzseek as the first write action and repeated gzseek", case_gzseek_write, NO_KD, "[v=0 seek=5000 w=4,0 close=0 -> n=5004 leading-zeros=5000", NULL);
-  run_case("gzwrite into a full nonblocking pipe, large writes", case_gzwrite_nonblocking_large, KD_GZWRITE_LARGE, "accepted=400000 stalled=1 first-error=-1 close=0 decode=Z_STREAM_END decoded=400000 match=1", " CRASH signal 11");
-  run_case("gzwrite into a full nonblocking pipe, small writes", case_gzwrite_nonblocking_small, KD_GZWRITE_ACCOUNT, "accepted=400000 stalled=1 first-error=-1 close=0 decode=Z_STREAM_END decoded=400000 match=1", "accepted=90000 stalled=1 first-error=-1 close=0 decode=Z_STREAM_END decoded=90112 match=0");
-  run_case("gzwrite into a full nonblocking pipe, with flushes", case_gzwrite_nonblocking_flush, KD_GZWRITE_ACCOUNT, "accepted=400000 stalled=1 first-error=-1 close=0 decode=Z_STREAM_END decoded=400000 match=1", "accepted=60000 stalled=1 first-error=-1 close=0 decode=Z_STREAM_END decoded=80000 match=0");
+  run_case("gzwrite into a full nonblocking pipe, large writes", case_gzwrite_nonblocking_large, NO_KD, "accepted=400000 stalled=1 first-error=-1 close=0 decode=Z_STREAM_END decoded=400000 match=1", NULL);
+  run_case("gzwrite into a full nonblocking pipe, small writes", case_gzwrite_nonblocking_small, NO_KD, "accepted=400000 stalled=1 first-error=-1 close=0 decode=Z_STREAM_END decoded=400000 match=1", NULL);
+  run_case("gzwrite into a full nonblocking pipe, with flushes", case_gzwrite_nonblocking_flush, NO_KD, "accepted=400000 stalled=1 first-error=-1 close=0 decode=Z_STREAM_END decoded=400000 match=1", NULL);
   run_case("gzwrite and gzfwrite length limits", case_gzwrite_invalid_lengths, NO_KD, NULL, NULL);
   run_case("gzread, bad CRC", case_gz_trailer_0, KD_GZ_DELIVER_ALL, "[style=0 n=2000 intact=1 err=-3 close=0] [style=2 n=2000 intact=1 err=-3 close=0] [style=3 n=2000 intact=1 err=-3 close=0] ", "[style=0 n=0 intact=1 err=-3 close=0] [style=2 n=0 intact=1 err=-3 close=0] [style=3 n=0 intact=1 err=-3 close=0] ");
   run_case("gzread, bad length", case_gz_trailer_1, KD_GZ_DELIVER_ALL, "[style=0 n=2000 intact=1 err=-3 close=0] [style=2 n=2000 intact=1 err=-3 close=0] [style=3 n=2000 intact=1 err=-3 close=0] ", "[style=0 n=0 intact=1 err=-3 close=0] [style=2 n=0 intact=1 err=-3 close=0] [style=3 n=0 intact=1 err=-3 close=0] ");
