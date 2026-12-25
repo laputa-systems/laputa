@@ -191,6 +191,47 @@ proc check_broken() -> Result[CheckResult] {
   Ok({code: status.shell_code()?, message: message})
 }
 
+proc await_unit(name: Str, state: Str, previous: Int, timeout_ms: Int) -> Result[Int] {
+  let deadline = boot_ms()? + timeout_ms
+  while boot_ms()? < deadline {
+    if status_path(name).exists()? {
+      let raw = json.read(status_path(name))?
+      let pid = json.get(raw, ["pid"], 0).require(Int)?
+      if json.get(raw, ["state"], "").require(Str)? == state and pid != previous {
+        return pid
+      }
+    }
+    time.sleep(25ms)?
+  }
+  Err(error.failure(f"{name} did not become {state} with a pid other than {previous}"))
+}
+
+proc request(verb: Str, name: Str) -> Result[Unit] {
+  run --timeout=10s /usr/bin/xinit $verb $name > /dev/null
+  let queued = fp"{RUN}/inbox/{name}"
+  let deadline = boot_ms()? + 10000
+  while queued.exists()? and boot_ms()? < deadline { time.sleep(25ms)? }
+  guard ! queued.exists()? else {
+    return Err(error.failure(f"the scanner did not take {verb} {name}"))
+  }
+  Ok()
+}
+
+proc check_containment() -> Result[Unit] {
+  let scanner = scanner_pid()?
+  let healthy = status_pid("r1-base")?
+  let _ = await_unit("r1-unloadable", "failed", -1, 5000)?
+  let first = await_unit("r1-hooks", "running", 0, 5000)?
+  request("reload", "r1-hooks")?
+  process.kill(first, "KILL")?
+  let _ = await_unit("r1-hooks", "failed", first, 5000)?
+  request("start", "r1-hooks")?
+  let second = await_unit("r1-hooks", "running", 0, 5000)?
+  request("stop", "r1-hooks")?
+  let _ = await_unit("r1-hooks", "failed", second, 5000)?
+  say(f"R1_CONTAINMENT {json.encode({scanner_kept: scanner_pid()? == scanner, healthy_kept: status_pid("r1-base")? == healthy, healthy_workers: worker_count("r1-base")?, broken_workers: worker_count("r1-hooks")?})?}")
+}
+
 proc main() [fs, process, env, time, io, error] -> Result[Unit] {
   EVENTS.mkdir(parents: true)?
   await_status("r1-base", 15000)?
@@ -337,6 +378,8 @@ proc main() [fs, process, env, time, io, error] -> Result[Unit] {
   }
   say(f"R1_READINESS {json.encode({state: "running", ready: slow_ready})?}")?
   say(f"R1_READINESS_STATUS {readiness_line}")?
+
+  check_containment()?
 
   say("R1_PROOF_READY")?
   process.kill(1, "TERM")?

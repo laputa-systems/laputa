@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 197
+Next: 199
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -64,7 +64,8 @@ and its remaining limits.
 - **Area:** Workstation · qualification
 - **Where:** `system/container_build.xsh` (`container_prepare_overlay`); `system/guest_boot_probe.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-proof-launch.xsh`
 - **Problem:** The [execution census](docs/EXECUTION-CENSUS.md) shows two programs in every boot that serve only proofs, and the proof programs they start are in the image too. The image that is tested must not need them. The hooks for installed disks have moved to the [state partition of the proof's disk](docs/INSTALLER.md#install-flow).
-- **Recommendation:** Guests booted directly from the image have no state disk, so these two need another way in. An initramfs that mounts the root and puts the hook over `/etc/rc.d` is one; ask the owner before starting it. The probe also writes the boot timing that the Ghostty, browser and maintained guest proofs read.
+- **Recommendation:** Decided (owner, 2026-12-25): take the qualification hooks out of the shipped image. Guests booted directly from the image have no state disk, so these two need another way in (such as an initramfs that mounts the root and puts the hook over `/etc/rc.d`). The probe also writes the boot timing that the Ghostty, browser and maintained guest proofs read.
+- **Acceptance:** The shipped Workstation image contains neither qualification hook nor the proof programs they start, and the Ghostty, browser and maintained guest proofs still pass using out-of-image hook injection.
 - **Fix with:** none
 - **Effort:** M
 
@@ -428,13 +429,23 @@ and its remaining limits.
 - **Fix with:** durable-state
 - **Effort:** S
 
-### LAP-196 · P3 · A failing service hook or service module still ends the xinit scanner
+### LAP-197 · P3 · A service hook that hangs or crashes still stops the whole scanner
 
 - **Area:** Boot · xinit
-- **Where:** `xinit/xinit.xsh`: `scan_units`, `run_finish`, `reconcile_child_exits`, `drain_claim`
-- **Problem:** A failed start is now contained to its unit, but by source these errors still leave `scan_units`: a service module that does not load, and a `finish`, `stop` or `reload` hook that returns an error. PID 1 then sweeps the session and starts the scanner again, so one broken unit restarts every service. Not reproduced.
-- **Recommendation:** Report the error as that unit's failure, as `mark_unit_failed` does for a start, and keep scanning. Keep cleanup errors, which mean owned processes survived, fatal.
-- **Acceptance:** Scanner tests with one healthy unit beside a unit whose module does not load, and beside units whose `finish`, `stop` and `reload` hooks fail, keep the healthy unit's PID and report the failed unit.
+- **Where:** `xinit/xinit.xsh`: `run_start_proc`, `run_stop_proc`, `run_reload_proc`, `run_finish`, `hook_ready`
+- **Problem:** Hooks run inside the scanner process. While a hook runs, no other unit is started, stopped or respawned: with a `reload()` that takes 8 s, `xinit stop` of another unit took effect after 8 s. A hook that never returns stops the scanner for good. A hook that calls `exit`, or that has a runtime failure XSH does not capture, such as an index out of range, ends the scanner, and PID 1 restarts every service. A hook that returns an error is contained.
+- **Recommendation:** Run each hook in a child process with a time limit, and treat a nonzero exit or a timeout as the hook's failure. Decide first how `ready()`, which runs on every pass while a unit starts, pays for a process.
+- **Acceptance:** Scanner tests with a healthy unit beside units whose hooks hang, call `exit` and index out of range keep the healthy unit's PID, apply a request to it within its usual time, and report the broken unit.
+- **Fix with:** architect
+- **Effort:** M
+
+### LAP-198 · P3 · One service with an unknown or cyclic dependency stops every service
+
+- **Area:** Boot · xinit
+- **Where:** `xinit/xinit.xsh`: `scan_command`, `check_service_graph`, `visit_plan`
+- **Problem:** `xinit scan boot` ends with `xinit-deps` when any service names a dependency that has no module, or when two services depend on each other, so PID 1 restarts the scanner forever and no service runs. Reproduced with `need: ["nope"]` in one service, and with two services that are `after` each other, beside a healthy one. A module that does not load is already contained to its own unit.
+- **Recommendation:** Report the services with the bad edge as failed, as `scan_services` does for a module that does not load, and start the others. `xinit check` keeps rejecting such a graph.
+- **Acceptance:** Scanner tests with a healthy unit beside each kind of bad graph run the healthy unit and report the bad ones.
 - **Fix with:** none
 - **Effort:** S
 
