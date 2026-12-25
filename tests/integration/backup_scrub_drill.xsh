@@ -13,7 +13,8 @@
 ##! Before the corruption, scrubs that fail to list the snapshots, lose their
 ##! password file, are killed during the read or cannot write their final receipt
 ##! must each withdraw the earlier success. A scrub that cannot write its first
-##! receipt must say so and read nothing.
+##! receipt must say so and read nothing. A scrub that comes due during a backup
+##! must wait until the backup, here cancelled, and its rustic have ended.
 
 const RESTIC_BIN_SHA256 = "01143daba61a1dc8afb0cb3d03ba83e6b118f55b6b146b27473a09efc3df13d6"
 
@@ -132,6 +133,42 @@ esac
   repo.chmod(0o700)
   fail f"the first receipt failure was reported as: {refused}" unless "cannot write the scrub receipt" in refused
   fail "the scrub used the repository without withdrawing the earlier success" when marker.exists()
+}
+
+## A scrub that comes due while a backup runs must wait for it. Cancelling the backup must take its rustic along and let the scrub finish.
+proc scrub_waits_for_backup(
+  work: Path,
+  repo: Path,
+  settings: Map[Any],
+  backup: List[Str],
+  overlay: Map[Str],
+) [fs, process, env, time, error] {
+  let child = fp"{work}/backing-up"
+  let rustic = fp"{work}/rustic-during-backup"
+  rustic.write(f"#!/bin/sh\ncase \" $* \" in *' backup '*) echo $$ > {child}.next; mv {child}.next {child}; exec sleep 300 ;; esac\nexec /tools/rustic \"$@\"\n", mode: 0o700)
+  var stubbed = settings
+  stubbed["rustic"] = rustic.display()
+  let config = fp"{work}/slow-backup.json"
+  config.write(json.encode(stubbed)?)
+  let inherited = {key: bytes.from_text(value) for {key, value} in overlay}
+  let run_argv = backup.extend(["run", "--config", config.display()])
+  let running = spawn process.command_argv(run_argv[0], run_argv, env: inherited, new_session: true)?
+  wait_for(child)?
+
+  let log = fp"{work}/waiting-scrub.log"
+  let scrub_argv = backup.extend(["scrub", "--config", f"{work}/backup.json"])
+  let scrub = spawn process.command_argv(scrub_argv[0], scrub_argv, env: inherited, stdout: log)?
+  wait until log.exists() and "event=repository-wait" in log.read_text()? within 60s every 100ms
+  time.sleep(1s)
+  fail "the scrub used the repository beside a running backup" when "event=scrub-start" in log.read_text()?
+
+  process.kill(running.pid, "TERM")
+  let _ = wait running
+  let rustic_pid = child.read_text()?.trim() as Int
+  fail "the cancelled backup left its rustic running" when process.kill(rustic_pid, "0") is Ok(_)
+  let finished = wait scrub?
+  fail f"the scrub failed after the backup ended: {log.read_text()?}" unless finished.ok
+  fail "the scrub that waited left no successful receipt" unless read_receipt(fp"{repo}/laputa-backup-scrub.json")?.ok
 }
 
 ## A backup that breaks its retention policy must still run its release hook.
@@ -269,6 +306,8 @@ proc guest_drill() [fs, process, env, time, error] {
   print "SCRUB_DRILL_INTERRUPTED_WITHDRAWS listing password kill receipt change"
   retention_failure_releases(work, settings, backup, xsh_env)
   print "SCRUB_DRILL_RETENTION_RELEASES"
+  scrub_waits_for_backup(work, repo, settings, backup, xsh_env)
+  print "SCRUB_DRILL_WAITS_FOR_BACKUP"
   let _ = checked(backup.extend(["scrub", "--config", config.display()]), xsh_env)?
 
   let packs = packs_by_size(fp"{repo}/data")?

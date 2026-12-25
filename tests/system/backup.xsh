@@ -332,3 +332,35 @@ test test_scrub_leaves_a_missing_repository_path_absent [fs, process, time, io, 
   let _ = scrub_failure(fixture.config)?
   assert ! fixture.receipt.parent().exists()?
 }
+
+test test_a_held_repository_keeps_every_action_out [fs, process, time, io, env, error] { |ctx|
+  let fixture = scrub_fixture(test.temp_dir(ctx, name: "backup-busy")?)?
+  let used = fp"{fixture.rustic.parent()}/used"
+  fixture.rustic.write(f"#!/bin/sh\n: > {used}\nexit 1\n", mode: 0o700)
+  let hook = {command: ["/usr/bin/touch", used.display()], timeout_ms: MINUTE}
+  let repository = fixture.receipt.parent()
+  let config = backup.backup_config_from_json(raw_config({
+    repository: repository.display(),
+    password_file: fixture.password.display(),
+    rustic: fixture.rustic.display(),
+    quiesce: hook,
+    release: hook,
+  })?)?
+
+  let held = fs.lock(repository)?
+  for action in ["run", "init", "scrub"] {
+    let earlier = fixture.receipt.read_text()?
+    match backup.backup_action(config, action, 1ms) {
+      Err(backup.BackupLockError.Busy {..}) => {}
+      Err(problem) => fail f"{action} failed for another reason: {problem.message}"
+      Ok(_) => fail f"{action} used a held repository"
+    }
+    assert (fixture.receipt.read_text()? == earlier) == (action != "scrub")
+  }
+  assert ! used.exists()?
+  let receipt = backup.backup_scrub_from_json(json.read(fixture.receipt)?)?
+  assert receipt.failure == f"backup repository is busy: {repository}"
+
+  fs.unlock(held)
+  assert ! (backup.backup_action(config, "scrub", 1ms) is Err(backup.BackupLockError.Busy {..}))
+}

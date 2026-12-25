@@ -293,15 +293,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-115 · P3 · Backup retries can run into the scrub window; only calendar spacing separates them
-
-- **Area:** System, backup, timers
-- **Where:** profiles/qemu-maintained/etc/laputa/timers/jobs.d/backup.json and backup-scrub.json; system/backup.xsh entry points; `test_shipped_scrub_job_reads_data_outside_the_quiesced_backup_window`
-- **Problem:** The backup starts at 03:47 UTC with a 60 minute timeout and two retries 5 minutes apart, so it can run until about 06:57. The scrub starts at 05:17. `overlap: "skip"` is per job, and missed-run coalescing and manual runs also ignore the calendar. The test proves only that the scrub starts after one backup attempt's timeout. rustic tolerates concurrent readers and writers through delayed pack deletion, so this is not a known corruption path; the cost is a scrub that reads a repository mid-backup, fails its own unchanged-snapshot check or reports transient errors, and a documented separation that nothing enforces.
-- **Recommendation:** Take one `fs.lock()` on a per-repository lock file in the `run`, `scrub` and `init` entry points and hold it across the repository operation, including the child process. Give the scrub a declared bound: wait up to it, then exit with an explicit busy outcome that the receipt and log record. No new scheduler or lock tool. Test with a backup retry still active when the scrub is due: the scrub waits or reports busy, succeeds after release, and a cancelled holder releases the lock without leaving a child that outlives it. Keep the corruption drill passing.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-116 · P3 · musl 1.2.6 nftw can leak a directory descriptor when the callback stops the walk
 
 - **Area:** Packages, musl
