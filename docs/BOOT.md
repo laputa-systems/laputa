@@ -180,6 +180,7 @@ the desktop.
 | --- | --- | --- | --- |
 | `devices` | longrun | it signals its readiness descriptor, after it has settled every device there is | `devices.xsh`, which gives nodes their group and mode |
 | `seat` | longrun | it signals its readiness descriptor | [the seat service](SEAT.md), which lends the screen and the input devices |
+| `doas` | longrun | it signals its readiness descriptor | [the doas service](DOAS.md), which runs commands as root for members of `wheel` |
 | `tinyland` | longrun | its process starts | `tinyland-launch.xsh`, step 7 |
 | `net` | oneshot | it exits 0 | `ifup -a`; the shipped configuration has only `lo` |
 | `dhcp-eth0` | longrun | it signals its readiness descriptor | `dhcpc` on the wired interface |
@@ -288,7 +289,7 @@ covers removing them from the shipped image. The
 
 - **systemd and logind:** `xinit` owns PID 1 and services, and the [seat service](SEAT.md) owns seat access.
 - **D-Bus and Polkit:** the desktop has no message bus. Privilege goes through `doas`.
-- **sudo:** `doas` replaces it.
+- **sudo, and every setuid program:** [`doas`](DOAS.md) asks a service that runs as root.
 - **BusyBox-style shell utilities:** commands such as `su`, `ifup` and `ls` are XSH programs in
   `/usr/lib/xsh/core`.
 

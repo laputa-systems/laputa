@@ -418,7 +418,7 @@ tools that a person starts for development don't count.
 | U2 | `amixer`, `aplay`, `alsactl`, and `alsaloop` (done) | nothing | Volume keys, levels kept over a reboot, the USB sound card scenario, and no underrun in the [audio proof](AUDIO.md#proof) |
 | U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | a chromium-build release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
 | U4 | `seatd` (done) | nothing | Tinyland's recovery and revocation tests against the unchanged wire protocol, and an independent security review, whose findings are fixed |
-| U5 | `doas` | XSH's account and authentication library | Refusals, lockout, terminal handling, cancellation, and the security review |
+| U5 | `doas` (replaced by a [service](DOAS.md); the security review is open) | nothing | Refusals, lockout, terminal handling, cancellation, and the security review |
 | U6 | `tinyland-launcher`, `tinyland-bar` | a Wayland client library in XSH with shared-memory buffers, input and text | Same pixels and input behavior, start time and memory against the Rust programs |
 
 U1 to U3 don't share files and can overlap. New desktop
@@ -484,7 +484,7 @@ and substrate increasingly predictable while userspace grows above them.
 
 Maintain shared native components in their independent upstream repositories.
 Tinyland owns the compositor, separate seat daemon, and shared wire protocol;
-doas-rs retains a separate upstream. Land shared changes upstream,
+land shared changes there,
 then update checksum-pinned recipe inputs and qualify the installed artifacts.
 Keep distribution policy, package proofs, and guest integration here. Do not
 restore vendored implementation trees or consumer-only patches. XSH remains
@@ -554,7 +554,7 @@ owners, not a new message bus or resident fleet-management service.
 
 | Area | Existing foundation | Remaining boundary |
 |---|---|---|
-| Native userland | Tinyland and doas have pinned upstream package inputs; ntpd-rs remains in-tree | Qualify the exact packaged chain, normal boot ownership, and regression coverage; consolidation alone is not a security or release claim. See [tinyland](TINYLAND.md). |
+| Native userland | Tinyland has pinned upstream package inputs; the [seat](SEAT.md) and [doas](DOAS.md) services are XSH; ntpd-rs remains in-tree | Qualify the exact packaged chain, normal boot ownership, and regression coverage; consolidation alone is not a security or release claim. See [tinyland](TINYLAND.md). |
 | Packages and images | Typed plans, immutable artifacts, runtime-only generations, atomic publication of host-side system bundles | Installed-system activation, boot success, rollback, and state ownership are not the same as composing a generation. See [PM](PM.md) and [core infrastructure](CORE-INFRASTRUCTURE.md). |
 | Services | xinit scanning, readiness, restart backoff, control, and rotating stdout/stderr | Keep normal boot, tested recovery, and supervisor ownership aligned. See [init](../xinit/docs/INIT.md) and [supervision](../xinit/docs/SUPERVISION.md). |
 | Remote administration | Packaged OxiSH login server (ssh-build `oxish` archive) and an installer/SSH proof | Typed XSH remote execution, persistent identity, first-boot provisioning, and one inspect/stage/recover workflow remain the next integration milestone. |

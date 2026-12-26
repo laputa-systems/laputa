@@ -13,8 +13,7 @@ starts before the session.
 
 Tinyland comes from the independent
 [upstream workspace](https://github.com/laputa-systems/tinyland), pinned once
-in `packages/upstream_pins.xsh`. doas-rs retains a separate upstream
-repository. Recipes fetch checksum-pinned archives and lockfiles. Shared
+in `packages/upstream_pins.xsh`. Recipes fetch checksum-pinned archives and lockfiles. Shared
 fixes, adjustments, and features land upstream before recipe pins change.
 No component implementation is vendored here.
 
@@ -32,8 +31,7 @@ distribution artifacts. Broker loss must never select direct device access.
 
 Normal boot loads `usr/lib/sysctl.d/10-terminal.conf`, which disables
 `dev.tty.legacy_tiocsti`. When doas is installed, boot requires the live value
-to be zero before running user-session hooks. Doas retains its independent
-terminal refusal check. Development passwordless delegation is not a
+to be zero before running user-session hooks. Development passwordless delegation is not a
 production security policy.
 The [device policy](CORE-INFRASTRUCTURE.md#boot-device-policy) gives the special `/dev/tty` node mode 0666 so an ordinary user
 can open its controlling terminal; numbered VT permissions remain separate.
@@ -54,8 +52,8 @@ plant runtime-directory symlinks.
 
 The profile stages the installed-doas qualification helper. It uses the
 XSH su applet and the packaged `/usr/bin/doas`, including terminal-attached
-and detached execution. An explicit loader invocation cannot establish a
-setuid transition.
+and detached execution. The command comes from the [doas service](DOAS.md), not from a
+setuid program.
 
 One xinit scanner owns the device service, the seat service, and the session.
 The device service signals readiness once every device has its group and mode. The seat service starts
@@ -288,7 +286,7 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   password, without a limit on tries, but can't become root without one. A program that shows a false prompt
   can still learn it.
 - **What runs `doas -n`, or has no terminal, gets no root there:** it ends with status 1
-  and `doas: Authentication failed` or `tty required`. `doas` doesn't remember an answer.
+  and `doas: a password is needed`. `doas` doesn't remember an answer.
 - **The live image and an unattended install keep `permit nopass :wheel`,** so
   `doas passwd laputa` can set a first password. That leaves `/etc/doas.conf` as it is, and
   so does a new generation. To ask there too, replace `permit nopass :wheel` by hand with:

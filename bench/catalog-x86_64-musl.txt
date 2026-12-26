@@ -8,7 +8,6 @@ ca-certificates
 cargo
 cmake
 crabtables
-doas-rs
 e2fsprogs
 eudev-lite
 expat
@@ -29,6 +28,7 @@ harfbuzz
 iptables
 laputa-backup
 laputa-diagnostics
+laputa-doas
 laputa-efi-stub
 laputa-fs
 laputa-net

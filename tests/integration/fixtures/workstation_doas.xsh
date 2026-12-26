@@ -6,7 +6,7 @@ const DRIVES = "/usr/lib/laputa/drives-root.xsh"
 const WIFI = "/usr/lib/laputa/wifi-root.xsh"
 const POLICY = p"/etc/doas.conf"
 # What doas itself says of a command it does not start.
-const DENIED = "doas: denied at auth"
+const DENIED = "doas: a password is needed"
 # What the installer was told, a password that belongs to a planted hash, and the one set at the end.
 const PASSWORD = "aB3"
 const PLANTED = "planted"

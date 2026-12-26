@@ -15,7 +15,7 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "laputa-pm",
     "xinit",
     "laputa-seat",
-    "doas-rs",
+    "laputa-doas",
     "tinyland",
     "mesa-venus",
     "play",

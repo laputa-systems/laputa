@@ -27,7 +27,7 @@
   {"program": "/usr/bin/xshi", "package": "xsh", "disposition": "on-demand", "purpose": "interactive shell"},
   {"program": "/usr/bin/ls", "package": "xsh", "disposition": "on-demand", "purpose": "typed by the census"},
   {"program": "/usr/bin/less", "package": "laputa-pager", "disposition": "on-demand", "purpose": "typed by the census"},
-  {"program": "/usr/bin/doas", "package": "doas-rs", "disposition": "security-boundary", "purpose": "lets the desktop ask root to check a password"},
+  {"program": "/usr/bin/doas", "package": "laputa-doas", "disposition": "security-boundary", "purpose": "lets the desktop ask root to check a password"},
   {"program": "/usr/lib/laputa/check-password.xsh", "package": "", "disposition": "security-boundary", "purpose": "checks the password that unlocks the screen"},
   {"program": "/usr/lib/laputa/browser.xsh", "package": "", "disposition": "on-demand", "purpose": "picks the render node and starts the browser"},
   {"program": "/usr/bin/chromium", "package": "chromium", "disposition": "on-demand", "purpose": "starts Chromium with its own font configuration"},

@@ -226,7 +226,7 @@ recipe's source string and checksum, never where the bytes came from.
 pins and add those bytes to the cache. `repo outdated` also contacts its
 explicitly selected upstream release API.
 
-`packages/upstream_pins.xsh` owns shared upstream pins. `cargo` and `doas-rs`
+`packages/upstream_pins.xsh` owns shared upstream pins. `cargo` and the recipes that build Rust programs
 use its Rust distribution date and target standard-library checksums. `linux`,
 `linux-headers`, and `perf` use its kernel version and source record. `oxish`
 and `oxish-client` install the server and the client of its ssh-build release.

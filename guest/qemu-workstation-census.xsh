@@ -79,9 +79,9 @@ proc arm() {
 proc start_system() {
   arm()
   if env.get_or(FLAG_PROBE, "")? == "1" {
-    p"/usr/bin/doas".copy(to: PROBE)
+    p"/usr/bin/xsh".copy(to: PROBE)
     PROBE.chmod(0o755)
-    let _ = process.run(process.command_argv(PROBE, [PROBE.name]))?
+    let _ = process.run(process.command_argv(PROBE, [PROBE.name, "--version"]))?
   }
   unix.exec(process.command_argv(p"/init", ["/init"]))
 }

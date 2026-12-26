@@ -19,7 +19,42 @@ proc qualification_payload(marker: Str) {
   assert identity.gid == root.gid and identity.egid == root.gid
   assert identity.supplementary.len() == groups.len()
   for gid in groups { assert gid in identity.supplementary }
+  assert env.path("HOME")? == root.home
+  assert env.get("USER")? == "root" and env.get("DOAS_USER")? == "laputa"
+  assert env.get_or("LAPUTA_LEFT_BEHIND", "")? == "", "the caller's environment reached the command"
   fp"/run/doas-qualification/{marker}".write("executed\n")
+}
+
+pure qualification_ask(words: List[Str]) -> Command {
+  process.command_argv(p"/usr/bin/doas", ["doas", "/usr/bin/xsh", "/usr/lib/laputa/doas-qualification.xsh", @words], stdout: p"/dev/null", stderr: p"/dev/null")
+}
+
+# The command's end is the client's, and the command does not outlive the client.
+proc qualification_ends() {
+  assert process.run(qualification_ask(["status"]))?.shell_code()? == 7
+  let killed = process.run(qualification_ask(["signal"]))?
+  assert killed.signaled() and killed.signal_number()? == process.signal("KILL")?.number
+  let client = spawn qualification_ask(["linger"])?
+  let marker = p"/run/doas-qualification/linger"
+  for _ in range(100) {
+    break when marker.exists()?
+    time.sleep(50ms)
+  }
+  let command = marker.read_text()?.trim()
+  assert fp"/proc/{command}".exists()?
+  process.kill(client.pid, signal: "KILL")
+  let _ = wait client?
+  for _ in range(100) {
+    break when ! fp"/proc/{command}".exists()?
+    time.sleep(50ms)
+  }
+  assert ! fp"/proc/{command}".exists()?, "the command outlived its client"
+}
+
+proc qualification_confined() {
+  let bound = process.with_confinement(qualification_ask(["payload", "confined"]), read: [p"/"], write: [p"/"], tcp: true)
+  assert ! process.run(bound)?.ok
+  assert ! p"/run/doas-qualification/confined".exists()?
 }
 
 proc qualification_laputa(terminal: Bool) {
@@ -47,6 +82,10 @@ proc qualification_laputa(terminal: Bool) {
     ["doas", "/usr/bin/xsh", "/usr/lib/laputa/doas-qualification.xsh", "payload", marker],
   ))?
   assert status.ok
+  if ! terminal {
+    qualification_ends()
+    qualification_confined()
+  }
   let check = process.run(process.command_argv(
     p"/usr/bin/doas",
     ["doas", "-C", "/run/doas-qualification/private.conf"],
@@ -103,21 +142,8 @@ proc qualification_restricted_policy() {
 proc qualification_run() {
   let executable = p"/usr/bin/doas".metadata()?
   let root_user = user.lookup("root")?
-  assert executable.kind == "file" and executable.uid == root_user.uid and executable.setuid
+  assert executable.kind == "file" and executable.uid == root_user.uid and ! executable.setuid
   assert ! executable.world_writable
-  var mount = ""
-  var mount_options = ""
-  for line in p"/proc/self/mountinfo".read_text()?.split("\n") {
-    let fields = line.split(" ")
-    if let [_, _, _, _, point, _, ..] = fields {
-      if (point == "/" or point == "/usr/bin/doas" or "/usr/bin/doas".starts_with(f"{point}/")) and point.byte_len() > mount.byte_len() {
-        mount = point
-        mount_options = fields[5]
-      }
-    }
-  }
-  assert mount != ""
-  assert ! ("nosuid" in mount_options.split(",")) and ! ("noexec" in mount_options.split(","))
   assert p"/proc/sys/dev/tty/legacy_tiocsti".read_text()?.trim() == "0"
   let root = p"/run/doas-qualification"
   root.mkdir()
@@ -169,7 +195,7 @@ proc qualification_run() {
   print "LAPUTA_DOAS_QUALIFICATION_OK"
 }
 
-proc main(...argv: List[Str]) [fs, process, time, net, error] {
+proc main(...argv: List[Str]) [fs, process, env, time, net, error] {
   if argv.is_empty() {
     qualification_run()?
   } else if argv == ["detached"] {
@@ -180,6 +206,13 @@ proc main(...argv: List[Str]) [fs, process, time, net, error] {
     qualification_denied_command()?
   } else if argv == ["nobody"] {
     qualification_nobody()?
+  } else if argv == ["status"] {
+    exit 7
+  } else if argv == ["signal"] {
+    process.kill(process.current_pid()?, signal: "KILL")
+  } else if argv == ["linger"] {
+    p"/run/doas-qualification/linger".write(f"{process.current_pid()?}\n")
+    time.sleep(1m)
   } else if argv.len() == 2 and argv[0] == "payload" {
     qualification_payload(argv[1])?
   } else {
