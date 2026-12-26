@@ -122,9 +122,6 @@ lint: need-xsh
 
 test: test-pm test-system test-xinit test-linux test-bench
 
-test-bench: need-host-xsh
-	BENCH_XSHT="$(XSHT)" $(HOST_XSH_ENV) bash tests/bench/support-test.sh
-
 # `make test` on a Linux host with only git, make, Docker, curl, tar, xz, rg and jaq, such
 # as a hosted CI runner: the XSH release infra/asterinas/inputs.lock pins (host tools,
 # no compiling), the XSH commit's source snapshot for the xsh-test image the mirror
@@ -239,6 +236,10 @@ test-linux: need-xsh
 test: test-xinfra
 test-xinfra: need-xsh
 	cd xinfra && $(HOST_XSH_ENV) $(XSHT) test
+
+# The benchmark driver's own tests; they measure nothing.
+test-bench: need-xsh
+	$(HOST_XSH_ENV) $(XSHT) test tests/bench
 
 # The whole host proof from `make clean`: host tools, fetch, seed, the world,
 # publish, root, the installer image and its QEMU proof, the canonical

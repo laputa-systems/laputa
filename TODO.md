@@ -362,15 +362,6 @@ and its remaining limits.
 - **Fix with:** architect
 - **Effort:** M
 
-### LAP-184 · P3 · A benchmark scenario test fails on its network mock
-
-- **Area:** Tests · benchmarks
-- **Where:** `tests/bench/scenario-test.xsh` (`test_scenario_publish_oracle`), run by `tests/bench/support-test.sh`
-- **Problem:** The test stops with "mock result for `net.request` must match Result[Record, Error]". It fails the same way with XSH `be6de066` and `93f6b993`. `make test` does not run it, so nothing reported it.
-- **Recommendation:** Give the mock a result of the type `net.request` returns now, and run `tests/bench/` from `make test`.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### LAP-199 · P3 · Stopping a service that ignores TERM holds up the scanner
 
 - **Area:** xinit · Lifecycle correctness

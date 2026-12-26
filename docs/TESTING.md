@@ -12,6 +12,7 @@ make test-system   # tests/system, then tests/integration
 make test-xinit
 make test-linux    # the kernel recipe's Kbuild tests and linux-headers' headers_install tests
 make test-xinfra   # xinfra's own suite; tests that need disposable hosts skip
+make test-bench    # the benchmark driver's own tests; needs bash and jaq
 make test          # every suite above
 make test-ci       # make test from a bare Linux host, against the locked XSH
 make test-components-integration # distribution suites and the canonical guest profile
@@ -827,6 +828,7 @@ commit and dirty state, XSH checkout HEAD, binary hashes, host identity, and
 readiness output before and after each workload. A busy host makes a comparison
 inconclusive. The catalog workload checks the x86_64-musl recipe names against
 `bench/catalog-x86_64-musl.txt`; update that inventory when recipes change.
+`make test-bench` fails when it is out of date.
 `pm-check` checks the PM source; `make-graph` exercises synthetic graph
 execution and reuse. Neither proves a real build.
 
