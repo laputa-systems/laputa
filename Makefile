@@ -97,7 +97,7 @@ endif
 PNPM_VERSION ?= 12.18.0
 PNPM_ROOT ?= target/pnpm
 
-.PHONY: check lint test test-ci ci-pins ci-keys ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux test-bench verify store-gc clean distclean fetch fetch-seed seed seed-smoke \
+.PHONY: check lint test test-ci ci-pins ci-keys ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux test-bench verify store-gc clean distclean fetch fetch-check fetch-seed seed seed-smoke \
 	need-xsh need-host-xsh host-xsh vmlib host-mirror fetch-mirror mirror-crates xsh-test-pull xsh-test-image \
 	plan build publish root \
 	firecracker-fetch test-trust-guest-qemu test-firecracker-proof test-firecracker test-firecracker-restore test-firecracker-density \
@@ -430,6 +430,15 @@ fetch: fetch-seed $(FETCH_HOST_MIRROR)
 	$(HOST_XSH_ENV) LAPUTA_SOURCE_CACHE="$(SOURCE_CACHE)" $(XSH) pm.xsh -- sources fetch --repo . --all --target $(ARCH)-linux-musl
 
 # The mirror's crates for `make host-mirror`, in the image `fetch-seed` provides.
+# Contacts no host: names every seed input and pinned source `make fetch` still
+# has to get before this checkout builds without a network, and fails when
+# there is one. The local mirror's own crates are not covered.
+fetch-check: need-host-xsh
+	@status=0; \
+	$(SEED) check $(SEED_ARGS) || status=1; \
+	$(HOST_XSH_ENV) LAPUTA_SOURCE_CACHE="$(SOURCE_CACHE)" $(XSH) pm.xsh -- sources fetch --check --repo . --all --target $(ARCH)-linux-musl || status=1; \
+	exit $$status
+
 fetch-mirror: fetch-seed
 	@$(MAKE) --no-print-directory mirror-crates
 

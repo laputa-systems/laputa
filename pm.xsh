@@ -23,7 +23,7 @@ repository commands:
   repo update-checksums [--repo PATH] PACKAGE...
 
 source commands:
-  sources fetch [--repo PATH] (--all | PACKAGE...) [--target TARGET]...
+  sources fetch [--check] [--repo PATH] (--all | PACKAGE...) [--target TARGET]...
 
 root commands:
   root compose PLAN --store STORE --runtime-root PACKAGE... --output GENERATION
@@ -64,13 +64,17 @@ everything that builds before cmake and linux exist.
 targets: aarch64-linux-musl, x86_64-linux-musl (default: the host's)
 """
 
-const SOURCES_HELP = """usage: pm sources fetch [--repo PATH] (--all | PACKAGE...) [--target TARGET]...
+const SOURCES_HELP = """usage: pm sources fetch [--check] [--repo PATH] (--all | PACKAGE...) [--target TARGET]...
 
 Downloads every pinned upstream source the selected packages use on each
 target into the content-addressed source cache (LAPUTA_SOURCE_CACHE, default
 REPO/.cache/sources) and verifies its sha256. Source fetches, checksum commands,
 and explicit `repo outdated` lookups contact upstream hosts. Builds read the
 cache or the local mirror named by LAPUTA_MIRROR.
+
+--check contacts no host. It names every source the cache lacks, and every
+lockfile that must be stored before its crates can be named, and fails when
+there is one.
 
 targets: aarch64-linux-musl, x86_64-linux-musl (default: the host's)
 """
@@ -232,17 +236,18 @@ cli main repo update_checksums(repo = "", ...packages: List[Str]) with {
   pm_cli.pm_cli_repo_update_checksums({repo, packages})
 }
 
-cli main sources fetch(repo = "", all = false, targets: List[Str] = [], ...packages: List[Str]) with {
+cli main sources fetch(repo = "", all = false, check = false, targets: List[Str] = [], ...packages: List[Str]) with {
   name: "pm sources fetch",
   help: SOURCES_HELP,
   parameters: {
     repo: {form: "--repo PATH"},
     all: {form: "--all"},
+    check: {form: "--check"},
     targets: {form: "--target TARGET"},
     packages: {form: "...PACKAGE"},
   },
 } {
-  pm_cli.pm_cli_sources_fetch(repo, all, packages, targets)
+  pm_cli.pm_cli_sources_fetch(repo, all, packages, targets, check)
 }
 
 cli main root compose(input: Path, store: Path, output: Path, runtime_roots: List[Str] = []) with {
