@@ -3168,6 +3168,39 @@ assert unit("waiting") is Err(_), "a unit started before the one it needs was re
 """)
 }
 
+pure notify_unit(name: Str, script: Str, timeout_ms: Int) -> Str {
+  f"""##! A command that owns a notification descriptor.
+
+## The service declaration.
+export let service = {{
+  name: "{name}",
+  command: process.command_argv("/bin/sh", ["sh", "-c", {json.encode(script) ?? ""}]),
+  targets: ["boot"],
+  readiness: "notify",
+  ready_timeout_ms: {timeout_ms},
+}}
+"""
+}
+
+test test_a_notification_or_a_closed_descriptor_wakes_the_scanner [fs, process, error] { |ctx|
+  check_containment(ctx, "notify-events", {
+    waits: notify_unit("waits", "while ! [ -e \"$XINIT_LOG_ROOT/../go\" ]; do sleep 0.01; done; printf x >&$NOTIFY_FD; exec sleep 600", 600000),
+    closes: notify_unit("closes", "eval \"exec $NOTIFY_FD>&-\"; exec sleep 600", 2000),
+    ends: notify_unit("ends", "printf x >&$NOTIFY_FD; eval \"exec $NOTIFY_FD>&-\"; exec sleep 600", 600000),
+  }, """
+assert await_state("ends", "running")?.ready
+assert await_state("waits", "starting")?.pid > 0
+let closed = await_state("closes", "starting")?
+assert ! closed.ready
+fp"{root}/go".write("")
+assert await_state("waits", "running")?.ready
+let expired = await_state("closes", "running")?
+assert ! expired.ready and expired.pid == closed.pid
+await_log("xinit-readiness-timeout: service=closes timeout_ms=2000")
+for name in ["waits", "closes", "ends"] { groups += [unit(name)?.pid] }
+""")
+}
+
 test test_finish_runs_after_an_exit_that_is_not_retried [fs, process, error] { |ctx|
   check_containment(ctx, "finish-exit", {
     brief: unit_with_hook("brief", "finish", "Unit", "fp\"{env.get(\"XINIT_LOG_ROOT\")?}/../finished\".write(env.get(\"XINIT_SERVICE_PID\")?)", "hook_timeout_ms: 2000").replace("mode: \"always\"", with: "mode: \"never\""),

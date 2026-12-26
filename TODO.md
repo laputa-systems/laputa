@@ -341,16 +341,6 @@ and its remaining limits.
 - **Fix with:** reference-parity
 - **Effort:** M
 
-### LAP-175 · P3 · Notify readiness still polls every 100 ms
-
-- **Area:** xinit · Boot latency
-- **Where:** `xinit/xinit.xsh` scanner event loop and `xinit/docs/SUPERVISION.md#backoff-without-blocking`; XSH-632 owns the shared event primitive.
-- **Problem:** Notify-fd readiness is checked on a 100 ms cadence even though the scanner already has a signal/child/control/deadline wait boundary.
-- **Recommendation:** Adopt the qualified XSH descriptor-ready event API; wake directly for notify data or closure, remove the periodic poll for notify-only services, retain bounded polling for programmable ready hooks, and preserve the single scanner and monotonic budgets.
-- **Acceptance:** Extend existing lifecycle replays with simultaneous notifications, closure, timeouts, crashes and control requests. Measure notification-to-dependent-start latency and idle wakeups before/after in the same guest, showing no fixed readiness-poll delay or periodic notify-only wakeup; preserve shutdown and dependency semantics.
-- **Fix with:** os-boundaries
-- **Effort:** S
-
 ### LAP-176 · P2 · Qualify complete service-tree ownership beyond process groups
 
 - **Area:** xinit · Lifecycle correctness

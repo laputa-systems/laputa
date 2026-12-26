@@ -302,9 +302,10 @@ every 100 ms until it answers true, so a hook that stays false or hangs never
 stalls the scanner, rescue or login. `xinit start` without a scanner waits for
 that process. With `readiness: "notify"` the scanner passes a pipe whose fd
 number is in `NOTIFY_FD`; the unit is `starting` until the service writes any
-byte to it. On timeout the unit becomes `running` with `ready` false and the
-scanner prints `xinit-readiness-timeout: service=NAME timeout_ms=MS`. `status`
-and `list` report readiness.
+byte to it. A service that closes the pipe without writing counts as silent. On
+timeout the unit becomes `running` with `ready` false and the scanner prints
+`xinit-readiness-timeout: service=NAME timeout_ms=MS`. `status` and `list`
+report readiness.
 
 Four levels stay distinct, and only the first three are ever reported:
 

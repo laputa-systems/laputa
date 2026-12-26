@@ -2127,9 +2127,10 @@ proc advance_readiness(unit: ServiceUnit, now: Int) -> Result[UnitChange] {
     return no_exits(begin_hook(unit, "ready", now))
   }
 
-  let ready = unit.notify_fd > 0 and unix.notify_ready(unit.notify_fd)?
+  return no_exits(unit) when now - unit.started_at < unit.service.ready_timeout_ms
 
-  return no_exits(unit) when ! ready and now - unit.started_at < unit.service.ready_timeout_ms
+  # A child exit or a signal that ended the last wait can hide a notification.
+  let ready = unit.notify_fd > 0 and unix.notify_ready(unit.notify_fd)?
 
   if unit.notify_fd > 0 {
     unix.notify_close(unit.notify_fd)
@@ -2141,6 +2142,16 @@ proc advance_readiness(unit: ServiceUnit, now: Int) -> Result[UnitChange] {
 
   let change = if unit.hook.step == "ready" { drop_hook(unit)? } else { no_exits(unit) }
   {unit: mark_unit_running(change.unit, ready)?, children: change.children}
+}
+
+# A descriptor is ready when the service notified or closed it. A closed one stays ready, so waiting for it again
+# would never sleep; the service then has until its readiness timeout, as if it had stayed silent.
+proc take_notification(unit: ServiceUnit, ready_fds: List[Int]) -> Result[ServiceUnit] {
+  return unit when unit.notify_fd not in ready_fds
+  let notified = unix.notify_ready(unit.notify_fd)?
+  unix.notify_close(unit.notify_fd)
+  return mark_unit_running(unit, true)? when notified
+  {...unit, notify_fd: -1}
 }
 
 pure unit_state_of(units: List[ServiceUnit], name: Str) -> Str {
@@ -2672,10 +2683,6 @@ proc drain_inbox(units: List[ServiceUnit]) -> Result[List[ServiceUnit]] {
   }
 }
 
-pure readiness_poll_ms() -> Int {
-  100
-}
-
 pure remaining_ms(due: Int, now: Int) -> Int {
   if due > now { due - now } else { 0 }
 }
@@ -2685,8 +2692,6 @@ pure unit_wait_ms(units: List[ServiceUnit], unit: ServiceUnit, now: Int) -> Int 
 
   if unit.state == "starting" {
     return -1 when unit.hook.step == "start"
-
-    return readiness_poll_ms() when unit.notify_fd > 0
 
     return remaining_ms(unit.started_at + unit.service.ready_timeout_ms, now)
   }
@@ -2765,7 +2770,9 @@ proc scan_units(services: List[Service]) {
 
     return when remaining == 0
 
-    let event = unix.wait_pid1_event(timeout: time.millis(next_wait_ms(units, elapsed_now_ms()?)), wake_fd:)?
+    let ready_fds = [unit.notify_fd for unit in units if unit.notify_fd > 0]
+    let event = unix.wait_pid1_event(timeout: time.millis(next_wait_ms(units, elapsed_now_ms()?)), wake_fd:, ready_fds:)?
+    units = [take_notification(unit, event.ready)? for unit in units]
 
     if remaining > 0 {
       remaining -= 1

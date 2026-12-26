@@ -72,11 +72,11 @@ pending -> failed -> running ...
 ### Backoff without blocking
 
 Backoff is a per-unit `next_ms` gate checked on each pass, not a sleep. The
-scanner sleeps in `unix.wait_pid1_event(timeout:, wake_fd:)` until the soonest gate and
-wakes early on a signal, child exit, or control FIFO byte, so an idle tree does not spin and
+scanner sleeps in `unix.wait_pid1_event(timeout:, wake_fd:, ready_fds:)` until the soonest gate and
+wakes early on a signal, child exit, notify byte, or control FIFO byte, so an idle tree does not spin and
 backing one unit off never delays stopping or starting another. Units blocked
-on the dependency gate are left out of that deadline. A unit that waits for a notify byte is
-checked every 100 ms. A running hook wakes the scanner by exiting, and its limit is a deadline like
+on the dependency gate are left out of that deadline. A unit that waits for a notify byte
+contributes only its readiness timeout. A running hook wakes the scanner by exiting, and its limit is a deadline like
 any other. The restart fields are in
 [INIT.md](INIT.md#restart).
 
@@ -369,8 +369,6 @@ manager, service schema, dependency, or XSH runtime change is introduced.
 
 ## Open work
 
-- Notify readiness is polled on a bounded 100 ms cadence; surfacing it as a
-  `wait_pid1_event` event would remove the poll.
 - Dependency-triggered restart (restarting a dependent when a `need`
   dependency goes down) is not done, matching first-start-only gating.
 
