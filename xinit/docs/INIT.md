@@ -198,9 +198,12 @@ dependencies. The scanner owns and reaps its children, writes their status
 JSON, and on `SIGTERM` or `SIGINT` stops them in reverse dependency order.
 When a service leader exits, the scanner stops [what the service still
 owns](#process-ownership) before `finish()` and respawn. Scanner shutdown does the same before
-returning. Cleanup allows up to `stop_timeout_ms` for TERM, then up to
-100 ms after KILL for the process group and 2 seconds for the cgroup. It returns early after everything ended.
-What survives that bound produces an `XinitError.Cleanup` error, which ends the scanner.
+returning. Cleanup allows up to `stop_timeout_ms` for TERM, then up to 2 seconds after KILL. The unit moves on
+as soon as everything ended. What survives that bound produces an `XinitError.Cleanup` error, which ends the scanner.
+
+The scanner never waits in place for this. Until everything has ended the unit reports `stopping`, also after a
+crash, and the scanner keeps answering requests and restarting other units. A child exit or the deadline wakes it. A
+request for a `stopping` unit is applied once the stop is over.
 
 PID 1 starts every `respawn` inittab entry, gettys included, as the leader of
 a new session. When that leader exits, PID 1 sends TERM to every live process
@@ -280,8 +283,8 @@ A broken module or hook is contained to its own unit in the same way. The scanne
 A hook fails when it returns an error, exits with a nonzero status, ends with a runtime error or
 exceeds its limit. A `ready()` that returns an error counts as not ready yet. One that ends its process is
 reported as `xinit-ready-failed` and is not asked again, so the unit runs into its readiness timeout.
-Stopping a process group still holds up the scanner for as long as the group ignores `TERM`, at
-most `stop_timeout_ms`. An owned process that survives cleanup ends the scanner.
+A hook that is no longer wanted gets `TERM`, and `KILL` after `stop_timeout_ms`. An owned process that survives
+cleanup ends the scanner.
 
 After a crash the scanner waits `delay_ms`, doubles the delay on each further
 crash up to `max_delay_ms` (`0` is uncapped), and resets it to `delay_ms` after a

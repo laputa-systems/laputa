@@ -1476,14 +1476,13 @@ test test_crashed_leader_group_cleanup_precedes_finish_and_respawn [fs, process,
 test test_crash_replay_rejects_cleanup_that_skips_the_leader_group [fs, process, error] { |ctx|
   let root = test.temp_dir(ctx, name: "crash-group-broken")?
   let source = xinit_script().read_text()?
-  let correct = "unix.shutdown_process_groups([group_pid], time.millis(term_ms), 100ms)?"
-  let broken = "unix.shutdown_process_groups([], time.millis(term_ms), 100ms)?"
+  let correct = "begin_ending(exited, started_groups([unit.pid, unit.hook.pid])"
+  let broken = "begin_ending(exited, started_groups([unit.hook.pid])"
   assert source.split(correct).len() == 2, "the mutation must match exactly once"
   let result = run_crash_replay(ctx, root, source.replace(correct, with: broken))?
   assert ! result.success
   assert "unix-fake-replay" in result.stderr, result.stderr
   assert "replay line 6" in result.stderr, result.stderr
-  assert "field `groups` expected `1000`, observed ``" in result.stderr, result.stderr
 }
 
 test test_service_configuration_rejects_invalid_fields_before_application [fs, process, error] { |ctx|
@@ -1713,9 +1712,10 @@ proc xinit_policy_source() -> Result[Str] {
 proc await_hooks(units: List[ServiceUnit]) -> Result[List[ServiceUnit]] {
   var out = units
   while true {
-    let running = [unit for unit in out if unit.hook.pid > 0]
-    return out when running.is_empty()
-    out = reconcile_child_exits(out, unix.wait_pid1_event(timeout: 10s)?.children, elapsed_now_ms()?)?
+    let waiting = [unit for unit in out if unit.hook.pid > 0 or unit.ending.deadline > 0]
+    return out when waiting.is_empty()
+    let children = unix.wait_pid1_event(timeout: time.millis(next_wait_ms(waiting, elapsed_now_ms()?)))?.children
+    out = [advance_ending(unit, elapsed_now_ms()?)? for unit in reconcile_child_exits(out, children, elapsed_now_ms()?)?]
   }
 }
 """
@@ -1904,7 +1904,7 @@ for item in [
   {ns: 2000000000, state: "running"},
 ] {
   let observed = clock_millis(item.ns.require(UInt)?)
-  let next = advance_readiness(starting, observed)?.unit
+  let next = advance_readiness(starting, observed)?
   assert next.state == item.state
   assert ! next.ready
 }
@@ -2849,7 +2849,7 @@ export let service = {{
 """)
   let source = xinit_policy_source()? + f"""
 proc attempt(unit: ServiceUnit, now: Int) -> Result[ServiceUnit] {{
-  await_hooks([reconcile_one(unit, [unit], now)?.unit])?[0]
+  await_hooks([reconcile_one(unit, [unit], now)?])?[0]
 }}
 let started = elapsed_now_ms()?
 var unit = unit_init(load_service("flaky")?)
@@ -3081,17 +3081,27 @@ pure units_with_broken_hook(hook: Str, returns: Str, fields: Str) -> Map[Str] {
   }
 }
 
-const broken_hook_steps = """
-let names = ["exits", "hangs", "indexes"]
-
-proc healthy_restarts_at_once(before: Saved) -> Result[Saved] {
+const stop_steps = """
+proc recovers_at_once(name: Str, before: Saved) -> Result[Saved] {
   let asked = time.monotonic()?
-  request("restart", "healthy")
-  let after = await_state("healthy", "running", before.pid)?
+  let after = await_state(name, "running", before.pid)?
   let waited_ms = (time.monotonic()? - asked) / 1000000
-  assert waited_ms < 1500, f"the healthy unit restarted after {waited_ms} ms"
+  assert waited_ms < 1500, f"{name} was running again after {waited_ms} ms"
   after
 }
+
+proc restarts_at_once(name: Str, before: Saved) -> Result[Saved] {
+  request("restart", name)
+  recovers_at_once(name, before)?
+}
+
+proc xinit_status(name: Str) -> Result[Str] {
+  env (settings) { run.text $runner $xinit -- status $name }
+}
+"""
+
+const broken_hook_steps = stop_steps + """
+let names = ["exits", "hangs", "indexes"]
 
 proc await_reports(hook: Str) {
   await_log(f"xinit-{hook}-failed: service=exits the {hook} hook ended with status 3")
@@ -3106,7 +3116,7 @@ test test_a_finish_hook_that_hangs_or_crashes_holds_up_no_other_unit [fs, proces
   check_containment(ctx, "contain-finish-crash", units_with_broken_hook("finish", "Unit", "hook_timeout_ms: 3000"), broken_hook_steps + """
 for name in names { process.kill(await_state(name, "running")?.pid, signal: "KILL") }
 let _ = await_state("hangs", "finishing")?
-healthy = healthy_restarts_at_once(healthy)?
+healthy = restarts_at_once("healthy", healthy)?
 groups += [healthy.pid]
 await_reports("finish")
 for name in names { assert await_state(name, "failed")?.pid == 0 }
@@ -3118,7 +3128,7 @@ test test_a_stop_hook_that_hangs_or_crashes_holds_up_no_other_unit [fs, process,
 let running = [await_state(name, "running")?.pid for name in names]
 for name in names { request("stop", name) }
 let _ = await_state("hangs", "stopping")?
-healthy = healthy_restarts_at_once(healthy)?
+healthy = restarts_at_once("healthy", healthy)?
 groups += [healthy.pid]
 await_reports("stop")
 for name in names { assert await_state(name, "failed")?.desired == "down" }
@@ -3131,7 +3141,7 @@ test test_a_reload_hook_that_hangs_or_crashes_holds_up_no_other_unit [fs, proces
 let running = [await_state(name, "running")? for name in names]
 groups += [found.pid for found in running]
 for name in names { request("reload", name) }
-healthy = healthy_restarts_at_once(healthy)?
+healthy = restarts_at_once("healthy", healthy)?
 groups += [healthy.pid]
 await_reports("reload")
 assert [unit(name)? for name in names] == running, "a failed reload disturbed its unit"
@@ -3141,7 +3151,7 @@ assert [unit(name)? for name in names] == running, "a failed reload disturbed it
 test test_a_ready_hook_that_hangs_or_crashes_holds_up_no_other_unit [fs, process, time, error] { |ctx|
   check_containment(ctx, "contain-ready-crash", units_with_broken_hook("ready", "Bool", "ready_timeout_ms: 3000"), broken_hook_steps + """
 let _ = await_state("hangs", "starting")?
-healthy = healthy_restarts_at_once(healthy)?
+healthy = restarts_at_once("healthy", healthy)?
 groups += [healthy.pid]
 await_log("xinit-ready-failed: service=exits the ready hook ended with status 3")
 for name in names {
@@ -3156,12 +3166,101 @@ for name in names {
 test test_a_start_hook_that_hangs_or_crashes_holds_up_no_other_unit [fs, process, time, error] { |ctx|
   check_containment(ctx, "contain-start-crash", units_with_broken_hook("start", "Unit", "kind: \"oneshot\""), broken_hook_steps + """
 let _ = await_state("hangs", "starting")?
-healthy = healthy_restarts_at_once(healthy)?
+healthy = restarts_at_once("healthy", healthy)?
 groups += [healthy.pid]
 await_log("xinit-start-failed: service=exits the start hook ended with status 3")
 for name in ["exits", "indexes"] { assert await_state(name, "failed")?.desired == "up" }
 request("stop", "hangs")
 let _ = await_state("hangs", "down")?
+""")
+}
+
+pure stubborn_unit(name: Str, script: Str, fields: Str) -> Str {
+  f"""##! A command that ignores TERM once it has written its marker.
+
+## The service declaration.
+export let service = {{
+  name: "{name}",
+  command: process.command_argv("/bin/sh", ["sh", "-c", {json.encode(script) ?? ""}]),
+  targets: ["boot"],
+  {fields}
+}}
+"""
+}
+
+test test_a_service_that_ignores_term_holds_up_no_other_unit [fs, process, time, error] { |ctx|
+  check_containment(ctx, "contain-stubborn", {
+    stubborn: stubborn_unit("stubborn", "trap '' TERM; echo up >\"$XINIT_LOG_ROOT/../deaf\"; while :; do sleep 0.1; done", "stop_timeout_ms: 4000,"),
+    crashing: stubborn_unit("crashing", "exec sleep 600", "restart: {mode: \"always\", delay_ms: 100},"),
+  }, stop_steps + """
+let stubborn = await_state("stubborn", "running")?
+let crashing = await_state("crashing", "running")?
+wait until fp"{root}/deaf".exists() within 10s every 10ms
+let asked = time.monotonic()?
+request("stop", "stubborn")
+healthy = restarts_at_once("healthy", healthy)?
+process.kill(crashing.pid, signal: "KILL")
+groups += [recovers_at_once("crashing", crashing)?.pid]
+let answer = xinit_status("stubborn")?
+assert answer.starts_with(f"stubborn stopping pid={stubborn.pid} "), answer
+assert process.kill(stubborn.pid, signal: "0") is Ok(_), "the stop did not wait for its timeout"
+assert await_state("stubborn", "down")?.pid == 0
+let took_ms = (time.monotonic()? - asked) / 1000000
+assert took_ms >= 4000 and took_ms < 6000, f"the stop took {took_ms} ms"
+assert process.kill_group(stubborn.pid, "0") is Err(_)
+""")
+}
+
+test test_what_a_crash_leaves_behind_holds_up_no_other_unit [fs, process, time, error] { |ctx|
+  check_containment(ctx, "contain-leftover", {
+    leaves: stubborn_unit("leaves", "sh -c 'trap \"\" TERM; echo up >\"$XINIT_LOG_ROOT/../deaf\"; while :; do sleep 0.1; done' & exec sleep 600", "stop_timeout_ms: 3000,\n  restart: {mode: \"always\", delay_ms: 100},"),
+  }, stop_steps + """
+let first = await_state("leaves", "running")?
+wait until fp"{root}/deaf".exists() within 10s every 10ms
+process.kill(first.pid, signal: "KILL")
+healthy = restarts_at_once("healthy", healthy)?
+assert process.kill_group(first.pid, "0") is Ok(_), "the rest of the group did not get its timeout"
+let ending = await_state("leaves", "stopping")?
+assert ending.desired == "up" and ending.pid == 0
+groups += [await_state("leaves", "running", first.pid)?.pid]
+assert process.kill_group(first.pid, "0") is Err(_), "a second start ran beside the first"
+""")
+}
+
+test test_a_hook_that_ignores_term_holds_up_no_other_unit [fs, process, time, error] { |ctx|
+  let deaf = """unix.signal_setup(["TERM"])
+  fp"{env.get("XINIT_LOG_ROOT")?}/../NAME.up".write("")
+  while true { let _ = process.run(process.command_argv("sleep", ["sleep", "0.1"]))? }
+  fail "unreachable\""""
+  check_containment(ctx, "contain-deaf-hook", {
+    stops: unit_with_hook("stops", "stop", "Unit", deaf.replace("NAME", with: "stops"), "stop_timeout_ms: 3000,\n  hook_timeout_ms: 300"),
+    reloads: unit_with_hook("reloads", "reload", "Unit", deaf.replace("NAME", with: "reloads"), "stop_timeout_ms: 3000,\n  hook_timeout_ms: 600000"),
+  }, stop_steps + """
+let stops = await_state("stops", "running")?
+let reloads = await_state("reloads", "running")?
+request("reload", "reloads")
+wait until fp"{root}/reloads.up".exists() within 10s every 10ms
+request("restart", "reloads")
+request("stop", "stops")
+await_log("xinit-stop-failed: service=stops the stop hook did not end within 300 ms")
+healthy = restarts_at_once("healthy", healthy)?
+for name in ["stops", "reloads"] { assert unit(name)?.state == "stopping", name }
+assert await_state("stops", "failed")?.desired == "down"
+let again = await_state("reloads", "running", reloads.pid)?
+groups += [again.pid]
+for pid in [stops.pid, reloads.pid] { assert process.kill_group(pid, "0") is Err(_), "a stopped unit left its process group" }
+""")
+}
+
+test test_a_scanner_finishes_a_stop_it_was_asked_for_before_its_own [fs, process, time, error] { |ctx|
+  check_containment(ctx, "contain-shutdown", {
+    stubborn: stubborn_unit("stubborn", "trap '' TERM; echo up >\"$XINIT_LOG_ROOT/../deaf\"; while :; do sleep 0.1; done", "stop_timeout_ms: 1500,"),
+  }, stop_steps + """
+let stubborn = await_state("stubborn", "running")?
+groups += [stubborn.pid]
+wait until fp"{root}/deaf".exists() within 10s every 10ms
+request("restart", "stubborn")
+assert await_state("stubborn", "stopping")?.desired == "up"
 """)
 }
 
@@ -3226,9 +3325,9 @@ test test_a_service_owns_every_process_it_starts [fs, process, env, time, error]
   }
   let runaway = "setsid sh -c 'trap \"\" TERM; echo $$ >>\"$XINIT_LOG_ROOT/../NAME.pids\"; while :; do sleep 0.05; done' & setsid sh -c 'echo $$ >>\"$XINIT_LOG_ROOT/../NAME.pids\"; exec sleep 600' & exec sleep 600"
   check_containment(ctx, "tree-ownership", {
-    tree: tree_unit("tree", runaway.replace("NAME", with: "tree"), ""),
+    tree: tree_unit("tree", runaway.replace("NAME", with: "tree"), "stop_timeout_ms: 2000,"),
     group: tree_unit("group", runaway.replace("NAME", with: "group"), "stop_scope: \"group\","),
-  }, """
+  }, stop_steps + """
 type Placed = {cgroup_path: Str}
 
 proc strays(name: Str, count: Int) -> Result[List[Int]] {
@@ -3249,8 +3348,10 @@ for name in ["tree", "group"] {
 let first = await_state("tree", "running")?
 let left = strays("tree", 2)?
 process.kill(first.pid, signal: "KILL")
+healthy = restarts_at_once("healthy", healthy)?
+assert alive(left[0]) or alive(left[1]), "the processes left behind did not get their timeout"
 let second = await_state("tree", "running", previous: first.pid)?
-for pid in left { await_gone(pid) }
+for pid in left { assert ! alive(pid), "a second start ran beside the first" }
 assert strays("tree", 4)?.len() == 4
 request("stop", "tree")
 assert await_state("tree", "down")?.pid == 0

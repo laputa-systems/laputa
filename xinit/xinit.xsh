@@ -89,6 +89,16 @@ const idle_hook = HookRun(step: "", pid: 0, deadline: 0)
 
 const hook_reported = 70
 
+## What a unit has asked to end: process groups and, with `tree`, the cgroup of its service. At `deadline` xinit kills
+## what is left or, once it is `killed`, gives up. `next` is the step that waits for the end.
+type Ending = {groups: List[Int], tree: Bool, deadline: Int, killed: Bool, next: Str}
+
+const no_ending = Ending(groups: [], tree: false, deadline: 0, killed: false, next: "")
+
+const kill_grace_ms = 2000
+
+const cgroup_check_ms = 50
+
 type ServiceUnit = {
   service: Service,
   desired: Str,
@@ -102,10 +112,9 @@ type ServiceUnit = {
   started_at: Int,
   notify_fd: Int,
   hook: HookRun,
+  ending: Ending,
   settled: Str,
 }
-
-type UnitChange = {unit: ServiceUnit, children: List[ChildExit]}
 
 pure usage_text() -> Str {
   """xinit 0.0.1
@@ -298,14 +307,15 @@ proc release_cgroup(service: Service, cgroup_path: Str) {
   }
 }
 
-## Asks what a service started outside its process group to end.
-proc terminate_strays(service: Service, cgroup_path: Str, group: Int) {
+## Asks what a service started outside the process groups given to end.
+proc terminate_strays(service: Service, cgroup_path: Str, groups: List[Int]) {
   return unless owns_tree(service, cgroup_path)?
   let members = fp"{cgroup_path}/cgroup.procs".read_lines() ?? []
 
   for member in members {
     let pid = member.parse_int()?
-    if process.group_id(pid) != Ok(group) { let _ = process.kill(pid, signal: "TERM") }
+    let group = process.group_id(pid) ?? 0
+    if group not in groups { let _ = process.kill(pid, signal: "TERM") }
   }
 }
 
@@ -2123,6 +2133,7 @@ pure unit_init(service: Service) -> ServiceUnit {
     started_at: 0,
     notify_fd: -1,
     hook: idle_hook,
+    ending: no_ending,
     settled: "",
   }
 }
@@ -2205,14 +2216,6 @@ proc begin_hook(unit: ServiceUnit, step: Str, now: Int) -> ServiceUnit {
   {...unit, hook}
 }
 
-proc drop_hook(unit: ServiceUnit) -> Result[UnitChange] {
-  let idle: ServiceUnit = {...unit, hook: idle_hook}
-  return no_exits(idle) when unit.hook.pid <= 0
-
-  # A hook that gets TERM first ends the program it is waiting for.
-  {unit: idle, children: stop_group(unit, unit.hook.pid, unit.service.stop_timeout_ms)?}
-}
-
 proc report_hook_exit(unit: ServiceUnit, status: Status) {
   return when status.ok or status.exited_with(hook_reported)
 
@@ -2228,34 +2231,36 @@ proc report_hook_exit(unit: ServiceUnit, status: Status) {
   )
 }
 
-proc hook_ended(unit: ServiceUnit, succeeded: Bool, now: Int) -> Result[UnitChange] {
+## Takes the step that waits for the hook of a unit. `left` holds the process group of a hook that has not ended.
+proc hook_ended(unit: ServiceUnit, succeeded: Bool, left: List[Int], now: Int) -> Result[ServiceUnit] {
   let idle: ServiceUnit = {...unit, hook: idle_hook}
   let step = unit.hook.step
 
   if step == "stop" {
     let settled = if ! succeeded and unit.desired == "down" { "failed" } else { unit.settled }
-    return end_stop({...idle, settled}, succeeded, now)?
+    let groups = if succeeded { left } else { left.extend(started_groups([unit.pid])) }
+    return begin_ending({...idle, settled}, groups, "finish", now, tree: true)?
   }
 
   if step == "finish" {
     let settled = if ! succeeded and unit.settled != "pending" { "failed" } else { unit.settled }
-    return no_exits(settle({...idle, settled})?)
+    return begin_ending({...idle, settled}, left, "settle", now)?
   }
 
-  return no_exits(idle) when step == "reload"
+  return begin_ending(idle, left, "", now)? when step == "reload"
 
   if step == "start" {
-    return no_exits(fail_unit(idle, unit.restarts, now)?) when ! succeeded
-    return no_exits(mark_unit_running(idle, true)?) when "ready" not in unit.service.hooks
-    return no_exits(begin_hook({...idle, started_at: now}, "ready", now))
+    return fail_unit(idle, unit.restarts, now)? when ! succeeded
+    return mark_unit_running(idle, true)? when "ready" not in unit.service.hooks
+    return begin_hook({...idle, started_at: now}, "ready", now)
   }
 
-  return no_exits(mark_unit_running(idle, true)?) when succeeded
+  return mark_unit_running(idle, true)? when succeeded
 
-  no_exits({...unit, hook: HookRun(step:, pid: 0, deadline: 0)})
+  {...unit, hook: HookRun(step:, pid: 0, deadline: 0)}
 }
 
-proc expire_hook(unit: ServiceUnit, now: Int) -> Result[UnitChange] {
+proc expire_hook(unit: ServiceUnit, now: Int) -> Result[ServiceUnit] {
   if unit.hook.pid > 0 {
     report_unit_failure(
       unit.service.name,
@@ -2264,9 +2269,7 @@ proc expire_hook(unit: ServiceUnit, now: Int) -> Result[UnitChange] {
     )
   }
 
-  let dropped = drop_hook(unit)?
-  let ended = hook_ended({...dropped.unit, hook: unit.hook}, false, now)?
-  {unit: ended.unit, children: dropped.children.extend(ended.children)}
+  hook_ended(unit, false, started_groups([unit.hook.pid]), now)?
 }
 
 proc mark_unit_running(unit: ServiceUnit, ready: Bool) -> Result[ServiceUnit] {
@@ -2275,14 +2278,14 @@ proc mark_unit_running(unit: ServiceUnit, ready: Bool) -> Result[ServiceUnit] {
   running
 }
 
-proc advance_readiness(unit: ServiceUnit, now: Int) -> Result[UnitChange] {
-  return no_exits(unit) when unit.hook.step == "start"
+proc advance_readiness(unit: ServiceUnit, now: Int) -> Result[ServiceUnit] {
+  return unit when unit.hook.step == "start"
 
   if unit.hook.step == "" and unit.service.readiness != "notify" and "ready" in unit.service.hooks {
-    return no_exits(begin_hook(unit, "ready", now))
+    return begin_hook(unit, "ready", now)
   }
 
-  return no_exits(unit) when now - unit.started_at < unit.service.ready_timeout_ms
+  return unit when now - unit.started_at < unit.service.ready_timeout_ms
 
   # A child exit or a signal that ended the last wait can hide a notification.
   let ready = unit.notify_fd > 0 and unix.notify_ready(unit.notify_fd)?
@@ -2295,8 +2298,10 @@ proc advance_readiness(unit: ServiceUnit, now: Int) -> Result[UnitChange] {
     eprint --flush f"xinit-readiness-timeout: service={unit.service.name} timeout_ms={unit.service.ready_timeout_ms}"
   }
 
-  let change = if unit.hook.step == "ready" { drop_hook(unit)? } else { no_exits(unit) }
-  {unit: mark_unit_running(change.unit, ready)?, children: change.children}
+  let running = mark_unit_running(unit, ready)?
+  return running unless unit.hook.step == "ready"
+
+  begin_ending({...running, hook: idle_hook}, started_groups([unit.hook.pid]), "", now)?
 }
 
 # A descriptor is ready when the service notified or closed it. A closed one stays ready, so waiting for it again
@@ -2396,24 +2401,27 @@ proc begin_start(unit: ServiceUnit, restarts: Int, now: Int) -> Result[ServiceUn
   started
 }
 
-proc reconcile_one(unit: ServiceUnit, units: List[ServiceUnit], now: Int) -> Result[UnitChange] {
+proc reconcile_one(held: ServiceUnit, units: List[ServiceUnit], now: Int) -> Result[ServiceUnit] {
+  let unit = advance_ending(held, now)?
   return expire_hook(unit, now)? when unit.hook.deadline > 0 and now >= unit.hook.deadline
+
+  return unit when unit.ending.deadline > 0
 
   return advance_readiness(unit, now)? when unit.state == "starting"
 
-  return no_exits(unit) when unit.desired != "up"
+  return unit when unit.desired != "up"
 
-  return no_exits(unit) when unit.state not in ["pending", "dead"] and ! retry_failed_start(unit)
+  return unit when unit.state not in ["pending", "dead"] and ! retry_failed_start(unit)
 
-  return no_exits(unit) when unit.state == "pending" and ! gate_satisfied(units, unit.service)
+  return unit when unit.state == "pending" and ! gate_satisfied(units, unit.service)
 
-  return no_exits(unit) unless spawn_due(unit.pid, now, unit.next_ms)
+  return unit unless spawn_due(unit.pid, now, unit.next_ms)
 
   if unit.service.kind == "unloaded" {
-    return no_exits(match load_contained_service(unit.service.name) {
+    return match load_contained_service(unit.service.name) {
       Ok(service) => {...unit_init(service), restarts: unit.restarts}
       Err(problem) => mark_unit_failed(unit, unit.restarts, "load", problem)?
-    })
+    }
   }
 
   let restarts = if unit.state == "pending" { unit.restarts } else { unit.restarts + 1 }
@@ -2421,53 +2429,89 @@ proc reconcile_one(unit: ServiceUnit, units: List[ServiceUnit], now: Int) -> Res
   match begin_start(unit, restarts, now) {
     Ok(started) => {
       write_status(unit_saved_status(started))
-      no_exits(started)
+      started
     }
     Err(XinitError.Cleanup {message}) => Err(XinitError.Cleanup(message:))
-    Err(problem) => no_exits(mark_unit_failed(unit, restarts, "start", problem)?)
+    Err(problem) => mark_unit_failed(unit, restarts, "start", problem)?
   }
 }
 
 proc reconcile_all(units: List[ServiceUnit], now: Int) -> Result[List[ServiceUnit]] {
-  let changes = [reconcile_one(unit, units, now)? for unit in units]
-  var children: List[ChildExit] = []
+  [reconcile_one(unit, units, now)? for unit in units]
+}
 
-  for change in changes {
-    children += change.children
+pure started_groups(pids: List[Int]) -> List[Int] {
+  [pid for pid in pids if pid > 0]
+}
+
+proc group_exists(group: Int) -> Result[Bool] {
+  return false when fake_pids()
+
+  match process.kill_group(group, "0") {
+    Ok(_) => true
+    Err(failure) => (failure.errno ?? 0) == signal_permission_denied
   }
-
-  reconcile_child_exits([change.unit for change in changes], children, now)?
 }
 
-pure no_exits(unit: ServiceUnit) -> UnitChange {
-  {unit, children: []}
+## Asks process groups of a unit and, with `tree`, the cgroup of its service to end, and takes the `next` step once they
+## have. Nothing waits here: a child exit or the deadline wakes the scanner, which then asks `advance_ending` again.
+proc begin_ending(unit: ServiceUnit, groups: List[Int], next: Str, now: Int, tree = false) -> Result[ServiceUnit] {
+  let earlier = unit.ending
+  return {...unit, ending: {...earlier, next}} when groups.is_empty() and earlier.tree
+
+  for group in groups { unix.kill_process_group(group, "TERM") }
+
+  if tree { terminate_strays(unit.service, unit.cgroup_path, groups) }
+
+  let ending = Ending(
+    groups: earlier.groups.extend(groups),
+    tree: tree or earlier.tree,
+    deadline: now + unit.service.stop_timeout_ms,
+    killed: false,
+    next:,
+  )
+  advance_ending({...unit, ending}, now)?
 }
 
-proc stop_group(unit: ServiceUnit, group_pid: Int, term_ms: Int) -> Result[List[ChildExit]] {
-  let cleanup = unix.shutdown_process_groups([group_pid], time.millis(term_ms), 100ms)?
+proc advance_ending(unit: ServiceUnit, now: Int) -> Result[ServiceUnit] {
+  let ending = unit.ending
+  return unit when ending.deadline == 0
 
-  guard cleanup.remaining.is_empty() else {
-    return Err(XinitError.Cleanup(message: f"service {unit.service.name} retained process group {group_pid}"))
-  }
-
-  cleanup.reaped
-}
-
-## Stops what the service of a unit still runs: its process group and, when it owns its whole tree, every process that
-## left the group. Both share one `stop_timeout_ms`; what is left then is killed.
-proc stop_tree(unit: ServiceUnit, group_pid: Int) -> Result[List[ChildExit]] {
   let service = unit.service
-  let deadline = elapsed_now_ms()? + service.stop_timeout_ms
-  terminate_strays(service, unit.cgroup_path, group_pid)
-  let reaped = if group_pid > 0 { stop_group(unit, group_pid, service.stop_timeout_ms)? } else { [] }
+  let groups = [group for group in ending.groups if group_exists(group)?]
+  let cgroup = Path(unit.cgroup_path)
+  let busy = ending.tree and owns_tree(service, unit.cgroup_path)? and cgroup_busy(cgroup)?
 
-  if owns_tree(service, unit.cgroup_path)? {
-    let left = time.millis(remaining_ms(deadline, elapsed_now_ms()?))
-    let _ = try { wait until ! cgroup_busy(Path(unit.cgroup_path))? within left every 5ms }
+  if groups.is_empty() and ! busy {
+    if ending.tree { release_cgroup(service, unit.cgroup_path) }
+    let ended: ServiceUnit = {...unit, cgroup_path: if ending.tree { "" } else { unit.cgroup_path }, ending: no_ending}
+    return take_next_step(ended, ending.next, now)?
   }
 
-  release_cgroup(service, unit.cgroup_path)
-  reaped
+  return {...unit, ending: {...ending, groups}} when now < ending.deadline
+
+  guard ! ending.killed else {
+    return Err(XinitError.Cleanup(message: f"service {service.name} still holds processes after a kill"))
+  }
+
+  for group in groups { unix.kill_process_group(group, "KILL") }
+
+  if busy { fp"{cgroup}/cgroup.kill".write("1") }
+
+  {...unit, ending: {...ending, groups, deadline: now + kill_grace_ms, killed: true}}
+}
+
+proc take_next_step(unit: ServiceUnit, next: Str, now: Int) -> Result[ServiceUnit] {
+  match next {
+    "stop" => {
+      return begin_hook(unit, "stop", now) when "stop" in unit.service.hooks
+      begin_ending(unit, started_groups([unit.pid]), "finish", now, tree: true)?
+    }
+    "finish" => begin_finish({...unit, pid: 0}, now)?
+    "settle" => settle(unit)?
+    "reload" => begin_hook(unit, "reload", now)
+    else => unit
+  }
 }
 
 proc settle(unit: ServiceUnit) -> Result[ServiceUnit] {
@@ -2489,99 +2533,76 @@ proc begin_finish(unit: ServiceUnit, now: Int) -> Result[ServiceUnit] {
   begin_hook(finishing, "finish", now)
 }
 
-proc end_stop(unit: ServiceUnit, stopped_by_hook: Bool, now: Int) -> Result[UnitChange] {
-  let children = stop_tree(unit, if stopped_by_hook { 0 } else { unit.pid })?
-  {unit: begin_finish({...unit, pid: 0, cgroup_path: ""}, now)?, children}
-}
-
 ## Stops a live unit. `settled` is the state it enters once its hooks have run.
-proc begin_stop(unit: ServiceUnit, settled: Str, now: Int) -> Result[UnitChange] {
+proc begin_stop(unit: ServiceUnit, settled: Str, now: Int) -> Result[ServiceUnit] {
   if unit.notify_fd > 0 {
     unix.notify_close(unit.notify_fd)
   }
 
-  let dropped = drop_hook(unit)?
   let stopping: ServiceUnit = {
-    ...dropped.unit,
+    ...unit,
     desired: if settled == "pending" { "up" } else { "down" },
     state: "stopping",
     settled,
     ready: false,
     notify_fd: -1,
+    hook: idle_hook,
   }
-
-  if "stop" in unit.service.hooks {
-    write_status(unit_saved_status(stopping))
-    return {unit: begin_hook(stopping, "stop", now), children: dropped.children}
-  }
-
-  let ended = end_stop(stopping, false, now)?
-  {unit: ended.unit, children: dropped.children.extend(ended.children)}
+  write_status(unit_saved_status(stopping))
+  begin_ending(stopping, started_groups([unit.hook.pid]), "stop", now)?
 }
 
-proc leader_exited(unit: ServiceUnit, status: Status, now: Int) -> Result[UnitChange] {
-  let reaped = stop_tree(unit, unit.pid)?
+## Ends what the leader of a service left running.
+proc leader_exited(unit: ServiceUnit, status: Status, now: Int) -> Result[ServiceUnit] {
+  let left: ServiceUnit = {...unit, pid: 0}
 
-  return {unit: {...unit, pid: 0}, children: reaped} when unit_ending(unit)
+  return left when unit.ending.tree
+
+  return begin_ending(left, [unit.pid], unit.ending.next, now, tree: true)? when unit_ending(unit)
 
   if unit.notify_fd > 0 {
     unix.notify_close(unit.notify_fd)
   }
 
-  let dropped = drop_hook(unit)?
   let delay = restart_delay(unit.service, current_delay: unit.current_delay, started_at: unit.started_at, now:)
   let restarted = unit.desired == "up" and restart_wanted(unit.service.restart_mode, status.exited_with(0))
   let exited: ServiceUnit = {
-    ...dropped.unit,
-    pid: 0,
+    ...left,
+    state: "stopping",
     ready: false,
-    cgroup_path: "",
     next_ms: now + delay,
     current_delay: escalate_delay(delay, unit.service.max_delay_ms),
     notify_fd: -1,
+    hook: idle_hook,
     settled: if restarted { "dead" } else { "stopped" },
   }
-
-  {unit: begin_finish(exited, now)?, children: reaped.extend(dropped.children)}
+  write_status(unit_saved_status(exited))
+  begin_ending(exited, started_groups([unit.pid, unit.hook.pid]), "finish", now, tree: true)?
 }
 
-proc child_exited(unit: ServiceUnit, child: ChildExit, now: Int) -> Result[UnitChange] {
+proc child_exited(unit: ServiceUnit, child: ChildExit, now: Int) -> Result[ServiceUnit] {
   if unit.hook.pid > 0 and unit.hook.pid == child.pid {
     report_hook_exit(unit, child.status)
-    return hook_ended(unit, child.status.ok, now)?
+    return hook_ended(unit, child.status.ok, [], now)?
   }
 
   return leader_exited(unit, child.status, now)? when unit.pid > 0 and unit.pid == child.pid
 
-  no_exits(unit)
+  unit
 }
 
 proc reconcile_child_exits(units: List[ServiceUnit], children: List[ChildExit], now: Int) -> Result[List[ServiceUnit]] {
   var out = units
-  var pending = children
-  var index = 0
 
-  while index < pending.len() {
-    let changes = [child_exited(unit, pending[index], now)? for unit in out]
-    index += 1
-
-    for change in changes {
-      pending += change.children
-    }
-
-    out = [change.unit for change in changes]
+  for child in children {
+    out = [child_exited(unit, child, now)? for unit in out]
   }
 
   out
 }
 
-proc change_unit(units: List[ServiceUnit], change: UnitChange, now: Int) -> Result[List[ServiceUnit]] {
-  let changed = [if unit.service.name == change.unit.service.name { change.unit } else { unit } for unit in units]
-  reconcile_child_exits(changed, change.children, now)?
-}
-
 proc request_shutdown(units: List[ServiceUnit], now: Int) -> Result[List[ServiceUnit]] {
-  [if unit_live(unit) { {...unit, desired: "down"} } else { apply_one(unit, "down", now)?.unit } for unit in units]
+  [if unit_live(unit) { {...unit, desired: "down"} } else { apply_one(unit, "down", now)? } for unit in units]
 }
 
 ## Stops the last unit in start order that is still up, so a service outlives the ones that need it.
@@ -2590,12 +2611,13 @@ proc advance_shutdown(units: List[ServiceUnit], now: Int) -> Result[List[Service
   var index = units.len() - 1
 
   while index >= 0 {
-    return out when unit_ending(out[index])
+    let last = out[index]
+    return out when unit_ending(last)
 
-    if unit_stopped(out[index]) {
+    if unit_stopped(last) {
       index -= 1
     } else {
-      out = change_unit(out, begin_stop(out[index], "stopped", now)?, now)?
+      out = [if unit.service.name == last.service.name { begin_stop(unit, "stopped", now)? } else { unit } for unit in out]
     }
   }
 
@@ -2609,12 +2631,11 @@ proc write_scanner_marker() {
   scanner_marker_path()?.write_atomic(json.encode({pid: pid, start_time_ms: pid_start_time(pid)?})?)
 }
 
-proc reload_live_unit(unit: ServiceUnit, now: Int) -> Result[UnitChange] {
-  return no_exits(unit) when unit.hook.step == "start"
+proc reload_live_unit(unit: ServiceUnit, now: Int) -> Result[ServiceUnit] {
+  return unit when unit.hook.step == "start"
 
   if "reload" in unit.service.hooks {
-    let dropped = drop_hook(unit)?
-    return {unit: begin_hook(dropped.unit, "reload", now), children: dropped.children}
+    return begin_ending({...unit, hook: idle_hook}, started_groups([unit.hook.pid]), "reload", now)?
   }
 
   if unit.pid > 0 {
@@ -2623,21 +2644,18 @@ proc reload_live_unit(unit: ServiceUnit, now: Int) -> Result[UnitChange] {
     }
   }
 
-  no_exits(unit)
+  unit
 }
 
-proc apply_one(unit: ServiceUnit, desired: Str, now: Int) -> Result[UnitChange] {
+proc apply_one(unit: ServiceUnit, desired: Str, now: Int) -> Result[ServiceUnit] {
   let live = unit_live(unit)
 
-  if desired == "reload" {
-    return if live { reload_live_unit(unit, now)? } else { no_exits(unit) }
-  }
+  return unit when (live and desired == "up") or (! live and desired == "reload")
+  return reload_live_unit(unit, now)? when desired == "reload"
 
   let settled = if desired == "down" { "stopped" } else { "pending" }
 
-  if live {
-    return if desired == "up" { no_exits(unit) } else { begin_stop(unit, settled, now)? }
-  }
+  return begin_stop(unit, settled, now)? when live
 
   let applied: ServiceUnit = if unit_ending(unit) {
     {
@@ -2650,20 +2668,12 @@ proc apply_one(unit: ServiceUnit, desired: Str, now: Int) -> Result[UnitChange] 
   }
 
   write_status(unit_saved_status(applied))
-  no_exits(applied)
+  applied
 }
 
 proc apply_request(units: List[ServiceUnit], name: Str, desired: Str) -> Result[List[ServiceUnit]] {
   let now = elapsed_now_ms()?
-  var out = units
-
-  for unit in units {
-    if unit.service.name == name {
-      out = change_unit(out, apply_one(unit, desired, now)?, now)?
-    }
-  }
-
-  out
+  [if unit.service.name == name { apply_one(unit, desired, now)? } else { unit } for unit in units]
 }
 
 pure control_verb_word(word: Str) -> Result[Str] {
@@ -2859,7 +2869,20 @@ pure remaining_ms(due: Int, now: Int) -> Int {
   if due > now { due - now } else { 0 }
 }
 
+# The last process of a cgroup can be reaped just before the kernel calls the cgroup empty, and nothing wakes the
+# scanner for that.
+pure ending_wait_ms(unit: ServiceUnit, now: Int) -> Int {
+  let left = remaining_ms(unit.ending.deadline, now)
+  if unit.ending.groups.is_empty() and left > cgroup_check_ms { cgroup_check_ms } else { left }
+}
+
 pure unit_wait_ms(units: List[ServiceUnit], unit: ServiceUnit, now: Int) -> Int {
+  if unit.ending.deadline > 0 {
+    let left = ending_wait_ms(unit, now)
+    let hook_left = remaining_ms(unit.hook.deadline, now)
+    return if unit.hook.deadline > 0 and hook_left < left { hook_left } else { left }
+  }
+
   return remaining_ms(unit.hook.deadline, now) when unit.hook.deadline > 0
 
   if unit.state == "starting" {
