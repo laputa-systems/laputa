@@ -47,7 +47,7 @@ the service compares it with `/etc/shadow`. After a wrong one the service waits 
 | Program | A name without a slash is looked up in the system's directories, not in the caller's `PATH`. |
 | Streams and directory | Those of `doas`. |
 | Terminal | One of its own when `doas` runs in the foreground of a terminal, and none otherwise. It can't type into the caller's terminal, and the caller's other programs can't read what it asks for. |
-| Control group | That of the caller, so it counts against the same limits and ends with the same service. |
+| Control group | The command joins the caller’s cgroup v2 group and verifies membership before execution. An unreadable, missing or inaccessible group prevents execution. The request handler stays with the service. |
 | Limits and mask | Those of the `doas` service, not of the caller. |
 
 If `doas` ends early, the command gets `TERM`. If the service is stopped, commands that run go on.

@@ -24,7 +24,9 @@ proc find(name: Str, directory: Path) -> Result[Path?, Error] {
 }
 
 proc join(cgroup: Str) {
+  guard cgroup.starts_with("/") and ".." not in cgroup.split("/") else { fail "invalid caller control group" }
   fp"/sys/fs/cgroup{cgroup}/cgroup.procs".write(f"{process.current_pid()?}\n")
+  guard f"0::{cgroup}" in p"/proc/self/cgroup".read_text()?.lines() else { fail "the command is outside the caller's control group" }
 }
 
 # WORDS are the user who asks, the user to become, the terminal type, the caller's control group, and the command with its arguments. This program still runs as root, so nothing
@@ -51,8 +53,10 @@ proc main(...words: List[Str]) [fs, process, env, io, error] {
   let environment: Map[Str] = {
     PATH: SEARCHED, HOME: account.home.display(), USER: account.name, LOGNAME: account.name, SHELL: account.shell, TERM: words[2], DOAS_USER: words[0],
   }
-  # A caller whose group is gone, or a kernel without them, leaves the command with the doas service.
-  if words[3] != "" { join(words[3]) ?? { |_| () } }
+  if let Err(problem) = join(words[3]) {
+    eprint f"doas: cannot enter the caller's control group: {problem.message}"
+    exit NOT_STARTED
+  }
   if let Err(problem) = unix.exec_env(command, environment) { eprint f"doas: {argv[0]}: {problem.message}" }
   exit NOT_STARTED
 }

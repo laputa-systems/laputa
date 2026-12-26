@@ -22,6 +22,7 @@ proc qualification_payload(marker: Str) {
   assert env.path("HOME")? == root.home
   assert env.get("USER")? == "root" and env.get("DOAS_USER")? == "laputa"
   assert env.get_or("LAPUTA_LEFT_BEHIND", "")? == "", "the caller's environment reached the command"
+  assert p"/proc/self/cgroup".read_text()? == p"/run/doas-qualification/caller-group".read_text()?, "command escaped caller group"
   fp"/run/doas-qualification/{marker}".write("executed\n")
 }
 
@@ -42,6 +43,9 @@ proc qualification_ends() {
   }
   let command = marker.read_text()?.trim()
   assert fp"/proc/{command}".exists()?
+  let workers = [entry.parent_pid for entry in process.list()? if f"{entry.pid}" == command]
+  assert workers.len() == 1
+  assert fp"/proc/{workers[0]}/cgroup".read_text()?.trim() == "0::/xinit/doas"
   process.kill(client.pid, signal: "KILL")
   let _ = wait client?
   for _ in range(100) {
@@ -56,6 +60,22 @@ proc qualification_confined() {
   linux.set_no_new_privs()
   assert ! process.run(qualification_ask(["payload", "confined"]))?.ok
   assert ! p"/run/doas-qualification/confined".exists()?
+}
+
+proc qualification_request_limit() {
+  let clients = [unix.connect_stream(p"/run/doas.sock", 5s)? for _ in range(33)]
+  let last = clients[-1]
+  guard !unix.poll_fds([{fd: last, events: ["readable"]}], 5s)?.is_empty() else { fail "no refusal at the per-user request limit" }
+  let reason = bytes.concat([b"\x01", bytes.from_text("too many commands of doas are running")])
+  let expected = bytes.concat([b"\x05", bytes.pack_le(reason.len(), 4)?, reason])
+  var reply = b""
+  while reply.len() < expected.len() {
+    let part = unix.read_fd(last, expected.len() - reply.len())?
+    guard !part.is_empty() else { fail "short request-limit reply" }
+    reply = bytes.concat([reply, part])
+  }
+  assert reply == expected
+  for fd in clients { unix.close_fd(fd) }
 }
 
 proc qualification_laputa(terminal: Bool) {
@@ -93,7 +113,7 @@ proc qualification_laputa(terminal: Bool) {
     stderr: p"/dev/null",
   ))?
   assert ! check.ok
-  if ! terminal { qualification_confined() }
+  if ! terminal { qualification_confined() } else { qualification_request_limit() }
 }
 
 proc qualification_nobody() {
@@ -140,6 +160,20 @@ proc qualification_restricted_policy() {
   assert ! p"/run/doas-qualification/unauthorized-command".exists()?
 }
 
+proc qualification_refuse_start(group: Str, directory: Path, marker: Str) {
+  let held = unix.open_fd(directory)?
+  defer unix.close_fd(held)
+  for number in [30, 31, 40, 41, 42] { unix.dup_fd(2, number) }
+  unix.dup_fd(held, 43)
+  let result = qualification_detached(process.command_argv(p"/usr/bin/xsh", [
+    "xsh", "/usr/lib/laputa-doas/start.xsh", "--", "laputa", "root", "dumb", group,
+    "/usr/bin/xsh", "/usr/lib/laputa/doas-qualification.xsh", "unexpected", marker,
+  ], stderr: p"/dev/null"))?
+  for number in [30, 31, 40, 41, 42, 43] { unix.close_fd(number) }
+  assert !result.ok and !fp"/run/doas-qualification/{marker}".exists()?
+  if marker == "missing-group" { assert result.shell_code()? == 126 }
+}
+
 proc qualification_run() {
   let executable = p"/usr/bin/doas".resolve()?.metadata()?
   let root_user = user.lookup("root")?
@@ -149,7 +183,12 @@ proc qualification_run() {
   let root = p"/run/doas-qualification"
   root.mkdir()
   root.chmod(0o755)
+  let caller_group = p"/proc/self/cgroup".read_text()?
+  assert "0::/" in caller_group and "/xinit/doas" not in caller_group
+  p"/run/doas-qualification/caller-group".write(caller_group)
   p"/run/doas-qualification/private.conf".write("permit nopass root\n", mode: 0o600)
+  qualification_refuse_start("/absent-doas-qualification", p"/", "missing-group")
+  qualification_refuse_start(caller_group.trim().byte_slice(3), p"/dev/null", "bad-dir")
   let detached = qualification_detached(process.command_argv(
     p"/usr/bin/su",
     ["su", "laputa", "-s", "/usr/bin/xsh", "/usr/lib/laputa/doas-qualification.xsh", "detached"],
@@ -214,10 +253,11 @@ proc main(...argv: List[Str]) [fs, process, env, time, net, error] {
   } else if argv == ["linger"] {
     p"/run/doas-qualification/linger".write(f"{process.current_pid()?}\n")
     time.sleep(1m)
+  } else if argv.len() == 2 and argv[0] == "unexpected" {
+    fp"/run/doas-qualification/{argv[1]}".write("started\n")
   } else if argv.len() == 2 and argv[0] == "payload" {
     qualification_payload(argv[1])?
   } else {
     fail "invalid qualification arguments"
   }
 }
-

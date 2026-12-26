@@ -101,7 +101,7 @@ proc group_of(pid: Int) -> Result[Str, Error] {
   for line in fp"/proc/{pid}/cgroup".read_text()?.lines() {
     return Ok(line.byte_slice(3)) when line.starts_with("0::/")
   }
-  Ok("")
+  fail "the caller has no readable cgroup v2 membership"
 }
 
 # Run the command until it ends. If the client leaves or asks for it, end the command.
