@@ -14,7 +14,11 @@ const NAME = b"seat0\0"
 const HEADER = 4
 const LONGEST_PATH = 256
 const LONGEST = HEADER + 2 + LONGEST_PATH
+# With this many clients, one without a seat makes room for the next.
 const MOST_CLIENTS = 16
+# After a client could not connect, the others are served for a while before the next attempt.
+const ACCEPT_AGAIN = 1s
+const NANOSECONDS = 1000000000
 const MOST_DEVICES = 128
 
 const OPEN_SEAT = 1
@@ -36,6 +40,9 @@ const PONG = 32775
 const SWITCHED = 32776
 const SEAT_DISABLED = 32777
 const REFUSED = 65535
+
+# The option to receive descriptors, which Linux has since 6.16.
+const SO_PASSRIGHTS = 83
 
 const EPERM = 1
 const ENOENT = 2
@@ -282,43 +289,60 @@ proc answer(before: Seat, fd: Int, word: Int, body: Bytes) -> Result[Seat, Error
   fail f"word {word} means nothing"
 }
 
-# Read what FD sent, and answer every whole message. Descriptors that a client sends along are dropped by the kernel, because read asks for none.
+proc cut_off(seat: Seat, fd: Int, why: Str) -> Result[Seat, Error] {
+  print f"client {fd} ends: {why}"
+  disconnect(seat, fd)
+}
+
+# Read what FD sent, and answer every whole message. One read can hold several: what the first ones changed counts also when a later one is wrong.
 proc serve(before: Seat, fd: Int) -> Result[Seat, Error] {
-  let data = unix.read_fd(fd, LONGEST)?
-  guard !data.is_empty() else { fail "it left" }
+  let data = match unix.read_fd(fd, LONGEST) {
+    Ok(found) => found
+    Err(problem) => { return cut_off(before, fd, problem.message) }
+  }
+  return cut_off(before, fd, "it left") when data.is_empty()
   var seat = before
   var input = bytes.concat([client_of(seat, fd)?.input, data])
   while input.len() >= HEADER {
     let size = bytes.unpack_le(input, 2, 2)?
-    guard size <= LONGEST - HEADER else { fail f"a message of {size} bytes is too long" }
+    return cut_off(seat, fd, f"a message of {size} bytes is too long") when size > LONGEST - HEADER
     break when input.len() < HEADER + size
-    seat = answer(seat, fd, bytes.unpack_le(input, 2, 0)?, input[HEADER..HEADER + size])?
+    match answer(seat, fd, bytes.unpack_le(input, 2, 0)?, input[HEADER..HEADER + size]) {
+      Ok(after) => { seat = after }
+      Err(problem) => { return cut_off(seat, fd, problem.message) }
+    }
     input = input[HEADER + size..]
   }
   Ok(put(seat, {...client_of(seat, fd)?, input: input}))
 }
 
-proc welcome(before: Seat) -> Result[Seat, Error] {
-  match unix.accept_stream(before.listener, 0ms) {
-    Ok(fd) => {
-      let names = linux.net_constants()
-      let peer = linux.getsockopt_bytes(fd, names.SOL_SOCKET, names.SO_PEERCRED, 12)?
-      let pid = bytes.unpack_le(peer, 4, 0)?
-      print f"client {fd} is process {pid} of user {bytes.unpack_le(peer, 4, 4)?}"
-      Ok({...before, clients: [@before.clients, Client(fd:, pid:, session: null, phase: .New, devices: [], input: b"")]})
-    }
-    Err(problem) => {
-      # It stays in the queue, and asking again at once would not end.
-      eprint f"a client cannot connect: {problem.message}"
-      time.sleep(100ms)
-      Ok(before)
-    }
+# Let the oldest client without a seat go, if there are too many.
+proc make_room(before: Seat) -> Result[Seat, Error] {
+  return Ok(before) when before.clients.len() < MOST_CLIENTS
+  for client in before.clients {
+    return cut_off(before, client.fd, "it makes room for another") when client.session == null or client.phase == .Gone
   }
+  Ok(before)
+}
+
+proc welcome(before: Seat) -> Result[Seat, Error] {
+  let fd = unix.accept_stream(before.listener, 0ms)?
+  let names = linux.net_constants()
+  let peer = linux.getsockopt_bytes(fd, names.SOL_SOCKET, names.SO_PEERCRED, 12)?
+  let pid = bytes.unpack_le(peer, 4, 0)?
+  print f"client {fd} is process {pid} of user {bytes.unpack_le(peer, 4, 4)?}"
+  let after = make_room(before)?
+  if after.clients.len() >= MOST_CLIENTS {
+    eprint f"client {fd} is turned away: every client has a seat"
+    unix.close_fd(fd)
+    return Ok(after)
+  }
+  Ok({...after, clients: [@after.clients, Client(fd:, pid:, session: null, phase: .New, devices: [], input: b"")]})
 }
 
 proc console_arrived(before: Seat) -> Result[Seat, Error] {
   let shown = console.shown()?
-  console.arrived(shown)
+  if let Err(problem) = console.arrived(shown) { eprint f"console {shown} does not learn that it is shown: {problem.message}" }
   pass_on({...before, shown: shown})
 }
 
@@ -326,7 +350,7 @@ proc console_leaves(before: Seat) -> Result[Seat, Error] {
   let shown = console.shown()?
   var after = before
   if let active = before.active { if client_of(before, active)?.phase == .Active { after = pause(before, active)? } }
-  console.let_go(shown)
+  if let Err(problem) = console.let_go(shown) { eprint f"console {shown} stays: {problem.message}" }
   Ok({...after, shown: null})
 }
 
@@ -337,6 +361,8 @@ proc listen(socket: Path, owners: Str) -> Result[Int, Error] {
     socket.remove()
   }
   let listener = unix.listen_stream(socket)?
+  # Closing a descriptor that a client sent along can take as long as the client likes, so the kernel refuses to pass one.
+  linux.setsockopt_int(listener, linux.net_constants().SOL_SOCKET, SO_PASSRIGHTS, 0) ?? { |problem| eprint f"clients can pass descriptors: {problem.message}" }
   fs.set_owner(socket, uid: unix.id()?.euid, gid: group.lookup(owners)?.gid)
   socket.chmod(0o660)
   Ok(listener)
@@ -349,10 +375,12 @@ proc main(socket: Path = SOCKET, owners: Str = GROUP) [fs, net, process, env, ti
   let channel = e"NOTIFY_FD" ?? ""
   if channel != "" { let _ = unix.notify_ready(channel.parse_int()?)? }
   var running = true
+  var accept_at: Int? = null
   while running {
+    if let due = accept_at { accept_at = null when time.monotonic()? >= due }
     var watched = [{fd: client.fd, events: ["readable"]} for client in seat.clients]
-    if seat.clients.len() < MOST_CLIENTS { watched += [{fd: seat.listener, events: ["readable"]}] }
-    let ready = unix.poll_fds(watched, null)?
+    if accept_at == null { watched += [{fd: seat.listener, events: ["readable"]}] }
+    let ready = unix.poll_fds(watched, if accept_at == null { null } else { ACCEPT_AGAIN })?
     let signals = unix.take_signals()?
     if seat.follows {
       seat = console_arrived(seat) ?? seat when "USR2" in signals
@@ -361,16 +389,18 @@ proc main(socket: Path = SOCKET, owners: Str = GROUP) [fs, net, process, env, ti
     running = "TERM" not in signals and "INT" not in signals
     for entry in ready {
       if entry.fd == seat.listener {
-        seat = welcome(seat)?
+        match welcome(seat) {
+          Ok(after) => { seat = after }
+          Err(problem) => {
+            eprint f"a client cannot connect: {problem.message}"
+            accept_at = time.monotonic()? + NANOSECONDS
+          }
+        }
         continue
       }
-      match serve(seat, entry.fd) {
-        Ok(after) => { seat = after }
-        Err(problem) => {
-          print f"client {entry.fd} ends: {problem.message}"
-          seat = disconnect(seat, entry.fd)?
-        }
-      }
+      # A client that had to make room is gone.
+      continue unless entry.fd in [client.fd for client in seat.clients]
+      seat = serve(seat, entry.fd)?
     }
   }
   for client in seat.clients { seat = disconnect(seat, client.fd)? }

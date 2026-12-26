@@ -417,7 +417,7 @@ tools that a person starts for development don't count.
 | U1 | `mdevd`, `mdevd-coldplug` (done) | nothing | Lost events, coldplug races, removal, hostile names and links, and a device plugged into the running guest |
 | U2 | `amixer`, `aplay`, `alsactl`, and `alsaloop` (done) | nothing | Volume keys, levels kept over a reboot, the USB sound card scenario, and no underrun in the [audio proof](AUDIO.md#proof) |
 | U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | a chromium-build release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
-| U4 | `seatd` (done) | nothing | Tinyland's recovery and revocation tests against the unchanged wire protocol, and the [security review](SEAT.md#who-may-ask) |
+| U4 | `seatd` (done) | nothing | Tinyland's recovery and revocation tests against the unchanged wire protocol, and an independent security review, whose findings are fixed |
 | U5 | `doas` | XSH's account and authentication library | Refusals, lockout, terminal handling, cancellation, and the security review |
 | U6 | `tinyland-launcher`, `tinyland-bar` | a Wayland client library in XSH with shared-memory buffers, input and text | Same pixels and input behavior, start time and memory against the Rust programs |
 

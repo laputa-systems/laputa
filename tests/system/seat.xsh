@@ -220,17 +220,68 @@ test test_a_client_that_breaks_the_protocol_is_cut_off [fs, net, process, time, 
   stop(service)
 }
 
-test test_messages_may_come_in_pieces_and_descriptors_with_them_are_dropped [fs, net, process, time, error] { |ctx|
+test test_what_came_before_a_wrong_message_in_one_write_still_counts [fs, net, process, time, error] { |ctx|
+  let service = start(ctx)?
+  let wrong = message(999, b"")?
+  let first = join(service)?
+  ask(first, OPEN_SEAT)
+  assert words(first, 2)? == ["opened", "enable"]
+  let second = join(service)?
+  ask(second, OPEN_SEAT)
+  assert words(second, 1)? == ["opened"]
+  let _ = unix.write_all_fd(first, bytes.concat([message(CLOSE_SEAT, b"")?, wrong]))?
+  assert words(second, 1)? == ["enable"]
+  ask(second, PING)
+  assert words(second, 1)? == ["pong"], "it is enabled only once"
+  let _ = unix.write_all_fd(second, bytes.concat([message(PING, b"")?, b"\x07\0\xff\xff"]))?
+  assert words(second, 1)? == ["pong"]
+  assert is_cut_off(second)?
+  let third = join(service)?
+  let _ = unix.write_all_fd(third, bytes.concat([message(OPEN_SEAT, b"")?, wrong]))?
+  assert words(third, 2)? == ["opened", "enable"]
+  assert is_cut_off(third)?
+  let last = join(service)?
+  ask(last, OPEN_SEAT)
+  assert words(last, 2)? == ["opened", "enable"], "the seat is free again"
+  for fd in [first, second, third, last] { unix.close_fd(fd) }
+  stop(service)
+}
+
+test test_idle_clients_make_room_and_clients_with_a_seat_do_not [fs, net, process, time, error] { |ctx|
+  let service = start(ctx)?
+  let seated = join(service)?
+  ask(seated, OPEN_SEAT)
+  assert words(seated, 2)? == ["opened", "enable"]
+  let idle = [join(service)? for _ in range(30)]
+  let late = join(service)?
+  ask(late, OPEN_SEAT)
+  assert words(late, 1)? == ["opened"]
+  assert is_cut_off(idle[0])?, "the oldest goes first"
+  ask(seated, PING)
+  assert words(seated, 1)? == ["pong"]
+  for fd in [seated, late, @idle] { unix.close_fd(fd) }
+  stop(service)
+}
+
+test test_messages_may_come_in_pieces_and_descriptors_with_them_are_refused_or_dropped [fs, net, process, time, error] { |ctx|
   let service = start(ctx)?
   let client = join(service)?
   for byte in message(OPEN_SEAT, b"")?.chunks(1) {
-    let _ = linux.sendto(client, byte, rights: [0])?
+    let _ = unix.write_all_fd(client, byte)?
     time.sleep(10ms)
   }
   assert words(client, 2)? == ["opened", "enable"]
   let before = open_descriptors(service)?
-  for _ in range(20) { let _ = linux.sendto(client, message(PING, b"")?, rights: [0, 0, 0])? }
-  assert words(client, 20)?.len() == 20
+  # Since Linux 6.16 the kernel refuses them for the service. An older one takes the message and drops them.
+  var taken = 0
+  for _ in range(20) {
+    match linux.sendto(client, message(PING, b"")?, rights: [0, 0, 0]) {
+      Ok(_) => { taken += 1 }
+      Err(problem) => { assert problem.errno == 1, problem.message }
+    }
+  }
+  assert taken in [0, 20]
+  assert words(client, taken)?.len() == taken
   assert open_descriptors(service)? == before
   unix.close_fd(client)
   stop(service)

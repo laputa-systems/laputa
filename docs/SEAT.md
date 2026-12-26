@@ -26,8 +26,8 @@ has the screen and the keyboard. So the desktop user's own programs can wait for
 ends. They could also have ended the compositor or read its memory, since they run as the same user: the service separates that
 user from root, not the user's programs from each other.
 
-A client that breaks the protocol, does not read its answers, or asks for a second seat is disconnected. The service reads no
-descriptors that a client sends along.
+A client that breaks the protocol, does not read its answers, or asks for a second seat is disconnected, and its devices are taken
+back. The kernel refuses descriptors that a client sends along. Of 16 clients, the oldest without a seat makes room for the next one.
 
 ## Protocol
 
@@ -45,6 +45,6 @@ console and reading its keys, and asks the service before it shows another one.
 
 - **The compositor ends:** the service takes its devices back, gives its console back to the kernel, and lets the newest waiting client begin.
 - **The service is stopped:** the same happens for every client, and the socket is removed.
-- **The service is killed:** nothing is taken back. The compositor notices that the connection is gone and ends, and that releases
-  the screen. xinit starts the service again after a second; it removes the socket that was left behind. A lock on `/run/seatd.sock.lock`
+- **The service is killed:** nothing is taken back. Tinyland notices that the connection is gone and ends, and that releases
+  the screen. Another client could go on using its devices. xinit starts the service again after a second; it removes the socket that was left behind. A lock on `/run/seatd.sock.lock`
   keeps a second service from doing that while the first one runs.
