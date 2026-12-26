@@ -33,6 +33,9 @@ export const BACKUP_RUSTIC = "/usr/bin/rustic"
 const BACKUP_LOCK_WAIT = 30m
 const BACKUP_LOCK_POLL = 200ms
 
+## The tag that tells the runner's snapshots from those that somebody else saved in the repository.
+export const BACKUP_TAG = "laputa-backup"
+
 const BACKUP_SNAPSHOT_ID_RE = rx"^[0-9a-f]{64}$"
 
 # rustic saves a snapshot without what it could not read, says so only in warnings and exits with 0.
@@ -119,6 +122,12 @@ export type BackupScrub = {format: Str, created_wall_ms: Int, ok: Bool, snapshot
 
 ## What one invocation does to the repository.
 export enum BackupAction { Run, Scrub, Init }
+
+## One snapshot that rustic lists, and whether it has the runner's tag.
+export type BackupFound = {id: Str, tagged: Bool}
+
+## The ids of the runner's snapshots that stay after a good run, oldest first, and of those that go.
+export type BackupRetention = {kept: List[Str], dropped: List[Str]}
 
 type BackupSnapshot = {id: Str, problems: List[Str]}
 
@@ -271,59 +280,23 @@ export pure backup_config_from_json(value: Any) -> Result[BackupConfig, Error] {
   })
 }
 
-## Extract snapshot ids from rustic snapshot JSON.
-export pure backup_snapshot_ids(value: Any) -> Result[List[Str], Error] {
-  let entries = value.require(List[Any])?
-  var ids = []
-  for entry in entries {
+## The snapshots in rustic's listing, grouped or not, in its order.
+export pure backup_snapshots(value: Any) -> Result[List[BackupFound], Error] {
+  var found: List[BackupFound] = []
+  for entry in value.require(List[Any])? {
     let grouped = json.get(entry, ["snapshots"], null)
-    if grouped != null {
-      for snap in grouped.require(List[Any])? {
-        let id = json.get(snap, ["id"], "").require(Str)?
-        guard backup_snapshot_id_ok(id) else {
-          return Err(error.failure("snapshot entry has an invalid id"))
-        }
-        guard ! (id in ids) else {
-          return Err(error.failure(f"duplicate snapshot id {id}"))
-        }
-        ids += [id]
-      }
-    } else {
-      let id = json.get(entry, ["id"], "").require(Str)?
+    for snapshot in if grouped == null { [entry] } else { grouped.require(List[Any])? } {
+      let id = json.get(snapshot, ["id"], "").require(Str)?
       guard backup_snapshot_id_ok(id) else {
         return Err(error.failure("snapshot entry has an invalid id"))
       }
-      guard ! (id in ids) else {
+      guard ! (id in [known.id for known in found]) else {
         return Err(error.failure(f"duplicate snapshot id {id}"))
       }
-      ids += [id]
+      found += [{id, tagged: BACKUP_TAG in json.get(snapshot, ["tags"], []).require(List[Str])?}]
     }
   }
-  ids
-}
-
-## The newest policy-count snapshots.
-export pure backup_retention_keep_newest(ids: List[Str], keep_last: Int) -> List[Str] {
-  var index = 0
-  let kept = collect {
-    while index < ids.len() and index < keep_last {
-      yield ids[index]
-      index += 1
-    }
-  }
-  kept
-}
-
-## The snapshots outside the newest policy count.
-export pure backup_retention_forget(ids: List[Str], keep_last: Int) -> List[Str] {
-  var index = keep_last
-  let dropped = collect {
-    while index < ids.len() {
-      yield ids[index]
-      index += 1
-    }
-  }
-  dropped
+  found
 }
 
 ## Build a checked receipt for one successful backup.
@@ -436,19 +409,30 @@ export pure backup_scrub_bind(scrub: BackupScrub, available: List[Str]) -> Resul
   Ok()
 }
 
-## The listed snapshots that no finished backup recorded: a backup that failed or was killed after saving them left them behind.
-export pure backup_unfinished_snapshots(receipt: BackupReceipt?, available: List[Str]) -> List[Str] {
+## The runner's snapshots that no finished backup recorded: a backup that failed or was killed after saving them left them behind.
+export pure backup_unfinished_snapshots(receipt: BackupReceipt?, listed: List[BackupFound]) -> List[Str] {
   let finished = receipt?.kept_snapshot_ids ?? []
-  [id for id in available if ! (id in finished)]
+  [found.id for found in listed if found.tagged and ! (found.id in finished)]
 }
 
-## The older snapshots that a finished backup drops before it counts, so that incomplete ones never push out complete ones.
-## When no receipt tells which of them are complete, a pile above KEEP_LAST is an error, because counting could delete the complete ones.
-export pure backup_unfinished_to_forget(receipt: BackupReceipt?, older: List[Str], keep_last: Int) -> Result[List[Str], Error] {
-  let unfinished = backup_unfinished_snapshots(receipt, older)
-  return Ok(unfinished) when unfinished.len() < older.len()
-  return Ok([]) when older.len() <= keep_last
-  Err(error.failure(f"no receipt tells which of the {older.len()} older snapshots are complete, so none was deleted; delete all but {keep_last} of them with `rustic forget`"))
+## Which snapshots stay after the complete new one SNAPSHOT_ID, when OLDER is what the repository held before it, oldest first.
+## Incomplete ones go before anything is counted, so that they never push out complete ones. The runner's own snapshots are those
+## with its tag and, from before it set one, those in the receipt. Any other is somebody else's, and is neither counted nor dropped.
+## When no receipt tells which are complete, a pile above KEEP_LAST is an error, because counting could drop the complete ones.
+export pure backup_retention(receipt: BackupReceipt?, older: List[BackupFound], snapshot_id: Str, keep_last: Int) -> Result[BackupRetention, Error] {
+  let present = [found.id for found in older]
+  var complete = [id for id in receipt?.kept_snapshot_ids ?? [] if id in present]
+  var unfinished = backup_unfinished_snapshots(receipt, older)
+  if complete.is_empty() {
+    if unfinished.len() > keep_last {
+      return Err(error.failure(f"no receipt tells which of the {unfinished.len()} older snapshots are complete, so none was deleted; delete all but {keep_last} of them with `rustic forget`"))
+    }
+    complete = unfinished
+    unfinished = []
+  }
+  complete += [snapshot_id]
+  let surplus = if complete.len() > keep_last { complete.len() - keep_last } else { 0 }
+  Ok({kept: complete[surplus..], dropped: [@unfinished, @complete[..surplus]]})
 }
 
 pure backup_mount_field(field: Str) -> Str {
@@ -709,10 +693,11 @@ proc backup_rustic_output(
   Ok({text, log: errors_text})
 }
 
-proc backup_list_snapshots(config: BackupConfig, label: Str) -> Result[List[Str], Error] {
-  let text = backup_rustic(config, ["snapshots", "--json"], label)?
+# Ungrouped, rustic lists the snapshots by their time.
+proc backup_list_snapshots(config: BackupConfig, label: Str) -> Result[List[BackupFound], Error] {
+  let text = backup_rustic(config, ["snapshots", "--json", "--group-by", ""], label)?
   match json.decode(text) {
-    Ok(value) => backup_snapshot_ids(value),
+    Ok(value) => backup_snapshots(value),
     Err(problem) => Err(error.failure(f"{label} output is not JSON: {problem.message}")),
   }
 }
@@ -747,9 +732,9 @@ proc backup_run_hook(config: BackupConfig, hook: BackupHook?, label: Str) {
   Ok()
 }
 
-proc backup_new_snapshot(config: BackupConfig, before: List[Str]) -> Result[BackupSnapshot, Error] {
+proc backup_new_snapshot(config: BackupConfig, before: List[BackupFound]) -> Result[BackupSnapshot, Error] {
   # The level is set here so that no rustic configuration file can hide the warnings.
-  let args = ["--log-level", "info", "backup", "--json", "--exclude-if-present", config.exclude_if_present, @config.sources]
+  let args = ["--log-level", "info", "backup", "--json", "--tag", BACKUP_TAG, "--exclude-if-present", config.exclude_if_present, @config.sources]
   let {text, log} = backup_rustic_output(config, args, "backup")?
   let problems = backup_log_problems(log)
   if let Ok(value) = json.decode(text) {
@@ -757,9 +742,9 @@ proc backup_new_snapshot(config: BackupConfig, before: List[Str]) -> Result[Back
     return Ok({id, problems}) when backup_snapshot_id_ok(id)
   }
 
-  let listed = backup_list_snapshots(config, "snapshots-after-backup")?
-  for id in listed {
-    return Ok({id, problems}) unless id in before
+  let known = [found.id for found in before]
+  for found in backup_list_snapshots(config, "snapshots-after-backup")? {
+    return Ok({id: found.id, problems}) when found.tagged and ! (found.id in known)
   }
   Err(error.failure("backup produced no new snapshot"))
 }
@@ -866,19 +851,20 @@ proc backup_fail_scrub(config: BackupConfig, snapshot_ids: List[Str], problem: E
 proc backup_scrub(config: BackupConfig) [fs, process, time, io, error] {
   let job = e"LAPUTA_TIMER_NAME" ?? ""
   backup_write_unsuccessful_scrub(config, [], "the scrub did not finish")
-  var before = []
+  var before: List[Str] = []
   let outcome = try {
     backup_require(fp"{config.password_file}".exists()?, f"backup password file is missing: {config.password_file}")
     backup_require(fp"{config.rustic}".exists()?, f"rustic is missing: {config.rustic}")
-    before = backup_list_snapshots(config, "snapshots-before-scrub")?
+    let found = backup_list_snapshots(config, "snapshots-before-scrub")?
+    before = [snapshot.id for snapshot in found]
     backup_scrub_path(config).parent().mkdir()
     backup_log(f"event=scrub-start job={job} repository={config.repository} snapshots={before.len()}")
     let _ = backup_rustic(config, ["check", "--read-data"], "scrub")?
-    let after = backup_list_snapshots(config, "snapshots-after-scrub")?
+    let after = [snapshot.id for snapshot in backup_list_snapshots(config, "snapshots-after-scrub")?]
     let listed_after = after |> sort
     let listed_before = before |> sort
     backup_require(listed_after == listed_before, "the repository changed during the scrub")
-    let unfinished = backup_unfinished_snapshots(backup_last_receipt(config)?, before)
+    let unfinished = backup_unfinished_snapshots(backup_last_receipt(config)?, found)
     backup_require(unfinished.is_empty(), f"all data is readable, but no finished backup recorded these snapshots, so they may lack files: {unfinished.join(" ")}")?
   }
   match outcome {
@@ -934,20 +920,24 @@ proc backup_run(config: BackupConfig) [fs, process, time, io, error] {
     let _ = backup_rustic(config, ["check"], "check")?
     let checked_wall_ms = time.now()
     backup_log(f"event=backup-check job={job} outcome=ok")
-    let unfinished = backup_unfinished_to_forget(backup_last_receipt(config)?, before, config.keep_last)?
-    if ! unfinished.is_empty() {
-      let _ = backup_rustic(config, ["forget", @unfinished], "forget-unfinished")?
-      backup_log(f"event=backup-forget-unfinished job={job} snapshots={unfinished.len()}")
+    let {kept, dropped} = backup_retention(backup_last_receipt(config)?, before, snapshot_id, config.keep_last)?
+    if ! dropped.is_empty() {
+      let _ = backup_rustic(config, ["forget", @dropped], "forget")?
+      backup_log(f"event=backup-forget job={job} snapshots={dropped.len()}")
     }
-    let _ = backup_rustic(config, ["forget", "--keep-last", f"{config.keep_last}", "--prune"], "forget")?
-    let listed = backup_list_snapshots(config, "snapshots-after-prune")?
-    backup_require(snapshot_id in listed, f"retention pruned the new snapshot {snapshot_id}")
-    backup_require(listed.len() <= config.keep_last, f"retention kept {listed.len()} snapshots with keep_last={config.keep_last}")
+    let _ = backup_rustic(config, ["prune"], "prune")?
+    let listed = [found.id for found in backup_list_snapshots(config, "snapshots-after-prune")?]
+    for id in kept {
+      backup_require(id in listed, f"retention pruned the snapshot {id}")
+    }
+    for id in dropped {
+      backup_require(! (id in listed), f"retention left the snapshot {id} with keep_last={config.keep_last}")
+    }
     backup_write_receipt(
       config,
-      backup_receipt_new(time.now(), snapshot_id, config.sources, config.keep_last, listed, checked_wall_ms),
+      backup_receipt_new(time.now(), snapshot_id, config.sources, config.keep_last, kept, checked_wall_ms),
     )
-    backup_log(f"event=backup-finish job={job} outcome=ok snapshot={snapshot_id} kept={listed.len()}")?
+    backup_log(f"event=backup-finish job={job} outcome=ok snapshot={snapshot_id} kept={kept.len()}")?
   }
   let release = if release_needed {
     backup_run_hook(config, config.release, "release")

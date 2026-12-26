@@ -110,15 +110,6 @@ test test_shipped_config_defines_the_backup_contract [fs, error] {
   }
 }
 
-test test_retention_keeps_exactly_the_newest_policy_count [error] {
-  let newest_first = ["s5", "s4", "s3", "s2", "s1"]
-  assert backup.backup_retention_keep_newest(newest_first, 3) == ["s5", "s4", "s3"]
-  assert backup.backup_retention_forget(newest_first, 3) == ["s2", "s1"]
-  assert backup.backup_retention_keep_newest(["s2", "s1"], 3) == ["s2", "s1"]
-  assert backup.backup_retention_forget(["s2", "s1"], 3) == []
-  assert backup.backup_retention_keep_newest([], 3) == []
-}
-
 test test_receipt_roundtrip_and_binding [error] {
   let receipt = backup.backup_receipt_new(BASE, ID_A, ["/etc", "/home", "/var"], 3, [ID_A, ID_B], BASE + 5)
   let encoded = json.encode(receipt)?
@@ -224,15 +215,16 @@ test test_config_rejects_an_exclude_name_with_a_path [error] {
 }
 
 test test_snapshot_listing_accepts_plain_and_grouped_shapes [error] {
-  let plain = json.decode(f"""[{{"id": "{ID_A}"}}, {{"id": "{ID_B}"}}]""")?
-  assert backup.backup_snapshot_ids(plain)? == [ID_A, ID_B]
+  let plain = json.decode(f"""[{{"id": "{ID_A}", "tags": ["mine", "{backup.BACKUP_TAG}"]}}, {{"id": "{ID_B}"}}]""")?
+  assert [found.tagged for found in backup.backup_snapshots(plain)?] == [true, false]
+  assert [found.id for found in backup.backup_snapshots(plain)?] == [ID_A, ID_B]
   let grouped = json.decode(f"""[{{"group_key": {{}}, "snapshots": [{{"id": "{ID_A}"}}]}}, {{"group_key": {{}}, "snapshots": [{{"id": "{ID_B}"}}]}}]""")?
-  assert backup.backup_snapshot_ids(grouped)? == [ID_A, ID_B]
+  assert [found.id for found in backup.backup_snapshots(grouped)?] == [ID_A, ID_B]
 }
 
 test test_snapshot_listing_rejects_a_bad_id [error] {
   let value = json.decode("""[{"id": "latest"}]""")?
-  assert backup.backup_snapshot_ids(value) is Err(_)
+  assert backup.backup_snapshots(value) is Err(_)
 }
 
 test test_path_overlap_is_bidirectional [error] {
@@ -446,26 +438,33 @@ test test_rustic_warnings_count_as_missing_files_unless_known_to_be_harmless [er
   }
 }
 
-test test_snapshots_that_no_finished_backup_recorded_are_unfinished [error] {
+pure found(id: Str, tagged = true) -> backup.BackupFound { {id, tagged} }
+
+test test_only_the_runners_own_snapshots_can_be_unfinished [error] {
   let receipt = backup.backup_receipt_new(BASE, ID_B, ["/etc"], 3, [ID_A, ID_B], BASE)
-  assert backup.backup_unfinished_snapshots(receipt, [ID_A, ID_B]).is_empty()
-  assert backup.backup_unfinished_snapshots(receipt, [ID_A, ID_B, ID_C]) == [ID_C]
-  assert backup.backup_unfinished_snapshots(null, [ID_A]) == [ID_A]
-  assert backup.backup_unfinished_snapshots(null, []).is_empty()
+  assert backup.backup_unfinished_snapshots(receipt, [found(ID_A, tagged: false), found(ID_B)]).is_empty()
+  assert backup.backup_unfinished_snapshots(receipt, [found(ID_A), found(ID_B), found(ID_C)]) == [ID_C]
+  assert backup.backup_unfinished_snapshots(receipt, [found(ID_C, tagged: false)]).is_empty()
+  assert backup.backup_unfinished_snapshots(null, [found(ID_A), found(ID_B, tagged: false)]) == [ID_A]
+}
+
+test test_retention_keeps_the_newest_complete_snapshots [error] {
+  let receipt = backup.backup_receipt_new(BASE, ID_B, ["/etc"], 3, [ID_A, ID_B], BASE)
+  let listed = [found(ID_C), found(ID_B), found(ID_A)]
+  assert backup.backup_retention(receipt, listed, "new", 3)? == {kept: [ID_A, ID_B, "new"], dropped: [ID_C]}
+  assert backup.backup_retention(receipt, listed, "new", 2)? == {kept: [ID_B, "new"], dropped: [ID_C, ID_A]}
+  assert backup.backup_retention(receipt, [found(ID_B, tagged: false)], "new", 1)? == {kept: ["new"], dropped: [ID_B]}
 }
 
 test test_only_a_receipt_that_knows_the_repository_names_snapshots_to_forget [error] {
-  let receipt = backup.backup_receipt_new(BASE, ID_B, ["/etc"], 3, [ID_A, ID_B], BASE)
-  for known in [[ID_A, ID_B, ID_C], [ID_B, ID_C]] {
-    assert backup.backup_unfinished_to_forget(receipt, known, 1)? == [ID_C]
-  }
-  assert backup.backup_unfinished_to_forget(receipt, [ID_A, ID_B], 1)?.is_empty()
   let stranger = backup.backup_receipt_new(BASE, ID_C, ["/etc"], 3, [ID_C], BASE)
   let strangers: List[backup.BackupReceipt?] = [null, stranger]
+  let older = [found(ID_A), found(ID_B)]
   for unknown in strangers {
-    assert backup.backup_unfinished_to_forget(unknown, [ID_A, ID_B], 2)?.is_empty()
-    assert backup.backup_unfinished_to_forget(unknown, [ID_A, ID_B], 1) is Err(_)
-    assert backup.backup_unfinished_to_forget(unknown, [], 1)?.is_empty()
+    assert backup.backup_retention(unknown, older, "new", 2)? == {kept: [ID_B, "new"], dropped: [ID_A]}
+    assert backup.backup_retention(unknown, older, "new", 1) is Err(_)
+    assert backup.backup_retention(unknown, [], "new", 1)? == {kept: ["new"], dropped: []}
+    assert backup.backup_retention(unknown, [found(ID_A, tagged: false)], "new", 1)? == {kept: ["new"], dropped: []}
   }
 }
 
@@ -473,7 +472,7 @@ pure snapshot_named(letter: Str) -> Str { [letter for _ in range(64)].join("") }
 
 type Machine = {config: Str, receipt: Path, home: Path, snapshots: Path, warnings: Path, next: Path, broken: Path}
 
-## A repository with no snapshot, and a rustic that keeps snapshot ids in a file, oldest first. It fails at the step named in BROKEN.
+## A repository with no snapshot, and a rustic that keeps snapshot ids in a file, oldest first, each with its tag. It fails at the step named in BROKEN.
 proc machine(root: Path) -> Result[Machine, Error] {
   let fixture = scrub_fixture(root)?
   let home = fp"{root}/home"
@@ -493,17 +492,17 @@ proc machine(root: Path) -> Result[Machine, Error] {
 broken=$(cat {made.broken})
 [ -n "$broken" ] && case " $* " in *" $broken "*) echo "broken at $broken" >&2; exit 1 ;; esac
 case " $* " in
-*' snapshots '*) sed 's/.*/{{"id":"&"}}/' {made.snapshots} | paste -s -d , | sed 's/.*/[&]/' ;;
+*' snapshots '*) sed 's/ /","tags":["/; s/.*/{{"id":"&"]}}/' {made.snapshots} | paste -s -d , | sed 's/.*/[&]/' ;;
 *' backup '*)
-  cat {made.next} >> {made.snapshots}
+  case " $* " in *' --tag laputa-backup '*) tag=laputa-backup ;; *) tag= ;; esac
+  sed "s/$/ $tag/" {made.next} >> {made.snapshots}
   echo '[INFO] starting to backup ["/etc"] ...' >&2
   cat {made.warnings} >&2
   printf '{{"id":"%s"}}' "$(cat {made.next})" ;;
 *' ls '*) echo '["photo1"]' ;;
-*' forget --keep-last '*) tail -n "$4" {made.snapshots} > {made.next}; cat {made.next} > {made.snapshots} ;;
 *' forget '*)
   shift 2
-  for id; do sed -i "/^$id$/d" {made.snapshots}; done ;;
+  for id; do sed -i "/^$id /d" {made.snapshots}; done ;;
 esac
 """, mode: 0o700)
   made
@@ -579,9 +578,9 @@ test test_a_run_that_ends_while_pruning_costs_no_complete_snapshot [fs, process,
   for letter in ["a", "b", "c"] { backed_up(on, letter) }
   assert backed_up(on, "1", UNREAD_FILE + "\n") is Err(_)
 
-  on.broken.write("forget --keep-last")
+  on.broken.write("prune")
   assert backed_up(on, "2") is Err(_)
-  assert left(on)? == "abc2"
+  assert left(on)? == "bc2"
   assert recorded(on)? == "abc"
 
   on.broken.write("")
@@ -666,4 +665,36 @@ test test_mount_tables_are_read_as_the_boot_and_the_kernel_write_them [error] {
   assert backup.backup_mount_matters("/var", "/var/lib", ["/"])
   assert ! backup.backup_mount_matters("/var", "/var/lib", ["/", "/var/lib"])
   assert ! backup.backup_mount_matters("/homes", "/home", ["/"])
+}
+
+test test_snapshots_saved_by_hand_are_neither_counted_nor_deleted [fs, process, time, io, env, error] { |ctx|
+  return unless root_only()
+  let on = machine(test.temp_dir(ctx, name: "backup-by-hand")?)?
+  for letter in ["1", "a", "2", "b", "3", "4", "c", "d"] {
+    if letter.parse_int() is Ok(_) {
+      on.snapshots.write(f"{on.snapshots.read_text()?}{snapshot_named(letter)} \n")
+    } else {
+      backed_up(on, letter)
+    }
+  }
+  assert left(on)? == "12b34cd"
+  assert recorded(on)? == "bcd"
+  backup.backup_main("scrub", "--config", on.config)
+
+  # Without a receipt the ones saved by hand still don't make a pile.
+  on.receipt.remove()
+  backed_up(on, "e")
+  assert left(on)? == "1234cde"
+}
+
+test test_snapshots_from_before_the_tag_age_out_by_the_receipt [fs, process, time, io, env, error] { |ctx|
+  return unless root_only()
+  let on = machine(test.temp_dir(ctx, name: "backup-untagged")?)?
+  for letter in ["a", "b", "c"] { backed_up(on, letter) }
+  on.snapshots.write(on.snapshots.read_text()?.replace("laputa-backup", with: ""))
+  for {letter, expected} in [{letter: "d", expected: "bcd"}, {letter: "e", expected: "cde"}, {letter: "f", expected: "def"}] {
+    backed_up(on, letter)
+    assert left(on)? == expected
+    assert recorded(on)? == expected
+  }
 }
