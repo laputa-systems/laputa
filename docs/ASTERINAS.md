@@ -211,7 +211,8 @@ removes their named containers.
 - Devices: block devices appear in the `block` class with `uevent`
   attributes, partitions, and device numbers that match Linux; the packaged
   `mdevd` and `mdevd-coldplug` coldplugged at boot and after a daemon restart. The XSH
-  [device service](CORE-INFRASTRUCTURE.md#boot-device-policy) that replaced them has not run there yet.
+  [device service](CORE-INFRASTRUCTURE.md#boot-device-policy) that replaced them passed the boot proof on
+  Asterinas and the `device` cohort on both backends at `680d844df` on 2026-12-26; the other cohorts have not run with it.
 - Clock: `clock_settime`, `adjtimex`, and `clock_adjtime` make CLOCK_REALTIME
   settable and steerable. `STA_INS` and `STA_DEL` schedule a leap second at
   the next UTC day boundary, which CLOCK_REALTIME repeats or skips and which
