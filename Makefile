@@ -94,8 +94,7 @@ MIRROR_BINS := -p laputa-mirror --bin laputa-mirror -p trust-fixture-server --bi
 ifneq ($(origin DEPLOY_HOST),undefined)
 export DEPLOY_HOST
 endif
-PNPM_VERSION ?= 12.18.0
-PNPM_ROOT ?= target/pnpm
+PNPM_ROOT ?= $(MIRROR)/target/pnpm
 
 .PHONY: check lint test test-ci ci-pins ci-keys ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux verify store-gc clean distclean fetch fetch-seed seed seed-smoke \
 	need-xsh need-host-xsh host-xsh vmlib host-mirror fetch-mirror mirror-crates xsh-test-pull xsh-test-image \
@@ -601,10 +600,11 @@ mirror-build-x86_64-musl:
 	  --output type=local,dest=target/docker-output \
 	  .
 
-mirror-frontend:
-	cd $(MIRROR) && npm install --global --prefix "$(PNPM_ROOT)" --ignore-scripts "pnpm@$(PNPM_VERSION)"
-	cd $(MIRROR) && "$(PNPM_ROOT)/bin/pnpm" install --frozen-lockfile
-	cd $(MIRROR) && "$(PNPM_ROOT)/bin/pnpm" run build
+# infra/mirror/pnpm.lock pins pnpm and its digest for each host.
+mirror-frontend: need-host-xsh
+	$(HOST_XSH_ENV) $(XSH) infra/mirror/fetch_pnpm.xsh -- infra/mirror/pnpm.lock "$(PNPM_ROOT)"
+	cd $(MIRROR) && "$(abspath $(PNPM_ROOT))/bin/pnpm" install --frozen-lockfile
+	cd $(MIRROR) && "$(abspath $(PNPM_ROOT))/bin/pnpm" run build
 
 # Interactive passkey walkthrough on http://localhost:3000; see mirror/examples/demo.rs.
 mirror-demo: mirror-frontend
