@@ -43,7 +43,7 @@ jobs:
           sh ci/xsh-release fetch .out/host/x86_64 >&2
           .out/host/x86_64/xsh ci/changes.xsh -- ci ci/skipped-paths.txt "$GITHUB_REPOSITORY" .github/workflows/ci.yml >> "$GITHUB_OUTPUT"
       - if: steps.paths.outputs.test == 'true'
-        uses: laputa-systems/buildlib/setup@v0.15.0
+        uses: laputa-systems/buildlib/setup@v0.17.0
         with:
           tools: rg jaq
           lock: .github/tools.lock.json
