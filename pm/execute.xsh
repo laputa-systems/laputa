@@ -341,7 +341,14 @@ proc execute_node(context: ExecuteContext, node: types.PlanNode) -> Result[types
   # Keep action dispatch out of a constructor-pattern boundary.  The pinned
   # published runner parses qualified tag patterns differently from the newer
   # host checker; the typed predicate is stable across both runners.
-  return execute_build_local(context, node) when types.plan_action_is_build(node.action)
+  if types.plan_action_is_build(node.action) {
+    let lock_path = store.build_lock_path(context.store_root, node.artifact_key)?
+    lock_path.parent.mkdir()
+    let lock = fs.lock(lock_path)?
+    defer fs.unlock(lock)
+    return execute_existing_local(context, node) when store.artifact_available(context.store_root, node.artifact_key)
+    return execute_build_local(context, node)
+  }
 
   execute_remote_node(context, node)
 }

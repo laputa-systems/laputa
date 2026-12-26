@@ -100,6 +100,215 @@ main(@args)?
   test.run_xsh(ctx, source, [], [plan_path.display(), repo_root.display(), store_root.display()], {XSH_MODULE_PATH: modules})?
 }
 
+proc write_overlap_worker(script: Path) {
+  script.write(r"""use pm.execute
+use pm.plan_json
+
+proc main(...argv: List[Str]) [fs, net, process, env, time, error] {
+  let control = fp"{argv[3]}"
+  fp"{control}/ready-{argv[4]}".write("ready")
+  wait until fp"{control}/start".exists() within 30s every 10ms
+  fp"{control}/attempt-{argv[4]}".write("attempt")
+  env ({LAPUTA_OVERLAP_CONTROL: control.display(), LAPUTA_OVERLAP_ID: argv[4]}) {
+    let _ = execute.build_plan(plan_json.read(fp"{argv[0]}")?, fp"{argv[1]}", fp"{argv[2]}", "", 1)?
+  }
+}
+
+main(@args)?
+""")
+  fp"{script.parent}/barrier.xsh".write(r"""proc main(control: Path, id: Str) [fs, time, error] {
+  wait until fp"{control}/finish".exists() within 30s every 10ms
+  if id == "a" and fp"{control}/fail-a".exists() { fail "injected build failure" }
+}
+
+main(@args)?
+""")
+}
+
+proc overlap_recipe(repo_root: Path, name = "execute-tool") {
+  let recipe_path = fp"{repo_root}/packages/{name}/PKGBUILD.xsh"
+  let original = recipe_path.read_text()?
+  let marker = "  let target ="
+  let replacement = r"""  let control = fp"{env("LAPUTA_OVERLAP_CONTROL")?}"
+  let id = env("LAPUTA_OVERLAP_ID")?
+  fp"{control}/build-{id}".write("building")
+  let barrier = fp"{control}/barrier.xsh"
+  run xsh $barrier -- $control $id
+  let target ="""
+  recipe_path.write(original.replace(marker, with: replacement).replace("[fs, error]", with: "[fs, process, env, error]"))
+}
+
+test test_execute_overlapping_builds_share_one_artifact [fs, net, process, env, time, error] { |ctx|
+  let repo_root = copied_execute_repository(ctx, "execute-overlap-repo")?
+  overlap_recipe(repo_root)
+  let value = resolve_execute_plan_for_roots(repo_root, ["execute-tool"])?
+  let object_store = execute_store(ctx, "execute-overlap-store")?
+  let control = test.temp_dir(ctx, name: "execute-overlap-control")?
+  let plan_path = fp"{control}/plan.json"
+  plan_json.write_plan(plan_path, value)
+  let script = fp"{control}/worker.xsh"
+  write_overlap_worker(script)
+  let runner = configured_executor_binary("xsh")?
+  let first = spawn run $runner $script $plan_path $repo_root $object_store $control a ?
+  defer { let _ = first.cancel(signal: "KILL", kill_after: 0ms) }
+  let second = spawn run $runner $script $plan_path $repo_root $object_store $control b ?
+  defer { let _ = second.cancel(signal: "KILL", kill_after: 0ms) }
+  wait until fp"{control}/ready-a".exists() and fp"{control}/ready-b".exists() within 30s every 10ms
+  fp"{control}/start".write("start")
+  wait until fp"{control}/attempt-a".exists() and fp"{control}/attempt-b".exists() within 30s every 10ms
+  wait until fp"{control}/build-a".exists() or fp"{control}/build-b".exists() within 30s every 10ms
+  let duplicate = try {
+    wait until fp"{control}/build-a".exists() and fp"{control}/build-b".exists() within 2s every 10ms
+  }
+  fp"{control}/finish".write("finish")
+  let statuses = wait [first, second]?
+  assert statuses[0].ok and statuses[1].ok
+  assert duplicate is Err(_)
+  assert store.verify_artifact(object_store, node_named(value, "execute-tool")?.artifact_key) is Ok(_)
+}
+
+test test_execute_distinct_keys_build_concurrently [fs, net, process, env, time, error] { |ctx|
+  let repo_root = copied_execute_repository(ctx, "execute-distinct-repo")?
+  overlap_recipe(repo_root)
+  overlap_recipe(repo_root, "execute-dep")
+  let plan_a = resolve_execute_plan_for_roots(repo_root, ["execute-tool"])?
+  let plan_b = resolve_execute_plan_for_roots(repo_root, ["execute-dep"])?
+  let object_store = execute_store(ctx, "execute-distinct-store")?
+  let control = test.temp_dir(ctx, name: "execute-distinct-control")?
+  let plan_path_a = fp"{control}/plan-a.json"
+  let plan_path_b = fp"{control}/plan-b.json"
+  plan_json.write_plan(plan_path_a, plan_a)
+  plan_json.write_plan(plan_path_b, plan_b)
+  let script = fp"{control}/worker.xsh"
+  write_overlap_worker(script)
+  fp"{control}/start".write("start")
+  let runner = configured_executor_binary("xsh")?
+  let first = spawn run $runner $script $plan_path_a $repo_root $object_store $control a ?
+  defer { let _ = first.cancel(signal: "KILL", kill_after: 0ms) }
+  let second = spawn run $runner $script $plan_path_b $repo_root $object_store $control b ?
+  defer { let _ = second.cancel(signal: "KILL", kill_after: 0ms) }
+  wait until fp"{control}/build-a".exists() and fp"{control}/build-b".exists() within 30s every 10ms
+  fp"{control}/finish".write("finish")
+  let statuses = wait [first, second]?
+  assert statuses[0].ok and statuses[1].ok
+  assert store.verify_artifact(object_store, node_named(plan_a, "execute-tool")?.artifact_key) is Ok(_)
+  assert store.verify_artifact(object_store, node_named(plan_b, "execute-dep")?.artifact_key) is Ok(_)
+}
+
+test test_execute_waiter_builds_after_owner_failure [fs, net, process, env, time, error] { |ctx|
+  let repo_root = copied_execute_repository(ctx, "execute-overlap-failure-repo")?
+  overlap_recipe(repo_root)
+  let value = resolve_execute_plan_for_roots(repo_root, ["execute-tool"])?
+  let object_store = execute_store(ctx, "execute-overlap-failure-store")?
+  let control = test.temp_dir(ctx, name: "execute-overlap-failure-control")?
+  let plan_path = fp"{control}/plan.json"
+  plan_json.write_plan(plan_path, value)
+  let script = fp"{control}/worker.xsh"
+  write_overlap_worker(script)
+  fp"{control}/start".write("start")
+  fp"{control}/fail-a".write("fail")
+  let runner = configured_executor_binary("xsh")?
+  let first = spawn run $runner $script $plan_path $repo_root $object_store $control a ?
+  defer { let _ = first.cancel(signal: "KILL", kill_after: 0ms) }
+  wait until fp"{control}/build-a".exists() within 30s every 10ms
+  let second = spawn run $runner $script $plan_path $repo_root $object_store $control b ?
+  defer { let _ = second.cancel(signal: "KILL", kill_after: 0ms) }
+  wait until fp"{control}/ready-b".exists() within 30s every 10ms
+  fp"{control}/finish".write("finish")
+  let statuses = wait [first, second]?
+  assert ! statuses[0].ok and statuses[1].ok
+  assert fp"{control}/build-b".exists()?
+  assert store.verify_artifact(object_store, node_named(value, "execute-tool")?.artifact_key) is Ok(_)
+}
+
+test test_execute_waiter_builds_after_owner_cancellation [fs, net, process, env, time, error] { |ctx|
+  let repo_root = copied_execute_repository(ctx, "execute-overlap-cancel-repo")?
+  overlap_recipe(repo_root)
+  let value = resolve_execute_plan_for_roots(repo_root, ["execute-tool"])?
+  let object_store = execute_store(ctx, "execute-overlap-cancel-store")?
+  let control = test.temp_dir(ctx, name: "execute-overlap-cancel-control")?
+  let plan_path = fp"{control}/plan.json"
+  plan_json.write_plan(plan_path, value)
+  let script = fp"{control}/worker.xsh"
+  write_overlap_worker(script)
+  fp"{control}/start".write("start")
+  let runner = configured_executor_binary("xsh")?
+  let first = spawn run $runner $script $plan_path $repo_root $object_store $control a ?
+  defer { let _ = first.cancel(signal: "KILL", kill_after: 0ms) }
+  wait until fp"{control}/build-a".exists() within 30s every 10ms
+  let second = spawn run $runner $script $plan_path $repo_root $object_store $control b ?
+  defer { let _ = second.cancel(signal: "KILL", kill_after: 0ms) }
+  wait until fp"{control}/ready-b".exists() within 30s every 10ms
+  first.cancel(signal: "TERM", kill_after: 5s)
+  fp"{control}/finish".write("finish")
+  let status = wait second?
+  assert status.ok
+  assert fp"{control}/build-b".exists()?
+  assert store.verify_artifact(object_store, node_named(value, "execute-tool")?.artifact_key) is Ok(_)
+}
+
+test test_execute_waiter_runs_its_distinct_proof [fs, net, process, env, time, error] { |ctx|
+  let repo_a = copied_execute_repository(ctx, "execute-overlap-proof-repo-a")?
+  let repo_b = copied_execute_repository(ctx, "execute-overlap-proof-repo-b")?
+  overlap_recipe(repo_a)
+  overlap_recipe(repo_b)
+  let proof = fp"{repo_b}/packages/execute-tool/proof.xsh"
+  proof.write(proof.read_text()? + "\n")
+  let plan_a = resolve_execute_plan_for_roots(repo_a, ["execute-tool"])?
+  let plan_b = resolve_execute_plan_for_roots(repo_b, ["execute-tool"])?
+  let node_a = node_named(plan_a, "execute-tool")?
+  let node_b = node_named(plan_b, "execute-tool")?
+  assert node_a.artifact_key == node_b.artifact_key
+  assert node_a.proof_key != node_b.proof_key
+  let object_store = execute_store(ctx, "execute-overlap-proof-store")?
+  let control = test.temp_dir(ctx, name: "execute-overlap-proof-control")?
+  let plan_path_a = fp"{control}/plan-a.json"
+  let plan_path_b = fp"{control}/plan-b.json"
+  plan_json.write_plan(plan_path_a, plan_a)
+  plan_json.write_plan(plan_path_b, plan_b)
+  let script = fp"{control}/worker.xsh"
+  write_overlap_worker(script)
+  fp"{control}/start".write("start")
+  let runner = configured_executor_binary("xsh")?
+  let first = spawn run $runner $script $plan_path_a $repo_a $object_store $control a ?
+  defer { let _ = first.cancel(signal: "KILL", kill_after: 0ms) }
+  wait until fp"{control}/build-a".exists() within 30s every 10ms
+  let second = spawn run $runner $script $plan_path_b $repo_b $object_store $control b ?
+  defer { let _ = second.cancel(signal: "KILL", kill_after: 0ms) }
+  wait until fp"{control}/ready-b".exists() within 30s every 10ms
+  fp"{control}/finish".write("finish")
+  let statuses = wait [first, second]?
+  assert statuses[0].ok and statuses[1].ok
+  assert ! fp"{control}/build-b".exists()?
+  assert store.reproof_receipt_path(object_store, node_b.artifact_key, node_b.proof_key).exists()?
+}
+
+test test_execute_cancelled_waiter_does_not_cancel_owner [fs, net, process, env, time, error] { |ctx|
+  let repo_root = copied_execute_repository(ctx, "execute-overlap-waiter-repo")?
+  overlap_recipe(repo_root)
+  let value = resolve_execute_plan_for_roots(repo_root, ["execute-tool"])?
+  let object_store = execute_store(ctx, "execute-overlap-waiter-store")?
+  let control = test.temp_dir(ctx, name: "execute-overlap-waiter-control")?
+  let plan_path = fp"{control}/plan.json"
+  plan_json.write_plan(plan_path, value)
+  let script = fp"{control}/worker.xsh"
+  write_overlap_worker(script)
+  fp"{control}/start".write("start")
+  let runner = configured_executor_binary("xsh")?
+  let first = spawn run $runner $script $plan_path $repo_root $object_store $control a ?
+  defer { let _ = first.cancel(signal: "KILL", kill_after: 0ms) }
+  wait until fp"{control}/build-a".exists() within 30s every 10ms
+  let second = spawn run $runner $script $plan_path $repo_root $object_store $control b ?
+  defer { let _ = second.cancel(signal: "KILL", kill_after: 0ms) }
+  wait until fp"{control}/ready-b".exists() within 30s every 10ms
+  second.cancel(signal: "TERM", kill_after: 5s)
+  fp"{control}/finish".write("finish")
+  let status = wait first?
+  assert status.ok
+  assert ! fp"{control}/build-b".exists()?
+  assert store.verify_artifact(object_store, node_named(value, "execute-tool")?.artifact_key) is Ok(_)
+}
+
 proc write_execute_metapackage(repo_root: Path) {
   let package = fp"{repo_root}/packages/execute-meta"
   package.mkdir()

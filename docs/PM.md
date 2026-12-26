@@ -733,7 +733,10 @@ publication and cleanup.
   file. The payload is hashed once, while it is copied; a copy whose digest
   differs from the staged digest fails the commit, so a writer that changes
   the staged payload after it was hashed cannot poison the key or leave a
-  stale digest in a receipt. A commit holds the key's lock and reclaims staging left by an
+  stale digest in a receipt. Local builds of the same key share a separate
+  persistent build lock and recheck the completed artifact after acquiring it;
+  the lock file is retained so waiters cannot acquire different inodes. A
+  commit holds the key's publication lock and reclaims staging left by an
   interrupted commit of the same key, but only real directories. Other keys'
   staging is left alone.
 - **Publication and durability:** every staged regular file and directory is

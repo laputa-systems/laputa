@@ -107,6 +107,8 @@ test test_store_rejects_missing_and_invalid_keys [fs, error] { |ctx|
   let key = digest("missing")
   expect_store_error(ctx, store.lookup(root, key), "is missing")
   expect_store_error(ctx, store.lookup(root, "../not-a-key"), "artifact key must be a lowercase SHA-256 digest")
+  assert store.build_lock_path(root, "../not-a-key") is Err(_)
+  assert store.build_lock_path(root, key)? == fp"{root}/v2/locks/{key}.build.lock"
 }
 
 test test_store_commits_atomically_and_reuses_exact_artifact [fs, error] { |ctx|

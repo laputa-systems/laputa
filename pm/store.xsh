@@ -57,6 +57,12 @@ pure lock_path(root: Path, key: Str) -> Path {
   fp"{store_layout(root)}/locks/{key}.lock"
 }
 
+## The persistent lock for serializing local builds of one artifact key.
+export proc build_lock_path(root: Path, key: Str) [error] -> Result[Path, Error] {
+  require_key(key)
+  fp"{store_layout(root)}/locks/{key}.build.lock"
+}
+
 pure receipt_path(dir: Path) -> Path {
   fp"{dir}/artifact.json"
 }
