@@ -358,6 +358,23 @@ proc stage_object(
   object.write(p"artifact.json", json.encode(receipt_dto(value))? + "\n")
 }
 
+# Unpublish before removing any payload bytes. A crash during recursive cleanup
+# then leaves only a temporary entry, never a partially deleted published key.
+proc retire_artifact(root: Path, key: Str) {
+  require_key(key)
+  fp"{store_layout(root)}/tmp".mkdir()
+  let layout = fs.open_root(store_layout(root))?
+  let source = confined.rel(f"sha256/{key}")?
+  if layout.stat(source)?.kind != "dir" {
+    return Err(types.PmError.PackageContract(f"artifact {key} is not a directory"))
+  }
+  let retired = f"tmp/{fs.temp_sibling(fp"{key}")?.name}"
+  layout.rename(from: source, to: confined.rel(retired)?)
+  layout.fsync(confined.rel("tmp")?)
+  layout.fsync(confined.rel("sha256")?)
+  confined.remove_staging(layout, retired, layout.open_root(confined.rel(retired)?)?)
+}
+
 proc commit_locked(
   target: types.Target,
   root: Path,
@@ -368,7 +385,7 @@ proc commit_locked(
   let key = node.artifact_key
   let final_dir = artifact_path(root, key)
 
-  if final_dir.exists() {
+  if artifact_available(root, key) {
     let existing = read_receipt(final_dir, key)?
     if existing.target != target {
       return Err(
@@ -379,6 +396,11 @@ proc commit_locked(
     return existing
   }
 
+  # The key lock is held. An old interrupted GC can have left a directory
+  # missing one of its fixed files; only those incomplete keys are replaceable.
+  if final_dir.exists(follow_symlinks: false) {
+    retire_artifact(root, key)
+  }
   object_root(root).mkdir()
   fp"{store_layout(root)}/tmp".mkdir()
   let layout = fs.open_root(store_layout(root))?
@@ -550,6 +572,26 @@ export pure artifact_path(root: Path, key: Str) -> Path {
   fp"{object_root(root)}/{key}"
 }
 
+## Recognizes an absent or interrupted-GC artifact before planning execution.
+## Complete but corrupt receipts still fail normal validation rather than being replaced.
+export proc artifact_available(root: Path, key: Str) [fs, error] -> Result[Bool, Error] {
+  require_key(key)
+  let dir = artifact_path(root, key)
+  return false unless dir.exists(follow_symlinks: false)
+  if ! dir.is_dir() {
+    return Err(types.PmError.PackageContract(f"artifact {key} is not a directory"))
+  }
+  var complete = true
+  for entry in [receipt_path(dir), payload_path(dir), metadata_path(dir), proof_path(dir)] {
+    if ! entry.exists(follow_symlinks: false) {
+      complete = false
+    } else if ! entry.is_file() {
+      return Err(types.PmError.PackageContract(f"artifact {key} contains a non-regular object {entry.name}"))
+    }
+  }
+  complete
+}
+
 ## Returns one completed artifact's validated receipt without re-hashing its objects.
 ## A final directory appears only through `commit`, which recorded those hashes; use
 ## `verify_artifact` where an artifact must be re-checked against its receipt.
@@ -603,7 +645,7 @@ export proc import_remote(
   let lock = fs.lock(lock_file)?
   defer fs.unlock(lock)
 
-  if artifact_path(root, key).exists() {
+  if artifact_available(root, key) {
     let existing = lookup(root, key)?
     if existing.target != target {
       return Err(
@@ -670,7 +712,7 @@ export proc gc(root: Path, keep: List[Str]) [fs, error] -> Result[StoreGcResult,
         continue
       }
 
-      entry.path.remove(missing_ok: false)
+      retire_artifact(root, entry.name)
       fp"{store_layout(root)}/proofs/{entry.name}".remove()
       lock_path(root, entry.name).remove()
       removed += 1

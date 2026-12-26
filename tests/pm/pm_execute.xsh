@@ -575,6 +575,41 @@ test test_execute_reproofs_changed_proof_without_rebuilding_payload [fs, net, pr
   assert store.reproof_receipt_path(object_store, reproved_app.artifact_key, reproved_app.proof_key).exists()?
 }
 
+test test_execute_reproof_recovers_truncated_cache [fs, net, process, env, time, error] { |ctx|
+  let repo_root = copied_execute_repository(ctx, "execute-truncated-proof-repo")?
+  let object_store = execute_store(ctx, "execute-truncated-proof-store")?
+  let initial = resolve_execute_plan(repo_root)?
+  let built = execute.build_plan(initial, repo_root, object_store, "", 1)?
+  let initial_receipt = receipt_named(built, "execute-app")?
+  let proof_path = fp"{repo_root}/packages/execute-app/proof.xsh"
+  proof_path.write(proof_path.read_text()? + "\n# proof revision only\n")
+  let revised = resolve_execute_plan(repo_root)?
+  let app = node_named(revised, "execute-app")?
+  let first = execute.build_plan(revised, repo_root, object_store, "", 1)?
+  assert receipt_named(first, "execute-app")? == initial_receipt
+  let cached = store.reproof_receipt_path(object_store, app.artifact_key, app.proof_key)
+  let expected = cached.read_text()?
+  cached.write("")
+  let second = execute.build_plan(revised, repo_root, object_store, "", 1)?
+  assert receipt_named(second, "execute-app")? == initial_receipt
+  assert cached.read_text()? == expected
+}
+
+test test_execute_rebuilds_an_incomplete_artifact_after_gc [fs, net, process, env, time, error] { |ctx|
+  let repo_root = copied_execute_repository(ctx, "execute-interrupted-gc-repo")?
+  let object_store = execute_store(ctx, "execute-interrupted-gc-store")?
+  let initial = resolve_execute_plan(repo_root)?
+  let built = execute.build_plan(initial, repo_root, object_store, "", 1)?
+  let app = node_named(initial, "execute-app")?
+  let receipt = receipt_named(built, "execute-app")?
+  for missing in ["proof.json", "metadata.json", "payload.tar.gz", "artifact.json"] {
+    fp"{receipt.artifact_dir}/{missing}".remove()
+    let rebuilt = execute.build_plan(initial, repo_root, object_store, "", 1)?
+    assert receipt_named(rebuilt, "execute-app")? == receipt
+    assert store.verify_artifact(object_store, app.artifact_key)? == receipt
+  }
+}
+
 test test_execute_parallel_level_requires_published_dependency_receipts [fs, net, process, env, time, error] { |ctx|
   let repo_root = copied_execute_repository(ctx, "execute-level-barrier-repo")?
   write_execute_leaf(repo_root)
