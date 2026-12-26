@@ -325,6 +325,16 @@ test test_a_second_service_leaves_the_first_alone_and_a_dead_one_leaves_no_troub
   assert service.socket.read_text()? == "a file"
 }
 
+test test_the_supervisor_learns_that_the_socket_is_there [fs, net, process, time, error] { |ctx|
+  let socket = fp"{test.temp_dir(ctx, name: "seat")?}/s"
+  let service = unix.spawn_process_group(process.command_argv(ctx.xsh_bin, ["xsh", SERVICE.display(), "--", socket.display(), own_group()?]), notify: true)?
+  defer { let _ = unix.kill_process_group(service.pid, "TERM") }
+  assert !unix.poll_fds([{fd: service.notify_fd, events: ["readable"]}], 10s)?.is_empty()
+  assert unix.notify_ready(service.notify_fd)?
+  assert socket.exists()?
+  unix.notify_close(service.notify_fd)
+}
+
 test test_the_socket_is_for_its_group_only [fs, net, process, time, error] { |ctx|
   let service = start(ctx)?
   let stat = fs.stat(service.socket)?

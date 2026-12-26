@@ -373,7 +373,10 @@ proc main(socket: Path = SOCKET, owners: Str = GROUP) [fs, net, process, env, ti
   let _lock = fs.lock(fp"{socket}.lock", nonblocking: true, mode: 0o600)?
   var seat = Seat(listener: listen(socket, owners)?, follows: FOLLOWS.exists()?, shown: null, clients: [], joined: [], active: null, next: null)
   let channel = e"NOTIFY_FD" ?? ""
-  if channel != "" { let _ = unix.notify_ready(channel.parse_int()?)? }
+  if channel != "" {
+    let _ = unix.write_all_fd(channel.parse_int()?, b"\n")?
+    unix.close_fd(channel.parse_int()?)
+  }
   var running = true
   var accept_at: Int? = null
   while running {
