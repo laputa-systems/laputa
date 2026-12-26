@@ -22,8 +22,13 @@
 ##! incomplete snapshots and keep the complete ones, so that the file can still be
 ##! restored. Backups killed while they prune must cost no complete snapshot either.
 ##! All of them run without a usable time zone, about which rustic only warns.
+##!
+##! A backup of a directory whose disk `/etc/fstab` lists and nobody mounted must
+##! fail as well, though the real rustic reads the empty directory without a warning.
 
 const RESTIC_BIN_SHA256 = "01143daba61a1dc8afb0cb3d03ba83e6b118f55b6b146b27473a09efc3df13d6"
+
+const GUEST_FSTAB = "tmpfs /work tmpfs defaults 0 0\nLABEL=photos /work/my\\040photos ext4 defaults,nofail 0 2\n"
 
 type ScrubReceipt = {ok: Bool, snapshot_ids: List[Str], failure: Str}
 
@@ -321,6 +326,31 @@ proc incomplete_backups_cost_no_complete_snapshot(
   let _ = checked(scrub, overlay)?
 }
 
+## The container has no disk on `/work/my photos`, which its fstab lists. `/work` itself is mounted.
+proc missing_disk_fails(
+  work: Path,
+  settings: Map[Any],
+  backup: List[Str],
+  overlay: Map[Str],
+) [fs, process, env, error] {
+  fail "the container's fstab is not the drill's" unless p"/etc/fstab".read_text()? == GUEST_FSTAB
+  let photos = fp"{work}/my photos"
+  let repo = fp"{work}/unmounted/repo"
+  photos.mkdir()
+  var unmounted = settings
+  unmounted["repository"] = repo.display()
+  unmounted["sources"] = [photos.display()]
+  let config = fp"{work}/unmounted.json"
+  config.write(json.encode(unmounted)?)
+  let _ = checked(backup.extend(["init", "--config", config.display()]), overlay)?
+  let missing = attempt(backup.extend(["run", "--config", config.display()]), overlay)?
+  fail "a backup without the disk of its source succeeded" when missing.status.ok
+  fail f"the backup did not name the missing disk: {missing.stderr}" unless f"{photos} is not mounted" in missing.stderr
+  fail "the backup without a disk reported unreadable files" unless "problems=0" in missing.stdout
+  fail "the backup without a disk saved no snapshot" unless snapshot_ids(repo)?.len() == 1
+  fail "the backup without a disk wrote a receipt" when fp"{repo}/laputa-backup-receipt.json".exists()
+}
+
 proc collect_snapshots(value: Any, data: Str, other: Str) [error] -> Result[Snapshots, Error] {
   var shared_ids = []
   var other_ids = []
@@ -439,6 +469,8 @@ proc guest_drill() [fs, process, env, time, error] {
   print "SCRUB_DRILL_RETENTION_RELEASES"
   incomplete_backups_cost_no_complete_snapshot(work, settings, backup, xsh_env)
   print "SCRUB_DRILL_INCOMPLETE_KEEPS_COMPLETE unread deleted killed-between killed-before-receipt"
+  missing_disk_fails(work, settings, backup, xsh_env)
+  print "SCRUB_DRILL_MISSING_DISK_FAILS"
   scrub_waits_for_backup(work, repo, settings, backup, xsh_env)
   print "SCRUB_DRILL_WAITS_FOR_BACKUP"
   let _ = checked(backup.extend(["scrub", "--config", config.display()]), xsh_env)?
@@ -527,6 +559,8 @@ proc host(root: Path, tools: Path) [fs, process, env, time, error] {
     fp"{tool_dir}/{tool}".chmod(0o755)
   }
 
+  let fstab = fp"{scratch}/fstab"
+  fstab.write(GUEST_FSTAB)
   print f"rustic payload {payload}"
   let argv = [
     "docker",
@@ -559,6 +593,8 @@ proc host(root: Path, tools: Path) [fs, process, env, time, error] {
     f"type=bind,src={tools.resolve()?},dst=/xsh,readonly",
     "--mount",
     f"type=bind,src={tool_dir},dst=/tools,readonly",
+    "--mount",
+    f"type=bind,src={fstab},dst=/etc/fstab,readonly",
     "--workdir",
     "/laputa",
     "--entrypoint",
