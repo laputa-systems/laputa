@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 211
+Next: 213
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -36,8 +36,28 @@ and its remaining limits.
 - **Area:** Boot · settings
 - **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.boot` (`sysctl_result`, `require_safe_terminal_policy`); `linux.sysctl_load_dirs` in laputa-systems/xsh (`src/modules/linux/real/fs.rs`)
 - **Problem:** `linux.sysctl_load_dirs` stops at the first line that fails, for example a key of a module that is not loaded, and does not name it. Where `doas` is installed, `rc.boot` then fails, so the kernel panics and the machine restarts every 30 seconds. On an installed disk both generations read the same `/etc`, so only the installer medium helps. Without `doas` the boot goes on, but the settings after that line are missing, such as the one that switches IPv6 off. Reproduced in an emulated machine built from the packages.
-- **Recommendation:** Let `sysctl_load_dirs` try every line and name each one that failed, as `mount_all` does. Then have the boot name them and go on, and stop only when `dev.tty.legacy_tiocsti` is not 0. Decide first whether another setting must stop the boot too.
-- **Acceptance:** In an emulated machine with `doas`, a wrong line in `/etc/sysctl.d` is named and every other setting is applied. A machine where `dev.tty.legacy_tiocsti` stays 1 still refuses user sessions.
+- **Recommendation:** (1) Let `sysctl_load_dirs` try every line and name each one that failed, as `mount_all` does. (2) Have the boot name them and go on. Of the shipped settings only `dev.tty.legacy_tiocsti` protects one user from another; the IPv6 settings of `laputa-net` keep an unfiltered machine off IPv6, so name them too. (3) Have the boot write `dev.tty.legacy_tiocsti = 0` itself after it has read the files, so that no other line can prevent it. (4) If the value is still not 0, switch off only `doas`, by binding `/dev/null` over `/usr/bin/doas`, say so on the console and go on without a root shell. A machine without `doas` boots with any value today. This loosens a rule that stops the boot, so it needs the owner's decision first.
+- **Acceptance:** In an emulated machine with `doas`, a wrong line in `/etc/sysctl.d` is named and every other setting is applied. A line that sets `dev.tty.legacy_tiocsti` to 1 has no effect. Where the value can't be set to 0, the machine boots, says why, and `doas` ends with "Permission denied".
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-211 · P3 · A wrong `/etc/doas.conf` leaves no way to open the Workstation's lock
+
+- **Area:** Workstation · lock
+- **Where:** `profiles/qemu-workstation/usr/lib/laputa/check-password.xsh`, `unlock-check` in `profiles/qemu-workstation/usr/share/tinyland/desktop.conf`, `installer/desktop_account.xsh` (`DOAS_POLICY`)
+- **Problem:** Tinyland asks `doas` to check the password. Without a working rule for `check-password.xsh` in `/etc/doas.conf`, no password opens the lock, as `docs/TINYLAND.md` says. With `lock-at-start yes`, which the installer writes with a password, a reboot doesn't help, and an earlier generation reads the same `/etc`. No other login exists. What `doas` does with a line it can't parse is not tested.
+- **Recommendation:** Test a missing rule and a line that doesn't parse in the installed Workstation proof. Then let the check depend on nothing a person edits, for example a small root service that only checks a password for the user who asks, over a socket of its own. An attempt must cost no less than it does now, and a failed check must never open the lock.
+- **Acceptance:** With an empty, missing or malformed `/etc/doas.conf`, the right password opens the lock and a wrong one doesn't.
+- **Fix with:** security
+- **Effort:** M
+
+### LAP-212 · P3 · A login shell that doesn't exist leaves the Workstation without a terminal
+
+- **Area:** Workstation · terminal
+- **Where:** `profiles/qemu-workstation/usr/lib/laputa/terminal.xsh`
+- **Problem:** `terminal.xsh` starts Ghostty with the account's shell from `/etc/passwd`. `/etc` is shared between generations, so going back to one without that shell, or a typing error in that line, leaves a desktop whose terminals can't start a shell. A `command` that doesn't exist in `~/.config/ghostty/config` does the same. Found by reading.
+- **Recommendation:** Use `/bin/xshi` when the account's shell is not an executable file, and say so in the terminal. Give the launcher one entry that starts a terminal without the user's own Ghostty configuration.
+- **Acceptance:** In the Workstation session proof, a shell that doesn't exist still gives a terminal with `/bin/xshi`, and the plain terminal opens with a broken `command`.
 - **Fix with:** none
 - **Effort:** S
 
