@@ -427,7 +427,7 @@ The session also sets `PAGER=less`, which `gh` needs.
   the text doesn't stay on the screen after quitting, `-X` or not. Unknown options are errors.
 
 This proof opens terminals from the keyboard, pages a manual page and a Git log, and checks
-that a page's WebAssembly fault and a crashed page leave the browser running:
+that the browser starts sandboxed and survives a page's WebAssembly fault:
 
 ```sh
 make terminal-workstation
