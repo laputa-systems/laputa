@@ -40,8 +40,8 @@ proc main() [fs, process, env, error] {
     p"/dev/stderr".symlink(to: p"fd/2")
   }
 
-  let coldplug = process.run(process.command_argv(p"/usr/bin/xsh", ["xsh", "/usr/lib/asterinas/device-coldplug.xsh"]))?
-  require(coldplug.ok, "coldplug", "starting mdevd and running coldplug failed")
+  let coldplug = process.run(process.command_argv(p"/usr/bin/xsh", ["xsh", "/usr/lib/asterinas/start-devices.xsh"]))?
+  require(coldplug.ok, "coldplug", "the device service did not start")
   eprint --flush "LAPUTA_ASTERINAS_COLDPLUG_OK"
   eprint --flush "LAPUTA_ASTERINAS_BOOT_SETUP_OK"
 }

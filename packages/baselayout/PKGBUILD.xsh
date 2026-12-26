@@ -9,7 +9,7 @@ export const package_kind = "payload"
 export const ver = "1"
 
 ## Exported declaration `rel`.
-export const rel = "22"
+export const rel = "23"
 
 ## Exported declaration `deps`.
 export let deps = []
@@ -166,10 +166,6 @@ export const filetree = [
     kind: "file",
   },
   {
-    path: p"etc/mdev.conf",
-    kind: "file",
-  },
-  {
     path: p"etc/mtab",
     kind: "symlink",
   },
@@ -219,6 +215,18 @@ export const filetree = [
   },
   {
     path: p"usr/lib/init/rc.shutdown",
+    kind: "file",
+  },
+  {
+    path: p"usr/lib/laputa-devices/device_nodes.xsh",
+    kind: "file",
+  },
+  {
+    path: p"usr/lib/laputa-devices/device_policy.xsh",
+    kind: "file",
+  },
+  {
+    path: p"usr/lib/laputa-devices/devices.xsh",
     kind: "file",
   },
   {

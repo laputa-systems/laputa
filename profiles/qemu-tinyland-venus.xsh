@@ -14,7 +14,6 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "xsh",
     "laputa-pm",
     "xinit",
-    "mdevd-rs",
     "seatd-rs",
     "doas-rs",
     "tinyland",

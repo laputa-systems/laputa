@@ -12,9 +12,9 @@ proc require(condition: Bool, message: Str) [error] {
   }
 }
 
-proc coldplug() {
-  let result = process.run(process.command_argv(p"/usr/bin/mdevd-coldplug", ["mdevd-coldplug", "-O", "4"]))?
-  require(result.ok, "mdevd-coldplug failed")
+proc scan() {
+  let status = run.status /usr/bin/xsh /usr/lib/laputa-devices/devices.xsh "--" scan standard
+  require(status.exited_with(0), "the device scan failed")
 }
 
 proc show_node(name: Str, expected_kind: Str, expected_mode: Int, expected_group: Int) {
@@ -27,12 +27,13 @@ proc show_node(name: Str, expected_kind: Str, expected_mode: Int, expected_group
 
 proc nodes() {
   for name in ["vda", "vdb", "vdb1", "vdb2"] {
-    fp"/dev/{name}".remove()
+    fs.set_owner(fp"/dev/{name}", uid: 1, gid: 1)
+    fp"/dev/{name}".chmod(0o606)
   }
   for name in ["null", "zero", "full", "random", "urandom"] {
     fp"/dev/{name}".chmod(0o600)
   }
-  coldplug()
+  scan()
   for name in ["vda", "vdb", "vdb1", "vdb2"] {
     show_node(name, "block", disk_mode, disk_group)
   }

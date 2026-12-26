@@ -244,7 +244,7 @@ proc find_volume(name: Str) -> Result[Found, Error] {
   fail "there is no such partition on a USB drive"
 }
 
-# Open the volume NAME and return its descriptor. mdevd makes its name in /dev a link, so the device number decides whether it is the right one. While it is open, the kernel gives neither the name nor the device number to another disk.
+# Open the volume NAME and return its descriptor. The device number decides whether the name in /dev is still the right one. While it is open, the kernel gives neither the name nor the device number to another disk.
 proc open_volume(name: Str) -> Result[Opened, Error] {
   let before = find_volume(name)?
   let fd = unix.open_fd(fp"/dev/{name}")?

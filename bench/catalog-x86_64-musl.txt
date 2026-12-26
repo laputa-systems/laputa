@@ -53,7 +53,6 @@ llvm-toolchain
 m4
 man-pages
 mandoc
-mdevd-rs
 mesa
 mesa-venus
 musl
