@@ -457,16 +457,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-194 · P4 · xinfra reports every mkdir failure as another deploy holding the lock
-
-- **Area:** xinfra · operability
-- **Where:** `acquire_lock` in `xinfra/lib/infra/scripts.xsh:366-377,844-870`
-- **Problem:** The lock is a directory, and any failure to create it is reported as contention. On a full disk, a read-only filesystem or a permission error the operator is told to wait for a deploy that does not exist.
-- **Recommendation:** Report contention only when the lock directory exists, and otherwise pass the error on.
-- **Acceptance:** A test with an unwritable lock parent reports the permission error and not contention.
-- **Fix with:** error-model
-- **Effort:** S
-
 ### LAP-195 · P4 · Storage::presign_put has no callers
 
 - **Area:** Mirror · dead code
