@@ -102,7 +102,8 @@ are called.
 Command conditions: `creates: "/path"` (skip when it exists), `skip_if: [argv]`
 or `skip_if_shell: "text"` (skip when the read-only guard exits 0),
 `only_if` / `only_if_shell` (run when it exits 0), `run_on: [ids]` (run only
-after a listed resource changed), or `always: true`. A command with none is
+after a listed resource changed, [at least once](OPERATIONS.md#the-host-lock), so it must
+be safe to run twice), or `always: true`. A command with none is
 refused: it would not be idempotent. Guards run during `plan` and `check`, so
 they must be read-only. A guard that cannot run (exit 126 or above) is an
 uncertain fact, not a reason to run the command.

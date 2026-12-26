@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 207
+Next: 209
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -407,6 +407,16 @@ and its remaining limits.
 - **Where:** `profiles/qemu-workstation/usr/lib/laputa/usb_drives.xsh` (`target_of`, `mount_volume`, `eject_drive`); `linux.mount` and `linux.umount` in laputa-systems/xsh
 - **Problem:** The root step holds descriptors of `/run/media` and the drive's device, but `linux.mount` and `linux.umount` take paths, so it names both again. That is safe while only root can write to `/run` and `/run/media`, which the step checks. A mount point under a directory that a user can write to would not be.
 - **Recommendation:** When something needs such a mount point, give XSH a mount that takes a directory descriptor, with `fsopen`, `fsmount` and `move_mount`, and use it here too. Nothing needs it today.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-208 · P4 · A backup snapshot saved by hand is deleted by the next good run
+
+- **Area:** VM maintenance · backup
+- **Where:** `system/backup.xsh` (`backup_new_snapshot`, `backup_unfinished_to_forget`, the scrub), `docs/BACKUP.md` "Retention"
+- **Problem:** With LAP-204 the runner takes every snapshot that its last receipt does not list for one of its own failed runs. It forgets such a snapshot by id at the next good run, and the scrub is not ok until then. Somebody who saves one by hand before a risky change expects it to stay. Before LAP-204 it lasted about three runs.
+- **Recommendation:** Save the runner's snapshots with a tag of their own. Forget, count and judge only snapshots with that tag, and leave the others alone. The runner's snapshots from before the change have no tag, so go by the last receipt for those, and they still age out.
+- **Acceptance:** With real rustic, a snapshot saved by hand outlives five good runs and does not make the scrub fail, the runner still keeps its newest three complete snapshots, and the untagged ones that the old receipt lists age out.
 - **Fix with:** none
 - **Effort:** S
 

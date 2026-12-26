@@ -308,7 +308,8 @@ pure invocation_of(what: Str, argv: List[Str]?, shell: Str?) -> Result[model.Inv
 ## Declare a command. Exactly one condition decides whether it runs:
 ## `creates` (skip when the path exists), `skip_if` or `only_if` (a read-only
 ## guard argv or `*_shell` string whose exit status decides), `run_on` (run
-## only after a listed resource changed), or `always: true`. A command without
+## after a listed resource changed, at least once, so it must stand running
+## twice), or `always: true`. A command without
 ## one is refused; it would not be idempotent. `stdin_env` names a controller
 ## environment variable sent on stdin and never printed. A command that runs
 ## past `timeout_seconds` has an unknown outcome and is never retried.
