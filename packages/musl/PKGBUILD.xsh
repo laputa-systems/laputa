@@ -13,7 +13,7 @@ export const package_kind = "payload"
 export const ver = "1.2.6"
 
 ## Package release revision.
-export const rel = "20"
+export const rel = "21"
 
 ## Runtime package dependencies.
 export let deps = []
@@ -30,7 +30,7 @@ export const nostrip = true
 ## Upstream source archives and checksums.
 export const upstream_sources = [
   {
-    source: p"https://musl.libc.org/releases/musl-VERSION.tar.gz",
+    source: p"https://distfiles.alpinelinux.org/distfiles/v3.24/musl-VERSION.tar.gz",
     kind: "auto",
     architectures: [
       "all",
@@ -150,6 +150,45 @@ export const upstream_sources = [
       },
     ],
   },
+  {
+    source: p"patches/musl-getdelim-signedness.patch",
+    kind: "auto",
+    architectures: [
+      "all",
+    ],
+    checksums: [
+      {
+        arch: "all",
+        sha256: "5b57fe79014c258e2ee7171936408ca6d4a3a316b5b05102379d243d0cc3a702",
+      },
+    ],
+  },
+  {
+    source: p"patches/musl-regcomp-alloc-failure.patch",
+    kind: "auto",
+    architectures: [
+      "all",
+    ],
+    checksums: [
+      {
+        arch: "all",
+        sha256: "a39dff0bdfd1f184c12a20a59286b6220c500e6e4cd7883d2fec25c108c51169",
+      },
+    ],
+  },
+  {
+    source: p"patches/musl-wprintf-pointer.patch",
+    kind: "auto",
+    architectures: [
+      "all",
+    ],
+    checksums: [
+      {
+        arch: "all",
+        sha256: "515feb12c0cfdd49d67c6b769464d36e2d4da82e4de829b5f0d21fe08d11d293",
+      },
+    ],
+  },
 ]
 
 const filetree_common = [
@@ -262,7 +301,7 @@ export proc build(dest: Path) [fs, process, env, error] {
   let arch = types.pm_target_arch(package_target)
   let triple = f"{arch}-linux-musl"
 
-  for patch_file in [p"musl-regcomp-int-overflow.patch", p"musl-gb18030-iconv-decoder.patch", p"musl-floatscan-wrap.patch", p"musl-resolv-zero-attempts.patch", p"musl-timer-create-thread.patch", p"musl-fnmatch-ranges-invalid.patch", p"musl-decimal-underflow-errno.patch", p"musl-regcomp-stack.patch"] {
+  for patch_file in [p"musl-regcomp-int-overflow.patch", p"musl-gb18030-iconv-decoder.patch", p"musl-floatscan-wrap.patch", p"musl-resolv-zero-attempts.patch", p"musl-timer-create-thread.patch", p"musl-fnmatch-ranges-invalid.patch", p"musl-decimal-underflow-errno.patch", p"musl-regcomp-stack.patch", p"musl-getdelim-signedness.patch", p"musl-regcomp-alloc-failure.patch", p"musl-wprintf-pointer.patch"] {
     let _ = patch.apply(p".", patch_file.read_text()?, 1)?
   }
 

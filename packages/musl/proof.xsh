@@ -904,6 +904,113 @@ int main(void) {
 """,
     )
 
+    let upstream_src = fp"{tmp}/upstream.c"
+    upstream_src.write(
+      r"""#define _GNU_SOURCE
+#include <errno.h>
+#include <regex.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <wchar.h>
+
+/* An allocator that never frees, and that fails once at a chosen call. */
+static max_align_t heap[1 << 18];
+static size_t top;
+static long calls, fail_at = -1;
+
+static void *take(size_t n) {
+  size_t units = n / sizeof *heap + 2;
+  if (calls++ == fail_at || n > sizeof heap || units > sizeof heap / sizeof *heap - top) {
+    errno = ENOMEM;
+    return 0;
+  }
+  *(size_t *)(heap + top) = n;
+  top += units;
+  return heap + top - units + 1;
+}
+void *malloc(size_t n) { return take(n); }
+void *calloc(size_t m, size_t n) {
+  if (n && m > (size_t)-1 / n) return 0;
+  void *p = take(m * n);
+  return p ? memset(p, 0, m * n) : 0;
+}
+void free(void *p) {}
+void *realloc(void *p, size_t n) {
+  void *q = take(n);
+  if (p && q) {
+    size_t old = *(size_t *)((max_align_t *)p - 1);
+    memcpy(q, p, old < n ? old : n);
+  }
+  return q;
+}
+
+/* Every allocation of regcomp fails in turn: it must say so, and not crash. */
+static int regcomp_out_of_memory(void) {
+  char pattern[128] = "";
+  for (int i = 0; i < 32; i++) strcat(pattern, i % 7 == 6 ? "(a|)" : i % 2 ? "b|" : "a");
+  for (long k = 0; k < 4000; k++) {
+    regex_t re;
+    size_t before = top;
+    calls = 0;
+    fail_at = k;
+    int rc = regcomp(&re, pattern, REG_EXTENDED);
+    int reached = calls > k;
+    fail_at = -1;
+    top = before;
+    if (!reached) return rc || k < 100;
+    if (rc != REG_ESPACE) return 2;
+  }
+  return 3;
+}
+
+static int getdelim_high_bit(void) {
+  int fds[2];
+  char text[90], *line = malloc(200);
+  size_t size = 200;
+  memset(text, 'a', sizeof text);
+  text[50] = text[89] = '\xff';
+  if (pipe(fds) || write(fds[1], text, sizeof text) != sizeof text || close(fds[1])) return 1;
+  FILE *f = fdopen(fds[0], "r");
+  if (!f || setvbuf(f, 0, _IONBF, 0)) return 2;
+  if (getdelim(&line, &size, 0xff, f) != 51) return 3;
+  return getdelim(&line, &size, 0xff, f) != 39;
+}
+
+static int wide_pointer(void) {
+  char text[80];
+  wchar_t wide[80];
+  int value;
+  if (snprintf(text, sizeof text, "%p", (void *)&value) != swprintf(wide, 80, L"%p", (void *)&value)) return 1;
+  for (int i = 0; text[i]; i++) if ((wchar_t)text[i] != wide[i]) return 2;
+  return 0;
+}
+
+int main(void) {
+  struct { const char *name; int (*run)(void); } cases[] = {
+    { "regcomp out of memory", regcomp_out_of_memory },
+    { "getdelim high bit", getdelim_high_bit },
+    { "wide pointer", wide_pointer },
+  };
+  int failed = 0;
+  for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+    pid_t pid = fork();
+    if (!pid) _exit(cases[i].run());
+    int status;
+    if (pid < 0 || waitpid(pid, &status, 0) != pid || status) {
+      fprintf(stderr, "%s: %s %d\n", cases[i].name, WIFSIGNALED(status) ? "signal" : "case", WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status));
+      failed = 1;
+    }
+  }
+  if (!failed) puts("upstream fixes ok");
+  return failed;
+}
+""",
+    )
+
     let syscalls = fp"{rootfs}/usr/include/bits/syscall.h".read_text()?
     ensure("#define __NR_openat" in syscalls and "#define SYS_openat" in syscalls, "proof-musl", "bits/syscall.h lacks __NR_* or SYS_* names")
 
@@ -920,12 +1027,15 @@ int main(void) {
 
     let fnmatch_prog = fp"{tmp}/fnmatch"
     compile_program(cc, rootfs, fnmatch_src, fnmatch_prog, triple, dynlinker, build_arch, arch)
+    let upstream_prog = fp"{tmp}/upstream"
+    compile_program(cc, rootfs, upstream_src, upstream_prog, triple, dynlinker, build_arch, arch)
     let timer_prog = fp"{tmp}/timer"
     compile_program(cc, rootfs, timer_src, timer_prog, triple, dynlinker, build_arch, arch)
 
     if build_arch == arch {
       run_regression(dynlinker, timer_prog, "proof-musl-timer")
       run_regression(dynlinker, fnmatch_prog, "proof-musl-fnmatch")
+      cd (tmp) { run_regression(dynlinker, upstream_prog, "proof-musl-upstream") }
       let out = run.text $dynlinker $hello
       let trimmed = out.trim()
 
