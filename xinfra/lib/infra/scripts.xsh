@@ -361,14 +361,25 @@ esac
 exec xinit "$2" "$1"
 """
 
-## Take the host lock with a mkdir. Prints `acquired TOKEN` or `held` and the
-## holder text hex encoded. Arguments: lock directory, holder text.
+## Take the host lock with a mkdir. Prints `acquired TOKEN`, or `held` and the
+## holder text hex encoded. A lock that cannot be created, or whose token cannot
+## be stored, leaves nothing behind and is an error. Arguments: lock directory,
+## holder text.
 export const acquire_lock = r"""
 umask 077
-if mkdir -- "$1" 2>/dev/null; then
+if refusal=$(mkdir -- "$1" 2>&1); then
   token=$(head -c 16 /dev/urandom | od -An -v -tx1 | tr -d ' \n')
   printf '%s\n%s\n' "$token" "$2" > "$1/owner"
+  if [ -z "$token" ] || [ "$(sed -n 1p "$1/owner")" != "$token" ]; then
+    echo "the lock $1 cannot store its token; is its file system full?" >&2
+    rm -f -- "$1/owner"
+    rmdir -- "$1"
+    exit 74
+  fi
   printf 'acquired %s\n' "$token"
+elif [ ! -d "$1" ]; then
+  printf '%s\n' "$refusal" >&2
+  exit 73
 else
   holder=$(cat "$1/owner" 2>/dev/null | tr '\n' ' ')
   printf 'held %s\n' "$(printf '%s' "$holder" | od -An -v -tx1 | tr -d ' \n')"
@@ -921,21 +932,32 @@ xinfra_main(xinfra_args)
 const xsh_acquire_lock = r"""
 proc xinfra_main(xinfra_args: List[Str]) [fs, process, error] {
   let target = if xinfra_args[0].starts_with("/") { fp"{xinfra_args[0]}" } else { fp"{fs.cwd()?}/{xinfra_args[0]}" }
-  var created = false
+  var refusal: Str? = null
   match fs.open_root(target.parent()) {
     Ok(root) => {
       match root.mkdir(target.strip_prefix(target.parent())?, mode: 0o700) {
-        Ok(_) => { created = true }
-        Err(_) => {}
+        Ok(_) => {}
+        Err(error) => { refusal = error.message }
       }
     }
-    Err(_) => {}
+    Err(error) => { refusal = error.message }
   }
-  if created {
-    let source = p"/proc/sys/kernel/random/uuid".read_text()?
+  if refusal == null {
+    let source = p"/proc/sys/kernel/random/uuid".read_text() ?? ""
     let token = source.trim().replace("-", with: "")
-    fp"{xinfra_args[0]}/owner".write(f"{token}\n{xinfra_args[1]}\n", mode: 0o600)?
+    let owner = fp"{target}/owner"
+    let stored = owner.write(f"{token}\n{xinfra_args[1]}\n", mode: 0o600)
+    if token == "" or stored is Err(_) {
+      eprint f"the lock {xinfra_args[0]} cannot store its token; is its file system full?"
+      if let Err(error) = stored { eprint $error.message }
+      let _ = owner.unlink()
+      target.remove_dir()?
+      exit 74
+    }
     print f"acquired {token}"
+  } else if ! (target.is_dir() ?? false) {
+    eprint f"cannot create {xinfra_args[0]}: {refusal ?? ""}"
+    exit 73
   } else {
     let raw = fp"{xinfra_args[0]}/owner".read_text() ?? ""
     let holder = raw.replace("\n", with: " ")
