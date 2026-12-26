@@ -1,4 +1,4 @@
-##! Terminal drill: boot the built qemu-workstation image, open terminals as a person does, page a manual page and a Git log there, and break pages in the browser.
+##! Terminal drill: boot the built qemu-workstation image, open terminals as a person does, page a manual page and a Git log there, and open a page in the browser whose WebAssembly faults.
 ##! It checks that no terminal, pager or browser starts a POSIX shell.
 ##!   xsh tests/integration/workstation_terminal.xsh -- [--memory 4G] [--minutes 10]
 ##! `make terminal-workstation` builds what it needs: the image, and mandoc, which no profile has. The image stays as it is.

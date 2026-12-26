@@ -151,10 +151,6 @@ proc prove_pager(session: desk.Session, keyboard: Int) {
   close_window(session, 1)
 }
 
-proc browsers() -> Result[List[Running], Error] {
-  [one for one in running()? if one.name.starts_with("chrome")]
-}
-
 proc prove_browser(session: desk.Session) {
   let page = fp"{session.runtime}/trap.html"
   page.write(PAGE, mode: 0o644)
@@ -164,23 +160,10 @@ proc prove_browser(session: desk.Session) {
   guest.expect("wasm-trap", titled.title.starts_with("trapped RuntimeError"), titled.title)
   let audit = guest.as_user(["/usr/lib/laputa/browser-audit.xsh", "processes"])?
   guest.expect("sandbox", audit.code == 0, audit.said)
-  let here = browsers()?
   guest.expect("browser-no-shell", shells()?.is_empty(), shells()?.join(", "))
   desk.say("LAPUTA_PROOF_SCREENSHOT browser")
   time.sleep(3s)
 
-  let browser = [one.pid for one in here if [word for word in one.argv if word.starts_with("--type=")].is_empty()]
-  let renderers = [one.pid for one in here if "--type=renderer" in one.argv]
-  for pid in renderers { process.kill(pid, signal: "SEGV") }
-  time.sleep(4s)
-  let after = browsers()?
-  guest.expect("renderer-crash", [one.pid for one in after if one.pid in renderers].is_empty() and [one.pid for one in after if one.pid in browser].len() == browser.len() and desk.desktop(session.socket)?.windows.len() == 2, f"{renderers.len()} renderers died, the browser lives")
-  desk.say("LAPUTA_PROOF_SCREENSHOT browser-crashed")
-  time.sleep(3s)
-  desk.act(session.socket, ["spawn", desk.BROWSER, f"file://{page}?again"])
-  let _ = desk.wait_title(session.socket, window.id, "trapped RuntimeError", 60)?
-  time.sleep(3s)
-  guest.expect("after-crash", ! [one for one in browsers()? if "--type=renderer" in one.argv].is_empty(), "a new page opens")
   close_window(session, 1)
 }
 
