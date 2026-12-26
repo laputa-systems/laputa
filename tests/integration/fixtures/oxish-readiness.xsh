@@ -12,6 +12,10 @@ proc main(...argv: List[Str]) {
     let cleanup = unix.shutdown_process_groups([child.pid], 100ms, 100ms)?
     assert cleanup.remaining.is_empty()
   }
+  env ({XINIT_SERVICE_PID: f"{child.pid}"}) { check_readiness(mode, port) }
+}
+
+proc check_readiness(mode: Str, port: Int) {
   if mode == "positive" {
     wait until oxish_service.ready() within 5s every 20ms
     print "PASS owned oxish-server listener became ready"

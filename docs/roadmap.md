@@ -1492,9 +1492,6 @@ of the launchd model to the same typed service model, not a second manager:
   calendar or monotonic deadline passes, or the device service sees a device.
 - **Per-user agents:** a user's own services, declared in their home directory
   and supervised without root, as systemd user units and launchd agents are.
-- **Process-tree ownership:** cgroup v2 groups instead of process groups, so
-  stopping a service stops every descendant and resource limits apply to the
-  whole tree.
 
 Service descriptions stay ordinary typed XSH. A malformed trigger is a
 `xsht check` failure, not a boot-time surprise. Each trigger needs one XSH

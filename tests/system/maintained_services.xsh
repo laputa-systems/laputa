@@ -33,7 +33,43 @@ test test_logger_service_is_a_boot_longrun_with_notify [error] {
   assert service.readiness == "notify"
   assert service.restart.mode == "always"
   assert ! ("dependencies" in service.keys())
-  assert logger_service.syslogd_argv() == ["syslogd", "--state", "/run", "--socket", "/dev/log"]
+  assert logger_service.syslogd_argv() == ["syslogd", "--state", "/run/syslog", "--socket", "/run/syslog/log"]
+  assert service.confine.write == ["/run/syslog"]
+}
+
+## Longruns that start unconfined, each with the reason.
+const UNCONFINED: Map[Str, Str] = {
+  audio: "not measured yet: it opens sound devices and serves the desktop session",
+  "audio-levels": "not measured yet: it opens sound devices and saves their levels",
+  devices: "reads sysfs and sets ownership and modes on device nodes as they appear",
+  "dhcp-eth0": "not measured yet: it configures the network and writes the lease and resolver files",
+  "dhcp-wlan0": "not measured yet: it configures the network and writes the lease and resolver files",
+  "dhcp6-eth0": "not measured yet: it configures the network and writes the lease and resolver files",
+  "laputa-timers": "runs the maintenance jobs, which need the whole system",
+  "ntpd-rs": "not measured yet: it needs a network, its configuration and the clock",
+  oxish: "starts login sessions, which need the whole system",
+  "ra-eth0": "not measured yet: it reads router advertisements and writes the resolver file",
+  seatd: "opens the graphics and input devices for desktop sessions",
+  tailscaled: "changes routes, firewall rules and network devices",
+  tinyland: "starts the desktop session, which needs the whole system",
+  wpa_supplicant: "controls network devices through netlink",
+}
+
+type ServiceModule = module {
+  export let service: Record
+}
+
+type PackagedService = {name: Str, kind: Str}
+
+test test_a_packaged_longrun_is_confined_or_says_why_not [fs, process, error] {
+  var unconfined: List[Str] = []
+  for file in [@p"packages".glob("*/*.xsh")?, @p"profiles".glob("*/usr/lib/xinit/services/*.xsh")?] {
+    continue unless "export let service = {" in file.read_text()?
+    let service = module.load(file)?.require(ServiceModule)?.service
+    let {name, kind} = service.require(PackagedService)?
+    if kind == "longrun" and "confine" not in service and name not in unconfined { unconfined += [name] }
+  }
+  assert (unconfined |> sort) == (UNCONFINED.keys() |> sort)
 }
 
 test test_oxish_does_not_wait_on_the_lease [error] {

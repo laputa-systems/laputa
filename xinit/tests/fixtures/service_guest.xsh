@@ -5,6 +5,7 @@
 
 const SELF = "/guest/service_guest.xsh"
 const STATE = p"/run/proof"
+const HERMITS = p"/run/proof/hermits"
 
 type UnitStatus = {state: Str, pid: Int, ready: Bool, restarts: Int}
 
@@ -140,9 +141,119 @@ proc prove_run_as() {
   say("PASS stop ends the descendants and the scanner keeps its identity")
 }
 
+## A process that leaves its session and group and ignores TERM.
+proc hermit() {
+  process.set_signal_action("TERM", "ignore")
+  fp"{HERMITS}/{process.current_pid()?}".write("")
+  idle()
+}
+
+## A longrun with one descendant that only its cgroup still ties to it, and one in its group.
+proc householder(name: Str) {
+  let argv = ["xsh", SELF, "--", "hermit"]
+  let _ = process.spawn(process.command_argv(p"/bin/xsh", argv, new_session: true))?
+  worker(name)
+}
+
+proc tree_services() {
+  HERMITS.mkdir()
+  let fields = "  readiness: \"notify\",\n  stop_timeout_ms: 100,\n  restart: {mode: \"always\", delay_ms: 20, max_delay_ms: 20},"
+  service("house", fields, "\"householder\", \"house\"")
+  service("neighbour", fields, "\"worker\", \"neighbour\"")
+}
+
+## Every hermit that has started, oldest first. Its file is named for its PID, and PIDs only grow in a fresh guest.
+proc hermits(count: Int) -> Result[List[Int]] {
+  wait until [entry.name for entry in fs.children(HERMITS)?].len() >= count within 20s every 20ms
+  let started = [entry.name.parse_int()? for entry in fs.children(HERMITS)?]
+  assert started.len() == count, f"{started.len()} hermits started, not {count}"
+  started |> sort
+}
+
+## Every hermit but the newest is gone, and the newest runs in the cgroup of its service.
+proc only_last_hermit(count: Int) {
+  let pids = hermits(count)?
+  for pid in pids[..count - 1] { gone(pid) }
+  let last = pids[count - 1]
+  assert "0::/xinit/house" in fp"/proc/{last}/cgroup".read_lines()?
+  assert fp"/proc/{last}/stat".exists()?
+}
+
+proc prove_tree() {
+  let foreign = process.spawn(process.command_argv(p"/bin/xsh", ["xsh", SELF, "--", "idle"], new_session: true))?
+  let neighbour = report_of("neighbour")?
+  var house = report_of("house")?
+  only_last_hermit(1)
+  say("PASS a process in its own session starts inside the service's cgroup")
+
+  process.kill(house.pid, signal: "KILL")
+  house = report_of("house", other_than: house.pid)?
+  only_last_hermit(2)
+  say("PASS a crash ends the whole tree before the service starts again")
+
+  for round in range(3, 13) {
+    let _ = xinit("restart", "house")?
+    house = report_of("house", other_than: house.pid)?
+    only_last_hermit(round)
+  }
+  say("PASS ten restarts leave one tree")
+
+  assert unit("neighbour")?.pid == neighbour.pid
+  let scanner = json.get(json.read(p"/run/xinit/scanner.json")?, ["pid"])?.require(Int)?
+  process.kill(scanner, signal: "KILL")
+  gone(scanner)
+  house = report_of("house", other_than: house.pid)?
+  only_last_hermit(13)
+  gone(neighbour.pid)
+  assert report_of("neighbour", other_than: neighbour.pid)?.pid > 0
+  say("PASS a new scanner ends the trees a killed scanner left")
+
+  let _ = xinit("stop", "house")?
+  wait until unit("house")?.state == "down" within 20s every 20ms
+  gone(house.pid)
+  for pid in hermits(13)? { gone(pid) }
+  let left = [entry.name for entry in fs.children(p"/sys/fs/cgroup/xinit")? if entry.kind == "dir"]
+  assert left == ["neighbour"], left.join(" ")
+  say("PASS a stop leaves neither a process nor a cgroup")
+
+  assert process.kill(foreign.pid, signal: "0") is Ok(_)
+  say("PASS a process outside the services is not touched")
+}
+
+## A service that tries what its domain allows and what it does not.
+proc boxed() {
+  let refused = [
+    {act: "write outside", done: p"/run/proof/outside".write("x") is Ok(_)},
+    {act: "read outside", done: p"/etc/passwd".read_text() is Ok(_)},
+    {act: "internet socket", done: linux.socket(linux.net_constants().AF_INET, linux.net_constants().SOCK_DGRAM) is Ok(_)},
+  ] |> where { |attempt| ! attempt.done } |> map { |attempt| attempt.act } |> collect()
+  p"/run/boxed/report".write(refused.join(","))
+  unix.write_all_fd((env.get("NOTIFY_FD") ?? "").parse_int()?, b"r")
+  idle()
+}
+
+proc confined_services() {
+  let domain = "read: [\"/bin\", \"/usr\", \"/guest\", \"/proc\"], write: [\"/run/boxed\"]"
+  service("boxed", f"  readiness: \"notify\",\n  confine: {{{domain}}},\n  resources: {{cpu_max: 50}},", "\"boxed\"")
+  service("impossible", "  readiness: \"notify\",\n  restart: {delay_ms: 600000, max_delay_ms: 600000},\n  confine: {read: [\"/no-such-path\"]},", "\"boxed\"")
+}
+
+proc prove_confined() {
+  wait until unit("boxed")?.ready within 20s every 20ms
+  let report = p"/run/boxed/report".read_text()?
+  assert report == "write outside,read outside,internet socket", report
+  assert ! p"/run/proof/outside".exists()?
+  assert p"/sys/fs/cgroup/xinit/boxed/cpu.max".read_text()?.trim() == "50000 100000"
+  say("PASS a confined service writes its own directory and nothing outside it")
+  wait until unit("impossible")?.state != "" within 20s every 20ms
+  assert unit("impossible")?.pid == 0
+  say("PASS a service whose domain cannot be enforced does not start")
+}
+
 proc boot() {
   linux.mount(b"proc", p"/proc", fstype: "proc")
   linux.mount(b"sysfs", p"/sys", fstype: "sysfs")
+  linux.mount(b"cgroup2", p"/sys/fs/cgroup", fstype: "cgroup2")
   linux.mount(b"devtmpfs", p"/dev", fstype: "devtmpfs")
   linux.mount(b"run", p"/run", fstype: "tmpfs", options: ["mode=0755"])
   p"/usr/lib/xinit/services".mkdir()
@@ -151,7 +262,11 @@ proc boot() {
   p"/etc/passwd".write("root:x:0:0:root:/root:/bin/false\nlaputa:x:1000:1000:user:/home/laputa:/bin/false\n")
   p"/etc/group".write("root:x:0:\nwheel:x:4:laputa\ntty:x:5:laputa\nseat:x:26:laputa\nlaputa:x:1000:\nxinit-admin:x:124:\n")
   p"/etc/inittab".write(f"::respawn:/bin/xsh /usr/bin/xinit -- scan boot\n::once:/bin/xsh {SELF} -- proof\n")
-  run_as_services()
+  match proof_name()? {
+    "tree" => tree_services()
+    "confined" => confined_services()
+    else => run_as_services()
+  }
   unix.exec(process.command_argv(p"/bin/xsh", ["xsh", "/usr/bin/xinit"], env: {PATH: "/bin:/usr/bin"}))
 }
 
@@ -166,6 +281,8 @@ proc prove() {
   wait until p"/run/xinit/scanner.json".exists()? within 20s every 20ms
   match proof_name()? {
     "run-as" => prove_run_as()
+    "tree" => prove_tree()
+    "confined" => prove_confined()
     other => fail f"unknown proof {other}"
   }
 }
@@ -179,6 +296,9 @@ proc main(...argv: List[Str]) {
   match argv[0] {
     "worker" => worker(argv[1])
     "idle" => idle()
+    "hermit" => hermit()
+    "boxed" => boxed()
+    "householder" => householder(argv[1])
     "proof" => {
       match prove() {
         Ok(_) => say("XINIT_GUEST_OK")

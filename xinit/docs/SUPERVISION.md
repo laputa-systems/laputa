@@ -25,8 +25,8 @@ each unit toward its desired state:
 
 - A unit whose desired state is `up`, whose process is not running, and whose
   backoff gate has elapsed is (re)spawned.
-- A service leader exit stops and reaps the remaining owned process group,
-  then runs `finish()` and schedules a respawn or marks the unit stopped.
+- A service leader exit stops what the service still
+  [owns](INIT.md#process-ownership), then runs `finish()` and schedules a respawn or marks the unit stopped.
 - Group cleanup can reap other units' children. The scanner reconciles those
   exits before starting replacements, so no sibling exit is lost.
 - On `SIGTERM` or `SIGINT` the scanner stops its units in reverse dependency
@@ -36,8 +36,8 @@ The stop timeout is a maximum TERM grace period. A service that exits promptly
 is reaped before `finish()` without waiting for the whole allowance. Group
 cleanup returns other child exits it consumed. A control request reconciles
 those exits against sibling units before starting replacements. Whole-scanner
-shutdown marks every unit stopped before that reconciliation, so shutdown
-cannot schedule a replacement.
+shutdown first marks every unit as wanted down, so it cannot schedule a
+replacement, and then stops the last unit in start order that is still up.
 
 Every unit reconciles against one start-of-pass snapshot, so gating reads
 consistent dependency states regardless of iteration order. The scanner is
@@ -47,21 +47,24 @@ the only writer of the status JSON for the units it owns.
 
 ```text
 pending -> starting -> running -> dead -> running ...
-                          \-> finishing -> stopped
+                   \-> stopping -> finishing -> stopped
 pending -> failed -> running ...
 ```
 
 - `pending`: not yet started; the first start waits for the dependency gate.
-- `starting`: spawned, waiting for a `readiness: "notify"` byte or for a
-  `ready()` hook to answer true; the hook is evaluated once per scanner pass.
+- `starting`: a oneshot's command or `start()` hook is running, or the service is
+  spawned and waits for a `readiness: "notify"` byte or for its `ready()` hook to
+  answer true.
 - `running`: up (and ready, unless a readiness timeout promoted it; a promoted
   unit does not satisfy a dependent's `need`).
-- `failed`: the last start did not succeed, the module does not load, or a
+- `failed`: the last start did not succeed, the module does not load, the
+  service has an unknown dependency or is part of a dependency cycle, or a
   `stop()` or `finish()` hook failed. It is retried on the restart policy's
   backoff, or waits for an operator when the policy declines or the unit was
   stopped.
 - `dead`: the child exited and a backoff respawn is scheduled. Callers see
   `dead` so they can tell a unit awaiting respawn from one that is up.
+- `stopping`: the service's `stop()` hook is running.
 - `finishing`: the service's `finish()` hook is running after its child
   exited.
 - `stopped`: down, either requested or because the restart policy declined.
@@ -69,11 +72,12 @@ pending -> failed -> running ...
 ### Backoff without blocking
 
 Backoff is a per-unit `next_ms` gate checked on each pass, not a sleep. The
-scanner sleeps in `unix.wait_pid1_event(timeout:, wake_fd:)` until the soonest gate and
-wakes early on a signal, child exit, or control FIFO byte, so an idle tree does not spin and
+scanner sleeps in `unix.wait_pid1_event(timeout:, wake_fd:, ready_fds:)` until the soonest gate and
+wakes early on a signal, child exit, notify byte, or control FIFO byte, so an idle tree does not spin and
 backing one unit off never delays stopping or starting another. Units blocked
-on the dependency gate are left out of that deadline. Units in `starting` poll
-readiness every 100 ms, whether the signal is a notify byte or a `ready()` hook. The restart fields are in
+on the dependency gate are left out of that deadline. A unit that waits for a notify byte
+contributes only its readiness timeout. A running hook wakes the scanner by exiting, and its limit is a deadline like
+any other. The restart fields are in
 [INIT.md](INIT.md#restart).
 
 ### Dependency gating and readiness
@@ -365,8 +369,6 @@ manager, service schema, dependency, or XSH runtime change is introduced.
 
 ## Open work
 
-- Notify readiness is polled on a bounded 100 ms cadence; surfacing it as a
-  `wait_pid1_event` event would remove the poll.
 - Dependency-triggered restart (restarting a dependent when a `need`
   dependency goes down) is not done, matching first-start-only gating.
 

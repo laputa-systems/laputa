@@ -86,7 +86,8 @@ No shipped inittab starts a getty or a login prompt. See [the inittab contract](
 
 `packages/baselayout/files/rootfs/usr/lib/init/rc.boot` is one XSH script. In order, it:
 
-1. mounts `/proc`, `/sys`, `/run` (tmpfs) and `/dev` (devtmpfs);
+1. mounts `/proc`, `/sys`, `/run` (tmpfs), `/dev` (devtmpfs) and the cgroup v2 hierarchy at
+   `/sys/fs/cgroup`, where xinit [owns each service's processes](../xinit/docs/INIT.md#process-ownership);
 2. mounts `/dev/pts` and `/dev/shm`, and creates `/dev/ptmx` and the `/dev/fd`, `stdin`,
    `stdout` and `stderr` links;
 3. runs `/usr/lib/init/rc.early.d/*.boot`, which is [step 5](#5-installed-state);

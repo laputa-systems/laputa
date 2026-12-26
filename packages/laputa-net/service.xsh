@@ -7,5 +7,6 @@ export let service = {
   targets: [
     "boot",
   ],
+  dependencies: {after: ["coldplug", "firewall"]},
   logging: "append",
 }

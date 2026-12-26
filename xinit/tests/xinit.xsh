@@ -5,6 +5,13 @@ pure xinit_script() -> Path {
 }
 
 # Native Unix and Linux fakes do not propagate into externally executed XSH binaries.
+type HookEnv = {XINIT_TEST_XSH: Str, XINIT_TEST_SCRIPT: Str}
+
+## Where a scanner under test finds the interpreter and the xinit script that run its hooks.
+pure hook_env(ctx: TestContext) -> HookEnv {
+  {XINIT_TEST_XSH: ctx.xsh_bin.display(), XINIT_TEST_SCRIPT: xinit_script().display()}
+}
+
 proc run_xinit(ctx: TestContext, args: List[Str], vars: Record) [fs, process, error] -> Result[XinitRun] {
   let result = test.run_xsh(ctx, xinit_script().read_text()?, [], args, vars, name: "xinit.xsh")?
   {success: result.success, stdout: result.stdout, stderr: result.stderr}
@@ -395,6 +402,7 @@ export proc status() [fs, process, env, error] -> Result[Str, Error] {
     ctx,
     ["start", "demo"],
     {
+      ...hook_env(ctx),
       XINIT_SERVICE_DIR: service_dir.display(),
       XINIT_RUN_DIR: run_dir.display(),
       XINIT_LOG_ROOT: log_root.display(),
@@ -1379,7 +1387,7 @@ export proc reload() [fs, process, env, error] -> Result[Unit, Error] {{
   let hooked = xinit_text(
     ctx,
     ["reload", "hooked"],
-    {XINIT_SERVICE_DIR: service_dir.display(), XINIT_RUN_DIR: run_dir.display(), XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1"},
+    {...hook_env(ctx), XINIT_SERVICE_DIR: service_dir.display(), XINIT_RUN_DIR: run_dir.display(), XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1"},
   )?
   assert "hooked running" in hooked
 
@@ -1416,54 +1424,8 @@ export let service = {
   assert "\"signal\":\"HUP\"" in plain_text
 }
 
-test test_finish_hook_runs_after_exit [fs, process, error] { |ctx|
-  let root = test.temp_dir(ctx, name: "finish")?
-  let service_dir = fp"{root}/services"
-  let run_dir = fp"{root}/run"
-  let log_root = fp"{root}/logs"
-  let touched = fp"{root}/finished"
-  service_dir.mkdir()
 
-  fp"{service_dir}/demo.xsh".write(
-    f"""##! Service fixture.
-
-## The service declaration.
-export let service = {{
-  name: "demo",
-  kind: "longrun",
-  command: process.command_argv("demo", ["demo"]),
-  restart: {{mode: "never"}},
-}}
-
-## The `finish` lifecycle hook.
-export proc finish() [fs, process, env, error] -> Result[Unit, Error] {{
-  Path({json.encode(touched.display())?}).write("finished")?
-}}
-""",
-  )
-
-  test.unix_fake(ctx, {event_kind: "child", pid: 1000, status_code: 1})
-  let scan = xinit_text(
-    ctx,
-    ["scan", "demo"],
-    {
-      XINIT_SERVICE_DIR: service_dir.display(),
-      XINIT_RUN_DIR: run_dir.display(),
-      XINIT_LOG_ROOT: log_root.display(),
-      XINIT_TEST_MAX_EVENTS: "1",
-      XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1",
-    },
-  )?
-  assert scan == ""
-  assert touched.read_text()? == "finished"
-  test.unix_fake(ctx, {})
-  let status = xinit_text(ctx, ["status", "demo"], {XINIT_RUN_DIR: run_dir.display(), XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1"})?
-
-  assert status == """demo down pid=0 ready=false log=append desired=down restarts=0
-"""
-}
-
-proc crash_replay_service(root: Path, unix_log: Path) {
+proc crash_replay_service(root: Path) {
   let service_dir = fp"{root}/services"
   service_dir.mkdir()
   fp"{service_dir}/demo.xsh".write(f"""##! Replay a leader exit while its group still owns descendants.
@@ -1476,25 +1438,22 @@ export let service = {{
   restart: {{mode: "always", delay_ms: 0, max_delay_ms: 0, stable_after_ms: 1000}},
 }}
 
-## Finish observes teardown before the replacement instance can start.
-export proc finish() [fs, process, env, error] -> Result[Unit, Error] {{
-  let events = Path({json.encode(unix_log.display())?}).read_text()?
-  assert "pid1_shutdown" in events
-  assert "\\\"groups\\\":\\\"1000\\\"" in events
-}}
+## Runs between teardown and the replacement instance, as a process that the replay supplies.
+export proc finish() [fs, process, env, error] -> Result[Unit, Error] {{ }}
 """)
 }
 
 proc run_crash_replay(ctx: TestContext, root: Path, script: Str) [fs, process, error] -> Result[XinitRun] {
   let unix_log = fp"{root}/unix.jsonl"
   let replay = fp"{root}/crash-replay.txt"
-  crash_replay_service(root, unix_log)
+  crash_replay_service(root)
   replay.write(p"xinit/tests/fixtures/crash-replay.txt".read_text()?)
   test.unix_fake(ctx, {log: unix_log, replay: replay})
   let result = test.run_xsh(ctx, script, [], ["supervise", "demo"], {
     XINIT_SERVICE_DIR: fp"{root}/services",
     XINIT_RUN_DIR: fp"{root}/run",
-    XINIT_TEST_MAX_EVENTS: "1",
+    XINIT_TEST_MAX_EVENTS: "2",
+    XINIT_TEST_XSH: "hook-runner",
     XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1",
   }, name: "xinit.xsh")?
   {success: result.success, stdout: result.stdout, stderr: result.stderr}
@@ -1510,15 +1469,15 @@ test test_crashed_leader_group_cleanup_precedes_finish_and_respawn [fs, process,
     XINIT_RUN_DIR: fp"{root}/run".display(),
     XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1",
   })?
-  assert "running pid=1001" in status
+  assert "running pid=1002" in status
   assert "restarts=1" in status
 }
 
 test test_crash_replay_rejects_cleanup_that_skips_the_leader_group [fs, process, error] { |ctx|
   let root = test.temp_dir(ctx, name: "crash-group-broken")?
   let source = xinit_script().read_text()?
-  let correct = "unix.shutdown_process_groups([unit.pid], time.millis(unit.service.stop_timeout_ms), 100ms)?"
-  let broken = "unix.shutdown_process_groups([], time.millis(unit.service.stop_timeout_ms), 100ms)?"
+  let correct = "unix.shutdown_process_groups([group_pid], time.millis(term_ms), 100ms)?"
+  let broken = "unix.shutdown_process_groups([], time.millis(term_ms), 100ms)?"
   assert source.split(correct).len() == 2, "the mutation must match exactly once"
   let result = run_crash_replay(ctx, root, source.replace(correct, with: broken))?
   assert ! result.success
@@ -1550,6 +1509,7 @@ test test_service_configuration_rejects_invalid_fields_before_application [fs, p
     {fields: "log: {mode: \"append\", max_size: -1},", field: "log.max_size"},
     {fields: "resources: {cpu_max: -1},", field: "resources.cpu_max"},
     {fields: "readiness: \"socket\",", field: "readiness"},
+    {fields: "stop_scope: \"session\",", field: "stop_scope"},
     {fields: "kind: \"oneshot\", readiness: \"notify\",", field: "readiness"},
     {fields: "ready_timeout_ms: -1,", field: "ready_timeout_ms"},
     {fields: "stop_timeout_ms: -1,", field: "stop_timeout_ms"},
@@ -1568,6 +1528,11 @@ test test_service_configuration_rejects_invalid_fields_before_application [fs, p
     {fields: "run_as: {user: \"nobody\", group: \"\"},", field: "run_as.group"},
     {fields: "run_as: {user: \"nobody\", uid: 1},", field: "run_as.uid"},
     {fields: "run_as: {user: \"nobody\", supplementary_groups: 1},", field: "run_as.supplementary_groups"},
+    {fields: "confine: [\"/usr\"],", field: "confine"},
+    {fields: "confine: {read: [\"usr\"]},", field: "confine.read"},
+    {fields: "confine: {write: \"/run\"},", field: "confine.write"},
+    {fields: "confine: {network: 1},", field: "confine.network"},
+    {fields: "confine: {exec: []},", field: "confine.exec"},
   ]
   for item in cases {
     let fixture = fp"{service_dir}/demo.xsh"
@@ -1611,7 +1576,7 @@ export let service = {{{declaration}}}
   }
 }
 
-test test_run_as_conflicts_with_start_and_fails_an_unknown_account [fs, process, error] { |ctx|
+test test_run_as_and_confine_conflict_with_start_and_an_unknown_account_fails [fs, process, error] { |ctx|
   let root = test.temp_dir(ctx, name: "run-as")?
   let service_dir = fp"{root}/services"
   let unix_log = fp"{root}/unix.jsonl"
@@ -1623,19 +1588,21 @@ test test_run_as_conflicts_with_start_and_fails_an_unknown_account [fs, process,
     XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1",
   }
   let fixture = fp"{service_dir}/demo.xsh"
-  fixture.write("""##! Service fixture.
+  for {field, value} in [{field: "run_as", value: "{user: \"nobody\"}"}, {field: "confine", value: "{}"}] {
+    fixture.write(f"""##! Service fixture.
 
 ## The service declaration.
-export let service = {
+export let service = {{
   name: "demo",
   command: process.command_argv("demo", ["demo"]),
-  run_as: {user: "nobody"},
-}
+  {field}: {value},
+}}
 
 ## Replaces the command.
-export proc start() [fs, process, env, error] -> Result[Unit, Error] {}
+export proc start() [fs, process, env, error] -> Result[Unit, Error] {{}}
 """)
-  assert_failed_with(run_xinit(ctx, ["check"], vars)?, "conflicts with a start() hook")
+    assert_failed_with(run_xinit(ctx, ["check"], vars)?, f"field `{field}`: conflicts with a start() hook")
+  }
 
   test.unix_fake(ctx, {log: unix_log})
   write_named_service(fixture, "demo", "process.command_argv(\"demo\", [\"demo\"])", ["boot"], "", extra: "  run_as: {user: \"no-such-account\"},\n")
@@ -1742,7 +1709,16 @@ proc xinit_policy_source() -> Result[Str] {
   let source = xinit_script().read_text()?
   let entry = "proc main(...argv: List[Str])"
   assert source.split(entry).len() == 2
-  source.replace(entry, with: "proc xinit_cli(...argv: List[Str])")
+  source.replace(entry, with: "proc xinit_cli(...argv: List[Str])") + """
+proc await_hooks(units: List[ServiceUnit]) -> Result[List[ServiceUnit]] {
+  var out = units
+  while true {
+    let running = [unit for unit in out if unit.hook.pid > 0]
+    return out when running.is_empty()
+    out = reconcile_child_exits(out, unix.wait_pid1_event(timeout: 10s)?.children, elapsed_now_ms()?)?
+  }
+}
+"""
 }
 
 test test_status_file_is_never_seen_half_written [fs, process, time, error] { |ctx|
@@ -1821,7 +1797,7 @@ for item in [
   {observed: 1000, due: 0, spawn: true},
   {observed: 1001, due: 0, spawn: true},
 ] {
-  assert due_ms(timed, item.observed) == item.due
+  assert remaining_ms(timed.next_ms, item.observed) == item.due
   assert spawn_due(0, item.observed, 1000) == item.spawn
   assert ! spawn_due(42, item.observed, 1000)
 }
@@ -1928,7 +1904,7 @@ for item in [
   {ns: 2000000000, state: "running"},
 ] {
   let observed = clock_millis(item.ns.require(UInt)?)
-  let next = advance_readiness(starting, observed)?
+  let next = advance_readiness(starting, observed)?.unit
   assert next.state == item.state
   assert ! next.ready
 }
@@ -1939,8 +1915,11 @@ for item in [
   {ns: 1500000000, wait_ms: 0},
   {ns: 2500000000, wait_ms: 0},
 ] {
-  assert due_ms(dead, clock_millis(item.ns.require(UInt)?)) == item.wait_ms
+  assert unit_wait_ms([dead], dead, clock_millis(item.ns.require(UInt)?)) == item.wait_ms
 }
+let restarting = {...unit_init({...service, name: "restarting"}), state: "stopping", pid: 1000, settled: "pending"}
+let shutting = request_shutdown([restarting], 0)?[0]
+assert shutting.settled == "stopped" and shutting.desired == "down", "a restart under way outlived the shutdown request"
 let fresh = unit_init(service)
 assert fresh.next_ms == 0
 assert fresh.started_at == 0
@@ -1997,49 +1976,6 @@ proc scan_env(service_dir: Path, run_dir: Path, log_root: Path, events: Int) -> 
   }
 }
 
-test test_scan_is_not_stalled_by_a_ready_hook_that_has_not_answered_yet [fs, process, time, error] { |ctx|
-  let root = test.temp_dir(ctx, name: "hook-readiness")?
-  let service_dir = fp"{root}/services"
-  let run_dir = fp"{root}/run"
-  let log_root = fp"{root}/logs"
-  let counter = fp"{root}/asked"
-  service_dir.mkdir()
-  counter.write("0")
-
-  fp"{service_dir}/lazy.xsh".write(f"""##! A service whose readiness hook needs several scanner passes to answer.
-
-## The service declaration.
-export let service = {{
-  name: "lazy",
-  kind: "longrun",
-  command: process.command_argv("lazy", ["lazy"]),
-  ready_timeout_ms: 600000,
-  restart: {{mode: "never", delay_ms: 0, max_delay_ms: 0, stable_after_ms: 1000}},
-}}
-
-## Answers true on the third question.
-export proc ready() [fs, process, env, time, error] -> Result[Bool, Error] {{
-  let asked = Path({json.encode(counter.display())?}).read_text()?.parse_int()? + 1
-  Path({json.encode(counter.display())?}).write(f"{{asked}}")
-  asked >= 3
-}}
-""")
-
-  test.unix_fake(ctx, {event_kind: "poll"})
-  let started = time.monotonic()?
-  let first = xinit_text(ctx, ["scan", "lazy"], scan_env(service_dir, run_dir, log_root, 1))?
-  assert first == ""
-  let elapsed_ms = (time.monotonic()? - started) / 1000000
-  assert elapsed_ms < 20000, f"the scan waited {elapsed_ms} ms for a hook that answers on its third question"
-  let status = xinit_text(ctx, ["status", "lazy"], {XINIT_RUN_DIR: run_dir.display(), XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1"})?
-  assert "lazy starting" in status and "ready=false" in status, status
-  assert counter.read_text()?.parse_int()? < 3
-
-  let later = xinit_text(ctx, ["scan", "lazy"], scan_env(service_dir, run_dir, log_root, 4))?
-  assert later == ""
-  let ready = xinit_text(ctx, ["status", "lazy"], {XINIT_RUN_DIR: run_dir.display(), XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1"})?
-  assert "lazy running" in ready and "ready=true" in ready, ready
-}
 
 test test_a_ready_hook_that_never_answers_times_out_to_running_not_ready [fs, process, time, error] { |ctx|
   let root = test.temp_dir(ctx, name: "hook-timeout")?
@@ -2070,67 +2006,6 @@ export proc ready() [fs, process, env, time, error] -> Result[Bool, Error] {
   assert scan == ""
   let status = xinit_text(ctx, ["status", "never"], {XINIT_RUN_DIR: run_dir.display(), XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1"})?
   assert "never running" in status and "ready=false" in status, status
-}
-
-proc write_need_fixture(service_dir: Path, provider_ready: Bool) {
-  fp"{service_dir}/provider.xsh".write(f"""##! A provider whose readiness hook answers {provider_ready}.
-
-## The service declaration.
-export let service = {{
-  name: "provider",
-  kind: "longrun",
-  command: process.command_argv("provider", ["provider"]),
-  ready_timeout_ms: 0,
-  restart: {{mode: "never"}},
-}}
-
-## Fixed readiness answer.
-export proc ready() [fs, process, env, time, error] -> Result[Bool, Error] {{
-  {provider_ready}
-}}
-""")
-  fp"{service_dir}/consumer.xsh".write("""##! A consumer that needs the provider.
-
-## The service declaration.
-export let service = {
-  name: "consumer",
-  kind: "longrun",
-  command: process.command_argv("consumer", ["consumer"]),
-  dependencies: {need: ["provider"]},
-  restart: {mode: "never"},
-}
-""")
-}
-
-test test_a_provider_that_times_out_unready_keeps_its_needing_consumer_pending [fs, process, time, error] { |ctx|
-  for provider_ready in [false, true] {
-    let root = test.temp_dir(ctx, name: f"need-readiness-{provider_ready}")?
-    let service_dir = fp"{root}/services"
-    let run_dir = fp"{root}/run"
-    let log_root = fp"{root}/logs"
-    let unix_log = fp"{root}/unix.jsonl"
-    service_dir.mkdir()
-    write_need_fixture(service_dir, provider_ready)
-
-    test.unix_fake(ctx, {log: unix_log, event_kind: "poll"})
-    let scan = run_xinit(ctx, ["scan", "consumer"], scan_env(service_dir, run_dir, log_root, 4))?
-    assert scan.success, scan.stderr
-    test.unix_fake(ctx, {})
-    let status_env = {XINIT_RUN_DIR: run_dir.display(), XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1"}
-    let provider = xinit_text(ctx, ["status", "provider"], status_env)?
-    let consumer = xinit_text(ctx, ["status", "consumer"], status_env)?
-    let spawns = unix_log.read_text()?.split("spawn_process_group").len() - 1
-    assert "provider running" in provider and f"ready={provider_ready}" in provider, provider
-    if provider_ready {
-      assert "consumer running" in consumer, consumer
-      assert spawns == 2, f"{spawns}"
-      assert "xinit-readiness-timeout" not in scan.stderr, scan.stderr
-    } else {
-      assert "consumer running" not in consumer and "consumer starting" not in consumer, consumer
-      assert spawns == 1, f"{spawns}"
-      assert "xinit-readiness-timeout: service=provider timeout_ms=0" in scan.stderr, scan.stderr
-    }
-  }
 }
 
 test test_a_failing_status_hook_degrades_to_status_error_and_the_command_succeeds [fs, process, error] { |ctx|
@@ -2341,17 +2216,18 @@ while (! fp"{root}/first-ready".exists()? or ! fp"{root}/sibling-ready".exists()
   tries += 1
 }
 assert fp"{root}/first-ready".exists()? and fp"{root}/sibling-ready".exists()?
-units = apply_request(units, "first", "down")?
+units = await_hooks(apply_request(units, "first", "down")?)?
 assert all_units_stopped(units), "the sibling exit consumed by group cleanup was lost"
 assert fp"{root}/first-finished".read_text()? == "1"
 assert fp"{root}/sibling-finished".read_text()? == "1"
-units = shutdown_all(units)?
+units = await_hooks(advance_shutdown(request_shutdown(units, elapsed_now_ms()?)?, elapsed_now_ms()?)?)?
 assert all_units_stopped(units)
 assert fp"{root}/first-finished".read_text()? == "1"
 assert fp"{root}/sibling-finished".read_text()? == "1"
 print "sibling-reconciled"
 """
   let result = test.run_xsh(ctx, script, [], [root.display()], {
+    ...hook_env(ctx),
     XINIT_SERVICE_DIR: services, XINIT_RUN_DIR: fp"{root}/run",
     XINIT_LOG_ROOT: fp"{root}/logs", XINIT_TEST_ALLOW_NON_PID1: "1",
   }, name: "stop-sibling-reap.xsh")?
@@ -2825,7 +2701,7 @@ export proc ready() [fs, process, env, time, error] -> Result[Bool, Error] {{
     tries += 1
   }}
   assert marker.exists()?
-  let _ = Path({json.encode(gate.display())?}).read_text()?
+  exit 3 unless Path({json.encode(gate.display())?}).exists()
   true
 }}
 """)
@@ -2855,7 +2731,9 @@ assert process.kill_group(first, "0") is Err(_), "original process group survive
 print "direct-start-cleanup-ok"
 """
   let result = test.run_xsh(ctx, source, [], [marker.display(), gate.display()], {
+    ...hook_env(ctx),
     XINIT_SERVICE_DIR: services, XINIT_RUN_DIR: fp"{root}/run", XINIT_LOG_ROOT: fp"{root}/logs",
+    XINIT_TEST_ALLOW_NON_PID1: "1",
   }, name: "direct-ready-error.xsh")?
   assert result.success, result.stderr
   assert result.stdout == "direct-start-cleanup-ok\n"
@@ -2926,8 +2804,9 @@ test test_a_failing_oneshot_blocks_only_the_units_that_need_it [fs, process, err
 prepare_control_inbox()
 var units = [unit_init(load_service(name)?) for name in ["broken", "absent", "healthy", "needy"]]
 units = reconcile_all(units, elapsed_now_ms()?)?
+units = await_hooks(units)?
 units = reconcile_all(units, elapsed_now_ms()?)?
-defer { let _ = shutdown_all(units) }
+defer { let _ = unix.shutdown_process_groups([unit.pid for unit in units if unit.pid > 0], 0ms, 1s) }
 let healthy = units[2].pid
 assert healthy > 0 and units[2].state == "running", units[2].state
 assert units[0].state == "failed" and units[0].desired == "up" and units[0].restarts == 0
@@ -2969,17 +2848,20 @@ export let service = {{
 }}
 """)
   let source = xinit_policy_source()? + f"""
+proc attempt(unit: ServiceUnit, now: Int) -> Result[ServiceUnit] {{
+  await_hooks([reconcile_one(unit, [unit], now)?.unit])?[0]
+}}
 let started = elapsed_now_ms()?
 var unit = unit_init(load_service("flaky")?)
-unit = reconcile_one(unit, [unit], started)?
+unit = attempt(unit, started)?
 assert unit.state == "failed" and unit.next_ms >= started + 5000 and unit.current_delay == 10000
 assert next_wait_ms([unit], unit.next_ms - 40) == 40
-unit = reconcile_one(unit, [unit], unit.next_ms - 1)?
+unit = attempt(unit, unit.next_ms - 1)?
 assert unit.restarts == 0
-unit = reconcile_one(unit, [unit], unit.next_ms)?
+unit = attempt(unit, unit.next_ms)?
 assert unit.state == "failed" and unit.restarts == 1 and unit.current_delay == 20000
 Path({json.encode(marker.display())?}).write("")
-unit = reconcile_one(unit, [unit], unit.next_ms)?
+unit = attempt(unit, unit.next_ms)?
 assert unit.state == "running" and unit.ready and unit.restarts == 2
 """
   let result = test.run_xsh(ctx, source, env: {
@@ -2997,7 +2879,9 @@ let root = Path(args[2])
 let run_dir = fp"{root}/run"
 let services = fp"{root}/services"
 let log = fp"{root}/scanner.log"
+let cgroups = env.get_or("XINIT_CGROUP_ROOT", "")?
 let settings = {
+  XINIT_CGROUP_ROOT: cgroups,
   XINIT_SERVICE_DIR: services.display(), XINIT_RUN_DIR: run_dir.display(),
   XINIT_LOG_ROOT: fp"{root}/logs".display(), XINIT_TEST_ALLOW_NON_PID1: "1",
 }
@@ -3030,11 +2914,19 @@ proc request(verb: Str, name: Str) {
   assert status.ok, f"xinit {verb} {name} failed"
 }
 
+proc started() -> List[Int] {
+  var pids: List[Int] = []
+  for module in services.glob("*.xsh") ?? [] {
+    if let Ok(found) = unit(module.basename().replace(".xsh", with: "")) { pids += [found.pid] }
+  }
+  [pid for pid in pids if pid > 0]
+}
+
 unix.pid1_setup([], subreaper: true, allow_non_pid1: true)
 let scanner = unix.spawn_process_group_log(process.command_argv(runner, ["xsh", xinit, "--", "scan", "boot"], env: settings), log)?
 var groups = [scanner.pid]
-defer { let _ = unix.shutdown_process_groups(groups, 0ms, 1s) }
-let healthy = await_state("healthy", "running")?
+defer { let _ = unix.shutdown_process_groups(groups.extend(started()), 0ms, 1s) }
+var healthy = await_state("healthy", "running")?
 assert healthy.pid > 0
 groups += [healthy.pid]
 STEPS
@@ -3049,18 +2941,22 @@ for group in groups {
 }
 """
 
-proc check_containment(ctx: TestContext, name: Str, broken: Str, steps: Str) {
+proc check_containment(ctx: TestContext, name: Str, modules: Map[Str], steps: Str, healthy_deps = "", cgroups: Path? = null) {
   test.timeout(ctx, 60s)
   let root = test.temp_dir(ctx, name:)?
   fp"{root}/services".mkdir()
-  write_named_service(fp"{root}/services/healthy.xsh", "healthy", "process.command_argv(\"sleep\", [\"sleep\", \"600\"])", ["boot"], "")
-  fp"{root}/services/broken.xsh".write(broken)
+  write_named_service(fp"{root}/services/healthy.xsh", "healthy", "process.command_argv(\"sleep\", [\"sleep\", \"600\"])", ["boot"], healthy_deps)
+
+  for {key, value} in modules {
+    fp"{root}/services/{key}.xsh".write(value)
+  }
+
   let result = test.run_xsh(
     ctx,
     containment_driver.replace("STEPS", with: steps),
     [],
     [ctx.xsh_bin.display(), path.absolute(xinit_script())?.display(), root.display()],
-    {},
+    if cgroups == null { {} } else { {XINIT_CGROUP_ROOT: cgroups.display()} },
     name: f"{name}.xsh",
   )?
   assert result.success, result.stderr
@@ -3085,7 +2981,7 @@ export proc {hook}() [{effects}] -> Result[Unit, Error] {{
 }
 
 test test_a_module_that_does_not_load_fails_alone_and_starts_once_it_is_repaired [fs, process, error] { |ctx|
-  check_containment(ctx, "contain-load", "##! A module that names an unknown binding.\n\n## The service declaration.\nexport let service = {name: missing_name}\n", """
+  check_containment(ctx, "contain-load", {broken: "##! A module that names an unknown binding.\n\n## The service declaration.\nexport let service = {name: missing_name}\n"}, """
 let failed = await_state("broken", "failed")?
 assert failed.desired == "up" and failed.pid == 0
 await_log("xinit-load-failed: service=broken ")
@@ -3095,8 +2991,370 @@ groups += [await_state("broken", "running")?.pid]
 """)
 }
 
+pure unit_with_dependencies(name: Str, deps: Str, targets = "\"boot\"") -> Str {
+  f"""##! A command with the dependencies under test.
+
+## The service declaration.
+export let service = {{
+  name: "{name}",
+  command: process.command_argv("sleep", ["sleep", "600"]),
+  targets: [{targets}],
+  dependencies: {{{deps}}},
+}}
+"""
+}
+
+test test_a_service_with_an_unknown_dependency_fails_alone_until_it_is_repaired [fs, process, error] { |ctx|
+  check_containment(
+    ctx,
+    "contain-unknown",
+    {
+      broken: unit_with_dependencies("broken", "need: [\"nope\"]"),
+      partner: unit_with_dependencies("partner", "need: [\"nope\"]", targets: "\"other\""),
+    },
+    """
+let failed = await_state("broken", "failed")?
+assert failed.desired == "up" and failed.pid == 0
+await_log("xinit-load-failed: service=broken ")
+await_log("unknown dependency 'nope'")
+request("start", "broken")
+assert await_state("broken", "failed")?.pid == 0
+assert unit("partner") is Err(_), "a service of another target was scanned"
+fp"{services}/broken.xsh".write(fp"{services}/broken.xsh".read_text()?.replace("nope", with: "dns"))
+request("start", "broken")
+groups += [await_state("broken", "running")?.pid]
+""",
+    healthy_deps: "after: [\"broken\"]",
+  )
+}
+
+test test_a_dependency_cycle_fails_its_members_and_no_service_behind_it [fs, process, error] { |ctx|
+  check_containment(
+    ctx,
+    "contain-cycle",
+    {
+      broken: unit_with_dependencies("broken", "after: [\"partner\"]"),
+      partner: unit_with_dependencies("partner", "after: [\"broken\"]"),
+    },
+    """
+for name in ["broken", "partner"] {
+  let failed = await_state(name, "failed")?
+  assert failed.desired == "up" and failed.pid == 0
+  await_log(f"xinit-load-failed: service={name} ")
+}
+await_log("dependency cycle between broken, partner")
+fp"{services}/partner.xsh".write(fp"{services}/partner.xsh".read_text()?.replace("after:", with: "before:"))
+for name in ["partner", "broken"] {
+  request("start", name)
+  groups += [await_state(name, "running")?.pid]
+}
+""",
+    healthy_deps: "after: [\"broken\"]",
+  )
+}
+
+pure unit_with_hook(name: Str, hook: Str, returns: Str, body: Str, fields: Str) -> Str {
+  let time_effect = if hook in ["stop", "ready"] { "time, " } else { "" }
+  f"""##! A command with the hook under test.
+
+## The service declaration.
+export let service = {{
+  name: "{name}",
+  command: process.command_argv("sleep", ["sleep", "600"]),
+  targets: ["boot"],
+  restart: {{mode: "always", delay_ms: 600000, max_delay_ms: 600000}},
+  {fields},
+}}
+
+## The hook under test.
+export proc {hook}() [fs, process, env, {time_effect}error] -> Result[{returns}, Error] {{
+  {body}
+}}
+"""
+}
+
+pure units_with_broken_hook(hook: Str, returns: Str, fields: Str) -> Map[Str] {
+  {
+    hangs: unit_with_hook("hangs", hook, returns, "let _ = process.run(process.command_argv(\"sh\", [\"sh\", \"-c\", \"echo $$ >$XINIT_LOG_ROOT/../hangs.pid; exec sleep 600\"]))?\n  fail \"unreachable\"", fields),
+    exits: unit_with_hook("exits", hook, returns, "exit 3", fields),
+    indexes: unit_with_hook("indexes", hook, returns, "let none: List[Int] = []\n  let _ = none[1]\n  fail \"unreachable\"", fields),
+  }
+}
+
+const broken_hook_steps = """
+let names = ["exits", "hangs", "indexes"]
+
+proc healthy_restarts_at_once(before: Saved) -> Result[Saved] {
+  let asked = time.monotonic()?
+  request("restart", "healthy")
+  let after = await_state("healthy", "running", before.pid)?
+  let waited_ms = (time.monotonic()? - asked) / 1000000
+  assert waited_ms < 1500, f"the healthy unit restarted after {waited_ms} ms"
+  after
+}
+
+proc await_reports(hook: Str) {
+  await_log(f"xinit-{hook}-failed: service=exits the {hook} hook ended with status 3")
+  await_log(f"xinit-{hook}-failed: service=indexes the {hook} hook ended with status ")
+  await_log(f"xinit-{hook}-failed: service=hangs the {hook} hook did not end within 3000 ms")
+  let hung = fp"{services}/../hangs.pid".read_text()?.trim() as Int
+  wait until process.kill(hung, signal: "0") is Err(_) within 10s every 10ms
+}
+"""
+
+test test_a_finish_hook_that_hangs_or_crashes_holds_up_no_other_unit [fs, process, time, error] { |ctx|
+  check_containment(ctx, "contain-finish-crash", units_with_broken_hook("finish", "Unit", "hook_timeout_ms: 3000"), broken_hook_steps + """
+for name in names { process.kill(await_state(name, "running")?.pid, signal: "KILL") }
+let _ = await_state("hangs", "finishing")?
+healthy = healthy_restarts_at_once(healthy)?
+groups += [healthy.pid]
+await_reports("finish")
+for name in names { assert await_state(name, "failed")?.pid == 0 }
+""")
+}
+
+test test_a_stop_hook_that_hangs_or_crashes_holds_up_no_other_unit [fs, process, time, error] { |ctx|
+  check_containment(ctx, "contain-stop-crash", units_with_broken_hook("stop", "Unit", "hook_timeout_ms: 3000"), broken_hook_steps + """
+let running = [await_state(name, "running")?.pid for name in names]
+for name in names { request("stop", name) }
+let _ = await_state("hangs", "stopping")?
+healthy = healthy_restarts_at_once(healthy)?
+groups += [healthy.pid]
+await_reports("stop")
+for name in names { assert await_state(name, "failed")?.desired == "down" }
+for pid in running { assert process.kill_group(pid, "0") is Err(_), "a stopped unit left its process group" }
+""")
+}
+
+test test_a_reload_hook_that_hangs_or_crashes_holds_up_no_other_unit [fs, process, time, error] { |ctx|
+  check_containment(ctx, "contain-reload-crash", units_with_broken_hook("reload", "Unit", "hook_timeout_ms: 3000"), broken_hook_steps + """
+let running = [await_state(name, "running")? for name in names]
+groups += [found.pid for found in running]
+for name in names { request("reload", name) }
+healthy = healthy_restarts_at_once(healthy)?
+groups += [healthy.pid]
+await_reports("reload")
+assert [unit(name)? for name in names] == running, "a failed reload disturbed its unit"
+""")
+}
+
+test test_a_ready_hook_that_hangs_or_crashes_holds_up_no_other_unit [fs, process, time, error] { |ctx|
+  check_containment(ctx, "contain-ready-crash", units_with_broken_hook("ready", "Bool", "ready_timeout_ms: 3000"), broken_hook_steps + """
+let _ = await_state("hangs", "starting")?
+healthy = healthy_restarts_at_once(healthy)?
+groups += [healthy.pid]
+await_log("xinit-ready-failed: service=exits the ready hook ended with status 3")
+for name in names {
+  let found = await_state(name, "running")?
+  groups += [found.pid]
+  assert ! found.ready
+  await_log(f"xinit-readiness-timeout: service={name} timeout_ms=3000")
+}
+""")
+}
+
+test test_a_start_hook_that_hangs_or_crashes_holds_up_no_other_unit [fs, process, time, error] { |ctx|
+  check_containment(ctx, "contain-start-crash", units_with_broken_hook("start", "Unit", "kind: \"oneshot\""), broken_hook_steps + """
+let _ = await_state("hangs", "starting")?
+healthy = healthy_restarts_at_once(healthy)?
+groups += [healthy.pid]
+await_log("xinit-start-failed: service=exits the start hook ended with status 3")
+for name in ["exits", "indexes"] { assert await_state(name, "failed")?.desired == "up" }
+request("stop", "hangs")
+let _ = await_state("hangs", "down")?
+""")
+}
+
+test test_a_hook_knows_the_process_of_its_service_and_runs_once_per_start [fs, process, time, error] { |ctx|
+  check_containment(ctx, "hook-environment", {
+    lazy: unit_with_hook("lazy", "ready", "Bool", """let asked = fp"{env.get("XINIT_LOG_ROOT")?}/../asked"
+  let before = if asked.exists() { asked.read_text()? } else { "" }
+  asked.write(f"{before}{process.current_pid()?} {env.get("XINIT_SERVICE_PID")?}\\n")
+  before.lines().len() >= 2""", "ready_timeout_ms: 20000"),
+    needy: unit_with_dependencies("needy", "need: [\"lazy\"]"),
+    unready: unit_with_hook("unready", "ready", "Bool", "false", "ready_timeout_ms: 300"),
+    waiting: unit_with_dependencies("waiting", "need: [\"unready\"]"),
+  }, """
+let lazy = await_state("lazy", "running")?
+assert lazy.ready
+let asked = fp"{root}/asked".read_text()?.trim().lines()
+assert asked.len() == 3, asked.join(", ")
+for question in asked { assert question == asked[0] and question.ends_with(f" {lazy.pid}"), asked.join(", ") }
+await_log("xinit-readiness-timeout: service=unready timeout_ms=300")
+let unready = await_state("unready", "running")?
+assert ! unready.ready
+groups += [lazy.pid, unready.pid, await_state("needy", "running")?.pid]
+assert unit("waiting") is Err(_), "a unit started before the one it needs was ready"
+""")
+}
+
+# A cgroup hierarchy this test may use: its own cgroup, where the host lets the caller make children in it.
+proc delegated_root(name: Str) [fs, process, env, error] -> Result[Path] {
+  let lines = [line for line in p"/proc/self/cgroup".read_lines() ?? [] if line.starts_with("0::")]
+  if lines.is_empty() { test.skip("needs Linux with cgroup v2") }
+  let root = fp"/sys/fs/cgroup{lines[0][3..]}/{name}-{process.current_pid()?}"
+  if root.mkdir() is Err(_) or fs.access(fp"{root.parent}/cgroup.procs", write: true) is Err(_) {
+    let _ = root.remove_dir()
+    test.skip("this host does not delegate its cgroup to the caller")
+  }
+  root
+}
+
+pure tree_unit(name: Str, script: Str, fields: Str) -> Str {
+  f"""##! A command whose descendants leave its process group and session.
+
+## The service declaration.
+export let service = {{
+  name: "{name}",
+  command: process.command_argv("/bin/sh", ["sh", "-c", {json.encode(script) ?? ""}]),
+  targets: ["boot"],
+  restart: {{mode: "always", delay_ms: 50}},
+  {fields}
+}}
+"""
+}
+
+test test_a_service_owns_every_process_it_starts [fs, process, env, time, error] { |ctx|
+  let cgroups = delegated_root("xinit-tree")?
+  defer {
+    fp"{cgroups}/cgroup.kill".write("1")
+    wait until "populated 0" in fp"{cgroups}/cgroup.events".read_lines()? within 10s every 5ms
+    for {path, kind} in fs.children(cgroups)? {
+      if kind == "dir" { path.remove_dir() }
+    }
+    cgroups.remove_dir()
+  }
+  let runaway = "setsid sh -c 'trap \"\" TERM; echo $$ >>\"$XINIT_LOG_ROOT/../NAME.pids\"; while :; do sleep 0.05; done' & setsid sh -c 'echo $$ >>\"$XINIT_LOG_ROOT/../NAME.pids\"; exec sleep 600' & exec sleep 600"
+  check_containment(ctx, "tree-ownership", {
+    tree: tree_unit("tree", runaway.replace("NAME", with: "tree"), ""),
+    group: tree_unit("group", runaway.replace("NAME", with: "group"), "stop_scope: \"group\","),
+  }, """
+type Placed = {cgroup_path: Str}
+
+proc strays(name: Str, count: Int) -> Result[List[Int]] {
+  let pids = fp"{root}/{name}.pids"
+  wait until (pids.read_lines() ?? []).len() >= count within 10s every 10ms
+  [line.parse_int()? for line in pids.read_lines()?]
+}
+
+proc alive(pid: Int) -> Bool { process.kill(pid, signal: "0") is Ok(_) }
+
+proc await_gone(pid: Int) { wait until ! alive(pid) within 10s every 5ms }
+
+for name in ["tree", "group"] {
+  assert await_state(name, "running")?.pid > 0
+  assert json.read(fp"{run_dir}/{name}.json")?.require(Placed)?.cgroup_path == f"{cgroups}/{name}"
+}
+
+let first = await_state("tree", "running")?
+let left = strays("tree", 2)?
+process.kill(first.pid, signal: "KILL")
+let second = await_state("tree", "running", previous: first.pid)?
+for pid in left { await_gone(pid) }
+assert strays("tree", 4)?.len() == 4
+request("stop", "tree")
+assert await_state("tree", "down")?.pid == 0
+for pid in strays("tree", 4)? { await_gone(pid) }
+assert ! fp"{cgroups}/tree".exists()?
+
+let kept = strays("group", 2)?
+request("stop", "group")
+assert await_state("group", "down")?.pid == 0
+for pid in kept { assert alive(pid), "stop_scope group ended a process outside the group" }
+request("start", "group")
+assert await_state("group", "running")?.pid > 0
+request("stop", "group")
+assert await_state("group", "down")?.pid == 0
+for pid in strays("group", 4)? { process.kill(pid, signal: "KILL") }
+""", cgroups:)
+  assert [entry.name for entry in fs.children(cgroups)? if entry.kind == "dir"] == ["group"]
+  wait until fp"{cgroups}/group".remove_dir() is Ok(_) within 10s every 10ms
+}
+
+test test_a_host_without_cgroups_says_so_and_refuses_a_cpu_limit [fs, process, time, error] { |ctx|
+  let missing = test.temp_dir(ctx, name: "no-hierarchy")?
+  check_containment(ctx, "no-cgroups", {
+    plain: tree_unit("plain", "exec sleep 600", ""),
+    limited: tree_unit("limited", "exec sleep 600", "resources: {cpu_max: 50},"),
+  }, """
+groups += [await_state("plain", "running")?.pid]
+await_log("xinit-cgroup-unavailable: service=plain no cgroup v2 hierarchy at ")
+assert await_state("limited", "failed")?.pid == 0
+await_log("xinit-start-failed: service=limited limited: cannot apply resources.cpu_max: no cgroup v2 hierarchy at ")
+""", cgroups: fp"{missing}/xinit")
+}
+
+pure notify_unit(name: Str, script: Str, timeout_ms: Int) -> Str {
+  f"""##! A command that owns a notification descriptor.
+
+## The service declaration.
+export let service = {{
+  name: "{name}",
+  command: process.command_argv("/bin/sh", ["sh", "-c", {json.encode(script) ?? ""}]),
+  targets: ["boot"],
+  readiness: "notify",
+  ready_timeout_ms: {timeout_ms},
+}}
+"""
+}
+
+test test_a_notification_or_a_closed_descriptor_wakes_the_scanner [fs, process, error] { |ctx|
+  check_containment(ctx, "notify-events", {
+    waits: notify_unit("waits", "while ! [ -e \"$XINIT_LOG_ROOT/../go\" ]; do sleep 0.01; done; printf x >&$NOTIFY_FD; exec sleep 600", 600000),
+    closes: notify_unit("closes", "eval \"exec $NOTIFY_FD>&-\"; exec sleep 600", 2000),
+    ends: notify_unit("ends", "printf x >&$NOTIFY_FD; eval \"exec $NOTIFY_FD>&-\"; exec sleep 600", 600000),
+  }, """
+assert await_state("ends", "running")?.ready
+assert await_state("waits", "starting")?.pid > 0
+let closed = await_state("closes", "starting")?
+assert ! closed.ready
+fp"{root}/go".write("")
+assert await_state("waits", "running")?.ready
+let expired = await_state("closes", "running")?
+assert ! expired.ready and expired.pid == closed.pid
+await_log("xinit-readiness-timeout: service=closes timeout_ms=2000")
+for name in ["waits", "closes", "ends"] { groups += [unit(name)?.pid] }
+""")
+}
+
+test test_a_confined_service_reaches_only_its_paths_and_an_unenforceable_one_fails_alone [fs, process, error] { |ctx|
+  guard linux.run_confined(process.command_argv("/bin/true", ["true"]), read: [p"/"]) is Ok(_) else {
+    test.skip("needs a kernel that enforces Landlock")
+    return
+  }
+  let own = test.temp_dir(ctx, name: "own")?
+  let outside = test.temp_dir(ctx, name: "outside")?
+  let probe = f"echo kept >{own}/kept; echo no >{outside}/made || echo refused >{own}/refused; printf x >&$NOTIFY_FD; exec sleep 600"
+  let readable = ["/bin", "/lib", "/usr"] |> where { |dir| Path(dir).exists() ?? false } |> collect()
+  let ready = "readiness: \"notify\","
+  let unconfined = notify_unit("boxed", probe, 10000)
+  let domain = f"confine: {{read: {json.encode(readable)?}, write: [\"{own}\"]}},"
+  check_containment(ctx, "confined", {
+    boxed: unconfined.replace(ready, with: f"{ready}\n  {domain}"),
+    broken: unconfined.replace("boxed", with: "broken").replace(ready, with: f"{ready}\n  restart: {{delay_ms: 600000, max_delay_ms: 600000}},\n  confine: {{read: [\"/no-such-path\"]}},"),
+  }, """
+let boxed = await_state("boxed", "running")?
+assert boxed.ready
+groups += [boxed.pid]
+await_log("cannot confine to /no-such-path")
+assert unit("broken")?.pid == 0
+""")
+  assert fp"{own}/kept".exists()? and fp"{own}/refused".exists()?
+  assert ! fp"{outside}/made".exists()?
+}
+
+test test_finish_runs_after_an_exit_that_is_not_retried [fs, process, error] { |ctx|
+  check_containment(ctx, "finish-exit", {
+    brief: unit_with_hook("brief", "finish", "Unit", "fp\"{env.get(\"XINIT_LOG_ROOT\")?}/../finished\".write(env.get(\"XINIT_SERVICE_PID\")?)", "hook_timeout_ms: 2000").replace("mode: \"always\"", with: "mode: \"never\""),
+  }, """
+process.kill(await_state("brief", "running")?.pid, signal: "KILL")
+assert await_state("brief", "down")?.desired == "down"
+assert fp"{root}/finished".read_text()? == "0"
+""")
+}
+
 test test_a_failing_finish_hook_fails_its_unit_alone [fs, process, error] { |ctx|
-  check_containment(ctx, "contain-finish", unit_with_failing_hook("finish", "fs, process, env, error"), """
+  check_containment(ctx, "contain-finish", {broken: unit_with_failing_hook("finish", "fs, process, env, error")}, """
 let crashed = await_state("broken", "running")?.pid
 process.kill(crashed, signal: "KILL")
 let failed = await_state("broken", "failed")?
@@ -3106,7 +3364,7 @@ await_log("xinit-finish-failed: service=broken hook refused")
 }
 
 test test_a_failing_stop_hook_fails_its_unit_alone_and_leaves_no_process [fs, process, error] { |ctx|
-  check_containment(ctx, "contain-stop", unit_with_failing_hook("stop", "fs, process, env, time, error"), """
+  check_containment(ctx, "contain-stop", {broken: unit_with_failing_hook("stop", "fs, process, env, time, error")}, """
 let first = await_state("broken", "running")?.pid
 request("stop", "broken")
 let failed = await_state("broken", "failed")?
@@ -3121,7 +3379,7 @@ groups += [second, await_state("broken", "running", second)?.pid]
 }
 
 test test_a_failing_reload_hook_leaves_its_unit_running [fs, process, error] { |ctx|
-  check_containment(ctx, "contain-reload", unit_with_failing_hook("reload", "fs, process, env, error"), """
+  check_containment(ctx, "contain-reload", {broken: unit_with_failing_hook("reload", "fs, process, env, error")}, """
 let before = await_state("broken", "running")?
 groups += [before.pid]
 request("reload", "broken")
