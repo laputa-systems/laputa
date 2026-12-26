@@ -1011,6 +1011,115 @@ int main(void) {
 """,
     )
 
+    let reported_src = fp"{tmp}/reported.c"
+    reported_src.write(
+      r"""#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <ftw.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#include <wchar.h>
+
+static int count_descriptors(void) {
+  int n = 0;
+  for (int fd = 0; fd < 100; fd++) n += fcntl(fd, F_GETFD) >= 0;
+  return n;
+}
+static int stop(const char *path, const struct stat *st, int type, struct FTW *at) { return 7; }
+static int go_on(const char *path, const struct stat *st, int type, struct FTW *at) { return 0; }
+
+/* A walk that the callback ends, and one that meets its own ancestor, close what they opened. */
+static int nftw_descriptors(void) {
+  char dir[] = "nftwXXXXXX", link[32];
+  if (!mkdtemp(dir)) return 1;
+  snprintf(link, sizeof link, "%s/up", dir);
+  if (symlink(".", link)) return 2;
+  int before = count_descriptors(), rc = 0;
+  for (int i = 0; i < 5; i++) {
+    if (nftw(dir, stop, 8, 0) != 7 || nftw(dir, stop, 8, FTW_DEPTH) != 7) rc = 3;
+    if (nftw(dir, go_on, 8, 0)) rc = 4;
+  }
+  if (count_descriptors() != before) rc = 5;
+  unlink(link);
+  rmdir(dir);
+  return rc;
+}
+
+static int printf_precision(void) {
+  char text[80];
+  wchar_t wide[80];
+  errno = 0;
+  if (snprintf(text, 1, "%.*e", INT_MAX, 0.5) != -1 || errno != EOVERFLOW) return 1;
+  if (snprintf(text, 1, "%.*e", INT_MAX - 3, 1e-300) != -1) return 2;
+  if (snprintf(text, sizeof text, "%.*g", INT_MAX, 0.5) != 3 || strcmp(text, "0.5")) return 3;
+  if (snprintf(text, sizeof text, "%.3e", 0.00012346) != 9 || strcmp(text, "1.235e-04")) return 4;
+  errno = ENOENT;
+  if (snprintf(text, sizeof text, "%.*1$m", 3) != 3 || strncmp(text, strerror(ENOENT), 3)) return 5;
+  errno = ENOENT;
+  if (swprintf(wide, 80, L"%.*1$m", 3) != 3) return 6;
+  return 0;
+}
+
+static void put32(FILE *f, unsigned x) { for (int i = 24; i >= 0; i -= 8) fputc(x >> i & 255, f); }
+
+/* One transition, from local mean time to UTC, as Africa/Abidjan has. */
+static int single_transition(void) {
+  char zone[PATH_MAX + 1] = ":";
+  if (!getcwd(zone + 1, PATH_MAX - 8)) return 1;
+  strcat(zone, "/zone");
+  FILE *f = fopen(zone + 1, "w");
+  if (!f) return 2;
+  for (int wide = 0; wide < 2; wide++) {
+    fputs("TZif2", f);
+    for (int i = 0; i < 15; i++) fputc(0, f);
+    put32(f, 0); put32(f, 0); put32(f, 0); put32(f, 1); put32(f, 2); put32(f, 8);
+    if (wide) put32(f, -1u);
+    put32(f, 2454967296u);
+    fputc(1, f);
+    put32(f, -968u); fputc(0, f); fputc(0, f);
+    put32(f, 0); fputc(0, f); fputc(4, f);
+    fwrite("LMT\0GMT", 1, 8, f);
+  }
+  fputs("\nGMT0\n", f);
+  if (fclose(f)) return 3;
+  setenv("TZ", zone, 1);
+  tzset();
+  unlink(zone + 1);
+  time_t before = -1840000001, after = -1839999999;
+  struct tm tm;
+  if (!localtime_r(&before, &tm) || tm.tm_gmtoff != -968 || strcmp(tm.tm_zone, "LMT")) return 4;
+  if (!localtime_r(&after, &tm) || tm.tm_gmtoff || strcmp(tm.tm_zone, "GMT")) return 5;
+  return 0;
+}
+
+int main(void) {
+  struct { const char *name; int (*run)(void); } cases[] = {
+    { "nftw descriptors", nftw_descriptors },
+    { "printf precision", printf_precision },
+    { "single transition", single_transition },
+  };
+  int failed = 0;
+  for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+    pid_t pid = fork();
+    if (!pid) _exit(cases[i].run());
+    int status;
+    if (pid < 0 || waitpid(pid, &status, 0) != pid || status) {
+      fprintf(stderr, "%s: %s %d\n", cases[i].name, WIFSIGNALED(status) ? "signal" : "case", WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status));
+      failed = 1;
+    }
+  }
+  if (!failed) puts("reported faults ok");
+  return failed;
+}
+""",
+    )
+
     let syscalls = fp"{rootfs}/usr/include/bits/syscall.h".read_text()?
     ensure("#define __NR_openat" in syscalls and "#define SYS_openat" in syscalls, "proof-musl", "bits/syscall.h lacks __NR_* or SYS_* names")
 
@@ -1032,8 +1141,11 @@ int main(void) {
     let timer_prog = fp"{tmp}/timer"
     compile_program(cc, rootfs, timer_src, timer_prog, triple, dynlinker, build_arch, arch)
 
+    let reported_prog = fp"{tmp}/reported"
+    compile_program(cc, rootfs, reported_src, reported_prog, triple, dynlinker, build_arch, arch)
     if build_arch == arch {
       run_regression(dynlinker, timer_prog, "proof-musl-timer")
+      cd (tmp) { run_regression(dynlinker, reported_prog, "proof-musl-reported") }
       run_regression(dynlinker, fnmatch_prog, "proof-musl-fnmatch")
       cd (tmp) { run_regression(dynlinker, upstream_prog, "proof-musl-upstream") }
       let out = run.text $dynlinker $hello

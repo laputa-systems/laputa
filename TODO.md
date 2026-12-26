@@ -156,16 +156,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-96 · P3 · musl gives wrong times before the only transition of a zone
-
-- **Area:** Packages · musl
-- **Where:** `packages/musl/PKGBUILD.xsh`; musl `src/time/__tz.c` (`scan_trans`); [Khem Raj's patch](https://openwall.com/lists/musl/2026/11/26/5) of November 26, 2026
-- **Problem:** For a TZif file with exactly one transition, `scan_trans` takes the last-transition branch first, so a time before it gets the footer's rule instead of the initial type (RFC 9636). Compared with glibc, 26 of 407 zones are wrong before their transition, Africa/Abidjan and America/Anguilla among them. No musl maintainer has answered the patch. The two other faults of this ticket are settled: `getdelim` is fixed, and the change to the shadow parser compiles to the same machine code on both architectures.
-- **Recommendation:** Backport the patch when it is final upstream, with a zone file with one transition in the musl package proof.
-- **Acceptance:** `localtime_r` agrees with glibc for every zone of the packaged tzdata, before, at and after its transitions, on both architectures.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-97 · P3 · Builds are not tested against directory enumeration order
 
 - **Area:** Package manager
@@ -192,25 +182,6 @@ and its remaining limits.
 - **Recommendation:** Move the three procs into one shared package module imported by the four recipes, following the `packages/upstream_pins.xsh` precedent, and keep each recipe's filetree and payload trimming. Settle the drift while moving: rebuild one libs package and read DT_NEEDED to decide whether the scanner needs target expat as `mkdeps_target` or nothing rather than a runtime `deps` edge, and check cursor's build.ninja-only rewrite on a cross build. Accept identical installed manifests, identical generated protocol output for the packaged protocol XML, and an unchanged runtime dependency closure.
 - **Fix with:** deduplicate
 - **Effort:** M
-
-### LAP-113 · P3 · musl's printf mishandles huge and positional precisions
-
-- **Area:** Packages · musl
-- **Where:** `packages/musl/PKGBUILD.xsh`; musl `src/stdio/vfprintf.c` (`fmt_fp`, `printf_core`), `src/stdio/vfwprintf.c`. See the reports on [floating-point output](https://www.openwall.com/lists/musl/2026/12/03/3) and [positional precision](https://www.openwall.com/lists/musl/2026/12/03/1).
-- **Problem:** `printf("%.*e", INT_MAX, 0.5)` overflows the rounding position, reads far below the stack and ends with signal 11, where `-1` with `EOVERFLOW` is due. `%.*1$m` never reads its precision and prints nothing. Upstream has no patch for either. No program of a maintained profile is known to take a precision from untrusted input.
-- **Recommendation:** Take upstream's fixes when they are final, with both cases in the musl package proof.
-- **Acceptance:** Both calls give what glibc gives, on both architectures, and ordinary floating-point output stays the same.
-- **Fix with:** none
-- **Effort:** S
-
-### LAP-116 · P3 · musl 1.2.6 nftw can leak a directory descriptor when the callback stops the walk
-
-- **Area:** Packages, musl
-- **Where:** packages/musl/PKGBUILD.xsh (1.2.6, eight local patches, none touching src/misc/nftw.c)
-- **Problem:** A report on the musl list (2026-12-03, confirmed 2026-12-04) shows `nftw()` returning without closing the directory it opened when the callback returns nonzero; the ancestor-cycle path returns early the same way. The packaged source has that pattern. No direct `nftw` caller was found in the distribution's own sources; third-party packages were not searched, and no upstream fix or CVE exists yet. Unverified on the packaged libc.
-- **Recommendation:** Watch for the upstream fix and carry it as a checksum-bound patch when it lands. Add a bounded regression against the packaged libc on both architectures: in a child with a low descriptor limit, stop a walk through a nonzero callback repeatedly and require the callback's value back and an unchanged descriptor count; add a cycle fixture if the second path is confirmed.
-- **Fix with:** none
-- **Effort:** S
 
 ### LAP-119 · P3 · Qualify direct PCM for Play
 
