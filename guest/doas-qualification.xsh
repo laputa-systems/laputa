@@ -51,9 +51,10 @@ proc qualification_ends() {
   assert ! fp"/proc/{command}".exists()?, "the command outlived its client"
 }
 
+# From here on this program can gain no privileges.
 proc qualification_confined() {
-  let bound = process.with_confinement(qualification_ask(["payload", "confined"]), read: [p"/"], write: [p"/"], tcp: true)
-  assert ! process.run(bound)?.ok
+  linux.set_no_new_privs()
+  assert ! process.run(qualification_ask(["payload", "confined"]))?.ok
   assert ! p"/run/doas-qualification/confined".exists()?
 }
 
@@ -84,7 +85,6 @@ proc qualification_laputa(terminal: Bool) {
   assert status.ok
   if ! terminal {
     qualification_ends()
-    qualification_confined()
   }
   let check = process.run(process.command_argv(
     p"/usr/bin/doas",
@@ -93,6 +93,7 @@ proc qualification_laputa(terminal: Bool) {
     stderr: p"/dev/null",
   ))?
   assert ! check.ok
+  if ! terminal { qualification_confined() }
 }
 
 proc qualification_nobody() {
@@ -140,7 +141,7 @@ proc qualification_restricted_policy() {
 }
 
 proc qualification_run() {
-  let executable = p"/usr/bin/doas".metadata()?
+  let executable = p"/usr/bin/doas".resolve()?.metadata()?
   let root_user = user.lookup("root")?
   assert executable.kind == "file" and executable.uid == root_user.uid and ! executable.setuid
   assert ! executable.world_writable

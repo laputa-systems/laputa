@@ -266,6 +266,7 @@ proc main() [fs, process, time, error] {
   guest_tick("start")
   let devices_pid = guest_wait_unit("devices", -1, true)?
   let seat_pid = guest_wait_unit("seat", -1, true)?
+  let _ = guest_wait_unit("doas", -1, true)?
   let _ = guest_wait_unit("tinyland", -1, true)?
   guest_require_broker_census(devices_pid, seat_pid)
   guest_console("LAPUTA_TINYLAND_DEVICES_SETTLED")
