@@ -397,7 +397,9 @@ test test_rustic_warnings_count_as_missing_files_unless_known_to_be_harmless [er
   let denied = "[WARN] ignoring error: Error: Failed to open ReadSourceOpen at `/etc/a`\nFailed to open file at `/etc/a`. Please make sure the file exists and is accessible. (kind: related to input/output operations): caused by: "
   let harmless = [
     "[WARN] ignoring error /var/log/a: IO error for operation on /var/log/a: No such file or directory (os error 2)",
-    "[WARN] ignoring error obtaining xargs: No such file or directory (os error 2)",
+    "[WARN] ignoring error obtaining xargs: Error getting xattrs for `\"/var/a\"`: `Os { code: 2, kind: NotFound, message: \"No such file or directory\" }`",
+    "[WARN] ignoring error obtaining xargs: Error getting xattrs for `\"/home/net/a\"`: `Os { code: 95, kind: Unsupported, message: \"Not supported\" }`",
+    "[WARN] ignoring error: Error: Failed to map Directory entry to ReadSourceEntry. (kind: related to internal operations): caused by: Error reading link target for `\"/var/a\"`: `Os { code: 2, kind: NotFound, message: \"No such file or directory\" }` : (source: No such file or directory (os error 2))",
     "[WARN] ignoring error: Error: Failed to get next entry from walk iterator. (kind: related to internal operations): caused by: /var/a: IO error for operation on /var/a: No such file or directory (os error 2)",
     "[WARN] ignoring error: Error: Failed to map Directory entry to ReadSourceEntry. (kind: related to internal operations): caused by: Error acquiring metadata for `a`: `Io` : (source: /var/a: IO error for operation on /var/a: No such file or directory (os error 2))",
     denied + "No such file or directory (os error 2)",
@@ -405,6 +407,14 @@ test test_rustic_warnings_count_as_missing_files_unless_known_to_be_harmless [er
     "[WARN] could not find zoneinfo, concatenated tzdata or bundled time zone database",
     "[WARN] failed to get system time zone, falling back to `Etc/Unknown` (which behaves like UTC): failed to find system time zone",
     "[WARN] failed to get system time zone, falling back to `Etc/Unknown` (which behaves like UTC): `TZ` environment variable set, but failed to read value: failed to read `TZ` environment variable value as a TZif file after attempting (and failing) a tzdb lookup for that same value",
+    "[WARN] found Unix timestamp `-576460752303423488` that is outside Jiff's supported range, clamping to `-9999-01-02T01:59:59Z`",
+    "[WARN] leap second occurrence `9223372036854775807` is not in Jiff's supported range",
+    "[WARN] couldn't get elapsed time from system time: SystemTimeError(3600s)",
+    "[WARN] ignoring Datetime error: a span is out of range",
+    "[WARN] error getting user from uid 1000: ENOENT: No such file or directory",
+    "[WARN] error getting group from gid 1000: EMFILE: Too many open files",
+    "[WARN] using no config file, none of these exist: /etc/rustic/home.toml, ./home.toml",
+    "[WARN] Option `profile-substitute-env` is given without any profiles to load! Note that this option does NOT apply to the file where it is specified!",
   ]
   let problems = [
     UNREAD_FILE,
@@ -413,6 +423,10 @@ test test_rustic_warnings_count_as_missing_files_unless_known_to_be_harmless [er
     "[WARN] ignoring error: Error: Error while backing up `/etc`\nwriting failed: No such file or directory (os error 2)",
     "[WARN] ignoring error when loading parent tree a: No such file or directory (os error 2)",
     "[WARN] ignoring error /home/No such file or directory (os error 2)/a: IO error for operation on it: Input/output error (os error 5)",
+    "[WARN] ignoring error obtaining xargs: Error getting xattrs for `\"/home/a\"`: `Os { code: 5, kind: InputOutputError, message: \"I/O error\" }`",
+    "[WARN] ignoring error obtaining xargs: Error getting xattrs for `\"/home/`: `Os { code: 2, }`\"`: `Os { code: 5, kind: InputOutputError, message: \"I/O error\" }`",
+    "[WARN] missing blobs in index for unchanged file /home/a; re-reading file",
+    "[ERROR] error listing data: Input/output error (os error 5)",
     "[WARN] 1 file was skipped",
     "[ERROR] a file was skipped",
     "WARN skipped a file",
@@ -595,4 +609,61 @@ test test_a_backup_that_cannot_tell_complete_snapshots_deletes_none [fs, process
   on.receipt.write(receipt)
   backed_up(on, "d")
   assert left(on)? == "bcd"
+}
+
+type MountOutcome = {name: Str, failure: Str}
+
+test test_a_backup_fails_while_a_disk_that_fstab_lists_is_missing [fs, process, time, io, env, error] { |ctx|
+  let work = test.temp_dir(ctx, name: "backup-mounts")?
+  let probe = run.capture --text unshare -Urm mount -t tmpfs tmpfs $work
+  test.skip("unprivileged user and mount namespaces are unavailable") when ! probe.status.ok
+  let on = machine(fp"{work}/machine")?
+  let rustic = fp"{work}/machine/rustic"
+  let leaving = fp"{work}/leaving"
+  leaving.write("")
+  rustic.write(rustic.read_text()?.replace("*' backup '*)", with: f"*' backup '*)\n  [ ! -s {leaving} ] || umount \"$(cat {leaving})\""), mode: 0o700)
+
+  let log = fp"{work}/log"
+  let fixture = p"tests/system/fixtures/backup_mounts.xsh".resolve()?
+  let status = linux.run_in_namespaces(
+    process.command_argv(
+      ctx.xsh_bin,
+      ["xsh", fixture, "--", work, on.config, on.next],
+      fs.cwd()?,
+      {XSH_MODULE_PATH: fs.cwd()?.display(), PATH: e"PATH"?},
+      stdout: log,
+    ),
+    unshare: ["user", "mnt"],
+    map_root_user: true,
+    propagation: "private",
+  )?
+  assert status.ok, "the backups did not run in their namespace"
+  let outcomes = json.decode(log.read_lines()?[-1])?.require(List[MountOutcome])?
+  assert outcomes.len() == 19
+  for outcome in outcomes {
+    let expected = outcome.name.split(": ")[0]
+    if expected == "ok" {
+      assert outcome.failure == "", f"{outcome.name}: {outcome.failure}"
+    } else if expected == "/etc/fstab" {
+      assert "cannot read /etc/fstab" in outcome.failure, f"{outcome.name}: {outcome.failure}"
+    } else {
+      assert outcome.failure.lines()[1..] == [f"{expected} is not mounted"], f"{outcome.name}: {outcome.failure}"
+    }
+  }
+}
+
+test test_mount_tables_are_read_as_the_boot_and_the_kernel_write_them [error] {
+  let fstab = "# /old /old ext4 defaults 0 0\nLABEL=a /a\\134040b\\011c/ ext4 rw,nofail 0 2\n/x\\040y /b none rw,rbind\nLABEL=s none swap sw 0 0\n/swap /swap swap sw 0 0\nLABEL=u /usb vfat noauto,user 0 0\nLABEL=short /short ext4\n"
+  let expected = backup.backup_expected_mounts(fstab)
+  assert [mount.place for mount in expected] == ["/a\\040b\tc", "/b"]
+  assert [mount.origin for mount in expected] == ["LABEL=a", "/x y"]
+  assert [mount.bind for mount in expected] == [false, true]
+  let mountinfo = "22 1 0:21 / / rw - ext4 /dev/vda rw\n23 22 0:22 /sub /a\\040b rw shared:1 - xfs /dev/vdb rw\n"
+  assert backup.backup_mount_points(mountinfo) == ["/", "/a b"]
+
+  assert backup.backup_mount_matters("/home", "/home", ["/"])
+  assert backup.backup_mount_matters("/home/ada", "/home", ["/"])
+  assert backup.backup_mount_matters("/var", "/var/lib", ["/"])
+  assert ! backup.backup_mount_matters("/var", "/var/lib", ["/", "/var/lib"])
+  assert ! backup.backup_mount_matters("/homes", "/home", ["/"])
 }

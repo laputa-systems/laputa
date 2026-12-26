@@ -6,6 +6,8 @@ export const BACKUP_CONFIG_FORMAT = "laputa-backup-config-1"
 export const BACKUP_RECEIPT_FORMAT = "laputa-backup-receipt-1"
 ## The generation-owned default configuration path.
 export const BACKUP_CONFIG_PATH = p"/etc/laputa/backup.json"
+## The disks that the boot mounts.
+export const BACKUP_FSTAB = p"/etc/fstab"
 ## The volatile directory for tool output, with one directory for each repository.
 export const BACKUP_RUN_DIR = p"/run/laputa-backup"
 ## The receipt file name stored beside a repository.
@@ -37,7 +39,6 @@ const BACKUP_SNAPSHOT_ID_RE = rx"^[0-9a-f]{64}$"
 # These openings, with the cause below, mean that something was deleted while rustic ran.
 const BACKUP_VANISHED = [
   "[WARN] ignoring error /",
-  "[WARN] ignoring error obtaining xargs: ",
   "[WARN] ignoring error: Error: Failed to get next entry from walk iterator. ",
   "[WARN] ignoring error: Error: Failed to map Directory entry to ReadSourceEntry. ",
   "[WARN] ignoring error: Error: Failed to open ReadSourceOpen at `",
@@ -45,11 +46,33 @@ const BACKUP_VANISHED = [
 const BACKUP_VANISHED_CAUSE_RE = rx"No such file or directory \(os error 2\)\)?$"
 # rustic reads such a directory in full; it only cannot reuse the previous snapshot for it.
 const BACKUP_BECAME_DIRECTORY_RE = rx"^\[WARN\] ignoring parent node .*: is no tree!$"
-# Without a time zone rustic writes its dates in UTC.
-const BACKUP_NO_TIME_ZONE_RE = rx"^\[WARN\] (failed to get system time zone, falling back to `|could not find zoneinfo, concatenated tzdata or bundled time zone database$)"
+# The file is gone (2), or its filesystem has no extended attributes (95).
+const BACKUP_NO_ATTRIBUTES_RE = rx"^\[WARN\] ignoring error obtaining xargs: Error getting xattrs for `.*`: `Os \{ code: (2|95), kind: [A-Za-z]+, message: [^`]+ \}`$"
+# These openings tell nothing about a file: time zones, a clock that was set back, names of owners, rustic's own configuration.
+# They come from the source of rustic 0.11.4 and its libraries. docs/BACKUP.md lists the others; read them again for a new version.
+const BACKUP_NOT_ABOUT_FILES = [
+  "[WARN] failed to get system time zone, falling back to `",
+  "[WARN] could not find zoneinfo, concatenated tzdata or bundled time zone database",
+  "[WARN] found Unix timestamp `",
+  "[WARN] leap second occurrence `",
+  "[WARN] couldn't get elapsed time from system time: ",
+  "[WARN] ignoring Datetime error: ",
+  "[WARN] error getting user from uid ",
+  "[WARN] error getting group from gid ",
+  "[WARN] using no config file, none of these exist: ",
+  "[WARN] Option `profile-substitute-env` is given without any profiles to load! ",
+]
 const BACKUP_UNREAD_FILE_RE = rx"^\[WARN\] ignoring error: Error: Error while backing up `([^`]*)`"
 const BACKUP_UNOPENED_FILE_RE = rx"^\[WARN\] ignoring error: Error: Failed to open ReadSourceOpen at `([^`]*)`"
 const BACKUP_NAMED_PROBLEMS = 5
+# fstab and mountinfo write these characters of a path in octal. The backslash comes last, or it could start another one.
+const BACKUP_MOUNT_ESCAPES = [
+  {code: "\\040", character: " "},
+  {code: "\\011", character: "\t"},
+  {code: "\\012", character: "\n"},
+  {code: "\\043", character: "#"},
+  {code: "\\134", character: "\\"},
+]
 const BACKUP_USAGE = """usage: backup [run|scrub|init] [--config PATH] [--help]
 
 run   quiesce, back up, check the repository, prune to retention, write a receipt;
@@ -98,6 +121,9 @@ export type BackupScrub = {format: Str, created_wall_ms: Int, ok: Bool, snapshot
 export enum BackupAction { Run, Scrub, Init }
 
 type BackupSnapshot = {id: Str, problems: List[Str]}
+
+## One line of fstab whose filesystem should be mounted.
+export type ExpectedMount = {origin: Str, place: Str, bind: Bool}
 
 type RusticOutput = {text: Str, log: Str}
 
@@ -425,8 +451,53 @@ export pure backup_unfinished_to_forget(receipt: BackupReceipt?, older: List[Str
   Err(error.failure(f"no receipt tells which of the {older.len()} older snapshots are complete, so none was deleted; delete all but {keep_last} of them with `rustic forget`"))
 }
 
+pure backup_mount_field(field: Str) -> Str {
+  var text = field
+  for {code, character} in BACKUP_MOUNT_ESCAPES {
+    text = text.replace(code, with: character)
+  }
+  text
+}
+
+## The filesystems that the boot mounts from FSTAB. `noauto` ones are not expected, and neither is swap.
+export pure backup_expected_mounts(fstab: Str) -> List[ExpectedMount] {
+  var expected: List[ExpectedMount] = []
+  for line in fstab.lines() {
+    let fields = line.split("#")[0].words()
+    continue when fields.len() < 4 or fields[2] == "swap" or ! fields[1].starts_with("/")
+    let options = fields[3].split(",")
+    continue when "noauto" in options
+    expected += [
+      ExpectedMount(
+        origin: backup_normalize_path(backup_mount_field(fields[0])),
+        place: backup_normalize_path(backup_mount_field(fields[1])),
+        bind: "bind" in options or "rbind" in options,
+      ),
+    ]
+  }
+  expected
+}
+
+## The mount points in the text of `/proc/self/mountinfo`.
+export pure backup_mount_points(mountinfo: Str) -> List[Str] {
+  [backup_mount_field(line.split(" ")[4]) for line in mountinfo.lines() if line != ""]
+}
+
+## Whether a filesystem mounted on PLACE holds something of SOURCE: PLACE is SOURCE or inside it, or above it with no other mount between.
+export pure backup_mount_matters(place: Str, source: Str, mounted: List[Str]) -> Bool {
+  return true when backup_path_under(place, source)
+  return false unless backup_path_under(source, place)
+  for point in mounted {
+    return false when point != place and backup_path_under(point, place) and backup_path_under(source, point)
+  }
+  true
+}
+
 pure backup_harmless_warning(entry: Str) -> Bool {
-  return true when BACKUP_BECAME_DIRECTORY_RE.matches(entry) or BACKUP_NO_TIME_ZONE_RE.matches(entry)
+  return true when BACKUP_BECAME_DIRECTORY_RE.matches(entry) or BACKUP_NO_ATTRIBUTES_RE.matches(entry)
+  for opening in BACKUP_NOT_ABOUT_FILES {
+    return true when entry.starts_with(opening)
+  }
   return false unless BACKUP_VANISHED_CAUSE_RE.matches(entry)
   for opening in BACKUP_VANISHED {
     return true when entry.starts_with(opening)
@@ -536,6 +607,56 @@ pure backup_tail(text: Str, limit: Int) -> Str {
   } else {
     text[text.byte_len() - limit..]
   }
+}
+
+# PATH without links, also when its last parts do not exist.
+proc backup_real_path(named: Str) -> Result[Str, Error] {
+  var existing = fp"{named}"
+  var rest = ""
+  while ! existing.exists() {
+    rest = f"/{existing.name()}{rest}"
+    existing = existing.parent()
+  }
+  Ok(backup_normalize_path(f"{existing.resolve()?}{rest}"))
+}
+
+# Whether a marker file keeps PLACE, a directory inside SOURCE, out of the backup. rustic ignores a marker in SOURCE itself.
+proc backup_marked(config: BackupConfig, source: Str, place: Str) -> Result[Bool, Error] {
+  var directory = place
+  while directory != source and backup_path_under(directory, source) {
+    return Ok(true) when fp"{directory}/{config.exclude_if_present}".exists()
+    directory = fp"{directory}".parent().display()
+  }
+  Ok(false)
+}
+
+# The mount points that fstab lists for the sources and that are not mounted. rustic finds an empty directory there and has nothing to warn about.
+proc backup_missing_mounts(config: BackupConfig) -> Result[List[Str], Error] {
+  let read = BACKUP_FSTAB.read_text()
+  if let Err(problem) = read {
+    return Ok([]) when problem is NotFound
+    return Err(error.failure(f"cannot read {BACKUP_FSTAB}, so nobody knows which disks are missing: {problem.message}"))
+  }
+  let expected = backup_expected_mounts(read?)
+  let mounted = backup_mount_points(p"/proc/self/mountinfo".read_text()?)
+  var sources = [backup_real_path(source)? for source in config.sources]
+  var missing = []
+  var index = 0
+  while index < sources.len() {
+    let source = sources[index]
+    index += 1
+    for mount in expected {
+      let place = backup_real_path(mount.place)?
+      continue when ! backup_mount_matters(place, source, mounted) or backup_marked(config, source, place)
+      missing += [place] unless place in mounted or place in missing
+      if mount.bind {
+        # A bind mount shows a directory from elsewhere, whose own disk can be the missing one.
+        let origin = backup_real_path(mount.origin)?
+        sources += [origin] unless origin in sources
+      }
+    }
+  }
+  Ok(missing)
 }
 
 # Each repository has its own directory, so its lock also keeps another run's rustic output out of this one.
@@ -797,12 +918,19 @@ proc backup_run(config: BackupConfig) [fs, process, time, io, error] {
   let outcome = try {
     release_needed = config.release != null
     backup_run_hook(config, config.quiesce, "quiesce")
+    let missing_before = backup_missing_mounts(config)
     let snapshot = backup_new_snapshot(config, before)?
     let snapshot_id = snapshot.id
     backup_log(f"event=backup-snapshot job={job} snapshot={snapshot_id} problems={snapshot.problems.len()}")
     if ! snapshot.problems.is_empty() {
       backup_require(false, backup_describe_incomplete(config, snapshot)?)
     }
+    # Look twice: when a disk goes away while rustic runs, its files look deleted.
+    var missing = missing_before?
+    for place in backup_missing_mounts(config)? {
+      missing += [place] unless place in missing
+    }
+    backup_require(missing.is_empty(), f"the backup is incomplete: snapshot {snapshot_id} lacks the files of a disk that {BACKUP_FSTAB} lists, and no older snapshot was deleted\n{[f"{place} is not mounted" for place in missing].join("\n")}")
     let _ = backup_rustic(config, ["check"], "check")?
     let checked_wall_ms = time.now()
     backup_log(f"event=backup-check job={job} outcome=ok")
