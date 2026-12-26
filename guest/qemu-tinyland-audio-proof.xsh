@@ -189,8 +189,9 @@ proc prove_restart() {
   process.kill(service, signal: "KILL")
   for _ in range(100) {
     time.sleep(100ms)
-    let now = service_pid() ?? service
-    continue when now == service or !p"/run/laputa-audio/ready".exists()?
+    let now = service_pid() ?? 0
+    # Between two runs the supervisor records process 0.
+    continue when now == 0 or now == service or !p"/run/laputa-audio/ready".exists()?
     time.sleep(1s)
     guard service_pid()? == now else { fail "the audio service did not keep running after the restart" }
     let level = master()?
