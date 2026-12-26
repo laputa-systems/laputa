@@ -598,7 +598,7 @@ test test_browser_profile_shares_the_tinyland_overlay_and_owns_its_proof [fs, er
   assert "LAPUTA_TINYLAND_BROWSER_PROOF_OK" in proof
   assert "LAPUTA_PROOF_SCREENSHOT browser-page" in proof
   assert "LAPUTA_BROWSER_AUDIO_ENDED" in p"profiles/qemu-tinyland-browser/usr/lib/laputa/tinyland-browser-client.xsh".read_text()?
-  for shared in ["etc/inittab", "etc/mdev.conf", "usr/lib/laputa/tinyland-session.xsh", "usr/lib/xinit/services/tinyland.xsh"] {
+  for shared in ["etc/inittab", "usr/lib/laputa/tinyland-session.xsh", "usr/lib/xinit/services/devices.xsh", "usr/lib/xinit/services/tinyland.xsh"] {
     let path_value = fp"profiles/qemu-tinyland-browser/{shared}"
     assert path_value.is_symlink()?, shared
     assert "qemu-tinyland-ghostty" in path_value.readlink()?.display(), shared

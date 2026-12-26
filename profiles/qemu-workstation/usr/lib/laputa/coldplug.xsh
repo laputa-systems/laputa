@@ -1,1 +1,0 @@
-../../../../qemu-tinyland-ghostty/usr/lib/laputa/coldplug.xsh

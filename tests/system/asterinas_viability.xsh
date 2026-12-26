@@ -282,7 +282,7 @@ test test_viability_build_writes_bundle_and_clears_inherited_xsh_variables [fs, 
   let first_make = [line for line in lines if line.starts_with("make")][0]
   assert "XSH_BIN_DIR=<unset>" in first_make and "XSH_HOST=<unset>" in first_make, first_make
   assert "inherited-bin" not in tools and "inherited-host" not in tools
-  assert "PKGS=baselayout xsh laputa-pm xinit mdevd-rs ntpd-rs curl" in tools
+  assert "PKGS=baselayout xsh laputa-pm xinit ntpd-rs curl" in tools
   assert "host-xsh prepare-xsh.xsh" in tools
   assert "host-xsh setup.xsh [--] [build]" in tools
   assert "host-xsh compose-image.xsh [--] [x86_64] [/src/laputa/guest/asterinas/viability/overlay]" in tools

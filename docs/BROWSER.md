@@ -107,6 +107,18 @@ serves the fixture pages and records their events. The proof checks:
 `browser-audit.xsh` in the overlay owns the sandbox, GPU library and request checks. The
 workstation proof runs the same script on its own browser.
 
+## Crash handler
+
+Chromium starts `chrome_crashpad_handler` with the browser, and two of its processes stay
+resident for 1.8 MiB. This build does not run without it (Chromium 156.0.8078.79, release 3, 2026-12-26):
+
+- With `--disable-crashpad-for-testing`, Chromium's switch for this, the network service
+  aborts with `Crashing due to FD ownership violation` and starts again: 1,117 times in 12 seconds.
+- `--disable-breakpad` changes only reporting. The handler still starts.
+- Without the file, the browser ends at startup: `posix_spawn .../chrome_crashpad_handler: No such file or directory`.
+
+So it stays until a release of chromium-build has no Crashpad (its ticket CHB-37).
+
 ## Limits
 
 - x86_64 only: the release has no aarch64 archive.

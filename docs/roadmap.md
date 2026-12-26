@@ -125,7 +125,7 @@ and `.out/mirror` dated from November 14.
 - Track F's Venus guest [presents dma-bufs](QEMU.md#venus-profile-experimental) since 2026-12-23, without `MESA_VK_WSI_DEBUG=sw`. Next slice: compare its frame times with the shared-memory path on a `/dev/dri`-capable host.
 - Near-term desktop work includes the [Play direct PCM spike](../TODO.md#lap-119--p3--qualify-direct-pcm-for-play), starting on Linux.
 - aarch64 guest and macOS runs are deferred pending the appropriate environment and scope.
-- Stabilization checkpoint (2026-12-04): consumer parity fails closed on reference failures (LAP-85); `need` waits for readiness (LAP-89); root control authorization ignores the test opt-in (LAP-80); the rescue guest decides through `system.rescue` (LAP-81); the lifecycle storm oracle runs against the root:`xinit-admin` control plane again and covers provider restarts, stops during backoff and shutdown in backoff (LAP-100); backups have a separate data scrub and corruption drill (LAP-106); Make reads the seed's XSH build constants and checks the mirror toolchain (LAP-83, self-hosting copy open); benchmark admission requires the intended XSH commit, and the benchmark container selects the seed proof runner explicitly. Open: LAP-104 needs a world rebuild at current package keys for its package proof; LAP-93 needs a VM publication harness with `blkdebug` and guest `dm-log-writes`; LAP-97 needs disorderfs and FUSE tooling on the host; LAP-111 (`mdevd-rs#38`) is merged and pinned and awaits the real-kernel and Tinyland guest proofs.
+- Stabilization checkpoint (2026-12-04): consumer parity fails closed on reference failures (LAP-85); `need` waits for readiness (LAP-89); root control authorization ignores the test opt-in (LAP-80); the rescue guest decides through `system.rescue` (LAP-81); the lifecycle storm oracle runs against the root:`xinit-admin` control plane again and covers provider restarts, stops during backoff and shutdown in backoff (LAP-100); backups have a separate data scrub and corruption drill (LAP-106); Make reads the seed's XSH build constants and checks the mirror toolchain (LAP-83, self-hosting copy open); benchmark admission requires the intended XSH commit, and the benchmark container selects the seed proof runner explicitly. Open: LAP-104 needs a world rebuild at current package keys for its package proof; LAP-93 needs a VM publication harness with `blkdebug` and guest `dm-log-writes`; LAP-97 needs disorderfs and FUSE tooling on the host.
 
 ## Charter
 
@@ -145,7 +145,6 @@ is bounded in [the font contract](FONT-STACK.md).
 | W2, W4 | Laputa Workstation | Tinyland upstream | none | `make test` in Tinyland, then a guest with two applications |
 | W3 | Laputa Workstation | `packages/` browser recipe; its profile and guest proof | none | A guest proof this lane adds |
 | LAP-51 F | Owned desktop | Tinyland upstream; `packages/mesa-venus/`, `system/`, `guest/` | Venus pilot; upstream Tinyland change first | `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus`, plus recovery and measured comparison; the new dma-buf gate command is not yet defined. |
-| LAP-111 | Owned desktop | mdevd-rs upstream, then `packages/mdevd-rs/` | Coldplug regression and real-kernel proof upstream | `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus` with the repaired mdevd-rs pin. |
 | LAP-51 C | Owned desktop | zlib-rs fork; `qualification/zlib-rs/`, `packages/zlib-rs/` | Resolve the missing ABI before promotion | `xsh qualification/zlib-rs/run.xsh -- ARCH` on x86_64 and aarch64; the current fork commit has passed on aarch64. |
 | LAP-51 D | Owned desktop | Play upstream; shared provider recipes | Qualified shared font baseline | Differential and final-pixel gates in [native census](NATIVE-CENSUS.md#replacement-gates); exact command not yet defined. |
 | R6, R1–R5, R7, R10 | Maintained VM | `system/`, `installer/`, `xinit/`, `pm/`, `tests/` | See track dependencies below | `xsh tests/integration/g2_lifecycle.xsh --xsh PATH/TO/xsh --bundle target/laputa/qemu-maintained/current`; see [QEMU](QEMU.md) for prerequisites and coverage. |
@@ -173,8 +172,8 @@ direct-audio profile. Add a mixer only when concurrent applications need one.
 
 ### Baseline
 
-The Rust compositor, Rust seatd daemon and native Tinyland seat client, KBVM,
-mdevd-rs and shared rust-fontconfig discovery are integrated. See [Tinyland](TINYLAND.md)
+The Rust compositor, Rust seatd daemon and native Tinyland seat client, KBVM
+and shared rust-fontconfig discovery are integrated. See [Tinyland](TINYLAND.md)
 and [font stack](FONT-STACK.md). LAP-52 followed the shared native stack and Play
 SRT/native-text work and preceded LAP-51. The x86_64 Venus pilot presents Play
 through host RADV without software Vulkan; the control passes. Its shared-memory
@@ -416,9 +415,9 @@ tools that a person starts for development don't count.
 
 | ID | Programs that go | Needs first | Proof beyond the census |
 |---|---|---|---|
-| U1 | `mdevd`, `mdevd-coldplug` | nothing: XSH reads kernel device events today | Lost events, coldplug races, removal, hostile names and links, and a device plugged into the running guest |
-| U2 | `amixer`, `aplay`, `alsactl` | sound control and PCM setup operations in XSH | Volume keys, levels kept over a reboot, and the USB sound card scenario |
-| U3 | `less`; `epsh` in the desktop session; `chrome_crashpad_handler` | nothing for the first two; the browser's launch options for the third | Pager and session behavior in the guest; the browser proof |
+| U1 | `mdevd`, `mdevd-coldplug` (done) | nothing | Lost events, coldplug races, removal, hostile names and links, and a device plugged into the running guest |
+| U2 | `amixer`, `aplay`, `alsactl` | an XSH release with the sound control and PCM operations of xsh#1682, including adding a control element and writing its scale: `aplay` runs only so that alsa-lib creates the shared `Master` controls | Volume keys, levels kept over a reboot, and the USB sound card scenario |
+| U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | a chromium-build release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
 | U4 | `seatd` | passing descriptors and reading peer credentials over Unix sockets, device and VT operations | Tinyland's recovery and revocation tests against the unchanged wire protocol, and the security review |
 | U5 | `doas` | U4's socket operations; XSH's account and authentication library | Refusals, lockout, terminal handling, cancellation, and the security review |
 | U6 | `tinyland-launcher`, `tinyland-bar` | a Wayland client library in XSH with shared-memory buffers, input and text | Same pixels and input behavior, start time and memory against the Rust programs |
@@ -487,7 +486,7 @@ and substrate increasingly predictable while userspace grows above them.
 
 Maintain shared native components in their independent upstream repositories.
 Tinyland owns the compositor, separate seat daemon, and shared wire protocol;
-mdevd-rs and doas-rs retain separate upstreams. Land shared changes upstream,
+doas-rs retains a separate upstream. Land shared changes upstream,
 then update checksum-pinned recipe inputs and qualify the installed artifacts.
 Keep distribution policy, package proofs, and guest integration here. Do not
 restore vendored implementation trees or consumer-only patches. XSH remains
@@ -557,7 +556,7 @@ owners, not a new message bus or resident fleet-management service.
 
 | Area | Existing foundation | Remaining boundary |
 |---|---|---|
-| Native userland | Tinyland, seatd, mdevd, and doas have pinned upstream package inputs; ntpd-rs remains in-tree | Qualify the exact packaged chain, normal boot ownership, and regression coverage; consolidation alone is not a security or release claim. See [tinyland](TINYLAND.md). |
+| Native userland | Tinyland, seatd, and doas have pinned upstream package inputs; ntpd-rs remains in-tree | Qualify the exact packaged chain, normal boot ownership, and regression coverage; consolidation alone is not a security or release claim. See [tinyland](TINYLAND.md). |
 | Packages and images | Typed plans, immutable artifacts, runtime-only generations, atomic publication of host-side system bundles | Installed-system activation, boot success, rollback, and state ownership are not the same as composing a generation. See [PM](PM.md) and [core infrastructure](CORE-INFRASTRUCTURE.md). |
 | Services | xinit scanning, readiness, restart backoff, control, and rotating stdout/stderr | Keep normal boot, tested recovery, and supervisor ownership aligned. See [init](../xinit/docs/INIT.md) and [supervision](../xinit/docs/SUPERVISION.md). |
 | Remote administration | Packaged OxiSH login server (ssh-build `oxish` archive) and an installer/SSH proof | Typed XSH remote execution, persistent identity, first-boot provisioning, and one inspect/stage/recover workflow remain the next integration milestone. |
@@ -785,7 +784,7 @@ dependency cascade, a SIGTERM scanner restart with one worker per unit, explicit
 status for a malformed module and a readiness timeout, and a pre-shutdown hook
 that sees no owned workers while the root is still writable. The proof found
 `rc.shutdown` running a command named `hook` instead of each hook. The baselayout
-and installer inittabs each start one `xinit scan boot`, which starts mdevd,
+and installer inittabs each start one `xinit scan boot`, which starts the device service,
 the SSH server and networking from their boot-target modules; `mdev.supervise` is
 gone, and the guest proof reads the scanner line from baselayout. PID 1 starts each respawn
 entry in its own session and sweeps that session when the leader exits, so a
@@ -1490,7 +1489,7 @@ of the launchd model to the same typed service model, not a second manager:
 - **Socket activation:** xinit holds the listening socket and passes it to the
   service on first connection, so idle services need not run at boot.
 - **Path, timer, and device triggers:** start a service when a path changes, a
-  calendar or monotonic deadline passes, or mdevd reports a device.
+  calendar or monotonic deadline passes, or the device service sees a device.
 - **Per-user agents:** a user's own services, declared in their home directory
   and supervised without root, as systemd user units and launchd agents are.
 - **Process-tree ownership:** cgroup v2 groups instead of process groups, so

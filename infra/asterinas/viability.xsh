@@ -11,7 +11,7 @@ const INIT_BUILD_FLAGS = [
   "-ffreestanding", "-fno-builtin", "-fno-pie", "-fno-stack-protector", "-mno-sse", "-mno-mmx",
   "-nostdlib", "-static", "-no-pie", "-O2", "-Wl,-e,_start", "-Wl,--build-id=none",
 ]
-const BASE_PACKAGES = ["baselayout", "xsh", "laputa-pm", "xinit", "mdevd-rs"]
+const BASE_PACKAGES = ["baselayout", "xsh", "laputa-pm", "xinit"]
 const GUEST_PROOFS = "LAPUTA_ASTERINAS_EXT2_MOUNT_OK, LAPUTA_ASTERINAS_SWITCH_ROOT_START, LAPUTA_ASTERINAS_BOOT_SETUP_OK, LAPUTA_ASTERINAS_XINIT_PID1_OK, LAPUTA_ASTERINAS_ROOTFS_OK, LAPUTA_ASTERINAS_LOOPBACK_OK, LAPUTA_ASTERINAS_XSH_OK, LAPUTA_ASTERINAS_TEST_OK"
 const SHELL_READY_MESSAGE = "Laputa xshi is ready. Run laputa-exit in the guest to stop Firecracker; Ctrl-C interrupts the guest shell."
 

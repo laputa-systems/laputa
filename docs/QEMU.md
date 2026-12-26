@@ -112,7 +112,7 @@ digests.
 
 ## Proof contract
 
-The guest coldplugs devices, starts seatd, the profile compositor, and its
+The guest gives devices their modes, starts seatd, the profile compositor, and its
 terminal, and emits its `*_PROOF_OK` marker only after the terminal launches,
 then keeps the compositor running until the host stops the guest. A passing test requires
 that marker and a screenshot containing the terminal's magenta visual marker.
@@ -204,8 +204,8 @@ the session Play's dma-bufs open (`LAPUTA_TINYLAND_DMABUF_COMPOSITOR held=4`). W
 screenshots check the pixels. Tinyland composes on the CPU, so it still reads each
 frame from its dma-buf; no frame-time comparison of the two paths was made.
 
-The proof (`guest/qemu-tinyland-venus-proof.xsh`) keeps coldplug, the broker
-census, the runtime-directory attack, the granted-device negative control and
+The proof (`guest/qemu-tinyland-venus-proof.xsh`) keeps the device
+service, the broker census, the runtime-directory attack, the granted-device negative control and
 session readiness, then requires the Venus device name and `libvulkan_virtio.so`
 from both the session Play and the fixture Play, rejects any lavapipe or
 llvmpipe name, and captures the `play-text` frame. The proof kills the first

@@ -93,24 +93,42 @@ profiles have their own guest-marker contracts; see [QEMU proof](QEMU.md) and
 
 ## Boot device policy
 
-The [boot chain](BOOT.md#6-services) shows when `mdevd` applies this policy.
+The kernel makes and removes every node in `/dev`, as root's own. `/usr/lib/laputa-devices`, in
+the `baselayout` package, gives each one a group and a mode:
 
-`packages/baselayout/files/rootfs/etc/mdev.conf` assigns `root:root` mode `0666`
-to `null`, `zero`, `full`, `random`, and `urandom`. Unprivileged processes need
-these nodes for standard I/O redirection and random data. The first matching
-whole-name rule applies.
+- `device_policy.xsh` holds the rules. The first rule that covers a device's subsystem and name
+  decides, and a device that no rule covers is `root:root` mode `0660`. `null`, `zero`, `full`,
+  `random` and `urandom` are `0666`, because unprivileged programs need them.
+- `devices.xsh` applies one of three policies. They differ in who plays sound and who renders:
 
-One program applies the rules at boot:
+| Policy | Used by | Sound cards | GPU render nodes |
+| --- | --- | --- | --- |
+| `standard` | every system without the service | group `audio` | group `video` |
+| `kiosk` | `qemu-tinyland-venus` | group `audio` | everyone |
+| `desktop` | the other Tinyland profiles and the Workstation | group `laputa` | everyone |
 
-- **With `mdevd-rs`** (the Tinyland profiles and the Workstation): `mdevd`, when its
-  `coldplug` service has the kernel announce every device again. `rc.boot` sees
-  `/usr/lib/xinit/services/mdevd.xsh` and doesn't scan.
-- **Without it** (the Developer, maintained and self-hosting profiles and the installer):
-  `rc.boot` runs `mdev -s` after mounting devtmpfs, before `fstab` and the `rc.d` hooks.
+One of two things runs it at boot:
 
-With `mdevd`, devices have the kernel's names, owners and modes until `coldplug` ends.
-There, `fstab` must name a disk as `/dev/sda1`, not `/dev/disk/sda1`, and a service that
-opens a device without being root must depend on `coldplug`.
+- **The `devices` service** (the Tinyland profiles and the Workstation). It listens for the
+  kernel's device messages first, then settles every device that sysfs lists, and only then
+  reports that it is ready. A device that appears during that scan is announced as well, so none
+  is missed. When the kernel drops messages, the service looks at every device again.
+- **`rc.boot`** (every other system). It settles the devices once, after mounting devtmpfs and
+  before `fstab` and the `rc.d` hooks. A device that is plugged in later keeps the kernel's mode.
+
+The service takes only a device number from a message, and only from the kernel. It changes a
+node only when that is the device it expects, and follows no link below `/dev`. One device that
+fails is reported in the service's log and stops nothing else.
+
+The device drill boots the built Workstation, plugs a USB drive and a USB sound card in and out,
+and restarts, kills and misleads the service:
+
+```sh
+$XSH_HOST tests/integration/workstation_devices.xsh
+```
+
+A service that opens a device without being root must depend on `devices`. There are no
+`/dev/disk` names: a disk is `/dev/sda1`, as the kernel names it.
 
 ## Implementation constraints
 
