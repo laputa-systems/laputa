@@ -362,25 +362,6 @@ and its remaining limits.
 - **Fix with:** architect
 - **Effort:** M
 
-### LAP-183 · P3 · Nothing says quickly whether this machine can build with the network off
-
-- **Area:** Package manager · offline builds
-- **Where:** `pm_cli_sources_fetch` in `pm/cli.xsh`; `fetch_source_item` and `cargo_crate_fetch_items` in `pm/sources.xsh`; the `fetch` target of the `Makefile`; `xsh_seed_require_registry` in `seed/xsh_seed.xsh`
-- **Problem:** Pins move with every merge, and stored inputs only with `make fetch`. On 2026-12-25 a store that had been complete for the previous pins lacked, for the new ones, 18 pinned sources (155,658,323 bytes: 16 files on GitHub for `buildlib`, `chromium`, `e`, `epsh`, `fastermod`, `fz`, `gh`, `oxish`, `tinyland` and the `inih` of `xfsprogs`; `xfsprogs` on kernel.org; `userspace-rcu` on lttng.org), 6 crates of `tinyland` and 23 of XSH's dependencies. After `make fetch` (13 s) the seed and the canonical image built with no network. Without a network `pm sources fetch --all` took 247 s to say so, because it retries each dead URL for 22 s, and it could not name the 6 crates, because their lockfile was itself missing. `make seed` only says that the crate registry does not match.
-- **Recommendation:** Give `pm sources fetch` a mode that reads the store alone, lists every missing source and each lockfile whose crates it therefore cannot list, and exits nonzero; let `make` check XSH's crates in the same step. Then run `make fetch` on prepared machines when master's pins move. Whether our own registries should also serve these files is the owner's decision under the fleet's outage drill.
-- **Fix with:** none
-- **Effort:** S
-
-### LAP-191 · P3 · make mirror-frontend installs pnpm without a digest the repository checks
-
-- **Area:** Mirror · supply chain
-- **Where:** `Makefile:97-98,598-600`
-- **Problem:** The recipe installs pnpm by version from npm, so the tool that builds the deployed frontend is trusted on the registry's word. Other downloads in the repository are checked against a digest.
-- **Recommendation:** Fetch the pinned pnpm archive and verify its SHA-256 or SHA-512 from the repository before it runs.
-- **Acceptance:** The target fails when the digest does not match and succeeds with the pinned archive.
-- **Fix with:** security
-- **Effort:** S
-
 ### LAP-199 · P3 · Stopping a service that ignores TERM holds up the scanner
 
 - **Area:** xinit · Lifecycle correctness

@@ -215,7 +215,8 @@ URL sources are content-addressed. `pm sources fetch` (`make fetch`, with
 selected packages into `LAPUTA_SOURCE_CACHE` (default `.cache/sources`) as `sha256/<hash>`, at most four
 at a time with retries, verifies each digest before the entry appears, skips
 entries already present, and fails after reporting every dead URL and checksum
-mismatch. The local mirror serves the same layout at `/sources/sha256/<hash>`.
+mismatch. With `--check` it contacts no host and names what the cache lacks
+instead. The local mirror serves the same layout at `/sources/sha256/<hash>`.
 
 A build resolves a URL source from that cache, else from
 `${LAPUTA_MIRROR}/sources/sha256/<hash>` (verified, then added to the cache),

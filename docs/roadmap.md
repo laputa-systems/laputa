@@ -94,7 +94,7 @@ medians) is not separable from noise. The canonical profile's QEMU proof passes 
 by default; turning it on is the owner's decision, because a build then needs a host with Landlock ABI 6.
 `xshi` is a link to `xsh` in the seed, the package and the build root (XSH-639), which takes the canonical disk image
 from 688,914,432 to 612,368,384 bytes. With the network off, the seed and the canonical image build from what
-`make fetch` stored; a machine whose last fetch is older than its pins cannot build, and learns that slowly (LAP-183).
+`make fetch` stored; a machine whose last fetch is older than its pins cannot build, and `make fetch-check` says so.
 The drill did not cover testing XSH or staging a release.
 
 **Owner steering, 2026-12-21 (P1): Firecracker restore density.** Restoring 4, 8, 16 and 32
