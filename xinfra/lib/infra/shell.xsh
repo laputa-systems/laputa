@@ -24,17 +24,23 @@ pure quote_all(values: List[Str]) -> Result[List[Str], Error] {
   Ok(quoted)
 }
 
-## Render the command string handed to the remote login shell: the script is a
-## constant single-quoted word run by `/bin/sh -c`, and every request value
-## follows it as a positional argument.
-export pure command(script: Str, args: List[Str]) -> Result[Str, Error] {
+pure script_words(script: Str, args: List[Str]) -> Result[Str, Error] {
   let words = ["/bin/sh", "-c", quote(script)?, "xinfra", @quote_all(args)?]
   Ok(words.join(" "))
 }
 
+## Render the command string handed to the remote login shell: the script is a
+## constant single-quoted word run by `/bin/sh -c`, and every request value
+## follows it as a positional argument. The login shell replaces itself with
+## the script, because one that waits for it, as dash does, reports a script
+## killed by a signal as an ordinary exit status.
+export pure command(script: Str, args: List[Str]) -> Result[Str, Error] {
+  Ok(f"exec {script_words(script, args)?}")
+}
+
 ## Render the command string for a script that runs through `doas -n`.
 export pure escalated_command(script: Str, args: List[Str]) -> Result[Str, Error] {
-  Ok(f"doas -n {command(script, args)?}")
+  Ok(f"exec doas -n {script_words(script, args)?}")
 }
 
 pure xsh_hex_byte(byte: Int) -> Str {

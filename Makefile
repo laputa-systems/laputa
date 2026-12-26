@@ -234,6 +234,13 @@ test-linux: need-xsh
 	$(HOST_XSH_ENV) $(XSHT) test packages/linux/tests
 	$(HOST_XSH_ENV) $(XSHT) test packages/linux-headers/tests
 
+# xinfra has its own xsht-config.ini. Tests that need disposable hosts skip
+# unless XINFRA_TEST_INVENTORY names them.
+.PHONY: test-xinfra
+test: test-xinfra
+test-xinfra: need-xsh
+	cd xinfra && $(HOST_XSH_ENV) $(XSHT) test
+
 # The whole host proof from `make clean`: host tools, fetch, seed, the world,
 # publish, root, the installer image and its QEMU proof, the canonical
 # profile proof, check, the native suites, mirror-test, and a no-op rebuild,
