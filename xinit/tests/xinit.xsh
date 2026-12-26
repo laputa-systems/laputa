@@ -517,9 +517,10 @@ assert store_records("demo", records, time, none, 1, 2) == none
 assert current.read_bytes()? == records[6] and ! rotated_log_path(current, 6)?.exists()?
 
 current.parent.remove()
+current.parent.write("a file where the directory belongs")
 let lost = store_records("demo", records, time, none, 0, 0)
 assert lost.records == 7 and lost.bytes == 7 * records[0].len()
-current.parent.mkdir()
+current.parent.remove()
 assert store_records("demo", records[0..1], time, lost, 0, 0) == none
 let kept = log_lines(current.read_bytes()?)
 assert kept.len() == 2 and kept[0].channel == "xinit" and kept[1].body == b"line-0"

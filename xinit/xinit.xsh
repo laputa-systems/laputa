@@ -1607,9 +1607,17 @@ proc prepare_log_dir(name: Str) -> Result[Path] {
   }
 }
 
+## Open a FIFO on a high descriptor. A service gets the lowest free one as NOTIFY_FD, and many shells cannot redirect to one above 9.
+proc hold_fifo(fifo: Path) -> Result[Int] {
+  let low = unix.open_fd(fifo, write: true, nonblock: true, flags: ["nofollow"])?
+  defer unix.close_fd(low)
+  unix.duplicate_fd(low, min_fd: 64)?
+}
+
 ## Create the FIFOs of one service and hold them open. Earlier FIFOs of that name keep belonging to the logger that has them open.
 proc open_log(name: Str) -> Result[ServiceLog] {
-  let _ = prepare_log_dir(name)?
+  # The logger tries again before each record, so a full disk does not stop the service.
+  let _ = prepare_log_dir(name)
   let dir = fp"{run_dir()?}/log"
   dir.mkdir()
   dir.chmod(0o700)
@@ -1620,8 +1628,8 @@ proc open_log(name: Str) -> Result[ServiceLog] {
     fs.mkfifo(fifo, 0o600)
   }
 
-  let out_fd = unix.open_fd(log_fifo(name, "out")?, write: true, nonblock: true, flags: ["nofollow"])?
-  let err_fd = match unix.open_fd(log_fifo(name, "err")?, write: true, nonblock: true, flags: ["nofollow"]) {
+  let out_fd = hold_fifo(log_fifo(name, "out")?)?
+  let err_fd = match hold_fifo(log_fifo(name, "err")?) {
     Ok(fd) => fd
     Err(problem) => {
       unix.close_fd(out_fd)
@@ -1712,6 +1720,7 @@ proc append_records(name: Str, data: Bytes) {
   let current = log_path(name)?
 
   if ! current.exists() {
+    current.parent.mkdir()
     current.write(b"", mode: 0o600)
   }
 
