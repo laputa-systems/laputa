@@ -429,7 +429,6 @@ SOURCE_CACHE ?= $(CURDIR)/.cache/sources
 fetch: fetch-seed $(FETCH_HOST_MIRROR)
 	$(HOST_XSH_ENV) LAPUTA_SOURCE_CACHE="$(SOURCE_CACHE)" $(XSH) pm.xsh -- sources fetch --repo . --all --target $(ARCH)-linux-musl
 
-# The mirror's crates for `make host-mirror`, in the image `fetch-seed` provides.
 # Contacts no host: names every seed input and pinned source `make fetch` still
 # has to get before this checkout builds without a network, and fails when
 # there is one. The local mirror's own crates are not covered.
@@ -439,6 +438,7 @@ fetch-check: need-host-xsh
 	$(HOST_XSH_ENV) LAPUTA_SOURCE_CACHE="$(SOURCE_CACHE)" $(XSH) pm.xsh -- sources fetch --check --repo . --all --target $(ARCH)-linux-musl || status=1; \
 	exit $$status
 
+# The mirror's crates for `make host-mirror`, in the image `fetch-seed` provides.
 fetch-mirror: fetch-seed
 	@$(MAKE) --no-print-directory mirror-crates
 
