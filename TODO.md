@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 199
+Next: 201
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -437,6 +437,16 @@ and its remaining limits.
 - **Recommendation:** Report the services with the bad edge as failed, as `scan_services` does for a module that does not load, and start the others. `xinit check` keeps rejecting such a graph.
 - **Acceptance:** Scanner tests with a healthy unit beside each kind of bad graph run the healthy unit and report the bad ones.
 - **Fix with:** none
+- **Effort:** S
+
+### LAP-200 · P3 · The xinfra tests run in neither make test nor CI
+
+- **Area:** Tests · xinfra
+- **Where:** `Makefile` (`test`), `.github/workflows/ci.yml`, `xinfra/tests/`; `command` in `xinfra/lib/infra/shell.xsh`
+- **Problem:** Nothing runs `xsht test` in `xinfra/`, so a failing test there goes unreported. One already fails where `sh` is dash: `a_command_killed_by_a_signal_is_abnormal_not_exit_zero`. The cause is not the test. A host's login shell gets `/bin/sh -c SCRIPT xinfra ...`. Bash and BusyBox replace themselves with that `/bin/sh`, but dash 0.5.12 forks and reports the death as exit 143. On such a host xinfra reads a script killed by a signal as an ordinary failure, not as an abnormal end.
+- **Recommendation:** Add the suite to `make test`. Render the command so that every login shell replaces itself, for example with `exec`, and check it over SSH and through `doas`. Decide where the 44 tests that need disposable hosts run.
+- **Acceptance:** `make test` runs the suite and fails with it. The signal test passes with dash, bash and BusyBox as `sh`.
+- **Fix with:** root-cause
 - **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
