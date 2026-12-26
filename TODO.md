@@ -332,26 +332,6 @@ and its remaining limits.
 - **Fix with:** reference-parity
 - **Effort:** M
 
-### LAP-175 · P3 · Notify readiness still polls every 100 ms
-
-- **Area:** xinit · Boot latency
-- **Where:** `xinit/xinit.xsh` scanner event loop and `xinit/docs/SUPERVISION.md#backoff-without-blocking`; XSH-632 owns the shared event primitive.
-- **Problem:** Notify-fd readiness is checked on a 100 ms cadence even though the scanner already has a signal/child/control/deadline wait boundary.
-- **Recommendation:** Adopt the qualified XSH descriptor-ready event API; wake directly for notify data or closure, remove the periodic poll for notify-only services, retain bounded polling for programmable ready hooks, and preserve the single scanner and monotonic budgets.
-- **Acceptance:** Extend existing lifecycle replays with simultaneous notifications, closure, timeouts, crashes and control requests. Measure notification-to-dependent-start latency and idle wakeups before/after in the same guest, showing no fixed readiness-poll delay or periodic notify-only wakeup; preserve shutdown and dependency semantics.
-- **Fix with:** os-boundaries
-- **Effort:** S
-
-### LAP-176 · P3 · Qualify complete service-tree ownership beyond process groups
-
-- **Area:** xinit · Lifecycle correctness
-- **Where:** `xinit/xinit.xsh` (session/group cleanup and cgroup resource handling), `xinit/docs/INIT.md#scanner-and-control`, `xinit/tests/fixtures/signal_storm.xsh`.
-- **Problem:** Documented session cleanup does not cover descendants that leave their original session. Current CPU cgroup policy is optional; full service-tree ownership is not qualified.
-- **Recommendation:** Evaluate one per-service cgroup v2 ownership model on Linux, reusing existing cgroup support and shared XSH operations. Establish membership before service execution, preserve CPU limits and readiness, and reap descendants on stop, leader crash, scanner replacement and shutdown. Explicitly qualify delegation, unavailable controllers and Asterinas behavior; retain the current group model only where its documented limits are acceptable, with no silent backend fallback.
-- **Acceptance:** Disposable Linux guest fixtures include descendants creating independent sessions and process groups, scanner interruption, repeated restart and foreign services. Require no surviving owned tasks, no disturbance to foreign services, and no leaked service cgroups. Record capability/platform limits and keep existing lifecycle proofs passing. No general sandbox framework or systemd-style scope expansion.
-- **Fix with:** architect, os-boundaries
-- **Effort:** L
-
 ### LAP-180 · P3 · Add opt-in USB automount using existing drive policy
 
 - **Area:** Workstation · Removable storage
@@ -410,25 +390,15 @@ and its remaining limits.
 - **Fix with:** security
 - **Effort:** S
 
-### LAP-197 · P3 · A service hook that hangs or crashes still stops the whole scanner
+### LAP-199 · P3 · Stopping a service that ignores TERM holds up the scanner
 
-- **Area:** Boot · xinit
-- **Where:** `xinit/xinit.xsh`: `run_start_proc`, `run_stop_proc`, `run_reload_proc`, `run_finish`, `hook_ready`
-- **Problem:** Hooks run inside the scanner process. While a hook runs, no other unit is started, stopped or respawned: with a `reload()` that takes 8 s, `xinit stop` of another unit took effect after 8 s. A hook that never returns stops the scanner for good. A hook that calls `exit`, or that has a runtime failure XSH does not capture, such as an index out of range, ends the scanner, and PID 1 restarts every service. A hook that returns an error is contained.
-- **Recommendation:** Run each hook in a child process with a time limit, and treat a nonzero exit or a timeout as the hook's failure. Decide first how `ready()`, which runs on every pass while a unit starts, pays for a process.
-- **Acceptance:** Scanner tests with a healthy unit beside units whose hooks hang, call `exit` and index out of range keep the healthy unit's PID, apply a request to it within its usual time, and report the broken unit.
-- **Fix with:** architect
-- **Effort:** M
-
-### LAP-198 · P3 · One service with an unknown or cyclic dependency stops every service
-
-- **Area:** Boot · xinit
-- **Where:** `xinit/xinit.xsh`: `scan_command`, `check_service_graph`, `visit_plan`
-- **Problem:** `xinit scan boot` ends with `xinit-deps` when any service names a dependency that has no module, or when two services depend on each other, so PID 1 restarts the scanner forever and no service runs. Reproduced with `need: ["nope"]` in one service, and with two services that are `after` each other, beside a healthy one. A module that does not load is already contained to its own unit.
-- **Recommendation:** Report the services with the bad edge as failed, as `scan_services` does for a module that does not load, and start the others. `xinit check` keeps rejecting such a graph.
-- **Acceptance:** Scanner tests with a healthy unit beside each kind of bad graph run the healthy unit and report the bad ones.
+- **Area:** xinit · Lifecycle correctness
+- **Where:** `xinit/xinit.xsh` (`stop_tree`, `stop_service`), `xinit/docs/INIT.md#process-ownership`.
+- **Problem:** The scanner waits in place for a stopping service: up to `stop_timeout_ms` for `TERM`, then up to 2 seconds for its cgroup to empty. Until then it answers no control request and restarts no other service.
+- **Recommendation:** Give a stopping service its own state with a deadline in the reconcile loop, and let child exits and that deadline wake it. Keep one stop path for restart, crash cleanup and shutdown.
+- **Acceptance:** While a service with a long `stop_timeout_ms` ignores `TERM`, `xinit status` answers and a crashed sibling restarts within its usual delay. Every existing lifecycle test and both guest proofs still pass.
 - **Fix with:** none
-- **Effort:** S
+- **Effort:** M
 
 ### LAP-201 · P3 · A script killed by a signal under doas can still read as an ordinary failure
 

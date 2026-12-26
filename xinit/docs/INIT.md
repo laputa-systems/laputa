@@ -76,7 +76,7 @@ installed ones. `xinit check` validates the files and the dependency graph.
 
 `service_from_record` in `xinit.xsh` constructs the normalized `Service` used
 by validation, planning, and execution. Unknown fields are errors at the top
-level and inside `dependencies`, `restart`, `log`, `resources`, and `run_as`. Supplying
+level and inside `dependencies`, `restart`, `log`, `resources`, `run_as`, and `confine`. Supplying
 both `logging` and `log` is an error. A present field must have its declared
 type. Explicit `null` never selects a default.
 
@@ -95,10 +95,13 @@ values before application. `check` also rejects missing dependencies and cycles.
 | `restart` | `mode`: `always`, `on_failure`, `never`; default `on_failure` for `longrun`, `never` otherwise. `delay_ms`, `max_delay_ms`, `stable_after_ms`. |
 | `readiness` | `"auto"` (default), or `"notify"` for a longrun. |
 | `ready_timeout_ms`, `stop_timeout_ms` | Defaults 5000 and 200. |
+| `stop_scope` | `"tree"` (default) or `"group"`: [what a stop ends](#process-ownership). |
+| `hook_timeout_ms` | How long a `stop()`, `finish()` or `reload()` hook may run. Default 10000. |
 | `logging` | `"append"` (default) or `"off"`. |
 | `log` | `{mode, max_size, keep}`; `mode` is required and must be `"append"` or `"off"`. Conflicts with `logging`. |
 | `resources` | `{cpu_max: N}`. |
 | `run_as` | `{user, group, supplementary_groups}`: the [identity](#identity) `command` runs under. Default: xinit's own, root. |
+| `confine` | `{read, write, network}`: the only paths [`command` can reach](#confinement). Default: no limit. |
 
 Timing values, log size and retention, and CPU percentages must be nonnegative.
 `restart.max_delay_ms` must be zero or at least `restart.delay_ms`. Zero retains
@@ -125,6 +128,17 @@ never started, or repeat finish after an already processed crash. A completed
 oneshot remains a running logical unit until stopped. Signatures are in
 `ServiceFile` in `xinit.xsh`.
 
+Every hook except `status()` runs in its own process, which xinit starts as `xinit hook STEP
+SERVICE_FILE` in its own process group. It writes to the console of the scanner or command that
+started it. `XINIT_SERVICE_PID` holds the PID of the service's process, or `0` when it has none. A
+service's process is not a child of its hooks.
+
+The scanner keeps working while a hook runs. `stop()`, `finish()` and `reload()` each have
+`hook_timeout_ms` to end; after that they get `TERM`, which also ends the program a hook waits for, and
+`KILL` after `stop_timeout_ms`. `start()` and the command of a oneshot have no
+limit: the unit stays `starting`, and `xinit stop` ends it. A oneshot therefore starts beside
+others, and only `need`, `uses`, `after` and `before` order it.
+
 ### Test controls
 
 `XINIT_TEST_ALLOW_NON_PID1=1` is the only non-PID1 test opt-in. It enables test
@@ -141,7 +155,11 @@ The remaining explicitly controlled fields are:
 - `XINIT_TEST_FAKE_PIDS`: preserves fake saved PIDs, bypasses live scanner
   detection, skips the session sweep and the scanner wake, and selects a
   synthetic cgroup label for native fixtures.
+- `XINIT_CGROUP_ROOT`: the directory for service cgroups, in place of `/sys/fs/cgroup/xinit`. Under
+  `XINIT_TEST_ALLOW_NON_PID1`, services get cgroups only when it is set.
 - `XINIT_TEST_MAX_EVENTS`: bounds scanner events for native fixtures.
+- `XINIT_TEST_XSH`, `XINIT_TEST_SCRIPT`: name the interpreter and the xinit script that run hooks, for a
+  fixture whose own process is neither.
 - `XINIT_TEST_EXIT_WHEN_IDLE`: returns when a bounded inittab fixture is idle.
 - `XINIT_TEST_FAST_SHUTDOWN`: skips the owned-group TERM grace in an inittab fixture.
 - `XINIT_TEST_SKIP_FINAL_CLEANUP`: omits the Linux-wide cleanup in an inittab fixture.
@@ -165,9 +183,10 @@ requires a qualified XSH observation primitive; it is not a production fallback.
   is an XSH keyword.
 - `after`, `before`: ordering only.
 
-The built-in facility names `logger`, `net`, `dns`, and `firewall` need no
-service file. Any other dependency must resolve to a service file; cycles and
-missing dependencies are errors. `boot` starts all services declaring the
+The built-in facility names `coldplug`, `logger`, `net`, `dns`, and `firewall` need no
+service file. Any other dependency must resolve to a service file. `check`, `start`
+and `boot` refuse a graph with a missing dependency or a cycle; `scan` starts it
+without the services at fault (see [Restart](#restart)). `boot` starts all services declaring the
 target. `stop` refuses while running services `need` the target, unless a
 scanner owns the run directory.
 
@@ -177,11 +196,11 @@ scanner owns the run directory.
 holds one unit; `scan` holds a target's services, or a service and its
 dependencies. The scanner owns and reaps its children, writes their status
 JSON, and on `SIGTERM` or `SIGINT` stops them in reverse dependency order.
-When a service leader exits, the scanner stops and reaps its remaining process
-group before `finish()` and respawn. Scanner shutdown reaps owned groups before
-returning. Group cleanup allows up to `stop_timeout_ms` for TERM and up to
-100 ms after KILL. It returns early after every owned group is reaped.
-A group surviving that bound produces an `XinitError.Cleanup` error, which ends the scanner.
+When a service leader exits, the scanner stops [what the service still
+owns](#process-ownership) before `finish()` and respawn. Scanner shutdown does the same before
+returning. Cleanup allows up to `stop_timeout_ms` for TERM, then up to
+100 ms after KILL for the process group and 2 seconds for the cgroup. It returns early after everything ended.
+What survives that bound produces an `XinitError.Cleanup` error, which ends the scanner.
 
 PID 1 starts every `respawn` inittab entry, gettys included, as the leader of
 a new session. When that leader exits, PID 1 sends TERM to every live process
@@ -191,7 +210,8 @@ sweeps before it respawns the entry, so a SIGKILLed scanner's workers stop
 before a new scanner starts them again. The session ID needs no record, so a
 worker spawned just before the scanner died is found too. Shutdown sweeps each
 respawn session after stopping the inittab groups. Three limits remain. A
-process that calls `setsid` leaves the session and escapes the sweep. Services
+process that calls `setsid` leaves the session and escapes the sweep, unless it
+belongs to a service, whose cgroup the next scanner ends. Services
 that a console login starts directly with `xinit start` share that getty's
 session, so they are stopped when the getty respawns. On Linux, a process
 group number can be reused between listing and signalling once PIDs wrap;
@@ -252,13 +272,16 @@ A broken module or hook is contained to its own unit in the same way. The scanne
 | `STEP` | What failed | The unit afterwards |
 |---|---|---|
 | `load` | The module does not load, or its declaration is invalid | `failed`. Its targets are unknown, so every `scan TARGET` reports it. `xinit start` loads it again. |
+| `load` | The service names an unknown dependency, or is part of a dependency cycle | `failed`, without its dependencies: services ordered after it still start, and services that `need` it stay `pending`. `xinit start` checks it again. |
 | `finish` | `finish()` after an exit | `failed`, and retried like a failed start; after `xinit restart` it starts again. |
-| `stop` | `stop()` | The process group is stopped as if there were no hook. `failed` after `xinit stop`; `xinit restart` starts it again. |
+| `stop` | `stop()` | The service is stopped as if there were no hook. `failed` after `xinit stop`; `xinit restart` starts it again. |
 | `reload` | `reload()` | Still `running` with the same process. |
 
-A `ready()` that fails counts as not ready yet. Hooks run inside the scanner: one that hangs
-stops the scanner, and one that calls `exit` or fails with a runtime error such as an index out
-of range ends it. An owned process that survives cleanup still ends the scanner.
+A hook fails when it returns an error, exits with a nonzero status, ends with a runtime error or
+exceeds its limit. A `ready()` that returns an error counts as not ready yet. One that ends its process is
+reported as `xinit-ready-failed` and is not asked again, so the unit runs into its readiness timeout.
+Stopping a process group still holds up the scanner for as long as the group ignores `TERM`, at
+most `stop_timeout_ms`. An owned process that survives cleanup ends the scanner.
 
 After a crash the scanner waits `delay_ms`, doubles the delay on each further
 crash up to `max_delay_ms` (`0` is uncapped), and resets it to `delay_ms` after a
@@ -280,15 +303,15 @@ excludes a three-second host QMP pause from its observed elapsed clock delta.
 ### Readiness
 
 By default a longrun is ready once spawned, or, if it exports `ready()`, when
-that returns true within `ready_timeout_ms`. The scanner evaluates `ready()`
-once per pass while the unit is `starting`, so a hook that stays false never
-stalls the scanner, rescue or login; it must return promptly and is not run in a
-loop. The one-shot `xinit start` path, which has no scanner to protect, still
-waits for the hook. With `readiness: "notify"` the scanner passes a pipe whose fd
+that returns true within `ready_timeout_ms`. One process per start asks `ready()`
+every 100 ms until it answers true, so a hook that stays false or hangs never
+stalls the scanner, rescue or login. `xinit start` without a scanner waits for
+that process. With `readiness: "notify"` the scanner passes a pipe whose fd
 number is in `NOTIFY_FD`; the unit is `starting` until the service writes any
-byte to it. On timeout the unit becomes `running` with `ready` false and the
-scanner prints `xinit-readiness-timeout: service=NAME timeout_ms=MS`. `status`
-and `list` report readiness.
+byte to it. A service that closes the pipe without writing counts as silent. On
+timeout the unit becomes `running` with `ready` false and the scanner prints
+`xinit-readiness-timeout: service=NAME timeout_ms=MS`. `status` and `list`
+report readiness.
 
 Four levels stay distinct, and only the first three are ever reported:
 
@@ -302,14 +325,29 @@ Four levels stay distinct, and only the first three are ever reported:
 `need` waits until the provider is `running` and ready. A provider whose
 readiness timed out does not satisfy `need`, so a dependent that has not
 started stays pending; `uses` and `after` wait only for `running`, `stopped` or `failed`. A
-service file named `logger`, `net`, `dns` or `firewall` is an ordinary service
+service file named `coldplug`, `logger`, `net`, `dns` or `firewall` is an ordinary service
 and takes precedence over the built-in facility of that name; without such a
 file the name resolves to nothing and gates nothing.
 
+### Process ownership
+
+Each longrun starts inside its own cgroup, `/sys/fs/cgroup/xinit/SERVICE`, which `status` reports. The
+process joins it before the program runs, so every descendant is in it, whatever session or process
+group it moves to. When the service stops or its leader exits, xinit sends `TERM` to all of them, kills
+what is left after `stop_timeout_ms` and removes the cgroup. A scanner also ends the cgroups its own
+services left behind when an earlier scanner was killed.
+
+`stop_scope: "group"` limits all of this to the leader's process group. A login server needs it: the
+sessions it started must outlive its restart. Its cgroup stays until the last of them ends.
+
+`rc.boot` mounts the cgroup v2 hierarchy. Where there is none, or it is read-only, the service owns only
+its process group, a descendant that leaves the group escapes, and each start prints
+`xinit-cgroup-unavailable: service=NAME REASON`. Hooks and oneshots own their process group only.
+
 ### Stop and reload
 
-Without a `stop()` hook, stop sends `TERM` to the saved process group, then
-`KILL` after `stop_timeout_ms`. `reload` runs `reload()` if exported, otherwise
+Without a `stop()` hook, stop sends `TERM` to [what the service owns](#process-ownership), then
+`KILL` after `stop_timeout_ms`. What a `stop()` hook leaves running in the service's cgroup ends the same way. `reload` runs `reload()` if exported, otherwise
 sends `SIGHUP` to the saved process group; it does not change state.
 
 ### Logs
@@ -347,9 +385,9 @@ blocked and failed sinks) rather than in the supervisor.
 
 ### Resources
 
-`resources: {cpu_max: N}` limits the process tree to N percent of one CPU
-through cgroups v2, matching `run --cpumax`. macOS accepts it as a no-op. No
-other cgroup policy exists.
+`resources: {cpu_max: N}` limits the whole tree of a longrun to N percent of one CPU, through
+`cpu.max` in the service's cgroup. A host that cannot apply the limit fails the start. No other
+resource policy exists.
 
 ### Identity
 
@@ -365,6 +403,25 @@ groups the account is a member of. [unprivileged-service.xsh](unprivileged-servi
   replaces `command`, so declaring both it and `run_as` is an error.
 
 A service that must prepare a session as root first, such as Tinyland, keeps its launcher.
+
+### Confinement
+
+`confine: {read: ["/usr"], write: ["/run/NAME"]}` limits `command` and everything it starts to those
+paths. Both fields take absolute paths, and each covers what is below it. `read` also allows running
+programs. Without `network: true` it can open no socket except Unix ones.
+
+- The kernel enforces it (Landlock), root included. A kernel that cannot fails the start of that service
+  with the kind `confinement`; the command never runs unconfined, and other services start normally.
+- A listed path must exist at each start. xinit creates a missing `write` directory below `/run`, owned
+  by root, because `/run` is empty at every boot.
+- Descriptors the service inherits still work: its log, its readiness pipe and `/dev/null`.
+- Hooks are not limited. A `start()` hook replaces `command`, so declaring both it and `confine` is an error.
+- It can signal only its own processes, and cannot reach the abstract Unix sockets of others.
+- It gains no privileges from a program it runs, so `sudo` and `ping` don't work in it.
+- Not limited: Unix sockets with a path, and system calls other than those above.
+
+`tests/system/maintained_services.xsh` names every packaged longrun that starts without `confine`, with
+its reason. A new one must be confined or added there.
 
 ### Status
 
