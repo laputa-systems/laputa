@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 202
+Next: 203
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -29,15 +29,6 @@ and its remaining limits.
 - **Problem:** The 2026-11-28 musl report shows `__res_msend_rc` sends every query from one unconnected UDP socket: it binds an ephemeral port and uses `sendto`, so a probe to the open port is answered while a probe to a closed port draws ICMP port-unreachable, and responses are checked against the server address only in user space. Linux 7.1 raised `net.ipv4.icmp_msgs_per_sec` and its burst to 10000 (commit 64db5933c7ad), which makes the port scan fit inside musl's 5 s lookup window; the Nankai testbed measured 20/20 successes in 3.1 s with the new defaults and 0/4 with the old. The maintained guest on Linux 7.2.15 now records `rp_filter=0`, `accept_local=0`, `route_localnet=0`, `icmp_msgs_per_sec=10000`, `icmp_msgs_burst=10000` and `ip_local_port_range=32768 60999`, so the kernel condition holds there too. Reachability remains unproven: the maintained qualification profile uses QEMU user networking with no `hostfwd`, which does not forward unsolicited packets to the guest, while a TAP or hardware deployment would expose the port to the LAN. The firewall accepts ICMP and established UDP. DNS cannot by itself authorize a snapshot generation or an SSH host, so the credible impact is availability and phishing, not authoritative compromise. The TxID is a deterministic function of `CLOCK_REALTIME` nanoseconds, so the experiment must measure the effective guess space rather than assume 16 random bits. No upstream fix exists; the thread ended with Felker asking for actual testing.
 - **Recommendation:** The user-networking half is recorded: the maintained proof binds `10.0.2.15/24` from server `10.0.2.2` with the default route through `10.0.2.2`, which is QEMU slirp and has no `hostfwd`, so unsolicited LAN probes cannot reach the guest. The TAP/bridged half is blocked on this host. `CapEff` is 0, `ioctl(TUNSETIFF)` returns `Operation not permitted` even though `/dev/net/tun` exists, `unshare -n` returns `Operation not permitted`, and `ip_unprivileged_port_start=1024`; there is also no second host to probe from. On a host with `CAP_NET_ADMIN` or a second machine, create the TAP/bridge, probe the guest's ephemeral port while a lookup is pending, send a forged answer carrying the configured server address with a matching question and TxID from a different source port, and repeat with a wrong TxID; assert which responses the stub accepts and whether a wrong TxID ends the lookup. Keep DHCP renewal, resolver restart, NTS sync, SSH host-key verification and signed snapshot fetches passing. If an exposed path accepts forged answers, qualify one mitigation: an upstream connected-socket change, dropping the guest's outgoing ICMP port-unreachable replies, or a local resolver; test asymmetric routing and TAP before any global `rp_filter` change. Add no production DNS daemon from this finding alone.
 - **Fix with:** security
-- **Effort:** M
-
-### LAP-111 · P2 · Coldplug can wait for an event it never triggered
-
-- **Area:** Desktop
-- **Where:** LAP-51. `packages/mdevd-rs/PKGBUILD.xsh` now pins `b6e25475e2c4` (merging [mdevd-rs#38](https://github.com/laputa-systems/mdevd-rs/pull/38)) and `profiles/qemu-tinyland-venus/usr/lib/laputa/coldplug.xsh`.
-- **Problem:** Prior pin `2c1543db81d1` could select a skipped directory entry as the completion target and count failed writes as triggers, risking synchronous coldplug timeouts before seatd and Tinyland startup. The upstream fix landed in `mdevd-rs#38` with unit coverage for enumeration permutations and failed writes, and the Laputa pin is updated; real-kernel and guest qualification remain pending.
-- **Recommendation:** Run the component's real-kernel proof and `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus` on a `/dev/dri`-capable host with the updated pin. Evaluate `SYNTH_UUID` separately with interleaved unrelated events. A correlated final event alone leaves preceding delivery and device state unverified.
-- **Fix with:** none
 - **Effort:** M
 
 ### LAP-112 · P2 · Package snapshots and trust releases depend on Ed25519 authorization
@@ -341,30 +332,10 @@ and its remaining limits.
 - **Fix with:** reference-parity
 - **Effort:** M
 
-### LAP-175 · P3 · Notify readiness still polls every 100 ms
-
-- **Area:** xinit · Boot latency
-- **Where:** `xinit/xinit.xsh` scanner event loop and `xinit/docs/SUPERVISION.md#backoff-without-blocking`; XSH-632 owns the shared event primitive.
-- **Problem:** Notify-fd readiness is checked on a 100 ms cadence even though the scanner already has a signal/child/control/deadline wait boundary.
-- **Recommendation:** Adopt the qualified XSH descriptor-ready event API; wake directly for notify data or closure, remove the periodic poll for notify-only services, retain bounded polling for programmable ready hooks, and preserve the single scanner and monotonic budgets.
-- **Acceptance:** Extend existing lifecycle replays with simultaneous notifications, closure, timeouts, crashes and control requests. Measure notification-to-dependent-start latency and idle wakeups before/after in the same guest, showing no fixed readiness-poll delay or periodic notify-only wakeup; preserve shutdown and dependency semantics.
-- **Fix with:** os-boundaries
-- **Effort:** S
-
-### LAP-176 · P3 · Qualify complete service-tree ownership beyond process groups
-
-- **Area:** xinit · Lifecycle correctness
-- **Where:** `xinit/xinit.xsh` (session/group cleanup and cgroup resource handling), `xinit/docs/INIT.md#scanner-and-control`, `xinit/tests/fixtures/signal_storm.xsh`.
-- **Problem:** Documented session cleanup does not cover descendants that leave their original session. Current CPU cgroup policy is optional; full service-tree ownership is not qualified.
-- **Recommendation:** Evaluate one per-service cgroup v2 ownership model on Linux, reusing existing cgroup support and shared XSH operations. Establish membership before service execution, preserve CPU limits and readiness, and reap descendants on stop, leader crash, scanner replacement and shutdown. Explicitly qualify delegation, unavailable controllers and Asterinas behavior; retain the current group model only where its documented limits are acceptable, with no silent backend fallback.
-- **Acceptance:** Disposable Linux guest fixtures include descendants creating independent sessions and process groups, scanner interruption, repeated restart and foreign services. Require no surviving owned tasks, no disturbance to foreign services, and no leaked service cgroups. Record capability/platform limits and keep existing lifecycle proofs passing. No general sandbox framework or systemd-style scope expansion.
-- **Fix with:** architect, os-boundaries
-- **Effort:** L
-
 ### LAP-180 · P3 · Add opt-in USB automount using existing drive policy
 
 - **Area:** Workstation · Removable storage
-- **Where:** `profiles/qemu-workstation/usr/lib/laputa/usb_drives.xsh`, `drives-root.xsh`, mdevd/coldplug integration; `docs/TINYLAND.md#usb-drives`.
+- **Where:** `profiles/qemu-workstation/usr/lib/laputa/usb_drives.xsh`, `drives-root.xsh`, the `devices` service in `packages/baselayout/files/rootfs/usr/lib/laputa-devices/`; `docs/TINYLAND.md#usb-drives`.
 - **Problem:** The existing drives command safely mounts and ejects volumes on request, but does not automatically mount a newly connected supported USB volume.
 - **Recommendation:** Add an explicit opt-in Workstation policy using the existing device event path and drive validation/mount implementation. Prefer a short event-triggered reconciliation over a separate resident mntd. Keep manual mounting as the default; never automatically mount system disks, swap, unsupported or ambiguous devices. Preserve existing mount restrictions, safe eject, identity checks and failure reporting. Reuse the existing privilege boundary and account for boot enumeration, event duplication and removal races.
 - **Acceptance:** In disposable guests, demonstrate opt-in versus default-off behavior, duplicate insertion events, multiple partitions, unsupported volumes, rapid removal, manual eject without immediate remount, and recovery from mount failure. Preserve all existing drive tests and prove no extra always-running daemon is necessary. Physical hardware remains a separate qualification.
@@ -409,25 +380,15 @@ and its remaining limits.
 - **Fix with:** root-cause
 - **Effort:** S
 
-### LAP-197 · P3 · A service hook that hangs or crashes still stops the whole scanner
+### LAP-199 · P3 · Stopping a service that ignores TERM holds up the scanner
 
-- **Area:** Boot · xinit
-- **Where:** `xinit/xinit.xsh`: `run_start_proc`, `run_stop_proc`, `run_reload_proc`, `run_finish`, `hook_ready`
-- **Problem:** Hooks run inside the scanner process. While a hook runs, no other unit is started, stopped or respawned: with a `reload()` that takes 8 s, `xinit stop` of another unit took effect after 8 s. A hook that never returns stops the scanner for good. A hook that calls `exit`, or that has a runtime failure XSH does not capture, such as an index out of range, ends the scanner, and PID 1 restarts every service. A hook that returns an error is contained.
-- **Recommendation:** Run each hook in a child process with a time limit, and treat a nonzero exit or a timeout as the hook's failure. Decide first how `ready()`, which runs on every pass while a unit starts, pays for a process.
-- **Acceptance:** Scanner tests with a healthy unit beside units whose hooks hang, call `exit` and index out of range keep the healthy unit's PID, apply a request to it within its usual time, and report the broken unit.
-- **Fix with:** architect
-- **Effort:** M
-
-### LAP-198 · P3 · One service with an unknown or cyclic dependency stops every service
-
-- **Area:** Boot · xinit
-- **Where:** `xinit/xinit.xsh`: `scan_command`, `check_service_graph`, `visit_plan`
-- **Problem:** `xinit scan boot` ends with `xinit-deps` when any service names a dependency that has no module, or when two services depend on each other, so PID 1 restarts the scanner forever and no service runs. Reproduced with `need: ["nope"]` in one service, and with two services that are `after` each other, beside a healthy one. A module that does not load is already contained to its own unit.
-- **Recommendation:** Report the services with the bad edge as failed, as `scan_services` does for a module that does not load, and start the others. `xinit check` keeps rejecting such a graph.
-- **Acceptance:** Scanner tests with a healthy unit beside each kind of bad graph run the healthy unit and report the bad ones.
+- **Area:** xinit · Lifecycle correctness
+- **Where:** `xinit/xinit.xsh` (`stop_tree`, `stop_service`), `xinit/docs/INIT.md#process-ownership`.
+- **Problem:** The scanner waits in place for a stopping service: up to `stop_timeout_ms` for `TERM`, then up to 2 seconds for its cgroup to empty. Until then it answers no control request and restarts no other service.
+- **Recommendation:** Give a stopping service its own state with a deadline in the reconcile loop, and let child exits and that deadline wake it. Keep one stop path for restart, crash cleanup and shutdown.
+- **Acceptance:** While a service with a long `stop_timeout_ms` ignores `TERM`, `xinit status` answers and a crashed sibling restarts within its usual delay. Every existing lifecycle test and both guest proofs still pass.
 - **Fix with:** none
-- **Effort:** S
+- **Effort:** M
 
 ### LAP-201 · P3 · A script killed by a signal under doas can still read as an ordinary failure
 
@@ -455,6 +416,16 @@ and its remaining limits.
 - **Problem:** The root step holds descriptors of `/run/media` and the drive's device, but `linux.mount` and `linux.umount` take paths, so it names both again. That is safe while only root can write to `/run` and `/run/media`, which the step checks. A mount point under a directory that a user can write to would not be.
 - **Recommendation:** When something needs such a mount point, give XSH a mount that takes a directory descriptor, with `fsopen`, `fsmount` and `move_mount`, and use it here too. Nothing needs it today.
 - **Fix with:** none
+- **Effort:** S
+
+### LAP-202 · P4 · Remove the browser's crash handler once Chromium is built without it
+
+- **Area:** Workstation · browser
+- **Where:** `packages/chromium/PKGBUILD.xsh` (`elf_paths`); `qualification/execution-census/programs.json`
+- **Problem:** `chrome_crashpad_handler` stays resident with the browser and nothing reads its dumps. The pinned release [does not run without it](docs/BROWSER.md#crash-handler).
+- **Recommendation:** When chromium-build's CHB-37 is released, pin that release and drop the file and its census row.
+- **Acceptance:** `make census-workstation` neither runs nor finds the handler, and `make terminal-workstation` and the browser proof pass.
+- **Fix with:** delete
 - **Effort:** S
 
 ### LAP-195 · P4 · Storage::presign_put has no callers

@@ -93,8 +93,8 @@ or status handling. Fixtures under `tests/*/fixtures/` are inputs, not tests.
 ## Shared native components
 
 Tinyland, seatd, and seatd-protocol are maintained in the independent
-`laputa-systems/tinyland` workspace. mdevd-rs and doas-rs retain separate
-upstreams. Recipes consume checksum-pinned upstream commits and lockfiles.
+`laputa-systems/tinyland` workspace. doas-rs retains a separate
+upstream. Recipes consume checksum-pinned upstream commits and lockfiles.
 Submit shared fixes, adjustments, and features upstream first, verify them
 there, then update recipe pins and qualify the installed artifacts here.
 Do not vendor these implementations or retain consumer-only patches.

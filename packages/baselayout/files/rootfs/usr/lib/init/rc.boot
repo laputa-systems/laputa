@@ -8,6 +8,14 @@ let mount_sys = linux.mount(b"sys", p"/sys", fstype: "sysfs", options: ["nosuid"
 let mount_run = linux.mount(b"run", p"/run", fstype: "tmpfs", options: ["mode=0755", "nosuid", "nodev"])
 let mount_dev = linux.mount(b"dev", p"/dev", fstype: "devtmpfs", options: ["mode=0755", "nosuid"])
 
+# The syslog receiver may write only its own directory, so its socket is there.
+let _ = p"/dev/log".symlink(to: p"/run/syslog/log")
+
+# xinit gives each service a cgroup here. Without the mount it says so and falls back to process groups.
+if p"/sys/fs/cgroup".exists() {
+  let _ = linux.mount(b"cgroup2", p"/sys/fs/cgroup", fstype: "cgroup2", options: ["nosuid", "noexec", "nodev"])
+}
+
 for dir in [p"/dev/pts", p"/dev/shm"] {
   dir.mkdir()
 }
@@ -57,9 +65,8 @@ for hook in g"/usr/lib/init/rc.early.d/*.boot" {
   }
 }
 
-# mdevd announces the same devices to itself when the boot services start. Until then every name and mode is the kernel's.
-if p"/usr/bin/mdev".exists() and ! p"/usr/lib/xinit/services/mdevd.xsh".exists() {
-  run /usr/bin/mdev -s
+if ! p"/usr/lib/xinit/services/devices.xsh".exists() {
+  let _ = run.status /bin/xsh /usr/lib/laputa-devices/devices.xsh "--" scan standard
 }
 
 let mount_all_result = linux.mount_all()

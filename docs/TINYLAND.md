@@ -13,8 +13,8 @@ starts before the session.
 
 Tinyland and its separate seatd daemon come from the independent
 [upstream workspace](https://github.com/laputa-systems/tinyland), pinned once
-in `packages/upstream_pins.xsh`. mdevd-rs and doas-rs retain separate upstream
-repositories. Recipes fetch checksum-pinned archives and lockfiles. Shared
+in `packages/upstream_pins.xsh`. doas-rs retains a separate upstream
+repository. Recipes fetch checksum-pinned archives and lockfiles. Shared
 fixes, adjustments, and features land upstream before recipe pins change.
 No component implementation is vendored here.
 
@@ -36,7 +36,7 @@ Normal boot loads `usr/lib/sysctl.d/10-terminal.conf`, which disables
 to be zero before running user-session hooks. Doas retains its independent
 terminal refusal check. Development passwordless delegation is not a
 production security policy.
-Mdev policy gives the special `/dev/tty` node mode 0666 so an ordinary user
+The [device policy](CORE-INFRASTRUCTURE.md#boot-device-policy) gives the special `/dev/tty` node mode 0666 so an ordinary user
 can open its controlling terminal; numbered VT permissions remain separate.
 
 Privileged setup resolves the `laputa` account and creates `/run/user` as
@@ -58,9 +58,9 @@ XSH su applet and the packaged `/usr/bin/doas`, including terminal-attached
 and detached execution. An explicit loader invocation cannot establish a
 setuid transition.
 
-One xinit scanner owns mdevd, seatd, and the session.
-Mdevd signals readiness before the coldplug oneshot runs. Seatd starts after
-successful coldplug and signals readiness separately. Launchers require actual
+One xinit scanner owns the device service, seatd, and the session.
+The device service signals readiness once every device has its group and mode. Seatd starts
+after that and signals readiness separately. Launchers require actual
 readiness rather than accepting xinit's timeout promotion. Session exit,
 compositor loss, and broker loss restart the session under that scanner.
 The proof counts broker instances and binds reader readiness to each session.
@@ -401,6 +401,37 @@ $XSH_HOST tests/integration/workstation_drives.xsh
 ```
 
 It needs `mkfs.vfat` and `mkfs.ext4` on the host.
+
+### Terminal and pager
+
+Super+Return, the launcher's Terminal and the session's first window all run
+`/usr/lib/laputa/terminal.xsh`. It starts Ghostty with the user's shell from `/etc/passwd`.
+
+- **No POSIX shell takes part.** Ghostty would start the shell it finds by itself through
+  `/bin/sh`, and that `sh` would stay resident. A `command` in the user's own
+  `~/.config/ghostty/config` still wins, and one without `direct:` starts through `sh` again.
+- **`epsh` stays installed as `/usr/bin/sh`** for the [Developer closure](#workstation-desktop)
+  and for programs that call `sh` themselves: `make`, `tmux`, `m4`, `cmake`, Git's hooks, shell
+  aliases and merge and submodule scripts, `gh`'s shell aliases, Cargo build scripts, and
+  anything that calls `system` or `popen` in musl.
+
+`less` is Laputa's own pager, from the `laputa-pager` package, and `less --help` lists its keys
+and options. It keeps the name because Git, mandoc and usr start a program called `less`.
+The session also sets `PAGER=less`, which `gh` needs.
+
+- **Only colors take effect.** Other control characters in the text are shown, such as `^[`.
+- **A file is read where it is looked at.** Opening a log of 100 MB and going to its end
+  reads less than 1 MB. A search reads as far as it has to, and Ctrl-C stops it.
+- **A pipe is read as far as it is shown,** and at most its first 256 MiB are kept.
+- **It is not GNU `less`:** there is no horizontal scrolling, no `-S`, `-N` or `lesskey`, and
+  the text doesn't stay on the screen after quitting, `-X` or not. Unknown options are errors.
+
+This proof opens terminals from the keyboard, pages a manual page and a Git log, and checks
+that the browser starts sandboxed and survives a page's WebAssembly fault:
+
+```sh
+make terminal-workstation
+```
 
 ### Wi-Fi
 

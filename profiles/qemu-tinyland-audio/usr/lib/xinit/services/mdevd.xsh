@@ -1,1 +1,0 @@
-../../../../../qemu-tinyland-ghostty/usr/lib/xinit/services/mdevd.xsh

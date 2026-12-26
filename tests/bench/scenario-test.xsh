@@ -56,7 +56,7 @@ proc respond(ctx: TestContext, url: Str, body: Bytes) [net, error] {
     ctx,
     "net.request",
     {url},
-    Ok({status: 200, reason: "OK", bytes: body.len(), headers: [], url, effective_url: url, redirect_count: 0, body}),
+    Ok({status: 200, reason: "OK", bytes: body.len(), headers: [], url, effective_url: url, redirect_count: 0, truncated: false, body}),
   )
 }
 
