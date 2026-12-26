@@ -7,6 +7,7 @@ const MINUTE = 60000
 const ID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const ID_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 const ID_C = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+const UNREAD_FILE = "[WARN] ignoring error: Error: Error while backing up `/home/ada`\nFailed to read from reader in iterator (kind: related to input/output operations): caused by: Input/output error (os error 5)"
 
 pure raw_config(fields: Record) -> Result[Any, Error] {
   let base = {
@@ -390,4 +391,205 @@ test test_a_held_repository_keeps_every_action_out [fs, process, time, io, env, 
 
   fs.unlock(held)
   assert ! (backup.backup_action(config, .Scrub, 1ms) is Err(backup.BackupLockError.Busy {..}))
+}
+
+test test_rustic_warnings_count_as_missing_files_unless_known_to_be_harmless [error] {
+  let denied = "[WARN] ignoring error: Error: Failed to open ReadSourceOpen at `/etc/a`\nFailed to open file at `/etc/a`. Please make sure the file exists and is accessible. (kind: related to input/output operations): caused by: "
+  let harmless = [
+    "[WARN] ignoring error /var/log/a: IO error for operation on /var/log/a: No such file or directory (os error 2)",
+    "[WARN] ignoring error obtaining xargs: No such file or directory (os error 2)",
+    "[WARN] ignoring error: Error: Failed to get next entry from walk iterator. (kind: related to internal operations): caused by: /var/a: IO error for operation on /var/a: No such file or directory (os error 2)",
+    "[WARN] ignoring error: Error: Failed to map Directory entry to ReadSourceEntry. (kind: related to internal operations): caused by: Error acquiring metadata for `a`: `Io` : (source: /var/a: IO error for operation on /var/a: No such file or directory (os error 2))",
+    denied + "No such file or directory (os error 2)",
+    "[WARN] ignoring parent node a: is no tree!",
+  ]
+  let problems = [
+    UNREAD_FILE,
+    denied + "Permission denied (os error 13)",
+    "[WARN] ignoring error /home/closed: IO error for operation on /home/closed: Permission denied (os error 13)",
+    "[WARN] ignoring error: Error: Error while backing up `/etc`\nwriting failed: No such file or directory (os error 2)",
+    "[WARN] ignoring error when loading parent tree a: No such file or directory (os error 2)",
+    "[WARN] ignoring error /home/No such file or directory (os error 2)/a: IO error for operation on it: Input/output error (os error 5)",
+    "[WARN] 1 file was skipped",
+    "[ERROR] a file was skipped",
+    "WARN skipped a file",
+  ]
+  let started = "[INFO] starting to backup [\"/etc\"] ...\n"
+  let finished = "\n[INFO] backup of /etc done.\n"
+  for entry in harmless {
+    assert backup.backup_log_problems(started + entry + finished).is_empty(), entry
+  }
+  for entry in problems {
+    assert backup.backup_log_problems(started + entry + finished) == [entry], entry
+  }
+  let mixed = [@harmless, UNREAD_FILE, @harmless].join("\n")
+  assert backup.backup_log_problems(started + mixed + finished) == [UNREAD_FILE]
+  for silent in ["", "backup of /etc done\n"] {
+    assert ! backup.backup_log_problems(silent).is_empty()
+  }
+}
+
+test test_snapshots_that_no_finished_backup_recorded_are_unfinished [error] {
+  let receipt = backup.backup_receipt_new(BASE, ID_B, ["/etc"], 3, [ID_A, ID_B], BASE)
+  assert backup.backup_unfinished_snapshots(receipt, [ID_A, ID_B]).is_empty()
+  assert backup.backup_unfinished_snapshots(receipt, [ID_A, ID_B, ID_C]) == [ID_C]
+  assert backup.backup_unfinished_snapshots(null, [ID_A]) == [ID_A]
+  assert backup.backup_unfinished_snapshots(null, []).is_empty()
+}
+
+test test_only_a_receipt_that_knows_the_repository_names_snapshots_to_forget [error] {
+  let receipt = backup.backup_receipt_new(BASE, ID_B, ["/etc"], 3, [ID_A, ID_B], BASE)
+  for known in [[ID_A, ID_B, ID_C], [ID_B, ID_C]] {
+    assert backup.backup_unfinished_to_forget(receipt, known, 1)? == [ID_C]
+  }
+  assert backup.backup_unfinished_to_forget(receipt, [ID_A, ID_B], 1)?.is_empty()
+  let stranger = backup.backup_receipt_new(BASE, ID_C, ["/etc"], 3, [ID_C], BASE)
+  let strangers: List[backup.BackupReceipt?] = [null, stranger]
+  for unknown in strangers {
+    assert backup.backup_unfinished_to_forget(unknown, [ID_A, ID_B], 2)?.is_empty()
+    assert backup.backup_unfinished_to_forget(unknown, [ID_A, ID_B], 1) is Err(_)
+    assert backup.backup_unfinished_to_forget(unknown, [], 1)?.is_empty()
+  }
+}
+
+pure snapshot_named(letter: Str) -> Str { [letter for _ in range(64)].join("") }
+
+type Machine = {config: Str, receipt: Path, home: Path, snapshots: Path, warnings: Path, next: Path, broken: Path}
+
+## A repository with no snapshot, and a rustic that keeps snapshot ids in a file, oldest first. It fails at the step named in BROKEN.
+proc machine(root: Path) -> Result[Machine, Error] {
+  let fixture = scrub_fixture(root)?
+  let home = fp"{root}/home"
+  home.mkdir()
+  for name in ["photo1", "photo2"] { fp"{home}/{name}".write(name) }
+  let made = Machine(
+    config: fixture.config.display(),
+    receipt: fp"{fixture.receipt.parent()}/{backup.BACKUP_RECEIPT_NAME}",
+    home:,
+    snapshots: fp"{root}/snapshots",
+    warnings: fp"{root}/warnings",
+    next: fp"{root}/next",
+    broken: fp"{root}/broken",
+  )
+  for file in [made.snapshots, made.warnings, made.broken] { file.write("") }
+  fixture.rustic.write(f"""#!/bin/sh
+broken=$(cat {made.broken})
+[ -n "$broken" ] && case " $* " in *" $broken "*) echo "broken at $broken" >&2; exit 1 ;; esac
+case " $* " in
+*' snapshots '*) sed 's/.*/{{"id":"&"}}/' {made.snapshots} | paste -s -d , | sed 's/.*/[&]/' ;;
+*' backup '*)
+  cat {made.next} >> {made.snapshots}
+  echo '[INFO] starting to backup ["/etc"] ...' >&2
+  cat {made.warnings} >&2
+  printf '{{"id":"%s"}}' "$(cat {made.next})" ;;
+*' ls '*) echo '["photo1"]' ;;
+*' forget --keep-last '*) tail -n "$4" {made.snapshots} > {made.next}; cat {made.next} > {made.snapshots} ;;
+*' forget '*)
+  shift 2
+  for id; do sed -i "/^$id$/d" {made.snapshots}; done ;;
+esac
+""", mode: 0o700)
+  made
+}
+
+proc backed_up(on: Machine, letter: Str, warnings = "") {
+  on.next.write(snapshot_named(letter) + "\n")
+  on.warnings.write(warnings)
+  backup.backup_main("run", "--config", on.config)
+}
+
+## The first letters of the snapshots that are left, oldest first.
+proc left(on: Machine) -> Result[Str, Error] {
+  [line[..1] for line in on.snapshots.read_lines()?].join("")
+}
+
+proc recorded(on: Machine) -> Result[Str, Error] {
+  [id[..1] for id in backup.backup_receipt_from_json(json.read(on.receipt)?)?.kept_snapshot_ids].join("")
+}
+
+proc root_only() [process, env, error] -> Result[Bool, Error] {
+  let root = unix.id()?.euid == 0
+  test.skip("only root can create the runner's scratch directory") unless root
+  root
+}
+
+test test_an_incomplete_backup_deletes_no_snapshot_and_no_check_says_ok [fs, process, time, io, env, error] { |ctx|
+  return unless root_only()
+  let on = machine(test.temp_dir(ctx, name: "backup-incomplete")?)?
+  let unread = UNREAD_FILE.replace("/home/ada", with: on.home.display()) + "\n"
+  match backed_up(on, "a", unread) {
+    Ok(_) => fail "a backup without one of its files succeeded"
+    Err(problem) => {
+      assert f"\n{on.home}/photo2: Input/output error (os error 5)" in problem.message
+      assert ! ("photo1" in problem.message)
+    }
+  }
+  assert ! on.receipt.exists()?
+  assert snapshot_named("a") in scrub_failure(fp"{on.config}")?
+
+  backed_up(on, "b")
+  backup.backup_main("scrub", "--config", on.config)
+
+  match backed_up(on, "c", [f"[WARN] {number} files were skipped\n" for number in range(1, 8)].join("")) {
+    Ok(_) => fail "a backup with a warning nobody knows succeeded"
+    Err(problem) => {
+      assert "\n[WARN] 5 files were skipped\nand up to 2 more" in problem.message
+    }
+  }
+  assert left(on)? == "abc"
+  assert recorded(on)? == "ab"
+  assert snapshot_named("c") in scrub_failure(fp"{on.config}")?
+}
+
+test test_incomplete_snapshots_never_push_out_complete_ones [fs, process, time, io, env, error] { |ctx|
+  return unless root_only()
+  let on = machine(test.temp_dir(ctx, name: "backup-retention")?)?
+  for letter in ["a", "b"] { backed_up(on, letter) }
+  for letter in ["1", "2", "3"] {
+    assert backed_up(on, letter, UNREAD_FILE + "\n") is Err(_)
+  }
+  assert left(on)? == "ab123"
+  backed_up(on, "c")
+  assert left(on)? == "abc"
+  backed_up(on, "d")
+  assert left(on)? == "bcd"
+  assert recorded(on)? == "bcd"
+}
+
+test test_a_run_that_ends_while_pruning_costs_no_complete_snapshot [fs, process, time, io, env, error] { |ctx|
+  return unless root_only()
+  let on = machine(test.temp_dir(ctx, name: "backup-cut")?)?
+  for letter in ["a", "b", "c"] { backed_up(on, letter) }
+  assert backed_up(on, "1", UNREAD_FILE + "\n") is Err(_)
+
+  on.broken.write("forget --keep-last")
+  assert backed_up(on, "2") is Err(_)
+  assert left(on)? == "abc2"
+  assert recorded(on)? == "abc"
+
+  on.broken.write("")
+  backed_up(on, "d")
+  assert left(on)? == "bcd"
+}
+
+test test_a_backup_that_cannot_tell_complete_snapshots_deletes_none [fs, process, time, io, env, error] { |ctx|
+  return unless root_only()
+  let on = machine(test.temp_dir(ctx, name: "backup-unknown")?)?
+  for letter in ["a", "b", "c"] { backed_up(on, letter) }
+  let receipt = on.receipt.read_text()?
+  on.receipt.write("{")
+  match backed_up(on, "1") {
+    Ok(_) => fail "a backup pruned beside an unreadable receipt"
+    Err(problem) => assert "cannot read the last backup receipt" in problem.message, problem.message
+  }
+  on.receipt.remove()
+  match backed_up(on, "2") {
+    Ok(_) => fail "a backup pruned a pile without a receipt"
+    Err(problem) => assert "no receipt tells which of the 4 older snapshots are complete" in problem.message, problem.message
+  }
+  assert left(on)? == "abc12"
+
+  on.receipt.write(receipt)
+  backed_up(on, "d")
+  assert left(on)? == "bcd"
 }

@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 203
+Next: 207
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -79,6 +79,16 @@ and its remaining limits.
 - **Acceptance:** Each scenario produces a reproducible report with execution counts/parents, ownership, resident process memory, and the installed-file inventory; unknown executions and lost events fail closed. Prove a deliberately unlisted executable is detected, maintain existing desktop coverage, and record cold/warm cost and any unqualified workloads. Use the results to propose removals with real workload evidence.
 - **Fix with:** none
 - **Effort:** M
+
+### LAP-205 · P2 · A backup of a source whose disk is not mounted succeeds, and three of them delete the good snapshots
+
+- **Area:** VM maintenance · backup
+- **Where:** `system/backup.xsh` (`backup_run`, the receipt), `docs/BACKUP.md` "Files that cannot be read"
+- **Problem:** When a disk mounted at or below a source, such as `/home`, is missing, rustic finds an empty directory and has nothing to warn about. Reproduced with rustic 0.11.4 on local files: with an empty directory mounted over `/home`, three runs ended with `outcome=ok` and pruned the last snapshot that held its files. A disk that goes away while rustic runs looks like deleted files, which are allowed.
+- **Recommendation:** Record in the receipt which filesystems (mount point and filesystem UUID) lie at or below the sources, read before and after rustic runs. Fail before the check and the prune when one that the last receipt names is gone or differs, and name it. Keep the snapshot, as for an unreadable file; the next finished run drops it. A person who removed a disk on purpose accepts the new layout with an option of `backup.xsh run`. The first run after the change has no record to compare with and only writes one.
+- **Acceptance:** A run fails and deletes nothing when a source's disk is missing at the start or disappears during the run, succeeds with an unchanged layout, and succeeds after the change was accepted once.
+- **Fix with:** root-cause
+- **Effort:** S
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
@@ -378,6 +388,16 @@ and its remaining limits.
 - **Where:** `packages/pkgconf/PKGBUILD.xsh:177-310`, `packages/pkgconf/proof.xsh`
 - **Problem:** The recipe builds the 21 libpkgconf sources once shared and once static, installs both libraries plus headers and .pc metadata, and links four tools (pkgconf, bomtool, spdxtool, pccritic). A search of Laputa sources found no direct libpkgconf consumer beyond the recipe and its ABI proof, so the SDK and the duplicate compile may be dead build work. Build time only; the maintained profiles exclude pkgconf.
 - **Recommendation:** Inventory libpkgconf and extra-tool consumers across fetched sources and native dependencies. If there are none, compare a full-featured CLI-only build (not `Makefile.lite`, which changes sysroot and static-link semantics) against the current recipe on compile count, CPU time and output bytes, gated by the existing sysroot, private-dependency and static-link proof plus representative Mesa, Wayland and HarfBuzz builds. Consider importing upstream pkgconf fixture tests into the proof.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-206 · P4 · After the backup sources change, every backup fails until somebody deletes old snapshots
+
+- **Area:** VM maintenance · backup
+- **Where:** `system/backup.xsh` (`backup_run`), `docs/BACKUP.md` "Retention"
+- **Problem:** `rustic forget --keep-last` counts separately for each host name and list of paths. After `sources` or the host name changes, the snapshots of the old list no longer count against the new ones, so the run finds more than `keep_last` and fails with "retention kept 4 snapshots with keep_last=3", every day. Reproduced with rustic 0.11.4 by taking one source out. Nothing is lost.
+- **Recommendation:** Count all snapshots of the repository together with rustic's `--group-by ""`, because the runner owns the repository. Say in the docs that the old list's snapshots then age out like any others.
+- **Acceptance:** With three finished snapshots, a backup with one source less succeeds and leaves the newest three.
 - **Fix with:** none
 - **Effort:** S
 
