@@ -13,8 +13,8 @@ starts before the session.
 
 Tinyland and its separate seatd daemon come from the independent
 [upstream workspace](https://github.com/laputa-systems/tinyland), pinned once
-in `packages/upstream_pins.xsh`. mdevd-rs and doas-rs retain separate upstream
-repositories. Recipes fetch checksum-pinned archives and lockfiles. Shared
+in `packages/upstream_pins.xsh`. doas-rs retains a separate upstream
+repository. Recipes fetch checksum-pinned archives and lockfiles. Shared
 fixes, adjustments, and features land upstream before recipe pins change.
 No component implementation is vendored here.
 
@@ -36,7 +36,7 @@ Normal boot loads `usr/lib/sysctl.d/10-terminal.conf`, which disables
 to be zero before running user-session hooks. Doas retains its independent
 terminal refusal check. Development passwordless delegation is not a
 production security policy.
-Mdev policy gives the special `/dev/tty` node mode 0666 so an ordinary user
+The [device policy](CORE-INFRASTRUCTURE.md#boot-device-policy) gives the special `/dev/tty` node mode 0666 so an ordinary user
 can open its controlling terminal; numbered VT permissions remain separate.
 
 Privileged setup resolves the `laputa` account and creates `/run/user` as
@@ -58,9 +58,9 @@ XSH su applet and the packaged `/usr/bin/doas`, including terminal-attached
 and detached execution. An explicit loader invocation cannot establish a
 setuid transition.
 
-One xinit scanner owns mdevd, seatd, and the session.
-Mdevd signals readiness before the coldplug oneshot runs. Seatd starts after
-successful coldplug and signals readiness separately. Launchers require actual
+One xinit scanner owns the device service, seatd, and the session.
+The device service signals readiness once every device has its group and mode. Seatd starts
+after that and signals readiness separately. Launchers require actual
 readiness rather than accepting xinit's timeout promotion. Session exit,
 compositor loss, and broker loss restart the session under that scanner.
 The proof counts broker instances and binds reader readiness to each session.
