@@ -2914,10 +2914,18 @@ proc request(verb: Str, name: Str) {
   assert status.ok, f"xinit {verb} {name} failed"
 }
 
+proc started() -> List[Int] {
+  var pids: List[Int] = []
+  for module in services.glob("*.xsh") ?? [] {
+    if let Ok(found) = unit(module.basename().replace(".xsh", with: "")) { pids += [found.pid] }
+  }
+  [pid for pid in pids if pid > 0]
+}
+
 unix.pid1_setup([], subreaper: true, allow_non_pid1: true)
 let scanner = unix.spawn_process_group_log(process.command_argv(runner, ["xsh", xinit, "--", "scan", "boot"], env: settings), log)?
 var groups = [scanner.pid]
-defer { let _ = unix.shutdown_process_groups(groups, 0ms, 1s) }
+defer { let _ = unix.shutdown_process_groups(groups.extend(started()), 0ms, 1s) }
 var healthy = await_state("healthy", "running")?
 assert healthy.pid > 0
 groups += [healthy.pid]
@@ -3067,7 +3075,7 @@ export proc {hook}() [fs, process, env, {time_effect}error] -> Result[{returns},
 
 pure units_with_broken_hook(hook: Str, returns: Str, fields: Str) -> Map[Str] {
   {
-    hangs: unit_with_hook("hangs", hook, returns, "run sleep 600\n  fail \"unreachable\"", fields),
+    hangs: unit_with_hook("hangs", hook, returns, "let _ = process.run(process.command_argv(\"sh\", [\"sh\", \"-c\", \"echo $$ >$XINIT_LOG_ROOT/../hangs.pid; exec sleep 600\"]))?\n  fail \"unreachable\"", fields),
     exits: unit_with_hook("exits", hook, returns, "exit 3", fields),
     indexes: unit_with_hook("indexes", hook, returns, "let none: List[Int] = []\n  let _ = none[1]\n  fail \"unreachable\"", fields),
   }
@@ -3089,6 +3097,8 @@ proc await_reports(hook: Str) {
   await_log(f"xinit-{hook}-failed: service=exits the {hook} hook ended with status 3")
   await_log(f"xinit-{hook}-failed: service=indexes the {hook} hook ended with status ")
   await_log(f"xinit-{hook}-failed: service=hangs the {hook} hook did not end within 3000 ms")
+  let hung = fp"{services}/../hangs.pid".read_text()?.trim() as Int
+  wait until process.kill(hung, signal: "0") is Err(_) within 10s every 10ms
 }
 """
 

@@ -134,7 +134,8 @@ started it. `XINIT_SERVICE_PID` holds the PID of the service's process, or `0` w
 service's process is not a child of its hooks.
 
 The scanner keeps working while a hook runs. `stop()`, `finish()` and `reload()` each have
-`hook_timeout_ms` to end and are killed after that. `start()` and the command of a oneshot have no
+`hook_timeout_ms` to end; after that they get `TERM`, which also ends the program a hook waits for, and
+`KILL` after `stop_timeout_ms`. `start()` and the command of a oneshot have no
 limit: the unit stays `starting`, and `xinit stop` ends it. A oneshot therefore starts beside
 others, and only `need`, `uses`, `after` and `before` order it.
 

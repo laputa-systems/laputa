@@ -2209,7 +2209,8 @@ proc drop_hook(unit: ServiceUnit) -> Result[UnitChange] {
   let idle: ServiceUnit = {...unit, hook: idle_hook}
   return no_exits(idle) when unit.hook.pid <= 0
 
-  {unit: idle, children: stop_group(unit, unit.hook.pid, 0)?}
+  # A hook that gets TERM first ends the program it is waiting for.
+  {unit: idle, children: stop_group(unit, unit.hook.pid, unit.service.stop_timeout_ms)?}
 }
 
 proc report_hook_exit(unit: ServiceUnit, status: Status) {
