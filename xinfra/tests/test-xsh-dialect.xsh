@@ -94,7 +94,7 @@ test posix_operations_still_resolve_to_the_original_constants {
   assert scripts.source(.Posix, .CreateStage)? == scripts.create_stage
   assert scripts.source(.Posix, .AcquireLock)? == scripts.acquire_lock
   let rendered = shell.command(scripts.source(.Posix, .PathState)?, ["/tmp/x"])?
-  assert rendered == f"/bin/sh -c {shell.quote(scripts.path_state)?} xinfra '/tmp/x'"
+  assert rendered == f"exec /bin/sh -c {shell.quote(scripts.path_state)?} xinfra '/tmp/x'"
 }
 
 test xsh_source_is_never_rendered_as_a_posix_command_string {
@@ -102,7 +102,7 @@ test xsh_source_is_never_rendered_as_a_posix_command_string {
   let rendered = shell.xsh_command(source, ["/tmp/x"])?
   assert rendered.starts_with("let xinfra_args: List[Str] = [\"/tmp/x\"]\n")
   assert "/bin/sh -c" not in rendered
-  assert shell.command(scripts.source(.Posix, .PathState)?, ["/tmp/x"])?.starts_with("/bin/sh -c ") == true
+  assert shell.command(scripts.source(.Posix, .PathState)?, ["/tmp/x"])?.starts_with("exec /bin/sh -c ") == true
   assert shell.xsh_quote("a\0b") is Err(_)
 }
 
