@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 201
+Next: 202
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -439,14 +439,14 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-200 · P3 · The xinfra tests run in neither make test nor CI
+### LAP-201 · P3 · A script killed by a signal under doas can still read as an ordinary failure
 
-- **Area:** Tests · xinfra
-- **Where:** `Makefile` (`test`), `.github/workflows/ci.yml`, `xinfra/tests/`; `command` in `xinfra/lib/infra/shell.xsh`
-- **Problem:** Nothing runs `xsht test` in `xinfra/`, so a failing test there goes unreported. One already fails where `sh` is dash: `a_command_killed_by_a_signal_is_abnormal_not_exit_zero`. The cause is not the test. A host's login shell gets `/bin/sh -c SCRIPT xinfra ...`. Bash and BusyBox replace themselves with that `/bin/sh`, but dash 0.5.12 forks and reports the death as exit 143. On such a host xinfra reads a script killed by a signal as an ordinary failure, not as an abnormal end.
-- **Recommendation:** Add the suite to `make test`. Render the command so that every login shell replaces itself, for example with `exec`, and check it over SSH and through `doas`. Decide where the 44 tests that need disposable hosts run.
-- **Acceptance:** `make test` runs the suite and fails with it. The signal test passes with dash, bash and BusyBox as `sh`.
-- **Fix with:** root-cause
+- **Area:** xinfra · transport
+- **Where:** `escalated_command` in `xinfra/lib/infra/shell.xsh`, `capture_result` and `exec_ssh` in `xinfra/lib/infra/transport.xsh`, `output` in `xinfra/lib/infra/mutate.xsh`
+- **Problem:** A `doas` built with PAM waits for the command and turns a death by signal into exit 128 plus the signal, so xinfra reports the step as failed without effect when its outcome is unknown. Seen with Ubuntu's doas 6.8.2. Alpine's build and a death by signal over SSH have not been tried.
+- **Recommendation:** Run the case on the Alpine fixture, as the plain and as the escalated login. If Alpine's `doas` also hides the signal, decide how an escalated script reports it, because its own exit status can be above 128 too.
+- **Acceptance:** A fixture test kills the script over SSH for both logins and gets an abnormal end.
+- **Fix with:** os-boundaries
 - **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer

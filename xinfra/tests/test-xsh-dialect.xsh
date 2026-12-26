@@ -242,7 +242,7 @@ test a_local_xsh_host_converges_file_directory_link_command_and_service_and_reru
   env ({PATH: f"{dir}/bin:{search}", XINIT_SERVICE_DIR: f"{dir}/services", XINIT_FAKE_DIR: f"{dir}"}) {
     let site = fp"{dir}/site"
     let stamp = fp"{dir}/stamp"
-    let account = e"USER"?
+    let account = user.current()?.name
     let account_id = f"{user.current()?.uid}"
     let resources = [
       declare.directory(id: "root", at: f"{site}", mode: 0o750, owner: account)?,
