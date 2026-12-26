@@ -85,7 +85,7 @@ Lines are of `.c` and `.h` files in the releases compared on 2026-12-23.
 - The service runs with round-robin real-time priority. In an x86_64 guest it took
   2% of a core while playing on a card with 32-bit samples, 8% on a USB card with
   16-bit samples, whose every sample has to be shortened, and nothing measurable
-  while idle.
+  while idle. It holds 10 MiB (PSS).
 
 ## Limits
 

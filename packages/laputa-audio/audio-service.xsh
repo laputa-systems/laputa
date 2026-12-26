@@ -15,8 +15,10 @@ export proc ready() [fs, process, env, time, error] -> Result[Bool, Error] {
   p"/run/laputa-audio/ready".exists()
 }
 
-## Save the levels, which the service itself does only some seconds after a change.
+## Save the levels, which the service itself does only some seconds after a change. A killed service leaves
+## its readiness behind, which must not answer for the next one.
 export proc finish() [fs, process, env, error] -> Result[Unit, Error] {
+  p"/run/laputa-audio/ready".remove()
   run /usr/bin/volume "save"
 }
 
