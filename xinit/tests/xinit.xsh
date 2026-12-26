@@ -2942,6 +2942,11 @@ for group in groups {
 """
 
 proc check_containment(ctx: TestContext, name: Str, modules: Map[Str], steps: Str, healthy_deps = "", cgroups: Path? = null) {
+  let _ = run_contained(ctx, name, modules, steps, healthy_deps, cgroups)?
+}
+
+## Runs STEPS beside a scanner and returns the directory that holds what the scanner wrote.
+proc run_contained(ctx: TestContext, name: Str, modules: Map[Str], steps: Str, healthy_deps = "", cgroups: Path? = null) -> Result[Path] {
   test.timeout(ctx, 60s)
   let root = test.temp_dir(ctx, name:)?
   fp"{root}/services".mkdir()
@@ -2960,6 +2965,7 @@ proc check_containment(ctx: TestContext, name: Str, modules: Map[Str], steps: St
     name: f"{name}.xsh",
   )?
   assert result.success, result.stderr
+  root
 }
 
 pure unit_with_failing_hook(hook: Str, effects: Str) -> Str {
@@ -3315,6 +3321,63 @@ assert ! expired.ready and expired.pid == closed.pid
 await_log("xinit-readiness-timeout: service=closes timeout_ms=2000")
 for name in ["waits", "closes", "ends"] { groups += [unit(name)?.pid] }
 """)
+}
+
+type Event = {
+  format: Str, boot_id: Str, scanner_pid: Int, monotonic_ms: Int, wall_ms: Int, event: Str, detail: Str,
+  service: Str, state: Str, pid: Int, restarts: Int, retry_ms: Int?,
+}
+
+pure story(events: List[Event], name: Str) -> List[Str] {
+  [f"{one.event} {one.detail} {one.state} {one.restarts} {one.retry_ms ?? -1}" for one in events if one.service == name]
+}
+
+test test_the_event_log_tells_why_each_service_changed [fs, process, error] { |ctx|
+  let root = run_contained(ctx, "events", {
+    asked: unit_with_hook("asked", "reload", "Unit", "fail \"token=hunter2\"", "stop_timeout_ms: 2000"),
+    broken: unit_with_failing_hook("start", "fs, process, env, error").replace("  targets", with: "  kind: \"oneshot\",\n  targets"),
+    crashes: unit_with_hook("crashes", "finish", "Unit", "Ok()", "stop_timeout_ms: 2000").replace("[\"sleep\", \"600\"]", with: "[\"sh\", \"-c\", \"exit 3\"]").replace("\"sleep\"", with: "\"sh\"").replace("delay_ms: 600000, max_delay_ms: 600000", with: "delay_ms: 50, max_delay_ms: 100"),
+    silent: notify_unit("silent", "exec sleep 600", 200),
+  }, """
+let first = await_state("asked", "running")?
+request("reload", "asked")
+await_log("token=hunter2")
+request("restart", "asked")
+groups += [first.pid, await_state("asked", "running", first.pid)?.pid, await_state("silent", "running")?.pid]
+let events = fp"{root}/logs/xinit/current"
+wait until [line for line in events.lines()? if "crashes" in line].len() > 8 within 10s every 10ms
+""")?
+  let text = fp"{root}/logs/xinit/current".read_text()?
+  assert "hunter2" not in text
+  let events = [json.decode(line)?.require(Event)? for line in text.lines()]
+
+  let head = events[0]
+  assert head.format == "xinit-event-1" and head.boot_id.byte_len() == 36
+  assert [one for one in events if one.boot_id != head.boot_id or one.scanner_pid != head.scanner_pid].is_empty()
+  let times = [one.monotonic_ms for one in events]
+  assert times == (times |> sort |> collect), "the events are out of order"
+  assert [one.event for one in events if one.service == ""] == ["scan", "shutdown"]
+
+  assert story(events, "asked") == [
+    "started  running 0 -1", "requested reload running 0 -1", "failed reload running 0 -1",
+    "requested restart running 0 -1", "stopping  stopping 0 -1", "stopped  down 0 -1",
+    "started  running 0 -1", "stopping  stopping 0 -1", "stopped  down 0 -1",
+  ]
+  assert story(events, "silent")[..2] == ["started  starting 0 -1", "readiness-timeout  running 0 -1"]
+  assert story(events, "broken")[..2] == ["started  starting 0 -1", "failed start failed 0 600000"]
+  assert story(events, "crashes")[..5] == [
+    "started  running 0 -1", "exited status 3 dead 0 50", "started  running 1 -1", "exited status 3 dead 1 100", "started  running 2 -1",
+  ]
+}
+
+test test_an_event_log_that_cannot_be_written_holds_up_no_service [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "unwritable")?
+  fp"{root}/services".mkdir()
+  write_named_service(fp"{root}/services/quiet.xsh", "quiet", "process.command_argv(\"sleep\", [\"sleep\", \"600\"])", ["boot"], "", extra: "  logging: \"off\",\n")
+  fp"{root}/logs".write("not a directory")
+  let result = run_xinit(ctx, ["scan", "boot"], scan_env(fp"{root}/services", fp"{root}/run", fp"{root}/logs", 0))?
+  assert result.success, result.stderr
+  assert json.get(json.read(fp"{root}/run/quiet.json")?, ["state"])? == "running"
 }
 
 test test_a_confined_service_reaches_only_its_paths_and_an_unenforceable_one_fails_alone [fs, process, error] { |ctx|

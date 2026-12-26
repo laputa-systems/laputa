@@ -361,16 +361,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-182 · P3 · Qualify a small typed service-event stream for system diagnostics
-
-- **Area:** xinit · Observability
-- **Where:** `xinit/xinit.xsh`, `packages/laputa-diagnostics`, `system/diagnostics.xsh`, existing XSH trace surfaces and fleet stats SDK; LAP-174 owns service output capture.
-- **Problem:** Human-oriented logs and status snapshots do not provide one simple queryable timeline of service state transitions, readiness, restart and boot failure. Existing diagnostics, XSH traces and execution census already offer pieces; a new telemetry platform would duplicate them.
-- **Recommendation:** Pilot a bounded, versioned typed event record for xinit lifecycle transitions, using existing diagnostic persistence and XSH facilities. Include boot/session identity, service, transition/reason, monotonic ordering and optional wall time; keep command secrets out. Keep this distinct from stdout/stderr logs. Demonstrate local inspection and an optional consumer/export adapter compatible with the existing stats direction, without making network telemetry, a database, OTel or an eBPF daemon a boot dependency. Coordinate rather than implement a parallel stats SDK.
-- **Acceptance:** Replay startup, readiness timeout, crash/backoff, operator restart and shutdown in a disposable guest; correlate event order and reasons with scanner state and retained diagnostics across reboot, bound disk use, and show tracing failure cannot prevent normal service operation. Document event schema, ordering/durability limits and a concrete debugging query. Expand beyond the pilot only on evidence.
-- **Fix with:** architect
-- **Effort:** M
-
 ### LAP-183 · P3 · Nothing says quickly whether this machine can build with the network off
 
 - **Area:** Package manager · offline builds

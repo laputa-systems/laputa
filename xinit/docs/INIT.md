@@ -383,6 +383,46 @@ pressure itself stays visible at the writers (a syslog receiver counts its
 blocked and failed sinks) rather than in the supervisor.
 `tests/integration/log_pressure.xsh` proves this on Linux with an unprivileged user namespace: it fills a tmpfs log volume, shows the service starting degraded with the log intact, kills the writer so scanner passes re-enforce the cap, and shows rotation resuming after space is freed.
 
+### Event log
+
+The scanner appends one JSON object per line to `${XINIT_LOG_ROOT}/xinit/current` when a service changes,
+so `xinit logs xinit` answers why. It is separate from what services print. It rotates at 256 KiB with
+three copies, so it never takes more than about 1 MiB. No service can be called `xinit`.
+
+| Field | Value |
+| --- | --- |
+| `format` | `xinit-event-1` |
+| `boot_id`, `scanner_pid` | which boot and which scanner |
+| `monotonic_ms`, `wall_ms` | time since the kernel started, and the wall clock, which can step |
+| `service` | the service, or `""` for `scan` and `shutdown` |
+| `event` | see below |
+| `detail` | the verb of `requested`, the `status N` or `signal N` of `exited`, the step of `failed` |
+| `state`, `pid`, `restarts` | the service after the change |
+| `retry_ms` | the wait before the next start, or `null` when there is none |
+
+| Event | Meaning |
+| --- | --- |
+| `scan`, `shutdown` | the scanner started, or was told to stop everything |
+| `requested` | an accepted control request, before it is carried out |
+| `started` | the command or the start hook runs; `state` is `starting` while readiness is awaited |
+| `ready`, `readiness-timeout` | the service is ready, or counts as running without having said so |
+| `exited` | the command ended by itself |
+| `failed` | the start or a hook failed |
+| `stopping`, `stopped` | xinit ends the service, and nothing of it is left |
+
+- Lines are in the order the scanner acted. Compare `monotonic_ms` only within one `boot_id`.
+- Error messages are left out because they can quote a command. They are on the console.
+- A line is not synced to disk, so a power cut can lose the last ones. When a line can't be written it is
+  dropped, and no service waits for it.
+- `xinit start` without a scanner records nothing.
+
+What failed, restarted or was slow, across the boots the log still holds:
+
+```sh
+xinit logs xinit | jaq -r 'select(.event == "failed" or .event == "exited" or .event == "readiness-timeout")
+  | [.boot_id[:8], .monotonic_ms, .service, .event, .detail, .retry_ms] | @tsv'
+```
+
 ### Resources
 
 `resources: {cpu_max: N}` limits the whole tree of a longrun to N percent of one CPU, through

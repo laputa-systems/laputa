@@ -105,6 +105,26 @@ proc supervised_network() -> Result[Str] {
   f"logger=running dhcp-eth0=running lease={leased}\n"
 }
 
+type ServiceEvent = {boot_id: Str, event: Str, service: Str, state: Str, monotonic_ms: Int}
+
+# The event log tells the end of the boot before and where each service of this one stands now.
+proc service_history() -> Result[Str] {
+  let boot = p"/proc/sys/kernel/random/boot_id".read_text()?.trim()
+  let events = [json.decode(line)?.require(ServiceEvent)? for line in p"/var/log/xinit/current".lines()?]
+  let earlier = [one for one in events if one.boot_id != boot]
+  let now = [one for one in events if one.boot_id == boot]
+  guard "shutdown" in [one.event for one in earlier] and earlier[-1].event == "stopped" else { fail "the event log does not tell how the last boot ended" }
+  guard now[0].event == "scan" else { fail f"this boot's events start with {now[0].event}" }
+  var latest: Map[ServiceEvent] = {}
+  for one in now { latest[one.service] = one }
+  for name in ["logger", "oxish", "dhcp-eth0"] {
+    let last = latest.get(name)?
+    guard last.state == service_state(name)? else { fail f"the last event of {name} is {last.event} {last.state}" }
+  }
+  let ready = latest.get("oxish")?
+  f"earlier={earlier.len()} now={now.len()} oxish={ready.event}@{ready.monotonic_ms}ms"
+}
+
 proc run_proof() {
   return unless "LAPUTA_MAINTAINED_PROOF_FLAG=1" in p"/proc/cmdline".read_text()?
 
@@ -162,6 +182,7 @@ proc run_proof() {
   if baseline.exists() {
     let prior = baseline.read_text()?
     if prior == hashes {
+      p"/dev/console".write(f"LAPUTA_MAINTAINED_EVENTS_OK {service_history()?}\n")
       p"/dev/console".write("LAPUTA_MAINTAINED_PROOF_OK identity survived guest reboot\n")
     } else {
       p"/dev/console".write(f"LAPUTA_MAINTAINED_BASELINE_MISMATCH prior={prior} current={hashes}\n")
