@@ -183,6 +183,11 @@ proc prove_capture() {
   say(f"LAPUTA_AUDIO_CAPTURE tone_hz={edges}")
 }
 
+proc check_filters(pid: Int) {
+  let flags = [line.words() for line in fp"/proc/{pid}/status".read_text()?.lines()]
+  guard ["NoNewPrivs:", "1"] in flags and ["Seccomp:", "2"] in flags else { fail "audio lacks the privilege or socket filter" }
+}
+
 proc prove_restart() {
   let service = service_pid()?
   let expected = master()?
@@ -194,6 +199,7 @@ proc prove_restart() {
     continue when now == 0 or now == service or !p"/run/laputa-audio/ready".exists()?
     time.sleep(1s)
     guard service_pid()? == now else { fail "the audio service did not keep running after the restart" }
+    check_filters(now)
     let level = master()?
     guard level == expected else { fail f"restarting the audio service left the volume at {level.percent}% on={level.on}" }
     say("LAPUTA_AUDIO_RESTARTED")
@@ -276,6 +282,7 @@ proc prove_desktop() {
 
 proc prove() {
   for unit in ["audio", "tinyland"] { wait_unit(unit) }
+  check_filters(service_pid()?)
   say("LAPUTA_AUDIO_READY")
   let kept = [word.split("=")[1] for word in p"/proc/cmdline".read_text()?.words() if word.starts_with("LAPUTA_AUDIO_KEPT=")]
   if kept.is_empty() { prove_desktop() } else { prove_kept(kept[0].parse_int()?) }

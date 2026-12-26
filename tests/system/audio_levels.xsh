@@ -1,6 +1,14 @@
 ##! The mix in the formats that sound cards take, and the values at which their controls are at 0 dB.
+use packages.laputa-audio.audio-service as audio_service
 use packages.laputa-audio.sound
 use packages.laputa-audio.speaker
+
+test test_audio_access_is_limited_to_sound_and_its_own_state {
+  let policy = audio_service.service.confine
+  assert !policy.network
+  assert policy.read == ["/usr", "/proc/asound", "/proc/sys/kernel/random"]
+  assert policy.write == ["/dev/snd", "/run/laputa-audio", "/var/lib/laputa-audio"]
+}
 
 # Two frames of the mix. The highest byte of a sample is its last.
 const MIX = b"\x01\x02\x03\x04\x11\x12\x13\x14\x21\x22\x23\x24\x31\x32\x33\x34"

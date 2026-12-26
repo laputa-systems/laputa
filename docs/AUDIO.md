@@ -5,6 +5,19 @@ one volume for all of them, and moves the sound when a USB card comes or goes.
 Add it to a profile's package roots; `alsa-lib`, which programs use, comes with
 it.
 
+## Service access
+
+The audio service needs the xinit confinement support from Laputa #213.
+It reads programs under `/usr`, ALSA information under `/proc/asound` and
+the kernel random source used for temporary names. It can write only to
+`/dev/snd`, `/run/laputa-audio` and `/var/lib/laputa-audio`. It can open
+only Unix sockets. The package creates the state directory before the
+first start. A missing path or unsupported kernel prevents startup.
+
+The supervisor removes the readiness file during shutdown. Its hook runs
+`volume save` with the same restrictions as the service. The guest checks
+the privilege and syscall filters at boot and after killing the service.
+
 ## How a sound travels
 
 ```text

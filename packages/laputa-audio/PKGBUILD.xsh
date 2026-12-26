@@ -9,7 +9,7 @@ export const package_kind = "payload"
 export const ver = "1"
 
 ## Package recipe export.
-export const rel = "3"
+export const rel = "4"
 
 ## Package recipe export.
 export let deps = []
@@ -41,6 +41,7 @@ export let upstream_sources = [
 
 ## Package recipe export.
 export let filetree = [
+  {path: p"var/lib/laputa-audio", kind: "tree"},
   @[{path: item.target, kind: "file"} for item in installed],
   {path: p"usr/bin/volume", kind: "symlink"},
   {path: p"usr/share/alsa/laputa-capture.conf", kind: "symlink"},
@@ -48,6 +49,7 @@ export let filetree = [
 
 ## Package recipe export.
 export proc build(dest: Path) [fs, error] {
+  fp"{dest}/var/lib/laputa-audio".mkdir()
   for item in installed {
     fs.install(item.source, fp"{dest}/{item.target}", item.mode, parents: true, overwrite: true)
   }
