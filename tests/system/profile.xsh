@@ -132,6 +132,15 @@ test test_workstation_overlay_carries_the_desktop_files_and_the_developer_links 
   }
 }
 
+test test_the_workstation_boot_keeps_the_rule_that_opens_its_lock [fs, process, error] { |ctx|
+  let work = test.temp_dir(ctx, name: "lock-rule")?
+  let probe = run.capture --text unshare -Urm mount -t tmpfs tmpfs $work
+  test.skip("unprivileged user and mount namespaces are unavailable") when ! probe.status.ok
+  let drill = run.capture --text $ctx.xsh_bin tests/integration/lock_rule.xsh
+  assert drill.status.ok, drill.stderr
+  assert "PASS hook: " in drill.stdout
+}
+
 test test_audio_profile_adds_sound_routing_to_the_canonical_closure [fs, error] {
   let canonical = profile.load_system_profile("qemu-tinyland-ghostty", profiles_root())?
   let value = profile.load_system_profile("qemu-tinyland-audio", profiles_root())?

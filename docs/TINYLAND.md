@@ -288,6 +288,19 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   [USB drives](#usb-drives) and [Wi-Fi](#wi-fi). So the user's own programs can test a
   password, without a limit on tries, but can't become root without one. A program that shows a false prompt
   can still learn it.
+- **The lock's rule has a file of its own,** `/etc/doas.d/zz-laputa-lock.conf`, which each
+  boot of the Workstation puts back. `doas` reads that directory after `/etc/doas.conf`, and
+  the last match wins, so a rule added, deleted or denied there leaves the lock as it was.
+  A `/etc/doas.conf` that is missing, that others can write, or with a line that doesn't
+  parse still stops `doas` altogether: nobody gets root, and after a restart no password
+  opens the lock. Before you restart, check an edit as the desktop user:
+
+  ```sh
+  doas -C /etc/doas.conf /usr/lib/laputa/check-password.xsh
+  ```
+
+  An error names the line. `permit` or `deny` means that every line parses. The command
+  doesn't look at the owner and mode: the file has to be root's, with mode 0644.
 - **What runs `doas -n`, or has no terminal, gets no root there:** it ends with status 1
   and `doas: Authentication failed` or `tty required`. `doas` doesn't remember an answer.
 - **The live image and an unattended install keep `permit nopass :wheel`,** so
@@ -353,11 +366,20 @@ $XSH_HOST tests/integration/workstation_installed.xsh
 The third proof runs on a copy of that disk. As the desktop user, it tries to become root
 without the password: through other commands, arguments and spellings of the path, and
 through a planted `PATH`, home, module path, cache, shadow file, working directory, limits
-and umask. Then it types a wrong and the right password at `doas`, and changes the password
-with `doas passwd laputa`:
+and umask. Then it types a wrong and the right password at `doas`, adds a rule that takes the
+free ones away and checks that the lock still opens, and changes the password with
+`doas passwd laputa`:
 
 ```sh
 $XSH_HOST tests/integration/workstation_doas.xsh -- target/laputa-installer-x86_64-manual/target.img
+```
+
+The rule for the lock has a drill that needs no disk. As root and with a static `doas`, it
+asks that `doas` for the password under eight versions of `/etc/doas.conf`, before and after
+the boot hook runs. Without `--doas` it proves the hook alone, as any user:
+
+```sh
+$XSH_HOST tests/integration/lock_rule.xsh -- --doas DOAS
 ```
 
 ### USB drives
