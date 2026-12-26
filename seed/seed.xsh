@@ -5,23 +5,25 @@ use seed.native_seed
 use seed.xsh_seed
 
 pure seed_usage() -> Str {
-  """usage: seed.xsh <fetch|build|smoke> --arch ARCH --xsh-root PATH [--jobs N] [SUITE...]
-       seed.xsh <fetch|build> --arch ARCH --xsh-root PATH [--jobs N] --native
+  """usage: seed.xsh <fetch|check|build|smoke> --arch ARCH --xsh-root PATH [--jobs N] [SUITE...]
+       seed.xsh <fetch|check|build> --arch ARCH --xsh-root PATH [--jobs N] --native
 
   fetch   networked: the xsh-test image, XSH's crates, and the published build images
+  check   offline: name what `fetch` would have to get, and fail when it is anything
   build   offline: the XSH seed under .out/seed/ARCH; require the package-tools image
   smoke   offline: run the package-tools image with the seed and prove it works;
           SUITE replaces the default PM test subset
 
 --native fetches XSH's crates or builds the seed with the Rust and LLVM of the
-Laputa Developer system it is started on, without Docker and its images.
+Laputa Developer system it is started on, or checks its crates, without Docker
+and its images.
 """
 }
 
 type SeedArgs = {command: Str, arch: Str, xsh_root: Str, jobs: Int, suites: List[Str], native: Bool}
 
 proc parse_seed_args(argv: List[Str]) -> Result[SeedArgs] {
-  if argv.is_empty() or argv[0] not in ["fetch", "build", "smoke"] {
+  if argv.is_empty() or argv[0] not in ["fetch", "check", "build", "smoke"] {
     return Err(xsh_seed.SeedError.Usage(seed_usage()))
   }
 
@@ -96,6 +98,26 @@ pure seed_smoke_argv(
   ]
 }
 
+## What the seed build needs and this machine does not have. `docker` is null for a native seed, which uses no image.
+proc missing_seed_inputs(docker: Path?, laputa_root: Path, xsh_root: Path, value: xsh_seed.SeedArch) -> Result[List[Str]] {
+  xsh_seed.xsh_seed_require_checkout(xsh_root)
+  var missing: List[Str] = []
+
+  if let Err(error) = xsh_seed.xsh_seed_require_registry(laputa_root, xsh_root) {
+    missing += [f"XSH crates: {error.message}"]
+  }
+
+  if let client = docker {
+    let tags = [xsh_seed.xsh_seed_build_image(xsh_root)?, images.host_tools_tag(laputa_root, value)?, images.package_tools_image(laputa_root, value)?]
+
+    for tag in tags {
+      missing += [f"Docker image {tag}"] unless images.image_exists(client, tag, laputa_root)?
+    }
+  }
+
+  missing
+}
+
 proc main(...argv: List[Str]) [fs, process, env, error] {
   let args = parse_seed_args(argv)?
   let laputa_root = fs.cwd()?
@@ -106,6 +128,22 @@ proc main(...argv: List[Str]) [fs, process, env, error] {
 
   let value = xsh_seed.xsh_seed_arch(args.arch)?
   let xsh_root = path.absolute(fp"{args.xsh_root}")?
+
+  if args.command == "check" {
+    let docker = if args.native { null } else { images.docker_program()? }
+    let missing = missing_seed_inputs(docker, laputa_root, xsh_root, value)?
+
+    for input in missing {
+      print f"missing {input}"
+    }
+
+    if ! missing.is_empty() {
+      return Err(xsh_seed.SeedError.Missing(f"{missing.len()} seed input(s) are missing; run `make fetch`"))
+    }
+
+    print "seed check: every input is stored"
+    return
+  }
 
   if args.native {
     if args.command == "fetch" {
