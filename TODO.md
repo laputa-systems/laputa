@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 213
+Next: 216
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -12,6 +12,16 @@ parallel managers or frameworks. [XSH's queue](https://github.com/laputa-systems
 owns shared substrate changes; peer IDs below identify coordination, not authority
 to modify another checkout. Owning topic documents record qualified behavior
 and its remaining limits.
+
+### LAP-213 · P1 · An update deletes files saved outside /etc, /home and /var
+
+- **Area:** Installed systems · updates
+- **Where:** `system/installed_state.xsh` (`installed_state_trees`), `system/installed_activation.xsh`, `packages/baselayout`
+- **Problem:** The root slot is writable, but an update keeps only the state trees. What a person saves in `/root`, `/opt`, `/srv`, `/usr/local` or `/mnt` is missing after one update and overwritten by the second. `laputa-generation activate` now names such files and stops, and `--save-files` [copies them to /var/laputa-saved](docs/INSTALLER.md#files-saved-outside-the-state-trees), but the new system still starts without them.
+- **Recommendation:** Keep `/root`, `/opt`, `/srv`, `/usr/local` and mount points across updates, with a one-time copy from the old slot. This changes the layout of installed machines, so it needs the owner's decision.
+- **Acceptance:** Files saved there, `/root/.ssh` among them, are in place after two updates and after a rollback, with their owners and modes.
+- **Fix with:** none
+- **Effort:** M
 
 ### LAP-94 · P2 · Seed host-tools still installs build-base instead of the owned clang
 
@@ -135,6 +145,26 @@ and its remaining limits.
 - **Problem:** A legacy (non-strict) `RTM_NEWADDR` whose last attribute overruns the message gets `EINVAL` on Asterinas. Linux parses these requests with `NL_VALIDATE_LIBERAL`, warns about the leftover bytes and applies the attributes before them. The fork chose the stricter answer in `12249b0fe` and marked the `rtnl_ack` case Asterinas-only. Upstream's 2026 netlink framework had moved Asterinas to the Linux behavior; the 2026-11-21 rebase restored the fork's divergence with `LegacyChange` so the witness keeps passing.
 - **Recommendation:** Once the Linux backend can run again, record Linux's reply for the three malformed-attribute requests in `rtnl_ack` on both backends. If Linux acknowledges them, drop `LegacyChange`, change the case to expect the Linux reply (deleting the address it creates), and run it on both backends. Acceptance: `qualify.sh all --backend both` passes `network/rtnl_ack` with the malformed-attribute case run on both backends and the same result on each.
 - **Fix with:** reference-parity
+- **Effort:** S
+
+### LAP-214 · P3 · An update that runs out of space leaves a system image behind
+
+- **Area:** Installed systems · updates
+- **Where:** `system/installed_activation.xsh` (`admit_bundle`)
+- **Problem:** `activate` unpacks the root image to `generations/incoming` and removes it only on success. With room for one image but not for two it fails with "No space left on device", keeps the unpacked one until a later update gets through, and has filled the state partition to the last byte meanwhile.
+- **Recommendation:** Remove `incoming` on every failure, and compare the free space with what both images need before writing anything.
+- **Acceptance:** An update without room says how much is missing and leaves the state partition as it was.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-215 · P3 · One damaged stored image keeps every update from being confirmed
+
+- **Area:** Installed systems · updates
+- **Where:** `system/activation.xsh` (`activation_confirm_health`), `system/installed_activation.xsh` (`activate_bundle`)
+- **Problem:** `confirm` also verifies the stored image of the generation it replaces. When that copy is damaged, `activate` succeeds and the candidate runs, but `confirm` refuses with "generation image digest differs", for this update and every later one. The machine keeps returning to its old system.
+- **Recommendation:** Have `activate` check the running generation's stored image first and say what is wrong, and let an update go through that then keeps no fallback image.
+- **Acceptance:** With a damaged stored image, a person learns of it before the restart and can still update.
+- **Fix with:** none
 - **Effort:** S
 
 ### LAP-93 · P3 · PM publication durability is proven only against process kill

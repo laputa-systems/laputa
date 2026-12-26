@@ -1,4 +1,4 @@
-##! Host proof that an installed disk starts a candidate generation once, confirms it, rolls it back, returns to the confirmed generation without a hand on the machine when a candidate is not confirmed, panics or hangs before userspace, or stops running its processes, refuses to activate on firmware that keeps no variables, survives a power cut at every step, and boots with a full state filesystem.
+##! Host proof that an installed disk starts a candidate generation once, confirms it, rolls it back, returns to the confirmed generation without a hand on the machine when a candidate is not confirmed, panics or hangs before userspace, or stops running its processes, refuses to activate on firmware that keeps no variables, leaves no saved file behind, survives a power cut at every step, and boots with a full state filesystem.
 use system.container_output
 use system.installed_activation
 use system.installed_boot
@@ -307,6 +307,14 @@ proc prove_other_state_format(request: InstalledGenerationRequest, base: Path, f
   remove_machine(disk)
 }
 
+# Files saved outside the state trees stop an update until they are copied.
+proc prove_saved_files(request: InstalledGenerationRequest, base: Path, first: RunningGeneration, second: RunningGeneration) {
+  let disk = fork_machine(request, base, "saved-files")?
+  require_running("the activation that copies saved files", run_action(request, "saved-files", disk, "activate-saving")?, first)
+  require_running("the generation after saved files", run_action(request, "saved-files-after", disk, "report-saved")?, second)
+  remove_machine(disk)
+}
+
 # A full state filesystem takes no record, so the candidate's boot cannot be counted and falls back. The first generation then boots on the full filesystem.
 proc prove_full_state(request: InstalledGenerationRequest, base: Path, first: RunningGeneration) {
   let disk = fork_machine(request, base, "full-state")?
@@ -405,6 +413,7 @@ export proc prove_installed_generation(request: InstalledGenerationRequest) [fs,
   prove_lost_variables(request, activated, pair[0], pair[1])
   prove_no_variables(request, base, pair[0])
   prove_other_state_format(request, base, pair[0])
+  prove_saved_files(request, base, pair[0], pair[1])
   prove_full_state(request, base, pair[0])
   prove_slot_cut(request, base, pair[0], pair[1])
   let cuts = [@prove_activation_cuts(request, base, pair[0], pair[1])?, @prove_confirmation_cuts(request, activated, pair[1])?]

@@ -1,8 +1,10 @@
 ##! The devices of an installed disk: its ESP, its root slots, and the loader stub of the running generation.
 use system.efi
+use system.saved_files
 
 const esp_mount = p"/run/laputa-esp"
 const slot_mount = p"/run/laputa-slot"
+const root_mount = p"/run/laputa-root"
 const variables_mount = p"/run/laputa-efivars"
 
 ## A slot device that does not hold a sound filesystem.
@@ -48,6 +50,33 @@ export proc open_slot(device: Path) [fs, process, error] -> Result[Path, Error] 
 ## Unmount what `open_slot` mounted.
 export proc close_slot() [process, error] -> Result[Unit, Error] {
   linux.umount(slot_mount)
+}
+
+## Mount the running root filesystem a second time, without anything that is mounted over its folders, and return where. The caller closes it with `close_root`.
+export proc open_root() [fs, process, error] -> Result[Path, Error] {
+  root_mount.mkdir()
+  linux.mount(b"/", root_mount, options: ["bind"])
+  root_mount
+}
+
+## Unmount what `open_root` mounted.
+export proc close_root() [process, error] -> Result[Unit, Error] {
+  linux.umount(root_mount)
+}
+
+## When the inode of FILE last changed. No program can set that time.
+export proc changed_ns(file: Path) [fs, error] -> Result[Int, Error] {
+  fs.stat(file)?.ctime_ns
+}
+
+## Every file and folder below FOLDER, a folder of the root filesystem mounted at ROOT, each folder before what it holds.
+export proc root_entries(root: Path, folder: Path) [fs, error] -> Result[List[saved_files.RootEntry], Error] {
+  collect {
+    for file in saved_files.tree(folder)? {
+      let stat = fs.stat(file)?
+      yield saved_files.RootEntry(path: file.strip_prefix(root)?, kind: stat.kind, changed_ns: stat.ctime_ns, inode: stat.ino)
+    }
+  }
 }
 
 ## Write DEVICE out and drop what the kernel caches of it, so the next read comes from the device.

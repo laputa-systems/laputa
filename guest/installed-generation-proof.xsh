@@ -3,6 +3,7 @@
 
 const bundle_device = p"/dev/vdb"
 const bundle_mount = p"/run/laputa-bundle"
+const saved_files = ["root/.ssh/authorized_keys", "usr/local/bin/tool"]
 # Longer than the 60 seconds after which the kernel's watchdog resets the machine.
 const watchdog_outlasted = 90s
 
@@ -64,6 +65,30 @@ proc fill_state() {
   fs.sync()
 }
 
+# Save files where an update does not keep them, and require activate to name them and stop.
+proc save_files_and_activate(options: List[Str]) {
+  for name in saved_files {
+    let file = fp"/{name}"
+    file.parent().mkdir()
+    file.write(f"{name}\n")
+  }
+  let refused = run.capture --text /usr/bin/laputa-generation "activate" $bundle_mount
+  guard ! refused.status.ok else { fail "activate left saved files behind" }
+  for named in ["/root/.ssh", "/usr/local/bin/tool"] {
+    guard f"\n  {named}\n" in refused.stderr else { fail f"activate did not name {named}: {refused.stderr}" }
+  }
+  laputa_generation(["activate", "--save-files", f"{bundle_mount}", @options])
+}
+
+# The next generation has no such files, and every copy is on the state filesystem.
+proc require_copies() {
+  for name in saved_files {
+    guard ! fp"/{name}".exists()? else { fail f"/{name} is in this generation" }
+    let copies = [entry.path / name for entry in fs.children(p"/var/laputa-saved")? if (entry.path / name).exists()?]
+    guard copies.len() == 1 and copies[0].read_text()? == f"{name}\n" else { fail f"/{name} has {copies.len()} copies" }
+  }
+}
+
 # Stop the program that keeps the watchdog from firing, as a system does that no longer runs its processes.
 proc stall() {
   let keepers = [entry.pid for entry in process.list()? if "generation-watchdog.xsh" in entry.argv]
@@ -82,17 +107,19 @@ proc prove() {
   p"/dev/console".write(f"LAPUTA_GENERATION_RUNNING {running}\n")
   let stop = word(cmdline, "LAPUTA_GENERATION_PROOF_STOP_AT")
   let options = if stop == null { [] } else { ["--stop-at", stop] }
-  if action in ["activate", "activate-and-fill", "activate-other-state"] {
+  if action in ["activate", "activate-and-fill", "activate-other-state", "activate-saving"] {
     bundle_mount.mkdir()
     linux.mount(bundle_device.bytes(), bundle_mount, fstype: "ext4", options: ["ro"])
     let bundle = if action == "activate-other-state" { other_state_bundle()? } else { bundle_mount }
-    laputa_generation(["activate", f"{bundle}", @options])
+    if action == "activate-saving" { save_files_and_activate(options) } else { laputa_generation(["activate", f"{bundle}", @options]) }
     linux.umount(bundle_mount)
     fill_state() when action == "activate-and-fill"
   } else if action == "stall" {
     stall()
   } else if action == "outlast" {
     time.sleep(watchdog_outlasted)
+  } else if action == "report-saved" {
+    require_copies()
   } else if action != "report" {
     laputa_generation([action, @options])
   }

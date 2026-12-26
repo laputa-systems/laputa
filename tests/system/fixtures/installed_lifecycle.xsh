@@ -10,6 +10,7 @@ use system.installed_loader
 const state = p"state/generations"
 const esp = p"esp"
 const slot_bytes = 1MiB
+const shipped_files = ["root/.keep", "opt/.keep", "usr/local/bin/.keep", "usr/share/tool/settings"]
 const other_format = "laputa-maintained-state-2"
 
 proc boot_directory() -> Path { fp"{esp}/EFI/BOOT" }
@@ -19,6 +20,7 @@ proc slot(name: Str) -> Result[installed_activation.Slot, Error] {
 }
 
 proc running(id: Str, in_slot: Str) -> Result[installed_activation.InstalledSystem, Error] {
+  p"running".write(f"slot-{in_slot}\n")
   installed_activation.InstalledSystem(
     generation: id,
     running: slot(in_slot)?,
@@ -62,11 +64,13 @@ proc make_bundle(name: Str) {
   image.write_disk(rootfs, fp"{bundle}/disk.img")
 
   let root = fp"roots/{name}"
-  for needed in ["var/lib/laputa/generation.json", "usr/lib/laputa-lifecycle/installed-state-boot.xsh", efi.efi_stub_path] {
+  for needed in [@shipped_files, "var/lib/laputa/generation.json", "usr/lib/laputa-lifecycle/installed-state-boot.xsh", efi.efi_stub_path] {
     fp"{root}/{needed}".parent().mkdir()
     fp"{root}/{needed}".write("")
   }
   write_receipt(name, receipt_text(name, activation.ACTIVATION_STATE_FORMAT)?)
+  let base = path.absolute(root)?
+  p"roots/shipped".write_lines([entry.path.strip_prefix(base)?.display() for entry in fs.walk(base, hidden: true)])
 }
 
 # The digest of every file an activation can write: the record, the images, the slots, the ESP, and the firmware variables.
@@ -202,6 +206,102 @@ proc activates() {
   let _ = installed_activation.confirm_running(running(receipt("a")?.id, "a")?)?
   require_boots("a")
   require_settled("a")
+}
+
+proc save_files(name: Str) {
+  for file in ["root/.ssh/authorized_keys", "root/notes", "opt/tool/bin/tool", "usr/share/tool/settings", "home/mine", "tmp/scratch", ".cache/xsh/entry", "root/.cache/entry"] {
+    let target = fp"roots/{name}/{file}"
+    target.parent().mkdir()
+    target.write(f"changed in {name}\n")
+  }
+  fp"roots/{name}/opt/link".symlink(to: p"tool/bin")
+  fp"roots/{name}/opt/dangling".symlink(to: p"nowhere")
+  fp"roots/{name}/root/.ssh".chmod(0o700)
+  fp"roots/{name}/mnt/backup".mkdir()
+}
+
+const saved_names = ["/root/.ssh", "/root/notes", "/opt/tool", "/opt/link", "/opt/dangling", "/usr/share/tool/settings", "/mnt"]
+
+pure copies(name: Str) -> Path { fp"state/var/laputa-saved/{name}" }
+
+proc require_names(outcome: Result[Str, Error], reason: Str) {
+  match outcome {
+    Ok(_) => fail f"accepted, though {reason}"
+    Err(problem) => {
+      assert reason in problem.message, problem.message
+      let listed = [line.trim() for line in problem.message.lines() if line.starts_with("  /")] |> sort
+      assert listed == (saved_names |> sort), problem.message
+    }
+  }
+}
+
+# Files that people saved in the running slot, or in the one an update overwrites, are named before anything changes.
+proc saved_files_stop_an_update() {
+  save_files("a")
+  let before = disk_contents()?
+  require_names(activate("b"), "only in the running system")
+  assert disk_contents()? == before
+  for name in ["root/.ssh", "root/notes", "opt/tool", "opt/link", "opt/dangling", "mnt"] { fp"roots/a/{name}".remove() }
+  fp"roots/a/usr/share/tool/settings".write("")
+  let _ = activate("b")?
+}
+
+proc saved_files_are_copied() {
+  save_files("a")
+  let first = receipt("a")?.id
+  let _ = installed_activation.activate_bundle(running(first, "a")?, p"bundle-b", save: true)?
+  let copy = copies(first.byte_slice(0, 12))
+  for name in ["root/.ssh/authorized_keys", "root/notes", "opt/tool/bin/tool", "usr/share/tool/settings"] {
+    assert (copy / name).read_text()? == "changed in a\n", name
+  }
+  assert (copy / "opt/link").readlink()? == p"tool/bin"
+  assert (copy / "opt/dangling").readlink()? == p"nowhere"
+  assert (copy / "mnt/backup").is_dir()?
+  assert (copy / "root/.ssh").metadata()?.mode % 512 == 0o700
+  for name in ["home", "tmp", ".cache", "root/.cache"] { assert ! (copy / name).exists()?, name }
+  assert copies("").metadata()?.mode % 512 == 0o700
+  assert [entry.name for entry in fs.children(copies(""))?] == [copy.name()], "copying again made a second copy"
+
+  assert activate("b")? == receipt("b")?.id, "copied files stop the update again"
+  p"roots/a/root/notes".write("changed again\n")
+  require_refused(activate("b"), "/root/notes")
+  let _ = installed_activation.activate_bundle(running(first, "a")?, p"bundle-b", save: true)?
+  assert (copies(f"{copy.name()}-2") / "root/notes").read_text()? == "changed again\n"
+  assert (copy / "root/notes").read_text()? == "changed in a\n"
+}
+
+# The first update that brings the check left files in the old slot. The next one names them before it writes there.
+proc saved_files_in_the_other_slot() {
+  confirm_b()
+  save_files("a")
+  let second = running(receipt("b")?.id, "b")?
+  let before = disk_contents()?
+  require_names(installed_activation.activate_bundle(second, p"bundle-c"), "has to be overwritten")
+  assert disk_contents()? == before
+  let _ = installed_activation.roll_back(second)?
+  assert installed_activation.slot_generation(state, slot("a")?)? == receipt("a")?.id, "a rollback wrote to a slot that was ready"
+  require_boots("a")
+  let _ = settle("a")?
+  require_boots("b")
+  let _ = settle("b")?
+  let _ = installed_activation.activate_bundle(running(receipt("b")?.id, "b")?, p"bundle-c", save: true)?
+  assert (copies(receipt("a")?.id.byte_slice(0, 12)) / "root/notes").read_text()? == "changed in a\n"
+}
+
+# A copy that fails is removed again, and the update has changed nothing.
+proc saved_files_without_room() {
+  save_files("a")
+  p"roots/a/root/film".write(bytes.zero(1MiB)?)
+  let before = disk_contents()?
+  let limit = process.rlimit("fsize")?
+  process.set_rlimit("fsize", soft: 256KiB)
+  let refused = installed_activation.activate_bundle(running(receipt("a")?.id, "a")?, p"bundle-b", save: true)
+  process.set_rlimit("fsize", soft: limit.soft)
+  require_refused(refused, "could not be copied")
+  assert [entry.name for entry in fs.children(copies(""))?] == [], "a part of a copy stayed"
+  copies("").remove()
+  p"state/var".remove()
+  assert disk_contents()? == before
 }
 
 proc private_lock() {
@@ -422,6 +522,10 @@ proc main(...argv: List[Str]) [fs, process, time, error] {
   install()
   match argv[0] {
     "activates" => activates()
+    "saved-files-stop" => saved_files_stop_an_update()
+    "saved-files-copied" => saved_files_are_copied()
+    "saved-files-other-slot" => saved_files_in_the_other_slot()
+    "saved-files-no-room" => saved_files_without_room()
     "private-lock" => private_lock()
     "damaged-bundle" => damaged_bundle()
     "other-state-format" => other_state_format()
