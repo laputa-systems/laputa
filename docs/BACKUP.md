@@ -113,9 +113,9 @@ may mean a missing file, the run:
 - exits nonzero and names up to five of the files, then counts the rest.
 
 A warning the runner does not know counts as a missing file, and so does a
-rustic that reports nothing at all. Two known warnings are harmless: a file or
-directory was deleted while rustic ran, or a file has become a directory since
-the last backup.
+rustic that reports nothing at all. Three known warnings are harmless: a file or
+directory was deleted while rustic ran, a file has become a directory since the
+last backup, or rustic found no time zone and writes its dates in UTC.
 
 The receipt stays the one of the last finished run, so a restore still binds to
 a complete snapshot. The scrub reads all data as usual, then records `ok: false`

@@ -21,6 +21,7 @@
 ##! three such backups the file is deleted: the next backup must drop the
 ##! incomplete snapshots and keep the complete ones, so that the file can still be
 ##! restored. Backups killed while they prune must cost no complete snapshot either.
+##! All of them run without a usable time zone, about which rustic only warns.
 
 const RESTIC_BIN_SHA256 = "01143daba61a1dc8afb0cb3d03ba83e6b118f55b6b146b27473a09efc3df13d6"
 
@@ -386,7 +387,8 @@ proc guest_drill() [fs, process, env, time, error] {
   }
   config.write(json.encode(settings)?)
   let backup = ["/xsh/xsh", "/laputa/system/backup.xsh", "--"]
-  let xsh_env: Map[Str] = {XSH_ROOT: "/xsh", XSH_MODULE_PATH: "/laputa"}
+  # rustic warns on every run when it finds no time zone, as on an image without tzdata.
+  let xsh_env: Map[Str] = {XSH_ROOT: "/xsh", XSH_MODULE_PATH: "/laputa", TZ: "Nowhere/Unknown"}
   let rustic_env: Map[Str] = {
     RUSTIC_REPOSITORY: repo.display(),
     RUSTIC_PASSWORD_FILE: password.display(),
