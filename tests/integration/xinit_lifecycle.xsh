@@ -102,6 +102,7 @@ proc stage_root(root: Path, seed: Path, stage: Path) {
   fp"{stage}/init".symlink(to: p"usr/bin/xinit")
 
   copy(fp"{baselayout}/usr/lib/init/rc.boot", stage, "/usr/lib/init/rc.boot", 0o755)
+  copy(fp"{baselayout}/usr/lib/init/fstab.xsh", stage, "/usr/lib/init/fstab.xsh", 0o644)
   copy(fp"{baselayout}/usr/lib/init/rc.shutdown", stage, "/usr/lib/init/rc.shutdown", 0o755)
 
   let shipped = [line.trim() for line in fp"{baselayout}/etc/inittab".read_lines()? if line.trim() == SCANNER_ENTRY]

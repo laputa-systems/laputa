@@ -139,6 +139,7 @@ a second for up to 10 seconds, so a line for a disk that is gone for good costs 
 long. With `nofail` a missing disk is no failure: the boot neither waits for it nor names it, but
 does name it when it is there and can't be mounted. The [backup](BACKUP.md#disks-that-are-not-mounted)
 fails while a disk with such a line is missing. Use `noauto` for one that is often absent.
+Without an `/etc/fstab` there is nothing to mount or to wait for.
 
 ## 5. Installed state
 

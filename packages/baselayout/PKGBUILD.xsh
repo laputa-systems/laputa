@@ -210,6 +210,10 @@ export const filetree = [
     kind: "file",
   },
   {
+    path: p"usr/lib/init/fstab.xsh",
+    kind: "file",
+  },
+  {
     path: p"usr/lib/init/rc.boot",
     kind: "file",
   },
