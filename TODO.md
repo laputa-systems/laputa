@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 199
+Next: 201
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -439,6 +439,16 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
+### LAP-200 · P3 · The xinfra tests run in neither make test nor CI
+
+- **Area:** Tests · xinfra
+- **Where:** `Makefile` (`test`), `.github/workflows/ci.yml`, `xinfra/tests/`; `command` in `xinfra/lib/infra/shell.xsh`
+- **Problem:** Nothing runs `xsht test` in `xinfra/`, so a failing test there goes unreported. One already fails where `sh` is dash: `a_command_killed_by_a_signal_is_abnormal_not_exit_zero`. The cause is not the test. A host's login shell gets `/bin/sh -c SCRIPT xinfra ...`. Bash and BusyBox replace themselves with that `/bin/sh`, but dash 0.5.12 forks and reports the death as exit 143. On such a host xinfra reads a script killed by a signal as an ordinary failure, not as an abnormal end.
+- **Recommendation:** Add the suite to `make test`. Render the command so that every login shell replaces itself, for example with `exec`, and check it over SSH and through `doas`. Decide where the 44 tests that need disposable hosts run.
+- **Acceptance:** `make test` runs the suite and fails with it. The signal test passes with dash, bash and BusyBox as `sh`.
+- **Fix with:** root-cause
+- **Effort:** S
+
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
 - **Area:** Build
@@ -455,16 +465,6 @@ and its remaining limits.
 - **Problem:** The root step holds descriptors of `/run/media` and the drive's device, but `linux.mount` and `linux.umount` take paths, so it names both again. That is safe while only root can write to `/run` and `/run/media`, which the step checks. A mount point under a directory that a user can write to would not be.
 - **Recommendation:** When something needs such a mount point, give XSH a mount that takes a directory descriptor, with `fsopen`, `fsmount` and `move_mount`, and use it here too. Nothing needs it today.
 - **Fix with:** none
-- **Effort:** S
-
-### LAP-194 · P4 · xinfra reports every mkdir failure as another deploy holding the lock
-
-- **Area:** xinfra · operability
-- **Where:** `acquire_lock` in `xinfra/lib/infra/scripts.xsh:366-377,844-870`
-- **Problem:** The lock is a directory, and any failure to create it is reported as contention. On a full disk, a read-only filesystem or a permission error the operator is told to wait for a deploy that does not exist.
-- **Recommendation:** Report contention only when the lock directory exists, and otherwise pass the error on.
-- **Acceptance:** A test with an unwritable lock parent reports the permission error and not contention.
-- **Fix with:** error-model
 - **Effort:** S
 
 ### LAP-195 · P4 · Storage::presign_put has no callers
