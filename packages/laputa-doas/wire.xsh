@@ -1,5 +1,8 @@
 ##! The messages of doas and its service: a kind, a length of 32 bits, and the content.
 
+## Where the service listens.
+export const SOCKET = p"/run/doas.sock"
+
 ## The client asks for a command. The body has its flags, the user, the terminal type and the arguments, each ended by a zero byte. The descriptors
 ## are its standard streams, its directory, and a terminal if the command gets one.
 export const REQUEST = 1

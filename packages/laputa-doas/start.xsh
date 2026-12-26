@@ -23,7 +23,11 @@ proc find(name: Str, directory: Path) -> Result[Path?, Error] {
   Ok(null)
 }
 
-# WORDS are the user who asks, the user to become, the terminal type, and the command with its arguments. This program still runs as root, so nothing
+proc join(cgroup: Str) {
+  fp"/sys/fs/cgroup{cgroup}/cgroup.procs".write(f"{process.current_pid()?}\n")
+}
+
+# WORDS are the user who asks, the user to become, the terminal type, the caller's control group, and the command with its arguments. This program still runs as root, so nothing
 # of the user's reaches it except as the command's own environment.
 proc main(...words: List[Str]) [fs, process, env, io, error] {
   for fd in PRIVATE { unix.close_fd(fd) }
@@ -31,10 +35,12 @@ proc main(...words: List[Str]) [fs, process, env, io, error] {
     unix.dup_fd(STREAMS + index, index)
     unix.close_fd(STREAMS + index)
   }
+  # A client can lend a device that opening would set off. Only a directory has this entry.
+  guard fp"/proc/self/fd/{DIRECTORY}/.".exists() ?? false else { fail "the client lent no directory" }
   # This one is closed as the command starts.
   let directory = fp"/proc/self/fd/{unix.open_fd(fp"/proc/self/fd/{DIRECTORY}")?}"
   unix.close_fd(DIRECTORY)
-  let argv = words[3..]
+  let argv = words[4..]
   let program = find(argv[0], directory)?
   if program == null {
     eprint f"doas: {argv[0]}: not found"
@@ -45,6 +51,8 @@ proc main(...words: List[Str]) [fs, process, env, io, error] {
   let environment: Map[Str] = {
     PATH: SEARCHED, HOME: account.home.display(), USER: account.name, LOGNAME: account.name, SHELL: account.shell, TERM: words[2], DOAS_USER: words[0],
   }
+  # A caller whose group is gone, or a kernel without them, leaves the command with the doas service.
+  if words[3] != "" { join(words[3]) ?? { |_| () } }
   if let Err(problem) = unix.exec_env(command, environment) { eprint f"doas: {argv[0]}: {problem.message}" }
   exit NOT_STARTED
 }

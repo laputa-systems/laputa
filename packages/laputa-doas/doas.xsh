@@ -3,7 +3,6 @@
 use policy
 use wire
 
-const SOCKET = p"/run/doas.sock"
 const LONGEST_ANSWER = 65536
 const CHUNK = 16384
 # A terminal that has room takes at least this much at once.
@@ -171,7 +170,7 @@ proc relay(connection: Int, terminal: Terminal?) -> Result[wire.Message?, Error]
 }
 
 proc request(options: Options) -> Result[wire.Message?, Error] {
-  let connection = match unix.connect_stream(SOCKET, PATIENCE) {
+  let connection = match unix.connect_stream(wire.SOCKET, PATIENCE) {
     Ok(fd) => fd
     Err(problem) => {
       fail (if problem.errno == EACCES { "only members of the group wheel may ask" } else { f"the doas service does not answer: {problem.message}" })
@@ -182,7 +181,8 @@ proc request(options: Options) -> Result[wire.Message?, Error] {
   let directory = unix.open_fd(p".")?
   let streams = if terminal == null { [0, 1, 2] } else { [terminal.replica, terminal.replica, if unix.isatty(2) { terminal.replica } else { 2 }] }
   let words = [if options.quiet { "n" } else { "" }, options.target, e"TERM" ?? "", @options.argv, ""]
-  wire.send(connection, wire.REQUEST, bytes.from_text(words.join("\0")), if terminal == null { [@streams, directory] } else { [@streams, directory, terminal.replica] })
+  # A service that refuses at once does not read this. Its answer says why.
+  let _ = wire.send(connection, wire.REQUEST, bytes.from_text(words.join("\0")), if terminal == null { [@streams, directory] } else { [@streams, directory, terminal.replica] })
   unix.close_fd(directory)
   if terminal != null { unix.close_fd(terminal.replica) }
   while true {

@@ -52,6 +52,8 @@ the service compares it with `/etc/shadow`. After a wrong one the service waits 
 
 If `doas` ends early, the command gets `TERM`. If the service is stopped, commands that run go on.
 
+A user other than root can have 32 commands of `doas` running at a time, and all users together 64. The service itself stays out of the caller's control group, which the caller may be able to freeze.
+
 The log of the service, `/var/log/doas/current`, has a line for each request with the user, the process and the program, but no arguments, because they can hold secrets.
 
 ## Checks

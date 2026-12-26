@@ -23,7 +23,7 @@ const SO_PEERPIDFD = 77
 const MOST_GROUPS_BYTES = 65536
 
 # What the kernel says of the process that connected.
-type Caller = {pid: Int, uid: Int, name: Str, groups: List[Int], confined: Bool}
+type Caller = {pid: Int, uid: Int, name: Str, groups: List[Int], cgroup: Str, confined: Bool}
 
 type Asked = {quiet: Bool, target: Str, term: Str, argv: List[Str], lent: List[Int]}
 
@@ -56,9 +56,10 @@ proc caller() -> Result[Caller, Error] {
   let held = bytes.unpack_le(linux.getsockopt_bytes(CONNECTION, names.SOL_SOCKET, SO_PEERPIDFD, 4)?, 4, 0)?
   defer unix.close_fd(held)
   let bound = confined(pid)?
+  let cgroup = group_of(pid)?
   # The number was that of the caller all the time if the caller still runs now.
   guard unix.poll_fds([{fd: held, events: ["readable"]}], 0ms)?.is_empty() else { fail "the caller has ended" }
-  Ok(Caller(pid:, uid:, name: user.by_uid(uid)?.name, groups: [bytes.unpack_le(peer, 4, 8)?, @own], confined: bound))
+  Ok(Caller(pid:, uid:, name: user.by_uid(uid)?.name, groups: [bytes.unpack_le(peer, 4, 8)?, @own], cgroup:, confined: bound))
 }
 
 proc read_request() -> Result[Asked, Error] {
@@ -94,19 +95,20 @@ proc ask(name: Str) -> Result[Str?, Error] {
   Ok("Authentication failed")
 }
 
-# The command belongs with the program that asked for it: it lives as long as that one's service and counts against its limits.
-proc join_caller(pid: Int) {
+# The control group of the caller, where the command goes: it lives as long as the caller's service and counts against its limits. This process stays out
+# of it, because the caller may be able to freeze it.
+proc group_of(pid: Int) -> Result[Str, Error] {
   for line in fp"/proc/{pid}/cgroup".read_text()?.lines() {
-    continue unless line.starts_with("0::/")
-    fp"/sys/fs/cgroup{line.byte_slice(3)}/cgroup.procs".write(f"{process.current_pid()?}\n")
+    return Ok(line.byte_slice(3)) when line.starts_with("0::/")
   }
+  Ok("")
 }
 
 # Run the command until it ends. If the client leaves or asks for it, end the command.
 proc carry(who: Caller, asked: Asked, target: Str) -> Result[Unit, Error] {
   for index in range(4) { unix.dup_fd(asked.lent[index], STREAMS + index) }
   let term = if rx"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$".matches(asked.term) { asked.term } else { "dumb" }
-  let start = process.command_argv(p"/usr/bin/xsh", ["xsh", START, "--", who.name, target, term, @asked.argv], cwd: p"/", env: {PATH: "/usr/bin:/bin"}, env_clear: true)
+  let start = process.command_argv(p"/usr/bin/xsh", ["xsh", START, "--", who.name, target, term, who.cgroup, @asked.argv], cwd: p"/", env: {PATH: "/usr/bin:/bin"}, env_clear: true)
   let command = if asked.lent.len() == 5 {
     let terminal = unix.ttyname(asked.lent[4])?
     guard terminal.starts_with("/dev/pts/") else { fail f"{terminal} is not a terminal of a program" }
@@ -173,7 +175,6 @@ proc serve() -> Result[Unit, Error] {
     }
   }
   log(f"permitted: {what}")
-  if let Err(problem) = join_caller(who.pid) { log(f"the command stays with this service: {problem.message}") }
   wire.send(CONNECTION, wire.STARTED)
   carry(who, asked, target.name)
 }
