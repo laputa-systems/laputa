@@ -80,11 +80,12 @@ proc exercise(root: Path, wrong: Bool) {
   let argv = json.encode(["xsh", fixture.display(), "--", "leader", root.display()])?
   fp"{root}/services/replay.xsh".write(f"""##! An owned leader and descendant for disposable VM replay.
 
-## The scanner owns the complete service process group.
+## The scanner owns the complete service process group and no more: a cgroup would end the descendant in either case.
 export let service = {{
   name: "replay",
   command: process.command_argv("/usr/bin/xsh", {argv}),
   stop_timeout_ms: 200,
+  stop_scope: "group",
   restart: {{mode: "always", delay_ms: 200, max_delay_ms: 200, stable_after_ms: 100000}},
   logging: "append",
 }}
