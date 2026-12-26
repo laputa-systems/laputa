@@ -33,10 +33,10 @@ laputa-diagnostics
 laputa-efi-stub
 laputa-fs
 laputa-net
+laputa-pager
 laputa-pm
 laputa-syslog
 laputa-timers
-less
 libcap
 libdrm
 libevent
