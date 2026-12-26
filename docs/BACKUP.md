@@ -42,7 +42,8 @@ The runner:
 1. validates the configuration and lists the repository snapshots. A missing
    target, key, or repository fails before any service is stopped.
 2. runs the configured quiesce hook.
-3. runs `rustic backup --exclude-if-present .no-backup /etc /home /var`.
+3. runs `rustic backup --exclude-if-present .no-backup /etc /home /var` and stops
+   here with a failure if rustic [could not read everything](#files-that-cannot-be-read).
 4. runs `rustic check` over the repository and records the checked wall time.
 5. runs `rustic forget --keep-last 3 --prune`.
 6. writes a receipt and runs the release hook.
@@ -85,6 +86,38 @@ chosen because it would claim days for which no snapshot exists. Retention is
 enforced with `rustic forget --keep-last 3 --prune`, and the runner verifies
 that the new snapshot survived and that the repository retains no more than the
 policy count before it writes a receipt.
+
+## Files that cannot be read
+
+rustic saves a snapshot without a file or directory that it could not read,
+only warns about it and exits with 0. The runner reads those warnings. When one
+may mean a missing file, the run:
+
+- keeps the new snapshot, which protects everything that could be read;
+- deletes no older snapshot, writes no receipt, and still runs the release hook;
+- exits nonzero and names up to five of the files, then counts the rest.
+
+A warning the runner does not know counts as a missing file, and so does a
+rustic that reports nothing at all. Two known warnings are harmless: a file or
+directory was deleted while rustic ran, or a file has become a directory since
+the last backup.
+
+The receipt stays the one of the last finished run, so a restore still binds to
+a complete snapshot. The scrub reads all data as usual, then records `ok: false`
+because no finished run recorded the newer snapshots.
+
+**Snapshots pile up until somebody acts.** Every attempt, retries included, adds
+one, and none is deleted while a file stays unreadable. To end that:
+
+1. If you need the file, first restore it from an older snapshot:
+   `rustic restore SNAPSHOT:/its/directory /somewhere/else`.
+2. Then make the file readable, replace it, or delete it. To leave out its whole
+   directory for good, put a `.no-backup` file there.
+3. Run the backup again: `xsh /usr/lib/laputa/timers.xsh run-now backup`.
+
+The first run that reads everything prunes back to the newest 3 snapshots, of
+which some may be incomplete ones from the days before. An older complete
+snapshot is deleted then, so step 1 comes first.
 
 ## Quiescence
 
@@ -190,7 +223,9 @@ final receipt, leaves the unfinished receipt. An earlier success therefore stops
 binding once a scrub starts. If the first receipt cannot be written, the scrub
 reports that and stops before it uses the repository; the earlier receipt then
 remains. When the receipt directory is missing, for example because the
-repository is not mounted, the scrub creates nothing there and fails. A scrub covers only the snapshots it lists: once a backup
+repository is not mounted, the scrub creates nothing there and fails. A snapshot
+that the backup receipt does not list also ends as `ok: false`, after the data
+was read, because no finished backup vouches for it. A scrub covers only the snapshots it lists: once a backup
 or retention prune changes that set, `backup_scrub_bind` reports the data as
 unchecked until the next scrub. The scrub always reads all data; there is no
 subset mode, so no partial run can claim completeness. It never prunes or
@@ -236,11 +271,14 @@ cancelled failing backup stops advancing its failure counter.
   Before that, a failed listing, a missing password file, a kill during the read,
   a changed snapshot set and a failed final receipt write each withdraw an
   earlier success, an unwritable first receipt stops the scrub before it uses the
-  repository, a backup over its retention policy still runs its release hook, and
+  repository, a backup over its retention policy still runs its release hook, a
+  backup of a file that the real rustic cannot read names it and deletes no
+  snapshot, and the next backup that reads it prunes, and
   a scrub that comes due during a backup waits, then succeeds once that backup is
   cancelled and its rustic is gone.
 - `tests/system/backup.xsh` checks the shipped job and configuration, retention
-  decisions, receipt decoding and binding, snapshot JSON shapes, path overlap,
+  decisions, receipt decoding and binding, snapshot JSON shapes, which rustic
+  warnings fail a backup, path overlap,
   configuration rejection with the injected values, and that a held repository
   keeps out every action.
 - `tests/integration/backup_schedule.xsh` runs on a rebuilt `qemu-maintained`

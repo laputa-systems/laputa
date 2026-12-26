@@ -7,6 +7,7 @@ const MINUTE = 60000
 const ID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const ID_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 const ID_C = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+const UNREAD_FILE = "[WARN] ignoring error: Error: Error while backing up `/home/ada`\nFailed to read from reader in iterator (kind: related to input/output operations): caused by: Input/output error (os error 5)"
 
 pure raw_config(fields: Record) -> Result[Any, Error] {
   let base = {
@@ -390,4 +391,115 @@ test test_a_held_repository_keeps_every_action_out [fs, process, time, io, env, 
 
   fs.unlock(held)
   assert ! (backup.backup_action(config, .Scrub, 1ms) is Err(backup.BackupLockError.Busy {..}))
+}
+
+test test_rustic_warnings_count_as_missing_files_unless_known_to_be_harmless [error] {
+  let denied = "[WARN] ignoring error: Error: Failed to open ReadSourceOpen at `/etc/a`\nFailed to open file at `/etc/a`. Please make sure the file exists and is accessible. (kind: related to input/output operations): caused by: "
+  let harmless = [
+    "[WARN] ignoring error /var/log/a: IO error for operation on /var/log/a: No such file or directory (os error 2)",
+    "[WARN] ignoring error obtaining xargs: No such file or directory (os error 2)",
+    "[WARN] ignoring error: Error: Failed to get next entry from walk iterator. (kind: related to internal operations): caused by: /var/a: IO error for operation on /var/a: No such file or directory (os error 2)",
+    "[WARN] ignoring error: Error: Failed to map Directory entry to ReadSourceEntry. (kind: related to internal operations): caused by: Error acquiring metadata for `a`: `Io` : (source: /var/a: IO error for operation on /var/a: No such file or directory (os error 2))",
+    denied + "No such file or directory (os error 2)",
+    "[WARN] ignoring parent node a: is no tree!",
+  ]
+  let problems = [
+    UNREAD_FILE,
+    denied + "Permission denied (os error 13)",
+    "[WARN] ignoring error /home/closed: IO error for operation on /home/closed: Permission denied (os error 13)",
+    "[WARN] ignoring error: Error: Error while backing up `/etc`\nwriting failed: No such file or directory (os error 2)",
+    "[WARN] ignoring error when loading parent tree a: No such file or directory (os error 2)",
+    "[WARN] ignoring error /home/No such file or directory (os error 2)/a: IO error for operation on it: Input/output error (os error 5)",
+    "[WARN] 1 file was skipped",
+    "[ERROR] a file was skipped",
+    "WARN skipped a file",
+  ]
+  let started = "[INFO] starting to backup [\"/etc\"] ...\n"
+  let finished = "\n[INFO] backup of /etc done.\n"
+  for entry in harmless {
+    assert backup.backup_log_problems(started + entry + finished).is_empty(), entry
+  }
+  for entry in problems {
+    assert backup.backup_log_problems(started + entry + finished) == [entry], entry
+  }
+  let mixed = [@harmless, UNREAD_FILE, @harmless].join("\n")
+  assert backup.backup_log_problems(started + mixed + finished) == [UNREAD_FILE]
+  for silent in ["", "backup of /etc done\n"] {
+    assert ! backup.backup_log_problems(silent).is_empty()
+  }
+}
+
+test test_snapshots_that_no_finished_backup_recorded_are_unfinished [error] {
+  let receipt = backup.backup_receipt_new(BASE, ID_B, ["/etc"], 3, [ID_A, ID_B], BASE)
+  assert backup.backup_unfinished_snapshots(receipt, [ID_A, ID_B]).is_empty()
+  assert backup.backup_unfinished_snapshots(receipt, [ID_A, ID_B, ID_C]) == [ID_C]
+  assert backup.backup_unfinished_snapshots(null, [ID_A]) == [ID_A]
+  assert backup.backup_unfinished_snapshots(null, []).is_empty()
+}
+
+test test_an_incomplete_backup_deletes_no_snapshot_and_no_check_says_ok [fs, process, time, io, env, error] { |ctx|
+  guard unix.id()?.euid == 0 else {
+    test.skip("only root can create the runner's scratch directory")
+    return
+  }
+  let fixture = scrub_fixture(test.temp_dir(ctx, name: "backup-incomplete")?)?
+  let config = fixture.config.display()
+  let state = fixture.rustic.parent()
+  let home = fp"{state}/home"
+  home.mkdir()
+  for name in ["photo1", "photo2"] { fp"{home}/{name}".write(name) }
+  let snapshots = fp"{state}/snapshots"
+  let pruned = fp"{state}/pruned"
+  let warning = fp"{state}/warning"
+  let next = fp"{state}/next"
+  snapshots.write(json.encode({id: ID_A})?)
+  next.write(ID_B)
+  warning.write(UNREAD_FILE.replace("/home/ada", with: home.display()) + "\n")
+  fixture.rustic.write(f"""#!/bin/sh
+case " $* " in
+*' snapshots '*) echo "[$(cat {snapshots})]" ;;
+*' backup '*)
+  id=$(cat {next})
+  printf ',{{"id":"%s"}}' "$id" >> {snapshots}
+  echo '[INFO] starting to backup ["/etc"] ...' >&2
+  cat {warning} >&2
+  printf '{{"id":"%s"}}' "$id" ;;
+*' ls '*) echo '["photo1"]' ;;
+*' forget '*) : > {pruned} ;;
+esac
+""", mode: 0o700)
+  let receipt = fp"{fixture.receipt.parent()}/{backup.BACKUP_RECEIPT_NAME}"
+
+  match backup.backup_main("run", "--config", config) {
+    Ok(_) => fail "a backup without one of its files succeeded"
+    Err(problem) => {
+      assert f"\n{home}/photo2: Input/output error (os error 5)" in problem.message
+      assert ! ("photo1" in problem.message)
+    }
+  }
+  assert ! pruned.exists()?
+  assert ! receipt.exists()?
+  assert f"{ID_A} {ID_B}" in scrub_failure(fixture.config)?
+
+  warning.write("")
+  next.write(ID_C)
+  backup.backup_main("run", "--config", config)
+  assert pruned.exists()?
+  let finished = backup.backup_receipt_from_json(json.read(receipt)?)?
+  assert finished.snapshot_id == ID_C
+  backup.backup_main("scrub", "--config", config)
+
+  let later = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  pruned.remove()
+  next.write(later)
+  warning.write_lines([f"[WARN] {number} files were skipped" for number in range(1, 8)])
+  match backup.backup_main("run", "--config", config) {
+    Ok(_) => fail "a backup with a warning nobody knows succeeded"
+    Err(problem) => {
+      assert "\n[WARN] 5 files were skipped\nand up to 2 more" in problem.message
+    }
+  }
+  assert ! pruned.exists()?
+  assert backup.backup_receipt_from_json(json.read(receipt)?)? == finished
+  assert later in scrub_failure(fixture.config)?
 }
