@@ -180,7 +180,9 @@ outside the services is not touched. Its kernel needs cgroup v2; Laputa's own ha
 `confined` starts a service that can reach only its declared paths and one whose path does not exist. It checks
 that the first is refused everything else and that the second fails alone. Its kernel needs Landlock.
 
-Require `XINIT_GUEST_OK` from each.
+`logs` checks that numbered lines on both streams stay complete across rotations and a killed logger, that a service
+which fails at once keeps its message, that a full log volume never blocks a service and its losses are counted, that a
+removed log comes back, and that scanner shutdown stores the last output. Require `XINIT_GUEST_OK` from each proof.
 
 ## Qualify nonroot control wakeups
 

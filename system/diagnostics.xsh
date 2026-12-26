@@ -7,8 +7,8 @@
 ##!
 ##! The store is not a lossless log. The syslog receiver drops datagrams from a
 ##! full socket queue, by rate, by size, and at a blocked sink; the kernel ring
-##! loses records a slow reader misses; xinit rotates its capture by
-##! copy-truncate, so a write between copy and truncate can disappear. Here the
+##! loses records a slow reader misses; xinit's logger drops the records that a
+##! full disk refuses. Here the
 ##! newest bounded prefix is kept and a failed write leaves the previous file
 ##! intact. No fleet observability layer is implied.
 

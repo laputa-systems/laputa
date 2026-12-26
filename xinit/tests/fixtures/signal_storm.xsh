@@ -240,8 +240,11 @@ proc find_process(pid: Int) -> Result[ProcStat?] {
 
 ## True once a direct child has exited, without consuming its exit status.
 proc has_exited(pid: Int) -> Result[Bool] {
-  let found = find_process(pid)?
-  found == null or found.state == "Z"
+  for entry in process.list()? {
+    return entry.status == "Z" when entry.pid == pid
+  }
+
+  true
 }
 
 proc same_process(identity: ProcStat) -> Result[Bool] {

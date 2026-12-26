@@ -4,7 +4,7 @@
 ##! not gate boot: a failed collection is visible in its own capture and in the
 ##! console markers, but rescue and login never wait for it.
 
-## The exact collector invocation. Logging is xinit's copy-truncate capture.
+## The exact collector invocation. It is a oneshot, so its output is not captured.
 export pure diagnostics_argv() -> List[Str] {
   ["xsh", "/usr/lib/laputa/diagnostics.xsh", "--phase", "boot"]
 }

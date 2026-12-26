@@ -1,4 +1,4 @@
-##! Log-pressure drill: xinit copy-truncate rotation on a full log volume, inside an
+##! Log-pressure drill: an xinit service and its logger on a full log volume, inside an
 ##! unprivileged user and mount namespace.
 
 type ServiceStatus = {state: Str, pid: Int}
@@ -12,19 +12,19 @@ type ControlEnv = {
   XINIT_TEST_ALLOW_NON_PID1: Str,
 }
 
-pure service_source(sleep_bin: Str) -> Str {
-  """##! Log-pressure fixture service: idles while xinit owns its log.
+pure service_source() -> Str {
+  """##! Log-pressure fixture service: writes a line every 100 ms.
 ## The service declaration.
 export let service = {
-  name: "sleeper",
+  name: "ticker",
   kind: "longrun",
-  command: process.command_argv(SLEEP, ["sleep", "300"]),
+  command: process.command_argv("sh", ["sh", "-c", "while :; do echo tick; sleep 0.1; done"]),
   targets: [
     "boot",
   ],
   log: {mode: "append", max_size: 4096, keep: 2},
 }
-""".replace("SLEEP", with: f"\"{sleep_bin}\"")
+"""
 }
 
 proc wait_for(target: Path) [fs, time, error] {
@@ -78,10 +78,10 @@ proc exercise(
   overlay: ControlEnv,
   root: Path,
 ) [fs, process, env, time, error] {
-  let binary = fp"{root}/.out/host/x86_64/xsh"
+  let binary = p"/proc/self/exe".readlink()?
   let xinit = fp"{root}/xinit/xinit.xsh"
-  let current = fp"{log_dir}/sleeper/current"
-  let rotated = fp"{log_dir}/sleeper/current.1"
+  let current = fp"{log_dir}/ticker/current"
+  let rotated = fp"{log_dir}/ticker/current.1"
   let filler = fp"{log_dir}/filler"
   let seeded = bytes.from_text(["x" for _ in range(102400)].join())
 
@@ -92,33 +92,23 @@ proc exercise(
     }?
   }?
   fail listed.stderr unless listed.status.ok
-  fail f"list omitted the sleeper service: {listed.stdout}" unless "sleeper longrun" in listed.stdout
-  fail "sleeper is not running on the full disk" unless service_status(run_dir, "sleeper")?.state == "running"
-  fail "the seeded log changed on the full disk" unless current.read_bytes()? == seeded
-  fail "a full disk produced a rotated log" when rotated.exists()
-  print "PASS full disk: service starts degraded and the log stays put"
-  # A child exit is the scanner's real wakeup path: the next pass reconciles,
-  # re-enforces the cap, and respawns, all without touching the full volume.
-  let old_pid = service_status(run_dir, "sleeper")?.pid
+  fail f"list omitted the ticker service: {listed.stdout}" unless "ticker longrun" in listed.stdout
+  fail "ticker is not running on the full disk" unless service_status(run_dir, "ticker")?.state == "running"
+  wait_for(rotated)
+  fail "the old log changed when it moved aside on the full disk" unless rotated.read_bytes()? == seeded
+  print "PASS full disk: the service starts and its old log moves aside whole"
+  let old_pid = service_status(run_dir, "ticker")?.pid
   process.kill(old_pid, signal: "TERM")
-  wait_respawned(run_dir, "sleeper", old_pid)
+  wait_respawned(run_dir, "ticker", old_pid)
   time.sleep(1s)
-  fail "the supervisor died on a failed rotation" unless process.wait_timeout([scanner], 0ms)? == null
-  fail "sleeper is not running after rotation pressure" unless service_status(run_dir, "sleeper")?.state == "running"
-  fail "the log changed under rotation pressure" unless current.read_bytes()? == seeded
-  fail "rotation pressure produced a rotated log" when rotated.exists()
-  print "PASS full disk: the supervisor survives rotation pressure"
+  fail "the supervisor died on a full disk" unless process.wait_timeout([scanner], 0ms)? == null
+  fail "ticker is not running after a restart on the full disk" unless service_status(run_dir, "ticker")?.state == "running"
+  print "PASS full disk: the service runs on and restarts"
   filler.remove()
-  let freed_pid = service_status(run_dir, "sleeper")?.pid
-  process.kill(freed_pid, signal: "TERM")
-  wait_respawned(run_dir, "sleeper", freed_pid)
-  let deadline = time.monotonic()? + 15000000000
-  while ! rotated.exists() {
-    fail "rotation did not resume after space was freed" unless time.monotonic()? < deadline
-    time.sleep(200ms)
-  }
-
-  print "PASS freed disk: rotation resumes and keeps the bound"
+  wait until current.exists()? and " xinit F dropped " in current.read_text()? within 15s every 100ms
+  let dropped = [line for line in current.read_lines()? if " xinit F dropped " in line][0]
+  wait until current.read_text()?.split(dropped)[1].lines().len() > 3 within 15s every 100ms
+  print f"PASS freed disk: records resume after a note of the loss: {dropped.split(" xinit F ")[1]}"
 }
 
 proc stop_scanner(scanner: ProcessHandle) [process, time, error] {
@@ -130,7 +120,7 @@ proc stop_scanner(scanner: ProcessHandle) [process, time, error] {
 proc supervise(base: Path, log_dir: Path, root: Path, scratch: Path) [fs, net, process, env, time, error] {
   let service_dir = fp"{base}/services"
   let run_dir = fp"{base}/run"
-  let current = fp"{log_dir}/sleeper/current"
+  let current = fp"{log_dir}/ticker/current"
   current.parent().mkdir()
   current.write(bytes.from_text(["x" for _ in range(102400)].join()))
   fill_volume(fp"{log_dir}/filler")
@@ -142,7 +132,7 @@ proc supervise(base: Path, log_dir: Path, root: Path, scratch: Path) [fs, net, p
     XINIT_LOG_ROOT: log_dir.display(),
     XINIT_TEST_ALLOW_NON_PID1: "1",
   )
-  let binary = fp"{root}/.out/host/x86_64/xsh"
+  let binary = p"/proc/self/exe".readlink()?
   let xinit = fp"{root}/xinit/xinit.xsh"
   let scanner = spawn process.command_argv(
     binary,
@@ -156,6 +146,9 @@ proc supervise(base: Path, log_dir: Path, root: Path, scratch: Path) [fs, net, p
     exercise(scanner, run_dir, log_dir, overlay, root)?
   }
   stop_scanner(scanner)
+  if verdict is Err(_) {
+    eprint --flush (fp"{base}/scanner.err".read_text()?)
+  }
   verdict?
 }
 
@@ -169,8 +162,7 @@ proc log_pressure(root: Path, scratch: Path) [fs, net, process, env, time, error
   defer base.remove()
   fp"{base}/services".mkdir()
   fp"{base}/run".mkdir()
-  let sleep_bin = process.which("sleep") ?? p"/bin/sleep"
-  fp"{base}/services/sleeper.xsh".write(service_source(sleep_bin.display()))
+  fp"{base}/services/ticker.xsh".write(service_source())
   let log_dir = fp"{scratch}/log-pressure-logs-{unique}"
   log_dir.mkdir()
   defer log_dir.remove()
@@ -206,7 +198,7 @@ proc drill(argv: List[Str]) [fs, net, process, env, time, error] {
     propagation: "private",
   )?
   fail "log pressure failed inside its namespace" unless status.ok
-  print "PASS log pressure: copy-truncate degrades on a full disk and recovers"
+  print "PASS log pressure: a full log volume costs records, never the service"
 }
 
 proc main(...argv: List[Str]) [fs, net, process, env, time, error] {
