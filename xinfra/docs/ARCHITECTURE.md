@@ -29,7 +29,7 @@ dialect does not provide is a typed refusal, never the other dialect's script.
 For `posix`, `shell.command` renders
 
 ```
-/bin/sh -c '<script>' xinfra 'arg1' 'arg2'      (prefixed with doas -n when escalating)
+exec /bin/sh -c '<script>' xinfra 'arg1' 'arg2'      (exec doas -n /bin/sh ... when escalating)
 ```
 
 `shell.quote` is the only place a value becomes shell source: it single-quotes a

@@ -11,7 +11,8 @@ make test-pm
 make test-system   # tests/system, then tests/integration
 make test-xinit
 make test-linux    # the kernel recipe's Kbuild tests and linux-headers' headers_install tests
-make test          # all four
+make test-xinfra   # xinfra's own suite; tests that need disposable hosts skip
+make test          # every suite above
 make test-ci       # make test from a bare Linux host, against the locked XSH
 make test-components-integration # distribution suites and the canonical guest profile
 ```

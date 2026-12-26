@@ -27,7 +27,7 @@ The root `Makefile` is the entry point; `ARCH` defaults to the host.
 - Packages: `make plan`, `make build [PKGS=… | STOP=pre-cmake]`.
 - Mirror and roots: `make mirror`, `make publish`, `make root PKGS="…"`.
 - Check: `make check`; focused tests: `$XSHT test tests/pm/pm_plan.xsh`.
-- Suites: `make test-pm`, `make test-system`, `make test-xinit`, `make test-linux`.
+- Suites: `make test-pm`, `make test-system`, `make test-xinit`, `make test-linux`, `make test-xinfra`.
 - Mirror checks: `make mirror-build`, `make mirror-test`.
 
 Host-tool setup, the full target reference, and cleanup are in

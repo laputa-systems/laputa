@@ -228,16 +228,15 @@ proc execute_publish_proof_cache(store_root: Path, node: types.PlanNode, payload
   let lock = fs.lock(fp"{cached.parent}/{node.proof_key}.lock")?
   defer fs.unlock(lock)
 
-  if cached.exists() {
-    pm_proof.verify_artifact_receipt(cached, node, payload_sha256)
+  if cached.exists() and pm_proof.verify_artifact_receipt(cached, node, payload_sha256) is Ok(_) {
     return
   }
 
-  let temporary = fp"{cached}.tmp"
-  temporary.remove()
-  defer temporary.remove()
-  proof.copy(to: temporary, overwrite: true)
-  temporary.rename(to: cached)
+  atomically replace cached as temporary {
+    proof.copy(to: temporary, overwrite: true)
+    fs.fsync(temporary)
+  }
+  fs.fsync(cached.parent)
 }
 
 proc execute_run_proof(
@@ -308,8 +307,7 @@ proc execute_existing_local(context: ExecuteContext, node: types.PlanNode) -> Re
 
   let cached = store.reproof_receipt_path(context.store_root, node.artifact_key, node.proof_key)
 
-  if cached.exists() {
-    pm_proof.verify_artifact_receipt(cached, node, receipt.payload_sha256)
+  if cached.exists() and pm_proof.verify_artifact_receipt(cached, node, receipt.payload_sha256) is Ok(_) {
     return receipt
   }
 
@@ -336,7 +334,7 @@ proc execute_remote_node(context: ExecuteContext, node: types.PlanNode) -> Resul
 }
 
 proc execute_node(context: ExecuteContext, node: types.PlanNode) -> Result[types.ArtifactReceipt] {
-  if store.artifact_path(context.store_root, node.artifact_key).exists() {
+  if store.artifact_available(context.store_root, node.artifact_key) {
     return execute_existing_local(context, node)
   }
 
@@ -416,7 +414,7 @@ proc execute_scheduled(
         continue
       }
 
-      let stored = store.artifact_path(context.store_root, node.artifact_key).exists()?
+      let stored = store.artifact_available(context.store_root, node.artifact_key)?
 
       if stored or ! types.plan_action_is_build(node.action) {
         let receipt = execute_node({...context, published: done}, node)?
@@ -542,7 +540,7 @@ export proc build_plan_node(
 
 proc execute_plan_builds(plan_value: types.BuildPlan, store_root: Path) -> Result[Bool] {
   for node in plan_value.nodes {
-    if types.plan_action_is_build(node.action) and ! store.artifact_path(store_root, node.artifact_key).exists() {
+    if types.plan_action_is_build(node.action) and ! store.artifact_available(store_root, node.artifact_key) {
       return true
     }
   }

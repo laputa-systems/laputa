@@ -353,6 +353,17 @@ test test_store_imports_verified_remote_artifact [fs, net, error] { |ctx|
   assert receipt.origin == .Remote
   assert receipt.payload_sha256 == digest(payload)
   assert store.verify_artifact(root, key)? == receipt
+  fp"{receipt.artifact_dir}/proof.json".remove()
+  assert ! store.artifact_available(root, key)?
+  let recovered = store.import_remote(
+    types.Aarch64LinuxMusl,
+    root,
+    remote_node(key, payload, metadata),
+    f"file://{remote_root}",
+    test.temp_dir(ctx, name: "store-remote-recovery-cache")?,
+  )?
+  assert recovered == receipt
+  assert store.verify_artifact(root, key)? == receipt
 }
 
 test test_store_rejects_remote_hash_and_metadata_mismatches [fs, net, error] { |ctx|
@@ -448,4 +459,61 @@ test test_store_gc_keeps_named_artifacts_and_removes_the_rest [fs, error] { |ctx
   assert ! dropped_reproof.parent.exists()?
   assert fs.children(fp"{root}/v2/tmp")?.collect().is_empty()
   test.eq(store.verify_all(root)?.len(), 1)
+}
+
+# Model the durable state after GC's rename but before recursive cleanup completes.
+# This is a filesystem-state regression, not a power-loss or concurrent-GC test.
+test test_store_reuses_key_after_interrupted_retirement [fs, error] { |ctx|
+  let root = store_root(ctx, "store-gc-retired")?
+  let key = digest("gc-retired-key")
+  let staged = staged_artifact(ctx, "store-gc-retired-stage")?.staged
+  let receipt = store.commit(types.Aarch64LinuxMusl, root, test_node(key), staged)?
+  let retired = fp"{root}/v2/tmp/retired"
+  receipt.artifact_dir.rename(to: retired)
+  fp"{retired}/metadata.json".remove()
+  assert ! store.artifact_available(root, key)?
+  assert store.commit(types.Aarch64LinuxMusl, root, test_node(key), staged)? == receipt
+  assert store.verify_artifact(root, key)? == receipt
+  let gc = store.gc(root, [key])?
+  assert gc.kept == 1 and gc.artifacts == 0
+  assert ! retired.exists()?
+  assert store.verify_artifact(root, key)? == receipt
+}
+
+# A missing fixed file is recoverable, but a link is not a regular artifact
+# object. Even a symlink to a valid target must not trigger retirement.
+test test_store_refuses_nonregular_artifacts_before_recovery [fs, error] { |ctx|
+  let root = store_root(ctx, "store-nonregular")?
+  let key = digest("nonregular")
+  let staged = staged_artifact(ctx, "store-nonregular-stage")?.staged
+  let receipt = store.commit(types.Aarch64LinuxMusl, root, test_node(key), staged)?
+  let external = test.temp_dir(ctx, name: "store-nonregular-external")?
+  let outside_file = fp"{external}/sentinel"
+  outside_file.write("untouched")
+  let dir = receipt.artifact_dir
+  fp"{dir}/proof.json".remove()
+  fp"{dir}/metadata.json".remove()
+  fp"{dir}/metadata.json".symlink(to: outside_file)
+  assert fp"{dir}/metadata.json".is_symlink()?
+  assert ! fp"{dir}/metadata.json".is_file()?
+  expect_store_error(ctx, store.commit(types.Aarch64LinuxMusl, root, test_node(key), staged), "non-regular object")
+  assert fp"{dir}/metadata.json".is_symlink()?
+  assert ! fp"{dir}/proof.json".exists()?
+  assert outside_file.read_text()? == "untouched"
+  let dangling = fp"{external}/absent"
+  fp"{dir}/metadata.json".remove()
+  fp"{dir}/metadata.json".symlink(to: dangling)
+  expect_store_error(ctx, store.commit(types.Aarch64LinuxMusl, root, test_node(key), staged), "non-regular object")
+  assert fp"{dir}/metadata.json".is_symlink()?
+  dir.remove()
+  dir.symlink(to: external)
+  assert dir.is_symlink()?
+  assert ! dir.is_dir()?
+  expect_store_error(ctx, store.commit(types.Aarch64LinuxMusl, root, test_node(key), staged), "not a directory")
+  match store.gc(root, []) {
+    Ok(_) => test.fail("GC unexpectedly retired a non-directory key")
+    Err(problem) => assert "not a directory" in problem.message
+  }
+  assert dir.is_symlink()?
+  assert outside_file.read_text()? == "untouched"
 }

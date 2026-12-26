@@ -31,13 +31,21 @@ const hostile = [
   "\"double\"",
 ]
 
-test quote_round_trips_hostile_values_through_a_real_shell {
-  let script = r"""printf '%s\0' "$@" """
-  for value in hostile {
-    let command = shell.command(script, [value, "second"])?
-    let out = run.capture --bytes sh -c $command
-    assert out.status.ok, f"exit for {value}"
-    assert out.stdout as Str == value + "\0second\0"
+proc login_shells() [process, error] -> List[List[Str]] {
+  let known = [["sh"], ["dash"], ["bash"], ["busybox", "sh"]]
+  known |> where process.which(.[0]) is Ok(_) |> collect()
+}
+
+test quote_round_trips_hostile_values_through_every_login_shell {
+  let stdin = b"stdin's text"
+  let script = r"""printf '%s\0' "$@"; cat"""
+  for login in login_shells() {
+    for value in hostile {
+      let command = shell.command(script, [value, "second"])?
+      let out = run.capture --bytes @login -c $command < $stdin
+      assert out.status.ok, f"{login.join(" ")}: exit for {value}"
+      assert out.stdout as Str == value + "\0second\0stdin's text", f"{login.join(" ")}: {value}"
+    }
   }
 }
 
@@ -77,6 +85,23 @@ test random_hostile_words_round_trip_through_a_real_shell_as_single_arguments {
   assert out.status.ok
   let expected = words |> map { |word| word + "\0" } |> collect()
   assert out.stdout as Str == expected.join("")
+}
+
+test every_login_shell_passes_on_how_the_script_ended {
+  for login in login_shells() {
+    for code in [0, 1, 126, 127, 128, 143, 255] {
+      let command = shell.command("exit \"$1\"", [f"{code}"])?
+      let out = run.capture --text @login -c $command
+      assert ! out.status.signaled(), f"{login.join(" ")}: exit {code} read as a signal"
+      assert out.status.exit_code()? == code, f"{login.join(" ")}: exit {code}"
+    }
+
+    for signal in ["TERM", "KILL", "HUP"] {
+      let command = shell.command("kill -\"$1\" $$", [signal])?
+      let out = run.capture --text @login -c $command
+      assert out.status.signaled(), f"{login.join(" ")}: SIG{signal} read as exit {out.status.exit_code() ?? -1}"
+    }
+  }
 }
 
 test an_interrupted_clear_keeps_the_other_owed_runs [fs, process, error] { |ctx|

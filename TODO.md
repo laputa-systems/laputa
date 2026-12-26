@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 199
+Next: 202
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -410,16 +410,6 @@ and its remaining limits.
 - **Fix with:** security
 - **Effort:** S
 
-### LAP-193 · P3 · An interrupted store GC or an unsynced proof cache can block a package key
-
-- **Area:** Package store · crash recovery
-- **Where:** `pm/store.xsh:656-689`; `pm/execute.xsh:219-240,307-341`
-- **Problem:** Unproven: read in source, no crash was injected. Garbage collection can stop between its steps and leave a key that is neither present nor absent, and a proof file is published without a sync, so a power loss can leave it empty. Later builds of that key then fail until someone repairs the store.
-- **Recommendation:** Treat an incomplete key or an unreadable proof as absent and rebuild it, and sync a proof before it is published.
-- **Acceptance:** Tests stop GC between each step and truncate a proof file; the next build of that key succeeds.
-- **Fix with:** durable-state
-- **Effort:** S
-
 ### LAP-197 · P3 · A service hook that hangs or crashes still stops the whole scanner
 
 - **Area:** Boot · xinit
@@ -440,6 +430,16 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
+### LAP-201 · P3 · A script killed by a signal under doas can still read as an ordinary failure
+
+- **Area:** xinfra · transport
+- **Where:** `escalated_command` in `xinfra/lib/infra/shell.xsh`, `capture_result` and `exec_ssh` in `xinfra/lib/infra/transport.xsh`, `output` in `xinfra/lib/infra/mutate.xsh`
+- **Problem:** A `doas` built with PAM waits for the command and turns a death by signal into exit 128 plus the signal, so xinfra reports the step as failed without effect when its outcome is unknown. Seen with Ubuntu's doas 6.8.2. Alpine's build and a death by signal over SSH have not been tried.
+- **Recommendation:** Run the case on the Alpine fixture, as the plain and as the escalated login. If Alpine's `doas` also hides the signal, decide how an escalated script reports it, because its own exit status can be above 128 too.
+- **Acceptance:** A fixture test kills the script over SSH for both logins and gets an abnormal end.
+- **Fix with:** os-boundaries
+- **Effort:** S
+
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
 - **Area:** Build
@@ -456,16 +456,6 @@ and its remaining limits.
 - **Problem:** The root step holds descriptors of `/run/media` and the drive's device, but `linux.mount` and `linux.umount` take paths, so it names both again. That is safe while only root can write to `/run` and `/run/media`, which the step checks. A mount point under a directory that a user can write to would not be.
 - **Recommendation:** When something needs such a mount point, give XSH a mount that takes a directory descriptor, with `fsopen`, `fsmount` and `move_mount`, and use it here too. Nothing needs it today.
 - **Fix with:** none
-- **Effort:** S
-
-### LAP-194 · P4 · xinfra reports every mkdir failure as another deploy holding the lock
-
-- **Area:** xinfra · operability
-- **Where:** `acquire_lock` in `xinfra/lib/infra/scripts.xsh:366-377,844-870`
-- **Problem:** The lock is a directory, and any failure to create it is reported as contention. On a full disk, a read-only filesystem or a permission error the operator is told to wait for a deploy that does not exist.
-- **Recommendation:** Report contention only when the lock directory exists, and otherwise pass the error on.
-- **Acceptance:** A test with an unwritable lock parent reports the permission error and not contention.
-- **Fix with:** error-model
 - **Effort:** S
 
 ### LAP-195 · P4 · Storage::presign_put has no callers
