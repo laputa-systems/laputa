@@ -371,7 +371,7 @@ restart. The reused image separately reported its desktop proof did not finish. 
 not qualify the desktop or physical wireless hardware.
 
 From this worktree, set `HOST_XSH` to a host XSH executable, `XSH_ROOT` to its source
-tree, `VMLIB_ROOT` to a compatible Buildlib checkout, and `WORKSTATION_IMAGE`,
+tree, `VMLIB_ROOT` to a prepared checkout containing `vmlib/vm.xsh`, and `WORKSTATION_IMAGE`,
 `HWSIM_KERNEL`, and `AP_BINARY` to the prebuilt guest image, hwsim-enabled kernel,
 and access-point executable. On hosts that require bounded experimental cgroups, run:
 
@@ -1606,7 +1606,8 @@ and the topic documents linked in each track.
   tests a smaller direct station before a long-term daemon choice. The pilot takes
   nl80211 operation patterns from [vibe-supplicant](https://github.com/gokrazy/vibe-supplicant)
   and implements no cryptography. It does not qualify protected networks or an access-point role.
-  Production replacement requires protected-network security and protocol review, recovery and
+  Production replacement requires independent station security and protocol review, protected-network
+  qualification, recovery and
   changeover proof, and qualification on supported physical wireless hardware.
   The owned [laputa-systems/oxwifid fork](https://github.com/laputa-systems/oxwifid/tree/3d31255b3c098488b678a9d991d8d963bd673b4c)
   remains a candidate. Its adoption requires confirmed license coverage, an independent audit of its
