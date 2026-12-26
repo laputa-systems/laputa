@@ -355,7 +355,7 @@ and its remaining limits.
 
 - **Area:** xinit · Lifecycle correctness
 - **Where:** `xinit/xinit.xsh` (session/group cleanup and cgroup resource handling), `xinit/docs/INIT.md#scanner-and-control`, `xinit/tests/fixtures/signal_storm.xsh`.
-- **Problem:** Documented session cleanup does not cover descendants that leave their original session. Current CPU cgroup policy is optional; full service-tree ownership is not qualified.
+- **Problem:** Documented session cleanup does not cover descendants that leave their original session. Current CPU cgroup policy is optional; full service-tree ownership is not qualified. Stopping a group also holds up the scanner for as long as the group ignores `TERM`, at most `stop_timeout_ms`.
 - **Recommendation:** Evaluate one per-service cgroup v2 ownership model on Linux, reusing existing cgroup support and shared XSH operations. Establish membership before service execution, preserve CPU limits and readiness, and reap descendants on stop, leader crash, scanner replacement and shutdown. Explicitly qualify delegation, unavailable controllers and Asterinas behavior; retain the current group model only where its documented limits are acceptable, with no silent backend fallback.
 - **Acceptance:** Disposable Linux guest fixtures include descendants creating independent sessions and process groups, scanner interruption, repeated restart and foreign services. Require no surviving owned tasks, no disturbance to foreign services, and no leaked service cgroups. Record capability/platform limits and keep existing lifecycle proofs passing. No general sandbox framework or systemd-style scope expansion.
 - **Fix with:** architect, os-boundaries
