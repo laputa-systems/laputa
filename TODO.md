@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 203
+Next: 204
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -79,6 +79,17 @@ and its remaining limits.
 - **Acceptance:** Each scenario produces a reproducible report with execution counts/parents, ownership, resident process memory, and the installed-file inventory; unknown executions and lost events fail closed. Prove a deliberately unlisted executable is detected, maintain existing desktop coverage, and record cold/warm cost and any unqualified workloads. Use the results to propose removals with real workload evidence.
 - **Fix with:** none
 - **Effort:** M
+
+### LAP-203 · P2 · Qualify xinit service confinement and cleanup on native ARM64
+
+- **Area:** xinit · Linux ARM64
+- **Where:** `packages/linux/files/config/aarch64/base-aarch64.fragment`, `packages/linux/files/generated/rq-offsets.h`, `xinit/tests/README.md`, `xinit/tests/fixtures/service_vm_host.xsh`
+- **Problem:** Unproven on ARM64. The kernel config and a scheduler offset changed in #213. Only x86_64 has booted the changed kernel and demonstrated service ownership, CPU limits and filesystem confinement.
+- **Recommendation:** Build the pinned kernel and static Linux XSH on native Linux aarch64. Run the existing service VM proofs under KVM and record the tested revisions.
+- **Acceptance:** The ARM64 kernel builds and boots. The run-as, tree and confined proofs each report XINIT_GUEST_OK and power off cleanly. Verify cpu.max, refused access outside the service domain, refusal to start without confinement, and cleanup of detached descendants.
+- **Fix with:** none
+- **Effort:** M
+- **Blocked by:** hardware: native Linux aarch64 host with KVM
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
@@ -393,10 +404,10 @@ and its remaining limits.
 ### LAP-199 · P3 · Stopping a service that ignores TERM holds up the scanner
 
 - **Area:** xinit · Lifecycle correctness
-- **Where:** `xinit/xinit.xsh` (`stop_tree`, `stop_service`), `xinit/docs/INIT.md#process-ownership`.
-- **Problem:** The scanner waits in place for a stopping service: up to `stop_timeout_ms` for `TERM`, then up to 2 seconds for its cgroup to empty. Until then it answers no control request and restarts no other service.
+- **Where:** `xinit/xinit.xsh` (`end_stop`, `stop_tree`, `stop_group`, `leader_exited`), `xinit/tests/xinit.xsh` (`check_containment`).
+- **Problem:** The scanner waits for the whole group to stop and up to two more seconds for its cgroup to empty before handling unrelated requests. On Linux x86_64 at bfdb7a99, restarting a healthy sibling took 4,020 ms when requested 200 ms into a four-second stop of a service ignoring TERM. The hook isolation tests allow 1,500 ms.
 - **Recommendation:** Give a stopping service its own state with a deadline in the reconcile loop, and let child exits and that deadline wake it. Keep one stop path for restart, crash cleanup and shutdown.
-- **Acceptance:** While a service with a long `stop_timeout_ms` ignores `TERM`, `xinit status` answers and a crashed sibling restarts within its usual delay. Every existing lifecycle test and both guest proofs still pass.
+- **Acceptance:** In the containment fixture, stop a service that ignores TERM for a 4,000 ms timeout. While it is still alive, status must answer, an unrelated operator restart must finish within 1,500 ms and a crashed sibling must recover within its usual delay. Keep the lifecycle, tree, run-as and confined guest checks green.
 - **Fix with:** none
 - **Effort:** M
 
@@ -428,16 +439,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-202 · P4 · Remove the browser's crash handler once Chromium is built without it
-
-- **Area:** Workstation · browser
-- **Where:** `packages/chromium/PKGBUILD.xsh` (`elf_paths`); `qualification/execution-census/programs.json`
-- **Problem:** `chrome_crashpad_handler` stays resident with the browser and nothing reads its dumps. The pinned release [does not run without it](docs/BROWSER.md#crash-handler).
-- **Recommendation:** When chromium-build's CHB-37 is released, pin that release and drop the file and its census row.
-- **Acceptance:** `make census-workstation` neither runs nor finds the handler, and `make terminal-workstation` and the browser proof pass.
-- **Fix with:** delete
-- **Effort:** S
-
 ### LAP-195 · P4 · Storage::presign_put has no callers
 
 - **Area:** Mirror · dead code
@@ -445,6 +446,16 @@ and its remaining limits.
 - **Problem:** The method can sign upload URLs but nothing calls it, so it widens what the storage type offers without a consumer.
 - **Recommendation:** Delete it with anything only it uses.
 - **Acceptance:** `presign_put` no longer appears in `mirror/` and the mirror builds.
+- **Fix with:** delete
+- **Effort:** S
+
+### LAP-202 · P4 · Remove the browser's crash handler once Chromium is built without it
+
+- **Area:** Workstation · browser
+- **Where:** `packages/chromium/PKGBUILD.xsh` (`elf_paths`); `qualification/execution-census/programs.json`
+- **Problem:** `chrome_crashpad_handler` stays resident with the browser and nothing reads its dumps. The pinned release [does not run without it](docs/BROWSER.md#crash-handler).
+- **Recommendation:** When chromium-build's CHB-37 is released, pin that release and drop the file and its census row.
+- **Acceptance:** `make census-workstation` neither runs nor finds the handler, and `make terminal-workstation` and the browser proof pass.
 - **Fix with:** delete
 - **Effort:** S
 
