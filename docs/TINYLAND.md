@@ -347,7 +347,10 @@ which it fills about 11:
 $XSH_HOST tests/integration/workstation_installed.xsh
 ```
 
-The third proof runs on a copy of that disk. As the desktop user, it tries to become root
+The third proof boots a copy of that disk with the profile kernel. The manual installer leaves
+out the test hooks. Before init, the VM bind-mounts the user drill over the desktop proof
+launcher for this boot only. The installed account, policy and services stay in place.
+The preceding test covers the firmware boot. As the desktop user, the drill tries to become root
 without the password: through other commands, arguments and spellings of the path, and
 through a planted `PATH`, home, module path, cache, shadow file, working directory, limits
 and umask. Then it types a wrong and the right password at `doas`, and changes the password

@@ -11,7 +11,6 @@ const DENIED = "doas: a password is needed"
 const PASSWORD = "aB3"
 const PLANTED = "planted"
 const CHANGED = "aB3-changed"
-const SERVER = "doas"
 
 type Asked = {code: Int, said: Str}
 
@@ -260,14 +259,14 @@ proc prove_files() {
   report("FILES", "the check, the drives and Wi-Fi steps, their interpreter, doas and the policy belong to root")
 }
 
-proc shown() -> Result[Str, Error] {
-  run.text tmux "-L" $SERVER capture-pane "-p"
+proc shown(server: Str) -> Result[Str, Error] {
+  run.text tmux "-L" $server capture-pane "-p"
 }
 
-proc wait_for(text: Str) {
+proc wait_for(server: Str, text: Str) {
   var screen = ""
   for _ in range(100) {
-    screen = shown()?
+    screen = shown(server)?
     return when text in screen
     time.sleep(100ms)
   }
@@ -276,20 +275,21 @@ proc wait_for(text: Str) {
 
 # Run COMMAND in a terminal, type each of ANSWERS at its prompt, and return what the terminal shows once the command has ended.
 proc converse(command: Str, answers: List[Reply]) -> Result[Str, Error] {
-  run tmux "-L" $SERVER "-f" /dev/null new-session "-d" "-x" 160 "-y" 40 /usr/bin/sh "-c" f"{command}; echo ended-$?; exec sleep 60"
-  defer { let _ = run.status tmux "-L" $SERVER kill-server }
+  let server = f"doas-{time.monotonic()?}"
+  run tmux "-L" $server "-f" /dev/null new-session "-d" "-x" 160 "-y" 40 /usr/bin/sh "-c" f"{command}; echo ended-$?; exec sleep 60"
+  defer { let _ = run.status tmux "-L" $server kill-server }
   for reply in answers {
-    wait_for(reply.prompt)
+    wait_for(server, reply.prompt)
     time.sleep(300ms)
-    run tmux "-L" $SERVER send-keys "-l" $reply.answer
-    run tmux "-L" $SERVER send-keys Enter
+    run tmux "-L" $server send-keys "-l" $reply.answer
+    run tmux "-L" $server send-keys Enter
   }
   for _ in range(100) {
-    let ended = [line for line in shown()?.lines() if line.starts_with("ended-")]
+    let ended = [line for line in shown(server)?.lines() if line.starts_with("ended-")]
     break when ! ended.is_empty()
     time.sleep(100ms)
   }
-  shown()
+  shown(server)
 }
 
 proc prove_terminal(trap: Trap) {
@@ -329,6 +329,7 @@ proc main() {
   let trap = set_trap(env.path("HOME")?)?
   prove_trap(trap)
   prove_files()
+  wait until p"/run/doas.sock".exists() within 30s every 50ms
   prove_check(trap)
   prove_drives(trap)
   prove_wifi(trap)

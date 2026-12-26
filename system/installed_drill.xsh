@@ -32,30 +32,36 @@ export proc inputs_disk(work: Path, staging: Path) [fs, process, error] -> Resul
 }
 
 ## Boot a copy of the disk INSTALLED, run the staged program there as the user the installer made, and print the console lines that start with PREFIX. Returns the milliseconds from power-on to the end of the drill.
-export proc run_drill(drill: InstalledDrill, installed: Path, prefix: Str) [fs, process, env, time, error] -> Result[Int, Error] {
+## SETUP supplies pre-init words for a manual install. Firmware accepts only LAPUTA_NAME=value, so these boots use the profile kernel directly.
+export proc run_drill(drill: InstalledDrill, installed: Path, prefix: Str, setup: Str? = null) [fs, process, env, time, error] -> Result[Int, Error] {
   let declared = profile.load_system_profile("qemu-workstation", fp"{drill.root}/profiles")?
   let config = vm.qemu_config(vm.host_target()?)?
   let disk = fp"{drill.work}/disk.qcow2"
   installer_disk.installer_disk_qcow2_from_raw(path.absolute(installed)?, disk)
   let inputs = inputs_disk(drill.work, drill.staging)?
+  let command = if let words = setup {
+    {kernel: qemu.DirectKernel, before: ["root=PARTLABEL=LAPUTA_ROOT"], after: [words]}
+  } else {
+    {kernel: .Firmware(vm.firmware(config)?), before: [], after: []}
+  }
   let boot = installed_boot.start_boot(
     {
       config,
       profile: {...declared, qemu_memory: drill.memory},
-      kernel_boot: .Firmware(vm.firmware(config)?),
+      kernel_boot: command.kernel,
       kernel: build.outputs(fp"{drill.root}/target/laputa/qemu-workstation").kernel,
       work: drill.work,
-      root_words: [],
+      root_words: command.before,
       timeout_seconds: drill.minutes * 60,
     },
     "drill",
     disk,
     qemu.Qcow2Overlay,
-    ["LAPUTA_USER_DRILL=/dev/vdb"],
+    ["LAPUTA_USER_DRILL=/dev/vdb", @command.after],
     .ExtraDisk("inputs", inputs),
   )?
   defer vm.stop(boot.guest)
-  let failures = [@qemu.profile_failure_markers(declared), "LAPUTA_STATE_PROOF_FAILED", "LAPUTA_STATE_RESCUE"]
+  let failures = [@qemu.profile_failure_markers(declared), "LAPUTA_STATE_PROOF_FAILED", "LAPUTA_STATE_RESCUE", "LAPUTA_DRILL_FAILED"]
   let elapsed = installed_boot.await_marker(boot, "LAPUTA_USER_DRILL_OK", failures)?
   for line in installed_boot.boot_console(boot)?.lines() {
     print $line when line.starts_with(prefix)
