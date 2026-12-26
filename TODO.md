@@ -362,16 +362,6 @@ and its remaining limits.
 - **Fix with:** architect
 - **Effort:** M
 
-### LAP-199 · P3 · Stopping a service that ignores TERM holds up the scanner
-
-- **Area:** xinit · Lifecycle correctness
-- **Where:** `xinit/xinit.xsh` (`stop_tree`, `stop_service`), `xinit/docs/INIT.md#process-ownership`.
-- **Problem:** The scanner waits in place for a stopping service: up to `stop_timeout_ms` for `TERM`, then up to 2 seconds for its cgroup to empty. Until then it answers no control request and restarts no other service.
-- **Recommendation:** Give a stopping service its own state with a deadline in the reconcile loop, and let child exits and that deadline wake it. Keep one stop path for restart, crash cleanup and shutdown.
-- **Acceptance:** While a service with a long `stop_timeout_ms` ignores `TERM`, `xinit status` answers and a crashed sibling restarts within its usual delay. Every existing lifecycle test and both guest proofs still pass.
-- **Fix with:** none
-- **Effort:** M
-
 ### LAP-201 · P3 · A script killed by a signal under doas can still read as an ordinary failure
 
 - **Area:** xinfra · transport

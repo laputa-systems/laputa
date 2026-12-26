@@ -71,8 +71,8 @@ proc exercise(root: Path, wrong: Bool) {
   var source = canonical
   if wrong {
     let text = canonical.read_text()?
-    let correct = "unix.shutdown_process_groups([unit.pid], time.millis(unit.service.stop_timeout_ms), 100ms)?"
-    let broken = "unix.shutdown_process_groups([], time.millis(unit.service.stop_timeout_ms), 100ms)?"
+    let correct = "begin_ending(exited, started_groups([unit.pid, unit.hook.pid])"
+    let broken = "begin_ending(exited, started_groups([unit.hook.pid])"
     assert text.split(correct).len() == 2, "wrong-repair mutation must match exactly once"
     source = fp"{root}/wrong-xinit.xsh"
     source.write(text.replace(correct, with: broken))
