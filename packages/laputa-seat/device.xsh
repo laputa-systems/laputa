@@ -33,10 +33,8 @@ export pure kind(path: Str) -> Kind? {
   if known == null { null } else { known.kind }
 }
 
-proc become_master(fd: Int, path: Str) {
-  if let Err(problem) = linux.ioctl(fd, linux.net_constants().DRM_IOCTL_SET_MASTER, b"", 0) {
-    eprint f"{path} is not ours to draw on yet: {problem.message}"
-  }
+proc become_master(fd: Int) {
+  let _ = linux.ioctl(fd, linux.net_constants().DRM_IOCTL_SET_MASTER, b"", 0)?
 }
 
 ## Open the device at PATH for a client.
@@ -49,32 +47,42 @@ export proc open(id: Int, path: Str) -> Result[Device, Error] {
     unix.close_fd(fd)
     fail f"{path} is another kind of device"
   }
-  become_master(fd, path) when known.kind == .Screen
+  if known.kind == .Screen {
+    if let Err(problem) = become_master(fd) {
+      unix.close_fd(fd)
+      return Err(problem)
+    }
+  }
   Ok(Device(id:, path:, kind: known.kind, fd:, opens: 1, granted: true))
 }
 
-## Take a device from its client. The client keeps a descriptor that no longer does anything. If that fails, the device stays granted.
+## Keep the service's descriptor and delay the handoff until the kernel withdraws access.
 export proc revoke(device: Device) -> Result[Device, Error] {
   return Ok(device) unless device.granted
   let request = if device.kind == .Screen { linux.net_constants().DRM_IOCTL_DROP_MASTER } else { linux.net_constants().EVIOCREVOKE }
-  match linux.ioctl(device.fd, request, b"", 0) {
-    Ok(_) => Ok({...device, granted: false})
-    Err(problem) => {
-      eprint f"{device.path} could not be taken back: {problem.message}"
-      Ok(device)
-    }
+  if let Err(problem) = linux.ioctl(device.fd, request, b"", 0) {
+    # Removed or revoked evdev files give ENODEV. DROP_MASTER on a primary node no longer held gives EINVAL.
+    let released = if device.kind == .Input { problem.errno == 19 } else { problem.errno == 22 }
+    return Err(problem) unless released
   }
+  Ok({...device, granted: false})
 }
 
 ## Give a device back to its client. An input device cannot come back: the client opens it again.
 export proc grant(device: Device) -> Result[Device, Error] {
   return Ok(device) when device.granted or device.kind == .Input
-  become_master(device.fd, device.path)
+  become_master(device.fd)
   Ok({...device, granted: true})
 }
 
-## Take a device back for good.
-export proc close(device: Device) {
-  let _ = revoke(device)?
-  unix.close_fd(device.fd)
+## Close only devices the kernel has taken back. Retry the others before granting another seat.
+export proc withdraw(devices: List[Device]) -> Result[List[Device], Error] {
+  var pending: List[Device] = []
+  for lent in devices {
+    match revoke(lent) {
+      Ok(_) => { unix.close_fd(lent.fd) }
+      Err(_) => { pending += [lent] }
+    }
+  }
+  Ok(pending)
 }

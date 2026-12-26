@@ -352,3 +352,15 @@ test test_only_the_kernels_own_names_of_screens_and_input_devices_count {
     "/dev/hidraw0", "dev/dri/card0", "//dev/dri/card0", "/dev/tty1", "/dev/mem",
   ] { assert device.kind(path) == null, path }
 }
+
+test test_failed_device_withdrawal_keeps_the_handle_for_retry [fs, process, error] {
+  let fd = unix.open_fd(p"/dev/null")?
+  defer unix.close_fd(fd)
+  let input = device.Device(id: 1, path: "/dev/null", kind: .Input, fd:, opens: 1, granted: true)
+  let screen = device.Device(id: 2, path: "/dev/null", kind: .Screen, fd:, opens: 1, granted: true)
+  for held in [input, screen] {
+    assert device.revoke(held) is Err(_)
+    assert device.withdraw([held])? == [held]
+    assert unix.fd_stat(fd)?.kind == "char"
+  }
+}

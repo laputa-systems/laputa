@@ -261,7 +261,66 @@ proc guest_granted_device_control(runtime: Path) {
   guest_console("LAPUTA_TINYLAND_GRANTED_DEVICE_REJECTED")
 }
 
-proc main() [fs, process, time, error] {
+proc seat_answer(fd: Int, word: Int, size: Int) -> Result[List[Int], Error] {
+  guard !unix.poll_fds([{fd: fd, events: ["readable"]}], 5s)?.is_empty() else { fail f"seat timeout waiting for {word}" }
+  let head = linux.recvfrom(fd, 4)?
+  var data = head.data
+  while data.len() < 4 + size {
+    guard !unix.poll_fds([{fd: fd, events: ["readable"]}], 5s)?.is_empty() else { fail "incomplete seat reply" }
+    let part = unix.read_fd(fd, 4 + size - data.len())?
+    guard !part.is_empty() else { fail "seat disconnected" }
+    data = bytes.concat([data, part])
+  }
+  assert data[..4] == bytes.concat([bytes.pack_le(word, 2)?, bytes.pack_le(size, 2)?])
+  Ok([bytes.unpack_le(item.data, 4, 0)? for item in head.control])
+}
+
+proc seat_device(fd: Int, name: Str) -> Result[Int, Error] {
+  let path = bytes.concat([bytes.from_text(name), b"\0"])
+  let _ = unix.write_all_fd(fd, bytes.concat([b"\x03\0", bytes.pack_le(path.len() + 2, 2)?, bytes.pack_le(path.len(), 2)?, path]))?
+  let lent = seat_answer(fd, 32771, 4)?
+  assert lent.len() == 1
+  Ok(lent[0])
+}
+
+proc guest_require_master_held() {
+  let probe = unix.open_fd(p"/dev/dri/card0", write: true, nonblock: true)?
+  defer unix.close_fd(probe)
+  if let Err(problem) = linux.ioctl(probe, linux.net_constants().DRM_IOCTL_SET_MASTER, b"", 0) {
+    assert problem.errno == 16
+  } else { fail "another file could take DRM master" }
+}
+
+proc guest_seat_handoff() {
+  let old = unix.connect_stream(p"/run/seatd.sock", 5s)?
+  defer unix.close_fd(old)
+  let next = unix.connect_stream(p"/run/seatd.sock", 5s)?
+  defer unix.close_fd(next)
+  for fd in [old, next] {
+    let _ = unix.write_all_fd(fd, b"\x01\0\0\0")?
+    let _ = seat_answer(fd, 32769, 8)?
+  }
+  let _ = seat_answer(old, 32774, 0)?
+  let input = seat_device(old, "/dev/input/event0")?
+  defer unix.close_fd(input)
+  let screen = seat_device(old, "/dev/dri/card0")?
+  defer unix.close_fd(screen)
+  let names = linux.net_constants()
+  guest_require_master_held()
+  let _ = unix.write_all_fd(old, b"\x02\0\0\0")?
+  let _ = seat_answer(next, 32774, 0)?
+  let _ = seat_answer(old, 32770, 0)?
+  if let Err(revoked) = unix.read_fd(input, 24) { assert revoked.errno == 19 } else { fail "old seat still reads input" }
+  if let Err(dropped) = linux.ioctl(screen, names.DRM_IOCTL_DROP_MASTER, b"", 0) { assert dropped.errno == 22 } else { fail "old seat still owns DRM master" }
+  let replacement = seat_device(next, "/dev/dri/card0")?
+  defer unix.close_fd(replacement)
+  guest_require_master_held()
+  let _ = unix.write_all_fd(next, b"\x02\0\0\0")?
+  let _ = seat_answer(next, 32770, 0)?
+  guest_console("LAPUTA_SEAT_REVOKED input=ENODEV drm=EINVAL replacement=master")
+}
+
+proc main() [fs, net, process, time, error] {
   guest_tick_boottime("first-userspace", first_userspace_boottime_ns())
   guest_tick("start")
   let devices_pid = guest_wait_unit("devices", -1, true)?
@@ -273,6 +332,7 @@ proc main() [fs, process, time, error] {
   guest_run_required(process.command_argv(p"/usr/bin/xsh", ["xsh", "/usr/lib/laputa/doas-qualification.xsh"], stdout: p"/dev/console", stderr: p"/dev/console"), "doas-qualification")
 
   guest_wait_for(p"/dev/dri/card0", "drm-device", 20)
+  guest_seat_handoff()
 
   for device in [p"/dev/input/event0", p"/dev/input/event1"] {
     guest_require_input_node(device)

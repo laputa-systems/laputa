@@ -59,7 +59,7 @@ enum Phase: Str { New = "new", Active = "active", Leaving = "leaving", Away = "a
 type Client = {fd: Int, pid: Int, session: Int?, phase: Phase, devices: List[device.Device], input: Bytes}
 
 # Clients are named by their descriptors. JOINED has those with a seat, the newest first.
-type Seat = {listener: Int, follows: Bool, shown: Int?, clients: List[Client], joined: List[Int], active: Int?, next: Int?}
+type Seat = {listener: Int, follows: Bool, shown: Int?, clients: List[Client], joined: List[Int], active: Int?, next: Int?, pending: List[device.Device], pending_console: Int?}
 
 pure client_of(seat: Seat, fd: Int) -> Result[Client, Error] {
   for client in seat.clients { return Ok(client) when client.fd == fd }
@@ -88,17 +88,29 @@ proc refuse(fd: Int, errno: Int) {
 
 # Let the client of the joined ones use the devices.
 proc begin(before: Seat, fd: Int) -> Result[Seat, Error] {
+  return Ok(before) unless before.pending.is_empty()
   let client = client_of(before, fd)?
   return Ok(before) unless client.phase == .New or client.phase == .Away
   if before.follows { if let own = client.session { console.take(own)? } }
-  let devices = [device.grant(lent)? for lent in client.devices]
+  var devices: List[device.Device] = []
+  for lent in client.devices {
+    match device.grant(lent) {
+      Ok(held) => { devices += [held] }
+      Err(problem) => {
+        eprint f"cannot restore {lent.path}: {problem.message}"
+        let all = [@devices, @client.devices[devices.len()..]]
+        let _ = linux.shutdown(fd, linux.net_constants().SHUT_RDWR)
+        return Ok({...put(before, {...client, devices: all}), active: fd})
+      }
+    }
+  }
   tell(fd, ENABLE)
   Ok({...put(before, {...client, devices: devices, phase: .Active}), active: fd})
 }
 
 # Give the seat to the client whose turn it is, if there is one.
 proc pass_on(before: Seat) -> Result[Seat, Error] {
-  return Ok(before) when before.active != null
+  return Ok(before) when before.active != null or !before.pending.is_empty()
   let after = {...before, next: null}
   let turn = if before.next != null {
     before.next
@@ -131,15 +143,18 @@ proc leave(before: Seat, fd: Int) -> Result[Seat, Error] {
   let client = client_of(before, fd)?
   let own = client.session
   return Ok(before) when own == null or client.phase == .Gone
-  for lent in client.devices { device.close(lent) }
+  let failed = device.withdraw(client.devices)?
+  for lent in failed { eprint f"{lent.path} still granted, seat handoff blocked" }
   let left = {
     ...put(before, {...client, devices: [], phase: .Gone}),
+    pending: [@before.pending, @failed],
     joined: [other for other in before.joined if other != fd], next: if before.next == fd { null } else { before.next },
     active: if before.active == fd { null } else { before.active },
   }
   let after = if before.active == fd { pass_on(left)? } else { left }
   let idle = if before.active == fd { after.active == null } else { client.phase != .New }
   if before.follows and idle {
+    return Ok({...after, pending_console: own}) unless failed.is_empty()
     if let Err(problem) = console.give_back(own) { eprint f"console {own} is not given back: {problem.message}" }
   }
   Ok(after)
@@ -216,7 +231,10 @@ proc close_device(before: Seat, client: Client, body: Bytes) -> Result[Seat, Err
   for lent in client.devices {
     continue when lent.id != id
     let last = lent.opens == 1
-    device.close(lent) when last
+    if last {
+      let _ = device.revoke(lent)?
+      unix.close_fd(lent.fd)
+    }
     tell(client.fd, DEVICE_CLOSED)
     let others = [other for other in client.devices if other.id != id]
     return Ok(put(before, {...client, devices: if last { others } else { [@others, {...lent, opens: lent.opens - 1}] }}))
@@ -371,7 +389,7 @@ proc listen(socket: Path, owners: Str) -> Result[Int, Error] {
 proc main(socket: Path = SOCKET, owners: Str = GROUP) [fs, net, process, env, time, io, error] {
   unix.signal_setup(["USR1", "USR2", "TERM", "INT"])
   let _lock = fs.lock(fp"{socket}.lock", nonblocking: true, mode: 0o600)?
-  var seat = Seat(listener: listen(socket, owners)?, follows: FOLLOWS.exists()?, shown: null, clients: [], joined: [], active: null, next: null)
+  var seat = Seat(listener: listen(socket, owners)?, follows: FOLLOWS.exists()?, shown: null, clients: [], joined: [], active: null, next: null, pending: [], pending_console: null)
   let channel = e"NOTIFY_FD" ?? ""
   if channel != "" {
     let _ = unix.write_all_fd(channel.parse_int()?, b"\n")?
@@ -383,7 +401,16 @@ proc main(socket: Path = SOCKET, owners: Str = GROUP) [fs, net, process, env, ti
     if let due = accept_at { accept_at = null when time.monotonic()? >= due }
     var watched = [{fd: client.fd, events: ["readable"]} for client in seat.clients]
     if accept_at == null { watched += [{fd: seat.listener, events: ["readable"]}] }
-    let ready = unix.poll_fds(watched, if accept_at == null { null } else { ACCEPT_AGAIN })?
+    let ready = unix.poll_fds(watched, if accept_at == null and seat.pending.is_empty() { null } else { ACCEPT_AGAIN })?
+    if !seat.pending.is_empty() {
+      seat = {...seat, pending: device.withdraw(seat.pending)?}
+      if seat.pending.is_empty() {
+        if let own = seat.pending_console {
+          if let Err(problem) = console.give_back(own) { eprint f"console {own} is not given back: {problem.message}" }
+        }
+        seat = pass_on({...seat, pending_console: null})?
+      }
+    }
     let signals = unix.take_signals()?
     if seat.follows {
       seat = console_arrived(seat) ?? seat when "USR2" in signals

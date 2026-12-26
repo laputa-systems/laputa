@@ -16,8 +16,12 @@ major number. Every other path is refused with `ENOENT`. Render nodes need no se
 [device service](CORE-INFRASTRUCTURE.md#boot-device-policy) opens them to the desktop.
 
 The client keeps its descriptor after the service took a device back. Reading a revoked input device then fails with `ENODEV`, and
-drawing fails without the master. If the kernel refuses to take a device back, the service logs that and tries again when the
-device is closed; the client may be able to use it until then.
+drawing fails without the master. The service gives out a screen only after it acquires the master. On an unexpected
+revocation failure it retains the descriptor and retries from the event loop. The old client may still have access.
+No waiting client gets the seat until every outstanding revocation succeeds. The service still answers other requests.
+An unplugged input device and a primary DRM file that has already dropped the master need no further revocation.
+The [guest proof](../guest/qemu-tinyland-ghostty-proof.xsh) keeps both descriptors open through a handoff and checks
+that a second file cannot claim the screen while either client owns it.
 
 ## Who may ask
 
@@ -44,7 +48,7 @@ console and reading its keys, and asks the service before it shows another one.
 ## When something ends
 
 - **The compositor ends:** the service takes its devices back, gives its console back to the kernel, and lets the newest waiting client begin.
-- **The service is stopped:** the same happens for every client, and the socket is removed.
+- **The service is stopped:** the service attempts to revoke all remaining devices and removes the socket. An outstanding kernel refusal at exit has the same limitation as a killed service.
 - **The service is killed:** nothing is taken back. Tinyland notices that the connection is gone and ends, and that releases
   the screen. Another client could go on using its devices. xinit starts the service again after a second; it removes the socket that was left behind. A lock on `/run/seatd.sock.lock`
   keeps a second service from doing that while the first one runs.
