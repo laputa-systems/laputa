@@ -402,6 +402,9 @@ test test_rustic_warnings_count_as_missing_files_unless_known_to_be_harmless [er
     "[WARN] ignoring error: Error: Failed to map Directory entry to ReadSourceEntry. (kind: related to internal operations): caused by: Error acquiring metadata for `a`: `Io` : (source: /var/a: IO error for operation on /var/a: No such file or directory (os error 2))",
     denied + "No such file or directory (os error 2)",
     "[WARN] ignoring parent node a: is no tree!",
+    "[WARN] could not find zoneinfo, concatenated tzdata or bundled time zone database",
+    "[WARN] failed to get system time zone, falling back to `Etc/Unknown` (which behaves like UTC): failed to find system time zone",
+    "[WARN] failed to get system time zone, falling back to `Etc/Unknown` (which behaves like UTC): `TZ` environment variable set, but failed to read value: failed to read `TZ` environment variable value as a TZif file after attempting (and failing) a tzdb lookup for that same value",
   ]
   let problems = [
     UNREAD_FILE,

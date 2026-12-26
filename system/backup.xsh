@@ -45,6 +45,8 @@ const BACKUP_VANISHED = [
 const BACKUP_VANISHED_CAUSE_RE = rx"No such file or directory \(os error 2\)\)?$"
 # rustic reads such a directory in full; it only cannot reuse the previous snapshot for it.
 const BACKUP_BECAME_DIRECTORY_RE = rx"^\[WARN\] ignoring parent node .*: is no tree!$"
+# Without a time zone rustic writes its dates in UTC.
+const BACKUP_NO_TIME_ZONE_RE = rx"^\[WARN\] (failed to get system time zone, falling back to `|could not find zoneinfo, concatenated tzdata or bundled time zone database$)"
 const BACKUP_UNREAD_FILE_RE = rx"^\[WARN\] ignoring error: Error: Error while backing up `([^`]*)`"
 const BACKUP_UNOPENED_FILE_RE = rx"^\[WARN\] ignoring error: Error: Failed to open ReadSourceOpen at `([^`]*)`"
 const BACKUP_NAMED_PROBLEMS = 5
@@ -424,7 +426,7 @@ export pure backup_unfinished_to_forget(receipt: BackupReceipt?, older: List[Str
 }
 
 pure backup_harmless_warning(entry: Str) -> Bool {
-  return true when BACKUP_BECAME_DIRECTORY_RE.matches(entry)
+  return true when BACKUP_BECAME_DIRECTORY_RE.matches(entry) or BACKUP_NO_TIME_ZONE_RE.matches(entry)
   return false unless BACKUP_VANISHED_CAUSE_RE.matches(entry)
   for opening in BACKUP_VANISHED {
     return true when entry.starts_with(opening)
