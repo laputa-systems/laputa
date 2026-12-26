@@ -1,4 +1,6 @@
 #!/bin/xsh
+use fstab
+
 for dir in [p"/proc", p"/sys", p"/run", p"/dev"] {
   dir.mkdir()
 }
@@ -69,8 +71,7 @@ if ! p"/usr/lib/xinit/services/devices.xsh".exists() {
   let _ = run.status /bin/xsh /usr/lib/laputa-devices/devices.xsh "--" scan standard
 }
 
-let mount_all_result = linux.mount_all()
-let swapon_all_result = linux.swapon_all()
+let _ = fstab.mount_fstab(10)
 
 if p"/proc/sys/net/ipv4/conf/lo".exists() {
   let _ = linux.link_up("lo")

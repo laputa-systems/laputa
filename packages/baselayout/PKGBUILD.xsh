@@ -9,7 +9,7 @@ export const package_kind = "payload"
 export const ver = "1"
 
 ## Exported declaration `rel`.
-export const rel = "23"
+export const rel = "24"
 
 ## Exported declaration `deps`.
 export let deps = []
@@ -207,6 +207,10 @@ export const filetree = [
   },
   {
     path: p"usr/bin/getent",
+    kind: "file",
+  },
+  {
+    path: p"usr/lib/init/fstab.xsh",
     kind: "file",
   },
   {

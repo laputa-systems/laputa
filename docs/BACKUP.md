@@ -170,9 +170,10 @@ and restores can't come up: the runner uses none of them.
 
 ## Disks that are not mounted
 
-The machine boots even when a disk in `/etc/fstab` can't be mounted. rustic then
-finds an empty directory and has nothing to warn about. So the runner compares
-`/etc/fstab` with the mounted filesystems, before and after rustic runs. A
+The machine [boots](BOOT.md#disks-in-etcfstab) even when a disk in `/etc/fstab`
+can't be mounted. rustic then finds an empty directory and has nothing to warn
+about. So the runner compares `/etc/fstab` with the mounted filesystems, before
+and after rustic runs. A
 missing one fails the run like a file that cannot be read, and the run names it:
 the new snapshot stays, no older one is deleted, and the next run that finds
 every disk drops the incomplete ones.
@@ -182,8 +183,8 @@ or holds one, as `/var` holds `/var/lib`. Links are followed, and for a bind
 mount the directory it shows is checked as well. These do not count:
 
 - a line with `noauto`. Use it for a disk that is often absent, such as a USB
-  stick. `nofail` lines do count: with `nofail` the machine starts without the
-  disk, and the backup would miss its files.
+  stick. `nofail` lines do count: with `nofail` the boot does not mention a
+  missing disk, and the backup would miss its files.
 - swap, and a mount point below a directory with a `.no-backup` file. The file
   must be there while the disk is missing, so put it in a directory above the
   mount point, or in the empty mount point itself. One that is only on the disk

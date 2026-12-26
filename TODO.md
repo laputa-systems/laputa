@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 209
+Next: 210
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -370,6 +370,16 @@ and its remaining limits.
 - **Recommendation:** Run the case on the Alpine fixture, as the plain and as the escalated login. If Alpine's `doas` also hides the signal, decide how an escalated script reports it, because its own exit status can be above 128 too.
 - **Acceptance:** A fixture test kills the script over SSH for both logins and gets an abnormal end.
 - **Fix with:** os-boundaries
+- **Effort:** S
+
+### LAP-209 · P3 · A `nofail` disk that appears after the boot's mount step stays unmounted until the next boot
+
+- **Area:** Boot · disks
+- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/fstab.xsh` (`mount_fstab`), `packages/baselayout/files/rootfs/usr/lib/laputa-devices/devices.xsh`
+- **Problem:** `rc.boot` mounts what `/etc/fstab` lists once. It waits up to 10 seconds for a missing disk, but not for one whose line has `nofail`, which USB disks often have. Such a disk that shows up a moment later stays unmounted until the next boot. Only the backup says so, and programs write to the empty directory in the meantime.
+- **Recommendation:** Try the missing lines again later in the boot, or when the device service sees a new block device. `linux.mount_all` leaves alone what is mounted already, so it can run again. Decide first whether a disk that is plugged in hours later should be mounted too.
+- **Acceptance:** In an emulated machine, a disk with a `nofail` line that appears after `rc.boot` is mounted without a reboot, and a boot without that disk takes no longer than today.
+- **Fix with:** none
 - **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
