@@ -1528,6 +1528,11 @@ test test_service_configuration_rejects_invalid_fields_before_application [fs, p
     {fields: "run_as: {user: \"nobody\", group: \"\"},", field: "run_as.group"},
     {fields: "run_as: {user: \"nobody\", uid: 1},", field: "run_as.uid"},
     {fields: "run_as: {user: \"nobody\", supplementary_groups: 1},", field: "run_as.supplementary_groups"},
+    {fields: "confine: [\"/usr\"],", field: "confine"},
+    {fields: "confine: {read: [\"usr\"]},", field: "confine.read"},
+    {fields: "confine: {write: \"/run\"},", field: "confine.write"},
+    {fields: "confine: {network: 1},", field: "confine.network"},
+    {fields: "confine: {exec: []},", field: "confine.exec"},
   ]
   for item in cases {
     let fixture = fp"{service_dir}/demo.xsh"
@@ -1571,7 +1576,7 @@ export let service = {{{declaration}}}
   }
 }
 
-test test_run_as_conflicts_with_start_and_fails_an_unknown_account [fs, process, error] { |ctx|
+test test_run_as_and_confine_conflict_with_start_and_an_unknown_account_fails [fs, process, error] { |ctx|
   let root = test.temp_dir(ctx, name: "run-as")?
   let service_dir = fp"{root}/services"
   let unix_log = fp"{root}/unix.jsonl"
@@ -1583,19 +1588,21 @@ test test_run_as_conflicts_with_start_and_fails_an_unknown_account [fs, process,
     XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1",
   }
   let fixture = fp"{service_dir}/demo.xsh"
-  fixture.write("""##! Service fixture.
+  for {field, value} in [{field: "run_as", value: "{user: \"nobody\"}"}, {field: "confine", value: "{}"}] {
+    fixture.write(f"""##! Service fixture.
 
 ## The service declaration.
-export let service = {
+export let service = {{
   name: "demo",
   command: process.command_argv("demo", ["demo"]),
-  run_as: {user: "nobody"},
-}
+  {field}: {value},
+}}
 
 ## Replaces the command.
-export proc start() [fs, process, env, error] -> Result[Unit, Error] {}
+export proc start() [fs, process, env, error] -> Result[Unit, Error] {{}}
 """)
-  assert_failed_with(run_xinit(ctx, ["check"], vars)?, "conflicts with a start() hook")
+    assert_failed_with(run_xinit(ctx, ["check"], vars)?, f"field `{field}`: conflicts with a start() hook")
+  }
 
   test.unix_fake(ctx, {log: unix_log})
   write_named_service(fixture, "demo", "process.command_argv(\"demo\", [\"demo\"])", ["boot"], "", extra: "  run_as: {user: \"no-such-account\"},\n")
@@ -3298,6 +3305,32 @@ assert ! expired.ready and expired.pid == closed.pid
 await_log("xinit-readiness-timeout: service=closes timeout_ms=2000")
 for name in ["waits", "closes", "ends"] { groups += [unit(name)?.pid] }
 """)
+}
+
+test test_a_confined_service_reaches_only_its_paths_and_an_unenforceable_one_fails_alone [fs, process, error] { |ctx|
+  guard linux.run_confined(process.command_argv("/bin/true", ["true"]), read: [p"/"]) is Ok(_) else {
+    test.skip("needs a kernel that enforces Landlock")
+    return
+  }
+  let own = test.temp_dir(ctx, name: "own")?
+  let outside = test.temp_dir(ctx, name: "outside")?
+  let probe = f"echo kept >{own}/kept; echo no >{outside}/made || echo refused >{own}/refused; printf x >&$NOTIFY_FD; exec sleep 600"
+  let readable = ["/bin", "/lib", "/usr"] |> where { |dir| Path(dir).exists() ?? false } |> collect()
+  let ready = "readiness: \"notify\","
+  let unconfined = notify_unit("boxed", probe, 10000)
+  let domain = f"confine: {{read: {json.encode(readable)?}, write: [\"{own}\"]}},"
+  check_containment(ctx, "confined", {
+    boxed: unconfined.replace(ready, with: f"{ready}\n  {domain}"),
+    broken: unconfined.replace("boxed", with: "broken").replace(ready, with: f"{ready}\n  restart: {{delay_ms: 600000, max_delay_ms: 600000}},\n  confine: {{read: [\"/no-such-path\"]}},"),
+  }, """
+let boxed = await_state("boxed", "running")?
+assert boxed.ready
+groups += [boxed.pid]
+await_log("cannot confine to /no-such-path")
+assert unit("broken")?.pid == 0
+""")
+  assert fp"{own}/kept".exists()? and fp"{own}/refused".exists()?
+  assert ! fp"{outside}/made".exists()?
 }
 
 test test_finish_runs_after_an_exit_that_is_not_retried [fs, process, error] { |ctx|

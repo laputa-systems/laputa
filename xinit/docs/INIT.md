@@ -76,7 +76,7 @@ installed ones. `xinit check` validates the files and the dependency graph.
 
 `service_from_record` in `xinit.xsh` constructs the normalized `Service` used
 by validation, planning, and execution. Unknown fields are errors at the top
-level and inside `dependencies`, `restart`, `log`, `resources`, and `run_as`. Supplying
+level and inside `dependencies`, `restart`, `log`, `resources`, `run_as`, and `confine`. Supplying
 both `logging` and `log` is an error. A present field must have its declared
 type. Explicit `null` never selects a default.
 
@@ -101,6 +101,7 @@ values before application. `check` also rejects missing dependencies and cycles.
 | `log` | `{mode, max_size, keep}`; `mode` is required and must be `"append"` or `"off"`. Conflicts with `logging`. |
 | `resources` | `{cpu_max: N}`. |
 | `run_as` | `{user, group, supplementary_groups}`: the [identity](#identity) `command` runs under. Default: xinit's own, root. |
+| `confine` | `{read, write, network}`: the only paths [`command` can reach](#confinement). Default: no limit. |
 
 Timing values, log size and retention, and CPU percentages must be nonnegative.
 `restart.max_delay_ms` must be zero or at least `restart.delay_ms`. Zero retains
@@ -384,8 +385,8 @@ blocked and failed sinks) rather than in the supervisor.
 ### Resources
 
 `resources: {cpu_max: N}` limits the whole tree of a longrun to N percent of one CPU, through
-`cpu.max` in the service's cgroup. A host that cannot apply the limit fails the start; Laputa's own
-kernel is one, because it is built without `CONFIG_CFS_BANDWIDTH`. No other resource policy exists.
+`cpu.max` in the service's cgroup. A host that cannot apply the limit fails the start. No other
+resource policy exists.
 
 ### Identity
 
@@ -401,6 +402,25 @@ groups the account is a member of. [unprivileged-service.xsh](unprivileged-servi
   replaces `command`, so declaring both it and `run_as` is an error.
 
 A service that must prepare a session as root first, such as Tinyland, keeps its launcher.
+
+### Confinement
+
+`confine: {read: ["/usr"], write: ["/run/NAME"]}` limits `command` and everything it starts to those
+paths. Both fields take absolute paths, and each covers what is below it. `read` also allows running
+programs. Without `network: true` it can open no socket except Unix ones.
+
+- The kernel enforces it (Landlock), root included. A kernel that cannot fails the start of that service
+  with the kind `confinement`; the command never runs unconfined, and other services start normally.
+- A listed path must exist at each start. xinit creates a missing `write` directory below `/run`, owned
+  by root, because `/run` is empty at every boot.
+- Descriptors the service inherits still work: its log, its readiness pipe and `/dev/null`.
+- Hooks are not limited. A `start()` hook replaces `command`, so declaring both it and `confine` is an error.
+- It can signal only its own processes, and cannot reach the abstract Unix sockets of others.
+- It gains no privileges from a program it runs, so `sudo` and `ping` don't work in it.
+- Not limited: Unix sockets with a path, and system calls other than those above.
+
+`tests/system/maintained_services.xsh` names every packaged longrun that starts without `confine`, with
+its reason. A new one must be confined or added there.
 
 ### Status
 

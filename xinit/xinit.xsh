@@ -34,6 +34,7 @@ type Service = {
   readiness: Str,
   stop_scope: Str,
   run_as: RunAs?,
+  confine: Confine?,
   hooks: List[Str],
 }
 
@@ -42,6 +43,8 @@ type ServiceIdentity = {name: Str}
 type LogPolicy = {mode: Str}
 
 type RunAs = {user: Str, group: Str, supplementary_groups: Bool}
+
+type Confine = {read: List[Str], write: List[Str], network: Bool}
 
 type ServiceFile = module {
   export let service: Record
@@ -1024,8 +1027,29 @@ proc run_as_from_record(raw: Record, path_value: Path) [process, error] -> Resul
   RunAs(user: account, group: group_name, supplementary_groups:)
 }
 
+proc confine_from_record(raw: Record, path_value: Path) -> Result[Confine?] {
+  return null unless "confine" in raw
+
+  let confine = field_record(raw, "confine", path_value)?
+  check_service_fields(confine, ["read", "write", "network"], path_value, scope: "confine")
+
+  for field in ["read", "write"] {
+    for item in field_str_list(confine, field, path_value, scope: "confine")? {
+      if ! item.starts_with("/") {
+        service_field_error(path_value, f"confine.{field}", f"'{item}' is not an absolute path")
+      }
+    }
+  }
+
+  Confine(
+    read: field_str_list(confine, "read", path_value, scope: "confine")?,
+    write: field_str_list(confine, "write", path_value, scope: "confine")?,
+    network: json.get(confine, ["network"], false).require(Bool).context("xinit-service", field_context(path_value, "confine.network"))?,
+  )
+}
+
 proc service_from_record(path_value: Path, raw: Record) [process, error] -> Result[Service] {
-  check_service_fields(raw, ["name", "command", "kind", "targets", "dependencies", "restart", "readiness", "ready_timeout_ms", "stop_timeout_ms", "stop_scope", "hook_timeout_ms", "logging", "log", "resources", "run_as"], path_value)
+  check_service_fields(raw, ["name", "command", "kind", "targets", "dependencies", "restart", "readiness", "ready_timeout_ms", "stop_timeout_ms", "stop_scope", "hook_timeout_ms", "logging", "log", "resources", "run_as", "confine"], path_value)
   let identity = raw.require(ServiceIdentity).context("xinit-service", field_context(path_value, "name"))?
   let kind = field_str(raw, "kind", "longrun", path_value)?
 
@@ -1086,6 +1110,7 @@ proc service_from_record(path_value: Path, raw: Record) [process, error] -> Resu
   let readiness = field_str(raw, "readiness", "auto", path_value)?
   let stop_scope = field_str(raw, "stop_scope", "tree", path_value)?
   let run_as = run_as_from_record(raw, path_value)?
+  let confine = confine_from_record(raw, path_value)?
 
   let service: Service = Service(
     name: identity.name,
@@ -1111,6 +1136,7 @@ proc service_from_record(path_value: Path, raw: Record) [process, error] -> Resu
     readiness:,
     stop_scope:,
     run_as:,
+    confine:,
     hooks: [],
   )
 
@@ -1125,8 +1151,10 @@ proc load_service_path(path_value: Path) [fs, process, env, error] -> Result[Ser
 
   let hooks = [step for step in ["start", "ready", "reload", "stop", "finish"] if step in loaded.keys()]
 
-  if service.run_as != null and "start" in hooks {
-    service_field_error(path_value, "run_as", "conflicts with a start() hook, which replaces the command it applies to")
+  for {field, set} in [{field: "run_as", set: service.run_as != null}, {field: "confine", set: service.confine != null}] {
+    if set and "start" in hooks {
+      service_field_error(path_value, field, "conflicts with a start() hook, which replaces the command it applies to")
+    }
   }
 
   {...service, hooks}
@@ -1674,10 +1702,11 @@ proc account_failure(service: Service, field: Str, account: Str, failure: Error)
   Err(XinitError.Failed(kind: "xinit-run-as", message: f"{service.name}: {field} '{account}': {failure.message}"))
 }
 
-## The command a service starts. Accounts are resolved on every start, so a name that is unknown now fails this start alone.
+## The command a service starts, confined and under the account its fields name. Both are resolved on every start, so a path or name that is unknown now fails this start alone.
 proc service_command(service: Service) -> Result[Command] {
+  let command = confined_command(service)?
   let run_as = service.run_as
-  return service.command when run_as == null
+  return command when run_as == null
 
   let account = match user.lookup(run_as.user) {
     Ok(found) => found
@@ -1692,7 +1721,19 @@ proc service_command(service: Service) -> Result[Command] {
     }
   }
   let groups = if run_as.supplementary_groups { user.groups(account.name, primary_gid: gid)? } else { [] }
-  process.with_credentials(service.command, uid: account.uid, gid:, groups:)?
+  process.with_credentials(command, uid: account.uid, gid:, groups:)?
+}
+
+proc confined_command(service: Service) -> Result[Command] {
+  let confine = service.confine
+  return service.command when confine == null
+
+  # /run is empty at every boot, so nothing else has made a service's own directory there.
+  for item in confine.write {
+    if item.starts_with("/run/") and ! fp"{item}".exists() { fp"{item}".mkdir() }
+  }
+
+  process.with_confinement(service.command, read: [fp"{item}" for item in confine.read], write: [fp"{item}" for item in confine.write], tcp: confine.network)
 }
 
 proc spawn_service(service: Service, restarts: Int, notify: Bool) -> Result[SpawnResult] {
@@ -2970,6 +3011,7 @@ pure service_configuration(service: Service) -> Record {
     log: {mode: service.log, max_size: service.log_max_size, keep: service.log_keep},
     resources: {cpu_max: service.cpu_max},
     run_as: service.run_as,
+    confine: service.confine,
   }
 }
 

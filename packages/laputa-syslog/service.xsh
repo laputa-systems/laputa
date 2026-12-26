@@ -1,6 +1,7 @@
 ##! xinit service for the maintained profile's local syslog receiver.
 ##!
-##! The receiver is a foreground process: it publishes /dev/log, writes the
+##! The receiver is a foreground process: it publishes /run/syslog/log, which
+##! rc.boot links as /dev/log, writes the
 ##! readiness byte once the socket is bound, and writes one escaped line per
 ##! message to stdout, which xinit captures to /var/log/logger/current on the
 ##! maintained state disk. Four levels stay separate: the process runs
@@ -14,10 +15,10 @@
 ##! descriptor passing and an unwritable sink, and counts each. No fleet
 ##! observability layer is implied.
 
-## The exact syslogd invocation for the maintained profile. State (the
-## exclusive lock) lives in /run; the socket is published at /dev/log.
+## The exact syslogd invocation for the maintained profile. The exclusive lock
+## and the socket share the one directory the receiver may write.
 export pure syslogd_argv() -> List[Str] {
-  ["syslogd", "--state", "/run", "--socket", "/dev/log"]
+  ["syslogd", "--state", "/run/syslog", "--socket", "/run/syslog/log"]
 }
 
 ## The xinit service record. Services that need a logger name it in `need`,
@@ -41,12 +42,14 @@ export let service = {
     stable_after_ms: 10000,
   },
   logging: "append",
+  # It takes text from every process on the system, so it gets its own directory, its program and the boot ID.
+  confine: {read: ["/usr", "/proc/sys/kernel/random"], write: ["/run/syslog"]},
 }
 
 ## Reports whether the socket is published and who owns it. A missing or
 ## foreign entry shows up here even while the process is still running.
 export proc status() [fs, process, env, error] -> Result[Str, Error] {
-  if let Ok(info) = fs.stat(p"/dev/log") {
+  if let Ok(info) = fs.stat(p"/run/syslog/log") {
     Ok(f"socket={info.kind} mode={info.mode.bit_and(0o777)}")
   } else {
     Ok("socket=absent")

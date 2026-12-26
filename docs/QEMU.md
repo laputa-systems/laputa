@@ -292,7 +292,8 @@ builds the immutable generation image. The image contains no operator keys or
 machine host key.
 
 The boot target supervises five foreground XSH services. The
-`logger` service runs `syslogd --state /run --socket /dev/log` with notify
+`logger` service runs `syslogd --state /run/syslog --socket /run/syslog/log`,
+confined to that directory and linked as `/dev/log`, with notify
 readiness and always-restart; its captured output lands in
 `/var/log/logger/current` on the state disk under xinit's bounded
 copy-truncate rotation. The `dhcp-eth0` service runs the supervised DHCPv4

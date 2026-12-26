@@ -220,6 +220,36 @@ proc prove_tree() {
   say("PASS a process outside the services is not touched")
 }
 
+## A service that tries what its domain allows and what it does not.
+proc boxed() {
+  let refused = [
+    {act: "write outside", done: p"/run/proof/outside".write("x") is Ok(_)},
+    {act: "read outside", done: p"/etc/passwd".read_text() is Ok(_)},
+    {act: "internet socket", done: linux.socket(linux.net_constants().AF_INET, linux.net_constants().SOCK_DGRAM) is Ok(_)},
+  ] |> where { |attempt| ! attempt.done } |> map { |attempt| attempt.act } |> collect()
+  p"/run/boxed/report".write(refused.join(","))
+  unix.write_all_fd((env.get("NOTIFY_FD") ?? "").parse_int()?, b"r")
+  idle()
+}
+
+proc confined_services() {
+  let domain = "read: [\"/bin\", \"/usr\", \"/guest\", \"/proc\"], write: [\"/run/boxed\"]"
+  service("boxed", f"  readiness: \"notify\",\n  confine: {{{domain}}},\n  resources: {{cpu_max: 50}},", "\"boxed\"")
+  service("impossible", "  readiness: \"notify\",\n  restart: {delay_ms: 600000, max_delay_ms: 600000},\n  confine: {read: [\"/no-such-path\"]},", "\"boxed\"")
+}
+
+proc prove_confined() {
+  wait until unit("boxed")?.ready within 20s every 20ms
+  let report = p"/run/boxed/report".read_text()?
+  assert report == "write outside,read outside,internet socket", report
+  assert ! p"/run/proof/outside".exists()?
+  assert p"/sys/fs/cgroup/xinit/boxed/cpu.max".read_text()?.trim() == "50000 100000"
+  say("PASS a confined service writes its own directory and nothing outside it")
+  wait until unit("impossible")?.state != "" within 20s every 20ms
+  assert unit("impossible")?.pid == 0
+  say("PASS a service whose domain cannot be enforced does not start")
+}
+
 proc boot() {
   linux.mount(b"proc", p"/proc", fstype: "proc")
   linux.mount(b"sysfs", p"/sys", fstype: "sysfs")
@@ -234,6 +264,7 @@ proc boot() {
   p"/etc/inittab".write(f"::respawn:/bin/xsh /usr/bin/xinit -- scan boot\n::once:/bin/xsh {SELF} -- proof\n")
   match proof_name()? {
     "tree" => tree_services()
+    "confined" => confined_services()
     else => run_as_services()
   }
   unix.exec(process.command_argv(p"/bin/xsh", ["xsh", "/usr/bin/xinit"], env: {PATH: "/bin:/usr/bin"}))
@@ -251,6 +282,7 @@ proc prove() {
   match proof_name()? {
     "run-as" => prove_run_as()
     "tree" => prove_tree()
+    "confined" => prove_confined()
     other => fail f"unknown proof {other}"
   }
 }
@@ -265,6 +297,7 @@ proc main(...argv: List[Str]) {
     "worker" => worker(argv[1])
     "idle" => idle()
     "hermit" => hermit()
+    "boxed" => boxed()
     "householder" => householder(argv[1])
     "proof" => {
       match prove() {

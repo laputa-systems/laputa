@@ -177,7 +177,10 @@ that an unknown name starts nothing and that the scanner's identity never change
 restarts, a killed scanner and a stop each end that descendant, that no cgroup is left, and that a process
 outside the services is not touched. Its kernel needs cgroup v2; Laputa's own has it.
 
-Require `XINIT_GUEST_OK` from both.
+`confined` starts a service that can reach only its declared paths and one whose path does not exist. It checks
+that the first is refused everything else and that the second fails alone. Its kernel needs Landlock.
+
+Require `XINIT_GUEST_OK` from each.
 
 ## Qualify nonroot control wakeups
 
