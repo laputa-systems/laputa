@@ -128,7 +128,10 @@ proc stage_root(root: Path, seed: Path, stage: Path) {
       "",
     ].join("\n"),
   )
-  fp"{stage}/etc/fstab".write("")
+  fp"{stage}/mnt/after".mkdir()
+  fp"{stage}/etc/fstab".write("LABEL=r1-gone /mnt ext4 defaults 0 2\ntmpfs /mnt/after tmpfs size=1m,nofail,user 0 0\n")
+  let shown = fp"{stage}/etc/rc.d/00-fstab.boot"
+  shown.write("#!/bin/xsh\nprint --flush f\"R1_FSTAB {linux.is_mountpoint(p\"/mnt/after\")?}\"\n", mode: 0o755)
 }
 
 proc pack(stage: Path, work: Path, initrd: Path) {
@@ -196,6 +199,9 @@ proc check_guest(guest: Guest, child: ProcessHandle, console: Path) {
   require(finished.status.ok, f"QEMU exited with {finished.status.shell_code()?} after the guest reboot", console)
   require(! (GUEST_FAILURE in text), "guest proof reported a failure", console)
   require(! ("Kernel panic" in text) and ! ("not syncing" in text), "guest kernel panicked", console)
+
+  require("NOT MOUNTED: /mnt (LABEL=r1-gone): there is no such device" in text, "the boot did not name the fstab line that failed", console)
+  require(markers(console, "R1_FSTAB")? == ["true"], "a failed fstab line held up the next one", console)
 
   let graph_lines = markers(console, "R1_GRAPH")?
   require(graph_lines.len() == 1, "missing or repeated graph marker", console)

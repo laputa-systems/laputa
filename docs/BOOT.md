@@ -93,7 +93,8 @@ No shipped inittab starts a getty or a login prompt. See [the inittab contract](
 3. runs `/usr/lib/init/rc.early.d/*.boot`, which is [step 5](#5-installed-state);
 4. gives the device nodes their groups and modes, only where there is no `devices` service. The
    Workstation has that service, so groups and modes stay the kernel's until step 6;
-5. mounts what `/etc/fstab` lists and activates its swap entries;
+5. mounts what `/etc/fstab` lists and activates its swap entries
+   ([more below](#disks-in-etcfstab));
 6. brings up `lo`;
 7. sets the clock from `/etc/xsh-boot-epoch-ms` if that file exists, otherwise from the hardware clock;
 8. sets the hostname from `/etc/hostname`;
@@ -120,6 +121,24 @@ if p"/usr/bin/doas".exists() {
 The Workstation's `rc.d` hooks set the owner and mode of `/home/laputa` and create
 `/run/user/1000` for the `laputa` user. `00-laputa-guest-boot-probe.boot` also runs, but is a
 qualification program.
+
+### Disks in `/etc/fstab`
+
+A line names its disk by path, or by `LABEL=`, `UUID=`, `PARTLABEL=` or `PARTUUID=`. Two disks
+with the same tag are an error, since neither is a safe guess. The type can be `auto`. Lines with
+`noauto`, the line for `/`, and what is mounted already are left alone.
+
+Every line is tried. One that fails is named on the console, and the boot goes on:
+
+```text
+NOT MOUNTED: /srv/photos (LABEL=photos): there is no such device
+```
+
+A disk can show up a while after its driver. When one is missing, the boot looks again four times
+a second for up to 10 seconds, so a line for a disk that is gone for good costs each boot that
+long. With `nofail` a missing disk is no failure: the boot neither waits for it nor names it, but
+does name it when it is there and can't be mounted. The [backup](BACKUP.md#disks-that-are-not-mounted)
+fails while a disk with such a line is missing. Use `noauto` for one that is often absent.
 
 ## 5. Installed state
 

@@ -69,8 +69,33 @@ if ! p"/usr/lib/xinit/services/devices.xsh".exists() {
   let _ = run.status /bin/xsh /usr/lib/laputa-devices/devices.xsh "--" scan standard
 }
 
-let mount_all_result = linux.mount_all()
-let swapon_all_result = linux.swapon_all()
+# What /etc/fstab lists. A line that fails is named on the console and holds up neither the others nor the boot.
+proc mount_fstab(seconds: Int) [fs, process, time, error] {
+  let deadline = time.monotonic()? + seconds * 1000000000
+  var waited = false
+  loop {
+    var missing = false
+    let failures = collect {
+      for result in [linux.mount_all(), linux.swapon_all()] {
+        if let Err(problem) = result {
+          missing = missing or problem is NotFound
+          for line in problem.message.lines() { yield line }
+        }
+      }
+    }
+    # A disk can show up some time after its driver, so a missing one is looked for again.
+    if missing and time.monotonic()? < deadline {
+      if ! waited { eprint --flush f"waiting up to {seconds} seconds for a disk that /etc/fstab lists" }
+      waited = true
+      time.sleep(250ms)
+      continue
+    }
+    for failure in failures { eprint --flush f"NOT MOUNTED: {failure}" }
+    return
+  }
+}
+
+let _ = mount_fstab(10)
 
 if p"/proc/sys/net/ipv4/conf/lo".exists() {
   let _ = linux.link_up("lo")
