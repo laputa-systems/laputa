@@ -227,7 +227,7 @@ the scanner and the desktop. The script becomes the compositor:
 
 <!-- source: profiles/qemu-workstation/usr/lib/laputa/tinyland-interactive.xsh -->
 ```xsh
-  ["tinyland", "--seat", @settings, "--", "/usr/bin/ghostty-custom"],
+  ["tinyland", "--seat", @settings, "--", "/usr/lib/laputa/terminal.xsh"],
 ```
 
 `tinyland` opens the display and input devices through `seatd` and starts one Ghostty terminal,
