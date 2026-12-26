@@ -3199,7 +3199,14 @@ export let service = {{
 
 test test_a_service_owns_every_process_it_starts [fs, process, env, time, error] { |ctx|
   let cgroups = delegated_root("xinit-tree")?
-  defer { cgroups.remove_dir() }
+  defer {
+    fp"{cgroups}/cgroup.kill".write("1")
+    wait until "populated 0" in fp"{cgroups}/cgroup.events".read_lines()? within 10s every 5ms
+    for {path, kind} in fs.children(cgroups)? {
+      if kind == "dir" { path.remove_dir() }
+    }
+    cgroups.remove_dir()
+  }
   let runaway = "setsid sh -c 'trap \"\" TERM; echo $$ >>\"$XINIT_LOG_ROOT/../NAME.pids\"; while :; do sleep 0.05; done' & setsid sh -c 'echo $$ >>\"$XINIT_LOG_ROOT/../NAME.pids\"; exec sleep 600' & exec sleep 600"
   check_containment(ctx, "tree-ownership", {
     tree: tree_unit("tree", runaway.replace("NAME", with: "tree"), ""),
