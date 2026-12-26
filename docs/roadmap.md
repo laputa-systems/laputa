@@ -4,6 +4,10 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+**Owner direction, 2026-12-26: an XSH userspace.** Replace the native programs that exist only for Laputa with XSH in this
+repository, and delete each old program from the runtime closure. U1, device management, is active. Plan:
+[Campaign: XSH userspace](#campaign-xsh-userspace).
+
 **Owner direction, 2026-12-22: Laputa Workstation, tier 1.** Make Laputa the
 owner's everyday computer in place of macOS. Everything a VM can prove comes
 first; the first install on a real machine waits until the
@@ -379,6 +383,55 @@ approval and a census before and after.
 
 The reference laptop is not chosen. W10 needs its model for drivers and
 firmware; no other stage does.
+
+## Campaign: XSH userspace
+
+### XSH userspace goal
+
+Owner direction, 2026-12-26: every userspace component that exists only for Laputa is written in XSH in this
+repository, unless there is a demonstrated technical reason against it. Being security-sensitive is not such a reason.
+The target for an ordinary desktop session is five families of native programs: Tinyland's compositor, Ghostty, the
+browser, the Wi-Fi supplicant and Tailscale. Everything else runs in XSH. Families are not processes, and compilers and
+tools that a person starts for development don't count.
+
+### XSH userspace decisions
+
+- **A port is done when the old program is gone.** The [execution census](EXECUTION-CENSUS.md) no longer lists it, and
+  the package that shipped it is out of the profile's closure. An XSH wrapper around the old binary doesn't count.
+- **Typed operations belong to XSH, policy belongs here.** XSH gains narrow kernel, socket, sound and Wayland operations,
+  each with its own tests. Rules about owners, modes, sessions and permissions live in this repository.
+- **Port what Laputa uses, not what the old program offers.** The device rules become typed XSH data; the mdev
+  configuration language, its regular expressions and its commands are not ported.
+- **The old program is the oracle.** Its pinned release and its adversarial tests decide equivalence until the port is
+  accepted. Then the repository is archived, or the crate removed from Tinyland, and the pinned release stays for tests.
+- **Nothing setuid runs XSH.** Privilege escalation becomes a small root service under `xinit` that identifies its caller
+  from the kernel's socket credentials. It and the seat service each need an independent security review before the old
+  program goes.
+- **Memory is part of acceptance.** An XSH service held 2.8 to 16.3 MiB on 2026-12-24, where `mdevd` and `seatd` are small
+  native programs. Each port records the idle desktop's PSS before and after. The idle total, 141 MiB on 2026-12-24, may
+  reach 155 MiB over the whole campaign; a port that would pass that waits for a smaller XSH runtime.
+- **The compositor stays in Rust,** and real-time audio moves last, only if measured underruns stay at zero.
+
+### XSH userspace stages
+
+| ID | Programs that go | Needs first | Proof beyond the census |
+|---|---|---|---|
+| U1 | `mdevd`, `mdevd-coldplug` | nothing: XSH reads kernel device events today | Lost events, coldplug races, removal, hostile names and links, and a device plugged into the running guest |
+| U2 | `amixer`, `aplay`, `alsactl` | sound control and PCM setup operations in XSH | Volume keys, levels kept over a reboot, and the USB sound card scenario |
+| U3 | `less`; `epsh` in the desktop session; `chrome_crashpad_handler` | nothing for the first two; the browser's launch options for the third | Pager and session behavior in the guest; the browser proof |
+| U4 | `seatd` | passing descriptors and reading peer credentials over Unix sockets, device and VT operations | Tinyland's recovery and revocation tests against the unchanged wire protocol, and the security review |
+| U5 | `doas` | U4's socket operations; XSH's account and authentication library | Refusals, lockout, terminal handling, cancellation, and the security review |
+| U6 | `tinyland-launcher`, `tinyland-bar` | a Wayland client library in XSH with shared-memory buffers, input and text | Same pixels and input behavior, start time and memory against the Rust programs |
+| U7 | `alsaloop` | U2, and real-time scheduling without allocation pauses | No underruns over the audio proof and under load |
+
+U1 to U3 don't share files and can overlap. U4 comes before U5 because both need the same socket operations. New desktop
+accessories (network, volume, battery, screenshots) wait for U6.
+
+### Other installed software
+
+Tracked here so that it isn't lost; none of it is started, and each needs its own case first: `ntpd-rs`, `gzip`, `jaq`,
+`make`, `tmux`, `gh`, `fz`, `pkgconf`, `m4`, `flex`, `bison`, `cmake`, `git`, `e2fsprogs` and `xfsprogs`. The storage
+tools need the strictest correctness proof, and `git` is the largest.
 
 ## Campaign: Maintained VM
 
