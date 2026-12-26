@@ -171,7 +171,13 @@ xsh xinit/tests/fixtures/service_vm_host.xsh -- --xsh "$linux_xsh" --kernel "$ke
 
 `run-as` starts services as an account, with a named group and with supplementary groups. It checks their
 IDs in `/proc`, their descendants, environment and directory, a restart after a crash, their logs and stop. It also checks
-that an unknown name starts nothing and that the scanner's identity never changes. Require `XINIT_GUEST_OK`.
+that an unknown name starts nothing and that the scanner's identity never changes.
+
+`tree` runs a service whose descendant leaves its session and ignores `TERM`. It checks that a crash, ten
+restarts, a killed scanner and a stop each end that descendant, that no cgroup is left, and that a process
+outside the services is not touched. Its kernel needs cgroup v2; Laputa's own has it.
+
+Require `XINIT_GUEST_OK` from both.
 
 ## Qualify nonroot control wakeups
 

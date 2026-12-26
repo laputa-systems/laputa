@@ -341,16 +341,6 @@ and its remaining limits.
 - **Fix with:** reference-parity
 - **Effort:** M
 
-### LAP-176 · P2 · Qualify complete service-tree ownership beyond process groups
-
-- **Area:** xinit · Lifecycle correctness
-- **Where:** `xinit/xinit.xsh` (session/group cleanup and cgroup resource handling), `xinit/docs/INIT.md#scanner-and-control`, `xinit/tests/fixtures/signal_storm.xsh`.
-- **Problem:** Documented session cleanup does not cover descendants that leave their original session. Current CPU cgroup policy is optional; full service-tree ownership is not qualified. Stopping a group also holds up the scanner for as long as the group ignores `TERM`, at most `stop_timeout_ms`.
-- **Recommendation:** Evaluate one per-service cgroup v2 ownership model on Linux, reusing existing cgroup support and shared XSH operations. Establish membership before service execution, preserve CPU limits and readiness, and reap descendants on stop, leader crash, scanner replacement and shutdown. Explicitly qualify delegation, unavailable controllers and Asterinas behavior; retain the current group model only where its documented limits are acceptable, with no silent backend fallback.
-- **Acceptance:** Disposable Linux guest fixtures include descendants creating independent sessions and process groups, scanner interruption, repeated restart and foreign services. Require no surviving owned tasks, no disturbance to foreign services, and no leaked service cgroups. Record capability/platform limits and keep existing lifecycle proofs passing. No general sandbox framework or systemd-style scope expansion.
-- **Fix with:** architect, os-boundaries
-- **Effort:** L
-
 ### LAP-180 · P3 · Add opt-in USB automount using existing drive policy
 
 - **Area:** Workstation · Removable storage
@@ -418,6 +408,16 @@ and its remaining limits.
 - **Acceptance:** Tests stop GC between each step and truncate a proof file; the next build of that key succeeds.
 - **Fix with:** durable-state
 - **Effort:** S
+
+### LAP-199 · P3 · Stopping a service that ignores TERM holds up the scanner
+
+- **Area:** xinit · Lifecycle correctness
+- **Where:** `xinit/xinit.xsh` (`stop_tree`, `stop_service`), `xinit/docs/INIT.md#process-ownership`.
+- **Problem:** The scanner waits in place for a stopping service: up to `stop_timeout_ms` for `TERM`, then up to 2 seconds for its cgroup to empty. Until then it answers no control request and restarts no other service.
+- **Recommendation:** Give a stopping service its own state with a deadline in the reconcile loop, and let child exits and that deadline wake it. Keep one stop path for restart, crash cleanup and shutdown.
+- **Acceptance:** While a service with a long `stop_timeout_ms` ignores `TERM`, `xinit status` answers and a crashed sibling restarts within its usual delay. Every existing lifecycle test and both guest proofs still pass.
+- **Fix with:** none
+- **Effort:** M
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 

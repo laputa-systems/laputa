@@ -25,8 +25,8 @@ each unit toward its desired state:
 
 - A unit whose desired state is `up`, whose process is not running, and whose
   backoff gate has elapsed is (re)spawned.
-- A service leader exit stops and reaps the remaining owned process group,
-  then runs `finish()` and schedules a respawn or marks the unit stopped.
+- A service leader exit stops what the service still
+  [owns](INIT.md#process-ownership), then runs `finish()` and schedules a respawn or marks the unit stopped.
 - Group cleanup can reap other units' children. The scanner reconciles those
   exits before starting replacements, so no sibling exit is lost.
 - On `SIGTERM` or `SIGINT` the scanner stops its units in reverse dependency

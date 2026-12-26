@@ -1509,6 +1509,7 @@ test test_service_configuration_rejects_invalid_fields_before_application [fs, p
     {fields: "log: {mode: \"append\", max_size: -1},", field: "log.max_size"},
     {fields: "resources: {cpu_max: -1},", field: "resources.cpu_max"},
     {fields: "readiness: \"socket\",", field: "readiness"},
+    {fields: "stop_scope: \"session\",", field: "stop_scope"},
     {fields: "kind: \"oneshot\", readiness: \"notify\",", field: "readiness"},
     {fields: "ready_timeout_ms: -1,", field: "ready_timeout_ms"},
     {fields: "stop_timeout_ms: -1,", field: "stop_timeout_ms"},
@@ -2871,7 +2872,9 @@ let root = Path(args[2])
 let run_dir = fp"{root}/run"
 let services = fp"{root}/services"
 let log = fp"{root}/scanner.log"
+let cgroups = env.get_or("XINIT_CGROUP_ROOT", "")?
 let settings = {
+  XINIT_CGROUP_ROOT: cgroups,
   XINIT_SERVICE_DIR: services.display(), XINIT_RUN_DIR: run_dir.display(),
   XINIT_LOG_ROOT: fp"{root}/logs".display(), XINIT_TEST_ALLOW_NON_PID1: "1",
 }
@@ -2923,7 +2926,7 @@ for group in groups {
 }
 """
 
-proc check_containment(ctx: TestContext, name: Str, modules: Map[Str], steps: Str, healthy_deps = "") {
+proc check_containment(ctx: TestContext, name: Str, modules: Map[Str], steps: Str, healthy_deps = "", cgroups: Path? = null) {
   test.timeout(ctx, 60s)
   let root = test.temp_dir(ctx, name:)?
   fp"{root}/services".mkdir()
@@ -2938,7 +2941,7 @@ proc check_containment(ctx: TestContext, name: Str, modules: Map[Str], steps: St
     containment_driver.replace("STEPS", with: steps),
     [],
     [ctx.xsh_bin.display(), path.absolute(xinit_script())?.display(), root.display()],
-    {},
+    if cgroups == null { {} } else { {XINIT_CGROUP_ROOT: cgroups.display()} },
     name: f"{name}.xsh",
   )?
   assert result.success, result.stderr
@@ -3166,6 +3169,95 @@ assert ! unready.ready
 groups += [lazy.pid, unready.pid, await_state("needy", "running")?.pid]
 assert unit("waiting") is Err(_), "a unit started before the one it needs was ready"
 """)
+}
+
+# A cgroup hierarchy this test may use: its own cgroup, where the host lets the caller make children in it.
+proc delegated_root(name: Str) [fs, process, env, error] -> Result[Path] {
+  let lines = [line for line in p"/proc/self/cgroup".read_lines() ?? [] if line.starts_with("0::")]
+  if lines.is_empty() { test.skip("needs Linux with cgroup v2") }
+  let root = fp"/sys/fs/cgroup{lines[0][3..]}/{name}-{process.current_pid()?}"
+  if root.mkdir() is Err(_) or fs.access(fp"{root.parent}/cgroup.procs", write: true) is Err(_) {
+    let _ = root.remove_dir()
+    test.skip("this host does not delegate its cgroup to the caller")
+  }
+  root
+}
+
+pure tree_unit(name: Str, script: Str, fields: Str) -> Str {
+  f"""##! A command whose descendants leave its process group and session.
+
+## The service declaration.
+export let service = {{
+  name: "{name}",
+  command: process.command_argv("/bin/sh", ["sh", "-c", {json.encode(script) ?? ""}]),
+  targets: ["boot"],
+  restart: {{mode: "always", delay_ms: 50}},
+  {fields}
+}}
+"""
+}
+
+test test_a_service_owns_every_process_it_starts [fs, process, env, time, error] { |ctx|
+  let cgroups = delegated_root("xinit-tree")?
+  defer { cgroups.remove_dir() }
+  let runaway = "setsid sh -c 'trap \"\" TERM; echo $$ >>\"$XINIT_LOG_ROOT/../NAME.pids\"; while :; do sleep 0.05; done' & setsid sh -c 'echo $$ >>\"$XINIT_LOG_ROOT/../NAME.pids\"; exec sleep 600' & exec sleep 600"
+  check_containment(ctx, "tree-ownership", {
+    tree: tree_unit("tree", runaway.replace("NAME", with: "tree"), ""),
+    group: tree_unit("group", runaway.replace("NAME", with: "group"), "stop_scope: \"group\","),
+  }, """
+type Placed = {cgroup_path: Str}
+
+proc strays(name: Str, count: Int) -> Result[List[Int]] {
+  let pids = fp"{root}/{name}.pids"
+  wait until (pids.read_lines() ?? []).len() >= count within 10s every 10ms
+  [line.parse_int()? for line in pids.read_lines()?]
+}
+
+proc alive(pid: Int) -> Bool { process.kill(pid, signal: "0") is Ok(_) }
+
+proc await_gone(pid: Int) { wait until ! alive(pid) within 10s every 5ms }
+
+for name in ["tree", "group"] {
+  assert await_state(name, "running")?.pid > 0
+  assert json.read(fp"{run_dir}/{name}.json")?.require(Placed)?.cgroup_path == f"{cgroups}/{name}"
+}
+
+let first = await_state("tree", "running")?
+let left = strays("tree", 2)?
+process.kill(first.pid, signal: "KILL")
+let second = await_state("tree", "running", previous: first.pid)?
+for pid in left { await_gone(pid) }
+assert strays("tree", 4)?.len() == 4
+request("stop", "tree")
+assert await_state("tree", "down")?.pid == 0
+for pid in strays("tree", 4)? { await_gone(pid) }
+assert ! fp"{cgroups}/tree".exists()?
+
+let kept = strays("group", 2)?
+request("stop", "group")
+assert await_state("group", "down")?.pid == 0
+for pid in kept { assert alive(pid), "stop_scope group ended a process outside the group" }
+request("start", "group")
+assert await_state("group", "running")?.pid > 0
+request("stop", "group")
+assert await_state("group", "down")?.pid == 0
+for pid in strays("group", 4)? { process.kill(pid, signal: "KILL") }
+""", cgroups:)
+  assert [entry.name for entry in fs.children(cgroups)? if entry.kind == "dir"] == ["group"]
+  wait until fp"{cgroups}/group".remove_dir() is Ok(_) within 10s every 10ms
+}
+
+test test_a_host_without_cgroups_says_so_and_refuses_a_cpu_limit [fs, process, time, error] { |ctx|
+  let missing = test.temp_dir(ctx, name: "no-hierarchy")?
+  check_containment(ctx, "no-cgroups", {
+    plain: tree_unit("plain", "exec sleep 600", ""),
+    limited: tree_unit("limited", "exec sleep 600", "resources: {cpu_max: 50},"),
+  }, """
+groups += [await_state("plain", "running")?.pid]
+await_log("xinit-cgroup-unavailable: service=plain no cgroup v2 hierarchy at ")
+assert await_state("limited", "failed")?.pid == 0
+await_log("xinit-start-failed: service=limited limited: cannot apply resources.cpu_max: no cgroup v2 hierarchy at ")
+""", cgroups: fp"{missing}/xinit")
 }
 
 pure notify_unit(name: Str, script: Str, timeout_ms: Int) -> Str {

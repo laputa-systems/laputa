@@ -61,6 +61,8 @@ export let service = {
     ],
   },
   restart: restart_policy(),
+  # A login session outlives the server that started it, so an operator can restart the server from one.
+  stop_scope: "group",
   logging: "append",
 }
 

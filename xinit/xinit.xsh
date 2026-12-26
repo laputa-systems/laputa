@@ -32,6 +32,7 @@ type Service = {
   cpu_max: Int,
   ready_timeout_ms: Int,
   readiness: Str,
+  stop_scope: Str,
   run_as: RunAs?,
   hooks: List[Str],
 }
@@ -235,6 +236,104 @@ proc sweep_session(session: Int) -> Result[List[ChildExit]] {
     rounds += 1
   }
   reaped
+}
+
+proc cgroup_busy(cgroup: Path) -> Result[Bool] {
+  let events = fp"{cgroup}/cgroup.events"
+  events.exists()? and "populated 1" in events.read_lines()?
+}
+
+proc remove_cgroup(cgroup: Path) {
+  for {path, kind} in fs.children(cgroup)? {
+    if kind == "dir" { remove_cgroup(path) }
+  }
+  cgroup.remove_dir()
+}
+
+## Kills every process a cgroup still holds and removes it with the cgroups below it.
+proc end_cgroup(cgroup: Path) {
+  return unless cgroup.exists()
+
+  if cgroup_busy(cgroup)? {
+    fp"{cgroup}/cgroup.kill".write("1")
+
+    if try { wait until ! cgroup_busy(cgroup)? within 2s every 5ms } is Err(_) {
+      return Err(XinitError.Cleanup(message: f"{cgroup} still holds processes after a kill"))
+    }
+  }
+
+  remove_cgroup(cgroup)
+}
+
+## The cgroup that owns a service's processes, or null where xinit was not given a hierarchy.
+proc service_cgroup(service: Service) -> Result[Path?] {
+  let root = env_value("XINIT_CGROUP_ROOT", "")
+  return null when service.kind != "longrun" or fake_pids() or (root == "" and test_mode())
+  fp"{if root == "" { "/sys/fs/cgroup/xinit" } else { root }}/{service.name}"
+}
+
+## Ends what an earlier scanner or start left of a service that owns its whole tree.
+proc end_leftovers(service: Service) {
+  let cgroup = service_cgroup(service)?
+  end_cgroup(cgroup) when cgroup != null and service.stop_scope == "tree"
+}
+
+## Whether a cgroup, and not just the process group, decides what a stop of the service ends.
+proc owns_tree(service: Service, cgroup_path: Str) -> Result[Bool] {
+  cgroup_path != "" and ! fake_pids()? and service.stop_scope == "tree"
+}
+
+## Gives up the cgroup of a service whose process group is gone: a tree ends with it, while a service that owns only
+## its group leaves the rest running and the cgroup with them.
+proc release_cgroup(service: Service, cgroup_path: Str) {
+  return when cgroup_path == "" or fake_pids()
+
+  if service.stop_scope == "tree" {
+    end_cgroup(Path(cgroup_path))
+  } else {
+    let _ = Path(cgroup_path).remove_dir()
+  }
+}
+
+## Asks what a service started outside its process group to end.
+proc terminate_strays(service: Service, cgroup_path: Str, group: Int) {
+  return unless owns_tree(service, cgroup_path)?
+  let members = fp"{cgroup_path}/cgroup.procs".read_lines() ?? []
+
+  for member in members {
+    let pid = member.parse_int()?
+    if process.group_id(pid) != Ok(group) { let _ = process.kill(pid, signal: "TERM") }
+  }
+}
+
+proc make_cgroup(cgroup: Path, cpu_max: Int) {
+  let hierarchy = cgroup.parent.parent
+  guard fp"{hierarchy}/cgroup.controllers".exists() else { fail f"no cgroup v2 hierarchy at {hierarchy}" }
+  cgroup.mkdir()
+
+  if cpu_max > 0 {
+    fp"{hierarchy}/cgroup.subtree_control".write("+cpu")
+    fp"{cgroup.parent}/cgroup.subtree_control".write("+cpu")
+    fp"{cgroup}/cpu.max".write(f"{cpu_max * 1000} 100000")
+  }
+}
+
+## Makes the cgroup a new process of the service starts in. Without one, the service owns only its process group, and
+## the console says so.
+proc prepare_cgroup(service: Service) -> Result[Path?] {
+  let cgroup = service_cgroup(service)?
+  return null when cgroup == null
+  end_leftovers(service)
+
+  if let Err(problem) = make_cgroup(cgroup, service.cpu_max) {
+    if service.cpu_max > 0 {
+      return Err(XinitError.Failed(kind: "xinit-cgroup", message: f"{service.name}: cannot apply resources.cpu_max: {problem.message}"))
+    }
+    eprint --flush f"xinit-cgroup-unavailable: service={service.name} {problem.message}"
+    return null
+  }
+
+  cgroup
 }
 
 proc scanner_wake_path() -> Result[Path] {
@@ -857,6 +956,10 @@ proc check_service_values(service: Service) {
     service_field_error(source, "readiness", "must be auto, or notify for a longrun")
   }
 
+  if service.stop_scope not in ["tree", "group"] {
+    service_field_error(source, "stop_scope", "must be tree or group")
+  }
+
   for range in [
     {field: "restart.delay_ms", value: service.delay_ms},
     {field: "restart.max_delay_ms", value: service.max_delay_ms},
@@ -922,7 +1025,7 @@ proc run_as_from_record(raw: Record, path_value: Path) [process, error] -> Resul
 }
 
 proc service_from_record(path_value: Path, raw: Record) [process, error] -> Result[Service] {
-  check_service_fields(raw, ["name", "command", "kind", "targets", "dependencies", "restart", "readiness", "ready_timeout_ms", "stop_timeout_ms", "hook_timeout_ms", "logging", "log", "resources", "run_as"], path_value)
+  check_service_fields(raw, ["name", "command", "kind", "targets", "dependencies", "restart", "readiness", "ready_timeout_ms", "stop_timeout_ms", "stop_scope", "hook_timeout_ms", "logging", "log", "resources", "run_as"], path_value)
   let identity = raw.require(ServiceIdentity).context("xinit-service", field_context(path_value, "name"))?
   let kind = field_str(raw, "kind", "longrun", path_value)?
 
@@ -981,6 +1084,7 @@ proc service_from_record(path_value: Path, raw: Record) [process, error] -> Resu
   let stop_timeout_ms = field_int(raw, "stop_timeout_ms", 200, path_value)?
   let hook_timeout_ms = field_int(raw, "hook_timeout_ms", 10000, path_value)?
   let readiness = field_str(raw, "readiness", "auto", path_value)?
+  let stop_scope = field_str(raw, "stop_scope", "tree", path_value)?
   let run_as = run_as_from_record(raw, path_value)?
 
   let service: Service = Service(
@@ -1005,6 +1109,7 @@ proc service_from_record(path_value: Path, raw: Record) [process, error] -> Resu
     cpu_max:,
     ready_timeout_ms:,
     readiness:,
+    stop_scope:,
     run_as:,
     hooks: [],
   )
@@ -1538,7 +1643,7 @@ proc reload_unit(service: Service, pid: Int) {
   }
 }
 
-proc cleanup_failed_start(service: Service, pid: Int, failure: Error) {
+proc cleanup_failed_start(service: Service, pid: Int, cgroup_path: Str, failure: Error) {
   if pid > 0 {
     match unix.shutdown_process_groups([pid], time.millis(service.stop_timeout_ms), 100ms) {
       Ok(cleanup) => {
@@ -1551,13 +1656,15 @@ proc cleanup_failed_start(service: Service, pid: Int, failure: Error) {
       }
     }
   }
+
+  release_cgroup(service, cgroup_path)
 }
 
-proc spawned_readiness(service: Service, pid: Int) -> Result[Bool] {
+proc spawned_readiness(service: Service, pid: Int, cgroup_path: Str) -> Result[Bool] {
   match wait_ready(service, pid) {
     Ok(ready) => ready
     Err(failure) => {
-      cleanup_failed_start(service, pid, failure)
+      cleanup_failed_start(service, pid, cgroup_path, failure)
       Err(failure)
     }
   }
@@ -1621,13 +1728,18 @@ proc spawn_service(service: Service, restarts: Int, notify: Bool) -> Result[Spaw
     }
   }
 
+  let cgroup = prepare_cgroup(service)?
+  errdefer { if cgroup != null { let _ = cgroup.remove_dir() } }
+  let resolved = service_command(service)?
+  let command = if cgroup == null { resolved } else { process.with_cgroup(resolved, cgroup) }
+  let owned = if cgroup == null { cgroup_path } else { cgroup.display() }
   let use_notify = notify and service.readiness == "notify"
   let defer_ready = notify and ! use_notify and "ready" in service.hooks
   let settled_state = if defer_ready { "starting" } else { "running" }
 
   if service.log == "none" {
-    let child = unix.spawn_process_group(service_command(service)?, notify: use_notify)?
-    let ready = if use_notify or defer_ready { false } else { spawned_readiness(service, child.pid)? }
+    let child = unix.spawn_process_group(command, notify: use_notify)?
+    let ready = if use_notify or defer_ready { false } else { spawned_readiness(service, child.pid, owned)? }
 
     return {
       status: {
@@ -1639,14 +1751,13 @@ proc spawn_service(service: Service, restarts: Int, notify: Bool) -> Result[Spaw
         log: service.log,
         restarts,
         ready,
-        cgroup_path,
+        cgroup_path: owned,
         start_time_ms: 0,
       },
       notify_fd: child.notify_fd,
     }
   }
 
-  let command = service_command(service)?
   let path_value = log_path(service.name)?
 
   match path_value.parent.mkdir() {
@@ -1656,7 +1767,7 @@ proc spawn_service(service: Service, restarts: Int, notify: Bool) -> Result[Spaw
 
   maybe_rotate_log(service.name, service.log_max_size, service.log_keep)
   let child = unix.spawn_process_group_log(command, path_value, notify: use_notify)?
-  let ready = if use_notify or defer_ready { false } else { spawned_readiness(service, child.pid)? }
+  let ready = if use_notify or defer_ready { false } else { spawned_readiness(service, child.pid, owned)? }
 
   {
     status: {
@@ -1668,7 +1779,7 @@ proc spawn_service(service: Service, restarts: Int, notify: Bool) -> Result[Spaw
       log: service.log,
       restarts,
       ready,
-      cgroup_path,
+      cgroup_path: owned,
       start_time_ms: 0,
     },
     notify_fd: child.notify_fd,
@@ -1708,7 +1819,7 @@ proc start_one_service(name: Str) -> Result[SavedStatus] {
   match recorded {
     Ok(status) => status
     Err(failure) => {
-      cleanup_failed_start(service, base.pid, failure)
+      cleanup_failed_start(service, base.pid, base.cgroup_path, failure)
       Err(failure)
     }
   }
@@ -1858,6 +1969,8 @@ proc stop_service(name: Str, qualifier = "") {
       Ok(_) | Err(_) => {}
     }
   }
+
+  release_cgroup(service, current.cgroup_path)
 
   let stopped = {
     name: current.name,
@@ -2298,6 +2411,23 @@ proc stop_group(unit: ServiceUnit, group_pid: Int, term_ms: Int) -> Result[List[
   cleanup.reaped
 }
 
+## Stops what the service of a unit still runs: its process group and, when it owns its whole tree, every process that
+## left the group. Both share one `stop_timeout_ms`; what is left then is killed.
+proc stop_tree(unit: ServiceUnit, group_pid: Int) -> Result[List[ChildExit]] {
+  let service = unit.service
+  let deadline = elapsed_now_ms()? + service.stop_timeout_ms
+  terminate_strays(service, unit.cgroup_path, group_pid)
+  let reaped = if group_pid > 0 { stop_group(unit, group_pid, service.stop_timeout_ms)? } else { [] }
+
+  if owns_tree(service, unit.cgroup_path)? {
+    let left = time.millis(remaining_ms(deadline, elapsed_now_ms()?))
+    let _ = try { wait until ! cgroup_busy(Path(unit.cgroup_path))? within left every 5ms }
+  }
+
+  release_cgroup(service, unit.cgroup_path)
+  reaped
+}
+
 proc settle(unit: ServiceUnit) -> Result[ServiceUnit] {
   let settled: ServiceUnit = if unit.settled in ["stopped", "pending"] or unit.desired == "down" {
     unit_reset(unit, unit.settled)
@@ -2318,7 +2448,7 @@ proc begin_finish(unit: ServiceUnit, now: Int) -> Result[ServiceUnit] {
 }
 
 proc end_stop(unit: ServiceUnit, stopped_by_hook: Bool, now: Int) -> Result[UnitChange] {
-  let children = if stopped_by_hook or unit.pid <= 0 { [] } else { stop_group(unit, unit.pid, unit.service.stop_timeout_ms)? }
+  let children = stop_tree(unit, if stopped_by_hook { 0 } else { unit.pid })?
   {unit: begin_finish({...unit, pid: 0, cgroup_path: ""}, now)?, children}
 }
 
@@ -2348,7 +2478,7 @@ proc begin_stop(unit: ServiceUnit, settled: Str, now: Int) -> Result[UnitChange]
 }
 
 proc leader_exited(unit: ServiceUnit, status: Status, now: Int) -> Result[UnitChange] {
-  let reaped = stop_group(unit, unit.pid, unit.service.stop_timeout_ms)?
+  let reaped = stop_tree(unit, unit.pid)?
 
   return {unit: {...unit, pid: 0}, children: reaped} when unit_ending(unit)
 
@@ -2739,6 +2869,7 @@ proc scan_units(services: List[Service]) {
 
   for unit in units {
     set_control_owner(unit.service.name, "")
+    end_leftovers(unit.service)
   }
 
   let wake_path = scanner_wake_path()?
@@ -2834,6 +2965,7 @@ pure service_configuration(service: Service) -> Record {
     readiness: service.readiness,
     ready_timeout_ms: service.ready_timeout_ms,
     stop_timeout_ms: service.stop_timeout_ms,
+    stop_scope: service.stop_scope,
     hook_timeout_ms: service.hook_timeout_ms,
     log: {mode: service.log, max_size: service.log_max_size, keep: service.log_keep},
     resources: {cpu_max: service.cpu_max},

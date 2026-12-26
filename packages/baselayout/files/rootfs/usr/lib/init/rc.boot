@@ -8,6 +8,11 @@ let mount_sys = linux.mount(b"sys", p"/sys", fstype: "sysfs", options: ["nosuid"
 let mount_run = linux.mount(b"run", p"/run", fstype: "tmpfs", options: ["mode=0755", "nosuid", "nodev"])
 let mount_dev = linux.mount(b"dev", p"/dev", fstype: "devtmpfs", options: ["mode=0755", "nosuid"])
 
+# xinit gives each service a cgroup here. Without the mount it says so and falls back to process groups.
+if p"/sys/fs/cgroup".exists() {
+  let _ = linux.mount(b"cgroup2", p"/sys/fs/cgroup", fstype: "cgroup2", options: ["nosuid", "noexec", "nodev"])
+}
+
 for dir in [p"/dev/pts", p"/dev/shm"] {
   dir.mkdir()
 }

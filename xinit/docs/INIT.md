@@ -95,6 +95,7 @@ values before application. `check` also rejects missing dependencies and cycles.
 | `restart` | `mode`: `always`, `on_failure`, `never`; default `on_failure` for `longrun`, `never` otherwise. `delay_ms`, `max_delay_ms`, `stable_after_ms`. |
 | `readiness` | `"auto"` (default), or `"notify"` for a longrun. |
 | `ready_timeout_ms`, `stop_timeout_ms` | Defaults 5000 and 200. |
+| `stop_scope` | `"tree"` (default) or `"group"`: [what a stop ends](#process-ownership). |
 | `hook_timeout_ms` | How long a `stop()`, `finish()` or `reload()` hook may run. Default 10000. |
 | `logging` | `"append"` (default) or `"off"`. |
 | `log` | `{mode, max_size, keep}`; `mode` is required and must be `"append"` or `"off"`. Conflicts with `logging`. |
@@ -152,6 +153,8 @@ The remaining explicitly controlled fields are:
 - `XINIT_TEST_FAKE_PIDS`: preserves fake saved PIDs, bypasses live scanner
   detection, skips the session sweep and the scanner wake, and selects a
   synthetic cgroup label for native fixtures.
+- `XINIT_CGROUP_ROOT`: the directory for service cgroups, in place of `/sys/fs/cgroup/xinit`. Under
+  `XINIT_TEST_ALLOW_NON_PID1`, services get cgroups only when it is set.
 - `XINIT_TEST_MAX_EVENTS`: bounds scanner events for native fixtures.
 - `XINIT_TEST_XSH`, `XINIT_TEST_SCRIPT`: name the interpreter and the xinit script that run hooks, for a
   fixture whose own process is neither.
@@ -191,11 +194,11 @@ scanner owns the run directory.
 holds one unit; `scan` holds a target's services, or a service and its
 dependencies. The scanner owns and reaps its children, writes their status
 JSON, and on `SIGTERM` or `SIGINT` stops them in reverse dependency order.
-When a service leader exits, the scanner stops and reaps its remaining process
-group before `finish()` and respawn. Scanner shutdown reaps owned groups before
-returning. Group cleanup allows up to `stop_timeout_ms` for TERM and up to
-100 ms after KILL. It returns early after every owned group is reaped.
-A group surviving that bound produces an `XinitError.Cleanup` error, which ends the scanner.
+When a service leader exits, the scanner stops [what the service still
+owns](#process-ownership) before `finish()` and respawn. Scanner shutdown does the same before
+returning. Cleanup allows up to `stop_timeout_ms` for TERM, then up to
+100 ms after KILL for the process group and 2 seconds for the cgroup. It returns early after everything ended.
+What survives that bound produces an `XinitError.Cleanup` error, which ends the scanner.
 
 PID 1 starts every `respawn` inittab entry, gettys included, as the leader of
 a new session. When that leader exits, PID 1 sends TERM to every live process
@@ -205,7 +208,8 @@ sweeps before it respawns the entry, so a SIGKILLed scanner's workers stop
 before a new scanner starts them again. The session ID needs no record, so a
 worker spawned just before the scanner died is found too. Shutdown sweeps each
 respawn session after stopping the inittab groups. Three limits remain. A
-process that calls `setsid` leaves the session and escapes the sweep. Services
+process that calls `setsid` leaves the session and escapes the sweep, unless it
+belongs to a service, whose cgroup the next scanner ends. Services
 that a console login starts directly with `xinit start` share that getty's
 session, so they are stopped when the getty respawns. On Linux, a process
 group number can be reused between listing and signalling once PIDs wrap;
@@ -268,7 +272,7 @@ A broken module or hook is contained to its own unit in the same way. The scanne
 | `load` | The module does not load, or its declaration is invalid | `failed`. Its targets are unknown, so every `scan TARGET` reports it. `xinit start` loads it again. |
 | `load` | The service names an unknown dependency, or is part of a dependency cycle | `failed`, without its dependencies: services ordered after it still start, and services that `need` it stay `pending`. `xinit start` checks it again. |
 | `finish` | `finish()` after an exit | `failed`, and retried like a failed start; after `xinit restart` it starts again. |
-| `stop` | `stop()` | The process group is stopped as if there were no hook. `failed` after `xinit stop`; `xinit restart` starts it again. |
+| `stop` | `stop()` | The service is stopped as if there were no hook. `failed` after `xinit stop`; `xinit restart` starts it again. |
 | `reload` | `reload()` | Still `running` with the same process. |
 
 A hook fails when it returns an error, exits with a nonzero status, ends with a runtime error or
@@ -323,10 +327,25 @@ service file named `coldplug`, `logger`, `net`, `dns` or `firewall` is an ordina
 and takes precedence over the built-in facility of that name; without such a
 file the name resolves to nothing and gates nothing.
 
+### Process ownership
+
+Each longrun starts inside its own cgroup, `/sys/fs/cgroup/xinit/SERVICE`, which `status` reports. The
+process joins it before the program runs, so every descendant is in it, whatever session or process
+group it moves to. When the service stops or its leader exits, xinit sends `TERM` to all of them, kills
+what is left after `stop_timeout_ms` and removes the cgroup. A scanner also ends the cgroups its own
+services left behind when an earlier scanner was killed.
+
+`stop_scope: "group"` limits all of this to the leader's process group. A login server needs it: the
+sessions it started must outlive its restart. Its cgroup stays until the last of them ends.
+
+`rc.boot` mounts the cgroup v2 hierarchy. Where there is none, or it is read-only, the service owns only
+its process group, a descendant that leaves the group escapes, and each start prints
+`xinit-cgroup-unavailable: service=NAME REASON`. Hooks and oneshots own their process group only.
+
 ### Stop and reload
 
-Without a `stop()` hook, stop sends `TERM` to the saved process group, then
-`KILL` after `stop_timeout_ms`. `reload` runs `reload()` if exported, otherwise
+Without a `stop()` hook, stop sends `TERM` to [what the service owns](#process-ownership), then
+`KILL` after `stop_timeout_ms`. What a `stop()` hook leaves running in the service's cgroup ends the same way. `reload` runs `reload()` if exported, otherwise
 sends `SIGHUP` to the saved process group; it does not change state.
 
 ### Logs
@@ -364,9 +383,9 @@ blocked and failed sinks) rather than in the supervisor.
 
 ### Resources
 
-`resources: {cpu_max: N}` limits the process tree to N percent of one CPU
-through cgroups v2, matching `run --cpumax`. macOS accepts it as a no-op. No
-other cgroup policy exists.
+`resources: {cpu_max: N}` limits the whole tree of a longrun to N percent of one CPU, through
+`cpu.max` in the service's cgroup. A host that cannot apply the limit fails the start; Laputa's own
+kernel is one, because it is built without `CONFIG_CFS_BANDWIDTH`. No other resource policy exists.
 
 ### Identity
 
