@@ -419,16 +419,6 @@ and its remaining limits.
 - **Fix with:** security
 - **Effort:** S
 
-### LAP-193 · P3 · An interrupted store GC or an unsynced proof cache can block a package key
-
-- **Area:** Package store · crash recovery
-- **Where:** `pm/store.xsh:656-689`; `pm/execute.xsh:219-240,307-341`
-- **Problem:** Unproven: read in source, no crash was injected. Garbage collection can stop between its steps and leave a key that is neither present nor absent, and a proof file is published without a sync, so a power loss can leave it empty. Later builds of that key then fail until someone repairs the store.
-- **Recommendation:** Treat an incomplete key or an unreadable proof as absent and rebuild it, and sync a proof before it is published.
-- **Acceptance:** Tests stop GC between each step and truncate a proof file; the next build of that key succeeds.
-- **Fix with:** durable-state
-- **Effort:** S
-
 ### LAP-197 · P3 · A service hook that hangs or crashes still stops the whole scanner
 
 - **Area:** Boot · xinit
