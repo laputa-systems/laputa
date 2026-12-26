@@ -563,20 +563,21 @@ test test_status_compat_cgroup_and_log_open_failure [fs, process, error] { |ctx|
 
   assert "\"cgroup_path\":\"dry-run:/xinit/demo\"" in fp"{cgroup_run_dir}/demo.json".read_text()?
   let blocker = fp"{root}/not-a-dir"
-  let failed_run = fp"{root}/failed-run"
+  let logless_run = fp"{root}/logless-run"
   blocker.write("file")
-  let failed = run_xinit(
+  let logless = run_xinit(
     ctx,
     ["start", "demo"],
     {
       XINIT_SERVICE_DIR: service_dir.display(),
-      XINIT_RUN_DIR: failed_run.display(),
+      XINIT_RUN_DIR: logless_run.display(),
       XINIT_LOG_ROOT: blocker.display(),
       XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1",
     },
   )?
-  assert_failed_with(failed, "xinit-log")
-  assert ! fp"{root}/failed-run/demo.json".exists()?
+  assert logless.success, logless.stderr
+  assert "xinit-log-unavailable: service=demo " in logless.stderr, logless.stderr
+  assert json.get(json.read(fp"{logless_run}/demo.json")?, ["state"])? == "running"
 }
 
 test test_idempotent_start_and_supervise_restart [fs, process, error] { |ctx|
