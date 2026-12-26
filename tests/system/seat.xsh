@@ -1,0 +1,293 @@
+##! The seat service as its clients see it. The transcripts are those of the Rust seatd that it replaced. No device is opened here; the guest
+##! proofs do that.
+use packages.laputa-seat.device
+
+const SERVICE = p"packages/laputa-seat/seat.xsh"
+
+const OPEN_SEAT = 1
+const CLOSE_SEAT = 2
+const OPEN_DEVICE = 3
+const CLOSE_DEVICE = 4
+const DISABLED = 5
+const SWITCH = 6
+const PING = 7
+
+const NAMED = b"\x06\0seat0\0"
+
+type Answer = {word: Str, body: Bytes}
+
+type Service = {process: ProcessHandle, socket: Path, log: Path}
+
+proc own_group() -> Result[Str, Error] {
+  let own = unix.id()?
+  for known in own.groups { return Ok(known.name) when known.gid == own.gid }
+  fail "this user's group has no name"
+}
+
+proc start(ctx: TestContext) -> Result[Service, Error] {
+  let root = test.temp_dir(ctx, name: "seat")?
+  let socket = fp"{root}/s"
+  start_at(ctx, socket)
+}
+
+proc start_at(ctx: TestContext, socket: Path) -> Result[Service, Error] {
+  let log = fp"{socket.parent}/log"
+  let child = spawn process.command_argv(ctx.xsh_bin, ["xsh", SERVICE.display(), "--", socket.display(), own_group()?], stdout: log, stderr: log)?
+  for _ in range(500) {
+    if let Ok(probe) = unix.connect_stream(socket, 1s) {
+      unix.close_fd(probe)
+      return Ok(Service(process: child, socket:, log:))
+    }
+    time.sleep(20ms)
+  }
+  fail f"the service did not start: {log.read_text() ?? ""}"
+}
+
+proc stop(service: Service) {
+  process.kill(service.process.pid, signal: "TERM")
+  let _ = process.wait_timeout([service.process], 10s)?
+  assert !service.socket.exists()?, "the socket is removed"
+}
+
+proc join(service: Service) -> Result[Int, Error] {
+  unix.connect_stream(service.socket, 5s)
+}
+
+pure message(word: Int, body: Bytes) -> Result[Bytes, Error] {
+  Ok(bytes.concat([bytes.pack_le(word, 2)?, bytes.pack_le(body.len(), 2)?, body]))
+}
+
+proc ask(fd: Int, word: Int, body = b"") {
+  let _ = unix.write_all_fd(fd, message(word, body)?)?
+}
+
+pure whole(value: Int) -> Result[Bytes, Error] {
+  bytes.pack_signed(value, 4, "little")
+}
+
+pure path_body(path: Str) -> Result[Bytes, Error] {
+  let text = bytes.concat([bytes.from_text(path), b"\0"])
+  Ok(bytes.concat([bytes.pack_le(text.len(), 2)?, text]))
+}
+
+proc take(fd: Int, size: Int) -> Result[Bytes, Error] {
+  var data = b""
+  while data.len() < size {
+    guard !unix.poll_fds([{fd: fd, events: ["readable"]}], 10s)?.is_empty() else { fail "no answer" }
+    let part = unix.read_fd(fd, size - data.len())?
+    guard !part.is_empty() else { fail "disconnected" }
+    data = bytes.concat([data, part])
+  }
+  Ok(data)
+}
+
+# COUNT answers: each its word, and the number or the bytes that came with it.
+proc answers(fd: Int, count: Int) -> Result[List[Answer], Error] {
+  let words: Map[Str] = {
+    "32769": "opened", "32770": "closed", "32771": "device", "32772": "device closed", "32773": "disable", "32774": "enable", "32775": "pong",
+    "32776": "switched", "32777": "disabled", "65535": "refused",
+  }
+  var found: List[Answer] = []
+  for _ in range(count) {
+    let header = take(fd, 4)?
+    let size = bytes.unpack_le(header, 2, 2)?
+    found += [Answer(word: words[f"{bytes.unpack_le(header, 2, 0)?}"], body: if size == 0 { b"" } else { take(fd, size)? })]
+  }
+  Ok(found)
+}
+
+proc words(fd: Int, count: Int) -> Result[List[Str], Error] {
+  Ok([answer.word for answer in answers(fd, count)?])
+}
+
+proc open_descriptors(service: Service) -> Result[Int, Error] {
+  Ok([entry for entry in fs.children(fp"/proc/{service.process.pid}/fd")?].len())
+}
+
+proc is_cut_off(fd: Int) -> Result[Bool, Error] {
+  match take(fd, 1) {
+    Ok(_) => Ok(false)
+    Err(problem) => Ok(problem.message == "disconnected" or problem.errno == 104)
+  }
+}
+
+test test_one_client_opens_and_closes_the_seat [fs, net, process, time, error] { |ctx|
+  let service = start(ctx)?
+  let client = join(service)?
+  ask(client, PING)
+  ask(client, OPEN_SEAT)
+  ask(client, PING)
+  ask(client, CLOSE_SEAT)
+  ask(client, PING)
+  let said = answers(client, 6)?
+  assert [answer.word for answer in said] == ["pong", "opened", "enable", "pong", "closed", "pong"]
+  assert said[1].body == NAMED
+  unix.close_fd(client)
+  stop(service)
+}
+
+test test_what_cannot_be_done_is_refused_with_the_reason [fs, net, process, time, error] { |ctx|
+  let service = start(ctx)?
+  let client = join(service)?
+  ask(client, OPEN_SEAT)
+  ask(client, OPEN_DEVICE, path_body("/dev/null")?)
+  ask(client, OPEN_DEVICE, path_body("/dev/input/event99999")?)
+  ask(client, CLOSE_DEVICE, whole(99)?)
+  ask(client, SWITCH, whole(0)?)
+  ask(client, SWITCH, whole(-3)?)
+  ask(client, SWITCH, whole(99)?)
+  ask(client, SWITCH, whole(1)?)
+  ask(client, DISABLED)
+  ask(client, CLOSE_SEAT)
+  let said = answers(client, 11)?
+  assert [answer.word for answer in said] == ["opened", "enable", "refused", "refused", "refused", "refused", "refused", "refused", "switched", "refused", "closed"]
+  assert [bytes.unpack_le(answer.body, 4, 0)? for answer in said if answer.word == "refused"] == [2, 2, 9, 22, 22, 22, 16]
+  unix.close_fd(client)
+  stop(service)
+}
+
+test test_the_seat_goes_to_another_client_and_back [fs, net, process, time, error] { |ctx|
+  let service = start(ctx)?
+  let first = join(service)?
+  let second = join(service)?
+  ask(first, OPEN_SEAT)
+  assert words(first, 2)? == ["opened", "enable"]
+  ask(second, OPEN_SEAT)
+  assert words(second, 1)? == ["opened"]
+  ask(second, OPEN_DEVICE, path_body("/dev/null")?)
+  assert bytes.unpack_le(answers(second, 1)?[0].body, 4, 0)? == 1, "only the active client opens devices"
+  ask(first, SWITCH, whole(2)?)
+  assert words(first, 2)? == ["disable", "switched"]
+  ask(first, DISABLED)
+  assert words(first, 1)? == ["disabled"]
+  assert words(second, 1)? == ["enable"]
+  ask(second, CLOSE_SEAT)
+  assert words(second, 1)? == ["closed"]
+  ask(first, CLOSE_SEAT)
+  assert words(first, 2)? == ["enable", "closed"]
+  unix.close_fd(first)
+  unix.close_fd(second)
+  stop(service)
+}
+
+test test_the_newest_waiting_client_is_next_also_when_the_active_one_dies [fs, net, process, time, error] { |ctx|
+  let service = start(ctx)?
+  let first = join(service)?
+  ask(first, OPEN_SEAT)
+  assert words(first, 2)? == ["opened", "enable"]
+  let older = join(service)?
+  ask(older, OPEN_SEAT)
+  assert words(older, 1)? == ["opened"]
+  let newer = join(service)?
+  ask(newer, OPEN_SEAT)
+  assert words(newer, 1)? == ["opened"]
+  unix.close_fd(first)
+  assert words(newer, 1)? == ["enable"]
+  assert unix.poll_fds([{fd: older, events: ["readable"]}], 100ms)?.is_empty()
+  unix.close_fd(older)
+  unix.close_fd(newer)
+  stop(service)
+}
+
+test test_a_client_that_breaks_the_protocol_is_cut_off [fs, net, process, time, error] { |ctx|
+  let service = start(ctx)?
+  let good = join(service)?
+  ask(good, OPEN_SEAT)
+  assert words(good, 2)? == ["opened", "enable"]
+  let broken = [
+    message(999, b"")?, message(OPEN_SEAT, b"\x01")?, message(OPEN_DEVICE, b"\x09\0")?, message(CLOSE_DEVICE, b"\x01\x02")?, message(CLOSE_SEAT, b"")?,
+    message(DISABLED, b"")?, message(SWITCH, whole(1)?)?, b"\x07\0\xff\xff",
+  ]
+  for bad in broken {
+    let client = join(service)?
+    let _ = unix.write_all_fd(client, bad)?
+    assert is_cut_off(client)?, f"{bad.hex()}"
+    unix.close_fd(client)
+  }
+  # With a seat.
+  let paths = [b"", b"\x01\0\0\0", b"\x05\0/dev", b"\x06\0/d\0v\0\0", b"\x07\0/dev\0"]
+  for bad in [message(OPEN_SEAT, b"")?, @[message(OPEN_DEVICE, body)? for body in paths]] {
+    let client = join(service)?
+    ask(client, OPEN_SEAT)
+    assert words(client, 1)? == ["opened"]
+    let _ = unix.write_all_fd(client, bad)?
+    assert is_cut_off(client)?, f"{bad.hex()}"
+    unix.close_fd(client)
+  }
+  ask(good, PING)
+  assert words(good, 1)? == ["pong"], "the others do not notice"
+  unix.close_fd(good)
+  stop(service)
+}
+
+test test_messages_may_come_in_pieces_and_descriptors_with_them_are_dropped [fs, net, process, time, error] { |ctx|
+  let service = start(ctx)?
+  let client = join(service)?
+  for byte in message(OPEN_SEAT, b"")?.chunks(1) {
+    let _ = linux.sendto(client, byte, rights: [0])?
+    time.sleep(10ms)
+  }
+  assert words(client, 2)? == ["opened", "enable"]
+  let before = open_descriptors(service)?
+  for _ in range(20) { let _ = linux.sendto(client, message(PING, b"")?, rights: [0, 0, 0])? }
+  assert words(client, 20)?.len() == 20
+  assert open_descriptors(service)? == before
+  unix.close_fd(client)
+  stop(service)
+}
+
+test test_a_client_that_never_reads_does_not_stop_the_service [fs, net, process, time, error] { |ctx|
+  let service = start(ctx)?
+  let deaf = join(service)?
+  let pings = bytes.concat([message(PING, b"")? for _ in range(60)])
+  var sent = 0
+  while sent < 200000 {
+    guard !unix.poll_fds([{fd: deaf, events: ["writable"]}], 10s)?.is_empty() else { fail "the service does not read" }
+    match unix.write_fd(deaf, pings) {
+      Ok(count) => { sent += count }
+      Err(_) => { break }
+    }
+  }
+  let good = join(service)?
+  ask(good, PING)
+  assert words(good, 1)? == ["pong"]
+  unix.close_fd(good)
+  unix.close_fd(deaf)
+  stop(service)
+}
+
+test test_a_second_service_leaves_the_first_alone_and_a_dead_one_leaves_no_trouble [fs, net, process, time, error] { |ctx|
+  let service = start(ctx)?
+  let log = fp"{service.socket.parent}/second"
+  let second = process.run(process.command_argv(ctx.xsh_bin, ["xsh", SERVICE.display(), "--", service.socket.display(), own_group()?], stdout: log, stderr: log))?
+  assert !second.ok
+  let client = join(service)?
+  ask(client, PING)
+  assert words(client, 1)? == ["pong"]
+  unix.close_fd(client)
+  process.kill(service.process.pid, signal: "KILL")
+  let _ = process.wait_timeout([service.process], 10s)?
+  assert service.socket.exists()?
+  stop(start_at(ctx, service.socket)?)
+  service.socket.write("a file")
+  assert !process.run(process.command_argv(ctx.xsh_bin, ["xsh", SERVICE.display(), "--", service.socket.display(), own_group()?], stdout: log, stderr: log))?.ok
+  assert service.socket.read_text()? == "a file"
+}
+
+test test_the_socket_is_for_its_group_only [fs, net, process, time, error] { |ctx|
+  let service = start(ctx)?
+  let stat = fs.stat(service.socket)?
+  assert stat.mode.bit_and(0o777) == 0o660
+  assert stat.gid == unix.id()?.gid
+  stop(service)
+}
+
+test test_only_the_kernels_own_names_of_screens_and_input_devices_count {
+  assert device.kind("/dev/dri/card0") != null
+  assert device.kind("/dev/input/event12") != null
+  for path in [
+    "", "/dev/null", "/dev/dri/", "/dev/dri/card", "/dev/dri/renderD128", "/dev/dri/card0/", "/dev/dri/card00", "/dev/dri/card-1", "/dev/dri/card+1",
+    "/dev/dri/../sda", "/dev/dri/card0/../../sda", "/dev/dri/by-path/pci-card", "/dev/input/mice", "/dev/input/event", "/dev/input/event 1", "/dev/input/event1x",
+    "/dev/hidraw0", "dev/dri/card0", "//dev/dri/card0", "/dev/tty1", "/dev/mem",
+  ] { assert device.kind(path) == null, path }
+}

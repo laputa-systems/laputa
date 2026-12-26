@@ -205,7 +205,7 @@ Known TLS consumers and their cutover:
 | `ntpd-rs` (xinit-supervised) | Rustls with the platform verifier for NTS key exchange; no Laputa SPKI policy | `xinit restart ntpd-rs` |
 | `oxish-server` (SSH daemon, xinit-supervised) | Host keys only; Graviola, no TLS roots | None needed |
 | `laputa-net` (`ifup`, oneshot) | No long-lived client | None needed |
-| `seatd`, `wpa_supplicant` | No TLS | None needed |
+| `wpa_supplicant` | No TLS | None needed |
 | Long-lived XSH network clients | Pool pins its trust snapshot; changes fail closed until the pool is recreated | Close and recreate the pool (`net.close_pool`, then `net.pool`); the service keeps the rest of its state |
 
 `trust update` never restarts services itself, so a restart failure cannot
@@ -283,7 +283,7 @@ directly; it is not a full NTS-KE handshake. The `cargo` row was observed
 with the host `cargo` 1.99.0-nightly and `CARGO_HTTP_CAINFO`; the packaged
 binary is the same upstream OpenSSL-based build but has not been run
 through the fixture. Other packages have no TLS client (`oxish`,
-`wpa_supplicant`, `seatd-rs`, `laputa-net`) or build `rustic`
+`wpa_supplicant`, `laputa-net`) or build `rustic`
 with `--no-default-features`; the `rustic` network feature set was not
 inspected.
 

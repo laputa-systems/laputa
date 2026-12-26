@@ -11,7 +11,7 @@ starts before the session.
 
 ## Source and artifact contract
 
-Tinyland and its separate seatd daemon come from the independent
+Tinyland comes from the independent
 [upstream workspace](https://github.com/laputa-systems/tinyland), pinned once
 in `packages/upstream_pins.xsh`. doas-rs retains a separate upstream
 repository. Recipes fetch checksum-pinned archives and lockfiles. Shared
@@ -19,9 +19,8 @@ fixes, adjustments, and features land upstream before recipe pins change.
 No component implementation is vendored here.
 
 `pm/rust.xsh` owns standard-library staging for package builds. Recipes retain
-their distribution linker and dependency policy. The seatd package installs
-its daemon and xinit service; it no longer ships the unused C libseat client.
-Tinyland's native Rust client uses the shared upstream protocol crate.
+their distribution linker and dependency policy. Tinyland's native
+client speaks to the [seat service](SEAT.md), which is written in XSH here.
 
 Keep the privileged seat daemon and unprivileged compositor in separate
 processes. Supervision and distribution session policy remain here. Component
@@ -58,8 +57,8 @@ XSH su applet and the packaged `/usr/bin/doas`, including terminal-attached
 and detached execution. An explicit loader invocation cannot establish a
 setuid transition.
 
-One xinit scanner owns the device service, seatd, and the session.
-The device service signals readiness once every device has its group and mode. Seatd starts
+One xinit scanner owns the device service, the seat service, and the session.
+The device service signals readiness once every device has its group and mode. The seat service starts
 after that and signals readiness separately. Launchers require actual
 readiness rather than accepting xinit's timeout promotion. Session exit,
 compositor loss, and broker loss restart the session under that scanner.
@@ -305,7 +304,7 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   password ends the lock, and without the other two, `drives` and `wifi` don't work. A
   system whose installer set a password before one of them existed needs its line added by
   hand.
-- **Ctrl+Alt+Fn does nothing here.** The profile's seatd binds no virtual terminal.
+- **Ctrl+Alt+Fn does nothing here.** The [seat service](SEAT.md#virtual-consoles) follows no console as shipped.
 - **Text copied from a window survives that window,** up to 16 MiB. There is no primary
   selection, because Ghostty doesn't use it on Wayland.
 
@@ -338,7 +337,7 @@ $XSH_HOST tests/integration/workstation_session.xsh
 - An account without a password is not locked and the request says why.
 - An idle session locks itself, and the right password ends each lock. The proof adds
   `lock-after` and one binding to `/etc/tinyland/desktop.conf`, which replace the
-  defaults, and changes seatd's setting for the terminal switch.
+  defaults, and lets the seat follow the virtual consoles for the terminal switch.
 
 The second proof installs the image at the installer's own prompts, giving wrong answers
 first, and boots the disk. The desktop starts locked, stays locked after a wrong password,

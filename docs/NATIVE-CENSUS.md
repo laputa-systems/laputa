@@ -23,15 +23,15 @@ document was measured with; the plan is the profile's transitive closure, not
 the font-only plan that an earlier `make plan` selection leaves behind:
 
 ```bash
-make build PKGS="baselayout ca-certificates xsh laputa-pm xinit seatd-rs doas-rs tinyland ghostty-custom play"
+make build PKGS="baselayout ca-certificates xsh laputa-pm xinit laputa-seat doas-rs tinyland ghostty-custom play"
 xsh pm.xsh -- repo plan --repo . --target x86_64-linux-musl \
   --root baselayout --root ca-certificates --root xsh --root laputa-pm --root xinit \
-  --root seatd-rs --root doas-rs --root tinyland --root ghostty-custom \
+  --root laputa-seat --root doas-rs --root tinyland --root ghostty-custom \
   --root play --output .out/census-plan.json
 xsh pm.xsh -- root compose .out/census-plan.json --store .out/artifacts/x86_64 \
   --runtime-root baselayout --runtime-root ca-certificates --runtime-root xsh \
   --runtime-root laputa-pm --runtime-root xinit \
-  --runtime-root seatd-rs --runtime-root doas-rs --runtime-root tinyland \
+  --runtime-root laputa-seat --runtime-root doas-rs --runtime-root tinyland \
   --runtime-root ghostty-custom --runtime-root play --output .out/census-root
 xsh qualification/native-census/census.xsh -- census .out/census-root \
   --plan .out/census-plan.json
@@ -141,7 +141,6 @@ is native code a Rust replacement could plausibly remove.
 | `libxkbcommon` | C | replacement-candidate | Ghostty keyboard translation |
 | `mesa` | C/C++ | retained-exception | EGL, virgl, lavapipe, static LLVM |
 | `musl` | C | retained-exception | libc and loader |
-| `seatd-rs` | Rust | rust | Rust daemon; tinyland speaks its protocol, so no C client ships |
 | `vulkan-loader` | C++ | retained | `libvulkan.so.1` |
 | `wayland-libs-client` | C | replacement-candidate | Wayland client library |
 | `zlib` | C | replacement-candidate | `libz.so.1` for Play |
@@ -162,7 +161,7 @@ root.
 ### DRM device discovery
 
 In both graphical profiles the XSH [device service](CORE-INFRASTRUCTURE.md#boot-device-policy)
-sets the modes of DRM nodes, and seatd opens them and the input devices for the compositor. Ghostty's EGL driver and Mesa Venus enumerate nodes with
+sets the modes of DRM nodes, and the [seat service](SEAT.md) opens the screen and the input devices for the compositor. Ghostty's EGL driver and Mesa Venus enumerate nodes with
 libdrm and read DRM device metadata from sysfs. Play uses lavapipe in the
 Ghostty profile and the virtio Vulkan ICD in the Venus profile.
 

@@ -1,0 +1,378 @@
+#!/bin/xsh
+##! Lends the screen and the input devices to one compositor at a time, so that it needs no privileges. It speaks the protocol of seatd over
+##! a socket that only a group can open.
+use console
+use device
+
+const SOCKET = p"/run/seatd.sock"
+const GROUP = "seat"
+
+# With this file, the seat follows the virtual consoles of the kernel: a client belongs to the console that was shown when it came.
+const FOLLOWS = p"/etc/laputa/seat-follows-consoles"
+
+const NAME = b"seat0\0"
+const HEADER = 4
+const LONGEST_PATH = 256
+const LONGEST = HEADER + 2 + LONGEST_PATH
+const MOST_CLIENTS = 16
+const MOST_DEVICES = 128
+
+const OPEN_SEAT = 1
+const CLOSE_SEAT = 2
+const OPEN_DEVICE = 3
+const CLOSE_DEVICE = 4
+const DISABLED = 5
+const SWITCH = 6
+const PING = 7
+
+# Answers and notices.
+const SEAT_OPENED = 32769
+const SEAT_CLOSED = 32770
+const DEVICE_OPENED = 32771
+const DEVICE_CLOSED = 32772
+const DISABLE = 32773
+const ENABLE = 32774
+const PONG = 32775
+const SWITCHED = 32776
+const SEAT_DISABLED = 32777
+const REFUSED = 65535
+
+const EPERM = 1
+const ENOENT = 2
+const EIO = 5
+const EBADF = 9
+const EAGAIN = 11
+const EBUSY = 16
+const EINVAL = 22
+const EMFILE = 24
+
+# New has no seat yet, or waits for its first turn. Leaving was told to stop, and Away has done so. Gone gave its seat back.
+enum Phase: Str { New = "new", Active = "active", Leaving = "leaving", Away = "away", Gone = "gone" }
+
+type Client = {fd: Int, pid: Int, session: Int?, phase: Phase, devices: List[device.Device], input: Bytes}
+
+# Clients are named by their descriptors. JOINED has those with a seat, the newest first.
+type Seat = {listener: Int, follows: Bool, shown: Int?, clients: List[Client], joined: List[Int], active: Int?, next: Int?}
+
+pure client_of(seat: Seat, fd: Int) -> Result[Client, Error] {
+  for client in seat.clients { return Ok(client) when client.fd == fd }
+  fail f"no client {fd}"
+}
+
+pure put(seat: Seat, changed: Client) -> Seat {
+  {...seat, clients: [if client.fd == changed.fd { changed } else { client } for client in seat.clients]}
+}
+
+pure session_owner(seat: Seat, session: Int) -> Result[Int?, Error] {
+  for fd in seat.joined { return Ok(fd) when client_of(seat, fd)?.session == session }
+  Ok(null)
+}
+
+# A client that does not read is cut off. The next read from it then ends its seat.
+proc tell(fd: Int, word: Int, body = b"", lent: List[Int] = []) {
+  let message = bytes.concat([bytes.pack_le(word, 2)?, bytes.pack_le(body.len(), 2)?, body])
+  let sent = linux.sendto(fd, message, rights: lent) ?? { |problem| eprint f"client {fd} is cut off: {problem.message}"; 0 }
+  if sent != message.len() { let _ = linux.shutdown(fd, linux.net_constants().SHUT_RDWR) }
+}
+
+proc refuse(fd: Int, errno: Int) {
+  tell(fd, REFUSED, bytes.pack_le(errno, 4)?)
+}
+
+# Let the client of the joined ones use the devices.
+proc begin(before: Seat, fd: Int) -> Result[Seat, Error] {
+  let client = client_of(before, fd)?
+  return Ok(before) unless client.phase == .New or client.phase == .Away
+  if before.follows { if let own = client.session { console.take(own)? } }
+  let devices = [device.grant(lent)? for lent in client.devices]
+  tell(fd, ENABLE)
+  Ok({...put(before, {...client, devices: devices, phase: .Active}), active: fd})
+}
+
+# Give the seat to the client whose turn it is, if there is one.
+proc pass_on(before: Seat) -> Result[Seat, Error] {
+  return Ok(before) when before.active != null
+  let after = {...before, next: null}
+  let turn = if before.next != null {
+    before.next
+  } else if !before.follows {
+    if before.joined.is_empty() { null } else { before.joined[0] }
+  } else if before.shown == null {
+    null
+  } else {
+    session_owner(before, before.shown)?
+  }
+  return Ok(after) when turn == null
+  match begin(after, turn) {
+    Ok(begun) => Ok(begun)
+    Err(problem) => {
+      eprint f"client {turn} cannot begin: {problem.message}"
+      Ok(after)
+    }
+  }
+}
+
+# Take the devices from the active client and tell it.
+proc pause(before: Seat, fd: Int) -> Result[Seat, Error] {
+  let client = client_of(before, fd)?
+  let devices = [device.revoke(lent)? for lent in client.devices]
+  tell(fd, DISABLE)
+  Ok(put(before, {...client, devices: devices, phase: .Leaving}))
+}
+
+proc leave(before: Seat, fd: Int) -> Result[Seat, Error] {
+  let client = client_of(before, fd)?
+  let own = client.session
+  return Ok(before) when own == null or client.phase == .Gone
+  for lent in client.devices { device.close(lent) }
+  let left = {
+    ...put(before, {...client, devices: [], phase: .Gone}),
+    joined: [other for other in before.joined if other != fd], next: if before.next == fd { null } else { before.next },
+    active: if before.active == fd { null } else { before.active },
+  }
+  let after = if before.active == fd { pass_on(left)? } else { left }
+  let idle = if before.active == fd { after.active == null } else { client.phase != .New }
+  if before.follows and idle {
+    if let Err(problem) = console.give_back(own) { eprint f"console {own} is not given back: {problem.message}" }
+  }
+  Ok(after)
+}
+
+proc disconnect(before: Seat, fd: Int) -> Result[Seat, Error] {
+  let after = leave(before, fd)?
+  unix.close_fd(fd)
+  Ok({...after, clients: [client for client in after.clients if client.fd != fd]})
+}
+
+# The session that a new client gets: the console that is shown, or the least free number.
+proc new_session(seat: Seat) -> Result[Int, Error] {
+  if seat.follows {
+    if let active = seat.active { guard client_of(seat, active)?.phase == .Leaving else { fail "the seat is in use" } }
+    let shown = console.shown()?
+    guard session_owner(seat, shown)? == null else { fail f"console {shown} has a client" }
+    return Ok(shown)
+  }
+  var session = 1
+  while session_owner(seat, session)? != null { session += 1 }
+  Ok(session)
+}
+
+proc open_seat(before: Seat, client: Client) -> Result[Seat, Error] {
+  guard client.session == null else { fail "a client gets one seat" }
+  let session = new_session(before)?
+  let joined = {
+    ...put(before, {...client, session: session}), joined: [client.fd, @before.joined],
+    shown: if before.follows { session } else { before.shown },
+  }
+  tell(client.fd, SEAT_OPENED, bytes.concat([bytes.pack_le(NAME.len(), 2)?, NAME]))
+  if joined.active == null { begin(joined, client.fd) } else { Ok(joined) }
+}
+
+proc open_device(before: Seat, client: Client, body: Bytes) -> Result[Seat, Error] {
+  guard body.len() > 2 and bytes.unpack_le(body, 2, 0)? == body.len() - 2 and body.find(b"\0", start: 2) == body.len() - 1 else { fail "a path has another length" }
+  let path = body[2..body.len() - 1].utf8()?
+  if client.phase != .Active {
+    refuse(client.fd, EPERM)
+    return Ok(before)
+  }
+  for lent in client.devices {
+    continue when lent.path != path
+    tell(client.fd, DEVICE_OPENED, bytes.pack_le(lent.id, 4)?, [lent.fd])
+    return Ok(put(before, {...client, devices: [if other.id == lent.id { {...other, opens: other.opens + 1} } else { other } for other in client.devices]}))
+  }
+  if client.devices.len() >= MOST_DEVICES {
+    refuse(client.fd, EMFILE)
+    return Ok(before)
+  }
+  if device.kind(path) == null {
+    refuse(client.fd, ENOENT)
+    return Ok(before)
+  }
+  var id = 1
+  for lent in client.devices { id = lent.id + 1 when lent.id >= id }
+  match device.open(id, path) {
+    Ok(lent) => {
+      tell(client.fd, DEVICE_OPENED, bytes.pack_le(id, 4)?, [lent.fd])
+      Ok(put(before, {...client, devices: [@client.devices, lent]}))
+    }
+    Err(problem) => {
+      eprint f"{path} does not open: {problem.message}"
+      refuse(client.fd, problem.errno ?? EIO)
+      Ok(before)
+    }
+  }
+}
+
+proc close_device(before: Seat, client: Client, body: Bytes) -> Result[Seat, Error] {
+  guard body.len() == 4 else { fail "a device number has 4 bytes" }
+  let id = bytes.unpack_le(body, 4, 0)?
+  for lent in client.devices {
+    continue when lent.id != id
+    let last = lent.opens == 1
+    device.close(lent) when last
+    tell(client.fd, DEVICE_CLOSED)
+    let others = [other for other in client.devices if other.id != id]
+    return Ok(put(before, {...client, devices: if last { others } else { [@others, {...lent, opens: lent.opens - 1}] }}))
+  }
+  refuse(client.fd, EBADF)
+  Ok(before)
+}
+
+proc stopped(before: Seat, client: Client) -> Result[Seat, Error] {
+  if client.phase != .Leaving {
+    refuse(client.fd, EBUSY)
+    return Ok(before)
+  }
+  let away = put(before, {...client, phase: .Away})
+  let after = if before.active == client.fd { pass_on({...away, active: null})? } else { away }
+  tell(client.fd, SEAT_DISABLED)
+  Ok(after)
+}
+
+proc switch_session(before: Seat, client: Client, body: Bytes) -> Result[Seat, Error] {
+  guard body.len() == 4 else { fail "a session has 4 bytes" }
+  let session = bytes.unpack_signed(body, 0, 4, "little")?
+  var after = before
+  if client.phase != .Active {
+    refuse(client.fd, EPERM)
+    return Ok(before)
+  }
+  if session <= 0 {
+    refuse(client.fd, EINVAL)
+    return Ok(before)
+  }
+  if session != client.session and before.next == null {
+    if before.follows {
+      if let Err(problem) = console.show(client.session ?? 0, session) {
+        refuse(client.fd, problem.errno ?? EIO)
+        return Ok(before)
+      }
+    } else {
+      let owner = session_owner(before, session)?
+      if owner == null {
+        refuse(client.fd, EINVAL)
+        return Ok(before)
+      }
+      after = pause({...before, next: owner}, client.fd)?
+    }
+  }
+  tell(client.fd, SWITCHED)
+  Ok(after)
+}
+
+# Do what a client asks. A failure means that it does not follow the protocol, and ends the connection.
+proc answer(before: Seat, fd: Int, word: Int, body: Bytes) -> Result[Seat, Error] {
+  let client = client_of(before, fd)?
+  guard body.is_empty() or word in [OPEN_DEVICE, CLOSE_DEVICE, SWITCH] else { fail f"word {word} has no body" }
+  if word == PING {
+    tell(fd, PONG)
+    return Ok(before)
+  }
+  return open_seat(before, client) when word == OPEN_SEAT
+  guard client.session != null and client.phase != .Gone else { fail "the client has no seat" }
+  if word == CLOSE_SEAT {
+    let after = leave(before, fd)?
+    tell(fd, SEAT_CLOSED)
+    return Ok(after)
+  }
+  return open_device(before, client, body) when word == OPEN_DEVICE
+  return close_device(before, client, body) when word == CLOSE_DEVICE
+  return stopped(before, client) when word == DISABLED
+  return switch_session(before, client, body) when word == SWITCH
+  fail f"word {word} means nothing"
+}
+
+# Read what FD sent, and answer every whole message. Descriptors that a client sends along are dropped by the kernel, because read asks for none.
+proc serve(before: Seat, fd: Int) -> Result[Seat, Error] {
+  let data = unix.read_fd(fd, LONGEST)?
+  guard !data.is_empty() else { fail "it left" }
+  var seat = before
+  var input = bytes.concat([client_of(seat, fd)?.input, data])
+  while input.len() >= HEADER {
+    let size = bytes.unpack_le(input, 2, 2)?
+    guard size <= LONGEST - HEADER else { fail f"a message of {size} bytes is too long" }
+    break when input.len() < HEADER + size
+    seat = answer(seat, fd, bytes.unpack_le(input, 2, 0)?, input[HEADER..HEADER + size])?
+    input = input[HEADER + size..]
+  }
+  Ok(put(seat, {...client_of(seat, fd)?, input: input}))
+}
+
+proc welcome(before: Seat) -> Result[Seat, Error] {
+  match unix.accept_stream(before.listener, 0ms) {
+    Ok(fd) => {
+      let names = linux.net_constants()
+      let peer = linux.getsockopt_bytes(fd, names.SOL_SOCKET, names.SO_PEERCRED, 12)?
+      let pid = bytes.unpack_le(peer, 4, 0)?
+      print f"client {fd} is process {pid} of user {bytes.unpack_le(peer, 4, 4)?}"
+      Ok({...before, clients: [@before.clients, Client(fd:, pid:, session: null, phase: .New, devices: [], input: b"")]})
+    }
+    Err(problem) => {
+      # It stays in the queue, and asking again at once would not end.
+      eprint f"a client cannot connect: {problem.message}"
+      time.sleep(100ms)
+      Ok(before)
+    }
+  }
+}
+
+proc console_arrived(before: Seat) -> Result[Seat, Error] {
+  let shown = console.shown()?
+  console.arrived(shown)
+  pass_on({...before, shown: shown})
+}
+
+proc console_leaves(before: Seat) -> Result[Seat, Error] {
+  let shown = console.shown()?
+  var after = before
+  if let active = before.active { if client_of(before, active)?.phase == .Active { after = pause(before, active)? } }
+  console.let_go(shown)
+  Ok({...after, shown: null})
+}
+
+proc listen(socket: Path, owners: Str) -> Result[Int, Error] {
+  # The lock belongs to this process, so a socket that is there now has no owner.
+  if socket.exists() {
+    guard fs.stat(socket)?.kind == "socket" else { fail f"{socket} is not a socket" }
+    socket.remove()
+  }
+  let listener = unix.listen_stream(socket)?
+  fs.set_owner(socket, uid: unix.id()?.euid, gid: group.lookup(owners)?.gid)
+  socket.chmod(0o660)
+  Ok(listener)
+}
+
+proc main(socket: Path = SOCKET, owners: Str = GROUP) [fs, net, process, env, time, io, error] {
+  unix.signal_setup(["USR1", "USR2", "TERM", "INT"])
+  let _lock = fs.lock(fp"{socket}.lock", nonblocking: true, mode: 0o600)?
+  var seat = Seat(listener: listen(socket, owners)?, follows: FOLLOWS.exists()?, shown: null, clients: [], joined: [], active: null, next: null)
+  let channel = e"NOTIFY_FD" ?? ""
+  if channel != "" { let _ = unix.notify_ready(channel.parse_int()?)? }
+  var running = true
+  while running {
+    var watched = [{fd: client.fd, events: ["readable"]} for client in seat.clients]
+    if seat.clients.len() < MOST_CLIENTS { watched += [{fd: seat.listener, events: ["readable"]}] }
+    let ready = unix.poll_fds(watched, null)?
+    let signals = unix.take_signals()?
+    if seat.follows {
+      seat = console_arrived(seat) ?? seat when "USR2" in signals
+      seat = console_leaves(seat) ?? seat when "USR1" in signals
+    }
+    running = "TERM" not in signals and "INT" not in signals
+    for entry in ready {
+      if entry.fd == seat.listener {
+        seat = welcome(seat)?
+        continue
+      }
+      match serve(seat, entry.fd) {
+        Ok(after) => { seat = after }
+        Err(problem) => {
+          print f"client {entry.fd} ends: {problem.message}"
+          seat = disconnect(seat, entry.fd)?
+        }
+      }
+    }
+  }
+  for client in seat.clients { seat = disconnect(seat, client.fd)? }
+  socket.remove()
+}

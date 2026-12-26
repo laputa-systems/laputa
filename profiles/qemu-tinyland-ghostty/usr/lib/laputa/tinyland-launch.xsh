@@ -1,7 +1,7 @@
 #!/bin/xsh
 proc main() [fs, process, env, time, error] {
-  let status = json.read(p"/run/xinit/seatd.json")?
-  guard json.get(status, ["ready"], false).require(Bool) else { fail "seatd did not signal readiness" }
+  let status = json.read(p"/run/xinit/seat.json")?
+  guard json.get(status, ["ready"], false).require(Bool) else { fail "the seat service did not signal readiness" }
   let account = user.lookup("laputa")?
   let runtime = fp"/run/user/{account.uid}"
   let cmdline = p"/proc/cmdline".read_text()?

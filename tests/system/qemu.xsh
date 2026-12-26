@@ -577,7 +577,7 @@ test test_generation_overlay_binds_guest_proof_after_run_mount [fs, error] {
   assert "fs.install(guest_proof" in builder
   assert ! ("process.which(" in guest)
   assert "/usr/bin/su" in guest
-  assert "process.kill(seatd_pid" in guest
+  assert "process.kill(seat_pid" in guest
   assert "/sys/bus/pci/devices/{virtio_pci}/remove" in guest
   assert "loaded OpenGL 4.3" in guest
   assert "LAPUTA_TINYLAND_GHOSTTY_PROOF_OK" in guest

@@ -190,7 +190,7 @@ test test_repository_input_ignores_cargo_target_output [fs, env, error] { |ctx|
 
 test test_shared_workspace_archive_pin_changes_both_package_inputs [fs, env, error] {
   let root = fs.cwd()?
-  let packages = [recipe.load_package(fp"{root}/packages/{name}")? for name in ["tinyland", "seatd-rs"]]
+  let packages = [recipe.load_package(fp"{root}/packages/{name}")? for name in ["tinyland", "tinyland-launcher"]]
   assert packages[0].upstream_sources[0] == packages[1].upstream_sources[0]
   for pkg in packages {
     let before = fingerprint.package_build_input(root, pkg, types.X86_64LinuxMusl)?

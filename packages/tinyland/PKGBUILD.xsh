@@ -20,7 +20,7 @@ export const ver = "0.1.0"
 export const rel = "12"
 
 ## Runtime broker and C runtime.
-export const deps = ["musl", "seatd-rs"]
+export const deps = ["musl", "laputa-seat"]
 
 ## XKB data is a runtime lookup, not a link input.
 export const runtime_only_deps = ["xkeyboard-config"]

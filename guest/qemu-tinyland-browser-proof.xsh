@@ -1,6 +1,6 @@
 #!/bin/xsh
 ##! In-guest Tinyland and browser proof for qemu-tinyland-browser.
-##! seatd mediates as root; the compositor, Ghostty terminal and browser run
+##! The seat service lends the devices as root; the compositor, Ghostty terminal and browser run
 ##! unprivileged as laputa. The browser serves its fixtures inside the guest,
 ##! takes native keyboard and pointer input through Tinyland, plays audio on
 ##! virtio-snd, and closes while the compositor and terminal stay healthy.
@@ -65,7 +65,7 @@ proc guest_asound_report() {
 }
 
 proc guest_logs(runtime: Path) {
-  for log in [p"/var/log/tinyland/current", p"/var/log/seatd/current", fp"{runtime}/laputa-browser.log", fp"{runtime}/laputa-browser-2.log", fp"{runtime}/laputa-browser-events.log", fp"{runtime}/laputa-browser-fixture-server.log"] {
+  for log in [p"/var/log/tinyland/current", p"/var/log/seat/current", fp"{runtime}/laputa-browser.log", fp"{runtime}/laputa-browser-2.log", fp"{runtime}/laputa-browser-events.log", fp"{runtime}/laputa-browser-fixture-server.log"] {
     if log.exists() {
       guest_console(f"LAPUTA_BROWSER_LOG {log}\n{log.read_text()?}")
     }
@@ -175,24 +175,24 @@ proc guest_wait_gl(previous: Int, phase: Str) -> Result[Int, Error] {
   Err(GuestProofError.Failed(phase: phase, message: "Ghostty did not load an OpenGL 4.3 renderer"))
 }
 
-proc guest_require_broker_census(devices_pid: Int, seatd_pid: Int) {
+proc guest_require_broker_census(devices_pid: Int, seat_pid: Int) {
   var devices_count = 0
-  var seatd_count = 0
+  var seat_count = 0
   var matching_devices = false
-  var matching_seatd = false
+  var matching_seat = false
   for entry in process.list()? {
     if "/usr/lib/laputa-devices/devices.xsh" in entry.argv {
       devices_count += 1
       matching_devices = matching_devices or entry.pid == devices_pid
     }
-    if entry.command == "seatd" {
-      seatd_count += 1
-      matching_seatd = matching_seatd or entry.pid == seatd_pid
+    if "/usr/lib/laputa-seat/seat.xsh" in entry.argv {
+      seat_count += 1
+      matching_seat = matching_seat or entry.pid == seat_pid
     }
   }
   guard devices_count == 1 and matching_devices else { fail "device service census differs from scanner ownership" }
-  guard seatd_count == 1 and matching_seatd else { fail "seatd census differs from scanner ownership" }
-  guest_console(f"LAPUTA_TINYLAND_BROKER_CENSUS devices={devices_pid} seatd={seatd_pid}")
+  guard seat_count == 1 and matching_seat else { fail "seat service census differs from scanner ownership" }
+  guest_console(f"LAPUTA_TINYLAND_BROKER_CENSUS devices={devices_pid} seat={seat_pid}")
 }
 
 proc guest_run_required(command: Command, phase: Str) {
@@ -252,9 +252,9 @@ proc main() [fs, process, time, error] {
   guest_tick_boottime("first-userspace", first_userspace_boottime_ns())
   guest_tick("start")
   let devices_pid = guest_wait_unit("devices", -1, true)?
-  let seatd_pid = guest_wait_unit("seatd", -1, true)?
+  let seat_pid = guest_wait_unit("seat", -1, true)?
   let _ = guest_wait_unit("tinyland", -1, true)?
-  guest_require_broker_census(devices_pid, seatd_pid)
+  guest_require_broker_census(devices_pid, seat_pid)
   guest_console("LAPUTA_TINYLAND_DEVICES_SETTLED")
 
   guest_wait_for(p"/dev/dri/card0", "drm-device", 20)
@@ -270,11 +270,11 @@ proc main() [fs, process, time, error] {
   }
   if let Ok(meta) = p"/run/seatd.sock".metadata() {
     guest_console(f"LAPUTA_TINYLAND_NODE /run/seatd.sock mode={meta.mode % 4096}")
-    if meta.mode % 4096 != 0o770 {
-      guest_fail("seatd-socket", f"unexpected seatd socket mode {meta.mode % 4096}")
+    if meta.mode % 4096 != 0o660 {
+      guest_fail("seat-socket", f"unexpected seat socket mode {meta.mode % 4096}")
     }
   } else {
-    guest_fail("seatd-socket", "missing seatd socket")
+    guest_fail("seat-socket", "missing seat socket")
   }
 
   let account = user.lookup("laputa")?

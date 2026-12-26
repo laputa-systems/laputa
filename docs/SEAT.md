@@ -1,0 +1,50 @@
+# Seat service
+
+The compositor runs as the desktop user, who can open neither the screen nor the input devices. The `seat` service opens them
+as root, passes the open descriptors over `/run/seatd.sock`, and takes them back when another client gets the seat. The program
+is [`packages/laputa-seat`](../packages/laputa-seat), and it needs no native code of its own.
+
+## What it lends
+
+| Device | Name | Taken back by |
+|---|---|---|
+| Screen | `/dev/dri/cardN` | dropping the DRM master |
+| Input device | `/dev/input/eventN` | revoking the descriptor, for good |
+
+A client gets a device only by the name that the kernel gave it, with no link on the way, and only if the node has that kind's
+major number. Every other path is refused with `ENOENT`. Render nodes need no seat: the `render` policy of the
+[device service](CORE-INFRASTRUCTURE.md#boot-device-policy) opens them to the desktop.
+
+The client keeps its descriptor after the service took a device back. Reading a revoked input device then fails with `ENODEV`, and
+drawing fails without the master. If the kernel refuses to take a device back, the service logs that and tries again when the
+device is closed; the client may be able to use it until then.
+
+## Who may ask
+
+The socket belongs to the group `seat` and nobody else can open it. Every member can ask for the seat, and the one that is active
+has the screen and the keyboard. So the desktop user's own programs can wait for the seat and get it when the compositor
+ends. They could also have ended the compositor or read its memory, since they run as the same user: the service separates that
+user from root, not the user's programs from each other.
+
+A client that breaks the protocol, does not read its answers, or asks for a second seat is disconnected. The service reads no
+descriptors that a client sends along.
+
+## Protocol
+
+The messages are those of seatd 0.9.3, which Tinyland speaks: a word and a length of 16 bits each, then the body, in the byte order of the
+machine. A device's descriptor comes with the answer that names it. [The tests](../tests/system/seat.xsh) hold the transcripts of the
+Rust daemon that this service replaced on 2026-12-26.
+
+## Virtual consoles
+
+As shipped, sessions are only numbers, and Ctrl+Alt+Fn does nothing. When `/etc/laputa/seat-follows-consoles` exists as the
+service starts, a client belongs to the console that is shown when it takes the seat. The kernel then stops drawing on that
+console and reading its keys, and asks the service before it shows another one.
+
+## When something ends
+
+- **The compositor ends:** the service takes its devices back, gives its console back to the kernel, and lets the newest waiting client begin.
+- **The service is stopped:** the same happens for every client, and the socket is removed.
+- **The service is killed:** nothing is taken back. The compositor notices that the connection is gone and ends, and that releases
+  the screen. xinit starts the service again after a second; it removes the socket that was left behind. A lock on `/run/seatd.sock.lock`
+  keeps a second service from doing that while the first one runs.

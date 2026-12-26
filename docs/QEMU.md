@@ -1,7 +1,7 @@
 # QEMU Proof
 
 `qemu-tinyland-ghostty` is the canonical profile: unprivileged tinyland
-through seatd-mediated devices and Ghostty Custom rendering on virgl. Each
+through devices that the [seat service](SEAT.md) lends it and Ghostty Custom rendering on virgl. Each
 profile's acceptance test boots the immutable image built by `laputa build`;
 it does not assemble a filesystem from a handwritten package list.
 
@@ -112,7 +112,7 @@ digests.
 
 ## Proof contract
 
-The guest gives devices their modes, starts seatd, the profile compositor, and its
+The guest gives devices their modes, starts the seat service, the profile compositor, and its
 terminal, and emits its `*_PROOF_OK` marker only after the terminal launches,
 then keeps the compositor running until the host stops the guest. A passing test requires
 that marker and a screenshot containing the terminal's magenta visual marker.

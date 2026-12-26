@@ -34,6 +34,7 @@ laputa-fs
 laputa-net
 laputa-pager
 laputa-pm
+laputa-seat
 laputa-syslog
 laputa-timers
 libcap
@@ -62,7 +63,6 @@ pkgconf
 play
 rust-fontconfig
 rustic
-seatd-rs
 strace
 tailscale
 tic

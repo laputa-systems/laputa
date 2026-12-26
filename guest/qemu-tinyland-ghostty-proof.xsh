@@ -1,6 +1,6 @@
 #!/bin/xsh
 ##! In-guest tinyland and Ghostty keyboard-input proof for qemu-tinyland-ghostty.
-##! seatd mediates as root; the compositor and Ghostty run unprivileged as laputa.
+##! The seat service lends the devices as root; the compositor and Ghostty run unprivileged as laputa.
 ##! Before readiness the proof kills the compositor (crash reclaim) and the
 ##! broker (fail-closed loss) and recovers each behind the same markers.
 error GuestProofError = Failed(phase: Str, message: Str)
@@ -173,7 +173,7 @@ proc guest_wait_session(runtime: Path, previous: Int) -> Result[Int, Error] {
     time.sleep(1s)
     elapsed += 1
   }
-  for log in [p"/var/log/tinyland/current", p"/var/log/seatd/current"] {
+  for log in [p"/var/log/tinyland/current", p"/var/log/seat/current"] {
     if log.exists() { guest_console(log.read_text()?) }
   }
   guest_fail("session", "replacement session did not become ready")
@@ -202,24 +202,24 @@ proc guest_wait_gl(previous: Int, phase: Str) -> Result[Int, Error] {
   Err(GuestProofError.Failed(phase:, message: "Ghostty did not load an OpenGL 4.3 renderer"))
 }
 
-proc guest_require_broker_census(devices_pid: Int, seatd_pid: Int) {
+proc guest_require_broker_census(devices_pid: Int, seat_pid: Int) {
   var devices_count = 0
-  var seatd_count = 0
+  var seat_count = 0
   var matching_devices = false
-  var matching_seatd = false
+  var matching_seat = false
   for entry in process.list()? {
     if "/usr/lib/laputa-devices/devices.xsh" in entry.argv {
       devices_count += 1
       matching_devices = matching_devices or entry.pid == devices_pid
     }
-    if entry.command == "seatd" {
-      seatd_count += 1
-      matching_seatd = matching_seatd or entry.pid == seatd_pid
+    if "/usr/lib/laputa-seat/seat.xsh" in entry.argv {
+      seat_count += 1
+      matching_seat = matching_seat or entry.pid == seat_pid
     }
   }
   guard devices_count == 1 and matching_devices else { fail "device service census differs from scanner ownership" }
-  guard seatd_count == 1 and matching_seatd else { fail "seatd census differs from scanner ownership" }
-  guest_console(f"LAPUTA_TINYLAND_BROKER_CENSUS devices={devices_pid} seatd={seatd_pid}")
+  guard seat_count == 1 and matching_seat else { fail "seat service census differs from scanner ownership" }
+  guest_console(f"LAPUTA_TINYLAND_BROKER_CENSUS devices={devices_pid} seat={seat_pid}")
 }
 
 proc guest_run_required(command: Command, phase: Str) {
@@ -265,9 +265,9 @@ proc main() [fs, process, time, error] {
   guest_tick_boottime("first-userspace", first_userspace_boottime_ns())
   guest_tick("start")
   let devices_pid = guest_wait_unit("devices", -1, true)?
-  let seatd_pid = guest_wait_unit("seatd", -1, true)?
+  let seat_pid = guest_wait_unit("seat", -1, true)?
   let _ = guest_wait_unit("tinyland", -1, true)?
-  guest_require_broker_census(devices_pid, seatd_pid)
+  guest_require_broker_census(devices_pid, seat_pid)
   guest_console("LAPUTA_TINYLAND_DEVICES_SETTLED")
   guest_run_required(process.command_argv(p"/usr/bin/xsh", ["xsh", "/usr/lib/laputa/doas-qualification.xsh"], stdout: p"/dev/console", stderr: p"/dev/console"), "doas-qualification")
 
@@ -287,11 +287,11 @@ proc main() [fs, process, time, error] {
   if let Ok(meta) = p"/run/seatd.sock".metadata() {
     guest_console(f"LAPUTA_TINYLAND_NODE /run/seatd.sock mode={meta.mode % 4096}")
   
-    if meta.mode % 4096 != 0o770 {
-      guest_fail("seatd-socket", f"unexpected seatd socket mode {meta.mode % 4096}")
+    if meta.mode % 4096 != 0o660 {
+      guest_fail("seat-socket", f"unexpected seat socket mode {meta.mode % 4096}")
     }
   } else {
-    guest_fail("seatd-socket", "missing seatd socket")
+    guest_fail("seat-socket", "missing seat socket")
   }
 
   let account = user.lookup("laputa")?
@@ -330,7 +330,7 @@ proc main() [fs, process, time, error] {
   let survivor_pid = fp"{runtime}/laputa-tinyland.pid".read_text()?.trim() as Int
 
   if !guest_process_alive(survivor_pid) {
-    for log in [p"/var/log/tinyland/current", p"/var/log/seatd/current"] {
+    for log in [p"/var/log/tinyland/current", p"/var/log/seat/current"] {
       if log.exists() { guest_console(log.read_text()?) }
     }
     guest_fail("device-loss", "compositor died on single keyboard loss")
@@ -341,9 +341,9 @@ proc main() [fs, process, time, error] {
   }
 
   guest_tick("broker-loss-before-kill")
-  process.kill(seatd_pid, signal: "KILL")
-  let restarted_seatd_pid = guest_wait_unit("seatd", seatd_pid, true)?
-  guest_require_broker_census(devices_pid, restarted_seatd_pid)
+  process.kill(seat_pid, signal: "KILL")
+  let restarted_seat_pid = guest_wait_unit("seat", seat_pid, true)?
+  guest_require_broker_census(devices_pid, restarted_seat_pid)
   let recovered_pid = guest_wait_session(runtime, crash_pid)?
   if guest_process_alive(crash_pid) { guest_fail("broker-loss", "old session survived broker loss") }
   guest_console("LAPUTA_TINYLAND_BROKER_LOSS session exited")
@@ -367,13 +367,13 @@ proc main() [fs, process, time, error] {
   let gl_before_final = guest_gl_count()?
   process.kill(scanner, signal: "TERM")
   let shutdown_devices = guest_wait_unit("devices", devices_pid, true)?
-  let shutdown_seatd = guest_wait_unit("seatd", restarted_seatd_pid, true)?
+  let shutdown_seat = guest_wait_unit("seat", restarted_seat_pid, true)?
   let _ = guest_wait_session(runtime, application_restart_pid)?
   let _ = guest_wait_gl(gl_before_final, "opengl-final")?
-  for old in [scanner, devices_pid, restarted_seatd_pid, application_restart_pid, shutdown_applications[0]] {
+  for old in [scanner, devices_pid, restarted_seat_pid, application_restart_pid, shutdown_applications[0]] {
     guard ! guest_process_alive(old) else { fail f"owned process {old} survived scanner shutdown" }
   }
-  guest_require_broker_census(shutdown_devices, shutdown_seatd)
+  guest_require_broker_census(shutdown_devices, shutdown_seat)
   guest_console("LAPUTA_TINYLAND_SCANNER_SHUTDOWN_REAPED")
 
   let profile_marker_boottime_ns = match time.boottime() {
