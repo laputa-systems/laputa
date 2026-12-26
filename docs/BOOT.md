@@ -15,7 +15,7 @@ the two differ. The contracts stay in the documents linked from each step.
 | 4. System setup | `rc.boot` and its hooks | each command in turn | console |
 | 5. Installed state | `installed-state-boot.xsh` | state partition | `LAPUTA_STATE_` and `LAPUTA_GENERATION_` lines on the console |
 | 6. Services | `xinit scan boot` | `rc.boot` to succeed | `xinit list`, `/var/log/SERVICE/current` |
-| 7. Desktop | `tinyland` service | `seatd`, `coldplug` | `xinit status tinyland`, `/var/log/tinyland/current` |
+| 7. Desktop | `tinyland` service | `seatd`, `devices` | `xinit status tinyland`, `/var/log/tinyland/current` |
 
 ## 1. Firmware and loader
 
@@ -91,8 +91,8 @@ No shipped inittab starts a getty or a login prompt. See [the inittab contract](
 2. mounts `/dev/pts` and `/dev/shm`, and creates `/dev/ptmx` and the `/dev/fd`, `stdin`,
    `stdout` and `stderr` links;
 3. runs `/usr/lib/init/rc.early.d/*.boot`, which is [step 5](#5-installed-state);
-4. runs `mdev -s`, only when `mdev` is installed and there is no `mdevd` service. The
-   Workstation has `mdevd`, so device names and modes stay the kernel's until step 6;
+4. gives the device nodes their groups and modes, only where there is no `devices` service. The
+   Workstation has that service, so groups and modes stay the kernel's until step 6;
 5. mounts what `/etc/fstab` lists and activates its swap entries;
 6. brings up `lo`;
 7. sets the clock from `/etc/xsh-boot-epoch-ms` if that file exists, otherwise from the hardware clock;
@@ -166,21 +166,20 @@ and [activation](INSTALLER.md#activation).
 run in parallel. On the Workstation:
 
 ```text
-mdevd ──► coldplug ──► seatd ──► tinyland
-             ├──────────────────►
-             └┄┄► audio ──► audio-levels
+devices ──► seatd ──► tinyland
+   ├────────────────────►
+   └┄┄► audio ──► audio-levels
 net    dhcp-eth0    dhcp-wlan0    wpa_supplicant
 ```
 
 Solid arrows are `need`: the target waits until the source is ready, and stays `pending` if it
-fails. The dotted arrow is `uses`: `audio` waits for `coldplug` to finish but tolerates failure.
+fails. The dotted arrow is `uses`: `audio` waits for `devices` to be ready but tolerates failure.
 The bottom row waits for nothing, and nothing waits for it, so a missing network never delays
 the desktop.
 
 | Unit | Kind | Ready when | Runs |
 | --- | --- | --- | --- |
-| `mdevd` | longrun | it signals its readiness descriptor | `mdevd` with `/etc/mdev.conf` |
-| `coldplug` | oneshot | it exits 0 | `mdevd-coldplug`, which replays devices found before `mdevd` |
+| `devices` | longrun | it signals its readiness descriptor, after it has settled every device there is | `devices.xsh`, which gives nodes their group and mode |
 | `seatd` | longrun | it signals its readiness descriptor | `seatd -g seat` |
 | `tinyland` | longrun | its process starts | `tinyland-launch.xsh`, step 7 |
 | `net` | oneshot | it exits 0 | `ifup -a`; the shipped configuration has only `lo` |
@@ -189,19 +188,19 @@ the desktop.
 | `wpa_supplicant` | longrun | its process starts | the Wi-Fi client for `wlan0` |
 | `audio` | longrun | `/run/laputa-audio/ready` exists | sound routing, after it restores the saved levels |
 
-For example, `seatd` cannot open devices until coldplug has set their owners and modes:
+For example, `seatd` cannot open devices until `devices` has set their groups and modes:
 
 <!-- source: profiles/qemu-tinyland-ghostty/usr/lib/xinit/services/seatd.xsh -->
 ```xsh
-  dependencies: {need: ["coldplug"]},
+  dependencies: {need: ["devices"]},
   targets: ["boot"],
   readiness: "notify",
 ```
 
 A unit that fails to start becomes `failed`, and the scanner prints
 `xinit-start-failed: service=NAME`. Other units keep running. A longrun is retried with a
-growing delay; a oneshot, such as `coldplug`, stays failed until someone runs
-`xinit restart coldplug`. A service module that can't be loaded still stops the scanner; run
+growing delay; a oneshot, such as `net`, stays failed until someone runs
+`xinit restart net`. A service module that can't be loaded still stops the scanner; run
 `xinit check` after changing one.
 
 `xinit graph` prints the dependency graph on the running system, and `xinit inspect SERVICE`
@@ -228,7 +227,7 @@ the scanner and the desktop. The script becomes the compositor:
 
 <!-- source: profiles/qemu-workstation/usr/lib/laputa/tinyland-interactive.xsh -->
 ```xsh
-  ["tinyland", "--seat", @settings, "--", "/usr/bin/ghostty-custom"],
+  ["tinyland", "--seat", @settings, "--", "/usr/lib/laputa/terminal.xsh"],
 ```
 
 `tinyland` opens the display and input devices through `seatd` and starts one Ghostty terminal,

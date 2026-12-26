@@ -35,6 +35,22 @@ proc stream_xsh_tests(source_root: Path, test_selection: Str) -> Result[Bool, Er
   }?
 }
 
+proc announce_misset_disk() {
+  fs.set_owner(p"/dev/vda", uid: 1, gid: 1)
+  p"/dev/vda".chmod(0o606)
+  p"/sys/class/block/vda/uevent".write("add")
+}
+
+# Whether /dev/vda has its device number and the disk rule within three seconds.
+proc disk_is_settled(rdev: Int) -> Result[Bool, Error] {
+  for _ in range(30) {
+    let node = fs.stat(p"/dev/vda")?
+    return true when node.kind == "block" and node.rdev == rdev and node.mode % 4096 == 0o660 and node.uid == 0 and node.gid == 9
+    time.sleep(100ms)
+  }
+  false
+}
+
 proc main() [fs, process, env, time, net, error] {
   eprint --flush "LAPUTA_ASTERINAS_XINIT_PID1_START"
   eprint --flush "LAPUTA_ASTERINAS_XINIT_PID1_OK"
@@ -117,7 +133,7 @@ proc main() [fs, process, env, time, net, error] {
 
   let generation = p"/var/lib/laputa/generation.json".read_text()?
 
-  for package in ["baselayout", "xsh", "laputa-pm", "xinit", "mdevd-rs"] {
+  for package in ["baselayout", "xsh", "laputa-pm", "xinit"] {
     require(package in generation, "generation", f"runtime generation is missing {package}")
   }
 
@@ -184,36 +200,17 @@ proc main() [fs, process, env, time, net, error] {
   let expected_rdev = block_numbers[0] as Int * 256 + block_numbers[1] as Int
 
   for round in range(3) {
-    if round > 0 {
-      p"/dev/vda".remove()
-      require(! p"/dev/vda".exists()?, "coldplug", "the block node was not removed")
-      let repeat = process.run(process.command_argv(p"/usr/bin/mdevd-coldplug", ["mdevd-coldplug", "-O", "4"]))?
-      require(repeat.ok, "coldplug", f"repeated coldplug {round} failed")
-    }
-    let node = fs.stat(p"/dev/vda")?
-    require(node.kind == "block", "coldplug", "/dev/vda is not a block device")
-    require(node.rdev == expected_rdev, "coldplug", f"/dev/vda has device number {node.rdev}, expected {expected_rdev}")
-    require(node.mode % 4096 == 0o660, "coldplug", f"/dev/vda has mode {node.mode % 4096}, expected the disk rule 0660")
-    require(node.gid == 9, "coldplug", f"/dev/vda has group {node.gid}, expected the disk group 9")
+    announce_misset_disk() when round > 0
+    require(disk_is_settled(expected_rdev)?, "coldplug", f"/dev/vda did not get the disk rule in round {round}")
   }
 
-  let stopped = unix.kill_all("mdevd", "TERM")?
-  require(stopped.matched >= 1, "coldplug", "no running mdevd to restart")
+  process.kill(p"/run/laputa-devices.pid".read_text()?.trim() as Int, signal: "TERM")
   time.sleep(1s)
-  p"/dev/vda".remove()
-  let unanswered = process.run(
-    process.command_argv(
-      p"/usr/bin/mdevd-coldplug",
-      ["mdevd-coldplug", "-O", "4"],
-      env: {PATH: "/usr/bin:/bin", MDEVD_COLDPLUG_SYNC_TIMEOUT_SECS: "3"},
-    ),
-  )?
-  require(! unanswered.ok, "coldplug", "coldplug reported success with no mdevd to answer it")
-  require(! p"/dev/vda".exists()?, "coldplug", "the node came back without a running mdevd")
-  let restarted = process.run(process.command_argv(p"/usr/bin/xsh", ["xsh", "/usr/lib/asterinas/device-coldplug.xsh"]))?
-  require(restarted.ok, "coldplug", "coldplug after an mdevd restart failed")
-  let restored = fs.stat(p"/dev/vda")?
-  require(restored.rdev == expected_rdev and restored.mode % 4096 == 0o660, "coldplug", "the node was not restored after an mdevd restart")
+  announce_misset_disk()
+  require(! disk_is_settled(expected_rdev)?, "coldplug", "the node was settled without a running device service")
+  let restarted = process.run(process.command_argv(p"/usr/bin/xsh", ["xsh", "/usr/lib/asterinas/start-devices.xsh"]))?
+  require(restarted.ok, "coldplug", "the device service did not start again")
+  require(disk_is_settled(expected_rdev)?, "coldplug", "the node was not settled after a restart")
   eprint --flush "LAPUTA_ASTERINAS_COLDPLUG_PROOF_OK"
 
   let witness_path = p"/usr/lib/asterinas/witness"

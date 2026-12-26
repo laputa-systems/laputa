@@ -4,6 +4,10 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+**Owner direction, 2026-12-26: an XSH userspace.** Replace the native programs that exist only for Laputa with XSH in this
+repository, and delete each old program from the runtime closure. U1, device management, is active. Plan:
+[Campaign: XSH userspace](#campaign-xsh-userspace).
+
 **Owner direction, 2026-12-22: Laputa Workstation, tier 1.** Make Laputa the
 owner's everyday computer in place of macOS. Everything a VM can prove comes
 first; the first install on a real machine waits until the
@@ -121,7 +125,7 @@ and `.out/mirror` dated from November 14.
 - Track F's Venus guest [presents dma-bufs](QEMU.md#venus-profile-experimental) since 2026-12-23, without `MESA_VK_WSI_DEBUG=sw`. Next slice: compare its frame times with the shared-memory path on a `/dev/dri`-capable host.
 - Near-term desktop work includes the [Play direct PCM spike](../TODO.md#lap-119--p3--qualify-direct-pcm-for-play), starting on Linux.
 - aarch64 guest and macOS runs are deferred pending the appropriate environment and scope.
-- Stabilization checkpoint (2026-12-04): consumer parity fails closed on reference failures (LAP-85); `need` waits for readiness (LAP-89); root control authorization ignores the test opt-in (LAP-80); the rescue guest decides through `system.rescue` (LAP-81); the lifecycle storm oracle runs against the root:`xinit-admin` control plane again and covers provider restarts, stops during backoff and shutdown in backoff (LAP-100); backups have a separate data scrub and corruption drill (LAP-106); Make reads the seed's XSH build constants and checks the mirror toolchain (LAP-83, self-hosting copy open); benchmark admission requires the intended XSH commit, and the benchmark container selects the seed proof runner explicitly. Open: LAP-104 needs a world rebuild at current package keys for its package proof; LAP-93 needs a VM publication harness with `blkdebug` and guest `dm-log-writes`; LAP-97 needs disorderfs and FUSE tooling on the host; LAP-111 (`mdevd-rs#38`) is merged and pinned and awaits the real-kernel and Tinyland guest proofs.
+- Stabilization checkpoint (2026-12-04): consumer parity fails closed on reference failures (LAP-85); `need` waits for readiness (LAP-89); root control authorization ignores the test opt-in (LAP-80); the rescue guest decides through `system.rescue` (LAP-81); the lifecycle storm oracle runs against the root:`xinit-admin` control plane again and covers provider restarts, stops during backoff and shutdown in backoff (LAP-100); backups have a separate data scrub and corruption drill (LAP-106); Make reads the seed's XSH build constants and checks the mirror toolchain (LAP-83, self-hosting copy open); benchmark admission requires the intended XSH commit, and the benchmark container selects the seed proof runner explicitly. Open: LAP-104 needs a world rebuild at current package keys for its package proof; LAP-93 needs a VM publication harness with `blkdebug` and guest `dm-log-writes`; LAP-97 needs disorderfs and FUSE tooling on the host.
 
 ## Charter
 
@@ -141,7 +145,6 @@ is bounded in [the font contract](FONT-STACK.md).
 | W2, W4 | Laputa Workstation | Tinyland upstream | none | `make test` in Tinyland, then a guest with two applications |
 | W3 | Laputa Workstation | `packages/` browser recipe; its profile and guest proof | none | A guest proof this lane adds |
 | LAP-51 F | Owned desktop | Tinyland upstream; `packages/mesa-venus/`, `system/`, `guest/` | Venus pilot; upstream Tinyland change first | `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus`, plus recovery and measured comparison; the new dma-buf gate command is not yet defined. |
-| LAP-111 | Owned desktop | mdevd-rs upstream, then `packages/mdevd-rs/` | Coldplug regression and real-kernel proof upstream | `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus` with the repaired mdevd-rs pin. |
 | LAP-51 C | Owned desktop | zlib-rs fork; `qualification/zlib-rs/`, `packages/zlib-rs/` | Resolve the missing ABI before promotion | `xsh qualification/zlib-rs/run.xsh -- ARCH` on x86_64 and aarch64; the current fork commit has passed on aarch64. |
 | LAP-51 D | Owned desktop | Play upstream; shared provider recipes | Qualified shared font baseline | Differential and final-pixel gates in [native census](NATIVE-CENSUS.md#replacement-gates); exact command not yet defined. |
 | R6, R1–R5, R7, R10 | Maintained VM | `system/`, `installer/`, `xinit/`, `pm/`, `tests/` | See track dependencies below | `xsh tests/integration/g2_lifecycle.xsh --xsh PATH/TO/xsh --bundle target/laputa/qemu-maintained/current`; see [QEMU](QEMU.md) for prerequisites and coverage. |
@@ -169,8 +172,8 @@ direct-audio profile. Add a mixer only when concurrent applications need one.
 
 ### Baseline
 
-The Rust compositor, Rust seatd daemon and native Tinyland seat client, KBVM,
-mdevd-rs and shared rust-fontconfig discovery are integrated. See [Tinyland](TINYLAND.md)
+The Rust compositor, Rust seatd daemon and native Tinyland seat client, KBVM
+and shared rust-fontconfig discovery are integrated. See [Tinyland](TINYLAND.md)
 and [font stack](FONT-STACK.md). LAP-52 followed the shared native stack and Play
 SRT/native-text work and preceded LAP-51. The x86_64 Venus pilot presents Play
 through host RADV without software Vulkan; the control passes. Its shared-memory
@@ -380,6 +383,55 @@ approval and a census before and after.
 The reference laptop is not chosen. W10 needs its model for drivers and
 firmware; no other stage does.
 
+## Campaign: XSH userspace
+
+### XSH userspace goal
+
+Owner direction, 2026-12-26: every userspace component that exists only for Laputa is written in XSH in this
+repository, unless there is a demonstrated technical reason against it. Being security-sensitive is not such a reason.
+The target for an ordinary desktop session is five families of native programs: Tinyland's compositor, Ghostty, the
+browser, the Wi-Fi supplicant and Tailscale. Everything else runs in XSH. Families are not processes, and compilers and
+tools that a person starts for development don't count.
+
+### XSH userspace decisions
+
+- **A port is done when the old program is gone.** The [execution census](EXECUTION-CENSUS.md) no longer lists it, and
+  the package that shipped it is out of the profile's closure. An XSH wrapper around the old binary doesn't count.
+- **Typed operations belong to XSH, policy belongs here.** XSH gains narrow kernel, socket, sound and Wayland operations,
+  each with its own tests. Rules about owners, modes, sessions and permissions live in this repository.
+- **Port what Laputa uses, not what the old program offers.** The device rules become typed XSH data; the mdev
+  configuration language, its regular expressions and its commands are not ported.
+- **The old program is the oracle.** Its pinned release and its adversarial tests decide equivalence until the port is
+  accepted. Then the repository is archived, or the crate removed from Tinyland, and the pinned release stays for tests.
+- **Nothing setuid runs XSH.** Privilege escalation becomes a small root service under `xinit` that identifies its caller
+  from the kernel's socket credentials. It and the seat service each need an independent security review before the old
+  program goes.
+- **Memory is part of acceptance.** An XSH service held 2.8 to 16.3 MiB on 2026-12-24, where `mdevd` and `seatd` are small
+  native programs. Each port records the idle desktop's PSS before and after. The idle total, 141 MiB on 2026-12-24, may
+  reach 155 MiB over the whole campaign; a port that would pass that waits for a smaller XSH runtime.
+- **The compositor stays in Rust,** and real-time audio moves last, only if measured underruns stay at zero.
+
+### XSH userspace stages
+
+| ID | Programs that go | Needs first | Proof beyond the census |
+|---|---|---|---|
+| U1 | `mdevd`, `mdevd-coldplug` (done) | nothing | Lost events, coldplug races, removal, hostile names and links, and a device plugged into the running guest |
+| U2 | `amixer`, `aplay`, `alsactl` | an XSH release with the sound control and PCM operations of xsh#1682, including adding a control element and writing its scale: `aplay` runs only so that alsa-lib creates the shared `Master` controls | Volume keys, levels kept over a reboot, and the USB sound card scenario |
+| U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | a chromium-build release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
+| U4 | `seatd` | passing descriptors and reading peer credentials over Unix sockets, device and VT operations | Tinyland's recovery and revocation tests against the unchanged wire protocol, and the security review |
+| U5 | `doas` | U4's socket operations; XSH's account and authentication library | Refusals, lockout, terminal handling, cancellation, and the security review |
+| U6 | `tinyland-launcher`, `tinyland-bar` | a Wayland client library in XSH with shared-memory buffers, input and text | Same pixels and input behavior, start time and memory against the Rust programs |
+| U7 | `alsaloop` | U2, and real-time scheduling without allocation pauses | No underruns over the audio proof and under load |
+
+U1 to U3 don't share files and can overlap. U4 comes before U5 because both need the same socket operations. New desktop
+accessories (network, volume, battery, screenshots) wait for U6.
+
+### Other installed software
+
+Tracked here so that it isn't lost; none of it is started, and each needs its own case first: `ntpd-rs`, `gzip`, `jaq`,
+`make`, `tmux`, `gh`, `fz`, `pkgconf`, `m4`, `flex`, `bison`, `cmake`, `git`, `e2fsprogs` and `xfsprogs`. The storage
+tools need the strictest correctness proof, and `git` is the largest.
+
 ## Campaign: Maintained VM
 
 ### Goal and state
@@ -434,7 +486,7 @@ and substrate increasingly predictable while userspace grows above them.
 
 Maintain shared native components in their independent upstream repositories.
 Tinyland owns the compositor, separate seat daemon, and shared wire protocol;
-mdevd-rs and doas-rs retain separate upstreams. Land shared changes upstream,
+doas-rs retains a separate upstream. Land shared changes upstream,
 then update checksum-pinned recipe inputs and qualify the installed artifacts.
 Keep distribution policy, package proofs, and guest integration here. Do not
 restore vendored implementation trees or consumer-only patches. XSH remains
@@ -504,7 +556,7 @@ owners, not a new message bus or resident fleet-management service.
 
 | Area | Existing foundation | Remaining boundary |
 |---|---|---|
-| Native userland | Tinyland, seatd, mdevd, and doas have pinned upstream package inputs; ntpd-rs remains in-tree | Qualify the exact packaged chain, normal boot ownership, and regression coverage; consolidation alone is not a security or release claim. See [tinyland](TINYLAND.md). |
+| Native userland | Tinyland, seatd, and doas have pinned upstream package inputs; ntpd-rs remains in-tree | Qualify the exact packaged chain, normal boot ownership, and regression coverage; consolidation alone is not a security or release claim. See [tinyland](TINYLAND.md). |
 | Packages and images | Typed plans, immutable artifacts, runtime-only generations, atomic publication of host-side system bundles | Installed-system activation, boot success, rollback, and state ownership are not the same as composing a generation. See [PM](PM.md) and [core infrastructure](CORE-INFRASTRUCTURE.md). |
 | Services | xinit scanning, readiness, restart backoff, control, and rotating stdout/stderr | Keep normal boot, tested recovery, and supervisor ownership aligned. See [init](../xinit/docs/INIT.md) and [supervision](../xinit/docs/SUPERVISION.md). |
 | Remote administration | Packaged OxiSH login server (ssh-build `oxish` archive) and an installer/SSH proof | Typed XSH remote execution, persistent identity, first-boot provisioning, and one inspect/stage/recover workflow remain the next integration milestone. |
@@ -732,7 +784,7 @@ dependency cascade, a SIGTERM scanner restart with one worker per unit, explicit
 status for a malformed module and a readiness timeout, and a pre-shutdown hook
 that sees no owned workers while the root is still writable. The proof found
 `rc.shutdown` running a command named `hook` instead of each hook. The baselayout
-and installer inittabs each start one `xinit scan boot`, which starts mdevd,
+and installer inittabs each start one `xinit scan boot`, which starts the device service,
 the SSH server and networking from their boot-target modules; `mdev.supervise` is
 gone, and the guest proof reads the scanner line from baselayout. PID 1 starts each respawn
 entry in its own session and sweeps that session when the leader exits, so a
@@ -1437,7 +1489,7 @@ of the launchd model to the same typed service model, not a second manager:
 - **Socket activation:** xinit holds the listening socket and passes it to the
   service on first connection, so idle services need not run at boot.
 - **Path, timer, and device triggers:** start a service when a path changes, a
-  calendar or monotonic deadline passes, or mdevd reports a device.
+  calendar or monotonic deadline passes, or the device service sees a device.
 - **Per-user agents:** a user's own services, declared in their home directory
   and supervised without root, as systemd user units and launchd agents are.
 

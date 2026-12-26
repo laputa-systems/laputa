@@ -41,11 +41,11 @@ test test_logger_service_is_a_boot_longrun_with_notify [error] {
 const UNCONFINED: Map[Str, Str] = {
   audio: "not measured yet: it opens sound devices and serves the desktop session",
   "audio-levels": "not measured yet: it opens sound devices and saves their levels",
+  devices: "reads sysfs and sets ownership and modes on device nodes as they appear",
   "dhcp-eth0": "not measured yet: it configures the network and writes the lease and resolver files",
   "dhcp-wlan0": "not measured yet: it configures the network and writes the lease and resolver files",
   "dhcp6-eth0": "not measured yet: it configures the network and writes the lease and resolver files",
   "laputa-timers": "runs the maintenance jobs, which need the whole system",
-  mdevd: "manages every device node and loads modules",
   "ntpd-rs": "not measured yet: it needs a network, its configuration and the clock",
   oxish: "starts login sessions, which need the whole system",
   "ra-eth0": "not measured yet: it reads router advertisements and writes the resolver file",

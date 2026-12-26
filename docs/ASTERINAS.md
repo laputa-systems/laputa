@@ -55,7 +55,7 @@ block uevents. Two fork behaviours the port had lost are restored, each with
 its regression: uevent sockets send to multicast groups again, so mdevd
 coldplug completes, and legacy state-changing rtnetlink requests reject a
 malformed trailing attribute with `EINVAL` (`network/rtnl_ack`; Linux ignores
-it, LAP-86). The fork also clears its clippy backlog and replaces upstream's
+it, LAP-86). The fork also replaces upstream's
 CI with `ci.yml` (unit tests, the PVH kernel and a Firecracker boot) and
 `lint.yml` (`make lint`).
 
@@ -210,7 +210,9 @@ removes their named containers.
   tests on both backends.
 - Devices: block devices appear in the `block` class with `uevent`
   attributes, partitions, and device numbers that match Linux; the packaged
-  `mdevd` and `mdevd-coldplug` coldplug at boot and after a daemon restart.
+  `mdevd` and `mdevd-coldplug` coldplugged at boot and after a daemon restart. The XSH
+  [device service](CORE-INFRASTRUCTURE.md#boot-device-policy) that replaced them passed the boot proof on
+  Asterinas and the `device` cohort on both backends at `680d844df` on 2026-12-26; the other cohorts have not run with it.
 - Clock: `clock_settime`, `adjtimex`, and `clock_adjtime` make CLOCK_REALTIME
   settable and steerable. `STA_INS` and `STA_DEL` schedule a leap second at
   the next UTC day boundary, which CLOCK_REALTIME repeats or skips and which
@@ -1026,9 +1028,9 @@ report `ENOSPC`, refuse the corrupt mount, leave the corrupt image byte for
 byte unchanged, and pass the same classification.
 
 The remaining cohorts run the same way. `device` runs the baseline boot proof, whose
-guest coldplugs three times and after a daemon restart, the `device/block_uevent`, `device/kmsg` and `fs/sync/writeback` witnesses and
+guest repairs a disk node twice from synthetic add events and again after a restart of the device service, the `device/block_uevent`, `device/kmsg` and `fs/sync/writeback` witnesses and
 the modes of `guest/asterinas/device`: `sysfs`, `add` and `nodes` compare the device paths,
-uevent data, synthetic add events and coldplugged node ownership of two disks, their partitions
+uevent data, synthetic add events and scanned node ownership of two disks, their partitions
 and the memory devices with the Linux reference (the case ships `data-disk.sh`, which makes the
 second disk both guests attach), and `missing` is a negative control that must fail with a
 missing add event on both backends. `clock-abi` runs the `time/clock_adjust` witness. `clock` runs the

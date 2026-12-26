@@ -21,7 +21,7 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "epsh",
     "gzip",
     "jaq",
-    "less",
+    "laputa-pager",
     "make",
     "buildlib",
   ],

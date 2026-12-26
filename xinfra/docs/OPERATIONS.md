@@ -46,8 +46,10 @@ access to `/run/xinit`, so on a Laputa target use `root`.
 each host before its first mutation and releases it at the end, on failure, and
 on `SIGINT`/`SIGTERM`. The lock holds an ownership token and a holder
 description.
-A second apply sees `another apply holds ...` and fails that host. Plan, check
-and doctor take no lock.
+A second apply sees `another apply holds ...` and fails that host. A lock that
+cannot be created or written, on a full or read-only file system for example,
+fails the host with that error and is not left behind. Plan, check and doctor
+take no lock.
 
 While the lock is held, `apply` records owed triggered runs in
 `/var/lib/xinfra.lock.owed` before it changes a resource that others name as a

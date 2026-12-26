@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 199
+Next: 203
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -29,15 +29,6 @@ and its remaining limits.
 - **Problem:** The 2026-11-28 musl report shows `__res_msend_rc` sends every query from one unconnected UDP socket: it binds an ephemeral port and uses `sendto`, so a probe to the open port is answered while a probe to a closed port draws ICMP port-unreachable, and responses are checked against the server address only in user space. Linux 7.1 raised `net.ipv4.icmp_msgs_per_sec` and its burst to 10000 (commit 64db5933c7ad), which makes the port scan fit inside musl's 5 s lookup window; the Nankai testbed measured 20/20 successes in 3.1 s with the new defaults and 0/4 with the old. The maintained guest on Linux 7.2.15 now records `rp_filter=0`, `accept_local=0`, `route_localnet=0`, `icmp_msgs_per_sec=10000`, `icmp_msgs_burst=10000` and `ip_local_port_range=32768 60999`, so the kernel condition holds there too. Reachability remains unproven: the maintained qualification profile uses QEMU user networking with no `hostfwd`, which does not forward unsolicited packets to the guest, while a TAP or hardware deployment would expose the port to the LAN. The firewall accepts ICMP and established UDP. DNS cannot by itself authorize a snapshot generation or an SSH host, so the credible impact is availability and phishing, not authoritative compromise. The TxID is a deterministic function of `CLOCK_REALTIME` nanoseconds, so the experiment must measure the effective guess space rather than assume 16 random bits. No upstream fix exists; the thread ended with Felker asking for actual testing.
 - **Recommendation:** The user-networking half is recorded: the maintained proof binds `10.0.2.15/24` from server `10.0.2.2` with the default route through `10.0.2.2`, which is QEMU slirp and has no `hostfwd`, so unsolicited LAN probes cannot reach the guest. The TAP/bridged half is blocked on this host. `CapEff` is 0, `ioctl(TUNSETIFF)` returns `Operation not permitted` even though `/dev/net/tun` exists, `unshare -n` returns `Operation not permitted`, and `ip_unprivileged_port_start=1024`; there is also no second host to probe from. On a host with `CAP_NET_ADMIN` or a second machine, create the TAP/bridge, probe the guest's ephemeral port while a lookup is pending, send a forged answer carrying the configured server address with a matching question and TxID from a different source port, and repeat with a wrong TxID; assert which responses the stub accepts and whether a wrong TxID ends the lookup. Keep DHCP renewal, resolver restart, NTS sync, SSH host-key verification and signed snapshot fetches passing. If an exposed path accepts forged answers, qualify one mitigation: an upstream connected-socket change, dropping the guest's outgoing ICMP port-unreachable replies, or a local resolver; test asymmetric routing and TAP before any global `rp_filter` change. Add no production DNS daemon from this finding alone.
 - **Fix with:** security
-- **Effort:** M
-
-### LAP-111 · P2 · Coldplug can wait for an event it never triggered
-
-- **Area:** Desktop
-- **Where:** LAP-51. `packages/mdevd-rs/PKGBUILD.xsh` now pins `b6e25475e2c4` (merging [mdevd-rs#38](https://github.com/laputa-systems/mdevd-rs/pull/38)) and `profiles/qemu-tinyland-venus/usr/lib/laputa/coldplug.xsh`.
-- **Problem:** Prior pin `2c1543db81d1` could select a skipped directory entry as the completion target and count failed writes as triggers, risking synchronous coldplug timeouts before seatd and Tinyland startup. The upstream fix landed in `mdevd-rs#38` with unit coverage for enumeration permutations and failed writes, and the Laputa pin is updated; real-kernel and guest qualification remain pending.
-- **Recommendation:** Run the component's real-kernel proof and `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus` on a `/dev/dri`-capable host with the updated pin. Evaluate `SYNTH_UUID` separately with interleaved unrelated events. A correlated final event alone leaves preceding delivery and device state unverified.
-- **Fix with:** none
 - **Effort:** M
 
 ### LAP-112 · P2 · Package snapshots and trust releases depend on Ed25519 authorization
@@ -344,7 +335,7 @@ and its remaining limits.
 ### LAP-180 · P3 · Add opt-in USB automount using existing drive policy
 
 - **Area:** Workstation · Removable storage
-- **Where:** `profiles/qemu-workstation/usr/lib/laputa/usb_drives.xsh`, `drives-root.xsh`, mdevd/coldplug integration; `docs/TINYLAND.md#usb-drives`.
+- **Where:** `profiles/qemu-workstation/usr/lib/laputa/usb_drives.xsh`, `drives-root.xsh`, the `devices` service in `packages/baselayout/files/rootfs/usr/lib/laputa-devices/`; `docs/TINYLAND.md#usb-drives`.
 - **Problem:** The existing drives command safely mounts and ejects volumes on request, but does not automatically mount a newly connected supported USB volume.
 - **Recommendation:** Add an explicit opt-in Workstation policy using the existing device event path and drive validation/mount implementation. Prefer a short event-triggered reconciliation over a separate resident mntd. Keep manual mounting as the default; never automatically mount system disks, swap, unsupported or ambiguous devices. Preserve existing mount restrictions, safe eject, identity checks and failure reporting. Reuse the existing privilege boundary and account for boot enumeration, event duplication and removal races.
 - **Acceptance:** In disposable guests, demonstrate opt-in versus default-off behavior, duplicate insertion events, multiple partitions, unsupported volumes, rapid removal, manual eject without immediate remount, and recovery from mount failure. Preserve all existing drive tests and prove no extra always-running daemon is necessary. Physical hardware remains a separate qualification.
@@ -399,16 +390,6 @@ and its remaining limits.
 - **Fix with:** security
 - **Effort:** S
 
-### LAP-193 · P3 · An interrupted store GC or an unsynced proof cache can block a package key
-
-- **Area:** Package store · crash recovery
-- **Where:** `pm/store.xsh:656-689`; `pm/execute.xsh:219-240,307-341`
-- **Problem:** Unproven: read in source, no crash was injected. Garbage collection can stop between its steps and leave a key that is neither present nor absent, and a proof file is published without a sync, so a power loss can leave it empty. Later builds of that key then fail until someone repairs the store.
-- **Recommendation:** Treat an incomplete key or an unreadable proof as absent and rebuild it, and sync a proof before it is published.
-- **Acceptance:** Tests stop GC between each step and truncate a proof file; the next build of that key succeeds.
-- **Fix with:** durable-state
-- **Effort:** S
-
 ### LAP-199 · P3 · Stopping a service that ignores TERM holds up the scanner
 
 - **Area:** xinit · Lifecycle correctness
@@ -418,6 +399,16 @@ and its remaining limits.
 - **Acceptance:** While a service with a long `stop_timeout_ms` ignores `TERM`, `xinit status` answers and a crashed sibling restarts within its usual delay. Every existing lifecycle test and both guest proofs still pass.
 - **Fix with:** none
 - **Effort:** M
+
+### LAP-201 · P3 · A script killed by a signal under doas can still read as an ordinary failure
+
+- **Area:** xinfra · transport
+- **Where:** `escalated_command` in `xinfra/lib/infra/shell.xsh`, `capture_result` and `exec_ssh` in `xinfra/lib/infra/transport.xsh`, `output` in `xinfra/lib/infra/mutate.xsh`
+- **Problem:** A `doas` built with PAM waits for the command and turns a death by signal into exit 128 plus the signal, so xinfra reports the step as failed without effect when its outcome is unknown. Seen with Ubuntu's doas 6.8.2. Alpine's build and a death by signal over SSH have not been tried.
+- **Recommendation:** Run the case on the Alpine fixture, as the plain and as the escalated login. If Alpine's `doas` also hides the signal, decide how an escalated script reports it, because its own exit status can be above 128 too.
+- **Acceptance:** A fixture test kills the script over SSH for both logins and gets an abnormal end.
+- **Fix with:** os-boundaries
+- **Effort:** S
 
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
@@ -437,14 +428,14 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-194 · P4 · xinfra reports every mkdir failure as another deploy holding the lock
+### LAP-202 · P4 · Remove the browser's crash handler once Chromium is built without it
 
-- **Area:** xinfra · operability
-- **Where:** `acquire_lock` in `xinfra/lib/infra/scripts.xsh:366-377,844-870`
-- **Problem:** The lock is a directory, and any failure to create it is reported as contention. On a full disk, a read-only filesystem or a permission error the operator is told to wait for a deploy that does not exist.
-- **Recommendation:** Report contention only when the lock directory exists, and otherwise pass the error on.
-- **Acceptance:** A test with an unwritable lock parent reports the permission error and not contention.
-- **Fix with:** error-model
+- **Area:** Workstation · browser
+- **Where:** `packages/chromium/PKGBUILD.xsh` (`elf_paths`); `qualification/execution-census/programs.json`
+- **Problem:** `chrome_crashpad_handler` stays resident with the browser and nothing reads its dumps. The pinned release [does not run without it](docs/BROWSER.md#crash-handler).
+- **Recommendation:** When chromium-build's CHB-37 is released, pin that release and drop the file and its census row.
+- **Acceptance:** `make census-workstation` neither runs nor finds the handler, and `make terminal-workstation` and the browser proof pass.
+- **Fix with:** delete
 - **Effort:** S
 
 ### LAP-195 · P4 · Storage::presign_put has no callers

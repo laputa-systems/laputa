@@ -97,14 +97,14 @@ endif
 PNPM_VERSION ?= 12.18.0
 PNPM_ROOT ?= target/pnpm
 
-.PHONY: check lint test test-ci ci-pins ci-keys ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux verify store-gc clean distclean fetch fetch-seed seed seed-smoke \
+.PHONY: check lint test test-ci ci-pins ci-keys ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux test-bench verify store-gc clean distclean fetch fetch-seed seed seed-smoke \
 	need-xsh need-host-xsh host-xsh vmlib host-mirror fetch-mirror mirror-crates xsh-test-pull xsh-test-image \
 	plan build publish root \
 	firecracker-fetch test-trust-guest-qemu test-firecracker-proof test-firecracker test-firecracker-restore test-firecracker-density \
 	test-firecracker-persistent bench-firecracker-persistent \
 	asterinas-setup asterinas-preflight asterinas-fetch asterinas-build \
 	asterinas-test asterinas-boot asterinas-clean asterinas-viability asterinas-shell \
-	profile-plan profile-build profile-test profile-boot profile-clean census-workstation wifi-workstation \
+	profile-plan profile-build profile-test profile-boot profile-clean census-workstation wifi-workstation terminal-workstation \
 	test-pm-native test-pm-docker xsh-native update-checksums \
 	installer-profile installer-image installer-qemu-test installer-disk-test \
 	installer-generation-test installer-qemu-manual \
@@ -121,7 +121,10 @@ check: need-xsh
 lint: need-xsh
 	$(HOST_XSH_ENV) $(XSHT) lint
 
-test: test-pm test-system test-xinit test-linux
+test: test-pm test-system test-xinit test-linux test-bench
+
+test-bench: need-host-xsh
+	BENCH_XSHT="$(XSHT)" $(HOST_XSH_ENV) bash tests/bench/support-test.sh
 
 # `make test` on a Linux host with only git, make, Docker, curl, tar, xz, rg and jaq, such
 # as a hosted CI runner: the XSH release infra/asterinas/inputs.lock pins (host tools,
@@ -230,6 +233,13 @@ test-xinit: need-xsh
 test-linux: need-xsh
 	$(HOST_XSH_ENV) $(XSHT) test packages/linux/tests
 	$(HOST_XSH_ENV) $(XSHT) test packages/linux-headers/tests
+
+# xinfra has its own xsht-config.ini. Tests that need disposable hosts skip
+# unless XINFRA_TEST_INVENTORY names them.
+.PHONY: test-xinfra
+test: test-xinfra
+test-xinfra: need-xsh
+	cd xinfra && $(HOST_XSH_ENV) $(XSHT) test
 
 # The whole host proof from `make clean`: host tools, fetch, seed, the world,
 # publish, root, the installer image and its QEMU proof, the canonical
@@ -468,6 +478,13 @@ wifi-workstation: need-xsh
 	$(WORLD) build --arch $(ARCH) --jobs $(JOBS) --package linux-hwsim --package wpa_supplicant-ap
 	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build qemu-workstation
 	$(HOST_XSH_ENV) $(XSH) tests/integration/workstation_wifi.xsh
+
+# Open terminals in the Workstation guest, page a manual page and a Git log there, and
+# break pages in the browser (docs/TINYLAND.md). No profile has mandoc.
+terminal-workstation: need-xsh
+	$(WORLD) build --arch $(ARCH) --jobs $(JOBS) --package mandoc
+	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build qemu-workstation
+	$(HOST_XSH_ENV) $(XSH) tests/integration/workstation_terminal.xsh
 
 # Install Firecracker locally, build the pinned Asterinas PVH kernel, and boot
 # a small serial smoke initramfs under KVM.

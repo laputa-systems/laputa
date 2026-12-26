@@ -1,5 +1,7 @@
 #!/bin/xsh
 
+const DISK_GROUP = 9
+
 proc listener_ready() -> Result[Bool] {
   let status = p"/run/xinit/oxish.json"
   return false unless status.exists()
@@ -133,6 +135,11 @@ proc run_proof() {
     p"/dev/console".write("LAPUTA_FIREWALL_FAILURE_PROOF_OK listener stayed down\n")
     process.kill(1, signal: "USR2")
     return
+  }
+
+  let disk = fs.stat(p"/dev/vda")?
+  guard disk.kind == "block" and disk.uid == 0 and disk.gid == DISK_GROUP and disk.mode.bit_and(0o7777) == 0o660 else {
+    fail f"the boot scan left /dev/vda as {disk.uid}:{disk.gid} with mode {disk.mode}"
   }
 
   let applied = p"/etc/laputa/first-boot/applied".read_text()?
