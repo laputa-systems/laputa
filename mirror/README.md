@@ -127,9 +127,11 @@ host requirement, refresh behavior, and the exact TLS dependency closure.
 
 ## Frontend and passkey demo
 
-`make mirror-frontend` installs pnpm with Node's npm at `PNPM_VERSION` (default
-`12.18.0`), installs the locked frontend dependencies, and builds the static
-assets used by the mirror.
+`make mirror-frontend` downloads the pnpm that `infra/mirror/pnpm.lock` pins,
+checks its SHA-512, installs the locked frontend dependencies, and builds the
+static assets used by the mirror. It needs the host XSH (`make host-xsh`), `curl`
+and Node. To move pnpm, change its version in the lock and in `package.json`, and
+put npm's `dist.integrity` of each `@pnpm/exe` package in the lock, in hex.
 `make mirror-demo` builds those assets and runs the in-memory demo server at
 `http://localhost:3000`. It requires a host Rust toolchain. Register a passkey as
 `demo` using the printed authorization, sign in, create a token, then use the printed `curl` commands to try an
