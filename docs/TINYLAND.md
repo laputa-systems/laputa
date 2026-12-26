@@ -402,6 +402,37 @@ $XSH_HOST tests/integration/workstation_drives.xsh
 
 It needs `mkfs.vfat` and `mkfs.ext4` on the host.
 
+### Terminal and pager
+
+Super+Return, the launcher's Terminal and the session's first window all run
+`/usr/lib/laputa/terminal.xsh`. It starts Ghostty with the user's shell from `/etc/passwd`.
+
+- **No POSIX shell takes part.** Ghostty would start the shell it finds by itself through
+  `/bin/sh`, and that `sh` would stay resident. A `command` in the user's own
+  `~/.config/ghostty/config` still wins, and one without `direct:` starts through `sh` again.
+- **`epsh` stays installed as `/usr/bin/sh`** for the [Developer closure](#workstation-desktop)
+  and for programs that call `sh` themselves: `make`, `tmux`, `m4`, `cmake`, Git's hooks, shell
+  aliases and merge and submodule scripts, `gh`'s shell aliases, Cargo build scripts, and
+  anything that calls `system` or `popen` in musl.
+
+`less` is Laputa's own pager, from the `laputa-pager` package, and `less --help` lists its keys
+and options. It keeps the name because Git, mandoc and usr start a program called `less`.
+The session also sets `PAGER=less`, which `gh` needs.
+
+- **Only colors take effect.** Other control characters in the text are shown, such as `^[`.
+- **A file is read where it is looked at.** Opening a log of 100 MB and going to its end
+  reads less than 1 MB. A search reads as far as it has to, and Ctrl-C stops it.
+- **A pipe is read as far as it is shown,** and at most its first 256 MiB are kept.
+- **It is not GNU `less`:** there is no horizontal scrolling, no `-S`, `-N` or `lesskey`, and
+  the text doesn't stay on the screen after quitting, `-X` or not. Unknown options are errors.
+
+This proof opens terminals from the keyboard, pages a manual page and a Git log, and checks
+that the browser starts sandboxed and survives a page's WebAssembly fault:
+
+```sh
+make terminal-workstation
+```
+
 ### Wi-Fi
 
 | Command | What it does |

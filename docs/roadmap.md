@@ -415,9 +415,9 @@ tools that a person starts for development don't count.
 
 | ID | Programs that go | Needs first | Proof beyond the census |
 |---|---|---|---|
-| U1 | `mdevd`, `mdevd-coldplug` | nothing: XSH reads kernel device events today | Lost events, coldplug races, removal, hostile names and links, and a device plugged into the running guest |
-| U2 | `amixer`, `aplay`, `alsactl` | sound control and PCM setup operations in XSH | Volume keys, levels kept over a reboot, and the USB sound card scenario |
-| U3 | `less`; `epsh` in the desktop session; `chrome_crashpad_handler` | nothing for the first two; the browser's launch options for the third | Pager and session behavior in the guest; the browser proof |
+| U1 | `mdevd`, `mdevd-coldplug` (done) | nothing | Lost events, coldplug races, removal, hostile names and links, and a device plugged into the running guest |
+| U2 | `amixer`, `aplay`, `alsactl` | an XSH release with the sound control and PCM operations of xsh#1682, including adding a control element and writing its scale: `aplay` runs only so that alsa-lib creates the shared `Master` controls | Volume keys, levels kept over a reboot, and the USB sound card scenario |
+| U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | a chromium-build release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
 | U4 | `seatd` | passing descriptors and reading peer credentials over Unix sockets, device and VT operations | Tinyland's recovery and revocation tests against the unchanged wire protocol, and the security review |
 | U5 | `doas` | U4's socket operations; XSH's account and authentication library | Refusals, lockout, terminal handling, cancellation, and the security review |
 | U6 | `tinyland-launcher`, `tinyland-bar` | a Wayland client library in XSH with shared-memory buffers, input and text | Same pixels and input behavior, start time and memory against the Rust programs |
