@@ -9,7 +9,7 @@ export const package_kind = "payload"
 export const ver = "1"
 
 ## Package recipe export.
-export const rel = "2"
+export const rel = "3"
 
 ## Package recipe export.
 export let deps = []
@@ -17,18 +17,20 @@ export let deps = []
 ## Package recipe export.
 export let mkdeps_host = []
 
-## The build installs configuration and services; programs reach them through
-## alsa-lib, and the services run alsaloop, arecord and alsactl under xinit.
-export const runtime_only_deps = ["alsa-lib", "alsa-utils-minimal", "xinit", "xsh"]
+## The build installs configuration and a service. Programs reach the sound through alsa-lib; the service speaks to the kernel itself.
+export const runtime_only_deps = ["alsa-lib", "xinit", "xsh"]
 
 type Installed = {source: Path, target: Path, mode: Int}
 
 let installed = [
   Installed(source: p"asound.conf", target: p"etc/asound.conf", mode: 0o644),
   Installed(source: p"audio.xsh", target: p"usr/lib/laputa-audio/audio.xsh", mode: 0o755),
-  Installed(source: p"route.xsh", target: p"usr/lib/laputa-audio/route.xsh", mode: 0o644),
+  @[
+    Installed(source: fp"{name}.xsh", target: fp"usr/lib/laputa-audio/{name}.xsh", mode: 0o644)
+    for name in ["levels", "route", "sound", "speaker"]
+  ],
+  Installed(source: p"volume.xsh", target: p"usr/lib/laputa-audio/volume.xsh", mode: 0o755),
   Installed(source: p"audio-service.xsh", target: p"usr/lib/xinit/services/audio.xsh", mode: 0o644),
-  Installed(source: p"levels-service.xsh", target: p"usr/lib/xinit/services/audio-levels.xsh", mode: 0o644),
 ]
 
 ## Package recipe export.
@@ -40,6 +42,7 @@ export let upstream_sources = [
 ## Package recipe export.
 export let filetree = [
   @[{path: item.target, kind: "file"} for item in installed],
+  {path: p"usr/bin/volume", kind: "symlink"},
   {path: p"usr/share/alsa/laputa-capture.conf", kind: "symlink"},
 ]
 
@@ -48,6 +51,8 @@ export proc build(dest: Path) [fs, error] {
   for item in installed {
     fs.install(item.source, fp"{dest}/{item.target}", item.mode, parents: true, overwrite: true)
   }
+  fp"{dest}/usr/bin".mkdir()
+  fp"{dest}/usr/bin/volume".symlink(to: p"../lib/laputa-audio/volume.xsh")
   fp"{dest}/usr/share/alsa".mkdir()
   fp"{dest}/usr/share/alsa/laputa-capture.conf".symlink(to: p"../../../run/laputa-audio/capture.conf")
 }

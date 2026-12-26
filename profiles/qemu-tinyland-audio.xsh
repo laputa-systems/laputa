@@ -2,11 +2,11 @@
 use profiles.qemu-tinyland-ghostty as tinyland
 use system.types
 
-## The canonical closure with laputa-audio. tests/integration/audio_guest.xsh drives its proof.
+## The canonical closure with laputa-audio, and a player and a recorder of alsa-lib. tests/integration/audio_guest.xsh drives its proof.
 export let profile: types.SystemProfile = {
   ...tinyland.profile,
   name: "qemu-tinyland-audio",
-  package_roots: [@tinyland.profile.package_roots, "laputa-audio"],
+  package_roots: [@tinyland.profile.package_roots, "laputa-audio", "alsa-utils-minimal"],
   proof: {
     cmdline_flag: "LAPUTA_AUDIO_PROOF",
     ready_marker: "LAPUTA_AUDIO_READY",

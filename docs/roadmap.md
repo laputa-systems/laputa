@@ -167,8 +167,7 @@ Qualify [direct PCM for Play](../TODO.md#lap-119--p3--qualify-direct-pcm-for-pla
 on Linux first with QEMU virtio-snd and the WAV audiodev output as the
 independent oracle. Run the same device and PCM/control subset under
 [Asterinas LC-51](https://github.com/laputa-systems/asterinas/blob/main/docs/roadmap.md#sequence)
-next. Keep `alsa-utils-minimal` and `alsa-ucm-conf` optional and outside the
-direct-audio profile. Add a mixer only when concurrent applications need one.
+next. Keep `alsa-utils-minimal` outside the direct-audio profile. Add a mixer only when concurrent applications need one.
 
 ### Baseline
 
@@ -409,19 +408,18 @@ tools that a person starts for development don't count.
 - **Memory is part of acceptance.** An XSH service held 2.8 to 16.3 MiB on 2026-12-24, where `mdevd` and `seatd` are small
   native programs. Each port records the idle desktop's PSS before and after. The idle total, 141 MiB on 2026-12-24, may
   reach 155 MiB over the whole campaign; a port that would pass that waits for a smaller XSH runtime.
-- **The compositor stays in Rust,** and real-time audio moves last, only if measured underruns stay at zero.
+- **The compositor stays in Rust.**
 
 ### XSH userspace stages
 
 | ID | Programs that go | Needs first | Proof beyond the census |
 |---|---|---|---|
 | U1 | `mdevd`, `mdevd-coldplug` (done) | nothing | Lost events, coldplug races, removal, hostile names and links, and a device plugged into the running guest |
-| U2 | `amixer`, `aplay`, `alsactl` | an XSH release with the sound control and PCM operations of xsh#1682, including adding a control element and writing its scale: `aplay` runs only so that alsa-lib creates the shared `Master` controls | Volume keys, levels kept over a reboot, and the USB sound card scenario |
+| U2 | `amixer`, `aplay`, `alsactl`, and `alsaloop` (done) | nothing | Volume keys, levels kept over a reboot, the USB sound card scenario, and no underrun in the [audio proof](AUDIO.md#proof) |
 | U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | a chromium-build release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
 | U4 | `seatd` | passing descriptors and reading peer credentials over Unix sockets, device and VT operations | Tinyland's recovery and revocation tests against the unchanged wire protocol, and the security review |
 | U5 | `doas` | U4's socket operations; XSH's account and authentication library | Refusals, lockout, terminal handling, cancellation, and the security review |
 | U6 | `tinyland-launcher`, `tinyland-bar` | a Wayland client library in XSH with shared-memory buffers, input and text | Same pixels and input behavior, start time and memory against the Rust programs |
-| U7 | `alsaloop` | U2, and real-time scheduling without allocation pauses | No underruns over the audio proof and under load |
 
 U1 to U3 don't share files and can overlap. U4 comes before U5 because both need the same socket operations. New desktop
 accessories (network, volume, battery, screenshots) wait for U6.

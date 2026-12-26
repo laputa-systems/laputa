@@ -167,7 +167,7 @@ run in parallel. On the Workstation:
 ```text
 devices ──► seatd ──► tinyland
    ├────────────────────►
-   └┄┄► audio ──► audio-levels
+   └┄┄► audio
 net    dhcp-eth0    dhcp-wlan0    wpa_supplicant
 ```
 

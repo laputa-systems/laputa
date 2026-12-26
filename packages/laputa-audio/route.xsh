@@ -1,4 +1,6 @@
 ##! Chooses the sound cards the desktop plays to and records from.
+use sound
+
 ## One PCM device of one card, as /proc/asound lists it.
 export type SoundDevice = {card: Int, device: Int, name: Str, usb: Bool, playback: Bool, capture: Bool}
 
@@ -53,25 +55,8 @@ export pure capture_device(devices: List[SoundDevice], loopback: Int) -> SoundDe
   preferred([device for device in devices if device.capture and device.card != loopback])
 }
 
-pure parameter_line(dump: Str, name: Str) -> Str {
-  for line in dump.lines() {
-    return line.byte_slice(name.byte_len() + 1).trim() when line.starts_with(f"{name}:")
-  }
-  ""
-}
-
-pure bounds(text: Str) -> List[Int] {
-  [word.parse_int() ?? 0 for word in text.replace("[", with: "").replace("]", with: "").replace("(", with: "").replace(")", with: "").words()]
-}
-
-pure nearest(text: Str, wanted: Int) -> Int {
-  let limits = bounds(text)
-  return wanted when limits.is_empty()
-  let low = limits[0]
-  let high = limits[-1]
-  return low when wanted < low
-  return high when wanted > high
-  wanted
+pure nearest(limits: sound.Range, wanted: Int) -> Int {
+  if wanted < limits.least { limits.least } else if wanted > limits.most { limits.most } else { wanted }
 }
 
 ## The configuration without a microphone. ALSA reads it to play too, so it must exist; only recording fails, with `No such device`.
@@ -81,10 +66,9 @@ export const no_capture_config = """pcm.laputa_capture {
 }
 """
 
-## The ALSA configuration that shares DEVICE's input among programs, in a format its hardware takes. DUMP is what `arecord --dump-hw-params` prints for it.
-export pure capture_config(device: SoundDevice, dump: Str) -> Str {
-  let formats = parameter_line(dump, "FORMAT").words()
-  let usable = [name for name in ["S16_LE", "S32_LE", "S24_LE", "S24_3LE"] if name in formats]
+## The ALSA configuration that shares DEVICE's input among programs, in a format that its HARDWARE takes.
+export pure capture_config(device: SoundDevice, hardware: sound.Hardware) -> Str {
+  let usable = [name for name in ["S16_LE", "S32_LE", "S24_LE", "S24_3LE"] if name in hardware.formats]
   let format = if usable.is_empty() { "S16_LE" } else { usable[0] }
   let ipc_key = 1279348992 + device.card * 64 + device.device
   f"""pcm.laputa_capture {{
@@ -93,8 +77,8 @@ export pure capture_config(device: SoundDevice, dump: Str) -> Str {
 	slave {{
 		pcm "hw:{device.card},{device.device}"
 		format {format}
-		rate {nearest(parameter_line(dump, "RATE"), 48000)}
-		channels {nearest(parameter_line(dump, "CHANNELS"), 2)}
+		rate {nearest(hardware.rate, 48000)}
+		channels {nearest(hardware.channels, 2)}
 	}}
 }}
 """

@@ -1,5 +1,6 @@
 ##! Which cards the desktop plays to and records from, for the card lists the kernel prints.
 use packages.laputa-audio.route
+use packages.laputa-audio.sound
 
 const LAPTOP = """00-00: Loopback PCM : Loopback PCM : playback 8 : capture 8
 00-01: Loopback PCM : Loopback PCM : playback 8 : capture 8
@@ -38,11 +39,11 @@ test test_hdmi_plays_only_when_nothing_else_does_and_the_loopback_never [error] 
 
 test test_capture_uses_a_format_rate_and_channel_count_the_microphone_has [error] {
   let microphone = route.SoundDevice(card: 2, device: 0, name: "USB Audio", usb: true, playback: false, capture: true)
-  let narrow = route.capture_config(microphone, "FORMAT:  S24_3LE\nCHANNELS: 1\nRATE: [8000 44100]\n")
+  let narrow = route.capture_config(microphone, sound.Hardware(formats: ["S24_3LE"], rate: sound.Range(least: 8000, most: 44100), channels: sound.Range(least: 1, most: 1)))
   for part in ["pcm \"hw:2,0\"", "format S24_3LE", "rate 44100", "channels 1"] {
     assert part in narrow, narrow
   }
-  let usual = route.capture_config(microphone, "FORMAT:  S16_LE S32_LE\nCHANNELS: [1 2]\nRATE: [16000 96000]\n")
+  let usual = route.capture_config(microphone, sound.Hardware(formats: ["S16_LE", "S32_LE"], rate: sound.Range(least: 16000, most: 96000), channels: sound.Range(least: 1, most: 2)))
   for part in ["format S16_LE", "rate 48000", "channels 2"] {
     assert part in usual, usual
   }

@@ -1,0 +1,45 @@
+##! The mix in the formats that sound cards take, and the values at which their controls are at 0 dB.
+use packages.laputa-audio.sound
+use packages.laputa-audio.speaker
+
+# Two frames of the mix. The highest byte of a sample is its last.
+const MIX = b"\x01\x02\x03\x04\x11\x12\x13\x14\x21\x22\x23\x24\x31\x32\x33\x34"
+
+pure words(values: List[Int]) -> Result[Bytes, Error] {
+  Ok(bytes.concat([bytes.pack_signed(value, 4, "little")? for value in values]))
+}
+
+test test_a_card_gets_the_highest_bits_of_each_sample [error] {
+  assert speaker.converted(MIX, "S32_LE", 2)? == MIX
+  assert speaker.converted(MIX, "S16_LE", 2)? == b"\x03\x04\x13\x14\x23\x24\x33\x34"
+  assert speaker.converted(MIX, "S24_3LE", 2)? == b"\x02\x03\x04\x12\x13\x14\x22\x23\x24\x32\x33\x34"
+  let padded = speaker.converted(MIX, "S24_LE", 2)?
+  assert [padded[at..at + 3] for at in [0, 4, 8, 12]] == [b"\x02\x03\x04", b"\x12\x13\x14", b"\x22\x23\x24", b"\x32\x33\x34"]
+  assert padded.len() == MIX.len()
+}
+
+test test_one_channel_plays_both_and_other_channels_are_silent [error] {
+  let opposite = bytes.concat([bytes.pack_signed(65536 * 1000, 4, "little")?, bytes.pack_signed(65536 * -400, 4, "little")?])
+  assert bytes.unpack_signed(speaker.converted(opposite, "S16_LE", 1)?, 0, 2, "little")? == 300
+  assert bytes.unpack_signed(speaker.converted(opposite, "S32_LE", 1)?, 0, 4, "little")? == 65536 * 300
+  assert speaker.converted(MIX, "S16_LE", 4)? == b"\x03\x04\x13\x14\0\0\0\0\x23\x24\x33\x34\0\0\0\0"
+}
+
+test test_the_mix_runs_slower_when_a_card_falls_behind {
+  assert speaker.rate_shift(2880, 2880) == 100000
+  assert speaker.rate_shift(3080, 2880) == 100100
+  assert speaker.rate_shift(2680, 2880) == 99900
+  assert speaker.rate_shift(9000, 2880) == 100500
+}
+
+test test_zero_decibels_in_every_kind_of_scale [error] {
+  assert sound.zero_decibels(words([1, 8, -7400, 100])?, 0, 74)? == 74
+  assert sound.zero_decibels(words([1, 8, -5100, 65536 + 150])?, 0, 63)? == 34
+  assert sound.zero_decibels(words([1, 8, 300, 100])?, 0, 10)? == 0
+  assert sound.zero_decibels(words([4, 8, -12799, 800])?, 0, 256)? == 240
+  assert sound.zero_decibels(words([5, 8, -6000, 0])?, 0, 100)? == 100
+  assert sound.zero_decibels(words([2, 8, -9999999, 600])?, 0, 1000)? == 501
+  assert sound.zero_decibels(words([0, 16, 1, 8, -2000, 100])?, 0, 30)? == 20
+  let ranges = words([3, 48, 0, 9, 1, 8, -3000, 200, 10, 30, 1, 8, -1000, 100])?
+  assert sound.zero_decibels(ranges, 0, 30)? == 20
+}

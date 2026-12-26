@@ -1,5 +1,4 @@
 alsa-lib
-alsa-ucm-conf
 alsa-utils-minimal
 amd-ucode
 baselayout

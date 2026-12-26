@@ -15,6 +15,11 @@ export proc ready() [fs, process, env, time, error] -> Result[Bool, Error] {
   p"/run/laputa-audio/ready".exists()
 }
 
+## Save the levels, which the service itself does only some seconds after a change.
+export proc finish() [fs, process, env, error] -> Result[Unit, Error] {
+  run /usr/bin/volume "save"
+}
+
 ## The ALSA device that plays the desktop's sound.
 export proc status() [fs, process, env, error] -> Result[Str, Error] {
   let device = p"/run/laputa-audio/playing".read_text() ?? "none"
