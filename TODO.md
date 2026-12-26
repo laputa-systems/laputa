@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 209
+Next: 211
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -30,6 +30,16 @@ and its remaining limits.
 - **Recommendation:** The user-networking half is recorded: the maintained proof binds `10.0.2.15/24` from server `10.0.2.2` with the default route through `10.0.2.2`, which is QEMU slirp and has no `hostfwd`, so unsolicited LAN probes cannot reach the guest. The TAP/bridged half is blocked on this host. `CapEff` is 0, `ioctl(TUNSETIFF)` returns `Operation not permitted` even though `/dev/net/tun` exists, `unshare -n` returns `Operation not permitted`, and `ip_unprivileged_port_start=1024`; there is also no second host to probe from. On a host with `CAP_NET_ADMIN` or a second machine, create the TAP/bridge, probe the guest's ephemeral port while a lookup is pending, send a forged answer carrying the configured server address with a matching question and TxID from a different source port, and repeat with a wrong TxID; assert which responses the stub accepts and whether a wrong TxID ends the lookup. Keep DHCP renewal, resolver restart, NTS sync, SSH host-key verification and signed snapshot fetches passing. If an exposed path accepts forged answers, qualify one mitigation: an upstream connected-socket change, dropping the guest's outgoing ICMP port-unreachable replies, or a local resolver; test asymmetric routing and TAP before any global `rp_filter` change. Add no production DNS daemon from this finding alone.
 - **Fix with:** security
 - **Effort:** M
+
+### LAP-210 · P2 · One wrong line in `/etc/sysctl.d` keeps a machine with `doas` from booting
+
+- **Area:** Boot · settings
+- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.boot` (`sysctl_result`, `require_safe_terminal_policy`); `linux.sysctl_load_dirs` in laputa-systems/xsh (`src/modules/linux/real/fs.rs`)
+- **Problem:** `linux.sysctl_load_dirs` stops at the first line that fails, for example a key of a module that is not loaded, and does not name it. Where `doas` is installed, `rc.boot` then fails, so the kernel panics and the machine restarts every 30 seconds. On an installed disk both generations read the same `/etc`, so only the installer medium helps. Without `doas` the boot goes on, but the settings after that line are missing, such as the one that switches IPv6 off. Reproduced in an emulated machine built from the packages.
+- **Recommendation:** Let `sysctl_load_dirs` try every line and name each one that failed, as `mount_all` does. Then have the boot name them and go on, and stop only when `dev.tty.legacy_tiocsti` is not 0. Decide first whether another setting must stop the boot too.
+- **Acceptance:** In an emulated machine with `doas`, a wrong line in `/etc/sysctl.d` is named and every other setting is applied. A machine where `dev.tty.legacy_tiocsti` stays 1 still refuses user sessions.
+- **Fix with:** none
+- **Effort:** S
 
 ### LAP-112 · P2 · Package snapshots and trust releases depend on Ed25519 authorization
 

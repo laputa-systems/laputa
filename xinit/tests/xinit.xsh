@@ -3562,3 +3562,27 @@ test test_a_failing_shutdown_hook_does_not_stop_the_unmount_and_the_later_hooks 
   let calls = linux_log.read_text()?
   assert "\"op\":\"swapoff_all\"" in calls and "remount" in calls, calls
 }
+
+test test_the_boot_goes_on_after_a_failing_hook_and_an_unreadable_setting [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "boot-hooks")?
+  let etc = fp"{root}/etc"
+  let trail = fp"{root}/trail"
+  fp"{etc}/rc.d".mkdir()
+  for hook in [{name: "1.boot", status: 7}, {name: "2.boot", status: 0}] {
+    fp"{etc}/rc.d/{hook.name}".write(f"#!/bin/sh\necho {hook.name} >> '{trail}'\nexit {hook.status}\n", mode: 0o755)
+  }
+  fp"{etc}/hostname".write(b"caf\xe9\n")
+  fp"{etc}/xsh-boot-epoch-ms".write("soon\n")
+  let shipped = p"packages/baselayout/files/rootfs/usr/lib/init/rc.boot".read_text()?
+  let source = shipped.replace("/etc/", with: f"{etc}/").replace("/usr/bin/doas", with: fp"{root}/none".display())
+  test.linux_fake(ctx, {})
+  let result = test.run_xsh(ctx, source, name: "rc.boot.xsh")?
+  assert result.success, result.stderr
+  assert trail.read_text()? == "1.boot\n2.boot\n"
+  let notices = [line.split(": ")[0] for line in result.stderr.lines() if line.starts_with("LAPUTA_BOOT_NOTICE")]
+  assert notices == [
+    f"LAPUTA_BOOT_NOTICE {etc}/xsh-boot-epoch-ms sets no clock",
+    f"LAPUTA_BOOT_NOTICE {etc}/hostname names no host",
+    f"LAPUTA_BOOT_NOTICE hook {etc}/rc.d/1.boot failed",
+  ], result.stderr
+}
