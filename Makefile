@@ -97,7 +97,7 @@ endif
 PNPM_VERSION ?= 12.18.0
 PNPM_ROOT ?= target/pnpm
 
-.PHONY: check lint test test-ci ci-pins ci-keys ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux verify store-gc clean distclean fetch fetch-seed seed seed-smoke \
+.PHONY: check lint test test-ci ci-pins ci-keys ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux test-bench verify store-gc clean distclean fetch fetch-seed seed seed-smoke \
 	need-xsh need-host-xsh host-xsh vmlib host-mirror fetch-mirror mirror-crates xsh-test-pull xsh-test-image \
 	plan build publish root \
 	firecracker-fetch test-trust-guest-qemu test-firecracker-proof test-firecracker test-firecracker-restore test-firecracker-density \
@@ -121,7 +121,10 @@ check: need-xsh
 lint: need-xsh
 	$(HOST_XSH_ENV) $(XSHT) lint
 
-test: test-pm test-system test-xinit test-linux
+test: test-pm test-system test-xinit test-linux test-bench
+
+test-bench: need-host-xsh
+	BENCH_XSHT="$(XSHT)" $(HOST_XSH_ENV) bash tests/bench/support-test.sh
 
 # `make test` on a Linux host with only git, make, Docker, curl, tar, xz, rg and jaq, such
 # as a hosted CI runner: the XSH release infra/asterinas/inputs.lock pins (host tools,
