@@ -42,12 +42,13 @@ The runner:
 1. validates the configuration and lists the repository snapshots. A missing
    target, key, or repository fails before any service is stopped.
 2. runs the configured quiesce hook.
-3. runs `rustic backup --exclude-if-present .no-backup /etc /home /var` and stops
+3. runs `rustic backup --tag laputa-backup --exclude-if-present .no-backup /etc
+   /home /var` and stops
    here with a failure if rustic [could not read everything](#files-that-cannot-be-read)
    or a [disk is not mounted](#disks-that-are-not-mounted).
 4. runs `rustic check` over the repository and records the checked wall time.
-5. drops the [incomplete snapshots](#retention) and runs
-   `rustic forget --keep-last 3 --prune`.
+5. forgets its [incomplete snapshots](#retention) and those past the newest 3
+   complete ones, and runs `rustic prune`.
 6. writes a receipt and runs the release hook.
 
 A failed quiesce, backup, check, prune, receipt write, or release exits
@@ -86,23 +87,33 @@ runs once a day, so the count is about three runs, not three guaranteed
 calendar days: a missed or failed day is not backfilled. `keep-daily` was not
 chosen because it would claim days for which no snapshot exists.
 
+The count covers only the runner's own snapshots, which have the tag
+`laputa-backup`. Save one by hand before a risky change with `rustic backup`,
+without that tag, and the runner neither counts nor deletes it. Delete it
+yourself when you no longer need it, because it keeps its data in the
+repository. All the runner's snapshots count together, so after `sources` or the
+host name changes, the older ones go one by one as before.
+
 A snapshot counts as complete when the receipt of the last finished backup lists
-it. A run that read everything first forgets the older snapshots which that
-receipt does not list, by their ids. They come from runs that
+it. A run that read everything first drops its own snapshots which that receipt
+does not list. They come from runs that
 [could not read everything](#files-that-cannot-be-read), missed a
 [disk](#disks-that-are-not-mounted) or were killed, and
-counting them would push out complete ones. A snapshot that somebody saved by
-hand is dropped the same way. Then the run counts, with `rustic forget --keep-last 3
---prune`, and verifies that the new snapshot survived and that the repository
-retains no more than the policy count before it writes a receipt. A run killed
+counting them would push out complete ones. Then it keeps the newest 3 of the
+ones the receipt lists and the new one, forgets the others by their ids, runs
+`rustic prune`, and verifies the result before it writes a receipt. A run killed
 at any point in between costs no complete snapshot that the policy keeps.
 
 Without a receipt, or with one that lists none of the snapshots in the
-repository, the run only counts. If more than 3 older snapshots are there, or the
-receipt cannot be read, it fails after saving its snapshot and deletes nothing.
-Then look at the snapshots, delete the ones you don't need with
+repository, the run only counts. If more than 3 older snapshots with the tag are
+there, or the receipt cannot be read, it fails after saving its snapshot and
+deletes nothing. Then look at the snapshots, delete the ones you don't need with
 `rustic forget ID...` until at most 3 are left, move an unreadable receipt away,
 and run the backup again.
+
+Snapshots from before the runner set a tag count as its own while the receipt
+lists them, so they go one by one too. An incomplete one from that time looks
+like one saved by hand and stays. Delete it with `rustic forget ID`.
 
 ## Files that cannot be read
 

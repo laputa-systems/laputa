@@ -21,6 +21,8 @@
 ##! three such backups the file is deleted: the next backup must drop the
 ##! incomplete snapshots and keep the complete ones, so that the file can still be
 ##! restored. Backups killed while they prune must cost no complete snapshot either.
+##! Then a source is taken out and somebody saves a snapshot by hand: five more
+##! backups must succeed, keep three snapshots of their own and leave that one alone.
 ##! All of them run without a usable time zone, about which rustic only warns.
 ##!
 ##! A backup of a directory whose disk `/etc/fstab` lists and nobody mounted must
@@ -197,7 +199,7 @@ proc retention_failure_releases(
   let older = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   let script = f"""#!/bin/sh
 case " $* " in
-*' snapshots '*) if [ -e {saved} ]; then echo '[{{"id": "{id}"}}, {{"id": "{older}"}}]'; else echo '[{{"id": "{older}"}}]'; fi ;;
+*' snapshots '*) if [ -e {saved} ]; then echo '[{{"id": "{id}", "tags": ["laputa-backup"]}}, {{"id": "{older}", "tags": ["laputa-backup"]}}]'; else echo '[{{"id": "{older}", "tags": ["laputa-backup"]}}]'; fi ;;
 *' backup '*) : > {saved}; echo '[INFO] starting to backup' >&2; echo '{{"id": "{id}"}}' ;;
 esac
 """
@@ -211,8 +213,12 @@ esac
   config.write(json.encode(policy)?)
   let result = attempt(backup.extend(["run", "--config", config.display()]), overlay)?
   fail "a backup over its retention policy succeeded" when result.status.ok
-  fail f"the backup failed for another reason: {result.stderr}" unless "retention kept 2 snapshots with keep_last=1" in result.stderr
+  fail f"the backup failed for another reason: {result.stderr}" unless f"retention left the snapshot {older} with keep_last=1" in result.stderr
   fail "the failed backup did not run its release hook" unless released.exists()
+}
+
+proc receipt_ids(receipt: Path) [fs, error] -> Result[List[Str], Error] {
+  json.get(json.read(receipt)?, ["kept_snapshot_ids"], []).require(List[Str])?
 }
 
 proc snapshot_ids(repo: Path) [fs, error] -> Result[List[Str], Error] {
@@ -292,29 +298,30 @@ proc incomplete_backups_cost_no_complete_snapshot(
   for id in complete {
     fail f"the finished backup deleted the complete snapshot {id}" unless id in kept
   }
+  let tool: Map[Str] = {RUSTIC_REPOSITORY: repo.display(), RUSTIC_PASSWORD_FILE: unread["password_file"].require()?, HOME: work.display()}
   let restored = fp"{work}/unread/restored"
   let _ = checked(
     ["/tools/rustic", "--no-cache", "restore", f"{complete[0]}:{source}", restored.display()],
-    {RUSTIC_REPOSITORY: repo.display(), RUSTIC_PASSWORD_FILE: unread["password_file"].require()?, HOME: work.display()},
+    tool,
   )?
   fail "the deleted file cannot be restored" unless fp"{restored}/diary.txt".read_text()? == "diary\n"
   let _ = checked(scrub, overlay)?
 
-  # Killed after it dropped the incomplete snapshots and before it counts.
+  # Killed after it dropped the incomplete snapshots and the oldest complete one, and before it prunes.
   file.write("diary\n", mode: 0)
   file.chmod(0)
   let _ = attempt(run_backup, overlay)?
   file.remove()
-  killed_backup(work, unread, backup, overlay, "*' forget --keep-last '*) halt ;;")
+  killed_backup(work, unread, backup, overlay, "*' prune '*) halt ;;")
   let between = snapshot_ids(repo)?
-  fail f"a backup killed between the two steps left {between.join(" ")}" unless between.len() == 4
-  for id in kept {
+  fail f"a backup killed between the two steps left {between.join(" ")}" unless between.len() == 3
+  for id in receipt_ids(receipt)?[1..] {
     fail f"a backup killed between the two steps deleted {id}" unless id in between
   }
 
-  # Killed after it counted and before it writes the receipt.
+  # Killed after it pruned and before it writes the receipt.
   let counted = fp"{work}/counted"
-  killed_backup(work, unread, backup, overlay, f"*' forget --keep-last '*) /tools/rustic \"$@\" && : > {counted}; exit ;; *' snapshots '*) [ -e {counted} ] && halt ;;")
+  killed_backup(work, unread, backup, overlay, f"*' prune '*) /tools/rustic \"$@\" && : > {counted}; exit ;; *' snapshots '*) [ -e {counted} ] && halt ;;")
   let unrecorded = snapshot_ids(repo)?
   let _ = checked(run_backup, overlay)?
   let last = snapshot_ids(repo)?
@@ -322,6 +329,20 @@ proc incomplete_backups_cost_no_complete_snapshot(
   for id in unrecorded {
     continue unless id in kept
     fail f"the backup after the killed ones deleted the complete snapshot {id}" unless id in last
+  }
+  let _ = checked(scrub, overlay)?
+
+  # Fewer sources, and a snapshot that somebody saves by hand: neither stops a backup, and the one by hand stays.
+  let _ = checked(["/tools/rustic", "--no-cache", "backup", source.display()], tool)?
+  let by_hand = [id for id in snapshot_ids(repo)? if ! (id in last)]
+  fail "no snapshot was saved by hand" unless by_hand.len() == 1
+  unread["sources"] = [turned.display()]
+  config.write(json.encode(unread)?)
+  for _ in range(5) {
+    let _ = checked(run_backup, overlay)?
+    let now = snapshot_ids(repo)?
+    let owned = receipt_ids(receipt)?
+    fail f"the repository holds {now.join(" ")}, the receipt {owned.join(" ")}" unless owned.len() == 3 and now == ([@owned, @by_hand] |> sort)
   }
   let _ = checked(scrub, overlay)?
 }
@@ -468,7 +489,7 @@ proc guest_drill() [fs, process, env, time, error] {
   retention_failure_releases(work, settings, backup, xsh_env)
   print "SCRUB_DRILL_RETENTION_RELEASES"
   incomplete_backups_cost_no_complete_snapshot(work, settings, backup, xsh_env)
-  print "SCRUB_DRILL_INCOMPLETE_KEEPS_COMPLETE unread deleted killed-between killed-before-receipt"
+  print "SCRUB_DRILL_INCOMPLETE_KEEPS_COMPLETE unread deleted killed-between killed-before-receipt fewer-sources by-hand"
   missing_disk_fails(work, settings, backup, xsh_env)
   print "SCRUB_DRILL_MISSING_DISK_FAILS"
   scrub_waits_for_backup(work, repo, settings, backup, xsh_env)
