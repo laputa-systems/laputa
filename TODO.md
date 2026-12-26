@@ -429,16 +429,6 @@ and its remaining limits.
 - **Fix with:** durable-state
 - **Effort:** S
 
-### LAP-197 · P2 · A service hook that hangs or crashes still stops the whole scanner
-
-- **Area:** Boot · xinit
-- **Where:** `xinit/xinit.xsh`: `run_start_proc`, `run_stop_proc`, `run_reload_proc`, `run_finish`, `hook_ready`
-- **Problem:** Hooks run inside the scanner process. While a hook runs, no other unit is started, stopped or respawned: with a `reload()` that takes 8 s, `xinit stop` of another unit took effect after 8 s. A hook that never returns stops the scanner for good. A hook that calls `exit`, or that has a runtime failure XSH does not capture, such as an index out of range, ends the scanner, and PID 1 restarts every service. A hook that returns an error is contained.
-- **Recommendation:** Run each hook in a child process with a time limit, and treat a nonzero exit or a timeout as the hook's failure. Decide first how `ready()`, which runs on every pass while a unit starts, pays for a process.
-- **Acceptance:** Scanner tests with a healthy unit beside units whose hooks hang, call `exit` and index out of range keep the healthy unit's PID, apply a request to it within its usual time, and report the broken unit.
-- **Fix with:** architect
-- **Effort:** M
-
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
 - **Area:** Build

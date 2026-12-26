@@ -402,7 +402,7 @@ export let service = {{
   dependencies: {dependencies},
   readiness: "notify",
   ready_timeout_ms: 2000,
-  stop_timeout_ms: 50,
+  stop_timeout_ms: 1000,
   restart: {{mode: "always", delay_ms: 1000, max_delay_ms: 2000, stable_after_ms: 1000}},
   logging: "off",
 }}

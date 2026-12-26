@@ -25,6 +25,7 @@ type Service = {
   max_delay_ms: Int,
   stable_after_ms: Int,
   stop_timeout_ms: Int,
+  hook_timeout_ms: Int,
   log: Str,
   log_max_size: Int,
   log_keep: Int,
@@ -32,6 +33,7 @@ type Service = {
   ready_timeout_ms: Int,
   readiness: Str,
   run_as: RunAs?,
+  hooks: List[Str],
 }
 
 type ServiceIdentity = {name: Str}
@@ -77,7 +79,11 @@ type SpawnResult = {status: SavedStatus, notify_fd: Int}
 
 type ChildExit = {pid: Int, status: Status}
 
-type KilledUnit = {children: List[ChildExit], failed: Bool}
+type HookRun = {step: Str, pid: Int, deadline: Int}
+
+const idle_hook = HookRun(step: "", pid: 0, deadline: 0)
+
+const hook_reported = 70
 
 type ServiceUnit = {
   service: Service,
@@ -91,7 +97,11 @@ type ServiceUnit = {
   current_delay: Int,
   started_at: Int,
   notify_fd: Int,
+  hook: HookRun,
+  settled: Str,
 }
+
+type UnitChange = {unit: ServiceUnit, children: List[ChildExit]}
 
 pure usage_text() -> Str {
   """xinit 0.0.1
@@ -752,7 +762,7 @@ proc service_path(target: Str) -> Result[Path] {
 }
 
 pure builtin_facilities() -> List[Str] {
-  ["logger", "net", "dns", "firewall"]
+  ["coldplug", "logger", "net", "dns", "firewall"]
 }
 
 proc require_service_file(path_value: Path) {
@@ -853,6 +863,7 @@ proc check_service_values(service: Service) {
     {field: "restart.stable_after_ms", value: service.stable_after_ms},
     {field: "ready_timeout_ms", value: service.ready_timeout_ms},
     {field: "stop_timeout_ms", value: service.stop_timeout_ms},
+    {field: "hook_timeout_ms", value: service.hook_timeout_ms},
     {field: "log.max_size", value: service.log_max_size},
     {field: "log.keep", value: service.log_keep},
     {field: "resources.cpu_max", value: service.cpu_max},
@@ -911,7 +922,7 @@ proc run_as_from_record(raw: Record, path_value: Path) [process, error] -> Resul
 }
 
 proc service_from_record(path_value: Path, raw: Record) [process, error] -> Result[Service] {
-  check_service_fields(raw, ["name", "command", "kind", "targets", "dependencies", "restart", "readiness", "ready_timeout_ms", "stop_timeout_ms", "logging", "log", "resources", "run_as"], path_value)
+  check_service_fields(raw, ["name", "command", "kind", "targets", "dependencies", "restart", "readiness", "ready_timeout_ms", "stop_timeout_ms", "hook_timeout_ms", "logging", "log", "resources", "run_as"], path_value)
   let identity = raw.require(ServiceIdentity).context("xinit-service", field_context(path_value, "name"))?
   let kind = field_str(raw, "kind", "longrun", path_value)?
 
@@ -968,6 +979,7 @@ proc service_from_record(path_value: Path, raw: Record) [process, error] -> Resu
   let cpu_max = field_int(resources, "cpu_max", 0, path_value, scope: "resources")?
   let ready_timeout_ms = field_int(raw, "ready_timeout_ms", 5000, path_value)?
   let stop_timeout_ms = field_int(raw, "stop_timeout_ms", 200, path_value)?
+  let hook_timeout_ms = field_int(raw, "hook_timeout_ms", 10000, path_value)?
   let readiness = field_str(raw, "readiness", "auto", path_value)?
   let run_as = run_as_from_record(raw, path_value)?
 
@@ -986,6 +998,7 @@ proc service_from_record(path_value: Path, raw: Record) [process, error] -> Resu
     max_delay_ms:,
     stable_after_ms:,
     stop_timeout_ms:,
+    hook_timeout_ms:,
     log: log_mode,
     log_max_size:,
     log_keep:,
@@ -993,6 +1006,7 @@ proc service_from_record(path_value: Path, raw: Record) [process, error] -> Resu
     ready_timeout_ms:,
     readiness:,
     run_as:,
+    hooks: [],
   )
 
   check_service_values(service)
@@ -1004,11 +1018,13 @@ proc load_service_path(path_value: Path) [fs, process, env, error] -> Result[Ser
   let loaded = module.load(path_value)?.require(ServiceFile)?
   let service = service_from_record(path_value, loaded.service)?
 
-  if service.run_as != null and "start" in loaded.keys() {
+  let hooks = [step for step in ["start", "ready", "reload", "stop", "finish"] if step in loaded.keys()]
+
+  if service.run_as != null and "start" in hooks {
     service_field_error(path_value, "run_as", "conflicts with a start() hook, which replaces the command it applies to")
   }
 
-  service
+  {...service, hooks}
 }
 
 proc load_service(target: Str) -> Result[Service] {
@@ -1440,81 +1456,84 @@ proc maybe_rotate_log(name: Str, max_size: Int, keep: Int) {
   }
 }
 
-proc wait_ready(service: Service) -> Result[Bool] {
-  require_service_file(service.path)
-  let loaded = module.load(service.path)?.require(ServiceFile)?
+proc wait_ready(service: Service, pid = 0) -> Result[Bool] {
+  return true when "ready" not in service.hooks
 
-  return true when "ready" not in loaded.keys()
+  let status = process.run(hook_command(service, "ready", pid)?)?
 
-  let deadline = elapsed_now_ms()? + service.ready_timeout_ms
-
-  while elapsed_now_ms()? <= deadline {
-    return true when loaded.ready()
-
-    time.sleep(100ms)
+  guard status.ok or status.exited_with(hook_reported) else {
+    return Err(XinitError.Failed(kind: "xinit-hook", message: f"{service.name}: ready hook failed"))
   }
 
-  false
+  status.ok
 }
 
-proc has_ready_hook(service: Service) -> Result[Bool] {
-  require_service_file(service.path)
-  let loaded = module.load(service.path)?.require(ServiceFile)?
-
-  "ready" in loaded.keys()
+## The command that runs one hook of a service in its own process.
+proc hook_command(service: Service, step: Str, service_pid: Int) -> Result[Command] {
+  let test_xsh = if test_mode() { env_value("XINIT_TEST_XSH", "") } else { "" }
+  let xsh = if test_xsh == "" { applet.current_exe()? } else { fp"{test_xsh}" }
+  let test_script = if test_mode() { env_value("XINIT_TEST_SCRIPT", "") } else { "" }
+  let script = path.absolute(if test_script == "" { process.script_path()? } else { fp"{test_script}" })?
+  process.command_argv(
+    xsh,
+    [xsh.display(), script.display(), "--", "hook", step, service.path.display()],
+    env: {XINIT_SERVICE_PID: f"{service_pid}"},
+  )
 }
 
-proc hook_ready(service: Service) -> Result[Bool] {
-  require_service_file(service.path)
-  let loaded = module.load(service.path)?.require(ServiceFile)?
-
-  return true when "ready" not in loaded.keys()
-
-  if let Ok(answer) = loaded.ready() {
-    answer
-  } else {
-    false
-  }
+## Starts a command in its own process group on the scanner's own output streams.
+proc spawn_attached(command: Command) -> Result[Int] {
+  let streams = if p"/proc/self/fd".exists() { p"/proc/self/fd" } else { p"/dev/fd" }
+  unix.spawn_process_group_log(command, fp"{streams}/1", stderr: fp"{streams}/2")?.pid
 }
 
-proc run_start_proc(service: Service) -> Result[Bool] {
-  require_service_file(service.path)
+proc call_hook(service: Service, step: Str) [fs, process, env, time, error] {
   let loaded = module.load(service.path)?.require(ServiceFile)?
 
-  if "start" in loaded.keys() {
+  if step == "start" {
     loaded.start()
-    return true
-  }
-
-  false
-}
-
-proc run_stop_proc(service: Service) -> Result[Bool] {
-  require_service_file(service.path)
-  let loaded = module.load(service.path)?.require(ServiceFile)?
-
-  if "stop" in loaded.keys() {
+  } else if step == "stop" {
     loaded.stop()
-    return true
-  }
+  } else if step == "reload" {
+    loaded.reload()
+  } else if step == "finish" {
+    loaded.finish()
+  } else {
+    let deadline = elapsed_now_ms()? + service.ready_timeout_ms
 
-  false
+    while ! (loaded.ready() ?? false) {
+      exit hook_reported when elapsed_now_ms()? > deadline
+      time.sleep(100ms)
+    }
+  }
 }
 
-proc run_reload_proc(service: Service) -> Result[Bool] {
-  require_service_file(service.path)
-  let loaded = module.load(service.path)?.require(ServiceFile)?
+proc hook_process(step: Str, path_value: Path) {
+  let service = load_service_path(path_value)?
 
-  if "reload" in loaded.keys() {
-    loaded.reload()
-    return true
+  guard step in service.hooks else {
+    return Err(XinitError.Failed(kind: "xinit-hook", message: f"{service.name} has no {step}() hook"))
   }
 
-  false
+  if let Err(problem) = call_hook(service, step) {
+    report_unit_failure(service.name, step, problem)
+    exit hook_reported
+  }
+}
+
+## Runs one hook to its end, for a command that no scanner carries out.
+proc run_hook(service: Service, step: Str, service_pid = 0) -> Result[Bool] {
+  return false when step not in service.hooks
+
+  guard process.run(hook_command(service, step, service_pid)?)?.ok else {
+    return Err(XinitError.Failed(kind: "xinit-hook", message: f"{service.name}: {step} hook failed"))
+  }
+
+  true
 }
 
 proc reload_unit(service: Service, pid: Int) {
-  if run_reload_proc(service) {} else if pid > 0 {
+  if run_hook(service, "reload", pid) {} else if pid > 0 {
     unix.kill_process_group(pid, "HUP")
   }
 }
@@ -1535,7 +1554,7 @@ proc cleanup_failed_start(service: Service, pid: Int, failure: Error) {
 }
 
 proc spawned_readiness(service: Service, pid: Int) -> Result[Bool] {
-  match wait_ready(service) {
+  match wait_ready(service, pid) {
     Ok(ready) => ready
     Err(failure) => {
       cleanup_failed_start(service, pid, failure)
@@ -1577,7 +1596,7 @@ proc spawn_service(service: Service, restarts: Int, notify: Bool) -> Result[Spaw
   }
 
   if service.kind == "oneshot" or service.kind == "scripted" {
-    if ! run_start_proc(service) {
+    if ! run_hook(service, "start") {
       let status = process.run(service_command(service)?)?
 
       if ! status.ok {
@@ -1603,7 +1622,7 @@ proc spawn_service(service: Service, restarts: Int, notify: Bool) -> Result[Spaw
   }
 
   let use_notify = notify and service.readiness == "notify"
-  let defer_ready = notify and ! use_notify and has_ready_hook(service)?
+  let defer_ready = notify and ! use_notify and "ready" in service.hooks
   let settled_state = if defer_ready { "starting" } else { "running" }
 
   if service.log == "none" {
@@ -1831,7 +1850,7 @@ proc stop_service(name: Str, qualifier = "") {
   let current = read_status(name)?
   let service = load_service(name)?
 
-  if run_stop_proc(service) {} else if current.pid > 0 {
+  if run_hook(service, "stop", current.pid) {} else if current.pid > 0 {
     unix.kill_process_group(current.pid, "TERM")
     time.sleep(time.millis(service.stop_timeout_ms))
 
@@ -1949,7 +1968,22 @@ pure unit_init(service: Service) -> ServiceUnit {
     current_delay: service.delay_ms,
     started_at: 0,
     notify_fd: -1,
+    hook: idle_hook,
+    settled: "",
   }
+}
+
+pure unit_reset(unit: ServiceUnit, state: Str) -> ServiceUnit {
+  let desired = if state == "pending" { "up" } else { "down" }
+  {...unit_init(unit.service), desired, state, restarts: unit.restarts}
+}
+
+pure unit_live(unit: ServiceUnit) -> Bool {
+  unit.state == "running" or unit.state == "starting"
+}
+
+pure unit_ending(unit: ServiceUnit) -> Bool {
+  unit.state == "stopping" or unit.state == "finishing"
 }
 
 pure unit_state_label(unit: ServiceUnit) -> Str {
@@ -1959,7 +1993,7 @@ pure unit_state_label(unit: ServiceUnit) -> Str {
 
   return "starting" when unit.state == "starting"
 
-  return "finishing" when unit.state == "finishing"
+  return unit.state when unit_ending(unit)
 
   return "dead" when unit.state == "dead"
 
@@ -1994,23 +2028,108 @@ pure reverse_units(units: List[ServiceUnit]) -> List[ServiceUnit] {
   out
 }
 
+pure unit_stopped(unit: ServiceUnit) -> Bool {
+  unit.state == "stopped" or (unit.state == "failed" and unit.desired == "down")
+}
+
 pure all_units_stopped(units: List[ServiceUnit]) -> Bool {
   for unit in units {
-    guard unit.state == "stopped" or (unit.state == "failed" and unit.desired == "down") else {
-      return false
-    }
+    return false unless unit_stopped(unit)
   }
 
   true
 }
 
-proc advance_readiness(unit: ServiceUnit, now: Int) -> Result[ServiceUnit] {
-  let notified = unit.notify_fd > 0 and unix.notify_ready(unit.notify_fd)?
-  let answered = unit.service.readiness != "notify" and unit.notify_fd <= 0 and (hook_ready(unit.service) ?? false)
-  let ready = notified or answered
-  let timed_out = now - unit.started_at >= unit.service.ready_timeout_ms
+proc begin_hook(unit: ServiceUnit, step: Str, now: Int) -> ServiceUnit {
+  let hook = match spawn_attached(hook_command(unit.service, step, unit.pid)?) {
+    Ok(pid) => HookRun(step:, pid:, deadline: if step == "ready" { 0 } else { now + unit.service.hook_timeout_ms })
+    Err(problem) => {
+      report_unit_failure(unit.service.name, step, problem)
+      HookRun(step:, pid: 0, deadline: if step == "ready" { 0 } else { now })
+    }
+  }
+  {...unit, hook}
+}
 
-  return unit when ! ready and ! timed_out
+proc drop_hook(unit: ServiceUnit) -> Result[UnitChange] {
+  let idle: ServiceUnit = {...unit, hook: idle_hook}
+  return no_exits(idle) when unit.hook.pid <= 0
+
+  {unit: idle, children: stop_group(unit, unit.hook.pid, 0)?}
+}
+
+proc report_hook_exit(unit: ServiceUnit, status: Status) {
+  return when status.ok or status.exited_with(hook_reported)
+
+  let subject = if unit.service.kind != "longrun" and "start" not in unit.service.hooks and unit.hook.step == "start" {
+    f"{unit.service.name}: start failed"
+  } else {
+    f"the {unit.hook.step} hook ended"
+  }
+  report_unit_failure(
+    unit.service.name,
+    unit.hook.step,
+    XinitError.Failed(kind: "xinit-hook", message: f"{subject} with status {status.shell_code()?}"),
+  )
+}
+
+proc hook_ended(unit: ServiceUnit, succeeded: Bool, now: Int) -> Result[UnitChange] {
+  let idle: ServiceUnit = {...unit, hook: idle_hook}
+  let step = unit.hook.step
+
+  if step == "stop" {
+    let settled = if ! succeeded and unit.desired == "down" { "failed" } else { unit.settled }
+    return end_stop({...idle, settled}, succeeded, now)?
+  }
+
+  if step == "finish" {
+    let settled = if ! succeeded and unit.settled != "pending" { "failed" } else { unit.settled }
+    return no_exits(settle({...idle, settled})?)
+  }
+
+  return no_exits(idle) when step == "reload"
+
+  if step == "start" {
+    return no_exits(fail_unit(idle, unit.restarts, now)?) when ! succeeded
+    return no_exits(mark_unit_running(idle, true)?) when "ready" not in unit.service.hooks
+    return no_exits(begin_hook({...idle, started_at: now}, "ready", now))
+  }
+
+  return no_exits(mark_unit_running(idle, true)?) when succeeded
+
+  no_exits({...unit, hook: HookRun(step:, pid: 0, deadline: 0)})
+}
+
+proc expire_hook(unit: ServiceUnit, now: Int) -> Result[UnitChange] {
+  if unit.hook.pid > 0 {
+    report_unit_failure(
+      unit.service.name,
+      unit.hook.step,
+      XinitError.Failed(kind: "xinit-hook", message: f"the {unit.hook.step} hook did not end within {unit.service.hook_timeout_ms} ms"),
+    )
+  }
+
+  let dropped = drop_hook(unit)?
+  let ended = hook_ended({...dropped.unit, hook: unit.hook}, false, now)?
+  {unit: ended.unit, children: dropped.children.extend(ended.children)}
+}
+
+proc mark_unit_running(unit: ServiceUnit, ready: Bool) -> Result[ServiceUnit] {
+  let running: ServiceUnit = {...unit, state: "running", ready, notify_fd: -1}
+  write_status(unit_saved_status(running))
+  running
+}
+
+proc advance_readiness(unit: ServiceUnit, now: Int) -> Result[UnitChange] {
+  return no_exits(unit) when unit.hook.step == "start"
+
+  if unit.hook.step == "" and unit.service.readiness != "notify" and "ready" in unit.service.hooks {
+    return no_exits(begin_hook(unit, "ready", now))
+  }
+
+  let ready = unit.notify_fd > 0 and unix.notify_ready(unit.notify_fd)?
+
+  return no_exits(unit) when ! ready and now - unit.started_at < unit.service.ready_timeout_ms
 
   if unit.notify_fd > 0 {
     unix.notify_close(unit.notify_fd)
@@ -2020,22 +2139,8 @@ proc advance_readiness(unit: ServiceUnit, now: Int) -> Result[ServiceUnit] {
     eprint --flush f"xinit-readiness-timeout: service={unit.service.name} timeout_ms={unit.service.ready_timeout_ms}"
   }
 
-  let running: ServiceUnit = ServiceUnit(
-    service: unit.service,
-    desired: unit.desired,
-    state: "running",
-    pid: unit.pid,
-    restarts: unit.restarts,
-    ready:,
-    cgroup_path: unit.cgroup_path,
-    next_ms: unit.next_ms,
-    current_delay: unit.current_delay,
-    started_at: unit.started_at,
-    notify_fd: -1,
-  )
-
-  write_status(unit_saved_status(running))
-  running
+  let change = if unit.hook.step == "ready" { drop_hook(unit)? } else { no_exits(unit) }
+  {unit: mark_unit_running(change.unit, ready)?, children: change.children}
 }
 
 pure unit_state_of(units: List[ServiceUnit], name: Str) -> Str {
@@ -2076,8 +2181,7 @@ proc report_unit_failure(name: Str, step: Str, problem: Error) {
   eprint --flush f"xinit-{step}-failed: service={name} {problem.message}"
 }
 
-proc mark_unit_failed(unit: ServiceUnit, restarts: Int, step: Str, problem: Error) -> Result[ServiceUnit] {
-  report_unit_failure(unit.service.name, step, problem)
+proc fail_unit(unit: ServiceUnit, restarts: Int, now: Int) -> Result[ServiceUnit] {
   let failed: ServiceUnit = {
     ...unit,
     state: "failed",
@@ -2085,7 +2189,7 @@ proc mark_unit_failed(unit: ServiceUnit, restarts: Int, step: Str, problem: Erro
     restarts,
     ready: false,
     cgroup_path: "",
-    next_ms: elapsed_now_ms()? + unit.current_delay,
+    next_ms: now + unit.current_delay,
     current_delay: escalate_delay(unit.current_delay, unit.service.max_delay_ms),
     notify_fd: -1,
   }
@@ -2093,149 +2197,180 @@ proc mark_unit_failed(unit: ServiceUnit, restarts: Int, step: Str, problem: Erro
   failed
 }
 
+proc mark_unit_failed(unit: ServiceUnit, restarts: Int, step: Str, problem: Error) -> Result[ServiceUnit] {
+  report_unit_failure(unit.service.name, step, problem)
+  fail_unit(unit, restarts, elapsed_now_ms()?)?
+}
+
 pure retry_failed_start(unit: ServiceUnit) -> Bool {
   unit.state == "failed" and restart_wanted(unit.service.restart_mode, false)
 }
 
-proc reconcile_one(unit: ServiceUnit, units: List[ServiceUnit], now: Int) -> Result[ServiceUnit] {
-  return advance_readiness(unit, now)? when unit.state == "starting"
-
-  return unit when unit.desired != "up"
-
-  return unit when unit.state not in ["pending", "dead"] and ! retry_failed_start(unit)
-
-  return unit when unit.state == "pending" and ! gate_satisfied(units, unit.service)
-
-  return unit unless spawn_due(unit.pid, now, unit.next_ms)
-
-  if unit.service.kind == "unloaded" {
-    return match load_contained_service(unit.service.name) {
-      Ok(service) => {...unit_init(service), restarts: unit.restarts}
-      Err(problem) => mark_unit_failed(unit, unit.restarts, "load", problem)?
-    }
+proc begin_start(unit: ServiceUnit, restarts: Int, now: Int) -> Result[ServiceUnit] {
+  if unit.service.kind != "longrun" {
+    let command = if "start" in unit.service.hooks { hook_command(unit.service, "start", 0)? } else { service_command(unit.service)? }
+    let pid = spawn_attached(command)?
+    return {...unit, state: "starting", restarts, started_at: now, hook: HookRun(step: "start", pid:, deadline: 0)}
   }
 
-  let restarts = if unit.state == "pending" { unit.restarts } else { unit.restarts + 1 }
-  let spawned = match spawn_service(unit.service, restarts, true) {
-    Ok(result) => result
-    Err(XinitError.Cleanup {message}) => { return Err(XinitError.Cleanup(message:)) }
-    Err(problem) => { return mark_unit_failed(unit, restarts, "start", problem)? }
-  }
-  let state = if spawned.notify_fd > 0 or spawned.status.state == "starting" { "starting" } else { "running" }
-
-  let started: ServiceUnit = ServiceUnit(
-    service: unit.service,
-    desired: "up",
-    state:,
+  let spawned = spawn_service(unit.service, restarts, true)?
+  let started: ServiceUnit = {
+    ...unit,
+    state: if spawned.notify_fd > 0 { "starting" } else { spawned.status.state },
     pid: spawned.status.pid,
-    restarts:,
+    restarts,
     ready: spawned.status.ready,
     cgroup_path: spawned.status.cgroup_path,
-    next_ms: unit.next_ms,
-    current_delay: unit.current_delay,
     started_at: now,
     notify_fd: spawned.notify_fd,
-  )
+  }
 
-  write_status(unit_saved_status(started))
+  return begin_hook(started, "ready", now) when started.state == "starting" and started.notify_fd <= 0
+
   started
 }
 
+proc reconcile_one(unit: ServiceUnit, units: List[ServiceUnit], now: Int) -> Result[UnitChange] {
+  return expire_hook(unit, now)? when unit.hook.deadline > 0 and now >= unit.hook.deadline
+
+  return advance_readiness(unit, now)? when unit.state == "starting"
+
+  return no_exits(unit) when unit.desired != "up"
+
+  return no_exits(unit) when unit.state not in ["pending", "dead"] and ! retry_failed_start(unit)
+
+  return no_exits(unit) when unit.state == "pending" and ! gate_satisfied(units, unit.service)
+
+  return no_exits(unit) unless spawn_due(unit.pid, now, unit.next_ms)
+
+  if unit.service.kind == "unloaded" {
+    return no_exits(match load_contained_service(unit.service.name) {
+      Ok(service) => {...unit_init(service), restarts: unit.restarts}
+      Err(problem) => mark_unit_failed(unit, unit.restarts, "load", problem)?
+    })
+  }
+
+  let restarts = if unit.state == "pending" { unit.restarts } else { unit.restarts + 1 }
+
+  match begin_start(unit, restarts, now) {
+    Ok(started) => {
+      write_status(unit_saved_status(started))
+      no_exits(started)
+    }
+    Err(XinitError.Cleanup {message}) => Err(XinitError.Cleanup(message:))
+    Err(problem) => no_exits(mark_unit_failed(unit, restarts, "start", problem)?)
+  }
+}
+
 proc reconcile_all(units: List[ServiceUnit], now: Int) -> Result[List[ServiceUnit]] {
-  [reconcile_one(unit, units, now)? for unit in units]
-}
+  let changes = [reconcile_one(unit, units, now)? for unit in units]
+  var children: List[ChildExit] = []
 
-pure finishing_unit(unit: ServiceUnit) -> ServiceUnit {
-  {
-    service: unit.service,
-    desired: unit.desired,
-    state: "finishing",
-    pid: 0,
-    restarts: unit.restarts,
-    ready: false,
-    cgroup_path: "",
-    next_ms: unit.next_ms,
-    current_delay: unit.current_delay,
-    started_at: unit.started_at,
-    notify_fd: -1,
+  for change in changes {
+    children += change.children
   }
+
+  reconcile_child_exits([change.unit for change in changes], children, now)?
 }
 
-proc run_finish(unit: ServiceUnit) {
-  require_service_file(unit.service.path)
-  let loaded = module.load(unit.service.path)?.require(ServiceFile)?
+pure no_exits(unit: ServiceUnit) -> UnitChange {
+  {unit, children: []}
+}
 
-  if "finish" in loaded.keys() {
-    write_status(unit_saved_status(finishing_unit(unit)))
-    loaded.finish()
+proc stop_group(unit: ServiceUnit, group_pid: Int, term_ms: Int) -> Result[List[ChildExit]] {
+  let cleanup = unix.shutdown_process_groups([group_pid], time.millis(term_ms), 100ms)?
+
+  guard cleanup.remaining.is_empty() else {
+    return Err(XinitError.Cleanup(message: f"service {unit.service.name} retained process group {group_pid}"))
   }
+
+  cleanup.reaped
 }
 
-proc mark_unit_dead(unit: ServiceUnit, child_status: Status, now: Int) -> Result[ServiceUnit] {
+proc settle(unit: ServiceUnit) -> Result[ServiceUnit] {
+  let settled: ServiceUnit = if unit.settled in ["stopped", "pending"] or unit.desired == "down" {
+    unit_reset(unit, unit.settled)
+  } else {
+    {...unit, state: unit.settled, settled: ""}
+  }
+
+  write_status(unit_saved_status(settled))
+  settled
+}
+
+proc begin_finish(unit: ServiceUnit, now: Int) -> Result[ServiceUnit] {
+  return settle(unit)? when "finish" not in unit.service.hooks
+
+  let finishing: ServiceUnit = {...unit, state: "finishing"}
+  write_status(unit_saved_status(finishing))
+  begin_hook(finishing, "finish", now)
+}
+
+proc end_stop(unit: ServiceUnit, stopped_by_hook: Bool, now: Int) -> Result[UnitChange] {
+  let children = if stopped_by_hook or unit.pid <= 0 { [] } else { stop_group(unit, unit.pid, unit.service.stop_timeout_ms)? }
+  {unit: begin_finish({...unit, pid: 0, cgroup_path: ""}, now)?, children}
+}
+
+## Stops a live unit. `settled` is the state it enters once its hooks have run.
+proc begin_stop(unit: ServiceUnit, settled: Str, now: Int) -> Result[UnitChange] {
   if unit.notify_fd > 0 {
     unix.notify_close(unit.notify_fd)
   }
 
+  let dropped = drop_hook(unit)?
+  let stopping: ServiceUnit = {
+    ...dropped.unit,
+    desired: if settled == "pending" { "up" } else { "down" },
+    state: "stopping",
+    settled,
+    ready: false,
+    notify_fd: -1,
+  }
+
+  if "stop" in unit.service.hooks {
+    write_status(unit_saved_status(stopping))
+    return {unit: begin_hook(stopping, "stop", now), children: dropped.children}
+  }
+
+  let ended = end_stop(stopping, false, now)?
+  {unit: ended.unit, children: dropped.children.extend(ended.children)}
+}
+
+proc leader_exited(unit: ServiceUnit, status: Status, now: Int) -> Result[UnitChange] {
+  let reaped = stop_group(unit, unit.pid, unit.service.stop_timeout_ms)?
+
+  return {unit: {...unit, pid: 0}, children: reaped} when unit_ending(unit)
+
+  if unit.notify_fd > 0 {
+    unix.notify_close(unit.notify_fd)
+  }
+
+  let dropped = drop_hook(unit)?
   let delay = restart_delay(unit.service, current_delay: unit.current_delay, started_at: unit.started_at, now:)
-
-  if let Err(problem) = run_finish(unit) {
-    return mark_unit_failed({...unit, current_delay: delay}, unit.restarts, "finish", problem)?
-  }
-
-  if ! restart_wanted(unit.service.restart_mode, child_status.exited_with(0)) {
-    let stopped: ServiceUnit = ServiceUnit(
-      service: unit.service,
-      desired: "down",
-      state: "stopped",
-      pid: 0,
-      restarts: unit.restarts,
-      ready: false,
-      cgroup_path: "",
-      next_ms: 0,
-      current_delay: unit.service.delay_ms,
-      started_at: 0,
-      notify_fd: -1,
-    )
-
-    write_status(unit_saved_status(stopped))
-    return stopped
-  }
-
-  let dead: ServiceUnit = ServiceUnit(
-    service: unit.service,
-    desired: "up",
-    state: "dead",
+  let restarted = unit.desired == "up" and restart_wanted(unit.service.restart_mode, status.exited_with(0))
+  let exited: ServiceUnit = {
+    ...dropped.unit,
     pid: 0,
-    restarts: unit.restarts,
     ready: false,
     cgroup_path: "",
     next_ms: now + delay,
     current_delay: escalate_delay(delay, unit.service.max_delay_ms),
-    started_at: unit.started_at,
     notify_fd: -1,
-  )
-
-  write_status(unit_saved_status(dead))
-  dead
-}
-
-proc mark_children_dead(
-  units: List[ServiceUnit],
-  child_pid: Int,
-  child_status: Status,
-  now: Int,
-) -> Result[List[ServiceUnit]] {
-  let out: List[ServiceUnit] = collect {
-    for unit in units {
-      if unit.pid > 0 and unit.pid == child_pid and (unit.state == "running" or unit.state == "starting") {
-        yield mark_unit_dead(unit, child_status, now)?
-      } else {
-        yield unit
-      }
-    }
+    settled: if restarted { "dead" } else { "stopped" },
   }
 
-  out
+  {unit: begin_finish(exited, now)?, children: reaped.extend(dropped.children)}
+}
+
+proc child_exited(unit: ServiceUnit, child: ChildExit, now: Int) -> Result[UnitChange] {
+  if unit.hook.pid > 0 and unit.hook.pid == child.pid {
+    report_hook_exit(unit, child.status)
+    return hook_ended(unit, child.status.ok, now)?
+  }
+
+  return leader_exited(unit, child.status, now)? when unit.pid > 0 and unit.pid == child.pid
+
+  no_exits(unit)
 }
 
 proc reconcile_child_exits(units: List[ServiceUnit], children: List[ChildExit], now: Int) -> Result[List[ServiceUnit]] {
@@ -2244,92 +2379,44 @@ proc reconcile_child_exits(units: List[ServiceUnit], children: List[ChildExit], 
   var index = 0
 
   while index < pending.len() {
-    let child = pending[index]
+    let changes = [child_exited(unit, pending[index], now)? for unit in out]
     index += 1
 
-    for unit in out {
-      if unit.pid > 0 and unit.pid == child.pid and (unit.state == "running" or unit.state == "starting") {
-        let cleanup = unix.shutdown_process_groups([unit.pid], time.millis(unit.service.stop_timeout_ms), 100ms)?
-
-        guard cleanup.remaining.is_empty() else {
-          return Err(XinitError.Cleanup(message: f"service {unit.service.name} retained process group {unit.pid}"))
-        }
-
-        pending = pending + cleanup.reaped
-      }
+    for change in changes {
+      pending += change.children
     }
 
-    out = mark_children_dead(out, child.pid, child.status, now)?
+    out = [change.unit for change in changes]
   }
 
   out
 }
 
-proc kill_unit(unit: ServiceUnit) -> Result[KilledUnit] {
-  return {children: [], failed: false} when unit.pid <= 0 and unit.state not in ["running", "starting"]
-
-  var children: List[ChildExit] = []
-  var failed = false
-
-  if unit.notify_fd > 0 {
-    unix.notify_close(unit.notify_fd)
-  }
-
-  let stopped_by_hook = run_stop_proc(unit.service) ?? { |problem|
-    report_unit_failure(unit.service.name, "stop", problem)
-    failed = true
-    false
-  }
-
-  if ! stopped_by_hook and unit.pid > 0 {
-    let cleanup = unix.shutdown_process_groups(
-      [unit.pid], time.millis(unit.service.stop_timeout_ms), kill_timeout: 100ms,
-    )?
-
-    guard cleanup.remaining.is_empty() else {
-      return Err(XinitError.Cleanup(message: f"service {unit.service.name} retained process group {unit.pid}"))
-    }
-
-    children = cleanup.reaped
-  }
-
-  if let Err(problem) = run_finish(unit) {
-    report_unit_failure(unit.service.name, "finish", problem)
-    failed = true
-  }
-
-  {children, failed}
+proc change_unit(units: List[ServiceUnit], change: UnitChange, now: Int) -> Result[List[ServiceUnit]] {
+  let changed = [if unit.service.name == change.unit.service.name { change.unit } else { unit } for unit in units]
+  reconcile_child_exits(changed, change.children, now)?
 }
 
-proc mark_unit_stopped(unit: ServiceUnit, failed: Bool) -> Result[ServiceUnit] {
-  let stopped: ServiceUnit = ServiceUnit(
-    service: unit.service,
-    desired: "down",
-    state: if failed { "failed" } else { "stopped" },
-    pid: 0,
-    restarts: unit.restarts,
-    ready: false,
-    cgroup_path: "",
-    next_ms: 0,
-    current_delay: unit.service.delay_ms,
-    started_at: 0,
-    notify_fd: -1,
-  )
-
-  write_status(unit_saved_status(stopped))
-  stopped
+proc request_shutdown(units: List[ServiceUnit], now: Int) -> Result[List[ServiceUnit]] {
+  [if unit_live(unit) { {...unit, desired: "down"} } else { apply_one(unit, "down", now)?.unit } for unit in units]
 }
 
-proc shutdown_all(units: List[ServiceUnit]) -> Result[List[ServiceUnit]] {
-  var children: List[ChildExit] = []
-  let reversed: List[ServiceUnit] = collect {
-    for unit in reverse_units(units) {
-      let killed = kill_unit(unit)?
-      children += killed.children
-      yield mark_unit_stopped(unit, killed.failed)?
+## Stops the last unit in start order that is still up, so a service outlives the ones that need it.
+proc advance_shutdown(units: List[ServiceUnit], now: Int) -> Result[List[ServiceUnit]] {
+  var out = units
+  var index = units.len() - 1
+
+  while index >= 0 {
+    return out when unit_ending(out[index])
+
+    if unit_stopped(out[index]) {
+      index -= 1
+    } else {
+      out = change_unit(out, begin_stop(out[index], "stopped", now)?, now)?
     }
   }
-  reconcile_child_exits(reverse_units(reversed), children, elapsed_now_ms()?)?
+
+  out
 }
 
 proc write_scanner_marker() {
@@ -2339,94 +2426,61 @@ proc write_scanner_marker() {
   scanner_marker_path()?.write_atomic(json.encode({pid: pid, start_time_ms: pid_start_time(pid)?})?)
 }
 
-proc apply_one(unit: ServiceUnit, name: Str, desired: Str, stop_failed: Bool) -> Result[ServiceUnit] {
-  guard unit.service.name == name else {
-    return unit
+proc reload_live_unit(unit: ServiceUnit, now: Int) -> Result[UnitChange] {
+  return no_exits(unit) when unit.hook.step == "start"
+
+  if "reload" in unit.service.hooks {
+    let dropped = drop_hook(unit)?
+    return {unit: begin_hook(dropped.unit, "reload", now), children: dropped.children}
   }
 
-  if desired == "down" {
-    if unit.pid > 0 or unit.state == "running" or unit.state == "starting" {
-      return mark_unit_stopped(unit, stop_failed)?
+  if unit.pid > 0 {
+    if let Err(problem) = unix.kill_process_group(unit.pid, "HUP") {
+      report_unit_failure(unit.service.name, "reload", problem)
     }
-
-    let stopped: ServiceUnit = ServiceUnit(
-      service: unit.service,
-      desired: "down",
-      state: "stopped",
-      pid: 0,
-      restarts: unit.restarts,
-      ready: false,
-      cgroup_path: "",
-      next_ms: 0,
-      current_delay: unit.service.delay_ms,
-      started_at: 0,
-      notify_fd: -1,
-    )
-
-    write_status(unit_saved_status(stopped))
-    return stopped
   }
+
+  no_exits(unit)
+}
+
+proc apply_one(unit: ServiceUnit, desired: Str, now: Int) -> Result[UnitChange] {
+  let live = unit_live(unit)
 
   if desired == "reload" {
-    if unit.state == "running" or unit.state == "starting" {
-      if let Err(problem) = reload_unit(unit.service, unit.pid) {
-        report_unit_failure(unit.service.name, "reload", problem)
-      }
+    return if live { reload_live_unit(unit, now)? } else { no_exits(unit) }
+  }
+
+  let settled = if desired == "down" { "stopped" } else { "pending" }
+
+  if live {
+    return if desired == "up" { no_exits(unit) } else { begin_stop(unit, settled, now)? }
+  }
+
+  let applied: ServiceUnit = if unit_ending(unit) {
+    {
+      ...unit,
+      desired: if desired == "down" { "down" } else { "up" },
+      settled: if unit.settled == "failed" and desired == "down" { "failed" } else { settled },
     }
-
-    return unit
+  } else {
+    unit_reset(unit, settled)
   }
 
-  if desired == "restart" {
-    let restarted: ServiceUnit = ServiceUnit(
-      service: unit.service,
-      desired: "up",
-      state: "pending",
-      pid: 0,
-      restarts: unit.restarts,
-      ready: false,
-      cgroup_path: "",
-      next_ms: 0,
-      current_delay: unit.service.delay_ms,
-      started_at: 0,
-      notify_fd: -1,
-    )
-
-    write_status(unit_saved_status(restarted))
-    return restarted
-  }
-
-  return unit when unit.state == "running" or unit.state == "starting"
-
-  let pending: ServiceUnit = ServiceUnit(
-    service: unit.service,
-    desired: "up",
-    state: "pending",
-    pid: 0,
-    restarts: unit.restarts,
-    ready: false,
-    cgroup_path: "",
-    next_ms: 0,
-    current_delay: unit.service.delay_ms,
-    started_at: 0,
-    notify_fd: -1,
-  )
-
-  write_status(unit_saved_status(pending))
-  pending
+  write_status(unit_saved_status(applied))
+  no_exits(applied)
 }
 
 proc apply_request(units: List[ServiceUnit], name: Str, desired: Str) -> Result[List[ServiceUnit]] {
-  var killed = KilledUnit(children: [], failed: false)
+  let now = elapsed_now_ms()?
+  var out = units
 
   for unit in units {
-    if unit.service.name == name and desired in ["down", "restart"] {
-      killed = kill_unit(unit)?
+    if unit.service.name == name {
+      out = change_unit(out, apply_one(unit, desired, now)?, now)?
     }
   }
 
-  let updated = [apply_one(unit, name, desired, killed.failed)? for unit in units]
-  reconcile_child_exits(updated, killed.children, elapsed_now_ms()?)?
+  out
 }
 
 pure control_verb_word(word: Str) -> Result[Str] {
@@ -2622,29 +2676,35 @@ pure readiness_poll_ms() -> Int {
   100
 }
 
-pure due_ms(unit: ServiceUnit, now: Int) -> Int {
-  let due = unit.next_ms - now
+pure remaining_ms(due: Int, now: Int) -> Int {
+  if due > now { due - now } else { 0 }
+}
 
-  return 0 when due < 0
+pure unit_wait_ms(units: List[ServiceUnit], unit: ServiceUnit, now: Int) -> Int {
+  return remaining_ms(unit.hook.deadline, now) when unit.hook.deadline > 0
 
-  due
+  if unit.state == "starting" {
+    return -1 when unit.hook.step == "start"
+
+    return readiness_poll_ms() when unit.notify_fd > 0
+
+    return remaining_ms(unit.started_at + unit.service.ready_timeout_ms, now)
+  }
+
+  return -1 when unit.desired != "up"
+
+  if unit.state == "dead" or retry_failed_start(unit) or (unit.state == "pending" and ! unit_blocked(units, unit)) {
+    return remaining_ms(unit.next_ms, now)
+  }
+
+  -1
 }
 
 pure next_wait_ms(units: List[ServiceUnit], now: Int) -> Int {
   var soonest = -1
 
   for unit in units {
-    let candidate = if unit.state == "starting" {
-      readiness_poll_ms()
-    } else if unit.desired != "up" {
-      -1
-    } else if unit.state == "dead" or retry_failed_start(unit) {
-      due_ms(unit, now)
-    } else if unit.state == "pending" and ! unit_blocked(units, unit) {
-      due_ms(unit, now)
-    } else {
-      -1
-    }
+    let candidate = unit_wait_ms(units, unit, now)
 
     if candidate >= 0 and (soonest < 0 or candidate < soonest) {
       soonest = candidate
@@ -2669,6 +2729,7 @@ proc scan_units(services: List[Service]) {
   var units = [unit_init(service) for service in services]
   var remaining = if test_mode() { env_int("XINIT_TEST_MAX_EVENTS", -1)? } else { -1 }
   var shutting_down = false
+  var shutdown_groups: List[Int] = []
   prepare_control_inbox()
 
   for unit in units {
@@ -2690,7 +2751,17 @@ proc scan_units(services: List[Service]) {
     units = reconcile_all(units, elapsed_now_ms()?)?
     enforce_log_caps(units)
 
-    return when shutting_down and all_units_stopped(units)
+    if shutting_down {
+      units = advance_shutdown(units, elapsed_now_ms()?)?
+
+      if all_units_stopped(units) {
+        guard unix.shutdown_process_groups(shutdown_groups, 0ms, 100ms)?.remaining.is_empty() else {
+          return Err(XinitError.Cleanup(message: "scanner retained owned process groups during shutdown"))
+        }
+
+        return
+      }
+    }
 
     return when remaining == 0
 
@@ -2701,15 +2772,11 @@ proc scan_units(services: List[Service]) {
     }
 
     if event.kind == "signal" and (event.signal == "TERM" or event.signal == "INT") {
-      let groups = [unit.pid for unit in units if unit.pid > 0]
-      units = shutdown_all(units)?
-      let cleanup = unix.shutdown_process_groups(groups, 0ms, 100ms)?
-
-      guard cleanup.remaining.is_empty() else {
-        return Err(XinitError.Cleanup(message: "scanner retained owned process groups during shutdown"))
+      if ! shutting_down {
+        shutting_down = true
+        shutdown_groups = [unit.pid for unit in units if unit.pid > 0]
+        units = request_shutdown(units, elapsed_now_ms()?)?
       }
-
-      shutting_down = true
     } else if event.kind == "children" {
       units = reconcile_child_exits(units, event.children, elapsed_now_ms()?)?
     }
@@ -2760,6 +2827,7 @@ pure service_configuration(service: Service) -> Record {
     readiness: service.readiness,
     ready_timeout_ms: service.ready_timeout_ms,
     stop_timeout_ms: service.stop_timeout_ms,
+    hook_timeout_ms: service.hook_timeout_ms,
     log: {mode: service.log, max_size: service.log_max_size, keep: service.log_keep},
     resources: {cpu_max: service.cpu_max},
     run_as: service.run_as,
@@ -2925,6 +2993,9 @@ proc main(...argv: List[Str]) [fs, process, env, time, error, io, net] {
       check: {
         rest: "args",
       },
+      hook: {
+        rest: "args",
+      },
     },
     fallback_command: {positionals: ["inittab"], types: {inittab: "Path"}, options: init_options, rest: "args"},
   )?
@@ -2996,6 +3067,12 @@ proc main(...argv: List[Str]) [fs, process, env, time, error, io, net] {
     } else {
       check_service(parsed.args[0])
     }
+  } else if parsed.command == "hook" {
+    guard parsed.args.len() == 2 else {
+      return Err(XinitError.Failed(kind: "xinit-control", message: "usage: xinit hook STEP SERVICE_FILE"))
+    }
+
+    hook_process(parsed.args[0], Path(parsed.args[1]))
   } else {
     guard parsed.args.is_empty() else {
       return Err(XinitError.Failed(kind: "xinit-control", message: "usage: xinit INITTAB"))

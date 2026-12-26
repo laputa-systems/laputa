@@ -95,6 +95,7 @@ values before application. `check` also rejects missing dependencies and cycles.
 | `restart` | `mode`: `always`, `on_failure`, `never`; default `on_failure` for `longrun`, `never` otherwise. `delay_ms`, `max_delay_ms`, `stable_after_ms`. |
 | `readiness` | `"auto"` (default), or `"notify"` for a longrun. |
 | `ready_timeout_ms`, `stop_timeout_ms` | Defaults 5000 and 200. |
+| `hook_timeout_ms` | How long a `stop()`, `finish()` or `reload()` hook may run. Default 10000. |
 | `logging` | `"append"` (default) or `"off"`. |
 | `log` | `{mode, max_size, keep}`; `mode` is required and must be `"append"` or `"off"`. Conflicts with `logging`. |
 | `resources` | `{cpu_max: N}`. |
@@ -125,6 +126,16 @@ never started, or repeat finish after an already processed crash. A completed
 oneshot remains a running logical unit until stopped. Signatures are in
 `ServiceFile` in `xinit.xsh`.
 
+Every hook except `status()` runs in its own process, which xinit starts as `xinit hook STEP
+SERVICE_FILE` in its own process group. It writes to the console of the scanner or command that
+started it. `XINIT_SERVICE_PID` holds the PID of the service's process, or `0` when it has none. A
+service's process is not a child of its hooks.
+
+The scanner keeps working while a hook runs. `stop()`, `finish()` and `reload()` each have
+`hook_timeout_ms` to end and are killed after that. `start()` and the command of a oneshot have no
+limit: the unit stays `starting`, and `xinit stop` ends it. A oneshot therefore starts beside
+others, and only `need`, `uses`, `after` and `before` order it.
+
 ### Test controls
 
 `XINIT_TEST_ALLOW_NON_PID1=1` is the only non-PID1 test opt-in. It enables test
@@ -142,6 +153,8 @@ The remaining explicitly controlled fields are:
   detection, skips the session sweep and the scanner wake, and selects a
   synthetic cgroup label for native fixtures.
 - `XINIT_TEST_MAX_EVENTS`: bounds scanner events for native fixtures.
+- `XINIT_TEST_XSH`, `XINIT_TEST_SCRIPT`: name the interpreter and the xinit script that run hooks, for a
+  fixture whose own process is neither.
 - `XINIT_TEST_EXIT_WHEN_IDLE`: returns when a bounded inittab fixture is idle.
 - `XINIT_TEST_FAST_SHUTDOWN`: skips the owned-group TERM grace in an inittab fixture.
 - `XINIT_TEST_SKIP_FINAL_CLEANUP`: omits the Linux-wide cleanup in an inittab fixture.
@@ -165,7 +178,7 @@ requires a qualified XSH observation primitive; it is not a production fallback.
   is an XSH keyword.
 - `after`, `before`: ordering only.
 
-The built-in facility names `logger`, `net`, `dns`, and `firewall` need no
+The built-in facility names `coldplug`, `logger`, `net`, `dns`, and `firewall` need no
 service file. Any other dependency must resolve to a service file. `check`, `start`
 and `boot` refuse a graph with a missing dependency or a cycle; `scan` starts it
 without the services at fault (see [Restart](#restart)). `boot` starts all services declaring the
@@ -258,9 +271,11 @@ A broken module or hook is contained to its own unit in the same way. The scanne
 | `stop` | `stop()` | The process group is stopped as if there were no hook. `failed` after `xinit stop`; `xinit restart` starts it again. |
 | `reload` | `reload()` | Still `running` with the same process. |
 
-A `ready()` that fails counts as not ready yet. Hooks run inside the scanner: one that hangs
-stops the scanner, and one that calls `exit` or fails with a runtime error such as an index out
-of range ends it. An owned process that survives cleanup still ends the scanner.
+A hook fails when it returns an error, exits with a nonzero status, ends with a runtime error or
+exceeds its limit. A `ready()` that returns an error counts as not ready yet. One that ends its process is
+reported as `xinit-ready-failed` and is not asked again, so the unit runs into its readiness timeout.
+Stopping a process group still holds up the scanner for as long as the group ignores `TERM`, at
+most `stop_timeout_ms`. An owned process that survives cleanup ends the scanner.
 
 After a crash the scanner waits `delay_ms`, doubles the delay on each further
 crash up to `max_delay_ms` (`0` is uncapped), and resets it to `delay_ms` after a
@@ -282,11 +297,10 @@ excludes a three-second host QMP pause from its observed elapsed clock delta.
 ### Readiness
 
 By default a longrun is ready once spawned, or, if it exports `ready()`, when
-that returns true within `ready_timeout_ms`. The scanner evaluates `ready()`
-once per pass while the unit is `starting`, so a hook that stays false never
-stalls the scanner, rescue or login; it must return promptly and is not run in a
-loop. The one-shot `xinit start` path, which has no scanner to protect, still
-waits for the hook. With `readiness: "notify"` the scanner passes a pipe whose fd
+that returns true within `ready_timeout_ms`. One process per start asks `ready()`
+every 100 ms until it answers true, so a hook that stays false or hangs never
+stalls the scanner, rescue or login. `xinit start` without a scanner waits for
+that process. With `readiness: "notify"` the scanner passes a pipe whose fd
 number is in `NOTIFY_FD`; the unit is `starting` until the service writes any
 byte to it. On timeout the unit becomes `running` with `ready` false and the
 scanner prints `xinit-readiness-timeout: service=NAME timeout_ms=MS`. `status`
@@ -304,7 +318,7 @@ Four levels stay distinct, and only the first three are ever reported:
 `need` waits until the provider is `running` and ready. A provider whose
 readiness timed out does not satisfy `need`, so a dependent that has not
 started stays pending; `uses` and `after` wait only for `running`, `stopped` or `failed`. A
-service file named `logger`, `net`, `dns` or `firewall` is an ordinary service
+service file named `coldplug`, `logger`, `net`, `dns` or `firewall` is an ordinary service
 and takes precedence over the built-in facility of that name; without such a
 file the name resolves to nothing and gates nothing.
 
