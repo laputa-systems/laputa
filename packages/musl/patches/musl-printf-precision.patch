@@ -1,0 +1,47 @@
+Subject: [PATCH] printf: handle huge and positional precisions
+
+With %e and %g, a precision near INT_MAX and a negative exponent
+overflowed the rounding position, and the negative result read far below
+the stack. Compute it in a wider type: there is nothing to round then,
+and the length check that follows returns EOVERFLOW.
+
+A positional precision (%.*1$m) did not mark the format as positional,
+so the arguments were never read when no other directive was positional.
+Mark it as a positional width does, in both printf cores.
+
+Reported on the musl list on December 3, 2026 ("printf: signed overflow
+and out-of-bounds read in %e with huge precision" and "positional
+precision (%.*N$) reads uninitialized nl_arg"); upstream has no patch yet.
+
+--- a/src/stdio/vfprintf.c
++++ b/src/stdio/vfprintf.c
+@@ -306,8 +306,9 @@
+ 	if (a<z) for (i=10, e=9*(r-a); *a>=i; i*=10, e++);
+ 	else e=0;
+ 
+-	/* Perform rounding: j is precision after the radix (possibly neg) */
+-	j = p - ((t|32)!='f')*e - ((t|32)=='g' && p);
++	/* Perform rounding: j is precision after the radix (possibly neg).
++	 * With e negative it can exceed INT_MAX; there is nothing to round. */
++	j = MIN(INT_MAX, (long long)p - ((t|32)!='f')*e - ((t|32)=='g' && p));
+ 	if (j < 9*(z-r-1)) {
+ 		uint32_t x;
+ 		/* We avoid C's broken division of negative numbers */
+@@ -491,6 +492,7 @@
+ 		/* Read precision */
+ 		if (*s=='.' && s[1]=='*') {
+ 			if (isdigit(s[2]) && s[3]=='$') {
++				l10n=1;
+ 				if (!f) nl_type[s[2]-'0'] = INT, p = 0;
+ 				else p = nl_arg[s[2]-'0'].i;
+ 				s+=4;
+--- a/src/stdio/vfwprintf.c
++++ b/src/stdio/vfwprintf.c
+@@ -212,6 +212,7 @@
+ 		/* Read precision */
+ 		if (*s=='.' && s[1]=='*') {
+ 			if (isdigit(s[2]) && s[3]=='$') {
++				l10n=1;
+ 				nl_type[s[2]-'0'] = INT;
+ 				p = nl_arg[s[2]-'0'].i;
+ 				s+=4;

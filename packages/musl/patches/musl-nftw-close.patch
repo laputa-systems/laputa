@@ -1,0 +1,45 @@
+Subject: [PATCH] nftw: close the directory when the walk ends early
+
+do_nftw opens a directory before it calls the callback. When the
+callback returned nonzero, or the directory was one of its own
+ancestors, it returned without closing the descriptor. Close it on both
+paths. Reported on the musl list on December 3, 2026 ("nftw takes a
+leak"); upstream has no patch yet.
+
+--- a/src/misc/nftw.c
++++ b/src/misc/nftw.c
+@@ -27,7 +27,7 @@
+ 	struct history new;
+ 	int type;
+ 	int r;
+-	int dfd;
++	int dfd = -1;
+ 	int err;
+ 	struct FTW lev;
+ 
+@@ -71,15 +71,22 @@
+ 		dfd = open(path, O_RDONLY);
+ 		err = errno;
+ 		if (dfd < 0 && err == EACCES) type = FTW_DNR;
+-		if (!fd_limit) close(dfd);
++		if (!fd_limit && dfd >= 0) {
++			close(dfd);
++			dfd = -1;
++		}
+ 	}
+ 
+-	if (!(flags & FTW_DEPTH) && (r=fn(path, &st, type, &lev)))
++	if (!(flags & FTW_DEPTH) && (r=fn(path, &st, type, &lev))) {
++		if (dfd >= 0) close(dfd);
+ 		return r;
++	}
+ 
+ 	for (; h; h = h->chain)
+-		if (h->dev == st.st_dev && h->ino == st.st_ino)
++		if (h->dev == st.st_dev && h->ino == st.st_ino) {
++			if (dfd >= 0) close(dfd);
+ 			return 0;
++		}
+ 
+ 	if ((type == FTW_D || type == FTW_DP) && fd_limit) {
+ 		if (dfd < 0) {

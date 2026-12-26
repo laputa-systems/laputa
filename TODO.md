@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 213
+Next: 214
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -48,6 +48,16 @@ and its remaining limits.
 - **Problem:** Tinyland asks `doas` to check the password. `doas` loads no rules at all while `/etc/doas.conf` is missing, can be written by others, or has a line that doesn't parse. Then no password opens the lock, and nobody can become root to repair the file. With `lock-at-start yes`, which the installer writes with a password, a reboot doesn't help, and an earlier generation reads the same `/etc`. No other login exists. A changed or deleted rule in a file that loads no longer matters: the lock's rule is in `/etc/doas.d`. `tests/integration/lock_rule.xsh` shows both.
 - **Recommendation:** At boot, keep a copy of the last policy that loads, and put it back when the current one doesn't. That can bring back a looser policy than the one a person was writing, so it needs the owner's decision. A root service that only checks a password would open the lock but leave nobody able to become root. An attempt must cost no less than it does now, and a failed check must never open the lock.
 - **Acceptance:** With a missing or malformed `/etc/doas.conf`, the right password opens the lock after a restart, a wrong one doesn't, and the user can become root to repair the file.
+- **Fix with:** security
+- **Effort:** S
+
+### LAP-213 · P3 · musl's `setgroups` can say it worked when it did nothing
+
+- **Area:** Packages · musl
+- **Where:** `packages/musl/PKGBUILD.xsh`; musl `src/linux/setgroups.c`, `src/thread/synccall.c`
+- **Problem:** In a process with threads, `__synccall` gives up when it can't signal one of them, for example because a seccomp filter refuses `tkill`. `setgroups` then returns 1 with `errno` 0 and changes nothing, so a caller that looks for a negative result keeps its supplementary groups. `initgroups` does the same. `setuid` and `setgid` turn that case into `EAGAIN`. Reported on the musl list on December 24, 2026, without an upstream patch so far. `doas` has no threads and refuses every result but 0. Which other packaged programs drop groups with threads running was not searched.
+- **Recommendation:** Take the upstream fix with the next musl change, or return `EAGAIN` for a positive result as `src/unistd/setxid.c` does. Each musl change rebuilds about 70 packages, so batch it.
+- **Acceptance:** In the musl package proof, a process with a second thread and a filter that refuses `tkill` gets -1 and `EAGAIN` from `setgroups`.
 - **Fix with:** security
 - **Effort:** S
 
@@ -146,15 +156,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-96 · P3 · Three upstream musl correctness fixes are unapplied in 1.2.6
-
-- **Area:** Security
-- **Where:** `packages/musl/PKGBUILD.xsh` (`ver = "1.2.6"`); musl `src/passwd/getspnam_r.c` (`xatol`), `src/stdio/getdelim.c:74`, `src/time/__tz.c:262-322` (`scan_trans`); musl list threads of 2026-11-23 (getdelim), 2026-11-25 (shadow overflow), 2026-11-26 (single-transition TZif)
-- **Problem:** (1) The shadow parser accumulates numeric aging fields into a signed long without overflow checks: undefined behaviour and wrong values on oversized fields. doas-rs reads only `sp_pwdp`, so no authentication impact is shown. (2) `getdelim` compares high-bit delimiters (128-255) wrongly on its unbuffered path where `char` is signed. (3) For TZif files with exactly one transition, `scan_trans` takes the last-transition branch before the pre-transition branch, so timestamps before the transition get the footer rule instead of the initial type (RFC 9636). Real zones have this shape, for example Africa/Abidjan and America/Anguilla. All three patches were still under list review when filed.
-- **Recommendation:** When each patch is final upstream, backport it beside the existing musl backports with a regression in the musl package proof: `fgetspent` on valid, empty, maximal, overflowing and malformed fields; a buffered-versus-unbuffered `getdelim` comparison with a high-bit delimiter; `localtime_r` before, at and after the transition for every single-transition file in the packaged tzdata tree against an independent reference, with multi-transition zones as controls. Qualify on both architectures as for the musl proof.
-- **Fix with:** none
-- **Effort:** M
-
 ### LAP-97 · P3 · Builds are not tested against directory enumeration order
 
 - **Area:** Package manager
@@ -181,33 +182,6 @@ and its remaining limits.
 - **Recommendation:** Move the three procs into one shared package module imported by the four recipes, following the `packages/upstream_pins.xsh` precedent, and keep each recipe's filetree and payload trimming. Settle the drift while moving: rebuild one libs package and read DT_NEEDED to decide whether the scanner needs target expat as `mkdeps_target` or nothing rather than a runtime `deps` edge, and check cursor's build.ninja-only rewrite on a cross build. Accept identical installed manifests, identical generated protocol output for the packaged protocol XML, and an unchanged runtime dependency closure.
 - **Fix with:** deduplicate
 - **Effort:** M
-
-### LAP-107 · P3 · regcomp dereferences a failed allocation instead of returning REG_ESPACE
-
-- **Area:** Security
-- **Where:** `packages/musl/PKGBUILD.xsh:13` (1.2.6), `:49-140` (existing patches); musl `src/regex/regcomp.c:1051` (`tre_ast_new_union` result unchecked), `:1067` (passed to `marksub`), `:759` (`node->submatch_id` dereference), and the unchecked `tre_ast_new_catenation` call above; musl list 2026-11-29 messages 5-14
-- **Problem:** A failed `tre_ast_new_union` leaves `nunion` NULL, `marksub` dereferences it at `node->submatch_id`, and `regcomp` terminates the process instead of returning `REG_ESPACE`; Felker also flagged the unchecked `tre_ast_new_catenation` one line above, which can misparse silently. The pinned 1.2.6 carries eight local patches (regcomp integer-overflow, GB18030 iconv decoder, floatscan wrap, resolv zero attempts, timer create thread, fnmatch ranges, decimal underflow errno, and regcomp stack) and is affected. Szabolcs Nagy posted `0001-regex-fix-missing-alloc-failure-checks-in-regcomp.patch` to the list on 2026-11-29 20:07, but it is not in 1.2.6 and its merge was not confirmable. This is a second `regcomp` crash path, distinct from LAP-91's stack exhaustion: it needs allocation failure rather than a long pattern, and no maintained service is shown to compile an attacker-controlled regex. Felker asked that no LLM-generated patch be sent to the list, so only the maintainer patch is in scope.
-- **Recommendation:** Wait for the list patch to merge, then backport it as a checksum-bound patch beside the existing eight. Add a deterministic allocation-failure regression to the musl proof: in a child process with a bounded address space, compile a pattern sized to exhaust the remaining heap and assert `REG_ESPACE` and no signal, then verify ordinary alternation and grouping still compile and match. Run it on x86_64 and aarch64 like the other musl regressions, and keep the long-literal cases separate.
-- **Fix with:** security
-- **Effort:** M
-
-### LAP-113 · P3 · musl formatted output has upstream correctness reports
-
-- **Area:** Libc
-- **Where:** `packages/musl/PKGBUILD.xsh`. See the musl reports on [floating-point output](https://www.openwall.com/lists/musl/2026/12/03/3) and [positional precision](https://www.openwall.com/lists/musl/2026/12/03/1).
-- **Problem:** The upstream reports cover a floating-point precision overflow, uninitialized positional precision state in narrow and wide output, and rejection of wide pointer output. The current pin predates the reports. Reachability in a maintained-profile consumer is unproven.
-- **Recommendation:** Review finalized upstream fixes together in the next libc maintenance batch. Verify defined overflow handling in a bounded child process, ordinary floating-point output, positional precision, and wide pointer output on both architectures. Reprioritize the overflow if a maintained-profile consumer makes it reachable.
-- **Fix with:** none
-- **Effort:** M
-
-### LAP-116 · P3 · musl 1.2.6 nftw can leak a directory descriptor when the callback stops the walk
-
-- **Area:** Packages, musl
-- **Where:** packages/musl/PKGBUILD.xsh (1.2.6, eight local patches, none touching src/misc/nftw.c)
-- **Problem:** A report on the musl list (2026-12-03, confirmed 2026-12-04) shows `nftw()` returning without closing the directory it opened when the callback returns nonzero; the ancestor-cycle path returns early the same way. The packaged source has that pattern. No direct `nftw` caller was found in the distribution's own sources; third-party packages were not searched, and no upstream fix or CVE exists yet. Unverified on the packaged libc.
-- **Recommendation:** Watch for the upstream fix and carry it as a checksum-bound patch when it lands. Add a bounded regression against the packaged libc on both architectures: in a child with a low descriptor limit, stop a walk through a nonzero callback repeatedly and require the callback's value back and an unchanged descriptor count; add a cycle fixture if the second path is confirmed.
-- **Fix with:** none
-- **Effort:** S
 
 ### LAP-119 · P3 · Qualify direct PCM for Play
 
@@ -288,15 +262,6 @@ and its remaining limits.
 - **Problem:** Root ignores file modes, so some `test-system` cases that expect a refusal skip themselves and never run in the guest. The usr test with the same cause now fails its write in a way root cannot bypass ([usr #288](https://github.com/joshuarli/usr/pull/288)).
 - **Recommendation:** Run the guest suites as a non-root user with a writable work tree.
 - **Fix with:** test-audit
-- **Effort:** S
-
-### LAP-149 · P3 · The musl recipe downloads from musl.libc.org, which does not answer
-
-- **Area:** Packages
-- **Where:** packages/musl/PKGBUILD.xsh:33
-- **Problem:** On 2026-12-22 `musl.libc.org` was unreachable, so an aarch64 seed build on a host without a cached source failed. Buildlib consumers already fetch the same musl 1.2.6 archive (same sha256) from `https://distfiles.alpinelinux.org/distfiles/v3.24/`.
-- **Recommendation:** Switch the source URL with the next musl version or patch change. The URL enters the package fingerprint (pm/fingerprint.xsh:195), so changing it alone rebuilds every package.
-- **Fix with:** none
 - **Effort:** S
 
 ### LAP-157 · P3 · What Tinyland's remaining millisecond of CPU per frame goes to is unmeasured

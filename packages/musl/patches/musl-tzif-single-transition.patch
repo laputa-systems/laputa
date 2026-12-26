@@ -1,0 +1,41 @@
+From: Khem Raj <khem.raj@oss.qualcomm.com>
+Date: Thu, 26 Nov 2026 12:47:17 -0800
+Subject: [PATCH] time: fix pre-transition lookup in single-transition TZif
+ files
+
+With exactly one TZif transition, scan_trans() treats index 0 as the
+last transition before checking whether the timestamp precedes it.
+This applies the footer rule too early. Check the pre-transition
+case first so it reaches the existing fallback, without changing
+how that fallback chooses a time type. so times before that transition
+are handled by the POSIX TZ string in the footer instead of the
+lowest-index non-DST type.
+
+Check for t before the first transition first.
+---
+ src/time/__tz.c | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+--- a/src/time/__tz.c
++++ b/src/time/__tz.c
+@@ -288,9 +288,10 @@
+ 	}
+ 
+ 	/* First and last entry are special. First means to use lowest-index
+-	 * non-DST type. Last means to apply POSIX-style rule if available. */
++	 * non-DST type. Last means to apply POSIX-style rule if available.
++	 * Check for t before the first transition before checking for the
++	 * last entry, since with only one transition they are the same. */
+ 	n = (index-trans)>>scale;
+-	if (a == n-1) return -1;
+ 	if (a == 0) {
+ 		x = zi_read32(trans);
+ 		if (scale == 3) x = x<<32 | zi_read32(trans + 4);
+@@ -308,6 +309,7 @@
+ 			return j/6;
+ 		}
+ 	}
++	if (a == n-1) return -1;
+ 
+ 	/* Try to find a neighboring opposite-DST-status rule. */
+ 	if (alt) {
