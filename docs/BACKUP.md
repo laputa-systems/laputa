@@ -22,6 +22,9 @@ manual drill.
 - **Reconstructed from the generation:** the kernel and `/usr`, which remain
   immutable generation content. A restore therefore needs the matching
   trusted image generation plus the repository.
+- **Not backed up:** files saved anywhere else, such as in `/root`, `/opt`, `/srv` or
+  `/usr/local`. On an installed disk an update doesn't
+  [keep them](INSTALLER.md#files-saved-outside-the-state-trees) either.
 - **Excluded:** any directory carrying a `.no-backup` marker. The marker is a
   file name, not a path; the shipped configuration uses `.no-backup`.
 

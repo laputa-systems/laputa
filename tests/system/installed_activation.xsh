@@ -48,6 +48,14 @@ proc require_scenario(ctx: TestContext, scenario: Str) {
 
 test test_a_bundle_is_activated_confirmed_and_rolled_back [fs, process, env, error] { |ctx| require_scenario(ctx, "activates") }
 
+test test_files_people_saved_stop_an_update [fs, process, env, error] { |ctx| require_scenario(ctx, "saved-files-stop") }
+
+test test_an_update_goes_on_once_saved_files_are_copied [fs, process, env, error] { |ctx| require_scenario(ctx, "saved-files-copied") }
+
+test test_files_saved_in_the_other_slot_are_not_overwritten [fs, process, env, error] { |ctx| require_scenario(ctx, "saved-files-other-slot") }
+
+test test_a_failed_copy_changes_nothing [fs, process, env, error] { |ctx| require_scenario(ctx, "saved-files-no-room") }
+
 test test_only_root_can_open_the_activation_lock [fs, process, env, error] { |ctx| require_scenario(ctx, "private-lock") }
 
 test test_a_damaged_bundle_changes_nothing [fs, process, env, error] { |ctx| require_scenario(ctx, "damaged-bundle") }
