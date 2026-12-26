@@ -357,6 +357,31 @@ point as with a cable. One thing is open:
   Chromium may, waits for the dead one first. The fix would be in `dhcpc`: withdraw the
   contribution when the carrier is lost.
 
+LAP-16 adds an opt-in XSH open-network station prototype in `system/wifi_station.xsh`.
+It scans for an explicitly named open BSS, associates while its owning netlink socket stays
+open, and provides disconnect and rejoin operations to its caller. It does not configure IP,
+manage credentials, reconnect automatically, or replace the production supplicant. Scan waits
+up to 30 seconds for an nl80211 completion event; association and disconnection poll the scan
+state for up to 30 and 10 seconds respectively. Events are not correlated to individual scan
+requests, and polling is not a general connection-event monitor. The caller owns retries and
+socket lifetime. The opt-in `tests/integration/fixtures/wifi_station_run.xsh` exercise uses
+prebuilt guest, hwsim kernel and access-point inputs in isolated copies; on x86_64 it joined,
+reached the access point, disconnected, rejoined, detected access-point loss and rejoined after
+restart. The reused image separately reported its desktop proof did not finish. This run does
+not qualify the desktop or physical wireless hardware.
+
+From this worktree, set `HOST_XSH` to a host XSH executable, `XSH_ROOT` to its source
+tree, `VMLIB_ROOT` to a compatible Buildlib checkout, and `WORKSTATION_IMAGE`,
+`HWSIM_KERNEL`, and `AP_BINARY` to the prebuilt guest image, hwsim-enabled kernel,
+and access-point executable. On hosts that require bounded experimental cgroups, run:
+
+```sh
+doas smolrunners-launcher --cgroup "$CGROUP" --memory-max 6G -- \
+  env XSH_ROOT="$XSH_ROOT" XSH_MODULE_PATH="$PWD:$VMLIB_ROOT:$XSH_ROOT/core" \
+  "$HOST_XSH" tests/integration/fixtures/wifi_station_run.xsh -- \
+  "$WORKSTATION_IMAGE" "$HWSIM_KERNEL" "$AP_BINARY" --minutes 6
+```
+
 ### Execution closure
 
 Run only what the Workstation needs, and remove the rest on evidence.
@@ -1577,11 +1602,14 @@ and the topic documents linked in each track.
 - LAP-20: retire gnu-stubs when a source-built Rust toolchain is viable.
 - LAP-83: derive the guest self-hosting build flags from the seed module.
 - [LAP-16](../TODO.md#lap-16--p3--exercise-sound-and-wireless-device-support):
-  Workstation stage W7 takes `wpa_supplicant` now, and oxwifid stays a later candidate.
-  For the long term, use a Rust userspace daemon for station and access-point roles in
-  place of `wpa_supplicant` and `hostapd`.
-  The candidate is the owned [laputa-systems/oxwifid fork](https://github.com/laputa-systems/oxwifid/tree/3d31255b3c098488b678a9d991d8d963bd673b4c).
-  Adoption requires confirmed license coverage, an independent audit of its
+  Workstation stage W7 keeps `wpa_supplicant`; the opt-in open-network XSH pilot above
+  tests a smaller direct station before a long-term daemon choice. The pilot takes
+  nl80211 operation patterns from [vibe-supplicant](https://github.com/gokrazy/vibe-supplicant)
+  and implements no cryptography. It does not qualify protected networks or an access-point role.
+  Production replacement requires protected-network security and protocol review, recovery and
+  changeover proof, and qualification on supported physical wireless hardware.
+  The owned [laputa-systems/oxwifid fork](https://github.com/laputa-systems/oxwifid/tree/3d31255b3c098488b678a9d991d8d963bd673b4c)
+  remains a candidate. Its adoption requires confirmed license coverage, an independent audit of its
   protocol and cryptographic code, and station and access-point qualification
   on supported hardware. Upstream calls it experimental and reports no
   independent review for production use. The public code uses Linux Wi-Fi
