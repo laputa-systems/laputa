@@ -5,6 +5,7 @@ const control_group_name = "xinit-admin"
 const control_request_limit = 64
 const control_token_re = rx"^[A-Za-z0-9_.-]{1,32}$"
 const signal_permission_denied = 1
+const log_start_bytes = 65536
 
 type InittabEntry = {key: Str, id: Str, action: Str, command: Str, argv: List[Str]}
 
@@ -1599,6 +1600,37 @@ proc maybe_rotate_log(name: Str, max_size: Int, keep: Int) {
   }
 }
 
+## An inittab entry without a terminal has /dev/null as its output, so the kernel's log takes what a person has to see. It prints on the console, and dmesg shows it later.
+proc tell_console(message: Str) {
+  let _ = try { eprint --flush $message }
+  let own = unix.fd_stat(2)?
+  let nowhere = fs.stat(p"/dev/null")?
+  if own.dev == nowhere.dev and own.ino == nowhere.ino {
+    let _ = p"/dev/kmsg".write(f"<4>{message}\n")
+  }
+}
+
+## The log of a service that is about to start. One that cannot take its first messages is an error, because a program can end over a message it cannot write.
+proc prepare_log(service: Service) -> Result[Path] {
+  let current = log_path(service.name)?
+  current.parent.mkdir()
+  maybe_rotate_log(service.name, service.log_max_size, service.log_keep)
+
+  if current.exists() {
+    unix.close_fd(unix.open_fd(current, write: true, flags: ["append"])?)
+  } else {
+    current.write(b"", mode: 0o600)
+  }
+
+  # A memory filesystem without a limit reports no blocks at all.
+  let volume = fs.statvfs(current)?
+  guard volume.blocks == 0 or volume.blocks_available * volume.fragment_size >= log_start_bytes else {
+    return Err(XinitError.Failed(kind: "xinit-log", message: f"{current}: the filesystem is full"))
+  }
+
+  current
+}
+
 proc wait_ready(service: Service, pid = 0) -> Result[Bool] {
   return true when "ready" not in service.hooks
 
@@ -1809,15 +1841,14 @@ proc spawn_service(service: Service, restarts: Int, notify: Bool) -> Result[Spaw
     }
   }
 
-  let path_value = log_path(service.name)?
-
-  match path_value.parent.mkdir() {
-    Ok(_) => {}
-    Err(err) => return Err(XinitError.Failed(kind: "xinit-log", message: err.message))
+  let output = match prepare_log(service) {
+    Ok(current) => current
+    Err(problem) => {
+      let _ = tell_console(f"xinit-log-unavailable: service={service.name} {problem.message}")
+      p"/dev/null"
+    }
   }
-
-  maybe_rotate_log(service.name, service.log_max_size, service.log_keep)
-  let child = unix.spawn_process_group_log(command, path_value, notify: use_notify)?
+  let child = unix.spawn_process_group_log(command, output, notify: use_notify)?
   let ready = if use_notify or defer_ready { false } else { spawned_readiness(service, child.pid, owned)? }
 
   {
