@@ -17,8 +17,10 @@
 ##! must wait until the backup, here cancelled, and its rustic have ended.
 ##!
 ##! A backup of a file that the real rustic cannot read must fail, name the file
-##! and delete no snapshot, and the scrub must not vouch for what it saved. Once
-##! the file is readable again, the next backup must prune.
+##! and delete no snapshot, and the scrub must not vouch for what it saved. After
+##! three such backups the file is deleted: the next backup must drop the
+##! incomplete snapshots and keep the complete ones, so that the file can still be
+##! restored. Backups killed while they prune must cost no complete snapshot either.
 
 const RESTIC_BIN_SHA256 = "01143daba61a1dc8afb0cb3d03ba83e6b118f55b6b146b27473a09efc3df13d6"
 
@@ -183,13 +185,14 @@ proc retention_failure_releases(
   overlay: Map[Str],
 ) [fs, process, env, error] {
   let released = fp"{work}/released"
+  let saved = fp"{work}/saved"
   let rustic = fp"{work}/rustic-over-retention"
   let id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   let older = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   let script = f"""#!/bin/sh
 case " $* " in
-*' snapshots '*) echo '[{{"id": "{id}"}}, {{"id": "{older}"}}]' ;;
-*' backup '*) echo '[INFO] starting to backup' >&2; echo '{{"id": "{id}"}}' ;;
+*' snapshots '*) if [ -e {saved} ]; then echo '[{{"id": "{id}"}}, {{"id": "{older}"}}]'; else echo '[{{"id": "{older}"}}]'; fi ;;
+*' backup '*) : > {saved}; echo '[INFO] starting to backup' >&2; echo '{{"id": "{id}"}}' ;;
 esac
 """
   rustic.write(script, mode: 0o700)
@@ -206,18 +209,38 @@ esac
   fail "the failed backup did not run its release hook" unless released.exists()
 }
 
-proc snapshot_count(repo: Path) [fs, error] -> Result[Int, Error] {
+proc snapshot_ids(repo: Path) [fs, error] -> Result[List[Str], Error] {
   let files = fs.children(fp"{repo}/snapshots")? |> sort-by .name
-  files.len()
+  [file.name for file in files]
 }
 
-## Back up a file, make it unreadable, back up again, then repair it. Without capabilities the file's mode stops root too.
-proc unread_file_keeps_the_older_snapshot(
+## Run a backup whose rustic does CASE_BODY at a step, then stop the backup with SIGKILL there.
+proc killed_backup(work: Path, settings: Map[Any], backup: List[Str], overlay: Map[Str], case_body: Str) [fs, process, env, time, error] {
+  let marker = fp"{work}/killed-here"
+  marker.remove()
+  let rustic = fp"{work}/rustic-killed"
+  rustic.write(f"#!/bin/sh\nhalt() {{ : > {marker}; exec sleep 300; }}\ncase \" $* \" in {case_body} esac\nexec /tools/rustic \"$@\"\n", mode: 0o700)
+  var stubbed = settings
+  stubbed["rustic"] = rustic.display()
+  let config = fp"{work}/killed.json"
+  config.write(json.encode(stubbed)?)
+  let argv = backup.extend(["run", "--config", config.display()])
+  let inherited = {key: bytes.from_text(value) for {key, value} in overlay}
+  let running = spawn process.command_argv(argv[0], argv, env: inherited, new_session: true)?
+  let reached = wait_for(marker)
+  process.kill_group(running.pid, "KILL")
+  let _ = wait running
+  reached?
+}
+
+## Make a file unreadable for three backups, delete it, and back up again. Without capabilities the file's mode stops root too.
+## The complete snapshots that hold the file must outlive the incomplete ones, also when a backup is killed while it prunes.
+proc incomplete_backups_cost_no_complete_snapshot(
   work: Path,
   settings: Map[Any],
   backup: List[Str],
   overlay: Map[Str],
-) [fs, process, env, error] {
+) [fs, process, env, time, error] {
   let source = fp"{work}/unread/source"
   let file = fp"{source}/diary.txt"
   let turned = fp"{source}/turned"
@@ -228,33 +251,72 @@ proc unread_file_keeps_the_older_snapshot(
   var unread = settings
   unread["repository"] = repo.display()
   unread["sources"] = [source.display()]
-  unread["retention"] = {keep_last: 1}
   let config = fp"{work}/unread.json"
   config.write(json.encode(unread)?)
   let run_backup = backup.extend(["run", "--config", config.display()])
   let scrub = backup.extend(["scrub", "--config", config.display()])
   let receipt = fp"{repo}/laputa-backup-receipt.json"
   let _ = checked(backup.extend(["init", "--config", config.display()]), overlay)?
-  let _ = checked(run_backup, overlay)?
+  for _ in range(2) {
+    let _ = checked(run_backup, overlay)?
+  }
+  let complete = snapshot_ids(repo)?
   let finished = receipt.read_text()?
 
   file.chmod(0)
-  let incomplete = attempt(run_backup, overlay)?
-  fail "a backup that could not read a file succeeded" when incomplete.status.ok
-  fail f"the incomplete backup did not name the file: {incomplete.stderr}" unless f"{file}: Permission denied" in incomplete.stderr
-  fail f"the incomplete backup reached the check: {incomplete.stdout}" when "event=backup-check" in incomplete.stdout
-  fail "the incomplete backup wrote a receipt" unless receipt.read_text()? == finished
-  fail "the incomplete backup did not leave two snapshots" unless snapshot_count(repo)? == 2
+  for _ in range(3) {
+    let incomplete = attempt(run_backup, overlay)?
+    fail "a backup that could not read a file succeeded" when incomplete.status.ok
+    fail f"the incomplete backup did not name the file: {incomplete.stderr}" unless f"{file}: Permission denied" in incomplete.stderr
+    fail f"the incomplete backup reached the check: {incomplete.stdout}" when "event=backup-check" in incomplete.stdout
+  }
+  fail "an incomplete backup wrote a receipt" unless receipt.read_text()? == finished
+  fail "an incomplete backup deleted a snapshot or saved none" unless snapshot_ids(repo)?.len() == 5
   let _ = failed_scrub(scrub, overlay, "incomplete backup")?
   expect_withdrawn(fp"{repo}/laputa-backup-scrub.json", "incomplete backup", "no finished backup recorded")
 
-  # rustic warns about this too, but reads the directory in full.
+  # rustic warns about a file that became a directory too, but reads the directory in full.
+  file.remove()
   turned.remove()
   turned.mkdir()
   fp"{turned}/inside.txt".write("inside\n")
-  file.chmod(0o600)
   let _ = checked(run_backup, overlay)?
-  fail "the finished backup did not prune" unless snapshot_count(repo)? == 1
+  var kept = snapshot_ids(repo)?
+  fail f"the finished backup kept {kept.join(" ")}" unless kept.len() == 3
+  for id in complete {
+    fail f"the finished backup deleted the complete snapshot {id}" unless id in kept
+  }
+  let restored = fp"{work}/unread/restored"
+  let _ = checked(
+    ["/tools/rustic", "--no-cache", "restore", f"{complete[0]}:{source}", restored.display()],
+    {RUSTIC_REPOSITORY: repo.display(), RUSTIC_PASSWORD_FILE: unread["password_file"].require()?, HOME: work.display()},
+  )?
+  fail "the deleted file cannot be restored" unless fp"{restored}/diary.txt".read_text()? == "diary\n"
+  let _ = checked(scrub, overlay)?
+
+  # Killed after it dropped the incomplete snapshots and before it counts.
+  file.write("diary\n", mode: 0)
+  file.chmod(0)
+  let _ = attempt(run_backup, overlay)?
+  file.remove()
+  killed_backup(work, unread, backup, overlay, "*' forget --keep-last '*) halt ;;")
+  let between = snapshot_ids(repo)?
+  fail f"a backup killed between the two steps left {between.join(" ")}" unless between.len() == 4
+  for id in kept {
+    fail f"a backup killed between the two steps deleted {id}" unless id in between
+  }
+
+  # Killed after it counted and before it writes the receipt.
+  let counted = fp"{work}/counted"
+  killed_backup(work, unread, backup, overlay, f"*' forget --keep-last '*) /tools/rustic \"$@\" && : > {counted}; exit ;; *' snapshots '*) [ -e {counted} ] && halt ;;")
+  let unrecorded = snapshot_ids(repo)?
+  let _ = checked(run_backup, overlay)?
+  let last = snapshot_ids(repo)?
+  fail f"the backup after the killed ones left {last.join(" ")}" unless last.len() == 3
+  for id in unrecorded {
+    continue unless id in kept
+    fail f"the backup after the killed ones deleted the complete snapshot {id}" unless id in last
+  }
   let _ = checked(scrub, overlay)?
 }
 
@@ -373,8 +435,8 @@ proc guest_drill() [fs, process, env, time, error] {
   print "SCRUB_DRILL_INTERRUPTED_WITHDRAWS listing password kill receipt change"
   retention_failure_releases(work, settings, backup, xsh_env)
   print "SCRUB_DRILL_RETENTION_RELEASES"
-  unread_file_keeps_the_older_snapshot(work, settings, backup, xsh_env)
-  print "SCRUB_DRILL_UNREAD_FILE_KEEPS_SNAPSHOTS"
+  incomplete_backups_cost_no_complete_snapshot(work, settings, backup, xsh_env)
+  print "SCRUB_DRILL_INCOMPLETE_KEEPS_COMPLETE unread deleted killed-between killed-before-receipt"
   scrub_waits_for_backup(work, repo, settings, backup, xsh_env)
   print "SCRUB_DRILL_WAITS_FOR_BACKUP"
   let _ = checked(backup.extend(["scrub", "--config", config.display()]), xsh_env)?

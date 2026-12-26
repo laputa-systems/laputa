@@ -437,69 +437,159 @@ test test_snapshots_that_no_finished_backup_recorded_are_unfinished [error] {
   assert backup.backup_unfinished_snapshots(null, []).is_empty()
 }
 
-test test_an_incomplete_backup_deletes_no_snapshot_and_no_check_says_ok [fs, process, time, io, env, error] { |ctx|
-  guard unix.id()?.euid == 0 else {
-    test.skip("only root can create the runner's scratch directory")
-    return
+test test_only_a_receipt_that_knows_the_repository_names_snapshots_to_forget [error] {
+  let receipt = backup.backup_receipt_new(BASE, ID_B, ["/etc"], 3, [ID_A, ID_B], BASE)
+  for known in [[ID_A, ID_B, ID_C], [ID_B, ID_C]] {
+    assert backup.backup_unfinished_to_forget(receipt, known, 1)? == [ID_C]
   }
-  let fixture = scrub_fixture(test.temp_dir(ctx, name: "backup-incomplete")?)?
-  let config = fixture.config.display()
-  let state = fixture.rustic.parent()
-  let home = fp"{state}/home"
+  assert backup.backup_unfinished_to_forget(receipt, [ID_A, ID_B], 1)?.is_empty()
+  let stranger = backup.backup_receipt_new(BASE, ID_C, ["/etc"], 3, [ID_C], BASE)
+  let strangers: List[backup.BackupReceipt?] = [null, stranger]
+  for unknown in strangers {
+    assert backup.backup_unfinished_to_forget(unknown, [ID_A, ID_B], 2)?.is_empty()
+    assert backup.backup_unfinished_to_forget(unknown, [ID_A, ID_B], 1) is Err(_)
+    assert backup.backup_unfinished_to_forget(unknown, [], 1)?.is_empty()
+  }
+}
+
+pure snapshot_named(letter: Str) -> Str { [letter for _ in range(64)].join("") }
+
+type Machine = {config: Str, receipt: Path, home: Path, snapshots: Path, warnings: Path, next: Path, broken: Path}
+
+## A repository with no snapshot, and a rustic that keeps snapshot ids in a file, oldest first. It fails at the step named in BROKEN.
+proc machine(root: Path) -> Result[Machine, Error] {
+  let fixture = scrub_fixture(root)?
+  let home = fp"{root}/home"
   home.mkdir()
   for name in ["photo1", "photo2"] { fp"{home}/{name}".write(name) }
-  let snapshots = fp"{state}/snapshots"
-  let pruned = fp"{state}/pruned"
-  let warning = fp"{state}/warning"
-  let next = fp"{state}/next"
-  snapshots.write(json.encode({id: ID_A})?)
-  next.write(ID_B)
-  warning.write(UNREAD_FILE.replace("/home/ada", with: home.display()) + "\n")
+  let made = Machine(
+    config: fixture.config.display(),
+    receipt: fp"{fixture.receipt.parent()}/{backup.BACKUP_RECEIPT_NAME}",
+    home:,
+    snapshots: fp"{root}/snapshots",
+    warnings: fp"{root}/warnings",
+    next: fp"{root}/next",
+    broken: fp"{root}/broken",
+  )
+  for file in [made.snapshots, made.warnings, made.broken] { file.write("") }
   fixture.rustic.write(f"""#!/bin/sh
+broken=$(cat {made.broken})
+[ -n "$broken" ] && case " $* " in *" $broken "*) echo "broken at $broken" >&2; exit 1 ;; esac
 case " $* " in
-*' snapshots '*) echo "[$(cat {snapshots})]" ;;
+*' snapshots '*) sed 's/.*/{{"id":"&"}}/' {made.snapshots} | paste -s -d , | sed 's/.*/[&]/' ;;
 *' backup '*)
-  id=$(cat {next})
-  printf ',{{"id":"%s"}}' "$id" >> {snapshots}
+  cat {made.next} >> {made.snapshots}
   echo '[INFO] starting to backup ["/etc"] ...' >&2
-  cat {warning} >&2
-  printf '{{"id":"%s"}}' "$id" ;;
+  cat {made.warnings} >&2
+  printf '{{"id":"%s"}}' "$(cat {made.next})" ;;
 *' ls '*) echo '["photo1"]' ;;
-*' forget '*) : > {pruned} ;;
+*' forget --keep-last '*) tail -n "$4" {made.snapshots} > {made.next}; cat {made.next} > {made.snapshots} ;;
+*' forget '*)
+  shift 2
+  for id; do sed -i "/^$id$/d" {made.snapshots}; done ;;
 esac
 """, mode: 0o700)
-  let receipt = fp"{fixture.receipt.parent()}/{backup.BACKUP_RECEIPT_NAME}"
+  made
+}
 
-  match backup.backup_main("run", "--config", config) {
+proc backed_up(on: Machine, letter: Str, warnings = "") {
+  on.next.write(snapshot_named(letter) + "\n")
+  on.warnings.write(warnings)
+  backup.backup_main("run", "--config", on.config)
+}
+
+## The first letters of the snapshots that are left, oldest first.
+proc left(on: Machine) -> Result[Str, Error] {
+  [line[..1] for line in on.snapshots.read_lines()?].join("")
+}
+
+proc recorded(on: Machine) -> Result[Str, Error] {
+  [id[..1] for id in backup.backup_receipt_from_json(json.read(on.receipt)?)?.kept_snapshot_ids].join("")
+}
+
+proc root_only() [process, env, error] -> Result[Bool, Error] {
+  let root = unix.id()?.euid == 0
+  test.skip("only root can create the runner's scratch directory") unless root
+  root
+}
+
+test test_an_incomplete_backup_deletes_no_snapshot_and_no_check_says_ok [fs, process, time, io, env, error] { |ctx|
+  return unless root_only()
+  let on = machine(test.temp_dir(ctx, name: "backup-incomplete")?)?
+  let unread = UNREAD_FILE.replace("/home/ada", with: on.home.display()) + "\n"
+  match backed_up(on, "a", unread) {
     Ok(_) => fail "a backup without one of its files succeeded"
     Err(problem) => {
-      assert f"\n{home}/photo2: Input/output error (os error 5)" in problem.message
+      assert f"\n{on.home}/photo2: Input/output error (os error 5)" in problem.message
       assert ! ("photo1" in problem.message)
     }
   }
-  assert ! pruned.exists()?
-  assert ! receipt.exists()?
-  assert f"{ID_A} {ID_B}" in scrub_failure(fixture.config)?
+  assert ! on.receipt.exists()?
+  assert snapshot_named("a") in scrub_failure(fp"{on.config}")?
 
-  warning.write("")
-  next.write(ID_C)
-  backup.backup_main("run", "--config", config)
-  assert pruned.exists()?
-  let finished = backup.backup_receipt_from_json(json.read(receipt)?)?
-  assert finished.snapshot_id == ID_C
-  backup.backup_main("scrub", "--config", config)
+  backed_up(on, "b")
+  backup.backup_main("scrub", "--config", on.config)
 
-  let later = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
-  pruned.remove()
-  next.write(later)
-  warning.write_lines([f"[WARN] {number} files were skipped" for number in range(1, 8)])
-  match backup.backup_main("run", "--config", config) {
+  match backed_up(on, "c", [f"[WARN] {number} files were skipped\n" for number in range(1, 8)].join("")) {
     Ok(_) => fail "a backup with a warning nobody knows succeeded"
     Err(problem) => {
       assert "\n[WARN] 5 files were skipped\nand up to 2 more" in problem.message
     }
   }
-  assert ! pruned.exists()?
-  assert backup.backup_receipt_from_json(json.read(receipt)?)? == finished
-  assert later in scrub_failure(fixture.config)?
+  assert left(on)? == "abc"
+  assert recorded(on)? == "ab"
+  assert snapshot_named("c") in scrub_failure(fp"{on.config}")?
+}
+
+test test_incomplete_snapshots_never_push_out_complete_ones [fs, process, time, io, env, error] { |ctx|
+  return unless root_only()
+  let on = machine(test.temp_dir(ctx, name: "backup-retention")?)?
+  for letter in ["a", "b"] { backed_up(on, letter) }
+  for letter in ["1", "2", "3"] {
+    assert backed_up(on, letter, UNREAD_FILE + "\n") is Err(_)
+  }
+  assert left(on)? == "ab123"
+  backed_up(on, "c")
+  assert left(on)? == "abc"
+  backed_up(on, "d")
+  assert left(on)? == "bcd"
+  assert recorded(on)? == "bcd"
+}
+
+test test_a_run_that_ends_while_pruning_costs_no_complete_snapshot [fs, process, time, io, env, error] { |ctx|
+  return unless root_only()
+  let on = machine(test.temp_dir(ctx, name: "backup-cut")?)?
+  for letter in ["a", "b", "c"] { backed_up(on, letter) }
+  assert backed_up(on, "1", UNREAD_FILE + "\n") is Err(_)
+
+  on.broken.write("forget --keep-last")
+  assert backed_up(on, "2") is Err(_)
+  assert left(on)? == "abc2"
+  assert recorded(on)? == "abc"
+
+  on.broken.write("")
+  backed_up(on, "d")
+  assert left(on)? == "bcd"
+}
+
+test test_a_backup_that_cannot_tell_complete_snapshots_deletes_none [fs, process, time, io, env, error] { |ctx|
+  return unless root_only()
+  let on = machine(test.temp_dir(ctx, name: "backup-unknown")?)?
+  for letter in ["a", "b", "c"] { backed_up(on, letter) }
+  let receipt = on.receipt.read_text()?
+  on.receipt.write("{")
+  match backed_up(on, "1") {
+    Ok(_) => fail "a backup pruned beside an unreadable receipt"
+    Err(problem) => assert "cannot read the last backup receipt" in problem.message, problem.message
+  }
+  on.receipt.remove()
+  match backed_up(on, "2") {
+    Ok(_) => fail "a backup pruned a pile without a receipt"
+    Err(problem) => assert "no receipt tells which of the 4 older snapshots are complete" in problem.message, problem.message
+  }
+  assert left(on)? == "abc12"
+
+  on.receipt.write(receipt)
+  backed_up(on, "d")
+  assert left(on)? == "bcd"
 }

@@ -6,7 +6,7 @@ export const BACKUP_CONFIG_FORMAT = "laputa-backup-config-1"
 export const BACKUP_RECEIPT_FORMAT = "laputa-backup-receipt-1"
 ## The generation-owned default configuration path.
 export const BACKUP_CONFIG_PATH = p"/etc/laputa/backup.json"
-## The volatile scratch directory for tool output.
+## The volatile directory for tool output, with one directory for each repository.
 export const BACKUP_RUN_DIR = p"/run/laputa-backup"
 ## The receipt file name stored beside a repository.
 export const BACKUP_RECEIPT_NAME = "laputa-backup-receipt.json"
@@ -414,6 +414,15 @@ export pure backup_unfinished_snapshots(receipt: BackupReceipt?, available: List
   [id for id in available if ! (id in finished)]
 }
 
+## The older snapshots that a finished backup drops before it counts, so that incomplete ones never push out complete ones.
+## When no receipt tells which of them are complete, a pile above KEEP_LAST is an error, because counting could delete the complete ones.
+export pure backup_unfinished_to_forget(receipt: BackupReceipt?, older: List[Str], keep_last: Int) -> Result[List[Str], Error] {
+  let unfinished = backup_unfinished_snapshots(receipt, older)
+  return Ok(unfinished) when unfinished.len() < older.len()
+  return Ok([]) when older.len() <= keep_last
+  Err(error.failure(f"no receipt tells which of the {older.len()} older snapshots are complete, so none was deleted; delete all but {keep_last} of them with `rustic forget`"))
+}
+
 pure backup_harmless_warning(entry: Str) -> Bool {
   return true when BACKUP_BECAME_DIRECTORY_RE.matches(entry)
   return false unless BACKUP_VANISHED_CAUSE_RE.matches(entry)
@@ -527,9 +536,11 @@ pure backup_tail(text: Str, limit: Int) -> Str {
   }
 }
 
-proc backup_scratch() -> Result[Path] {
-  BACKUP_RUN_DIR.mkdir()
-  Ok(BACKUP_RUN_DIR)
+# Each repository has its own directory, so its lock also keeps another run's rustic output out of this one.
+proc backup_scratch(config: BackupConfig) -> Result[Path] {
+  let scratch = fp"{BACKUP_RUN_DIR}/{bytes.from_text(config.repository).sha256().hex()[..16]}"
+  scratch.mkdir()
+  Ok(scratch)
 }
 
 proc backup_rustic(config: BackupConfig, args: List[Str], label: Str) -> Result[Str, Error] {
@@ -541,7 +552,7 @@ proc backup_rustic_output(
   args: List[Str],
   label: Str,
 ) -> Result[RusticOutput, Error] {
-  let scratch = backup_scratch()?
+  let scratch = backup_scratch(config)?
   let home = fp"{scratch}/home"
   home.mkdir()
   let out = fp"{scratch}/rustic-{label}.out"
@@ -583,11 +594,11 @@ proc backup_list_snapshots(config: BackupConfig, label: Str) -> Result[List[Str]
   }
 }
 
-proc backup_run_hook(hook: BackupHook?, label: Str) {
+proc backup_run_hook(config: BackupConfig, hook: BackupHook?, label: Str) {
   guard let value = hook else {
     return
   }
-  let scratch = backup_scratch()?
+  let scratch = backup_scratch(config)?
   let out = fp"{scratch}/hook-{label}.out"
   let errors = fp"{scratch}/hook-{label}.err"
   out.remove()
@@ -673,6 +684,17 @@ pure backup_require(ok: Bool, message: Str) -> Result[Unit, Error] {
   if ok { Ok() } else { Err(error.failure(message)) }
 }
 
+# The receipt of the last finished backup. One that cannot be read is an error: without it no snapshot is known to be complete.
+proc backup_last_receipt(config: BackupConfig) -> Result[BackupReceipt?, Error] {
+  let file = fp"{config.receipt}"
+  return Ok(null) unless file.exists()
+  let read = try { backup_receipt_from_json(json.read(file)?)? }
+  if let Err(problem) = read {
+    return Err(error.failure(f"cannot read the last backup receipt {file}, so no snapshot is known to be complete: {problem.message}"))
+  }
+  read
+}
+
 proc backup_write_receipt(config: BackupConfig, receipt: BackupReceipt) {
   let file = fp"{config.receipt}"
   file.parent().mkdir()
@@ -733,8 +755,7 @@ proc backup_scrub(config: BackupConfig) [fs, process, time, io, error] {
     let listed_after = after |> sort
     let listed_before = before |> sort
     backup_require(listed_after == listed_before, "the repository changed during the scrub")
-    let receipt = if fp"{config.receipt}".exists() { backup_receipt_from_json(json.read(fp"{config.receipt}")?)? } else { null }
-    let unfinished = backup_unfinished_snapshots(receipt, before)
+    let unfinished = backup_unfinished_snapshots(backup_last_receipt(config)?, before)
     backup_require(unfinished.is_empty(), f"all data is readable, but no finished backup recorded these snapshots, so they may lack files: {unfinished.join(" ")}")?
   }
   match outcome {
@@ -773,7 +794,7 @@ proc backup_run(config: BackupConfig) [fs, process, time, io, error] {
   var release_needed = false
   let outcome = try {
     release_needed = config.release != null
-    backup_run_hook(config.quiesce, "quiesce")
+    backup_run_hook(config, config.quiesce, "quiesce")
     let snapshot = backup_new_snapshot(config, before)?
     let snapshot_id = snapshot.id
     backup_log(f"event=backup-snapshot job={job} snapshot={snapshot_id} problems={snapshot.problems.len()}")
@@ -783,6 +804,11 @@ proc backup_run(config: BackupConfig) [fs, process, time, io, error] {
     let _ = backup_rustic(config, ["check"], "check")?
     let checked_wall_ms = time.now()
     backup_log(f"event=backup-check job={job} outcome=ok")
+    let unfinished = backup_unfinished_to_forget(backup_last_receipt(config)?, before, config.keep_last)?
+    if ! unfinished.is_empty() {
+      let _ = backup_rustic(config, ["forget", @unfinished], "forget-unfinished")?
+      backup_log(f"event=backup-forget-unfinished job={job} snapshots={unfinished.len()}")
+    }
     let _ = backup_rustic(config, ["forget", "--keep-last", f"{config.keep_last}", "--prune"], "forget")?
     let listed = backup_list_snapshots(config, "snapshots-after-prune")?
     backup_require(snapshot_id in listed, f"retention pruned the new snapshot {snapshot_id}")
@@ -794,7 +820,7 @@ proc backup_run(config: BackupConfig) [fs, process, time, io, error] {
     backup_log(f"event=backup-finish job={job} outcome=ok snapshot={snapshot_id} kept={listed.len()}")?
   }
   let release = if release_needed {
-    backup_run_hook(config.release, "release")
+    backup_run_hook(config, config.release, "release")
   } else {
     Ok()
   }

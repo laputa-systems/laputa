@@ -45,7 +45,8 @@ The runner:
 3. runs `rustic backup --exclude-if-present .no-backup /etc /home /var` and stops
    here with a failure if rustic [could not read everything](#files-that-cannot-be-read).
 4. runs `rustic check` over the repository and records the checked wall time.
-5. runs `rustic forget --keep-last 3 --prune`.
+5. drops the [incomplete snapshots](#retention) and runs
+   `rustic forget --keep-last 3 --prune`.
 6. writes a receipt and runs the release hook.
 
 A failed quiesce, backup, check, prune, receipt write, or release exits
@@ -79,13 +80,27 @@ ceremony, and an operator who needs recovery guarantees must run it.
 
 ## Retention
 
-The policy is **keep the newest 3 snapshots** (`retention.keep_last`). The job
+The policy is **keep the newest 3 complete snapshots** (`retention.keep_last`). The job
 runs once a day, so the count is about three runs, not three guaranteed
 calendar days: a missed or failed day is not backfilled. `keep-daily` was not
-chosen because it would claim days for which no snapshot exists. Retention is
-enforced with `rustic forget --keep-last 3 --prune`, and the runner verifies
-that the new snapshot survived and that the repository retains no more than the
-policy count before it writes a receipt.
+chosen because it would claim days for which no snapshot exists.
+
+A snapshot counts as complete when the receipt of the last finished backup lists
+it. A run that read everything first forgets the older snapshots which that
+receipt does not list, by their ids. They come from runs that
+[could not read everything](#files-that-cannot-be-read) or were killed, and
+counting them would push out complete ones. A snapshot that somebody saved by
+hand is dropped the same way. Then the run counts, with `rustic forget --keep-last 3
+--prune`, and verifies that the new snapshot survived and that the repository
+retains no more than the policy count before it writes a receipt. A run killed
+at any point in between costs no complete snapshot that the policy keeps.
+
+Without a receipt, or with one that lists none of the snapshots in the
+repository, the run only counts. If more than 3 older snapshots are there, or the
+receipt cannot be read, it fails after saving its snapshot and deletes nothing.
+Then look at the snapshots, delete the ones you don't need with
+`rustic forget ID...` until at most 3 are left, move an unreadable receipt away,
+and run the backup again.
 
 ## Files that cannot be read
 
@@ -109,15 +124,14 @@ because no finished run recorded the newer snapshots.
 **Snapshots pile up until somebody acts.** Every attempt, retries included, adds
 one, and none is deleted while a file stays unreadable. To end that:
 
-1. If you need the file, first restore it from an older snapshot:
-   `rustic restore SNAPSHOT:/its/directory /somewhere/else`.
-2. Then make the file readable, replace it, or delete it. To leave out its whole
+1. Make the file readable, replace it, or delete it. To leave out its whole
    directory for good, put a `.no-backup` file there.
-3. Run the backup again: `xsh /usr/lib/laputa/timers.xsh run-now backup`.
+2. Run the backup again: `xsh /usr/lib/laputa/timers.xsh run-now backup`.
 
-The first run that reads everything prunes back to the newest 3 snapshots, of
-which some may be incomplete ones from the days before. An older complete
-snapshot is deleted then, so step 1 comes first.
+The first run that reads everything drops the incomplete snapshots and keeps the
+newest 3 complete ones, itself included. The older two can still restore the
+file: `rustic restore SNAPSHOT:/its/directory /somewhere/else`. Every further
+run replaces one of them, so a file you deleted is gone after two more runs.
 
 ## Quiescence
 
@@ -271,9 +285,10 @@ cancelled failing backup stops advancing its failure counter.
   Before that, a failed listing, a missing password file, a kill during the read,
   a changed snapshot set and a failed final receipt write each withdraw an
   earlier success, an unwritable first receipt stops the scrub before it uses the
-  repository, a backup over its retention policy still runs its release hook, a
-  backup of a file that the real rustic cannot read names it and deletes no
-  snapshot, and the next backup that reads it prunes, and
+  repository, a backup over its retention policy still runs its release hook,
+  three backups of a file that the real rustic cannot read name it and delete no
+  snapshot, the next backup after the file is deleted drops those three and keeps
+  the complete ones, a backup killed while it prunes costs no complete one, and
   a scrub that comes due during a backup waits, then succeeds once that backup is
   cancelled and its rustic is gone.
 - `tests/system/backup.xsh` checks the shipped job and configuration, retention
