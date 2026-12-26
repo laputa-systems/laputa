@@ -51,16 +51,6 @@ and its remaining limits.
 - **Fix with:** security
 - **Effort:** S
 
-### LAP-212 · P3 · A login shell that doesn't exist leaves the Workstation without a terminal
-
-- **Area:** Workstation · terminal
-- **Where:** `profiles/qemu-workstation/usr/lib/laputa/terminal.xsh`
-- **Problem:** `terminal.xsh` starts Ghostty with the account's shell from `/etc/passwd`. `/etc` is shared between generations, so going back to one without that shell, or a typing error in that line, leaves a desktop whose terminals can't start a shell. A `command` that doesn't exist in `~/.config/ghostty/config` does the same. Found by reading.
-- **Recommendation:** Use `/bin/xshi` when the account's shell is not an executable file, and say so in the terminal. Give the launcher one entry that starts a terminal without the user's own Ghostty configuration.
-- **Acceptance:** In the Workstation session proof, a shell that doesn't exist still gives a terminal with `/bin/xshi`, and the plain terminal opens with a broken `command`.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-112 · P2 · Package snapshots and trust releases depend on Ed25519 authorization
 
 - **Area:** Security

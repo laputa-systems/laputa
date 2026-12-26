@@ -432,6 +432,10 @@ Super+Return, the launcher's Terminal and the session's first window all run
 - **No POSIX shell takes part.** Ghostty would start the shell it finds by itself through
   `/bin/sh`, and that `sh` would stay resident. A `command` in the user's own
   `~/.config/ghostty/config` still wins, and one without `direct:` starts through `sh` again.
+- **Without that shell there is still a terminal.** `/etc/passwd` can name a shell that the
+  running generation doesn't have. The terminal then runs `/bin/xshi` and says so.
+- **Plain terminal,** in the launcher, takes neither the user's shell nor their settings for
+  Ghostty and `xshi`. Use it to repair a mistake in one of them.
 - **`epsh` stays installed as `/usr/bin/sh`** for the [Developer closure](#workstation-desktop)
   and for programs that call `sh` themselves: `make`, `tmux`, `m4`, `cmake`, Git's hooks, shell
   aliases and merge and submodule scripts, `gh`'s shell aliases, Cargo build scripts, and
