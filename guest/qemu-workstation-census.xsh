@@ -177,6 +177,8 @@ proc scenarios() -> Result[List[Snapshot], Error] {
   mark("idle")
   time.sleep(WATCH)
   let idle = snapshot("idle")?
+  let lease = json.get(json.read(p"/run/dhcpc/eth0.status")?, ["state"], "").require(Str)?
+  guard lease == "bound" else { fail f"idle wired DHCP lease is {lease}" }
 
   mark("lock")
   set_password("laputa")
