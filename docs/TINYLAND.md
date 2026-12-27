@@ -351,8 +351,8 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   system whose installer set a password before one of them existed needs its line added by
   hand.
 - **Ctrl+Alt+Fn does nothing here.** The profile's seatd binds no virtual terminal.
-- **Text copied from a window survives that window,** up to 16 MiB. There is no primary
-  selection, because Ghostty doesn't use it on Wayland.
+- **What is copied from a window survives that window:** its text, or a picture copied without
+  text, up to 16 MiB. There is no primary selection, because Ghostty doesn't use it on Wayland.
 
 The proof boots the image, types on the guest's own keyboard and compares what the display
 shows with what the guest reports:
