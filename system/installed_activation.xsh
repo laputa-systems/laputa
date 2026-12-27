@@ -22,6 +22,8 @@ const esp_name = "LAPUTA_ESP"
 const slot_directory = "slots"
 const incoming_name = "incoming"
 const copy_chunk_bytes = 16MiB
+# What an update leaves free on the state partition for the record and for running programs.
+const spare_bytes = 64MiB
 const next_loader_path = "\\EFI\\BOOT\\NEXT.EFI"
 const slot_stop_name = "slot-partial"
 # Names the boot in which the firmware was found to have lost the boot entry of an earlier activation.
@@ -423,13 +425,13 @@ export proc receipt_state_format(receipt: Bytes, generation: Str) [error] -> Res
   activation.activation_require_state_format(generation, json.decode(receipt as Str)?.require(DeclaredState)?.state_format)
 }
 
-## Publish the kernel and root filesystem image of a generation that expects STATE_FORMAT into STATE_DIR unless they are already there, and return their admission.
-export proc publish_generation(state_dir: Path, receipt: activation.GenerationReceipt, kernel: Path, root_image: Path, state_format: Str) [fs, error] -> Result[activation.ImageAdmission, Error] {
+## Publish the kernel and root filesystem image of a generation that expects STATE_FORMAT into STATE_DIR unless they are already there, and return their admission. With TAKE_ROOT the image, a synced file on the filesystem of STATE_DIR, is moved there instead of copied.
+export proc publish_generation(state_dir: Path, receipt: activation.GenerationReceipt, kernel: Path, root_image: Path, state_format: Str, take_root: Bool = false) [fs, error] -> Result[activation.ImageAdmission, Error] {
   if fp"{state_dir}/images/{receipt.id}".exists()? {
     return activation.activation_image_admission(state_dir, receipt)
   }
 
-  activation.activation_publish_image(state_dir, receipt, kernel, root_image, state_format)
+  activation.activation_publish_image(state_dir, receipt, kernel, root_image, state_format, take_disk: take_root)
 }
 
 # The digests a bundle was published with. Without them damage to the bundle could not be told from another generation.
@@ -462,19 +464,34 @@ proc bundle_receipt(bundle: Path, digests: Map[Str]) -> Result[Bytes, Error] {
   receipt
 }
 
-proc admit_bundle(system: InstalledSystem, record: activation.ActivationRecord, candidate: activation.GenerationReceipt, state_format: Str, bundle: Path, digests: Map[Str]) {
-  let state_dir = system.state_dir
+pure whole_mib(count: Int) -> Int { (count + 1MiB - 1) / 1MiB }
+
+# Images that no generation needs are removed first, because the next update removes them anyway.
+proc require_room(state_dir: Path, candidate: activation.GenerationReceipt, bundle: Path, digests: Map[Str]) {
   let _ = activation.activation_collect_images(state_dir)?
   clear_leftovers(state_dir)
+  return when fp"{state_dir}/images/{candidate.id}".exists()?
+  let _ = bundle_file(bundle, digests, disk_name)?
+  let needed = image.root_partition_data(fp"{bundle}/{disk_name}")? + fp"{bundle}/{kernel_name}".metadata()?.size + spare_bytes
+  let free = installed_disk.free_bytes(state_dir)?
+  guard free >= needed else {
+    return Err(refuse(f"the state partition has {free / 1MiB} MiB free and this update needs {whole_mib(needed)} MiB, so {whole_mib(needed - free)} MiB in /home or /var have to be freed first; nothing was changed"))
+  }
+}
+
+proc unpack_bundle(state_dir: Path, candidate: activation.GenerationReceipt, state_format: Str, bundle: Path) -> Result[activation.ImageAdmission, Error] {
   let incoming = fp"{state_dir}/{incoming_name}"
   incoming.mkdir()
   let root_image = fp"{incoming}/root.ext4"
-  if ! fp"{state_dir}/images/{candidate.id}".exists()? {
-    let _ = bundle_file(bundle, digests, disk_name)?
-    image.extract_root_partition(fp"{bundle}/{disk_name}", root_image)
-  }
-  let admission = publish_generation(state_dir, candidate, fp"{bundle}/{kernel_name}", root_image, state_format)?
-  incoming.remove()
+  image.extract_root_partition(fp"{bundle}/{disk_name}", root_image) unless fp"{state_dir}/images/{candidate.id}".exists()?
+  publish_generation(state_dir, candidate, fp"{bundle}/{kernel_name}", root_image, state_format, take_root: true)
+}
+
+proc admit_bundle(system: InstalledSystem, record: activation.ActivationRecord, candidate: activation.GenerationReceipt, state_format: Str, bundle: Path) {
+  let state_dir = system.state_dir
+  let unpacked = unpack_bundle(state_dir, candidate, state_format, bundle)
+  clear_leftovers(state_dir)
+  let admission = unpacked?
 
   let kept = [
     item
@@ -508,12 +525,19 @@ export proc activate_bundle(system: InstalledSystem, bundle: Path, stop_at: Acti
 
   require_other_saved(system, candidate.id, save)
   require_running_saved(system, save)
+  require_room(system.state_dir, candidate, bundle, digests) when record.pending == null
   claim_boot_entry(system)
-  admit_bundle(system, record, candidate, state_format, bundle, digests) when record.pending == null
+  admit_bundle(system, record, candidate, state_format, bundle) when record.pending == null
   prepare_next(system, candidate, stop_at)
   activation.activation_stage(system.state_dir, candidate) when record.pending == null
   start_next(system)
   candidate.id
+}
+
+## Whether the stored image of the running generation is damaged, so that nothing can return to it once a new one is confirmed.
+export proc running_image_damaged(system: InstalledSystem) [fs, error] -> Result[Bool, Error] {
+  let current = activation.activation_status(system.state_dir)?.current
+  current.id == system.generation and activation.activation_verify_image(system.state_dir, current) is Err(_)
 }
 
 ## Make the running candidate current and its loader the live one, and keep the generation it replaces as the fallback. Running it again after an interruption finishes the work.

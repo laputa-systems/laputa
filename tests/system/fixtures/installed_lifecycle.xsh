@@ -304,6 +304,28 @@ proc saved_files_without_room() {
   assert disk_contents()? == before
 }
 
+# An update that has no room says how much is missing before it writes anything.
+proc update_without_room() {
+  p"free".write(f"{64MiB}")
+  require_refused(activate("b"), "has 64 MiB free and this update needs 65 MiB, so 1 MiB in /home or /var")
+  require_untouched()
+  p"free".remove()
+  let _ = activate("b")?
+}
+
+# One that runs out of room after all removes what it unpacked.
+proc update_running_out_of_room() {
+  let limit = process.rlimit("fsize")?
+  process.set_rlimit("fsize", soft: 16KiB)
+  process.set_signal_action("XFSZ", "ignore")
+  let failed = activate("b")
+  process.set_rlimit("fsize", soft: limit.soft)
+  if let Ok(_) = failed { fail "the image did not fit and the update went on" }
+  assert ! fp"{state}/incoming".exists()?, "the unpacked image stayed"
+  require_untouched()
+  let _ = activate("b")?
+}
+
 proc private_lock() {
   assert state.metadata()?.mode % 512 == 0o700
   assert fp"{state}/{activation.ACTIVATION_LOCK_NAME}".metadata()?.mode % 512 == 0o600
@@ -409,6 +431,22 @@ proc fallback_without_images() {
   require_boots("a")
   require_given_up(f"generation {receipt("b")?.id} was not confirmed")
   assert record()?.failure == activation.ActivationFailure(receipt("b")?, 1)
+}
+
+# A damaged copy of the running generation costs the way back to it, not the update.
+proc damaged_running_copy() {
+  let old = running(receipt("a")?.id, "a")?
+  assert installed_activation.running_image_damaged(old)? == false
+  fp"{state}/images/{receipt("a")?.id}/disk".write("damaged")
+  assert installed_activation.running_image_damaged(old)?
+  let _ = activate("b")?
+  require_boots("b")
+  assert settle("b")?.reboot == false
+  let new = running(receipt("b")?.id, "b")?
+  let _ = installed_activation.confirm_running(new)?
+  assert record()?.fallback == receipt("b")?
+  require_refused(installed_activation.roll_back(new), "no earlier generation is retained")
+  assert installed_activation.activate_bundle(new, p"bundle-c")? == receipt("c")?.id
 }
 
 proc variables_ignored() {
@@ -526,6 +564,8 @@ proc main(...argv: List[Str]) [fs, process, time, error] {
     "saved-files-copied" => saved_files_are_copied()
     "saved-files-other-slot" => saved_files_in_the_other_slot()
     "saved-files-no-room" => saved_files_without_room()
+    "no-room" => update_without_room()
+    "runs-out-of-room" => update_running_out_of_room()
     "private-lock" => private_lock()
     "damaged-bundle" => damaged_bundle()
     "other-state-format" => other_state_format()
@@ -534,6 +574,7 @@ proc main(...argv: List[Str]) [fs, process, time, error] {
     "live-slot" => live_slot_is_not_overwritten()
     "candidate-dies-early" => candidate_dies_early()
     "fallback-without-images" => fallback_without_images()
+    "damaged-running-copy" => damaged_running_copy()
     "variables-ignored" => variables_ignored()
     "variables-lost" => variables_lost()
     "variables-absent" => variables_absent()

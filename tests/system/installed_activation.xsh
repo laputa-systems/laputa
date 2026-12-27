@@ -56,6 +56,12 @@ test test_files_saved_in_the_other_slot_are_not_overwritten [fs, process, env, e
 
 test test_a_failed_copy_changes_nothing [fs, process, env, error] { |ctx| require_scenario(ctx, "saved-files-no-room") }
 
+test test_an_update_without_room_says_how_much_is_missing [fs, process, env, error] { |ctx| require_scenario(ctx, "no-room") }
+
+test test_an_update_that_runs_out_of_room_leaves_nothing_behind [fs, process, env, error] { |ctx| require_scenario(ctx, "runs-out-of-room") }
+
+test test_a_damaged_copy_of_the_running_system_does_not_stop_updates [fs, process, env, error] { |ctx| require_scenario(ctx, "damaged-running-copy") }
+
 test test_only_root_can_open_the_activation_lock [fs, process, env, error] { |ctx| require_scenario(ctx, "private-lock") }
 
 test test_a_damaged_bundle_changes_nothing [fs, process, env, error] { |ctx| require_scenario(ctx, "damaged-bundle") }
