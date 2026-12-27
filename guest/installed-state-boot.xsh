@@ -30,10 +30,11 @@ proc rescue_shell(reason: Str) {
   announce(f"LAPUTA_STATE_RESCUE {reason}")
   announce(f"{state_standing()} No service was started. Your data was not changed further.")
   announce("Repair it with xfs_repair, or restore a backup, then leave this shell to reboot.")
+  # What a shell writes to its home, such as its history, must not stay in the root slot. The next boot would take it for a file that a person saved there.
   let shells = collect {
     for console in rescue_consoles {
       if console.exists() ?? false {
-        let shell = spawn process.command_argv(p"/bin/xshi", ["xshi"], p"/", {HOME: "/root", TERM: "linux"}, stdin: console, stdout: console, stderr: console, new_session: true)
+        let shell = spawn process.command_argv(p"/bin/xshi", ["xshi"], p"/", {HOME: "/run", TERM: "linux"}, stdin: console, stdout: console, stderr: console, new_session: true)
         if let Ok(handle) = shell { yield handle }
       }
     }
