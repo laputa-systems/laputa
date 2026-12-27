@@ -286,6 +286,11 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   files, other schemes, and an address with a space, a control character or an invisible
   mark that turns the direction of text. Nothing on the screen says so. The browser stays when the terminal closes. Mail links do
   nothing: there is no mail program, and no `xdg-email`.
+- **In the browser's list of downloads, a click on a name opens the file and the folder button opens a terminal there.**
+  PDFs, pictures (`png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `bmp`) and texts (`txt`, `log`, `md`)
+  open in a tab. For anything else the bar says where the file is. HTML and SVG are among
+  that, because they can hold scripts, and no file is ever run. The browser alone has the `xdg-open` for this, in
+  `/usr/lib/laputa/browser-bin`. Terminals keep the one above.
 - **The installer asks for the password,** and the installed session
   [starts locked](INSTALLER.md#install-flow): autologin stays, so the user types it once.
   The live image and an unattended install have none. There, locking fails and says to set
