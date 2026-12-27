@@ -214,8 +214,10 @@ xsh tests/integration/workstation_tools.xsh -- \
   `gh repo view` and `gh pr list` use GitHub's GraphQL API, which needs a token.
 - **`ssh`** is the owned client from [ssh-build](https://github.com/laputa-systems/ssh-build),
   not OpenSSH. git uses it without configuration. It refuses a host whose key is not in
-  `~/.ssh/known_hosts`, and `ssh --help` lists the options it knows. The profile has no SSH
-  server; the drill brings one. The Developer profile has [the same proof](SELF-HOSTING.md#git-over-ssh).
+  `~/.ssh/known_hosts`, prints the line to add, and `ssh --help` lists the options it knows. It
+  logs in with `~/.ssh/id_ed25519`, which no program in the image can make ([LAP-227](../TODO.md)):
+  copy one there, or run `sh sync tools ssh` in usr for OpenSSH's `ssh-keygen`. The profile has no
+  SSH server; the drill brings one. The Developer profile has [the same proof](SELF-HOSTING.md#git-over-ssh).
 
 These packages, with `libevent` and `utf8proc` for tmux, make the image 175,112,192 bytes
 larger (3,803,185,152 instead of 3,628,072,960). `fastermod` alone installs 107 MB.

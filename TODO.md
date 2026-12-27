@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 227
+Next: 228
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -375,6 +375,16 @@ and its remaining limits.
 - **Problem:** `doas poweroff` and `doas reboot` are the only ways down, and both are typed in a terminal. The launcher has no entry. No program reads the power button, so a press does nothing and holding it cuts the power.
 - **Recommendation:** Decide first, then build. An entry that opens a terminal and asks for the password needs no new rule, but takes several steps. One without a password needs a free `doas` rule, as `drives` and `wifi` have, and something against a mistaken Enter, because no window is asked about unsaved work. The button needs a program that reads its input device as root, and a choice between power-off, lock and nothing.
 - **Acceptance:** What was decided works in the Workstation, a mistaken key doesn't end the session, and the filesystems are clean afterwards.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-227 · P3 · Nothing in the Workstation makes an SSH key
+
+- **Area:** Workstation · Developer tools
+- **Where:** `packages/oxish/PKGBUILD.xsh`, `packages/oxish-client/PKGBUILD.xsh`; `tests/integration/ssh_drill.xsh` and `g2_lifecycle.xsh`, which take `oxish-keygen` out of the `oxish` package
+- **Problem:** `ssh` logs in only with a key, and no program of the Workstation or Developer profile makes one. The key generator, `oxish-keygen`, is in the server package, which neither profile has. An installed usr brings OpenSSH's `ssh-keygen` with `sh sync tools ssh`. Without it, the key has to come from another machine.
+- **Recommendation:** Two packages can't own one path, so either the client package takes `oxish-keygen` and the server package depends on it, which adds the clients to every server, or `oxish-keygen` gets a package of its own that both depend on. The second leaves the servers' files as they are. Don't install it as `ssh-keygen`: it knows neither `-t` nor `-N`, and usr's programs call `ssh-keygen` with both.
+- **Acceptance:** The drill of git over SSH makes the user's key with the installed program, and the server's first boot still makes its host key.
 - **Fix with:** none
 - **Effort:** M
 
