@@ -232,7 +232,7 @@ and its remaining limits.
 - **Area:** Installer
 - **Where:** `installer-qemu-test.xsh`, `system/qemu.xsh`; reference scenarios in omacom/omarchy-iso `test/integration.d/` (corrupt-image, boot, factory-reset, snapshot, try, slow-medium) and `test/upgrade-test` at 06a3ed48
 - **Problem:** The installer proof checks one successful install and an SSH smoke. Nothing tests a corrupted medium, a second boot, generation upgrade and rollback, or recovery through the rescue guest, so those paths can break unnoticed. Omarchy's ISO tests cover each of them with scenarios Laputa can reuse without its mechanisms (systemd, btrfs, xorriso, OCR).
-- **Recommendation:** On the overlay harness, add four scenarios: a flipped byte in the root image must fail medium verification and leave the target disk unchanged (find the offset from `system/image.xsh`, compare with `qemu-img compare`); a second boot reaches ready; activating a new pm generation and rolling back restores the previous receipt; and the rescue guest recovers an unbootable root. Assert on xinit state and serial markers.
+- **Recommendation:** On the overlay harness, add five scenarios: a flipped byte in the root image must fail medium verification and leave no valid partition table on the target, because the hash runs beside the write (find the offset from `system/image.xsh`); a target that refuses one sector, through QEMU's `blkdebug`, must stop the install in the root slot, the ESP and state; a second boot reaches ready; activating a new pm generation and rolling back restores the previous receipt; and the rescue guest recovers an unbootable root. Assert on xinit state and serial markers.
 - **Fix with:** none
 - **Effort:** M
 
