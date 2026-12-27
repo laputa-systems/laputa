@@ -60,13 +60,13 @@ proc main(...argv: List[Str]) [fs, process, time, error, io] {
   match command {
     "activate" => {
       let id = installed_activation.activate_bundle(found, path.absolute(fp"{words[1]}")?, stop_at, save)?
-      print f"generation {id} boots next, once; run laputa-generation confirm there to keep it"
+      print installed_activation.next_boot_text(found, id)?
       if installed_activation.running_image_damaged(found)? {
         eprint "The stored copy of the running generation is damaged. If the new one does not work, the machine still returns to this one by itself, but after laputa-generation confirm there is no way back to it."
       }
     }
     "confirm" => print f"generation {installed_activation.confirm_running(found, stop_at)?} is current"
-    "rollback" => print f"generation {installed_activation.roll_back(found, stop_at, save)?} boots next"
+    "rollback" => print installed_activation.next_boot_text(found, installed_activation.roll_back(found, stop_at, save)?)?
     else => print_status(found)
   }
 }
