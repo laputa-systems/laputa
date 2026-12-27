@@ -43,7 +43,7 @@ The runtime-only dependencies are `xsh` (the launcher) and `alsa-lib`
 
 `profiles/qemu-tinyland-browser.xsh` derives from
 `profiles/qemu-tinyland-ghostty.xsh` and adds `chromium`, `laputa-audio`,
-`font-ttf-dejavu-sans` and `font-ttf-hack` to the canonical roots. The overlay
+`font-ttf-dejavu-sans`, `font-ttf-hack` and `cursor-theme-hackneyed` to the canonical roots. The overlay
 shares the Tinyland session, service and boot-hook files by relative symlink;
 `system/container_build.xsh` materializes them into the generation overlay. The
 profile forbids X11, GTK, GLib, D-Bus, PipeWire, PulseAudio, systemd, libinput, wlroots
@@ -52,6 +52,13 @@ and shared LLVM libraries.
 The session keeps Ghostty as the compositor's long-lived client. The browser runs as
 the ordinary `laputa` user as a second toplevel; closing it returns focus to Ghostty and
 leaves Tinyland and Ghostty alive.
+
+Tinyland draws the pointer over the desktop and over programs that set none, Ghostty among them.
+Chromium draws its own from the Xcursor theme `default`. Without one it uses the few shapes that
+libwayland-cursor has built in, keeps the last picture for every other shape, and can stay hidden
+after a page hid the pointer. `cursor-theme-hackneyed` is that theme: the MIT licensed Hackneyed
+at 24 pixels, reduced to the CSS cursor names and their X11 names, because a program loads
+every file of a theme. Tinyland has no display scale, so there is no larger size.
 
 `/usr/lib/laputa/browser.xsh` starts the browser and picks its GPU. Chromium opens the
 first render node, and in these guests that is the 2D virtio GPU Tinyland scans out on,

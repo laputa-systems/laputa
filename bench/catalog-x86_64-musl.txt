@@ -11,6 +11,7 @@ cargo
 chromium
 cmake
 crabtables
+cursor-theme-hackneyed
 doas-rs
 e
 e2fsprogs

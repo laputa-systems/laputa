@@ -338,16 +338,6 @@ and its remaining limits.
 - **Fix with:** os-boundaries
 - **Effort:** S
 
-### LAP-219 · P2 · The browser shows a wrong mouse pointer, or none
-
-- **Area:** Workstation · Desktop
-- **Where:** `profiles/qemu-tinyland-browser.xsh`; no package installs `/usr/share/icons`
-- **Problem:** Chromium draws its own pointer from an Xcursor theme, and Laputa has none. It then has only the few shapes that libwayland-cursor has built in. For `ew-resize`, `not-allowed`, `grab`, `zoom-in`, `copy` and others it keeps the last picture, and after a page hid the pointer it stays hidden over them. Seen with the Workstation's Chromium in Tinyland, over fields with 16 CSS cursors. Tinyland draws the pointer over the desktop and over Ghostty itself, so only the browser has the fault.
-- **Recommendation:** Package a small theme that needs no build tools, install only the CSS shapes at 24 pixels, and make it the theme `default`, which a program without settings loads. The look is Josh's choice, and none of GNOME's.
-- **Acceptance:** Each of the 16 fields shows its own shape in the Workstation's Chromium, and `cursor: none` hides the pointer only over its own field.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-218 · P3 · The screen stays black after an S3 suspend with virtio-gpu
 
 - **Area:** Workstation · W10 suspend

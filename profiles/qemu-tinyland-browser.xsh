@@ -1,5 +1,5 @@
 ##! Laputa kiosk profile: the canonical Tinyland desktop closure plus the
-##! released Chromium browser, the desktop sound and the packaged fonts.
+##! released Chromium browser, the desktop sound, the packaged fonts and the pointer pictures.
 use profiles.qemu-tinyland-ghostty as tinyland
 use system.types
 
@@ -13,6 +13,7 @@ export let profile: types.SystemProfile = {
     "laputa-audio",
     "font-ttf-dejavu-sans",
     "font-ttf-hack",
+    "cursor-theme-hackneyed",
   ],
   qemu_memory: "4096M",
   forbidden_sonames: [
