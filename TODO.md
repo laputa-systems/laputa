@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 228
+Next: 229
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -347,6 +347,16 @@ and its remaining limits.
 - **Acceptance:** In the Workstation, Ctrl+C ends `sleep 60`, Ctrl+B and `c` open a window in tmux, `git commit` opens `e`, Ctrl+S and Ctrl+Q save and leave it, and the commit has the text.
 - **Fix with:** none
 - **Effort:** S
+
+### LAP-228 · P2 · Nothing keeps the Workstation's clock right
+
+- **Area:** Workstation · Time
+- **Where:** `profiles/qemu-workstation.xsh`; `packages/ntpd-rs`; `docs/BOOT.md`; tests/integration/workstation_session.xsh
+- **Problem:** The Workstation takes the time from the hardware clock at boot, and no program corrects it. A clock that runs slow, an empty battery or another system that keeps local time there gives a wrong time in the bar, in files and in commits, and once it is far off, web pages refuse to open because their certificates look expired or not yet valid. `doas date -u -s` sets the running system only: the hardware clock keeps its value, and no command in the image writes it. Seen in QEMU with a hardware clock one week behind.
+- **Recommendation:** Decide first whether the Workstation may ask time servers. If so, add `ntpd-rs`, which `qemu-maintained` runs with three authenticated servers: `time.cloudflare.com`, `nts.netnod.se` and `nts.time.nl`. After that the kernel also keeps the hardware clock right. Try it with a network that comes and goes and after a suspend, and with a clock far off at the first start: `ntp.toml` allows any step forward and one day back. Without the servers, the smaller way is a command that writes the hardware clock.
+- **Acceptance:** A Workstation whose hardware clock is a week behind shows the right time soon after its network is up, also after a restart, and starts as fast as before without a network.
+- **Fix with:** none
+- **Effort:** M
 
 ### LAP-222 · P2 · Buttons for a file on the browser's own pages end the browser
 

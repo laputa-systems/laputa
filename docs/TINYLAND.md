@@ -309,6 +309,9 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   A running program keeps the zone it started with, except the status bar, which follows
   within a minute. It writes `UTC` beside the time while there is no link.
   [Timers](TIMERS.md) stay on UTC.
+- **The time comes from the machine's hardware clock,** and no program corrects it
+  ([LAP-228](../TODO.md)). If it is wrong, `doas date -u -s "2026-12-27 18:30:00"`, in UTC, sets it until the next
+  start.
 - **The lock takes the password that `login` takes:**
   Tinyland runs `check-password.xsh` through `doas`, which reads `/etc/shadow` as root
   and answers with its exit status. Tinyland itself stays unprivileged.
