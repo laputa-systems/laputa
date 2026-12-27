@@ -279,6 +279,13 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   in place of the title for five seconds, such as `notify 'The build is done'`. It works for
   any program of the session, and there is no history. While the session is locked or no
   bar is shown, it fails and says why. Screenshots and [USB drives](#usb-drives) use it.
+- **Ctrl and a click on a web address in the terminal open it in the browser,** as a new tab
+  when one runs. Ghostty and other programs call `xdg-open ADDRESS` for that, which here is a
+  short script and not the `xdg-utils` package. A program can print any address behind any
+  text, so it takes only `http://` and `https://`, up to 8192 bytes. It refuses
+  files, other schemes, and an address with a space, a control character or an invisible
+  mark that turns the direction of text. Nothing on the screen says so. The browser stays when the terminal closes. Mail links do
+  nothing: there is no mail program, and no `xdg-email`.
 - **The installer asks for the password,** and the installed session
   [starts locked](INSTALLER.md#install-flow): autologin stays, so the user types it once.
   The live image and an unattended install have none. There, locking fails and says to set

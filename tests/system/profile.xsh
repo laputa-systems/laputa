@@ -126,8 +126,10 @@ test test_workstation_overlay_carries_the_desktop_files_and_the_developer_links 
   assert proofs == [], "a proof ships in the Workstation image"
 
   let links = fs.children(p"profiles/qemu-developer/usr/bin")? |> collect
-  assert (fs.children(fp"{overlay}/usr/bin")? |> collect).len() == links.len() + 3
-  assert fp"{overlay}/usr/bin/drives".executable()? and fp"{overlay}/usr/bin/notify".executable()? and fp"{overlay}/usr/bin/wifi".executable()?, "the only programs that aren't the developer profile's"
+  assert (fs.children(fp"{overlay}/usr/bin")? |> collect).len() == links.len() + 4
+  for own in ["drives", "notify", "wifi", "xdg-open"] {
+    assert fp"{overlay}/usr/bin/{own}".executable()?, f"{own} is one of the only programs that aren't the developer profile's"
+  }
   for link in links {
     assert fp"{overlay}/usr/bin/{link.name}".readlink()? == link.path.readlink()?, f"{link.name}"
   }
@@ -164,6 +166,45 @@ test test_the_workstation_terminal_starts_without_the_users_shell_or_settings [f
     let command = if started.plain { "direct:/bin/xshi --no-config" } else if started.shell in ["/bin/xshi", "/usr/bin/xsh"] { f"direct:{started.shell}" } else { instead }
     assert started.argv == ["ghostty-custom", "--config-default-files=false", f"--command={command}", @if started.plain { [] } else { settings }, "--title=x"], f"{started.shell}: {started.argv.join(" ")}"
   }
+}
+
+type Refused = {argv: List[Str], code: Int, said: Str}
+
+type Browser = {argv: List[Str], pid: Int, session: Int, group: Int, directory: Str, files: List[Str]}
+
+type Ran = {said: Str, code: Int}
+
+type Links = {refused: List[Refused], opened: List[Browser], survived: Bool, garbled: Ran, missing: Ran}
+
+test test_the_workstation_opens_only_web_addresses_and_leaves_the_browser_on_its_own [fs, process, error] { |ctx|
+  let work = test.temp_dir(ctx, name: "links")?
+  let probe = run.capture --text unshare -Urm mount -t tmpfs tmpfs $work
+  test.skip("unprivileged user and mount namespaces are unavailable") when ! probe.status.ok
+  let output = fp"{work}/links.json"
+  let status = linux.run_in_namespaces(
+    process.command_argv(ctx.xsh_bin, ["xsh", p"tests/system/fixtures/workstation_links_root.xsh".resolve()?, "--", fp"{work}/root"], fs.cwd()?, {XSH_MODULE_PATH: fs.cwd()?.display()}, stdout: output),
+    unshare: ["user", "mnt"],
+    map_root_user: true,
+  )?
+  assert status.ok, output.read_text() ?? ""
+  let links = json.read(output)?.require(Links)?
+  assert links.refused.len() == 47
+  for refused in links.refused {
+    let usage = refused.argv.len() != 1
+    let said = if usage { "Usage: xdg-open ADDRESS, such as https://example.org/\n" } else { "xdg-open: refused, because this is not an http:// or https:// address of up to 8192 bytes without spaces, control characters or marks for the direction of text\n" }
+    assert refused.code == (if usage { 2 } else { 1 })
+    assert refused.said == said
+  }
+  assert [browser.argv[0].byte_slice(0, 40) for browser in links.opened] == ["https://example.org", "http://127.0.0.1:8000/?a=1&b=%20#c", "HTTPS://Example.org/Path", "https://a/$(x)`y`;'\"\\*", "https://ex\u{e4}mple.org", "https://de.wikipedia.org/wiki/Z\u{fc}rich", "https://example.org/aaaaaaaaaaaaaaaaaaaa"]
+  for browser in links.opened {
+    assert browser.argv.len() == 1
+    assert browser.session == browser.pid and browser.group == browser.pid, "the browser belongs to the terminal"
+    assert browser.files == ["/dev/null", "/dev/null", "/dev/null"] and browser.directory == "/", "the browser holds something of the terminal's"
+  }
+  assert links.survived, "closing the terminal ended the browser"
+  # XSH itself refuses this one, before the script runs.
+  assert links.garbled.code == 2 and links.garbled.said == "xsh: argument 2 is not valid UTF-8\n"
+  assert links.missing.code == 1 and "xdg-open: executable not found" in links.missing.said
 }
 
 test test_audio_profile_adds_sound_routing_to_the_canonical_closure [fs, error] {
