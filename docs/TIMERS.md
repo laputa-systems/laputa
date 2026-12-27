@@ -85,9 +85,9 @@ correction while the scheduler runs never moves an interval deadline.
 
 Calendar jobs are UTC wall times. The next occurrence is the next `hour:minute`
 strictly after the last decision; a daily schedule therefore stays on its wall
-grid and does not drift with monotonic elapsed time. UTC is deliberate: the
-image has no timezone database, and a local-time schedule would depend on
-`/etc/localtime` policy that does not exist.
+grid and does not drift with monotonic elapsed time. UTC is deliberate: only
+the Workstation has a time zone database, and a local time can come twice or never on
+the day the clocks change.
 
 Overlap, chosen per job:
 

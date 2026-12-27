@@ -104,8 +104,19 @@ The shipped `fstab` lists only a tmpfs on `/tmp`. The installer formats a swap p
 entry activates it, so an installed system runs without swap
 ([install flow](INSTALLER.md#install-flow)).
 
-A failure in steps 5 to 8 does not stop the boot. A hook that fails does, because `run` ends the
-script. Sysctl errors stop it only where `doas` is installed, which includes the Workstation:
+A failure in steps 5 to 8 does not stop the boot, and neither does a hook of step 10 that fails.
+The console names it, and the next hook runs:
+
+```text
+LAPUTA_BOOT_NOTICE hook /etc/rc.d/50-mine.boot failed: ...
+```
+
+If the script itself fails, PID 1 ends and the kernel panics. On an installed disk `/etc` belongs to
+both generations, so returning to the earlier one would not help. The hooks of step 3 still stop
+the boot when they fail, because they mount the state that everything after them needs.
+
+Sysctl errors stop the boot only where `doas` is installed, which includes the Workstation.
+Elsewhere the console names them:
 
 <!-- source: packages/baselayout/files/rootfs/usr/lib/init/rc.boot -->
 ```xsh

@@ -103,7 +103,7 @@ test test_workstation_profile_composes_the_desktop_and_the_developer_closure [fs
   for name in composed {
     assert [root for root in value.package_roots if root == name].len() == 1, name
   }
-  assert ([name for name in value.package_roots if name not in composed] |> sort) == ["e", "fastermod", "fz", "gh", "tinyland-launcher", "tmux", "wpa_supplicant"]
+  assert ([name for name in value.package_roots if name not in composed] |> sort) == ["e", "fastermod", "fz", "gh", "tinyland-launcher", "tmux", "tzdata", "wpa_supplicant"]
   for name in ["dbus", "pulseaudio", "pipewire", "xwayland", "gtk", "pango", "systemd"] {
     assert name in value.forbidden_packages, name
   }
@@ -129,6 +129,36 @@ test test_workstation_overlay_carries_the_desktop_files_and_the_developer_links 
   }
   for tool in ["cargo", "rustc", "rustdoc"] {
     assert fp"{overlay}/usr/bin/{tool}".readlink()? == fp"../lib/rust-nightly/bin/{tool}"
+  }
+}
+
+test test_the_workstation_boot_keeps_the_rule_that_opens_its_lock [fs, process, error] { |ctx|
+  let work = test.temp_dir(ctx, name: "lock-rule")?
+  let probe = run.capture --text unshare -Urm mount -t tmpfs tmpfs $work
+  test.skip("unprivileged user and mount namespaces are unavailable") when ! probe.status.ok
+  let drill = run.capture --text $ctx.xsh_bin tests/integration/lock_rule.xsh
+  assert drill.status.ok, drill.stderr
+  assert "PASS hook: " in drill.stdout
+}
+
+type Started = {shell: Str, plain: Bool, argv: List[Str]}
+
+test test_the_workstation_terminal_starts_without_the_users_shell_or_settings [fs, process, error] { |ctx|
+  let work = test.temp_dir(ctx, name: "terminal")?
+  let probe = run.capture --text unshare -Urm mount -t tmpfs tmpfs $work
+  test.skip("unprivileged user and mount namespaces are unavailable") when ! probe.status.ok
+  let output = fp"{work}/started.json"
+  let status = linux.run_in_namespaces(
+    process.command_argv(ctx.xsh_bin, ["xsh", p"tests/system/fixtures/workstation_terminal_root.xsh".resolve()?, "--", fp"{work}/root"], fs.cwd()?, {XSH_MODULE_PATH: fs.cwd()?.display()}, stdout: output),
+    unshare: ["user", "mnt"],
+    map_root_user: true,
+  )?
+  assert status.ok, output.read_text() ?? ""
+  let settings = ["--config-file=?/home/laputa/.config/ghostty/config", "--config-file=?/home/laputa/.config/ghostty/config.ghostty"]
+  let instead = "direct:/usr/lib/laputa/terminal.xsh --instead-of-shell"
+  for started in json.read(output)?.require(List[Started])? {
+    let command = if started.plain { "direct:/bin/xshi --no-config" } else if started.shell in ["/bin/xshi", "/usr/bin/xsh"] { f"direct:{started.shell}" } else { instead }
+    assert started.argv == ["ghostty-custom", "--config-default-files=false", f"--command={command}", @if started.plain { [] } else { settings }, "--title=x"], f"{started.shell}: {started.argv.join(" ")}"
   }
 }
 

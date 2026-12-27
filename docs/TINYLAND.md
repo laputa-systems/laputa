@@ -134,6 +134,16 @@ control socket.
   `/usr/share/tinyland/desktop.conf`. `/etc/tinyland/desktop.conf` holds only the user's
   changes: a setting or binding there replaces the default. So new defaults reach an
   installed system, whose `/etc` stays. A default binding can be replaced but not removed.
+- **A mistake in `/etc/tinyland/desktop.conf` doesn't keep the desktop from starting.** The
+  wrong line is skipped, the bar names it for 20 seconds, and it goes to
+  `/var/log/tinyland/current`. If the line looks as if it was about locking, the session
+  starts [locked](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#desktop-mode).
+  After changing `unlock-check`, lock and unlock once while there is another way in.
+- **Windows have no title bar.** Tinyland tells programs to leave theirs out and draws none:
+  the bar names the focused window, Super+Shift+Q closes it, and Super with the left button
+  moves a window. The browser still draws its own buttons beside its tabs.
+- **Keyboards, mice and displays can be plugged in and out during a session.** The desktop
+  stays without any of them and takes the next one.
 
 - **The browser is one package root and one command.** Only
   [`usr/lib/laputa/browser.xsh`](BROWSER.md#profile-and-session), shared with the
@@ -275,6 +285,15 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   one with `doas passwd laputa`: the screen shows the lock for a moment, and the text goes
   to `/var/log/tinyland/current` or to the program that asked. After setting one, add
   `lock-at-start yes` to `/etc/tinyland/desktop.conf` to lock each start.
+- **The installer asks for a time zone too,** and links `/etc/localtime` to it. Without that link,
+  as in the live image and after an unattended install, local time is UTC. Set or change it with:
+
+  ```sh
+  doas ln -sf /usr/share/zoneinfo/Europe/Berlin /etc/localtime
+  ```
+
+  A running program keeps the zone it started with. [Timers](TIMERS.md) stay on UTC, and so
+  does the status bar.
 - **The lock takes the password that `login` takes:**
   Tinyland runs `check-password.xsh` through `doas`, which reads `/etc/shadow` as root
   and answers with its exit status. Tinyland itself stays unprivileged.
@@ -288,6 +307,19 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   [USB drives](#usb-drives) and [Wi-Fi](#wi-fi). So the user's own programs can test a
   password, without a limit on tries, but can't become root without one. A program that shows a false prompt
   can still learn it.
+- **The lock's rule has a file of its own,** `/etc/doas.d/zz-laputa-lock.conf`, which each
+  boot of the Workstation puts back. `doas` reads that directory after `/etc/doas.conf`, and
+  the last match wins, so a rule added, deleted or denied there leaves the lock as it was.
+  A `/etc/doas.conf` that is missing, that others can write, or with a line that doesn't
+  parse still stops `doas` altogether: nobody gets root, and after a restart no password
+  opens the lock. Before you restart, check an edit as the desktop user:
+
+  ```sh
+  doas -C /etc/doas.conf /usr/lib/laputa/check-password.xsh
+  ```
+
+  An error names the line. `permit` or `deny` means that every line parses. The command
+  doesn't look at the owner and mode: the file has to be root's, with mode 0644.
 - **What runs `doas -n`, or has no terminal, gets no root there:** it ends with status 1
   and `doas: Authentication failed` or `tty required`. `doas` doesn't remember an answer.
 - **The live image and an unattended install keep `permit nopass :wheel`,** so
@@ -353,16 +385,26 @@ $XSH_HOST tests/integration/workstation_installed.xsh
 The third proof runs on a copy of that disk. As the desktop user, it tries to become root
 without the password: through other commands, arguments and spellings of the path, and
 through a planted `PATH`, home, module path, cache, shadow file, working directory, limits
-and umask. Then it types a wrong and the right password at `doas`, and changes the password
-with `doas passwd laputa`:
+and umask. Then it types a wrong and the right password at `doas`, adds a rule that takes the
+free ones away and checks that the lock still opens, and changes the password with
+`doas passwd laputa`:
 
 ```sh
 $XSH_HOST tests/integration/workstation_doas.xsh -- target/laputa-installer-x86_64-manual/target.img
 ```
 
+The rule for the lock has a drill that needs no disk. As root and with a static `doas`, it
+asks that `doas` for the password under eight versions of `/etc/doas.conf`, before and after
+the boot hook runs. Without `--doas` it proves the hook alone, as any user:
+
+```sh
+$XSH_HOST tests/integration/lock_rule.xsh -- --doas DOAS
+```
+
 ### USB drives
 
-Nothing is mounted by itself. `drives` does it on request, and so do two launcher entries:
+Nothing is mounted by itself unless you [switch that on](#mount-drives-by-themselves). `drives`
+does it on request, and so do two launcher entries:
 
 | Command | What it does |
 | --- | --- |
@@ -386,13 +428,36 @@ Nothing is mounted by itself. `drives` does it on request, and so do two launche
 - **The kernel still reads the partition table of any drive that is plugged in,** also while
   the session is locked, so its USB, SCSI and partition code meets untrusted input then.
 
+#### Mount drives by themselves
+
+```sh
+doas touch /etc/laputa/automount
+```
+
+From then on, each USB drive that is plugged in is mounted as `drives mount` would do it, and
+the status bar says where. Removing the file switches it off.
+
+- **Only what comes from then on, at an open desktop.** A drive that was plugged in before, that
+  is there at boot, or that comes while the session is locked waits for `drives mount`.
+- **Once for each time it is plugged in.** A drive that you unmounted, or that couldn't be
+  mounted, stays as it is. `/var/log/devices/current` has the reason.
+- **Eject before you pull,** as always.
+- **It trusts what is plugged in more:** the kernel then reads the file system of any drive
+  without being asked, not only its partition table.
+- **No program waits for drives.** The `devices` service, which gives each new device its
+  group, starts `automount.xsh` once at its own start and after each block device that comes.
+  That program notes which USB drives are there, mounts those that weren't at its last run,
+  and ends. A card put into a reader that was already plugged in may not be noticed.
+
+#### How it works
+
 The root step is `drives-root.xsh`, which `doas` runs without arguments. Its input is one
 request with at most a kernel name such as `sdb1`, checked against what the kernel reports
 before and after the device is opened. A label from a drive is only ever shown, cleaned of
 control characters.
 
 The proof plugs emulated drives into the built image, mounts, uses and ejects one of each
-file system, and pulls one of each during a write. It also tries drives with hostile names,
+file system, pulls one of each during a write, and mounts one by itself. It also tries drives with hostile names,
 links planted at the mount point, and the attacks of the third proof above, and boots the
 system from a USB drive, which must keep itself back:
 
@@ -410,6 +475,10 @@ Super+Return, the launcher's Terminal and the session's first window all run
 - **No POSIX shell takes part.** Ghostty would start the shell it finds by itself through
   `/bin/sh`, and that `sh` would stay resident. A `command` in the user's own
   `~/.config/ghostty/config` still wins, and one without `direct:` starts through `sh` again.
+- **Without that shell there is still a terminal.** `/etc/passwd` can name a shell that the
+  running generation doesn't have. The terminal then runs `/bin/xshi` and says so.
+- **Plain terminal,** in the launcher, takes neither the user's shell nor their settings for
+  Ghostty and `xshi`. Use it to repair a mistake in one of them.
 - **`epsh` stays installed as `/usr/bin/sh`** for the [Developer closure](#workstation-desktop)
   and for programs that call `sh` themselves: `make`, `tmux`, `m4`, `cmake`, Git's hooks, shell
   aliases and merge and submodule scripts, `gh`'s shell aliases, Cargo build scripts, and
@@ -588,8 +657,7 @@ upstream commits named by their source records.
 The unbound proof recorded compositor-crash recovery, broker-loss session
 termination, and removal of one keyboard while input continued on another.
 The VT-bound proof recorded tty1-to-tty2-to-tty1 transitions, seat disable and
-resume, and the post-resume magenta marker. Device removal is covered;
-adding devices dynamically remains outside the static kiosk contract.
+resume, and the post-resume magenta marker. Device removal is covered.
 
 Those runs used the old read-based denial assertion and manually managed
 broker recovery. They establish historical rendering and input behavior,

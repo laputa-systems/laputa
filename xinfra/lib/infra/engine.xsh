@@ -359,6 +359,7 @@ proc settle(
     }
     compare.Drifted(drift) => run_drift(connection, resource, state, drift, material, records_path, triggered)
   }
+  # Owed steps run at least once: a step that ran stays owed, and runs again, until its record is cleared.
   if ! had_owed or ! outcome.settled(base.outcome) {
     return base
   }

@@ -165,8 +165,9 @@ proc command_repo_checksums(args: PmRepoPackagesArgs, update: Bool) [fs, net, pr
 
 type FetchSelection = {packages: List[types.Package], arch: Str}
 
-## Fetch selected package sources for explicit or host targets.
-export proc pm_cli_sources_fetch(repo: Str, all: Bool, packages: List[Str], target_names: List[Str]) {
+## Fetch selected package sources for explicit or host targets. With `check`,
+## read the cache alone and fail when it lacks one of them.
+export proc pm_cli_sources_fetch(repo: Str, all: Bool, packages: List[Str], target_names: List[Str], check: Bool) {
   if all == ! packages.is_empty() {
     return Err(types.PmError.Usage("pm sources fetch requires exactly one of --all or one-or-more PACKAGE arguments"))
   }
@@ -212,24 +213,33 @@ export proc pm_cli_sources_fetch(repo: Str, all: Bool, packages: List[Str], targ
     selections += [{packages: selected, arch: types.pm_target_arch(target)}]
   }
 
-  sources.fetch_sources(cache_root, items)
+  sources.fetch_sources(cache_root, items) unless check
 
   var crate_items: List[sources.SourceFetchItem] = []
+  var unread: List[sources.SourceFetchItem] = []
 
   env ({
     XSH_PM_REPOSITORY_ROOT: args.repo.display(),
   }) {
     for selection in selections {
-      for item in sources.cargo_crate_fetch_items(cache_root, selection.packages, selection.arch)? {
+      let listing = sources.cargo_crate_listing(cache_root, selection.packages, selection.arch)?
+
+      for item in listing.items {
         if item.sha256 not in seen {
           crate_items += [item]
           seen += [item.sha256]
         }
       }
+
+      for lockfile in listing.unread {
+        unread += [lockfile] unless lockfile in unread
+      }
     }
   }
 
-  if ! crate_items.is_empty() {
+  if check {
+    sources.check_sources(cache_root, items.extend(crate_items), unread)
+  } else if ! crate_items.is_empty() {
     sources.fetch_sources(cache_root, crate_items)
   }
 }

@@ -5,6 +5,7 @@ use system.installed_loader
 use system.installed_state
 
 const rescue_consoles = [p"/dev/console", p"/dev/tty1"]
+const kept = p"/var/laputa-kept"
 const watchdog = p"/dev/watchdog"
 const watchdog_program = "/usr/lib/laputa-lifecycle/generation-watchdog.xsh"
 
@@ -29,10 +30,11 @@ proc rescue_shell(reason: Str) {
   announce(f"LAPUTA_STATE_RESCUE {reason}")
   announce(f"{state_standing()} No service was started. Your data was not changed further.")
   announce("Repair it with xfs_repair, or restore a backup, then leave this shell to reboot.")
+  # What a shell writes to its home, such as its history, must not stay in the root slot. The next boot would take it for a file that a person saved there.
   let shells = collect {
     for console in rescue_consoles {
       if console.exists() ?? false {
-        let shell = spawn process.command_argv(p"/bin/xshi", ["xshi"], p"/", {HOME: "/root", TERM: "linux"}, stdin: console, stdout: console, stderr: console, new_session: true)
+        let shell = spawn process.command_argv(p"/bin/xshi", ["xshi"], p"/", {HOME: "/run", TERM: "linux"}, stdin: console, stdout: console, stderr: console, new_session: true)
         if let Ok(handle) = shell { yield handle }
       }
     }
@@ -62,6 +64,18 @@ proc settle_generation() -> Result[Unit, Error] {
   }
 }
 
+# Put the folders that updates keep in their places. A failure leaves the running system with its own, as a system without them has.
+proc bind_kept_folders() -> Result[Unit, Error] {
+  let system = installed_activation.installed_system()?
+  return Ok() when system == null
+  let notices = [
+    @installed_state.create_kept_places(p"/")?,
+    @installed_activation.fill_kept_folders(system, p"/dev/console")?,
+    @installed_state.bind_kept(kept, p"/")?,
+  ]
+  for notice in notices { p"/dev/console".write(f"LAPUTA_STATE_NOTICE {notice}\n") }
+}
+
 # The installed loader has the kernel start its watchdog at boot. Take it over before anything here can take long, such as replaying the log of the state filesystem.
 proc take_watchdog() -> Result[Unit, Error] {
   let target = installed_loader.loader_target(p"/proc/cmdline".read_text()?.trim())
@@ -84,6 +98,9 @@ proc start() -> Result[Unit, Error] {
     for notice in notices { p"/dev/console".write(f"LAPUTA_STATE_NOTICE {notice}\n") }
     if let Err(problem) = settle_generation() {
       announce(f"LAPUTA_GENERATION_ERROR {problem.message}")
+    }
+    if let Err(problem) = bind_kept_folders() {
+      announce(f"LAPUTA_STATE_NOTICE /root, /opt, /srv, /mnt and /usr/local are the running system's own: {problem.message}")
     }
   }
   Ok()

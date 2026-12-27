@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 203
+Next: 217
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -31,6 +31,26 @@ and its remaining limits.
 - **Fix with:** security
 - **Effort:** M
 
+### LAP-210 · P2 · One wrong line in `/etc/sysctl.d` keeps a machine with `doas` from booting
+
+- **Area:** Boot · settings
+- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.boot` (`sysctl_result`, `require_safe_terminal_policy`); `linux.sysctl_load_dirs` in laputa-systems/xsh (`src/modules/linux/real/fs.rs`)
+- **Problem:** `linux.sysctl_load_dirs` stops at the first line that fails, for example a key of a module that is not loaded, and does not name it. Where `doas` is installed, `rc.boot` then fails, so the kernel panics and the machine restarts every 30 seconds. On an installed disk both generations read the same `/etc`, so only the installer medium helps. Without `doas` the boot goes on, but the settings after that line are missing, such as the one that switches IPv6 off. Reproduced in an emulated machine built from the packages.
+- **Recommendation:** (1) Let `sysctl_load_dirs` try every line and name each one that failed, as `mount_all` does. (2) Have the boot name them and go on. Of the shipped settings only `dev.tty.legacy_tiocsti` protects one user from another; the IPv6 settings of `laputa-net` keep an unfiltered machine off IPv6, so name them too. (3) Have the boot write `dev.tty.legacy_tiocsti = 0` itself after it has read the files, so that no other line can prevent it. (4) If the value is still not 0, switch off only `doas`, by binding `/dev/null` over `/usr/bin/doas`, say so on the console and go on without a root shell. A machine without `doas` boots with any value today. This loosens a rule that stops the boot, so it needs the owner's decision first.
+- **Acceptance:** In an emulated machine with `doas`, a wrong line in `/etc/sysctl.d` is named and every other setting is applied. A line that sets `dev.tty.legacy_tiocsti` to 1 has no effect. Where the value can't be set to 0, the machine boots, says why, and `doas` ends with "Permission denied".
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-211 · P3 · A `/etc/doas.conf` that doesn't load leaves no way to open the Workstation's lock
+
+- **Area:** Workstation · lock
+- **Where:** `profiles/qemu-workstation/usr/lib/init/rc.d/01-workstation-lock.boot`, `unlock-check` in `profiles/qemu-workstation/usr/share/tinyland/desktop.conf`, `load_paths` in doas-rs
+- **Problem:** Tinyland asks `doas` to check the password. `doas` loads no rules at all while `/etc/doas.conf` is missing, can be written by others, or has a line that doesn't parse. Then no password opens the lock, and nobody can become root to repair the file. With `lock-at-start yes`, which the installer writes with a password, a reboot doesn't help, and an earlier generation reads the same `/etc`. No other login exists. A changed or deleted rule in a file that loads no longer matters: the lock's rule is in `/etc/doas.d`. `tests/integration/lock_rule.xsh` shows both.
+- **Recommendation:** At boot, keep a copy of the last policy that loads, and put it back when the current one doesn't. That can bring back a looser policy than the one a person was writing, so it needs the owner's decision. A root service that only checks a password would open the lock but leave nobody able to become root. An attempt must cost no less than it does now, and a failed check must never open the lock.
+- **Acceptance:** With a missing or malformed `/etc/doas.conf`, the right password opens the lock after a restart, a wrong one doesn't, and the user can become root to repair the file.
+- **Fix with:** security
+- **Effort:** S
+
 ### LAP-112 · P2 · Package snapshots and trust releases depend on Ed25519 authorization
 
 - **Area:** Security
@@ -40,15 +60,6 @@ and its remaining limits.
 - **Fix with:** architect
 - **Effort:** M
 - **Design:** [Draft RFC](docs/rfc/LAP-112-signing-migration.md)
-
-### LAP-150 · P2 · Three TLS client tests fail their handshake inside the Developer guest
-
-- **Area:** Self-hosting · TLS
-- **Where:** XSH `core/tests/test-curl.xsh` (`test_curl_tls_verification`, `test_curl_https_with_an_empty_trust_store_fails_unless_told_otherwise`) and `core/tests/test-wget.xsh` (`test_wget_tls_verification`), run by `tests/integration/developer_guest.xsh --tests`
-- **Problem:** In the x86_64 Developer guest the two curl tests fail with `curl: (35) TLS connect error: handshake failure` and the wget test exits 5, with or without the oracle disk. The client and the loopback server are both XSH. The cause is not established.
-- **Recommendation:** Run one test in the guest with the pinned XSH and compare the server's and client's TLS alerts with a passing host run of the same binary. Check the guest clock and trust store before changing TLS code, and file an XSH ticket if the binary is at fault.
-- **Fix with:** root-cause
-- **Effort:** S
 
 ### LAP-164 · P2 · The shipped Workstation image runs qualification hooks at every boot
 
@@ -66,6 +77,7 @@ and its remaining limits.
 - **Where:** `xinit/xinit.xsh` (log rotation, spawn and show_logs), `xinit/docs/INIT.md#logs`, `tests/integration/log_pressure.xsh`.
 - **Problem:** Combined stdout/stderr goes directly to a file; copy-truncate can lose writes, unlink can strand output, and logs reads only the current file in full. No capture timestamp, stream attribution, or follow mode exists.
 - **Recommendation:** Keep a bounded plain-file per-service log owned by xinit, without a new daemon, database or mandatory syslog. Establish a single writer/rotation boundary that permits rename-and-reopen without losing accepted records; reuse narrow XSH stream/event operations if necessary. Preserve arbitrary output bytes, define timestamp and stream metadata for records, handle partial lines and log pressure explicitly, and bound memory/backpressure so other services remain responsive. Add logs -f, -n N and --since DURATION covering retained rotations; define access permissions and compatibility/migration. Decide first who reads the pipes, because the file cannot keep a single writer while services hold it open themselves. (1) The scanner reads them: no extra process, but `unix.wait_pid1_event` waits on one descriptor, `spawn_process_group_log` opens the file and offers no separate stdout and stderr pipes, a slow disk stalls supervision, and a scanner restart closes every pipe. (2) One logger process per service: isolation and simple rotation, at the cost of one resident `xsh` per logged service. (3) One log process for all services: one resident process, but it needs the pipes handed over and kept open across its own restart. Timestamps and stream names also change the bytes in `current`, which `logs` and the guest proofs read raw today, so the format needs a migration rule.
+- **Measured, December 26, 2026:** Option 2 is built, with docs and tests, on `feat/xinit-service-logger`, and merged with the xinit of e23cf9ef on `claude/lap-174-service-logger` (07372815, 98 xinit tests pass). It stays a branch, for two reasons. Memory: the Workstation has 8 longruns with a log, and after 4,800 lines and 4 seconds of rest their loggers hold 58.6 MB of private memory; one logger per service in a small script of its own holds 25.7 MB, and one process for all services (option 3) 3.4 MB. Blocking: with a logger stopped by `SIGSTOP`, a service writes 64 KiB more and then blocks on its next message. One logger per service holds up that service, one for all holds up every service. A pipe that refuses instead of blocking ends programs that can't bear a lost message. Since 414efd12 a service starts without its log when the disk is full, which was the urgent part. Whoever takes this up again should start from option 3 and first find an answer for a logger that hangs.
 - **Acceptance:** Sequence-numbered concurrent stdout/stderr writers survive multiple rotations without missing or duplicated accepted records in the normal writable-filesystem case; follow crosses rotation, tail/since agree with retained records, and deletion/reopen, disk-full recovery, partial records and shutdown are covered. Existing log-pressure and lifecycle proofs remain green. Document any unavoidable loss and durability boundaries rather than promising lossless power-failure behavior.
 - **Fix with:** architect, os-boundaries
 - **Effort:** L
@@ -116,15 +128,6 @@ and its remaining limits.
 - **Recommendation:** Once the Linux backend can run again, record Linux's reply for the three malformed-attribute requests in `rtnl_ack` on both backends. If Linux acknowledges them, drop `LegacyChange`, change the case to expect the Linux reply (deleting the address it creates), and run it on both backends. Acceptance: `qualify.sh all --backend both` passes `network/rtnl_ack` with the malformed-attribute case run on both backends and the same result on each.
 - **Fix with:** reference-parity
 - **Effort:** S
-
-### LAP-93 · P3 · PM publication durability is proven only against process kill
-
-- **Area:** Package manager
-- **Where:** `docs/PM.md` (filesystem authority limits, lines 733–736 and 750–751); PM artifact publication and verification entry points; QEMU guest qualification harness
-- **Problem:** The PM contract fsyncs staged files and directories, publishes with a no-replace rename and fsyncs the destination parent, but the evidence is `strace` ordering plus process-kill recovery, which proves atomic visibility, not that the store survives a failed write, a failed flush or lost volatile writes. A missed or misordered sync would pass every current test.
-- **Recommendation:** For one artifact-publication transaction on a disposable ext4 store, inject write and flush failures with QEMU `blkdebug` (`write_aio`, `flush_to_os`, `flush_to_disk`) at each sync and rename boundary, and require that every recovered store holds either the complete verifiable artifact or no admitted artifact, keeps any prior valid artifact and lets interrupted staging be reclaimed. `blkdebug` proves error handling only, not ordering under lost volatile writes, so the negative control that drops one required sync must be detected through Linux `dm-log-writes` replay, which follows the error-injection pass. Extend to activation records and the trust floor only after both pass. Both stay host-side; nothing enters the installed generation.
-- **Fix with:** none
-- **Effort:** M
 
 ### LAP-96 · P3 · Three upstream musl correctness fixes are unapplied in 1.2.6
 
@@ -211,8 +214,8 @@ and its remaining limits.
 
 - **Area:** Installer
 - **Where:** `installer-qemu-test.xsh`, `system/qemu.xsh`; reference scenarios in omacom/omarchy-iso `test/integration.d/` (corrupt-image, boot, factory-reset, snapshot, try, slow-medium) and `test/upgrade-test` at 06a3ed48
-- **Problem:** The installer proof checks one successful install and an SSH smoke. Nothing tests a corrupted medium, a second boot, generation upgrade and rollback, or recovery through the rescue guest, so those paths can break unnoticed. Omarchy's ISO tests cover each of them with scenarios Laputa can reuse without its mechanisms (systemd, btrfs, xorriso, OCR).
-- **Recommendation:** On the overlay harness, add four scenarios: a flipped byte in the root image must fail medium verification and leave the target disk unchanged (find the offset from `system/image.xsh`, compare with `qemu-img compare`); a second boot reaches ready; activating a new pm generation and rolling back restores the previous receipt; and the rescue guest recovers an unbootable root. Assert on xinit state and serial markers.
+- **Problem:** The installer proof checks one successful install and an SSH smoke. The scenarios below were run by hand on 2026-12-27, with the real `setup-laputa` on emulated machines, and the faults they showed are fixed. No test of this repo repeats them, so those paths can break again unnoticed. Omarchy's ISO tests cover some of them with scenarios Laputa can reuse without its mechanisms (systemd, btrfs, xorriso, OCR).
+- **Recommendation:** Add them to the overlay harness, on the image that `installer-qemu-test` installs. That needs the profile's packages built through Docker, and KVM. (1) A medium with a flipped byte, and one with an unreadable sector through QEMU's `blkdebug`: the install stops and leaves no valid partition table, because the hash runs beside the write. (2) A target that refuses one sector, in the root slot, the ESP and state: the install stops. (3) A target served by `qemu-nbd` that is killed during each phase: the install stops and doesn't hang. (4) A power cut during the image copy: the firmware starts nothing from the disk, `--auto` refuses it and `--auto --erase` installs. (5) Two updates and two rollbacks after an install, with files saved, edited and deleted in between. (6) State with a zeroed superblock, a damaged AGI block or a damaged log: the rescue shell opens, `xfs_repair -L` repairs it and every file is back. Assert on xinit state and serial markers.
 - **Fix with:** none
 - **Effort:** M
 
@@ -306,12 +309,12 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-166 · P3 · The Workstation's clock shows UTC because nothing sets a time zone
+### LAP-166 · P3 · The Workstation's status bar shows UTC whatever the time zone
 
 - **Area:** Workstation · session
-- **Where:** `profiles/qemu-workstation.xsh`; `packages/tzdata`; `installer/`; `launcher/src/bar/status.rs` in laputa-systems/tinyland
-- **Problem:** The image has neither `tzdata` nor `/etc/localtime`, and no setting names a zone. So the status bar shows "UTC" beside the time, and programs in the session take local time for UTC.
-- **Recommendation:** Add `tzdata` to the profile, let the installer ask for a zone and link `/etc/localtime` to it on the state side, and have the bar read that file. Decide what [timers](docs/TIMERS.md) do with it: their schedules are in UTC today.
+- **Where:** `launcher/src/bar/status.rs` in laputa-systems/tinyland
+- **Problem:** The installer links `/etc/localtime` to the zone it is given, and `date` follows it. The status bar still shows the time in UTC.
+- **Recommendation:** Have the bar read `/etc/localtime`, and say "UTC" only where that file is missing.
 - **Fix with:** none
 - **Effort:** S
 
@@ -333,16 +336,6 @@ and its remaining limits.
 - **Fix with:** reference-parity
 - **Effort:** M
 
-### LAP-180 · P3 · Add opt-in USB automount using existing drive policy
-
-- **Area:** Workstation · Removable storage
-- **Where:** `profiles/qemu-workstation/usr/lib/laputa/usb_drives.xsh`, `drives-root.xsh`, the `devices` service in `packages/baselayout/files/rootfs/usr/lib/laputa-devices/`; `docs/TINYLAND.md#usb-drives`.
-- **Problem:** The existing drives command safely mounts and ejects volumes on request, but does not automatically mount a newly connected supported USB volume.
-- **Recommendation:** Add an explicit opt-in Workstation policy using the existing device event path and drive validation/mount implementation. Prefer a short event-triggered reconciliation over a separate resident mntd. Keep manual mounting as the default; never automatically mount system disks, swap, unsupported or ambiguous devices. Preserve existing mount restrictions, safe eject, identity checks and failure reporting. Reuse the existing privilege boundary and account for boot enumeration, event duplication and removal races.
-- **Acceptance:** In disposable guests, demonstrate opt-in versus default-off behavior, duplicate insertion events, multiple partitions, unsupported volumes, rapid removal, manual eject without immediate remount, and recovery from mount failure. Preserve all existing drive tests and prove no extra always-running daemon is necessary. Physical hardware remains a separate qualification.
-- **Fix with:** none
-- **Effort:** M
-
 ### LAP-181 · P3 · Expose and qualify Wake-on-LAN configuration
 
 - **Area:** Networking · Physical hardware
@@ -361,44 +354,6 @@ and its remaining limits.
 - **Recommendation:** Pilot a bounded, versioned typed event record for xinit lifecycle transitions, using existing diagnostic persistence and XSH facilities. Include boot/session identity, service, transition/reason, monotonic ordering and optional wall time; keep command secrets out. Keep this distinct from stdout/stderr logs. Demonstrate local inspection and an optional consumer/export adapter compatible with the existing stats direction, without making network telemetry, a database, OTel or an eBPF daemon a boot dependency. Coordinate rather than implement a parallel stats SDK.
 - **Acceptance:** Replay startup, readiness timeout, crash/backoff, operator restart and shutdown in a disposable guest; correlate event order and reasons with scanner state and retained diagnostics across reboot, bound disk use, and show tracing failure cannot prevent normal service operation. Document event schema, ordering/durability limits and a concrete debugging query. Expand beyond the pilot only on evidence.
 - **Fix with:** architect
-- **Effort:** M
-
-### LAP-183 · P3 · Nothing says quickly whether this machine can build with the network off
-
-- **Area:** Package manager · offline builds
-- **Where:** `pm_cli_sources_fetch` in `pm/cli.xsh`; `fetch_source_item` and `cargo_crate_fetch_items` in `pm/sources.xsh`; the `fetch` target of the `Makefile`; `xsh_seed_require_registry` in `seed/xsh_seed.xsh`
-- **Problem:** Pins move with every merge, and stored inputs only with `make fetch`. On 2026-12-25 a store that had been complete for the previous pins lacked, for the new ones, 18 pinned sources (155,658,323 bytes: 16 files on GitHub for `buildlib`, `chromium`, `e`, `epsh`, `fastermod`, `fz`, `gh`, `oxish`, `tinyland` and the `inih` of `xfsprogs`; `xfsprogs` on kernel.org; `userspace-rcu` on lttng.org), 6 crates of `tinyland` and 23 of XSH's dependencies. After `make fetch` (13 s) the seed and the canonical image built with no network. Without a network `pm sources fetch --all` took 247 s to say so, because it retries each dead URL for 22 s, and it could not name the 6 crates, because their lockfile was itself missing. `make seed` only says that the crate registry does not match.
-- **Recommendation:** Give `pm sources fetch` a mode that reads the store alone, lists every missing source and each lockfile whose crates it therefore cannot list, and exits nonzero; let `make` check XSH's crates in the same step. Then run `make fetch` on prepared machines when master's pins move. Whether our own registries should also serve these files is the owner's decision under the fleet's outage drill.
-- **Fix with:** none
-- **Effort:** S
-
-### LAP-184 · P3 · A benchmark scenario test fails on its network mock
-
-- **Area:** Tests · benchmarks
-- **Where:** `tests/bench/scenario-test.xsh` (`test_scenario_publish_oracle`), run by `tests/bench/support-test.sh`
-- **Problem:** The test stops with "mock result for `net.request` must match Result[Record, Error]". It fails the same way with XSH `be6de066` and `93f6b993`. `make test` does not run it, so nothing reported it.
-- **Recommendation:** Give the mock a result of the type `net.request` returns now, and run `tests/bench/` from `make test`.
-- **Fix with:** root-cause
-- **Effort:** S
-
-### LAP-191 · P3 · make mirror-frontend installs pnpm without a digest the repository checks
-
-- **Area:** Mirror · supply chain
-- **Where:** `Makefile:97-98,598-600`
-- **Problem:** The recipe installs pnpm by version from npm, so the tool that builds the deployed frontend is trusted on the registry's word. Other downloads in the repository are checked against a digest.
-- **Recommendation:** Fetch the pinned pnpm archive and verify its SHA-256 or SHA-512 from the repository before it runs.
-- **Acceptance:** The target fails when the digest does not match and succeeds with the pinned archive.
-- **Fix with:** security
-- **Effort:** S
-
-### LAP-199 · P3 · Stopping a service that ignores TERM holds up the scanner
-
-- **Area:** xinit · Lifecycle correctness
-- **Where:** `xinit/xinit.xsh` (`stop_tree`, `stop_service`), `xinit/docs/INIT.md#process-ownership`.
-- **Problem:** The scanner waits in place for a stopping service: up to `stop_timeout_ms` for `TERM`, then up to 2 seconds for its cgroup to empty. Until then it answers no control request and restarts no other service.
-- **Recommendation:** Give a stopping service its own state with a deadline in the reconcile loop, and let child exits and that deadline wake it. Keep one stop path for restart, crash cleanup and shutdown.
-- **Acceptance:** While a service with a long `stop_timeout_ms` ignores `TERM`, `xinit status` answers and a crashed sibling restarts within its usual delay. Every existing lifecycle test and both guest proofs still pass.
-- **Fix with:** none
 - **Effort:** M
 
 ### LAP-201 · P3 · A script killed by a signal under doas can still read as an ordinary failure
@@ -429,16 +384,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-195 · P4 · Storage::presign_put has no callers
-
-- **Area:** Mirror · dead code
-- **Where:** `mirror/src/s3.rs:481-486`
-- **Problem:** The method can sign upload URLs but nothing calls it, so it widens what the storage type offers without a consumer.
-- **Recommendation:** Delete it with anything only it uses.
-- **Acceptance:** `presign_put` no longer appears in `mirror/` and the mirror builds.
-- **Fix with:** delete
-- **Effort:** S
-
 ### LAP-202 · P4 · Remove the browser's crash handler once Chromium is built without it
 
 - **Area:** Workstation · browser
@@ -448,4 +393,3 @@ and its remaining limits.
 - **Acceptance:** `make census-workstation` neither runs nor finds the handler, and `make terminal-workstation` and the browser proof pass.
 - **Fix with:** delete
 - **Effort:** S
-
