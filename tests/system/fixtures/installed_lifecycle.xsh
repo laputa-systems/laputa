@@ -313,6 +313,17 @@ proc update_without_room() {
   let _ = activate("b")?
 }
 
+# The copies of saved files count too, and are not made when the update then has no room.
+proc copies_without_room() {
+  save_files("a")
+  p"roots/a/root/film".write(bytes.zero(2MiB)?)
+  p"free".write(f"{66MiB}")
+  let before = disk_contents()?
+  let refused = installed_activation.activate_bundle(running(receipt("a")?.id, "a")?, p"bundle-b", save: true)
+  require_refused(refused, "has 66 MiB free, and with their copies the update needs 67 MiB, so it was not started")
+  assert disk_contents()? == before
+}
+
 # One that runs out of room after all removes what it unpacked.
 proc update_running_out_of_room() {
   let limit = process.rlimit("fsize")?
@@ -324,6 +335,59 @@ proc update_running_out_of_room() {
   assert ! fp"{state}/incoming".exists()?, "the unpacked image stayed"
   require_untouched()
   let _ = activate("b")?
+}
+
+# Files saved in the old slot and in the running one, while its folders were its own, get their place and don't stop the next update.
+proc kept_folders() {
+  confirm_b()
+  save_files("a")
+  let second = running(receipt("b")?.id, "b")?
+  fp"roots/b/srv".mkdir()
+  fp"roots/b/srv/data".write("saved in b\n")
+  fp"roots/a/usr/share/tool/settings".write("")
+  assert installed_activation.fill_kept_folders(second, p"console")? == []
+  let kept = p"state/var/laputa-kept"
+  assert (kept / "root/.ssh/authorized_keys").read_text()? == "changed in a\n"
+  assert (kept / "srv/data").read_text()? == "saved in b\n"
+  assert (kept / "opt/link").readlink()? == p"tool/bin"
+  assert (kept / "mnt/backup").is_dir()?
+  assert ! (kept / "root/.cache").exists()?
+  assert installed_activation.activate_bundle(second, p"bundle-c")? == receipt("c")?.id, "copied files still stop an update"
+}
+
+# Not knowing what the other slot holds is no reason to forget what was copied from it, because deleted files would come back.
+proc kept_folders_with_an_unreadable_record() {
+  confirm_b()
+  save_files("a")
+  let second = running(receipt("b")?.id, "b")?
+  assert installed_activation.fill_kept_folders(second, p"console")? == []
+  let kept = p"state/var/laputa-kept"
+  (kept / "root/notes").remove()
+  let record = fp"{state}/slots/uuid-a"
+  let held = record.read_text()?
+  record.remove()
+  record.mkdir()
+  let notices = installed_activation.fill_kept_folders(second, p"console")?
+  assert notices.len() == 1 and "are still only there" in notices[0], notices.join("; ")
+  record.remove()
+  record.write(held)
+  assert installed_activation.fill_kept_folders(second, p"console")? == []
+  assert ! (kept / "root/notes").exists()?, "a deleted file came back"
+}
+
+# Without room nothing is half copied, both slots keep their files, and the next update still names them.
+proc kept_folders_without_room() {
+  confirm_b()
+  save_files("a")
+  let second = running(receipt("b")?.id, "b")?
+  p"free".write(f"{64MiB}")
+  let notices = installed_activation.fill_kept_folders(second, p"console")?
+  assert notices.len() == 1 and f"files saved in generation {receipt("a")?.id} are still only on" in notices[0] and "64 MiB free and they need 65 MiB" in notices[0], notices.join("; ")
+  assert ! p"state/var/laputa-kept/root".exists()?, "the running system would lose its own folders"
+  p"free".remove()
+  require_names(installed_activation.activate_bundle(second, p"bundle-c"), "has to be overwritten")
+  assert installed_activation.fill_kept_folders(second, p"console")? == []
+  assert p"state/var/laputa-kept/root/notes".read_text()? == "changed in a\n"
 }
 
 proc private_lock() {
@@ -565,7 +629,11 @@ proc main(...argv: List[Str]) [fs, process, time, error] {
     "saved-files-other-slot" => saved_files_in_the_other_slot()
     "saved-files-no-room" => saved_files_without_room()
     "no-room" => update_without_room()
+    "no-room-for-copies" => copies_without_room()
     "runs-out-of-room" => update_running_out_of_room()
+    "kept-folders" => kept_folders()
+    "kept-folders-unreadable-record" => kept_folders_with_an_unreadable_record()
+    "kept-folders-no-room" => kept_folders_without_room()
     "private-lock" => private_lock()
     "damaged-bundle" => damaged_bundle()
     "other-state-format" => other_state_format()

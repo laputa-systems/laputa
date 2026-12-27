@@ -83,7 +83,7 @@ covers how the installer's media and disks boot.
 | 2 | `LAPUTA_SWAP` | Swap |
 | 3 | `LAPUTA_ROOT` | Root slot A: one generation's root filesystem |
 | 4 | `LAPUTA_ROOT_B` | Root slot B, the same size, empty after an install |
-| 5 | `LAPUTA_STATE` | `/etc`, `/home`, `/var`, the generation images, and the activation record |
+| 5 | `LAPUTA_STATE` | `/etc`, `/home`, `/var` with the [kept folders](#files-saved-outside-the-state-trees), the generation images, and the activation record |
 
 - **Two root slots.** A generation is a kernel and a root that must change together
   (R5). With one root partition, replacing the loader would change only the kernel,
@@ -132,23 +132,50 @@ quotas, realtime volumes, POSIX ACLs, online scrub or the V4 format.
 
 ### Files saved outside the state trees
 
-**An update keeps `/etc`, `/home` and `/var`, and nothing else.** The rest of the root
-filesystem is writable, but it belongs to one generation. A file saved in `/root`, `/opt`,
-`/srv`, `/usr/local` or `/mnt`, or a change to a file under `/usr`, stays in its slot when the
-next generation starts, and the update after that overwrites the slot.
+**An update keeps `/etc`, `/home`, `/var`, `/root`, `/opt`, `/srv`, `/mnt` and `/usr/local`.**
+The last five live in `/var/laputa-kept`, so the [daily backup](BACKUP.md) covers them, and
+early boot binds each over its place once the state trees are mounted
+(`system/kept_files.xsh`). They are mounted without set-user-ID rights and device files, as
+`/home` is. A disk that is mounted inside one, such as a backup disk at `/mnt/backup`, isn't
+visible below `/var/laputa-kept`, so the backup doesn't read its own repository. An image can't
+ship files there, because the bind would hide them, and the image build refuses one that does.
+VM images don't have these folders on their state disk.
 
-So `activate` looks for such files first, in the running slot and in the one it has to
-overwrite. When it finds any, it names them, changes nothing and stops. A new folder is named
-once for all it holds. `rollback` does the same for a slot it has to overwrite. There are two
-ways on:
+Before it binds them, early boot looks into both root slots for files that a person saved there:
+under a system without this, or in a boot that could not bind them. It copies them with their
+owners, modes, links, times and extended attributes. It changes nothing in the slots.
 
-- Move the files to `/home`, `/etc` or `/var` yourself.
+- **Each file is copied once.** `/var/laputa-kept/.taken/GENERATION` lists what was copied from
+  a slot and when each file last changed. A file that you then delete or edit stays that way.
+  Only what changes later in the slot is looked at again.
+- **The last change wins and nothing is lost.** When a file was changed in two systems, the one
+  that changed last gets the place. The other goes to `/var/laputa-saved`, below the name of its
+  generation or below `kept`, and the console names it.
+- **A link is left alone.** When `/opt`, for example, is a link in a slot, nothing is copied from
+  it, and the console names it. In the running slot it keeps leading where it did.
+- **A cut copy starts again.** The files get their places only when all of them are on disk.
+- **A long copy is announced** on the console. The watchdog is kept alive meanwhile. The boot
+  of a new generation is counted before it, so a power cut during the copy starts the old
+  generation again, and the next activation finishes the job.
+- **Without room** the boot goes on, and `LAPUTA_STATE_NOTICE` says what is missing. The files stay
+  in their slot, and the next boot tries again. Until the first copy succeeds, the folders are
+  the slot's own.
+- **After a rollback** to a generation without this, its own slot's folders are back as it left
+  them. What you save there is copied at the next update.
+
+**Everything else in the root belongs to one generation.** A change to a file under `/usr`, or a
+folder of your own in `/`, stays in its slot when the next generation starts, and the update
+after that overwrites the slot. So `activate` looks for such files first, in the running slot and
+in the one it has to overwrite. When it finds any, it names them, changes nothing and stops. A
+new folder is named once for all it holds. Files that early boot already copied don't count.
+`rollback` does the same for a slot it has to overwrite. There are two ways on:
+
+- Move the files to a folder that an update keeps.
 - Add `--save-files`. It copies them to `/var/laputa-saved/GENERATION`, with owners, modes,
   links, times and extended attributes, and then goes on. `GENERATION` is the start of the
   name of the generation they came from. The new system doesn't put them back in place. A copy
   that fails is removed again, and the update stops. Delete the copies when you no longer need
-  them. The [daily backup](BACKUP.md) covers `/var`, and so the copies too. It doesn't cover the
-  files in their old places.
+  them. The backup covers them too, but not the files in their old places.
 
 How it tells them apart: the image writer gives every inode the same change time
 (`packages/laputa-fs/files/mkfs.ext4.xsh`), and the kernel gives an inode the current time
@@ -157,19 +184,11 @@ named. Neither are `/.cache` and `/root/.cache`, which programs fill by themselv
 lies in the slot's own `/etc`, `/home`, `/var`, `/dev`, `/proc`, `/run`, `/sys` and `/tmp`,
 which are mounted over or hold nothing across a restart.
 
-**The first update that brings this check** is still run by the older program, which says
-nothing. Nothing is lost at that point: the files stay in the old slot, and the next
-`activate`, which the new system runs, names them before it writes there. To have them at hand
-right after the first update, copy them yourself before it:
-
-```sh
-mkdir -m 700 /var/kept
-cp -a --parents /root /opt /usr/local /var/kept
-```
-
-Add `/srv`, `/mnt` and any other folder of your own to the `cp` line when they exist.
-
-Don't update twice with the older program: after two updates the files are gone.
+**The first update that brings this** is still run by the older program. Nothing is lost: the new
+system finds the files in the old slot and puts them in their places at its first boot. An
+older program that doesn't name files elsewhere, such as under `/usr`, says nothing about them.
+They stay in the old slot until the next `activate`, which names them. Don't update twice with a
+program that names nothing: after two updates the files are gone.
 
 If the other slot can't be read, `activate` stops, because it can't know what is in there. Repair
 it with `e2fsck`. If that fails, deleting its record in
@@ -455,8 +474,9 @@ and `installer-qemu-manual.xsh`.
   - Firmware whose variables are lost at power-off keeps the confirmed generation and
     refuses activations until it keeps an entry. A boot without UEFI firmware refuses one too.
   - A bundle that declares another state format is refused, and the first generation boots.
-  - Files saved in `/root` and `/usr/local/bin` stop an activation, which names them. With
-    `--save-files` it goes on, and the next generation finds the copies.
+  - A file saved under `/usr/share` stops an activation, which names it. With `--save-files` it
+    goes on, and the next generation finds the copy. Files saved in `/root` and
+    `/usr/local/bin` are in their places there.
   - A candidate that starts on a full state filesystem falls back, and the first
     generation boots on that filesystem.
   - After a cut halfway through a slot write, or at either step of writing `NEXT.EFI`, the
