@@ -148,9 +148,9 @@ owners, modes, links, times and extended attributes. It changes nothing in the s
 - **Each file is copied once.** `/var/laputa-kept/.taken/GENERATION` lists what was copied from
   a slot and when each file last changed. A file that you then delete or edit stays that way.
   Only what changes later in the slot is looked at again.
-- **The last change wins and nothing is lost.** When a file was changed in two systems, the one
-  that changed last gets the place. The other goes to `/var/laputa-saved`, below the name of its
-  generation or below `kept`, and the console names it.
+- **Existing files keep their places.** When a slot file conflicts with a persistent file, the
+  slot copy goes to `/var/laputa-saved` below its generation's name, and the console names it.
+  The running slot is considered before the other slot when neither file is persistent yet.
 - **A link is left alone.** When `/opt`, for example, is a link in a slot, nothing is copied from
   it, and the console names it. In the running slot it keeps leading where it did.
 - **A cut copy starts again.** The files get their places only when all of them are on disk.

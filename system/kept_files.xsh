@@ -5,10 +5,9 @@ use system.saved_files
 export const kept_folders = [p"root", p"opt", p"srv", p"mnt", p"usr/local"]
 const taken_name = ".taken"
 const partial_name = ".partial"
-const replaced_name = "kept"
 
-## What has to be copied from the root filesystem of one generation: FILES, which the kept folders do not have, NEWER, which they have in an older version, and CLASHES, whose place is taken by something newer. LINKS are kept folders that are a link or a file there, which nothing is copied from. TAKEN is what counts as copied afterwards.
-export type Takeover = {generation: Str, files: List[Path], newer: List[Path], clashes: List[Path], links: List[Path], size: Int, taken: Map[Int], changed: Bool}
+## What has to be copied from the root filesystem of one generation: FILES absent from the kept folders and CLASHES whose place is already occupied. LINKS are kept folders that are a link or a file there, which nothing is copied from. TAKEN is what counts as copied afterwards.
+export type Takeover = {generation: Str, files: List[Path], clashes: List[Path], links: List[Path], size: Int, taken: Map[Int], changed: Bool}
 
 proc taken_file(kept: Path, generation: Str) -> Path { fp"{kept}/{taken_name}/{generation}" }
 
@@ -30,12 +29,11 @@ proc blocked(kept: Path, name: Path) -> Result[Bool, Error] {
   Ok(false)
 }
 
-## Compare ENTRIES, what the kept folders hold in the root filesystem of GENERATION mounted at ROOT, with KEPT. A file counts once: when it was copied before and has not changed since, it is left alone, whatever became of the copy. COPIED is when the files last changed that this boot copied from another slot, because their copies only have the time of the copy.
-export proc takeover(root: Path, generation: Str, kept: Path, entries: List[saved_files.RootEntry], image_ns: Int, copied: Map[Int]) [fs, error] -> Result[Takeover, Error] {
+## Compare ENTRIES, what the kept folders hold in the root filesystem of GENERATION mounted at ROOT, with KEPT. A file counts once: when it was copied before and has not changed since, it is left alone, whatever became of the copy.
+export proc takeover(root: Path, generation: Str, kept: Path, entries: List[saved_files.RootEntry], image_ns: Int) [fs, error] -> Result[Takeover, Error] {
   let before = taken_from(kept, generation)?
   var taken: Map[Int] = {}
   var files: List[Path] = []
-  var newer: List[Path] = []
   var clashes: List[Path] = []
   var links: List[Path] = []
   var size = 0
@@ -61,15 +59,12 @@ export proc takeover(root: Path, generation: Str, kept: Path, entries: List[save
     size += fs.stat(source)?.blocks_512 * 512
     if ! there and ! apart {
       files += [entry.path]
-    } else if there and fs.stat(target)?.kind != "dir" and (copied.get(key) ?? fs.stat(target)?.ctime_ns) < entry.changed_ns {
-      size += fs.stat(target)?.blocks_512 * 512
-      newer += [entry.path]
     } else {
       clashes += [entry.path]
     }
   }
 
-  Takeover(generation:, files:, newer:, clashes:, links:, size:, taken:, changed:)
+  Takeover(generation:, files:, clashes:, links:, size:, taken:, changed:)
 }
 
 # KEPT also lists what root's own folder holds, so only root can open it. The kept folders are reached through their places.
@@ -111,19 +106,17 @@ proc put_aside(root: Path, names: List[Path], store: Path, origin: Str) {
 
 proc copy_over(root: Path, plan: Takeover, kept: Path, store: Path, partial: Path) {
   partial.mkdir()
-  saved_files.copy_into(root, [@plan.files, @plan.newer], partial)
+  saved_files.copy_into(root, plan.files, partial)
   put_aside(root, plan.clashes, store, plan.generation)
-  put_aside(kept, plan.newer, store, replaced_name)
   create_kept_folders(kept)
   move_into(partial, kept)
-  for name in plan.newer { (partial / name).rename(to: kept / name, overwrite: true) }
   let record = taken_file(kept, plan.generation)
   record.parent().mkdir()
   record.write_atomic(json.encode(plan.taken)? + "\n")
   fs.sync_path(kept, mode: "filesystem")
 }
 
-## Copy what PLAN names from the root filesystem mounted at ROOT to KEPT, with owners, modes and times. Of two versions the one that changed last gets the place, and the other goes to STORE. The files get their places once all are on disk, and only then count as copied. A failure leaves out all of them, and the next boot starts again.
+## Copy what PLAN names from the root filesystem mounted at ROOT to KEPT, with owners, modes and times. Existing files keep their places and conflicting slot files go to STORE. Files count as copied only after they are on disk; a retry completes an interrupted copy.
 export proc take_over(root: Path, plan: Takeover, kept: Path, store: Path) [fs, process, error] -> Result[Unit, Error] {
   return Ok() unless plan.changed
   create_store(kept)

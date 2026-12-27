@@ -19,13 +19,13 @@ proc machine(ctx: TestContext, name: Str) -> Result[Machine, Error] {
   Machine(root:, kept: work / "kept", store: work / "saved")
 }
 
-proc plan(slot: Machine, generation: Str, copied: Map[Int]) -> Result[kept_files.Takeover, Error] {
+proc plan(slot: Machine, generation: Str) -> Result[kept_files.Takeover, Error] {
   let entries = [entry for name in kept_files.kept_folders for entry in installed_disk.root_entries(slot.root, slot.root / name)?]
-  kept_files.takeover(slot.root, generation, slot.kept, entries, image_ns, copied)
+  kept_files.takeover(slot.root, generation, slot.kept, entries, image_ns)
 }
 
 proc take(slot: Machine, generation: Str) -> Result[kept_files.Takeover, Error] {
-  let planned = plan(slot, generation, {})?
+  let planned = plan(slot, generation)?
   kept_files.take_over(slot.root, planned, slot.kept, slot.store)
   planned
 }
@@ -62,6 +62,22 @@ test test_deleted_and_edited_files_stay_as_the_person_left_them [fs, process, er
   assert ! slot.store.exists()?
 }
 
+test test_slot_metadata_change_does_not_replace_persistent_edit [fs, process, time, error] { |ctx|
+  let slot = machine(ctx, "metadata-clash")?
+  let _ = take(slot, "a")?
+  (slot.kept / "root/notes").write("persistent edit\n", mode: 0o600)
+  time.sleep(20ms)
+  (slot.root / "root/notes").chmod(0o640)
+  let result = take(slot, "a")?
+  assert result.clashes == [p"root/notes"]
+  assert kept_text(slot, "root/notes")? == "persistent edit\n"
+  assert (slot.kept / "root/notes").metadata()?.mode % 512 == 0o600
+  assert (slot.store / "a/root/notes").read_text()? == "first notes\n"
+  assert (slot.store / "a/root/notes").metadata()?.mode % 512 == 0o640
+  assert fs.stat(slot.store / "a/root/notes")?.uid == fs.stat(slot.root / "root/notes")?.uid
+  assert fs.stat(slot.store / "a/root/notes")?.gid == fs.stat(slot.root / "root/notes")?.gid
+}
+
 test test_only_what_is_new_in_a_slot_is_copied_later [fs, process, error] { |ctx|
   let slot = machine(ctx, "later")?
   let _ = take(slot, "a")?
@@ -74,7 +90,7 @@ test test_only_what_is_new_in_a_slot_is_copied_later [fs, process, error] { |ctx
   assert kept_text(slot, "root/.ssh/key")? == null
 }
 
-test test_the_last_change_of_a_file_gets_its_place_and_the_other_is_put_aside [fs, process, time, error] { |ctx|
+test test_persistent_files_keep_their_places_and_slot_files_are_put_aside [fs, process, time, error] { |ctx|
   let slot = machine(ctx, "clash")?
   let _ = take(slot, "a")?
   (slot.kept / "root/notes").write("edited in b\n")
@@ -82,32 +98,21 @@ test test_the_last_change_of_a_file_gets_its_place_and_the_other_is_put_aside [f
   (slot.root / "opt/tool/link").symlink(to: p"/usr/bin/newer")
   (slot.root / "root/notes").write("then edited in a\n")
   let first = take(slot, "a")?
-  assert first.newer == [p"root/notes", p"opt/tool/link"] and first.clashes == []
-  assert kept_text(slot, "root/notes")? == "then edited in a\n"
-  assert (slot.kept / "opt/tool/link").readlink()? == p"/usr/bin/newer"
-  assert (slot.store / "kept/root/notes").read_text()? == "edited in b\n"
+  assert first.clashes == [p"root/notes", p"opt/tool/link"]
+  assert kept_text(slot, "root/notes")? == "edited in b\n"
+  assert (slot.kept / "opt/tool/link").readlink()? == p"/usr/bin/tool"
+  assert (slot.store / "a/root/notes").read_text()? == "then edited in a\n"
+  assert (slot.store / "a/opt/tool/link").readlink()? == p"/usr/bin/newer"
 
   (slot.root / "root/notes").write("edited in a again\n")
   time.sleep(20ms)
   (slot.kept / "root/notes").write("and last in b\n")
   let second = take(slot, "a")?
-  assert second.newer == [] and second.clashes == [p"root/notes"]
+  assert second.clashes == [p"root/notes"]
   assert kept_text(slot, "root/notes")? == "and last in b\n"
-  assert (slot.store / "a/root/notes").read_text()? == "edited in a again\n"
+  assert (slot.store / "a-2/root/notes").read_text()? == "edited in a again\n"
   assert ! take(slot, "a")?.changed
   assert ! (slot.kept / ".partial").exists()?
-}
-
-test test_a_file_that_this_boot_copied_competes_with_the_time_of_its_change [fs, process, time, error] { |ctx|
-  let slot = machine(ctx, "same-boot")?
-  let first = take(slot, "b")?
-  let older = first.taken.get("root/notes")?
-  time.sleep(20ms)
-  (slot.root / "root/notes").write("later in a\n")
-  time.sleep(20ms)
-  (slot.kept / "root/notes").write("first notes\n")
-  assert plan(slot, "a", {})?.clashes == [p"root/notes"]
-  assert plan(slot, "a", {"root/notes": older})?.newer == [p"root/notes"]
 }
 
 test test_a_kept_folder_that_is_a_link_is_named_and_not_counted_as_copied [fs, process, error] { |ctx|
@@ -143,6 +148,21 @@ test test_a_cut_copy_starts_again [fs, process, error] { |ctx|
   let _ = take(slot, "a")?
   assert kept_text(slot, "root/notes")? == "first notes\n"
   assert ! slot.store.exists()?
+}
+
+test test_a_cut_after_saving_a_conflict_does_not_duplicate_or_replace_it [fs, process, error] { |ctx|
+  let slot = machine(ctx, "cut-conflict")?
+  kept_files.create_kept_folders(slot.kept)
+  (slot.kept / "root/notes").write("persistent\n")
+  (slot.store / "a/root").mkdir()
+  (slot.store / "a/root/notes").write("first notes\n")
+  (slot.kept / ".partial/root").mkdir()
+  (slot.kept / ".partial/root/notes").write("partial")
+  assert take(slot, "a")?.clashes == [p"root/notes"]
+  assert kept_text(slot, "root/notes")? == "persistent\n"
+  assert (slot.store / "a/root/notes").read_text()? == "first notes\n"
+  assert ! (slot.store / "a-2").exists()?
+  assert ! take(slot, "a")?.changed
 }
 
 test test_two_slots_fill_the_same_folders [fs, process, error] { |ctx|
