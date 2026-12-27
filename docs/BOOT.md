@@ -249,6 +249,8 @@ If the compositor exits, the scanner starts the session again after its restart 
 
 ## Shutdown
 
+On the Workstation, [`doas poweroff` and `doas reboot`](TINYLAND.md#start-copy-capture-and-lock) ask PID 1 for it.
+
 PID 1 stops its inittab entries, then every other process, and then runs `rc.shutdown`, which runs
 the shutdown hooks and unmounts filesystems. It halts, powers off or reboots even if a step
 fails. See [lifecycle signals](../xinit/docs/INIT.md#inittab).

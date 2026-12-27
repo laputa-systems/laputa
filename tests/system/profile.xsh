@@ -126,7 +126,7 @@ test test_workstation_overlay_carries_the_desktop_files_and_the_developer_links 
   assert proofs == [], "a proof ships in the Workstation image"
 
   let links = fs.children(p"profiles/qemu-developer/usr/bin")? |> collect
-  assert (fs.children(fp"{overlay}/usr/bin")? |> collect).len() == links.len() + 4
+  assert (fs.children(fp"{overlay}/usr/bin")? |> collect).len() == links.len() + 6
   for own in ["drives", "notify", "wifi", "xdg-open"] {
     assert fp"{overlay}/usr/bin/{own}".executable()?, f"{own} is one of the only programs that aren't the developer profile's"
   }
@@ -190,6 +190,28 @@ test test_the_workstation_session_has_what_a_login_sets_up [fs, process, error] 
   assert status.ok, output.read_text() ?? ""
   let set = [line for line in output.read_text()?.lines() if ! line.starts_with("PATH=")]
   assert set == ["HOME=/home/laputa", "LANG=C.UTF-8", "LIBSEAT_BACKEND=seatd", "LOGNAME=laputa", "PAGER=less", "SHELL=/bin/xshi", "USER=laputa", "XDG_RUNTIME_DIR=/run/user/1000"], set.join(" ")
+}
+
+# The end of the first process of a pid namespace says how the machine went down.
+test test_the_workstation_goes_down_through_its_init_and_only_for_root [fs, process, error] { |ctx|
+  let work = test.temp_dir(ctx, name: "power")?
+  let probe = run.capture --text unshare -Urmpf mount -t tmpfs tmpfs $work
+  test.skip("unprivileged user, mount and pid namespaces are unavailable") when ! probe.status.ok
+  for ending in [{name: "poweroff", code: 130}, {name: "reboot", code: 129}] {
+    let root = fp"{work}/{ending.name}"
+    let output = fp"{work}/{ending.name}.txt"
+    let status = linux.run_in_namespaces(
+      process.command_argv(ctx.xsh_bin, ["xsh", p"tests/system/fixtures/workstation_power_root.xsh".resolve()?, "--", root, ending.name], fs.cwd()?, {XSH_MODULE_PATH: fs.cwd()?.display()}, stdout: output, stderr: output, timeout: 60s),
+      unshare: ["user", "mnt", "pid"],
+      map_root_user: true,
+      fork: true,
+    )?
+    assert status.shell_code()? == ending.code, f"{ending.name} ended with {status.shell_code()?}: {output.read_text() ?? ""}"
+    let log = fp"{root}/log"
+    assert fp"{log}/refused".read_text()? == f"2 Usage: doas {ending.name}\n1 {ending.name}: only root can do this, and nothing has changed. Type: doas {ending.name}\n"
+    assert fp"{log}/worker".read_text()? == "started\n" 
+    assert fp"{log}/down".read_text()? == "left: \n", "a program was still running when the filesystems were to be unmounted"
+  }
 }
 
 type Refused = {argv: List[Str], code: Int, said: Str}

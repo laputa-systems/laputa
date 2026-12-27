@@ -1,0 +1,30 @@
+#!/bin/xsh
+##! Turn the machine off, or restart it when called `reboot`. PID 1 does it, as for any other request: it stops the services, ends every program, unmounts the filesystems, and only then goes down.
+# What xinit does on a signal, by the name of this command.
+const SIGNALS: Map[Str] = {poweroff: "USR2", reboot: "TERM"}
+
+proc main(...argv: List[Str]) [process, io, error] {
+  let name = process.script_path()?.name
+  let signal = SIGNALS.get(name)?
+  let what = if name == "reboot" { "Restarts the machine" } else { "Turns the machine off" }
+  let usage = f"""Usage: doas {name}
+
+{what} once the services have stopped and the
+filesystems are unmounted. Every program ends at once, without a question about
+unsaved work."""
+  if argv in [["-h"], ["--help"]] {
+    print $usage
+    return
+  }
+  guard argv.is_empty() else {
+    eprint $usage
+    exit 2
+  }
+  guard unix.id()?.euid == 0 else {
+    eprint f"{name}: only root can do this, and nothing has changed. Type: doas {name}"
+    exit 1
+  }
+  process.kill(1, signal:)
+}
+
+main(@args)

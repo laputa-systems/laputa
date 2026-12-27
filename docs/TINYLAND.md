@@ -350,6 +350,16 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   password ends the lock, and without the other two, `drives` and `wifi` don't work. A
   system whose installer set a password before one of them existed needs its line added by
   hand.
+- **`doas poweroff` turns the machine off and `doas reboot` restarts it.** Both ask PID 1, which
+  [stops the services and unmounts the filesystems](BOOT.md#shutdown) first. Nobody is asked about unsaved
+  work: every window closes at once. They need the password as every `doas` does, and without `doas` they
+  say so and change nothing. The launcher has no entry for them and the power button does nothing
+  ([LAP-226](../TODO.md)). A drill turns a copy of the built image off, restarts it and then cuts its power, and
+  asks each next boot whether the filesystem had to be repaired:
+
+  ```sh
+  $XSH_HOST tests/integration/workstation_power.xsh
+  ```
 - **Ctrl+Alt+Fn does nothing here.** The profile's seatd binds no virtual terminal.
 - **What is copied from a window survives that window:** its text, or a picture copied without
   text, up to 16 MiB. There is no primary selection, because Ghostty doesn't use it on Wayland.

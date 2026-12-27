@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 226
+Next: 227
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -365,6 +365,16 @@ and its remaining limits.
 - **Problem:** Nothing answers when Chromium wants to show a file chooser, so a person can't attach a file to a mail or a form on a web page, open a local file with Ctrl+O, or save a picture from its menu. The page's button does nothing and says nothing. Chromium takes a chooser from GTK, Qt or a desktop portal over D-Bus, and the profile has none of them on purpose.
 - **Recommendation:** Decide first whether the Workstation needs uploads. If it does, the small way is a chooser in chromium-build that starts a program of the desktop, such as a list in the style of `tinyland-launcher`, and reads the chosen paths from it.
 - **Acceptance:** A file picked with the keyboard arrives in a page's file field in the Workstation's session proof, and Escape leaves the page as it was.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-226 · P3 · The launcher can't turn the Workstation off, and the power button does nothing
+
+- **Area:** Workstation · Desktop
+- **Where:** `profiles/qemu-workstation/usr/share/applications`; `packages/baselayout/files/rootfs/etc/doas.conf` and `installer/desktop_account.xsh`; tinyland `docs/desktop.md`
+- **Problem:** `doas poweroff` and `doas reboot` are the only ways down, and both are typed in a terminal. The launcher has no entry. No program reads the power button, so a press does nothing and holding it cuts the power.
+- **Recommendation:** Decide first, then build. An entry that opens a terminal and asks for the password needs no new rule, but takes several steps. One without a password needs a free `doas` rule, as `drives` and `wifi` have, and something against a mistaken Enter, because no window is asked about unsaved work. The button needs a program that reads its input device as root, and a choice between power-off, lock and nothing.
+- **Acceptance:** What was decided works in the Workstation, a mistaken key doesn't end the session, and the filesystems are clean afterwards.
 - **Fix with:** none
 - **Effort:** M
 
