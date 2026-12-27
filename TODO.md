@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 216
+Next: 217
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -13,15 +13,15 @@ owns shared substrate changes; peer IDs below identify coordination, not authori
 to modify another checkout. Owning topic documents record qualified behavior
 and its remaining limits.
 
-### LAP-213 · P1 · An update deletes files saved outside /etc, /home and /var
+### LAP-216 · P3 · A VM can't confirm an update when its old image is damaged
 
-- **Area:** Installed systems · updates
-- **Where:** `system/installed_state.xsh` (`installed_state_trees`), `system/installed_activation.xsh`, `packages/baselayout`
-- **Problem:** The root slot is writable, but an update keeps only the state trees. What a person saves in `/root`, `/opt`, `/srv`, `/usr/local` or `/mnt` is missing after one update and overwritten by the second. `laputa-generation activate` now names such files and stops, and `--save-files` [copies them to /var/laputa-saved](docs/INSTALLER.md#files-saved-outside-the-state-trees), but the new system still starts without them.
-- **Recommendation:** Keep `/root`, `/opt`, `/srv`, `/usr/local` and mount points across updates, with a one-time copy from the old slot. This changes the layout of installed machines, so it needs the owner's decision.
-- **Acceptance:** Files saved there, `/root/.ssh` among them, are in place after two updates and after a rollback, with their owners and modes.
+- **Area:** Activation · VM images
+- **Where:** `system/activation.xsh` (`activation_confirm_guest_health`)
+- **Problem:** A VM's update is confirmed by its health report, and that check also verifies the stored image of the generation it replaces. When that copy is damaged, the working new generation is never confirmed. Once its boots are used up, the launcher refuses the damaged one too, so nothing starts any more. Installed systems no longer have this: `activation_confirm_health` keeps no fallback in that case.
+- **Recommendation:** Use `activation_retained_image` there too, and have the launcher say that no earlier generation is retained.
+- **Acceptance:** With a damaged image of the replaced generation, a VM that reports itself healthy is confirmed and keeps running, and a rollback says that none is retained.
 - **Fix with:** none
-- **Effort:** M
+- **Effort:** S
 
 ### LAP-94 · P2 · Seed host-tools still installs build-base instead of the owned clang
 

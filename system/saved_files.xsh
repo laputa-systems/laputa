@@ -32,7 +32,8 @@ export proc tree(folder: Path) [fs, error] -> Result[List[Path], Error] {
   Ok([entry.path for entry in fs.walk(folder, gitignore: false, hidden: true)])
 }
 
-proc same_file(left: Path, right: Path) -> Result[Bool, Error] {
+## Whether LEFT and RIGHT are the same kind of file with the same owner, mode and contents.
+export proc same_file(left: Path, right: Path) [fs, error] -> Result[Bool, Error] {
   return Ok(false) unless right.exists(follow_symlinks: false)?
   let ours = fs.stat(left)?
   let theirs = fs.stat(right)?
@@ -50,6 +51,16 @@ proc has_copy(root: Path, name: Path, folder: Path) -> Result[Bool, Error] {
   }
 
   Ok(true)
+}
+
+## The space that NAMES, paths below ROOT, and what they hold take up.
+export proc copy_bytes(root: Path, names: List[Path]) [fs, error] -> Result[Int, Error] {
+  var total = 0
+  for name in names {
+    for file in tree(root / name)? { total += fs.stat(file)?.blocks_512 * 512 }
+  }
+
+  total
 }
 
 # The folders in STORE with copies from GENERATION: its short name, and that name with a number for each later copy.
@@ -79,7 +90,8 @@ export proc without_copy(root: Path, names: List[Path], store: Path, generation:
   }
 }
 
-proc copy_into(root: Path, names: List[Path], folder: Path) {
+## Copy NAMES, paths below ROOT, to the same paths below FOLDER with their owners, modes and times, and write them out.
+export proc copy_into(root: Path, names: List[Path], folder: Path) [fs, process, error] -> Result[Unit, Error] {
   let target = path.absolute(folder)?
   var rest = names
   while ! rest.is_empty() {

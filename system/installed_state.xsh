@@ -1,5 +1,6 @@
 ##! Find, check, and mount the state partition of an installed disk.
 use system.activation
+use system.kept_files
 
 ## Where the state filesystem is mounted before its trees are bound over the root's.
 export const installed_state_root = p"/run/laputa-state"
@@ -200,6 +201,32 @@ export proc bind_state(state: Path, root: Path) [fs, process, error] -> Result[L
   }
 
   notices
+}
+
+## Create the places of the kept folders in ROOT that the image did not bring.
+export proc create_kept_places(root: Path) [fs, error] -> Result[List[Str], Error] {
+  collect {
+    for name in kept_files.kept_folders {
+      let missing = missing_mount_point(root / name, true)
+      yield missing when missing != null
+    }
+  }
+}
+
+## Bind the kept folders below KEPT over their places in ROOT, and return what the running system goes without. A folder that KEPT does not hold stays the root's own. A filesystem that is later mounted inside one is not seen below KEPT.
+export proc bind_kept(kept: Path, root: Path) [fs, process, error] -> Result[List[Str], Error] {
+  let absent = [f"/{name}" for name in kept_files.kept_folders if ! ((kept / name).is_dir() ?? false)]
+  collect {
+    if ! absent.is_empty() { yield f"not kept yet, still the running system's own: {absent.join(", ")}" }
+    for name in kept_files.kept_folders {
+      continue unless (kept / name).is_dir() ?? false
+      let bound = try {
+        bind_over(kept / name, root / name)
+        linux.mount(b"none", root / name, options: ["private"])
+      }
+      if let Err(problem) = bound { yield f"/{name} is the running system's own and the next update does not keep it: {problem.message}" }
+    }
+  }
 }
 
 ## Mount DEVICE, which replays the log a power loss left, then bind its trees over the root's. Returns what the running system goes without. A failure leaves nothing mounted, or says what is.

@@ -1,0 +1,149 @@
+##! The folders outside the state trees that an update keeps, and what is copied to them from a root slot.
+use system.container_build
+use system.installed_disk
+use system.kept_files
+
+# Every file of the fixture counts as saved by a person: no file has this time.
+const image_ns = 0
+
+type Machine = {root: Path, kept: Path, store: Path}
+
+proc machine(ctx: TestContext, name: Str) -> Result[Machine, Error] {
+  let work = path.absolute(test.temp_dir(ctx, name:)?)?
+  let root = work / "slot"
+  for folder in ["root/.ssh", "opt/tool", "srv", "mnt/backup", "usr/local/bin"] { (root / folder).mkdir() }
+  (root / "root/.ssh").chmod(0o700)
+  (root / "root/.ssh/key").write("a key\n", mode: 0o600)
+  (root / "root/notes").write("first notes\n")
+  (root / "opt/tool/link").symlink(to: p"/usr/bin/tool")
+  Machine(root:, kept: work / "kept", store: work / "saved")
+}
+
+proc plan(slot: Machine, generation: Str) -> Result[kept_files.Takeover, Error] {
+  let entries = [entry for name in kept_files.kept_folders for entry in installed_disk.root_entries(slot.root, slot.root / name)?]
+  kept_files.takeover(slot.root, generation, slot.kept, entries, image_ns)
+}
+
+proc take(slot: Machine, generation: Str) -> Result[kept_files.Takeover, Error] {
+  let planned = plan(slot, generation)?
+  kept_files.take_over(slot.root, planned, slot.kept, slot.store)
+  planned
+}
+
+proc kept_text(slot: Machine, name: Str) -> Result[Str?, Error] {
+  if (slot.kept / name).exists()? { Ok((slot.kept / name).read_text()?) } else { Ok(null) }
+}
+
+test test_saved_files_get_their_place_with_owner_and_mode [fs, process, error] { |ctx|
+  let slot = machine(ctx, "taken")?
+  let _ = take(slot, "a")?
+  assert kept_text(slot, "root/.ssh/key")? == "a key\n"
+  assert (slot.kept / "root/.ssh/key").metadata()?.mode % 512 == 0o600
+  assert (slot.kept / "root/.ssh").metadata()?.mode % 512 == 0o700
+  assert (slot.kept / "root").metadata()?.mode % 512 == 0o700, "others can look into root's folder"
+  assert (slot.kept / "opt/tool/link").readlink()? == p"/usr/bin/tool"
+  assert (slot.kept / "mnt/backup").is_dir()?, "an empty folder is a mount point"
+  assert (slot.root / "root/notes").read_text()? == "first notes\n", "the slot was changed"
+  assert ! (slot.kept / ".partial").exists()?
+  assert (slot.kept / "usr/local/bin").is_dir()?
+}
+
+test test_deleted_and_edited_files_stay_as_the_person_left_them [fs, process, error] { |ctx|
+  let slot = machine(ctx, "left-alone")?
+  let _ = take(slot, "a")?
+  (slot.kept / "root/.ssh/key").remove()
+  (slot.kept / "opt/tool").remove()
+  (slot.kept / "root/notes").write("my edit\n")
+  for _ in range(2) { assert ! take(slot, "a")?.changed }
+  assert kept_text(slot, "root/.ssh/key")? == null, "a deleted file came back"
+  assert ! (slot.kept / "opt/tool").exists()?
+  assert kept_text(slot, "root/notes")? == "my edit\n"
+  assert ! slot.store.exists()?
+}
+
+test test_only_what_is_new_in_a_slot_is_copied_later [fs, process, error] { |ctx|
+  let slot = machine(ctx, "later")?
+  let _ = take(slot, "a")?
+  (slot.kept / "root/.ssh/key").remove()
+  (slot.root / "root/later").write("later\n")
+  (slot.root / "opt/tool/new").write("new\n")
+  assert take(slot, "a")?.files == [p"root/later", p"opt/tool/new"]
+  assert kept_text(slot, "root/later")? == "later\n"
+  assert kept_text(slot, "opt/tool/new")? == "new\n"
+  assert kept_text(slot, "root/.ssh/key")? == null
+}
+
+test test_other_contents_of_the_same_name_are_put_aside_once [fs, process, error] { |ctx|
+  let slot = machine(ctx, "clash")?
+  let _ = take(slot, "a")?
+  (slot.kept / "root/notes").write("my edit\n")
+  (slot.root / "root/notes").write("the slot's edit\n")
+  assert take(slot, "a")?.clashes == [p"root/notes"]
+  assert kept_text(slot, "root/notes")? == "my edit\n"
+  assert (slot.store / "a/root/notes").read_text()? == "the slot's edit\n"
+  assert ! take(slot, "a")?.changed
+}
+
+test test_a_folder_that_became_a_file_does_not_stop_the_rest [fs, process, error] { |ctx|
+  let slot = machine(ctx, "blocked")?
+  kept_files.create_kept_folders(slot.kept)
+  (slot.kept / "root/.ssh").write("not a folder\n")
+  assert take(slot, "a")?.clashes == [p"root/.ssh/key"]
+  assert kept_text(slot, "root/.ssh")? == "not a folder\n"
+  assert kept_text(slot, "root/notes")? == "first notes\n"
+  assert (slot.store / "a/root/.ssh/key").read_text()? == "a key\n"
+}
+
+test test_a_cut_copy_starts_again [fs, process, error] { |ctx|
+  let slot = machine(ctx, "cut")?
+  (slot.kept / ".partial/root").mkdir()
+  (slot.kept / ".partial/root/notes").write("fir")
+  # The last cut came after some files had their places and before that was recorded.
+  (slot.kept / "opt/tool").mkdir()
+  (slot.kept / "opt/tool/link").symlink(to: p"/usr/bin/tool")
+  let _ = take(slot, "a")?
+  assert kept_text(slot, "root/notes")? == "first notes\n"
+  assert ! slot.store.exists()?
+}
+
+test test_two_slots_fill_the_same_folders [fs, process, error] { |ctx|
+  let slot = machine(ctx, "two")?
+  let _ = take(slot, "a")?
+  (slot.root / "root/second").write("second\n")
+  let _ = take(slot, "b")?
+  assert kept_text(slot, "root/second")? == "second\n"
+  assert kept_text(slot, "root/notes")? == "first notes\n"
+  assert ! slot.store.exists()?, "equal files are no clash"
+  kept_files.forget_others(slot.kept, ["b"])
+  assert kept_files.taken_from(slot.kept, "a")?.len() == 0
+  assert kept_files.taken_from(slot.kept, "b")?.len() > 0
+}
+
+type BindReport = {notices: List[Str], notes: Str, own: Str, saved: Str, local: Bool, disk: Bool, backup_in_state: Bool}
+
+test test_a_disk_mounted_in_a_kept_folder_is_not_part_of_the_state [fs, process, error] { |ctx|
+  let work = path.absolute(test.temp_dir(ctx, name: "bind")?)?
+  let probe = run.capture --text unshare -Urm mount -t tmpfs tmpfs $work
+  test.skip("unprivileged user and mount namespaces are unavailable") when ! probe.status.ok
+  let output = work / "report.json"
+  let fixture = p"tests/system/fixtures/kept_bind.xsh".resolve()?
+  let status = linux.run_in_namespaces(
+    process.command_argv(ctx.xsh_bin, ["xsh", fixture, "--", work / "base"], fs.cwd()?, {XSH_MODULE_PATH: fs.cwd()?.display()}, stdout: output),
+    unshare: ["user", "mnt"],
+    map_root_user: true,
+    propagation: "private",
+  )?
+  assert status.ok
+  assert json.read(output)?.require(BindReport)? == BindReport(notices: ["not kept yet, still the running system's own: /opt"], notes: "kept\n", own: "the slot's\n", saved: "saved\n", local: true, disk: true, backup_in_state: false)
+}
+
+test test_an_image_with_files_in_a_kept_folder_is_refused [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "image-root")?
+  for folder in ["root", "opt", "usr/local/bin"] { (root / folder).mkdir() }
+  container_build.container_require_empty_kept_folders(root)
+  (root / "usr/local/bin/tool").write("shipped\n")
+  match container_build.container_require_empty_kept_folders(root) {
+    Ok(_) => fail "the bind would hide /usr/local/bin/tool"
+    Err(problem) => assert "/usr/local/bin/tool" in problem.message, problem.message
+  }
+}
