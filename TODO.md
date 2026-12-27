@@ -308,12 +308,12 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-166 · P3 · The Workstation's clock shows UTC because nothing sets a time zone
+### LAP-166 · P3 · The Workstation's status bar shows UTC whatever the time zone
 
 - **Area:** Workstation · session
-- **Where:** `profiles/qemu-workstation.xsh`; `packages/tzdata`; `installer/`; `launcher/src/bar/status.rs` in laputa-systems/tinyland
-- **Problem:** The image has neither `tzdata` nor `/etc/localtime`, and no setting names a zone. So the status bar shows "UTC" beside the time, and programs in the session take local time for UTC.
-- **Recommendation:** Add `tzdata` to the profile, let the installer ask for a zone and link `/etc/localtime` to it on the state side, and have the bar read that file. Decide what [timers](docs/TIMERS.md) do with it: their schedules are in UTC today.
+- **Where:** `launcher/src/bar/status.rs` in laputa-systems/tinyland
+- **Problem:** The installer links `/etc/localtime` to the zone it is given, and `date` follows it. The status bar still shows the time in UTC.
+- **Recommendation:** Have the bar read `/etc/localtime`, and say "UTC" only where that file is missing.
 - **Fix with:** none
 - **Effort:** S
 

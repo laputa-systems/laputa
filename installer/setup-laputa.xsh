@@ -14,13 +14,15 @@ use system.installed_activation
 use system.installed_disk
 use system.installed_loader
 use system.installed_state
+use time_zone
 
 error InstallerError = Failed(kind: Str, message: Str)
 
 type DiskParts = {esp: Path, swap: Path, root: Path, state: Path, layout: disk_layout.Layout, identities: disk_layout.LayoutIdentities}
 
-# What the installed system's state gets besides the generation's own files: a first-boot document, the hash of the desktop user's password, and a directory of boot hooks.
-type Answers = {document: Str?, password: Str?, boot_hooks: Path?}
+# What the installed system's state gets besides the generation's own files: a first-boot document, the hash of the desktop user's password, a time zone, and a directory of boot hooks.
+type Answers = {document: Str?, password: Str?, zone: Str?, boot_hooks: Path?}
+type DesktopAnswers = {password: Str?, zone: Str?}
 
 const ROOT_PARTUUID_SOURCE = "/proc/sys/kernel/random/uuid"
 const PAYLOAD_DIR = "/usr/share/laputa-installer"
@@ -286,7 +288,7 @@ proc write_state(parts: DiskParts, manifest: payload.PayloadManifest, medium: Pa
   if generation != null {
     retain_generation(state, root, parts, manifest, medium, generation)
   }
-  state_seed.seed_state(root, state, answers.document, answers.password, answers.boot_hooks)
+  state_seed.seed_state(root, state, answers.document, answers.password, answers.zone, answers.boot_hooks)
   installed_disk.write_out(state)
 }
 
@@ -408,20 +410,28 @@ proc check_medium_state_format(medium: Path, manifest: payload.PayloadManifest) 
   let _ = installed_activation.receipt_state_format(receipt, "the generation on this medium")?
 }
 
-# The password hash for the desktop user, or null for a system without a desktop. An unattended install asks nothing and leaves the desktop without a password.
-proc desktop_password(medium: Path, auto: Bool) -> Result[Str?, Error] {
+# The password hash for the desktop user and the time zone, or null for a system without a desktop or without zones. An unattended install asks nothing and leaves the desktop without a password and at UTC.
+proc desktop_answers(medium: Path, auto: Bool) -> Result[DesktopAnswers, Error] {
   let mount_point = p"/mnt/medium"
   mount_point.mkdir()
   linux.mount(medium.bytes(), mount_point, fstype: "ext4", options: ["ro"])
-  let desktop = desktop_account.has_desktop(mount_point)
+  let answers = try { ask_for_desktop(mount_point, auto)? }
   linux.umount(mount_point)
-  return Ok(null) unless desktop?
+  answers
+}
+
+proc ask_for_desktop(root: Path, auto: Bool) -> Result[DesktopAnswers, Error] {
+  return Ok({password: null, zone: null}) unless desktop_account.has_desktop(root)?
+  let zones = time_zone.has_zones(root)?
   if auto {
     phase.phase_write_line("The desktop gets no password, so it can't be locked. Set one with: doas passwd laputa")
-    return Ok(null)
+    if zones {
+      phase.phase_write_line("The clock shows UTC. Set a time zone with: doas ln -sf /usr/share/zoneinfo/Europe/Berlin /etc/localtime")
+    }
+    return Ok({password: null, zone: null})
   }
 
-  Ok(desktop_account.ask_password()?)
+  Ok({password: desktop_account.ask_password()?, zone: if zones { time_zone.ask_zone(root)? } else { null }})
 }
 
 proc install_to_disk(disk: Path, ci: Bool, auto: Bool, document: Str?) {
@@ -430,7 +440,8 @@ proc install_to_disk(disk: Path, ci: Bool, auto: Bool, document: Str?) {
   require_file(p"/usr/bin/mkfs.xfs")
   let manifest = payload.payload_read(fp"{PAYLOAD_DIR}/payload.json")?
   let medium = disk_selection.partition_device(p"/sys/block", payload.payload_image_partuuid())?
-  let answers = Answers(document:, password: desktop_password(medium, auto)?, boot_hooks: if ci { PROOF_BOOT_HOOKS } else { null })
+  let desktop = desktop_answers(medium, auto)?
+  let answers = Answers(document:, password: desktop.password, zone: desktop.zone, boot_hooks: if ci { PROOF_BOOT_HOOKS } else { null })
   phase.phase_write_line(f"Installing Laputa {manifest.profile} to {disk}")
   install_generation(disk, ci, manifest, medium, answers)
   phase.phase_write_line("Laputa install complete. Remove installer media before booting the target disk.")

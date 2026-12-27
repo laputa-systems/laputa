@@ -526,7 +526,7 @@ and `installer-qemu-manual.xsh`.
 ## Components
 
 - `installer/` holds `setup-laputa.xsh`, the partition layout (`disk_layout.xsh`), the
-  state seeding (`state_seed.xsh`), the desktop user's password (`desktop_account.xsh`), the console and phase reporting (`phase.xsh`), the payload manifest (`payload.xsh`), the background medium
+  state seeding (`state_seed.xsh`), the desktop user's password (`desktop_account.xsh`), its time zone (`time_zone.xsh`), the console and phase reporting (`phase.xsh`), the payload manifest (`payload.xsh`), the background medium
   hash (`verify-medium.xsh`), and the autoinstall and static-network boot hooks.
   Disk discovery, swap metadata, and IPv4 setup are native XSH; there are no
   installer C helpers. `/etc/laputa-installer/ci` enables the CI hook.
@@ -589,8 +589,9 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
    (`installer/disk_selection.xsh`), so `LAPUTA_ROOT_INCOMPLETE` does not
    match.
 3. For an image with a desktop, asks twice for the desktop user's password without showing
-   it, until both answers are the same and not empty. `--auto` and `--ci` ask nothing and
-   leave the user without a password.
+   it, until both answers are the same and not empty. If the image has time zones, then asks
+   for one until the answer names one or is empty; a region alone lists its places. `--auto`
+   and `--ci` ask nothing: the user has no password and the clock shows UTC.
 4. Generates a fresh version-4 `PARTUUID` for each root slot and for state from the kernel's
    `/proc/sys/kernel/random/uuid`, rejecting the placeholder and the image root
    identity, then writes the five-partition GPT via
@@ -613,7 +614,7 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
    the current generation. The document is parsed before any disk is touched. The hash of
    the desktop user's password goes into the copied `/etc/shadow`, and
    `lock-at-start yes` into `/etc/tinyland/desktop.conf`, so the installed desktop starts
-   locked. `/etc/doas.conf` then [asks for that password](TINYLAND.md#start-copy-capture-and-lock).
+   locked. The chosen time zone becomes the link [`/etc/localtime`](TINYLAND.md#start-copy-capture-and-lock). `/etc/doas.conf` then [asks for that password](TINYLAND.md#start-copy-capture-and-lock).
    `--ci` also copies the proofs' boot hooks from the CI medium into `/etc/rc.d`; no profile
    image and no other medium has them.
    The package database stays on the root slot, beside the files it describes.
