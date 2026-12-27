@@ -254,6 +254,7 @@ proc from_launcher(session: desk.Session, keyboard: Int) {
   }
   guest.expect("launcher-listed", NAME in listed, listed)
   let count = guest.start_entry(session, "wifi")?
+  guest.wait_entry(session, "wifi", count)
   time.sleep(12s)
   input.chord(keyboard, [KEY_1])
   input.chord(keyboard, [KEY_ENTER])

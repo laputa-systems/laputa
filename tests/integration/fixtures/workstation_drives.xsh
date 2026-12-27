@@ -282,7 +282,9 @@ proc automount() {
 
 proc from_launcher(session: desk.Session, keyboard: Int, entry: Str, said: Str) {
   let count = guest.start_entry(session, entry)?
+  # A notification lasts five seconds, and the window can take longer on a slow machine.
   notified(entry, said)
+  guest.wait_entry(session, entry, count)
   time.sleep(1s)
   desk.say(f"LAPUTA_PROOF_SCREENSHOT {entry}")
   time.sleep(3s)
