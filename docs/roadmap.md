@@ -53,6 +53,16 @@ have landed. Two lanes follow, and they meet at the installer proof:
   ([installer](INSTALLER.md#installed-state-and-generation-upgrades)). LAP-140
   moves the proof's QMP query into buildlib's `vm.xsh`.
 
+**Owner amendment, 2026-12-27: agent-operated desktop and headless QA.** Add
+cua-driver qualification, headless computer-use testing and an eventual
+XSH-native, Skydive-like desktop experience to explicit workstation scope.
+The headless QA and compatibility foundation can proceed independently under
+the December 19 QA exception; interactive agent UX is staged behind system
+stabilization and permission/physical-device qualification. No unrelated
+desktop expansion or change to SH1 priorities. See
+[agent-operated Laputa desktop](#campaign-agent-operated-laputa-desktop) and
+[Tinyland CU0–CU5](https://github.com/laputa-systems/tinyland/blob/main/docs/roadmap.md#campaign-agent-operated-desktop-and-headless-computer-use).
+
 **Owner direction, 2026-12-21: Laputa self-hosting fleet OS, tier 1.** The
 [fleet campaign](https://github.com/laputa-systems/stuff/blob/main/docs/roadmap.md#campaign-laputa-self-hosting-fleet-os-approved-2026-12-21-tier-1)
 makes Laputa the system the fleet is developed in: Server and Developer
@@ -1570,6 +1580,103 @@ needs a macOS aarch64 host via Docker; Asterinas has independent gates.
 
 See the [ticket backlog](../TODO.md), [QEMU](QEMU.md), [testing](TESTING.md),
 and the topic documents linked in each track.
+
+## Campaign: Agent-operated Laputa desktop
+
+**Owner scope, 2026-12-27.** Make the workstation a real agent-operable
+Wayland desktop, with headless execution as the default development/QA loop.
+Qualify upstream computer use first, then implement a typed XSH-native
+computer-use layer. The aspirational interactive experience is
+[OpenAI Skydive](https://openai.com/index/meet-skydive/): continuous visual
+observation, low-latency actions, human/agent collaboration and interruption,
+optionally voice. This is an experience reference, not an API dependency
+or a claim of model parity.
+
+### Scope and architectural decisions
+
+- Tinyland owns compositor state, observations, input routing, frame/damage
+  generation and authorization primitives; its [CU0–CU5 campaign](https://github.com/laputa-systems/tinyland/blob/main/docs/roadmap.md#campaign-agent-operated-desktop-and-headless-computer-use)
+  owns the shared protocol. Laputa owns package/profile integration, session
+  lifecycle, permission UI, end-to-end fixtures, and native XSH policy.
+  Buildlib owns reusable VM supervision; bctl owns its existing remote
+  transport/host display adapter. usr owns agent tool registration and model
+  orchestration; coordinate rather than creating another agent harness.
+- Pin [cua-driver 0.87.0](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.87.0)
+  (prerelease commit `58fd2cf726de3cfae1cba29e0498a2fd97b2bdd1`) as a
+  compatibility oracle, not a permanent workstation dependency. Build from
+  reviewed pinned source with locked deps, Buildlib/kache and musl for amd64
+  and arm64. Inventory licenses, native linkage and runtime closure. Run
+  reference fixtures outside the shipped system as necessary. No systemd,
+  D-Bus, X11/XWayland, PipeWire/portal daemon or glibc added to the canonical
+  desktop to appease one tool. Missing AT-SPI-dependent semantics remain
+  explicit gaps; independently qualify pixel/input and browser routes.
+- Reuse Tinyland `--remote --desktop` for isolated unprivileged software-only
+  sessions (no DRM, GPU, physical seat, monitor, or input device). Use an
+  XSH host adapter for its existing frame/ack/input transport. Reuse existing
+  canonical-generation packages and disposable overlays, not a parallel
+  distribution. Where an app actually requires GPU/physical features, record
+  that limitation and use the current QEMU/physical gates rather than fake
+  success. Headless CI needs no model API or real account.
+- Native XSH API should have typed session, window, frame and element handles;
+  observation (windows, focus, geometry, frame/damage, events), actions
+  (pointer, key/text, scroll/drag, focus, clipboard and app launch), waits
+  (condition/present generation), cancellation and permission status. Use
+  expected state/generation guards, deadlines, structured errors and a
+  separately scoped browser/CDP path with exact window/tab binding.
+  Pixel/keyboard fallback remains valid; prefer application-level semantic
+  interfaces and typed native browser control when present. Do not claim a
+  general accessibility tree without application/toolkit evidence.
+- Native permission policy is explicit session/target/action grants, revocable
+  and time-bounded. Default to disposable isolated agents; interactive sessions
+  are opt-in. Capture and input are independent capabilities. Lock, logout,
+  suspend, user takeover, agent failure and revocation cancel queued actions
+  and release held input. No privileged device access, unrestricted CDP or
+  arbitrary network-exposed control endpoint. Keep user-visible agent status,
+  stop control, approval for consequential actions and local audit metadata;
+  capture data is sensitive, excluded from routine telemetry.
+
+### Dependency-driven execution
+
+| Slice | Owner | Deliverable / promotion gate |
+| --- | --- | --- |
+| DC0 | Coordinator | Align Tinyland CU0 contract, canonical generation and fixture matrix, pin driver and reference environment; one writer for integration and package/profile pins. |
+| DC1 | Headless QA lane | XSH runner over Tinyland remote-only desktop, with deterministic native fixture + terminal/launcher/bar smoke. Run on Linux amd64/arm64; verify state, pixels, input and cleanup independently; capture artifacts only on failure unless explicitly requested. |
+| DC2 | Compatibility/package lane | Optional cua-driver source recipe/harness, native Wayland driver preflight, upstream catalog subset and native versus refused route matrix; same real fixtures in the reference compositor and Tinyland. Reuse upstream harness where useful. Gate on accepted CU2–CU4 interface, but build/reference work starts immediately. |
+| DC3 | Installed desktop lane | Boot canonical generation with cached overlays under existing Buildlib VM supervision; execute the same behavioral scripts in software-output and existing virtio/physical paths as available; qualify Ghostty, browser, launcher, bar, clipboard, settings/lock and native popup workflows. Keep full ISO install for installer changes, and physical/DRM/VT as separate gates. |
+| DC4 | XSH native SDK lane | Implement typed observe/act/wait/events client using frozen CU0 contract and reusable fixtures. Expose CLI and opt-in usr tool/MCP adapter; no Python/TS wrapper, no new repo or permanent daemon without measured need. Differentially check outcomes against cua-driver on common supported actions; test stale handles, races, cancellation, permission failures, reconnect and process cleanup. |
+| DC5 | Live observation and interactive collaboration | Event-driven frame/damage subscription with bounded backpressure and resync; low-latency local action loop; separate human/agent cursor or annotation overlays excluded from model capture; test preemption, approval, pause, revoke and resume on physical device. Explore video encoding and voice/streaming model adapters only after this foundation is proven; no dependency on a proprietary model or endpoint. |
+
+DC1, DC2 reference setup and DC4 contract-driven fixture work can proceed in
+parallel after DC0; integrate small green slices with one owner for shared
+contracts. DC3 starts with the first end-to-end headless slice; DC5 is
+staged behind DC3/DC4, the upstream hardware gates and workstation stabilization.
+No bespoke merge queue, new CI orchestration system or replacement compositor.
+
+### Testing and evidence
+
+Use a synthetic instrumented Wayland fixture and real Ghostty, launcher/bar
+and Chromium-compatible browser builds, then expand toolkit coverage as
+available. Include app launch/close, workspace/focus, text entry including
+Unicode, keyboard shortcuts, mouse, scroll/drag, clipboard, menus/popups,
+window resize, browser form and native dialog, and isolated parallel sessions.
+Assert application state and independent compositor/pixel oracles, not
+successful tool return codes alone. Exercise malformed/unauthorized actions,
+stale frames and handles, target death, lock/suspend, human takeover,
+interrupted drags, partial writes and backpressure.
+
+Track cold/warm session readiness, p50/p95/p99 action-to-observable-state and
+action-to-present, frame age, idle and active CPU/RSS, bytes/frame, dropped
+frames, sessions per host and task success rate. Use Threadripper quiet-host
+measurement and existing fleet perf gates; separate model time, app/render
+time, IPC and transport. Proposed stretch targets pending reproducible
+baseline: headless fixture session ready in under one second warm,
+p95 local action-to-present below 50 ms for a simple 1280x800 fixture,
+and human preemption within one compositor event-loop turn. No absolute
+ratchet until measured. No model access required for regression tests;
+optional offline/replayed or separately evaluated live agent trials with
+objective task scoring. Record exact revisions, commands, hardware, skips,
+unsupported features, and failure artifacts. Headless passes never imply
+physical or background-toolkit qualification.
 
 ## Later
 
