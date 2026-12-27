@@ -57,7 +57,7 @@ proc fill_state() {
       let file = fp"/home/laputa-fill-{size}-{index}"
       let filled = try {
         file.write(block[..size])
-        fs.fsync(file)
+        fs.fsync(file)?
       }
       break when filled is Err(_)
     }

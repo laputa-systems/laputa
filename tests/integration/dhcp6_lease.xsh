@@ -550,7 +550,7 @@ proc run_drill(drill: guest_drill.Drill, keygen: Path) [fs, net, process, env, t
     ssh_checks(session)
     link_checks(agent, server, guest)
     restart_checks(agent, server, session, scope_id)
-    final_checks(agent, server)
+    final_checks(agent, server)?
   }
   if let Err(problem) = checked {
     debug_state(agent, router, server)

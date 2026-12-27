@@ -11,6 +11,7 @@ use system.efi
 use system.first_boot
 use system.image as system_image
 use system.installed_activation
+use system.installed_disk
 use system.installed_loader
 use system.installed_state
 
@@ -228,6 +229,8 @@ proc install_kernel_to_esp(esp: Path, root_partuuid: Str, generation: activation
     let cmdline = installed_loader.loader_cmdline(installed_loader.LoaderTarget(root_partuuid:, generation: generation.id))
     fp"{boot_dir}/{installed_loader.live_loader_name}".write(efi.efi_bundle(stub.read_bytes()?, kernel.read_bytes()?, cmdline)?)
   }
+
+  installed_disk.write_out(mount_point)
 }
 
 # Compare the receipt of the generation now on the root partition with the manifest's.
@@ -302,6 +305,7 @@ proc write_state(parts: DiskParts, manifest: payload.PayloadManifest, medium: Pa
     retain_generation(state, root, parts, manifest, medium, generation)
   }
   state_seed.seed_state(root, state, answers.document, answers.password, answers.boot_hooks)
+  installed_disk.write_out(state)
 }
 
 # Put the generation on the freshly partitioned disk: the image, the ESP, the grown filesystem, its receipt, and the state seeded from it. The ESP format runs beside the image write.
@@ -312,6 +316,7 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
   wait_for(parts.root)
   wait_for(parts.state)
   linux.mkswap(parts.swap)
+  installed_disk.flush_device(parts.swap)
   let partition_ms = elapsed_ms(partition_started)?
   phase.phase_emit(.Partition, .Passed, partition_ms, {bytes: fp"/sys/block/{disk.name}/size".read_text()?.trim() as Int * SECTOR_BYTES, sha256: "", expected: ""})
 
@@ -321,7 +326,7 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
   let image_started = time.monotonic()?
   let copied = try {
     copy_image(medium, parts.root, manifest.image_bytes)
-    linux.blockdev_flush(parts.root)
+    installed_disk.flush_device(parts.root)?
   }
 
   let esp_status = wait esp_format?
@@ -334,6 +339,7 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
 
   let generation = payload_generation(manifest)?
   install_kernel_to_esp(parts.esp, parts.identities.root_a, generation)
+  installed_disk.flush_device(parts.esp)
   phase.phase_emit(.Esp, .Passed, elapsed_ms(esp_started)?, {bytes: 0, sha256: "", expected: ""})
 
   let grow_started = time.monotonic()?
@@ -343,7 +349,7 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
     return Err(InstallerError.Failed(kind: "grow", message: f"resize2fs failed on {parts.root}"))
   }
 
-  linux.blockdev_flush(parts.root)
+  installed_disk.flush_device(parts.root)
   phase.phase_emit(.Grow, .Passed, elapsed_ms(grow_started)?, {bytes: fp"/sys/block/{disk.name}/{parts.root.name}/size".read_text()?.trim() as Int * SECTOR_BYTES, sha256: "", expected: ""})
 
   let receipt_started = time.monotonic()?
@@ -352,6 +358,7 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
 
   let state_started = time.monotonic()?
   write_state(parts, manifest, medium, answers, generation)
+  installed_disk.flush_device(parts.state)
   phase.phase_emit(.State, .Passed, elapsed_ms(state_started)?, {bytes: disk_layout.extent_bytes(parts.layout.state), sha256: "", expected: ""})
 }
 

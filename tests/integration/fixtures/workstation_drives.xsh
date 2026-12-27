@@ -356,7 +356,7 @@ proc fill(folder: Path) {
     let file = fp"{folder}/fill-{index / 16 % 2}"
     let wrote = try {
       let _ = bytes.write_at(file, index % 16 * 1MiB, block, create: true)?
-      fs.fsync(file)
+      fs.fsync(file)?
     }
     if let Err(problem) = wrote {
       progress.write(f"stopped at {index} MiB: {problem.message}")
