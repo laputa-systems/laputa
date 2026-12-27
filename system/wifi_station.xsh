@@ -15,6 +15,9 @@ const ATTR_AUTH_TYPE = 53
 const ATTR_REASON = 54
 const ATTR_SOCKET_OWNER = 204
 
+## Association failures distinguished from transport errors.
+export error StationError = AssociationTimeout(message: Str)
+
 ## One recently observed open access point.
 export type Candidate = {ssid: Bytes, bssid: Bytes, frequency: Int}
 
@@ -119,24 +122,43 @@ pure contains_candidate(results: List[nl.Message], candidate: Candidate) -> Bool
   false
 }
 
-## Associates with the selected open BSS, keeping the client as socket owner.
-export proc join(client: nl.Client, interface: nl.Interface, candidate: Candidate) [process, time, error] -> Result[Unit, Error] {
+## Associates with the selected open BSS. The caller owns the client socket and must close it on failure or cancellation. The separate event socket must already subscribe to the mlme multicast group.
+export proc join(client: nl.Client, events: nl.Client, interface: nl.Interface, candidate: Candidate) [process, net, time, error] -> Result[Unit, Error] {
+  guard client.fd != events.fd else { fail "station events need a separate socket" }
   let results = nl.request(client, nl.CMD.get_scan, [nl.attr_u32(nl.ATTRS.ifindex, interface.index)?], dump: true)?
   guard contains_candidate(results, candidate) else { fail "the selected open access point is no longer in the scan results" }
   let _ = nl.request(client, CMD_CONNECT, connect_attrs(interface.index, candidate)?)?
-  for _ in range(150) {
-    return when associated(client, interface, candidate.bssid)
-    time.sleep(200ms)
+  let deadline = time.monotonic()? + 30000000000
+  return when associated(client, interface, candidate.bssid)
+  while time.monotonic()? < deadline {
+    let ready = unix.poll_fds([{fd: events.fd, events: ["readable"]}], 500ms)?
+    if ! ready.is_empty() {
+      let _ = nl.receive_event(events)?
+      return when associated(client, interface, candidate.bssid)
+    }
   }
-  fail "wireless association timed out"
+  return when associated(client, interface, candidate.bssid)
+  Err(StationError.AssociationTimeout("wireless association timed out"))
 }
 
-## Requests disconnection and waits until the association is gone.
-export proc leave(client: nl.Client, interface: nl.Interface, candidate: Candidate) [process, time, error] -> Result[Unit, Error] {
-  let _ = nl.request(client, CMD_DISCONNECT, [nl.attr_u32(nl.ATTRS.ifindex, interface.index)?, nl.attr_u16(ATTR_REASON, 3)?])?
-  for _ in range(100) {
-    return unless associated(client, interface, candidate.bssid)
-    time.sleep(100ms)
+## Waits for an association to end. The separate event socket must already subscribe to the mlme multicast group.
+export proc wait_disconnected(client: nl.Client, events: nl.Client, interface: nl.Interface, bssid: Bytes) [process, net, time, error] -> Result[Unit, Error] {
+  guard client.fd != events.fd else { fail "station events need a separate socket" }
+  let deadline = time.monotonic()? + 10000000000
+  return unless associated(client, interface, bssid)
+  while time.monotonic()? < deadline {
+    let ready = unix.poll_fds([{fd: events.fd, events: ["readable"]}], 500ms)?
+    if ! ready.is_empty() {
+      let _ = nl.receive_event(events)?
+      return unless associated(client, interface, bssid)
+    }
   }
+  return unless associated(client, interface, bssid)
   fail "wireless disconnect timed out"
+}
+
+## Requests disconnection and waits until the association is gone. The event socket must already subscribe to the mlme multicast group.
+export proc leave(client: nl.Client, events: nl.Client, interface: nl.Interface, candidate: Candidate) [process, net, time, error] -> Result[Unit, Error] {
+  let _ = nl.request(client, CMD_DISCONNECT, [nl.attr_u32(nl.ATTRS.ifindex, interface.index)?, nl.attr_u16(ATTR_REASON, 3)?])?
+  wait_disconnected(client, events, interface, candidate.bssid)
 }

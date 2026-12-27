@@ -357,18 +357,27 @@ point as with a cable. One thing is open:
   Chromium may, waits for the dead one first. The fix would be in `dhcpc`: withdraw the
   contribution when the carrier is lost.
 
-LAP-16 adds an opt-in XSH open-network station prototype in `system/wifi_station.xsh`.
+The primary station direction is XSH, with the incumbent `wpa_supplicant` retained until
+authenticated operation and its security and protocol review are qualified. LAP-16 adds an
+opt-in XSH open-network station prototype in `system/wifi_station.xsh`.
 It scans for an explicitly named open BSS, associates while its owning netlink socket stays
 open, and provides disconnect and rejoin operations to its caller. It does not configure IP,
 manage credentials, reconnect automatically, or replace the production supplicant. Scan waits
-up to 30 seconds for an nl80211 completion event; association and disconnection poll the scan
-state for up to 30 and 10 seconds respectively. Events are not correlated to individual scan
-requests, and polling is not a general connection-event monitor. The caller owns retries and
-socket lifetime. The opt-in `tests/integration/fixtures/wifi_station_run.xsh` exercise uses
+up to 30 seconds for an nl80211 completion event. Association and disconnection wake on
+nl80211 events and read association state, with a final state read at their 30- and 10-second
+deadlines. Events are not correlated to individual scan requests, and the event reader is not
+a general connection-event monitor. The caller subscribes to `mlme`, owns retries and the
+association socket, and closes that socket on failure or cancellation. Native protected-network
+authentication is not implemented; it needs suitable audited protocol and cryptographic APIs,
+credential handling, and independent security review before replacement is considered. The
+current `lib.nl80211` exposes generic requests and event reads, but no station WPA handshake
+or key-management API. The opt-in
+`tests/integration/fixtures/wifi_station_run.xsh` exercise uses
 prebuilt guest, hwsim kernel and access-point inputs in isolated copies; on x86_64 it joined,
 reached the access point, disconnected, rejoined, detected access-point loss and rejoined after
-restart. The reused image separately reported its desktop proof did not finish. This run does
-not qualify the desktop or physical wireless hardware.
+restart. It closes the owner socket after a timed-out join, verifies a fresh connection, and
+checks that closing the owner of a successful join ends its association. The reused image separately reported its
+desktop proof did not finish. This run does not qualify the desktop or physical wireless hardware.
 
 From this worktree, set `HOST_XSH` to a host XSH executable, `XSH_ROOT` to its source
 tree, `VMLIB_ROOT` to a prepared checkout containing `vmlib/vm.xsh`, and `WORKSTATION_IMAGE`,
