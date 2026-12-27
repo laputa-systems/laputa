@@ -71,6 +71,8 @@ test test_redaction_replaces_whole_values_in_the_forms_that_logs_hold [error] {
     {text: """login password="correct horse battery" ok""", redacted: "login password=[redacted] ok"},
     {text: """{"token":"abc123","user":"ann"}""", redacted: """{"token":[redacted],"user":"ann"}"""},
     {text: """msg="db password=\\"two words\\" failed" """, redacted: """msg="db password=[redacted] failed" """},
+    {text: """msg="db password=\\"two \\\\\\"words three\\\\\\" four\\" end" """, redacted: """msg="db password=[redacted] end" """},
+    {text: """msg="db password=\\"ends in \\\\\\\\\\" end" """, redacted: """msg="db password=[redacted] end" """},
     {text: "wpa psk='a b c' ssid=home", redacted: "wpa psk=[redacted] ssid=home"},
     {text: "client secret_key: x9 ok", redacted: "client secret_key: [redacted] ok"},
     {text: """password="open ended""", redacted: "password=[redacted]"},

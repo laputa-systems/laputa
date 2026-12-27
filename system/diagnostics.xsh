@@ -69,7 +69,7 @@ export const MAX_DETAIL_BYTES = 2048
 ## Replacement text for a redacted value.
 export const REDACTED = "[redacted]"
 
-const SECRET_ASSIGNMENT = rx"""(?i)(password|passwd|passphrase|psk|secret|secret[_-]?key|access[_-]?key|token|api[_-]?key|private[_-]?key|authorized[_-]?keys?|tskey|credential|masterkey)([\\"']*[ \t]*[=:][ \t]*)(\\"([^"\\]|\\[^"])*(\\"|$)|"([^"\\]|\\.)*("|$)|'[^']*('|$)|[^ \t]+)"""
+const SECRET_ASSIGNMENT = rx"""(?i)(password|passwd|passphrase|psk|secret|secret[_-]?key|access[_-]?key|token|api[_-]?key|private[_-]?key|authorized[_-]?keys?|tskey|credential|masterkey)([\\"']*[ \t]*[=:][ \t]*)(\\"(\\\\\\\\|\\\\\\"|[^"\\]|\\[^"])*(\\"|$)|"([^"\\]|\\.)*("|$)|'[^']*('|$)|[^ \t]+)"""
 const AUTHORIZATION = rx"""(?i)(authorization[\\"']*[ \t]*[=:][ \t\\"']*(basic|bearer|digest|token))[ \t]+[^ \t\\"']+"""
 const URL_PASSWORD = rx"(://[^/@: \t]*):[^/@ \t]+@"
 const SSH_KEY = rx"(?i)(ssh-(rsa|ed25519|dss))[ \t]+[A-Za-z0-9+/=]+"

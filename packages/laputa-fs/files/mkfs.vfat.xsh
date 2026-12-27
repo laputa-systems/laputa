@@ -45,17 +45,19 @@ pure sectors_per_cluster(sectors: Int) -> Int {
 
 proc fat16_sectors(sectors: Int, spc: Int, reserved: Int, fats: Int, root_dir_sectors: Int) [error] -> Int {
   var fat_sectors = 1
-  var changed = true
+  var too_small = 0
 
-  while changed {
+  loop {
     let data_sectors = sectors - reserved - root_dir_sectors - fats * fat_sectors
     let clusters = data_sectors / spc
     let needed = ceil_div((clusters + 2) * 2, 512)
-    changed = needed != fat_sectors
+
+    # One more sector of table can take the last cluster that needed it. The larger table still holds every cluster, and the smaller one doesn't.
+    return fat_sectors when needed == fat_sectors or needed == too_small
+
+    too_small = fat_sectors when needed > fat_sectors
     fat_sectors = needed
   }
-
-  fat_sectors
 }
 
 proc boot_sector(label: Str, sectors: Int, spc: Int, fat_sectors: Int, serial: Int) -> Result[Bytes] {
@@ -142,7 +144,7 @@ proc format_fat16(image: Path, label: Str) {
   let _ = [boot_written, fat0_written, fat1_written]
 }
 
-type MkfsVfatOptions = {label: Str, image: List[Str]}
+type MkfsVfatOptions = {label: Str, fat_bits: Str, image: List[Str]}
 
 proc main(...argv: List[Str]) [fs, error] {
   let opts: MkfsVfatOptions = cli.applet(
@@ -152,8 +154,8 @@ proc main(...argv: List[Str]) [fs, error] {
         form: "-n LABEL",
         default: "NO NAME",
       },
-      ignored_value: {
-        form: "-F TYPE",
+      fat_bits: {
+        form: "-F BITS",
         default: "",
       },
       image: {
@@ -163,7 +165,11 @@ proc main(...argv: List[Str]) [fs, error] {
   )?
 
   if opts.image.len() != 1 {
-    return Err(FatToolError.Failed(kind: "usage", message: "usage: mkfs.vfat [-n LABEL] IMAGE"))
+    return Err(FatToolError.Failed(kind: "usage", message: "usage: mkfs.vfat [-n LABEL] [-F 16] IMAGE"))
+  }
+
+  if opts.fat_bits not in ["", "16"] {
+    return Err(FatToolError.Failed(kind: "unsupported-type", message: f"native mkfs.vfat makes FAT16 only, not FAT{opts.fat_bits}"))
   }
 
   format_fat16(fp"{opts.image[0]}", opts.label)
