@@ -1,0 +1,29 @@
+#!/bin/xsh
+##! Open a web address in the desktop's browser. Terminals call this for a link that someone clicks, so the address is whatever a program printed.
+const BROWSER = p"/usr/lib/laputa/browser.xsh"
+const LONGEST = 8192
+# Letters outside ASCII are fine: the browser encodes them. The set is Unicode's control characters, its white space and its marks for the direction of text.
+const ADDRESS = rx"^[Hh][Tt][Tt][Pp][Ss]?://[^\x00-\x20\x7f-\xa0\u{61c}\u{1680}\u{2000}-\u{200a}\u{200e}\u{200f}\u{2028}-\u{202f}\u{205f}\u{2066}-\u{2069}\u{3000}]+$"
+
+proc main(...argv: List[Str]) [process, io, error] {
+  guard argv.len() == 1 else {
+    eprint "Usage: xdg-open ADDRESS, such as https://example.org/"
+    exit 2
+  }
+  let address = argv[0]
+  # The address stays out of the message: it could hold anything.
+  guard address.byte_len() <= LONGEST and ADDRESS.matches(address) else {
+    eprint f"xdg-open: refused, because this is not an http:// or https:// address of up to {LONGEST} bytes without spaces, control characters or marks for the direction of text"
+    exit 1
+  }
+  # The browser outlives this program and the terminal. `process.spawn` doesn't wait and gives it /dev/null, so it holds no file of theirs.
+  # Its session is its own, and its directory isn't one that could keep a drive from being ejected.
+  match process.spawn(process.command_argv(BROWSER, [BROWSER, address], cwd: p"/", new_session: true)) {
+    Ok(_) => {}
+    Err(problem) => {
+      eprint f"xdg-open: {problem.message}"
+      exit 1
+    }
+  }
+}
+main(@args)
