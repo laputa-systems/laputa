@@ -177,6 +177,21 @@ test test_the_workstation_terminal_starts_without_the_users_shell_or_settings [f
   }
 }
 
+test test_the_workstation_session_has_what_a_login_sets_up [fs, process, error] { |ctx|
+  let work = test.temp_dir(ctx, name: "session")?
+  let probe = run.capture --text unshare -Urm mount -t tmpfs tmpfs $work
+  test.skip("unprivileged user and mount namespaces are unavailable") when ! probe.status.ok
+  let output = fp"{work}/environment"
+  let status = linux.run_in_namespaces(
+    process.command_argv(ctx.xsh_bin, ["xsh", p"tests/system/fixtures/workstation_session_root.xsh".resolve()?, "--", fp"{work}/root"], fs.cwd()?, {XSH_MODULE_PATH: fs.cwd()?.display()}, stdout: output),
+    unshare: ["user", "mnt"],
+    map_root_user: true,
+  )?
+  assert status.ok, output.read_text() ?? ""
+  let set = [line for line in output.read_text()?.lines() if ! line.starts_with("PATH=")]
+  assert set == ["HOME=/home/laputa", "LANG=C.UTF-8", "LIBSEAT_BACKEND=seatd", "LOGNAME=laputa", "PAGER=less", "SHELL=/bin/xshi", "USER=laputa", "XDG_RUNTIME_DIR=/run/user/1000"], set.join(" ")
+}
+
 type Refused = {argv: List[Str], code: Int, said: Str}
 
 type Browser = {argv: List[Str], pid: Int, session: Int, group: Int, directory: Str, files: List[Str]}
