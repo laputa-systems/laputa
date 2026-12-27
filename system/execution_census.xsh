@@ -189,14 +189,12 @@ pure executed_of(runs: List[Run], owner: Map[Str]) -> List[Executed] {
   }
 }
 
-# The proof hook that waits for the agent stays only while the agent runs, so both are left out.
 pure residency_of(snapshot: Snapshot, moment: Moment, owner: Map[Str]) -> List[Residency] {
-  let waiting = [one.parent for one in snapshot.processes if (moment.program.get(f"{one.pid}") ?? "") == AGENT]
   var found: Map[Residency] = {}
   let order: List[Str] = collect {
     for one in snapshot.processes {
       let pid = f"{one.pid}"
-      continue when (moment.ours.get(pid) ?? false) or one.pid in waiting
+      continue when moment.ours.get(pid) ?? false
       let program = moment.program.get(pid) ?? one.program
       yield program when program not in found
       let so_far = found.get(program) ?? {

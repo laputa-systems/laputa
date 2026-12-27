@@ -27,6 +27,8 @@ export proc inputs(root: Path, work: Path, drill: Path, files: List[Staged] = []
     {from: fp"{fixtures}/workstation_doas.xsh", to: "doas.xsh"},
     {from: fp"{root}/installer/desktop_account.xsh", to: "desktop_account.xsh"},
     {from: fp"{root}/installer/phase.xsh", to: "phase.xsh"},
+    {from: fp"{root}/guest/qemu-workstation-input.xsh", to: "qemu-workstation-input.xsh"},
+    {from: fp"{root}/guest/qemu-workstation-proof.xsh", to: "qemu-workstation-proof.xsh"},
     @files,
   ] { file.from.copy(to: fp"{staging}/{file.to}") }
   installed_drill.inputs_disk(work, staging)?
