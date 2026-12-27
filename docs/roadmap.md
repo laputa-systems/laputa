@@ -4,6 +4,75 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+### Handoff, 2026-12-27
+
+The owner stopped the agent fleet's work on this day. Nothing here is running. What is not on master is listed below
+with its branch and commit. "Read" means that a second Claude session read the whole change and found no fault; no
+person has reviewed it. No physical machine and no arm64 machine has run any of it.
+
+**On master since December 26, for the Workstation.** Tinyland is pinned at its commit 9e42070c. The bar shows local
+time, links in the terminal open in the browser, downloads are saved and open, a copied picture outlives its program,
+`ssh HOST` and tmux work in a fresh terminal, and `doas poweroff` and `doas reboot` leave a clean disk. Tested in QEMU
+without KVM; the whole session check passed except `wifi-services-wait`, which fails there for want of speed.
+
+**Open work, in the order to take it:**
+
+1. **Two tickets and three lines of documentation.** Branch `docs/workstation-ssh-key` at
+   f8293334e899e60bbdf8118c0030b701675d5849, not read, text only. It files LAP-227 (nothing in the Workstation makes an SSH key) and
+   LAP-228 (nothing corrects its clock), and moves the next ticket number to 229.
+2. **Lines of `/etc/fstab` at boot.** Pull request 230, a draft at 0122c9aa887abf2430e8e66ff4a422649ff2e4f3; the same work with a newer master is
+   branch `claude/boot-fstab-refresh` at 726bdc56f0a3e03e2066a2bfd17a0088b2287cb0. Read. The boot names every line that it could not mount, takes labels
+   and UUIDs, and waits up to 10 seconds for a late disk.
+   - It goes in together with a new XSH pin, never before one: `rc.boot` calls what XSH pull request 1704 added
+     (156c51eba2). The pin is still d3eddeef, and XSH's `release-12ec751e` lacks 1704.
+   - Next step, once a release holds 156c51eba2: put its commit into `infra/asterinas/inputs.lock` and its three
+     checksums into `ci/xsh-release.sums`, in one change with 726bdc56. Commit bfdb7a99 shows how. If XSH pull request
+     1740 is merged first, take the release after it.
+   - Tested in QEMU with labels, UUIDs, late and missing disks and broken lines. Not tested with the final pin. Tags for NFS, CIFS,
+     FUSE, NTFS and exFAT are named, not mounted.
+3. **A pointer theme for the browser (LAP-219).** Branch `feat/pointer-theme` at 68641c641a8984ed97599574e38b670d22cc1b84. Read. It packages
+   Hackneyed, and waits for the first choice below. Then take master in and set `Next` in `TODO.md` to the
+   higher number. The browser showed every pointer shape in an image, and the session check gave the same results as before.
+4. **Commands of XSH as links on the Workstation.** Branch `claude/workstation-commands` at 5fb28225791b18bbbbd30f7895640072825a192a. Read. It adds
+   134 links and a test that names a new command without one. It conflicts with master in `tests/system/profile.xsh`
+   only, where both add a test. Compose an image before the merge: so far only a root with stand-in packages was made.
+5. **musl fixes.** Pull request 236, a draft at 8d8213b3fd3530aaad7134a9e39ab220c61e0942, held on purpose: LAP-96, 107, 113, 116 and 149. It changes the
+   keys of 69 of 110 packages on x86_64, among them the compiler, Rust, Chromium and the kernel. First plan a full rebuild, compare
+   all six patches with musl's master again (two are our own, one had no answer from a maintainer), and run the
+   package's build and proof on both architectures, where they have run on neither.
+6. **A logger for each service (LAP-174).** Branch `claude/lap-174-service-logger` at 07372815e0ffc959dc1170dec5616835aee3ee88, no pull request. Leave it: with 8
+   services, one logger each takes 58.6 MB and one for all 3.4 MB, and in both designs a hanging logger blocks its
+   services. If it is taken up again, use one process and answer the hanging logger first.
+
+Branch `test/slow-emulation-waits` at 25c34cbce61845e40a61dd682ce953675bfed65f is a help for testing and nothing to merge: longer waits in the guest's
+proofs, for a machine without KVM.
+
+**Checks still owed.** LAP-164 stays open until `make wifi-workstation`, `installer-qemu-test` with
+`INSTALLER_PROFILE=qemu-workstation`, `workstation_installed`, `workstation_guest` and `laputa test qemu-tinyland-ghostty` have run with a
+complete image. The drive check passed, its password part too, in a hand-made image. LAP-105 has no result: an automatic safety check stopped the
+session that began it, so the owner decides who takes it.
+
+**Open choices for the owner:**
+
+- **The browser's pointer:** Hackneyed, which is ready and closest to Tinyland's own arrow, or Breeze or Bibata, which
+  need a new package.
+- **Keys in Ghostty (LAP-225):** Ctrl with a letter and Alt often don't reach programs, so the editor `e` can't save or quit in the
+  Workstation and tmux has no prefix key. A patch for `src/apprt/wayland` in joshuarli/ghostty is written, but it was never compiled and is on no branch, because that repository's rules
+  bar agents from opening pull requests. May an agent push it there, and who builds and tests it?
+- **The [agent-operated desktop](#campaign-agent-operated-laputa-desktop):** this fleet has not started it. Who takes it?
+- **The clock (LAP-228):** may the Workstation ask the three authenticated time servers that `qemu-maintained` uses?
+- **A wrong line in `/etc/sysctl.d` (LAP-210):** go on with the boot and name the line, or keep stopping?
+- **A `/etc/doas.conf` that doesn't load (LAP-211):** put the last good one back at boot, or leave it?
+- **Files in the browser (LAP-221, LAP-222):** a small file chooser needs a new build of Chromium. It would also repair the four
+  buttons that still end the browser. Is it wanted?
+- **Turning off without a terminal (LAP-226):** an entry in the launcher, with or without a password, and what the
+  power button does.
+- **The 134 links above:** all of them, or only the few that are missed? [PM](PM.md) says to add links only when needed.
+- **An SSH key on the Workstation (LAP-227):** move the key generator into a package that client and server share?
+
+Choices about windows, input and displays are in
+[Tinyland's roadmap](https://github.com/laputa-systems/tinyland/blob/main/docs/roadmap.md#status).
+
 **Owner direction, 2026-12-26: an XSH userspace.** Replace the native programs that exist only for Laputa with XSH in this
 repository, and delete each old program from the runtime closure. U1, device management, is active. Plan:
 [Campaign: XSH userspace](#campaign-xsh-userspace).
