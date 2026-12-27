@@ -524,7 +524,7 @@ export proc activate_bundle(system: InstalledSystem, bundle: Path, stop_at: Acti
   let receipt = bundle_receipt(bundle, digests)?
   let state_format = receipt_state_format(receipt, f"the generation in {bundle}")?
   let candidate = installed_generation(receipt.sha256().hex(), bundle_file(bundle, digests, kernel_name)?)
-  let record = activation.activation_status(system.state_dir)?
+  let record = activation.activation_settled_status(system.state_dir)?
   guard candidate.id != record.current.id else { return Err(refuse(f"generation {candidate.id} is already current")) }
   guard candidate.id != system.generation else { return Err(refuse(f"generation {candidate.id} is already running; confirm it or roll back")) }
   if let pending = record.pending {
@@ -554,7 +554,7 @@ export proc running_image_damaged(system: InstalledSystem) [fs, error] -> Result
 ## Make the running candidate current and its loader the live one, and keep the generation it replaces as the fallback. Running it again after an interruption finishes the work.
 export proc confirm_running(system: InstalledSystem, stop_at: ActivationStop? = null) [fs, process, time, error] -> Result[Str, Error] {
   let held = hold_operations(system.state_dir)?
-  let record = activation.activation_status(system.state_dir)?
+  let record = activation.activation_settled_status(system.state_dir)?
   let receipt = record.pending ?? record.current
   guard receipt.id == system.generation else { return Err(refuse(f"generation {system.generation} is not pending")) }
   adopt(system, record.pending != null, receipt, stop_at)
@@ -564,7 +564,7 @@ export proc confirm_running(system: InstalledSystem, stop_at: ActivationStop? = 
 ## Return to the previous generation at the next boot: give up a candidate, or have the firmware start the retained fallback of a confirmed generation once. Files that people saved in a slot it has to overwrite stop it, unless SAVE copies them first. Running it again after an interruption finishes the work.
 export proc roll_back(system: InstalledSystem, stop_at: ActivationStop? = null, save: Bool = false) [fs, process, time, error] -> Result[Str, Error] {
   let held = hold_operations(system.state_dir)?
-  let record = activation.activation_status(system.state_dir)?
+  let record = activation.activation_settled_status(system.state_dir)?
   if record.pending != null and record.last_operation != activation.ACTIVATION_ROLLBACK_STAGED {
     let _ = withdraw_next()?
     activation.activation_abandon(system.state_dir)

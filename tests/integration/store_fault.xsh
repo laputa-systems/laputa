@@ -1,12 +1,13 @@
-##! Package store fault drill: publish an artifact in a guest while the disk under the store
-##! fails, or lose the power at every point of it, and check what the store holds afterwards.
+##! Store fault drill: run each writer of durable package and update state in a guest while its
+##! disk fails, or lose the power at every point of it, and check what the disk holds afterwards.
 const FS_START = 1MiB
-const FS_BYTES = 16MiB
-const DISK_BYTES = 18MiB
-const MARKER_START = 17MiB
-const PAYLOAD_BYTES = 300KiB
+const FS_BYTES = 32MiB
+const DISK_BYTES = 34MiB
+const MARKER_START = 33MiB
+const LARGE_BYTES = 300KiB
+const FILESYSTEMS = ["ext4", "xfs"]
 
-type Case = {stage: Str, name: Str, trees: List[Str], acked: Bool, again: Bool}
+type Case = {id: Str, stage: Str, name: Str, kind: Str, filesystem: Str, trees: List[Str], acked: Bool, again: Bool}
 type Host = {kernel: Path, xsh: Path, root: Path, work: Path}
 
 # One guest disk; `file` is the QEMU block driver under it.
@@ -23,43 +24,108 @@ type ReplayResult = {
   last_flush: Int,
 }
 
-# A broken copy of the store: one required step taken out of one function.
-type Mutant = {name: Str, find: Str, with: Str}
+# A changed copy of the source tree: `find`, which FILE must hold once, becomes `with`.
+type Change = {name: Str, file: Str, find: Str, with: Str}
 
-const MUTANTS: List[Mutant] = [
-  {name: "no-file-sync", find: "      root.fsync(rel(leaf.path)?)\n", with: ""},
-  {name: "no-parent-sync", find: "  publication.fsync(rel(if parent == \"\" { \".\" } else { parent })?)\n", with: ""},
+# One recorded run of a writer. A run with nothing in `seen_on` must survive every power cut.
+# The others miss a flush, and must be caught on the filesystems named.
+type Run = {kind: Str, name: Str, trees: List[Str], seen_on: List[Str]}
+
+const STOP = "stopped by the drill"
+
+const CHANGES: List[Change] = [
   {
-    name: "stopped-after-rename",
+    name: "artifact-stopped",
+    file: "pm/confined.xsh",
     find: "  let parent = fp\"{name}\".parent.display()\n",
-    with: "  fail \"stopped after the rename\" when name != \"\"\n  let parent = fp\"{name}\".parent.display()\n",
+    with: "  fail \"stopped by the drill\" when name != \"\"\n  let parent = fp\"{name}\".parent.display()\n",
+  },
+  {name: "artifact-files", file: "pm/confined.xsh", find: "      root.fsync(rel(leaf.path)?)\n", with: ""},
+  {
+    name: "artifact-parent",
+    file: "pm/confined.xsh",
+    find: "  publication.fsync(rel(if parent == \"\" { \".\" } else { parent })?)\n",
+    with: "",
+  },
+  {
+    name: "image-stopped",
+    file: "system/activation.xsh",
+    find: "  fs.fsync(images)\n  admission\n",
+    with: "  fail \"stopped by the drill\" when receipt.id == \"new\"\n  admission\n",
+  },
+  {
+    name: "policy-stopped",
+    file: "system/activation.xsh",
+    find: "  sibling.rename(to: target, overwrite: true)\n",
+    with: "  sibling.rename(to: target, overwrite: true)\n  fail \"stopped by the drill\" when record.pending == null\n",
+  },
+  {
+    name: "stage-stopped",
+    file: "system/activation.xsh",
+    find: "  sibling.rename(to: target, overwrite: true)\n",
+    with: "  sibling.rename(to: target, overwrite: true)\n  fail \"stopped by the drill\" when record.pending != null\n",
+  },
+  {
+    name: "image-files",
+    file: "system/activation.xsh",
+    find: "  for item in [p\"kernel\", p\"disk\", p\"receipt.json\"] { fs.fsync(fp\"{bundle}/{item}\") }\n",
+    with: "",
+  },
+  {
+    name: "record-parent",
+    file: "system/activation.xsh",
+    find: "  sibling.rename(to: target, overwrite: true)\n  fs.fsync(state_dir)\n",
+    with: "  sibling.rename(to: target, overwrite: true)\n",
+  },
+  {
+    name: "accepted-stopped",
+    file: "pm/repo_snapshot.xsh",
+    find: "  fs.fsync(paths.accepted)\n",
+    with: "  fail \"stopped by the drill\" when verified.generation == \"2\"\n",
+  },
+  {
+    name: "accepted-parent",
+    file: "pm/repo_snapshot.xsh",
+    find: "  fs.fsync(paths.accepted)\n  fs.fsync(paths.accepted.parent)\n",
+    with: "",
   },
 ]
 
-proc copy_tree(source: Path, target: Path) [fs, error] {
-  target.mkdir()
-  for entry in fs.children(source)? {
-    continue unless entry.name.ends_with(".xsh")
-    let _ = fs.copy_file(entry.path, fp"{target}/{entry.name}")?
+const RUNS: List[Run] = [
+  {kind: "artifact", name: "whole", trees: ["real"], seen_on: []},
+  {kind: "artifact", name: "resumed", trees: ["artifact-stopped", "real"], seen_on: []},
+  {kind: "artifact", name: "no-file-flush", trees: ["artifact-files"], seen_on: ["ext4", "xfs"]},
+  {kind: "artifact", name: "no-parent-flush", trees: ["artifact-parent"], seen_on: ["ext4", "xfs"]},
+  {kind: "activation", name: "whole", trees: ["real"], seen_on: []},
+  {kind: "activation", name: "resumed-image", trees: ["image-stopped", "real"], seen_on: []},
+  {kind: "activation", name: "resumed-policy", trees: ["policy-stopped", "real"], seen_on: []},
+  {kind: "activation", name: "resumed-stage", trees: ["stage-stopped", "real"], seen_on: []},
+  {kind: "activation", name: "no-image-flush", trees: ["image-files"], seen_on: ["ext4"]},
+  {kind: "activation", name: "no-parent-flush", trees: ["record-parent"], seen_on: ["ext4", "xfs"]},
+  {kind: "accepted", name: "whole", trees: ["real"], seen_on: []},
+  {kind: "accepted", name: "resumed", trees: ["accepted-stopped", "real"], seen_on: []},
+  {kind: "accepted", name: "no-parent-flush", trees: ["accepted-parent"], seen_on: ["ext4", "xfs"]},
+]
+
+proc copy_tree(root: Path, target: Path) [fs, error] {
+  for name in ["pm", "system", "installer"] {
+    fp"{target}/{name}".mkdir()
+    for entry in fs.children(fp"{root}/{name}")? {
+      continue unless entry.name.ends_with(".xsh")
+      let _ = fs.copy_file(entry.path, fp"{target}/{name}/{entry.name}")?
+    }
   }
 }
 
 proc guest_trees(root: Path, target: Path) [fs, error] {
-  copy_tree(fp"{root}/pm", fp"{target}/real/pm")
-  for mutant in MUTANTS {
-    let tree = fp"{target}/{mutant.name}/pm"
-    copy_tree(fp"{root}/pm", tree)
-    let text = fp"{tree}/confined.xsh".read_text()?
-    fail f"pm/confined.xsh changed: {mutant.name} no longer applies" unless text.split(mutant.find).len() == 2
-    fp"{tree}/confined.xsh".write(text.replace(mutant.find, with: mutant.with))
+  copy_tree(root, fp"{target}/real")
+  for change in CHANGES {
+    copy_tree(root, fp"{target}/{change.name}")
+    let file = fp"{target}/{change.name}/{change.file}"
+    let text = file.read_text()?
+    fail f"{change.file} changed: {change.name} no longer applies" unless text.split(change.find).len() == 2
+    file.write(text.replace(change.find, with: change.with))
   }
-}
-
-proc artifact_inputs(dir: Path, name: Str) [fs, env, error] {
-  dir.mkdir()
-  fp"{dir}/payload.tar.gz".write(random.bytes(PAYLOAD_BYTES)?)
-  fp"{dir}/metadata.json".write(f"metadata of {name}\n")
-  fp"{dir}/proof.json".write(f"proof of {name}\n")
 }
 
 proc file_block(path: Path) -> Record {
@@ -74,19 +140,38 @@ pure mbr_entry(start: Int, length: Int) -> Result[Bytes, Error] {
   ])
 }
 
-# A disk with one partition for the store, which holds one artifact already, and one for the
-# marks the guest leaves in the write log.
-proc base_image(host: Host) [fs, process, env, error] -> Result[Path, Error] {
-  let tree = fp"{host.work}/base"
-  let publish = fp"{host.root}/tests/integration/fixtures/store-fault-publish.xsh"
-  let argv = [host.xsh.display(), publish.display(), f"{tree}/store", f"{host.work}/guest/stage/prior", "prior"]
+# The lines of an mkfs.xfs prototype for everything under `dir`.
+proc prototype(dir: Path) [fs, error] -> Result[List[Str], Error] {
+  var lines: List[Str] = []
+  for entry in fs.children(dir)? |> sort-by .name {
+    if entry.kind == "dir" {
+      lines += [f"{entry.name} d--755 0 0", @prototype(entry.path)?, "$"]
+    } else {
+      lines += [f"{entry.name} ---644 0 0 {entry.path}"]
+    }
+  }
+  lines
+}
+
+# A disk with one partition for the store, seeded by the writer, and one for the marks the
+# guest leaves in the write log. mkfs.xfs calls a filesystem this small unsupported.
+proc base_image(host: Host, kind: Str, filesystem: Str) [fs, process, env, error] -> Result[Path, Error] {
+  let tree = fp"{host.work}/{kind}-{filesystem}-seed"
+  let stage = fp"{host.work}/guest/stage"
+  let argv = [host.xsh.display(), f"{host.work}/guest/writers/{kind}.xsh", "seed", f"{tree}/store", stage.display()]
   let status = process.run(process.command_argv(host.xsh, argv, env: {XSH_MODULE_PATH: host.root.display(), HOME: host.work.display()}))?
-  fail "cannot publish the prior artifact" unless status.shell_code()? == 0
-  let disk = fp"{host.work}/base.img"
-  let part = fp"{host.work}/base-part.img"
+  fail f"cannot make the {kind} store" unless status.shell_code()? == 0
+  let disk = fp"{host.work}/{kind}-{filesystem}-base.img"
+  let part = fp"{host.work}/{kind}-{filesystem}-part.img"
   part.write(b"")
   part.truncate(FS_BYTES)
-  run --timeout=60s /sbin/mkfs.ext4 -q -F -d $tree $part
+  if filesystem == "xfs" {
+    let proto = fp"{host.work}/{kind}-prototype"
+    proto.write(["/", "0 0", "d--755 0 0", @prototype(tree)?, "$", ""].join("\n"))
+    run --timeout=60s mkfs.xfs --unsupported -q -f -p $proto $part
+  } else {
+    run --timeout=60s mkfs.ext4 -q -F -d $tree $part
+  }
   disk.write(b"")
   disk.truncate(DISK_BYTES)
   let table = [mbr_entry(FS_START, FS_BYTES)?, mbr_entry(MARKER_START, DISK_BYTES - MARKER_START)?]
@@ -106,7 +191,7 @@ proc boot(host: Host, label: Str, cases: List[Case], disks: List[Disk]) [fs, pro
   fp"{guest}/plan.json".write(json.encode({disk_bytes: DISK_BYTES, cases: cases})?)
   let image = fp"{host.work}/{label}-root.ext4"
   image.write(b"")
-  image.truncate(96MiB)
+  image.truncate(192MiB)
   run --timeout=60s /sbin/mkfs.ext4 -q -F -d $guest $image
   let machine = if p"/dev/kvm".exists() { ["q35,accel=kvm", "host"] } else { ["q35,accel=tcg", "max"] }
   let words = [
@@ -175,125 +260,132 @@ pure lines_of(console: Str, word: Str) -> List[Str] {
   [line.trim()[word.byte_len() + 1..] for line in console.split("\n") if line.starts_with(f"{word} ")]
 }
 
-pure published(console: Str, name: Str) -> Bool {
-  let runs = [line for line in lines_of(console, "PUBLISH") if line.starts_with(f"{name} ")]
+pure succeeded(console: Str, name: Str) -> Bool {
+  let runs = [line for line in lines_of(console, "WRITE") if line.starts_with(f"{name} ")]
   ! runs.is_empty() and runs[-1].split(" ")[2] == "0"
 }
 
-# Power loss: record every write and flush of a publication, then check each state the disk
-# could have been left in. Two publications must survive all of them and two broken ones must not.
-proc power_loss(host: Host, base: Path) [fs, process, time, io, error] -> Result[ReplayResult, Error] {
-  let recorded = [
-    {name: "whole", trees: ["real"], survives: true},
-    {name: "resumed", trees: ["stopped-after-rename", "real"], survives: true},
-    {name: "no-file-sync", trees: ["no-file-sync"], survives: false},
-    {name: "no-parent-sync", trees: ["no-parent-sync"], survives: false},
-  ]
+# Power loss: record every write and flush of each run, then check each state the disk could
+# have been left in. Returns what went wrong, and the span of the whole run for `failures`.
+proc power_loss(host: Host, kind: Str, filesystem: Str, base: Path) [fs, process, time, io, error] -> Result[ReplayResult?, Error] {
+  let place = f"{kind}-{filesystem}"
+  let runs = [item for item in RUNS if item.kind == kind]
   var cases: List[Case] = []
   var disks: List[Disk] = []
-  for item in recorded {
-    let log = fp"{host.work}/{item.name}.log.img"
+  for item in runs {
+    let name = f"{place}-{item.name}"
+    let log = fp"{host.work}/{name}.log.img"
     log.write(b"")
-    cases += [{stage: "publish", name: item.name, trees: item.trees, acked: false, again: false}]
-    let file = {driver: "blklogwrites", file: file_block(case_disk(host, item.name, base)?), log: file_block(log)}
-    disks += [{serial: f"case-{item.name}", file: file, read_only: false}]
+    let survives = item.seen_on.is_empty()
+    cases += [{id: f"{cases.len()}", stage: "write", name: name, kind: kind, filesystem: filesystem, trees: item.trees, acked: false, again: survives}]
+    let file = {driver: "blklogwrites", file: file_block(case_disk(host, name, base)?), log: file_block(log)}
+    disks += [{serial: f"case-{disks.len()}", file: file, read_only: false}]
   }
-  let first = boot(host, "record", cases, disks)?
-  fail f"the interrupted publication did not stop where it should; inspect {host.work}/record.log" unless "stopped after the rename" in first
-  cases = []
+  let first = boot(host, f"{place}-record", cases, disks)?
   disks = []
-  for item in recorded {
-    fail f"{item.name} was not published; inspect {host.work}/record.log" unless published(first, item.name)
-    cases += [{stage: "replay", name: item.name, trees: [], acked: false, again: item.survives}]
-    let _ = case_disk(host, f"trial-{item.name}", base)?
+  for case in cases {
+    fail f"{case.name} did not finish; inspect {host.work}/{place}-record.log" unless succeeded(first, case.name)
+    let stops = [line for line in lines_of(first, "WRITE") if line.starts_with(f"{case.name} ") and STOP in line].len()
+    fail f"{case.name} did not stop where it should; inspect {host.work}/{place}-record.log" unless stops == case.trees.len() - 1
+    let _ = case_disk(host, f"{case.name}-trial", base)?
     disks += [
-      {serial: f"case-{item.name}", file: file_block(fp"{host.work}/{item.name}.log.img"), read_only: true},
-      {serial: f"trial-{item.name}", file: file_block(fp"{host.work}/trial-{item.name}.img"), read_only: false},
+      {serial: f"case-{case.id}", file: file_block(fp"{host.work}/{case.name}.log.img"), read_only: true},
+      {serial: f"trial-{case.id}", file: file_block(fp"{host.work}/{case.name}-trial.img"), read_only: false},
     ]
   }
-  let second = boot(host, "replay", cases, disks)?
+  let second = boot(host, f"{place}-replay", [{...case, stage: "replay"} for case in cases], disks)?
   var whole: ReplayResult? = null
-  for item in recorded {
-    let line = [found for found in lines_of(second, "REPLAY") if found.starts_with(f"{item.name} ")][0]
-    let result = json.decode(line[item.name.byte_len() + 1..])?.require(ReplayResult)?
-    fail f"{item.name}: the record does not show where the publication ended" unless result.acked
-    if item.survives and result.bad != 0 {
-      fail f"{item.name}: {result.bad} of {result.states} states after a power cut are wrong; inspect {host.work}/replay.log"
-    }
-    if ! item.survives and result.bad == 0 {
-      fail f"{item.name}: a missing sync went unnoticed in {result.states} states"
-    }
-    print f"PASS power loss, {item.name}: {result.bad} of {result.states} states are wrong"
+  var wrong = 0
+  for item in runs {
+    let name = f"{place}-{item.name}"
+    let line = [found for found in lines_of(second, "REPLAY") if found.starts_with(f"{name} ")][0]
+    let result = json.decode(line[name.byte_len() + 1..])?.require(ReplayResult)?
+    fail f"{name}: the record does not show where the run ended" unless result.acked
+    let expected = if item.seen_on.is_empty() { result.bad == 0 } else { result.bad != 0 or filesystem not in item.seen_on }
+    if ! expected { wrong += 1 }
+    let unseen = if ! item.seen_on.is_empty() and result.bad == 0 { f", so {filesystem} does not show this missing flush" } else { "" }
+    print f"{if expected { "PASS" } else { "FAIL" }} power loss, {name}: {result.bad} of {result.states} states are wrong{unseen}"
     if item.name == "whole" { whole = result }
   }
-  guard whole != null else { fail "no result for the whole publication" }
+  fail f"{wrong} runs on {place} are not as expected; inspect {host.work}/{place}-replay.log" when wrong != 0
   whole
 }
 
-# Failed writes and flushes: one failure, or everything from it on, at each point of a
-# publication. Success must mean the artifact is there after a restart.
-proc failures(host: Host, base: Path, span: ReplayResult) [fs, process, time, io, error] {
+# Failed writes and flushes: one failure, or everything from it on, at each point of a run.
+# Success must mean that what was written is there after a restart.
+proc failures(host: Host, kind: Str, filesystem: Str, base: Path, span: ReplayResult) [fs, process, time, io, error] {
+  let place = f"{kind}-{filesystem}"
   var cases: List[Case] = []
   var disks: List[Disk] = []
-  # The marks around the publication are written and flushed too, so leave theirs out.
-  let kinds = [
+  # The marks around the run are written and flushed too, so leave theirs out.
+  let faults = [
     {name: "write", event: "write_aio", first: span.first_write + 1, last: span.last_write - 1},
     {name: "flush", event: "flush_to_disk", first: span.first_flush + 2, last: span.last_flush},
   ]
-  for kind in kinds {
-    for at in range(kind.first, kind.last + 1) {
+  for fault in faults {
+    for at in range(fault.first, fault.last + 1) {
       for once in [true, false] {
-        let name = f"{kind.name}-{at}-{if once { "once" } else { "on" }}"
+        let name = f"{place}-{fault.name}-{at}-{if once { "once" } else { "on" }}"
         let file = {
           driver: "blkdebug",
           image: file_block(case_disk(host, name, base)?),
-          "set-state": [{event: kind.event, state: step, new_state: step + 1} for step in range(1, at)],
-          "inject-error": [{event: kind.event, state: at, iotype: kind.name, errno: 5, once: once}],
+          "set-state": [{event: fault.event, state: step, new_state: step + 1} for step in range(1, at)],
+          "inject-error": [{event: fault.event, state: at, iotype: fault.name, errno: 5, once: once}],
         }
-        cases += [{stage: "publish", name: name, trees: ["real"], acked: false, again: false}]
-        disks += [{serial: f"case-{name}", file: file, read_only: false}]
+        cases += [{id: f"{cases.len()}", stage: "write", name: name, kind: kind, filesystem: filesystem, trees: ["real"], acked: false, again: true}]
+        disks += [{serial: f"case-{disks.len()}", file: file, read_only: false}]
       }
     }
   }
-  let first = boot(host, "failures", cases, disks)?
-  var acked = 0
+  let first = boot(host, f"{place}-failures", cases, disks)?
+  var reported = 0
   var after: List[Case] = []
-  for case in cases {
-    let ok = published(first, case.name)
-    if ok { acked += 1 }
-    after += [{...case, stage: "examine", acked: ok, again: true}]
-  }
   var plain: List[Disk] = []
   for case in cases {
-    plain += [{serial: f"case-{case.name}", file: file_block(fp"{host.work}/{case.name}.img"), read_only: false}]
+    let acked = succeeded(first, case.name)
+    if ! acked { reported += 1 }
+    after += [{...case, stage: "examine", acked: acked}]
+    plain += [{serial: f"case-{case.id}", file: file_block(fp"{host.work}/{case.name}.img"), read_only: false}]
   }
-  let second = boot(host, "restart", after, plain)?
+  let second = boot(host, f"{place}-restart", after, plain)?
   let good = [line for line in lines_of(second, "STATE") if " GOOD " in line].len()
-  fail f"{cases.len() - good} of {cases.len()} stores are wrong after a failed write or flush; inspect {host.work}/restart.log" when good != cases.len()
-  fail "no injected failure reached a publication" when acked == cases.len()
-  print f"PASS failed writes and flushes: {cases.len()} stores are right, {cases.len() - acked} publications reported the failure"
+  fail f"{cases.len() - good} of {cases.len()} disks are wrong after a failed write or flush; inspect {host.work}/{place}-restart.log" when good != cases.len()
+  fail f"no injected failure reached a {kind} writer" when reported == 0
+  print f"PASS failed writes and flushes, {place}: {cases.len()} disks are right, {reported} runs reported the failure"
 }
 
 proc drill(argv: List[Str]) [fs, process, env, time, io, error] {
-  if argv.len() != 2 {
-    eprint "usage: store_fault.xsh KERNEL XSH"
+  let places = [f"{kind}-{filesystem}" for kind in ["artifact", "activation", "accepted"] for filesystem in FILESYSTEMS]
+  if argv.len() < 2 or [place for place in argv[2..] if place not in places].len() != 0 {
+    eprint f"usage: store_fault.xsh KERNEL XSH [{places.join("|")}]..."
     exit 1
   }
 
   let root = process.script_path()?.resolve()?.parent().parent().parent()
   let work = fp"{root}/.work/tmp/store-fault-{process.current_pid()?}-{time.monotonic()?}"
   let guest = fp"{work}/guest"
-  for name in ["dev", "proc", "sys", "run", "stage"] { fp"{guest}/{name}".mkdir() }
+  for name in ["dev", "proc", "sys", "run", "stage/old", "stage/new", "writers"] { fp"{guest}/{name}".mkdir() }
   print f"evidence: {work}"
   let host: Host = Host(kernel: fp"{argv[0]}".resolve()?, xsh: fp"{argv[1]}".resolve()?, root:, work:)
+  let fixtures = fp"{root}/tests/integration/fixtures"
   let _ = fs.copy_file(host.xsh, fp"{guest}/xsh", mode: 0o755)?
-  let _ = fs.copy_file(fp"{root}/tests/integration/fixtures/store-fault-guest.xsh", fp"{guest}/entry.xsh")?
-  let _ = fs.copy_file(fp"{root}/tests/integration/fixtures/store-fault-publish.xsh", fp"{guest}/publish.xsh")?
+  let _ = fs.copy_file(fp"{fixtures}/store-fault-guest.xsh", fp"{guest}/entry.xsh")?
+  for kind in ["artifact", "activation", "accepted"] {
+    let _ = fs.copy_file(fp"{fixtures}/store-fault-{kind}.xsh", fp"{guest}/writers/{kind}.xsh")?
+  }
   guest_trees(root, fp"{guest}/trees")
-  artifact_inputs(fp"{guest}/stage/prior", "prior")
-  artifact_inputs(fp"{guest}/stage/next", "next")
-  let base = base_image(host)?
-  failures(host, base, power_loss(host, base)?)
+  for name in ["old", "new"] {
+    fp"{guest}/stage/{name}/large".write(random.bytes(LARGE_BYTES)?)
+    fp"{guest}/stage/{name}/small".write(f"{name}\n")
+  }
+
+  for place in if argv.len() > 2 { argv[2..] } else { places } {
+    let words = place.split("-")
+    let base = base_image(host, words[0], words[1])?
+    let span = power_loss(host, words[0], words[1], base)?
+    guard span != null else { fail f"no whole run on {place}" }
+    failures(host, words[0], words[1], base, span)
+  }
 }
 
 proc main(...argv: List[Str]) [fs, process, env, time, error, io] {

@@ -128,15 +128,6 @@ and its remaining limits.
 - **Fix with:** reference-parity
 - **Effort:** S
 
-### LAP-93 · P3 · Activation and trust-floor durability is proven only against process kill
-
-- **Area:** Package manager
-- **Where:** `docs/PM.md` (publication and durability); generation activation records; the trust floor; `tests/integration/store_fault.xsh`
-- **Problem:** The store fault drill replays every write of one artifact publication and fails each of them in turn, so a missed or misordered sync there is caught. Activation records and the trust floor use the same fsync, rename, fsync order, but the evidence for them is still `strace` ordering plus process-kill recovery. A sync missing from either would pass every current test.
-- **Recommendation:** Give the drill's guest one activation-record write and one trust-floor advance to run in place of the publication, with their own rule for what a recovered disk may hold: the old record or the new one, whole, and the new one once the writer reported success. Take one required sync out of each as a negative control. Run them on xfs too, since installed state is on xfs. It stays host-side; nothing enters the installed generation.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-96 · P3 · Three upstream musl correctness fixes are unapplied in 1.2.6
 
 - **Area:** Security
