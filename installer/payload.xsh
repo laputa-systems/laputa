@@ -9,6 +9,11 @@ export const payload_efi_stub_path = "esp/stubx64.efi"
 ## The kernel shipped in the installer payload for the installed x86_64 loader, relative to the payload directory.
 export const payload_efi_kernel_path = "esp/vmlinuz"
 
+const copy_chunk_bytes = 4MiB
+
+## The payload could not be read or copied.
+export error PayloadError = Failed(message: Str)
+
 ## The GPT partition GUID of the installer's own root filesystem on the media.
 export pure payload_installer_root_partuuid() -> Str {
   "55555555-5555-5555-5555-555555555555"
@@ -45,6 +50,21 @@ export proc payload_read(manifest_path: Path) [fs, error] -> Result[PayloadManif
   }
 
   manifest
+}
+
+## Copy the first LENGTH bytes of the payload partition MEDIUM to TARGET. The source is a block device, which `bytes.copy_file` refuses, so the copy moves fixed chunks.
+export proc payload_copy_image(medium: Path, target: Path, length: Int) [fs, error] -> Result[Unit, Error] {
+  var start = 0
+  while start < length {
+    let want = if length - start < copy_chunk_bytes { length - start } else { copy_chunk_bytes }
+    let block = bytes.read_at(medium, start, want) ?? {|problem|
+      return Err(PayloadError.Failed(f"the install medium {medium} could not be read: {problem.message}"))
+    }
+    let _ = bytes.write_at(target, start, block, create: false) ?? {|problem|
+      return Err(PayloadError.Failed(f"{target} could not be written: {problem.message}"))
+    }
+    start += want
+  }
 }
 
 ## Write the manifest for a payload to PATH.

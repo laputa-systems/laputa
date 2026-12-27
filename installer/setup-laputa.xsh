@@ -28,7 +28,6 @@ const SECTOR_BYTES = disk_layout.layout_sector_bytes
 const FIRST_BOOT_DOCUMENT = p"/etc/laputa-installer/first-boot"
 # The hooks that the proofs drive on an installed disk. Only the CI medium has them, and only --ci installs them.
 const PROOF_BOOT_HOOKS = p"/etc/laputa-installer/boot-hooks"
-const COPY_CHUNK_BYTES = 4194304
 
 pure is_disk_name(name: Str) -> Bool {
   ! name.starts_with("loop") and ! name.starts_with("ram") and ! name.starts_with("dm-")
@@ -250,29 +249,12 @@ proc verify_installed_receipt(root: Path, manifest: payload.PayloadManifest) -> 
   installed
 }
 
-# Copy LENGTH bytes of the payload partition to the root partition. The source is a block device, which `bytes.copy_file` refuses, so the copy moves fixed chunks.
-proc copy_image(medium: Path, root: Path, length: Int) {
-  var offset = 0
-
-  while offset < length {
-    let want = if length - offset < COPY_CHUNK_BYTES { length - offset } else { COPY_CHUNK_BYTES }
-    let block = bytes.read_at(medium, offset, want)?
-    let written = bytes.write_at(root, offset, block, create: false)?
-
-    guard block.len() == want and written == want else {
-      return Err(InstallerError.Failed(kind: "image-copy", message: f"short copy at byte {offset} of {length}"))
-    }
-
-    offset += want
-  }
-}
-
 # Retain the installed generation as the current one of a new activation record, which later activations fall back to.
 proc retain_generation(state: Path, root: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, generation: activation.GenerationReceipt) {
   let generations = installed_activation.create_generations_directory(state)?
   let root_image = fp"{generations}/root.ext4"
   root_image.write(b"")
-  copy_image(medium, root_image, manifest.image_bytes)
+  payload.payload_copy_image(medium, root_image, manifest.image_bytes)
   let state_format = installed_activation.receipt_state_format((root / installed_activation.installed_receipt_path).read_bytes()?, "the installed generation")?
   let admission = installed_activation.publish_generation(generations, generation, fp"{PAYLOAD_DIR}/{payload.payload_efi_kernel_path}", root_image, state_format)?
   root_image.remove()
@@ -325,7 +307,7 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
 
   let image_started = time.monotonic()?
   let copied = try {
-    copy_image(medium, parts.root, manifest.image_bytes)
+    payload.payload_copy_image(medium, parts.root, manifest.image_bytes)
     installed_disk.flush_device(parts.root)?
   }
 
