@@ -132,7 +132,31 @@ proc prove_shells(session: desk.Session, keyboard: Int) {
   let mine = open_terminal(session, keyboard)?
   guest.expect("own-command", [one for one in children(mine.pid)? if "chosen" in one.argv].len() == 1, "a command in the user's settings replaces the shell")
   close_window(session, 1)
+
+  # A command that doesn't exist, and then a shell that doesn't exist, still leave a terminal.
+  let broken = guest.as_user([SCRIPT, "break"])?
+  guest.expect("broken-settings", broken.code == 0, broken.said)
+  let known = [one.pid for one in terminals()?]
+  let entry = [line for line in p"/usr/share/applications/plain-terminal.desktop".read_lines()? if line.starts_with("Exec=")][0][5..]
+  desk.act(session.socket, ["spawn", @entry.words()])
+  let _ = desk.wait_windows(session.socket, 2, "the plain terminal did not open", 30)?
+  time.sleep(2s)
+  let plain = [one for one in terminals()? if one.pid not in known][0]
+  let running_plain = [one.argv.join(" ") for one in children(plain.pid)?]
+  guest.expect("plain-terminal", running_plain == ["/bin/xshi --no-config"], running_plain.join(", "))
+  close_window(session, 1)
   SETTINGS.remove()
+
+  let accounts = p"/etc/passwd"
+  let before = accounts.read_text()?
+  accounts.write(before.replace(":/home/laputa:/bin/xshi", with: ":/home/laputa:/usr/bin/zsh"))
+  let instead = open_terminal(session, keyboard)?
+  accounts.write(before)
+  let shells_instead = [one.argv.join(" ") for one in children(instead.pid)?]
+  guest.expect("other-shell", shells_instead == ["/bin/xshi"], shells_instead.join(", "))
+  desk.say("LAPUTA_PROOF_SCREENSHOT other-shell")
+  time.sleep(2s)
+  close_window(session, 1)
 }
 
 proc prove_pager(session: desk.Session, keyboard: Int) {
@@ -192,10 +216,16 @@ proc choose() {
   fp"{SETTINGS}/config".write(f"command = direct:/usr/bin/xsh {SCRIPT} chosen\n")
 }
 
+proc break_settings() {
+  SETTINGS.mkdir()
+  fp"{SETTINGS}/config".write("command = direct:/usr/bin/zsh\n")
+}
+
 proc main(...argv: List[Str]) [fs, process, env, net, time, io, error] {
   match argv {
     ["commits"] => make_commits()
     ["choose"] => choose()
+    ["break"] => break_settings()
     ["chosen"] => time.sleep(1h)
     else => guest.finish(drill())
   }

@@ -8,6 +8,7 @@ use system.installer_disk
 use system.profile
 use system.qemu
 use system.upgrade_drill
+use system.workstation_proof
 use vmlib.vm
 
 cli main(installed: Path, second_bundle: Path, memory = "4G", minutes = 5) [fs, process, net, env, time, io, error] {
@@ -30,6 +31,7 @@ cli main(installed: Path, second_bundle: Path, memory = "4G", minutes = 5) [fs, 
       work,
       root_words: [],
       timeout_seconds: minutes * 60,
+      proof_disk: workstation_proof.proof_disk(declared, root, work)?,
     },
     disk,
     bundle_disk: installed_generation_proof.write_bundle_disk(path.absolute(second_bundle)?, work)?,

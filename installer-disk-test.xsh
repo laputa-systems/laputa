@@ -412,6 +412,7 @@ proc main(...argv: List[Str]) [fs, process, net, env, time, error] {
   let timeout_seconds = env_int("LAPUTA_INSTALLER_QEMU_TIMEOUT", 600)?
   let growth_mib = env_int("LAPUTA_INSTALLER_GROWTH_MB", 256)?
   let profile = system_profile.load_system_profile(profile_name, fp"{root}/profiles")?
+  guard system_profile.image_carries_proof(profile) else { fail f"the image of {profile_name} has no boot probe, which every boot of this test asks for its root" }
   let outputs = system_build.outputs(fp"{root}/target/laputa/{profile_name}")
   for artifact in [outputs.generation, outputs.disk, outputs.kernel] {
     guard artifact.exists() and artifact.is_file() else {

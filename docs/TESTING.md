@@ -14,6 +14,7 @@ make test-linux    # the kernel recipe's Kbuild tests and linux-headers' headers
 make test-xinfra   # xinfra's own suite; tests that need disposable hosts skip
 make test-bench    # the benchmark driver's own tests; needs bash and jaq
 make test          # every suite above
+make test-root     # as root: the files with tests that an ordinary user skips
 make test-ci       # make test from a bare Linux host, against the locked XSH
 make test-components-integration # distribution suites and the canonical guest profile
 ```
@@ -23,6 +24,11 @@ Kbuild planner tests cover object-list replacement, nested `patsubst` and
 `cc-option`/`cc-disable-warning` calls, which are probed with the target
 compiler when archive tasks are planned. Planning fails on any compile
 argument that still contains `$(`. These fixtures do not qualify a complete kernel build.
+
+`tests/pm/pm_directory_order.xsh` builds `baselayout` and a small C package twice, from copies that
+a tmpfs lists in opposite orders, and requires the same build input, payload bytes and recorded
+files. A recipe that writes down the order it was given must fail that comparison. `fs.walk` follows
+the filesystem's order, so a recipe that puts a listing into its output has to sort it.
 
 `xsht-config.ini` sets `module_path` to this checkout, so `xsht` resolves
 `system.*`, `seed.*`, and PM imports, including `use` imports inside profiles
@@ -68,7 +74,10 @@ checks out the pinned commit's source (`infra/asterinas/prepare-xsh.xsh`, a shal
 fetch of a few seconds) because two inputs exist only there: `core/`, whose
 `tests/support` modules the DHCP fixtures import and no release ships, and the
 `xsh-test` image that commit's `dev/images.lock` publishes, in which the mirror
-builds. It then runs `make test` with `XSH_ROOT` set to that checkout.
+builds. It then runs `make test` with `XSH_ROOT` set to that checkout. The workflow first lifts
+Ubuntu's ban on unprivileged user namespaces, which some tests mount and route in, and
+afterwards runs `make test-ci-root` with sudo for the tests that only root can run. A
+file with a new test of that kind belongs in `ROOT_TESTS`.
 
 The mirror is the one product still compiled, by `make ci-host-tools`, and only
 when the digest recorded beside it in `.out/host/<arch>/laputa-mirror.inputs` differs:
@@ -655,6 +664,97 @@ either complete record. The recovery checker returned 1 in all three cases.
 This fixture models a file publication; it does not call the activation API or
 simulate loss of the host storage cache. See [QEMU activation](QEMU.md#maintained-vm-activation)
 for the activation-specific fault and SSH checks.
+
+### Lose power and fail writes under durable state
+
+Use a Linux x86_64 host with `qemu-system-x86_64`, `mkfs.ext4` and `mkfs.xfs`
+(6.0 or later), an x86_64 kernel with ext4, xfs, virtio-blk, devtmpfs and a
+serial console built in, and a statically linked `xsh`. The drill uses KVM
+where `/dev/kvm` exists and emulates the processor otherwise.
+
+```bash
+XSH_MODULE_PATH=$PWD xsh tests/integration/store_fault.xsh /absolute/path/to/bzImage /absolute/path/to/xsh
+```
+
+Name one or more parts after the arguments to run only those, side by side if
+the host has the processors: `artifact`, `activation`, `accepted` or `trust`,
+each with `-ext4` or `-xfs`. A name such as `trust-xfs/stopped-flip` picks one
+of the recorded runs below; `whole` brings the failed writes with it. Emulated,
+a part takes 5 to 20 minutes on four processors.
+
+Each part has one writer, `tests/integration/fixtures/store-fault-KIND.xsh`,
+that changes a state which exists already:
+
+- `artifact` publishes a second artifact into a package store.
+- `activation` publishes a generation's image, admits it and stages it for the
+  next boot, in the order `activate_bundle` does it.
+- `accepted` advances the newest package list that a machine has accepted.
+- `trust` updates the certificate store from its package's certificates to a
+  signed release.
+
+QEMU's `blklogwrites` driver records each write and flush of the guest in the
+format of Linux's `dm-log-writes`. The drill then rebuilds the states a power
+cut could have left: after each write, everything before the last completed
+flush plus all of the later writes, and the same plus two repeatable random
+picks of them. In each state the old content must be whole, the new content
+whole or absent, no activation record may admit an image that does not verify,
+and the new content must be there if the writer had reported success. Running
+the writer again must then finish the work and leave no temporary behind.
+
+Each writer is recorded running through, and stopped right after each of its
+renames and run again. Those must survive every state. A stopped run is checked
+from the start of the run that finishes it, because the states before are those
+of a run that goes through. Changed copies of the sources that miss a flush are
+recorded too, and must fail.
+
+Then QEMU's `blkdebug` driver fails one write or one flush of the writer, or
+that one and every later one, at each point in turn. After a restart the same
+rules hold.
+
+On December 27, 2026, with Linux 6.8 and no KVM, these states were wrong:
+
+| Recorded run | ext4 | xfs |
+| --- | --- | --- |
+| `artifact`, through / stopped and run again | 0 of 61 / 0 of 30 | 0 of 42 / 0 of 26 |
+| `activation`, through | 0 of 68 | 0 of 82 |
+| `activation`, stopped after the image, the policy, the stage | 0 of 46, 0 of 44, 0 of 36 | 0 of 37, 0 of 38, 0 of 26 |
+| `accepted`, through / stopped and run again | 0 of 33 / 0 of 30 | 0 of 24 / 0 of 22 |
+| `trust`, through | 0 of 113 | 0 of 127 |
+| `trust`, stopped after the staging, the commit | 0 of 110, 0 of 63 | 0 of 94, 0 of 40 |
+| `trust`, stopped after the committed journal, the flip | 0 of 62, 0 of 59 | 0 of 40, 0 of 38 |
+| `trust`, stopped after the activated journal, the accepted number | 0 of 59, 0 of 58 | 0 of 38, 0 of 38 |
+| `trust`, stopped after the floor, the signed time | 0 of 52, 0 of 51 | 0 of 32, 0 of 32 |
+| `trust`, stopped after the clearing of the journal | 0 of 34 | 0 of 25 |
+| `trust`, stopped again while it removed the staging, and after | 0 of 108, 0 of 106 | 0 of 90, 0 of 89 |
+| artifact files not flushed | 22 of 45 | 7 of 49 |
+| store directory not flushed | 15 of 58 | 2 of 53 |
+| image files not flushed | 32 of 73 | 0 of 52, not visible |
+| record directory not flushed | 9 of 66 | 2 of 47 |
+| accepted list not flushed after its rename | 6 of 33 | 2 of 23 |
+| certificate bundle not flushed | 57 of 121 | 29 of 83 |
+
+Every disk was right after a failed write or flush, 642 in all. Some writers on
+xfs reported success all the same, and their disks held the new content.
+
+The drill led to these fixes:
+
+- An update stopped after the stage and run again reported success and lost the
+  stage, in 2 states on xfs (`activation_settled_status`).
+- The same happened to an artifact, in 15 states on ext4 (`store.reuse`).
+- A power cut while an update removed the staging of an earlier one made each
+  later update of the certificate store refuse, at two points
+  (`trust_store_remove_owned_staging`, `trust_recover`).
+
+The drill does not see every missing flush. In these runs both filesystems had
+sent the content of a small file that replaces another one to the disk before
+the rename was durable, so a record written without its own flush survived all
+states too. Neither promises that, so [writers must sync](INSTALLER.md#state-filesystem).
+ext4 commits a staging directory together with the store directory. The drill
+covers neither torn sectors nor a disk that lies about its flushes. It does
+not write the boot partition or the firmware's variables, which
+`activate_bundle` does as well. An update of the certificate store that is cut
+before its journal exists leaves its staging directory, which `trust status`
+names and nothing removes; the drill accepts that.
 
 ### Use the fixed xinit tool snapshot
 

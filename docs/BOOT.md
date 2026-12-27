@@ -76,10 +76,6 @@ panics, and `panic=30` reboots the machine 30 seconds later. After that phase PI
 failure and continues. It restarts the scanner whenever the scanner exits, after stopping what
 the old one left running.
 
-The Workstation inittab adds one line, `::once:/usr/bin/xsh
-/usr/lib/laputa/tinyland-proof-launch.xsh`. It belongs to the
-[qualification programs](#qualification-only-programs), not to the desktop.
-
 No shipped inittab starts a getty or a login prompt. See [the inittab contract](../xinit/docs/INIT.md#inittab).
 
 ## 4. System setup
@@ -105,8 +101,19 @@ The shipped `fstab` lists only a tmpfs on `/tmp`. The installer formats a swap p
 entry activates it, so an installed system runs without swap
 ([install flow](INSTALLER.md#install-flow)).
 
-A failure in steps 5 to 8 does not stop the boot. A hook that fails does, because `run` ends the
-script. Sysctl errors stop it only where `doas` is installed, which includes the Workstation:
+A failure in steps 5 to 8 does not stop the boot, and neither does a hook of step 10 that fails.
+The console names it, and the next hook runs:
+
+```text
+LAPUTA_BOOT_NOTICE hook /etc/rc.d/50-mine.boot failed: ...
+```
+
+If the script itself fails, PID 1 ends and the kernel panics. On an installed disk `/etc` belongs to
+both generations, so returning to the earlier one would not help. The hooks of step 3 still stop
+the boot when they fail, because they mount the state that everything after them needs.
+
+Sysctl errors stop the boot only where `doas` is installed, which includes the Workstation.
+Elsewhere the console names them:
 
 <!-- source: packages/baselayout/files/rootfs/usr/lib/init/rc.boot -->
 ```xsh
@@ -119,8 +126,7 @@ if p"/usr/bin/doas".exists() {
 `require_safe_terminal_policy` refuses to continue unless `dev.tty.legacy_tiocsti` is 0.
 
 The Workstation's `rc.d` hooks set the owner and mode of `/home/laputa` and create
-`/run/user/1000` for the `laputa` user. `00-laputa-guest-boot-probe.boot` also runs, but is a
-qualification program.
+`/run/user/1000` for the `laputa` user.
 
 ### Disks in `/etc/fstab`
 
@@ -290,19 +296,24 @@ The SSH server runs as root and hands each session to the operator account that 
 document created. That account's shell, `/usr/bin/xsh-login`, accepts only a command to run. See
 [remote administration](REMOTE-ADMIN.md).
 
-## Qualification-only programs
+## Qualification programs
 
-These ship in the Workstation image and start during a normal boot, but no part of the desktop
-depends on them:
+The Workstation image has none, so the image that a proof tests is the one that ships. A proof comes
+on a read-only disk of its own, which `system/workstation_proof.xsh` writes, and
+`guest/workstation-proof-setup.xsh` copies it from there into the guest's root file system. How that
+starts depends on the boot:
 
-- `rc.d/00-laputa-guest-boot-probe.boot`, which reports the boot to a test harness;
-- `tinyland-proof-launch.xsh`, started `once` by the inittab. It runs the graphical proof when the
-  kernel command line asks for one.
+- **The kernel alone:** its `init=` words make the first program mount the disk, copy the proof, add
+  a `once` line for it to `/etc/inittab`, and then become `/init`.
+- **A disk from the CI installer medium:** the boot stub takes no `init=` from firmware, so the boot
+  hook `guest/workstation-proof-hook.xsh` on the state partition does it, when
+  `LAPUTA_PROOF_DISK=DEVICE` and `LAPUTA_PROOF_PROGRAM=NAME,ARGUMENT` are on the command line.
+- **Another disk that boots from firmware:** one boot of the kernel alone puts the proof into a copy
+  of the disk and powers off. The copy then boots with nothing attached.
 
-With a proof word on the command line, `tinyland-launch.xsh` also waits for the proof's setup and
-runs `tinyland-session.xsh` instead of the interactive session. LAP-164 in the [TODO](../TODO.md)
-covers removing them from the shipped image. The
-[execution census](EXECUTION-CENSUS.md) lists every program a Workstation boot executes, and
+The profiles that exist only for proofs still carry theirs in the image.
+
+The [execution census](EXECUTION-CENSUS.md) lists every program a Workstation boot executes, and
 `tests/integration/workstation_installed.xsh` proves the installed boot.
 
 ## Left out on purpose

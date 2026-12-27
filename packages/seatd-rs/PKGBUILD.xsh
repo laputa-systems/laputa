@@ -17,7 +17,7 @@ export const package_kind = "payload"
 export const ver = "0.9.3"
 
 ## Package recipe export.
-export const rel = "9"
+export const rel = "10"
 
 ## Package recipe export.
 ## The daemon links libc only.

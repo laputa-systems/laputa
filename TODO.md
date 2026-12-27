@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 210
+Next: 224
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -31,6 +31,26 @@ and its remaining limits.
 - **Fix with:** security
 - **Effort:** M
 
+### LAP-210 · P2 · One wrong line in `/etc/sysctl.d` keeps a machine with `doas` from booting
+
+- **Area:** Boot · settings
+- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.boot` (`sysctl_result`, `require_safe_terminal_policy`); `linux.sysctl_load_dirs` in laputa-systems/xsh (`src/modules/linux/real/fs.rs`)
+- **Problem:** `linux.sysctl_load_dirs` stops at the first line that fails, for example a key of a module that is not loaded, and does not name it. Where `doas` is installed, `rc.boot` then fails, so the kernel panics and the machine restarts every 30 seconds. On an installed disk both generations read the same `/etc`, so only the installer medium helps. Without `doas` the boot goes on, but the settings after that line are missing, such as the one that switches IPv6 off. Reproduced in an emulated machine built from the packages.
+- **Recommendation:** (1) Let `sysctl_load_dirs` try every line and name each one that failed, as `mount_all` does. (2) Have the boot name them and go on. Of the shipped settings only `dev.tty.legacy_tiocsti` protects one user from another; the IPv6 settings of `laputa-net` keep an unfiltered machine off IPv6, so name them too. (3) Have the boot write `dev.tty.legacy_tiocsti = 0` itself after it has read the files, so that no other line can prevent it. (4) If the value is still not 0, switch off only `doas`, by binding `/dev/null` over `/usr/bin/doas`, say so on the console and go on without a root shell. A machine without `doas` boots with any value today. This loosens a rule that stops the boot, so it needs the owner's decision first.
+- **Acceptance:** In an emulated machine with `doas`, a wrong line in `/etc/sysctl.d` is named and every other setting is applied. A line that sets `dev.tty.legacy_tiocsti` to 1 has no effect. Where the value can't be set to 0, the machine boots, says why, and `doas` ends with "Permission denied".
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-211 · P3 · A `/etc/doas.conf` that doesn't load leaves no way to open the Workstation's lock
+
+- **Area:** Workstation · lock
+- **Where:** `profiles/qemu-workstation/usr/lib/init/rc.d/01-workstation-lock.boot`, `unlock-check` in `profiles/qemu-workstation/usr/share/tinyland/desktop.conf`, `load_paths` in doas-rs
+- **Problem:** Tinyland asks `doas` to check the password. `doas` loads no rules at all while `/etc/doas.conf` is missing, can be written by others, or has a line that doesn't parse. Then no password opens the lock, and nobody can become root to repair the file. With `lock-at-start yes`, which the installer writes with a password, a reboot doesn't help, and an earlier generation reads the same `/etc`. No other login exists. A changed or deleted rule in a file that loads no longer matters: the lock's rule is in `/etc/doas.d`. `tests/integration/lock_rule.xsh` shows both.
+- **Recommendation:** At boot, keep a copy of the last policy that loads, and put it back when the current one doesn't. That can bring back a looser policy than the one a person was writing, so it needs the owner's decision. A root service that only checks a password would open the lock but leave nobody able to become root. An attempt must cost no less than it does now, and a failed check must never open the lock.
+- **Acceptance:** With a missing or malformed `/etc/doas.conf`, the right password opens the lock after a restart, a wrong one doesn't, and the user can become root to repair the file.
+- **Fix with:** security
+- **Effort:** S
+
 ### LAP-112 · P2 · Package snapshots and trust releases depend on Ed25519 authorization
 
 - **Area:** Security
@@ -41,24 +61,15 @@ and its remaining limits.
 - **Effort:** M
 - **Design:** [Draft RFC](docs/rfc/LAP-112-signing-migration.md)
 
-### LAP-150 · P2 · Three TLS client tests fail their handshake inside the Developer guest
-
-- **Area:** Self-hosting · TLS
-- **Where:** XSH `core/tests/test-curl.xsh` (`test_curl_tls_verification`, `test_curl_https_with_an_empty_trust_store_fails_unless_told_otherwise`) and `core/tests/test-wget.xsh` (`test_wget_tls_verification`), run by `tests/integration/developer_guest.xsh --tests`
-- **Problem:** In the x86_64 Developer guest the two curl tests fail with `curl: (35) TLS connect error: handshake failure` and the wget test exits 5, with or without the oracle disk. The client and the loopback server are both XSH. The cause is not established.
-- **Recommendation:** Run one test in the guest with the pinned XSH and compare the server's and client's TLS alerts with a passing host run of the same binary. Check the guest clock and trust store before changing TLS code, and file an XSH ticket if the binary is at fault.
-- **Fix with:** root-cause
-- **Effort:** S
-
-### LAP-164 · P2 · The shipped Workstation image runs qualification hooks at every boot
+### LAP-164 · P2 · The proofs of an installed Workstation have not run since its image lost the qualification hooks
 
 - **Area:** Workstation · qualification
-- **Where:** `system/container_build.xsh` (`container_prepare_overlay`); `system/guest_boot_probe.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-proof-launch.xsh`
-- **Problem:** The [execution census](docs/EXECUTION-CENSUS.md) shows two programs in every boot that serve only proofs, and the proof programs they start are in the image too. The image that is tested must not need them. The hooks for installed disks have moved to the [state partition of the proof's disk](docs/INSTALLER.md#install-flow).
-- **Recommendation:** Decided (owner, 2026-12-25): take the qualification hooks out of the shipped image. Guests booted directly from the image have no state disk, so these two need another way in (such as an initramfs that mounts the root and puts the hook over `/etc/rc.d`). The probe also writes the boot timing that the Ghostty, browser and maintained guest proofs read.
-- **Acceptance:** The shipped Workstation image contains neither qualification hook nor the proof programs they start, and the Ghostty, browser and maintained guest proofs still pass using out-of-image hook injection.
+- **Where:** `system/workstation_proof.xsh`, `guest/workstation-proof-setup.xsh`, `guest/workstation-proof-hook.xsh`, `system/qemu.xsh` (`with_proof_disk`)
+- **Problem:** The Workstation image has no proof, probe or launcher in it any more, and its proofs come on [a disk of their own](docs/BOOT.md#qualification-programs). On December 25, 2026, at 764bc973, these passed on x86_64: `laputa test qemu-workstation`, `workstation_session`, `workstation_presentation`, `workstation_drives` and `make census-workstation`. All three ways to start a proof also work on an emulated installed disk, with a small program in place of the desktop's proof. The proofs of an installed Workstation have not run with a built image.
+- **Recommendation:** With a built `qemu-workstation`, run `make wifi-workstation`, `installer-qemu-test` with `INSTALLER_PROFILE=qemu-workstation`, `workstation_installed`, and `workstation_guest`, which needs a second bundle with another kernel release. Run `laputa test qemu-tinyland-ghostty` too, whose image keeps its proof.
+- **Acceptance:** All of these pass.
 - **Fix with:** none
-- **Effort:** M
+- **Effort:** S
 
 ### LAP-174 · P2 · xinit logging loses records during rotation and has limited inspection
 
@@ -66,6 +77,7 @@ and its remaining limits.
 - **Where:** `xinit/xinit.xsh` (log rotation, spawn and show_logs), `xinit/docs/INIT.md#logs`, `tests/integration/log_pressure.xsh`.
 - **Problem:** Combined stdout/stderr goes directly to a file; copy-truncate can lose writes, unlink can strand output, and logs reads only the current file in full. No capture timestamp, stream attribution, or follow mode exists.
 - **Recommendation:** Keep a bounded plain-file per-service log owned by xinit, without a new daemon, database or mandatory syslog. Establish a single writer/rotation boundary that permits rename-and-reopen without losing accepted records; reuse narrow XSH stream/event operations if necessary. Preserve arbitrary output bytes, define timestamp and stream metadata for records, handle partial lines and log pressure explicitly, and bound memory/backpressure so other services remain responsive. Add logs -f, -n N and --since DURATION covering retained rotations; define access permissions and compatibility/migration. Decide first who reads the pipes, because the file cannot keep a single writer while services hold it open themselves. (1) The scanner reads them: no extra process, but `unix.wait_pid1_event` waits on one descriptor, `spawn_process_group_log` opens the file and offers no separate stdout and stderr pipes, a slow disk stalls supervision, and a scanner restart closes every pipe. (2) One logger process per service: isolation and simple rotation, at the cost of one resident `xsh` per logged service. (3) One log process for all services: one resident process, but it needs the pipes handed over and kept open across its own restart. Timestamps and stream names also change the bytes in `current`, which `logs` and the guest proofs read raw today, so the format needs a migration rule.
+- **Measured, December 26, 2026:** Option 2 is built, with docs and tests, on `feat/xinit-service-logger`, and merged with the xinit of e23cf9ef on `claude/lap-174-service-logger` (07372815, 98 xinit tests pass). It stays a branch, for two reasons. Memory: the Workstation has 8 longruns with a log, and after 4,800 lines and 4 seconds of rest their loggers hold 58.6 MB of private memory; one logger per service in a small script of its own holds 25.7 MB, and one process for all services (option 3) 3.4 MB. Blocking: with a logger stopped by `SIGSTOP`, a service writes 64 KiB more and then blocks on its next message. One logger per service holds up that service, one for all holds up every service. A pipe that refuses instead of blocking ends programs that can't bear a lost message. Since 414efd12 a service starts without its log when the disk is full, which was the urgent part. Whoever takes this up again should start from option 3 and first find an answer for a logger that hangs.
 - **Acceptance:** Sequence-numbered concurrent stdout/stderr writers survive multiple rotations without missing or duplicated accepted records in the normal writable-filesystem case; follow crosses rotation, tail/since agree with retained records, and deletion/reopen, disk-full recovery, partial records and shutdown are covered. Existing log-pressure and lifecycle proofs remain green. Document any unavoidable loss and durability boundaries rather than promising lossless power-failure behavior.
 - **Fix with:** architect, os-boundaries
 - **Effort:** L
@@ -116,30 +128,12 @@ and its remaining limits.
 - **Fix with:** reference-parity
 - **Effort:** S
 
-### LAP-93 · P3 · PM publication durability is proven only against process kill
-
-- **Area:** Package manager
-- **Where:** `docs/PM.md` (filesystem authority limits, lines 733–736 and 750–751); PM artifact publication and verification entry points; QEMU guest qualification harness
-- **Problem:** The PM contract fsyncs staged files and directories, publishes with a no-replace rename and fsyncs the destination parent, but the evidence is `strace` ordering plus process-kill recovery, which proves atomic visibility, not that the store survives a failed write, a failed flush or lost volatile writes. A missed or misordered sync would pass every current test.
-- **Recommendation:** For one artifact-publication transaction on a disposable ext4 store, inject write and flush failures with QEMU `blkdebug` (`write_aio`, `flush_to_os`, `flush_to_disk`) at each sync and rename boundary, and require that every recovered store holds either the complete verifiable artifact or no admitted artifact, keeps any prior valid artifact and lets interrupted staging be reclaimed. `blkdebug` proves error handling only, not ordering under lost volatile writes, so the negative control that drops one required sync must be detected through Linux `dm-log-writes` replay, which follows the error-injection pass. Extend to activation records and the trust floor only after both pass. Both stay host-side; nothing enters the installed generation.
-- **Fix with:** none
-- **Effort:** M
-
 ### LAP-96 · P3 · Three upstream musl correctness fixes are unapplied in 1.2.6
 
 - **Area:** Security
 - **Where:** `packages/musl/PKGBUILD.xsh` (`ver = "1.2.6"`); musl `src/passwd/getspnam_r.c` (`xatol`), `src/stdio/getdelim.c:74`, `src/time/__tz.c:262-322` (`scan_trans`); musl list threads of 2026-11-23 (getdelim), 2026-11-25 (shadow overflow), 2026-11-26 (single-transition TZif)
 - **Problem:** (1) The shadow parser accumulates numeric aging fields into a signed long without overflow checks: undefined behaviour and wrong values on oversized fields. doas-rs reads only `sp_pwdp`, so no authentication impact is shown. (2) `getdelim` compares high-bit delimiters (128-255) wrongly on its unbuffered path where `char` is signed. (3) For TZif files with exactly one transition, `scan_trans` takes the last-transition branch before the pre-transition branch, so timestamps before the transition get the footer rule instead of the initial type (RFC 9636). Real zones have this shape, for example Africa/Abidjan and America/Anguilla. All three patches were still under list review when filed.
 - **Recommendation:** When each patch is final upstream, backport it beside the existing musl backports with a regression in the musl package proof: `fgetspent` on valid, empty, maximal, overflowing and malformed fields; a buffered-versus-unbuffered `getdelim` comparison with a high-bit delimiter; `localtime_r` before, at and after the transition for every single-transition file in the packaged tzdata tree against an independent reference, with multi-transition zones as controls. Qualify on both architectures as for the musl proof.
-- **Fix with:** none
-- **Effort:** M
-
-### LAP-97 · P3 · Builds are not tested against directory enumeration order
-
-- **Area:** Package manager
-- **Where:** `pm/catalog.xsh`, `pm/fingerprint.xsh`, `pm/payload_archive.xsh`, `docs/SELF-HOSTING.md`
-- **Problem:** PM sorts in its catalog and fingerprint paths, but nothing shows that package generators, compiler input inventories or archive construction are independent of filesystem readdir order. A hidden order dependency would make artifacts differ between hosts from identical inputs without any check noticing.
-- **Recommendation:** In the existing independent-rebuild qualification, build one small C package and one XSH-generated package twice from identical pinned inputs under disorderfs, once sorted and once reverse-sorted, with separate output stores. First confirm the enumeration actually differs, then require equal artifact identity, payload digest and archive bytes. Include a deliberately order-dependent generator as a negative control that must be detected. disorderfs stays host-side test tooling only.
 - **Fix with:** none
 - **Effort:** M
 
@@ -210,8 +204,8 @@ and its remaining limits.
 
 - **Area:** Installer
 - **Where:** `installer-qemu-test.xsh`, `system/qemu.xsh`; reference scenarios in omacom/omarchy-iso `test/integration.d/` (corrupt-image, boot, factory-reset, snapshot, try, slow-medium) and `test/upgrade-test` at 06a3ed48
-- **Problem:** The installer proof checks one successful install and an SSH smoke. Nothing tests a corrupted medium, a second boot, generation upgrade and rollback, or recovery through the rescue guest, so those paths can break unnoticed. Omarchy's ISO tests cover each of them with scenarios Laputa can reuse without its mechanisms (systemd, btrfs, xorriso, OCR).
-- **Recommendation:** On the overlay harness, add four scenarios: a flipped byte in the root image must fail medium verification and leave the target disk unchanged (find the offset from `system/image.xsh`, compare with `qemu-img compare`); a second boot reaches ready; activating a new pm generation and rolling back restores the previous receipt; and the rescue guest recovers an unbootable root. Assert on xinit state and serial markers.
+- **Problem:** The installer proof checks one successful install and an SSH smoke. The scenarios below were run by hand on 2026-12-27, with the real `setup-laputa` on emulated machines, and the faults they showed are fixed. No test of this repo repeats them, so those paths can break again unnoticed. Omarchy's ISO tests cover some of them with scenarios Laputa can reuse without its mechanisms (systemd, btrfs, xorriso, OCR).
+- **Recommendation:** Add them to the overlay harness, on the image that `installer-qemu-test` installs. That needs the profile's packages built through Docker, and KVM. (1) A medium with a flipped byte, and one with an unreadable sector through QEMU's `blkdebug`: the install stops and leaves no valid partition table, because the hash runs beside the write. (2) A target that refuses one sector, in the root slot, the ESP and state: the install stops. (3) A target served by `qemu-nbd` that is killed during each phase: the install stops and doesn't hang. (4) A power cut during the image copy: the firmware starts nothing from the disk, `--auto` refuses it and `--auto --erase` installs. (5) Two updates and two rollbacks after an install, with files saved, edited and deleted in between. (6) State with a zeroed superblock, a damaged AGI block or a damaged log: the rescue shell opens, `xfs_repair -L` repairs it and every file is back. Assert on xinit state and serial markers.
 - **Fix with:** none
 - **Effort:** M
 
@@ -220,7 +214,7 @@ and its remaining limits.
 - **Area:** Installer
 - **Where:** build-installer-image.xsh (ISO layout); system/iso writer
 - **Problem:** The ISO boots only as a hybrid GPT disk through its ESP partition. Firmware that boots optical media through El Torito, and tools that write the ISO to a CD or present it as one (some BMC virtual media), find no boot record.
-- **Recommendation:** Add an El Torito UEFI boot catalog entry pointing at the existing ESP image and boot the ISO as a CD-ROM in installer-qemu-test.
+- **Recommendation:** A boot record alone is not enough. Linux doesn't read a partition table on a CD drive, and Laputa's kernel has no driver for one (`BLK_DEV_SR`, `ISO9660_FS`), so it would wait forever for its root partition. First decide how the installer gets its root from such a medium, for example from an archive in the ESP that firmware reads. Then add an El Torito UEFI boot catalog entry pointing at the existing ESP image and boot the ISO as a CD-ROM in installer-qemu-test.
 - **Fix with:** none
 - **Effort:** S
 
@@ -248,15 +242,6 @@ and its remaining limits.
 - **Where:** xinit/tests/fixtures/dhcp_vm_host.xsh (`SCENARIO=pause|wall`)
 - **Problem:** The clock guest used to import a module that only `xsht` can load, so both scenarios stopped before they began. It now loads under plain `xsh`, which a test checks, but neither scenario has run on a real guest since. `docs/QEMU.md` reports both as requalified at XSH `b6b5e5a1d`, although the guest already imported that module there, so its record needs the same run. laputa #86 moved the host side to `vm.xsh`, and its QMP `stop` and `cont` calls are proven by `set_link` only.
 - **Recommendation:** Run `pause` and `wall` on a host with KVM, inside an admitted bench leaf.
-- **Fix with:** root-cause
-- **Effort:** S
-
-### LAP-145 · P3 · The Developer guest's DHCP lease sometimes never binds on a run that follows another VM run
-
-- **Area:** Networking · VM drills
-- **Where:** `guest/qemu-developer-proof.xsh` (`wait_for_lease` polls `/run/dhcpc/eth0.status` for `bound` for 90 s); `tests/integration/developer_guest.xsh`
-- **Problem:** About one in ten Developer drill boots ended with `LAPUTA_DEVELOPER_FAILED dhcp lease never bound`: after 90 s the client was still in `no_link` although the interface had carrier. The cause is in XSH core. `dhcpc` read the interface before it subscribed to link events and never read it again without one. virtio-net raises carrier from a work item the first time the interface is opened, so on a booting guest the carrier can come up in between, and its event is lost. Rebinding virtio-net before each client start reproduced it in 36 of 150 starts at the pinned XSH and in 0 of 150 with the fix.
-- **Recommendation:** The fix is on XSH branch `fix/dhcp-link-race` (`c1fb31193`). Once it is released, move `XSH_COMMIT` in `infra/asterinas/inputs.lock` and the `packages/xsh` seed to it, then close this ticket after a run of back-to-back Developer boots without `no_link`.
 - **Fix with:** root-cause
 - **Effort:** S
 
@@ -305,15 +290,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-166 · P3 · The Workstation's clock shows UTC because nothing sets a time zone
-
-- **Area:** Workstation · session
-- **Where:** `profiles/qemu-workstation.xsh`; `packages/tzdata`; `installer/`; `launcher/src/bar/status.rs` in laputa-systems/tinyland
-- **Problem:** The image has neither `tzdata` nor `/etc/localtime`, and no setting names a zone. So the status bar shows "UTC" beside the time, and programs in the session take local time for UTC.
-- **Recommendation:** Add `tzdata` to the profile, let the installer ask for a zone and link `/etc/localtime` to it on the state side, and have the bar read that file. Decide what [timers](docs/TIMERS.md) do with it: their schedules are in UTC today.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-170 · P3 · The guest XSH drill skips 126 util-linux reference tests
 
 - **Area:** Test images
@@ -332,22 +308,12 @@ and its remaining limits.
 - **Fix with:** reference-parity
 - **Effort:** M
 
-### LAP-180 · P3 · Add opt-in USB automount using existing drive policy
-
-- **Area:** Workstation · Removable storage
-- **Where:** `profiles/qemu-workstation/usr/lib/laputa/usb_drives.xsh`, `drives-root.xsh`, the `devices` service in `packages/baselayout/files/rootfs/usr/lib/laputa-devices/`; `docs/TINYLAND.md#usb-drives`.
-- **Problem:** The existing drives command safely mounts and ejects volumes on request, but does not automatically mount a newly connected supported USB volume.
-- **Recommendation:** Add an explicit opt-in Workstation policy using the existing device event path and drive validation/mount implementation. Prefer a short event-triggered reconciliation over a separate resident mntd. Keep manual mounting as the default; never automatically mount system disks, swap, unsupported or ambiguous devices. Preserve existing mount restrictions, safe eject, identity checks and failure reporting. Reuse the existing privilege boundary and account for boot enumeration, event duplication and removal races.
-- **Acceptance:** In disposable guests, demonstrate opt-in versus default-off behavior, duplicate insertion events, multiple partitions, unsupported volumes, rapid removal, manual eject without immediate remount, and recovery from mount failure. Preserve all existing drive tests and prove no extra always-running daemon is necessary. Physical hardware remains a separate qualification.
-- **Fix with:** none
-- **Effort:** M
-
 ### LAP-181 · P3 · Expose and qualify Wake-on-LAN configuration
 
 - **Area:** Networking · Physical hardware
 - **Where:** XSH `core/ethtool.xsh` and its tests, Laputa `packages/xsh/PKGBUILD.xsh`, `packages/laputa-net` and Workstation network policy.
-- **Problem:** XSH has an ethtool applet, but it is not in Laputa's declared /usr/bin applet set. The old requirement to configure Wake-on-LAN has no documented installed-system path.
-- **Recommendation:** Check the pinned applet's actual Wake-on-LAN get/set coverage; expose it through the existing applet packaging only when useful and coordinate any missing reusable operation with XSH. Add explicit per-interface opt-in policy applied at the correct device lifecycle boundary, not a general ifup shell-hook framework. Handle unsupported adapters cleanly and avoid changing defaults.
+- **Problem:** XSH has an ethtool applet, but it is not in Laputa's declared /usr/bin applet set. The old requirement to configure Wake-on-LAN has no documented installed-system path. Laputa's kernel has no driver for a physical network card yet, so nothing can use the setting today.
+- **Recommendation:** Wait for the first such driver. Then check the pinned applet's actual Wake-on-LAN get/set coverage; expose it through the existing applet packaging only when useful and coordinate any missing reusable operation with XSH. Add explicit per-interface opt-in policy applied at the correct device lifecycle boundary, not a general ifup shell-hook framework. Handle unsupported adapters cleanly and avoid changing defaults.
 - **Acceptance:** Validate query/configuration and failure paths against existing XSH tests and an installed guest; show persistence/reapplication after interface recreation or reboot. Where a physical NIC supports it, qualify actual wake from the intended power state with the supported firmware/driver and record evidence. Do not claim simulated configuration proves physical wake.
 - **Fix with:** none
 - **Effort:** M
@@ -382,22 +348,42 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
+### LAP-222 · P2 · Buttons for a file on the browser's own pages end the browser
+
+- **Area:** Workstation · Browser
+- **Where:** `packages/chromium/PKGBUILD.xsh`; `docs/BROWSER.md` "Limits"; laputa-systems/chromium-build
+- **Problem:** `Import bookmarks` and `Export bookmarks` in the bookmark manager, `Load unpacked` on the extensions page and `Select file` for importing passwords end the whole browser with a segmentation fault, and every tab with it. Seen with Chromium 156.0.8078.79 r3 on 2026-12-27. `AllowFileSelectionDialogs` doesn't help there. A web page can't do it: its file field and `showOpenFilePicker`, `showSaveFilePicker` and `showDirectoryPicker` only fail. Probably the browser gets no chooser object where these pages expect one; the code was not read.
+- **Recommendation:** Give chromium-build a chooser that answers every request as cancelled where there is no toolkit. If LAP-221 gets a real one, that repairs this too. Policies would take more away than these buttons: editing bookmarks, extensions under development, saved passwords (not tried).
+- **Acceptance:** The Workstation's session proof presses `Export bookmarks` and the browser stays.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-221 · P3 · The browser can't pick a file or a place to save
+
+- **Area:** Workstation · Browser
+- **Where:** `packages/chromium/PKGBUILD.xsh`; `docs/BROWSER.md` "Limits"
+- **Problem:** Nothing answers when Chromium wants to show a file chooser, so a person can't attach a file to a mail or a form on a web page, open a local file with Ctrl+O, or save a picture from its menu. The page's button does nothing and says nothing. Chromium takes a chooser from GTK, Qt or a desktop portal over D-Bus, and the profile has none of them on purpose.
+- **Recommendation:** Decide first whether the Workstation needs uploads. If it does, the small way is a chooser in chromium-build that starts a program of the desktop, such as a list in the style of `tinyland-launcher`, and reads the chosen paths from it.
+- **Acceptance:** A file picked with the keyboard arrives in a page's file field in the Workstation's session proof, and Escape leaves the page as it was.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-218 · P3 · The screen stays black after an S3 suspend with virtio-gpu
+
+- **Area:** Workstation · W10 suspend
+- **Where:** W10's suspend check in QEMU (`docs/roadmap.md`), the kernel pin in `packages/upstream_pins.xsh`, the QEMU command line of the Workstation's guest tests
+- **Problem:** Tinyland, its programs and the keyboard go on after the wakeup, but the output stays black until the virtual terminal is switched away and back. QEMU forgets the guest's pictures when suspend resets the emulated card, and the guest's kernel logs `response 0x1203` (invalid resource) for each frame. Seen with Alpine's Linux 7.3.11 and QEMU 8.2.2: `echo mem > /sys/power/state`, then `system_wakeup` over QMP. Laputa's own kernel was not tried. Upstream's virtio-gpu has suspend hooks since 7.3, so the pinned 7.2.15 has none, but also there they make the pictures again only after hibernation. For S3 its authors rely on a card that is not reset: a `virtio-gpu-pci` on a PCIe port with `x-pcie-pm-no-soft-reset=true`, which QEMU has since 9.1. Nothing here says that a physical card has this fault.
+- **Recommendation:** W10 decides between three ways. Give the emulated card that option, with a kernel from 7.3 on; it was not tried here. Or have the check switch the terminal once after the wakeup. Or have Tinyland open the display again after a wakeup, which a physical card may not need.
+- **Acceptance:** W10's check suspends and wakes the Workstation in QEMU, and a picture taken from outside the guest shows the desktop with a change made after the wakeup.
+- **Fix with:** os-boundaries
+- **Effort:** S
+
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
 - **Area:** Build
 - **Where:** `packages/pkgconf/PKGBUILD.xsh:177-310`, `packages/pkgconf/proof.xsh`
 - **Problem:** The recipe builds the 21 libpkgconf sources once shared and once static, installs both libraries plus headers and .pc metadata, and links four tools (pkgconf, bomtool, spdxtool, pccritic). A search of Laputa sources found no direct libpkgconf consumer beyond the recipe and its ABI proof, so the SDK and the duplicate compile may be dead build work. Build time only; the maintained profiles exclude pkgconf.
 - **Recommendation:** Inventory libpkgconf and extra-tool consumers across fetched sources and native dependencies. If there are none, compare a full-featured CLI-only build (not `Makefile.lite`, which changes sysroot and static-link semantics) against the current recipe on compile count, CPU time and output bytes, gated by the existing sysroot, private-dependency and static-link proof plus representative Mesa, Wayland and HarfBuzz builds. Consider importing upstream pkgconf fixture tests into the proof.
-- **Fix with:** none
-- **Effort:** S
-
-### LAP-206 · P4 · After the backup sources change, every backup fails until somebody deletes old snapshots
-
-- **Area:** VM maintenance · backup
-- **Where:** `system/backup.xsh` (`backup_run`), `docs/BACKUP.md` "Retention"
-- **Problem:** `rustic forget --keep-last` counts separately for each host name and list of paths. After `sources` or the host name changes, the snapshots of the old list no longer count against the new ones, so the run finds more than `keep_last` and fails with "retention kept 4 snapshots with keep_last=3", every day. Reproduced with rustic 0.11.4 by taking one source out. Nothing is lost.
-- **Recommendation:** Count all snapshots of the repository together with rustic's `--group-by ""`, because the runner owns the repository. Say in the docs that the old list's snapshots then age out like any others.
-- **Acceptance:** With three finished snapshots, a backup with one source less succeeds and leaves the newest three.
 - **Fix with:** none
 - **Effort:** S
 
@@ -410,16 +396,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-208 · P4 · A backup snapshot saved by hand is deleted by the next good run
-
-- **Area:** VM maintenance · backup
-- **Where:** `system/backup.xsh` (`backup_new_snapshot`, `backup_unfinished_to_forget`, the scrub), `docs/BACKUP.md` "Retention"
-- **Problem:** With LAP-204 the runner takes every snapshot that its last receipt does not list for one of its own failed runs. It forgets such a snapshot by id at the next good run, and the scrub is not ok until then. Somebody who saves one by hand before a risky change expects it to stay. Before LAP-204 it lasted about three runs.
-- **Recommendation:** Save the runner's snapshots with a tag of their own. Forget, count and judge only snapshots with that tag, and leave the others alone. The runner's snapshots from before the change have no tag, so go by the last receipt for those, and they still age out.
-- **Acceptance:** With real rustic, a snapshot saved by hand outlives five good runs and does not make the scrub fail, the runner still keeps its newest three complete snapshots, and the untagged ones that the old receipt lists age out.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-202 · P4 · Remove the browser's crash handler once Chromium is built without it
 
 - **Area:** Workstation · browser
@@ -429,14 +405,3 @@ and its remaining limits.
 - **Acceptance:** `make census-workstation` neither runs nor finds the handler, and `make terminal-workstation` and the browser proof pass.
 - **Fix with:** delete
 - **Effort:** S
-
-### LAP-195 · P4 · Storage::presign_put has no callers
-
-- **Area:** Mirror · dead code
-- **Where:** `mirror/src/s3.rs:481-486`
-- **Problem:** The method can sign upload URLs but nothing calls it, so it widens what the storage type offers without a consumer.
-- **Recommendation:** Delete it with anything only it uses.
-- **Acceptance:** `presign_put` no longer appears in `mirror/` and the mirror builds.
-- **Fix with:** delete
-- **Effort:** S
-

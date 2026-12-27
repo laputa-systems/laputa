@@ -48,6 +48,8 @@ export const MAX_SOURCE_BYTES = 65536
 export const MAX_SYSLOG_LINES = 256
 ## Kernel records per collection cap.
 export const MAX_KMSG_RECORDS = 64
+## Kernel ring reads per collection cap, for a kernel that logs as fast as it is read.
+export const MAX_KMSG_READS = 16384
 ## Per-section system-report cap.
 export const MAX_REPORT_BYTES = 32768
 ## Published bundle byte cap.
@@ -61,13 +63,15 @@ export const MAX_LEASE_BYTES = 2048
 ## Per-event detail byte cap.
 export const MAX_DETAIL_BYTES = 2048
 
-## Sensitive assignments never enter the event log. The whole payload after a
-## secret-shaped key is replaced, including quoted or unquoted values.
+## Sensitive assignments never enter the event log. The value after a
+## secret-shaped key is replaced: a quoted value up to its closing quote, also
+## where the log escaped the quotes, and any other value up to the next blank.
 ## Replacement text for a redacted value.
 export const REDACTED = "[redacted]"
 
-const SECRET_ASSIGNMENT = rx"(?i)(password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key|authorized[_-]?keys?|tskey|credential|masterkey)[ \t]*[=:][ \t]*[^ \t]+"
-const BEARER = rx"(?i)(authorization[ \t]*:[ \t]*bearer)[ \t]+[^ \t]+"
+const SECRET_ASSIGNMENT = rx"""(?i)(password|passwd|passphrase|psk|secret|secret[_-]?key|access[_-]?key|token|api[_-]?key|private[_-]?key|authorized[_-]?keys?|tskey|credential|masterkey)([\\"']*[ \t]*[=:][ \t]*)(\\"(\\\\\\\\|\\\\\\"|[^"\\]|\\[^"])*(\\"|$)|"([^"\\]|\\.)*("|$)|'[^']*('|$)|[^ \t]+)"""
+const AUTHORIZATION = rx"""(?i)(authorization[\\"']*[ \t]*[=:][ \t\\"']*(basic|bearer|digest|token))[ \t]+[^ \t\\"']+"""
+const URL_PASSWORD = rx"(://[^/@: \t]*):[^/@ \t]+@"
 const SSH_KEY = rx"(?i)(ssh-(rsa|ed25519|dss))[ \t]+[A-Za-z0-9+/=]+"
 
 ## One clock reading. `boottime_ns` is comparable only inside `boot_id`;
@@ -216,11 +220,12 @@ export pure diagnostics_cmdline_value(words: List[Str], key: Str) -> Str {
   found
 }
 
-## Replace sensitive assignments, bearer credentials, and key material.
+## Replace sensitive assignments, authorization headers, passwords in URLs, and key material.
 export pure diagnostics_redact(text: Str) -> Str {
-  let assigned = SECRET_ASSIGNMENT.replace(text, with: f"$1={REDACTED}")
-  let bearer = BEARER.replace(assigned, with: f"$1 {REDACTED}")
-  SSH_KEY.replace(bearer, with: f"$1 {REDACTED}")
+  let assigned = SECRET_ASSIGNMENT.replace(text, with: f"$1$2{REDACTED}")
+  let authorized = AUTHORIZATION.replace(assigned, with: f"$1 {REDACTED}")
+  let linked = URL_PASSWORD.replace(authorized, with: f"$1:{REDACTED}@")
+  SSH_KEY.replace(linked, with: f"$1 {REDACTED}")
 }
 
 ## Clip one detail string without ever splitting a multi-byte character.
@@ -397,15 +402,29 @@ proc diagnostics_kernel(
   }
   defer unix.close_fd(descriptor)
   let _ = unix.seek_fd(descriptor, 0, whence: "start")
-  let batch = kmsg.drain({read: kmsg.device_read}, descriptor, MAX_KMSG_RECORDS)?
-  if batch.overruns > 0 {
-    failures += [f"kmsg:overrun:{batch.overruns}"]
+  # The ring starts with the oldest record, so read to its end and keep the newest.
+  var newest: List[kmsg.KernelRecord] = []
+  var overruns = 0
+  var malformed = 0
+  var reads = 0
+  while reads < MAX_KMSG_READS {
+    let batch = kmsg.drain({read: kmsg.device_read}, descriptor, MAX_KMSG_RECORDS)?
+    let count = batch.records.len() + batch.overruns + batch.malformed
+    break when count == 0
+    reads += count
+    overruns += batch.overruns
+    malformed += batch.malformed
+    newest += batch.records
+    if newest.len() > MAX_KMSG_RECORDS { newest = newest[newest.len() - MAX_KMSG_RECORDS..] }
   }
-  if batch.malformed > 0 {
-    failures += [f"kmsg:malformed:{batch.malformed}"]
+  if overruns > 0 {
+    failures += [f"kmsg:overrun:{overruns}"]
+  }
+  if malformed > 0 {
+    failures += [f"kmsg:malformed:{malformed}"]
   }
   let events = collect {
-    for record in batch.records {
+    for record in newest {
       let text = record.message.utf8() ?? ""
       let detail = f"kseq={record.sequence} ktime_us={record.microseconds} severity={record.severity} msg={diagnostics_redact(text)}"
       yield diagnostics_event(
@@ -414,7 +433,7 @@ proc diagnostics_kernel(
       )
     }
   }
-  Ok({events, degraded: failures, overruns: batch.overruns, malformed: batch.malformed})
+  Ok({events, degraded: failures, overruns, malformed})
 }
 
 ## Persist one bounded collection and return what it stored.

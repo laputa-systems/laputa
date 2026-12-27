@@ -623,7 +623,9 @@ One collection writes `/var/log/diagnostics/` on the maintained state disk:
 - `events.log` is JSON Lines with boot id, `CLOCK_BOOTTIME` nanoseconds,
   wall-clock nanoseconds, generation id, boot serial, failed generation, kind,
   and detail. A stable key makes repeated collection idempotent. The newest
-  512 lines and 64 KiB are kept.
+  512 lines and 64 KiB are kept. One collection adds the newest 64 kernel
+  records. Values after a secret-shaped key, authorization headers, passwords
+  in URLs and SSH keys are replaced in kernel and syslog text.
 - `boot-history.json` reduces the health reporter's `/var/log/boot-markers.log`
   to the newest 20 activation entries with generation id, boot serial, failed
   generation, profile, root digest, and named service states.
@@ -694,7 +696,7 @@ daily at 03:17 UTC, and `backup`, which runs
 The shipped configuration keeps the newest three snapshots of `/etc /home /var`
 in `/mnt/backup/repo`, stops `logger` and `dhcp-eth0` through
 `/usr/lib/laputa/backup-quiesce.xsh` before the snapshot, checks the repository
-with `rustic check` after it, prunes with `rustic forget --keep-last 3 --prune`,
+with `rustic check` after it, forgets its older ones and runs `rustic prune`,
 and writes `laputa-backup-receipt.json` beside the repository. The runner
 exits nonzero on any failed step, so the timer records the outcome and applies
 its bounded retries. See [backup](BACKUP.md) for the contract and key policy.

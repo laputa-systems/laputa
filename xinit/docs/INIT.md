@@ -356,9 +356,16 @@ sends `SIGHUP` to the saved process group; it does not change state.
 ### Logs
 
 Append logging is owned by `xinit`: stdout and stderr go as raw combined bytes
-to `${XINIT_LOG_ROOT}/SERVICE/current` (directory `0755`, file `0600`). If the
-file cannot be created or opened, start fails. `logging: "off"` disables
-capture and shows as `log=none` in status.
+to `${XINIT_LOG_ROOT}/SERVICE/current` (directory `0755`, file `0600`). `logging: "off"`
+disables capture and shows as `log=none` in status.
+
+A log never keeps a service from starting. If the file cannot be created or
+opened, or its filesystem has less than 64 KiB free, the service runs with
+`/dev/null` as its output until its next start, because many programs end over a
+message they cannot write. `xinit` then writes `xinit-log-unavailable:
+service=NAME REASON` to its own output, or to the kernel's log if it has none, where
+`dmesg` shows it. A disk that fills up while a service runs can still end the
+service, which then starts again without its log.
 
 Stdout is the only channel a service has: it should write one line per record
 and never send its own diagnostics to a syslog socket. The file is opened

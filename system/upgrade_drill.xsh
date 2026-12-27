@@ -53,7 +53,8 @@ export proc run_upgrade_drill(drill: UpgradeDrill) [fs, process, time, io, error
   let stages = [
     {label: "work", action: "report", kept: false},
     {label: "reboot", action: "report", kept: true},
-    {label: "activate", action: "activate", kept: true},
+    # The work leaves mount points in the root slot, such as /work, which an update does not keep.
+    {label: "activate", action: "activate-copying", kept: true},
     {label: "confirm", action: "confirm", kept: true},
     {label: "rollback", action: "rollback", kept: true},
     {label: "confirm-rollback", action: "confirm", kept: true},

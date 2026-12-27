@@ -208,7 +208,7 @@ Measured on 2026-12-22 in a 5.5 GiB guest with four vCPUs, `--jobs 1`, a 6 GiB h
 
 The oracle disk fixes 59 previously skipped or failed tests: `perl` unskips the 29 `test-curl`, 18 `test-wget`, 6 `net_redirects`, 2 `fs_prims` and 1 `test-gnu-sort` cases and fixes the `perl: not found` failures in `test-gnu-env`, `test-gnu-rm` and `test-gnu-sort`; `dnsmasq` and `tcpdump` pass `test-dhcp-reference`.
 
-Remaining failures after `--oracles`: the two `test-curl` TLS tests (`test_curl_tls_verification`, `test_curl_https_with_an_empty_trust_store_fails_unless_told_otherwise`) fail with `curl: (35) TLS connect error: handshake failure` and `test-wget::test_wget_tls_verification` exits 5; all three fail identically before `--oracles` and are a guest XSH TLS handshake issue against the loopback XSH TLS fixture, unrelated to the oracle disk. `test-gnu-sort::test_gnu_sort_sort_locale_log` needs `/bin/bash`, which the profile does not install. `test-lslocks::test_lslocks_exited_flock_acquirer` needs `/usr/bin/python3`, which the profile forbids.
+Remaining failures after `--oracles`: the two `test-curl` TLS tests (`test_curl_tls_verification`, `test_curl_https_with_an_empty_trust_store_fails_unless_told_otherwise`) and `test-wget::test_wget_tls_verification` failed in this run, because the installed `/etc/laputa/trust-policy` forbids turning verification off and the tests expected `curl -k` and `wget --no-check-certificate` to work. XSH's tests expect the refusal since a78d4e613e, which the pinned release has: all three pass on an emulated machine with the policy installed (2026-12-27). `test-gnu-sort::test_gnu_sort_sort_locale_log` needs `/bin/bash`, which the profile does not install. `test-lslocks::test_lslocks_exited_flock_acquirer` needs `/usr/bin/python3`, which the profile forbids.
 
 Remaining skips all have environmental causes: 7 `fs_prims` skips are 6 macOS-only clonefile/hdiutil cases and 1 unprivileged-ownership case; 11 `test-gnu-rm`/`test-gnu-sort` skips are root bypassing permission checks; the 246 util-linux-group skips split into 126 requiring the XSH tests' hard-coded `/usr/bin/*` and `/bin/mountpoint` reference paths (the oracle tree is exposed only on `PATH`, so the disk carries no util-linux tools) and 120 requiring `XSH_UTIL_LINUX_PRIVATE=1` private namespace contexts (plain `xsht test` does not set the marker that XSH's dev runner sets). Making those util-linux groups pass needs XSH test-support changes or runner environment, which is outside this test-only disk's scope.
 
@@ -278,7 +278,10 @@ The concrete gap list, with the follow-up in [TODO.md](../TODO.md):
 - **usr's launcher**: `tools/sync/run-xsh.sh` runs `CDPATH='' cd -- "$(dirname -- "$0")"`, which the earlier pinned epsh rejected (`cd: --: No such file or directory`). [ish#112](https://github.com/joshuarli/ish/pull/112) fixed the `cd` builtin and [ish#113](https://github.com/joshuarli/ish/pull/113) further POSIX differences that the suites found; the `epsh` pin contains both, so the stage runs the three usr modules through `sh tools/sync/run-xsh.sh MODULE` (with `SYNC_LINKS_XSH` and `SYNC_LINKS_XSH_BUILDLIB` naming the guest's `xsh` and Buildlib's modules) with the same results as running them directly.
 - **Full-suite oracles** (`perl`, `dnsmasq`, `tcpdump`): the test-only oracle disk above supplies them without changing the profile. The measured groups are recorded in the oracle disk section; the remaining util-linux skips are caused by XSH's absolute reference paths and private-namespace marker, and the remaining failures by the TLS handshake issue, `/bin/bash` and `/usr/bin/python3`.
 
-LAP-145 records the DHCP lease that sometimes never binds on a back-to-back boot; the proof prints the client's status file before it fails.
+About one in ten back-to-back boots once ended without a DHCP lease (LAP-145): the client missed a
+carrier that came up before it listened for link events. The pinned XSH looks at the link once more
+after it starts to listen. If it happens again, the proof prints the client's status file before it
+fails.
 
 ## Check the closed cohort
 

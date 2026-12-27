@@ -1,4 +1,5 @@
 ##! Behavior coverage for persistent, bounded, redacted diagnostics.
+use lib.syslog_kmsg as kmsg
 use system.diagnostics
 
 const SENTINEL = "test-only-diagnostics-sentinel-9f4c"
@@ -63,6 +64,27 @@ test test_redaction_removes_secret_shapes_and_keeps_context [error] {
   }
   assert "event=boot" in redacted
   assert "[redacted]" in redacted
+}
+
+test test_redaction_replaces_whole_values_in_the_forms_that_logs_hold [error] {
+  let cases = [
+    {text: """login password="correct horse battery" ok""", redacted: "login password=[redacted] ok"},
+    {text: """{"token":"abc123","user":"ann"}""", redacted: """{"token":[redacted],"user":"ann"}"""},
+    {text: """msg="db password=\\"two words\\" failed" """, redacted: """msg="db password=[redacted] failed" """},
+    {text: """msg="db password=\\"two \\\\\\"words three\\\\\\" four\\" end" """, redacted: """msg="db password=[redacted] end" """},
+    {text: """msg="db password=\\"ends in \\\\\\\\\\" end" """, redacted: """msg="db password=[redacted] end" """},
+    {text: "wpa psk='a b c' ssid=home", redacted: "wpa psk=[redacted] ssid=home"},
+    {text: "client secret_key: x9 ok", redacted: "client secret_key: [redacted] ok"},
+    {text: """password="open ended""", redacted: "password=[redacted]"},
+    {text: "Authorization: Basic dXNlcjpwYXNz", redacted: "Authorization: Basic [redacted]"},
+    {text: "clone https://ann:hunter2@git.example/x.git", redacted: "clone https://ann:[redacted]@git.example/x.git"},
+    {text: "see https://host:8080/path and a@b", redacted: "see https://host:8080/path and a@b"},
+    {text: "failed password for root from 10.0.0.1", redacted: "failed password for root from 10.0.0.1"},
+  ]
+  for case in cases {
+    let redacted = diagnostics.diagnostics_redact(case.text)
+    assert redacted == case.redacted, redacted
+  }
 }
 
 test test_trim_keeps_newest_lines_within_both_bounds [error] {
@@ -143,6 +165,35 @@ test test_collection_persists_identity_history_and_no_secret [fs, process, net, 
   ])?
   assert again.appended == 0
   assert again.total == result.total
+}
+
+type Ring = {last: Int, count: Int}
+
+# The number of the last record in the kernel's ring, and how many it holds.
+proc ring_end() -> Result[Ring, Error] {
+  let descriptor = unix.open_fd(p"/dev/kmsg", nonblock: true)?
+  defer unix.close_fd(descriptor)
+  let _ = unix.seek_fd(descriptor, 0, whence: "start")
+  let batch = kmsg.drain({read: kmsg.device_read}, descriptor, diagnostics.MAX_KMSG_READS)?
+  {last: if batch.records.is_empty() { -1 } else { batch.records[-1].sequence }, count: batch.records.len()}
+}
+
+test test_collection_keeps_the_newest_kernel_records [fs, process, net, error] { |ctx|
+  let ring = ring_end() ?? {last: -1, count: 0}
+  if ring.count <= diagnostics.MAX_KMSG_RECORDS {
+    test.skip("needs a readable kernel ring with more records than one collection keeps")
+  }
+  let root = test.temp_dir(ctx, name: "kernel")?
+  let store = fp"{root}/store"
+  let _ = diagnostics.diagnostics_collect(store, {...sources(root), kmsg: "/dev/kmsg"}, clock("boot-kernel"), [])?
+  let numbers: List[Int] = collect {
+    for line in fp"{store}/{diagnostics.EVENTS_NAME}".read_lines()? {
+      let event: diagnostics.DiagnosticEvent = json.decode(line)?.require()?
+      yield event.key.split("|")[2] as Int when event.kind == "kernel"
+    }
+  }
+  assert numbers.len() == diagnostics.MAX_KMSG_RECORDS
+  assert numbers[-1] >= ring.last
 }
 
 test test_event_retention_stays_within_the_declared_caps [fs, process, net, error] { |ctx|

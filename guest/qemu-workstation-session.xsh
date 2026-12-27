@@ -14,6 +14,7 @@ const BAR = "tinyland-bar"
 const BAR_HEIGHT = 28
 const BAR_COMMAND = ["/usr/bin/tinyland-bar", "--font", "/usr/share/fonts/TTF/DejaVuSans.ttf", "--volume", "/dev/snd/controlC0"]
 const NOTIFY = "/usr/bin/notify"
+const OPENER = "/usr/lib/laputa/browser-bin/xdg-open"
 const IDLE_SECONDS = 120
 const ENTRIES = p"/usr/share/applications"
 # The launcher's rows are 34 pixels high and start 48 below its top edge.
@@ -25,6 +26,11 @@ const DESKTOP_LOG = p"/var/log/tinyland/current"
 const CONFIG = p"/etc/tinyland/desktop.conf"
 const SEATD_LAUNCH = p"/usr/lib/laputa/seatd-launch.xsh"
 const LARGE_LINES = 60000
+const DOWNLOADS = p"/home/laputa/Downloads"
+# Where the browser's list of downloads has the newest one's name and its folder button: right of the middle of the window, and below its top edge.
+const DOWNLOAD_NAME = -215
+const DOWNLOAD_FOLDER = 268
+const DOWNLOAD_ROW = 251
 
 const EV_ABS = 3
 const ABS_X = 0
@@ -34,6 +40,7 @@ const BTN_LEFT = 272
 const KEY_ESC = 1
 const KEY_1 = 2
 const KEY_3 = 4
+const KEY_W = 17
 const KEY_E = 18
 const KEY_R = 19
 const KEY_T = 20
@@ -42,8 +49,10 @@ const KEY_ENTER = 28
 const KEY_LEFTCTRL = 29
 const KEY_LEFTSHIFT = 42
 const KEY_A = 30
+const KEY_S = 31
 const KEY_D = 32
 const KEY_F = 33
+const KEY_J = 36
 const KEY_C = 46
 const KEY_V = 47
 const KEY_B = 48
@@ -76,6 +85,17 @@ area.addEventListener('paste', async event => {
   pastes += 1;
   document.title = 'laputa-pasted ' + pastes + ' ' + bytes.length + ' ' + Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
 });
+</script>
+"""
+
+# The page downloads a file as soon as it is open.
+const DOWNLOAD_PAGE = """<!doctype html>
+<meta charset="utf-8">
+<title>laputa-download</title>
+<a id="note" download="laputa-note.txt">note</a>
+<script>
+note.href = URL.createObjectURL(new Blob(['laputa-download']));
+note.click();
 </script>
 """
 
@@ -293,6 +313,74 @@ proc clipboard(here: Desk) -> Result[Bool, Error] {
   ok
 }
 
+# The shells that run in DIRECTORY.
+proc shells_in(directory: Path) -> Result[Int, Error] {
+  [entry for entry in process.list()? if entry.command.starts_with("xshi") and (fp"/proc/{entry.pid}/cwd".readlink() ?? p"/") == directory].len()
+}
+
+# A click on a finished download opens it in a tab, and its folder button opens a terminal there. The bar says where a file is that the browser can't show.
+proc open_downloaded(here: Desk, window: Int) -> Result[Bool, Error] {
+  let socket = here.session.socket
+  desk.act(socket, ["layout", "monocle"])
+  focus(here, window)
+  input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_J])
+  let place = desk.wait_title(socket, window, "Download history", 60)?
+  let middle = place.x + place.width / 2
+  # The page has its title long before it shows the list, and a click on either the empty page or the opened note does nothing.
+  var shown = false
+  for _ in range(12) {
+    click(here, middle + DOWNLOAD_NAME, place.y + DOWNLOAD_ROW)
+    shown = desk.wait_title(socket, window, "laputa-note.txt", 5) is Ok(_)
+    break when shown
+  }
+  var ok = report("download-opens-in-a-tab", shown, "after a click on its name")
+  time.sleep(1s)
+  if ok { input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_W]) }
+  let _ = desk.wait_title(socket, window, "Download history", 60)?
+  time.sleep(1s)
+  let before = desk.desktop(socket)?.windows
+  click(here, middle + DOWNLOAD_FOLDER, place.y + DOWNLOAD_ROW)
+  let opened = started(here, [entry.id for entry in before])?
+  time.sleep(2s)
+  let shells = shells_in(DOWNLOADS)?
+  ok = report("download-folder-opens-a-terminal", opened.len() == 1 and opened[0].app_id == TERMINAL_APP and shells == 1, f"{opened.len()} windows, {shells} shells in {DOWNLOADS}") and ok
+  for terminal in opened { close_window(here, terminal.id) }
+  focus(here, window)
+  input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_W])
+  let other = fp"{DOWNLOADS}/laputa-note.zip"
+  other.write("")
+  desk.act(socket, ["spawn", OPENER, other.display()])
+  let text = f"Not opened, it is in {DOWNLOADS}: laputa-note.zip"
+  let said = desk.wait_notification(socket, text)?
+  other.remove()
+  ok = report("download-of-another-kind-says-where", said == text, said) and ok
+  desk.act(socket, ["layout", "tile"])
+  ok
+}
+
+# The browser has no file chooser. A download goes to the user's folder without one, and what asks for a chooser leaves the browser running.
+proc downloads(here: Desk) -> Result[Bool, Error] {
+  let page = fp"{here.session.runtime}/session-download.html"
+  let saved = fp"{DOWNLOADS}/laputa-note.txt"
+  page.write(DOWNLOAD_PAGE)
+  saved.remove()
+  let window = open_browser(here, f"file://{page}")?
+  let _ = desk.wait_title(here.session.socket, window, "laputa-download", 60)?
+  for _ in range(100) {
+    break when saved.exists()?
+    time.sleep(200ms)
+  }
+  var ok = report("download-saved", (saved.read_text() ?? "") == "laputa-download", f"{saved}")
+  time.sleep(2s)
+  ok = open_downloaded(here, window)? and ok
+  focus(here, window)
+  input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_S])
+  time.sleep(5s)
+  let stays = window in [entry.id for entry in desk.desktop(here.session.socket)?.windows]
+  if stays { close_window(here, window) }
+  report("save-page-keeps-browser", stays, "after Ctrl+S") and ok
+}
+
 # Ask the host to save what the display shows, and give it the time to do so.
 proc capture(name: Str) {
   time.sleep(1s)
@@ -426,7 +514,7 @@ proc launcher(here: Desk) -> Result[Bool, Error] {
   let socket = here.session.socket
   let before = [window.id for window in desk.desktop(socket)?.windows]
   let names = [entry.name for entry in fs.children(ENTRIES)? |> sort-by .name]
-  var ok = report("launcher-entries", names == ["browser.desktop", "eject-drive.desktop", "mount-drive.desktop", "terminal.desktop", "wifi.desktop"], names.join(" "))
+  var ok = report("launcher-entries", names == ["browser.desktop", "eject-drive.desktop", "mount-drive.desktop", "plain-terminal.desktop", "terminal.desktop", "wifi.desktop"], names.join(" "))
 
   let window = open_launcher(here)?
   let output = desk.desktop(socket)?.output
@@ -530,15 +618,24 @@ proc shared_switch() -> Result[Str, Error] {
   if "[on]" in text { "on" } else if "[off]" in text { "off" } else { fail f"Master has no switch: {text}" }
 }
 
-# A program of the session notifies, and a second notification right after it is refused.
+# A program of the session notifies. A second notification right after another is refused, and the first stays.
 proc notifications(here: Desk) -> Result[Bool, Error] {
   let socket = here.session.socket
   let text = "The build is done"
   desk.act(socket, ["spawn", NOTIFY, text])
   let said = desk.wait_notification(socket, text)?
-  let refused = env ({TINYLAND_CONTROL: f"{socket}"}) { run.capture --text $NOTIFY "Too soon" }?
   var ok = report("notify", said == text, said)
-  ok = report("notify-refused", refused.status.shell_code()? == 1 and "less than a second old" in refused.stderr and desk.notification(socket)? == text, refused.stderr.trim()) and ok
+  let empty = env ({TINYLAND_CONTROL: f"{socket}"}) { run.capture --text $NOTIFY "" }?
+  ok = report("notify-tells", empty.status.shell_code()? == 1 and empty.stderr.starts_with("notify: "), empty.stderr.trim()) and ok
+
+  # A slow machine needs more than a second to start a program, so this one sends both.
+  time.sleep(1s)
+  let _ = desk.request(socket, {request: "notify", text})?
+  let refused = match desk.request(socket, {request: "notify", text: "Too soon"}) {
+    Ok(_) => "it was taken"
+    Err(problem) => problem.message
+  }
+  ok = report("notify-refused", "less than a second old" in refused and desk.notification(socket)? == text, refused) and ok
   capture("bar-notified")
   let after = desk.wait_notification(socket, "")?
   report("notify-ends", after == "", after) and ok
@@ -816,6 +913,7 @@ proc supervise() -> Result[Bool, Error] {
   let here = {session, keyboard: input.open_device("QEMU Virtio Keyboard")?, tablet: input.open_device("QEMU Virtio Tablet")?}
   let waiting = wifi_services()?
   let clipboard_ok = clipboard(here)?
+  let downloads_ok = downloads(here)?
   let screenshots_ok = screenshots(here)?
   let launcher_ok = launcher(here)?
   let bar_ok = status_bar(here)?
@@ -823,7 +921,7 @@ proc supervise() -> Result[Bool, Error] {
   let wifi_ok = without_wifi(waiting)?
   guard desk.compositor()? == started else { fail "the compositor was restarted" }
   let restarts_ok = restarts(here)?
-  clipboard_ok and screenshots_ok and launcher_ok and bar_ok and lock_ok and wifi_ok and restarts_ok
+  clipboard_ok and downloads_ok and screenshots_ok and launcher_ok and bar_ok and lock_ok and wifi_ok and restarts_ok
 }
 
 # What the first start of an installed system shows. Its password came from the installer, which was told PASSWORD.

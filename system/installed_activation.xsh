@@ -6,6 +6,8 @@ use system.image
 use system.installed_disk
 use system.installed_loader
 use system.installed_state
+use system.kept_files
+use system.saved_files
 
 const kernel_name = "vmlinuz"
 const disk_name = "disk.img"
@@ -21,10 +23,21 @@ const esp_name = "LAPUTA_ESP"
 const slot_directory = "slots"
 const incoming_name = "incoming"
 const copy_chunk_bytes = 16MiB
+# What an update leaves free on the state partition for the record and for running programs.
+const spare_bytes = 64MiB
 const next_loader_path = "\\EFI\\BOOT\\NEXT.EFI"
 const slot_stop_name = "slot-partial"
 # Names the boot in which the firmware was found to have lost the boot entry of an earlier activation.
 const lost_entry_name = "boot-entry-lost"
+# Where the folders live that updates keep, below the state filesystem.
+const kept_path = "var/laputa-kept"
+# Where `--save-files` puts copies, below the state filesystem.
+const saved_files_path = "var/laputa-saved"
+# Folders of the root that hold no file a person keeps there: the state trees, which are mounted over the root's, and those that are empty after every restart.
+const passed_over = [@installed_state.installed_state_trees, "dev", "proc", "run", "sys", "tmp"]
+# Programs of the boot and of root write these by themselves, and every program can fill its cache again.
+const caches = [p".cache", p"root/.cache"]
+const listed_files = 20
 const boot_id_path = p"/proc/sys/kernel/random/boot_id"
 
 ## An activation the installed system refuses.
@@ -346,6 +359,85 @@ proc prepare_slot(system: InstalledSystem, receipt: activation.GenerationReceipt
   Ok(system.other)
 }
 
+pure whole_mib(count: Int) -> Int { (count + 1MiB - 1) / 1MiB }
+
+# How much an update writes to the state partition, and leaves free there. Refused unless it has the room. Images that no generation needs are removed first, because the next update removes them anyway.
+proc require_room(state_dir: Path, candidate: activation.GenerationReceipt, bundle: Path, digests: Map[Str]) -> Result[Int, Error] {
+  let _ = activation.activation_collect_images(state_dir)?
+  clear_leftovers(state_dir)
+  return Ok(0) when fp"{state_dir}/images/{candidate.id}".exists()?
+  let _ = bundle_file(bundle, digests, disk_name)?
+  let needed = image.root_partition_data(fp"{bundle}/{disk_name}")? + fp"{bundle}/{kernel_name}".metadata()?.size + spare_bytes
+  let free = installed_disk.free_bytes(state_dir)?
+  guard free >= needed else {
+    return Err(refuse(f"the state partition has {free / 1MiB} MiB free and this update needs {whole_mib(needed)} MiB, so {whole_mib(needed - free)} MiB in /home or /var have to be freed first; nothing was changed"))
+  }
+  Ok(needed)
+}
+
+pure file_list(names: List[Path]) -> Str {
+  let lines = [f"\n  /{name}" for name in names |> take(listed_files)]
+  let more = if names.len() > listed_files { f"\n  and {names.len() - listed_files} more" } else { "" }
+  f"{lines.join("")}{more}"
+}
+
+# The files that people saved in the root filesystem mounted at ROOT, and that the state filesystem mounted at STATE has no copy of from GENERATION.
+proc files_saved_in(root: Path, state: Path, generation: Str) -> Result[List[Path], Error] {
+  let image_ns = installed_disk.changed_ns(fp"{root}/{installed_receipt_path}")?
+  var entries: List[saved_files.RootEntry] = []
+  for child in fs.children(root)? {
+    continue when child.name in passed_over
+    entries += installed_disk.root_entries(root, child.path)?
+  }
+  let taken = kept_files.taken_from(state / kept_path, generation)?
+  let own = [entry for entry in entries if (taken.get(entry.path.display()) ?? -1) != entry.changed_ns]
+  let names = [name for name in saved_files.saved_entries(own, image_ns) if name not in caches]
+  saved_files.without_copy(root, names, state / saved_files_path, generation)
+}
+
+# Refuse to go on while the root filesystem mounted at ROOT holds files that nothing else does, unless SAVE copies them first. WHERE says which system they are in.
+proc require_saved(root: Path, state_dir: Path, generation: Str, where: Str, save: Bool, update_bytes: Int) {
+  let store = fp"{state_dir.parent()}/{saved_files_path}"
+  let names = files_saved_in(root, state_dir.parent(), generation)?
+  return when names.is_empty()
+  guard save else {
+    return Err(refuse(f"{where}, and an update does not keep them:{file_list(names)}\nNothing was changed. Move them, or add --save-files to copy them to /{saved_files_path} first"))
+  }
+
+  let needed = saved_files.copy_bytes(root, names)? + update_bytes
+  let free = installed_disk.free_bytes(state_dir)?
+  guard free >= needed else {
+    return Err(refuse(f"{where}. The state partition has {free / 1MiB} MiB free, and with their copies the update needs {whole_mib(needed)} MiB, so it was not started:{file_list(names)}"))
+  }
+  let folder = saved_files.copy_saved(root, names, store, generation) ?? { |problem|
+    return Err(refuse(f"{where} and could not be copied to /{saved_files_path}, so the update was not started: {problem.message}{file_list(names)}"))
+  }
+  let missed = files_saved_in(root, state_dir.parent(), generation)?
+  guard missed.is_empty() else { return Err(refuse(f"these files changed while they were copied:{file_list(missed)}\nNothing else was changed")) }
+  print f"copied to /{saved_files_path}/{folder.name()}:{file_list(names)}"
+}
+
+proc require_running_saved(system: InstalledSystem, save: Bool, update_bytes: Int) {
+  let root = installed_disk.open_root()?
+  let checked = require_saved(root, system.state_dir, system.generation, "these files are only in the running system", save, update_bytes)
+  let closed = installed_disk.close_root()
+  checked?
+  closed?
+}
+
+# The slot that is not running keeps what people saved in it until something is written there.
+proc require_other_saved(system: InstalledSystem, target: Str, save: Bool, update_bytes: Int) {
+  let held = slot_generation(system.state_dir, system.other)?
+  return when held == null or held == target or system.generation == target
+  let root = installed_disk.open_slot(system.other.device) ?? { |problem|
+    return Err(refuse(f"{system.other.device} has to be overwritten and cannot be read, so files saved in it are not known: {problem.message}"))
+  }
+  let checked = require_saved(root, system.state_dir, held, f"these files are only on {system.other.device}, in the system before this one, which has to be overwritten", save, update_bytes)
+  let closed = installed_disk.close_slot()
+  checked?
+  closed?
+}
+
 # Remove what an interrupted publication left. A published image is a directory named by its generation, and everything else under images is a temporary.
 proc clear_leftovers(state_dir: Path) {
   fp"{state_dir}/{incoming_name}".remove(missing_ok: true)
@@ -359,13 +451,13 @@ export proc receipt_state_format(receipt: Bytes, generation: Str) [error] -> Res
   activation.activation_require_state_format(generation, json.decode(receipt as Str)?.require(DeclaredState)?.state_format)
 }
 
-## Publish the kernel and root filesystem image of a generation that expects STATE_FORMAT into STATE_DIR unless they are already there, and return their admission.
-export proc publish_generation(state_dir: Path, receipt: activation.GenerationReceipt, kernel: Path, root_image: Path, state_format: Str) [fs, error] -> Result[activation.ImageAdmission, Error] {
+## Publish the kernel and root filesystem image of a generation that expects STATE_FORMAT into STATE_DIR unless they are already there, and return their admission. With TAKE_ROOT the image, a synced file on the filesystem of STATE_DIR, is moved there instead of copied.
+export proc publish_generation(state_dir: Path, receipt: activation.GenerationReceipt, kernel: Path, root_image: Path, state_format: Str, take_root: Bool = false) [fs, error] -> Result[activation.ImageAdmission, Error] {
   if fp"{state_dir}/images/{receipt.id}".exists()? {
     return activation.activation_image_admission(state_dir, receipt)
   }
 
-  activation.activation_publish_image(state_dir, receipt, kernel, root_image, state_format)
+  activation.activation_publish_image(state_dir, receipt, kernel, root_image, state_format, take_disk: take_root)
 }
 
 # The digests a bundle was published with. Without them damage to the bundle could not be told from another generation.
@@ -398,19 +490,19 @@ proc bundle_receipt(bundle: Path, digests: Map[Str]) -> Result[Bytes, Error] {
   receipt
 }
 
-proc admit_bundle(system: InstalledSystem, record: activation.ActivationRecord, candidate: activation.GenerationReceipt, state_format: Str, bundle: Path, digests: Map[Str]) {
-  let state_dir = system.state_dir
-  let _ = activation.activation_collect_images(state_dir)?
-  clear_leftovers(state_dir)
+proc unpack_bundle(state_dir: Path, candidate: activation.GenerationReceipt, state_format: Str, bundle: Path) -> Result[activation.ImageAdmission, Error] {
   let incoming = fp"{state_dir}/{incoming_name}"
   incoming.mkdir()
   let root_image = fp"{incoming}/root.ext4"
-  if ! fp"{state_dir}/images/{candidate.id}".exists()? {
-    let _ = bundle_file(bundle, digests, disk_name)?
-    image.extract_root_partition(fp"{bundle}/{disk_name}", root_image)
-  }
-  let admission = publish_generation(state_dir, candidate, fp"{bundle}/{kernel_name}", root_image, state_format)?
-  incoming.remove()
+  image.extract_root_partition(fp"{bundle}/{disk_name}", root_image) unless fp"{state_dir}/images/{candidate.id}".exists()?
+  publish_generation(state_dir, candidate, fp"{bundle}/{kernel_name}", root_image, state_format, take_root: true)
+}
+
+proc admit_bundle(system: InstalledSystem, record: activation.ActivationRecord, candidate: activation.GenerationReceipt, state_format: Str, bundle: Path) {
+  let state_dir = system.state_dir
+  let unpacked = unpack_bundle(state_dir, candidate, state_format, bundle)
+  clear_leftovers(state_dir)
+  let admission = unpacked?
 
   let kept = [
     item
@@ -425,14 +517,14 @@ proc prepare_next(system: InstalledSystem, receipt: activation.GenerationReceipt
   write_next(system, prepare_slot(system, receipt, stop_at)?, receipt, stop_at)
 }
 
-## Have the firmware start the generation in BUNDLE, a published profile bundle, once at the next boot. The live loader keeps naming the current generation until the new one is confirmed. Running it again after an interruption finishes the work.
-export proc activate_bundle(system: InstalledSystem, bundle: Path, stop_at: ActivationStop? = null) [fs, process, time, error] -> Result[Str, Error] {
+## Have the firmware start the generation in BUNDLE, a published profile bundle, once at the next boot. The live loader keeps naming the current generation until the new one is confirmed. Files that people saved outside the state trees stop it before it changes anything, unless SAVE copies them first. Running it again after an interruption finishes the work.
+export proc activate_bundle(system: InstalledSystem, bundle: Path, stop_at: ActivationStop? = null, save: Bool = false) [fs, process, time, error] -> Result[Str, Error] {
   let held = hold_operations(system.state_dir)?
   let digests = bundle_digests(bundle)?
   let receipt = bundle_receipt(bundle, digests)?
   let state_format = receipt_state_format(receipt, f"the generation in {bundle}")?
   let candidate = installed_generation(receipt.sha256().hex(), bundle_file(bundle, digests, kernel_name)?)
-  let record = activation.activation_status(system.state_dir)?
+  let record = activation.activation_settled_status(system.state_dir)?
   guard candidate.id != record.current.id else { return Err(refuse(f"generation {candidate.id} is already current")) }
   guard candidate.id != system.generation else { return Err(refuse(f"generation {candidate.id} is already running; confirm it or roll back")) }
   if let pending = record.pending {
@@ -442,28 +534,37 @@ export proc activate_bundle(system: InstalledSystem, bundle: Path, stop_at: Acti
   }
   guard record.current.id == system.generation else { return Err(refuse(f"generation {record.current.id} is current and not running; reboot into it first")) }
 
+  let update_bytes = if record.pending == null { require_room(system.state_dir, candidate, bundle, digests)? } else { 0 }
+  require_other_saved(system, candidate.id, save, update_bytes)
+  require_running_saved(system, save, update_bytes)
   claim_boot_entry(system)
-  admit_bundle(system, record, candidate, state_format, bundle, digests) when record.pending == null
+  admit_bundle(system, record, candidate, state_format, bundle) when record.pending == null
   prepare_next(system, candidate, stop_at)
   activation.activation_stage(system.state_dir, candidate) when record.pending == null
   start_next(system)
   candidate.id
 }
 
+## Whether the stored image of the running generation is damaged, so that nothing can return to it once a new one is confirmed.
+export proc running_image_damaged(system: InstalledSystem) [fs, error] -> Result[Bool, Error] {
+  let current = activation.activation_status(system.state_dir)?.current
+  current.id == system.generation and activation.activation_verify_image(system.state_dir, current) is Err(_)
+}
+
 ## Make the running candidate current and its loader the live one, and keep the generation it replaces as the fallback. Running it again after an interruption finishes the work.
 export proc confirm_running(system: InstalledSystem, stop_at: ActivationStop? = null) [fs, process, time, error] -> Result[Str, Error] {
   let held = hold_operations(system.state_dir)?
-  let record = activation.activation_status(system.state_dir)?
+  let record = activation.activation_settled_status(system.state_dir)?
   let receipt = record.pending ?? record.current
   guard receipt.id == system.generation else { return Err(refuse(f"generation {system.generation} is not pending")) }
   adopt(system, record.pending != null, receipt, stop_at)
   system.generation
 }
 
-## Return to the previous generation at the next boot: give up a candidate, or have the firmware start the retained fallback of a confirmed generation once. Running it again after an interruption finishes the work.
-export proc roll_back(system: InstalledSystem, stop_at: ActivationStop? = null) [fs, process, time, error] -> Result[Str, Error] {
+## Return to the previous generation at the next boot: give up a candidate, or have the firmware start the retained fallback of a confirmed generation once. Files that people saved in a slot it has to overwrite stop it, unless SAVE copies them first. Running it again after an interruption finishes the work.
+export proc roll_back(system: InstalledSystem, stop_at: ActivationStop? = null, save: Bool = false) [fs, process, time, error] -> Result[Str, Error] {
   let held = hold_operations(system.state_dir)?
-  let record = activation.activation_status(system.state_dir)?
+  let record = activation.activation_settled_status(system.state_dir)?
   if record.pending != null and record.last_operation != activation.ACTIVATION_ROLLBACK_STAGED {
     let _ = withdraw_next()?
     activation.activation_abandon(system.state_dir)
@@ -476,11 +577,100 @@ export proc roll_back(system: InstalledSystem, stop_at: ActivationStop? = null) 
     return Ok(record.current.id)
   }
 
+  require_other_saved(system, target.id, save, 0)
   claim_boot_entry(system)
   prepare_next(system, target, stop_at)
   activation.activation_stage_fallback(system.state_dir) when record.pending == null
   start_next(system)
   target.id
+}
+
+## What to tell the person who had GENERATION chosen for the next boot. Any but the confirmed one starts once, and the machine then goes back unless it was confirmed.
+export proc next_boot_text(system: InstalledSystem, generation: Str) [fs, error] -> Result[Str, Error] {
+  if activation.activation_status(system.state_dir)?.current.id == generation { return Ok(f"generation {generation} boots next") }
+  Ok(f"generation {generation} boots next, once; run laputa-generation confirm there to keep it")
+}
+
+type Taken = {notices: List[Str], copied: Map[Int]}
+
+# Copy what the kept folders lack from the root filesystem of GENERATION mounted at ROOT. A copy can take minutes, so CONSOLE says so first. COPIED is what this boot copied from the other slot before.
+proc take_from(system: InstalledSystem, root: Path, generation: Str, console: Path, copied: Map[Int]) -> Result[Taken, Error] {
+  let state = system.state_dir.parent()
+  let kept = state / kept_path
+  var entries: List[saved_files.RootEntry] = []
+  for name in kept_files.kept_folders {
+    let found = if (root / name).exists(follow_symlinks: false)? { installed_disk.root_entries(root, root / name)? } else { [] }
+    entries += [entry for entry in found if ! (caches |> any { |cache| f"{entry.path}/".starts_with(f"{cache}/") })]
+  }
+
+  let plan = kept_files.takeover(root, generation, kept, entries, installed_disk.changed_ns(fp"{root}/{installed_receipt_path}")?, copied)?
+  if plan.size > 0 {
+    let needed = plan.size + spare_bytes
+    let free = installed_disk.free_bytes(state)?
+    guard free >= needed else { fail f"the state partition has {free / 1MiB} MiB free and they need {whole_mib(needed)} MiB" }
+    let _ = console.write(f"LAPUTA_STATE_NOTICE copying {whole_mib(plan.size)} MiB of files saved in generation {generation} to /{kept_path}; leave the machine on\n")
+  }
+
+  kept_files.take_over(root, plan, kept, state / saved_files_path)
+  var notices = [f"/{name} is not a folder in generation {generation}, so nothing was copied from it" for name in plan.links]
+  let aside = [@plan.newer, @plan.clashes]
+  if ! aside.is_empty() {
+    notices += [f"these files were changed in two systems; the last change is in place and the other is in /{saved_files_path}:{file_list(aside)}"]
+  }
+  var times: Map[Int] = {}
+  for name in [@plan.files, @plan.newer] { times[name.display()] = plan.taken.get(name.display())? }
+  Ok(Taken(notices:, copied: times))
+}
+
+## Fill the folders that updates keep with what people saved in either root slot, before early boot binds them. Returns what was not copied and why. It stays where it is, and the next boot tries again.
+export proc fill_kept_folders(system: InstalledSystem, console: Path) [fs, process, error] -> Result[List[Str], Error] {
+  let kept = system.state_dir.parent() / kept_path
+  var notices: List[Str] = []
+  var complete = true
+  var copied: Map[Int] = {}
+  let running = try {
+    let root = installed_disk.open_root()?
+    let taken = take_from(system, root, system.generation, console, copied)
+    let closed = installed_disk.close_root()
+    let result = taken?
+    closed?
+    result
+  }
+  match running {
+    Ok(result) => { notices += result.notices; copied = result.copied }
+    Err(problem) => { complete = false; notices += [f"files saved in the running system were not copied to /{kept_path}: {problem.message}"] }
+  }
+
+  let recorded = slot_generation(system.state_dir, system.other)
+  if let Err(problem) = recorded {
+    complete = false
+    notices += [f"files saved in the system on {system.other.device} are still only there: {problem.message}"]
+  }
+  let held = recorded ?? null
+  if held != null {
+    let other = try {
+      let root = installed_disk.open_slot(system.other.device)?
+      let taken = take_from(system, root, held, console, copied)
+      let closed = installed_disk.close_slot()
+      let result = taken?
+      closed?
+      result
+    }
+    match other {
+      Ok(result) => notices += result.notices
+      Err(problem) => { complete = false; notices += [f"files saved in generation {held} are still only on {system.other.device}: {problem.message}"] }
+    }
+  }
+
+  if complete {
+    let settled = try {
+      kept_files.create_kept_folders(kept)
+      kept_files.forget_others(kept, [system.generation, held ?? system.generation])?
+    }
+    if let Err(problem) = settled { notices += [f"/{kept_path} is not complete: {problem.message}"] }
+  }
+
+  notices
 }
 
 # A boot that cannot be counted is given up at once, because a candidate that cannot be recorded cannot be confirmed.

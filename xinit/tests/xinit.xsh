@@ -563,20 +563,21 @@ test test_status_compat_cgroup_and_log_open_failure [fs, process, error] { |ctx|
 
   assert "\"cgroup_path\":\"dry-run:/xinit/demo\"" in fp"{cgroup_run_dir}/demo.json".read_text()?
   let blocker = fp"{root}/not-a-dir"
-  let failed_run = fp"{root}/failed-run"
+  let logless_run = fp"{root}/logless-run"
   blocker.write("file")
-  let failed = run_xinit(
+  let logless = run_xinit(
     ctx,
     ["start", "demo"],
     {
       XINIT_SERVICE_DIR: service_dir.display(),
-      XINIT_RUN_DIR: failed_run.display(),
+      XINIT_RUN_DIR: logless_run.display(),
       XINIT_LOG_ROOT: blocker.display(),
       XINIT_TEST_ALLOW_NON_PID1: "1", XINIT_TEST_FAKE_PIDS: "1",
     },
   )?
-  assert_failed_with(failed, "xinit-log")
-  assert ! fp"{root}/failed-run/demo.json".exists()?
+  assert logless.success, logless.stderr
+  assert "xinit-log-unavailable: service=demo " in logless.stderr, logless.stderr
+  assert json.get(json.read(fp"{logless_run}/demo.json")?, ["state"])? == "running"
 }
 
 test test_idempotent_start_and_supervise_restart [fs, process, error] { |ctx|
@@ -3561,4 +3562,28 @@ test test_a_failing_shutdown_hook_does_not_stop_the_unmount_and_the_later_hooks 
   assert trail.read_text()? == "1.pre.shutdown\n2.pre.shutdown\n3.post.shutdown\n4.post.shutdown\n"
   let calls = linux_log.read_text()?
   assert "\"op\":\"swapoff_all\"" in calls and "remount" in calls, calls
+}
+
+test test_the_boot_goes_on_after_a_failing_hook_and_an_unreadable_setting [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "boot-hooks")?
+  let etc = fp"{root}/etc"
+  let trail = fp"{root}/trail"
+  fp"{etc}/rc.d".mkdir()
+  for hook in [{name: "1.boot", status: 7}, {name: "2.boot", status: 0}] {
+    fp"{etc}/rc.d/{hook.name}".write(f"#!/bin/sh\necho {hook.name} >> '{trail}'\nexit {hook.status}\n", mode: 0o755)
+  }
+  fp"{etc}/hostname".write(b"caf\xe9\n")
+  fp"{etc}/xsh-boot-epoch-ms".write("soon\n")
+  let shipped = p"packages/baselayout/files/rootfs/usr/lib/init/rc.boot".read_text()?
+  let source = shipped.replace("/etc/", with: f"{etc}/").replace("/usr/bin/doas", with: fp"{root}/none".display())
+  test.linux_fake(ctx, {})
+  let result = test.run_xsh(ctx, source, name: "rc.boot.xsh")?
+  assert result.success, result.stderr
+  assert trail.read_text()? == "1.boot\n2.boot\n"
+  let notices = [line.split(": ")[0] for line in result.stderr.lines() if line.starts_with("LAPUTA_BOOT_NOTICE")]
+  assert notices == [
+    f"LAPUTA_BOOT_NOTICE {etc}/xsh-boot-epoch-ms sets no clock",
+    f"LAPUTA_BOOT_NOTICE {etc}/hostname names no host",
+    f"LAPUTA_BOOT_NOTICE hook {etc}/rc.d/1.boot failed",
+  ], result.stderr
 }

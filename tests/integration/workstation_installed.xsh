@@ -8,6 +8,7 @@ use system.build
 use system.installed_boot
 use system.profile
 use system.qemu
+use system.workstation_proof
 use vmlib.vm
 
 const NAME = "qemu-workstation"
@@ -20,6 +21,7 @@ const DISK_BYTES = 51539607552
 const SHELL_READY = "\x1b]133;B"
 const PROMPT = "Password for laputa: "
 const AGAIN = "Again: "
+const ZONE_PROMPT = "[UTC]: "
 const failures = ["Kernel panic", "Attempted to kill init", "err: "]
 
 type Console = {guest: vm.Guest, socket: Path, log: Path, deadline: Int}
@@ -57,6 +59,9 @@ proc install(config: vm.QemuConfig, firmware: qemu.QemuKernelBoot, work: Path, i
   reply(console, "The passwords differ.", 1, null)
   reply(console, PROMPT, 3, PASSWORD)
   reply(console, AGAIN, 2, PASSWORD)
+  reply(console, ZONE_PROMPT, 1, "Mars/Olympus")
+  reply(console, "There is no time zone Mars/Olympus.", 1, null)
+  reply(console, ZONE_PROMPT, 2, "Europe/Berlin")
   reply(console, "Laputa install complete.", 1, null)
   guard PASSWORD not in vm.qemu_log_text(log, guest.qemu_log)? else { fail "the installer showed the password" }
   print "workstation installed: the installer asked until both answers were the same and not empty, and showed neither"
@@ -96,14 +101,15 @@ cli main(minutes = 20) [fs, process, net, env, time, io, error] {
   let declared = profile.load_system_profile(NAME, fp"{root}/profiles")?
   let plan = {
     config,
-    profile: {...declared, proof.cmdline_flag: "LAPUTA_WORKSTATION_INSTALLED"},
+    profile: declared,
     kernel_boot: firmware,
     kernel: build.outputs(fp"{root}/target/laputa/{NAME}").kernel,
     work,
     root_words: [],
     timeout_seconds: minutes * 60,
+    proof_disk: workstation_proof.proof_disk(declared, root, work, ["qemu-workstation-session.xsh", "installed"])?,
   }
-  let boot = installed_boot.start_boot(plan, "installed", target, qemu.SnapshotRaw, [])?
+  let boot = workstation_proof.start_from_image(plan, "installed", target)?
   defer vm.stop(boot.guest)
   let _ = installed_boot.await_marker(boot, "LAPUTA_SESSION_OK", ["LAPUTA_SESSION_FAILED", "Kernel panic", "LAPUTA_STATE_RESCUE"])?
   for line in installed_boot.boot_console(boot)?.lines() {

@@ -48,6 +48,28 @@ proc require_scenario(ctx: TestContext, scenario: Str) {
 
 test test_a_bundle_is_activated_confirmed_and_rolled_back [fs, process, env, error] { |ctx| require_scenario(ctx, "activates") }
 
+test test_files_people_saved_stop_an_update [fs, process, env, error] { |ctx| require_scenario(ctx, "saved-files-stop") }
+
+test test_an_update_goes_on_once_saved_files_are_copied [fs, process, env, error] { |ctx| require_scenario(ctx, "saved-files-copied") }
+
+test test_files_saved_in_the_other_slot_are_not_overwritten [fs, process, env, error] { |ctx| require_scenario(ctx, "saved-files-other-slot") }
+
+test test_a_failed_copy_changes_nothing [fs, process, env, error] { |ctx| require_scenario(ctx, "saved-files-no-room") }
+
+test test_an_update_without_room_says_how_much_is_missing [fs, process, env, error] { |ctx| require_scenario(ctx, "no-room") }
+
+test test_copies_of_saved_files_count_as_needed_room [fs, process, env, error] { |ctx| require_scenario(ctx, "no-room-for-copies") }
+
+test test_an_update_that_runs_out_of_room_leaves_nothing_behind [fs, process, env, error] { |ctx| require_scenario(ctx, "runs-out-of-room") }
+
+test test_a_damaged_copy_of_the_running_system_does_not_stop_updates [fs, process, env, error] { |ctx| require_scenario(ctx, "damaged-running-copy") }
+
+test test_saved_files_of_both_slots_get_their_place_at_boot [fs, process, env, error] { |ctx| require_scenario(ctx, "kept-folders") }
+
+test test_an_unreadable_slot_record_does_not_bring_deleted_files_back [fs, process, env, error] { |ctx| require_scenario(ctx, "kept-folders-unreadable-record") }
+
+test test_a_boot_without_room_leaves_saved_files_where_they_are [fs, process, env, error] { |ctx| require_scenario(ctx, "kept-folders-no-room") }
+
 test test_only_root_can_open_the_activation_lock [fs, process, env, error] { |ctx| require_scenario(ctx, "private-lock") }
 
 test test_a_damaged_bundle_changes_nothing [fs, process, env, error] { |ctx| require_scenario(ctx, "damaged-bundle") }

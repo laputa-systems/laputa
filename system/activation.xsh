@@ -146,8 +146,8 @@ pure activation_policy_ok(policy: AdmissionPolicy) -> Bool {
   true
 }
 
-## Publish already verified inputs under a new id without replacing retained images.
-export proc activation_publish_image(state_dir: Path, receipt: GenerationReceipt, kernel: Path, disk: Path, state_format: Str) [fs, error] -> Result[ImageAdmission, Error] {
+## Publish already verified inputs under a new id without replacing retained images. With TAKE_DISK the disk, a synced file on the filesystem of STATE_DIR, is moved there instead of copied.
+export proc activation_publish_image(state_dir: Path, receipt: GenerationReceipt, kernel: Path, disk: Path, state_format: Str, take_disk: Bool = false) [fs, error] -> Result[ImageAdmission, Error] {
   guard activation_receipt_ok(receipt) else { fail "generation receipt is invalid" }
   guard state_format != "" else { fail "generation state format is missing" }
   let images = fp"{state_dir}/images"
@@ -157,7 +157,11 @@ export proc activation_publish_image(state_dir: Path, receipt: GenerationReceipt
   let bundle = fp"{temporary.host_path()?}/bundle"
   bundle.mkdir()
   kernel.copy(to: fp"{bundle}/kernel")
-  let _ = fs.copy_file(disk, fp"{bundle}/disk", sparse: "auto", reflink: "never", overwrite: false)?
+  if take_disk {
+    disk.rename(to: fp"{bundle}/disk", overwrite: false)
+  } else {
+    let _ = fs.copy_file(disk, fp"{bundle}/disk", sparse: "auto", reflink: "never", overwrite: false)?
+  }
   let admission = ImageAdmission(
     generation: receipt,
     state_format:,
@@ -202,6 +206,15 @@ proc activation_admitted_image(state_dir: Path, policy: AdmissionPolicy, receipt
     fail "generation is not admitted by the current host policy; independent rescue may be required"
   }
   activation_verify_image(state_dir, receipt)?
+}
+
+# Whether the image of RECEIPT, which the host policy must admit, can still be used. Damage only means that nothing can return to it.
+proc activation_retained_image(state_dir: Path, policy: AdmissionPolicy, receipt: GenerationReceipt) -> Result[Bool, Error] {
+  guard policy.images |> any { |item| item.generation == receipt } else { fail "generation is not admitted by the current host policy; independent rescue may be required" }
+  match activation_admitted_image(state_dir, policy, receipt) {
+    Ok(_) => Ok(true)
+    Err(_) => Ok(false)
+  }
 }
 
 ## Replace host admission pins at a strictly greater revision without changing boot selection.
@@ -270,6 +283,12 @@ export proc activation_status(state_dir: Path) [fs, error] -> Result[ActivationR
     return Err(activation_reject("activation record is unreadable"))
   }
   record
+}
+
+## Read the activation record that an operation builds on. One that was stopped between renaming its record into place and flushing the directory leaves a record that a power cut would take back, so this flushes the directory first.
+export proc activation_settled_status(state_dir: Path) [fs, error] -> Result[ActivationRecord, Error] {
+  fs.fsync(state_dir)
+  activation_status(state_dir)?
 }
 
 proc activation_write(state_dir: Path, record: ActivationRecord) {
@@ -448,7 +467,7 @@ proc activation_begin_boot_record(state_dir: Path, record: ActivationRecord) -> 
   PendingBoot({id: pending.id, serial: record.boot_serial + 1})
 }
 
-## Commit the pending generation after a boot attempt when its id matches.
+## Commit the pending generation after a boot attempt when its id matches. The generation it replaces becomes the fallback, unless its image is damaged: then none is retained.
 export proc activation_confirm_health(
   state_dir: Path,
   id: Str,
@@ -466,13 +485,13 @@ export proc activation_confirm_health(
     return Err(activation_reject("generation boot is no longer confirmable"))
   }
   let _ = activation_admitted_image(state_dir, record.admission_policy, pending)?
-  let _ = activation_admitted_image(state_dir, record.admission_policy, record.current)?
+  let retained = activation_retained_image(state_dir, record.admission_policy, record.current)?
   activation_write(state_dir, {
     format: record.format,
     admission_policy: record.admission_policy,
     boot_serial: record.boot_serial,
     current: pending,
-    fallback: record.current,
+    fallback: if retained { record.current } else { pending },
     pending: null,
     boot_attempts: 0,
     max_boot_attempts: record.max_boot_attempts,
@@ -481,7 +500,7 @@ export proc activation_confirm_health(
   })
 }
 
-## Confirm only a fresh guest report that matches the pending receipt and host health policy.
+## Confirm only a fresh guest report that matches the pending receipt and host health policy. As with activation_confirm_health, a damaged image of the generation it replaces is not retained.
 export proc activation_confirm_guest_health(
   state_dir: Path,
   report: GuestHealthReport,
@@ -498,7 +517,7 @@ export proc activation_confirm_guest_health(
   }
   guard ! policy.critical_services.is_empty() else { fail "critical service health policy is empty" }
   let _ = activation_admitted_image(state_dir, record.admission_policy, pending)?
-  let _ = activation_admitted_image(state_dir, record.admission_policy, record.current)?
+  let retained = activation_retained_image(state_dir, record.admission_policy, record.current)?
   for name in policy.critical_services {
     let matches = report.services |> where .name == name |> collect
     guard matches.len() == 1 else { fail f"critical service observation is missing or duplicated: {name}" }
@@ -507,7 +526,7 @@ export proc activation_confirm_guest_health(
   activation_write(state_dir, {
     ...record,
     current: pending,
-    fallback: record.current,
+    fallback: if retained { record.current } else { pending },
     pending: null,
     boot_attempts: 0,
     last_operation: "confirmed",

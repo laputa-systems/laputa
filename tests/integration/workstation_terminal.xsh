@@ -33,7 +33,7 @@ cli main(memory = "4G", minutes = 10) [fs, process, net, env, time, io, error] {
   let image = build.outputs(profile_root)
   let declared = profile.load_system_profile("qemu-workstation", fp"{root}/profiles")?
   let outputs = {...build.outputs(work), disk: image.disk, kernel: image.kernel}
-  let argv = qemu.qemu_command_argv(config, {...declared, qemu_memory: memory, proof.cmdline_flag: "LAPUTA_WORKSTATION_TERMINAL"}, outputs, types.Test, extra_disk: .ExtraDisk("inputs", inputs))
+  let argv = qemu.qemu_command_argv(config, {...declared, qemu_memory: memory}, outputs, types.Test, extra_disk: .ExtraDisk("inputs", inputs))
   let done = workstation_drill.run_drill(config, argv, workstation_drill.setup_words("/dev/vdb"), outputs, minutes, steps)?
   print f"workstation terminal: ok, {done.elapsed_ms} ms after power-on"
 }

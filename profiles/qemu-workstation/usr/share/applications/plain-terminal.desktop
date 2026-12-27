@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=Plain terminal
+Exec=/usr/lib/laputa/terminal.xsh --plain
