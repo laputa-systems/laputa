@@ -15,6 +15,20 @@ and its remaining limits.
 
 ### LAP-94 · P2 · Seed host-tools still installs build-base instead of the owned clang
 
+- **Distribution Independence, Laputa PM owner.** [Static sysroot export](docs/PM.md#static-c-sysroot-export)
+  is available independently of the seed. Run `xsht test tests/pm/pm_sdk.xsh` with
+  the host tools from `make host-xsh`. Keep the current seed and locks while qualifying
+  the exporter against independently bootstrapped packages.
+  The x86_64 mirror's musl 1.2.6-16 and linux-headers 7.2.9-1 supported a static
+  non-PIE C link and run. Static PIE remains blocked. With the recipe Clang and
+  LLD, `rcrt1.o` and `-static -pie -z now -z relro`, Stuff's
+  `docker/musl/musl/test-static-pie-relro.c` failed at constructor entry despite
+  PT_GNU_RELRO. Check the current musl package against that probe before adoption.
+  For both Linux x86_64 and aarch64, rebuild from pinned sources, compare two
+  exports, pin the target and archive digest, and compile, link and run the
+  consumer with only the selected SDK and owned tools. Require CRT, UAPI and
+  compiler-rt coverage, working RELRO, no host header or library fallback and
+  no ELF interpreter or dynamic dependencies. Keep the prior pins for rollback.
 - **Area:** Build images / OT7
 - **Where:** `seed/Dockerfile.host-tools:8`; `Dockerfile.package-tools` (the `test -x /usr/bin/cc` gate); `seed/images.lock`; `docs/DEVELOPMENT.md` "Rebuilding and repinning build images"
 - **Problem:** `owned-tool-substitution` flags `build-base` in the host-tools Dockerfile as duplicating laputa-systems/llvm-prebuilt-musl. These are pinned bootstrap inputs: `seed/images.lock` records each published digest plus `dockerfile_sha256`, and package-tools refuses to build without `/usr/bin/cc`, which build-base currently supplies. Removing build-base without providing `cc` breaks the offline package-tools image, and changing the Dockerfile makes the lock stale until both architectures are rebuilt and repinned.
