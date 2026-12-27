@@ -125,9 +125,14 @@ So it stays until a release of chromium-build has no Crashpad (its ticket CHB-37
 - No screen reader support.
 - No file chooser. This Chromium asks one for the place of each download, and without the policy
   `/etc/chromium/policies/managed/no-file-chooser.json` of the profile overlay a download ends without a file or a
-  message, and Ctrl+S ends the whole browser (segmentation fault). With it, downloads go to `~/Downloads`, Ctrl+S does
-  nothing and `Save link as` is grey. `Save image as`, a page's file field and Ctrl+O still do nothing. The browser's
-  menu says `Managed by your organization`, as it does with any policy.
+  message, and Ctrl+S or the button that changes the folder for downloads ends the whole browser (segmentation fault).
+  With it, downloads go to `/home/NAME/Downloads`, Ctrl+S does nothing, and that button and `Save link as` are grey.
+  `Save image as`, a page's file field and Ctrl+O still do nothing. The browser's menu says
+  `Managed by your organization`, as it does with any policy.
+- Buttons for a file on the browser's own pages still end it, whatever the policy says: `Import bookmarks` and
+  `Export bookmarks`, `Load unpacked` for extensions, and `Select file` for importing passwords (LAP-222).
+- Ctrl+P and a page's own print button do nothing. A page may be allowed to show notifications, but none appears. For
+  sharing, the browser offers its own tabs, and an empty list of windows.
 - No D-Bus, portal, PipeWire or PulseAudio, and no VA-API.
 - Chromium's blocklist keeps rasterization on the CPU in the guests; only compositing and
   WebGL use the GPU.

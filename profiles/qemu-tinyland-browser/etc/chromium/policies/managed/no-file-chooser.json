@@ -1,4 +1,5 @@
 {
   "AllowFileSelectionDialogs": false,
+  "DownloadDirectory": "/home/${user_name}/Downloads",
   "PromptForDownloadLocation": false
 }
