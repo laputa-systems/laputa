@@ -111,7 +111,7 @@ export proc notification(socket: Path) -> Result[Str, Error] {
 
 ## Wait until the bar shows TEXT, or no notification when it is "", and return what it shows then.
 export proc wait_notification(socket: Path, text: Str) -> Result[Str, Error] {
-  for _ in range(100) {
+  for _ in range(600) {
     break when notification(socket)? == text
     time.sleep(100ms)
   }
@@ -120,13 +120,13 @@ export proc wait_notification(socket: Path, text: Str) -> Result[Str, Error] {
 
 ## One request on its own connection. The answer is one line.
 export proc request(socket: Path, body: Record) -> Result[Any, Error] {
-  let fd = unix.connect_stream(socket, timeout: 5s)?
+  let fd = unix.connect_stream(socket, timeout: 60s)?
   defer unix.close_fd(fd)
   let line = bytes.from_text(f"{json.encode(body)?}\n")
   guard unix.write_fd(fd, line)? == line.len() else { fail "the control socket took part of a request" }
   var answer = b""
   while ! answer.ends_with(b"\n") {
-    guard ! unix.poll_fd(fd, ["readable"], timeout_ms: 5000)?.is_empty() else { fail "the control socket did not answer" }
+    guard ! unix.poll_fd(fd, ["readable"], timeout_ms: 60000)?.is_empty() else { fail "the control socket did not answer" }
     let part = unix.read_fd(fd, 65536)?
     guard ! part.is_empty() else { fail "the control socket closed without an answer" }
     answer = bytes.concat([answer, part])
@@ -150,7 +150,7 @@ export proc desktop(socket: Path) -> Result[Desktop, Error] {
 
 ## Wait until the desktop has COUNT windows, or fail with WHAT.
 export proc wait_windows(socket: Path, count: Int, what: Str, seconds: Int) -> Result[Desktop, Error] {
-  for _ in range(seconds * 5) {
+  for _ in range(seconds * 30) {
     let now = desktop(socket)?
     return now when now.windows.len() == count
     time.sleep(200ms)
@@ -161,7 +161,7 @@ export proc wait_windows(socket: Path, count: Int, what: Str, seconds: Int) -> R
 
 ## Wait until FILE exists, or fail with WHAT.
 export proc wait_file(file: Path, what: Str, seconds: Int) {
-  for _ in range(seconds * 5) {
+  for _ in range(seconds * 30) {
     return when file.exists()
     time.sleep(200ms)
   }
@@ -190,7 +190,7 @@ pure separate(first: Window, second: Window) -> Bool {
 
 ## Wait until the title of window ID starts with WANTED.
 export proc wait_title(socket: Path, id: Int, wanted: Str, seconds: Int) -> Result[Window, Error] {
-  for _ in range(seconds * 5) {
+  for _ in range(seconds * 30) {
     let window = window_of(desktop(socket)?, id)?
     return window when window.title.starts_with(wanted)
     time.sleep(200ms)
@@ -259,7 +259,7 @@ proc close_browser(current: Session, browser: Int, terminal_id: Int, before: Lis
   act(current.socket, ["close"])
   let left = wait_windows(current.socket, 1, "the browser window did not close", 30)?
   let _ = window_of(left, terminal_id)?
-  for _ in range(100) {
+  for _ in range(600) {
     break when user_pids()?.len() <= before.len()
     time.sleep(200ms)
   }

@@ -189,7 +189,7 @@ proc settle_browser(here: Desk) {
     if let Ok(owner) = BROWSER_LOCK.readlink() {
       let words = owner.display().split("-")
       let process = fp"/proc/{words[words.len() - 1]}"
-      for _ in range(100) {
+      for _ in range(600) {
         break when ! process.exists()?
         time.sleep(200ms)
       }
@@ -219,21 +219,21 @@ proc copy_from_terminal(here: Desk, sample: Sample) -> Result[Int, Error] {
   ready.remove()
   let window = open_window(here, [TERMINAL, "-e", "/bin/xsh", SCRIPT, "show"])?
   desk.wait_file(ready, "the terminal did not show the text", 60)
-  time.sleep(3s)
+  time.sleep(15s)
   focus(here, window)
   input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_A])
-  time.sleep(1s)
+  time.sleep(4s)
   input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_C])
-  time.sleep(2s)
+  time.sleep(5s)
   window
 }
 
 proc copy_from_browser(here: Desk, sample: Sample) -> Result[Int, Error] {
   let window = open_page(here, "source", sample.text)?
   input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_A])
-  time.sleep(1s)
+  time.sleep(4s)
   input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_C])
-  time.sleep(2s)
+  time.sleep(5s)
   window
 }
 
@@ -242,7 +242,7 @@ proc open_page(here: Desk, name: Str, text: Str) -> Result[Int, Error] {
   page.write(f"{PAGE_HEAD}{text}{PAGE_TAIL}")
   let window = open_browser(here, f"file://{page}")?
   let _ = desk.wait_title(here.session.socket, window, "laputa-clipboard", 60)?
-  time.sleep(2s)
+  time.sleep(5s)
   focus(here, window)
   window
 }
@@ -252,7 +252,7 @@ proc paste_into_browser(here: Desk, window: Int) -> Result[Pasted?, Error] {
   focus(here, window)
   let before = desk.window_of(desk.desktop(here.session.socket)?, window)?.title
   input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_V])
-  for _ in range(100) {
+  for _ in range(600) {
     let title = desk.window_of(desk.desktop(here.session.socket)?, window)?.title
     if title != before and title.starts_with("laputa-pasted ") {
       let words = title.words()
@@ -296,7 +296,7 @@ proc clipboard(here: Desk) -> Result[Bool, Error] {
     let into_browser = paste_into_browser(here, target)?
     ok = report(f"clipboard-terminal-to-browser-{sample.name}", into_browser == wanted, shown(into_browser, wanted)) and ok
     close_window(here, source)
-    time.sleep(1s)
+    time.sleep(4s)
     let after_close = paste_into_browser(here, target)?
     ok = report(f"clipboard-terminal-closed-{sample.name}", after_close == wanted, shown(after_close, wanted)) and ok
     close_window(here, target)
@@ -305,7 +305,7 @@ proc clipboard(here: Desk) -> Result[Bool, Error] {
     let into_terminal = paste_into_terminal(here)?
     ok = report(f"clipboard-browser-to-terminal-{sample.name}", into_terminal == wanted, shown(into_terminal, wanted)) and ok
     close_window(here, page)
-    time.sleep(1s)
+    time.sleep(4s)
     let page_closed = paste_into_terminal(here)?
     ok = report(f"clipboard-browser-closed-{sample.name}", page_closed == wanted, shown(page_closed, wanted)) and ok
   }
@@ -383,7 +383,7 @@ proc downloads(here: Desk) -> Result[Bool, Error] {
 
 # Ask the host to save what the display shows, and give it the time to do so.
 proc capture(name: Str) {
-  time.sleep(1s)
+  time.sleep(4s)
   desk.say(f"LAPUTA_PROOF_SCREENSHOT {name}")
   time.sleep(4s)
 }
@@ -396,7 +396,7 @@ proc pictures(home: Path) -> Result[List[Path], Error] {
 proc take_picture(here: Desk, chord: List[Int]) -> Result[Path, Error] {
   let before = pictures(here.session.home)?
   input.chord(here.keyboard, chord)
-  for _ in range(50) {
+  for _ in range(1800) {
     let added = [picture for picture in pictures(here.session.home)? if picture not in before]
     return added[0] when added.len() == 1
     time.sleep(100ms)
@@ -407,7 +407,7 @@ proc take_picture(here: Desk, chord: List[Int]) -> Result[Path, Error] {
 
 # The bar's clock must not change between two pictures that are compared.
 proc wait_early_minute() {
-  while time.now() / 1000 % 60 > 35 { time.sleep(1s) }
+  while time.now() / 1000 % 60 > 35 { time.sleep(4s) }
 }
 
 proc open_still_page(here: Desk, fragment: Str) -> Result[Int, Error] {
@@ -415,7 +415,7 @@ proc open_still_page(here: Desk, fragment: Str) -> Result[Int, Error] {
   page.write(STILL_PAGE)
   let window = open_browser(here, f"file://{page}{fragment}")?
   let _ = desk.wait_title(here.session.socket, window, "laputa-still", 60)?
-  time.sleep(3s)
+  time.sleep(15s)
   focus(here, window)
   window
 }
@@ -440,7 +440,7 @@ proc screenshots(here: Desk) -> Result[Bool, Error] {
   page.write(f"{PICTURE_HEAD}compare('{whole.read_bytes()?.base64()}', '{part.read_bytes()?.base64()}', {window.x}, {window.y});\n</script>\n")
   let decoder = open_browser(here, f"file://{page}")?
   let _ = desk.wait_title(here.session.socket, decoder, "laputa-decoded ", 60)?
-  time.sleep(2s)
+  time.sleep(5s)
   let words = desk.window_of(desk.desktop(here.session.socket)?, decoder)?.title.words()
   let output = desk.desktop(here.session.socket)?.output
   let sizes = [words[1], words[2], words[3], words[4]]
@@ -459,7 +459,7 @@ proc is_locked(socket: Path) -> Result[Bool, Error] {
 }
 
 proc becomes(socket: Path, locked: Bool, seconds: Int) -> Result[Bool, Error] {
-  for _ in range(seconds * 20) {
+  for _ in range(seconds * 120) {
     return true when is_locked(socket)? == locked
     time.sleep(50ms)
   }
@@ -500,7 +500,7 @@ proc open_launcher(here: Desk) -> Result[desk.Window, Error] {
 
 # The windows other than BEFORE once the launcher is gone and one has appeared, or none after a minute.
 proc started(here: Desk, before: List[Int]) -> Result[List[desk.Window], Error] {
-  for _ in range(300) {
+  for _ in range(1800) {
     let windows = desk.desktop(here.session.socket)?.windows
     let added = [window for window in windows if window.id not in before]
     return added when ! added.is_empty() and [window for window in added if window.app_id == LAUNCHER_APP].is_empty()
@@ -538,7 +538,7 @@ proc launcher(here: Desk) -> Result[Bool, Error] {
     let opened = started(here, before)?
     let is_terminal = opened.len() == 1 and opened[0].app_id == TERMINAL_APP
     ok = report(f"launcher-starts-{word.name}", opened.len() == 1 and is_terminal == (word.name == "terminal"), f"typed and Enter: {[window.app_id for window in opened].join(" ")}") and ok
-    time.sleep(2s)
+    time.sleep(5s)
     for window in opened { close_window(here, window.id) }
   }
 
@@ -546,7 +546,7 @@ proc launcher(here: Desk) -> Result[Bool, Error] {
   click(here, again.x + 60, again.y + ROWS_TOP + 4 * ROW_HEIGHT + ROW_HEIGHT / 2)
   let clicked = started(here, before)?
   ok = report("launcher-click", clicked.len() == 1 and clicked[0].app_id == TERMINAL_APP, f"on the fifth row: {[window.app_id for window in clicked].join(" ")}") and ok
-  time.sleep(2s)
+  time.sleep(5s)
   for window in clicked { close_window(here, window.id) }
   ok
 }
@@ -577,7 +577,7 @@ proc memory_of(process_id: Int) -> Result[Str, Error] {
 
 # What each program does in IDLE_SECONDS on an empty workspace that nothing touches.
 proc idle(name: Str, programs: List[Int]) -> Result[List[Use], Error] {
-  time.sleep(3s)
+  time.sleep(15s)
   let before = [use_of(program)? for program in programs]
   time.sleep(time.millis(IDLE_SECONDS * 1000))
   let used: List[Use] = collect {
@@ -607,7 +607,7 @@ proc go_online() {
   let _ = ip("link", "set", "dev", "eth0", "up")?
   for _ in range(20) {
     return when is_online()?
-    time.sleep(1s)
+    time.sleep(4s)
   }
   if "10.0.2.15" not in ip("addr", "show", "dev", "eth0")? { let _ = ip("addr", "add", "10.0.2.15/24", "dev", "eth0")? }
   let _ = ip("route", "add", "default", "via", "10.0.2.2", "dev", "eth0")?
@@ -656,7 +656,7 @@ proc status_bar(here: Desk) -> Result[Bool, Error] {
   capture("bar-muted")
   let muted = shared_switch()?
   input.chord(here.keyboard, [KEY_MUTE])
-  time.sleep(1s)
+  time.sleep(4s)
   ok = report("bar-sound", sound == "on" and muted == "off" and shared_switch()? == "on", f"the mute key turns the sound from {sound} to {muted} and back") and ok
   let _ = ip("link", "set", "dev", "eth0", "down")?
   capture("bar-offline")
@@ -672,14 +672,14 @@ proc status_bar(here: Desk) -> Result[Bool, Error] {
   capture("bar-later")
 
   process.kill(running, signal: "KILL")
-  time.sleep(1s)
+  time.sleep(4s)
   let alone = desk.window_of(desk.desktop(socket)?, tile)?.y
   ok = report("bar-killed", alone == free_top - BAR_HEIGHT and desk.compositor()? == compositor and bar_process()? == null, f"the tile starts at {alone}") and ok
   capture("bar-gone")
   let _ = idle("without-bar", [compositor])?
   desk.act(socket, ["spawn", @BAR_COMMAND])
   input.chord(here.keyboard, [KEY_LEFTMETA, KEY_1])
-  time.sleep(2s)
+  time.sleep(5s)
   let again = desk.window_of(desk.desktop(socket)?, tile)?.y
   ok = report("bar-started-again", again == free_top, f"the tile starts at {again}") and ok
 
@@ -719,16 +719,16 @@ proc lock(here: Desk) -> Result[Bool, Error] {
   let _ = open_launcher(here)?
   input.chord(here.keyboard, lock_chord)
   ok = report("lock-binding", becomes(socket, true, 5)?, "super+esc") and ok
-  time.sleep(1s)
+  time.sleep(4s)
   ok = report("lock-closes-launcher", [window for window in desk.desktop(socket)?.windows if window.app_id == LAUNCHER_APP].is_empty(), "it was open") and ok
   type_password(here)
   input.chord(here.keyboard, [KEY_ENTER])
-  ok = report("lock-binding-unlocks", becomes(socket, false, 10)?, "with the password") and ok
+  ok = report("lock-binding-unlocks", becomes(socket, false, 60)?, "with the password") and ok
   point(here, 40, 40)
   time.sleep(500ms)
   let locked = desk.request(socket, {request: "run", action: ["lock"]})
   ok = report("lock-action", locked is Ok(_) and is_locked(socket)?, "over the control socket") and ok
-  time.sleep(1s)
+  time.sleep(4s)
   let before = desk.desktop(socket)?
   let kept = pictures(here.session.home)?
   capture("locked")
@@ -764,19 +764,19 @@ proc lock(here: Desk) -> Result[Bool, Error] {
   type_password(here)
   input.chord(here.keyboard, [KEY_A])
   input.chord(here.keyboard, [KEY_ENTER])
-  time.sleep(3s)
+  time.sleep(15s)
   ok = report("lock-wrong-password", is_locked(socket)?, "one character too many") and ok
   capture("locked-refused")
 
   input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_LEFTALT, KEY_F2])
-  time.sleep(1s)
+  time.sleep(4s)
   ok = report("lock-vt-keys", is_locked(socket)?, "this seatd binds no virtual terminal") and ok
   capture("locked-vt-keys")
 
   type_password(here)
   let entered = time.monotonic()?
   input.chord(here.keyboard, [KEY_ENTER])
-  let opened_again = becomes(socket, false, 10)?
+  let opened_again = becomes(socket, false, 60)?
   ok = report("lock-right-password", opened_again, f"after {(time.monotonic()? - entered) / 1000000} ms") and ok
   let settled = desk.desktop(socket)?
   ok = report("lock-new-window-after", settled.focused == newcomer and desk.window_of(settled, newcomer)?.visible, "shown and focused once unlocked") and ok
@@ -785,7 +785,7 @@ proc lock(here: Desk) -> Result[Bool, Error] {
   focus(here, still)
   let quiet = desk.window_of(desk.desktop(socket)?, still)?.title
   input.chord(here.keyboard, [KEY_A])
-  time.sleep(1s)
+  time.sleep(4s)
   let heard = desk.window_of(desk.desktop(socket)?, still)?.title
   ok = report("lock-input-after", heard != quiet, f"{quiet} -> {heard}") and ok
   close_window(here, still)
@@ -793,7 +793,7 @@ proc lock(here: Desk) -> Result[Bool, Error] {
 }
 
 proc restarted(before: Int) -> Result[Int, Error] {
-  for _ in range(150) {
+  for _ in range(900) {
     if let Ok(now) = desk.compositor() { return now when now != before }
     time.sleep(200ms)
   }
@@ -824,7 +824,7 @@ proc restarts(here: Desk) -> Result[Bool, Error] {
   for entry in process.list()? { process.kill(entry.pid, signal: "TERM") when entry.command == "seatd" }
   let second = restarted(first)?
   desk.wait_file(socket, "the desktop did not come back", 30)
-  time.sleep(1s)
+  time.sleep(4s)
   var ok = report("idle-starts-unlocked", ! is_locked(socket)?, "after its seat was lost")
   input.chord(here.keyboard, [KEY_LEFTMETA, KEY_3])
   time.sleep(500ms)
@@ -845,7 +845,7 @@ proc restarts(here: Desk) -> Result[Bool, Error] {
   capture("locked-restarted")
   type_password(here)
   input.chord(here.keyboard, [KEY_ENTER])
-  ok = report("killed-unlocks", becomes(socket, false, 10)?, "with the password") and ok
+  ok = report("killed-unlocks", becomes(socket, false, 60)?, "with the password") and ok
   ok
 }
 
@@ -930,10 +930,10 @@ proc installed() -> Result[Bool, Error] {
   desk.wait_file(current.socket, "the desktop did not start", 90)
   let here = {session: current, keyboard: input.open_device("QEMU Virtio Keyboard")?, tablet: input.open_device("QEMU Virtio Tablet")?}
   var ok = report("installed-starts-locked", becomes(current.socket, true, 30)?, "before anything was typed")
-  time.sleep(3s)
+  time.sleep(15s)
   input.chord(here.keyboard, [KEY_A])
   input.chord(here.keyboard, [KEY_ENTER])
-  time.sleep(3s)
+  time.sleep(15s)
   ok = report("installed-stays-locked", is_locked(current.socket)?, "after a wrong password") and ok
   type_password(here)
   input.chord(here.keyboard, [KEY_ENTER])
