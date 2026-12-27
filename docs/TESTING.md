@@ -672,8 +672,10 @@ XSH_MODULE_PATH=$PWD xsh tests/integration/store_fault.xsh /absolute/path/to/bzI
 ```
 
 Name one or more parts after the arguments to run only those, side by side if
-the host has the processors: `artifact`, `activation` or `accepted`, each with
-`-ext4` or `-xfs`. Emulated, a part takes 5 to 20 minutes.
+the host has the processors: `artifact`, `activation`, `accepted` or `trust`,
+each with `-ext4` or `-xfs`. A name such as `trust-xfs/stopped-flip` picks one
+of the recorded runs below; `whole` brings the failed writes with it. Emulated,
+a part takes 5 to 20 minutes on four processors.
 
 Each part has one writer, `tests/integration/fixtures/store-fault-KIND.xsh`,
 that changes a state which exists already:
@@ -682,6 +684,8 @@ that changes a state which exists already:
 - `activation` publishes a generation's image, admits it and stages it for the
   next boot, in the order `activate_bundle` does it.
 - `accepted` advances the newest package list that a machine has accepted.
+- `trust` updates the certificate store from its package's certificates to a
+  signed release.
 
 QEMU's `blklogwrites` driver records each write and flush of the guest in the
 format of Linux's `dm-log-writes`. The drill then rebuilds the states a power
@@ -693,8 +697,10 @@ and the new content must be there if the writer had reported success. Running
 the writer again must then finish the work and leave no temporary behind.
 
 Each writer is recorded running through, and stopped right after each of its
-renames and run again. Those must survive every state. Changed copies of the
-sources that miss a flush are recorded too, and must fail.
+renames and run again. Those must survive every state. A stopped run is checked
+from the start of the run that finishes it, because the states before are those
+of a run that goes through. Changed copies of the sources that miss a flush are
+recorded too, and must fail.
 
 Then QEMU's `blkdebug` driver fails one write or one flush of the writer, or
 that one and every later one, at each point in turn. After a restart the same
@@ -704,27 +710,46 @@ On December 27, 2026, with Linux 6.8 and no KVM, these states were wrong:
 
 | Recorded run | ext4 | xfs |
 | --- | --- | --- |
-| `artifact`, through / stopped and run again | 0 of 61 / 0 of 60 | 0 of 43 / 0 of 42 |
-| `activation`, through | 0 of 68 | 0 of 49 |
-| `activation`, stopped after the image, the policy, the stage | 0 of 67, 0 of 75, 0 of 74 | 0 of 48, 0 of 55, 0 of 52 |
-| `accepted`, through / stopped and run again | 0 of 33 / 0 of 38 | 0 of 24 / 0 of 29 |
-| artifact files not flushed | 22 of 45 | 7 of 37 |
-| store directory not flushed | 15 of 58 | 2 of 44 |
-| image files not flushed | 34 of 75 | 0 of 49, not visible |
+| `artifact`, through / stopped and run again | 0 of 61 / 0 of 30 | 0 of 42 / 0 of 26 |
+| `activation`, through | 0 of 68 | 0 of 82 |
+| `activation`, stopped after the image, the policy, the stage | 0 of 46, 0 of 44, 0 of 36 | 0 of 37, 0 of 38, 0 of 26 |
+| `accepted`, through / stopped and run again | 0 of 33 / 0 of 30 | 0 of 24 / 0 of 22 |
+| `trust`, through | 0 of 113 | 0 of 127 |
+| `trust`, stopped after the staging, the commit | 0 of 110, 0 of 63 | 0 of 94, 0 of 40 |
+| `trust`, stopped after the committed journal, the flip | 0 of 62, 0 of 59 | 0 of 40, 0 of 38 |
+| `trust`, stopped after the activated journal, the accepted number | 0 of 59, 0 of 58 | 0 of 38, 0 of 38 |
+| `trust`, stopped after the floor, the signed time | 0 of 52, 0 of 51 | 0 of 32, 0 of 32 |
+| `trust`, stopped after the clearing of the journal | 0 of 34 | 0 of 25 |
+| `trust`, stopped again while it removed the staging, and after | 0 of 108, 0 of 106 | 0 of 90, 0 of 89 |
+| artifact files not flushed | 22 of 45 | 7 of 49 |
+| store directory not flushed | 15 of 58 | 2 of 53 |
+| image files not flushed | 32 of 73 | 0 of 52, not visible |
 | record directory not flushed | 9 of 66 | 2 of 47 |
 | accepted list not flushed after its rename | 6 of 33 | 2 of 23 |
+| certificate bundle not flushed | 57 of 121 | 29 of 83 |
 
-Every disk was right after a failed write or flush. Before
-`activation_settled_status`, an update stopped after the stage and run again
-reported success and lost the stage in 2 of 69 states on xfs; before
-`store.reuse`, the same happened to an artifact in 15 of 58 on ext4.
+Every disk was right after a failed write or flush, 642 in all. Some writers on
+xfs reported success all the same, and their disks held the new content.
 
-The drill does not see every missing flush. ext4 and xfs send the content of a
-file that replaces another one to the disk before the rename is durable, so a
-record written without its own flush survived all states too, and ext4 commits
-a staging directory together with the store directory. It covers neither torn
-sectors nor a disk that lies about its flushes. It does not write the boot
-partition or the firmware's variables, which `activate_bundle` does as well.
+The drill led to these fixes:
+
+- An update stopped after the stage and run again reported success and lost the
+  stage, in 2 states on xfs (`activation_settled_status`).
+- The same happened to an artifact, in 15 states on ext4 (`store.reuse`).
+- A power cut while an update removed the staging of an earlier one made each
+  later update of the certificate store refuse, at two points
+  (`trust_store_remove_owned_staging`, `trust_recover`).
+
+The drill does not see every missing flush. In these runs both filesystems had
+sent the content of a small file that replaces another one to the disk before
+the rename was durable, so a record written without its own flush survived all
+states too. Neither promises that, so [writers must sync](INSTALLER.md#state-filesystem).
+ext4 commits a staging directory together with the store directory. The drill
+covers neither torn sectors nor a disk that lies about its flushes. It does
+not write the boot partition or the firmware's variables, which
+`activate_bundle` does as well. An update of the certificate store that is cut
+before its journal exists leaves its staging directory, which `trust status`
+names and nothing removes; the drill accepts that.
 
 ### Use the fixed xinit tool snapshot
 
