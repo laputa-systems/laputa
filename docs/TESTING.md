@@ -25,6 +25,11 @@ Kbuild planner tests cover object-list replacement, nested `patsubst` and
 compiler when archive tasks are planned. Planning fails on any compile
 argument that still contains `$(`. These fixtures do not qualify a complete kernel build.
 
+`tests/pm/pm_directory_order.xsh` builds `baselayout` and a small C package twice, from copies that
+a tmpfs lists in opposite orders, and requires the same build input, payload bytes and recorded
+files. A recipe that writes down the order it was given must fail that comparison. `fs.walk` follows
+the filesystem's order, so a recipe that puts a listing into its output has to sort it.
+
 `xsht-config.ini` sets `module_path` to this checkout, so `xsht` resolves
 `system.*`, `seed.*`, and PM imports, including `use` imports inside profiles
 loaded through `module.load`. It excludes the fixture trees under
