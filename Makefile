@@ -96,7 +96,7 @@ export DEPLOY_HOST
 endif
 PNPM_ROOT ?= $(MIRROR)/target/pnpm
 
-.PHONY: check lint test test-ci ci-pins ci-keys ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux test-bench verify store-gc clean distclean fetch fetch-check fetch-seed seed seed-smoke \
+.PHONY: check lint test test-root test-ci test-ci-root ci-pins ci-keys ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux test-bench verify store-gc clean distclean fetch fetch-check fetch-seed seed seed-smoke \
 	need-xsh need-host-xsh host-xsh vmlib host-mirror fetch-mirror mirror-crates xsh-test-pull xsh-test-image \
 	plan build publish root \
 	firecracker-fetch test-trust-guest-qemu test-firecracker-proof test-firecracker test-firecracker-restore test-firecracker-density \
@@ -122,6 +122,11 @@ lint: need-xsh
 
 test: test-pm test-system test-xinit test-linux test-bench
 
+# The files with tests that only root can run, which `make test` skips for anyone else.
+ROOT_TESTS = tests/system/backup.xsh tests/system/installed_disk_flush.xsh
+test-root: need-xsh
+	umask 022 && $(HOST_XSH_ENV) $(XSHT) test $(ROOT_TESTS)
+
 # `make test` on a Linux host with only git, make, Docker, curl, tar, xz, rg and jaq, such
 # as a hosted CI runner: the XSH release infra/asterinas/inputs.lock pins (host tools,
 # no compiling), the XSH commit's source snapshot for the xsh-test image the mirror
@@ -134,6 +139,10 @@ test-ci: host-xsh
 	@$(CI_PREPARE) && \
 	    $(CI_SNAPSHOT_MAKE) ci-host-tools && \
 	    $(CI_SNAPSHOT_MAKE) MIRROR_BIN_DEPS= test
+
+# What `make test-ci` had to skip, run as root after it.
+test-ci-root: host-xsh
+	@$(CI_PREPARE) && $(CI_SNAPSHOT_MAKE) test-root
 
 # What decides the mirror apart from its tracked files: the commands its build runs, as
 # make expands them for the snapshot (XSH_ROOT), which name the xsh-test image (the

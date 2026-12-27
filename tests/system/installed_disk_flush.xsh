@@ -9,7 +9,7 @@ test test_writes_a_device_refused_are_reported [fs, process, error] { |ctx|
   let stderr = fp"{scratch}/stderr"
   let argv = [xsh.display(), p"tests/system/fixtures/flush_refused_writes.xsh".display(), "--", mount.display(), xsh.display()]
   let command = process.command_argv(xsh, argv, p".", {}, b"", stdout, stderr, timeout: 60s)
-  match linux.run_in_namespaces(command, unshare: ["mnt"]) {
+  match linux.run_in_namespaces(command, unshare: ["mnt"], propagation: "private") {
     Ok(status) => {
       assert status.ok, stderr.read_text()?
       let said = stdout.read_text()?.lines()
