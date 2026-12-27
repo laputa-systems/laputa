@@ -205,6 +205,11 @@ xsh tests/integration/workstation_tools.xsh -- \
 - **`cargo`, `rustc` and `rustdoc`** are links in `/usr/bin` to `/usr/lib/rust-nightly/bin`,
   so every login finds them. The desktop session's `PATH` still finds the versioned
   directory first.
+- **XSH's own commands**, such as `top`, `ping`, `free`, `dmesg`, `lsblk` and `mount`, are
+  links in `/usr/bin` to `/usr/lib/xsh/core`. Left out are `halt`, `poweroff` and `reboot`,
+  which would stop the kernel without the services, `login`, `ldd`, which is musl's own, and
+  what only a boot or a test runs. A test names each of them, and fails for a new command of
+  XSH without a link and for a link with the name of a program that a package installs.
 - **A tmux session** keeps running after its only client detaches and the program that
   started it ends, and another client can attach.
 - **`gh`** reads public data without a token. The image holds none, and there is no login

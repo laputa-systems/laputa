@@ -1,6 +1,21 @@
 ##! Behavior coverage for loading and validating the qemu-tinyland-ghostty profile.
+use pm.catalog
+use pm.graph
 use system.profile
 use system.types
+
+# The commands of XSH that the Workstation doesn't find by name, on purpose.
+const unlinked_commands = {
+  coreutils: "starts the other commands, which have their own names",
+  halt: "stops the kernel without the services",
+  poweroff: "stops the kernel without the services",
+  reboot: "stops the kernel without the services",
+  ldd: "musl brings its own, below the tree `usr` that it declares",
+  login: "belongs to a terminal without a session",
+  pivot_root: "only a boot runs it",
+  switch_root: "only a boot runs it",
+  workload: "a load for tests",
+}
 
 pure profiles_root() -> Path {
   p"profiles"
@@ -126,7 +141,12 @@ test test_workstation_overlay_carries_the_desktop_files_and_the_developer_links 
   assert proofs == [], "a proof ships in the Workstation image"
 
   let links = fs.children(p"profiles/qemu-developer/usr/bin")? |> collect
-  assert (fs.children(fp"{overlay}/usr/bin")? |> collect).len() == links.len() + 4
+  # Every other name is a command of XSH.
+  let developer = [link.name for link in links]
+  let others = [entry for entry in fs.children(fp"{overlay}/usr/bin")? if entry.name not in developer and entry.kind != "file"]
+  assert others.len() > 100
+  for other in others { assert other.path.readlink()? == fp"../lib/xsh/core/{other.name}", other.name }
+  assert ([entry.name for entry in fs.children(fp"{overlay}/usr/bin")? if entry.kind == "file"] |> sort) == ["drives", "notify", "wifi", "xdg-open"]
   for own in ["drives", "notify", "wifi", "xdg-open"] {
     assert fp"{overlay}/usr/bin/{own}".executable()?, f"{own} is one of the only programs that aren't the developer profile's"
   }
@@ -136,6 +156,34 @@ test test_workstation_overlay_carries_the_desktop_files_and_the_developer_links 
   for tool in ["cargo", "rustc", "rustdoc"] {
     assert fp"{overlay}/usr/bin/{tool}".readlink()? == fp"../lib/rust-nightly/bin/{tool}"
   }
+}
+
+test test_the_workstation_finds_every_xsh_command_by_name_and_takes_no_name_of_a_package [fs, env, error] {
+  let xsh_root = env.get_or("XSH_ROOT", "")?
+  if xsh_root == "" { test.skip("XSH_ROOT is required to read the commands of XSH") }
+  let commands = [entry.name.byte_slice(0, length: entry.name.byte_len() - 4) for entry in fs.children(fp"{xsh_root}/core")? if entry.kind == "file" and entry.name.ends_with(".xsh")]
+  assert commands.len() > 200
+
+  let workstation = profile.load_system_profile("qemu-workstation", profiles_root())?
+  let packages = catalog.load(fs.cwd()?)?
+  let installed = graph.runtime_closure(packages, [@workstation.package_roots, workstation.kernel_package])?
+  assert "xsh" in installed and "musl" in installed
+  let owned: Map[Str] = {
+    entry.path.name: package.name
+    for package in packages.packages |> where .name in installed
+    for entry in package.filetree
+    if entry.path.parent.display() in ["usr/bin", "usr/sbin", "bin", "sbin"]
+  }
+
+  # A name below a tree that a package declares is found when the generation is composed, which refuses it.
+  let overlay = [entry for entry in fs.children(p"profiles/qemu-workstation/usr/bin")? if entry.name != "sh"]
+  let taken = [f"{entry.name}: {owned.get(entry.name) ?? ""}" for entry in overlay if entry.name in owned]
+  assert taken == [], "an overlay link has the name of a program that a package installs"
+
+  let names = [entry.name for entry in overlay]
+  let missing = [name for name in commands if name not in names and name not in owned and name not in unlinked_commands]
+  assert missing == [], "link the command in profiles/qemu-workstation/usr/bin, or say in unlinked_commands why not"
+  assert [name for name in unlinked_commands.keys() if name in names or name in owned or name not in commands] == []
 }
 
 test test_the_workstation_boot_keeps_the_rule_that_opens_its_lock [fs, process, error] { |ctx|

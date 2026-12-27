@@ -673,6 +673,8 @@ document their regeneration path beside them.
 
 The `xsh` recipe exposes only the core applets declared in its `filetree`. Add
 command links only when Laputa needs them. The profile launchers need `/usr/bin/su`.
+The Workstation links the rest that a person types in its own overlay,
+`profiles/qemu-workstation/usr/bin`.
 
 ## Filesystem authority limits
 
