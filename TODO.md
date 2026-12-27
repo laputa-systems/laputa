@@ -83,9 +83,10 @@ and its remaining limits.
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
 - **Area:** Tests
-- **Where:** `system/qemu.xsh:1`, `packages/linux/files/config/aarch64/base-aarch64.fragment:1885`, `packages/linux/files/config/x86_64/base-x86_64.fragment:2092`
-- **Problem:** The graphical proof covers neither sound nor wireless devices. WLAN has no hardware driver in the kernel fragments, and QEMU does not exercise the installed audio tools.
-- **Recommendation:** When hardware work is admitted, qualify audio on the supported device path. The Workstation takes `wpa_supplicant` now (W7), and oxwifid stays a later candidate under the [roadmap decision](docs/roadmap.md#later). Confirm the owned oxwifid fork's license coverage and obtain an independent protocol and crypto audit before adoption. Qualify it on supported hardware for the station and access-point roles in place of the profile-selected `wpa_supplicant` and `hostapd`.
+- **Where:** `system/wifi_station.xsh`, `tests/integration/fixtures/wifi_station_guest.xsh`, `tests/integration/workstation_wifi.xsh`, `docs/roadmap.md`
+- **Problem:** An open-network station can join and reconnect on simulated radios. Event handling alone cannot authenticate a protected network. The Workstation still needs wpa_supplicant, and physical audio and wireless devices lack qualification.
+- **Recommendation:** Keep the XSH station in Laputa. Next test cancellation during association and qualify WPA2-PSK with audited runtime primitives, keeping hostapd and wpa_supplicant as interoperability references. Preserve the incumbent until replacement qualifies. Keep oxwifid as an optional reference for later access-point work.
+- **Acceptance:** Cancel during association and verify cleanup and a clean retry. On hwsim, connect over WPA2, carry traffic, reject bad credentials, handle rekey and AP loss, and recover after resume. Before removing wpa_supplicant prove the shipped workstation paths, review the protocol and key handling independently, qualify physical radios and check installed dependencies. Qualify audio on supported physical hardware too.
 - **Fix with:** reference-parity
 - **Effort:** M
 
@@ -428,16 +429,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-202 · P4 · Remove the browser's crash handler once Chromium is built without it
-
-- **Area:** Workstation · browser
-- **Where:** `packages/chromium/PKGBUILD.xsh` (`elf_paths`); `qualification/execution-census/programs.json`
-- **Problem:** `chrome_crashpad_handler` stays resident with the browser and nothing reads its dumps. The pinned release [does not run without it](docs/BROWSER.md#crash-handler).
-- **Recommendation:** When chromium-build's CHB-37 is released, pin that release and drop the file and its census row.
-- **Acceptance:** `make census-workstation` neither runs nor finds the handler, and `make terminal-workstation` and the browser proof pass.
-- **Fix with:** delete
-- **Effort:** S
-
 ### LAP-195 · P4 · Storage::presign_put has no callers
 
 - **Area:** Mirror · dead code
@@ -445,6 +436,16 @@ and its remaining limits.
 - **Problem:** The method can sign upload URLs but nothing calls it, so it widens what the storage type offers without a consumer.
 - **Recommendation:** Delete it with anything only it uses.
 - **Acceptance:** `presign_put` no longer appears in `mirror/` and the mirror builds.
+- **Fix with:** delete
+- **Effort:** S
+
+### LAP-202 · P4 · Remove the browser's crash handler once Chromium is built without it
+
+- **Area:** Workstation · browser
+- **Where:** `packages/chromium/PKGBUILD.xsh` (`elf_paths`); `qualification/execution-census/programs.json`
+- **Problem:** `chrome_crashpad_handler` stays resident with the browser and nothing reads its dumps. The pinned release [does not run without it](docs/BROWSER.md#crash-handler).
+- **Recommendation:** When chromium-build's CHB-37 is released, pin that release and drop the file and its census row.
+- **Acceptance:** `make census-workstation` neither runs nor finds the handler, and `make terminal-workstation` and the browser proof pass.
 - **Fix with:** delete
 - **Effort:** S
 
