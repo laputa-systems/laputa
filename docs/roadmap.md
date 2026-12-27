@@ -36,6 +36,29 @@ Qualify the merged generation before accepting the replacements.
   Verify all six native programs and their packages are absent from the Workstation runtime closure.
   Keep the audio drill's reference player separate from that closure.
 
+**Parallel Workstation work.** The following assignments supersede the corresponding questions in
+the handoff. Keep each test independent of the production image.
+
+- Tinyland owns CU1 and Laputa owns the DC integration. Run a real Wayland client on a software
+  output, observe pixels, supply input from XSH, verify the client's state independently and
+  check shutdown. Qualify the pinned cua-driver separately. Keep interactive use gated.
+- The station team owns LAP-16. Preserve the event and cancellation work from
+  `feat/station-events` at `73014536cf4664999561195c5d5e8e572c85cf66`, included in
+  `integrate/station-27` at `9f07492b9ef1661598e468d103768e52fa15629b`. The open-network
+  path rejects protected networks. Demonstrate WPA2-PSK with the incumbent stopped in
+  the simulated guest before changing defaults. Physical radio testing remains separate.
+- LAP-218 and LAP-179 are P1. Verify visible output after S3 without switching virtual
+  terminals. Bind the installed package inventory, execution trace and memory comparison
+  to the same image revision. Keep physical suspend qualification open.
+- For LAP-174 keep one shared logger experimental. Require lossless rotation in normal use.
+  During a stall, bound buffering, account for dropped records and show independent forward
+  progress by each service through interruption and recovery. Keep LAP-182's typed lifecycle
+  events independent of stdout and stderr.
+- U6 starts with typed Wayland calls shared by the bar, launcher and a small file chooser.
+  Test open, save, upload and cancellation through a narrow Chromium adapter. Keep the
+  chromium-build hold and Ghostty's owner-only submission rule. Test authenticated time
+  sync with a controlled guest fixture before changing any default network behavior.
+
 ### Handoff, 2026-12-27
 
 The owner stopped the agent fleet's work earlier this day. This snapshot records the queue at that stop.
@@ -91,12 +114,9 @@ session that began it, so the owner decides who takes it.
 - **Keys in Ghostty (LAP-225):** Ctrl with a letter and Alt often don't reach programs, so the editor `e` can't save or quit in the
   Workstation and tmux has no prefix key. A patch for `src/apprt/wayland` in joshuarli/ghostty is written, but it was never compiled and is on no branch, because that repository's rules
   bar agents from opening pull requests. May an agent push it there, and who builds and tests it?
-- **The [agent-operated desktop](#campaign-agent-operated-laputa-desktop):** this fleet has not started it. Who takes it?
 - **The clock (LAP-228):** may the Workstation ask the three authenticated time servers that `qemu-maintained` uses?
 - **A wrong line in `/etc/sysctl.d` (LAP-210):** go on with the boot and name the line, or keep stopping?
 - **A `/etc/doas.conf` that doesn't load (LAP-211):** put the last good one back at boot, or leave it?
-- **Files in the browser (LAP-221, LAP-222):** a small file chooser needs a new build of Chromium. It would also repair the four
-  buttons that still end the browser. Is it wanted?
 - **Turning off without a terminal (LAP-226):** an entry in the launcher, with or without a password, and what the
   power button does.
 - **The 134 links above:** all of them, or only the few that are missed? [PM](PM.md) says to add links only when needed.
