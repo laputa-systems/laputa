@@ -357,9 +357,22 @@ point as with a cable. One thing is open:
   Chromium may, waits for the dead one first. The fix would be in `dhcpc`: withdraw the
   contribution when the carrier is lost.
 
-The primary station direction is XSH, with the incumbent `wpa_supplicant` retained until
-authenticated operation and its security and protocol review are qualified. LAP-16 adds an
-opt-in XSH open-network station prototype in `system/wifi_station.xsh`.
+[LAP-16](../TODO.md#lap-16--p2--qualify-the-xsh-wi-fi-station-and-physical-audio-support)
+targets an XSH station for the Workstation. Use
+[vibe-supplicant at 79af2dc](https://github.com/gokrazy/vibe-supplicant/tree/79af2dcb4c50d0990f1bd3a991ea85271bbbf0bd)
+as the primary reference for station protocol and nl80211 operations. Keep
+[oxwifid](https://github.com/laputa-systems/oxwifid/tree/3d31255b3c098488b678a9d991d8d963bd673b4c)
+as a possible reference for future access-point work only. Its license coverage and
+independent review remain unresolved.
+
+First prove cancellation during active authentication on simulated radios. Then qualify
+WPA2-PSK traffic, bad credentials, rekey, loss and recovery, followed by WPA3-SAE,
+resume and credential migration. Keep the current W7 supplicant until independent security
+and protocol review, physical hardware tests and an installed upgrade and rollback pass.
+Verify that the production image then contains none of `wpa_supplicant`, `wpa_cli` or
+`wpa_passphrase`. Keep independent implementations available in the test harness.
+
+The opt-in open-network prototype lives in `system/wifi_station.xsh`.
 It scans for an explicitly named open BSS, associates while its owning netlink socket stays
 open, and provides disconnect and rejoin operations to its caller. It does not configure IP,
 manage credentials, reconnect automatically, or replace the production supplicant. Scan waits
@@ -1616,22 +1629,6 @@ and the topic documents linked in each track.
 - LAP-86: resolve Asterinas netlink attribute compatibility.
 - LAP-20: retire gnu-stubs when a source-built Rust toolchain is viable.
 - LAP-83: derive the guest self-hosting build flags from the seed module.
-- [LAP-16](../TODO.md#lap-16--p3--exercise-sound-and-wireless-device-support):
-  Workstation stage W7 keeps `wpa_supplicant`; the opt-in open-network XSH pilot above
-  tests a smaller direct station before a long-term daemon choice. The pilot takes
-  nl80211 operation patterns from [vibe-supplicant](https://github.com/gokrazy/vibe-supplicant)
-  and implements no cryptography. It does not qualify protected networks or an access-point role.
-  Production replacement requires independent station security and protocol review, protected-network
-  qualification, recovery and
-  changeover proof, and qualification on supported physical wireless hardware.
-  The owned [laputa-systems/oxwifid fork](https://github.com/laputa-systems/oxwifid/tree/3d31255b3c098488b678a9d991d8d963bd673b4c)
-  remains a candidate. Its adoption requires confirmed license coverage, an independent audit of its
-  protocol and cryptographic code, and station and access-point qualification
-  on supported hardware. Upstream calls it experimental and reports no
-  independent review for production use. The public code uses Linux Wi-Fi
-  interfaces and contains no hardware-facing userspace driver. The main crate's
-  MIT declaration grants a license for that package. The fork needs a matching
-  license file, and the separate fuzz crate has no explicit license declaration.
 - Bluetooth and USB follow the
   [Asterinas userspace driver direction](https://github.com/laputa-systems/asterinas/blob/main/docs/roadmap.md#userspace-device-drivers).
   Keep both deferred until that interface is qualified and Laputa has a
