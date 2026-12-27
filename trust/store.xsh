@@ -308,13 +308,20 @@ export proc trust_store_remove_owned_staging(paths: TrustStorePaths, staging: St
     return
   }
 
+  # The owner token goes last, and only once the rest is durably gone: a removal that was cut
+  # leaves either a directory that still names its owner or an empty one.
   let owner_path = fp"{staging_path}/{TRUST_OWNER_NAME}"
-  guard owner_path.exists() else {
-    return Err(trust_store_fail(f"refusing to remove staging without an owner token: {staging}"))
-  }
+  let others = collect { for entry in fs.children(staging_path)? { yield entry.path when entry.name != TRUST_OWNER_NAME } }
+  if owner_path.exists() {
+    guard owner_path.read_text()?.trim() == token else {
+      return Err(trust_store_fail(f"staging owner token mismatch; refusing to remove: {staging}"))
+    }
 
-  guard owner_path.read_text()?.trim() == token else {
-    return Err(trust_store_fail(f"staging owner token mismatch; refusing to remove: {staging}"))
+    for path in others { path.remove() }
+    fs.fsync(staging_path)
+    owner_path.remove()
+  } else if ! others.is_empty() {
+    return Err(trust_store_fail(f"refusing to remove staging without an owner token: {staging}"))
   }
 
   staging_path.remove()

@@ -9,8 +9,8 @@ const HEAD_BYTES = 68KiB
 ## One thing on a drive that can hold a file system: a partition, or the whole drive when it has none. DEVICE is major:minor. LABEL is the drive's own text, so show it only through `shown_text`.
 export type Volume = {name: Str, device: Str, bytes: Int, label: Str, holders: List[Str]}
 
-## One disk. PORT is the USB device it belongs to, and null for a disk that isn't connected by USB.
-export type Drive = {name: Str, device: Str, bytes: Int, model: Str, readonly: Bool, port: Path?, holders: List[Str], volumes: List[Volume]}
+## One disk. PORT is the USB device it belongs to, and null for a disk that isn't connected by USB. SEQUENCE is the kernel's number for this disk and medium, which no other gets until the next boot.
+export type Drive = {name: Str, device: Str, sequence: Str, bytes: Int, model: Str, readonly: Bool, port: Path?, holders: List[Str], volumes: List[Volume]}
 
 ## One mounted file system.
 export type Mount = {device: Str, place: Path, source: Str}
@@ -92,6 +92,7 @@ proc read_drive(directory: Path) -> Result[Drive, Error] {
   Drive(
     name:,
     device: whole.device,
+    sequence: fact(fp"{directory}/diskseq"),
     bytes: whole.bytes,
     model: shown_text(f"{fact(fp"{directory}/device/vendor")} {fact(fp"{directory}/device/model")}"),
     readonly: fact(fp"{directory}/ro") == "1",

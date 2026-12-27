@@ -464,12 +464,11 @@ proc trust_recover(
 
     if journal.staging != "" {
       let adopted = trust_store.trust_store_generation_dir(paths, journal.generation)
-      guard adopted.exists() else {
-        return Err(
-          update_fail(
-            "trust journal references staging and a committed generation that are both absent; refusing automatic recovery",
-          ),
-        )
+      # The journal was written over durable staging, and a commit renames it in one step. So when
+      # neither is left, an earlier recovery removed the staging and was cut before this.
+      if ! adopted.exists() {
+        trust_store.trust_store_clear_journal(paths)
+        return Ok({recovered: true, phase: journal.phase})
       }
 
       let verified = trust_verify_committed_bookkeeping(paths, key, journal.generation)?

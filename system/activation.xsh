@@ -285,6 +285,12 @@ export proc activation_status(state_dir: Path) [fs, error] -> Result[ActivationR
   record
 }
 
+## Read the activation record that an operation builds on. One that was stopped between renaming its record into place and flushing the directory leaves a record that a power cut would take back, so this flushes the directory first.
+export proc activation_settled_status(state_dir: Path) [fs, error] -> Result[ActivationRecord, Error] {
+  fs.fsync(state_dir)
+  activation_status(state_dir)?
+}
+
 proc activation_write(state_dir: Path, record: ActivationRecord) {
   let target = activation_record_path(state_dir)
   let sibling = fp"{state_dir}/activation.next"

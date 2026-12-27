@@ -82,7 +82,9 @@ symlink onto `generations/<N>`. Around it:
   update, keyed by what survived: a journal naming a generation below the
   accepted high-water mark or below an already-active newer generation is
   rejected before any branch mutates the store; staged work with its
-  directory intact is removed; a staged journal whose directory already
+  directory intact is removed, its owner token last, so that a removal that is
+  cut too can be finished; a staged journal with neither its directory nor a
+  committed generation is what such a cut leaves, and is dropped; a staged journal whose directory already
   renamed is adopted by verifying and flipping the committed generation,
   with expiry enforced for a candidate that never activated (an
   already-active generation still rolls forward without re-authorization);
@@ -101,8 +103,10 @@ symlink onto `generations/<N>`. Around it:
   ordering — file data before directory entries, directory entries before
   the renames that publish them, and the store directory after the flip —
   so a crash replays to the last journaled step, never to torn state.
-  Process kills alone do not prove the power-loss path; the journal
-  phase tests inject each crash window deterministically.
+  Process kills alone do not prove the power-loss path. The
+  [store fault drill](TESTING.md#lose-power-and-fail-writes-under-durable-state)
+  stops an update after each step, loses the power at every point of the run
+  that finishes it, and fails each write and flush of an update.
 - `accepted` is a high-water mark that never rolls back distrust: updates
   must advance it, and a store whose accepted generation is ahead of active
   refuses to proceed.

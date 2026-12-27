@@ -113,6 +113,8 @@ One of two things runs it at boot:
   kernel's device messages first, then settles every device that sysfs lists, and only then
   reports that it is ready. A device that appears during that scan is announced as well, so none
   is missed. When the kernel drops messages, the service looks at every device again.
+  The Workstation's own `devices` unit also names a program, which the service starts once it is
+  ready and after a block device has come, one at a time: [`automount.xsh`](TINYLAND.md#mount-drives-by-themselves).
 - **`rc.boot`** (every other system). It settles the devices once, after mounting devtmpfs and
   before `fstab` and the `rc.d` hooks. A device that is plugged in later keeps the kernel's mode.
 

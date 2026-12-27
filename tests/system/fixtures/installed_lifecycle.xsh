@@ -199,6 +199,7 @@ proc activates() {
 
   assert installed_activation.roll_back(running(second.id, "b")?)? == receipt("a")?.id
   assert installed_activation.roll_back(running(second.id, "b")?)? == receipt("a")?.id, "running it again finishes the work"
+  assert installed_activation.next_boot_text(running(second.id, "b")?, receipt("a")?.id)? == f"generation {receipt("a")?.id} boots next, once; run laputa-generation confirm there to keep it"
   assert record()?.pending == receipt("a")?
   require_live("b")
   require_boots("a")
@@ -286,6 +287,9 @@ proc saved_files_in_the_other_slot() {
   let _ = settle("b")?
   let _ = installed_activation.activate_bundle(running(receipt("b")?.id, "b")?, p"bundle-c", save: true)?
   assert (copies(receipt("a")?.id.byte_slice(0, 12)) / "root/notes").read_text()? == "changed in a\n"
+
+  let returned = installed_activation.roll_back(running(receipt("b")?.id, "b")?)?
+  assert installed_activation.next_boot_text(running(receipt("b")?.id, "b")?, returned)? == f"generation {receipt("b")?.id} boots next", "the confirmed generation needs no confirmation"
 }
 
 # A copy that fails is removed again, and the update has changed nothing.
