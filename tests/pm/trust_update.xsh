@@ -499,6 +499,52 @@ test trust_update_recovers_interrupted_staging [fs, process, time, error] { |ctx
   assert journal.present == false
 }
 
+# Recovery removes the owner token last, so a cut while it cleans up can leave an empty directory.
+test trust_update_finishes_a_staging_removal_that_was_cut [fs, process, time, error] { |ctx|
+  let root = stage_system(ctx, "trust-update-cut-removal", "signing-key")?
+  let _ = update_from_dir(root, stage_release(ctx, "trust-update-cut-removal-b", "release-b")?)?
+
+  let paths = trust_store.trust_store_paths(root)
+  let staging = "staging/candidate-3-orphan"
+  fp"{paths.store}/{staging}".mkdir()
+  trust_store.trust_store_write_journal(paths, "staged", "3", staging, "orphan-token")
+
+  let applied = update_from_dir(root, stage_release(ctx, "trust-update-cut-removal-c", "release-c")?)?
+  assert applied.generation == "3"
+  assert ! fp"{paths.store}/{staging}".exists()?
+}
+
+# The directory is durably gone before the journal is, so a cut between the two leaves neither.
+test trust_update_drops_a_staged_journal_whose_staging_was_removed [fs, process, time, error] { |ctx|
+  let root = stage_system(ctx, "trust-update-cut-clear", "signing-key")?
+  let _ = update_from_dir(root, stage_release(ctx, "trust-update-cut-clear-b", "release-b")?)?
+
+  let paths = trust_store.trust_store_paths(root)
+  trust_store.trust_store_write_journal(paths, "staged", "3", "staging/candidate-3-orphan", "orphan-token")
+
+  let applied = update_from_dir(root, stage_release(ctx, "trust-update-cut-clear-c", "release-c")?)?
+  assert applied.generation == "3"
+  assert ! trust_store.trust_store_read_journal(paths)?.present
+}
+
+test trust_update_keeps_staging_whose_owner_is_unknown [fs, process, time, error] { |ctx|
+  let root = stage_system(ctx, "trust-update-unowned", "signing-key")?
+  let _ = update_from_dir(root, stage_release(ctx, "trust-update-unowned-b", "release-b")?)?
+
+  let paths = trust_store.trust_store_paths(root)
+  let staging = "staging/candidate-3-orphan"
+  let kept = fp"{paths.store}/{staging}/kept"
+  kept.parent.mkdir()
+  kept.write("somebody else's")
+  trust_store.trust_store_write_journal(paths, "staged", "3", staging, "orphan-token")
+
+  match update_from_dir(root, stage_release(ctx, "trust-update-unowned-c", "release-c")?) {
+    Ok(_) => test.fail("staging without an owner token was removed")
+    Err(problem) => assert "without an owner token" in problem.message
+  }
+  assert kept.exists()?
+}
+
 test trust_update_rolls_forward_a_committed_candidate [fs, process, time, error] { |ctx|
   let root = stage_system(ctx, "trust-update-recover-commit", "signing-key")?
   let release_b = stage_release(ctx, "trust-update-recover-b", "release-b")?

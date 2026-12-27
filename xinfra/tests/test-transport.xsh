@@ -82,12 +82,12 @@ test connect_all_answers_every_host_in_order_and_a_local_host_needs_no_session {
 test escalation_prefixes_the_whole_command_with_noninteractive_doas {
   let plain = shell.command("true", ["a"])?
   let escalated = shell.escalated_command("true", ["a"])?
-  assert escalated == f"doas -n {plain}"
-  assert plain.starts_with("/bin/sh -c ")
+  assert escalated == plain.replace("exec ", with: "exec doas -n ")
+  assert plain.starts_with("exec /bin/sh -c ")
 }
 
 test the_login_shell_sees_one_word_per_argument {
   let command = shell.command("echo $1", ["a b; id"])?
-  assert command == "/bin/sh -c 'echo $1' xinfra 'a b; id'"
+  assert command == "exec /bin/sh -c 'echo $1' xinfra 'a b; id'"
   assert shell.quote("a\0b") is Err(_)
 }

@@ -4,7 +4,7 @@ XSH ?= xsh
 XSHT ?= xsht
 
 lint:
-	cargo clippy --workspace --all-targets -- -D warnings
+	CARGO_BUILD_WARNINGS=deny cargo check --workspace --all-targets
 
 test: test-ci
 

@@ -46,8 +46,10 @@ access to `/run/xinit`, so on a Laputa target use `root`.
 each host before its first mutation and releases it at the end, on failure, and
 on `SIGINT`/`SIGTERM`. The lock holds an ownership token and a holder
 description.
-A second apply sees `another apply holds ...` and fails that host. Plan, check
-and doctor take no lock.
+A second apply sees `another apply holds ...` and fails that host. A lock that
+cannot be created or written, on a full or read-only file system for example,
+fails the host with that error and is not left behind. Plan, check and doctor
+take no lock.
 
 While the lock is held, `apply` records owed triggered runs in
 `/var/lib/xinfra.lock.owed` before it changes a resource that others name as a
@@ -56,6 +58,13 @@ succeeds. The record survives a reboot, after which an owed service is restarted
 once more. A `--lock-path` outside `/run` keeps its record beside the lock, as
 `LOCK_PATH.owed`. Plan and check read the file without taking the lock and report
 an owed run as drift.
+
+An owed step runs at least once, not exactly once. When its record cannot be
+cleared after the run, because the disk is full or the connection died, the
+resource is reported `partial` or `unknown`, that host stops, and the step runs
+again on the next apply. On a full disk the error names every step still owed.
+Restarting or reloading a service twice is safe. A command with `run_on` must be
+safe to run twice too.
 
 A controller killed with `SIGKILL` or a power loss leaves the lock. xsh-infra
 never steals a lock because it looks old or its holder looks gone. Inspect and

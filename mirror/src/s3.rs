@@ -232,9 +232,8 @@ impl S3Bucket {
         .map_err(|e| format!("S3 {method} failed: {e}"))
     }
 
-    /// A URL granting `method` on `key` for `expires_secs`, signed with an
-    /// unsigned payload so the body need not be known in advance.
-    fn presign(&self, method: &str, key: &str, expires_secs: u64, ts: &Timestamp) -> String {
+    /// A URL granting GET on `key` for `expires_secs`.
+    fn presign(&self, key: &str, expires_secs: u64, ts: &Timestamp) -> String {
         // Percent-encode '/' in credential for the query string.
         let credential = format!("{}/{}", self.access_key, self.scope(ts)).replace('/', "%2F");
         // Query parameters must be sorted alphabetically.
@@ -248,7 +247,7 @@ impl S3Bucket {
         );
         let signature = self.signature(
             &CanonicalRequest {
-                method,
+                method: "GET",
                 path: &self.path(key),
                 query: &query,
                 headers: &[("host", self.host())],
@@ -475,19 +474,8 @@ impl Storage {
 
     /// Generate a presigned GET URL valid for `expires_secs` seconds.
     pub fn presign_get(&self, key: &str, expires_secs: u64) -> Option<String> {
-        self.presign_url("GET", key, expires_secs)
-    }
-
-    /// Generate a presigned PUT URL valid for `expires_secs` seconds.
-    /// The caller may PUT any body to this URL without auth headers.
-    /// Body hash is UNSIGNED-PAYLOAD so the size need not be known in advance.
-    pub fn presign_put(&self, key: &str, expires_secs: u64) -> Option<String> {
-        self.presign_url("PUT", key, expires_secs)
-    }
-
-    fn presign_url(&self, method: &str, key: &str, expires_secs: u64) -> Option<String> {
         match self {
-            Self::S3(bucket) => Some(bucket.presign(method, key, expires_secs, &Timestamp::now())),
+            Self::S3(bucket) => Some(bucket.presign(key, expires_secs, &Timestamp::now())),
             Self::Fs(_) | Self::Memory(_) => None,
         }
     }
@@ -594,7 +582,7 @@ mod tests {
             bucket: "mirror".into(),
             ..aws_example_bucket()
         };
-        let url = bucket.presign("GET", "pkg/a.tar", 300, &Timestamp::from_unix_secs(1369353600));
+        let url = bucket.presign("pkg/a.tar", 300, &Timestamp::from_unix_secs(1369353600));
         assert!(url.starts_with("https://s3.test/mirror/pkg/a.tar?X-Amz-Algorithm=AWS4-HMAC-SHA256&"));
         assert!(url.contains("X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request"));
         assert!(url.contains("&X-Amz-Expires=300&X-Amz-SignedHeaders=host&X-Amz-Signature="));

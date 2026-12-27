@@ -26,14 +26,11 @@ if p"/etc/hostname".exists() {
   }
 }
 
-for hook in g"/usr/lib/init/rc.d/*.boot" {
-  if hook.is_file() {
-    run $hook
-  }
+# When this script fails, PID 1 ends and the kernel panics, so a failing hook is only named.
+proc run_hook(hook: Path) {
+  return unless hook.is_file() ?? false
+  if let Err(problem) = try { run $hook } { eprint --flush f"hook {hook} failed: {problem.message}" }
 }
 
-for hook in g"/etc/rc.d/*.boot" {
-  if hook.is_file() {
-    run $hook
-  }
-}
+for hook in g"/usr/lib/init/rc.d/*.boot" { run_hook(hook) }
+for hook in g"/etc/rc.d/*.boot" { run_hook(hook) }

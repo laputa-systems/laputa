@@ -21,6 +21,11 @@ jaq -n --arg commit "$pin" --arg xsh "$(sha256sum "$fixture/seed/xsh" | cut -d' 
 export BENCH_XSH_ROOT="$fixture/xsh" BENCH_SEED="$fixture/seed"
 cd "$fixture/repo"
 support="$repo/bench/support.sh"
+# The checks list this host's benchmark containers; the fixture has none.
+mkdir -p "$fixture/idle"
+printf '#!/bin/sh\n[ "$1" = ps ]\n' > "$fixture/idle/docker"
+chmod +x "$fixture/idle/docker"
+export PATH="$fixture/idle:$PATH"
 [[ $(bash "$support" verdict 0 105 100 5) == 'within budget' ]]
 [[ $(bash "$support" verdict 0 106 100 5) == regression ]]
 [[ $(bash "$support" verdict 0 106 - 0) == 'inconclusive: no anchor' ]]

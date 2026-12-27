@@ -39,7 +39,6 @@ The current sources already establish several foundations:
 | SSH | XSH vendors OxiSH with Graviola, and xinfra consumes its native client. | Laputa consumes the ssh-build `oxish` archive: its login-mode server replaces Dropbear for login, PTY and SFTP/scp, and `oxish-sftp`/`oxish-scp` are the transfer clients. |
 | Keyboard | Tinyland uses KBVM. xkbcommon belongs to the optional oracle feature. | Audit remaining consumers and preserve keymaps, compose, modifiers, and text input. |
 | Seat management | The Rust seatd daemon is packaged with a C libseat client. | Qualify a seatd-only Rust client for Tinyland before removing the C provider. |
-| Device management | mdevd-rs calls libc POSIX regex functions for matching and captures. | Preserve capture byte offsets, syntax, locale behavior, and errors in a separate compatibility effort. |
 | XSH compression | xsh-archive selects zlib-rs. Its bzip2 0.6.1 dependency defaults to the Rust backend. | Distribution `libz.so.1` replacement and other native compression consumers need separate qualification. |
 
 These are source findings, not new runtime passes. Tinyland's manifest does
@@ -92,10 +91,6 @@ Audit each Wayland consumer's protocol backend and EGL/Vulkan integration.
 Do not disable system features indiscriminately or equate protocol replacement
 with removing libwayland from the complete graphics closure. Tinyland remains
 the compositor; introduce no larger framework for language-count purposes.
-
-Handle mdevd's POSIX regex boundary separately, using the existing matcher as
-the oracle for matching, capture extraction, byte offsets, locale, and errors.
-It has lower urgency while musl remains intentional.
 
 ### Track C: qualify distribution compression providers
 

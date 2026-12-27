@@ -61,6 +61,8 @@ export let service = {
     ],
   },
   restart: restart_policy(),
+  # A login session outlives the server that started it, so an operator can restart the server from one.
+  stop_scope: "group",
   logging: "append",
 }
 
@@ -71,11 +73,11 @@ export pure serves_bind(wanted: Str, protocol: Str, address: Str) -> Bool {
   wanted == "::" and protocol == "tcp" and address == "0.0.0.0"
 }
 
-## Readiness requires the supervised oxish-server child to own the configured listening socket.
+## Readiness requires the supervised oxish-server to own the configured listening socket.
 export proc ready() [fs, process, env, time, error] -> Result[Bool, Error] {
-  let owner = process.current_pid()?
+  let service_pid = env.get("XINIT_SERVICE_PID")?.parse_int()?
   for listener in process.port(port)? {
-    if serves_bind(bind, listener.protocol, listener.local_address) and listener.state == "LISTEN" and listener.parent_pid == owner and listener.command == "oxish-server" {
+    if serves_bind(bind, listener.protocol, listener.local_address) and listener.state == "LISTEN" and listener.pid == service_pid {
       return true
     }
   }

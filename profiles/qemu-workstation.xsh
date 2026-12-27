@@ -12,6 +12,9 @@ const interactive_tools = ["e", "fastermod", "fz", "gh", "tinyland-launcher", "t
 # Wi-Fi. The services of the interface wlan0 sleep while there is none.
 const wireless = ["wpa_supplicant"]
 
+# What /etc/localtime, which the installer links to the chosen zone, points into.
+const time_zones = ["tzdata"]
+
 ## The one system the Workstation campaign builds on. Its package roots are those of the two profiles it composes and the interactive tools.
 export let profile: types.SystemProfile = {
   ...desktop.profile,
@@ -21,6 +24,7 @@ export let profile: types.SystemProfile = {
     @[name for name in developer.profile.package_roots if name not in desktop.profile.package_roots],
     @interactive_tools,
     @wireless,
+    @time_zones,
   ],
   qemu_smp: developer.profile.qemu_smp,
   forbidden_packages: [

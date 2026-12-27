@@ -38,14 +38,15 @@ test test_bench_measurement_contracts [process, error] {
 test test_profile_argv_matches_proof_builder [fs, process, env, error] { |ctx|
   let root = test.temp_dir(ctx, name: "profile-argv")?
   let image = fp"{root}/profile image"
-  let target = vm.host_target()?
-  let config = vm.qemu_config(target)?
   let outputs = build.outputs(p".")
   let selected = {...outputs, disk: fp"{image}/disk.img", kernel: fp"{image}/vmlinuz", qmp_socket: p"qmp.sock"}
-  let expected = qemu.qemu_command_argv(config, tinyland.profile, selected, types.Test)
   let xsh = process.which("xsh")?
   let output = fp"{root}/argv.json"
-  let result = process.run(process.command_argv(xsh, [xsh, "bench/profile_argv.xsh", "--", image], stdout: output))?
-  assert result.ok
-  assert json.decode(output.read_text()?)?.require(List[Str])? == expected
+  env ({QEMU_SYSTEM_X86_64: "/named/qemu", QEMU_SYSTEM_AARCH64: "/named/qemu"}) {
+    let config = vm.qemu_config(vm.host_target()?)?
+    let expected = qemu.qemu_command_argv(config, tinyland.profile, selected, types.Test)
+    let result = process.run(process.command_argv(xsh, [xsh, "bench/profile_argv.xsh", "--", image], stdout: output))?
+    assert result.ok
+    assert json.decode(output.read_text()?)?.require(List[Str])? == expected
+  }
 }

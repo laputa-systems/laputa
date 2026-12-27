@@ -361,14 +361,25 @@ esac
 exec xinit "$2" "$1"
 """
 
-## Take the host lock with a mkdir. Prints `acquired TOKEN` or `held` and the
-## holder text hex encoded. Arguments: lock directory, holder text.
+## Take the host lock with a mkdir. Prints `acquired TOKEN`, or `held` and the
+## holder text hex encoded. A lock that cannot be created, or whose token cannot
+## be stored, leaves nothing behind and is an error. Arguments: lock directory,
+## holder text.
 export const acquire_lock = r"""
 umask 077
-if mkdir -- "$1" 2>/dev/null; then
+if refusal=$(mkdir -- "$1" 2>&1); then
   token=$(head -c 16 /dev/urandom | od -An -v -tx1 | tr -d ' \n')
   printf '%s\n%s\n' "$token" "$2" > "$1/owner"
+  if [ -z "$token" ] || [ "$(sed -n 1p "$1/owner")" != "$token" ]; then
+    echo "the lock $1 cannot store its token; is its file system full?" >&2
+    rm -f -- "$1/owner"
+    rmdir -- "$1"
+    exit 74
+  fi
   printf 'acquired %s\n' "$token"
+elif [ ! -d "$1" ]; then
+  printf '%s\n' "$refusal" >&2
+  exit 73
 else
   holder=$(cat "$1/owner" 2>/dev/null | tr '\n' ' ')
   printf 'held %s\n' "$(printf '%s' "$holder" | od -An -v -tx1 | tr -d ' \n')"
@@ -439,7 +450,7 @@ trap 'rm -f -- "$t"' 0
 trap 'exit 1' 1 2 15
 if [ -f "$path" ]; then cat -- "$path" > "$t"; fi
 while [ $# -ge 2 ]; do
-  grep -qxF -e "$1 $2" "$t" || printf '%s %s\n' "$1" "$2" >> "$t"
+  grep -qxF -e "$1 $2" "$t" || printf '%s %s\n' "$1" "$2" | cat >> "$t"
   shift 2
 done
 chmod -- 0644 "$t"
@@ -447,7 +458,9 @@ mv -f -- "$t" "$path"
 """
 
 ## Remove every owed record for a triggered resource. Arguments: owed record
-## path, triggered resource id.
+## path, triggered resource id. When the shorter record cannot be written, the
+## old one stays, so every step in it runs again. `cat` does the writing because
+## it reports a full disk; BusyBox awk loses the output and exits with 0.
 export const clear_owed = r"""
 set -eu
 path=$1
@@ -456,19 +469,24 @@ if [ ! -f "$path" ]; then exit 0; fi
 if ! awk -v drop="$drop" 'NF == 2 && $1 == drop { found = 1 } END { exit !found }' "$path"; then
   exit 0
 fi
+rest=$(awk -v drop="$drop" 'NF == 2 && $1 != drop { print $0 }' "$path")
+if [ -z "$rest" ]; then
+  rm -f -- "$path"
+  exit 0
+fi
+still_owed() {
+  printf 'cannot shorten %s; these steps are still owed and run again on the next apply: ' "$path" >&2
+  awk 'NF == 2 && !seen[$1]++ { printf "%s%s", sep, $1; sep = ", " } END { print "" }' "$path" >&2
+  exit 1
+}
 dir=${path%/*}
 if [ "$dir" = "$path" ]; then dir=.; fi
 umask 022
-t=$(mktemp "$dir/.xinfra-owed.XXXXXX") || exit 70
+t=$(mktemp "$dir/.xinfra-owed.XXXXXX") || still_owed
 trap 'rm -f -- "$t"' 0
 trap 'exit 1' 1 2 15
-awk -v drop="$drop" 'NF == 2 && $1 != drop { print $0 }' "$path" > "$t"
-if [ -s "$t" ]; then
-  chmod -- 0644 "$t"
-  mv -f -- "$t" "$path"
-else
-  rm -f -- "$path"
-fi
+printf '%s\n' "$rest" | cat > "$t" || still_owed
+chmod -- 0644 "$t" && mv -f -- "$t" "$path" || still_owed
 """
 
 ## The closed set of operations a resource needs from a target. One source
@@ -921,21 +939,32 @@ xinfra_main(xinfra_args)
 const xsh_acquire_lock = r"""
 proc xinfra_main(xinfra_args: List[Str]) [fs, process, error] {
   let target = if xinfra_args[0].starts_with("/") { fp"{xinfra_args[0]}" } else { fp"{fs.cwd()?}/{xinfra_args[0]}" }
-  var created = false
+  var refusal: Str? = null
   match fs.open_root(target.parent()) {
     Ok(root) => {
       match root.mkdir(target.strip_prefix(target.parent())?, mode: 0o700) {
-        Ok(_) => { created = true }
-        Err(_) => {}
+        Ok(_) => {}
+        Err(error) => { refusal = error.message }
       }
     }
-    Err(_) => {}
+    Err(error) => { refusal = error.message }
   }
-  if created {
-    let source = p"/proc/sys/kernel/random/uuid".read_text()?
+  if refusal == null {
+    let source = p"/proc/sys/kernel/random/uuid".read_text() ?? ""
     let token = source.trim().replace("-", with: "")
-    fp"{xinfra_args[0]}/owner".write(f"{token}\n{xinfra_args[1]}\n", mode: 0o600)?
+    let owner = fp"{target}/owner"
+    let stored = owner.write(f"{token}\n{xinfra_args[1]}\n", mode: 0o600)
+    if token == "" or stored is Err(_) {
+      eprint f"the lock {xinfra_args[0]} cannot store its token; is its file system full?"
+      if let Err(error) = stored { eprint $error.message }
+      let _ = owner.unlink()
+      target.remove_dir()?
+      exit 74
+    }
     print f"acquired {token}"
+  } else if ! (target.is_dir() ?? false) {
+    eprint f"cannot create {xinfra_args[0]}: {refusal ?? ""}"
+    exit 73
   } else {
     let raw = fp"{xinfra_args[0]}/owner".read_text() ?? ""
     let holder = raw.replace("\n", with: " ")
@@ -1112,7 +1141,14 @@ proc xinfra_main(xinfra_args: List[Str]) [fs, error] {
     }
     return
   }
-  target.write_atomic(kept.join("\n") + "\n")
+  if let Err(error) = target.write_atomic(kept.join("\n") + "\n") {
+    var owed: List[Str] = []
+    for line in existing.lines() {
+      let step = line.words()[0]
+      owed += [step] unless step in owed
+    }
+    fail f"{error.message}; cannot shorten {target}; these steps are still owed and run again on the next apply: {owed.join(", ")}"
+  }
 }
 xinfra_main(xinfra_args)
 """

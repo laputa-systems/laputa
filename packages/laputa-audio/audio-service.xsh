@@ -4,7 +4,7 @@ export let service = {
   name: "audio",
   kind: "longrun",
   command: process.command_argv(p"/usr/bin/xsh", ["xsh", "/usr/lib/laputa-audio/audio.xsh"], env: {PATH: "/usr/bin:/bin"}),
-  dependencies: {uses: ["coldplug"]},
+  dependencies: {uses: ["devices"]},
   targets: ["boot"],
   ready_timeout_ms: 20000,
   restart: {mode: "always", delay_ms: 1000, max_delay_ms: 30000, stable_after_ms: 10000},

@@ -106,24 +106,24 @@ proc guest_wait_session(runtime: Path, previous: Int) -> Result[Int, Error] {
   Err(GuestProofError.Failed(phase: "session", message: "session did not become ready"))
 }
 
-proc guest_require_broker_census(mdevd_pid: Int, seatd_pid: Int) {
-  var mdevd_count = 0
+proc guest_require_broker_census(devices_pid: Int, seatd_pid: Int) {
+  var devices_count = 0
   var seatd_count = 0
-  var matching_mdevd = false
+  var matching_devices = false
   var matching_seatd = false
   for entry in process.list()? {
-    if entry.command == "mdevd" {
-      mdevd_count += 1
-      matching_mdevd = matching_mdevd or entry.pid == mdevd_pid
+    if "/usr/lib/laputa-devices/devices.xsh" in entry.argv {
+      devices_count += 1
+      matching_devices = matching_devices or entry.pid == devices_pid
     }
     if entry.command == "seatd" {
       seatd_count += 1
       matching_seatd = matching_seatd or entry.pid == seatd_pid
     }
   }
-  guard mdevd_count == 1 and matching_mdevd else { fail "mdevd census differs from scanner ownership" }
+  guard devices_count == 1 and matching_devices else { fail "device service census differs from scanner ownership" }
   guard seatd_count == 1 and matching_seatd else { fail "seatd census differs from scanner ownership" }
-  guest_console(f"LAPUTA_TINYLAND_BROKER_CENSUS mdevd={mdevd_pid} seatd={seatd_pid}")
+  guest_console(f"LAPUTA_TINYLAND_BROKER_CENSUS devices={devices_pid} seatd={seatd_pid}")
 }
 
 proc guest_run_required(command: Command, phase: Str) {
@@ -178,11 +178,10 @@ proc guest_granted_device_control(runtime: Path) {
 
 proc main() [fs, process, time, error] {
   guest_tick("start")
-  let mdevd_pid = guest_wait_unit("mdevd", -1, true)?
-  let _ = guest_wait_unit("coldplug", -1, true)?
+  let devices_pid = guest_wait_unit("devices", -1, true)?
   let seatd_pid = guest_wait_unit("seatd", -1, true)?
-  guest_require_broker_census(mdevd_pid, seatd_pid)
-  guest_console("LAPUTA_TINYLAND_COLDPLUG_COMPLETE")
+  guest_require_broker_census(devices_pid, seatd_pid)
+  guest_console("LAPUTA_TINYLAND_DEVICES_SETTLED")
 
   guest_wait_for(p"/dev/dri/card0", "drm-device", 20)
   var render_nodes = 0
