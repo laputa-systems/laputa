@@ -127,6 +127,7 @@ So it stays until a release of chromium-build has no Crashpad (its ticket CHB-37
   `/etc/chromium/policies/managed/no-file-chooser.json` of the profile overlay a download ends without a file or a
   message, and Ctrl+S or the button that changes the folder for downloads ends the whole browser (segmentation fault).
   With it, downloads go to `/home/NAME/Downloads`, Ctrl+S does nothing, and that button and `Save link as` are grey.
+  A finished one [opens from the browser's list](TINYLAND.md#start-copy-capture-and-lock).
   `Save image as`, a page's file field and Ctrl+O still do nothing. The browser's menu says
   `Managed by your organization`, as it does with any policy.
 - Buttons for a file on the browser's own pages still end it, whatever the policy says: `Import bookmarks` and

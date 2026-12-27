@@ -1,0 +1,67 @@
+#!/bin/xsh
+##! What the browser runs when someone opens a finished download or its folder. `browser.xsh` puts this directory first in the browser's PATH, and nothing else gets it: a terminal opens whatever address a program printed, so its `xdg-open` takes web addresses only.
+const HERE = "/usr/lib/laputa/browser-bin"
+const BROWSER = p"/usr/lib/laputa/browser.xsh"
+const TERMINAL = p"/usr/lib/laputa/terminal.xsh"
+# What a browser tab shows without running anything. The browser goes by the end of the name too: a page with a script that calls itself a picture or a text is a broken picture or its source there. HTML and SVG are not in the list, because they can hold scripts.
+const SHOWN = rx"(?i)\.(pdf|png|jpg|jpeg|gif|webp|avif|bmp|txt|log|md)$"
+# Control characters, which `notify` refuses, and marks that turn the direction of text.
+const UNSEEN = rx"[\x00-\x1f\x7f-\x9f\u{61c}\u{200e}\u{200f}\u{2028}-\u{202e}\u{2066}-\u{2069}]"
+# The most bytes that `notify` takes.
+const LONGEST = 256
+
+# Only letters, digits, `.`, `_`, `~` and `-` stay as they are, so no character of a name means anything in the address.
+pure address(file: Path) -> Str {
+  let parts = rx"[A-Za-z0-9._~/-]+|[^A-Za-z0-9._~/-]+".find(file.display())
+  f"file://{[if rx"^[A-Za-z0-9._~/-]".matches(part.text) { part.text } else { rx"(..)".replace(bytes.from_text(part.text).hex(), with: "%$1") } for part in parts].join("")}"
+}
+
+# TEXT, or as much of its start as `notify` takes. A letter that would be cut in two is left out.
+pure cut(text: Str) -> Str {
+  return text when text.byte_len() <= LONGEST
+  f"{rx"\u{fffd}$".replace(bytes.from_text(text)[..LONGEST - 6].decode_lossy(), with: "")}\u{2026}"
+}
+
+# Show TEXT in the bar. A locked session or one without a bar shows nothing.
+proc say(text: Str) [process, io, error] {
+  let shown = cut(UNSEEN.replace(text, with: "\u{fffd}"))
+  let _ = process.run(process.command_argv(p"/usr/bin/notify", ["notify", shown]))?
+}
+
+# The PATH that the browser itself was started with, so that a terminal has its own `xdg-open` again.
+proc outside() [env, error] -> Str {
+  [entry for entry in env.get("PATH")?.split(":") if entry != HERE].join(":")
+}
+
+# Start PROGRAM on its own, as the terminals' `xdg-open` does.
+proc start(program: Path, argv: List[Str], cwd: Path) [process, env, error] {
+  let _ = process.spawn(process.command_argv(program, [program.display(), @argv], cwd:, env: {PATH: outside()}, new_session: true))?
+}
+
+proc main(...argv: List[Str]) [fs, process, env, io, error] {
+  # An address, such as one for mail, is what the terminals' `xdg-open` is there for.
+  if argv.len() != 1 or ! argv[0].starts_with("/") {
+    unix.exec(process.command_argv(p"/usr/bin/xdg-open", ["xdg-open", @argv], env: {PATH: outside()}))
+  }
+  let asked = Path(argv[0])
+  let place = f"in {asked.parent}: {asked.name}"
+  # What counts is where links lead, not what they are called.
+  let real = match asked.resolve() {
+    Ok(path) => path
+    Err(_) => {
+      say(f"No longer {place}")
+      return
+    }
+  }
+  let kind = fs.stat(real)?.kind
+  if kind == "dir" {
+    # The directory goes over as the terminal's own, not as an argument.
+    start(TERMINAL, [], real)
+  } else if kind == "file" and SHOWN.matches(real.name) {
+    start(BROWSER, [address(real)], p"/")
+  } else {
+    say(f"Not opened, it is {place}")
+  }
+}
+
+main(@args)

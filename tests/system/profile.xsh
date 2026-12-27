@@ -197,7 +197,7 @@ test test_the_workstation_opens_only_web_addresses_and_leaves_the_browser_on_its
   )?
   assert status.ok, output.read_text() ?? ""
   let links = json.read(output)?.require(Links)?
-  assert links.refused.len() == 47
+  assert links.refused.len() == 50
   for refused in links.refused {
     let usage = refused.argv.len() != 1
     let said = if usage { "Usage: xdg-open ADDRESS, such as https://example.org/\n" } else { "xdg-open: refused, because this is not an http:// or https:// address of up to 8192 bytes without spaces, control characters or marks for the direction of text\n" }
@@ -214,6 +214,76 @@ test test_the_workstation_opens_only_web_addresses_and_leaves_the_browser_on_its
   # XSH itself refuses this one, before the script runs.
   assert links.garbled.code == 2 and links.garbled.said == "xsh: argument 2 is not valid UTF-8\n"
   assert links.missing.code == 1 and "xdg-open: executable not found" in links.missing.said
+}
+
+type Handed = {program: Str, argv: List[Str], directory: Str, path: Str, opener: Str, leads: Bool}
+
+type Download = {asked: Str, code: Int, said: Str, note: Handed?}
+
+type Downloads = {odd: Str, long: Str, shown: List[Download], told: List[Download], folders: List[Download], passed_on: List[Download], garbled: Int, ran: List[Str]}
+
+const DOWNLOADS = "/home/laputa/Downloads"
+
+pure handed(from: Download) -> Result[Handed, Error] {
+  if let note = from.note { return note }
+  fail f"{from.asked} started nothing: {from.said}"
+}
+
+test test_only_the_browser_opens_downloads_and_runs_none_of_them [fs, process, error] { |ctx|
+  let work = test.temp_dir(ctx, name: "downloads")?
+  let probe = run.capture --text unshare -Urm mount -t tmpfs tmpfs $work
+  test.skip("unprivileged user and mount namespaces are unavailable") when ! probe.status.ok
+  let output = fp"{work}/downloads.json"
+  let status = linux.run_in_namespaces(
+    process.command_argv(ctx.xsh_bin, ["xsh", p"tests/system/fixtures/workstation_downloads_root.xsh".resolve()?, "--", fp"{work}/root"], fs.cwd()?, {XSH_MODULE_PATH: fs.cwd()?.display()}, stdout: output),
+    unshare: ["user", "mnt"],
+    map_root_user: true,
+  )?
+  assert status.ok, output.read_text() ?? ""
+  let downloads = json.read(output)?.require(Downloads)?
+  assert downloads.ran == [], "a file or a shell ran something"
+  let own = "/usr/lib/laputa/browser-bin:/usr/bin:/bin"
+
+  assert downloads.shown.len() == 16
+  for opened in downloads.shown {
+    let note = handed(opened)?
+    # A link is followed first.
+    let name = if opened.asked == f"{DOWNLOADS}/shown.zip" { "a.pdf" } else if opened.asked == f"{DOWNLOADS}/{downloads.odd}.txt" { "%20a%27b%22c%24%28touch%20ran%29%60touch%20ran%60%3b%2541%23%3f%26%5c%0a-e.txt" } else { opened.asked.replace(f"{DOWNLOADS}/", with: "") }
+    assert note.program == "usr/bin/chromium" and note.argv[note.argv.len() - 1] == f"file://{DOWNLOADS}/{name}", f"{opened.asked}: {note.argv[note.argv.len() - 1]}"
+    assert note.path == own and note.directory == "/" and note.leads, opened.asked
+  }
+
+  assert downloads.told.len() == 16
+  for told in downloads.told {
+    let note = handed(told)?
+    let name = told.asked.replace(f"{DOWNLOADS}/", with: "")
+    let words = if name in ["gone.txt", "never.pdf"] { "No longer" } else { "Not opened, it is" }
+    let seen = name.replace("\n", with: "\u{fffd}").replace("\u{202e}", with: "\u{fffd}")
+    let whole = f"{words} in {DOWNLOADS}: {seen}"
+    assert note.program == "usr/bin/notify" and note.argv.len() == 1, told.asked
+    if whole.byte_len() <= 256 {
+      assert note.argv[0] == whole, told.asked
+    } else {
+      assert note.argv[0].byte_len() >= 250 and note.argv[0].byte_len() <= 256 and note.argv[0].ends_with("\u{e4}\u{2026}"), told.asked
+      assert whole.starts_with(note.argv[0].replace("\u{2026}", with: "")), told.asked
+    }
+  }
+
+  let folders = ["", "folder.txt", "-folder", downloads.odd, "away"]
+  assert [folder.asked for folder in downloads.folders] == [f"{DOWNLOADS}/{name}" for name in folders]
+  for folder in downloads.folders {
+    let note = handed(folder)?
+    let place = if folder.asked == f"{DOWNLOADS}/away" { "/drive" } else if folder.asked == f"{DOWNLOADS}/" { DOWNLOADS } else { folder.asked }
+    # The terminal gets no argument, and none of what is the browser's alone.
+    assert note.program == "usr/lib/laputa/terminal.xsh" and note.argv == [] and note.directory == place, folder.asked
+    assert note.path == "/usr/bin:/bin" and note.opener == "/usr/bin/xdg-open" and note.leads, folder.asked
+  }
+
+  # What is no path goes to the `xdg-open` that the terminals have.
+  assert [passed.code for passed in downloads.passed_on] == [2, 1, 1, 1, 0, 2]
+  let web = handed(downloads.passed_on[4])?
+  assert web.argv[web.argv.len() - 1] == "https://example.org/" and web.path == own
+  assert downloads.garbled == 2
 }
 
 test test_audio_profile_adds_sound_routing_to_the_canonical_closure [fs, error] {

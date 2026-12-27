@@ -59,6 +59,7 @@ proc main(...argv: List[Str]) [fs, process, time, error] {
   time.sleep(60s)
 }
 """)
+  fp"{root}/drive/note.txt".write("")
   linux.chroot(root)
   cd (p"/") {
     var refused: List[Refused] = []
@@ -72,6 +73,9 @@ proc main(...argv: List[Str]) [fs, process, time, error] {
       ["-https://example.org"],
       ["file:///etc/passwd"],
       ["/etc/hostname"],
+      ["/drive"],
+      ["/drive/note.txt"],
+      ["file:///drive/note.txt"],
       ["example.org"],
       ["javascript:alert(1)"],
       ["data:text/html,x"],

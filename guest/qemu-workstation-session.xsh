@@ -14,6 +14,7 @@ const BAR = "tinyland-bar"
 const BAR_HEIGHT = 28
 const BAR_COMMAND = ["/usr/bin/tinyland-bar", "--font", "/usr/share/fonts/TTF/DejaVuSans.ttf", "--volume", "/dev/snd/controlC0"]
 const NOTIFY = "/usr/bin/notify"
+const OPENER = "/usr/lib/laputa/browser-bin/xdg-open"
 const IDLE_SECONDS = 120
 const ENTRIES = p"/usr/share/applications"
 # The launcher's rows are 34 pixels high and start 48 below its top edge.
@@ -25,6 +26,11 @@ const DESKTOP_LOG = p"/var/log/tinyland/current"
 const CONFIG = p"/etc/tinyland/desktop.conf"
 const SEATD_LAUNCH = p"/usr/lib/laputa/seatd-launch.xsh"
 const LARGE_LINES = 60000
+const DOWNLOADS = p"/home/laputa/Downloads"
+# Where the browser's list of downloads has the newest one's name and its folder button: right of the middle of the window, and below its top edge.
+const DOWNLOAD_NAME = -215
+const DOWNLOAD_FOLDER = 268
+const DOWNLOAD_ROW = 251
 
 const EV_ABS = 3
 const ABS_X = 0
@@ -34,6 +40,7 @@ const BTN_LEFT = 272
 const KEY_ESC = 1
 const KEY_1 = 2
 const KEY_3 = 4
+const KEY_W = 17
 const KEY_E = 18
 const KEY_R = 19
 const KEY_T = 20
@@ -45,6 +52,7 @@ const KEY_A = 30
 const KEY_S = 31
 const KEY_D = 32
 const KEY_F = 33
+const KEY_J = 36
 const KEY_C = 46
 const KEY_V = 47
 const KEY_B = 48
@@ -305,10 +313,55 @@ proc clipboard(here: Desk) -> Result[Bool, Error] {
   ok
 }
 
+# The shells that run in DIRECTORY.
+proc shells_in(directory: Path) -> Result[Int, Error] {
+  [entry for entry in process.list()? if entry.command.starts_with("xshi") and (fp"/proc/{entry.pid}/cwd".readlink() ?? p"/") == directory].len()
+}
+
+# A click on a finished download opens it in a tab, and its folder button opens a terminal there. The bar says where a file is that the browser can't show.
+proc open_downloaded(here: Desk, window: Int) -> Result[Bool, Error] {
+  let socket = here.session.socket
+  desk.act(socket, ["layout", "monocle"])
+  focus(here, window)
+  input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_J])
+  let place = desk.wait_title(socket, window, "Download history", 60)?
+  let middle = place.x + place.width / 2
+  # The page has its title long before it shows the list, and a click on either the empty page or the opened note does nothing.
+  var shown = false
+  for _ in range(12) {
+    click(here, middle + DOWNLOAD_NAME, place.y + DOWNLOAD_ROW)
+    shown = desk.wait_title(socket, window, "laputa-note.txt", 5) is Ok(_)
+    break when shown
+  }
+  var ok = report("download-opens-in-a-tab", shown, "after a click on its name")
+  time.sleep(1s)
+  if ok { input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_W]) }
+  let _ = desk.wait_title(socket, window, "Download history", 60)?
+  time.sleep(1s)
+  let before = desk.desktop(socket)?.windows
+  click(here, middle + DOWNLOAD_FOLDER, place.y + DOWNLOAD_ROW)
+  let opened = started(here, [entry.id for entry in before])?
+  time.sleep(2s)
+  let shells = shells_in(DOWNLOADS)?
+  ok = report("download-folder-opens-a-terminal", opened.len() == 1 and opened[0].app_id == TERMINAL_APP and shells == 1, f"{opened.len()} windows, {shells} shells in {DOWNLOADS}") and ok
+  for terminal in opened { close_window(here, terminal.id) }
+  focus(here, window)
+  input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_W])
+  let other = fp"{DOWNLOADS}/laputa-note.zip"
+  other.write("")
+  desk.act(socket, ["spawn", OPENER, other.display()])
+  let text = f"Not opened, it is in {DOWNLOADS}: laputa-note.zip"
+  let said = desk.wait_notification(socket, text)?
+  other.remove()
+  ok = report("download-of-another-kind-says-where", said == text, said) and ok
+  desk.act(socket, ["layout", "tile"])
+  ok
+}
+
 # The browser has no file chooser. A download goes to the user's folder without one, and what asks for a chooser leaves the browser running.
 proc downloads(here: Desk) -> Result[Bool, Error] {
   let page = fp"{here.session.runtime}/session-download.html"
-  let saved = p"/home/laputa/Downloads/laputa-note.txt"
+  let saved = fp"{DOWNLOADS}/laputa-note.txt"
   page.write(DOWNLOAD_PAGE)
   saved.remove()
   let window = open_browser(here, f"file://{page}")?
@@ -317,8 +370,9 @@ proc downloads(here: Desk) -> Result[Bool, Error] {
     break when saved.exists()?
     time.sleep(200ms)
   }
-  let ok = report("download-saved", (saved.read_text() ?? "") == "laputa-download", f"{saved}")
+  var ok = report("download-saved", (saved.read_text() ?? "") == "laputa-download", f"{saved}")
   time.sleep(2s)
+  ok = open_downloaded(here, window)? and ok
   focus(here, window)
   input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_S])
   time.sleep(5s)
