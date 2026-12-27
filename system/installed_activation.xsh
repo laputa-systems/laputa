@@ -585,6 +585,12 @@ export proc roll_back(system: InstalledSystem, stop_at: ActivationStop? = null, 
   target.id
 }
 
+## What to tell the person who had GENERATION chosen for the next boot. Any but the confirmed one starts once, and the machine then goes back unless it was confirmed.
+export proc next_boot_text(system: InstalledSystem, generation: Str) [fs, error] -> Result[Str, Error] {
+  if activation.activation_status(system.state_dir)?.current.id == generation { return Ok(f"generation {generation} boots next") }
+  Ok(f"generation {generation} boots next, once; run laputa-generation confirm there to keep it")
+}
+
 type Taken = {notices: List[Str], copied: Map[Int]}
 
 # Copy what the kept folders lack from the root filesystem of GENERATION mounted at ROOT. A copy can take minutes, so CONSOLE says so first. COPIED is what this boot copied from the other slot before.
