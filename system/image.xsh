@@ -310,6 +310,20 @@ export proc copy_sparse_range(
   Ok()
 }
 
+## How many bytes extract_root_partition writes for a verified disk image: the root partition without its holes.
+export proc root_partition_data(disk: Path) [fs, error] -> Result[Int, Error] {
+  let partition = root_partition(disk)?
+  let end = partition.offset + partition.length
+  var total = 0
+  for range in fs.data_ranges(disk)? {
+    let first = if range.offset < partition.offset { partition.offset } else { range.offset }
+    let range_end = range.offset + range.length
+    let last = if range_end > end { end } else { range_end }
+    total += last - first when last > first
+  }
+  total
+}
+
 ## Extract the root filesystem partition bytes of a verified disk image to OUTPUT.
 export proc extract_root_partition(disk: Path, output: Path) [fs, error] -> Result[Unit, Error] {
   let partition = root_partition(disk)?

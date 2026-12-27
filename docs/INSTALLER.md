@@ -167,6 +167,8 @@ mkdir -m 700 /var/kept
 cp -a --parents /root /opt /usr/local /var/kept
 ```
 
+Add `/srv`, `/mnt` and any other folder of your own to the `cp` line when they exist.
+
 Don't update twice with the older program: after two updates the files are gone.
 
 If the other slot can't be read, `activate` stops, because it can't know what is in there. Repair
@@ -325,8 +327,12 @@ from 16 to 48 MiB.
 - A cut while a loader is copied or written can leave unreferenced clusters on the ESP. The next
   replacement reuses the file names but not those clusters, and nothing runs `fsck.vfat`,
   so many cuts in a row could fill the ESP. Replacement then fails and the live loader stays.
-- `disk.img` is copied whole through state, so state needs room for the retained images
-  and one more. The installer sizes it for four.
+- State needs room for the retained images and one more. The installer sizes it for four.
+  `activate` compares the free space first, says how much is missing, and leaves 64 MiB for
+  programs that are running.
+- When the stored copy of the running generation is damaged, `activate` says so and goes on.
+  A new generation that doesn't work still gives way to the old one, which is in its slot,
+  but `confirm` then keeps no earlier generation for `rollback`.
 - Activation is x86_64 only. The aarch64 installed loader is a bare kernel whose
   built-in line names `LAPUTA_ROOT`, so it can't select slot B. It gets the same
   layout and state partition.

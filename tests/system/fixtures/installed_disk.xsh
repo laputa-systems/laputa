@@ -69,6 +69,11 @@ export proc close_slot() [process, error] -> Result[Unit, Error] {
   Ok()
 }
 
+## What the file `free` says, or enough for any test.
+export proc free_bytes(directory: Path) [fs, error] -> Result[Int, Error] {
+  if p"free".exists()? { Ok(p"free".read_text()?.trim() as Int) } else { Ok(1GiB) }
+}
+
 ## Fail when the test marked DEVICE unflushed, and damage DEVICE when the test asked for it.
 export proc flush_device(device: Path) [fs, process, error] -> Result[Unit, Error] {
   guard ! beside(device, "unflushed").exists()? else { fail "the fake device lost its writes" }

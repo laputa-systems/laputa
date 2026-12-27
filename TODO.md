@@ -147,26 +147,6 @@ and its remaining limits.
 - **Fix with:** reference-parity
 - **Effort:** S
 
-### LAP-214 · P3 · An update that runs out of space leaves a system image behind
-
-- **Area:** Installed systems · updates
-- **Where:** `system/installed_activation.xsh` (`admit_bundle`)
-- **Problem:** `activate` unpacks the root image to `generations/incoming` and removes it only on success. With room for one image but not for two it fails with "No space left on device", keeps the unpacked one until a later update gets through, and has filled the state partition to the last byte meanwhile.
-- **Recommendation:** Remove `incoming` on every failure, and compare the free space with what both images need before writing anything.
-- **Acceptance:** An update without room says how much is missing and leaves the state partition as it was.
-- **Fix with:** none
-- **Effort:** S
-
-### LAP-215 · P3 · One damaged stored image keeps every update from being confirmed
-
-- **Area:** Installed systems · updates
-- **Where:** `system/activation.xsh` (`activation_confirm_health`), `system/installed_activation.xsh` (`activate_bundle`)
-- **Problem:** `confirm` also verifies the stored image of the generation it replaces. When that copy is damaged, `activate` succeeds and the candidate runs, but `confirm` refuses with "generation image digest differs", for this update and every later one. The machine keeps returning to its old system.
-- **Recommendation:** Have `activate` check the running generation's stored image first and say what is wrong, and let an update go through that then keeps no fallback image.
-- **Acceptance:** With a damaged stored image, a person learns of it before the restart and can still update.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-93 · P3 · PM publication durability is proven only against process kill
 
 - **Area:** Package manager

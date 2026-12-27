@@ -79,6 +79,12 @@ export proc root_entries(root: Path, folder: Path) [fs, error] -> Result[List[sa
   }
 }
 
+## How many bytes can still be written to the filesystem that holds DIRECTORY.
+export proc free_bytes(directory: Path) [fs, error] -> Result[Int, Error] {
+  let space = fs.statvfs(directory)?
+  Ok(space.blocks_available * space.fragment_size)
+}
+
 ## Write DEVICE out and drop what the kernel caches of it, so the next read comes from the device.
 export proc flush_device(device: Path) [process, error] -> Result[Unit, Error] {
   linux.blockdev_flush(device)
