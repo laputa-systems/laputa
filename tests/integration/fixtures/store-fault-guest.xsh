@@ -46,6 +46,11 @@ proc writer(kind: Str, tree: Str, verb: Str) [fs, process, error] -> Result[Outc
   {code: status.shell_code()?, words: log.read_text()?.replace("\n", with: " ").trim()}
 }
 
+# What a check that passed says comes last, after whatever the code under test prints.
+pure last_word(outcome: Outcome) -> Outcome {
+  if outcome.code == 0 { {...outcome, words: outcome.words.split(" ")[-1]} } else { outcome }
+}
+
 # Leave a mark in the write log. Only a recorded disk needs it, and the host checks that the
 # record holds it, so an injected failure that hits the mark is not the case's failure.
 proc mark(device: Str, text: Str) [fs, error] -> Result[Unit, Error] {
@@ -57,12 +62,13 @@ proc write_mark(device: Str, text: Str) -> Result[Unit] {
   fs.fsync(fp"{device}2")?
 }
 
-# The case's trees run in turn on the same store; the last one's word is the case's.
+# The case's trees run in turn on the same store; the last one's word is the case's. The states
+# before the last one starts are those of a run that was not stopped, so the mark comes after them.
 proc record_case(device: Str, case: Case) [fs, process, error] -> Result[Unit, Error] {
   mount_store(f"{device}1", case.filesystem)?
-  mark(device, "STRT")?
   var done = false
   for tree in case.trees {
+    if tree == case.trees[-1] { mark(device, "STRT")? }
     let outcome = writer(case.kind, tree, "write")?
     done = outcome.code == 0
     say(f"WRITE {case.name} {tree} {outcome.code} {outcome.words}")?
@@ -79,7 +85,7 @@ proc problem_with(case: Case, held: Outcome, acked: Bool) [fs, process, error] -
   return "" unless case.again
   let again = writer(case.kind, "real", "write")?
   return f"cannot write again: {again.words}" when again.code != 0
-  let settled = writer(case.kind, "real", "settled")?
+  let settled = last_word(writer(case.kind, "real", "settled")?)
   return f"after writing again: {settled.words}" when settled.code != 0 or settled.words != "new"
   ""
 }
@@ -90,7 +96,7 @@ proc examine(device: Str, case: Case, label: Str, acked: Bool) [fs, process, err
     say(f"STATE {label} BAD cannot mount: {problem.message}")?
     return false
   }
-  let held = writer(case.kind, "real", "check")?
+  let held = last_word(writer(case.kind, "real", "check")?)
   let problem = problem_with(case, held, acked)?
   linux.umount(MOUNT)?
   let holds = if held.code == 0 { held.words } else { "neither" }
