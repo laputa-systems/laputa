@@ -1,4 +1,22 @@
-# Qualify packaged floating-point parsing
+# Qualify packaged musl
+
+## Static PIE startup
+
+`make build PKGS=musl` runs the native package proof with the packaged
+`rcrt1.o`, headers, libc and compiler builtins. The same C program is linked
+twice. The unprotected control must run without a RELRO segment. The protected
+build must have read-only pages covering the segment at constructor entry.
+Both check a relocated pointer and writable data. An ELF header alone cannot
+show when the permissions took effect.
+
+The [startup patch](../../packages/musl/patches/0001-static-pie-relro.patch)
+and [probe](test-static-pie-relro.c) come from
+[Stuff's musl toolchain at 32b38578](https://github.com/laputa-systems/stuff/tree/32b3857852e38fa5658e9698c3319f0da54f1a34/docker/musl/musl).
+Keep the files byte-identical when updating from Stuff. Update the patch
+checksum in the recipe and the probe digest in `packages/musl/proof.xsh`.
+The latter binds the fixture to PM's proof key without changing the payload.
+
+## Floating-point parsing
 
 Build the `musl` package with `make build PKGS=musl`. Extract its `payload.tar.gz` into an empty root. Set `ROOT` to that root's absolute path and `ARCH` to the native target, `x86_64` or `aarch64`. Use Clang with the host mold linker. Create `.work/tmp` before compiling.
 

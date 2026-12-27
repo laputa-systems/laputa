@@ -68,6 +68,22 @@ proc compile_static_program(
     f"-L{lib_dir}" "-lc" $builtins fp"{lib_dir}/crtn.o" "-o" $program
 }
 
+proc check_static_pie(cc: Path, rootfs: Path, tmp: Path, triple: Str, builtins: Path, source: Path) {
+  # PM keys the proof on this script. Bind the external C fixture to the same key.
+  ensure(hash.sha256(source)?.hex() == "9aec3db6e814390b68acbd8ae9a83427c83a0313305728eea523097a3f6f95b5",
+    "proof-musl-relro", "unexpected static PIE probe digest")
+  let lib = fp"{rootfs}/usr/lib"
+  for protected in [false, true] {
+    let mode = if protected { "relro" } else { "norelro" }
+    let program = fp"{tmp}/static-pie-{mode}"
+    run $cc f"--target={triple}" f"--sysroot={rootfs}" "-fPIE" "-static-pie" "-nostdlib" \
+      "-Wl,-z,now" f"-Wl,-z,{mode}" fp"{lib}/rcrt1.o" fp"{lib}/crti.o" $source \
+      fp"{lib}/libc.a" $builtins fp"{lib}/crtn.o" "-o" $program
+    let args = if protected { [] } else { ["no-relro"] }
+    run $program @args
+  }
+}
+
 proc write_floatscan_reference(text: Str, dir: Path, guarded: Bool) {
   dir.mkdir(true)
   fp"{dir}/stdio.h".write(
@@ -951,6 +967,7 @@ int main(void) {
       print resolver_run.stdout.trim()
 
       let repo = repository_root()?
+      check_static_pie(cc, rootfs, tmp, triple, builtins, fp"{repo}/tests/musl/test-static-pie-relro.c")
       let cache = sources.source_cache_root(repo)?
       let tarball = sources.source_cache_entry(cache, "d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a")
       ensure(tarball.exists()?, "proof-musl-floatscan", f"missing musl source tarball: {tarball}")
