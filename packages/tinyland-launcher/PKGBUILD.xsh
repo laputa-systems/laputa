@@ -14,7 +14,7 @@ export const package_kind = "payload"
 export const ver = "0.1.0"
 
 ## Package release revision.
-export const rel = "5"
+export const rel = "6"
 
 ## The executables are static; they link no shared library.
 export const deps: List[Str] = []
