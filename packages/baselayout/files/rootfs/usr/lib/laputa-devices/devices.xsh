@@ -1,7 +1,7 @@
 #!/bin/xsh
 ##! Gives the nodes in /dev the group and mode of a policy: "standard", "kiosk" or "desktop".
 ##!   devices.xsh -- scan POLICY              settles every device once
-##!   devices.xsh -- watch POLICY [PROGRAM]   settles every device, reports readiness, and then settles each new device; PROGRAM runs after a block device has come
+##!   devices.xsh -- watch POLICY [PROGRAM]   settles every device, reports readiness, and then settles each new device; PROGRAM runs then, and after a block device has come
 use device_nodes
 use device_policy
 
@@ -12,7 +12,7 @@ const PROGRAM_POLL_MS = 1000
 proc watch(policy: device_nodes.Policy, program: Path?) {
   let events = device_nodes.start(roots, policy, e"NOTIFY_FD"? as Int)?
   var running: ProcessHandle? = null
-  var wanted = false
+  var wanted = true
   loop {
     wanted = device_nodes.catch_up(roots, policy, events)? or wanted
     if let child = running {

@@ -1,5 +1,5 @@
 #!/bin/xsh
-##! Mounts the USB drives that were just plugged in, where /etc/laputa/automount exists. The devices service runs it as root after a block device has come.
+##! Mounts the USB drives that were just plugged in, where /etc/laputa/automount exists. The devices service runs it as root when it starts and after a block device has come.
 use usb_drives
 
 const ENABLED = p"/etc/laputa/automount"
@@ -24,20 +24,28 @@ proc notify(uid: Int, said: Str) {
   let _ = try run.capture --text TINYLAND_CONTROL=$socket /usr/bin/su -p $ACCOUNT /usr/bin/notify $shown
 }
 
-# Mount what came since the last time. Each drive gets one try, so one that was unmounted or refused stays as it is until it is plugged in again.
-proc mount_new(uid: Int, gid: Int) -> Result[List[Str], Error] {
+# The numbers of the USB drives that weren't there at the last run. The first run since boot finds none: what is there then was not just plugged in.
+proc note_new() -> Result[List[Str], Error] {
+  let present = [drive.sequence for drive in usb_drives.read_system()?.drives if drive.port != null and drive.sequence != ""]
+  let seen = SEEN.read_text()
+  SEEN.write_atomic([f"{sequence}\n" for sequence in present].join(""))
+  match seen {
+    Ok(text) => [sequence for sequence in present if sequence not in text.lines()]
+    Err(_) => []
+  }
+}
+
+# Mount the drives with the numbers FRESH. Each gets this one try, so what was unmounted or refused stays as it is until it is plugged in again.
+proc mount_fresh(fresh: List[Str], uid: Int, gid: Int) -> Result[List[Str], Error] {
   let turn = fs.lock(p"/run/laputa-drives.lock", mode: 0o600)?
   defer fs.unlock(turn)
   let media = usb_drives.open_media()?
   defer media.close()
   var said = [f"{name} was pulled out before it was ejected." for name in usb_drives.clear_pulled(media)?]
-  let seen = (SEEN.read_text() ?? "").lines()
-  let system = usb_drives.read_system()?
-  let present = [drive for drive in system.drives if drive.port != null and drive.sequence != ""]
-  SEEN.write_atomic([f"{drive.sequence}\n" for drive in present].join(""))
   return said when open_desktop(uid)? == null
-  for drive in present {
-    continue when drive.sequence in seen
+  let system = usb_drives.read_system()?
+  for drive in system.drives {
+    continue unless drive.sequence in fresh
     if let reason = usb_drives.kept_back(system, drive) {
       print f"{drive.name} is kept back: {reason}"
       continue
@@ -53,9 +61,11 @@ proc mount_new(uid: Int, gid: Int) -> Result[List[Str], Error] {
 }
 
 proc main() [fs, net, env, process, error, io] {
-  return unless ENABLED.exists()?
+  # Also without the setting, so that switching it on mounts nothing that is plugged in already.
+  let fresh = note_new()?
+  return unless ENABLED.exists()? and ! fresh.is_empty()
   let account = user.lookup(ACCOUNT)?
-  let said = mount_new(account.uid, account.gid)?
+  let said = mount_fresh(fresh, account.uid, account.gid)?
   return when said.is_empty()
   print said.join("\n")
   notify(account.uid, said.join(" "))

@@ -259,7 +259,13 @@ proc pull(image: Str, kind: Str, partitioned: Bool) {
 # With the setting, a drive is mounted once when it comes, and never against what the user did since.
 proc automount() {
   let setting = p"/etc/laputa/automount"
+  let earlier = plug("vfat")?
   setting.write("")
+  fp"/sys/block/{earlier}/uevent".write("add")
+  time.sleep(3s)
+  guest.expect("automount-from-now-on", mounted_from(earlier)?.is_empty(), "a drive that was there before the setting is not mounted")
+  guest.expect("automount-eject-earlier", drives("eject")?.code == 0, "ejected")
+  unplug(earlier)
   let disk = plug("vfat")?
   let place = f"{MEDIA}/{disk}1"
   notified("automount", f"{disk}1 is mounted at {place}")

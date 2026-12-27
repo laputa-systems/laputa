@@ -437,17 +437,17 @@ doas touch /etc/laputa/automount
 From then on, each USB drive that is plugged in is mounted as `drives mount` would do it, and
 the status bar says where. Removing the file switches it off.
 
-- **Only at an open desktop.** A drive that is there at boot, or comes while the session is
-  locked, waits for `drives mount`.
+- **Only what comes from then on, at an open desktop.** A drive that was plugged in before, that
+  is there at boot, or that comes while the session is locked waits for `drives mount`.
 - **Once for each time it is plugged in.** A drive that you unmounted, or that couldn't be
   mounted, stays as it is. `/var/log/devices/current` has the reason.
 - **Eject before you pull,** as always.
 - **It trusts what is plugged in more:** the kernel then reads the file system of any drive
   without being asked, not only its partition table.
 - **No program waits for drives.** The `devices` service, which gives each new device its
-  group, starts `automount.xsh` after a block device has come. That program looks at every USB
-  drive, mounts those it hasn't seen, and ends. A card put into a reader that was already
-  plugged in may not be noticed.
+  group, starts `automount.xsh` once at its own start and after each block device that comes.
+  That program notes which USB drives are there, mounts those that weren't at its last run,
+  and ends. A card put into a reader that was already plugged in may not be noticed.
 
 #### How it works
 
