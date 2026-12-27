@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 222
+Next: 223
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -336,6 +336,16 @@ and its remaining limits.
 - **Recommendation:** Run the case on the Alpine fixture, as the plain and as the escalated login. If Alpine's `doas` also hides the signal, decide how an escalated script reports it, because its own exit status can be above 128 too.
 - **Acceptance:** A fixture test kills the script over SSH for both logins and gets an abnormal end.
 - **Fix with:** os-boundaries
+- **Effort:** S
+
+### LAP-222 · P2 · Buttons for a file on the browser's own pages end the browser
+
+- **Area:** Workstation · Browser
+- **Where:** `packages/chromium/PKGBUILD.xsh`; `docs/BROWSER.md` "Limits"; laputa-systems/chromium-build
+- **Problem:** `Import bookmarks` and `Export bookmarks` in the bookmark manager, `Load unpacked` on the extensions page and `Select file` for importing passwords end the whole browser with a segmentation fault, and every tab with it. Seen with Chromium 156.0.8078.79 r3 on 2026-12-27. `AllowFileSelectionDialogs` doesn't help there. A web page can't do it: its file field and `showOpenFilePicker`, `showSaveFilePicker` and `showDirectoryPicker` only fail. Probably the browser gets no chooser object where these pages expect one; the code was not read.
+- **Recommendation:** Give chromium-build a chooser that answers every request as cancelled where there is no toolkit. If LAP-221 gets a real one, that repairs this too. Policies would take more away than these buttons: editing bookmarks, extensions under development, saved passwords (not tried).
+- **Acceptance:** The Workstation's session proof presses `Export bookmarks` and the browser stays.
+- **Fix with:** none
 - **Effort:** S
 
 ### LAP-221 · P3 · The browser can't pick a file or a place to save

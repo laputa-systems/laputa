@@ -143,7 +143,7 @@ test test_the_browser_never_asks_for_the_file_chooser_it_lacks [fs, error] { |ct
     let overlay = fp"{test.temp_dir(ctx, name: name)?}/overlay"
     profile.copy_overlay(fp"profiles/{name}", overlay)
     let policy = json.read(fp"{overlay}/etc/chromium/policies/managed/no-file-chooser.json")?.require(Record)?
-    assert policy == {AllowFileSelectionDialogs: false, PromptForDownloadLocation: false}, name
+    assert policy == {AllowFileSelectionDialogs: false, DownloadDirectory: "/home/\${user_name}/Downloads", PromptForDownloadLocation: false}, name
   }
 }
 
