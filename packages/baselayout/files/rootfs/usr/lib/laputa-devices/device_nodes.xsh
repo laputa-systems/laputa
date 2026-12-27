@@ -175,19 +175,24 @@ export proc hear(events: Int) [net, process, error] -> Result[Heard, Error] {
   }
 }
 
-## Handle every queued message, and scan again if one was lost. The kernel reports a full queue once and drops more messages in silence until the queue is empty, so the scan waits for that.
-export proc catch_up(roots: Roots, policy: Policy, events: Int) [fs, net, process, error] {
+## Handle every queued message, and scan again if one was lost. The kernel reports a full queue once and drops more messages in silence until the queue is empty, so the scan waits for that. Return whether a block device may have come.
+export proc catch_up(roots: Roots, policy: Policy, events: Int) [fs, net, process, error] -> Result[Bool, Error] {
   var lost = false
+  var blocks = false
   loop {
     match hear(events)? {
-      Added(at) => { let _ = lost or settle_number(roots, policy, at) }
+      Added(at) => {
+        let _ = lost or settle_number(roots, policy, at)
+        blocks = blocks or at.kind == .Block
+      }
       Lost => lost = true
       Unrelated => ()
       Quiet => {
-        return unless lost
+        return blocks unless lost
         eprint --flush "devices: the kernel dropped device messages; looking at every device again"
         let _ = settle_all(roots, policy)?
         lost = false
+        blocks = true
       }
     }
   }

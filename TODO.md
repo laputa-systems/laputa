@@ -213,8 +213,8 @@ and its remaining limits.
 
 - **Area:** Installer
 - **Where:** `installer-qemu-test.xsh`, `system/qemu.xsh`; reference scenarios in omacom/omarchy-iso `test/integration.d/` (corrupt-image, boot, factory-reset, snapshot, try, slow-medium) and `test/upgrade-test` at 06a3ed48
-- **Problem:** The installer proof checks one successful install and an SSH smoke. Nothing tests a corrupted medium, a second boot, generation upgrade and rollback, or recovery through the rescue guest, so those paths can break unnoticed. Omarchy's ISO tests cover each of them with scenarios Laputa can reuse without its mechanisms (systemd, btrfs, xorriso, OCR).
-- **Recommendation:** On the overlay harness, add five scenarios: a flipped byte in the root image must fail medium verification and leave no valid partition table on the target, because the hash runs beside the write (find the offset from `system/image.xsh`); a target that refuses one sector, through QEMU's `blkdebug`, must stop the install in the root slot, the ESP and state; a second boot reaches ready; activating a new pm generation and rolling back restores the previous receipt; and the rescue guest recovers an unbootable root. Assert on xinit state and serial markers.
+- **Problem:** The installer proof checks one successful install and an SSH smoke. The scenarios below were run by hand on 2026-12-27, with the real `setup-laputa` on emulated machines, and the faults they showed are fixed. No test of this repo repeats them, so those paths can break again unnoticed. Omarchy's ISO tests cover some of them with scenarios Laputa can reuse without its mechanisms (systemd, btrfs, xorriso, OCR).
+- **Recommendation:** Add them to the overlay harness, on the image that `installer-qemu-test` installs. That needs the profile's packages built through Docker, and KVM. (1) A medium with a flipped byte, and one with an unreadable sector through QEMU's `blkdebug`: the install stops and leaves no valid partition table, because the hash runs beside the write. (2) A target that refuses one sector, in the root slot, the ESP and state: the install stops. (3) A target served by `qemu-nbd` that is killed during each phase: the install stops and doesn't hang. (4) A power cut during the image copy: the firmware starts nothing from the disk, `--auto` refuses it and `--auto --erase` installs. (5) Two updates and two rollbacks after an install, with files saved, edited and deleted in between. (6) State with a zeroed superblock, a damaged AGI block or a damaged log: the rescue shell opens, `xfs_repair -L` repairs it and every file is back. Assert on xinit state and serial markers.
 - **Fix with:** none
 - **Effort:** M
 
@@ -308,12 +308,12 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-166 · P3 · The Workstation's clock shows UTC because nothing sets a time zone
+### LAP-166 · P3 · The Workstation's status bar shows UTC whatever the time zone
 
 - **Area:** Workstation · session
-- **Where:** `profiles/qemu-workstation.xsh`; `packages/tzdata`; `installer/`; `launcher/src/bar/status.rs` in laputa-systems/tinyland
-- **Problem:** The image has neither `tzdata` nor `/etc/localtime`, and no setting names a zone. So the status bar shows "UTC" beside the time, and programs in the session take local time for UTC.
-- **Recommendation:** Add `tzdata` to the profile, let the installer ask for a zone and link `/etc/localtime` to it on the state side, and have the bar read that file. Decide what [timers](docs/TIMERS.md) do with it: their schedules are in UTC today.
+- **Where:** `launcher/src/bar/status.rs` in laputa-systems/tinyland
+- **Problem:** The installer links `/etc/localtime` to the zone it is given, and `date` follows it. The status bar still shows the time in UTC.
+- **Recommendation:** Have the bar read `/etc/localtime`, and say "UTC" only where that file is missing.
 - **Fix with:** none
 - **Effort:** S
 
@@ -333,16 +333,6 @@ and its remaining limits.
 - **Problem:** exFAT names are case-insensitive on Linux. In Asterinas `create` and `rename` compare them that way, but `lookup` compares exact bytes. With `FOO` in a directory, `open("foo")` fails with `ENOENT` and `open("foo", O_CREAT)` with `EEXIST`; Linux opens `FOO` both times. Only the Workstation mounts exFAT, for USB drives, and it runs Linux. Found on 2026-12-24 by reading the source; the `EEXIST` was seen in the fork's regression suite.
 - **Recommendation:** Make lookup case-insensitive. The dentry cache is keyed by exact name, so changing only the `lookup` call would give one file two cached names, and removing one would leave the other behind; decide how exFAT names share an entry first. Accept when the regression opens an existing file by another case with and without `O_CREAT`, gets `ENOENT` for both names after an unlink through either, still gets `EEXIST` with `O_EXCL`, and behaves the same on Linux.
 - **Fix with:** reference-parity
-- **Effort:** M
-
-### LAP-180 · P3 · Add opt-in USB automount using existing drive policy
-
-- **Area:** Workstation · Removable storage
-- **Where:** `profiles/qemu-workstation/usr/lib/laputa/usb_drives.xsh`, `drives-root.xsh`, the `devices` service in `packages/baselayout/files/rootfs/usr/lib/laputa-devices/`; `docs/TINYLAND.md#usb-drives`.
-- **Problem:** The existing drives command safely mounts and ejects volumes on request, but does not automatically mount a newly connected supported USB volume.
-- **Recommendation:** Add an explicit opt-in Workstation policy using the existing device event path and drive validation/mount implementation. Prefer a short event-triggered reconciliation over a separate resident mntd. Keep manual mounting as the default; never automatically mount system disks, swap, unsupported or ambiguous devices. Preserve existing mount restrictions, safe eject, identity checks and failure reporting. Reuse the existing privilege boundary and account for boot enumeration, event duplication and removal races.
-- **Acceptance:** In disposable guests, demonstrate opt-in versus default-off behavior, duplicate insertion events, multiple partitions, unsupported volumes, rapid removal, manual eject without immediate remount, and recovery from mount failure. Preserve all existing drive tests and prove no extra always-running daemon is necessary. Physical hardware remains a separate qualification.
-- **Fix with:** none
 - **Effort:** M
 
 ### LAP-181 · P3 · Expose and qualify Wake-on-LAN configuration

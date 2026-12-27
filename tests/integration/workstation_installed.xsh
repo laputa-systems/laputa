@@ -20,6 +20,7 @@ const DISK_BYTES = 51539607552
 const SHELL_READY = "\x1b]133;B"
 const PROMPT = "Password for laputa: "
 const AGAIN = "Again: "
+const ZONE_PROMPT = "[UTC]: "
 const failures = ["Kernel panic", "Attempted to kill init", "err: "]
 
 type Console = {guest: vm.Guest, socket: Path, log: Path, deadline: Int}
@@ -57,6 +58,9 @@ proc install(config: vm.QemuConfig, firmware: qemu.QemuKernelBoot, work: Path, i
   reply(console, "The passwords differ.", 1, null)
   reply(console, PROMPT, 3, PASSWORD)
   reply(console, AGAIN, 2, PASSWORD)
+  reply(console, ZONE_PROMPT, 1, "Mars/Olympus")
+  reply(console, "There is no time zone Mars/Olympus.", 1, null)
+  reply(console, ZONE_PROMPT, 2, "Europe/Berlin")
   reply(console, "Laputa install complete.", 1, null)
   guard PASSWORD not in vm.qemu_log_text(log, guest.qemu_log)? else { fail "the installer showed the password" }
   print "workstation installed: the installer asked until both answers were the same and not empty, and showed neither"

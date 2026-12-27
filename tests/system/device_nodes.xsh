@@ -156,8 +156,16 @@ test test_an_announced_device_is_settled_and_a_gone_one_is_no_failure [fs, net, 
   ])
   let events = device_nodes.open_events()?
   defer unix.close_fd(events)
-  device_nodes.catch_up({...roots, dev: p"/dev"}, a_policy(0o640)?, events)
+  assert device_nodes.catch_up({...roots, dev: p"/dev"}, a_policy(0o640)?, events)?, "a block device has come"
   assert permissions(terminal)? == 0o640
+}
+
+test test_a_new_terminal_is_no_block_device [fs, net, process, error] { |ctx|
+  let roots = some_roots(ctx)?
+  record(ctx, [sent(["ACTION=add", "SUBSYSTEM=tty", "MAJOR=4", "MINOR=1"]), sent(["ACTION=remove", "SUBSYSTEM=block", "MAJOR=8", "MINOR=16"])])
+  let events = device_nodes.open_events()?
+  defer unix.close_fd(events)
+  assert ! device_nodes.catch_up({...roots, dev: p"/dev"}, a_policy(0o640)?, events)?
 }
 
 test test_the_service_is_ready_once_the_devices_are_settled [fs, net, process, error] { |ctx|
@@ -179,7 +187,7 @@ test test_a_lost_message_makes_the_service_look_at_every_device [fs, net, proces
   record(ctx, [{op: "netlink_event", errno: 105}])
   let events = device_nodes.open_events()?
   defer unix.close_fd(events)
-  device_nodes.catch_up({...roots, dev: p"/dev"}, a_policy(0o640)?, events)
+  assert device_nodes.catch_up({...roots, dev: p"/dev"}, a_policy(0o640)?, events)?, "a block device may have come"
   assert permissions(terminal)? == 0o640
 }
 
@@ -190,7 +198,7 @@ test test_a_cut_message_makes_the_service_look_at_every_device [fs, net, process
   record(ctx, [sent(["ACTION=add", f"PADDING={"x".repeat(9000)?}"])])
   let events = device_nodes.open_events()?
   defer unix.close_fd(events)
-  device_nodes.catch_up({...roots, dev: p"/dev"}, a_policy(0o640)?, events)
+  assert device_nodes.catch_up({...roots, dev: p"/dev"}, a_policy(0o640)?, events)?, "a block device may have come"
   assert permissions(terminal)? == 0o640
 }
 
