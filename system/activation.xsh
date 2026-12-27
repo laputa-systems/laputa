@@ -494,7 +494,7 @@ export proc activation_confirm_health(
   })
 }
 
-## Confirm only a fresh guest report that matches the pending receipt and host health policy.
+## Confirm only a fresh guest report that matches the pending receipt and host health policy. As with activation_confirm_health, a damaged image of the generation it replaces is not retained.
 export proc activation_confirm_guest_health(
   state_dir: Path,
   report: GuestHealthReport,
@@ -511,7 +511,7 @@ export proc activation_confirm_guest_health(
   }
   guard ! policy.critical_services.is_empty() else { fail "critical service health policy is empty" }
   let _ = activation_admitted_image(state_dir, record.admission_policy, pending)?
-  let _ = activation_admitted_image(state_dir, record.admission_policy, record.current)?
+  let retained = activation_retained_image(state_dir, record.admission_policy, record.current)?
   for name in policy.critical_services {
     let matches = report.services |> where .name == name |> collect
     guard matches.len() == 1 else { fail f"critical service observation is missing or duplicated: {name}" }
@@ -520,7 +520,7 @@ export proc activation_confirm_guest_health(
   activation_write(state_dir, {
     ...record,
     current: pending,
-    fallback: record.current,
+    fallback: if retained { record.current } else { pending },
     pending: null,
     boot_attempts: 0,
     last_operation: "confirmed",

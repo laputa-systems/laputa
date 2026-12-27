@@ -13,16 +13,6 @@ owns shared substrate changes; peer IDs below identify coordination, not authori
 to modify another checkout. Owning topic documents record qualified behavior
 and its remaining limits.
 
-### LAP-216 · P3 · A VM can't confirm an update when its old image is damaged
-
-- **Area:** Activation · VM images
-- **Where:** `system/activation.xsh` (`activation_confirm_guest_health`)
-- **Problem:** A VM's update is confirmed by its health report, and that check also verifies the stored image of the generation it replaces. When that copy is damaged, the working new generation is never confirmed. Once its boots are used up, the launcher refuses the damaged one too, so nothing starts any more. Installed systems no longer have this: `activation_confirm_health` keeps no fallback in that case.
-- **Recommendation:** Use `activation_retained_image` there too, and have the launcher say that no earlier generation is retained.
-- **Acceptance:** With a damaged image of the replaced generation, a VM that reports itself healthy is confirmed and keeps running, and a rollback says that none is retained.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-94 · P2 · Seed host-tools still installs build-base instead of the owned clang
 
 - **Area:** Build images / OT7
