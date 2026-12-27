@@ -10,6 +10,8 @@ export const payload_efi_stub_path = "esp/stubx64.efi"
 export const payload_efi_kernel_path = "esp/vmlinuz"
 
 const copy_chunk_bytes = 4MiB
+# So little that the kernel never makes a write wait for a disk that is gone. It would wait forever.
+const copy_unsynced_bytes = 32MiB
 
 ## The payload could not be read or copied.
 export error PayloadError = Failed(message: Str)
@@ -64,6 +66,11 @@ export proc payload_copy_image(medium: Path, target: Path, length: Int) [fs, err
       return Err(PayloadError.Failed(f"{target} could not be written: {problem.message}"))
     }
     start += want
+    if start % copy_unsynced_bytes == 0 or start == length {
+      if let Err(problem) = fs.fsync(target) {
+        return Err(PayloadError.Failed(f"{target} could not be written: {problem.message}"))
+      }
+    }
   }
 }
 
