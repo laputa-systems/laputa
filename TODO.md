@@ -137,15 +137,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-97 · P3 · Builds are not tested against directory enumeration order
-
-- **Area:** Package manager
-- **Where:** `pm/catalog.xsh`, `pm/fingerprint.xsh`, `pm/payload_archive.xsh`, `docs/SELF-HOSTING.md`
-- **Problem:** PM sorts in its catalog and fingerprint paths, but nothing shows that package generators, compiler input inventories or archive construction are independent of filesystem readdir order. A hidden order dependency would make artifacts differ between hosts from identical inputs without any check noticing.
-- **Recommendation:** In the existing independent-rebuild qualification, build one small C package and one XSH-generated package twice from identical pinned inputs under disorderfs, once sorted and once reverse-sorted, with separate output stores. First confirm the enumeration actually differs, then require equal artifact identity, payload digest and archive bytes. Include a deliberately order-dependent generator as a negative control that must be detected. disorderfs stays host-side test tooling only.
-- **Fix with:** none
-- **Effort:** M
-
 ### LAP-102 · P3 · Complete libc floating-point qualification
 
 - **Area:** Tests
