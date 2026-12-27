@@ -5,9 +5,10 @@ use system.saved_files
 export const kept_folders = [p"root", p"opt", p"srv", p"mnt", p"usr/local"]
 const taken_name = ".taken"
 const partial_name = ".partial"
+const replaced_name = "kept"
 
-## What has to be copied from the root filesystem of one generation: FILES, which the kept folders do not have, and CLASHES, which they have with other contents. TAKEN is what counts as copied afterwards.
-export type Takeover = {generation: Str, files: List[Path], clashes: List[Path], size: Int, taken: Map[Int], changed: Bool}
+## What has to be copied from the root filesystem of one generation: FILES, which the kept folders do not have, NEWER, which they have in an older version, and CLASHES, whose place is taken by something newer. TAKEN is what counts as copied afterwards.
+export type Takeover = {generation: Str, files: List[Path], newer: List[Path], clashes: List[Path], size: Int, taken: Map[Int], changed: Bool}
 
 proc taken_file(kept: Path, generation: Str) -> Path { fp"{kept}/{taken_name}/{generation}" }
 
@@ -34,6 +35,7 @@ export proc takeover(root: Path, generation: Str, kept: Path, entries: List[save
   let before = taken_from(kept, generation)?
   var taken: Map[Int] = {}
   var files: List[Path] = []
+  var newer: List[Path] = []
   var clashes: List[Path] = []
   var size = 0
   var changed = false
@@ -52,10 +54,17 @@ export proc takeover(root: Path, generation: Str, kept: Path, entries: List[save
     let there = ! apart and target.exists(follow_symlinks: false)?
     continue when there and (entry.kind == "dir" or saved_files.same_file(source, target)?)
     size += fs.stat(source)?.blocks_512 * 512
-    if there or apart { clashes += [entry.path] } else { files += [entry.path] }
+    if ! there and ! apart {
+      files += [entry.path]
+    } else if there and fs.stat(target)?.kind != "dir" and fs.stat(target)?.ctime_ns < entry.changed_ns {
+      size += fs.stat(target)?.blocks_512 * 512
+      newer += [entry.path]
+    } else {
+      clashes += [entry.path]
+    }
   }
 
-  Takeover(generation:, files:, clashes:, size:, taken:, changed:)
+  Takeover(generation:, files:, newer:, clashes:, size:, taken:, changed:)
 }
 
 ## Create the kept folders that KEPT does not have yet. Only root can open root's own. /usr/local/bin is one that every image brings, and a copy to a missing folder would become a file.
@@ -82,20 +91,27 @@ proc move_into(source: Path, target: Path) {
   }
 }
 
+# Copy NAMES, paths below ROOT, to STORE unless it has them.
+proc put_aside(root: Path, names: List[Path], store: Path, origin: Str) {
+  let missing = saved_files.without_copy(root, names, store, origin)?
+  if ! missing.is_empty() { let _ = saved_files.copy_saved(root, missing, store, origin)? }
+}
+
 proc copy_over(root: Path, plan: Takeover, kept: Path, store: Path, partial: Path) {
   partial.mkdir()
-  saved_files.copy_into(root, plan.files, partial)
-  let clashes = saved_files.without_copy(root, plan.clashes, store, plan.generation)?
-  if ! clashes.is_empty() { let _ = saved_files.copy_saved(root, clashes, store, plan.generation)? }
+  saved_files.copy_into(root, [@plan.files, @plan.newer], partial)
+  put_aside(root, plan.clashes, store, plan.generation)
+  put_aside(kept, plan.newer, store, replaced_name)
   create_kept_folders(kept)
   move_into(partial, kept)
+  for name in plan.newer { (partial / name).rename(to: kept / name, overwrite: true) }
   let record = taken_file(kept, plan.generation)
   record.parent().mkdir()
   record.write_atomic(json.encode(plan.taken)? + "\n")
   fs.sync_path(kept, mode: "filesystem")
 }
 
-## Copy what PLAN names from the root filesystem mounted at ROOT to KEPT, with owners, modes and times, and its clashes to STORE. The files get their places once all are on disk, and only then count as copied. A failure leaves out all of them, and the next boot starts again.
+## Copy what PLAN names from the root filesystem mounted at ROOT to KEPT, with owners, modes and times. Of two versions the one that changed last gets the place, and the other goes to STORE. The files get their places once all are on disk, and only then count as copied. A failure leaves out all of them, and the next boot starts again.
 export proc take_over(root: Path, plan: Takeover, kept: Path, store: Path) [fs, process, error] -> Result[Unit, Error] {
   return Ok() unless plan.changed
   kept.mkdir()

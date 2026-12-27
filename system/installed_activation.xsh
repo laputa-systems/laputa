@@ -603,8 +603,9 @@ proc take_from(system: InstalledSystem, root: Path, generation: Str, console: Pa
   }
 
   kept_files.take_over(root, plan, kept, state / saved_files_path)
-  if plan.clashes.is_empty() { return Ok([]) }
-  Ok([f"/{kept_path} has other files with these names, so those of generation {generation} are in /{saved_files_path}:{file_list(plan.clashes)}"])
+  let aside = [@plan.newer, @plan.clashes]
+  if aside.is_empty() { return Ok([]) }
+  Ok([f"these files were changed in two systems; the last change is in place and the other is in /{saved_files_path}:{file_list(aside)}"])
 }
 
 ## Fill the folders that updates keep with what people saved in either root slot, before early boot binds them. Returns what was not copied and why. It stays where it is, and the next boot tries again.

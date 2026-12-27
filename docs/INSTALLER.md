@@ -148,8 +148,9 @@ owners, modes, links, times and extended attributes. It changes nothing in the s
 - **Each file is copied once.** `/var/laputa-kept/.taken/GENERATION` lists what was copied from
   a slot and when each file last changed. A file that you then delete or edit stays that way.
   Only what changes later in the slot is looked at again.
-- **Nothing is replaced.** When a kept folder already has a different file of that name, the
-  slot's goes to `/var/laputa-saved/GENERATION`, and the console names it.
+- **The last change wins and nothing is lost.** When a file was changed in two systems, the one
+  that changed last gets the place. The other goes to `/var/laputa-saved`, below the name of its
+  generation or below `kept`, and the console names it.
 - **A cut copy starts again.** The files get their places only when all of them are on disk.
 - **A long copy is announced** on the console. The watchdog is kept alive meanwhile. The boot
   of a new generation is counted before it, so a power cut during the copy starts the old

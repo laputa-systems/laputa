@@ -73,15 +73,28 @@ test test_only_what_is_new_in_a_slot_is_copied_later [fs, process, error] { |ctx
   assert kept_text(slot, "root/.ssh/key")? == null
 }
 
-test test_other_contents_of_the_same_name_are_put_aside_once [fs, process, error] { |ctx|
+test test_the_last_change_of_a_file_gets_its_place_and_the_other_is_put_aside [fs, process, time, error] { |ctx|
   let slot = machine(ctx, "clash")?
   let _ = take(slot, "a")?
-  (slot.kept / "root/notes").write("my edit\n")
-  (slot.root / "root/notes").write("the slot's edit\n")
-  assert take(slot, "a")?.clashes == [p"root/notes"]
-  assert kept_text(slot, "root/notes")? == "my edit\n"
-  assert (slot.store / "a/root/notes").read_text()? == "the slot's edit\n"
+  (slot.kept / "root/notes").write("edited in b\n")
+  (slot.root / "opt/tool/link").remove()
+  (slot.root / "opt/tool/link").symlink(to: p"/usr/bin/newer")
+  (slot.root / "root/notes").write("then edited in a\n")
+  let first = take(slot, "a")?
+  assert first.newer == [p"root/notes", p"opt/tool/link"] and first.clashes == []
+  assert kept_text(slot, "root/notes")? == "then edited in a\n"
+  assert (slot.kept / "opt/tool/link").readlink()? == p"/usr/bin/newer"
+  assert (slot.store / "kept/root/notes").read_text()? == "edited in b\n"
+
+  (slot.root / "root/notes").write("edited in a again\n")
+  time.sleep(20ms)
+  (slot.kept / "root/notes").write("and last in b\n")
+  let second = take(slot, "a")?
+  assert second.newer == [] and second.clashes == [p"root/notes"]
+  assert kept_text(slot, "root/notes")? == "and last in b\n"
+  assert (slot.store / "a/root/notes").read_text()? == "edited in a again\n"
   assert ! take(slot, "a")?.changed
+  assert ! (slot.kept / ".partial").exists()?
 }
 
 test test_a_folder_that_became_a_file_does_not_stop_the_rest [fs, process, error] { |ctx|
