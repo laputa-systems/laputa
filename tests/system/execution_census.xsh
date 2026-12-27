@@ -95,6 +95,7 @@ test census_rejects_a_wrong_owner_and_a_row_without_a_purpose [error] {
 }
 
 test census_fails_on_a_record_it_cannot_trust [error] {
+  assert census.report_of(observed(TRACE.replace("filename=/init pid=1", with: "filename=/init pid=2")), "g1", []) is Err(_)
   assert census.report_of(observed(TRACE, lost: 3), "g1", []) is Err(_)
   assert census.report_of(observed(TRACE.replace("census-scenario end", with: "")), "g1", []) is Err(_)
   let nameless = TRACE.replace("arg1=\"/usr/lib/laputa/service.xsh\" arg2=(fault) arg3=(fault)", with: "").replace(": xsh: (0x7f0000001000) \n", with: ": sched_process_exit: pid=999\n")

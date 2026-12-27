@@ -1,0 +1,109 @@
+##! Plays the desktop's mix, which is 48 kHz stereo in 32-bit samples, on one sound card.
+use route
+use sound
+
+## The rate of the mix in hertz.
+export const RATE = 48000
+## The format of the mix.
+export const FORMAT = "S32_LE"
+## How many channels the mix has.
+export const CHANNELS = 2
+## How many bytes one frame of the mix has.
+export const FRAME_BYTES = 8
+## How often the mix is moved on, in frames: every 10 ms.
+export const PERIOD = 480
+
+# How much sound lies between the mix and the card. Less left gaps in a virtual machine.
+const LATENCY = 2880
+
+# The first that a card has is taken. It needs no work for the first two, and little for the others.
+const PREFERRED = ["S32_LE", "S24_LE", "S16_LE", "S24_3LE"]
+
+const EAGAIN = 11
+const EPIPE = 32
+
+## A card that plays the mix.
+export type Speaker = {fd: Int, device: route.SoundDevice, setup: sound.Setup, latency: Int}
+
+pure width(format: Str) -> Int {
+  if format == "S16_LE" { 2 } else if format == "S24_3LE" { 3 } else { 4 }
+}
+
+pure mono(mix: Bytes, format: Str) -> Result[Bytes, Error] {
+  let below = bytes.zero(width(format) - 2)?
+  let parts = collect {
+    for frame in range(mix.len() / FRAME_BYTES) {
+      let left = bytes.unpack_signed(mix, frame * FRAME_BYTES + 2, 2, "little")?
+      let right = bytes.unpack_signed(mix, frame * FRAME_BYTES + 6, 2, "little")?
+      yield bytes.concat([below, bytes.pack_signed((left + right) / 2, 2, "little")?])
+    }
+  }
+  Ok(bytes.concat(parts))
+}
+
+## The frames of the MIX in the format and channels of a card. The first two channels play it, and one channel plays both.
+export pure converted(mix: Bytes, format: Str, channels: Int) -> Result[Bytes, Error] {
+  return mono(mix, format) when channels == 1
+  # The hardware ignores the highest byte of S24_LE, so moving everything by one byte is enough.
+  let samples = if format == "S24_LE" { bytes.concat([mix[1..], bytes.zero(1)?]) } else { mix }
+  return Ok(samples) when channels == CHANNELS and width(format) == 4
+  let skipped = 4 - width(format)
+  if channels == CHANNELS { return Ok(bytes.concat([samples[index * 4 + skipped..index * 4 + 4] for index in range(samples.len() / 4)])) }
+  let rest = bytes.zero((channels - CHANNELS) * width(format))?
+  let parts = collect {
+    for frame in range(samples.len() / FRAME_BYTES) {
+      let at = frame * FRAME_BYTES
+      yield @[samples[at + skipped..at + 4], samples[at + 4 + skipped..at + 8], rest]
+    }
+  }
+  Ok(bytes.concat(parts))
+}
+
+proc silence(speaker: Speaker, frames: Int) -> Result[Unit, Error] {
+  let count = if frames < speaker.setup.period { speaker.setup.period } else { frames }
+  let _ = unix.write_fd(speaker.fd, bytes.zero(count * speaker.setup.channels * width(speaker.setup.format))?)?
+  Ok()
+}
+
+## Open the card to play. It is silent until it is primed.
+export proc open(device: route.SoundDevice) -> Result[Speaker, Error] {
+  let fd = sound.open_stream(device.card, device.device, playback: true)?
+  match sound.set_up(fd, PREFERRED, CHANNELS, RATE, PERIOD, PERIOD * 16) {
+    Ok(setup) => {
+      let least = setup.period * 3
+      let wanted = if least > LATENCY { least } else { LATENCY }
+      Ok(Speaker(fd:, device:, setup:, latency: if wanted > setup.buffer { setup.buffer } else { wanted }))
+    }
+    Err(problem) => {
+      unix.close_fd(fd)
+      Err(problem)
+    }
+  }
+}
+
+## Start the card with silence, less WAITING frames of the mix that are already there.
+export proc prime(speaker: Speaker, waiting: Int) {
+  silence(speaker, speaker.latency - waiting)
+}
+
+## Give the card frames of the mix. What does not fit is lost. Returns whether the card had run out of sound, and was started again.
+export proc play(speaker: Speaker, mix: Bytes) -> Result[Bool, Error] {
+  let data = converted(mix, speaker.setup.format, speaker.setup.channels)?
+  match unix.write_fd(speaker.fd, data) {
+    Ok(_) => Ok(false)
+    Err(problem) => {
+      return Ok(false) when problem.errno == EAGAIN
+      return Err(problem) when problem.errno != EPIPE
+      sound.prepare(speaker.fd)
+      silence(speaker, speaker.latency)
+      let _ = unix.write_fd(speaker.fd, data)?
+      Ok(true)
+    }
+  }
+}
+
+## How fast the mix's clock must run, in hundred thousandths of its speed, so that the DELAY of a card stays at its latency. More is slower.
+export pure rate_shift(delay: Int, latency: Int) -> Int {
+  let shift = (delay - latency) / 2
+  100000 + (if shift > 500 { 500 } else if shift < -500 { -500 } else { shift })
+}

@@ -25,26 +25,12 @@ test test_rust_distribution_sources_keep_the_loaded_records_and_target_urls [fs,
   let root = path.absolute(p".")?
   let cargo_aarch64 = recipe.load_package_for_target(fp"{root}/packages/cargo", types.Aarch64LinuxMusl)?
   let cargo_x86_64 = recipe.load_package_for_target(fp"{root}/packages/cargo", types.X86_64LinuxMusl)?
-  let doas_aarch64 = recipe.load_package_for_target(fp"{root}/packages/doas-rs", types.Aarch64LinuxMusl)?
-  let doas_x86_64 = recipe.load_package_for_target(fp"{root}/packages/doas-rs", types.X86_64LinuxMusl)?
 
   assert cargo_aarch64.ver == "1.99.0"
   assert cargo_x86_64.ver == "1.99.0"
-  assert doas_aarch64.ver == "0.1.0"
-  assert doas_x86_64.ver == "0.1.0"
   assert serialized_sources(cargo_aarch64)? == serialized_sources(cargo_x86_64)?
-  assert serialized_sources(doas_aarch64)? == serialized_sources(doas_x86_64)?
   let expected_cargo_rust_std = {
     source: "https://static.rust-lang.org/dist/2026-10-01/rust-std-VERSION-ARCH-unknown-linux-musl.tar.xz => rust-std",
-    kind: "auto",
-    architectures: ["all"],
-    checksums: [
-      {arch: "aarch64", sha256: "ea8fd309578a09c9e12401621a470e6d6b1047f25933207fb8a39d66647d4561"},
-      {arch: "x86_64", sha256: "b106b0aa4565cc3525fd3161c69203a9e39044e6e6b4d618f261c3eeda14ad50"},
-    ],
-  }
-  let expected_doas_rust_std = {
-    source: "https://static.rust-lang.org/dist/2026-10-01/rust-std-1.99.0-ARCH-unknown-linux-musl.tar.xz => rust-std",
     kind: "auto",
     architectures: ["all"],
     checksums: [
@@ -75,7 +61,6 @@ test test_rust_distribution_sources_keep_the_loaded_records_and_target_urls [fs,
   ]
 
   assert serialized_sources(cargo_aarch64)? == json.encode(expected_cargo_sources)?
-  assert json.encode(serialized_source(doas_aarch64.upstream_sources[2]))? == json.encode(expected_doas_rust_std)?
   assert expanded_sources(cargo_aarch64, "aarch64") == [
     "https://static.rust-lang.org/dist/2026-10-01/cargo-1.99.0-aarch64-unknown-linux-musl.tar.xz => cargo",
     "https://static.rust-lang.org/dist/2026-10-01/rustc-1.99.0-aarch64-unknown-linux-musl.tar.xz => rustc",
@@ -86,10 +71,6 @@ test test_rust_distribution_sources_keep_the_loaded_records_and_target_urls [fs,
     "https://static.rust-lang.org/dist/2026-10-01/rustc-1.99.0-x86_64-unknown-linux-musl.tar.xz => rustc",
     "https://static.rust-lang.org/dist/2026-10-01/rust-std-1.99.0-x86_64-unknown-linux-musl.tar.xz => rust-std",
   ]
-  assert util.expand_source(doas_aarch64.upstream_sources[2].source.display(), doas_aarch64, "aarch64", "aarch64") ==
-    "https://static.rust-lang.org/dist/2026-10-01/rust-std-1.99.0-aarch64-unknown-linux-musl.tar.xz => rust-std"
-  assert util.expand_source(doas_x86_64.upstream_sources[2].source.display(), doas_x86_64, "x86_64", "x86_64") ==
-    "https://static.rust-lang.org/dist/2026-10-01/rust-std-1.99.0-x86_64-unknown-linux-musl.tar.xz => rust-std"
 
   let rust_std = cargo_aarch64.upstream_sources[2]
   let changed_rust_std = {

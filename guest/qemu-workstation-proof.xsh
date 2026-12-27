@@ -351,15 +351,13 @@ proc prove_desktop(current: Session) {
 
 proc shared_volume() -> Result[Str, Error] {
   wait_file(p"/run/laputa-audio/ready", "the sound routing did not start", 60)
-  let found = [line.trim() for line in (run.text /usr/bin/amixer "sget" "Master").lines() if line.trim().starts_with("Front Left:")]
-  guard found.len() == 1 else { fail "the shared volume has no left channel" }
-  found[0]
+  Ok((run.text /usr/bin/volume).trim())
 }
 
 # Changes the volume just before the guest stops, so that the sound service's last save must keep it.
 proc change_volume(record: Path) {
   let before = shared_volume()?
-  run /usr/bin/amixer "-q" "sset" "Master" "35%"
+  run /usr/bin/volume "35%"
   let after = shared_volume()?
   guard after != before else { fail f"the shared volume was already {before}" }
   record.write(after)

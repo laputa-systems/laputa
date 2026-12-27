@@ -1,4 +1,4 @@
-##! Opt-in Laputa kiosk profile: unprivileged tinyland through seatd-mediated devices, Ghostty on virgl,
+##! Opt-in Laputa kiosk profile: unprivileged tinyland through brokered devices, Ghostty on virgl,
 ##! and Play on lavapipe Vulkan.
 use system.types
 
@@ -14,8 +14,8 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "xsh",
     "laputa-pm",
     "xinit",
-    "seatd-rs",
-    "doas-rs",
+    "laputa-seat",
+    "laputa-doas",
     "tinyland",
     "ghostty-custom",
     "play",

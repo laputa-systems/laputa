@@ -67,23 +67,23 @@ proc entry_offset(program: Path) -> Result[Int, Error] {
   fail f"{program} has no segment that holds its entry point"
 }
 
-# The kernel command line already traces execs, forks and exits. An exec names only the interpreter, so a probe at XSH's first instruction adds the script.
 proc arm() {
   linux.mount(b"tracefs", TRACE_MOUNT, fstype: "tracefs")
   let words = [f"arg{index}=+0(+{8 + index * 8}(%sp)):string" for index in [1, 2, 3]].join(" ")
   fp"{TRACE_MOUNT}/uprobe_events".write(f"p:census/xsh {XSH}:{entry_offset(XSH)?} {words}\n")
   fp"{TRACE_MOUNT}/events/census/xsh/enable".write("1")
-  # What put the agent here is not part of the system.
-  fp"{TRACE_MOUNT}/trace".write("")
+  for event in ["sched_process_fork", "sched_process_exit", "sched_process_exec"] {
+    fp"{TRACE_MOUNT}/events/sched/{event}/enable".write("1")
+  }
   linux.umount(TRACE_MOUNT)
 }
 
 proc start_system() {
   arm()
   if env.get_or(FLAG_PROBE, "")? == "1" {
-    p"/usr/bin/doas".copy(to: PROBE)
+    p"/usr/bin/xsh".copy(to: PROBE)
     PROBE.chmod(0o755)
-    let _ = process.run(process.command_argv(PROBE, [PROBE.name]))?
+    let _ = process.run(process.command_argv(PROBE, [PROBE.name, "--version"]))?
   }
   unix.exec(process.command_argv(p"/init", ["/init"]))
 }
@@ -179,6 +179,8 @@ proc scenarios() -> Result[List[Snapshot], Error] {
   mark("idle")
   time.sleep(WATCH)
   let idle = snapshot("idle")?
+  let lease = json.get(json.read(p"/run/dhcpc/eth0.status")?, ["state"], "").require(Str)?
+  guard lease == "bound" else { fail f"idle wired DHCP lease is {lease}" }
 
   mark("lock")
   set_password("laputa")

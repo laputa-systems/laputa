@@ -359,6 +359,38 @@ proc kept_folders() {
   assert installed_activation.activate_bundle(second, p"bundle-c")? == receipt("c")?.id, "copied files still stop an update"
 }
 
+proc kept_conflict() {
+  confirm_b()
+  save_files("a")
+  save_files("b")
+  let second = running(receipt("b")?.id, "b")?
+  let notices = installed_activation.fill_kept_folders(second, p"console")?
+  let kept = p"state/var/laputa-kept/root/notes"
+  let saved = fp"state/var/laputa-saved/{receipt("a")?.id.byte_slice(0, 12)}/root/notes"
+  assert kept.read_text()? == "changed in b\n"
+  assert saved.read_text()? == "changed in a\n"
+  assert notices.len() == 1 and "/root/notes" in notices[0] and "slot copies" in notices[0], notices.join("; ")
+  kept.remove()
+  assert installed_activation.fill_kept_folders(second, p"console")? == []
+  assert ! kept.exists()?
+  assert saved.read_text()? == "changed in a\n"
+}
+
+proc kept_running_without_room() {
+  confirm_b()
+  save_files("a")
+  save_files("b")
+  let second = running(receipt("b")?.id, "b")?
+  p"free".write(f"{64MiB}")
+  let notices = installed_activation.fill_kept_folders(second, p"console")?
+  assert notices.len() == 2 and "running system must be copied first" in notices[1], notices.join("; ")
+  assert ! p"state/var/laputa-kept/root/notes".exists()?
+  p"free".remove()
+  let resumed = installed_activation.fill_kept_folders(second, p"console")?
+  assert resumed.len() == 1 and "slot copies" in resumed[0], resumed.join("; ")
+  assert p"state/var/laputa-kept/root/notes".read_text()? == "changed in b\n"
+}
+
 # Not knowing what the other slot holds is no reason to forget what was copied from it, because deleted files would come back.
 proc kept_folders_with_an_unreadable_record() {
   confirm_b()
@@ -636,6 +668,8 @@ proc main(...argv: List[Str]) [fs, process, time, error] {
     "no-room-for-copies" => copies_without_room()
     "runs-out-of-room" => update_running_out_of_room()
     "kept-folders" => kept_folders()
+    "kept-conflict" => kept_conflict()
+    "kept-running-no-room" => kept_running_without_room()
     "kept-folders-unreadable-record" => kept_folders_with_an_unreadable_record()
     "kept-folders-no-room" => kept_folders_without_room()
     "private-lock" => private_lock()

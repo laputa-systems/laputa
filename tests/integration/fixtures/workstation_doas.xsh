@@ -2,17 +2,17 @@
 ##! Everything a wrong turn could run or load is a trap here: a program records the user who ran it, and a module stops whoever loads it.
 const DOAS = p"/usr/bin/doas"
 const CHECK = "/usr/lib/laputa/check-password.xsh"
+const UNLOCK = "/usr/lib/laputa-doas/unlock.xsh"
 const DRIVES = "/usr/lib/laputa/drives-root.xsh"
 const WIFI = "/usr/lib/laputa/wifi-root.xsh"
 const POLICY = p"/etc/doas.conf"
 const LOCK_RULE = p"/etc/doas.d/zz-laputa-lock.conf"
 # What doas itself says of a command it does not start.
-const DENIED = "doas: denied at auth"
+const DENIED = "doas: a password is needed"
 # What the installer was told, a password that belongs to a planted hash, and the one set at the end.
 const PASSWORD = "aB3"
 const PLANTED = "planted"
 const CHANGED = "aB3-changed"
-const SERVER = "doas"
 
 type Asked = {code: Int, said: Str}
 
@@ -262,14 +262,14 @@ proc prove_files() {
   report("FILES", "the check, the drives and Wi-Fi steps, their interpreter, doas and the policy belong to root")
 }
 
-proc shown() -> Result[Str, Error] {
-  run.text tmux "-L" $SERVER capture-pane "-p"
+proc shown(server: Str) -> Result[Str, Error] {
+  run.text tmux "-L" $server capture-pane "-p"
 }
 
-proc wait_for(text: Str) {
+proc wait_for(server: Str, text: Str) {
   var screen = ""
   for _ in range(100) {
-    screen = shown()?
+    screen = shown(server)?
     return when text in screen
     time.sleep(100ms)
   }
@@ -278,20 +278,21 @@ proc wait_for(text: Str) {
 
 # Run COMMAND in a terminal, type each of ANSWERS at its prompt, and return what the terminal shows once the command has ended.
 proc converse(command: Str, answers: List[Reply]) -> Result[Str, Error] {
-  run tmux "-L" $SERVER "-f" /dev/null new-session "-d" "-x" 160 "-y" 40 /usr/bin/sh "-c" f"{command}; echo ended-$?; exec sleep 60"
-  defer { let _ = run.status tmux "-L" $SERVER kill-server }
+  let server = f"doas-{time.monotonic()?}"
+  run tmux "-L" $server "-f" /dev/null new-session "-d" "-x" 160 "-y" 40 /usr/bin/sh "-c" f"{command}; echo ended-$?; exec sleep 60"
+  defer { let _ = run.status tmux "-L" $server kill-server }
   for reply in answers {
-    wait_for(reply.prompt)
+    wait_for(server, reply.prompt)
     time.sleep(300ms)
-    run tmux "-L" $SERVER send-keys "-l" $reply.answer
-    run tmux "-L" $SERVER send-keys Enter
+    run tmux "-L" $server send-keys "-l" $reply.answer
+    run tmux "-L" $server send-keys Enter
   }
   for _ in range(100) {
-    let ended = [line for line in shown()?.lines() if line.starts_with("ended-")]
+    let ended = [line for line in shown(server)?.lines() if line.starts_with("ended-")]
     break when ! ended.is_empty()
     time.sleep(100ms)
   }
-  shown()
+  shown(server)
 }
 
 proc prove_terminal(trap: Trap) {
@@ -325,24 +326,45 @@ policy.write(f"{policy.read_text()?}permit :wheel\n")
   guard "ended-0" in changed and POLICY.read_text()?.ends_with("\npermit :wheel\n") else { fail f"the policy was not changed: {changed}" }
   let asked = ask(trap, [DOAS.display(), "-n", WIFI], "")?
   guard DENIED in asked.said else { fail f"the added line changed nothing: {asked.said}" }
-  let genuine = [DOAS.display(), "-n", CHECK]
-  guard ask(trap, genuine, PASSWORD)?.code == 0 else { fail "the lock refuses the password after the change" }
-  for argv in [genuine, [@genuine, "x"]] {
-    guard ask(trap, argv, "x")?.code != 0 else { fail f"{argv.join(" ")} took a wrong password after the change" }
+  guard ask(trap, [UNLOCK], PASSWORD)?.code == 0 else { fail "the lock refuses the password after the change" }
+  for wrong in ["", "x", PLANTED] {
+    guard ask(trap, [UNLOCK], wrong)?.code != 0 else { fail "the lock took a wrong password after the change" }
   }
-  guard ask(trap, [@genuine, "x"], PASSWORD)?.code != 0 else { fail "the free rule takes an argument" }
+  guard ask(trap, [DOAS.display(), "-n", CHECK], PASSWORD)?.code != 0 else { fail "the lock bypassed administrative policy" }
+  guard ask(trap, [DOAS.display(), "-n", CHECK, "x"], PASSWORD)?.code != 0 else { fail "the free rule takes an argument" }
   report("LOCK_RULE", "a policy without its free rules still opens the lock, for the password alone")
 }
 
 proc prove_passwd(trap: Trap) {
   let said = converse("doas passwd laputa", [{prompt: ") password:", answer: PASSWORD}, {prompt: "New password:", answer: CHANGED}, {prompt: "Retype password:", answer: CHANGED}])?
   guard "ended-0" in said else { fail f"doas passwd laputa failed: {said}" }
-  guard ask(trap, [DOAS.display(), "-n", CHECK], CHANGED)?.code == 0 else { fail "the lock refuses the changed password" }
-  guard ask(trap, [DOAS.display(), "-n", CHECK], PASSWORD)?.code != 0 else { fail "the lock still takes the old password" }
+  guard ask(trap, [UNLOCK], CHANGED)?.code == 0 else { fail "the lock refuses the changed password" }
+  guard ask(trap, [UNLOCK], PASSWORD)?.code != 0 else { fail "the lock still takes the old password" }
   report("PASSWD", "doas passwd laputa asks for the password, then changes it for the lock")
 }
 
-proc main() {
+proc prove_invalid_policy() {
+  guard unix.id()?.euid == 0 and env.get("DOAS_USER")? == "laputa" else { fail "expected the installed drill's administrator" }
+  let account = user.lookup("laputa")?
+  let groups = user.groups(account.name)?
+  let original = POLICY.read_text()?
+  defer POLICY.write(original)
+  POLICY.write("invalid rule\n")
+  for password in [PASSWORD, PLANTED] {
+    let command = process.command_argv(Path(UNLOCK), [UNLOCK], stdin: bytes.from_text(password))
+    let result = process.run(process.with_credentials(command, uid: account.uid, gid: account.gid, groups:)?)?
+    assert result.ok == (password == PASSWORD)
+  }
+  let admin = process.command_argv(DOAS, ["doas", "-n", CHECK], stdin: bytes.from_text(PASSWORD))
+  assert ! process.run(process.with_credentials(admin, uid: account.uid, gid: account.gid, groups:)?)?.ok
+}
+
+proc main(...argv: List[Str]) {
+  if argv == ["invalid-policy"] {
+    prove_invalid_policy()
+    return
+  }
+  assert argv.is_empty()
   let account = user.lookup("laputa")?
   let wheel = group.lookup("wheel")?
   let identity = unix.id()?
@@ -350,11 +372,14 @@ proc main() {
   let trap = set_trap(env.path("HOME")?)?
   prove_trap(trap)
   prove_files()
+  wait until p"/run/doas.sock".exists() within 30s every 50ms
   prove_check(trap)
   prove_drives(trap)
   prove_wifi(trap)
   prove_refusals(trap)
   prove_terminal(trap)
+  let checked = converse(f"doas xsh {process.script_path()?} -- invalid-policy", [{prompt: ") password:", answer: PASSWORD}])?
+  guard "ended-0" in checked else { fail f"the lock depended on invalid policy: {checked}" }
   prove_lock_rule(trap)
   prove_passwd(trap)
 }
