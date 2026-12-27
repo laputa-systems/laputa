@@ -278,7 +278,10 @@ The concrete gap list, with the follow-up in [TODO.md](../TODO.md):
 - **usr's launcher**: `tools/sync/run-xsh.sh` runs `CDPATH='' cd -- "$(dirname -- "$0")"`, which the earlier pinned epsh rejected (`cd: --: No such file or directory`). [ish#112](https://github.com/joshuarli/ish/pull/112) fixed the `cd` builtin and [ish#113](https://github.com/joshuarli/ish/pull/113) further POSIX differences that the suites found; the `epsh` pin contains both, so the stage runs the three usr modules through `sh tools/sync/run-xsh.sh MODULE` (with `SYNC_LINKS_XSH` and `SYNC_LINKS_XSH_BUILDLIB` naming the guest's `xsh` and Buildlib's modules) with the same results as running them directly.
 - **Full-suite oracles** (`perl`, `dnsmasq`, `tcpdump`): the test-only oracle disk above supplies them without changing the profile. The measured groups are recorded in the oracle disk section; the remaining util-linux skips are caused by XSH's absolute reference paths and private-namespace marker, and the remaining failures by the TLS handshake issue, `/bin/bash` and `/usr/bin/python3`.
 
-LAP-145 records the DHCP lease that sometimes never binds on a back-to-back boot; the proof prints the client's status file before it fails.
+About one in ten back-to-back boots once ended without a DHCP lease (LAP-145): the client missed a
+carrier that came up before it listened for link events. The pinned XSH looks at the link once more
+after it starts to listen. If it happens again, the proof prints the client's status file before it
+fails.
 
 ## Check the closed cohort
 
