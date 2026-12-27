@@ -18,9 +18,11 @@ export proc open_esp(esp: Path, options: List[Str]) [fs, process, error] -> Resu
 }
 
 ## Unmount ESP and write out what its device holds.
-export proc close_esp(esp: Path) [process, error] -> Result[Unit, Error] {
+export proc close_esp(esp: Path) [fs, process, error] -> Result[Unit, Error] {
+  let written = write_out(esp_mount)
   linux.umount(esp_mount)
-  linux.blockdev_flush(esp)
+  written?
+  flush_device(esp)
 }
 
 ## Mount the firmware's variables and return where. The caller closes them with `close_variables`.
@@ -85,8 +87,18 @@ export proc free_bytes(directory: Path) [fs, error] -> Result[Int, Error] {
   Ok(space.blocks_available * space.fragment_size)
 }
 
-## Write DEVICE out and drop what the kernel caches of it, so the next read comes from the device.
-export proc flush_device(device: Path) [process, error] -> Result[Unit, Error] {
+## Write out what the filesystem mounted at MOUNT still holds. Nothing after its unmount says that the device refused a file, so call it before.
+export proc write_out(mount: Path) [fs, error] -> Result[Unit, Error] {
+  if let Err(problem) = fs.sync_path(mount, mode: "filesystem") {
+    return Err(InstalledDiskError.Failed(f"the device of {mount} did not take everything that was written to it: {problem.message}"))
+  }
+}
+
+## Write DEVICE out and drop what the kernel caches of it, so the next read comes from the device. The ioctl that drops the cache also writes it out, but doesn't say when the device refuses a write. The sync does, once, so it comes first.
+export proc flush_device(device: Path) [fs, process, error] -> Result[Unit, Error] {
+  if let Err(problem) = fs.fsync(device) {
+    return Err(InstalledDiskError.Failed(f"{device} did not take everything that was written to it: {problem.message}"))
+  }
   linux.blockdev_flush(device)
 }
 
