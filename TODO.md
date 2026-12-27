@@ -19,12 +19,12 @@ and its remaining limits.
   is available independently of the seed. Run `xsht test tests/pm/pm_sdk.xsh` with
   the host tools from `make host-xsh`. Keep the current seed and locks while qualifying
   the exporter against independently bootstrapped packages.
-  The x86_64 mirror's musl 1.2.6-16 and linux-headers 7.2.9-1 supported a static
-  non-PIE C link and run. Static PIE remains blocked. With the recipe Clang and
-  LLD, `rcrt1.o` and `-static -pie -z now -z relro`, Stuff's
-  `docker/musl/musl/test-static-pie-relro.c` failed at constructor entry despite
-  PT_GNU_RELRO. Check the current musl package against that probe before adoption.
-  For both Linux x86_64 and aarch64, rebuild from pinned sources, compare two
+  The [constructor check](tests/musl/README.md#static-pie-startup) failed on
+  x86_64 with musl 1.2.6-16 and -20 despite PT_GNU_RELRO. With -21 and
+  linux-headers 7.2.15-1, two exports matched and produced identical static
+  PIEs in Alpine and Debian containers on one x86_64 host. The protected and
+  unprotected probes passed. Repeat on native aarch64 before any cutover.
+  For each release target, rebuild from pinned sources, compare two
   exports, pin the target and archive digest, and compile, link and run the
   consumer with only the selected SDK and owned tools. Require CRT, UAPI and
   compiler-rt coverage, working RELRO, no host header or library fallback and

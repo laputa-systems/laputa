@@ -13,7 +13,7 @@ export const package_kind = "payload"
 export const ver = "1.2.6"
 
 ## Package release revision.
-export const rel = "20"
+export const rel = "21"
 
 ## Runtime package dependencies.
 export let deps = []
@@ -45,6 +45,12 @@ export const upstream_sources = [
         sha256: "d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a",
       },
     ],
+  },
+  {
+    source: p"patches/0001-static-pie-relro.patch",
+    kind: "auto",
+    architectures: ["all"],
+    checksums: [{arch: "all", sha256: "abf209f936b5a70b7b463128bfa76b0081881ad4dacd6cceeb91ec02dbbc2ff5"}],
   },
   {
     source: p"patches/musl-regcomp-int-overflow.patch",
@@ -262,7 +268,17 @@ export proc build(dest: Path) [fs, process, env, error] {
   let arch = types.pm_target_arch(package_target)
   let triple = f"{arch}-linux-musl"
 
-  for patch_file in [p"musl-regcomp-int-overflow.patch", p"musl-gb18030-iconv-decoder.patch", p"musl-floatscan-wrap.patch", p"musl-resolv-zero-attempts.patch", p"musl-timer-create-thread.patch", p"musl-fnmatch-ranges-invalid.patch", p"musl-decimal-underflow-errno.patch", p"musl-regcomp-stack.patch"] {
+  for patch_file in [
+    p"0001-static-pie-relro.patch",
+    p"musl-regcomp-int-overflow.patch",
+    p"musl-gb18030-iconv-decoder.patch",
+    p"musl-floatscan-wrap.patch",
+    p"musl-resolv-zero-attempts.patch",
+    p"musl-timer-create-thread.patch",
+    p"musl-fnmatch-ranges-invalid.patch",
+    p"musl-decimal-underflow-errno.patch",
+    p"musl-regcomp-stack.patch",
+  ] {
     let _ = patch.apply(p".", patch_file.read_text()?, 1)?
   }
 
