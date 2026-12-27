@@ -660,6 +660,44 @@ This fixture models a file publication; it does not call the activation API or
 simulate loss of the host storage cache. See [QEMU activation](QEMU.md#maintained-vm-activation)
 for the activation-specific fault and SSH checks.
 
+### Lose power and fail writes under the package store
+
+Use a Linux x86_64 host with `qemu-system-x86_64` and `mkfs.ext4`, an x86_64
+kernel with ext4, virtio-blk, devtmpfs and a serial console built in, and a
+statically linked `xsh`. The drill uses KVM where `/dev/kvm` exists and
+emulates the processor otherwise, which takes about six minutes.
+
+```bash
+XSH_MODULE_PATH=$PWD xsh tests/integration/store_fault.xsh /absolute/path/to/bzImage /absolute/path/to/xsh
+```
+
+The guest publishes one artifact into an ext4 store that already holds
+another. QEMU's `blklogwrites` driver records each write and flush in the
+format of Linux's `dm-log-writes`. The drill then rebuilds the states a power
+cut could have left: after each write, everything before the last completed
+flush plus all of the later writes, and the same plus two repeatable random
+picks of them. In each state the earlier artifact must verify, the new one
+must verify or be absent, and it must be there if the publication had
+reported success. Publishing again must then work and leave no staging
+directory behind.
+
+Four publications are recorded: one that runs through, one that is stopped
+after the rename and run again, and two broken copies of `pm/confined.xsh`
+that skip the flush of the staged files or of the store directory. The first
+two must survive every state, and the drill fails if either broken one does.
+
+Then QEMU's `blkdebug` driver fails one write or one flush of the publication,
+or that one and every later one, at each point in turn. After a restart the
+same rules hold.
+
+On December 27, 2026, with Linux 6.8 and no KVM, all states of the first two
+publications were right, the broken copies failed in 22 of 45 and 15 of 58,
+and all stores were right after a failed write or flush. A build without the
+directory flush in `store.reuse` failed the second publication in 15 of 58.
+The drill does not see a missing flush of the staging directory itself,
+because ext4 commits it with the store directory. It covers neither xfs nor a
+disk that tears one write or lies about its flushes.
+
 ### Use the fixed xinit tool snapshot
 
 The independent checks use frozen `bin/{xsh,xshi,xsht}` and matching `core/`

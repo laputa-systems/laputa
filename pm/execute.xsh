@@ -300,7 +300,7 @@ proc execute_build_local(context: ExecuteContext, node: types.PlanNode) -> Resul
 }
 
 proc execute_existing_local(context: ExecuteContext, node: types.PlanNode) -> Result[types.ArtifactReceipt] {
-  let receipt = store.lookup(context.store_root, node.artifact_key)?
+  let receipt = store.reuse(context.store_root, node.artifact_key)?
   execute_require_receipt(context.plan, node, receipt)
 
   return receipt when receipt.proof_key == node.proof_key

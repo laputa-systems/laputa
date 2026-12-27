@@ -386,7 +386,7 @@ proc commit_locked(
   let final_dir = artifact_path(root, key)
 
   if artifact_available(root, key) {
-    let existing = read_receipt(final_dir, key)?
+    let existing = reuse(root, key)?
     if existing.target != target {
       return Err(
         types.PmError.PackageContract(f"artifact {key} target does not match requested {types.target_text(target)}"),
@@ -611,6 +611,15 @@ export pure reproof_receipt_path(root: Path, artifact_key: Str, proof_key: Str) 
   fp"{store_layout(root)}/proofs/{artifact_key}/{proof_key}.json"
 }
 
+## Returns a completed artifact that this run reports as its own result instead of publishing one.
+## A run stopped between the publishing rename and the directory flush leaves an artifact that is
+## visible but would not survive a power cut, so this flushes the directory first.
+export proc reuse(root: Path, key: Str) [fs, error] -> Result[types.ArtifactReceipt, Error] {
+  require_key(key)
+  fs.fsync(object_root(root))
+  lookup(root, key)?
+}
+
 ## Re-verifies a receipt at its returned immutable artifact directory before another domain consumes its payload.
 export proc verify_receipt(value: types.ArtifactReceipt) [fs, error] -> Result[types.ArtifactReceipt, Error] {
   verify_dir(value.artifact_dir, value.key)
@@ -646,7 +655,7 @@ export proc import_remote(
   defer fs.unlock(lock)
 
   if artifact_available(root, key) {
-    let existing = lookup(root, key)?
+    let existing = reuse(root, key)?
     if existing.target != target {
       return Err(
         types.PmError.PackageContract(f"artifact {key} target does not match requested {types.target_text(target)}"),

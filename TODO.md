@@ -128,14 +128,14 @@ and its remaining limits.
 - **Fix with:** reference-parity
 - **Effort:** S
 
-### LAP-93 · P3 · PM publication durability is proven only against process kill
+### LAP-93 · P3 · Activation and trust-floor durability is proven only against process kill
 
 - **Area:** Package manager
-- **Where:** `docs/PM.md` (filesystem authority limits, lines 733–736 and 750–751); PM artifact publication and verification entry points; QEMU guest qualification harness
-- **Problem:** The PM contract fsyncs staged files and directories, publishes with a no-replace rename and fsyncs the destination parent, but the evidence is `strace` ordering plus process-kill recovery, which proves atomic visibility, not that the store survives a failed write, a failed flush or lost volatile writes. A missed or misordered sync would pass every current test.
-- **Recommendation:** For one artifact-publication transaction on a disposable ext4 store, inject write and flush failures with QEMU `blkdebug` (`write_aio`, `flush_to_os`, `flush_to_disk`) at each sync and rename boundary, and require that every recovered store holds either the complete verifiable artifact or no admitted artifact, keeps any prior valid artifact and lets interrupted staging be reclaimed. `blkdebug` proves error handling only, not ordering under lost volatile writes, so the negative control that drops one required sync must be detected through Linux `dm-log-writes` replay, which follows the error-injection pass. Extend to activation records and the trust floor only after both pass. Both stay host-side; nothing enters the installed generation.
+- **Where:** `docs/PM.md` (publication and durability); generation activation records; the trust floor; `tests/integration/store_fault.xsh`
+- **Problem:** The store fault drill replays every write of one artifact publication and fails each of them in turn, so a missed or misordered sync there is caught. Activation records and the trust floor use the same fsync, rename, fsync order, but the evidence for them is still `strace` ordering plus process-kill recovery. A sync missing from either would pass every current test.
+- **Recommendation:** Give the drill's guest one activation-record write and one trust-floor advance to run in place of the publication, with their own rule for what a recovered disk may hold: the old record or the new one, whole, and the new one once the writer reported success. Take one required sync out of each as a negative control. Run them on xfs too, since installed state is on xfs. It stays host-side; nothing enters the installed generation.
 - **Fix with:** none
-- **Effort:** M
+- **Effort:** S
 
 ### LAP-96 · P3 · Three upstream musl correctness fixes are unapplied in 1.2.6
 
