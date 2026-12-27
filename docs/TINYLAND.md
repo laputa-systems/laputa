@@ -271,7 +271,7 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
 - **The [status bar](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#bar)**
   is `tinyland-bar`, which Tinyland starts with the session. It shows the workspaces, the
   focused window's title, the volume of the first sound card, the network, a battery if
-  there is one, and the time in UTC (LAP-166). The `bar` line in the generation's
+  there is one, and the local time. The `bar` line in the generation's
   `desktop.conf` names its place, its font and the card. A line in
   `/etc/tinyland/desktop.conf` can replace the bar but not remove it. If the bar dies, its
   rows go back to the windows and it stays away until the next session.
@@ -292,8 +292,9 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   doas ln -sf /usr/share/zoneinfo/Europe/Berlin /etc/localtime
   ```
 
-  A running program keeps the zone it started with. [Timers](TIMERS.md) stay on UTC, and so
-  does the status bar.
+  A running program keeps the zone it started with, except the status bar, which follows
+  within a minute. It writes `UTC` beside the time while there is no link.
+  [Timers](TIMERS.md) stay on UTC.
 - **The lock takes the password that `login` takes:**
   Tinyland runs `check-password.xsh` through `doas`, which reads `/etc/shadow` as root
   and answers with its exit status. Tinyland itself stays unprivileged.

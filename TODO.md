@@ -290,15 +290,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-166 · P3 · The Workstation's status bar shows UTC whatever the time zone
-
-- **Area:** Workstation · session
-- **Where:** `launcher/src/bar/status.rs` in laputa-systems/tinyland
-- **Problem:** The installer links `/etc/localtime` to the zone it is given, and `date` follows it. The status bar still shows the time in UTC.
-- **Recommendation:** Have the bar read `/etc/localtime`, and say "UTC" only where that file is missing.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-170 · P3 · The guest XSH drill skips 126 util-linux reference tests
 
 - **Area:** Test images
