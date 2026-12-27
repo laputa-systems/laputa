@@ -838,6 +838,8 @@ proc installed() -> Result[Bool, Error] {
   input.chord(here.keyboard, [KEY_ENTER])
   time.sleep(3s)
   ok = report("installed-stays-locked", is_locked(current.socket)?, "after a wrong password") and ok
+  # The broker delays a wrong answer for two seconds. Tinyland ignores Enter for another second after receiving it.
+  time.sleep(2s)
   type_password(here)
   input.chord(here.keyboard, [KEY_ENTER])
   ok = report("installed-unlocks", becomes(current.socket, false, 10)?, "with the password") and ok
