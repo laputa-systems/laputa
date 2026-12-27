@@ -285,6 +285,15 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   one with `doas passwd laputa`: the screen shows the lock for a moment, and the text goes
   to `/var/log/tinyland/current` or to the program that asked. After setting one, add
   `lock-at-start yes` to `/etc/tinyland/desktop.conf` to lock each start.
+- **The installer asks for a time zone too,** and links `/etc/localtime` to it. Without that link,
+  as in the live image and after an unattended install, local time is UTC. Set or change it with:
+
+  ```sh
+  doas ln -sf /usr/share/zoneinfo/Europe/Berlin /etc/localtime
+  ```
+
+  A running program keeps the zone it started with. [Timers](TIMERS.md) stay on UTC, and so
+  does the status bar.
 - **The lock takes the password that `login` takes:**
   Tinyland runs `check-password.xsh` through `doas`, which reads `/etc/shadow` as root
   and answers with its exit status. Tinyland itself stays unprivileged.
