@@ -338,16 +338,6 @@ and its remaining limits.
 - **Fix with:** os-boundaries
 - **Effort:** S
 
-### LAP-220 · P1 · The browser saves no download, and Ctrl+S ends it
-
-- **Area:** Workstation · Browser
-- **Where:** `packages/chromium/PKGBUILD.xsh`, `profiles/qemu-tinyland-browser.xsh`
-- **Problem:** The packaged Chromium has no file chooser, but asks one for the place of each download. A click on a download link fetches the start of the file and then drops it, without a file or a message. Ctrl+S on any page ends the browser with a segmentation fault, all windows and tabs with it. Seen with Chromium 156.0.8078.79, release 3, in Tinyland.
-- **Recommendation:** Two policies of Chromium fit a system without a chooser: `PromptForDownloadLocation` false and `AllowFileSelectionDialogs` false, in `/etc/chromium/policies/managed`. The crash itself belongs in chromium-build.
-- **Acceptance:** The Workstation's session proof finds a downloaded file in `~/Downloads`, and the browser still runs after Ctrl+S.
-- **Fix with:** none
-- **Effort:** S
-
 ### LAP-221 · P3 · The browser can't pick a file or a place to save
 
 - **Area:** Workstation · Browser

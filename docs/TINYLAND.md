@@ -359,6 +359,7 @@ $XSH_HOST tests/integration/workstation_session.xsh
 
 - The terminal and the browser copy to each other a short text with several scripts and
   one of 2.9 MB. Both arrive byte for byte, also after the window they came from is closed.
+- The browser saves a download in the home directory's `Downloads`, and Ctrl+S leaves it running.
 - The picture of the output has the same pixels as the capture QEMU takes of the display,
   and the picture of a window is that part of it.
 - The launcher opens in the middle of the output with its entries, closes on Escape,

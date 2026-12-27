@@ -138,6 +138,15 @@ test test_workstation_overlay_carries_the_desktop_files_and_the_developer_links 
   }
 }
 
+test test_the_browser_never_asks_for_the_file_chooser_it_lacks [fs, error] { |ctx|
+  for name in ["qemu-tinyland-browser", "qemu-workstation"] {
+    let overlay = fp"{test.temp_dir(ctx, name: name)?}/overlay"
+    profile.copy_overlay(fp"profiles/{name}", overlay)
+    let policy = json.read(fp"{overlay}/etc/chromium/policies/managed/no-file-chooser.json")?.require(Record)?
+    assert policy == {AllowFileSelectionDialogs: false, PromptForDownloadLocation: false}, name
+  }
+}
+
 test test_the_workstation_boot_keeps_the_rule_that_opens_its_lock [fs, process, error] { |ctx|
   let work = test.temp_dir(ctx, name: "lock-rule")?
   let probe = run.capture --text unshare -Urm mount -t tmpfs tmpfs $work
