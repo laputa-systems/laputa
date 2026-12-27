@@ -122,11 +122,8 @@ lint: need-xsh
 
 test: test-pm test-system test-xinit test-linux test-bench
 
-# The tests that mount filesystems, attach loop devices or write where only root may. `make test`
-# skips them for a user who has neither root nor user namespaces, such as CI's.
-ROOT_TESTS = tests/pm/pm_confined_publication.xsh tests/system/backup.xsh \
-	tests/system/installed_disk_flush.xsh tests/system/installed_state.xsh tests/system/kept_files.xsh \
-	tests/system/native.xsh tests/system/network_policy_applier.xsh tests/system/profile.xsh
+# The files with tests that only root can run, which `make test` skips for anyone else.
+ROOT_TESTS = tests/system/backup.xsh tests/system/installed_disk_flush.xsh
 test-root: need-xsh
 	umask 022 && $(HOST_XSH_ENV) $(XSHT) test $(ROOT_TESTS)
 

@@ -69,10 +69,10 @@ checks out the pinned commit's source (`infra/asterinas/prepare-xsh.xsh`, a shal
 fetch of a few seconds) because two inputs exist only there: `core/`, whose
 `tests/support` modules the DHCP fixtures import and no release ships, and the
 `xsh-test` image that commit's `dev/images.lock` publishes, in which the mirror
-builds. It then runs `make test` with `XSH_ROOT` set to that checkout. Ubuntu denies the
-runner's user its own mount namespaces, so the workflow then runs `make test-ci-root`
-with sudo: the tests that mount filesystems, attach loop devices or write where only
-root may. A new test that skips for such a reason belongs in `ROOT_TESTS`.
+builds. It then runs `make test` with `XSH_ROOT` set to that checkout. The workflow first lifts
+Ubuntu's ban on unprivileged user namespaces, which some tests mount and route in, and
+afterwards runs `make test-ci-root` with sudo for the tests that only root can run. A
+file with a new test of that kind belongs in `ROOT_TESTS`.
 
 The mirror is the one product still compiled, by `make ci-host-tools`, and only
 when the digest recorded beside it in `.out/host/<arch>/laputa-mirror.inputs` differs:
