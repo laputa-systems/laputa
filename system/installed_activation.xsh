@@ -659,7 +659,7 @@ export proc fill_kept_folders(system: InstalledSystem, console: Path) [fs, proce
   if complete {
     let settled = try {
       kept_files.create_kept_folders(kept)
-      kept_files.forget_others(kept, [system.generation, held ?? system.generation])
+      kept_files.forget_others(kept, [system.generation, held ?? system.generation])?
     }
     if let Err(problem) = settled { notices += [f"/{kept_path} is not complete: {problem.message}"] }
   }
