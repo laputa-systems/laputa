@@ -530,15 +530,24 @@ proc shared_switch() -> Result[Str, Error] {
   if "[on]" in text { "on" } else if "[off]" in text { "off" } else { fail f"Master has no switch: {text}" }
 }
 
-# A program of the session notifies, and a second notification right after it is refused.
+# A program of the session notifies. A second notification right after another is refused, and the first stays.
 proc notifications(here: Desk) -> Result[Bool, Error] {
   let socket = here.session.socket
   let text = "The build is done"
   desk.act(socket, ["spawn", NOTIFY, text])
   let said = desk.wait_notification(socket, text)?
-  let refused = env ({TINYLAND_CONTROL: f"{socket}"}) { run.capture --text $NOTIFY "Too soon" }?
   var ok = report("notify", said == text, said)
-  ok = report("notify-refused", refused.status.shell_code()? == 1 and "less than a second old" in refused.stderr and desk.notification(socket)? == text, refused.stderr.trim()) and ok
+  let empty = env ({TINYLAND_CONTROL: f"{socket}"}) { run.capture --text $NOTIFY "" }?
+  ok = report("notify-tells", empty.status.shell_code()? == 1 and empty.stderr.starts_with("notify: "), empty.stderr.trim()) and ok
+
+  # A slow machine needs more than a second to start a program, so this one sends both.
+  time.sleep(1s)
+  let _ = desk.request(socket, {request: "notify", text})?
+  let refused = match desk.request(socket, {request: "notify", text: "Too soon"}) {
+    Ok(_) => "it was taken"
+    Err(problem) => problem.message
+  }
+  ok = report("notify-refused", "less than a second old" in refused and desk.notification(socket)? == text, refused) and ok
   capture("bar-notified")
   let after = desk.wait_notification(socket, "")?
   report("notify-ends", after == "", after) and ok
