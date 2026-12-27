@@ -5,6 +5,7 @@ use system.native
 use system.profile
 use system.qemu
 use system.types
+use system.workstation_proof
 use vmlib.vm
 
 ## The closed public Laputa command surface; all execution choices are explicit command data.
@@ -159,7 +160,7 @@ export proc dispatch(argv: List[Str]) [fs, process, net, env, time, error] {
     }
     LaputaTest => {
       let outputs = build.build_profile(profile_runner(parsed, root, target.arch)?, value, parsed.jobs, parsed.keep)?
-      qemu.run_test(vm.qemu_config(target)?, value, outputs)
+      qemu.run_test(vm.qemu_config(target)?, value, outputs, workstation_proof.proof_disk(value, root, outputs.root)?)
     }
     LaputaBoot => {
       let outputs = build.build_profile(profile_runner(parsed, root, target.arch)?, value, parsed.jobs, parsed.keep)?

@@ -53,6 +53,7 @@ export proc run_drill(drill: InstalledDrill, installed: Path, prefix: Str, setup
       work: drill.work,
       root_words: command.before,
       timeout_seconds: drill.minutes * 60,
+      proof_disk: null,
     },
     "drill",
     disk,

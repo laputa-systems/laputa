@@ -67,12 +67,14 @@ proc entry_offset(program: Path) -> Result[Int, Error] {
   fail f"{program} has no segment that holds its entry point"
 }
 
-# The kernel command line already traces execs, forks and exits. An exec names only the interpreter, so a probe at XSH's first instruction adds the script.
 proc arm() {
   linux.mount(b"tracefs", TRACE_MOUNT, fstype: "tracefs")
   let words = [f"arg{index}=+0(+{8 + index * 8}(%sp)):string" for index in [1, 2, 3]].join(" ")
   fp"{TRACE_MOUNT}/uprobe_events".write(f"p:census/xsh {XSH}:{entry_offset(XSH)?} {words}\n")
   fp"{TRACE_MOUNT}/events/census/xsh/enable".write("1")
+  for event in ["sched_process_fork", "sched_process_exit", "sched_process_exec"] {
+    fp"{TRACE_MOUNT}/events/sched/{event}/enable".write("1")
+  }
   linux.umount(TRACE_MOUNT)
 }
 

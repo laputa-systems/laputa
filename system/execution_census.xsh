@@ -100,7 +100,6 @@ pure script_of(fields: Map[Str]) -> Str {
   XSH
 }
 
-# Follows every process from the kernel's first exec. The text is in time order.
 pure parse(trace: Str) -> Result[Parsed, Error] {
   var program: Map[Str] = {}
   var ours: Map[Bool] = {}
@@ -153,6 +152,9 @@ pure parse(trace: Str) -> Result[Parsed, Error] {
   }
 
   guard scenario == "end" else { fail f"the trace stops in the scenario '{scenario}'" }
+  guard runs |> any { |one| one.scenario == "boot" and one.pid == 1 and one.program == "/init" } else {
+    fail "the trace missed PID 1 starting /init"
+  }
   let nameless = [one.pid for one in runs if one.program == UNNAMED]
   guard nameless.is_empty() else { fail f"the trace does not say which script XSH ran in {nameless.len()} processes" }
   {runs: [one for one in runs if one.program != AGENT], moments}
@@ -189,14 +191,12 @@ pure executed_of(runs: List[Run], owner: Map[Str]) -> List[Executed] {
   }
 }
 
-# The proof hook that waits for the agent stays only while the agent runs, so both are left out.
 pure residency_of(snapshot: Snapshot, moment: Moment, owner: Map[Str]) -> List[Residency] {
-  let waiting = [one.parent for one in snapshot.processes if (moment.program.get(f"{one.pid}") ?? "") == AGENT]
   var found: Map[Residency] = {}
   let order: List[Str] = collect {
     for one in snapshot.processes {
       let pid = f"{one.pid}"
-      continue when (moment.ours.get(pid) ?? false) or one.pid in waiting
+      continue when moment.ours.get(pid) ?? false
       let program = moment.program.get(pid) ?? one.program
       yield program when program not in found
       let so_far = found.get(program) ?? {

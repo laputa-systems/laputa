@@ -1,3 +1,6 @@
-##! Manual installs have no proof hooks. Run the user drill in place of the desktop proof after xinit starts services.
-linux.mount(b"/run/proof.xsh", p"/usr/lib/laputa/tinyland-proof-launch.xsh", options: ["bind"])
+##! Start the user drill once on the disposable copy of the manual install.
+let program = p"/usr/lib/laputa/installed-doas-proof.xsh"
+p"/run/proof.xsh".copy(to: program)
+let table = p"/etc/inittab"
+table.write(f"{table.read_text()?}::once:/usr/bin/xsh {program}\n")
 linux.umount(p"/run", lazy: true)

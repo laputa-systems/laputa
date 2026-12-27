@@ -39,6 +39,7 @@ proc main() [fs, process, env, net, time, error] {
       work: fp"{work}/installed-generation",
       root_words: [],
       timeout_seconds: host.installer_env_value("LAPUTA_INSTALLER_QEMU_TIMEOUT", "600") as Int,
+      proof_disk: null,
     },
     disk,
     bundle_disk: installed_generation_proof.write_bundle_disk(bundle, work)?,
