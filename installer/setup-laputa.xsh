@@ -11,6 +11,7 @@ use system.efi
 use system.first_boot
 use system.image as system_image
 use system.installed_activation
+use system.installed_disk
 use system.installed_loader
 use system.installed_state
 
@@ -27,7 +28,6 @@ const SECTOR_BYTES = disk_layout.layout_sector_bytes
 const FIRST_BOOT_DOCUMENT = p"/etc/laputa-installer/first-boot"
 # The hooks that the proofs drive on an installed disk. Only the CI medium has them, and only --ci installs them.
 const PROOF_BOOT_HOOKS = p"/etc/laputa-installer/boot-hooks"
-const COPY_CHUNK_BYTES = 4194304
 
 pure is_disk_name(name: Str) -> Bool {
   ! name.starts_with("loop") and ! name.starts_with("ram") and ! name.starts_with("dm-")
@@ -228,6 +228,8 @@ proc install_kernel_to_esp(esp: Path, root_partuuid: Str, generation: activation
     let cmdline = installed_loader.loader_cmdline(installed_loader.LoaderTarget(root_partuuid:, generation: generation.id))
     fp"{boot_dir}/{installed_loader.live_loader_name}".write(efi.efi_bundle(stub.read_bytes()?, kernel.read_bytes()?, cmdline)?)
   }
+
+  installed_disk.write_out(mount_point)
 }
 
 # Compare the receipt of the generation now on the root partition with the manifest's.
@@ -247,29 +249,12 @@ proc verify_installed_receipt(root: Path, manifest: payload.PayloadManifest) -> 
   installed
 }
 
-# Copy LENGTH bytes of the payload partition to the root partition. The source is a block device, which `bytes.copy_file` refuses, so the copy moves fixed chunks.
-proc copy_image(medium: Path, root: Path, length: Int) {
-  var offset = 0
-
-  while offset < length {
-    let want = if length - offset < COPY_CHUNK_BYTES { length - offset } else { COPY_CHUNK_BYTES }
-    let block = bytes.read_at(medium, offset, want)?
-    let written = bytes.write_at(root, offset, block, create: false)?
-
-    guard block.len() == want and written == want else {
-      return Err(InstallerError.Failed(kind: "image-copy", message: f"short copy at byte {offset} of {length}"))
-    }
-
-    offset += want
-  }
-}
-
 # Retain the installed generation as the current one of a new activation record, which later activations fall back to.
 proc retain_generation(state: Path, root: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, generation: activation.GenerationReceipt) {
   let generations = installed_activation.create_generations_directory(state)?
   let root_image = fp"{generations}/root.ext4"
   root_image.write(b"")
-  copy_image(medium, root_image, manifest.image_bytes)
+  payload.payload_copy_image(medium, root_image, manifest.image_bytes)
   let state_format = installed_activation.receipt_state_format((root / installed_activation.installed_receipt_path).read_bytes()?, "the installed generation")?
   let admission = installed_activation.publish_generation(generations, generation, fp"{PAYLOAD_DIR}/{payload.payload_efi_kernel_path}", root_image, state_format)?
   root_image.remove()
@@ -302,6 +287,7 @@ proc write_state(parts: DiskParts, manifest: payload.PayloadManifest, medium: Pa
     retain_generation(state, root, parts, manifest, medium, generation)
   }
   state_seed.seed_state(root, state, answers.document, answers.password, answers.boot_hooks)
+  installed_disk.write_out(state)
 }
 
 # Put the generation on the freshly partitioned disk: the image, the ESP, the grown filesystem, its receipt, and the state seeded from it. The ESP format runs beside the image write.
@@ -312,6 +298,7 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
   wait_for(parts.root)
   wait_for(parts.state)
   linux.mkswap(parts.swap)
+  installed_disk.flush_device(parts.swap)
   let partition_ms = elapsed_ms(partition_started)?
   phase.phase_emit(.Partition, .Passed, partition_ms, {bytes: fp"/sys/block/{disk.name}/size".read_text()?.trim() as Int * SECTOR_BYTES, sha256: "", expected: ""})
 
@@ -320,8 +307,8 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
 
   let image_started = time.monotonic()?
   let copied = try {
-    copy_image(medium, parts.root, manifest.image_bytes)
-    linux.blockdev_flush(parts.root)
+    payload.payload_copy_image(medium, parts.root, manifest.image_bytes)
+    installed_disk.flush_device(parts.root)?
   }
 
   let esp_status = wait esp_format?
@@ -334,6 +321,7 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
 
   let generation = payload_generation(manifest)?
   install_kernel_to_esp(parts.esp, parts.identities.root_a, generation)
+  installed_disk.flush_device(parts.esp)
   phase.phase_emit(.Esp, .Passed, elapsed_ms(esp_started)?, {bytes: 0, sha256: "", expected: ""})
 
   let grow_started = time.monotonic()?
@@ -343,7 +331,7 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
     return Err(InstallerError.Failed(kind: "grow", message: f"resize2fs failed on {parts.root}"))
   }
 
-  linux.blockdev_flush(parts.root)
+  installed_disk.flush_device(parts.root)
   phase.phase_emit(.Grow, .Passed, elapsed_ms(grow_started)?, {bytes: fp"/sys/block/{disk.name}/{parts.root.name}/size".read_text()?.trim() as Int * SECTOR_BYTES, sha256: "", expected: ""})
 
   let receipt_started = time.monotonic()?
@@ -352,6 +340,7 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
 
   let state_started = time.monotonic()?
   write_state(parts, manifest, medium, answers, generation)
+  installed_disk.flush_device(parts.state)
   phase.phase_emit(.State, .Passed, elapsed_ms(state_started)?, {bytes: disk_layout.extent_bytes(parts.layout.state), sha256: "", expected: ""})
 }
 

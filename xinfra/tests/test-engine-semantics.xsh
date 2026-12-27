@@ -355,6 +355,57 @@ test an_owed_restart_and_triggered_command_survive_a_failed_apply { |ctx|
   }
 }
 
+test a_full_disk_does_not_forget_the_runs_still_owed { |ctx|
+  testing.require_linux_target()
+  let dir = test.temp_dir(ctx)?
+  let ready = fp"{dir}/ready"
+  let room = fp"{dir}/room"
+  let ran = fp"{dir}/ran.log"
+  let bin = fp"{dir}/bin"
+  bin.mkdir()
+  # On a full disk cat reports the failed write. BusyBox awk loses what it writes to a file and still exits with 0.
+  fp"{bin}/cat".write("""#!/bin/sh
+[ -e "$ROOM" ] || [ $# -gt 0 ] || { echo 'cat: write error: No space left on device' >&2; exit 1; }
+exec /usr/bin/cat "$@"
+""", mode: 0o755)
+  fp"{bin}/awk".write("""#!/bin/sh
+[ -e "$ROOM" ] || [ ! -f /proc/self/fd/1 ] || exit 0
+exec /usr/bin/awk "$@"
+""", mode: 0o755)
+  let search = e"PATH"?
+  env ({PATH: f"{bin}:{search}", ROOM: f"{room}"}) {
+    let resources = [
+      declare.file(id: "conf", at: f"{dir}/conf", text: "one\n")?,
+      declare.command(id: "gate", argv: ["test", "-e", f"{ready}"], always: true)?,
+      declare.command(id: "web", argv: ["sh", "-c", "echo web >> \"$0\"", f"{ran}"], run_on: ["conf"])?,
+      declare.command(id: "cache", argv: ["sh", "-c", "test -e \"$1\" && echo cache >> \"$0\"", f"{ran}", f"{room}"], run_on: ["conf"])?,
+      declare.command(id: "net", argv: ["sh", "-c", "echo net >> \"$0\"", f"{ran}"], run_on: ["conf"])?,
+    ]
+    let prepared = prepare([on("h", resources)])?
+    room.write("")
+    let interrupted = engine.apply(prepared, settings(dir))
+    assert testing.status_of(interrupted, "h", "gate") == "failed"
+
+    ready.write("")
+    room.remove()
+    let full = engine.apply(prepared, settings(dir))
+    assert report.exit_status(full) == 3
+    assert lines_of(ran) == ["web"]
+    let told = testing.entry_of(full, "h", "web")?.detail ?? ""
+    assert "No space left on device" in told, told
+    assert "still owed and run again on the next apply: web, cache, net" in told, told
+
+    room.write("")
+    let checked = engine.survey(.Check, prepared, settings(dir))
+    assert testing.status_of(checked, "h", "cache") == "drift"
+    assert testing.status_of(checked, "h", "net") == "drift"
+    let repaired = engine.apply(prepared, settings(dir))
+    assert report.exit_status(repaired) == 0
+    assert lines_of(ran)[-2..] == ["cache", "net"]
+    assert ! fp"{dir}/.lock-h.owed".exists()?
+  }
+}
+
 test the_abort_policy_stops_every_host_after_a_failure { |ctx|
   testing.require_linux_target()
   let dir = test.temp_dir(ctx)?

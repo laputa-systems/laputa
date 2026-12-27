@@ -59,6 +59,13 @@ once more. A `--lock-path` outside `/run` keeps its record beside the lock, as
 `LOCK_PATH.owed`. Plan and check read the file without taking the lock and report
 an owed run as drift.
 
+An owed step runs at least once, not exactly once. When its record cannot be
+cleared after the run, because the disk is full or the connection died, the
+resource is reported `partial` or `unknown`, that host stops, and the step runs
+again on the next apply. On a full disk the error names every step still owed.
+Restarting or reloading a service twice is safe. A command with `run_on` must be
+safe to run twice too.
+
 A controller killed with `SIGKILL` or a power loss leaves the lock. xsh-infra
 never steals a lock because it looks old or its holder looks gone. Inspect and
 release it yourself:

@@ -110,7 +110,7 @@ proc boot(round_dir: Path) -> Result[Int] {
     fp"{round_dir}/phases.json".write(json.encode(phases)? + "\n")
     elapsed
   }
-  settle(outcome, try { scenario_lib.stop_group(guest.pid) })
+  settle(outcome, try { scenario_lib.stop_group(guest.pid)? })
 }
 
 pure loopback(port: Int) -> Loopback {
@@ -166,7 +166,7 @@ proc publish(round_dir: Path) -> Result[Int] {
   )
   let server = spawn serve?
   let outcome = try { publish_timed(port, server.pid, plan, store, log)? }
-  settle(outcome, try { scenario_lib.stop_group(server.pid) })
+  settle(outcome, try { scenario_lib.stop_group(server.pid)? })
 }
 
 proc publish_timed(port: Int, server: Int, plan: Path, store: Path, log: Path) -> Result[Int] {
@@ -264,7 +264,7 @@ proc service_guest() {
     let scan = process.command_argv("/tools/xsh", [@xinit, "scan", "bench"], same_group: true)
     let scanner = spawn scan?
     let outcome = try { measure_start(xinit, scanner.pid)? }
-    let elapsed = settle(outcome, try { stop_scanner(scanner) })?
+    let elapsed = settle(outcome, try { stop_scanner(scanner)? })?
     let _ = unix.write_fd(result, bytes.from_text(f"{elapsed}\n"))?
   }
 }
@@ -347,7 +347,7 @@ proc service(round_dir: Path) -> Result[Int] {
   # Not a defer: a command cannot start in one while a signal unwinds, so the
   # signal hooks remove the container themselves.
   let outcome = try { run_guest(argv, round_dir)? }
-  settle(outcome, try { remove_container(name) })
+  settle(outcome, try { remove_container(name)? })
 }
 
 proc run_guest(argv: List[Str], round_dir: Path) -> Result[Int] {

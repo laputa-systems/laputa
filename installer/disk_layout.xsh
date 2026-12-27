@@ -62,11 +62,16 @@ export pure state_minimum(image_bytes: Int) -> Int {
   state_images * image_bytes + state_free_bytes
 }
 
+pure too_small(total_sectors: Int, esp_bytes: Int, swap_bytes: Int, image_bytes: Int) -> Error {
+  DiskLayoutError.TooSmall(f"the disk has {total_sectors * layout_sector_bytes / 1MiB} MiB; this generation needs {target_disk_bytes(esp_bytes, swap_bytes, image_bytes) / 1MiB} MiB, {swap_bytes / 1MiB} MiB of them for swap")
+}
+
 ## Lay out a disk of TOTAL_SECTORS. A slot takes an eighth of the space after swap, within the image's needs and 16 GiB; state takes the rest.
 export pure disk_layout(total_sectors: Int, esp_bytes: Int, swap_bytes: Int, image_bytes: Int) -> Result[Layout, Error] {
   let esp_end = alignment + sectors(esp_bytes)
   let swap_end = esp_end + sectors(swap_bytes)
   let last = total_sectors - alignment
+  guard last > swap_end else { return Err(too_small(total_sectors, esp_bytes, swap_bytes, image_bytes)) }
   let share = (last - swap_end) * layout_sector_bytes / 8
   let needed = image_bytes + slot_growth_bytes
   let capped = if share > slot_maximum_bytes { slot_maximum_bytes } else { share }
@@ -75,7 +80,7 @@ export pure disk_layout(total_sectors: Int, esp_bytes: Int, swap_bytes: Int, ima
   let usable = rootfs_size.ext4_partition_sectors(slot)
   let state_start = swap_end + 2 * slot
   guard (last - state_start) * layout_sector_bytes >= state_minimum(image_bytes) else {
-    return Err(DiskLayoutError.TooSmall(f"the disk has {total_sectors * layout_sector_bytes / 1MiB} MiB; this generation needs {target_disk_bytes(esp_bytes, swap_bytes, image_bytes) / 1MiB} MiB"))
+    return Err(too_small(total_sectors, esp_bytes, swap_bytes, image_bytes))
   }
 
   Ok(Layout(

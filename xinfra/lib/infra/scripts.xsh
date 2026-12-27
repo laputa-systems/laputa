@@ -450,7 +450,7 @@ trap 'rm -f -- "$t"' 0
 trap 'exit 1' 1 2 15
 if [ -f "$path" ]; then cat -- "$path" > "$t"; fi
 while [ $# -ge 2 ]; do
-  grep -qxF -e "$1 $2" "$t" || printf '%s %s\n' "$1" "$2" >> "$t"
+  grep -qxF -e "$1 $2" "$t" || printf '%s %s\n' "$1" "$2" | cat >> "$t"
   shift 2
 done
 chmod -- 0644 "$t"
@@ -458,7 +458,9 @@ mv -f -- "$t" "$path"
 """
 
 ## Remove every owed record for a triggered resource. Arguments: owed record
-## path, triggered resource id.
+## path, triggered resource id. When the shorter record cannot be written, the
+## old one stays, so every step in it runs again. `cat` does the writing because
+## it reports a full disk; BusyBox awk loses the output and exits with 0.
 export const clear_owed = r"""
 set -eu
 path=$1
@@ -467,19 +469,24 @@ if [ ! -f "$path" ]; then exit 0; fi
 if ! awk -v drop="$drop" 'NF == 2 && $1 == drop { found = 1 } END { exit !found }' "$path"; then
   exit 0
 fi
+rest=$(awk -v drop="$drop" 'NF == 2 && $1 != drop { print $0 }' "$path")
+if [ -z "$rest" ]; then
+  rm -f -- "$path"
+  exit 0
+fi
+still_owed() {
+  printf 'cannot shorten %s; these steps are still owed and run again on the next apply: ' "$path" >&2
+  awk 'NF == 2 && !seen[$1]++ { printf "%s%s", sep, $1; sep = ", " } END { print "" }' "$path" >&2
+  exit 1
+}
 dir=${path%/*}
 if [ "$dir" = "$path" ]; then dir=.; fi
 umask 022
-t=$(mktemp "$dir/.xinfra-owed.XXXXXX") || exit 70
+t=$(mktemp "$dir/.xinfra-owed.XXXXXX") || still_owed
 trap 'rm -f -- "$t"' 0
 trap 'exit 1' 1 2 15
-awk -v drop="$drop" 'NF == 2 && $1 != drop { print $0 }' "$path" > "$t"
-if [ -s "$t" ]; then
-  chmod -- 0644 "$t"
-  mv -f -- "$t" "$path"
-else
-  rm -f -- "$path"
-fi
+printf '%s\n' "$rest" | cat > "$t" || still_owed
+chmod -- 0644 "$t" && mv -f -- "$t" "$path" || still_owed
 """
 
 ## The closed set of operations a resource needs from a target. One source
@@ -1134,7 +1141,14 @@ proc xinfra_main(xinfra_args: List[Str]) [fs, error] {
     }
     return
   }
-  target.write_atomic(kept.join("\n") + "\n")
+  if let Err(error) = target.write_atomic(kept.join("\n") + "\n") {
+    var owed: List[Str] = []
+    for line in existing.lines() {
+      let step = line.words()[0]
+      owed += [step] unless step in owed
+    }
+    fail f"{error.message}; cannot shorten {target}; these steps are still owed and run again on the next apply: {owed.join(", ")}"
+  }
 }
 xinfra_main(xinfra_args)
 """

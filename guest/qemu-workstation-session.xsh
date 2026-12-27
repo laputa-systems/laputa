@@ -426,7 +426,7 @@ proc launcher(here: Desk) -> Result[Bool, Error] {
   let socket = here.session.socket
   let before = [window.id for window in desk.desktop(socket)?.windows]
   let names = [entry.name for entry in fs.children(ENTRIES)? |> sort-by .name]
-  var ok = report("launcher-entries", names == ["browser.desktop", "eject-drive.desktop", "mount-drive.desktop", "terminal.desktop", "wifi.desktop"], names.join(" "))
+  var ok = report("launcher-entries", names == ["browser.desktop", "eject-drive.desktop", "mount-drive.desktop", "plain-terminal.desktop", "terminal.desktop", "wifi.desktop"], names.join(" "))
 
   let window = open_launcher(here)?
   let output = desk.desktop(socket)?.output

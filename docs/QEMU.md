@@ -694,7 +694,7 @@ daily at 03:17 UTC, and `backup`, which runs
 The shipped configuration keeps the newest three snapshots of `/etc /home /var`
 in `/mnt/backup/repo`, stops `logger` and `dhcp-eth0` through
 `/usr/lib/laputa/backup-quiesce.xsh` before the snapshot, checks the repository
-with `rustic check` after it, prunes with `rustic forget --keep-last 3 --prune`,
+with `rustic check` after it, forgets its older ones and runs `rustic prune`,
 and writes `laputa-backup-receipt.json` beside the repository. The runner
 exits nonzero on any failed step, so the timer records the outcome and applies
 its bounded retries. See [backup](BACKUP.md) for the contract and key policy.

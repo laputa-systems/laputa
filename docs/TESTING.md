@@ -12,7 +12,9 @@ make test-system   # tests/system, then tests/integration
 make test-xinit
 make test-linux    # the kernel recipe's Kbuild tests and linux-headers' headers_install tests
 make test-xinfra   # xinfra's own suite; tests that need disposable hosts skip
+make test-bench    # the benchmark driver's own tests; needs bash and jaq
 make test          # every suite above
+make test-root     # as root: the files with tests that an ordinary user skips
 make test-ci       # make test from a bare Linux host, against the locked XSH
 make test-components-integration # distribution suites and the canonical guest profile
 ```
@@ -67,7 +69,10 @@ checks out the pinned commit's source (`infra/asterinas/prepare-xsh.xsh`, a shal
 fetch of a few seconds) because two inputs exist only there: `core/`, whose
 `tests/support` modules the DHCP fixtures import and no release ships, and the
 `xsh-test` image that commit's `dev/images.lock` publishes, in which the mirror
-builds. It then runs `make test` with `XSH_ROOT` set to that checkout.
+builds. It then runs `make test` with `XSH_ROOT` set to that checkout. The workflow first lifts
+Ubuntu's ban on unprivileged user namespaces, which some tests mount and route in, and
+afterwards runs `make test-ci-root` with sudo for the tests that only root can run. A
+file with a new test of that kind belongs in `ROOT_TESTS`.
 
 The mirror is the one product still compiled, by `make ci-host-tools`, and only
 when the digest recorded beside it in `.out/host/<arch>/laputa-mirror.inputs` differs:
@@ -827,6 +832,7 @@ commit and dirty state, XSH checkout HEAD, binary hashes, host identity, and
 readiness output before and after each workload. A busy host makes a comparison
 inconclusive. The catalog workload checks the x86_64-musl recipe names against
 `bench/catalog-x86_64-musl.txt`; update that inventory when recipes change.
+`make test-bench` fails when it is out of date.
 `pm-check` checks the PM source; `make-graph` exercises synthetic graph
 execution and reuse. Neither proves a real build.
 

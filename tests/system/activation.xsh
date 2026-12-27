@@ -84,6 +84,29 @@ test test_guest_health_requires_current_boot_identity_and_critical_services [fs,
   assert confirmed.boot_serial == 1
 }
 
+test test_a_healthy_guest_is_confirmed_when_the_image_it_replaces_is_damaged [fs, time, error] { |ctx|
+  let state = state_dir(ctx, "activation-damaged-previous")?
+  install(state, generation("a"))
+  stage(state, generation("b"))
+  let _ = activation.activation_begin_boot(state)?
+  fp"{state}/images/a/disk".write("damaged")
+  let report = activation.GuestHealthReport(format: "laputa-guest-health-1", generation_id: "b", boot_serial: 1, root_digest: sha256_text("b"), profile: "qemu-maintained", services: health_services(["oxish"], "running"))
+  let policy = activation.HealthPolicy("qemu-maintained", ["oxish"])
+  let before = record_text(state)?
+  assert activation.activation_confirm_guest_health(state, {...report, services: health_services(["oxish"], "dead")}, policy) is Err(_)
+  assert record_text(state)? == before
+
+  activation.activation_confirm_guest_health(state, report, policy)
+  let confirmed = activation.activation_status(state)?
+  assert confirmed.current.id == "b" and confirmed.pending == null
+  assert confirmed.fallback.id == "b", "a damaged image is retained as the fallback"
+  assert activation.activation_select_image(state)?.image.id == "b"
+  match activation.activation_stage_fallback(state) {
+    Ok(_) => fail "a rollback to a damaged image was staged"
+    Err(problem) => assert "no earlier generation is retained" in problem.message, problem.message
+  }
+}
+
 test test_a_later_boot_rejects_a_delayed_health_report [fs, time, error] { |ctx|
   let state = state_dir(ctx, "activation-delayed-health")?
   install(state, generation("a"))
