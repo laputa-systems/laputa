@@ -96,7 +96,7 @@ and its remaining limits.
 - **Fix with:** architect, os-boundaries
 - **Effort:** L
 
-### LAP-179 · P2 · Extend execution census to real development and maintenance workloads
+### LAP-179 · P1 · Extend execution census to real development and maintenance workloads
 
 - **Area:** Workstation · Userspace audit
 - **Where:** `qualification/execution-census/census.xsh`, `programs.json`, `system/execution_census.xsh`, `docs/EXECUTION-CENSUS.md`, installed Developer/Workstation proofs.
@@ -392,7 +392,7 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** M
 
-### LAP-218 · P3 · The screen stays black after an S3 suspend with virtio-gpu
+### LAP-218 · P1 · The screen stays black after an S3 suspend with virtio-gpu
 
 - **Area:** Workstation · W10 suspend
 - **Where:** W10's suspend check in QEMU (`docs/roadmap.md`), the kernel pin in `packages/upstream_pins.xsh`, the QEMU command line of the Workstation's guest tests

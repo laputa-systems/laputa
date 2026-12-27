@@ -1,3 +1,4 @@
+##! Validate the installed musl runtime and development files.
 use archive
 use pm.sources
 use pm.target as pm_target
@@ -289,6 +290,16 @@ proc run_regression(dynlinker: Path, program: Path, kind: Str) {
   print result.stdout.trim()
 }
 
+## Reject libc.a entries outside the source-relative object namespace in an ar table.
+export pure check_libc_members(listing: Str) -> Result[Unit, Error] {
+  for member in listing.trim_end().split("\n") {
+    if "/" in member or !member.ends_with(".lo") or !(member.starts_with("src_") or member.starts_with("arch_")) {
+      return Err(ScriptError.Failed(kind: "proof-musl", message: f"expected source-relative libc.a member, got {member}"))
+    }
+  }
+  Ok(())
+}
+
 proc main(rootfs = p"/rootfs") [fs, process, env, error] -> Result[Unit, Error] {
   let target = pm_target.recipe_target()?
   let arch = types.pm_target_arch(target)
@@ -302,6 +313,9 @@ proc main(rootfs = p"/rootfs") [fs, process, env, error] -> Result[Unit, Error] 
     ensure(builtins.exists()? and builtins.is_file()?, "proof-musl", f"missing packaged compiler-rt builtins: {builtins}")
   }
   let readelf = process.which("readelf")?
+  let ar = process.which("ar")?
+  let members = run.text $ar "t" fp"{rootfs}/usr/lib/libc.a"
+  check_libc_members(members)?
   tempdir tmp at fp"{rootfs}/var/tmp/proof-musl" {
     let hello_src = fp"{tmp}/hello.c"
 

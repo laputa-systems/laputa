@@ -13,7 +13,7 @@ export const package_kind = "payload"
 export const ver = "1.2.6"
 
 ## Package release revision.
-export const rel = "21"
+export const rel = "22"
 
 ## Runtime package dependencies.
 export let deps = []
@@ -350,15 +350,17 @@ export proc build(dest: Path) [fs, process, env, error] {
 
   let includes = [f"-I./arch/{arch}", "-I./arch/generic", "-I./src/include", "-I./src/internal", "-I./include"]
 
+  # Buildlib derives archive member names from the source paths it receives.
+  let source_root = p".".resolve()?
   var replaced = []
   var arch_c_files = []
   var arch_s_files = []
 
   for e in fs.children(fp"arch/{arch}")? |> where .kind == "file" {
     if e.ext == "c" {
-      arch_c_files += [e.path]
+      arch_c_files += [e.path.relative_to(source_root)]
     } else if e.ext == "s" or e.ext == "S" {
-      arch_s_files += [e.path]
+      arch_s_files += [e.path.relative_to(source_root)]
     }
   }
 
@@ -369,23 +371,23 @@ export proc build(dest: Path) [fs, process, env, error] {
       for e in fs.children(arch_subdir)? |> where .kind == "file" {
         if e.ext == "c" {
           replaced += [f"{subsys.name}/{e.name.replace(".c", with: "")}"]
-          arch_c_files += [e.path]
+          arch_c_files += [e.path.relative_to(source_root)]
         } else if e.ext == "s" or e.ext == "S" {
           replaced += [f"{subsys.name}/{e.name.replace(f".{e.ext}", with: "")}"]
-          arch_s_files += [e.path]
+          arch_s_files += [e.path.relative_to(source_root)]
         }
       }
     }
   }
 
   var libc_srcs = [
-    e.path
+    e.path.relative_to(source_root)
     for subsys in fs.children(p"src")? |> where .kind == "dir"
     for e in fs.children(subsys.path)? |> where .ext == "c"
     if ! (f"{subsys.name}/{e.name.replace(".c", with: "")}" in replaced)
   ]
   for e in fs.children(p"src/malloc/mallocng")? |> where .ext == "c" {
-    libc_srcs += [e.path]
+    libc_srcs += [e.path.relative_to(source_root)]
   }
 
   p"obj".mkdir()
