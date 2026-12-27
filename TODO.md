@@ -31,26 +31,6 @@ and its remaining limits.
 - **Fix with:** security
 - **Effort:** M
 
-### LAP-210 · P2 · One wrong line in `/etc/sysctl.d` keeps a machine with `doas` from booting
-
-- **Area:** Boot · settings
-- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.boot` (`sysctl_result`, `require_safe_terminal_policy`); `linux.sysctl_load_dirs` in laputa-systems/xsh (`src/modules/linux/real/fs.rs`)
-- **Problem:** `linux.sysctl_load_dirs` stops at the first line that fails, for example a key of a module that is not loaded, and does not name it. Where `doas` is installed, `rc.boot` then fails, so the kernel panics and the machine restarts every 30 seconds. On an installed disk both generations read the same `/etc`, so only the installer medium helps. Without `doas` the boot goes on, but the settings after that line are missing, such as the one that switches IPv6 off. Reproduced in an emulated machine built from the packages.
-- **Recommendation:** (1) Let `sysctl_load_dirs` try every line and name each one that failed, as `mount_all` does. (2) Have the boot name them and go on. Of the shipped settings only `dev.tty.legacy_tiocsti` protects one user from another; the IPv6 settings of `laputa-net` keep an unfiltered machine off IPv6, so name them too. (3) Have the boot write `dev.tty.legacy_tiocsti = 0` itself after it has read the files, so that no other line can prevent it. (4) If the value is still not 0, switch off only `doas`, by binding `/dev/null` over `/usr/bin/doas`, say so on the console and go on without a root shell. A machine without `doas` boots with any value today. This loosens a rule that stops the boot, so it needs the owner's decision first.
-- **Acceptance:** In an emulated machine with `doas`, a wrong line in `/etc/sysctl.d` is named and every other setting is applied. A line that sets `dev.tty.legacy_tiocsti` to 1 has no effect. Where the value can't be set to 0, the machine boots, says why, and `doas` ends with "Permission denied".
-- **Fix with:** none
-- **Effort:** S
-
-### LAP-211 · P3 · A `/etc/doas.conf` that doesn't load leaves no way to open the Workstation's lock
-
-- **Area:** Workstation · lock
-- **Where:** `profiles/qemu-workstation/usr/lib/init/rc.d/01-workstation-lock.boot`, `unlock-check` in `profiles/qemu-workstation/usr/share/tinyland/desktop.conf`, `load_paths` in doas-rs
-- **Problem:** Tinyland asks `doas` to check the password. `doas` loads no rules at all while `/etc/doas.conf` is missing, can be written by others, or has a line that doesn't parse. Then no password opens the lock, and nobody can become root to repair the file. With `lock-at-start yes`, which the installer writes with a password, a reboot doesn't help, and an earlier generation reads the same `/etc`. No other login exists. A changed or deleted rule in a file that loads no longer matters: the lock's rule is in `/etc/doas.d`. `tests/integration/lock_rule.xsh` shows both.
-- **Recommendation:** At boot, keep a copy of the last policy that loads, and put it back when the current one doesn't. That can bring back a looser policy than the one a person was writing, so it needs the owner's decision. A root service that only checks a password would open the lock but leave nobody able to become root. An attempt must cost no less than it does now, and a failed check must never open the lock.
-- **Acceptance:** With a missing or malformed `/etc/doas.conf`, the right password opens the lock after a restart, a wrong one doesn't, and the user can become root to repair the file.
-- **Fix with:** security
-- **Effort:** S
-
 ### LAP-112 · P2 · Package snapshots and trust releases depend on Ed25519 authorization
 
 - **Area:** Security
@@ -85,8 +65,7 @@ and its remaining limits.
 - **Area:** xinit · Logging
 - **Where:** `xinit/xinit.xsh` (log rotation, spawn and show_logs), `xinit/docs/INIT.md#logs`, `tests/integration/log_pressure.xsh`.
 - **Problem:** Combined stdout/stderr goes directly to a file; copy-truncate can lose writes, unlink can strand output, and logs reads only the current file in full. No capture timestamp, stream attribution, or follow mode exists.
-- **Recommendation:** Keep a bounded plain-file per-service log owned by xinit, without a new daemon, database or mandatory syslog. Establish a single writer/rotation boundary that permits rename-and-reopen without losing accepted records; reuse narrow XSH stream/event operations if necessary. Preserve arbitrary output bytes, define timestamp and stream metadata for records, handle partial lines and log pressure explicitly, and bound memory/backpressure so other services remain responsive. Add logs -f, -n N and --since DURATION covering retained rotations; define access permissions and compatibility/migration. Decide first who reads the pipes, because the file cannot keep a single writer while services hold it open themselves. (1) The scanner reads them: no extra process, but `unix.wait_pid1_event` waits on one descriptor, `spawn_process_group_log` opens the file and offers no separate stdout and stderr pipes, a slow disk stalls supervision, and a scanner restart closes every pipe. (2) One logger process per service: isolation and simple rotation, at the cost of one resident `xsh` per logged service. (3) One log process for all services: one resident process, but it needs the pipes handed over and kept open across its own restart. Timestamps and stream names also change the bytes in `current`, which `logs` and the guest proofs read raw today, so the format needs a migration rule.
-- **Measured, December 26, 2026:** Option 2 is built, with docs and tests, on `feat/xinit-service-logger`, and merged with the xinit of e23cf9ef on `claude/lap-174-service-logger` (07372815, 98 xinit tests pass). It stays a branch, for two reasons. Memory: the Workstation has 8 longruns with a log, and after 4,800 lines and 4 seconds of rest their loggers hold 58.6 MB of private memory; one logger per service in a small script of its own holds 25.7 MB, and one process for all services (option 3) 3.4 MB. Blocking: with a logger stopped by `SIGSTOP`, a service writes 64 KiB more and then blocks on its next message. One logger per service holds up that service, one for all holds up every service. A pipe that refuses instead of blocking ends programs that can't bear a lost message. Since 414efd12 a service starts without its log when the disk is full, which was the urgent part. Whoever takes this up again should start from option 3 and first find an answer for a logger that hangs.
+- **Recommendation:** Keep a bounded plain-file per-service log owned by xinit, without a new daemon, database or mandatory syslog. Establish a single writer/rotation boundary that permits rename-and-reopen without losing accepted records; reuse narrow XSH stream/event operations if necessary. Preserve arbitrary output bytes, define timestamp and stream metadata for records, handle partial lines and log pressure explicitly, and bound memory/backpressure so other services remain responsive. Add logs -f, -n N and --since DURATION covering retained rotations; define access permissions and compatibility/migration. Decide first who reads the pipes, because the file cannot keep a single writer while services hold it open themselves. (1) The scanner reads them: no extra process, but `unix.wait_pid1_event` waits on one descriptor, `spawn_process_group_log` opens the file and offers no separate stdout and stderr pipes, a slow disk stalls supervision, and a scanner restart closes every pipe. (2) One logger process per service: isolation and simple rotation, at the cost of one resident `xsh` per logged service. (3) One log process for all services: one resident process, but it needs the pipes handed over and kept open across its own restart. Timestamps and stream names also change the bytes in `current`, which `logs` and the guest proofs read raw today, so the format needs a migration rule. **Measured, December 26, 2026:** Option 2 is built, with docs and tests, on `feat/xinit-service-logger`, and merged with the xinit of e23cf9ef on `claude/lap-174-service-logger` (07372815, 98 xinit tests pass). It stays a branch, for two reasons. Memory: the Workstation has 8 longruns with a log, and after 4,800 lines and 4 seconds of rest their loggers hold 58.6 MB of private memory; one logger per service in a small script of its own holds 25.7 MB, and one process for all services (option 3) 3.4 MB. Blocking: with a logger stopped by `SIGSTOP`, a service writes 64 KiB more and then blocks on its next message. One logger per service holds up that service, one for all holds up every service. A pipe that refuses instead of blocking ends programs that can't bear a lost message. Since 414efd12 a service starts without its log when the disk is full, which was the urgent part. Whoever takes this up again should start from option 3 and first find an answer for a logger that hangs.
 - **Acceptance:** Sequence-numbered concurrent stdout/stderr writers survive multiple rotations without missing or duplicated accepted records in the normal writable-filesystem case; follow crosses rotation, tail/since agree with retained records, and deletion/reopen, disk-full recovery, partial records and shutdown are covered. Existing log-pressure and lifecycle proofs remain green. Document any unavoidable loss and durability boundaries rather than promising lossless power-failure behavior.
 - **Fix with:** architect, os-boundaries
 - **Effort:** L
@@ -100,6 +79,16 @@ and its remaining limits.
 - **Acceptance:** Each scenario produces a reproducible report with execution counts/parents, ownership, resident process memory, and the installed-file inventory; unknown executions and lost events fail closed. Prove a deliberately unlisted executable is detected, maintain existing desktop coverage, and record cold/warm cost and any unqualified workloads. Use the results to propose removals with real workload evidence.
 - **Fix with:** none
 - **Effort:** M
+
+### LAP-210 · P2 · One wrong line in `/etc/sysctl.d` keeps a machine with `doas` from booting
+
+- **Area:** Boot · settings
+- **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.boot` (`sysctl_result`, `require_safe_terminal_policy`); `linux.sysctl_load_dirs` in laputa-systems/xsh (`src/modules/linux/real/fs.rs`)
+- **Problem:** `linux.sysctl_load_dirs` stops at the first line that fails, for example a key of a module that is not loaded, and does not name it. Where `doas` is installed, `rc.boot` then fails, so the kernel panics and the machine restarts every 30 seconds. On an installed disk both generations read the same `/etc`, so only the installer medium helps. Without `doas` the boot goes on, but the settings after that line are missing, such as the one that switches IPv6 off. Reproduced in an emulated machine built from the packages.
+- **Recommendation:** (1) Let `sysctl_load_dirs` try every line and name each one that failed, as `mount_all` does. (2) Have the boot name them and go on. Of the shipped settings only `dev.tty.legacy_tiocsti` protects one user from another; the IPv6 settings of `laputa-net` keep an unfiltered machine off IPv6, so name them too. (3) Have the boot write `dev.tty.legacy_tiocsti = 0` itself after it has read the files, so that no other line can prevent it. (4) If the value is still not 0, switch off only `doas`, by binding `/dev/null` over `/usr/bin/doas`, say so on the console and go on without a root shell. A machine without `doas` boots with any value today. This loosens a rule that stops the boot, so it needs the owner's decision first.
+- **Acceptance:** In an emulated machine with `doas`, a wrong line in `/etc/sysctl.d` is named and every other setting is applied. A line that sets `dev.tty.legacy_tiocsti` to 1 has no effect. Where the value can't be set to 0, the machine boots, says why, and `doas` ends with "Permission denied".
+- **Fix with:** none
+- **Effort:** S
 
 ### LAP-16 · P3 · Exercise sound and wireless device support
 
@@ -393,6 +382,16 @@ and its remaining limits.
 - **Fix with:** os-boundaries
 - **Effort:** S
 
+### LAP-211 · P3 · Recover administrative access when the Workstation policy cannot load
+
+- **Area:** Workstation · lock
+- **Where:** `packages/laputa-doas/request.xsh`, `profiles/qemu-workstation/usr/share/tinyland/desktop.conf`, `tests/integration/fixtures/workstation_doas.xsh`
+- **Problem:** The default screen lock verifies only the connecting user's password, independently of `/etc/doas.conf`. A missing, unsafe or malformed file still denies administrative commands, including edits to repair the policy. A reboot or generation rollback shares the damaged `/etc`. A local override using the old `doas` checker can still prevent unlocking.
+- **Recommendation:** Qualify a recovery procedure with an independently authenticated administrator. Do not automatically restore an earlier, possibly more permissive policy or let an unlock request execute a command.
+- **Acceptance:** After an installed restart with a missing, writable or malformed policy, the default lock accepts the correct password and rejects a wrong one. Ordinary administrative commands remain denied. Prove an authorized recovery path can repair the file without weakening those checks.
+- **Fix with:** security
+- **Effort:** S
+
 ### LAP-98 · P4 · pkgconf compiles libpkgconf twice with no known library consumer
 
 - **Area:** Build
@@ -411,16 +410,6 @@ and its remaining limits.
 - **Fix with:** none
 - **Effort:** S
 
-### LAP-202 · P4 · Remove the browser's crash handler once Chromium is built without it
-
-- **Area:** Workstation · browser
-- **Where:** `packages/chromium/PKGBUILD.xsh` (`elf_paths`); `qualification/execution-census/programs.json`
-- **Problem:** `chrome_crashpad_handler` stays resident with the browser and nothing reads its dumps. The pinned release [does not run without it](docs/BROWSER.md#crash-handler).
-- **Recommendation:** When chromium-build's CHB-37 is released, pin that release and drop the file and its census row.
-- **Acceptance:** `make census-workstation` neither runs nor finds the handler, and `make terminal-workstation` and the browser proof pass.
-- **Fix with:** delete
-- **Effort:** S
-
 ### LAP-195 · P4 · Storage::presign_put has no callers
 
 - **Area:** Mirror · dead code
@@ -428,6 +417,16 @@ and its remaining limits.
 - **Problem:** The method can sign upload URLs but nothing calls it, so it widens what the storage type offers without a consumer.
 - **Recommendation:** Delete it with anything only it uses.
 - **Acceptance:** `presign_put` no longer appears in `mirror/` and the mirror builds.
+- **Fix with:** delete
+- **Effort:** S
+
+### LAP-202 · P4 · Remove the browser's crash handler once Chromium is built without it
+
+- **Area:** Workstation · browser
+- **Where:** `packages/chromium/PKGBUILD.xsh` (`elf_paths`); `qualification/execution-census/programs.json`
+- **Problem:** `chrome_crashpad_handler` stays resident with the browser and nothing reads its dumps. The pinned release [does not run without it](docs/BROWSER.md#crash-handler).
+- **Recommendation:** When chromium-build's CHB-37 is released, pin that release and drop the file and its census row.
+- **Acceptance:** `make census-workstation` neither runs nor finds the handler, and `make terminal-workstation` and the browser proof pass.
 - **Fix with:** delete
 - **Effort:** S
 
