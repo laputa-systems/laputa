@@ -62,9 +62,7 @@ proc caller() -> Result[Caller, Error] {
   Ok(Caller(pid:, uid:, name: user.by_uid(uid)?.name, groups: [bytes.unpack_le(peer, 4, 8)?, @own], cgroup:, confined: bound))
 }
 
-proc read_request() -> Result[Asked, Error] {
-  let message = wire.receive(CONNECTION, LONGEST_REQUEST, REQUEST_TIME)?
-  guard message != null else { fail "the client left" }
+proc read_request(message: wire.Message) -> Result[Asked, Error] {
   guard message.kind == wire.REQUEST else { fail "the client sent no request" }
   let words = message.body.utf8()?.split("\0")
   guard words.len() >= 5 and words[-1] == "" and words[3] != "" else { fail "the request names no command" }
@@ -76,10 +74,13 @@ pure named(name: Str, uid: Int) -> List[Str] {
   [name, f"{uid}"]
 }
 
-proc is_password_of(name: Str, password: Str) -> Result[Bool, Error] {
+proc is_password_of(name: Str, password: Str, lock_probe = false) -> Result[Bool, Error] {
   for line in SHADOW.read_text()?.lines() {
     let fields = line.split(":")
-    return Ok(fields.len() > 1 and fields[1].starts_with("$") and applet.verify_password(password, fields[1])) when fields[0] == name
+    continue unless fields[0] == name
+    guard fields.len() >= 2 else { fail "missing password field" }
+    return Ok(true) when lock_probe and password == "" and fields[1] in ["", "*"]
+    return Ok(fields[1].starts_with("$") and applet.verify_password(password, fields[1]))
   }
   Ok(false)
 }
@@ -135,12 +136,25 @@ proc carry(who: Caller, asked: Asked, target: Str) -> Result[Unit, Error] {
 
 proc serve() -> Result[Unit, Error] {
   let who = caller()?
-  let asked = read_request()?
+  let message = wire.receive(CONNECTION, LONGEST_REQUEST, REQUEST_TIME)?
+  guard message != null else { fail "the client left" }
   if who.confined {
     log(f"refused: process {who.pid} of {who.name} is confined")
     refuse("a confined program cannot become another user")
     return
   }
+  if message.kind == wire.UNLOCK {
+    guard message.lent.is_empty() and message.body.len() <= LONGEST_PASSWORD else { fail "invalid unlock request" }
+    let password = message.body.utf8()?
+    if "\0" not in password and is_password_of(who.name, password, lock_probe: true)? {
+      wire.send(CONNECTION, wire.UNLOCKED)
+    } else {
+      time.sleep(WRONG_PASSWORD_DELAY) unless password == ""
+      refuse("Authentication failed")
+    }
+    return
+  }
+  let asked = read_request(message)?
   let target = user.lookup(asked.target) ?? null
   if target == null {
     refuse(f"no user {asked.target}")

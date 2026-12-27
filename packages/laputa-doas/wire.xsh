@@ -16,6 +16,10 @@ export const STARTED = 4
 export const REFUSED = 5
 ## The command ended: 1 if by a signal, and the status or the signal.
 export const ENDED = 6
+## Verify only the connected user's password. No command, identity or descriptors.
+export const UNLOCK = 7
+## An empty probe also succeeds for an unconfigured desktop.
+export const UNLOCKED = 8
 
 const HEADER = 5
 

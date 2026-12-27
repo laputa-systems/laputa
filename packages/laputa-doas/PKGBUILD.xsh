@@ -9,7 +9,7 @@ export const package_kind = "payload"
 export const ver = "1"
 
 ## Package recipe export.
-export const rel = "2"
+export const rel = "3"
 
 ## Package recipe export.
 export let deps = []
@@ -23,6 +23,7 @@ export const runtime_only_deps = ["baselayout", "xinit", "xsh"]
 type Installed = {source: Path, target: Path, mode: Int}
 
 let installed = [
+  Installed(source: p"unlock.xsh", target: p"usr/lib/laputa-doas/unlock.xsh", mode: 0o755),
   Installed(source: p"doas.xsh", target: p"usr/lib/laputa-doas/doas.xsh", mode: 0o755),
   Installed(source: p"service.xsh", target: p"usr/lib/laputa-doas/service.xsh", mode: 0o755),
   Installed(source: p"request.xsh", target: p"usr/lib/laputa-doas/request.xsh", mode: 0o755),

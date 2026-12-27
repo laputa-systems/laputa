@@ -2,6 +2,7 @@
 ##! Everything a wrong turn could run or load is a trap here: a program records the user who ran it, and a module stops whoever loads it.
 const DOAS = p"/usr/bin/doas"
 const CHECK = "/usr/lib/laputa/check-password.xsh"
+const UNLOCK = "/usr/lib/laputa-doas/unlock.xsh"
 const DRIVES = "/usr/lib/laputa/drives-root.xsh"
 const WIFI = "/usr/lib/laputa/wifi-root.xsh"
 const POLICY = p"/etc/doas.conf"
@@ -325,24 +326,45 @@ policy.write(f"{policy.read_text()?}permit :wheel\n")
   guard "ended-0" in changed and POLICY.read_text()?.ends_with("\npermit :wheel\n") else { fail f"the policy was not changed: {changed}" }
   let asked = ask(trap, [DOAS.display(), "-n", WIFI], "")?
   guard DENIED in asked.said else { fail f"the added line changed nothing: {asked.said}" }
-  let genuine = [DOAS.display(), "-n", CHECK]
-  guard ask(trap, genuine, PASSWORD)?.code == 0 else { fail "the lock refuses the password after the change" }
-  for argv in [genuine, [@genuine, "x"]] {
-    guard ask(trap, argv, "x")?.code != 0 else { fail f"{argv.join(" ")} took a wrong password after the change" }
+  guard ask(trap, [UNLOCK], PASSWORD)?.code == 0 else { fail "the lock refuses the password after the change" }
+  for wrong in ["", "x", PLANTED] {
+    guard ask(trap, [UNLOCK], wrong)?.code != 0 else { fail "the lock took a wrong password after the change" }
   }
-  guard ask(trap, [@genuine, "x"], PASSWORD)?.code != 0 else { fail "the free rule takes an argument" }
+  guard ask(trap, [DOAS.display(), "-n", CHECK], PASSWORD)?.code != 0 else { fail "the lock bypassed administrative policy" }
+  guard ask(trap, [DOAS.display(), "-n", CHECK, "x"], PASSWORD)?.code != 0 else { fail "the free rule takes an argument" }
   report("LOCK_RULE", "a policy without its free rules still opens the lock, for the password alone")
 }
 
 proc prove_passwd(trap: Trap) {
   let said = converse("doas passwd laputa", [{prompt: ") password:", answer: PASSWORD}, {prompt: "New password:", answer: CHANGED}, {prompt: "Retype password:", answer: CHANGED}])?
   guard "ended-0" in said else { fail f"doas passwd laputa failed: {said}" }
-  guard ask(trap, [DOAS.display(), "-n", CHECK], CHANGED)?.code == 0 else { fail "the lock refuses the changed password" }
-  guard ask(trap, [DOAS.display(), "-n", CHECK], PASSWORD)?.code != 0 else { fail "the lock still takes the old password" }
+  guard ask(trap, [UNLOCK], CHANGED)?.code == 0 else { fail "the lock refuses the changed password" }
+  guard ask(trap, [UNLOCK], PASSWORD)?.code != 0 else { fail "the lock still takes the old password" }
   report("PASSWD", "doas passwd laputa asks for the password, then changes it for the lock")
 }
 
-proc main() {
+proc prove_invalid_policy() {
+  guard unix.id()?.euid == 0 and env.get("DOAS_USER")? == "laputa" else { fail "expected the installed drill's administrator" }
+  let account = user.lookup("laputa")?
+  let groups = user.groups(account.name)?
+  let original = POLICY.read_text()?
+  defer POLICY.write(original)
+  POLICY.write("invalid rule\n")
+  for password in [PASSWORD, PLANTED] {
+    let command = process.command_argv(Path(UNLOCK), [UNLOCK], stdin: bytes.from_text(password))
+    let result = process.run(process.with_credentials(command, uid: account.uid, gid: account.gid, groups:)?)?
+    assert result.ok == (password == PASSWORD)
+  }
+  let admin = process.command_argv(DOAS, ["doas", "-n", CHECK], stdin: bytes.from_text(PASSWORD))
+  assert ! process.run(process.with_credentials(admin, uid: account.uid, gid: account.gid, groups:)?)?.ok
+}
+
+proc main(...argv: List[Str]) {
+  if argv == ["invalid-policy"] {
+    prove_invalid_policy()
+    return
+  }
+  assert argv.is_empty()
   let account = user.lookup("laputa")?
   let wheel = group.lookup("wheel")?
   let identity = unix.id()?
@@ -356,6 +378,8 @@ proc main() {
   prove_wifi(trap)
   prove_refusals(trap)
   prove_terminal(trap)
+  let checked = converse(f"doas xsh {process.script_path()?} -- invalid-policy", [{prompt: ") password:", answer: PASSWORD}])?
+  guard "ended-0" in checked else { fail f"the lock depended on invalid policy: {checked}" }
   prove_lock_rule(trap)
   prove_passwd(trap)
 }

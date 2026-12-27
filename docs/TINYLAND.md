@@ -283,24 +283,24 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   to `/var/log/tinyland/current` or to the program that asked. After setting one, add
   `lock-at-start yes` to `/etc/tinyland/desktop.conf` to lock each start.
 - **The lock takes the password that `login` takes:**
-  Tinyland runs `check-password.xsh` through `doas`, which reads `/etc/shadow` as root
-  and answers with its exit status. Tinyland itself stays unprivileged.
+  Tinyland runs `/usr/lib/laputa-doas/unlock.xsh`. The broker checks the password
+  for the kernel-reported peer against `/etc/shadow`. The request accepts no
+  account name, command or file descriptors. Tinyland stays unprivileged.
 - **To lock an idle session,** set `lock-after` in `/etc/tinyland/desktop.conf`. It is off
   by default, and a playing video doesn't hold it off.
 - **A compositor that dies while locked comes back locked.** A reboot starts as
   `lock-at-start` says.
 - **With a password from the installer, `doas` asks for it.** The installer writes
   `/etc/doas.conf` with `permit :wheel` and a free rule for `check-password.xsh` without
-  arguments, which the lock runs without a terminal, and others for
+  arguments for older lock configurations, and others for
   [USB drives](#usb-drives) and [Wi-Fi](#wi-fi). So the user's own programs can test a
   password, without a limit on tries, but can't become root without one. A program that shows a false prompt
   can still learn it.
-- **The lock's rule has a file of its own,** `/etc/doas.d/zz-laputa-lock.conf`, which each
-  boot of the Workstation puts back. `doas` reads that directory after `/etc/doas.conf`, and
-  the last match wins, so a rule added, deleted or denied there leaves the lock as it was.
-  A `/etc/doas.conf` that is missing, that others can write, or with a line that doesn't
-  parse still stops `doas` altogether: nobody gets root, and after a restart no password
-  opens the lock. Before you restart, check an edit as the desktop user:
+- **The lock works independently of administrative policy.** A missing, unsafe or
+  malformed `/etc/doas.conf` still prevents administrative commands. Unlocking
+  does not grant repair privileges. Keep a recovery path available and check
+  edits as the desktop user before restarting. The boot rule in `/etc/doas.d`
+  serves older generations using the previous checker.
 
   ```sh
   doas -C /etc/doas.conf /usr/lib/laputa/check-password.xsh
@@ -321,8 +321,8 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   permit nopass :wheel as root cmd /usr/lib/laputa/wifi-root.xsh args
   ```
 
-  The last matching rule wins, so keep them in this order. Without the second one, no
-  password ends the lock, and without the other two, `drives` and `wifi` don't work. A
+  The last matching rule wins, so keep them in this order. Only older lock
+  configurations need the second rule. The other two let `drives` and `wifi` work. A
   system whose installer set a password before one of them existed needs its line added by
   hand.
 - **Ctrl+Alt+Fn does nothing here.** The [seat service](SEAT.md#virtual-consoles) follows no console as shipped.
