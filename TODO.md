@@ -212,7 +212,7 @@ and its remaining limits.
 - **Area:** Installer
 - **Where:** build-installer-image.xsh (ISO layout); system/iso writer
 - **Problem:** The ISO boots only as a hybrid GPT disk through its ESP partition. Firmware that boots optical media through El Torito, and tools that write the ISO to a CD or present it as one (some BMC virtual media), find no boot record.
-- **Recommendation:** Add an El Torito UEFI boot catalog entry pointing at the existing ESP image and boot the ISO as a CD-ROM in installer-qemu-test.
+- **Recommendation:** A boot record alone is not enough. Linux doesn't read a partition table on a CD drive, and Laputa's kernel has no driver for one (`BLK_DEV_SR`, `ISO9660_FS`), so it would wait forever for its root partition. First decide how the installer gets its root from such a medium, for example from an archive in the ESP that firmware reads. Then add an El Torito UEFI boot catalog entry pointing at the existing ESP image and boot the ISO as a CD-ROM in installer-qemu-test.
 - **Fix with:** none
 - **Effort:** S
 
@@ -240,15 +240,6 @@ and its remaining limits.
 - **Where:** xinit/tests/fixtures/dhcp_vm_host.xsh (`SCENARIO=pause|wall`)
 - **Problem:** The clock guest used to import a module that only `xsht` can load, so both scenarios stopped before they began. It now loads under plain `xsh`, which a test checks, but neither scenario has run on a real guest since. `docs/QEMU.md` reports both as requalified at XSH `b6b5e5a1d`, although the guest already imported that module there, so its record needs the same run. laputa #86 moved the host side to `vm.xsh`, and its QMP `stop` and `cont` calls are proven by `set_link` only.
 - **Recommendation:** Run `pause` and `wall` on a host with KVM, inside an admitted bench leaf.
-- **Fix with:** root-cause
-- **Effort:** S
-
-### LAP-145 · P3 · The Developer guest's DHCP lease sometimes never binds on a run that follows another VM run
-
-- **Area:** Networking · VM drills
-- **Where:** `guest/qemu-developer-proof.xsh` (`wait_for_lease` polls `/run/dhcpc/eth0.status` for `bound` for 90 s); `tests/integration/developer_guest.xsh`
-- **Problem:** About one in ten Developer drill boots ended with `LAPUTA_DEVELOPER_FAILED dhcp lease never bound`: after 90 s the client was still in `no_link` although the interface had carrier. The cause is in XSH core. `dhcpc` read the interface before it subscribed to link events and never read it again without one. virtio-net raises carrier from a work item the first time the interface is opened, so on a booting guest the carrier can come up in between, and its event is lost. Rebinding virtio-net before each client start reproduced it in 36 of 150 starts at the pinned XSH and in 0 of 150 with the fix.
-- **Recommendation:** The fix is on XSH branch `fix/dhcp-link-race` (`c1fb31193`). Once it is released, move `XSH_COMMIT` in `infra/asterinas/inputs.lock` and the `packages/xsh` seed to it, then close this ticket after a run of back-to-back Developer boots without `no_link`.
 - **Fix with:** root-cause
 - **Effort:** S
 
@@ -328,8 +319,8 @@ and its remaining limits.
 
 - **Area:** Networking · Physical hardware
 - **Where:** XSH `core/ethtool.xsh` and its tests, Laputa `packages/xsh/PKGBUILD.xsh`, `packages/laputa-net` and Workstation network policy.
-- **Problem:** XSH has an ethtool applet, but it is not in Laputa's declared /usr/bin applet set. The old requirement to configure Wake-on-LAN has no documented installed-system path.
-- **Recommendation:** Check the pinned applet's actual Wake-on-LAN get/set coverage; expose it through the existing applet packaging only when useful and coordinate any missing reusable operation with XSH. Add explicit per-interface opt-in policy applied at the correct device lifecycle boundary, not a general ifup shell-hook framework. Handle unsupported adapters cleanly and avoid changing defaults.
+- **Problem:** XSH has an ethtool applet, but it is not in Laputa's declared /usr/bin applet set. The old requirement to configure Wake-on-LAN has no documented installed-system path. Laputa's kernel has no driver for a physical network card yet, so nothing can use the setting today.
+- **Recommendation:** Wait for the first such driver. Then check the pinned applet's actual Wake-on-LAN get/set coverage; expose it through the existing applet packaging only when useful and coordinate any missing reusable operation with XSH. Add explicit per-interface opt-in policy applied at the correct device lifecycle boundary, not a general ifup shell-hook framework. Handle unsupported adapters cleanly and avoid changing defaults.
 - **Acceptance:** Validate query/configuration and failure paths against existing XSH tests and an installed guest; show persistence/reapplication after interface recreation or reboot. Where a physical NIC supports it, qualify actual wake from the intended power state with the supported firmware/driver and record evidence. Do not claim simulated configuration proves physical wake.
 - **Fix with:** none
 - **Effort:** M
