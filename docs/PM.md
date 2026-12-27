@@ -754,5 +754,12 @@ The remaining limits are these:
 - Overlay sources are read through a root opened after the overlay was
   digested, and are not re-hashed.
 
-Kill tests establish atomic visibility only. Durability rests on the fsync
-order, observed with `strace`; power loss has not been tested.
+Kill tests establish atomic visibility only. Durability of a published
+artifact is shown by the
+[store fault drill](TESTING.md#lose-power-and-fail-writes-under-the-package-store),
+which replays every write and flush of one publication on ext4. A run that
+finds an artifact already published flushes the store directory before it
+reports the artifact as its own result, because the run that published it may
+have been stopped before that flush. Generations, activation records and the
+trust floor rest on the same fsync order, observed with `strace`; power loss
+has not been tested for them, nor for any store on xfs.
