@@ -19,13 +19,13 @@ proc machine(ctx: TestContext, name: Str) -> Result[Machine, Error] {
   Machine(root:, kept: work / "kept", store: work / "saved")
 }
 
-proc plan(slot: Machine, generation: Str) -> Result[kept_files.Takeover, Error] {
+proc plan(slot: Machine, generation: Str, copied: Map[Int]) -> Result[kept_files.Takeover, Error] {
   let entries = [entry for name in kept_files.kept_folders for entry in installed_disk.root_entries(slot.root, slot.root / name)?]
-  kept_files.takeover(slot.root, generation, slot.kept, entries, image_ns)
+  kept_files.takeover(slot.root, generation, slot.kept, entries, image_ns, copied)
 }
 
 proc take(slot: Machine, generation: Str) -> Result[kept_files.Takeover, Error] {
-  let planned = plan(slot, generation)?
+  let planned = plan(slot, generation, {})?
   kept_files.take_over(slot.root, planned, slot.kept, slot.store)
   planned
 }
@@ -46,6 +46,7 @@ test test_saved_files_get_their_place_with_owner_and_mode [fs, process, error] {
   assert (slot.root / "root/notes").read_text()? == "first notes\n", "the slot was changed"
   assert ! (slot.kept / ".partial").exists()?
   assert (slot.kept / "usr/local/bin").is_dir()?
+  assert slot.kept.metadata()?.mode % 512 == 0o700, "others can read the names of root's files"
 }
 
 test test_deleted_and_edited_files_stay_as_the_person_left_them [fs, process, error] { |ctx|
@@ -97,6 +98,31 @@ test test_the_last_change_of_a_file_gets_its_place_and_the_other_is_put_aside [f
   assert ! (slot.kept / ".partial").exists()?
 }
 
+test test_a_file_that_this_boot_copied_competes_with_the_time_of_its_change [fs, process, time, error] { |ctx|
+  let slot = machine(ctx, "same-boot")?
+  let first = take(slot, "b")?
+  let older = first.taken.get("root/notes")?
+  time.sleep(20ms)
+  (slot.root / "root/notes").write("later in a\n")
+  time.sleep(20ms)
+  (slot.kept / "root/notes").write("first notes\n")
+  assert plan(slot, "a", {})?.clashes == [p"root/notes"]
+  assert plan(slot, "a", {"root/notes": older})?.newer == [p"root/notes"]
+}
+
+test test_a_kept_folder_that_is_a_link_is_named_and_not_counted_as_copied [fs, process, error] { |ctx|
+  let slot = machine(ctx, "link")?
+  (slot.root / "opt").remove()
+  (slot.root / "home/opt").mkdir()
+  (slot.root / "home/opt/tool").write("elsewhere\n")
+  (slot.root / "opt").symlink(to: slot.root / "home/opt")
+  for _ in range(2) {
+    let taken = take(slot, "a")?
+    assert taken.links == [p"opt"] and ! ("opt" in taken.taken)
+  }
+  assert (fs.children(slot.kept / "opt")? |> collect).is_empty()
+}
+
 test test_a_folder_that_became_a_file_does_not_stop_the_rest [fs, process, error] { |ctx|
   let slot = machine(ctx, "blocked")?
   kept_files.create_kept_folders(slot.kept)
@@ -132,7 +158,7 @@ test test_two_slots_fill_the_same_folders [fs, process, error] { |ctx|
   assert kept_files.taken_from(slot.kept, "b")?.len() > 0
 }
 
-type BindReport = {notices: List[Str], notes: Str, own: Str, saved: Str, local: Bool, disk: Bool, backup_in_state: Bool}
+type BindReport = {notices: List[Str], notes: Str, own: Str, linked: Str, saved: Str, local: Bool, disk: Bool, backup_in_state: Bool}
 
 test test_a_disk_mounted_in_a_kept_folder_is_not_part_of_the_state [fs, process, error] { |ctx|
   let work = path.absolute(test.temp_dir(ctx, name: "bind")?)?
@@ -147,7 +173,7 @@ test test_a_disk_mounted_in_a_kept_folder_is_not_part_of_the_state [fs, process,
     propagation: "private",
   )?
   assert status.ok
-  assert json.read(output)?.require(BindReport)? == BindReport(notices: ["not kept yet, still the running system's own: /opt"], notes: "kept\n", own: "the slot's\n", saved: "saved\n", local: true, disk: true, backup_in_state: false)
+  assert json.read(output)?.require(BindReport)? == BindReport(notices: ["not kept yet, still the running system's own: /opt", "/srv is the running system's own and the next update does not keep it: it is not a folder"], notes: "kept\n", own: "the slot's\n", linked: "behind a link\n", saved: "saved\n", local: true, disk: true, backup_in_state: false)
 }
 
 test test_an_image_with_files_in_a_kept_folder_is_refused [fs, error] { |ctx|

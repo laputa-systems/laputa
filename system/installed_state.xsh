@@ -213,6 +213,13 @@ export proc create_kept_places(root: Path) [fs, error] -> Result[List[Str], Erro
   }
 }
 
+# A bind would follow a link and hide what it leads to. A private one shows nothing of what is mounted in it later.
+proc bind_kept_folder(source: Path, target: Path) {
+  guard fs.stat(target)?.kind == "dir" else { fail "it is not a folder" }
+  bind_over(source, target)
+  linux.mount(b"none", target, options: ["private"])
+}
+
 ## Bind the kept folders below KEPT over their places in ROOT, and return what the running system goes without. A folder that KEPT does not hold stays the root's own. A filesystem that is later mounted inside one is not seen below KEPT.
 export proc bind_kept(kept: Path, root: Path) [fs, process, error] -> Result[List[Str], Error] {
   let absent = [f"/{name}" for name in kept_files.kept_folders if ! ((kept / name).is_dir() ?? false)]
@@ -220,11 +227,7 @@ export proc bind_kept(kept: Path, root: Path) [fs, process, error] -> Result[Lis
     if ! absent.is_empty() { yield f"not kept yet, still the running system's own: {absent.join(", ")}" }
     for name in kept_files.kept_folders {
       continue unless (kept / name).is_dir() ?? false
-      let bound = try {
-        bind_over(kept / name, root / name)
-        linux.mount(b"none", root / name, options: ["private"])
-      }
-      if let Err(problem) = bound { yield f"/{name} is the running system's own and the next update does not keep it: {problem.message}" }
+      if let Err(problem) = bind_kept_folder(kept / name, root / name) { yield f"/{name} is the running system's own and the next update does not keep it: {problem.message}" }
     }
   }
 }

@@ -355,6 +355,26 @@ proc kept_folders() {
   assert installed_activation.activate_bundle(second, p"bundle-c")? == receipt("c")?.id, "copied files still stop an update"
 }
 
+# Not knowing what the other slot holds is no reason to forget what was copied from it, because deleted files would come back.
+proc kept_folders_with_an_unreadable_record() {
+  confirm_b()
+  save_files("a")
+  let second = running(receipt("b")?.id, "b")?
+  assert installed_activation.fill_kept_folders(second, p"console")? == []
+  let kept = p"state/var/laputa-kept"
+  (kept / "root/notes").remove()
+  let record = fp"{state}/slots/uuid-a"
+  let held = record.read_text()?
+  record.remove()
+  record.mkdir()
+  let notices = installed_activation.fill_kept_folders(second, p"console")?
+  assert notices.len() == 1 and "are still only there" in notices[0], notices.join("; ")
+  record.remove()
+  record.write(held)
+  assert installed_activation.fill_kept_folders(second, p"console")? == []
+  assert ! (kept / "root/notes").exists()?, "a deleted file came back"
+}
+
 # Without room nothing is half copied, both slots keep their files, and the next update still names them.
 proc kept_folders_without_room() {
   confirm_b()
@@ -612,6 +632,7 @@ proc main(...argv: List[Str]) [fs, process, time, error] {
     "no-room-for-copies" => copies_without_room()
     "runs-out-of-room" => update_running_out_of_room()
     "kept-folders" => kept_folders()
+    "kept-folders-unreadable-record" => kept_folders_with_an_unreadable_record()
     "kept-folders-no-room" => kept_folders_without_room()
     "private-lock" => private_lock()
     "damaged-bundle" => damaged_bundle()

@@ -11,6 +11,9 @@ proc main(...argv: List[Str]) [fs, process, error] {
   for name in ["root", "opt", "mnt"] { (root / name).mkdir() }
   (root / "opt/own").write("the slot's\n")
   (root / "usr").mkdir()
+  (base / "elsewhere").mkdir()
+  (base / "elsewhere/data").write("behind a link\n")
+  (root / "srv").symlink(to: base / "elsewhere")
   for name in ["root", "mnt/backup", "srv", "usr/local/bin"] { (kept / name).mkdir() }
   (kept / "root/notes").write("kept\n")
 
@@ -18,12 +21,13 @@ proc main(...argv: List[Str]) [fs, process, error] {
   let notices = installed_state.bind_kept(kept, root)?
   linux.mount(b"tmpfs", root / "mnt/backup", fstype: "tmpfs", options: ["size=1m"])
   (root / "mnt/backup/repo").write("a backup\n")
-  (root / "srv/data").write("saved\n")
+  (root / "root/data").write("saved\n")
   let report = json.encode({
     notices: [@missing, @notices],
     notes: (root / "root/notes").read_text()?,
     own: (root / "opt/own").read_text()?,
-    saved: (kept / "srv/data").read_text()?,
+    linked: (root / "srv/data").read_text()?,
+    saved: (kept / "root/data").read_text()?,
     local: (root / "usr/local/bin").is_dir()?,
     disk: (root / "mnt/backup/repo").exists()?,
     backup_in_state: (kept / "mnt/backup/repo").exists()?,

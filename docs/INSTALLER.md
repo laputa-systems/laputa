@@ -151,6 +151,8 @@ owners, modes, links, times and extended attributes. It changes nothing in the s
 - **The last change wins and nothing is lost.** When a file was changed in two systems, the one
   that changed last gets the place. The other goes to `/var/laputa-saved`, below the name of its
   generation or below `kept`, and the console names it.
+- **A link is left alone.** When `/opt`, for example, is a link in a slot, nothing is copied from
+  it, and the console names it. In the running slot it keeps leading where it did.
 - **A cut copy starts again.** The files get their places only when all of them are on disk.
 - **A long copy is announced** on the console. The watchdog is kept alive meanwhile. The boot
   of a new generation is counted before it, so a power cut during the copy starts the old

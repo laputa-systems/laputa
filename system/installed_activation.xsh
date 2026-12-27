@@ -29,8 +29,9 @@ const next_loader_path = "\\EFI\\BOOT\\NEXT.EFI"
 const slot_stop_name = "slot-partial"
 # Names the boot in which the firmware was found to have lost the boot entry of an earlier activation.
 const lost_entry_name = "boot-entry-lost"
-## Where `--save-files` puts copies, below the state filesystem.
-export const kept_path = "var/laputa-kept"
+# Where the folders live that updates keep, below the state filesystem.
+const kept_path = "var/laputa-kept"
+# Where `--save-files` puts copies, below the state filesystem.
 const saved_files_path = "var/laputa-saved"
 # Folders of the root that hold no file a person keeps there: the state trees, which are mounted over the root's, and those that are empty after every restart.
 const passed_over = [@installed_state.installed_state_trees, "dev", "proc", "run", "sys", "tmp"]
@@ -584,17 +585,19 @@ export proc roll_back(system: InstalledSystem, stop_at: ActivationStop? = null, 
   target.id
 }
 
-# Copy what the kept folders lack from the root filesystem of GENERATION mounted at ROOT. A copy can take minutes, so CONSOLE says so first.
-proc take_from(system: InstalledSystem, root: Path, generation: Str, console: Path) -> Result[List[Str], Error] {
+type Taken = {notices: List[Str], copied: Map[Int]}
+
+# Copy what the kept folders lack from the root filesystem of GENERATION mounted at ROOT. A copy can take minutes, so CONSOLE says so first. COPIED is what this boot copied from the other slot before.
+proc take_from(system: InstalledSystem, root: Path, generation: Str, console: Path, copied: Map[Int]) -> Result[Taken, Error] {
   let state = system.state_dir.parent()
   let kept = state / kept_path
   var entries: List[saved_files.RootEntry] = []
   for name in kept_files.kept_folders {
-    let found = if (root / name).exists()? { installed_disk.root_entries(root, root / name)? } else { [] }
+    let found = if (root / name).exists(follow_symlinks: false)? { installed_disk.root_entries(root, root / name)? } else { [] }
     entries += [entry for entry in found if ! (caches |> any { |cache| f"{entry.path}/".starts_with(f"{cache}/") })]
   }
 
-  let plan = kept_files.takeover(root, generation, kept, entries, installed_disk.changed_ns(fp"{root}/{installed_receipt_path}")?)?
+  let plan = kept_files.takeover(root, generation, kept, entries, installed_disk.changed_ns(fp"{root}/{installed_receipt_path}")?, copied)?
   if plan.size > 0 {
     let needed = plan.size + spare_bytes
     let free = installed_disk.free_bytes(state)?
@@ -603,9 +606,14 @@ proc take_from(system: InstalledSystem, root: Path, generation: Str, console: Pa
   }
 
   kept_files.take_over(root, plan, kept, state / saved_files_path)
+  var notices = [f"/{name} is not a folder in generation {generation}, so nothing was copied from it" for name in plan.links]
   let aside = [@plan.newer, @plan.clashes]
-  if aside.is_empty() { return Ok([]) }
-  Ok([f"these files were changed in two systems; the last change is in place and the other is in /{saved_files_path}:{file_list(aside)}"])
+  if ! aside.is_empty() {
+    notices += [f"these files were changed in two systems; the last change is in place and the other is in /{saved_files_path}:{file_list(aside)}"]
+  }
+  var times: Map[Int] = {}
+  for name in [@plan.files, @plan.newer] { times[name.display()] = plan.taken.get(name.display())? }
+  Ok(Taken(notices:, copied: times))
 }
 
 ## Fill the folders that updates keep with what people saved in either root slot, before early boot binds them. Returns what was not copied and why. It stays where it is, and the next boot tries again.
@@ -613,31 +621,37 @@ export proc fill_kept_folders(system: InstalledSystem, console: Path) [fs, proce
   let kept = system.state_dir.parent() / kept_path
   var notices: List[Str] = []
   var complete = true
+  var copied: Map[Int] = {}
   let running = try {
     let root = installed_disk.open_root()?
-    let taken = take_from(system, root, system.generation, console)
+    let taken = take_from(system, root, system.generation, console, copied)
     let closed = installed_disk.close_root()
-    let lines = taken?
+    let result = taken?
     closed?
-    lines
+    result
   }
   match running {
-    Ok(lines) => notices += lines
+    Ok(result) => { notices += result.notices; copied = result.copied }
     Err(problem) => { complete = false; notices += [f"files saved in the running system were not copied to /{kept_path}: {problem.message}"] }
   }
 
-  let held = slot_generation(system.state_dir, system.other) ?? null
+  let recorded = slot_generation(system.state_dir, system.other)
+  if let Err(problem) = recorded {
+    complete = false
+    notices += [f"files saved in the system on {system.other.device} are still only there: {problem.message}"]
+  }
+  let held = recorded ?? null
   if held != null {
     let other = try {
       let root = installed_disk.open_slot(system.other.device)?
-      let taken = take_from(system, root, held, console)
+      let taken = take_from(system, root, held, console, copied)
       let closed = installed_disk.close_slot()
-      let lines = taken?
+      let result = taken?
       closed?
-      lines
+      result
     }
     match other {
-      Ok(lines) => notices += lines
+      Ok(result) => notices += result.notices
       Err(problem) => { complete = false; notices += [f"files saved in generation {held} are still only on {system.other.device}: {problem.message}"] }
     }
   }

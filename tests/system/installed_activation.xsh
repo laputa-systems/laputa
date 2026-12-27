@@ -66,6 +66,8 @@ test test_a_damaged_copy_of_the_running_system_does_not_stop_updates [fs, proces
 
 test test_saved_files_of_both_slots_get_their_place_at_boot [fs, process, env, error] { |ctx| require_scenario(ctx, "kept-folders") }
 
+test test_an_unreadable_slot_record_does_not_bring_deleted_files_back [fs, process, env, error] { |ctx| require_scenario(ctx, "kept-folders-unreadable-record") }
+
 test test_a_boot_without_room_leaves_saved_files_where_they_are [fs, process, env, error] { |ctx| require_scenario(ctx, "kept-folders-no-room") }
 
 test test_only_root_can_open_the_activation_lock [fs, process, env, error] { |ctx| require_scenario(ctx, "private-lock") }
