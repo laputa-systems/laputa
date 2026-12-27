@@ -403,7 +403,8 @@ $XSH_HOST tests/integration/lock_rule.xsh -- --doas DOAS
 
 ### USB drives
 
-Nothing is mounted by itself. `drives` does it on request, and so do two launcher entries:
+Nothing is mounted by itself unless you [switch that on](#mount-drives-by-themselves). `drives`
+does it on request, and so do two launcher entries:
 
 | Command | What it does |
 | --- | --- |
@@ -427,13 +428,36 @@ Nothing is mounted by itself. `drives` does it on request, and so do two launche
 - **The kernel still reads the partition table of any drive that is plugged in,** also while
   the session is locked, so its USB, SCSI and partition code meets untrusted input then.
 
+#### Mount drives by themselves
+
+```sh
+doas touch /etc/laputa/automount
+```
+
+From then on, each USB drive that is plugged in is mounted as `drives mount` would do it, and
+the status bar says where. Removing the file switches it off.
+
+- **Only what comes from then on, at an open desktop.** A drive that was plugged in before, that
+  is there at boot, or that comes while the session is locked waits for `drives mount`.
+- **Once for each time it is plugged in.** A drive that you unmounted, or that couldn't be
+  mounted, stays as it is. `/var/log/devices/current` has the reason.
+- **Eject before you pull,** as always.
+- **It trusts what is plugged in more:** the kernel then reads the file system of any drive
+  without being asked, not only its partition table.
+- **No program waits for drives.** The `devices` service, which gives each new device its
+  group, starts `automount.xsh` once at its own start and after each block device that comes.
+  That program notes which USB drives are there, mounts those that weren't at its last run,
+  and ends. A card put into a reader that was already plugged in may not be noticed.
+
+#### How it works
+
 The root step is `drives-root.xsh`, which `doas` runs without arguments. Its input is one
 request with at most a kernel name such as `sdb1`, checked against what the kernel reports
 before and after the device is opened. A label from a drive is only ever shown, cleaned of
 control characters.
 
 The proof plugs emulated drives into the built image, mounts, uses and ejects one of each
-file system, and pulls one of each during a write. It also tries drives with hostile names,
+file system, pulls one of each during a write, and mounts one by itself. It also tries drives with hostile names,
 links planted at the mount point, and the attacks of the third proof above, and boots the
 system from a USB drive, which must keep itself back:
 
