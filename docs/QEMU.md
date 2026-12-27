@@ -623,7 +623,9 @@ One collection writes `/var/log/diagnostics/` on the maintained state disk:
 - `events.log` is JSON Lines with boot id, `CLOCK_BOOTTIME` nanoseconds,
   wall-clock nanoseconds, generation id, boot serial, failed generation, kind,
   and detail. A stable key makes repeated collection idempotent. The newest
-  512 lines and 64 KiB are kept.
+  512 lines and 64 KiB are kept. One collection adds the newest 64 kernel
+  records. Values after a secret-shaped key, authorization headers, passwords
+  in URLs and SSH keys are replaced in kernel and syslog text.
 - `boot-history.json` reduces the health reporter's `/var/log/boot-markers.log`
   to the newest 20 activation entries with generation id, boot serial, failed
   generation, profile, root digest, and named service states.
