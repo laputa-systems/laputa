@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 218
+Next: 219
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -335,6 +335,16 @@ and its remaining limits.
 - **Problem:** A `doas` built with PAM waits for the command and turns a death by signal into exit 128 plus the signal, so xinfra reports the step as failed without effect when its outcome is unknown. Seen with Ubuntu's doas 6.8.2. Alpine's build and a death by signal over SSH have not been tried.
 - **Recommendation:** Run the case on the Alpine fixture, as the plain and as the escalated login. If Alpine's `doas` also hides the signal, decide how an escalated script reports it, because its own exit status can be above 128 too.
 - **Acceptance:** A fixture test kills the script over SSH for both logins and gets an abnormal end.
+- **Fix with:** os-boundaries
+- **Effort:** S
+
+### LAP-218 · P3 · The screen stays black after an S3 suspend with virtio-gpu
+
+- **Area:** Workstation · W10 suspend
+- **Where:** W10's suspend check in QEMU (`docs/roadmap.md`), the kernel pin in `packages/upstream_pins.xsh`, the QEMU command line of the Workstation's guest tests
+- **Problem:** Tinyland, its programs and the keyboard go on after the wakeup, but the output stays black until the virtual terminal is switched away and back. QEMU forgets the guest's pictures when suspend resets the emulated card, and the guest's kernel logs `response 0x1203` (invalid resource) for each frame. Seen with Alpine's Linux 7.3.11 and QEMU 8.2.2: `echo mem > /sys/power/state`, then `system_wakeup` over QMP. Laputa's own kernel was not tried. Upstream's virtio-gpu has suspend hooks since 7.3, so the pinned 7.2.15 has none, but also there they make the pictures again only after hibernation. For S3 its authors rely on a card that is not reset: a `virtio-gpu-pci` on a PCIe port with `x-pcie-pm-no-soft-reset=true`, which QEMU has since 9.1. Nothing here says that a physical card has this fault.
+- **Recommendation:** W10 decides between three ways. Give the emulated card that option, with a kernel from 7.3 on; it was not tried here. Or have the check switch the terminal once after the wakeup. Or have Tinyland open the display again after a wakeup, which a physical card may not need.
+- **Acceptance:** W10's check suspends and wakes the Workstation in QEMU, and a picture taken from outside the guest shows the desktop with a change made after the wakeup.
 - **Fix with:** os-boundaries
 - **Effort:** S
 
