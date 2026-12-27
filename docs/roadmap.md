@@ -4,10 +4,42 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+### Workstation restart, 2026-12-27
+
+The owner resumed fleet work after the stop recorded below. **A primary delivery milestone is one installed,
+integrated Workstation image.** Start `integrate/desktop-restart` at master
+`f1a37786a443d437cb257bfb8677fd944e0c871d` and merge `integrate/desktop-27`
+at `4dc408ecfec19e020cfacbb9b1fcda809ddf338a`. The earlier handoff omitted the following work.
+The desktop branch already includes these commits. Merge it once.
+
+| Branch | Commit | Work included |
+|---|---|---|
+| `feat/xsh-audio` | `0d997c6130409d366a003903c1e1a7434914c08d` | One XSH service replaces `amixer`, `aplay`, `alsactl` and `alsaloop` in the desktop session (U2 and U7) |
+| `feat/xsh-seat` | `e4b400be1db409c5f8bc975b5592a275c6cb1cd5` | XSH seat service replaces `seatd` (U4) |
+| `feat/xsh-doas` | `83c388bfe5e83b8f0e7866fc96d5460871fd321f` | XSH client and root service replace setuid `doas` (U5) |
+| `feat/confine-audio` | `d49227125019a07b4a1cbc384fb6c08c0bd0c59c` | Audio confinement, seat revocation, caller cgroup checks and wired client memory savings |
+| `integrate/xsh-workstation` | `3348c9f83fa3dd631333452601c54169c21086c6` | Tinyland integration, installer persistence and unlock independent of administrator policy |
+
+Earlier boots exceeded the **155 MiB (158,720 KiB)** idle PSS limit. The wired client change brought
+159,399 KiB down to 153,421 KiB. At `4dc408ec`, generation `e1ddf02c87d4` passed the firmware install
+and privilege drills on x86_64 and recorded 155,583 KiB, 13 idle processes and 28 threads.
+Qualify the merged generation before accepting the replacements.
+
+- Run all [LAP-164 checks](#handoff-2026-12-27) below and the installed `workstation_doas` drill.
+  Keep the [install gate](#install-gate) in force before any real installation.
+- Obtain independent security reviews of seat handoff and revocation and of privilege escalation,
+  including caller identity, cgroups, terminal isolation, refusals, cancellation and lockout.
+- Repeat the [audio proof](AUDIO.md#proof) with two boots, mixing, capture, mute, volume restoration,
+  restart and USB hotplug. Require zero underruns during the proof and under load.
+- Compare before and after with [`make census-workstation`](EXECUTION-CENSUS.md), verify the unknown-program
+  probe fails, then repeat a clean boot. Check idle PSS, the wired lease and the complete trace from init.
+  Verify all six native programs and their packages are absent from the Workstation runtime closure.
+  Keep the audio drill's reference player separate from that closure.
+
 ### Handoff, 2026-12-27
 
-The owner stopped the agent fleet's work on this day. Nothing here is running. What is not on master is listed below
-with its branch and commit. "Read" means that a second Claude session read the whole change and found no fault; no
+The owner stopped the agent fleet's work earlier this day. This snapshot records the queue at that stop.
+"Read" means that a second Claude session read the whole change and found no fault; no
 person has reviewed it. No physical machine and no arm64 machine has run any of it.
 
 **On master since December 26, for the Workstation.** Tinyland is pinned at its commit 9e42070c. The bar shows local
@@ -74,7 +106,8 @@ Choices about windows, input and displays are in
 [Tinyland's roadmap](https://github.com/laputa-systems/tinyland/blob/main/docs/roadmap.md#status).
 
 **Owner direction, 2026-12-26: an XSH userspace.** Replace the native programs that exist only for Laputa with XSH in this
-repository, and delete each old program from the runtime closure. U1, device management, is active. Plan:
+repository, and delete each old program from the runtime closure. U1, device management, landed in #221.
+U2, U4, U5 and U7 await integrated qualification. Plan:
 [Campaign: XSH userspace](#campaign-xsh-userspace).
 
 **Owner direction, 2026-12-22: Laputa Workstation, tier 1.** Make Laputa the
