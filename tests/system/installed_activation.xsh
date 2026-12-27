@@ -66,6 +66,10 @@ test test_a_damaged_copy_of_the_running_system_does_not_stop_updates [fs, proces
 
 test test_saved_files_of_both_slots_get_their_place_at_boot [fs, process, env, error] { |ctx| require_scenario(ctx, "kept-folders") }
 
+test test_running_slot_wins_an_unresolved_conflict_and_the_other_is_reported [fs, process, env, error] { |ctx| require_scenario(ctx, "kept-conflict") }
+
+test test_failed_running_slot_copy_defers_the_other_slot [fs, process, env, error] { |ctx| require_scenario(ctx, "kept-running-no-room") }
+
 test test_an_unreadable_slot_record_does_not_bring_deleted_files_back [fs, process, env, error] { |ctx| require_scenario(ctx, "kept-folders-unreadable-record") }
 
 test test_a_boot_without_room_leaves_saved_files_where_they_are [fs, process, env, error] { |ctx| require_scenario(ctx, "kept-folders-no-room") }
