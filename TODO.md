@@ -61,15 +61,15 @@ and its remaining limits.
 - **Effort:** M
 - **Design:** [Draft RFC](docs/rfc/LAP-112-signing-migration.md)
 
-### LAP-164 · P2 · The shipped Workstation image runs qualification hooks at every boot
+### LAP-164 · P2 · The proofs of an installed Workstation have not run since its image lost the qualification hooks
 
 - **Area:** Workstation · qualification
-- **Where:** `system/workstation_proof.xsh`, `guest/workstation-proof-setup.xsh`, `system/qemu.xsh` (`with_proof_disk`); branch `fix/lap-164-workstation-hooks`
-- **Problem:** The [execution census](docs/EXECUTION-CENSUS.md) shows two programs in every boot that serve only proofs, and the proof programs they start are in the image too. The image that is tested must not need them. The hooks for installed disks have moved to the [state partition of the proof's disk](docs/INSTALLER.md#install-flow).
-- **Recommendation:** Decided (owner, 2026-12-25): take the qualification hooks out of the shipped image. Implemented on the branch: the harness attaches the proof on a read-only disk that the kernel's `init=` words set up ([boot](docs/BOOT.md)). On x86_64 with XSH b247c165 at 764bc973, the image's `/usr/lib/laputa`, `rc.d` and `inittab` hold no proof, probe or launcher, and these pass: `laputa test qemu-workstation`, `workstation_session`, `workstation_presentation`, `workstation_drives` and `make census-workstation`. Still to run: `make wifi-workstation` (stopped during its first boot, no result); `installer-qemu-test` with `INSTALLER_PROFILE=qemu-workstation`; `workstation_installed`; `workstation_guest`, which needs a second bundle with another kernel release; and one profile that keeps its proof in the image. The installed boots are the first to pass the `init=` words through firmware. Then run the coding-standards gate and open the pull request.
-- **Acceptance:** The shipped Workstation image contains neither qualification hook nor the proof programs they start, and the direct-boot and installed Workstation proofs pass with the proof attached from outside.
+- **Where:** `system/workstation_proof.xsh`, `guest/workstation-proof-setup.xsh`, `guest/workstation-proof-hook.xsh`, `system/qemu.xsh` (`with_proof_disk`)
+- **Problem:** The Workstation image has no proof, probe or launcher in it any more, and its proofs come on [a disk of their own](docs/BOOT.md#qualification-programs). On December 25, 2026, at 764bc973, these passed on x86_64: `laputa test qemu-workstation`, `workstation_session`, `workstation_presentation`, `workstation_drives` and `make census-workstation`. All three ways to start a proof also work on an emulated installed disk, with a small program in place of the desktop's proof. The proofs of an installed Workstation have not run with a built image.
+- **Recommendation:** With a built `qemu-workstation`, run `make wifi-workstation`, `installer-qemu-test` with `INSTALLER_PROFILE=qemu-workstation`, `workstation_installed`, and `workstation_guest`, which needs a second bundle with another kernel release. Run `laputa test qemu-tinyland-ghostty` too, whose image keeps its proof.
+- **Acceptance:** All of these pass.
 - **Fix with:** none
-- **Effort:** M
+- **Effort:** S
 
 ### LAP-174 · P2 · xinit logging loses records during rotation and has limited inspection
 

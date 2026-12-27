@@ -35,7 +35,7 @@ cli main(memory = "4G", minutes = 10) [fs, process, net, env, time, io, error] {
   let config = vm.qemu_config(vm.host_target()?)?
   let image = build.outputs(profile_root)
   let outputs = {...build.outputs(work), disk: image.disk, kernel: image.kernel}
-  let argv = qemu.qemu_command_argv(config, {...declared, qemu_memory: memory, proof.cmdline_flag: "LAPUTA_WORKSTATION_DEVICES"}, outputs, types.Test, extra_disk: .ExtraDisk("inputs", inputs))
+  let argv = qemu.qemu_command_argv(config, {...declared, qemu_memory: memory}, outputs, types.Test, extra_disk: .ExtraDisk("inputs", inputs))
   let devices = [
     "-device", "qemu-xhci,id=xhci",
     "-audiodev", "none,id=usb0",

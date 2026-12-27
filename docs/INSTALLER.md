@@ -511,7 +511,8 @@ and `installer-qemu-manual.xsh`.
   are captured only on failure. The proof prints `LAPUTA_INSTALLER_BASE` with
   the unchanged base hashes and `LAPUTA_INSTALLER_TIMING` with `cold_ms` and
   `warm_ms`; no time gate is applied. Logs are under
-  `target/laputa-installer-ARCH-qemu/scenarios/`.
+  `target/laputa-installer-ARCH-qemu/scenarios/`. It reads the root device from the boot
+  probe in the profile's image, so it refuses `qemu-workstation`, whose image has none.
 - `make installer-qemu-manual` is aarch64-only and requires an aarch64 host
   regardless of `ARCH`. It builds a non-CI image under
   `target/laputa-installer/`, boots the kernel directly with the

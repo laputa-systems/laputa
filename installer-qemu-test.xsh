@@ -3,6 +3,7 @@ use installer.host
 use installer.phase
 use system.build as system_build
 use system.build_store
+use system.installed_boot
 use system.installed_state_proof
 use system.installer_proof
 use system.profile as system_profile
@@ -98,7 +99,13 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
     qemu.DirectKernel => 0
     qemu.Firmware(_) => {
       print "profile disk qemu argv:" qemu.qemu_command_argv(install.qemu_config, profile, outputs, types.Test, install.kernel_boot).join(" ")
-      qemu.run_until_ready(install.qemu_config, profile, outputs, timeout_seconds, install.kernel_boot, proof_disk: proof)?
+      if proof == null {
+        qemu.run_until_ready(install.qemu_config, profile, outputs, timeout_seconds, install.kernel_boot)?
+      } else {
+        let boot = workstation_proof.start_from_image({...plan, work}, "profile-disk", outputs.disk)?
+        defer vm.stop(boot.guest)
+        installed_boot.await_marker(boot, profile.proof.ready_marker, qemu.profile_failure_markers(profile))?
+      }
     }
   }
   let total_ms = (time.monotonic()? - total_started) / 1000000

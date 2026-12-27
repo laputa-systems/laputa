@@ -279,11 +279,19 @@ document created. That account's shell, `/usr/bin/xsh-login`, accepts only a com
 ## Qualification programs
 
 The Workstation image has none, so the image that a proof tests is the one that ships. A proof comes
-on a read-only disk of its own. The kernel command line makes the first program mount that disk, copy
-the proof into the guest's root file system, add a `once` line for it to `/etc/inittab`, and then
-become `/init`. `system/workstation_proof.xsh` writes the disk and
-`guest/workstation-proof-setup.xsh` runs in the guest. The profiles that exist only for proofs still
-carry theirs in the image.
+on a read-only disk of its own, which `system/workstation_proof.xsh` writes, and
+`guest/workstation-proof-setup.xsh` copies it from there into the guest's root file system. How that
+starts depends on the boot:
+
+- **The kernel alone:** its `init=` words make the first program mount the disk, copy the proof, add
+  a `once` line for it to `/etc/inittab`, and then become `/init`.
+- **A disk from the CI installer medium:** the boot stub takes no `init=` from firmware, so the boot
+  hook `guest/workstation-proof-hook.xsh` on the state partition does it, when
+  `LAPUTA_PROOF_DISK=DEVICE` and `LAPUTA_PROOF_PROGRAM=NAME,ARGUMENT` are on the command line.
+- **Another disk that boots from firmware:** one boot of the kernel alone puts the proof into a copy
+  of the disk and powers off. The copy then boots with nothing attached.
+
+The profiles that exist only for proofs still carry theirs in the image.
 
 The [execution census](EXECUTION-CENSUS.md) lists every program a Workstation boot executes, and
 `tests/integration/workstation_installed.xsh` proves the installed boot.

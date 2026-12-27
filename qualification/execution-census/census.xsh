@@ -126,7 +126,7 @@ cli main(minutes = 8, probe = false, previous = "") [fs, process, net, env, time
   }
   let agent = Path(census.AGENT)
   let proof = workstation_proof.proof_disk(declared, root, work, [agent.name])?
-  record_boot(config, counted, outputs, words, if let disk = proof { {...disk, init: agent} } else { null }, minutes)
+  record_boot(config, counted, outputs, words, if let disk = proof { {...disk, init: census.AGENT} } else { null }, minutes)
   let generation = image.disk.resolve()?.parent.name
   let report = census.report_of(record_of(outputs.console_log.read_text()?, work)?, generation, described_packages(root)?)?
   json.write(fp"{work}/report.json", report)

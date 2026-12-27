@@ -83,8 +83,8 @@ export enum QemuDiskStorage { SnapshotRaw, Qcow2Overlay }
 ## A second disk attached beside the root disk, with its own block device id, or one that takes two minutes to answer a request. QEMU waits for the open request before it exits, and reads the disk itself at startup unless it is told a geometry.
 export enum QemuExtraDisk { NoExtraDisk, ExtraDisk(Str, Path), UnansweringDisk }
 
-## A disk whose setup puts a guest proof into the root file system, the program and arguments that the guest's init then starts once, and that init.
-export type ProofDisk = {disk: Path, program: List[Str], init: Path}
+## A disk whose setup puts a guest proof into the root file system, the program and arguments of the proof, and the command that the setup of a kernel boot becomes.
+export type ProofDisk = {disk: Path, program: List[Str], init: Str}
 
 ## The block statistics one QMP `query-blockstats` device reports.
 export type QmpBlockStats = {
@@ -187,7 +187,7 @@ export pure append_kernel_words(argv: List[Str], words: Str) -> List[Str] {
   appended
 }
 
-## Attach PROOF as the last disk of ARGV and set it up before the guest's init starts. The kernel gives what follows `--` to that first program, so no words may be added after these.
+## Attach PROOF as the last disk of ARGV and have the guest start it. A kernel boot sets it up before the guest's init, and gives what follows `--` to that first program, so no words may be added after these. The boot stub takes no such word from firmware, so there the CI medium's boot hook looks for the disk.
 export pure with_proof_disk(argv: List[Str], target: vm.QemuTarget, proof: ProofDisk?) -> List[Str] {
   return argv when proof == null
 
@@ -196,7 +196,7 @@ export pure with_proof_disk(argv: List[Str], target: vm.QemuTarget, proof: Proof
   let setup = f"/usr/bin/xsh /usr/lib/xsh/core/mount -t ext4 -o ro {device} /run && /usr/bin/xsh /run/setup.xsh {proof.program.join(" ")} && exec {proof.init}"
   append_kernel_words(
     [@argv, "-drive", f"if=none,id=proof,format=qcow2,readonly=on,file={proof.disk}", "-device", f"{target.block_device},drive=proof"],
-    f"init=/usr/bin/sh -- -c \"{setup}\"",
+    if "-append" in argv { f"init=/usr/bin/sh -- -c \"{setup}\"" } else { f"LAPUTA_PROOF_DISK={device} LAPUTA_PROOF_PROGRAM={proof.program.join(",")}" },
   )
 }
 

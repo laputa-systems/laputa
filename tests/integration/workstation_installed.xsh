@@ -109,7 +109,7 @@ cli main(minutes = 20) [fs, process, net, env, time, io, error] {
     timeout_seconds: minutes * 60,
     proof_disk: workstation_proof.proof_disk(declared, root, work, ["qemu-workstation-session.xsh", "installed"])?,
   }
-  let boot = installed_boot.start_boot(plan, "installed", target, qemu.SnapshotRaw, [])?
+  let boot = workstation_proof.start_from_image(plan, "installed", target)?
   defer vm.stop(boot.guest)
   let _ = installed_boot.await_marker(boot, "LAPUTA_SESSION_OK", ["LAPUTA_SESSION_FAILED", "Kernel panic", "LAPUTA_STATE_RESCUE"])?
   for line in installed_boot.boot_console(boot)?.lines() {

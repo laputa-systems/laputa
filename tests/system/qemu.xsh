@@ -699,7 +699,13 @@ test test_a_proof_disk_is_the_last_disk_and_its_setup_the_last_kernel_words [err
     assert attached[attached.len() - 4..] == ["-drive", "if=none,id=proof,format=qcow2,readonly=on,file=/work/inputs.qcow2", "-device", "virtio-blk-pci,drive=proof"]
     let words = [word for word in attached if "LAPUTA_BOOT_SERIAL=1" in word]
     assert words.len() == 1
-    assert words[0].ends_with(" LAPUTA_BOOT_SERIAL=1 init=/usr/bin/sh -- -c \"/usr/bin/xsh /usr/lib/xsh/core/mount -t ext4 -o ro /dev/vdc /run && /usr/bin/xsh /run/setup.xsh proof.xsh installed && exec /agent\""), words[0]
+    # The boot stub drops every word of the firmware that is not LAPUTA_NAME=value, an init= too.
+    let start = if kernel_boot == .DirectKernel {
+      "init=/usr/bin/sh -- -c \"/usr/bin/xsh /usr/lib/xsh/core/mount -t ext4 -o ro /dev/vdc /run && /usr/bin/xsh /run/setup.xsh proof.xsh installed && exec /agent\""
+    } else {
+      "LAPUTA_PROOF_DISK=/dev/vdc LAPUTA_PROOF_PROGRAM=proof.xsh,,installed"
+    }
+    assert words[0].ends_with(f" LAPUTA_BOOT_SERIAL=1 {start}"), words[0]
   }
 }
 
