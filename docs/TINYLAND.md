@@ -500,7 +500,12 @@ Super+Return, the launcher's Terminal and the session's first window all run
 
 `less` is Laputa's own pager, from the `laputa-pager` package, and `less --help` lists its keys
 and options. It keeps the name because Git, mandoc and usr start a program called `less`.
-The session also sets `PAGER=less`, which `gh` needs.
+
+The session sets what a login would, because there is none: `USER`, `LOGNAME`, `SHELL` and `HOME` from
+`/etc/passwd`, `LANG=C.UTF-8` and `PAGER=less`. `ssh HOST` takes the name from `USER`, tmux shows letters
+outside ASCII only with such a `LANG`, and `gh` needs `PAGER`. The user's own shell configuration can
+change each of them for what it starts. No `EDITOR` is set yet, because `e` can't be left in this terminal
+([LAP-225](../TODO.md)), so give Git its message with `-m`.
 
 - **Only colors take effect.** Other control characters in the text are shown, such as `^[`.
 - **A file is read where it is looked at.** Opening a log of 100 MB and going to its end

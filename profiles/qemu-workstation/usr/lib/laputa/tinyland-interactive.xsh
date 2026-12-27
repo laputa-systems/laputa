@@ -7,5 +7,14 @@ unix.exec(process.command_argv(
   p"/usr/bin/tinyland",
   ["tinyland", "--seat", @settings, "--", "/usr/lib/laputa/terminal.xsh"],
   cwd: account.home,
-  env: {HOME: account.home, PATH: "/usr/lib/rust-nightly/bin:/usr/local/bin:/usr/bin:/bin", PAGER: "less"},
+  # No login set these up. Without USER `ssh HOST` stops, and without LANG tmux shows `_` for every letter outside ASCII.
+  env: {
+    HOME: account.home,
+    USER: account.name,
+    LOGNAME: account.name,
+    SHELL: account.shell,
+    PATH: "/usr/lib/rust-nightly/bin:/usr/local/bin:/usr/bin:/bin",
+    LANG: "C.UTF-8",
+    PAGER: "less",
+  },
 ))

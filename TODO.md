@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 224
+Next: 226
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -336,6 +336,16 @@ and its remaining limits.
 - **Recommendation:** Run the case on the Alpine fixture, as the plain and as the escalated login. If Alpine's `doas` also hides the signal, decide how an escalated script reports it, because its own exit status can be above 128 too.
 - **Acceptance:** A fixture test kills the script over SSH for both logins and gets an abnormal end.
 - **Fix with:** os-boundaries
+- **Effort:** S
+
+### LAP-225 · P2 · Ctrl keys don't reach the editor and tmux, and Git finds no editor
+
+- **Area:** Workstation · Terminal
+- **Where:** `packages/ghostty-custom/PKGBUILD.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-interactive.xsh`; joshuarli/ghostty `src/apprt/wayland/seat.zig`
+- **Problem:** The terminal sends `ESC [19;5u` for Ctrl+S and `ESC [17;5u` for Ctrl+Q, where programs expect one control character. `e` takes neither, so a file can't be saved and the editor can only be ended with its window. Ctrl+C stops no program and Ctrl+B doesn't reach tmux, for the same reason. `git commit` without `-m` stops with `cannot run vi`, because Git's own editor isn't installed and the session names no other. Seen with ghostty-custom 1.4.1-6 and e 0.1.13 on 2026-12-27.
+- **Recommendation:** Repair the control characters in Ghostty and pin that release, then set `EDITOR: "e"` in the session. Not before: Git would open an editor that nobody can leave.
+- **Acceptance:** In the Workstation, Ctrl+C ends `sleep 60`, Ctrl+B and `c` open a window in tmux, `git commit` opens `e`, Ctrl+S and Ctrl+Q save and leave it, and the commit has the text.
+- **Fix with:** none
 - **Effort:** S
 
 ### LAP-222 · P2 · Buttons for a file on the browser's own pages end the browser
