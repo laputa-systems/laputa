@@ -67,3 +67,8 @@ jobs:
       - name: test
         if: steps.paths.outputs.test == 'true'
         run: make test-ci
+      # Ubuntu denies the runner's user its own mount namespaces, so the step above skips
+      # the tests that need one.
+      - name: test as root
+        if: steps.paths.outputs.test == 'true'
+        run: sudo env "PATH=$PATH" make test-ci-root
