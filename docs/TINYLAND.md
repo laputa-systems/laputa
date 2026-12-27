@@ -134,6 +134,16 @@ control socket.
   `/usr/share/tinyland/desktop.conf`. `/etc/tinyland/desktop.conf` holds only the user's
   changes: a setting or binding there replaces the default. So new defaults reach an
   installed system, whose `/etc` stays. A default binding can be replaced but not removed.
+- **A mistake in `/etc/tinyland/desktop.conf` doesn't keep the desktop from starting.** The
+  wrong line is skipped, the bar names it for 20 seconds, and it goes to
+  `/var/log/tinyland/current`. If the line looks as if it was about locking, the session
+  starts [locked](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#desktop-mode).
+  After changing `unlock-check`, lock and unlock once while there is another way in.
+- **Windows have no title bar.** Tinyland tells programs to leave theirs out and draws none:
+  the bar names the focused window, Super+Shift+Q closes it, and Super with the left button
+  moves a window. The browser still draws its own buttons beside its tabs.
+- **Keyboards, mice and displays can be plugged in and out during a session.** The desktop
+  stays without any of them and takes the next one.
 
 - **The browser is one package root and one command.** Only
   [`usr/lib/laputa/browser.xsh`](BROWSER.md#profile-and-session), shared with the
@@ -614,8 +624,7 @@ upstream commits named by their source records.
 The unbound proof recorded compositor-crash recovery, broker-loss session
 termination, and removal of one keyboard while input continued on another.
 The VT-bound proof recorded tty1-to-tty2-to-tty1 transitions, seat disable and
-resume, and the post-resume magenta marker. Device removal is covered;
-adding devices dynamically remains outside the static kiosk contract.
+resume, and the post-resume magenta marker. Device removal is covered.
 
 Those runs used the old read-based denial assertion and manually managed
 broker recovery. They establish historical rendering and input behavior,
