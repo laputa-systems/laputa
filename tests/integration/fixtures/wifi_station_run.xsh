@@ -24,6 +24,7 @@ cli main(image: Path, kernel: Path, access_point: Path, memory = "4G", minutes =
   let fixtures = fp"{root}/tests/integration/fixtures"
   let inputs = workstation_drill.inputs(root, work, fp"{fixtures}/wifi_station_guest.xsh", [
     {from: fp"{fixtures}/workstation_wifi_ap.xsh", to: "ap.xsh"},
+    {from: fp"{fixtures}/wifi_station_owner.xsh", to: "station-owner.xsh"},
     {from: fp"{root}/system/wifi_station.xsh", to: "wifi_station.xsh"},
     {from: access_point_copy, to: "wpa_supplicant-ap"},
   ])?

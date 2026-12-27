@@ -371,13 +371,19 @@ association socket, and closes that socket on failure or cancellation. Native pr
 authentication is not implemented; it needs suitable audited protocol and cryptographic APIs,
 credential handling, and independent security review before replacement is considered. The
 current `lib.nl80211` exposes generic requests and event reads, but no station WPA handshake
-or key-management API. The opt-in
+or key-management API. The pinned XSH crypto interface exposes HMAC-SHA256 and
+PBKDF2-HMAC-SHA256, but not the HMAC-SHA1 and PBKDF2-HMAC-SHA1 operations needed for
+the usual WPA2-PSK path. An audited implementation and the missing protocol and key-handling
+interfaces need qualification; SHA-256 is not a substitute for those operations. The opt-in
 `tests/integration/fixtures/wifi_station_run.xsh` exercise uses
 prebuilt guest, hwsim kernel and access-point inputs in isolated copies; on x86_64 it joined,
 reached the access point, disconnected, rejoined, detected access-point loss and rejoined after
 restart. It closes the owner socket after a timed-out join, verifies a fresh connection, and
-checks that closing the owner of a successful join ends its association. The reused image separately reported its
-desktop proof did not finish. This run does not qualify the desktop or physical wireless hardware.
+checks that closing the owner of a successful join ends its association. A separate owner
+receives TERM while its join call is unfinished; the process exits, and another owner connects.
+In that run the kernel reported its authentication timeout before TERM, so cancellation during
+active kernel authentication remains unproved. The reused image separately reported its desktop
+proof did not finish. This run does not qualify the desktop or physical wireless hardware.
 
 From this worktree, set `HOST_XSH` to a host XSH executable, `XSH_ROOT` to its source
 tree, `VMLIB_ROOT` to a prepared checkout containing `vmlib/vm.xsh`, and `WORKSTATION_IMAGE`,

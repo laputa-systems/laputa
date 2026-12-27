@@ -46,6 +46,36 @@ proc join_with_owned_socket(events: nl.Client, interface: nl.Interface, candidat
   station.join(owner, events, interface, candidate)
 }
 
+proc wait_for_owner(child: ProcessHandle, marker: Path) [fs, process, time, error] -> Result[Unit, Error] {
+  let deadline = time.monotonic()? + 20000000000
+  while time.monotonic()? < deadline {
+    return when marker.exists()?
+    guard process.wait_timeout([child], 10ms)? == null else { fail f"station owner exited before {marker}" }
+  }
+  fail f"station owner did not reach {marker}"
+}
+
+proc cancel_pending(client: nl.Client, interface: nl.Interface, candidate: station.Candidate) [fs, process, net, time, error] -> Result[Unit, Error] {
+  let ready = fp"{AIR}/owner-ready"
+  let joining = fp"{AIR}/owner-joining"
+  let finished = fp"{AIR}/owner-finished"
+  let log = fp"{AIR}/owner.log"
+  let child = spawn process.command_argv(p"/usr/bin/xsh", ["xsh", "/usr/lib/laputa-drill/station-owner.xsh", f"{ready}", f"{joining}", f"{finished}"], stdout: log, stderr: log)?
+  defer { child.cancel(signal: "KILL", kill_after: 0ms) }
+  wait_for_owner(child, ready)
+  on_air(false)
+  process.kill(child.pid, signal: "USR1")
+  wait_for_owner(child, joining)
+  guard process.wait_timeout([child], 20ms)? == null else { fail "station owner exited before cancellation" }
+  guest.expect("open-cancel-pending", ! finished.exists()?, "sending TERM to the unfinished association")
+  let cancelled_at = time.monotonic()?
+  process.kill(child.pid, signal: "TERM")
+  guard let done = process.wait_timeout([child], 10s)? else { fail "station owner did not stop after cancellation" }
+  guard ! done.status.ok else { fail "cancelled station owner exited successfully" }
+  let elapsed_ms = (time.monotonic()? - cancelled_at) / 1000000
+  guest.expect("open-cancel-cleanup", ! station.associated(client, interface, candidate.bssid)?, f"owner stopped {elapsed_ms} ms after TERM while its association call was unfinished")
+}
+
 proc exercise() [fs, process, net, time, error] {
   let stop = run.capture --text p"/usr/bin/xinit" "stop" "wpa_supplicant"
   guard stop.status.ok else { fail f"could not stop production supplicant: {stop.stderr}" }
@@ -105,6 +135,17 @@ proc exercise() [fs, process, net, time, error] {
   join_with_owned_socket(events, interface, closing)
   station.wait_disconnected(client, events, interface, closing.bssid)
   guest.expect("open-owner-close", ! station.associated(client, interface, closing.bssid)?, "association ended when its owner socket closed")
+  cancel_pending(client, interface, closing)
+  on_air(true)
+  let retry_events = nl.connect()?
+  defer { nl.disconnect(retry_events) }
+  nl.subscribe(retry_events, scan_group)
+  nl.subscribe(retry_events, mlme_group)
+  let after_cancel = station.scan(client, retry_events, interface, bytes.from_text(NAME))?
+  guard after_cancel != null else { fail "open access point not found after cancellation" }
+  station.join(client, retry_events, interface, after_cancel)
+  guest.expect("open-after-cancel", reaches_ap()?, "a fresh owner associated after cancellation")
+  station.leave(client, retry_events, interface, after_cancel)
 }
 
 guest.finish(exercise())
