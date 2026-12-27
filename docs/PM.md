@@ -615,6 +615,35 @@ TUF-style delegation or threshold signing are deliberately deferred. Reopen when
 more than one independent signer must authorize a snapshot, or when installs
 must proceed unattended without a first-boot document.
 
+## Static C sysroot export
+
+Laputa owns the target headers, startup objects and static libraries. A build
+environment can consume them without installing PM, running a Laputa tool or
+rebuilding the packages. The exporter reads an existing local mirror offline.
+Supply the exact index SHA-256 from a trusted pin or verified PM snapshot.
+Hashing an unknown mirror does not authenticate it.
+
+```sh
+make host-xsh
+export XSH_MODULE_PATH="$PWD"
+.out/host/x86_64/xsh sdk/export.xsh -- "$MIRROR" "$INDEX_SHA256" x86_64-linux-musl sdk.tar.gz > receipt.json
+```
+
+Use a new output path. The JSON receipt records the canonical target, archive
+SHA-256, index SHA-256 and the two PM package rows. Pin the digest and target
+outside the archive before use. The exporter checks each selected payload's
+path, size and digest against the pinned index. It checks for required files,
+including representative headers from both packages. It does not replay the
+package proofs or qualify the compiler and ABI.
+
+The gzip tar contains regular `usr/include/**/*.h` files from `musl` and
+`linux-headers`, and only the following files from musl under `usr/lib`:
+`libc.a`, `crt1.o`, `Scrt1.o`, `rcrt1.o`, `crti.o`, `crtn.o` and
+`libclang_rt.builtins-ARCH.a`. Use explicit object and library paths.
+The caller supplies the compiler and linker separately. There is no loader,
+shared runtime, executable or host tool in the archive. See LAP-94 for
+qualification blockers before replacing any bootstrap input.
+
 ## Root composition
 
 `pm/root.xsh` preflights exact artifact inventories and ownership before it
