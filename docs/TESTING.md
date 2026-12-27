@@ -660,43 +660,71 @@ This fixture models a file publication; it does not call the activation API or
 simulate loss of the host storage cache. See [QEMU activation](QEMU.md#maintained-vm-activation)
 for the activation-specific fault and SSH checks.
 
-### Lose power and fail writes under the package store
+### Lose power and fail writes under durable state
 
-Use a Linux x86_64 host with `qemu-system-x86_64` and `mkfs.ext4`, an x86_64
-kernel with ext4, virtio-blk, devtmpfs and a serial console built in, and a
-statically linked `xsh`. The drill uses KVM where `/dev/kvm` exists and
-emulates the processor otherwise, which takes about six minutes.
+Use a Linux x86_64 host with `qemu-system-x86_64`, `mkfs.ext4` and `mkfs.xfs`
+(6.0 or later), an x86_64 kernel with ext4, xfs, virtio-blk, devtmpfs and a
+serial console built in, and a statically linked `xsh`. The drill uses KVM
+where `/dev/kvm` exists and emulates the processor otherwise.
 
 ```bash
 XSH_MODULE_PATH=$PWD xsh tests/integration/store_fault.xsh /absolute/path/to/bzImage /absolute/path/to/xsh
 ```
 
-The guest publishes one artifact into an ext4 store that already holds
-another. QEMU's `blklogwrites` driver records each write and flush in the
+Name one or more parts after the arguments to run only those, side by side if
+the host has the processors: `artifact`, `activation` or `accepted`, each with
+`-ext4` or `-xfs`. Emulated, a part takes 5 to 20 minutes.
+
+Each part has one writer, `tests/integration/fixtures/store-fault-KIND.xsh`,
+that changes a state which exists already:
+
+- `artifact` publishes a second artifact into a package store.
+- `activation` publishes a generation's image, admits it and stages it for the
+  next boot, in the order `activate_bundle` does it.
+- `accepted` advances the newest package list that a machine has accepted.
+
+QEMU's `blklogwrites` driver records each write and flush of the guest in the
 format of Linux's `dm-log-writes`. The drill then rebuilds the states a power
 cut could have left: after each write, everything before the last completed
 flush plus all of the later writes, and the same plus two repeatable random
-picks of them. In each state the earlier artifact must verify, the new one
-must verify or be absent, and it must be there if the publication had
-reported success. Publishing again must then work and leave no staging
-directory behind.
+picks of them. In each state the old content must be whole, the new content
+whole or absent, no activation record may admit an image that does not verify,
+and the new content must be there if the writer had reported success. Running
+the writer again must then finish the work and leave no temporary behind.
 
-Four publications are recorded: one that runs through, one that is stopped
-after the rename and run again, and two broken copies of `pm/confined.xsh`
-that skip the flush of the staged files or of the store directory. The first
-two must survive every state, and the drill fails if either broken one does.
+Each writer is recorded running through, and stopped right after each of its
+renames and run again. Those must survive every state. Changed copies of the
+sources that miss a flush are recorded too, and must fail.
 
-Then QEMU's `blkdebug` driver fails one write or one flush of the publication,
-or that one and every later one, at each point in turn. After a restart the
-same rules hold.
+Then QEMU's `blkdebug` driver fails one write or one flush of the writer, or
+that one and every later one, at each point in turn. After a restart the same
+rules hold.
 
-On December 27, 2026, with Linux 6.8 and no KVM, all states of the first two
-publications were right, the broken copies failed in 22 of 45 and 15 of 58,
-and all stores were right after a failed write or flush. A build without the
-directory flush in `store.reuse` failed the second publication in 15 of 58.
-The drill does not see a missing flush of the staging directory itself,
-because ext4 commits it with the store directory. It covers neither xfs nor a
-disk that tears one write or lies about its flushes.
+On December 27, 2026, with Linux 6.8 and no KVM, these states were wrong:
+
+| Recorded run | ext4 | xfs |
+| --- | --- | --- |
+| `artifact`, through / stopped and run again | 0 of 61 / 0 of 60 | 0 of 43 / 0 of 42 |
+| `activation`, through | 0 of 68 | 0 of 49 |
+| `activation`, stopped after the image, the policy, the stage | 0 of 67, 0 of 75, 0 of 74 | 0 of 48, 0 of 55, 0 of 52 |
+| `accepted`, through / stopped and run again | 0 of 33 / 0 of 38 | 0 of 24 / 0 of 29 |
+| artifact files not flushed | 22 of 45 | 7 of 37 |
+| store directory not flushed | 15 of 58 | 2 of 44 |
+| image files not flushed | 34 of 75 | 0 of 49, not visible |
+| record directory not flushed | 9 of 66 | 2 of 47 |
+| accepted list not flushed after its rename | 6 of 33 | 2 of 23 |
+
+Every disk was right after a failed write or flush. Before
+`activation_settled_status`, an update stopped after the stage and run again
+reported success and lost the stage in 2 of 69 states on xfs; before
+`store.reuse`, the same happened to an artifact in 15 of 58 on ext4.
+
+The drill does not see every missing flush. ext4 and xfs send the content of a
+file that replaces another one to the disk before the rename is durable, so a
+record written without its own flush survived all states too, and ext4 commits
+a staging directory together with the store directory. It covers neither torn
+sectors nor a disk that lies about its flushes. It does not write the boot
+partition or the firmware's variables, which `activate_bundle` does as well.
 
 ### Use the fixed xinit tool snapshot
 

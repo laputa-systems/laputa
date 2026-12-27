@@ -754,12 +754,22 @@ The remaining limits are these:
 - Overlay sources are read through a root opened after the overlay was
   digested, and are not re-hashed.
 
-Kill tests establish atomic visibility only. Durability of a published
-artifact is shown by the
-[store fault drill](TESTING.md#lose-power-and-fail-writes-under-the-package-store),
-which replays every write and flush of one publication on ext4. A run that
+Kill tests establish atomic visibility only. What survives a power cut or a
+failed write is shown by the
+[store fault drill](TESTING.md#lose-power-and-fail-writes-under-durable-state)
+for artifacts, the accepted snapshot and the images and record of an installed
+machine's generations, on ext4 and xfs. Two rules follow from it. A run that
 finds an artifact already published flushes the store directory before it
 reports the artifact as its own result, because the run that published it may
-have been stopped before that flush. Generations, activation records and the
-trust floor rest on the same fsync order, observed with `strace`; power loss
-has not been tested for them, nor for any store on xfs.
+have been stopped before that flush. Activate, rollback and confirm flush the
+activation record's directory before they build on what the record says, for
+the same reason.
+
+An installed machine's record cannot outlive the image it names. The image is
+renamed into place before the record that admits it is written, and flushing
+that record commits every earlier change of the filesystem's journal with it.
+That holds for ext4 and xfs, the only filesystems a state partition or a store
+is made on, and also when an update is stopped after the image's rename and
+run again. A generation that `pm.generation` composes on a build host is not
+named by any record: it is the input of a disk image, and composing onto an
+existing name is refused.

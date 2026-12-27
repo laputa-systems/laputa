@@ -1,26 +1,20 @@
-##! Guest side of the package store fault drill, run as the machine's first process. The host
-##! writes /plan.json, whose cases name a stage: `publish` runs one publication, `examine`
-##! checks what a disk holds after a restart, and `replay` checks every state a recorded disk
-##! could have been left in. A case disk's serial number is `case-` and the case's name.
-use pm.store
-
+##! Guest side of the store fault drill, run as the machine's first process. The host writes
+##! /plan.json, whose cases name a stage: `write` runs the writer under test, `examine` checks
+##! what a disk holds after a restart, and `replay` checks every state a recorded disk could
+##! have been left in. A case's disk has the serial number `case-` and the case's id. What is
+##! written, and what a store may hold afterwards, is the business of /writers/KIND.xsh.
 const SECTOR = 512
 const CHUNK = 1MiB
 const FS_START = 1MiB
 const MOUNT = p"/run/store-disk"
-const PRIOR = "prior"
-const NEXT = "next"
+const XFS_TIMER = p"/proc/sys/fs/xfs/xfssyncd_centisecs"
 const LOG_MAGIC = 29963231459240050
 const FLUSH = 3 # LOG_FLUSH_FLAG | LOG_FUA_FLAG
 
 type Entry = {offset: Int, bytes: Int, flags: Int, data: Int}
-type Case = {stage: Str, name: Str, trees: List[Str], acked: Bool, again: Bool}
+type Case = {id: Str, stage: Str, name: Str, kind: Str, filesystem: Str, trees: List[Str], acked: Bool, again: Bool}
 type Plan = {disk_bytes: Int, cases: List[Case]}
-type Found = {present: Bool, problem: Str}
-
-pure key_of(name: Str) -> Str {
-  bytes.from_text(name).sha256().hex()
-}
+type Outcome = {code: Int, words: Str}
 
 proc say(line: Str) [fs, error] -> Result[Unit, Error] {
   p"/dev/console".write(f"{line}\n")?
@@ -37,9 +31,19 @@ proc disks() [fs, error] -> Result[Map[Str], Error] {
   found
 }
 
-proc mount_store(device: Str) [fs, process, error] -> Result[Unit, Error] {
-  # Nothing but the transaction itself may flush: no timed journal commit.
-  linux.mount(bytes.from_text(device), MOUNT, fstype: "ext4", options: ["commit=9000"])?
+# Nothing but the writer itself may flush, so the filesystems' own timers are put off.
+proc mount_store(device: Str, filesystem: Str) [fs, process, error] -> Result[Unit, Error] {
+  let options = if filesystem == "ext4" { ["commit=9000"] } else { [] }
+  linux.mount(bytes.from_text(device), MOUNT, fstype: filesystem, options: options)?
+}
+
+proc writer(kind: Str, tree: Str, verb: Str) [fs, process, error] -> Result[Outcome, Error] {
+  let log = p"/run/writer.log"
+  let argv = ["/xsh", f"/writers/{kind}.xsh", verb, f"{MOUNT}/store"]
+  let status = process.run(
+    process.command_argv("/xsh", argv, env: {XSH_MODULE_PATH: f"/trees/{tree}", HOME: "/run"}, stdout: log, stderr: log),
+  )?
+  {code: status.shell_code()?, words: log.read_text()?.replace("\n", with: " ").trim()}
 }
 
 # Leave a mark in the write log. Only a recorded disk needs it, and the host checks that the
@@ -53,80 +57,43 @@ proc write_mark(device: Str, text: Str) -> Result[Unit] {
   fs.fsync(fp"{device}2")?
 }
 
-proc publish(tree: Str, label: Str) [fs, process, error] -> Result[Bool, Error] {
-  let log = fp"/run/{label}.log"
-  let argv = ["/xsh", "/publish.xsh", f"{MOUNT}/store", f"/stage/{NEXT}", NEXT]
-  let status = process.run(
-    process.command_argv("/xsh", argv, env: {XSH_MODULE_PATH: f"/trees/{tree}", HOME: "/run"}, stdout: log, stderr: log),
-  )?
-  let code = status.shell_code()?
-  let words = log.read_text()?.replace("\n", with: " ").trim()
-  say(f"PUBLISH {label} {tree} {code} {words}")?
-  code == 0
-}
-
 # The case's trees run in turn on the same store; the last one's word is the case's.
-proc record_case(device: Str, name: Str, trees: List[Str]) [fs, process, error] -> Result[Unit, Error] {
-  mount_store(f"{device}1")?
+proc record_case(device: Str, case: Case) [fs, process, error] -> Result[Unit, Error] {
+  mount_store(f"{device}1", case.filesystem)?
   mark(device, "STRT")?
   var done = false
-  for tree in trees {
-    done = publish(tree, name)?
+  for tree in case.trees {
+    let outcome = writer(case.kind, tree, "write")?
+    done = outcome.code == 0
+    say(f"WRITE {case.name} {tree} {outcome.code} {outcome.words}")?
   }
   if done { mark(device, "DONE")? }
   linux.umount(MOUNT)?
 }
 
-proc objects(root: Path) [fs, error] -> Result[Path, Error] {
-  store.lookup(root, key_of(PRIOR))?.artifact_dir.parent
+# What is wrong with the mounted store, or nothing. After a writer that reported success it
+# must hold the new state, and the writer must be able to run again and settle.
+proc problem_with(case: Case, held: Outcome, acked: Bool) [fs, process, error] -> Result[Str, Error] {
+  return held.words when held.code != 0
+  return "the writer reported success, what it wrote is gone" when acked and held.words != "new"
+  return "" unless case.again
+  let again = writer(case.kind, "real", "write")?
+  return f"cannot write again: {again.words}" when again.code != 0
+  let settled = writer(case.kind, "real", "settled")?
+  return f"after writing again: {settled.words}" when settled.code != 0 or settled.words != "new"
+  ""
 }
 
-# What a store holds after a cut: the prior artifact must be whole, and the new one whole or absent.
-proc inspect(root: Path) [fs, error] -> Result[Found, Error] {
-  match store.verify_artifact(root, key_of(PRIOR)) {
-    Ok(_) => {}
-    Err(problem) => return {present: false, problem: f"prior artifact: {problem.message}"}
+# Mount what the cut left and check it.
+proc examine(device: Str, case: Case, label: Str, acked: Bool) [fs, process, error] -> Result[Bool, Error] {
+  if let Err(problem) = mount_store(device, case.filesystem) {
+    say(f"STATE {label} BAD cannot mount: {problem.message}")?
+    return false
   }
-  let next = fp"{objects(root)?}/{key_of(NEXT)}"
-  return {present: false, problem: ""} unless next.exists(follow_symlinks: false)
-  match store.verify_artifact(root, key_of(NEXT)) {
-    Ok(_) => {present: true, problem: ""}
-    Err(problem) => {present: true, problem: f"new artifact: {problem.message}"}
-  }
-}
-
-proc staging_left(root: Path) [fs, error] -> Result[Int, Error] {
-  let tmp = fp"{objects(root)?.parent}/tmp"
-  return 0 unless tmp.exists()
-  let left = collect { for entry in fs.children(tmp)? { yield entry.name } }
-  left.len()
-}
-
-# Mount what the cut left, check it, then publish again and check that too.
-proc examine(device: Str, label: Str, acked: Bool, again: Bool) [fs, process, error] -> Result[Bool, Error] {
-  match try { mount_store(device)? } {
-    Ok(_) => {}
-    Err(problem) => {
-      say(f"STATE {label} BAD cannot mount: {problem.message}")?
-      return false
-    }
-  }
-  let root = fp"{MOUNT}/store"
-  let found = inspect(root)?
-  var problem = found.problem
-  if problem == "" and acked and ! found.present { problem = "publication reported success, artifact is gone" }
-  if problem == "" and again {
-    if ! publish("real", f"{label}-again")? {
-      problem = "cannot publish again"
-    } else {
-      let after = inspect(root)?
-      problem = if after.problem != "" { after.problem } else if ! after.present { "second publication left nothing" } else { "" }
-      let left = staging_left(root)?
-      if problem == "" and left != 0 { problem = f"{left} staging directories were not reclaimed" }
-    }
-  }
+  let held = writer(case.kind, "real", "check")?
+  let problem = problem_with(case, held, acked)?
   linux.umount(MOUNT)?
-  let holds = if found.present { "new" } else { "prior-only" }
+  let holds = if held.code == 0 { held.words } else { "neither" }
   say(f"STATE {label} {if problem == "" { "GOOD" } else { "BAD" }} acked={acked} holds={holds} {problem}")?
   problem == ""
 }
@@ -175,7 +142,7 @@ proc read_log(log: Path) [fs, error] -> Result[List[Entry], Error] {
 # Rebuild every state the disk could have been left in and examine each. A completed flush
 # makes the writes before it durable; of the writes since, a power cut may keep any subset.
 # For every write this tries all of them, and two repeatable random picks.
-proc replay(log: Path, trial: Path, name: Str, disk_bytes: Int, again: Bool) [fs, process, error] -> Result[Unit, Error] {
+proc replay(log: Path, trial: Path, case: Case, disk_bytes: Int) [fs, process, error] -> Result[Unit, Error] {
   let durable = p"/run/durable.img"
   copy_range(trial, durable, disk_bytes)?
   let marker = FS_START + disk_bytes - 2MiB
@@ -210,12 +177,12 @@ proc replay(log: Path, trial: Path, name: Str, disk_bytes: Int, again: Bool) [fs
       acked = true
       to = {writes: writes, flushes: flushes}
       states += 1
-      if ! trial_state(log, durable, trial, [], disk_bytes, f"{name}.{index}.durable", true, again)? { bad += 1 }
+      if ! trial_state(log, durable, trial, [], disk_bytes, f"{case.name}.{index}.durable", true, case)? { bad += 1 }
     }
     pending += [entry]
     continue unless started
     states += 1
-    if ! trial_state(log, durable, trial, pending, disk_bytes, f"{name}.{index}.all", acked, again)? { bad += 1 }
+    if ! trial_state(log, durable, trial, pending, disk_bytes, f"{case.name}.{index}.all", acked, case)? { bad += 1 }
     continue when pending.len() < 2
     for pick in [1, 2] {
       var kept: List[Entry] = []
@@ -224,7 +191,7 @@ proc replay(log: Path, trial: Path, name: Str, disk_bytes: Int, again: Bool) [fs
         if seed / 65536 % 2 == 0 { kept += [old] }
       }
       states += 1
-      if ! trial_state(log, durable, trial, kept, disk_bytes, f"{name}.{index}.pick{pick}", acked, again)? { bad += 1 }
+      if ! trial_state(log, durable, trial, kept, disk_bytes, f"{case.name}.{index}.pick{pick}", acked, case)? { bad += 1 }
     }
   }
   # The writes and flushes of the transaction, counted from power-on, for the fault pass.
@@ -237,28 +204,29 @@ proc replay(log: Path, trial: Path, name: Str, disk_bytes: Int, again: Bool) [fs
     first_flush: from.flushes,
     last_flush: to.flushes,
   }
-  say(f"REPLAY {name} {json.encode(result)?}")?
+  say(f"REPLAY {case.name} {json.encode(result)?}")?
 }
 
 proc trial_state(
-  log: Path, durable: Path, trial: Path, writes: List[Entry], disk_bytes: Int, label: Str, acked: Bool, again: Bool,
+  log: Path, durable: Path, trial: Path, writes: List[Entry], disk_bytes: Int, label: Str, acked: Bool, case: Case,
 ) [fs, process, error] -> Result[Bool, Error] {
   copy_range(durable, trial, disk_bytes)?
   for entry in writes { apply(log, trial, entry)? }
-  examine(f"{trial}1", label, acked, again)?
+  examine(f"{trial}1", case, label, acked)?
 }
 
 proc stage(words: List[Str]) [fs, process, error] -> Result[Unit, Error] {
   let found = disks()?
   MOUNT.mkdir()?
   p"/proc/sys/vm/dirty_writeback_centisecs".write("0")?
+  if XFS_TIMER.exists() { XFS_TIMER.write("720000")? }
   let plan = json.read(p"/plan.json")?.require(Plan)?
   for case in plan.cases {
-    let device = found.get(f"case-{case.name}")?
+    let device = found.get(f"case-{case.id}")?
     match case.stage {
-      "publish" => record_case(device, case.name, case.trees)?
-      "examine" => { let _ = examine(f"{device}1", case.name, case.acked, case.again)? }
-      "replay" => replay(fp"{device}", fp"{found.get(f"trial-{case.name}")?}", case.name, plan.disk_bytes, case.again)?
+      "write" => record_case(device, case)?
+      "examine" => { let _ = examine(f"{device}1", case, case.name, case.acked)? }
+      "replay" => replay(fp"{device}", fp"{found.get(f"trial-{case.id}")?}", case, plan.disk_bytes)?
       else => fail f"unknown stage {case.stage}"
     }
   }
