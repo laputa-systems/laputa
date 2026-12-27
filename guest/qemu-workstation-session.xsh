@@ -42,6 +42,7 @@ const KEY_ENTER = 28
 const KEY_LEFTCTRL = 29
 const KEY_LEFTSHIFT = 42
 const KEY_A = 30
+const KEY_S = 31
 const KEY_D = 32
 const KEY_F = 33
 const KEY_C = 46
@@ -76,6 +77,17 @@ area.addEventListener('paste', async event => {
   pastes += 1;
   document.title = 'laputa-pasted ' + pastes + ' ' + bytes.length + ' ' + Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
 });
+</script>
+"""
+
+# The page downloads a file as soon as it is open.
+const DOWNLOAD_PAGE = """<!doctype html>
+<meta charset="utf-8">
+<title>laputa-download</title>
+<a id="note" download="laputa-note.txt">note</a>
+<script>
+note.href = URL.createObjectURL(new Blob(['laputa-download']));
+note.click();
 </script>
 """
 
@@ -291,6 +303,28 @@ proc clipboard(here: Desk) -> Result[Bool, Error] {
   }
 
   ok
+}
+
+# The browser has no file chooser. A download goes to the user's folder without one, and what asks for a chooser leaves the browser running.
+proc downloads(here: Desk) -> Result[Bool, Error] {
+  let page = fp"{here.session.runtime}/session-download.html"
+  let saved = p"/home/laputa/Downloads/laputa-note.txt"
+  page.write(DOWNLOAD_PAGE)
+  saved.remove()
+  let window = open_browser(here, f"file://{page}")?
+  let _ = desk.wait_title(here.session.socket, window, "laputa-download", 60)?
+  for _ in range(100) {
+    break when saved.exists()?
+    time.sleep(200ms)
+  }
+  let ok = report("download-saved", (saved.read_text() ?? "") == "laputa-download", f"{saved}")
+  time.sleep(2s)
+  focus(here, window)
+  input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_S])
+  time.sleep(5s)
+  let stays = window in [entry.id for entry in desk.desktop(here.session.socket)?.windows]
+  if stays { close_window(here, window) }
+  report("save-page-keeps-browser", stays, "after Ctrl+S") and ok
 }
 
 # Ask the host to save what the display shows, and give it the time to do so.
@@ -825,6 +859,7 @@ proc supervise() -> Result[Bool, Error] {
   let here = {session, keyboard: input.open_device("QEMU Virtio Keyboard")?, tablet: input.open_device("QEMU Virtio Tablet")?}
   let waiting = wifi_services()?
   let clipboard_ok = clipboard(here)?
+  let downloads_ok = downloads(here)?
   let screenshots_ok = screenshots(here)?
   let launcher_ok = launcher(here)?
   let bar_ok = status_bar(here)?
@@ -832,7 +867,7 @@ proc supervise() -> Result[Bool, Error] {
   let wifi_ok = without_wifi(waiting)?
   guard desk.compositor()? == started else { fail "the compositor was restarted" }
   let restarts_ok = restarts(here)?
-  clipboard_ok and screenshots_ok and launcher_ok and bar_ok and lock_ok and wifi_ok and restarts_ok
+  clipboard_ok and downloads_ok and screenshots_ok and launcher_ok and bar_ok and lock_ok and wifi_ok and restarts_ok
 }
 
 # What the first start of an installed system shows. Its password came from the installer, which was told PASSWORD.

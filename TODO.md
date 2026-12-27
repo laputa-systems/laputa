@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 219
+Next: 222
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -337,6 +337,16 @@ and its remaining limits.
 - **Acceptance:** A fixture test kills the script over SSH for both logins and gets an abnormal end.
 - **Fix with:** os-boundaries
 - **Effort:** S
+
+### LAP-221 · P3 · The browser can't pick a file or a place to save
+
+- **Area:** Workstation · Browser
+- **Where:** `packages/chromium/PKGBUILD.xsh`; `docs/BROWSER.md` "Limits"
+- **Problem:** Nothing answers when Chromium wants to show a file chooser, so a person can't attach a file to a mail or a form on a web page, open a local file with Ctrl+O, or save a picture from its menu. The page's button does nothing and says nothing. Chromium takes a chooser from GTK, Qt or a desktop portal over D-Bus, and the profile has none of them on purpose.
+- **Recommendation:** Decide first whether the Workstation needs uploads. If it does, the small way is a chooser in chromium-build that starts a program of the desktop, such as a list in the style of `tinyland-launcher`, and reads the chosen paths from it.
+- **Acceptance:** A file picked with the keyboard arrives in a page's file field in the Workstation's session proof, and Escape leaves the page as it was.
+- **Fix with:** none
+- **Effort:** M
 
 ### LAP-218 · P3 · The screen stays black after an S3 suspend with virtio-gpu
 
