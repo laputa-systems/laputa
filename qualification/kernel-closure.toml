@@ -133,6 +133,30 @@ fixture = "tests/integration/developer_guest.xsh"
 [[requirement]]
 product = "virtual-desktop"
 consumer = "tinyland"
+linux = "CONFIG_MEMFD_CREATE"
+contract = "Create a keymap memfd with MFD_ALLOW_SEALING and apply F_SEAL_SEAL, F_SEAL_SHRINK, F_SEAL_GROW and F_SEAL_FUTURE_WRITE together"
+status = "missing"
+gap = "virtual desktop keymap sealing on Asterinas"
+
+[[requirement]]
+product = "virtual-desktop"
+consumer = "tinyland"
+linux = "CONFIG_EPOLL"
+contract = "Create an EPOLL_CLOEXEC event loop and set FIONBIO on session sockets before handling launcher events"
+status = "missing"
+gap = "virtual desktop event delivery on Asterinas"
+
+[[requirement]]
+product = "virtual-desktop"
+consumer = "tinyland-launcher"
+linux = "CONFIG_UNIX"
+contract = "Exchange Wayland keymap and shared buffer descriptors through sendmsg and recvmsg with SCM_RIGHTS"
+status = "missing"
+gap = "Wayland descriptor exchange on Asterinas"
+
+[[requirement]]
+product = "virtual-desktop"
+consumer = "tinyland"
 linux = "CONFIG_DRM_VIRTIO_GPU"
 contract = "DRM modesetting and software buffer presentation"
 status = "fixture"
