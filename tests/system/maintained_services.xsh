@@ -49,7 +49,7 @@ const UNCONFINED: Map[Str, Str] = {
   "ntpd-rs": "not measured yet: it needs a network, its configuration and the clock",
   oxish: "starts login sessions, which need the whole system",
   "ra-eth0": "not measured yet: it reads router advertisements and writes the resolver file",
-  seatd: "opens the graphics and input devices for desktop sessions",
+  seat: "opens graphics and input devices and passes descriptors to the compositor",
   tailscaled: "changes routes, firewall rules and network devices",
   tinyland: "starts the desktop session, which needs the whole system",
   wpa_supplicant: "controls network devices through netlink",
