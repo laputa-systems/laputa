@@ -102,13 +102,15 @@ test test_linux_config_fragment_is_explicit_staged_fingerprinted_input [fs, net,
   assert fingerprint.package_build_input(copied_root, after, types.Aarch64LinuxMusl)? == first == false
 }
 
-test test_linux_x86_generated_inputs_are_staged_at_build_source_root [fs, net, process, env, time, error] { |ctx|
+test test_linux_generated_inputs_are_staged_at_build_source_root [fs, net, process, env, time, error] { |ctx|
   let original = recipe.load_package(p"packages/linux")?
   let required = [
     "timeconst.h",
     "cpufeaturemasks-x86.h",
     "rq-offsets.h",
     "inat-tables-x86.c",
+    "poly1305-core.S",
+    "poly1305-x86_64-cryptogams.S",
     "x86-jump-label-patch.c",
   ]
   let local_sources = [
@@ -118,7 +120,7 @@ test test_linux_x86_generated_inputs_are_staged_at_build_source_root [fs, net, p
   ]
   assert local_sources.len() == required.len()
 
-  let stage_root = test.temp_dir(ctx, name: "linux-x86-generated-inputs")?
+  let stage_root = test.temp_dir(ctx, name: "linux-generated-inputs")?
   let source = fp"{stage_root}/source"
   source.mkdir()
   sources.stage_package_sources({...original, upstream_sources: local_sources}, source)
