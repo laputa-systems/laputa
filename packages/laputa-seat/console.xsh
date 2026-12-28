@@ -16,6 +16,11 @@ const ARRIVED = 2
 
 type Modes = {switching: Bytes, keys: Int, picture: Int}
 
+## Whether the seat follows the kernel's virtual consoles.
+export proc follows() -> Result[Bool, Error] {
+  p"/etc/laputa/seat-follows-consoles".exists()
+}
+
 proc open(number: Int) -> Result[Int, Error] {
   unix.open_fd(fp"/dev/tty{number}", write: true, flags: ["noctty"])
 }
