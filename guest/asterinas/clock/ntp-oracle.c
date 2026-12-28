@@ -9,21 +9,22 @@
 #include <time.h>
 #include <unistd.h>
 
-static uint64_t raw_ms(void)
+static uint64_t raw_ns(void)
 {
 	struct timespec value;
 
 	if (clock_gettime(CLOCK_MONOTONIC_RAW, &value) != 0)
 		exit(1);
-	return (uint64_t)value.tv_sec * 1000 + (uint64_t)value.tv_nsec / 1000000;
+	return (uint64_t)value.tv_sec * 1000000000 + (uint64_t)value.tv_nsec;
 }
 
 static void timestamp(uint64_t base_ms, uint64_t origin_raw_ms, long rate_ppm, uint8_t out[8])
 {
-	int64_t elapsed = (int64_t)(raw_ms() - origin_raw_ms);
-	uint64_t millis = base_ms + elapsed + elapsed * rate_ppm / 1000000;
-	uint32_t seconds = (uint32_t)(millis / 1000 + 2208988800ULL);
-	uint32_t fraction = (uint32_t)(((millis % 1000) << 32) / 1000);
+	/* Millisecond rounding turns a 100 ppm drift into one step every ten seconds. */
+	int64_t elapsed = (int64_t)(raw_ns() - origin_raw_ms * 1000000);
+	uint64_t nanos = base_ms * 1000000 + elapsed + elapsed * rate_ppm / 1000000;
+	uint32_t seconds = (uint32_t)(nanos / 1000000000 + 2208988800ULL);
+	uint32_t fraction = (uint32_t)(((nanos % 1000000000) << 32) / 1000000000);
 
 	seconds = htonl(seconds);
 	fraction = htonl(fraction);
@@ -42,7 +43,7 @@ int main(int argc, char **argv)
 	int fd;
 
 	if (argc == 2 && strcmp(argv[1], "--raw") == 0) {
-		printf("%llu\n", (unsigned long long)raw_ms());
+		printf("%llu\n", (unsigned long long)(raw_ns() / 1000000));
 		return 0;
 	}
 	if (argc < 4)

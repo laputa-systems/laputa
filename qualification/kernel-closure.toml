@@ -1,0 +1,275 @@
+# Initial requirements. See docs/ASTERINAS.md for the evidence boundary.
+asterinas = "680d844df49b5636b5742afa85783a2ec152c4dc"
+architectures = ["x86_64", "aarch64"]
+
+[[requirement]]
+product = "server"
+consumer = "xinit"
+linux = "CONFIG_PROC_FS"
+contract = "execve PID 1, /proc and child reaping"
+status = "paired"
+cohort = "baseline"
+
+[[requirement]]
+product = "server"
+consumer = "xsh"
+linux = "CONFIG_VIRTIO_BLK"
+contract = "ext2 boot fixture and crash recovery during migration"
+status = "paired"
+cohort = "storage"
+
+[[requirement]]
+product = "server"
+consumer = "xinit"
+linux = "CONFIG_VIRTIO_NET"
+contract = "IPv4 DHCP, route selection and carrier transitions"
+status = "paired"
+cohort = "network"
+
+[[requirement]]
+product = "server"
+consumer = "ntpd-rs"
+linux = "CONFIG_NET"
+contract = "Clock adjustment and synchronization over UDP"
+status = "paired"
+cohort = "clock"
+
+[[requirement]]
+product = "server"
+consumer = "OxiSH"
+linux = "CONFIG_UNIX"
+contract = "SSH login and privilege-separated session"
+status = "paired"
+cohort = "ssh-login"
+
+[[requirement]]
+product = "server"
+consumer = "xinit"
+linux = "CONFIG_NET"
+contract = "Device enumeration and uevent delivery"
+status = "paired"
+cohort = "device"
+
+[[requirement]]
+product = "server"
+consumer = "xinit"
+linux = "CONFIG_VIRTIO_NET"
+contract = "Ten boot, restart and carrier recovery rounds"
+status = "paired"
+cohort = "recovery"
+
+[[requirement]]
+product = "server"
+consumer = "xsh"
+linux = "CONFIG_FUTEX"
+contract = "Native corpus including threading, signals and mmap"
+status = "fixture"
+fixture = "infra/asterinas/native-batches.xsh"
+
+[[requirement]]
+product = "server"
+consumer = "installer"
+linux = "CONFIG_XFS_FS"
+contract = "XFS v5 persistent state across upgrade, rollback and rescue"
+status = "fixture"
+fixture = "tests/integration/workstation_installed.xsh"
+
+[[requirement]]
+product = "server"
+consumer = "git-build"
+linux = "CONFIG_XFS_FS"
+contract = "FICLONE, FIEMAP, extent sharing and CoW isolation"
+status = "missing"
+gap = "XF-12"
+
+[[requirement]]
+product = "server"
+consumer = "Kache"
+linux = "CONFIG_XFS_FS"
+contract = "Durable atomic publication under write cuts"
+status = "missing"
+gap = "XF-11"
+
+[[requirement]]
+product = "server"
+consumer = "Buildlib"
+linux = "CONFIG_SWAP"
+contract = "Reclaim, OOM recovery, swap files and partitions, zswap"
+status = "missing"
+gap = "LC-32"
+
+[[requirement]]
+product = "server"
+consumer = "xinit"
+linux = "CONFIG_CGROUPS"
+contract = "cgroup v2 CPU and memory limits and process cleanup"
+status = "missing"
+gap = "cgroups"
+
+[[requirement]]
+product = "server"
+consumer = "Xnet"
+linux = "CONFIG_TUN"
+contract = "/dev/net/tun packet routing and policy"
+status = "missing"
+gap = "networking"
+
+[[requirement]]
+product = "server"
+consumer = "Xnet"
+linux = "CONFIG_IPV6"
+contract = "IPv6 address discovery and route changes"
+status = "missing"
+gap = "LC-35"
+
+[[requirement]]
+product = "server"
+consumer = "Forge"
+linux = "CONFIG_FUTEX"
+contract = "Build and test XSH with pinned inputs"
+status = "fixture"
+fixture = "tests/integration/developer_guest.xsh"
+
+[[requirement]]
+product = "virtual-desktop"
+consumer = "tinyland"
+linux = "CONFIG_DRM_VIRTIO_GPU"
+contract = "DRM modesetting and software buffer presentation"
+status = "fixture"
+fixture = "tests/integration/workstation_presentation.xsh"
+
+[[requirement]]
+product = "virtual-desktop"
+consumer = "tinyland"
+linux = "CONFIG_INPUT_EVDEV"
+contract = "evdev input, focus and session switching"
+status = "fixture"
+fixture = "tests/integration/workstation_session.xsh"
+
+[[requirement]]
+product = "virtual-desktop"
+consumer = "ghostty-custom"
+linux = "CONFIG_UNIX98_PTYS"
+contract = "PTY allocation, interactive input and terminal exit"
+status = "fixture"
+fixture = "tests/integration/workstation_terminal.xsh"
+
+[[requirement]]
+product = "virtual-desktop"
+consumer = "chromium"
+linux = "CONFIG_SECCOMP"
+contract = "Browser sandbox with isolation enforced"
+status = "missing"
+gap = "LC-43"
+
+[[requirement]]
+product = "virtual-desktop"
+consumer = "laputa-audio"
+linux = "CONFIG_SND_USB_AUDIO"
+contract = "ALSA PCM, mixer, hotplug and independent loaded recording"
+status = "fixture"
+fixture = "tests/integration/audio_guest.xsh"
+
+[[requirement]]
+product = "physical-desktop"
+consumer = "installer"
+linux = "CONFIG_VFAT_FS"
+contract = "FAT32 EFI boot, installation and rescue on reference firmware"
+status = "missing"
+gap = "hardware"
+
+[[requirement]]
+product = "physical-desktop"
+consumer = "installer"
+linux = "CONFIG_NVME_CORE"
+contract = "NVMe flush and power-cut recovery on XFS"
+status = "missing"
+gap = "hardware"
+
+[[requirement]]
+product = "physical-desktop"
+consumer = "tinyland"
+linux = "CONFIG_USB_XHCI_HCD"
+contract = "xHCI device discovery, input and removal"
+status = "missing"
+gap = "hardware"
+
+[[requirement]]
+product = "physical-desktop"
+consumer = "tinyland"
+linux = "CONFIG_ACPI"
+contract = "Battery telemetry, thermal control and suspend/resume"
+status = "missing"
+gap = "hardware"
+
+[[requirement]]
+product = "physical-desktop"
+consumer = "wpa_supplicant"
+linux = "CONFIG_NET"
+contract = "Physical wireless adapter and reconnection across lock"
+status = "missing"
+gap = "hardware"
+
+[[requirement]]
+product = "virtualization-host"
+consumer = "xvmm"
+linux = "CONFIG_KVM"
+contract = "Guest memory slots, vCPU exits, interrupt delivery and guest restart"
+status = "missing"
+gap = "xvmm"
+
+[[requirement]]
+product = "server"
+consumer = "Buildlib"
+linux = "CONFIG_SECURITY_LANDLOCK"
+contract = "Constrain build filesystem access"
+status = "missing"
+gap = "LC-42"
+
+[[requirement]]
+product = "virtual-desktop"
+consumer = "alsa-utils-minimal"
+linux = "CONFIG_SND"
+contract = "Reference mixer, capture and playback"
+status = "fixture"
+fixture = "tests/integration/audio_guest.xsh"
+
+[[requirement]]
+product = "virtual-desktop"
+consumer = "seatd-rs"
+linux = "CONFIG_INPUT_EVDEV"
+contract = "Seat handoff and device revocation"
+status = "fixture"
+fixture = "tests/integration/workstation_session.xsh"
+
+[[requirement]]
+product = "server"
+consumer = "baselayout"
+linux = "CONFIG_DEVTMPFS"
+contract = "Device nodes at boot"
+status = "paired"
+cohort = "device"
+
+[[requirement]]
+product = "server"
+consumer = "doas-rs"
+linux = "CONFIG_UNIX"
+contract = "Local privilege service and peer credentials"
+status = "fixture"
+fixture = "tests/integration/workstation_doas.xsh"
+
+[[requirement]]
+product = "virtual-desktop"
+consumer = "tinyland-launcher"
+linux = "CONFIG_UNIX"
+contract = "Wayland session and launcher focus"
+status = "fixture"
+fixture = "tests/integration/workstation_session.xsh"
+
+[[requirement]]
+product = "server"
+consumer = "laputa-pager"
+linux = "CONFIG_UNIX98_PTYS"
+contract = "Terminal output and paging"
+status = "fixture"
+fixture = "tests/integration/workstation_terminal.xsh"
