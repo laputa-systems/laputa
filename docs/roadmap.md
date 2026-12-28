@@ -286,10 +286,16 @@ is bounded in [the font contract](FONT-STACK.md).
 ### Goal and state
 
 Build a Rust/XSH/Zig-owned desktop on Linux with maintained native media,
-graphics, musl and Linux exceptions. The owner started LAP-51 on 2026-11-22.
+graphics and Linux exceptions. The owner started LAP-51 on 2026-11-22.
 The active pilots are zlib-rs, Play text and Venus; none changes a production default.
 
 ### Decisions
+
+The owner approved [shared Crabc within installed generations](rfc/LAP-51-c-free-userspace.md#track-e-share-crabc-within-each-installed-generation)
+on 2026-12-28. Obtain reproducible, digest-pinned dynamic sysroots for both
+Linux architectures. Qualify Tinyland and desktop XSH first, keep the recovery
+path static and switch the loader and applications together. Measurements
+track regressions. Musl remains in use while consumers qualify.
 
 Play's text uses one distribution library after the HarfRust and Skrifa/Swash
 differential qualifies; Ghostty joins when back in scope. Keep
@@ -365,8 +371,8 @@ instance workaround.
 
 ### Execution boundary and non-goals
 
-Ghostty, Chromium, FFmpeg and GPU-driver rewrites are out of scope. Retain musl,
-Linux and Mesa. Do not resume crabc or allocator work. Shared component changes
+Ghostty, Chromium, FFmpeg and GPU-driver rewrites are out of scope. Retain
+Linux and Mesa. Do not resume allocator work. Shared component changes
 land upstream first. Hardware enablement is deferred.
 
 ### Reference
@@ -1300,7 +1306,7 @@ See [maintained activation](QEMU.md#maintained-vm-activation) for the contracts.
 
 #### Crabc userspace preview
 
-Use the [P0 Crabc runtime slice](https://github.com/joshuarli/crabc/blob/main/docs/roadmap.md#consumer-owned-static-runtime-p0) once its static XSH artifact passes the paired Linux/Asterinas witnesses. Preview the exact artifact with the existing Laputa agent workload; keep current musl and rollback controls. Take the qualified XSH artifact with [Rustix using Crabc where practical](https://github.com/laputa-systems/xsh/blob/master/docs/roadmap.md#crabc-linked-xsh-on-asterinas); the raw Rustix build is a control. This is downstream qualification only: no change to installed userspace, base image, or the C-free campaign's musl and allocator boundaries.
+Use the [P0 Crabc runtime slice](https://github.com/joshuarli/crabc/blob/main/docs/roadmap.md#consumer-owned-static-runtime-p0) once its static XSH artifact passes the paired Linux/Asterinas witnesses. Preview the exact artifact with the existing Laputa agent workload; keep current musl and rollback controls. Take the qualified XSH artifact with [Rustix using Crabc where practical](https://github.com/laputa-systems/xsh/blob/master/docs/roadmap.md#crabc-linked-xsh-on-asterinas); the raw Rustix build is a control. This preview leaves installed userspace and the base image unchanged.
 
 #### Agent-first preview and promotion
 

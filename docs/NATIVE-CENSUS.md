@@ -4,8 +4,11 @@ The ELF provider audit in [the font stack](FONT-STACK.md) identifies shared
 libraries. It does not see C and C++ linked into an executable. The census
 accounts for both for the Tinyland and Ghostty profile
 (`qemu-tinyland-ghostty`) and for Play, and it is the starting point for
-[LAP-51](rfc/LAP-51-c-free-userspace.md). FFmpeg, codecs, musl, Linux, Mesa
-drivers, crabc, and allocators are retained and are counted, not replaced.
+[LAP-51](rfc/LAP-51-c-free-userspace.md). Count FFmpeg, codecs, Linux, Mesa
+drivers and allocators. For the shared Crabc migration, identify the actual
+libc provider from link inputs and the installed loader. Count one shared
+image once even when multiple interpreter and library paths refer to it.
+Record static copies separately.
 
 The byte measurements below describe the artifacts recorded at `d4601fa`,
 before the independent Tinyland workspace migration. On 2026-11-20 the census

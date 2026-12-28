@@ -5,7 +5,7 @@ Status: active since 2026-11-22
 ## Summary
 
 Build a Rust/XSH/Zig-owned desktop and system layer with maintained exceptions
-for FFmpeg, graphics enablement, musl, and Linux. Target actual remaining
+for FFmpeg, graphics enablement and Linux. Target actual remaining
 implementation dependencies while preserving a usable accelerated system.
 A C calling convention does not require C implementation code.
 
@@ -18,9 +18,10 @@ as the maintained native media dependency without changing its internal
 compression libraries or decoder choices. Play's subtitles, typography, OSD,
 and application-layer work remain in scope.
 
-Musl and Linux remain intentional dependencies. Their replacement, crabc
-adoption or evaluation, allocator work, and GPU-driver rewrites are explicitly
-out of scope. Keep the existing Asterinas/Linux-ABI qualification separate.
+Track E covers adoption of a shared Crabc runtime. Keep musl available for
+unmigrated consumers and recovery of earlier generations. Kernel replacement,
+allocator work and GPU-driver rewrites remain outside this campaign.
+Keep the existing Asterinas/Linux-ABI qualification separate.
 Bare-metal enablement, Wi-Fi, Bluetooth, physical graphics and audio, and
 laptop power management remain deferred.
 
@@ -176,11 +177,30 @@ Rutabaga/gfxstream after Venus, with a pinned QEMU build that includes it.
 Updating Mesa from 26.2.4 to the current bug-fix release is ordinary package
 maintenance, separate from this track.
 
-### Track E: preserve runtime and kernel independence
+### Track E: share Crabc within each installed generation
 
-Retain musl and Linux. Crabc remains heavy work in progress and is explicitly
-excluded from evaluation, adoption, or prerequisite planning in this roadmap.
-Do not resume its frozen allocator work. Retain the existing Asterinas
+The owner approved shared code on 2026-12-28. Installed desktop applications
+and ordinary utilities should share one Crabc loader and libc image per
+generation. Keep PID 1, bootstrap and rescue independently runnable with a
+static runtime. Standalone fleet releases retain their own static release
+contract. The decision to share code does not depend on a size or speed win.
+
+Crabc's [installed products](https://github.com/joshuarli/crabc/blob/31ea7b81350ac40bdbd284832f2d7377720699bf/docs/build-and-install.md)
+have no cross-revision ABI guarantee. Pin the producer revision and archive
+digest separately for each architecture. Package the interpreter and shared
+libc together in `crabc-runtime`. Keep headers, startup objects, the compiler
+driver and link inputs in a matching `crabc-dev` for development and builds.
+Resolve the interpreter and libraries inside the selected generation, including
+after rollback. Install, activate and revert the runtime and its applications
+as one unit. Never update an active generation's loader in place.
+
+Start with Tinyland and a desktop XSH process on native x86-64 and arm64.
+Verify link inputs as well as ELF interpreter and library resolution. Exercise
+the actual desktop, upgrade, rollback and static rescue with the shared runtime
+unavailable. Record installed bytes, aggregate PSS, startup and throughput to
+detect regressions. Keep the current musl path until each consumer qualifies.
+
+Retain Linux and the allocator hold. Keep the existing Asterinas
 qualification as a separate track with its own pinned sources and evidence.
 A pass on one kernel does not qualify another.
 
@@ -267,7 +287,7 @@ this document, and no FFmpeg build qualification is claimed.
 
 Apply the owner's 2026-11-04 corrections. Prioritize existing text and desktop
 infrastructure, distribution compression, and later text backend qualification.
-Exclude FFmpeg/codec replacement, musl/Linux replacement, crabc, allocator work,
+Exclude FFmpeg/codec replacement, Linux replacement, allocator work,
 and GPU-driver rewrites. Keep deferred hardware outside the immediate queue.
 The [roadmap](../roadmap.md#campaign-owned-desktop) owns the campaign's current
 sequence and status. It does not waive acceptance requirements.
