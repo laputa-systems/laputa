@@ -2,6 +2,10 @@
 
 ## Enable virtual console tracking for this fixture.
 export proc follows() -> Result[Bool, Error] {
+  let root = e"SEAT_TEST_DIR" ?? ""
+  let fd = unix.connect_stream(fp"{root}/events", 1s)?
+  defer unix.close_fd(fd)
+  let _ = unix.write_all_fd(fd, b"ready!!!")?
   Ok(true)
 }
 
@@ -33,6 +37,9 @@ export proc show(from: Int, to: Int) {
 export proc let_go(number: Int) {
   let root = e"SEAT_TEST_DIR" ?? ""
   fp"{root}/released".write(f"{number}")
+  let fd = unix.connect_stream(fp"{root}/events", 1s)?
+  defer unix.close_fd(fd)
+  let _ = unix.write_all_fd(fd, b"released")?
 }
 
 ## Record the kernel arrival acknowledgement.

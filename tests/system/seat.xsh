@@ -17,6 +17,7 @@ const NAMED = b"\x06\0seat0\0"
 type Answer = {word: Str, body: Bytes}
 
 type Service = {process: ProcessHandle, socket: Path, log: Path}
+type ConsoleFixture = {service: Service, events: Int}
 
 proc own_group() -> Result[Str, Error] {
   let own = unix.id()?
@@ -43,7 +44,7 @@ proc start_at(ctx: TestContext, socket: Path) -> Result[Service, Error] {
   fail f"the service did not start: {log.read_text() ?? ""}"
 }
 
-proc start_console_fixture(ctx: TestContext) -> Result[Service, Error] {
+proc start_console_fixture(ctx: TestContext) -> Result[ConsoleFixture, Error] {
   let root = test.temp_dir(ctx, name: "seat-vt")?
   let executable = fp"{root}/seat.xsh"
   executable.write(SERVICE.read_text()?)
@@ -53,16 +54,14 @@ proc start_console_fixture(ctx: TestContext) -> Result[Service, Error] {
   fp"{root}/shown".write("1")
   let socket = fp"{root}/s"
   let log = fp"{root}/log"
+  let events = unix.listen_stream(fp"{root}/events")?
+  var started = false
+  defer { if !started { unix.close_fd(events) } }
   let child = spawn process.command_argv(ctx.xsh_bin, ["xsh", executable.display(), "--", socket.display(), own_group()?], env: {SEAT_TEST_DIR: root.display()}, stdout: log, stderr: log)?
-  for _ in range(500) {
-    if let Ok(probe) = unix.connect_stream(socket, 1s) {
-      unix.close_fd(probe)
-      return Ok(Service(process: child, socket:, log:))
-    }
-    time.sleep(20ms)
-  }
-  let _ = process.kill(child.pid, signal: "TERM")
-  fail f"the service did not start: {log.read_text() ?? ""}"
+  defer { if !started { let _ = process.kill(child.pid, signal: "TERM") } }
+  assert next_event(events)? == b"ready!!!", log.read_text() ?? ""
+  started = true
+  Ok(ConsoleFixture(service: Service(process: child, socket:, log:), events:))
 }
 
 proc stop(service: Service) {
@@ -101,6 +100,12 @@ proc take(fd: Int, size: Int) -> Result[Bytes, Error] {
     data = bytes.concat([data, part])
   }
   Ok(data)
+}
+
+proc next_event(listener: Int) -> Result[Bytes, Error] {
+  let fd = unix.accept_stream(listener, 10s)?
+  defer unix.close_fd(fd)
+  take(fd, 8)
 }
 
 # COUNT answers: each its word, and the number or the bytes that came with it.
@@ -409,7 +414,9 @@ test test_unacknowledged_disable_expires_and_late_ack_is_safe [fs, net, process,
 }
 
 test test_console_is_released_before_the_next_request_when_revocation_succeeds [fs, net, process, time, error] { |ctx|
-  let service = start_console_fixture(ctx)?
+  let fixture = start_console_fixture(ctx)?
+  defer unix.close_fd(fixture.events)
+  let service = fixture.service
   let root = service.socket.parent
   var running = true
   defer { if running { let _ = process.kill(service.process.pid, signal: "TERM") } }
@@ -431,7 +438,9 @@ test test_console_is_released_before_the_next_request_when_revocation_succeeds [
 }
 
 test test_console_waits_for_failed_revocation_and_serves_requests [fs, net, process, time, error] { |ctx|
-  let service = start_console_fixture(ctx)?
+  let fixture = start_console_fixture(ctx)?
+  defer unix.close_fd(fixture.events)
+  let service = fixture.service
   let root = service.socket.parent
   let child = service.process
   var running = true
@@ -446,13 +455,13 @@ test test_console_waits_for_failed_revocation_and_serves_requests [fs, net, proc
   ask(first, SWITCH, whole(2)?)
   assert words(first, 1)? == ["switched"]
   process.kill(child.pid, signal: "USR1")
-  let attempts = fp"{root}/attempts"
-  for _ in range(500) {
-    break when attempts.exists()?
-    time.sleep(20ms)
-  }
-  assert attempts.exists()?
-  let began = time.monotonic()?
+  var previous = bytes.unpack_le(next_event(fixture.events)?, 8, 0)?
+  ask(first, DISABLED)
+  let refused = answers(first, 1)?[0]
+  assert refused.word == "refused" and bytes.unpack_le(refused.body, 4, 0)? == 16
+  ask(first, OPEN_DEVICE, path_body("/dev/input/event0")?)
+  let denied = answers(first, 1)?[0]
+  assert denied.word == "refused" and bytes.unpack_le(denied.body, 4, 0)? == 1
   for _ in range(6) {
     process.kill(child.pid, signal: "USR1")
     for _ in range(10) {
@@ -460,17 +469,19 @@ test test_console_waits_for_failed_revocation_and_serves_requests [fs, net, proc
       assert words(first, 1)? == ["pong"]
     }
     assert !fp"{root}/released".exists()?
-    time.sleep(1s)
+    let now = bytes.unpack_le(next_event(fixture.events)?, 8, 0)?
+    assert now - previous >= 1000000000, "withdrawal retried too soon"
+    previous = now
   }
-  let count = attempts.read_text()?.parse_int()?
-  let elapsed_seconds = (time.monotonic()? - began) / 1000000000
-  assert count >= 2 and count <= elapsed_seconds + 3, f"unexpected retry count {count}"
   assert unix.poll_fds([{fd: first, events: ["readable"]}], 100ms)?.is_empty()
   fp"{root}/allow".write("")
   assert words(first, 1)? == ["disable"]
   for _ in range(500) {
-    break when fp"{root}/released".exists()?
-    time.sleep(20ms)
+    let event = next_event(fixture.events)?
+    break when event == b"released"
+    let now = bytes.unpack_le(event, 8, 0)?
+    assert now - previous >= 1000000000, "withdrawal retried too soon"
+    previous = now
   }
   assert fp"{root}/released".read_text()? == "1"
   fp"{root}/shown".write("2")
