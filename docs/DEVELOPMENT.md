@@ -295,7 +295,7 @@ PM has no default remote; these make targets use the loopback mirror.
   The source tree's local scan-record cache uses format `linux-local-records-v6`;
   older records are discarded and rebuilt on the next discovery.
   The compile-flags cache binds parsed inputs and stored flags with format
-  `linux-kbuild-compile-flags-v7`, and
+  `linux-kbuild-compile-flags-v8` to preserve single-quoted arguments with spaces, and
   discovered-plan fingerprints use `linux-kbuild-plan-fingerprint-v14`.
   Archive-plan cache format `linux-archive-plan-cache-v6` binds the C build module's epoch, the compiler
   path, prepared flags and source selections, EFI stub helper, and the report

@@ -767,13 +767,15 @@ pure make_arguments(raw: Str) -> List[Str] {
 
 pure make_fields(raw: Str) -> List[Str] {
   var depth = 0
+  var quoted = false
   var start = -1
   let fields: List[Str] = collect {
     for index in range(raw.byte_len()) {
       let byte = raw.byte_at(index)
       if byte == 40 and (depth > 0 or (index > 0 and raw.byte_at(index - 1) == 36)) { depth += 1 }
       if byte == 41 and depth > 0 { depth -= 1 }
-      if depth == 0 and (byte == 32 or byte == 9 or byte == 10) {
+      if byte == 39 { quoted = ! quoted }
+      if ! quoted and depth == 0 and (byte == 32 or byte == 9 or byte == 10) {
         if start >= 0 {
           yield raw.byte_slice(start, index - start)
           start = -1
@@ -1339,7 +1341,7 @@ proc kbuild_compile_flags_for_dirs(
 }
 
 pure compile_flags_cache_format() -> Str {
-  "linux-kbuild-compile-flags-v7"
+  "linux-kbuild-compile-flags-v8"
 }
 
 pure compile_flags_cache_entries(flags: Map[Map[List[Str]]]) -> List[CompileFlagsEntry] {
