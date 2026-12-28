@@ -16,7 +16,7 @@ proc say(text: Str) {
 }
 
 proc step(name: Str) {
-  say(f"LAPUTA_AUDIO_STEP {name}")
+  p"/dev/kmsg".write(f"LAPUTA_AUDIO_STEP {name}\n")
 }
 
 proc wait_unit(name: Str) {
