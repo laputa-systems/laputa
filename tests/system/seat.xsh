@@ -43,6 +43,28 @@ proc start_at(ctx: TestContext, socket: Path) -> Result[Service, Error] {
   fail f"the service did not start: {log.read_text() ?? ""}"
 }
 
+proc start_console_fixture(ctx: TestContext) -> Result[Service, Error] {
+  let root = test.temp_dir(ctx, name: "seat-vt")?
+  let executable = fp"{root}/seat.xsh"
+  executable.write(SERVICE.read_text()?)
+  for name in ["console.xsh", "device.xsh"] {
+    fp"{root}/{name}".write(fp"tests/system/fixtures/seat/{name}".read_text()?)
+  }
+  fp"{root}/shown".write("1")
+  let socket = fp"{root}/s"
+  let log = fp"{root}/log"
+  let child = spawn process.command_argv(ctx.xsh_bin, ["xsh", executable.display(), "--", socket.display(), own_group()?], env: {SEAT_TEST_DIR: root.display()}, stdout: log, stderr: log)?
+  for _ in range(500) {
+    if let Ok(probe) = unix.connect_stream(socket, 1s) {
+      unix.close_fd(probe)
+      return Ok(Service(process: child, socket:, log:))
+    }
+    time.sleep(20ms)
+  }
+  let _ = process.kill(child.pid, signal: "TERM")
+  fail f"the service did not start: {log.read_text() ?? ""}"
+}
+
 proc stop(service: Service) {
   process.kill(service.process.pid, signal: "TERM")
   let _ = process.wait_timeout([service.process], 10s)?
@@ -386,30 +408,35 @@ test test_unacknowledged_disable_expires_and_late_ack_is_safe [fs, net, process,
   stop(service)
 }
 
+test test_console_is_released_before_the_next_request_when_revocation_succeeds [fs, net, process, time, error] { |ctx|
+  let service = start_console_fixture(ctx)?
+  let root = service.socket.parent
+  var running = true
+  defer { if running { let _ = process.kill(service.process.pid, signal: "TERM") } }
+  fp"{root}/allow".write("")
+  let client = join(service)?
+  defer unix.close_fd(client)
+  ask(client, OPEN_SEAT)
+  assert words(client, 2)? == ["opened", "enable"]
+  ask(client, OPEN_DEVICE, path_body("/dev/input/event0")?)
+  assert words(client, 1)? == ["device"]
+  process.kill(service.process.pid, signal: "USR1")
+  assert words(client, 1)? == ["disable"]
+  ask(client, PING)
+  assert words(client, 1)? == ["pong"]
+  assert fp"{root}/released".read_text()? == "1"
+  assert fp"{root}/attempts".read_text()? == "1"
+  stop(service)
+  running = false
+}
+
 test test_console_waits_for_failed_revocation_and_serves_requests [fs, net, process, time, error] { |ctx|
-  let root = test.temp_dir(ctx, name: "seat-vt")?
-  let executable = fp"{root}/seat.xsh"
-  executable.write(SERVICE.read_text()?)
-  for name in ["console.xsh", "device.xsh"] {
-    fp"{root}/{name}".write(fp"tests/system/fixtures/seat/{name}".read_text()?)
-  }
-  fp"{root}/shown".write("1")
-  let socket = fp"{root}/s"
-  let log = fp"{root}/log"
-  let child = spawn process.command_argv(ctx.xsh_bin, ["xsh", executable.display(), "--", socket.display(), own_group()?], env: {SEAT_TEST_DIR: root.display()}, stdout: log, stderr: log)?
+  let service = start_console_fixture(ctx)?
+  let root = service.socket.parent
+  let child = service.process
   var running = true
   defer { if running { let _ = process.kill(child.pid, signal: "TERM") } }
-  var connected = false
-  for _ in range(500) {
-    if let Ok(probe) = unix.connect_stream(socket, 1s) {
-      unix.close_fd(probe)
-      connected = true
-      break
-    }
-    time.sleep(20ms)
-  }
-  assert connected, log.read_text() ?? ""
-  let first = unix.connect_stream(socket, 5s)?
+  let first = join(service)?
   defer unix.close_fd(first)
   ask(first, OPEN_SEAT)
   assert words(first, 2)? == ["opened", "enable"]
@@ -427,6 +454,7 @@ test test_console_waits_for_failed_revocation_and_serves_requests [fs, net, proc
   assert attempts.exists()?
   let began = time.monotonic()?
   for _ in range(6) {
+    process.kill(child.pid, signal: "USR1")
     for _ in range(10) {
       ask(first, PING)
       assert words(first, 1)? == ["pong"]
@@ -447,7 +475,7 @@ test test_console_waits_for_failed_revocation_and_serves_requests [fs, net, proc
   assert fp"{root}/released".read_text()? == "1"
   fp"{root}/shown".write("2")
   process.kill(child.pid, signal: "USR2")
-  let second = unix.connect_stream(socket, 5s)?
+  let second = join(service)?
   defer unix.close_fd(second)
   ask(second, OPEN_SEAT)
   assert words(second, 1)? == ["opened"]

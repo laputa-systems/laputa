@@ -375,18 +375,8 @@ proc console_arrived(before: Seat) -> Result[Seat, Error] {
   pass_on({...before, shown: shown})
 }
 
-proc console_leaves(before: Seat) -> Result[Seat, Error] {
-  let shown = console.shown()?
-  var after: Seat = {...before, shown: null, departing_console: shown}
-  if let active = before.active { if client_of(before, active)?.phase == .Active { after = pause(after, active)? } }
-  Ok(after)
-}
-
-proc retry_handoff(before: Seat) -> Result[Seat, Error] {
+proc release_console(before: Seat) -> Result[Seat, Error] {
   var after = before
-  if let active = after.active {
-    if client_of(after, active)?.phase == .Pausing { after = pause(after, active)? }
-  }
   if let console_number = after.departing_console {
     let pausing = if let active = after.active { client_of(after, active)?.phase == .Pausing } else { false }
     if !pausing and after.pending.is_empty() {
@@ -396,6 +386,23 @@ proc retry_handoff(before: Seat) -> Result[Seat, Error] {
       }
     }
   }
+  Ok(after)
+}
+
+proc console_leaves(before: Seat) -> Result[Seat, Error] {
+  return Ok(before) when before.departing_console != null
+  let shown = console.shown()?
+  var after: Seat = {...before, shown: null, departing_console: shown}
+  if let active = before.active { if client_of(before, active)?.phase == .Active { after = pause(after, active)? } }
+  release_console(after)
+}
+
+proc retry_handoff(before: Seat) -> Result[Seat, Error] {
+  var after = before
+  if let active = after.active {
+    if client_of(after, active)?.phase == .Pausing { after = pause(after, active)? }
+  }
+  after = release_console(after)?
   if after.departing_console == null and after.pending.is_empty() {
     if let own = after.pending_console {
       if let Err(problem) = console.give_back(own) { eprint f"console {own} is not given back: {problem.message}" }
