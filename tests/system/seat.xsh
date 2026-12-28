@@ -18,6 +18,7 @@ type Answer = {word: Str, body: Bytes}
 
 type Service = {process: ProcessHandle, socket: Path, log: Path}
 type ConsoleFixture = {service: Service, events: Int}
+enum ConsoleEvent { Ready, Released, Withdrawal(Int) }
 
 proc own_group() -> Result[Str, Error] {
   let own = unix.id()?
@@ -59,7 +60,7 @@ proc start_console_fixture(ctx: TestContext) -> Result[ConsoleFixture, Error] {
   defer { if !started { unix.close_fd(events) } }
   let child = spawn process.command_argv(ctx.xsh_bin, ["xsh", executable.display(), "--", socket.display(), own_group()?], env: {SEAT_TEST_DIR: root.display()}, stdout: log, stderr: log)?
   defer { if !started { let _ = process.kill(child.pid, signal: "TERM") } }
-  assert next_event(events)? == b"ready!!!", log.read_text() ?? ""
+  assert next_event(events)? == .Ready, log.read_text() ?? ""
   started = true
   Ok(ConsoleFixture(service: Service(process: child, socket:, log:), events:))
 }
@@ -102,10 +103,49 @@ proc take(fd: Int, size: Int) -> Result[Bytes, Error] {
   Ok(data)
 }
 
-proc next_event(listener: Int) -> Result[Bytes, Error] {
+pure decode_event(data: Bytes) -> Result[ConsoleEvent, Error] {
+  guard data.len() == 9 else { fail "an event has nine bytes" }
+  let tag = data[0..1]
+  let value = bytes.unpack_le(data, 8, 1)?
+  if tag == b"R" and value == 0 { return Ok(.Ready) }
+  if tag == b"L" and value == 0 { return Ok(.Released) }
+  if tag == b"W" and value > 0 { return Ok(.Withdrawal(value)) }
+  fail "unknown or malformed console event"
+}
+
+proc next_event(listener: Int) -> Result[ConsoleEvent, Error] {
   let fd = unix.accept_stream(listener, 10s)?
   defer unix.close_fd(fd)
-  take(fd, 8)
+  let data = take(fd, 9)?
+  guard !unix.poll_fds([{fd: fd, events: ["readable"]}], 10s)?.is_empty() else { fail "event sender did not close" }
+  guard unix.read_fd(fd, 1)?.is_empty() else { fail "event has trailing bytes" }
+  decode_event(data)
+}
+
+pure withdrawal(event: ConsoleEvent) -> Result[Int, Error] {
+  match event {
+    Withdrawal(stamp) => Ok(stamp)
+    else => { fail "expected a withdrawal event" }
+  }
+}
+
+test test_console_event_decoder_rejects_malformed_messages {
+  assert decode_event(b"R\0\0\0\0\0\0\0\0")? == .Ready
+  assert decode_event(b"L\0\0\0\0\0\0\0\0")? == .Released
+  assert decode_event(b"W\x01\0\0\0\0\0\0\0")? == .Withdrawal(1)
+  for invalid in [b"", b"R", b"R\0\0\0\0\0\0\0\0\0", b"X\0\0\0\0\0\0\0\0", b"R\x01\0\0\0\0\0\0\0", b"L\x01\0\0\0\0\0\0\0", b"W\0\0\0\0\0\0\0\0"] {
+    assert decode_event(invalid) is Err(_)
+  }
+}
+
+test test_console_event_channel_rejects_trailing_bytes [fs, net, process, error] { |ctx|
+  let socket = fp"{test.temp_dir(ctx, name: "seat-event")?}/events"
+  let listener = unix.listen_stream(socket)?
+  defer unix.close_fd(listener)
+  let fd = unix.connect_stream(socket, 1s)?
+  let _ = unix.write_all_fd(fd, b"R\0\0\0\0\0\0\0\0x")?
+  unix.close_fd(fd)
+  assert next_event(listener) is Err(_)
 }
 
 # COUNT answers: each its word, and the number or the bytes that came with it.
@@ -455,7 +495,7 @@ test test_console_waits_for_failed_revocation_and_serves_requests [fs, net, proc
   ask(first, SWITCH, whole(2)?)
   assert words(first, 1)? == ["switched"]
   process.kill(child.pid, signal: "USR1")
-  var previous = bytes.unpack_le(next_event(fixture.events)?, 8, 0)?
+  var previous = withdrawal(next_event(fixture.events)?)?
   ask(first, DISABLED)
   let refused = answers(first, 1)?[0]
   assert refused.word == "refused" and bytes.unpack_le(refused.body, 4, 0)? == 16
@@ -469,7 +509,7 @@ test test_console_waits_for_failed_revocation_and_serves_requests [fs, net, proc
       assert words(first, 1)? == ["pong"]
     }
     assert !fp"{root}/released".exists()?
-    let now = bytes.unpack_le(next_event(fixture.events)?, 8, 0)?
+    let now = withdrawal(next_event(fixture.events)?)?
     assert now - previous >= 1000000000, "withdrawal retried too soon"
     previous = now
   }
@@ -478,8 +518,8 @@ test test_console_waits_for_failed_revocation_and_serves_requests [fs, net, proc
   assert words(first, 1)? == ["disable"]
   for _ in range(500) {
     let event = next_event(fixture.events)?
-    break when event == b"released"
-    let now = bytes.unpack_le(event, 8, 0)?
+    break when event == .Released
+    let now = withdrawal(event)?
     assert now - previous >= 1000000000, "withdrawal retried too soon"
     previous = now
   }

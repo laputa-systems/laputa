@@ -5,7 +5,7 @@ export proc follows() -> Result[Bool, Error] {
   let root = e"SEAT_TEST_DIR" ?? ""
   let fd = unix.connect_stream(fp"{root}/events", 1s)?
   defer unix.close_fd(fd)
-  let _ = unix.write_all_fd(fd, b"ready!!!")?
+  let _ = unix.write_all_fd(fd, b"R\0\0\0\0\0\0\0\0")?
   Ok(true)
 }
 
@@ -39,7 +39,7 @@ export proc let_go(number: Int) {
   fp"{root}/released".write(f"{number}")
   let fd = unix.connect_stream(fp"{root}/events", 1s)?
   defer unix.close_fd(fd)
-  let _ = unix.write_all_fd(fd, b"released")?
+  let _ = unix.write_all_fd(fd, b"L\0\0\0\0\0\0\0\0")?
 }
 
 ## Record the kernel arrival acknowledgement.
