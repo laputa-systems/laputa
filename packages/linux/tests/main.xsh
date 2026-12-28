@@ -1453,6 +1453,7 @@ test test_kbuild_applies_object_and_subdir_cflags [fs, process, env, time, error
   fp"{root}/sound/hda/controllers/Makefile".write(
     """subdir-ccflags-y += -I$(src)/../common
 subdir-ccflags-y += -DDEFAULT_SYMBOL_NAMESPACE='"SOUND"'
+ccflags-y := -D'pr_fmt(fmt)=KBUILD_MODNAME ": " fmt'
 CFLAGS_intel.o := -I$(src) -DLABEL='"intel"'
 """,
   )
@@ -1498,6 +1499,7 @@ CFLAGS_intel.o := -I$(src) -DLABEL='"intel"'
         assert "-I./sound/hda/controllers" in task.argv
         assert "-I./sound/hda/controllers/../common" in task.argv
         assert "-DDEFAULT_SYMBOL_NAMESPACE=\"SOUND\"" in task.argv
+        assert "-Dpr_fmt(fmt)=KBUILD_MODNAME \": \" fmt" in task.argv
         assert "-DLABEL=\"intel\"" in task.argv
       }
     }
@@ -1612,7 +1614,7 @@ test test_kbuild_rebuilds_legacy_compile_flags_cache [fs, process, env, time, er
     let stable = fp"{cache}/linux-x86.compile-flags.json"
     for cache_file in [local, stable] {
       let original = cache_file.read_text()?
-      let stale = original.replace("-DVALID", with: "-DSTALE").replace("linux-kbuild-compile-flags-v7", with: "linux-kbuild-compile-flags-v6")
+      let stale = original.replace("-DVALID", with: "-DSTALE").replace("linux-kbuild-compile-flags-v8", with: "linux-kbuild-compile-flags-v7")
       assert stale != original
       cache_file.write(stale)
     }
@@ -1621,7 +1623,7 @@ test test_kbuild_rebuilds_legacy_compile_flags_cache [fs, process, env, time, er
     assert tasks.len() == 1
     assert "-DVALID" in tasks[0].argv
     assert "-DSTALE" not in tasks[0].argv
-    assert "linux-kbuild-compile-flags-v7" in local.read_text()?
+    assert "linux-kbuild-compile-flags-v8" in local.read_text()?
     for cache_file in [local, stable] {
       cache_file.write(cache_file.read_text()?.replace("-DVALID", with: "-DSTALE"))
     }

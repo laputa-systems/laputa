@@ -11,7 +11,7 @@ export const package_kind = "payload"
 export const ver = upstream_pins.linux_kernel_version
 
 ## Exported declaration `rel`.
-export const rel = "8"
+export const rel = "9"
 
 ## Exported declaration `deps`.
 export const deps: List[Str] = []
@@ -58,7 +58,7 @@ export let upstream_sources = [
     checksums: [
       {
         arch: "all",
-        sha256: "7707e1c44518fde76445609b577072019caf757a0255445d439d2e4769198d15",
+        sha256: "f076ff0c2b2b45f3ee6b6eadad089fd64c7c96a29ce8e35585d6eeb6a0aa8a02",
       },
     ],
   },
@@ -71,7 +71,7 @@ export let upstream_sources = [
     checksums: [
       {
         arch: "all",
-        sha256: "92aac671bff6bccb82d45cca1786f30f951dc64614fb98488996a83a4d3f0592",
+        sha256: "1e43c98add6e5674bb3a6f561d6301e5161e975041159568b6fc374380b69e9d",
       },
     ],
   },
@@ -150,6 +150,28 @@ export let upstream_sources = [
       {
         arch: "all",
         sha256: "527009fbdd1faa79dee68028a3fd92440412c24e29ec95b32718f911216d27ec",
+      },
+    ],
+  },
+  {
+    source: p"files/generated/poly1305-core.S",
+    kind: "auto",
+    architectures: ["all"],
+    checksums: [
+      {
+        arch: "all",
+        sha256: "547780d6b7f643aa2bdc3a879c1b190ab89c5928b4b4200fc29ef96e4fb1fb6b",
+      },
+    ],
+  },
+  {
+    source: p"files/generated/poly1305-x86_64-cryptogams.S",
+    kind: "auto",
+    architectures: ["all"],
+    checksums: [
+      {
+        arch: "all",
+        sha256: "0dc1ce0604be3e3481a2d16aee46fb040ce0150d4da8e05f06fe8d6bed30d759",
       },
     ],
   },

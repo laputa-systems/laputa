@@ -709,6 +709,7 @@ export proc build_x86_64_scratch(cc: Path, srcarch: Str, ver: Str) [fs, process,
   let prepare_start = PKGBUILD_shared.timing_start("prepare")
   kbuild.write_config_headers(p".config", p".", ver, srcarch)
   kbuild.write_build_headers(p".", ver, srcarch)
+  kbuild.copy_text_if_changed(p"poly1305-x86_64-cryptogams.S", p"lib/crypto/x86/poly1305-x86_64-cryptogams.S")
   kbuild.copy_text_if_changed(p"timeconst.h", p"include/generated/timeconst.h")
   kbuild.write_asm_generic_wrappers(p".", srcarch)
   kbuild.copy_text_if_changed(
