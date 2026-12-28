@@ -854,6 +854,15 @@ export proc run_test(
   let proving = ProofRun(guest:, profile:, outputs:, started:, deadline:)
   let captured = serve_captures_until(proving, profile.proof.ready_marker, [])?
   qemu_qmp_retry(QmpRetryReady, outputs.qmp_socket, deadline)
+  if profile.name == "qemu-tinyland-terminal" {
+    let first_frame = capture_path(outputs, "terminal-ready")
+    loop {
+      qemu_qmp_retry(QmpRetryScreenshot(first_frame), outputs.qmp_socket, deadline)
+      break when screenshot_has_visual_marker(first_frame)
+      guard time.monotonic()? < deadline else { fail "Ghostty never presented its first frame" }
+      time.sleep(100ms)
+    }
+  }
   let input_operation = match profile.proof.input_mode {
     types.ProofPlain => QmpInput
     types.ProofModifiers => QmpInputModified

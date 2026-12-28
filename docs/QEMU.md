@@ -26,7 +26,10 @@ For a graphical test on aarch64 hosts without virgl, run
 `xsh laputa.xsh -- test qemu-tinyland-terminal --jobs 4` after bootstrap.
 This profile uses one 2D virtio GPU and guest Mesa software rendering.
 It runs the kiosk's unprivileged Tinyland session through seatd and requires
-Ghostty to read `LAPUTA!` from QMP keyboard events. The host checks the
+Ghostty to read `LAPUTA!` from QMP keyboard events. The reader can be
+ready before the compositor presents Ghostty. The host captures
+`screenshot-terminal-ready.ppm` until the visual marker appears, then
+sends the keys once within the original deadline. It checks the
 multilingual terminal pixels and the visual marker. The image excludes
 Play and Chromium. Virgl, media playback and lifecycle recovery remain
 separate requirements of `qemu-tinyland-ghostty`.
