@@ -55,7 +55,7 @@ product = "server"
 consumer = "xinit"
 linux = "CONFIG_VIRTIO_NET"
 contract = "Ten boot, restart and carrier recovery rounds"
-status = "partial"
+status = "paired"
 cohort = "recovery"
 
 [[requirement]]

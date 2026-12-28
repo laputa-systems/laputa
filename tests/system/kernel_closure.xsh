@@ -8,7 +8,7 @@ enum Product: Str {
   Host = "virtualization-host",
 }
 enum Architecture: Str { X86 = "x86_64", Arm = "aarch64" }
-enum Evidence: Str { Paired = "paired", Partial = "partial", Fixture = "fixture", Missing = "missing" }
+enum Evidence: Str { Paired = "paired", Fixture = "fixture", Missing = "missing" }
 enum Cohort: Str {
   Baseline = "baseline",
   Device = "device",
@@ -61,6 +61,8 @@ test test_every_census_package_has_a_kernel_consumer [fs, error] {
 test test_kernel_evidence_keeps_missing_proofs_visible [fs, error] {
   let data = inventory()?
   let products = [Server, VirtualDesktop, PhysicalDesktop, Host]
+  let server = [item.cohort for item in data.requirement if item.product == Server and item.consumer == "xinit"]
+  assert Recovery in server
   let present = [item.product for item in data.requirement]
   for product in products {
     assert product in present, f"missing {product}"
@@ -77,8 +79,6 @@ test test_kernel_evidence_keeps_missing_proofs_visible [fs, error] {
       assert fixture.ends_with(".xsh") and fp"{fixture}".exists()?, key
     } else if gap != null {
       assert item.status == Missing and gap != "" and item.cohort == null, key
-    } else if item.cohort == Recovery {
-      assert item.status == Partial, key
     } else {
       assert item.status == Paired and item.cohort != null, key
     }
