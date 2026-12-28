@@ -124,6 +124,22 @@ gap = "LC-35"
 
 [[requirement]]
 product = "server"
+consumer = "Crabc"
+linux = "CONFIG_BINFMT_ELF"
+contract = "Start a static PIE without PT_INTERP, establish thread-local storage and protect relocated pages with mprotect"
+status = "missing"
+gap = "Crabc static PIE startup on Asterinas"
+
+[[requirement]]
+product = "server"
+consumer = "Forge"
+linux = "CONFIG_MMU"
+contract = "Run a Forge-built Rust program with a PROT_NONE stack guard and an alternate signal stack via sigaltstack"
+status = "missing"
+gap = "Rust startup with Crabc on Asterinas"
+
+[[requirement]]
+product = "server"
 consumer = "Forge"
 linux = "CONFIG_FUTEX"
 contract = "Build and test XSH with pinned inputs"
