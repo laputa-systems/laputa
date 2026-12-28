@@ -25,6 +25,10 @@ export proc revoke(device: Device) -> Result[Device, Error] {
   let attempts = fp"{root}/attempts"
   let count = (attempts.read_text() ?? "0").parse_int()?
   attempts.write(f"{count + 1}")
+  let event = unix.connect_stream(fp"{root}/events", 1s)?
+  defer unix.close_fd(event)
+  let stamp = time.monotonic()?
+  let _ = unix.write_all_fd(event, bytes.pack_le(stamp, 8)?)?
   guard fp"{root}/allow".exists()? else { fail "withdrawal refused" }
   Ok({...device, granted: false})
 }
