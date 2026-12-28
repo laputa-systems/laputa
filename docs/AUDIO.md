@@ -28,7 +28,11 @@ programs <----------- default (dsnoop) <-------------------------- the microphon
 - Programs open the ALSA device `default`. alsa-lib applies the volume and mixes
   them in their own processes, through shared memory, into the kernel's
   `snd-aloop` card. `/etc/asound.conf` defines this.
-- The `audio` service copies the mix to the real card. Once a second it corrects
+- The `audio` service copies the mix to the real card. When a card accepts
+  only part of a block, the service keeps the remainder in the card's sample
+  format and waits for the card to become writable before reading more mix.
+  It still handles controls while waiting. Closing a card discards its pending
+  bytes so they cannot reach another device. Once a second it corrects
   the loopback card's clock so that both run equally fast, and nothing is
   resampled. A quarter of a second after the last program stopped it closes the
   real card and waits.

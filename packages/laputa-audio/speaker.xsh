@@ -23,7 +23,10 @@ const EAGAIN = 11
 const EPIPE = 32
 
 ## A card that plays the mix.
-export type Speaker = {fd: Int, device: route.SoundDevice, setup: sound.Setup, latency: Int}
+export type Speaker = {fd: Int, device: route.SoundDevice, setup: sound.Setup, latency: Int, pending: Bytes}
+
+## The new card state and whether playback had to restart.
+export type Playback = {speaker: Speaker, restarted: Bool}
 
 pure width(format: Str) -> Int {
   if format == "S16_LE" { 2 } else if format == "S24_3LE" { 3 } else { 4 }
@@ -72,7 +75,7 @@ export proc open(device: route.SoundDevice) -> Result[Speaker, Error] {
     Ok(setup) => {
       let least = setup.period * 3
       let wanted = if least > LATENCY { least } else { LATENCY }
-      Ok(Speaker(fd:, device:, setup:, latency: if wanted > setup.buffer { setup.buffer } else { wanted }))
+      Ok(Speaker(fd:, device:, setup:, latency: if wanted > setup.buffer { setup.buffer } else { wanted }, pending: b""))
     }
     Err(problem) => {
       unix.close_fd(fd)
@@ -86,18 +89,24 @@ export proc prime(speaker: Speaker, waiting: Int) {
   silence(speaker, speaker.latency - waiting)
 }
 
-## Give the card frames of the mix. What does not fit is lost. Returns whether the card had run out of sound, and was started again.
-export proc play(speaker: Speaker, mix: Bytes) -> Result[Bool, Error] {
-  let data = converted(mix, speaker.setup.format, speaker.setup.channels)?
-  match unix.write_fd(speaker.fd, data) {
-    Ok(_) => Ok(false)
-    Err(problem) => {
-      return Ok(false) when problem.errno == EAGAIN
-      return Err(problem) when problem.errno != EPIPE
-      sound.prepare(speaker.fd)
-      silence(speaker, speaker.latency)
-      let _ = unix.write_fd(speaker.fd, data)?
-      Ok(true)
+## Submit one mix block or retry the unwritten card-format bytes with an empty mix.
+export proc play(speaker: Speaker, mix: Bytes) -> Result[Playback, Error] {
+  fail "pending audio must drain first" if !speaker.pending.is_empty() and !mix.is_empty()
+  let data = if mix.is_empty() { speaker.pending } else { converted(mix, speaker.setup.format, speaker.setup.channels)? }
+  var restarted = false
+  loop {
+    match unix.write_fd(speaker.fd, data) {
+      Ok(written) => {
+        fail "no progress writing sound" if written == 0
+        return Ok(Playback(speaker: {...speaker, pending: data[written..]}, restarted:))
+      }
+      Err(problem) => {
+        return Ok(Playback(speaker: {...speaker, pending: data}, restarted:)) when problem.errno == EAGAIN
+        return Err(problem) when problem.errno != EPIPE or restarted
+        sound.prepare(speaker.fd)
+        silence(speaker, speaker.latency)
+        restarted = true
+      }
     }
   }
 }

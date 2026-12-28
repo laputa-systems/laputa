@@ -152,8 +152,8 @@ proc open_speaker(before: State) -> Result[State, Error] {
     Ok(open) => {
       let waiting = read_mix(before)?
       speakers.prime(open, waiting.len() / speakers.FRAME_BYTES)
-      if !waiting.is_empty() { let _ = speakers.play(open, waiting)? }
-      Ok({...before, speaker: open, clock: still()?, complaint: ""})
+      let primed = if waiting.is_empty() { open } else { speakers.play(open, waiting)?.speaker }
+      Ok({...before, speaker: primed, clock: still()?, complaint: ""})
     }
     Err(problem) => {
       let complaint = f"{target.name} does not play: {problem.message}"
@@ -173,13 +173,13 @@ proc steer(state: State, open: speakers.Speaker, now: Int) -> Result[Clock, Erro
 }
 
 proc move_mix(before: State, now: Int) -> Result[State, Error] {
-  let data = read_mix(before)?
   let open = before.speaker
-  return Ok(before) when data.is_empty() or open == null
+  let data = if open != null and !open.pending.is_empty() { b"" } else { read_mix(before)? }
+  return Ok(before) when open == null or (data.is_empty() and open.pending.is_empty())
   match speakers.play(open, data) {
-    Ok(dry) => {
-      eprint f"{open.device.name} ran out of sound" when dry
-      Ok({...before, clock: if dry { still()? } else { steer(before, open, now)? }})
+    Ok(sent) => {
+      eprint f"{open.device.name} ran out of sound" when sent.restarted
+      Ok({...before, speaker: sent.speaker, clock: if sent.restarted { still()? } else { steer(before, open, now)? }})
     }
     Err(problem) => {
       eprint f"{open.device.name} stopped: {problem.message}"
@@ -251,11 +251,15 @@ proc main() [fs, net, process, env, time, io, error] {
   while true {
     var watched = [{fd: state.controls, events: ["readable"]}]
     for card in state.cards { watched += [{fd: card.fd, events: ["readable"]}] }
-    if state.playing or state.ends != null { watched += [{fd: state.mix, events: ["readable"]}] }
+    let card = state.speaker
+    let audio_fd = if card != null and !card.pending.is_empty() { card.fd } else { state.mix }
+    if state.playing or state.ends != null {
+      watched += [{fd: audio_fd, events: if audio_fd == state.mix { ["readable"] } else { ["writable"] }}]
+    }
     let ready = unix.poll_fds(watched, WAIT)?
     let now = milliseconds()?
     for entry in ready {
-      state = if entry.fd == state.mix { move_mix(state, now)? } else { controls_changed(state, entry.fd, now)? }
+      state = if entry.fd == audio_fd { move_mix(state, now)? } else { controls_changed(state, entry.fd, now)? }
     }
     if let ends = state.ends { if now >= ends { state = stop(state)? } }
     if let changed = state.changed { if now - changed >= SAVE_AFTER { state = save_levels(state)? } }

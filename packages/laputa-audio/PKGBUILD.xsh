@@ -9,7 +9,7 @@ export const package_kind = "payload"
 export const ver = "1"
 
 ## Package recipe export.
-export const rel = "4"
+export const rel = "5"
 
 ## Package recipe export.
 export let deps = []
