@@ -27,7 +27,9 @@ cli main(root: Path) [fs, process, time, io, error] {
   let checkout = fs.cwd()?
   for name in ["usr/bin", f"usr/lib/laputa/browser-bin", "etc", "run", "proc", "dev", "drive", "home/laputa/Downloads"] { fp"{root}/{name}".mkdir() }
   linux.mount(b"/proc", fp"{root}/proc", options: ["bind", "rec"])
-  linux.mount(b"/dev", fp"{root}/dev", options: ["bind", "rec"])
+  let null_device = fp"{root}/dev/null"
+  null_device.write("")
+  linux.mount(b"/dev/null", null_device, options: ["bind"])
   fp"{root}/bin".symlink(to: p"usr/bin")
   p"/proc/self/exe".readlink()?.copy(to: fp"{root}/usr/bin/xsh")
   for name in ["usr/bin/xdg-open", "usr/lib/laputa/browser-bin/xdg-open", "usr/lib/laputa/browser.xsh"] {

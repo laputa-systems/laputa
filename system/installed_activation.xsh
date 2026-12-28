@@ -591,10 +591,7 @@ export proc next_boot_text(system: InstalledSystem, generation: Str) [fs, error]
   Ok(f"generation {generation} boots next, once; run laputa-generation confirm there to keep it")
 }
 
-type Taken = {notices: List[Str], copied: Map[Int]}
-
-# Copy what the kept folders lack from the root filesystem of GENERATION mounted at ROOT. A copy can take minutes, so CONSOLE says so first. COPIED is what this boot copied from the other slot before.
-proc take_from(system: InstalledSystem, root: Path, generation: Str, console: Path, copied: Map[Int]) -> Result[Taken, Error] {
+proc take_from(system: InstalledSystem, root: Path, generation: Str, console: Path) -> Result[List[Str], Error] {
   let state = system.state_dir.parent()
   let kept = state / kept_path
   var entries: List[saved_files.RootEntry] = []
@@ -603,7 +600,7 @@ proc take_from(system: InstalledSystem, root: Path, generation: Str, console: Pa
     entries += [entry for entry in found if ! (caches |> any { |cache| f"{entry.path}/".starts_with(f"{cache}/") })]
   }
 
-  let plan = kept_files.takeover(root, generation, kept, entries, installed_disk.changed_ns(fp"{root}/{installed_receipt_path}")?, copied)?
+  let plan = kept_files.takeover(root, generation, kept, entries, installed_disk.changed_ns(fp"{root}/{installed_receipt_path}")?)?
   if plan.size > 0 {
     let needed = plan.size + spare_bytes
     let free = installed_disk.free_bytes(state)?
@@ -613,13 +610,11 @@ proc take_from(system: InstalledSystem, root: Path, generation: Str, console: Pa
 
   kept_files.take_over(root, plan, kept, state / saved_files_path)
   var notices = [f"/{name} is not a folder in generation {generation}, so nothing was copied from it" for name in plan.links]
-  let aside = [@plan.newer, @plan.clashes]
+  let aside = plan.clashes
   if ! aside.is_empty() {
-    notices += [f"these files were changed in two systems; the last change is in place and the other is in /{saved_files_path}:{file_list(aside)}"]
+    notices += [f"these files conflict with files already in place; the slot copies are in /{saved_files_path}:{file_list(aside)}"]
   }
-  var times: Map[Int] = {}
-  for name in [@plan.files, @plan.newer] { times[name.display()] = plan.taken.get(name.display())? }
-  Ok(Taken(notices:, copied: times))
+  Ok(notices)
 }
 
 ## Fill the folders that updates keep with what people saved in either root slot, before early boot binds them. Returns what was not copied and why. It stays where it is, and the next boot tries again.
@@ -627,17 +622,16 @@ export proc fill_kept_folders(system: InstalledSystem, console: Path) [fs, proce
   let kept = system.state_dir.parent() / kept_path
   var notices: List[Str] = []
   var complete = true
-  var copied: Map[Int] = {}
   let running = try {
     let root = installed_disk.open_root()?
-    let taken = take_from(system, root, system.generation, console, copied)
+    let taken = take_from(system, root, system.generation, console)
     let closed = installed_disk.close_root()
     let result = taken?
     closed?
     result
   }
   match running {
-    Ok(result) => { notices += result.notices; copied = result.copied }
+    Ok(result) => notices += result
     Err(problem) => { complete = false; notices += [f"files saved in the running system were not copied to /{kept_path}: {problem.message}"] }
   }
 
@@ -647,19 +641,21 @@ export proc fill_kept_folders(system: InstalledSystem, console: Path) [fs, proce
     notices += [f"files saved in the system on {system.other.device} are still only there: {problem.message}"]
   }
   let held = recorded ?? null
-  if held != null {
+  if held != null and complete {
     let other = try {
       let root = installed_disk.open_slot(system.other.device)?
-      let taken = take_from(system, root, held, console, copied)
+      let taken = take_from(system, root, held, console)
       let closed = installed_disk.close_slot()
       let result = taken?
       closed?
       result
     }
     match other {
-      Ok(result) => notices += result.notices
+      Ok(result) => notices += result
       Err(problem) => { complete = false; notices += [f"files saved in generation {held} are still only on {system.other.device}: {problem.message}"] }
     }
+  } else if held != null {
+    notices += [f"files saved in generation {held} may still be on {system.other.device}; the running system must be copied first"]
   }
 
   if complete {

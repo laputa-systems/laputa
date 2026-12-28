@@ -101,16 +101,32 @@ pure tone_level(data: Bytes, frame: Int, hz: Int) -> Float {
 }
 
 # The lowest level of each tone in SPAN, over windows of a fifth of a second.
-proc lowest_levels(span: Span) -> Result[List[Float], Error] {
+proc lowest_levels(span: Span, floor: Float) -> Result[List[Float], Error] {
   let data = span.wav.read_bytes()?
   guard span.stop - span.start >= WINDOW * 3 else { fail f"{span.wav} holds {span.stop - span.start} frames of a step" }
+  fail f"short recording in {span.wav}" if data.len() < WAV_HEADER + span.stop * FRAME_BYTES
   let count = (span.stop - span.start) / WINDOW
   Ok(collect {
     for hz in TONES {
       var lowest = tone_level(data, span.start, hz)
-      for index in range(count) {
-        let level = tone_level(data, span.start + index * WINDOW, hz)
-        if level < lowest { lowest = level }
+      var worst = span.start
+      for index in range(1, count) {
+        let frame = span.start + index * WINDOW
+        let level = tone_level(data, frame, hz)
+        if level < lowest {
+          lowest = level
+          worst = frame
+        }
+      }
+      if lowest < floor {
+        var quiet = 0
+        var longest = 0
+        for i in range(WINDOW) {
+          let at = WAV_HEADER + (worst + i) * FRAME_BYTES
+          quiet = if data.byte_at(at) == 0 and data.byte_at(at + 1) == 0 { quiet + 1 } else { 0 }
+          if quiet > longest { longest = quiet }
+        }
+        print f"audio {span.wav.name}: {hz}Hz minimum at frames [{worst}, {worst + WINDOW}), longest left-channel zero run {longest} frames"
       }
       yield lowest
     }
@@ -134,7 +150,7 @@ pure shown(levels: List[Float]) -> Str {
 }
 
 proc require_mixed(name: Str, span: Span, floor: Float) -> Result[List[Float], Error] {
-  let levels = lowest_levels(span)?
+  let levels = lowest_levels(span, floor)?
   print f"audio {name}: lowest {shown(levels)} over {(span.stop - span.start) * 1000 / WAV_RATE} ms of {span.wav.name}"
   for level in levels {
     guard level >= floor else { fail f"{name}: a program is missing from the mix ({shown(levels)})" }
@@ -189,7 +205,7 @@ proc desktop_boot(drill: Drill) {
   let _ = vm.wait_exit(running.guest, running.deadline)?
 
   for line in vm.qemu_log_text(running.outputs.console_log, running.outputs.qemu_log)?.lines() {
-    print $line.trim() when line.starts_with("LAPUTA_AUDIO_") and ! line.starts_with("LAPUTA_AUDIO_STEP")
+    print line.trim() when "underrun!!!" in line or (line.starts_with("LAPUTA_AUDIO_") and ! line.starts_with("LAPUTA_AUDIO_STEP"))
   }
   let full = require_mixed("two programs", mixed, 1000.0)?
   let lower = require_mixed("after volume down", quiet, 50.0)?

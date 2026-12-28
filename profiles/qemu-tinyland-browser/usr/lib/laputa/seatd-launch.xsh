@@ -1,1 +1,0 @@
-../../../../qemu-tinyland-ghostty/usr/lib/laputa/seatd-launch.xsh

@@ -70,6 +70,8 @@ Host-tool setup, the full target reference, and cleanup are in
 | Remote administration over XSH's native SSH client | [Remote administration](docs/REMOTE-ADMIN.md) |
 | Tinyland kiosk and Workstation desktop profiles, evidence, and remaining roadmap | [Tinyland](docs/TINYLAND.md) |
 | Desktop sound: mixing, volume, card routing and its drill | [Audio](docs/AUDIO.md) |
+| Who may use the screen and the input devices, and virtual consoles | [Seat service](docs/SEAT.md) |
+| Becoming root: `doas`, its service and policy | [Becoming root](docs/DOAS.md) |
 | Installer images, install policy, QEMU harness | [Installer](docs/INSTALLER.md) |
 | Pinned Asterinas/Firecracker build, test, serial shell | [Asterinas](docs/ASTERINAS.md) |
 | Root bundle, trust policy, signed releases | [Certificate trust](docs/CERTIFICATE-TRUST.md) |
@@ -92,9 +94,8 @@ or status handling. Fixtures under `tests/*/fixtures/` are inputs, not tests.
 
 ## Shared native components
 
-Tinyland, seatd, and seatd-protocol are maintained in the independent
-`laputa-systems/tinyland` workspace. doas-rs retains a separate
-upstream. Recipes consume checksum-pinned upstream commits and lockfiles.
+Tinyland and seatd-protocol are maintained in the independent
+`laputa-systems/tinyland` workspace. Recipes consume checksum-pinned upstream commits and lockfiles.
 Submit shared fixes, adjustments, and features upstream first, verify them
 there, then update recipe pins and qualify the installed artifacts here.
 Do not vendor these implementations or retain consumer-only patches.

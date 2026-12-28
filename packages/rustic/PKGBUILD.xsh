@@ -110,7 +110,7 @@ export proc build(dest: Path) [fs, process, env, error] {
     pm_rust.rust_stage_standard_library(target_rustlib, staged_rustlib)
   }
 
-  # Same dynamic-CRT link as doas-rs: the Laputa musl package ships libc.so
+  # A dynamic CRT: the Laputa musl package ships libc.so
   # but no libc.a, so a fully static Rust link has no static libc to close
   # against. panic=abort keeps unwinding (and the libgcc runtime) out.
   let target_rustflags = f"-C panic=abort -C target-feature=-crt-static -C linker={cc} -L native={libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed"

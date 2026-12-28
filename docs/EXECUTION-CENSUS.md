@@ -70,11 +70,12 @@ in [`exec-trace.fragment`](../packages/linux-exec-trace/files/exec-trace.fragmen
 No profile installs it. Kernel memory and boot times from a census are
 therefore not those of the shipped kernel.
 
-- The kernel command line turns on the exec, fork and exit events before the
-  first process starts, so a program that lives for microseconds is recorded.
-- An exec of an XSH script names only `/usr/bin/xsh`. A probe at its first
-  instruction records the script. The guest agent sets it up as PID 1, drops the
-  record of how it was put into the guest, and then becomes `/init`.
+- The guest agent runs as PID 1 after the test disk has supplied the probes.
+  It arms the XSH entry probe first, since an exec can name only the
+  interpreter. It then enables fork, exit and exec events before starting
+  any workload, including the optional unknown-program probe.
+- The trace must show PID 1 starting `/init`. This covers even short-lived
+  boot programs without counting the harness that installed the agent.
 - The kernel counts events that it lost. The census fails if there is one, if
   the trace stops early, or if a script has no name.
 - The agent and what it starts are left out.

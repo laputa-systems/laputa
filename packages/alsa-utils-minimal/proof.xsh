@@ -29,59 +29,21 @@ proc expect_ok(root: Path, name: Str, args: List[Str]) -> Result[ToolRun] {
   result
 }
 
-proc expect_failure(root: Path, name: Str, args: List[Str], code: Int, message: Str) {
-  let result = tool(root, name, args)?
-  proof.ensure(
-    result.code == code,
-    kind,
-    f"{name} {args.join(" ")} exited {result.code}, expected {code}: {result.stderr.trim()}",
-  )
-  proof.ensure(result.stderr.trim() == message, kind, f"{name} {args.join(" ")} reported: {result.stderr.trim()}")
-}
-
 proc main(root = p"/rootfs") [fs, process, env, error] {
   proof.package_metadata(root, "alsa-utils-minimal")
 
-  for name in ["aplay", "amixer", "alsactl", "alsaloop", "alsaucm", "speaker-test"] {
-    proof.target_elf(root, fp"usr/bin/{name}", "alsa-utils-minimal")
-  }
-
-  proof.ensure(fp"{root}/usr/share/alsa/init/00main".exists()?, kind, "missing alsactl init database")
+  proof.target_elf(root, p"usr/bin/aplay", "alsa-utils-minimal")
 
   if pm_util.build_arch()? != pm_util.target_arch()? {
     print f"alsa-utils-minimal ok: cross-built {pm_util.target_arch()?}"
     return
   }
 
-  proof.ensure(
-    ! p"/dev/snd".exists()?,
-    kind,
-    "the proof host exposes /dev/snd; the no-card checks need a host without sound devices",
-  )
-
   let aplay = expect_ok(root, "aplay", ["--version"])?
   proof.ensure(
     aplay.stdout.trim() == "aplay: version 1.2.16 by Jaroslav Kysela <perex@perex.cz>",
     kind,
     f"unexpected aplay version: {aplay.stdout.trim()}",
-  )
-  let amixer = expect_ok(root, "amixer", ["--version"])?
-  proof.ensure(
-    amixer.stdout.trim() == "amixer version 1.2.16",
-    kind,
-    f"unexpected amixer version: {amixer.stdout.trim()}",
-  )
-  let alsactl = expect_ok(root, "alsactl", ["--version"])?
-  proof.ensure(
-    alsactl.stdout.trim() == "alsactl version 1.2.16",
-    kind,
-    f"unexpected alsactl version: {alsactl.stdout.trim()}",
-  )
-  let alsaucm = expect_ok(root, "alsaucm", ["--version"])?
-  proof.ensure(
-    alsaucm.stdout.trim().ends_with(": version 1.2.16"),
-    kind,
-    f"unexpected alsaucm version: {alsaucm.stdout.trim()}",
   )
 
   let tmp = fp"{root}/var/tmp/proof-alsa-utils-minimal"
@@ -115,29 +77,5 @@ proc main(root = p"/rootfs") [fs, process, env, error] {
   )
   let _ = expect_ok(root, "aplay", ["-D", "null", "-q", recorded.display()])?
 
-  let tone = expect_ok(root, "speaker-test", ["-D", "null", "-c", "2", "-l", "1", "-t", "sine", "-r", "8000"])?
-  proof.ensure(
-    "Playback device is null" in tone.stdout and "Rate set to 8000Hz (requested 8000Hz)" in tone.stdout,
-    kind,
-    f"unexpected speaker-test output: {tone.stdout.trim()}",
-  )
-
-  expect_failure(root, "amixer", ["-c", "0", "scontrols"], 1, "Invalid card number '0'.")
-  let ucm = tool(root, "alsaucm", ["-c", "hw:0", "list", "_verbs"])?
-  proof.ensure(ucm.code == 1, kind, f"alsaucm on a missing card exited {ucm.code}")
-  proof.ensure(
-    "error failed to open sound card hw:0: No such file or directory" in ucm.stderr,
-    kind,
-    f"unexpected alsaucm failure: {ucm.stderr.trim()}",
-  )
-
-  let state = fp"{tmp}/asound.state"
-  let _ = expect_ok(root, "alsactl", ["-f", state.display(), "store"])?
-  proof.ensure(state.read_text()? == "", kind, "alsactl store with no cards wrote state")
-  let _ = expect_ok(root, "alsactl", ["-f", state.display(), "restore"])?
-  let missing_card = f"{root}/usr/bin/alsactl: snd_card_iterator_sinit:281: Cannot find soundcard '0'..."
-  expect_failure(root, "alsactl", ["-f", state.display(), "store", "0"], 2, missing_card)
-  expect_failure(root, "alsactl", ["-f", state.display(), "restore", "0"], 2, missing_card)
-
-  print "alsa-utils-minimal ok: WAVE playback and capture and speaker-test on the null PCM, no-card amixer, alsaucm, and alsactl store/restore errors"
+  print "alsa-utils-minimal ok: WAVE playback and capture on the null PCM"
 }

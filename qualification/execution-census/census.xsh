@@ -17,10 +17,7 @@ const END = "LAPUTA_CENSUS_END "
 
 type UsbStep = {name: Str, command: Str, arguments: Record}
 
-let tracing = [
-  "trace_event=sched:sched_process_exec,sched:sched_process_fork,sched:sched_process_exit",
-  "trace_buf_size=16M",
-]
+let tracing = ["trace_buf_size=16M"]
 
 proc record_of(console: Str, work: Path) -> Result[census.Observed, Error] {
   var pieces = []

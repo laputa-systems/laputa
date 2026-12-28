@@ -492,7 +492,10 @@ proc machine(root: Path) -> Result[Machine, Error] {
 broken=$(cat {made.broken})
 [ -n "$broken" ] && case " $* " in *" $broken "*) echo "broken at $broken" >&2; exit 1 ;; esac
 case " $* " in
-*' snapshots '*) sed 's/ /","tags":["/; s/.*/{{"id":"&"]}}/' {made.snapshots} | paste -s -d , | sed 's/.*/[&]/' ;;
+*' snapshots '*)
+  printf '['
+  sed 's/ /","tags":["/; s/.*/{{"id":"&"]}}/' {made.snapshots} | paste -s -d ,
+  echo ']' ;;
 *' backup '*)
   case " $* " in *' --tag laputa-backup '*) tag=laputa-backup ;; *) tag= ;; esac
   sed "s/$/ $tag/" {made.next} >> {made.snapshots}

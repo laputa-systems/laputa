@@ -15,7 +15,7 @@ the two differ. The contracts stay in the documents linked from each step.
 | 4. System setup | `rc.boot` and its hooks | each command in turn | console |
 | 5. Installed state | `installed-state-boot.xsh` | state partition | `LAPUTA_STATE_` and `LAPUTA_GENERATION_` lines on the console |
 | 6. Services | `xinit scan boot` | `rc.boot` to succeed | `xinit list`, `/var/log/SERVICE/current` |
-| 7. Desktop | `tinyland` service | `seatd`, `devices` | `xinit status tinyland`, `/var/log/tinyland/current` |
+| 7. Desktop | `tinyland` service | `seat`, `devices` | `xinit status tinyland`, `/var/log/tinyland/current` |
 
 ## 1. Firmware and loader
 
@@ -172,9 +172,9 @@ and [activation](INSTALLER.md#activation).
 run in parallel. On the Workstation:
 
 ```text
-devices ──► seatd ──► tinyland
-   ├────────────────────►
-   └┄┄► audio ──► audio-levels
+devices ──► seat ──► tinyland
+   ├───────────────────►
+   └┄┄► audio
 net    dhcp-eth0    dhcp-wlan0    wpa_supplicant
 ```
 
@@ -186,17 +186,24 @@ the desktop.
 | Unit | Kind | Ready when | Runs |
 | --- | --- | --- | --- |
 | `devices` | longrun | it signals its readiness descriptor, after it has settled every device there is | `devices.xsh`, which gives nodes their group and mode |
-| `seatd` | longrun | it signals its readiness descriptor | `seatd -g seat` |
+| `seat` | longrun | it signals its readiness descriptor | [the seat service](SEAT.md), which lends the screen and the input devices |
+| `doas` | longrun | it signals its readiness descriptor | [the doas service](DOAS.md), which runs commands as root for members of `wheel` |
 | `tinyland` | longrun | its process starts | `tinyland-launch.xsh`, step 7 |
 | `net` | oneshot | it exits 0 | `ifup -a`; the shipped configuration has only `lo` |
-| `dhcp-eth0` | longrun | it signals its readiness descriptor | `dhcpc` on the wired interface |
+| `dhcp-eth0` | longrun | it signals its readiness descriptor | `wired.xsh` on the wired interface |
 | `dhcp-wlan0` | longrun | its process starts | `when-link.xsh`, which waits for `wlan0` and then runs `dhcpc` |
 | `wpa_supplicant` | longrun | its process starts | the Wi-Fi client for `wlan0` |
 | `audio` | longrun | `/run/laputa-audio/ready` exists | sound routing, after it restores the saved levels |
 
-For example, `seatd` cannot open devices until `devices` has set their groups and modes:
+The wired service runs the same supervised client as `dhcpc` through XSH's `lib.dhcp_live`.
+It prepares the program in a private cache under `/run/dhcpc-prepared`, then replaces
+itself once before opening sockets. This releases the checker's heap while keeping
+the same PID and readiness descriptor. The cache uses temporary storage until reboot.
+Remove the extra exec when a cold client meets the desktop memory budget on its own.
 
-<!-- source: profiles/qemu-tinyland-ghostty/usr/lib/xinit/services/seatd.xsh -->
+For example, `seat` cannot open devices until `devices` has set their groups and modes:
+
+<!-- source: packages/laputa-seat/seat-service.xsh -->
 ```xsh
   dependencies: {need: ["devices"]},
   targets: ["boot"],
@@ -219,7 +226,7 @@ The Workstation has no firewall, system logger or SSH server unit.
 
 ## 7. Desktop session
 
-`tinyland-launch.xsh` starts as root. It checks that `seatd` is ready, then replaces itself with
+`tinyland-launch.xsh` starts as root. It checks that `seat` is ready, then replaces itself with
 `su`. In a normal boot `session` is `/usr/lib/laputa/tinyland-interactive.xsh`:
 
 <!-- source: profiles/qemu-tinyland-ghostty/usr/lib/laputa/tinyland-launch.xsh -->
@@ -236,7 +243,7 @@ the scanner and the desktop. The script becomes the compositor:
   ["tinyland", "--seat", @settings, "--", "/usr/lib/laputa/terminal.xsh"],
 ```
 
-`tinyland` opens the display and input devices through `seatd` and starts one Ghostty terminal,
+`tinyland` opens the display and input devices through the `seat` service and starts one Ghostty terminal,
 whose shell is `/usr/bin/xshi`. At that prompt, the boot is complete.
 
 There is no login prompt before the desktop. Where the installer was given a password, the desktop
@@ -300,9 +307,9 @@ The [execution census](EXECUTION-CENSUS.md) lists every program a Workstation bo
 
 ## Left out on purpose
 
-- **systemd and logind:** `xinit` owns PID 1 and services, and `seatd` owns seat access.
+- **systemd and logind:** `xinit` owns PID 1 and services, and the [seat service](SEAT.md) owns seat access.
 - **D-Bus and Polkit:** the desktop has no message bus. Privilege goes through `doas`.
-- **sudo:** `doas` replaces it.
+- **sudo, and every setuid program:** [`doas`](DOAS.md) asks a service that runs as root.
 - **BusyBox-style shell utilities:** commands such as `su`, `ifup` and `ls` are XSH programs in
   `/usr/lib/xsh/core`.
 

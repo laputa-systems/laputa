@@ -100,7 +100,6 @@ pure script_of(fields: Map[Str]) -> Str {
   XSH
 }
 
-# Follows every process from the kernel's first exec. The text is in time order.
 pure parse(trace: Str) -> Result[Parsed, Error] {
   var program: Map[Str] = {}
   var ours: Map[Bool] = {}
@@ -153,6 +152,9 @@ pure parse(trace: Str) -> Result[Parsed, Error] {
   }
 
   guard scenario == "end" else { fail f"the trace stops in the scenario '{scenario}'" }
+  guard runs |> any { |one| one.scenario == "boot" and one.pid == 1 and one.program == "/init" } else {
+    fail "the trace missed PID 1 starting /init"
+  }
   let nameless = [one.pid for one in runs if one.program == UNNAMED]
   guard nameless.is_empty() else { fail f"the trace does not say which script XSH ran in {nameless.len()} processes" }
   {runs: [one for one in runs if one.program != AGENT], moments}

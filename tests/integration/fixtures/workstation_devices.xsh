@@ -180,7 +180,7 @@ proc drill() {
   desk.wait_file(desk.session()?.socket, "the desktop did not start", 90)
   time.sleep(5s)
   let compositor = desk.compositor()?
-  let seatd = [entry.pid for entry in process.list()? if entry.command == "seatd"]
+  let seat = [entry.pid for entry in process.list()? if "/usr/lib/laputa-seat/seat.xsh" in entry.argv]
   settled_at_boot()
   plugged("first")
   let _ = restarts()?
@@ -190,7 +190,7 @@ proc drill() {
   planted_link()
   plugged("last")
   guest.expect("same-service", service_pid()? == pid, f"{pid} survived the hostile steps")
-  guest.expect("same-session", desk.compositor()? == compositor and [entry.pid for entry in process.list()? if entry.command == "seatd"] == seatd, "the desktop never restarted")
+  guest.expect("same-session", desk.compositor()? == compositor and [entry.pid for entry in process.list()? if "/usr/lib/laputa-seat/seat.xsh" in entry.argv] == seat, "the desktop never restarted")
 }
 
 guest.finish(drill())
