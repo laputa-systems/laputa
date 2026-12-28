@@ -80,7 +80,7 @@ test test_qemu_tinyland_ghostty_profile_has_exact_runtime_intent [fs, error] {
 test test_qemu_tinyland_terminal_is_independent_of_media_and_virgl [fs, error] {
   let kiosk = profile.load_system_profile("qemu-tinyland-ghostty", profiles_root())?
   let terminal = profile.load_system_profile("qemu-tinyland-terminal", profiles_root())?
-  assert terminal.package_roots == [name for name in kiosk.package_roots if name != "play"]
+  assert terminal.package_roots == [name for name in kiosk.package_roots if name != "play"].push("font-ttf-dejavu-sans")
   assert terminal.forbidden_packages == [@kiosk.forbidden_packages, "play", "chromium"]
   assert terminal.forbidden_sonames == kiosk.forbidden_sonames
   assert terminal.qemu_gpu == .Virtio2d
