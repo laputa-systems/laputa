@@ -5,7 +5,7 @@ const LIBRARY = "usr/lib/laputa-doas"
 
 proc main(root = p"/rootfs") [fs, process, error] {
   proof.package_metadata(root, "laputa-doas")
-  let programs = [f"{LIBRARY}/{name}.xsh" for name in ["doas", "service", "request", "start", "policy", "wire"]]
+  let programs = [f"{LIBRARY}/{name}.xsh" for name in ["unlock", "doas", "service", "request", "start", "policy", "wire"]]
   for path_value in ["usr/lib/xinit/services/doas.xsh", @programs] {
     let about = fp"{root}/{path_value}".metadata()?
     proof.ensure(about.kind == "file" and !about.setuid and about.mode.bit_and(0o022) == 0, "proof-laputa-doas", f"{path_value} has mode {about.mode}")

@@ -92,3 +92,25 @@ test test_a_wrong_command_line_asks_nobody [fs, process, env, error] { |ctx|
     assert said.code == 1 and said.text != "", words.join(" ")
   }
 }
+
+test test_package_proof_rejects_writable_unlock [fs, process, env, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "doas-proof")?
+  let library = fp"{root}/usr/lib/laputa-doas"
+  library.mkdir(parents: true)
+  for name in ["unlock", "doas", "service", "request", "start", "policy", "wire"] {
+    fp"{library}/{name}.xsh".write("", mode: 0o644)
+  }
+  let services = fp"{root}/usr/lib/xinit/services"
+  services.mkdir(parents: true)
+  fp"{services}/doas.xsh".write("")
+  let bin = fp"{root}/usr/bin"
+  bin.mkdir(parents: true)
+  fp"{bin}/doas".symlink(to: p"../lib/laputa-doas/doas.xsh")
+  let metadata = fp"{root}/var/lib/xsh-pm/packages/laputa-doas"
+  metadata.mkdir(parents: true)
+  fp"{metadata}/metadata.json".write("{}")
+  let proof = process.command_argv(ctx.xsh_bin, ["xsh", "packages/laputa-doas/proof.xsh", "--", root.display()])
+  assert process.run(proof)?.ok
+  fp"{library}/unlock.xsh".chmod(0o666)
+  assert !process.run(proof)?.ok, "the proof accepted a writable unlock helper"
+}
