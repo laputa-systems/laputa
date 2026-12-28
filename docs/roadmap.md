@@ -332,7 +332,7 @@ direct-audio profile. Add a mixer only when concurrent applications need one.
 
 ### Baseline
 
-The Rust compositor, Rust seatd daemon and native Tinyland seat client, KBVM
+The Rust compositor with its native seat client, the XSH [seat service](SEAT.md), KBVM
 and shared rust-fontconfig discovery are integrated. See [Tinyland](TINYLAND.md)
 and [font stack](FONT-STACK.md). LAP-52 followed the shared native stack and Play
 SRT/native-text work and preceded LAP-51. The x86_64 Venus pilot presents Play
@@ -566,7 +566,7 @@ tools that a person starts for development don't count.
 - **Nothing setuid runs XSH.** Privilege escalation becomes a small root service under `xinit` that identifies its caller
   from the kernel's socket credentials. It and the seat service each need an independent security review before the old
   program goes.
-- **Memory is part of acceptance.** An XSH service held 2.8 to 16.3 MiB on 2026-12-24, where `mdevd` and `seatd` are small
+- **Memory is part of acceptance.** An XSH service held 2.8 to 16.3 MiB on 2026-12-24, where `mdevd` and `seatd` were small
   native programs. Each port records the idle desktop's PSS before and after. The idle total, 141 MiB on 2026-12-24, may
   reach 155 MiB over the whole campaign; a port that would pass that waits for a smaller XSH runtime.
 - **The compositor stays in Rust,** and real-time audio moves last, only if measured underruns stay at zero.
@@ -578,12 +578,12 @@ tools that a person starts for development don't count.
 | U1 | `mdevd`, `mdevd-coldplug` (done) | nothing | Lost events, coldplug races, removal, hostile names and links, and a device plugged into the running guest |
 | U2 | `amixer`, `aplay`, `alsactl` | an XSH release with the sound control and PCM operations of xsh#1682, including adding a control element and writing its scale: `aplay` runs only so that alsa-lib creates the shared `Master` controls | Volume keys, levels kept over a reboot, and the USB sound card scenario |
 | U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | a chromium-build release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
-| U4 | `seatd` | passing descriptors and reading peer credentials over Unix sockets, device and VT operations | Tinyland's recovery and revocation tests against the unchanged wire protocol, and the security review |
-| U5 | `doas` | U4's socket operations; XSH's account and authentication library | Refusals, lockout, terminal handling, cancellation, and the security review |
+| U4 | `seatd` (candidate) | independent review and installed-image qualification | Tinyland's recovery and revocation tests against the unchanged wire protocol, and the [security review](SEAT.md#who-may-ask) |
+| U5 | `doas` | XSH's account and authentication library | Refusals, lockout, terminal handling, cancellation, and the security review |
 | U6 | `tinyland-launcher`, `tinyland-bar` | a Wayland client library in XSH with shared-memory buffers, input and text | Same pixels and input behavior, start time and memory against the Rust programs |
 | U7 | `alsaloop` | U2, and real-time scheduling without allocation pauses | No underruns over the audio proof and under load |
 
-U1 to U3 don't share files and can overlap. U4 comes before U5 because both need the same socket operations. New desktop
+U1 to U3 don't share files and can overlap. New desktop
 accessories (network, volume, battery, screenshots) wait for U6.
 
 ### Other installed software
@@ -716,7 +716,7 @@ owners, not a new message bus or resident fleet-management service.
 
 | Area | Existing foundation | Remaining boundary |
 |---|---|---|
-| Native userland | Tinyland, seatd, and doas have pinned upstream package inputs; ntpd-rs remains in-tree | Qualify the exact packaged chain, normal boot ownership, and regression coverage; consolidation alone is not a security or release claim. See [tinyland](TINYLAND.md). |
+| Native userland | Tinyland and doas have pinned upstream package inputs; ntpd-rs remains in-tree | Qualify the exact packaged chain, normal boot ownership, and regression coverage; consolidation alone is not a security or release claim. See [tinyland](TINYLAND.md). |
 | Packages and images | Typed plans, immutable artifacts, runtime-only generations, atomic publication of host-side system bundles | Installed-system activation, boot success, rollback, and state ownership are not the same as composing a generation. See [PM](PM.md) and [core infrastructure](CORE-INFRASTRUCTURE.md). |
 | Services | xinit scanning, readiness, restart backoff, control, and rotating stdout/stderr | Keep normal boot, tested recovery, and supervisor ownership aligned. See [init](../xinit/docs/INIT.md) and [supervision](../xinit/docs/SUPERVISION.md). |
 | Remote administration | Packaged OxiSH login server (ssh-build `oxish` archive) and an installer/SSH proof | Typed XSH remote execution, persistent identity, first-boot provisioning, and one inspect/stage/recover workflow remain the next integration milestone. |

@@ -47,6 +47,7 @@ laputa-net
 laputa-net-ipv6
 laputa-pager
 laputa-pm
+laputa-seat
 laputa-syslog
 laputa-timers
 libcap
@@ -80,7 +81,6 @@ play
 rust-fontconfig
 rust-nightly
 rustic
-seatd-rs
 strace
 tailscale
 tic

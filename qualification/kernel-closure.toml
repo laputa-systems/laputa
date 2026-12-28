@@ -276,7 +276,7 @@ fixture = "tests/integration/audio_guest.xsh"
 
 [[requirement]]
 product = "virtual-desktop"
-consumer = "seatd-rs"
+consumer = "laputa-seat"
 linux = "CONFIG_INPUT_EVDEV"
 contract = "Seat handoff and device revocation"
 status = "fixture"
