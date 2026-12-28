@@ -120,6 +120,31 @@ avoids are in [QEMU](QEMU.md#venus-profile-experimental). The base
 `package_key_x86_64` matched `xsh seed/images.xsh -- key --arch x86_64`;
 the lock itself was not repinned.
 
+## Remote launcher check
+
+On Linux, extract the Workstation `tinyland` and `tinyland-launcher` packages
+under the same root. Supply a trusted Tinyland checkout at
+`0beef342622c76e8aaaa384ab1ff69cb614eeebe` and the DejaVu Sans font used by
+its launcher tests. The target verifies the upstream scenario and its
+`tinyland.xsh.tlr` import before running either.
+
+```sh
+make remote-workstation WORKSTATION_ROOT="$root" TINYLAND_ROOT="$tinyland" TEST_FONT="$font"
+```
+
+The compositor runs on the host with a private home and Wayland socket.
+The scenario waits for the launcher pixels, types a filter and clicks the
+result. The test checks that only Wheel ran and both sockets disappeared.
+The entry uses host `touch` to leave its receipt. This covers packaged
+programs independently of the installed guest's display and input tests.
+
+To refresh the [kernel requirements](../qualification/kernel-closure.toml),
+run the command under `strace -ff -s 0 -o "$trace" -e trace=execve,memfd_create,fcntl,ioctl,epoll_create1,sendmsg,recvmsg`.
+Use the successful exec calls to identify the compositor and launcher.
+Verify the seal flags, nonblocking socket setup and descriptor exchange
+against those processes. Keep the guest requirements open until the
+corresponding semantics are exercised on the pinned kernel.
+
 ## Workstation desktop
 
 `qemu-workstation` is the system the [Workstation campaign](roadmap.md#campaign-laputa-workstation)

@@ -103,7 +103,7 @@ PNPM_ROOT ?= $(MIRROR)/target/pnpm
 	test-firecracker-persistent bench-firecracker-persistent \
 	asterinas-setup asterinas-preflight asterinas-fetch asterinas-build \
 	asterinas-test asterinas-boot asterinas-clean asterinas-viability asterinas-shell \
-	profile-plan profile-build profile-test profile-boot profile-clean census-workstation wifi-workstation terminal-workstation \
+	profile-plan profile-build profile-test profile-boot profile-clean census-workstation wifi-workstation terminal-workstation remote-workstation \
 	test-pm-native test-pm-docker xsh-native update-checksums \
 	installer-profile installer-image installer-qemu-test installer-disk-test \
 	installer-generation-test installer-qemu-manual \
@@ -496,6 +496,9 @@ wifi-workstation: need-xsh
 	$(WORLD) build --arch $(ARCH) --jobs $(JOBS) --package linux-hwsim --package wpa_supplicant-ap
 	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build qemu-workstation
 	$(HOST_XSH_ENV) $(XSH) tests/integration/workstation_wifi.xsh
+
+remote-workstation: need-xsh
+	$(HOST_XSH_ENV) $(XSH) tests/integration/workstation_remote.xsh -- "$(WORKSTATION_ROOT)" "$(TINYLAND_ROOT)" "$(TEST_FONT)"
 
 # Open terminals in the Workstation guest, page a manual page and a Git log there, and
 # break pages in the browser (docs/TINYLAND.md). No profile has mandoc.

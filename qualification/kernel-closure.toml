@@ -124,11 +124,51 @@ gap = "LC-35"
 
 [[requirement]]
 product = "server"
+consumer = "Crabc"
+linux = "CONFIG_BINFMT_ELF"
+contract = "Start a static PIE without PT_INTERP, establish thread-local storage and protect relocated pages with mprotect"
+status = "missing"
+gap = "Crabc static PIE startup on Asterinas"
+
+[[requirement]]
+product = "server"
+consumer = "Forge"
+linux = "CONFIG_MMU"
+contract = "Run a Forge-built Rust program with a PROT_NONE stack guard and an alternate signal stack via sigaltstack"
+status = "missing"
+gap = "Rust startup with Crabc on Asterinas"
+
+[[requirement]]
+product = "server"
 consumer = "Forge"
 linux = "CONFIG_FUTEX"
 contract = "Build and test XSH with pinned inputs"
 status = "fixture"
 fixture = "tests/integration/developer_guest.xsh"
+
+[[requirement]]
+product = "virtual-desktop"
+consumer = "tinyland"
+linux = "CONFIG_MEMFD_CREATE"
+contract = "Create a keymap memfd with MFD_ALLOW_SEALING and apply F_SEAL_SEAL, F_SEAL_SHRINK, F_SEAL_GROW and F_SEAL_FUTURE_WRITE together"
+status = "missing"
+gap = "virtual desktop keymap sealing on Asterinas"
+
+[[requirement]]
+product = "virtual-desktop"
+consumer = "tinyland"
+linux = "CONFIG_EPOLL"
+contract = "Create an EPOLL_CLOEXEC event loop and set FIONBIO on session sockets before handling launcher events"
+status = "missing"
+gap = "virtual desktop event delivery on Asterinas"
+
+[[requirement]]
+product = "virtual-desktop"
+consumer = "tinyland-launcher"
+linux = "CONFIG_UNIX"
+contract = "Exchange Wayland keymap and shared buffer descriptors through sendmsg and recvmsg with SCM_RIGHTS"
+status = "missing"
+gap = "Wayland descriptor exchange on Asterinas"
 
 [[requirement]]
 product = "virtual-desktop"
