@@ -131,3 +131,11 @@ virtual keyboard, plugs and pulls a USB sound card while both programs play, run
 two recorders at once, kills the `audio` service, and checks that the reboot kept the
 volume. QEMU's microphone is silent, so a second cable of the loopback card
 supplies the tone that proves recorded samples are right.
+
+On a low tone, the host reports its worst 200 ms window as a half-open
+interval of absolute frame numbers in the named WAV file. It also reports
+the longest consecutive run of zero left-channel samples in that window.
+Compare these with player underruns in the console. A quiet interval can
+locate a gap but cannot establish which device, player or capture stage
+caused it. The recording remains the acceptance check even when the guest
+reports success.
