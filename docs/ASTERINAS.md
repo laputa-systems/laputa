@@ -1,5 +1,41 @@
 # Asterinas and Firecracker
 
+## Kernel closure
+
+The [inventory](../qualification/kernel-closure.toml) tracks Linux interfaces
+needed by Laputa. Each row identifies a product, consumer, Linux configuration
+symbol, required behavior and current evidence. The symbol locates a build
+prerequisite. It cannot prove syscall semantics or device behavior.
+
+Run `xsht test tests/system/kernel_closure.xsh` from the repository root.
+The test checks both Linux base configurations and the Asterinas input pin.
+It joins named package owners in the [execution census](EXECUTION-CENSUS.md)
+to consumers and checks that each annotation has the required fields.
+Status is a manual assessment against the run history below. The test
+does not verify a guest receipt or prove that a cohort covers a contract.
+Profile scripts with an empty
+package field still need attribution. The census observes exec events, so
+syscalls, flags, ioctl arguments and data durability need separate probes.
+The inventory is an initial sample. Do not report its row count as a
+percentage of Linux compatibility.
+
+| Status | Evidence at the recorded Asterinas pin |
+| --- | --- |
+| `paired` | The named x86-64 cohort ran on Linux and Asterinas. Only its exercised cases count. |
+| `partial` | The required recovery repetitions are incomplete. |
+| `fixture` | A related executable test exists. Its backend, assertions and coverage need qualification. |
+| `missing` | The gap names the owning kernel task or workload. An executable product test is still needed. |
+
+ARM64 is a target with no paired receipts here. Review every status on a
+pin change. Run the named cohort with
+`xsh infra/asterinas/qualify.xsh -- COHORT --backend both` using the prepared
+inputs below. For recovery set `LAPUTA_RECOVERY_REPEATS=10`. Require a separate
+native corpus comparison by test ID. Keep ext2 storage evidence scoped to
+the temporary fixture. XFS installation, shared extents, recovery and removal
+of the ext2 dependency need independent evidence.
+
+## Current pin
+
 The kernel pin is `ASTERINAS_COMMIT` in `infra/asterinas/inputs.lock`, and the
 `asterinas` gitlink must match it. The pin of 2026-12-24 is `680d844df`, the
 fork's `main` with upstream through `18c40bd24`. The kernel ELF SHA-256 is

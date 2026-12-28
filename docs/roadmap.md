@@ -4,6 +4,28 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+### Linux displacement, 2026-12-28
+
+The owner restarted [Asterinas development](https://github.com/laputa-systems/asterinas/blob/main/docs/roadmap.md#linux-displacement-for-laputa-2026-12-28).
+Laputa owns the [kernel requirements and product proofs](ASTERINAS.md#kernel-closure).
+Qualify server, virtual desktop, physical desktop and virtualization host
+separately. Keep Linux as the reference and shipping backend until each
+product can build, install, update, run and recover on Asterinas.
+
+Start with the paired recovery and native XSH runs at the current pin.
+Expand the manifest with observed syscall flags, ioctl contracts, device
+paths and package inputs for each scenario. Keep missing fixtures visible.
+Add Forge and Buildlib, git-build and Kache, Tinyland and Ghostty alongside
+the independent kernel tests. Require a named machine for physical evidence
+and xvmm guest lifecycle tests for host evidence.
+
+XFS v5 is the sole general-purpose persistent filesystem target. Retire
+ext4 as a product target and keep ext2 for bootstrap while the XFS writer
+is experimental. Replace the boot and corpus images only after writable
+XFS, real reflink, virtio durability and recovery qualify. Remove ext2 once
+the XFS images pass both suites, installation and rollback. Preserve rescue
+and recovery for previously installed generations.
+
 ### Workstation restart, 2026-12-27
 
 The owner resumed fleet work after the stop recorded below. **A primary delivery milestone is one installed,
@@ -756,9 +778,10 @@ Defer broad OCI work, additional utility ports,
 and firmware-boot work unless a concrete G2 workflow requires them. R11
 is last; it starts only after G2 and G4 pass.
 
-Asterinas successor work runs as one serial lane alongside the G2 tracks,
-because every kernel slice moves the same submodule pin and its qualification
-needs quiet-host windows; the G2 tracks keep first claim on host capacity. The
+Run disjoint kernel development and witness work in parallel. One coordinator
+owns shared kernel interfaces, integration and pin movement. Serialize pin
+changes and reserve quiet hosts for qualification. G2 retains first claim
+on host capacity. The
 qualified surface and known limits are in [Asterinas](ASTERINAS.md); the
 remaining compatibility obligations are LAP-54 and LAP-55. In order:
 
