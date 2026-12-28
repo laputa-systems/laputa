@@ -77,6 +77,17 @@ test test_qemu_tinyland_ghostty_profile_has_exact_runtime_intent [fs, error] {
   assert value.development
 }
 
+test test_qemu_tinyland_terminal_is_independent_of_media_and_virgl [fs, error] {
+  let kiosk = profile.load_system_profile("qemu-tinyland-ghostty", profiles_root())?
+  let terminal = profile.load_system_profile("qemu-tinyland-terminal", profiles_root())?
+  assert terminal.package_roots == [name for name in kiosk.package_roots if name != "play"]
+  assert terminal.forbidden_packages == [@kiosk.forbidden_packages, "play", "chromium"]
+  assert terminal.forbidden_sonames == kiosk.forbidden_sonames
+  assert terminal.qemu_gpu == .Virtio2d
+  assert terminal.proof.input_mode == .ProofModifiers
+  assert terminal.proof.success_marker != kiosk.proof.success_marker
+}
+
 test test_qemu_tinyland_browser_profile_reuses_canonical_tinyland_closure [fs, error] {
   let canonical = profile.load_system_profile("qemu-tinyland-ghostty", profiles_root())?
   let value = profile.load_system_profile("qemu-tinyland-browser", profiles_root())?

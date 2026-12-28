@@ -22,7 +22,16 @@ then `virtio-gpu-gl-pci` as the render device. QEMU's `screendump` returns
 `no surface` for a GL scanout because those frames stay GL textures, so this
 split keeps both the guest's OpenGL 4.3 context and the host pixel proof.
 
-For aarch64, `qemu-maintained` is the profile proof target. The
+For a graphical test on aarch64 hosts without virgl, run
+`xsh laputa.xsh -- test qemu-tinyland-terminal --jobs 4` after bootstrap.
+This profile uses one 2D virtio GPU and guest Mesa software rendering.
+It runs the kiosk's unprivileged Tinyland session through seatd and requires
+Ghostty to read `LAPUTA!` from QMP keyboard events. The host checks the
+multilingual terminal pixels and the visual marker. The image excludes
+Play and Chromium. Virgl, media playback and lifecycle recovery remain
+separate requirements of `qemu-tinyland-ghostty`.
+
+For aarch64, `qemu-maintained` provides the services proof. The
 `qemu-tinyland-ghostty` graph includes x86_64-only Play. On 2026-11-20 on an
 M1 Max under HVF (QEMU 11.1), `maintained_guest.xsh --proof`,
 `maintained_ntp_offline.xsh` and `make installer-qemu-test ARCH=aarch64`
