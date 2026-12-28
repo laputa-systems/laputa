@@ -19,6 +19,8 @@ The client keeps its descriptor after the service took a device back. Reading a 
 drawing fails without the master. The service gives out a screen only after it acquires the master. On an unexpected
 revocation failure it retains the descriptor and retries from the event loop. The old client may still have access.
 No waiting client gets the seat until every outstanding revocation succeeds. The service still answers other requests.
+After all devices are withdrawn and the client is told to stop, the service waits at least five seconds for its acknowledgement.
+It can then grant the seat to a waiting client; an acknowledgement that arrives later is still accepted.
 An unplugged input device and a primary DRM file that has already dropped the master need no further revocation.
 The [guest proof](../guest/qemu-tinyland-ghostty-proof.xsh) keeps both descriptors open through a handoff and checks
 that a second file cannot claim the screen while either client owns it.

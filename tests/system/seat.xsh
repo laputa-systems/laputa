@@ -364,3 +364,24 @@ test test_failed_device_withdrawal_keeps_the_handle_for_retry [fs, process, erro
     assert unix.fd_stat(fd)?.kind == "char"
   }
 }
+
+test test_unacknowledged_disable_expires_and_late_ack_is_safe [fs, net, process, time, error] { |ctx|
+  let service = start(ctx)?
+  let first = join(service)?
+  let second = join(service)?
+  ask(first, OPEN_SEAT)
+  assert words(first, 2)? == ["opened", "enable"]
+  ask(second, OPEN_SEAT)
+  assert words(second, 1)? == ["opened"]
+  ask(first, SWITCH, whole(2)?)
+  assert words(first, 2)? == ["disable", "switched"]
+  assert unix.poll_fds([{fd: second, events: ["readable"]}], 4s)?.is_empty()
+  assert words(second, 1)? == ["enable"]
+  ask(first, DISABLED)
+  assert words(first, 1)? == ["disabled"]
+  ask(second, PING)
+  assert words(second, 1)? == ["pong"]
+  unix.close_fd(first)
+  unix.close_fd(second)
+  stop(service)
+}

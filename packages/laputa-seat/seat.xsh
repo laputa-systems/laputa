@@ -20,6 +20,7 @@ const MOST_CLIENTS = 16
 const ACCEPT_AGAIN = 1s
 const NANOSECONDS = 1000000000
 const MOST_DEVICES = 128
+const DISABLE_LIMIT = 5 * NANOSECONDS
 
 const OPEN_SEAT = 1
 const CLOSE_SEAT = 2
@@ -54,12 +55,12 @@ const EINVAL = 22
 const EMFILE = 24
 
 # New has no seat yet, or waits for its first turn. Leaving was told to stop, and Away has done so. Gone gave its seat back.
-enum Phase: Str { New = "new", Active = "active", Leaving = "leaving", Away = "away", Gone = "gone" }
+enum Phase: Str { New = "new", Active = "active", Pausing = "pausing", Leaving = "leaving", Away = "away", Gone = "gone" }
 
 type Client = {fd: Int, pid: Int, session: Int?, phase: Phase, devices: List[device.Device], input: Bytes}
 
 # Clients are named by their descriptors. JOINED has those with a seat, the newest first.
-type Seat = {listener: Int, follows: Bool, shown: Int?, clients: List[Client], joined: List[Int], active: Int?, next: Int?, pending: List[device.Device], pending_console: Int?}
+type Seat = {listener: Int, follows: Bool, shown: Int?, clients: List[Client], joined: List[Int], active: Int?, next: Int?, pending: List[device.Device], pending_console: Int?, departing_console: Int?, disable_deadline: Int?}
 
 pure client_of(seat: Seat, fd: Int) -> Result[Client, Error] {
   for client in seat.clients { return Ok(client) when client.fd == fd }
@@ -88,7 +89,7 @@ proc refuse(fd: Int, errno: Int) {
 
 # Let the client of the joined ones use the devices.
 proc begin(before: Seat, fd: Int) -> Result[Seat, Error] {
-  return Ok(before) unless before.pending.is_empty()
+  return Ok(before) unless before.pending.is_empty() and before.departing_console == null
   let client = client_of(before, fd)?
   return Ok(before) unless client.phase == .New or client.phase == .Away
   if before.follows { if let own = client.session { console.take(own)? } }
@@ -110,7 +111,7 @@ proc begin(before: Seat, fd: Int) -> Result[Seat, Error] {
 
 # Give the seat to the client whose turn it is, if there is one.
 proc pass_on(before: Seat) -> Result[Seat, Error] {
-  return Ok(before) when before.active != null or !before.pending.is_empty()
+  return Ok(before) when before.active != null or !before.pending.is_empty() or before.departing_console != null
   let after = {...before, next: null}
   let turn = if before.next != null {
     before.next
@@ -134,9 +135,21 @@ proc pass_on(before: Seat) -> Result[Seat, Error] {
 # Take the devices from the active client and tell it.
 proc pause(before: Seat, fd: Int) -> Result[Seat, Error] {
   let client = client_of(before, fd)?
-  let devices = [device.revoke(lent)? for lent in client.devices]
+  var devices: List[device.Device] = []
+  var failed = false
+  for lent in client.devices {
+    match device.revoke(lent) {
+      Ok(revoked) => { devices += [revoked] }
+      Err(problem) => {
+        eprint f"cannot revoke {lent.path}: {problem.message}"
+        devices += [lent]
+        failed = true
+      }
+    }
+  }
+  if failed { return Ok(put(before, {...client, devices: devices, phase: .Pausing})) }
   tell(fd, DISABLE)
-  Ok(put(before, {...client, devices: devices, phase: .Leaving}))
+  Ok({...put(before, {...client, devices: devices, phase: .Leaving}), disable_deadline: time.monotonic()? + DISABLE_LIMIT})
 }
 
 proc leave(before: Seat, fd: Int) -> Result[Seat, Error] {
@@ -150,11 +163,12 @@ proc leave(before: Seat, fd: Int) -> Result[Seat, Error] {
     pending: [@before.pending, @failed],
     joined: [other for other in before.joined if other != fd], next: if before.next == fd { null } else { before.next },
     active: if before.active == fd { null } else { before.active },
+    disable_deadline: if before.active == fd { null } else { before.disable_deadline },
   }
   let after = if before.active == fd { pass_on(left)? } else { left }
   let idle = if before.active == fd { after.active == null } else { client.phase != .New }
   if before.follows and idle {
-    return Ok({...after, pending_console: own}) unless failed.is_empty()
+    return Ok({...after, pending_console: own}) unless failed.is_empty() and after.departing_console == null
     if let Err(problem) = console.give_back(own) { eprint f"console {own} is not given back: {problem.message}" }
   }
   Ok(after)
@@ -249,7 +263,7 @@ proc stopped(before: Seat, client: Client) -> Result[Seat, Error] {
     return Ok(before)
   }
   let away = put(before, {...client, phase: .Away})
-  let after = if before.active == client.fd { pass_on({...away, active: null})? } else { away }
+  let after = if before.active == client.fd { pass_on({...away, active: null, disable_deadline: null})? } else { away }
   tell(client.fd, SEAT_DISABLED)
   Ok(after)
 }
@@ -366,10 +380,33 @@ proc console_arrived(before: Seat) -> Result[Seat, Error] {
 
 proc console_leaves(before: Seat) -> Result[Seat, Error] {
   let shown = console.shown()?
+  var after: Seat = {...before, shown: null, departing_console: shown}
+  if let active = before.active { if client_of(before, active)?.phase == .Active { after = pause(after, active)? } }
+  Ok(after)
+}
+
+proc retry_handoff(before: Seat) -> Result[Seat, Error] {
   var after = before
-  if let active = before.active { if client_of(before, active)?.phase == .Active { after = pause(before, active)? } }
-  if let Err(problem) = console.let_go(shown) { eprint f"console {shown} stays: {problem.message}" }
-  Ok({...after, shown: null})
+  if let active = after.active {
+    if client_of(after, active)?.phase == .Pausing { after = pause(after, active)? }
+  }
+  if let console_number = after.departing_console {
+    let pausing = if let active = after.active { client_of(after, active)?.phase == .Pausing } else { false }
+    if !pausing and after.pending.is_empty() {
+      match console.let_go(console_number) {
+        Ok(_) => { after = {...after, departing_console: null} }
+        Err(problem) => { eprint f"console {console_number} stays: {problem.message}" }
+      }
+    }
+  }
+  if after.departing_console == null and after.pending.is_empty() {
+    if let own = after.pending_console {
+      if let Err(problem) = console.give_back(own) { eprint f"console {own} is not given back: {problem.message}" }
+      after = {...after, pending_console: null}
+    }
+    after = pass_on(after)?
+  }
+  Ok(after)
 }
 
 proc listen(socket: Path, owners: Str) -> Result[Int, Error] {
@@ -389,7 +426,7 @@ proc listen(socket: Path, owners: Str) -> Result[Int, Error] {
 proc main(socket: Path = SOCKET, owners: Str = GROUP) [fs, net, process, env, time, io, error] {
   unix.signal_setup(["USR1", "USR2", "TERM", "INT"])
   let _lock = fs.lock(fp"{socket}.lock", nonblocking: true, mode: 0o600)?
-  var seat = Seat(listener: listen(socket, owners)?, follows: FOLLOWS.exists()?, shown: null, clients: [], joined: [], active: null, next: null, pending: [], pending_console: null)
+  var seat = Seat(listener: listen(socket, owners)?, follows: FOLLOWS.exists()?, shown: null, clients: [], joined: [], active: null, next: null, pending: [], pending_console: null, departing_console: null, disable_deadline: null)
   let channel = e"NOTIFY_FD" ?? ""
   if channel != "" {
     let _ = unix.write_all_fd(channel.parse_int()?, b"\n")?
@@ -401,14 +438,15 @@ proc main(socket: Path = SOCKET, owners: Str = GROUP) [fs, net, process, env, ti
     if let due = accept_at { accept_at = null when time.monotonic()? >= due }
     var watched = [{fd: client.fd, events: ["readable"]} for client in seat.clients]
     if accept_at == null { watched += [{fd: seat.listener, events: ["readable"]}] }
-    let ready = unix.poll_fds(watched, if accept_at == null and seat.pending.is_empty() { null } else { ACCEPT_AGAIN })?
+    let pausing = if let active = seat.active { client_of(seat, active)?.phase == .Pausing } else { false }
+    let ready = unix.poll_fds(watched, if accept_at == null and seat.pending.is_empty() and seat.departing_console == null and seat.disable_deadline == null and !pausing { null } else { ACCEPT_AGAIN })?
     if !seat.pending.is_empty() {
       seat = {...seat, pending: device.withdraw(seat.pending)?}
-      if seat.pending.is_empty() {
-        if let own = seat.pending_console {
-          if let Err(problem) = console.give_back(own) { eprint f"console {own} is not given back: {problem.message}" }
-        }
-        seat = pass_on({...seat, pending_console: null})?
+    }
+    seat = retry_handoff(seat)?
+    if let deadline = seat.disable_deadline {
+      if time.monotonic()? >= deadline {
+        seat = pass_on({...seat, active: null, disable_deadline: null})?
       }
     }
     let signals = unix.take_signals()?
