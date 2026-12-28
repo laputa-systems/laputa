@@ -9,7 +9,7 @@ export const package_kind = "payload"
 export const ver = "1"
 
 ## Exported declaration `rel`.
-export const rel = "15"
+export const rel = "16"
 
 ## Exported declaration `deps`.
 export let deps = []
@@ -38,6 +38,12 @@ export const upstream_sources = [
         sha256: "SKIP",
       },
     ],
+  },
+  {
+    source: p"wired.xsh",
+    kind: "auto",
+    architectures: ["all"],
+    checksums: [{arch: "all", sha256: "SKIP"}],
   },
   {
     source: p"dhcp-eth0.xsh",
@@ -115,6 +121,10 @@ export const filetree = [
     kind: "file",
   },
   {
+    path: p"usr/lib/laputa-net/wired.xsh",
+    kind: "file",
+  },
+  {
     path: p"usr/lib/xinit/services/dhcp-eth0.xsh",
     kind: "file",
   },
@@ -123,6 +133,7 @@ export const filetree = [
 ## Exported declaration `build`.
 export proc build(dest: Path) [fs, error] {
   fs.install(p"service.xsh", fp"{dest}/usr/lib/xinit/services/net.xsh", 0o644, parents: true, overwrite: true)
+  fs.install(p"wired.xsh", fp"{dest}/usr/lib/laputa-net/wired.xsh", 0o644, parents: true, overwrite: true)
   fs.install(p"dhcp-eth0.xsh", fp"{dest}/usr/lib/xinit/services/dhcp-eth0.xsh", 0o644, parents: true, overwrite: true)
   fs.install(p"interfaces", fp"{dest}/etc/network/interfaces", 0o644, parents: true, overwrite: true)
   fs.install(p"ipv6.conf", fp"{dest}/usr/lib/sysctl.d/20-ipv6.conf", 0o644, parents: true, overwrite: true)

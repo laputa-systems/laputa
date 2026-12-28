@@ -8,7 +8,7 @@
   {"program": "/usr/lib/init/rc.d/01-workstation-lock.boot", "package": "", "disposition": "security-boundary", "purpose": "restores the password checker rule for older Workstation generations sharing /etc"},
   {"program": "/usr/lib/init/rc.d/laputa-qemu-tinyland-ghostty.boot", "package": "", "disposition": "core", "purpose": "starts tinyland-runtime-setup.xsh"},
   {"program": "/usr/lib/laputa/tinyland-runtime-setup.xsh", "package": "", "disposition": "security-boundary", "purpose": "creates the desktop user's private runtime directory"},
-  {"program": "/usr/bin/dhcpc", "package": "xsh", "disposition": "core", "purpose": "keeps the DHCP lease of eth0"},
+  {"program": "/usr/lib/laputa-net/wired.xsh", "package": "laputa-net", "disposition": "core", "purpose": "keeps the DHCP lease of eth0"},
   {"program": "/usr/lib/laputa/when-link.xsh", "package": "", "disposition": "core", "purpose": "sleeps until there is a Wi-Fi adapter, then becomes its DHCP client"},
   {"program": "/usr/bin/wpa_supplicant", "package": "wpa_supplicant", "disposition": "core", "purpose": "joins saved Wi-Fi networks, and sleeps without an adapter"},
   {"program": "/usr/bin/ifup", "package": "xsh", "disposition": "core", "purpose": "brings up the interfaces of /etc/network/interfaces"},

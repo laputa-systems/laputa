@@ -1,5 +1,6 @@
 ##! Maintained-profile service ownership: supervised logger and DHCPv4 client.
 use packages.laputa-net.dhcp-eth0 as dhcp_service
+use packages.laputa-net.wired
 use packages.laputa-net.service as net_service
 use packages.laputa-syslog.service as logger_service
 use packages.ntpd-rs.service as ntp_service
@@ -19,7 +20,11 @@ test test_dhcp_service_is_a_boot_longrun_with_notify [error] {
 
 test test_dhcp_argv_names_the_single_resolver_owner [error] {
   let argv = dhcp_service.dhcp_argv()
-  assert argv == ["dhcpc", "--lease-dir", "/var/lib/dhcpc", "--run-dir", "/run/dhcpc", "--resolv-dir", "/etc", "--resolv-name", "resolv.conf", "--static-file", "/etc/dhcpc/resolv.static", "eth0"]
+  assert argv == ["xsh", "/usr/lib/laputa-net/wired.xsh", "prepare", "eth0"]
+  let settings = wired.settings(argv[3], dhcp_service.resolver_paths())
+  assert settings.interface == "eth0" and settings.lease_dir == p"/var/lib/dhcpc"
+  assert settings.run_dir == p"/run/dhcpc" and settings.resolv_dir == p"/etc"
+  assert settings.resolv_name == "resolv.conf" and settings.static_path == p"/etc/dhcpc/resolv.static"
   for marker in ["v6", "slaac", "dhcpv6"] {
     assert ! (marker in argv)
   }

@@ -190,10 +190,16 @@ the desktop.
 | `doas` | longrun | it signals its readiness descriptor | [the doas service](DOAS.md), which runs commands as root for members of `wheel` |
 | `tinyland` | longrun | its process starts | `tinyland-launch.xsh`, step 7 |
 | `net` | oneshot | it exits 0 | `ifup -a`; the shipped configuration has only `lo` |
-| `dhcp-eth0` | longrun | it signals its readiness descriptor | `dhcpc` on the wired interface |
+| `dhcp-eth0` | longrun | it signals its readiness descriptor | `wired.xsh` on the wired interface |
 | `dhcp-wlan0` | longrun | its process starts | `when-link.xsh`, which waits for `wlan0` and then runs `dhcpc` |
 | `wpa_supplicant` | longrun | its process starts | the Wi-Fi client for `wlan0` |
 | `audio` | longrun | `/run/laputa-audio/ready` exists | sound routing, after it restores the saved levels |
+
+The wired service runs the same supervised client as `dhcpc` through XSH's `lib.dhcp_live`.
+It prepares the program in a private cache under `/run/dhcpc-prepared`, then replaces
+itself once before opening sockets. This releases the checker's heap while keeping
+the same PID and readiness descriptor. The cache uses temporary storage until reboot.
+Remove the extra exec when a cold client meets the desktop memory budget on its own.
 
 For example, `seat` cannot open devices until `devices` has set their groups and modes:
 

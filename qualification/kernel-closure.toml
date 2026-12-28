@@ -27,6 +27,14 @@ status = "paired"
 cohort = "network"
 
 [[requirement]]
+product = "virtual-desktop"
+consumer = "laputa-net"
+linux = "CONFIG_VIRTIO_NET"
+contract = "Keep the wired DHCP lease bound at the Workstation idle memory sample"
+status = "fixture"
+fixture = "guest/qemu-workstation-census.xsh"
+
+[[requirement]]
 product = "server"
 consumer = "ntpd-rs"
 linux = "CONFIG_NET"
