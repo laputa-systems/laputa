@@ -35,6 +35,7 @@ test test_logger_service_is_a_boot_longrun_with_notify [error] {
   assert ! ("dependencies" in service.keys())
   assert logger_service.syslogd_argv() == ["syslogd", "--state", "/run/syslog", "--socket", "/run/syslog/log"]
   assert service.confine.write == ["/run/syslog"]
+  assert service.confine.read == ["/usr", "/etc/group", "/proc/sys/kernel/random"]
 }
 
 ## Longruns that start unconfined, each with the reason.
