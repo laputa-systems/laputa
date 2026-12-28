@@ -7,9 +7,6 @@ use device
 const SOCKET = p"/run/seatd.sock"
 const GROUP = "seat"
 
-# With this file, the seat follows the virtual consoles of the kernel: a client belongs to the console that was shown when it came.
-const FOLLOWS = p"/etc/laputa/seat-follows-consoles"
-
 const NAME = b"seat0\0"
 const HEADER = 4
 const LONGEST_PATH = 256
@@ -426,7 +423,7 @@ proc listen(socket: Path, owners: Str) -> Result[Int, Error] {
 proc main(socket: Path = SOCKET, owners: Str = GROUP) [fs, net, process, env, time, io, error] {
   unix.signal_setup(["USR1", "USR2", "TERM", "INT"])
   let _lock = fs.lock(fp"{socket}.lock", nonblocking: true, mode: 0o600)?
-  var seat = Seat(listener: listen(socket, owners)?, follows: FOLLOWS.exists()?, shown: null, clients: [], joined: [], active: null, next: null, pending: [], pending_console: null, departing_console: null, disable_deadline: null)
+  var seat = Seat(listener: listen(socket, owners)?, follows: console.follows()?, shown: null, clients: [], joined: [], active: null, next: null, pending: [], pending_console: null, departing_console: null, disable_deadline: null)
   let channel = e"NOTIFY_FD" ?? ""
   if channel != "" {
     let _ = unix.write_all_fd(channel.parse_int()?, b"\n")?
@@ -434,16 +431,23 @@ proc main(socket: Path = SOCKET, owners: Str = GROUP) [fs, net, process, env, ti
   }
   var running = true
   var accept_at: Int? = null
+  var retry_at: Int? = null
   while running {
     if let due = accept_at { accept_at = null when time.monotonic()? >= due }
     var watched = [{fd: client.fd, events: ["readable"]} for client in seat.clients]
     if accept_at == null { watched += [{fd: seat.listener, events: ["readable"]}] }
     let pausing = if let active = seat.active { client_of(seat, active)?.phase == .Pausing } else { false }
-    let ready = unix.poll_fds(watched, if accept_at == null and seat.pending.is_empty() and seat.departing_console == null and seat.disable_deadline == null and !pausing { null } else { ACCEPT_AGAIN })?
-    if !seat.pending.is_empty() {
-      seat = {...seat, pending: device.withdraw(seat.pending)?}
+    let retrying = !seat.pending.is_empty() or seat.departing_console != null or seat.pending_console != null or pausing
+    if retrying and retry_at == null { retry_at = time.monotonic()? + NANOSECONDS }
+    if !retrying { retry_at = null }
+    let ready = unix.poll_fds(watched, if accept_at == null and retry_at == null and seat.disable_deadline == null { null } else { ACCEPT_AGAIN })?
+    if let due = retry_at {
+      if time.monotonic()? >= due {
+        if !seat.pending.is_empty() { seat = {...seat, pending: device.withdraw(seat.pending)?} }
+        seat = retry_handoff(seat)?
+        retry_at = time.monotonic()? + NANOSECONDS
+      }
     }
-    seat = retry_handoff(seat)?
     if let deadline = seat.disable_deadline {
       if time.monotonic()? >= deadline {
         seat = pass_on({...seat, active: null, disable_deadline: null})?

@@ -385,3 +385,77 @@ test test_unacknowledged_disable_expires_and_late_ack_is_safe [fs, net, process,
   unix.close_fd(second)
   stop(service)
 }
+
+test test_console_waits_for_failed_revocation_and_serves_requests [fs, net, process, time, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "seat-vt")?
+  let executable = fp"{root}/seat.xsh"
+  executable.write(SERVICE.read_text()?)
+  for name in ["console.xsh", "device.xsh"] {
+    fp"{root}/{name}".write(fp"tests/system/fixtures/seat/{name}".read_text()?)
+  }
+  fp"{root}/shown".write("1")
+  let socket = fp"{root}/s"
+  let log = fp"{root}/log"
+  let child = spawn process.command_argv(ctx.xsh_bin, ["xsh", executable.display(), "--", socket.display(), own_group()?], env: {SEAT_TEST_DIR: root.display()}, stdout: log, stderr: log)?
+  var running = true
+  defer { if running { let _ = process.kill(child.pid, signal: "TERM") } }
+  var connected = false
+  for _ in range(500) {
+    if let Ok(probe) = unix.connect_stream(socket, 1s) {
+      unix.close_fd(probe)
+      connected = true
+      break
+    }
+    time.sleep(20ms)
+  }
+  assert connected, log.read_text() ?? ""
+  let first = unix.connect_stream(socket, 5s)?
+  defer unix.close_fd(first)
+  ask(first, OPEN_SEAT)
+  assert words(first, 2)? == ["opened", "enable"]
+  ask(first, OPEN_DEVICE, path_body("/dev/input/event0")?)
+  let opened = answers(first, 1)?[0]
+  assert opened.word == "device", opened.body.hex()
+  ask(first, SWITCH, whole(2)?)
+  assert words(first, 1)? == ["switched"]
+  process.kill(child.pid, signal: "USR1")
+  let attempts = fp"{root}/attempts"
+  for _ in range(500) {
+    break when attempts.exists()?
+    time.sleep(20ms)
+  }
+  assert attempts.exists()?
+  let began = time.monotonic()?
+  for _ in range(6) {
+    for _ in range(10) {
+      ask(first, PING)
+      assert words(first, 1)? == ["pong"]
+    }
+    assert !fp"{root}/released".exists()?
+    time.sleep(1s)
+  }
+  let count = attempts.read_text()?.parse_int()?
+  let elapsed_seconds = (time.monotonic()? - began) / 1000000000
+  assert count >= 2 and count <= elapsed_seconds + 3, f"unexpected retry count {count}"
+  assert unix.poll_fds([{fd: first, events: ["readable"]}], 100ms)?.is_empty()
+  fp"{root}/allow".write("")
+  assert words(first, 1)? == ["disable"]
+  for _ in range(500) {
+    break when fp"{root}/released".exists()?
+    time.sleep(20ms)
+  }
+  assert fp"{root}/released".read_text()? == "1"
+  fp"{root}/shown".write("2")
+  process.kill(child.pid, signal: "USR2")
+  let second = unix.connect_stream(socket, 5s)?
+  defer unix.close_fd(second)
+  ask(second, OPEN_SEAT)
+  assert words(second, 1)? == ["opened"]
+  ask(first, DISABLED)
+  assert words(first, 1)? == ["disabled"]
+  assert words(second, 1)? == ["enable"]
+  process.kill(child.pid, signal: "TERM")
+  guard let ended = process.wait_timeout([child], 10s)? else { fail "the service did not stop" }
+  running = false
+  assert ended.status.ok
+}
