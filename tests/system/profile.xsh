@@ -15,7 +15,7 @@ test test_qemu_tinyland_ghostty_profile_has_exact_runtime_intent [fs, error] {
     "laputa-pm",
     "xinit",
     "laputa-seat",
-    "doas-rs",
+    "laputa-doas",
     "tinyland",
     "ghostty-custom",
     "play",

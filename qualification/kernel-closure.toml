@@ -292,7 +292,7 @@ cohort = "device"
 
 [[requirement]]
 product = "server"
-consumer = "doas-rs"
+consumer = "laputa-doas"
 linux = "CONFIG_UNIX"
 contract = "Local privilege service and peer credentials"
 status = "fixture"

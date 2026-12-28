@@ -13,8 +13,7 @@ starts before the session.
 
 Tinyland comes from the independent
 [upstream workspace](https://github.com/laputa-systems/tinyland), pinned once
-in `packages/upstream_pins.xsh`. doas-rs retains a separate upstream
-repository. Recipes fetch checksum-pinned archives and lockfiles. Shared
+in `packages/upstream_pins.xsh`. Recipes fetch checksum-pinned archives and lockfiles. Shared
 fixes, adjustments, and features land upstream before recipe pins change.
 No component implementation is vendored here.
 
@@ -32,8 +31,7 @@ distribution artifacts. Broker loss must never select direct device access.
 
 Normal boot loads `usr/lib/sysctl.d/10-terminal.conf`, which disables
 `dev.tty.legacy_tiocsti`. When doas is installed, boot requires the live value
-to be zero before running user-session hooks. Doas retains its independent
-terminal refusal check. Development passwordless delegation is not a
+to be zero before running user-session hooks. Development passwordless delegation is not a
 production security policy.
 The [device policy](CORE-INFRASTRUCTURE.md#boot-device-policy) gives the special `/dev/tty` node mode 0666 so an ordinary user
 can open its controlling terminal; numbered VT permissions remain separate.
@@ -54,8 +52,8 @@ plant runtime-directory symlinks.
 
 The profile stages the installed-doas qualification helper. It uses the
 XSH su applet and the packaged `/usr/bin/doas`, including terminal-attached
-and detached execution. An explicit loader invocation cannot establish a
-setuid transition.
+and detached execution. The command comes from the [doas service](DOAS.md), not from a
+setuid program.
 
 One xinit scanner owns the device service, the seat service, and the session.
 The device service signals readiness once every device has its group and mode. The seat service starts
@@ -332,24 +330,24 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   within a minute. It writes `UTC` beside the time while there is no link.
   [Timers](TIMERS.md) stay on UTC.
 - **The lock takes the password that `login` takes:**
-  Tinyland runs `check-password.xsh` through `doas`, which reads `/etc/shadow` as root
-  and answers with its exit status. Tinyland itself stays unprivileged.
+  Tinyland runs `/usr/lib/laputa-doas/unlock.xsh`. The broker checks the password
+  for the kernel-reported peer against `/etc/shadow`. The request accepts no
+  account name, command or file descriptors. Tinyland stays unprivileged.
 - **To lock an idle session,** set `lock-after` in `/etc/tinyland/desktop.conf`. It is off
   by default, and a playing video doesn't hold it off.
 - **A compositor that dies while locked comes back locked.** A reboot starts as
   `lock-at-start` says.
 - **With a password from the installer, `doas` asks for it.** The installer writes
   `/etc/doas.conf` with `permit :wheel` and a free rule for `check-password.xsh` without
-  arguments, which the lock runs without a terminal, and others for
+  arguments for older lock configurations, and others for
   [USB drives](#usb-drives) and [Wi-Fi](#wi-fi). So the user's own programs can test a
   password, without a limit on tries, but can't become root without one. A program that shows a false prompt
   can still learn it.
-- **The lock's rule has a file of its own,** `/etc/doas.d/zz-laputa-lock.conf`, which each
-  boot of the Workstation puts back. `doas` reads that directory after `/etc/doas.conf`, and
-  the last match wins, so a rule added, deleted or denied there leaves the lock as it was.
-  A `/etc/doas.conf` that is missing, that others can write, or with a line that doesn't
-  parse still stops `doas` altogether: nobody gets root, and after a restart no password
-  opens the lock. Before you restart, check an edit as the desktop user:
+- **The lock works independently of administrative policy.** A missing, unsafe or
+  malformed `/etc/doas.conf` still prevents administrative commands. Unlocking
+  does not grant repair privileges. Keep a recovery path available and check
+  edits as the desktop user before restarting. The boot rule in `/etc/doas.d`
+  serves older generations using the previous checker.
 
   ```sh
   doas -C /etc/doas.conf /usr/lib/laputa/check-password.xsh
@@ -358,7 +356,7 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   An error names the line. `permit` or `deny` means that every line parses. The command
   doesn't look at the owner and mode: the file has to be root's, with mode 0644.
 - **What runs `doas -n`, or has no terminal, gets no root there:** it ends with status 1
-  and `doas: Authentication failed` or `tty required`. `doas` doesn't remember an answer.
+  and `doas: a password is needed`. `doas` doesn't remember an answer.
 - **The live image and an unattended install keep `permit nopass :wheel`,** so
   `doas passwd laputa` can set a first password. That leaves `/etc/doas.conf` as it is, and
   so does a new generation. To ask there too, replace `permit nopass :wheel` by hand with:
@@ -370,8 +368,8 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   permit nopass :wheel as root cmd /usr/lib/laputa/wifi-root.xsh args
   ```
 
-  The last matching rule wins, so keep them in this order. Without the second one, no
-  password ends the lock, and without the other two, `drives` and `wifi` don't work. A
+  The last matching rule wins, so keep them in this order. Only older lock
+  configurations need the second rule. The other two let `drives` and `wifi` work. A
   system whose installer set a password before one of them existed needs its line added by
   hand.
 - **`doas poweroff` turns the machine off and `doas reboot` restarts it.** Both ask PID 1, which
@@ -430,7 +428,10 @@ which it fills about 11:
 $XSH_HOST tests/integration/workstation_installed.xsh
 ```
 
-The third proof runs on a copy of that disk. As the desktop user, it tries to become root
+The third proof boots a copy of that disk with the profile kernel. The manual installer leaves
+out the test hooks. Before init, the VM bind-mounts the user drill over the desktop proof
+launcher for this boot only. The installed account, policy and services stay in place.
+The preceding test covers the firmware boot. As the desktop user, the drill tries to become root
 without the password: through other commands, arguments and spellings of the path, and
 through a planted `PATH`, home, module path, cache, shadow file, working directory, limits
 and umask. Then it types a wrong and the right password at `doas`, adds a rule that takes the

@@ -15,7 +15,6 @@
     {"package": "play", "language": "Rust+C/C++", "retention": "prebuilt-release", "role": "player; statically incorporates the components listed under its binary"},
     {"package": "rust-fontconfig", "language": "Rust", "retention": "rust", "role": "shared font discovery behind a C ABI"},
     {"package": "tinyland", "language": "Rust", "retention": "rust", "role": "compositor"},
-    {"package": "doas-rs", "language": "Rust", "retention": "rust", "role": "privilege escalation"},
     {"package": "vulkan-loader", "language": "C++", "retention": "retained", "role": "libvulkan.so.1 for Play"},
     {"package": "wayland-libs-client", "language": "C", "retention": "replacement-candidate", "role": "Wayland client protocol library"},
     {"package": "xsh", "language": "Rust+C", "retention": "rust", "role": "shell, tooling, and core commands"},

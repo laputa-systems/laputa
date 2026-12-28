@@ -40,7 +40,7 @@ test test_profile_plan_command_has_exact_direct_roots_and_kernel [fs, error] {
     "--root",
     "laputa-seat",
     "--root",
-    "doas-rs",
+    "laputa-doas",
     "--root",
     "tinyland",
     "--root",
