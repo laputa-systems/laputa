@@ -22,7 +22,6 @@ percentage of Linux compatibility.
 | Status | Evidence at the recorded Asterinas pin |
 | --- | --- |
 | `paired` | The named x86-64 cohort ran on Linux and Asterinas. Only its exercised cases count. |
-| `partial` | The required recovery repetitions are incomplete. |
 | `fixture` | A related executable test exists. Its backend, assertions and coverage need qualification. |
 | `missing` | The gap names the owning kernel task or workload. An executable product test is still needed. |
 
@@ -38,7 +37,7 @@ of the ext2 dependency need independent evidence.
 
 The kernel pin is `ASTERINAS_COMMIT` in `infra/asterinas/inputs.lock`, and the
 `asterinas` gitlink must match it. The pin of 2026-12-24 is `680d844df`, the
-fork's `main` with upstream through `18c40bd24`. The kernel ELF SHA-256 is
+fork's `main` with upstream through `18c40bd24`. The December 24 kernel ELF SHA-256 was
 `2094ddbf806ecab05c7956424fb5ba5805b5ce0c50fd16f9059925f799d5aceb`, compiled by the pinned
 rustc `1.102.0-nightly (5b7b37aef 2026-11-08)`.
 
@@ -54,13 +53,22 @@ was checked in the Laputa guest with `run-witness.xsh`:
   `process/execve/script_exe` does not finish in the Laputa guest, so the witness was a program
   that runs itself as the interpreter of a script and compares the two paths.
 
+On 2026-12-28 the x86-64 recovery cohort passed all ten rounds on each backend
+in separate runs. Each round requires a boot, network restart and carrier
+transition. The Asterinas run of `all` failed the clock frequency case.
+After [correcting the NTP source precision](https://github.com/laputa-systems/laputa/pull/283),
+the complete clock cohort passed on each backend. The Linux reference was
+the November 20 `linux-7.2.9-1` payload with legacy ACPI poweroff. The rebuilt
+kernel ELF SHA-256 was `0e5d645713c5685ee850f1556aefe54067c4c84e2aa87121761f5e3813d3a3f1`.
+The compiler and source pin checks passed. The two builds differ.
+
 **Every move of this pin reruns the recovery rounds and the full native XSH
-corpus**, compared per test ID with the last run. At `680d844df` only three of the
-ten recovery rounds have run, and the corpus has not:
+corpus**, compared per test ID with the last run. The native corpus is still
+outstanding at `680d844df`.
 
 | Check | Command | Last run |
 | --- | --- | --- |
-| Recovery rounds, with all cohorts | `LAPUTA_RECOVERY_REPEATS=10 .out/host/x86_64/xsh infra/asterinas/qualify.xsh -- all --backend asterinas`, after `ASTERINAS_EXTRA_PACKAGES=ntpd-rs .out/host/x86_64/xsh infra/asterinas/viability.xsh -- build` | 2026-11-21 at `21c9e9fb4`: all passed, 10 rounds |
+| Recovery | `LAPUTA_RECOVERY_REPEATS=10 .out/host/x86_64/xsh infra/asterinas/qualify.xsh -- recovery --backend both` with `LAPUTA_LINUX_KERNEL_PACKAGE` set | 2026-12-28 at `680d844df`, 10 rounds per backend |
 | Native corpus | [Full native qualification fixture](#full-native-qualification-fixture) | 2026-11-16 at `d27b665aa`: 15,670 passed, 5 failed under load and passed alone, 300 skipped |
 
 The kernel builds in upstream's dev image with Rust that Laputa pins: the fork
