@@ -29,16 +29,18 @@ backoff (1 s doubling to 30 s) after a failure. It runs
 ```text
 /usr/lib/xnet/bin/xsh /usr/lib/xnet/src/node/daemon.xsh \
   --agent /etc/xnet/agent.json --stop-file /run/xnet/stop \
-  --reload-file /run/xnet/reload --tick-ms 500
+  --reload-file /run/xnet/reload --tick-ms 200
 ```
 
 with `XSH_MODULE_PATH=/usr/lib/xnet/src`. Without `/etc/xnet/agent.json` the
 daemon exits at startup and xinit retries it at the backoff cap; the rest of the
 system boots normally. The service is confined: it reads `/usr`, `/etc`, `/proc`,
-`/var/lib/xnet` and `/var/lib/laputa/trust` (where `/etc/laputa/trust-policy`
-links for the XSH TLS client), writes `/etc/xnet`, `/var/lib/xnet` and
-`/run/xnet`, and keeps network access because its adapters open UDP sockets and
-the daemon speaks rtnetlink and WireGuard generic netlink.
+`/var/lib/xnet`, `/var/lib/laputa/trust` (where `/etc/laputa/trust-policy`
+links for the XSH TLS client) and `/dev/null` (the adapters it spawns), writes
+`/etc/xnet`, `/var/lib/xnet` and `/run/xnet`, and keeps network access because
+its adapters open UDP sockets and the daemon speaks rtnetlink and WireGuard
+generic netlink. The 200 ms tick keeps path-probe RTT under the direct-upgrade
+threshold of the path contract.
 
 Enrollment persists across reboot because `/var/lib/xnet` is on the installed
 disk's state tree. `xinit status xnet` appends the daemon's own status fields

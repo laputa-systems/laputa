@@ -18,11 +18,12 @@ pure restart_policy() -> Record {
 
 ## The node daemon argv. A file containing `rotate` at the reload path rotates keys
 ## online without a restart; touching the stop path stops the daemon and its adapters.
+## `tick_ms` 200 keeps probe RTT under the path contract's direct-upgrade threshold.
 export pure daemon_argv(
   agent = agent_path,
   stop_file = p"/run/xnet/stop",
   reload_file = p"/run/xnet/reload",
-  tick_ms = 500,
+  tick_ms = 200,
 ) -> List[Str] {
   [
     f"{runtime_path}",
@@ -41,9 +42,9 @@ export pure daemon_argv(
 ## The xinit service record. The daemon needs the firewall and the network up; its
 ## adapters open UDP sockets and the daemon speaks rtnetlink and WireGuard generic
 ## netlink, so the service keeps network access. It reads its configuration, CA and
-## resolver files under /etc, its state and the CA trust store its TLS client checks
-## (`/etc/laputa/trust-policy` links into `/var/lib/laputa/trust`), and writes only
-## its config, state and /run directory.
+## resolver files under /etc, its state, the CA trust store its TLS client checks
+## (`/etc/laputa/trust-policy` links into `/var/lib/laputa/trust`) and `/dev/null`
+## for the adapters it spawns, and writes only its config, state and /run directory.
 export let service = {
   name: "xnet",
   kind: "longrun",
@@ -65,7 +66,7 @@ export let service = {
   restart: restart_policy(),
   logging: "append",
   confine: {
-    read: ["/usr", "/etc", "/proc", "/var/lib/xnet", "/var/lib/laputa/trust"],
+    read: ["/usr", "/etc", "/proc", "/var/lib/xnet", "/var/lib/laputa/trust", "/dev/null"],
     write: ["/etc/xnet", "/var/lib/xnet", "/run/xnet"],
     network: true,
   },
