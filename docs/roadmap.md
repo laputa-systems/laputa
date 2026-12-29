@@ -6,12 +6,13 @@ This is the single plan for this repository: all current and future work, and th
 
 ### Desktop candidates, 2026-12-29
 
-Use [qemu-xtty](QEMU.md#experimental-xtty-session) to test the terminal
-in isolation on x86-64 and ARM64. The personal font policy conflicts
-with multilingual acceptance (LAP-230). Keep the current font policy
-and pins. The separate fallback build is on hold. Keep Ghostty in
-Workstation and retain the Chromium Workstation and standalone browser
-proofs as reference coverage, including PDF, DevTools and lifecycle checks.
+Workstation uses XTTY for hardware trials. The owner accepted the known
+missing glyphs for this switch. Keep LAP-230 open and preserve the
+multilingual test, the personal font and the hold on separate fallback
+fonts. Use [qemu-xtty](QEMU.md#experimental-xtty-session) for isolated
+testing on x86_64 and 4 KiB ARM64. The standalone Ghostty kiosk retains
+OpenGL. Keep the Chromium Workstation and browser proofs for PDF,
+DevTools and lifecycle checks.
 
 Compose the same desktop for both architectures in Laputa. Integrate
 native Manganese with Vanadium, Play, View and img as their contracts

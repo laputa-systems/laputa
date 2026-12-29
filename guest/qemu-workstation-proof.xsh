@@ -258,7 +258,7 @@ proc terminal(kept: Bool) {
 proc open_terminal(current: Session, mode: Str) -> Result[Window, Error] {
   let compiled = fp"{current.runtime}/workstation-compiled"
   compiled.remove()
-  act(current.socket, ["spawn", "/usr/bin/ghostty-custom", "-e", "/bin/xsh", SCRIPT, mode])
+  act(current.socket, ["spawn", "/usr/bin/xtty", "--", "/bin/xsh", SCRIPT, mode])
   let window = wait_windows(current.socket, 1, "the terminal did not open", 30)?.windows[0]
   wait_file(compiled, "the terminal did not run the compiled program", 60)
   say(f"LAPUTA_WORKSTATION_PROGRAM {compiled.read_text()?}")
@@ -450,7 +450,7 @@ proc report_idle() {
   let parts = [
     f"{entry.command}_kib={(entry.rss_bytes ?? 0) / 1024}"
     for entry in process.list()?
-    if entry.command in ["tinyland", "tinyland-bar", "ghostty-custom"]
+    if entry.command in ["tinyland", "tinyland-bar", "xtty"]
   ]
   let total = memory_kib("MemTotal:")?
   let available = memory_kib("MemAvailable:")?

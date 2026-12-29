@@ -42,7 +42,8 @@ separate requirements of `qemu-tinyland-ghostty`.
 It forbids Ghostty Custom, Play and Chromium. The experimental package
 uses the [XTTY hardware candidate](https://github.com/laputa-systems/xtty/releases/tag/release-b7679207baa4727528dd422bf2f98fc1d01c8754)
 with per-architecture SHA-256 checks and its matching compiled terminfo.
-Workstation still uses Ghostty Custom.
+Workstation uses the same XTTY package. Its personal font still renders
+some scripts as missing glyphs. The Ghostty kiosk remains available.
 
 Use x86_64 or a 4 KiB ARM64 kernel for this release. The pinned Forge
 runtime predates Crabc's ARM64 page-size fix. Its 4 KiB RELRO rounding

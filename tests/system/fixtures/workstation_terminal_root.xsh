@@ -1,4 +1,4 @@
-##! Start the Workstation's terminal in a small root at ROOT, where Ghostty is a program that shows its arguments, with several shells in /etc/passwd. Prints what each start gave Ghostty.
+##! Start the Workstation's terminal in a small root at ROOT, where XTTY is a program that shows its arguments, with several shells in /etc/passwd. Prints what each start gave Ghostty.
 const TERMINAL = "/usr/lib/laputa/terminal.xsh"
 
 type Ran = {said: Str, code: Int}
@@ -18,8 +18,8 @@ cli main(root: Path) [fs, process, io, error] {
   p"/proc/self/exe".readlink()?.copy(to: fp"{root}/usr/bin/xsh")
   fp"{root}/usr/bin/xshi".symlink(to: p"xsh")
   fp"{checkout}/profiles/qemu-workstation{TERMINAL}".copy(to: fp"{root}{TERMINAL}")
-  fp"{root}/usr/bin/ghostty-custom".write("""#!/usr/bin/xsh
-proc main(...argv: List[Str]) { print (json.encode(["ghostty-custom", @argv])?) }
+  fp"{root}/usr/bin/xtty".write("""#!/usr/bin/xsh
+proc main(...argv: List[Str]) { print (json.encode(["xtty", @argv])?) }
 """, mode: 0o755)
   fp"{root}/usr/bin/not-a-program".write("", mode: 0o644)
   linux.chroot(root)
@@ -28,7 +28,7 @@ proc main(...argv: List[Str]) { print (json.encode(["ghostty-custom", @argv])?) 
     for shell in ["/bin/xshi", "/usr/bin/xsh", "/usr/bin/zsh", "/usr/bin/not-a-program", "/home/laputa", "", "/home/laputa:/bin/xshi"] {
       p"/etc/passwd".write(f"laputa:x:1000:1000:Laputa User:/home/laputa:{shell}\n")
       for plain in [false, true] {
-        let ran = start([@if plain { ["--plain"] } else { [] }, "--title=x"])?
+        let ran = start([@if plain { ["--plain"] } else { [] }, "--still"])?
         guard ran.code == 0 else { fail f"the terminal with the shell '{shell}' ended with {ran.code}: {ran.said}" }
         started = [@started, Started(shell:, plain:, argv: json.decode(ran.said)?.require(List[Str])?)]
       }

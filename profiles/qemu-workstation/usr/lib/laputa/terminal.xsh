@@ -6,7 +6,7 @@ const USER = "laputa"
 const SHELL = p"/bin/xshi"
 
 proc open(command: List[Str], options: List[Str]) [process, error] {
-  unix.exec(process.command_argv(p"/usr/bin/ghostty-custom", ["ghostty-custom", @options, "-e", @command]))
+  unix.exec(process.command_argv(p"/usr/bin/xtty", ["xtty", @options, "--", @command]))
 }
 
 proc main(...argv: List[Str]) [fs, process, io, error] {

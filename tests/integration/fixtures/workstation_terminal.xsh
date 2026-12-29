@@ -9,7 +9,7 @@ const DRILL = p"/usr/lib/laputa-drill"
 const SCRIPT = "/usr/lib/laputa-drill/drill.xsh"
 const HOME = p"/home/laputa"
 const SETTINGS = p"/home/laputa/.config/ghostty"
-const TERMINAL = "ghostty-custom"
+const TERMINAL = "xtty"
 const COMMITS = 60
 const KEY_ENTER = 28
 const KEY_LEFTMETA = 125
@@ -179,7 +179,7 @@ proc prove_browser(session: desk.Session) {
   let page = fp"{session.runtime}/trap.html"
   page.write(PAGE, mode: 0o644)
   desk.act(session.socket, ["spawn", desk.BROWSER, f"file://{page}"])
-  let window = [one for one in desk.wait_windows(session.socket, 2, "no browser opened", 120)?.windows if "ghostty" not in one.app_id][0]
+  let window = [one for one in desk.wait_windows(session.socket, 2, "no browser opened", 120)?.windows if one.app_id != "xtty"][0]
   let titled = desk.wait_title(session.socket, window.id, "trapped RuntimeError", 60)?
   guest.expect("wasm-trap", titled.title.starts_with("trapped RuntimeError"), titled.title)
   let audit = guest.as_user(["/usr/lib/laputa/browser-audit.xsh", "processes"])?
