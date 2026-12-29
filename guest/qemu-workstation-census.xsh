@@ -364,7 +364,12 @@ proc census() {
   fp"{TRACE_MOUNT}/tracing_on".write("0")
   let trace = fp"{TRACE_MOUNT}/trace".read_text()?
   let present = installed()?
-  send({receipt_sha256: hash.sha256(p"/var/lib/laputa/generation.json")?.hex(), trace, lost: losses()?, snapshots, files: present.files, packages: present.packages})
+  let lost = losses()?
+  let installed_sha256_by_path = {[file.path]: hash.sha256(fp"{file.path}")?.hex() for file in present.files if file.kind != "link"}
+  send({
+    receipt_sha256: hash.sha256(p"/var/lib/laputa/generation.json")?.hex(),
+    trace, lost, snapshots, files: present.files, packages: present.packages, installed_sha256_by_path,
+  })
 }
 
 proc main() [fs, process, env, net, time, io, error] {
