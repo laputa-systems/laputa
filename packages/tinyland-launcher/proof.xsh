@@ -14,7 +14,7 @@ proc main(rootfs = p"/rootfs") [fs, process, env, error] {
   }
 
   let notices = fp"{rootfs}/usr/share/licenses/tinyland-launcher/THIRD-PARTY.txt".read_text()?
-  for crate in ["alsa-io", "img", "skrifa", "zeno", "wayland-client", "kbvm", "laputa-rustix"] {
+  for crate in ["alsa-io", "img", "dav1d-sys", "img-libwebp-sys", "webpkit", "skrifa", "zeno", "wayland-client", "kbvm", "laputa-rustix"] {
     proof.ensure(f"\n==== {crate} v" in notices, "launcher-notices", f"THIRD-PARTY.txt does not name {crate}")
   }
 
