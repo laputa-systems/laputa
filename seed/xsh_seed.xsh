@@ -12,6 +12,11 @@ export error SeedError = Usage : Usage | Missing : NotFound | Failed : ProcessFa
 const xsh_seed_manifest_format = "laputa-xsh-seed-3"
 const xsh_seed_features = "xsh/net xsh/ssh xsh/tools"
 const xsh_seed_test_tool_features = "xsht/native-tests"
+type SeedManifest = {format: Str, arch: Str, triple: Str, features: Str, xsh_locked: Str, files: Map[Str]}
+
+pure seed_features() -> Str {
+  f"{xsh_seed_features} {xsh_seed_test_tool_features}"
+}
 const xsh_seed_musl_rustflags = "-C target-feature=+crt-static -C link-arg=--defsym=__isoc23_sscanf=sscanf -C link-arg=--defsym=__isoc23_strtol=strtol"
 
 # The programs a seed build compiles.
@@ -533,7 +538,7 @@ export proc xsh_seed_publish(laputa_root: Path, xsh_root: Path, value: SeedArch)
     arch: value.arch,
     triple: value.triple,
     cargo_profile: "release, lto=false, incremental",
-    features: f"{xsh_seed_features} {xsh_seed_test_tool_features}",
+    features: seed_features(),
     xsh_commit: xsh_seed_git_text(xsh_root, ["rev-parse", "HEAD"])?,
     xsh_dirty: dirty,
     xsh_locked: locked_xsh_commit(laputa_root)?,
@@ -556,21 +561,22 @@ export proc xsh_seed_require(laputa_root: Path, arch: Str) [fs, error] -> Result
     return Err(SeedError.Missing(f"the {arch} XSH seed is missing at {out}; run `make seed`"))
   }
 
-  let value = json.read(manifest)?.require(Record)?
-  let format: Str = value.get("format")?.require()?
-  if format != xsh_seed_manifest_format {
-    return Err(SeedError.Failed(f"{manifest} has format {format}; run `make seed`"))
+  let value = json.read(manifest)?.require(SeedManifest)?
+  if value.format != xsh_seed_manifest_format {
+    return Err(SeedError.Failed(f"{manifest} has format {value.format}; run `make seed`"))
   }
-
-  let built_for: Str = value.get("xsh_locked")?.require()?
+  let target = xsh_seed_arch(arch)?
+  if value.arch != target.arch or value.triple != target.triple or value.features != seed_features() {
+    return Err(SeedError.Failed(f"{manifest} requires {target.triple} with {seed_features()}; run `make seed`"))
+  }
+  let built_for = value.xsh_locked
   let locked = locked_xsh_commit(laputa_root)?
   if built_for != locked {
     return Err(SeedError.Failed(f"the {arch} XSH seed was built for locked XSH commit {built_for}, and the lock now names {locked}; run `make seed`"))
   }
 
-  let files = value.get("files")?.require(Record)?
   for name in xsh_seed_programs.push("core.tar.xz") {
-    let expected: Str = files.get(name)?.require()?
+    let expected = value.files.get(name)?
     let file = fp"{out}/{name}"
 
     if ! file.exists() or hash.sha256(file)?.hex() != expected {
@@ -587,6 +593,41 @@ export proc xsh_seed_require(laputa_root: Path, arch: Str) [fs, error] -> Result
   }
 
   out
+}
+
+type Applet = {mode: Int, sha256: Str}
+enum CoreEntry { Directory(Int), File(Applet) }
+
+proc core_files(directory: Path) -> Result[Map[CoreEntry]] {
+  let root = path.absolute(directory)?.normalize()
+  guard root.is_dir() and ! root.is_symlink() else {
+    return Err(SeedError.Failed(f"invalid seed core directory: {root}"))
+  }
+  var files: Map[CoreEntry] = {}
+  files["."] = .Directory(root.metadata()?.mode % 512)
+  for entry in fs.walk(root, hidden: true)? {
+    let name = entry.path.strip_prefix(root)?.display()
+    if entry.kind == "dir" {
+      files[name] = .Directory(entry.path.metadata()?.mode % 512)
+    } else if entry.kind == "file" {
+      let mode = entry.path.metadata()?.mode % 4096
+      files[name] = .File({mode, sha256: hash.sha256(entry.path)?.hex()})
+    } else {
+      return Err(SeedError.Failed(f"unexpected {entry.kind} in seed core: {entry.path}"))
+    }
+  }
+  files
+}
+
+## The smoke container mounts loose applets while the guest package extracts the archive.
+export proc verify_mounted_core(seed: Path) [fs, error] -> Result[Unit, Error] {
+  tempdir stage {
+    archive.extract(fp"{seed}/core.tar.xz", stage, .Tar, compression: .Xz)
+    let expected = core_files(fp"{stage}/core")?
+    if expected.is_empty() or core_files(fp"{seed}/core")? != expected {
+      return Err(SeedError.Failed(f"{seed}/core differs from core.tar.xz"))
+    }
+  }
 }
 
 ## Construct the read-only Docker mounts that place a verified seed in a container.
