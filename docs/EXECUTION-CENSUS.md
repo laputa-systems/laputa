@@ -80,7 +80,10 @@ therefore not those of the shipped kernel.
   first process starts, so a program that lives for microseconds is recorded.
 - An exec of an XSH script names only `/usr/bin/xsh`. A probe at its first
   instruction records the script. The guest agent sets it up as PID 1, drops the
-  record of how it was put into the guest, and then becomes `/init`.
+  proof disk setup from the report and then becomes `/init`. An agent thread marks
+  the start of measurement once its probe is enabled. The reader checks
+  the prelude against the proof disk shell and two XSH helper invocations.
+  An unexpected program or missing start marker fails the run.
 - The kernel counts events that it lost. The census fails if there is one, if
   the trace stops early, or if a script has no name.
 - The agent and what it starts are left out.

@@ -100,6 +100,15 @@ pure script_of(fields: Map[Str]) -> Str {
   XSH
 }
 
+enum SetupExec { Shell, Helper, Agent }
+
+pure setup_exec(one: Run) -> Result[SetupExec, Error] {
+  return Ok(.Agent) when one.pid == 1 and one.program == AGENT
+  return Ok(.Shell) when one.pid == 1 and one.program == "/usr/bin/sh"
+  return Ok(.Helper) when one.program == UNNAMED and one.started_by == "/usr/bin/sh"
+  fail f"unexpected proof disk program {one.program}"
+}
+
 # Follows every process from the kernel's first exec. The text is in time order.
 pure parse(trace: Str) -> Result[Parsed, Error] {
   var program: Map[Str] = {}
@@ -109,6 +118,7 @@ pure parse(trace: Str) -> Result[Parsed, Error] {
   var runs: List[Run] = []
   var moments: Map[Moment] = {}
   var scenario = "boot"
+  var armed = false
 
   for line in trace.lines() {
     continue when line.starts_with("#") or line.trim() == ""
@@ -119,6 +129,20 @@ pure parse(trace: Str) -> Result[Parsed, Error] {
     let at_us = parts[3] as Int * 1000000 + parts[4] as Int
     let fields = fields_of(text)
     let pid = fields.get("pid") ?? parts[2]
+
+    if text == "census-armed" {
+      guard !armed and program.get(parts[2]) == Ok(AGENT) and program.get("1") == Ok(AGENT) else { fail "unexpected census start marker" }
+      let setup: List[SetupExec] = [setup_exec(one)? for one in runs]
+      let direct: List[SetupExec] = [.Agent]
+      let injected: List[SetupExec] = [.Shell, .Helper, .Helper, .Agent]
+      guard setup == direct or setup == injected else {
+        fail "unexpected execution before the census agent armed its probe"
+      }
+      runs = []
+      latest = {}
+      armed = true
+      continue
+    }
 
     if event == "sched_process_fork" {
       let child = fields.get("child_pid")?
@@ -152,6 +176,7 @@ pure parse(trace: Str) -> Result[Parsed, Error] {
     }
   }
 
+  guard armed else { fail "missing census start marker" }
   guard scenario == "end" else { fail f"the trace stops in the scenario '{scenario}'" }
   let nameless = [one.pid for one in runs if one.program == UNNAMED]
   guard nameless.is_empty() else { fail f"the trace does not say which script XSH ran in {nameless.len()} processes" }

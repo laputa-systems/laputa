@@ -73,8 +73,8 @@ proc arm() {
   let words = [f"arg{index}=+0(+{8 + index * 8}(%sp)):string" for index in [1, 2, 3]].join(" ")
   fp"{TRACE_MOUNT}/uprobe_events".write(f"p:census/xsh {XSH}:{entry_offset(XSH)?} {words}\n")
   fp"{TRACE_MOUNT}/events/census/xsh/enable".write("1")
-  # What put the agent here is not part of the system.
-  fp"{TRACE_MOUNT}/trace".write("")
+  # Tracefs can retain the proof disk's mount and setup execs across an empty write.
+  fp"{TRACE_MOUNT}/trace_marker".write("census-armed\n")
   linux.umount(TRACE_MOUNT)
 }
 
