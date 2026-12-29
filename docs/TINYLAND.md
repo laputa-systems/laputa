@@ -193,8 +193,10 @@ $XSH_HOST laputa.xsh -- test qemu-workstation
 - A terminal and the browser open as windows and tile without overlapping. The host
   captures one frame and requires the page's colours and the terminal's marker side
   by side.
-- Monocle, tile, `workspace` and `move-to-workspace` change the reported state as
-  Tinyland documents.
+- The default tiles fill the output with no gaps. The browser gets 55% of the
+  width on the left. Monocle gives the focused browser the entire width and
+  hides the terminal. Returning to tile restores the split. The proof also
+  checks `workspace` and `move-to-workspace`.
 - In the terminal, the unprivileged user compiles a Rust program with the installed
   `rustc`. The program then reads the line QEMU types.
 - The page plays a tone that the host finds in QEMU's audio recording.
