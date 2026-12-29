@@ -12,7 +12,7 @@ export const package_kind = "payload"
 export const ver = "23.1.5"
 
 ## Exported declaration `rel`.
-export const rel = "1"
+export const rel = "2"
 
 ## Exported declaration `deps`.
 export const deps = ["musl"]
@@ -139,7 +139,8 @@ __gttf2
       visible.rename(to: object, overwrite: true)
     }
 
-    run $lld "-shared" "-o" $libgcc "-L" fp"{laputa_root}/usr/lib" "-ldl" "-lpthread" f"--version-script={export_map}" \
+    # libunwind must find its own frames when rustc unwinds after a diagnostic.
+    run $lld "-shared" "--eh-frame-hdr" "-o" $libgcc "-L" fp"{laputa_root}/usr/lib" "-ldl" "-lpthread" f"--version-script={export_map}" \
       "--no-gc-sections" "-u" "__floatunditf" "-u" "__divtf3" "-u" "__clear_cache" "-u" "__unordtf2" "-u" \
       "__extendsftf2" "-u" "__trunctfdf2" "-u" "__getf2" "-u" "__multf3" "-u" "__letf2" "-u" "__floatsitf" "-u" \
       "__gttf2" "--whole-archive" $libunwind "--no-whole-archive" $comparetf2 $divtf3 $extendsftf2 $floatsitf \
