@@ -558,3 +558,24 @@ test test_qemu_maintained_profile_is_not_a_development_image [fs, error] {
   assert value.proof.success_marker.starts_with("LAPUTA_MAINTAINED_PROOF_")
   assert value.proof.failure_marker.starts_with("LAPUTA_MAINTAINED_PROOF_")
 }
+
+test test_xtty_keeps_the_terminal_proof_without_a_browser [fs, error] {
+  let reference = profile.load_system_profile("qemu-tinyland-terminal", profiles_root())?
+  let candidate = profile.load_system_profile("qemu-xtty", profiles_root())?
+  for arch in ["x86_64", "aarch64"] {
+    let roots = profile.runtime_roots(candidate, arch)
+    assert "xtty" in roots and "tinyland" in roots and "seatd-rs" in roots
+    for package in ["ghostty-custom", "play", "chromium"] {
+      assert package not in roots and package in candidate.forbidden_packages
+    }
+    assert ("laputa-efi-stub" in roots) == (arch == "x86_64")
+  }
+  assert candidate.proof == {...reference.proof, cmdline_flag: "LAPUTA_QEMU_XTTY_PROOF"}
+  assert candidate.qemu_gpu == .Virtio2d
+  tempdir scratch {
+    let overlay = scratch / "overlay"
+    profile.copy_overlay(profiles_root() / candidate.name, overlay)
+    assert "/usr/bin/xtty" in (overlay / "usr/lib/laputa/tinyland-interactive.xsh").read_text()?
+    assert (overlay / "usr/lib/laputa/tinyland-session.xsh").is_file()?
+  }
+}

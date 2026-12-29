@@ -1,5 +1,6 @@
 ##! Behavior coverage for the typed package-recipe boundary.
 use pm.catalog
+use pm.fingerprint
 use pm.recipe
 use pm.sources
 use pm.target
@@ -546,5 +547,23 @@ test test_laputa_pm_ships_the_trust_command {
   let staged = [source.source.display() for source in pkg.upstream_sources]
   for expected in ["repository/pm.xsh", "repository/pm => pm", "repository/vmlib/c_build.xsh => vmlib", "repository/vmlib/confined_task.xsh => vmlib", "repository/trust.xsh", "repository/trust => trust"] {
     assert expected in staged, expected
+  }
+}
+
+test test_xtty_candidate_is_a_native_payload_on_both_targets [fs, env, error] {
+  for arch in ["aarch64", "x86_64"] {
+    let selected = types.parse_target(arch)?
+    let pkg = recipe.load_package_for_target(p"packages/xtty", selected)?
+    assert pkg.kind == .Payload and pkg.name == "xtty"
+    assert pkg.filetree[0].path == p"usr/bin/xtty"
+    assert pkg.upstream_sources.len() == 1
+    tempdir tmp {
+      let input = tmp / f"xtty-{arch}"
+      let staged = {...pkg, dir: tmp}
+      input.write("first")
+      let before = fingerprint.package_build_input_with_encoding(p".", staged, selected, "test")?
+      input.write("second")
+      assert fingerprint.package_build_input_with_encoding(p".", staged, selected, "test")? != before
+    }
   }
 }
