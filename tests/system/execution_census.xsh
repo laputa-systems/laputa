@@ -29,7 +29,7 @@ pure resident(pid: Int, parent: Int, program: Str) -> census.Resident {
 
 pure observed(trace: Str, lost = 0) -> census.Observed {
   {
-    trace,
+    receipt_sha256: "receipt", trace,
     lost,
     snapshots: [{
       scenario: "idle",
@@ -140,4 +140,50 @@ test census_reports_what_changed_between_two_boots [error] {
   }
   assert census.changes_of(before, before) == []
   assert census.changes_of(before, after) == ["runs boot: /usr/bin/brief 1 -> 0", "installed tools -6 bytes"]
+}
+
+test census_binds_native_files_to_the_installed_artifact [fs, error] {
+  let table = json.read(p"qualification/native-census/components.json")?
+  let providers = json.get(table, ["providers"])?.require(List[census.Provider])?
+  let migrations = json.get(table, ["workstation"])?.require(List[census.Migration])?
+  let record = observed(TRACE)
+  census.verify_receipt(record, "receipt")?
+  assert census.verify_receipt(record, "different receipt") is Err(_)
+  let files: List[census.Installed] = [
+    {path: "/usr/lib/libc.so", kind: .Library, package: "musl", bytes: 15},
+    {path: "/usr/bin/brief", kind: .Executable, package: "seatd-rs", bytes: 10},
+    {path: "/usr/bin/new", kind: .Executable, package: "", bytes: 16},
+    {path: "/usr/bin/alias", kind: .Link, package: "seatd-rs", bytes: 0},
+    {path: "/usr/lib/buildlib/sdk.xsh", kind: .Script, package: "buildlib", bytes: 42},
+  ]
+  let report = census.report_of({...record, files}, "g1", [])?
+  let artifacts = [
+    {package_name: "seatd-rs", package_id: "seatd-rs-1", artifact_key: "first"},
+    {package_name: "musl", package_id: "musl-2", artifact_key: "second"},
+    {package_name: "buildlib", package_id: "buildlib-1", artifact_key: "third"},
+  ]
+  let rows = census.closure_of(report, artifacts, providers, migrations)?
+  assert rows.len() == 5
+  assert rows[0].language == null and rows[0].replacement == null
+  assert rows[0].repository == "laputa-systems/tinyland"
+  assert rows[1].path == "/usr/bin/brief" and rows[1].qualification == .ExecutedHere
+  assert rows[1].provider == "seatd-rs" and rows[1].artifact_key == "first"
+  assert rows[1].repository == "laputa-systems/tinyland" and rows[1].replacement == "XSH"
+  assert rows[2].artifact_key == null and rows[2].provider == null
+  assert rows[3].language == "XSH" and rows[3].repository == "laputa-systems/buildlib"
+  assert rows[4].language == "C" and rows[4].qualification == .PresentOnly
+  assert rows[4].replacement == "Crabc" and rows[4].artifact_key == "second"
+  assert census.closure_of(report, [], providers, migrations) is Err(_)
+  assert census.closure_of(report, artifacts, providers, [@migrations, @migrations]) is Err(_)
+}
+
+test census_native_closure_rejects_swaps_even_at_equal_count [error] {
+  let base = census.report_of(observed(TRACE), "g1", [])?
+  let tool = base.installed[1]
+  let empty = {...base, installed: []}
+  assert census.native_additions(base, base) == []
+  assert census.native_additions(base, empty) == []
+  assert census.native_additions(empty, base) == ["new native /usr/bin/brief from tools"]
+  assert census.native_additions(base, {...base, installed: [{...tool, package: "other"}]}) == ["new native /usr/bin/brief from other"]
+  assert census.native_additions(base, {...base, installed: [{...tool, kind: .Library}]}) == ["new native /usr/bin/brief from tools"]
 }
