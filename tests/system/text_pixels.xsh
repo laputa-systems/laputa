@@ -85,6 +85,22 @@ proc pixels(columns: List[Int]) -> Result[Bytes, Error] {
   bytes.from_ints([channel for column in columns for channel in [column / 65536, column / 256 % 256, column % 256]])?
 }
 
+proc echo_frame(widths: List[Int]) -> Result[Bytes] {
+  let bar = pixels([@gap(4), @word(400, marker), @gap(4)])?
+  let blank = gap(408) |> pixels(_)?
+  var columns = gap(4)
+  for width in widths { columns = [@columns, @word(width, white), @gap(10 - width)] }
+  let echo = pixels([@columns, @gap(408 - columns.len())])?
+  bytes.concat([b"P6\n408 80\n255\n", @[bar for _ in range(10)], @[blank for _ in range(50)], @[echo for _ in range(10)], @[blank for _ in range(10)]])
+}
+
+test test_terminal_echo_must_advance_past_a_cursor_or_partial_line [error] {
+  assert !text_pixels.terminal_input_visible(echo_frame([10])?)?
+  assert !text_pixels.terminal_input_visible(echo_frame([4, 7, 4, 5, 6, 7])?)?
+  assert !text_pixels.terminal_input_visible(echo_frame([6, 6, 6, 6, 6, 6, 6])?)?
+  assert text_pixels.terminal_input_visible(echo_frame([4, 7, 4, 5, 6, 7, 2])?)?
+}
+
 # A 640 by 480 desktop: the page's three colors in its columns, the terminal elsewhere with a marker on its first rows.
 proc desktop_frame(page: List[Int], terminal: List[Int]) -> Result[Bytes, Error] {
   let blank = [black for _ in range(terminal.len())]

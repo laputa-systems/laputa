@@ -30,7 +30,9 @@ Ghostty to read `LAPUTA!` from QMP keyboard events. The reader can be
 ready before the compositor presents Ghostty. The host captures
 `screenshot-terminal-ready.ppm` until the visual marker appears, then
 sends the keys once within the original deadline. It checks the
-multilingual terminal pixels and the visual marker. The image excludes
+multilingual terminal pixels and the visual marker. The reader's success
+message can precede a repaint. The final capture must show seven echoed
+cells below the five text rows within that same deadline. The image excludes
 Play and Chromium. Virgl, media playback and lifecycle recovery remain
 separate requirements of `qemu-tinyland-ghostty`.
 

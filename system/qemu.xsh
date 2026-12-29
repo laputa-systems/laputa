@@ -873,6 +873,13 @@ export proc run_test(
   let _ = serve_captures_until(proving, profile.proof.success_marker, captured)?
 
   qemu_qmp_retry(QmpRetryScreenshot(outputs.screenshot), outputs.qmp_socket, deadline)
+  if profile.name == "qemu-tinyland-terminal" {
+    while ! text_pixels.terminal_input_visible(outputs.screenshot.read_bytes()?) {
+      guard time.monotonic()? < deadline else { fail "Ghostty never presented the echoed input" }
+      time.sleep(100ms)
+      qemu_qmp_retry(QmpRetryScreenshot(outputs.screenshot), outputs.qmp_socket, deadline)
+    }
+  }
   if ! vm.screenshot_is_valid(outputs.screenshot) {
     return Err(types.LaputaError.Profile(f"QMP did not create a nonempty screenshot; inspect {qemu_output_locations(outputs)}"))
   }
