@@ -2,9 +2,23 @@ use lib.nl80211 as nl
 use system.wifi_sae as sae
 use system.wifi_pmf as pmf
 use system.wifi_station as station
+use system.wifi_rsn as rsn
 
 const AP = b"\x02\x00\x00\x00\x00\x00"
 const LOCAL = b"\x02\x00\x00\x00\x01\x00"
+
+test test_sae_renewal_requires_independent_sockets [process, net, time, env, error] {
+  let owner = nl.Client(fd: 10, family: 27)
+  let events = nl.Client(fd: 11, family: 27)
+  let client = nl.Client(fd: 12, family: 27)
+  let interface = nl.Interface(name: "wlan0", index: 7, phy: 1)
+  let state = pmf.State(pmk: b"", pmkid: b"", ap: AP, local: LOCAL, observed: pmf.SAE_RSN, pending: null, installed: null)
+  let session = sae.Session(owner:, interface:, state:)
+  assert sae.renew(owner, events, session, 0) is Err(rsn.RsnError.SharedSocket {..})
+  assert sae.renew(client, owner, session, 0) is Err(rsn.RsnError.SharedSocket {..})
+  assert sae.renew(client, client, session, 0) is Err(rsn.RsnError.SharedSocket {..})
+  assert sae.renew(client, events, session, 0) is Err(rsn.RsnError.HandshakeTimeout {..})
+}
 
 proc advert(elements: Bytes) [error] -> Result[nl.Message, Error] {
   let bss = bytes.concat([nl.attr(1, AP)?, nl.attr_u32(2, 2412)?, nl.attr_u16(5, 17)?,

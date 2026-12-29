@@ -2,20 +2,21 @@ use drill-guest as guest
 use lib.nl80211 as nl
 use system.wifi_station as station
 use system.wifi_sae as sae
+use system.wifi_rsn as rsn
 
 const AIR = p"/run/laputa-station-air"
 const NAME = "Laputa SAE"
 const PASSWORD = "simulated network"
 
-proc enable() {
-  let security = ["wpa=2", "wpa_key_mgmt=SAE", "rsn_pairwise=CCMP", "ieee80211w=2", "sae_pwe=1", "sae_groups=19", f"sae_password={PASSWORD}"]
-  let text = json.encode({ssid: bytes.from_text(NAME).hex(), security, subnet: [192, 0, 2]})?
+proc on_air(enabled: Bool) {
+  let security = ["wpa=2", "wpa_key_mgmt=SAE", "rsn_pairwise=CCMP", "ieee80211w=2", "sae_pwe=1", "sae_groups=19", "wpa_group_rekey=7", "wpa_ptk_rekey=11", f"sae_password={PASSWORD}"]
+  let text = if enabled { json.encode({ssid: bytes.from_text(NAME).hex(), security, subnet: [192, 0, 2]})? } else { "" }
   fp"{AIR}/wanted".write_atomic(text)
   for _ in range(200) {
     return when (fp"{AIR}/started".read_text() ?? "-") == text
     time.sleep(100ms)
   }
-  fail "SAE reference AP did not start"
+  fail "SAE reference AP did not change state"
 }
 
 proc start_air() -> Result[ProcessHandle, Error] {
@@ -53,13 +54,57 @@ proc protected_port(client: nl.Client, interface: nl.Interface, ap: Bytes) [proc
   nl.uint(flags[..4]).bit_and(authorized_mfp) == authorized_mfp and nl.uint(flags[4..]).bit_and(authorized_mfp) == authorized_mfp
 }
 
+proc broadcast_reply() -> Result[Bool, Error] {
+  let numbers = linux.net_constants()
+  let fd = linux.socket(numbers.AF_INET, numbers.SOCK_DGRAM)?
+  defer { unix.close_fd(fd) }
+  linux.setsockopt_bytes(fd, numbers.SOL_SOCKET, numbers.SO_BINDTODEVICE, b"wlan0\x00")
+  linux.bind(fd, {family: "inet", address: "0.0.0.0", port: 46568, scope_id: 0})
+  let challenge = random.secure_bytes(16)?
+  let _ = linux.sendto(fd, challenge, {family: "inet", address: "192.0.2.1", port: 46567, scope_id: 0})?
+  let ready = unix.poll_fds([{fd, events: ["readable"]}], 2s)?
+  return false when ready.is_empty()
+  let reply = linux.recvfrom(fd, 32)?
+  reply.address.address == "192.0.2.1" and reply.address.port == 46567 and reply.data == challenge
+}
+
+proc renew_keys(client: nl.Client, events: nl.Client, initial: sae.Session) {
+  let idle = sae.renew(client, events, initial, time.monotonic()?)?
+  guest.expect("sae-idle", idle.change == .Idle and reaches_ap()?, "the idle deadline preserved the link")
+  var link = idle.session
+  var pairwise = false
+  var multicast = false
+  let deadline = time.monotonic()? + 30000000000
+  while time.monotonic()? < deadline and (! pairwise or ! multicast) {
+    let renewal = sae.renew(client, events, link, deadline)?
+    guard let before = link.state.installed else { fail "missing original station keys" }
+    link = renewal.session
+    guard let after = link.state.installed else { fail "missing renewed station keys" }
+    match renewal.change {
+      rsn.Pairwise => {
+        let changed = ! crypto.constant_time_equal(before.ptk.tk, after.ptk.tk)
+        guest.expect("sae-pairwise", changed and reaches_ap()?, "pairwise key renewed with unicast traffic")
+        pairwise = true
+      }
+      rsn.GroupKey => {
+        let changed = ! crypto.constant_time_equal(before.gtk, after.gtk) and ! crypto.constant_time_equal(before.igtk.key, after.igtk.key)
+        guest.expect("sae-group", changed and broadcast_reply()?, "GTK and IGTK rotated and protected broadcast arrived")
+        multicast = true
+      }
+      rsn.Idle => { break }
+    }
+  }
+  guard multicast and pairwise else { fail "incomplete SAE renewal" }
+  guest.expect("sae-renewed-pmf", protected_port(client, link.interface, link.state.ap)? and reaches_ap()?, "PMF and data survived both renewals")
+}
+
 proc exercise() [fs, process, net, time, env, error] {
   let stop = run.capture --text p"/usr/bin/xinit" "stop" "wpa_supplicant"
   guard stop.status.ok else { fail f"could not stop production supplicant: {stop.stderr}" }
   run p"/usr/bin/ip" "link" "set" "dev" "wlan0" "up"
   let air = start_air()?
   defer { air.cancel() }
-  enable()
+  on_air(true)
   let client = nl.connect()?
   defer { nl.disconnect(client) }
   let events = nl.connect()?
@@ -75,13 +120,26 @@ proc exercise() [fs, process, net, time, env, error] {
   let selected = sae.scan(client, events, interface, ssid)?
   guard selected != null else { fail "SAE AP missing" }
   guest.expect("sae-scan", true, "SAE-only with mandatory PMF and H2E")
-  let owner = sae.join(client, interface, selected, bytes.from_text(PASSWORD))?
-  defer { nl.disconnect(owner) }
+  let link = sae.join(client, interface, selected, bytes.from_text(PASSWORD))?
+  defer { nl.disconnect(link.owner) }
   guest.expect("sae-pmf", protected_port(client, interface, selected.network.bssid)?, "kernel reports authorization and management frame protection")
   run p"/usr/bin/ip" "addr" "add" "192.0.2.2/24" "dev" "wlan0"
   guest.expect("sae-authorized", station.associated(client, interface, selected.network.bssid)? and reaches_ap()?, "reached the reference AP after SAE and key installation")
-  station.leave(owner, events, interface, selected.network)
+  renew_keys(client, events, link)
+  station.leave(link.owner, events, interface, selected.network)
   guest.expect("sae-left", ! reaches_ap()?, "link closed")
+  guard let returned = sae.scan(client, events, interface, ssid)? else { fail "missing AP after disconnect" }
+  let rejoined = sae.join(client, interface, returned, bytes.from_text(PASSWORD))?
+  defer { nl.disconnect(rejoined.owner) }
+  guest.expect("sae-rejoined", reaches_ap()?, "new session reached the AP")
+  on_air(false)
+  match sae.renew(client, events, rejoined, time.monotonic()? + 15000000000) {
+    Err(rsn.RsnError.AssociationLost {..}) => {
+      guest.expect("sae-loss", ! station.associated(client, interface, returned.network.bssid)? and ! reaches_ap()?, "AP shutdown ended renewal and data access")
+    }
+    Err(problem) => { return Err(problem) }
+    Ok(_) => { fail "SAE link survived AP shutdown" }
+  }
 }
 
 guest.finish(exercise())

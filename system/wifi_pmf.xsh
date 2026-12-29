@@ -1,4 +1,4 @@
-##! Initial SAE four-way exchange with mandatory BIP-CMAC-128 management protection.
+##! SAE pairwise and group exchanges with mandatory BIP-CMAC-128 management protection.
 use lib.nl80211 as nl
 use system.wifi_rsn as rsn
 use system.wifi_wpa_keys as keys
@@ -13,8 +13,17 @@ export const SAE_WMM_RSN = b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xa
 ## Hash-to-element is the only supported password element method.
 export const H2E = b"\xf4\x01\x20"
 
-## Private pending proof, consumed once when processing message three.
-export type Proof = {ptk: keys.PairwiseKeys, anonce: Bytes, replay: Bytes, reply: Bytes}
+## Private link context. The installed keys remain active while the station proves a new pairwise key.
+export type State = {pmk: Bytes, pmkid: Bytes, ap: Bytes, local: Bytes, observed: Bytes, pending: Proof?, installed: Installed?}
+
+## Pending proof of a new pairwise key. Repeated starts share the same station nonce.
+export type Proof = {ptk: keys.PairwiseKeys, anonce: Bytes, snonce: Bytes, replay: Bytes, attempts: Int}
+
+## Last authenticated counter, traffic keys and group key slots.
+export type Installed = {ptk: keys.PairwiseKeys, anonce: Bytes, snonce: Bytes, replay: Bytes, gtk: Bytes, index: Int, igtk: frame.ManagementKey}
+
+## Commit the next state only after the kernel acknowledges every request.
+export type Step = {next: State, requests: List[rsn.DriverRequest], change: rsn.Change}
 
 ## The association request and message two must carry identical security elements.
 export pure association_elements() -> Bytes {
@@ -34,46 +43,115 @@ proc sign(key: Bytes, unsigned: Bytes) [error] -> Result[Bytes, Error] {
   bytes.concat([unsigned[..81], crypto.aes128_cmac(key, unsigned)?, unsigned[97..]])
 }
 
-## Validates the first EAPOL-Key, binding an optional PMKID to this SAE exchange.
-export proc prove(raw: Bytes, pmk: Bytes, pmkid: Bytes, ap: Bytes, local: Bytes, snonce: Bytes) [error] -> Result[Proof, Error] {
-  let start = frame.parse_key(raw)
-  guard start != null and start.info == 136 and start.key_length == 16 and start.mic == bytes.zero(16)? else { fail "invalid SAE pairwise start" }
-  guard pmkid.len() == 16 and (start.data.is_empty() or start.data == bytes.concat([b"\xdd\x14\x00\x0f\xac\x04", pmkid])) else { fail "unexpected SAE PMK identifier" }
-  let ptk = pairwise(pmk, ap, local, start.nonce, snonce)?
-  let unsigned = frame.sae_response(start, .PairwiseProof, snonce, association_elements())?
-  Proof(ptk:, anonce: start.nonce, replay: start.replay, reply: sign(ptk.kck, unsigned)?)
-}
-
-## Sends an unencrypted control-port reply before opening the data port.
-export proc transmit(index: Int, ap: Bytes, reply: Bytes) [error] -> Result[rsn.DriverRequest, Error] {
-  rsn.DriverRequest(129, [nl.attr_u32(nl.ATTRS.ifindex, index)?, nl.attr(nl.ATTRS.mac, ap)?, nl.attr_u16(102, 34958)?, nl.attr(51, reply)?, nl.attr_flag(103)?])
+proc transmit(index: Int, ap: Bytes, reply: Bytes, encrypted: Bool) [error] -> Result[rsn.DriverRequest, Error] {
+  var attrs = [nl.attr_u32(nl.ATTRS.ifindex, index)?, nl.attr(nl.ATTRS.mac, ap)?, nl.attr_u16(102, 34958)?, nl.attr(51, reply)?]
+  if ! encrypted { attrs += [nl.attr_flag(103)?] }
+  rsn.DriverRequest(129, attrs)
 }
 
 proc group_request(device: Bytes, id: Int, cipher: Int, sequence: Bytes, key: Bytes) [error] -> Result[rsn.DriverRequest, Error] {
   rsn.DriverRequest(11, [device, nl.attr_u8(8, id)?, nl.attr_u32(9, cipher)?, nl.attr(10, sequence)?, nl.attr(7, key)?])
 }
 
-## Authenticates the exact offer and installs PTK, GTK and IGTK before authorization.
-export proc complete(index: Int, ap: Bytes, observed: Bytes, proof: Proof, raw: Bytes) [error] -> Result[List[rsn.DriverRequest], Error] {
-  guard observed == SAE_RSN or observed == SAE_WMM_RSN else { fail "unsupported SAE suite" }
-  let incoming = frame.parse_key(raw)
-  guard incoming != null and incoming.info == 5064 and incoming.key_length == 16 else { fail "invalid SAE key install" }
-  guard incoming.nonce == proof.anonce and frame.replay_after(incoming.replay, proof.replay) else { fail "unexpected SAE nonce or replay counter" }
+proc prove(index: Int, state: State, start: frame.KeyFrame, fresh: Bytes) [error] -> Result[Step, Error] {
+  let installed = state.installed
+  guard start.info == 136 or (installed != null and start.info == 648) else { fail "unexpected SAE key flags" }
+  guard start.key_length == 16 and start.mic == bytes.zero(16)? else { fail "invalid SAE pairwise start" }
+  guard state.pmkid.len() == 16 and (start.data.is_empty() or start.data == bytes.concat([b"\xdd\x14\x00\x0f\xac\x04", state.pmkid])) else { fail "unexpected SAE PMK identifier" }
+  let snonce = if state.pending != null { state.pending.snonce } else { fresh }
+  let attempts = if state.pending != null { state.pending.attempts + 1 } else { 1 }
+  guard attempts <= 4 else { return Err(rsn.RsnError.HandshakeTimeout("SAE pairwise retry limit exceeded")) }
+  guard installed == null or snonce != installed.snonce else { fail "reused SAE station nonce" }
+  let ptk = pairwise(state.pmk, state.ap, state.local, start.nonce, snonce)?
+  let kind: frame.ResponseKind = if installed == null { .PairwiseProof } else { .PairwiseProofRenewal }
+  let unsigned = frame.sae_response(start, kind, snonce, association_elements())?
+  let response = transmit(index, state.ap, sign(ptk.kck, unsigned)?, installed != null)?
+  let pending = Proof(ptk:, anonce: start.nonce, snonce:, replay: start.replay, attempts:)
+  Step({...state, pending: pending}, [response], .Idle)
+}
+
+proc valid_mic(ptk: keys.PairwiseKeys, incoming: frame.KeyFrame) [error] -> Result[Bool, Error] {
   let unsigned = bytes.concat([incoming.authenticated[..81], bytes.zero(16)?, incoming.authenticated[97..]])
-  guard crypto.constant_time_equal(crypto.aes128_cmac(proof.ptk.kck, unsigned)?, incoming.mic) else { fail "invalid SAE key MIC" }
-  let data = frame.parse_protected_data(crypto.aes128_key_unwrap(proof.ptk.kek, incoming.data)?)
-  guard data != null and data.keys.rsn == observed and data.rsnxe == H2E else { fail "SAE security elements changed" }
-  let igtk = data.igtk
-  guard data.keys.gtk != null and data.keys.index != null and igtk != null else { fail "incomplete protected group keys" }
-  let last = frame.sae_response(incoming, .PairwiseComplete, bytes.zero(32)?, b"")?
+  crypto.constant_time_equal(crypto.aes128_cmac(ptk.kck, unsigned)?, incoming.mic)
+}
+
+proc authenticate(state: State, incoming: frame.KeyFrame, pair: Bool) [error] -> Result[Proof, Error] {
+  let pending = state.pending
+  if pair and pending != null {
+    # Only message three authenticates the AP nonce. An intervening start must not replace that proof.
+    let candidate = if incoming.nonce == pending.anonce { pending.ptk } else {
+      pairwise(state.pmk, state.ap, state.local, incoming.nonce, pending.snonce)?
+    }
+    if valid_mic(candidate, incoming) {
+      guard frame.replay_after(incoming.replay, pending.replay) else { fail "stale SAE pairwise install" }
+      return {...pending, ptk: candidate, anonce: incoming.nonce}
+    }
+  }
+  let active = state.installed
+  guard active != null and (! pair or incoming.nonce == active.anonce) and valid_mic(active.ptk, incoming) else { fail "invalid SAE key MIC or nonce" }
+  Proof(ptk: active.ptk, anonce: active.anonce, snonce: active.snonce, replay: active.replay, attempts: 0)
+}
+
+## Handles one AP-bound frame. A retried authenticated install advances the counter and replies without resetting installed keys.
+export proc receive(index: Int, state: State, packet: rsn.ControlFrame, fresh: Bytes) [error] -> Result[Step, Error] {
+  guard state.observed == SAE_RSN or state.observed == SAE_WMM_RSN else { fail "unsupported SAE suite" }
+  let incoming = frame.parse_key(packet.payload)
+  guard incoming != null else { fail "invalid SAE EAPOL key" }
+  let active = state.installed
+  if active != null {
+    guard frame.replay_after(incoming.replay, active.replay) else { fail "replayed SAE key message" }
+  }
+  if incoming.info == 136 or incoming.info == 648 {
+    guard packet.encrypted == (active != null) else { fail "unexpected SAE pairwise protection" }
+    return prove(index, state, incoming, fresh)
+  }
+  let pair = incoming.info == 5064
+  if pair {
+    guard incoming.key_length == 16 else { fail "invalid SAE pairwise key length" }
+  } else {
+    guard incoming.info == 4992 and active != null and packet.encrypted else { fail "unexpected SAE group message" }
+    guard incoming.key_length == 0 or incoming.key_length == 16 else { fail "invalid SAE group key length" }
+  }
+  let proof = authenticate(state, incoming, pair)?
+  guard let data = frame.parse_protected_data(crypto.aes128_key_unwrap(proof.ptk.kek, incoming.data)?) else { fail "malformed SAE key data" }
+  guard let gtk = data.keys.gtk else { fail "missing SAE group key" }
+  guard let slot = data.keys.index else { fail "missing SAE key index" }
+  if pair {
+    guard data.keys.rsn == state.observed and data.rsnxe == H2E else { fail "SAE security elements changed" }
+    guard data.igtk != null else { fail "missing management key" }
+  } else {
+    guard data.keys.rsn == null and data.rsnxe == null else { fail "unexpected group security elements" }
+  }
+  let management = if data.igtk == null and active != null { active.igtk } else { data.igtk }
+  guard management != null else { fail "missing management key" }
+  let kind: frame.ResponseKind = if pair { .PairwiseComplete } else { .GroupComplete }
+  let last = frame.sae_response(incoming, kind, bytes.zero(32)?, b"")?
   let device = nl.attr_u32(nl.ATTRS.ifindex, index)?
-  let peer = nl.attr(nl.ATTRS.mac, ap)?
-  let authorized = bytes.pack_le(2, 4)?
-  [
-    transmit(index, ap, sign(proof.ptk.kck, last)?)?,
-    rsn.DriverRequest(11, [device, peer, nl.attr_u8(8, 0)?, nl.attr_u32(9, 1027076)?, nl.attr(7, proof.ptk.tk)?]),
-    group_request(device, data.keys.index, 1027076, incoming.rsc[..6], data.keys.gtk)?,
-    group_request(device, igtk.index, 1027078, igtk.ipn, igtk.key)?,
-    rsn.DriverRequest(18, [device, peer, nl.attr(67, bytes.concat([authorized, authorized]))?]),
-  ]
+  let peer = nl.attr(nl.ATTRS.mac, state.ap)?
+  var requests = [transmit(index, state.ap, sign(proof.ptk.kck, last)?, packet.encrypted)?]
+  let new_pair = pair and (active == null or ! crypto.constant_time_equal(active.ptk.tk, proof.ptk.tk))
+  guard active == null or packet.encrypted or ! new_pair else { fail "unprotected SAE pairwise renewal" }
+  if new_pair {
+    requests += [rsn.DriverRequest(11, [device, peer, nl.attr_u8(8, 0)?, nl.attr_u32(9, 1027076)?, nl.attr(7, proof.ptk.tk)?])]
+  }
+  let new_data = active == null or ! crypto.constant_time_equal(active.gtk, gtk)
+  let new_mgmt = active == null or ! crypto.constant_time_equal(active.igtk.key, management.key)
+  if active != null {
+    guard new_data or active.index == slot else { fail "SAE data key moved slots" }
+    guard new_mgmt or active.igtk.index == management.index else { fail "SAE management key moved slots" }
+  }
+  if new_data {
+    requests += [group_request(device, slot, 1027076, incoming.rsc[..6], gtk)?]
+  }
+  if new_mgmt {
+    requests += [group_request(device, management.index, 1027078, management.ipn, management.key)?]
+  }
+  if active == null {
+    let authorized = bytes.pack_le(2, 4)?
+    requests += [rsn.DriverRequest(18, [device, peer, nl.attr(67, bytes.concat([authorized, authorized]))?])]
+  }
+  let installed = Installed(ptk: proof.ptk, anonce: proof.anonce, snonce: proof.snonce, replay: incoming.replay, gtk:, index: slot, igtk: management)
+  let pending = if new_pair { null } else { state.pending }
+  let change: rsn.Change = if new_pair { .Pairwise } else if new_data or new_mgmt { .GroupKey } else { .Idle }
+  Step({...state, installed: installed, pending: pending}, requests, change)
 }

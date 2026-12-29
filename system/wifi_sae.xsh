@@ -69,31 +69,82 @@ proc exchange(client: nl.Client, events: nl.Client, index: Int, network: station
     continue when wire.byte_at(16) != AUTHENTICATE or ! station.valid_attributes(wire[20..])
     let attrs = nl.parse_attrs(wire, 20)
     continue when nl.pick_uint(attrs, nl.ATTRS.ifindex) != index
-    fail "SAE authentication timed out" when nl.pick(attrs, 65) != null
+    return Err(rsn.RsnError.HandshakeTimeout("SAE authentication timed out")) when nl.pick(attrs, 65) != null
     let raw = nl.pick(attrs, ATTR_FRAME)
     continue when raw == null
     let response = auth_response(raw, network.bssid, local, transaction)
     return response when response != null
   }
-  fail f"no valid SAE response to transaction {transaction}"
+  Err(rsn.RsnError.HandshakeTimeout(f"no valid SAE response to transaction {transaction}"))
 }
 
-proc next_frame(client: nl.Client, owner: nl.Client, interface: nl.Interface, ap: Bytes) [process, net, time, error] -> Result[Bytes, Error] {
-  let deadline = time.monotonic()? + 5000000000
-  while time.monotonic()? < deadline {
-    let ready = unix.poll_fds([{fd: owner.fd, events: ["readable"]}], 250ms)?
-    continue when ready.is_empty()
-    let packet = linux.recvfrom(owner.fd, 65536)?
-    guard packet.address.family == "netlink" and packet.size == packet.data.len() else { fail "invalid SAE control datagram" }
-    let frame = rsn.control_frame(packet.address.port, packet.data, owner.family, interface.index, ap)
-    continue when frame == null
-    guard ! frame.encrypted and station.associated(client, interface, ap) else { fail "unexpected SAE control frame" }
-    return frame.payload
+const HANDSHAKE_NS = 15000000000
+
+## A private association. The caller closes the owner on every exit.
+export type Session = {owner: nl.Client, interface: nl.Interface, state: pmf.State}
+
+## Replace the previous session even on an idle return, which may advance replay state.
+export type Renewal = {session: Session, change: rsn.Change}
+
+proc require_association(client: nl.Client, session: Session) [process, error] {
+  guard station.associated(client, session.interface, session.state.ap) else {
+    return Err(rsn.RsnError.AssociationLost("wireless association lost"))
   }
-  fail "SAE control port timed out"
 }
 
-proc authenticate(client: nl.Client, owner: nl.Client, interface: nl.Interface, selected: rsn.ProtectedCandidate, local: Bytes, password: Bytes) [process, env, net, time, error] {
+proc control_exchange(client: nl.Client, events: nl.Client?, session: Session, idle_deadline: Int) [process, env, net, time, error] -> Result[Renewal, Error] {
+  let owner = session.owner
+  let interface = session.interface
+  var state = session.state
+  var deadline = idle_deadline
+  var waits = [{fd: owner.fd, events: ["readable"]}]
+  if events != null { waits += [{fd: events.fd, events: ["readable"]}] }
+  loop {
+    let now = time.monotonic()?
+    break when now >= deadline
+    let timeout = time.millis((deadline - now - 1) / 1000000 + 1)
+    let ready = [entry.fd for entry in unix.poll_fds(waits, timeout)?]
+    if events != null and events.fd in ready {
+      let event = nl.receive_event(events)?
+      if event != null and nl.pick_uint(event.attrs, nl.ATTRS.ifindex) == interface.index {
+        require_association(client, session)
+      }
+    }
+    continue when owner.fd not in ready
+    let received = linux.recvfrom(owner.fd, 65536)?
+    guard received.address.family == "netlink" and received.size == received.data.len() else { fail "invalid control port datagram" }
+    let packet = rsn.control_frame(received.address.port, received.data, owner.family, interface.index, state.ap)
+    continue when packet == null
+    require_association(client, session)
+    let step = pmf.receive(interface.index, state, packet, random.secure_bytes(32)?)?
+    for request in step.requests {
+      let _ = nl.request(client, request.cmd, request.attrs)?
+    }
+    if state.installed != null and state.pending == null and step.next.pending != null {
+      deadline = time.monotonic()? + HANDSHAKE_NS
+    }
+    state = step.next
+    if state.pending == null and step.change != .Idle {
+      return Renewal(session: {...session, state: state}, change: step.change)
+    }
+  }
+  if state.installed != null and state.pending == null {
+    require_association(client, session)
+    return Renewal({...session, state: state}, .Idle)
+  }
+  Err(rsn.RsnError.HandshakeTimeout("SAE handshake timed out"))
+}
+
+## Waits until a monotonic nanosecond deadline for renewal or loss. A started pairwise
+## exchange gets 15 seconds to finish. Propagate errors to the owner scope for teardown.
+export proc renew(client: nl.Client, events: nl.Client, session: Session, idle_deadline: Int) [process, env, net, time, error] -> Result[Renewal, Error] {
+  guard events.fd != client.fd and events.fd != session.owner.fd and client.fd != session.owner.fd else {
+    return Err(rsn.RsnError.SharedSocket("station control, requests and MLME need separate sockets"))
+  }
+  control_exchange(client, events, session, idle_deadline)
+}
+
+proc authenticate(client: nl.Client, owner: nl.Client, interface: nl.Interface, selected: rsn.ProtectedCandidate, local: Bytes, password: Bytes) [process, env, net, time, error] -> Result[Session, Error] {
   let network = selected.network
   let ap = network.bssid
   let events = nl.connect()?
@@ -106,18 +157,13 @@ proc authenticate(client: nl.Client, owner: nl.Client, interface: nl.Interface, 
   let answer = exchange(client, events, interface.index, network, local, 2, bytes.concat([b"\x02\x00\x00\x00\x01\x00", confirm]))?
   let session = crypto.sae_p256_finish(start.state, peer, nl.uint(answer[..2]), answer[2..])?
   let _ = nl.request(owner, ASSOCIATE, association_attrs(interface.index, network)?)?
-  let first = next_frame(client, owner, interface, ap)?
-  let proof = pmf.prove(first, session.pmk, session.pmkid, ap, local, random.secure_bytes(32)?)?
-  let reply = pmf.transmit(interface.index, ap, proof.reply)?
-  let _ = nl.request(client, reply.cmd, reply.attrs)?
-  let third = next_frame(client, owner, interface, ap)?
-  for request in pmf.complete(interface.index, ap, selected.rsn, proof, third)? {
-    let _ = nl.request(client, request.cmd, request.attrs)?
-  }
+  let state = pmf.State(pmk: session.pmk, pmkid: session.pmkid, ap:, local:, observed: selected.rsn, pending: null, installed: null)
+  let joined = control_exchange(client, null, Session(owner:, interface:, state:), time.monotonic()? + HANDSHAKE_NS)?
+  joined.session
 }
 
-## Returns a dedicated association owner. Close it to disconnect after the initial exchange.
-export proc join(client: nl.Client, interface: nl.Interface, selected: rsn.ProtectedCandidate, password: Bytes) [process, env, net, time, error] -> Result[nl.Client, Error] {
+## Returns a dedicated association owner. Defer nl.disconnect(session.owner) immediately.
+export proc join(client: nl.Client, interface: nl.Interface, selected: rsn.ProtectedCandidate, password: Bytes) [process, env, net, time, error] -> Result[Session, Error] {
   let device = nl.attr_u32(nl.ATTRS.ifindex, interface.index)?
   let info = nl.request(client, nl.CMD.get_interface, [device])?
   guard info.len() == 1 else { fail "missing SAE station interface" }
@@ -129,7 +175,10 @@ export proc join(client: nl.Client, interface: nl.Interface, selected: rsn.Prote
   var committed = false
   defer { if ! committed { nl.disconnect(owner) } }
   match authenticate(client, owner, interface, selected, local, password) {
-    Ok(_) => { committed = true }
+    Ok(link) => {
+      committed = true
+      return link
+    }
     Err(problem) => {
       # Closing the owner alone cannot end a pending mac80211 authentication.
       if nl.request(owner, DEAUTHENTICATE, [device, nl.attr(nl.ATTRS.mac, selected.network.bssid)?, nl.attr_u16(54, 3)?]) is Err(_) {
@@ -138,5 +187,4 @@ export proc join(client: nl.Client, interface: nl.Interface, selected: rsn.Prote
       return Err(problem)
     }
   }
-  owner
 }
