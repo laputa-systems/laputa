@@ -9,7 +9,7 @@ export const package_kind = "payload"
 export const ver = "1"
 
 ## Exported declaration `rel`.
-export const rel = "25"
+export const rel = "26"
 
 ## Exported declaration `deps`.
 export let deps = []
@@ -59,6 +59,10 @@ export const filetree = [
   },
   {
     path: p"etc/rc.d",
+    kind: "tree",
+  },
+  {
+    path: p"home",
     kind: "tree",
   },
   {
@@ -254,6 +258,9 @@ export const filetree = [
 ## Exported declaration `build`.
 export proc build(dest: Path) [fs, error] {
   let _ = fs.copy_tree(p".", dest, parents: true, overwrite: true)?
+  fp"{dest}/home/laputa/.profile".remove(missing_ok: false)
+  fp"{dest}/home/laputa".remove_dir()
+  fp"{dest}/home".remove_dir()
 
   for tree in [
     "boot",
@@ -261,6 +268,7 @@ export proc build(dest: Path) [fs, error] {
     "dev/pts",
     "dev/shm",
     "etc/rc.d",
+    "home",
     "mnt",
     "opt",
     "proc",
