@@ -89,7 +89,13 @@ test test_qemu_tinyland_terminal_is_independent_of_media_and_virgl [fs, error] {
   assert terminal.proof.success_marker != kiosk.proof.success_marker
 }
 
-test test_qemu_tinyland_manganese_adds_one_browser_to_the_software_desktop [fs, error] {
+test test_qemu_tinyland_manganese_adds_one_browser_to_the_software_desktop [fs, env, error] { |ctx|
+  let overlay = fp"{test.temp_dir(ctx, name: "browser-desktop")?}/overlay"
+  profile.copy_overlay(p"profiles/qemu-tinyland-manganese", overlay)
+  assert !fp"{overlay}/usr/share/tinyland/desktop.conf".exists()?
+  let bindings = fp"{overlay}/usr/share/laputa/tinyland/desktop.conf".read_lines()?
+  assert "bind super+b spawn /usr/lib/laputa/browser.xsh" in bindings
+  assert "bind super+enter spawn /usr/lib/laputa/terminal.xsh" in bindings
   let desktop = profile.load_system_profile("qemu-tinyland-terminal", profiles_root())?
   let value = profile.load_system_profile("qemu-tinyland-manganese", profiles_root())?
   assert value.package_roots == desktop.package_roots.push("manganese")

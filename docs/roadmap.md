@@ -87,9 +87,10 @@ the handoff. Keep each test independent of the production image.
 ### Manganese desktop proof, 2026-12-29
 
 The [opt-in x86-64 profile](TINYLAND.md#opt-in-crabc-browser) runs one
-Crabc-linked Manganese executable alongside Ghostty on Tinyland. Keep the
-local recipe out of ordinary builds until there is a reproducible artifact
-source. For each browser update, repeat the paired headed and headless
+Crabc-linked Manganese executable alongside Ghostty on Tinyland. The
+portable build passed the two-launch proof with Tinyland `dfe7d72e`.
+Keep the local recipe out of ordinary builds until the pinned browser
+is available from a durable artifact source. For each browser update, repeat the paired headed and headless
 consumer checks in Manganese, then the package and two-launch QEMU proof
 here. Retain the installed Workstation gate, its existing browser choice
 and the separate aarch64 qualification.

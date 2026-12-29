@@ -10,6 +10,6 @@ proc main(root = p"/rootfs") [fs, process, error] {
   let info = elf.inspect(browser)?
   proof.ensure(info.type == "shared" and info.interpreter == "" and info.needed.is_empty(), "manganese-link", "expected a static position-independent executable")
   let version = run.text $browser "--version"
-  proof.ensure(version.trim() == "Manganese 0.1.0 (git 993994986c06)", "manganese-version", f"unexpected browser {version.trim()}")
+  proof.ensure(version.trim() == "Manganese 0.1.0 (git ef23726eae07)", "manganese-version", f"unexpected browser {version.trim()}")
   print version.trim()
 }

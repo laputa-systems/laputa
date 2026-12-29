@@ -7,7 +7,7 @@ export const package_kind = "payload"
 ## Candidate version.
 export const ver = "0.1.0"
 ## Package revision.
-export const rel = "1"
+export const rel = "2"
 ## Architectures with a qualified static link.
 export const architectures = ["x86_64"]
 ## Preserve the exact verified browser through packaging.
@@ -22,7 +22,7 @@ export const upstream_sources = [
     source: p"repository/.out/manganese/manganese",
     kind: "auto",
     architectures: ["x86_64"],
-    checksums: [{arch: "x86_64", sha256: "8f7efa5bad4a171674c7049a573e71262ffb6cca2e117eb5945480ddeeafec9b"}],
+    checksums: [{arch: "x86_64", sha256: "2dd7bdb96909a46d90fa3caabbae6f3c297056008c1b1e997052a1e847cc5101"}],
   },
 ]
 ## The browser, renderer and network service share one executable.

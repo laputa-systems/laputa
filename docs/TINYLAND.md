@@ -84,15 +84,19 @@ Linux aarch64 and unsupported VT infrastructure require separate evidence.
 The x86-64 `qemu-tinyland-manganese` profile adds one unstripped package
 to the software terminal desktop. Super+B launches the browser as the
 desktop user with a private profile and no CDP listener. Super+Enter
-starts Ghostty. The browser session and renderer subtree have separate
+starts Ghostty. The profile keeps these shortcuts in a dedicated
+`/usr/share/laputa/tinyland/desktop.conf` because the compositor package
+owns the shared desktop defaults. The browser session and renderer subtree have separate
 384 MiB and 256 MiB memory limits, both with swap disabled. The terminal
 and compositor stay outside the browser limit. Each page has its own
 64 MiB limit within the renderer budget.
 
 Use a disposable Laputa worktree on Threadripper after
 [host and seed setup](DEVELOPMENT.md). Obtain the exact x86-64
-`manganese-crabc` from the [combined browser replay](https://github.com/laputa-systems/manganese/tree/993994986c0646b46dcecd73ee449390d5b03f18/oracle/harness/engine-page)
-at `993994986c06` and set `BROWSER` to its absolute path. Stage the
+`manganese-crabc` from the [portable browser replay](https://github.com/laputa-systems/manganese/blob/812b131a4f697f28d9855b6f3e04427d74f14e08/oracle/harness/engine-page/README.md#static-results).
+Use the documented host revision `ef23726eae07` with the four build
+files from `812b131a` to reproduce the pinned label and bytes. Set
+`BROWSER` to the executable's absolute path. Stage the
 [local recipe](../qualification/manganese/PKGBUILD.xsh) only in this
 worktree so ordinary package plans remain independent of a local binary.
 PM checks the input digest. The package proof checks the installed bytes,

@@ -865,9 +865,8 @@ export proc run_test(
   let proving = ProofRun(guest:, profile:, outputs:, started:, deadline:)
   var captured = serve_captures_until(proving, profile.proof.ready_marker, [])?
   qemu_qmp_retry(QmpRetryReady, outputs.qmp_socket, deadline)
-  let required = match profile.name {
+  let samples = match profile.name {
     "qemu-tinyland-terminal" => ["ghostty-text"]
-    "qemu-tinyland-manganese" => ["browser-page"]
     "qemu-tinyland-ghostty" => {
       # The centered cursor can form a sixth row in Play before it hides.
       # Park it at (7/8, 1/4) outside both text samples using the virtio tablet.
@@ -906,6 +905,7 @@ export proc run_test(
   qemu_qmp(input_operation, outputs.qmp_socket, deadline)
 
   let verified = serve_captures_until(proving, profile.proof.success_marker, captured)?
+  let required = if profile.proof.input_mode == .ProofAddress { samples.push("browser-page") } else { samples }
   for name in required {
     guard name in verified else {
       return Err(types.LaputaError.Profile(f"{profile.name} missing verified screenshot {name}; inspect {qemu_output_locations(outputs)}"))
