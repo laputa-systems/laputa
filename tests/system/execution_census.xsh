@@ -1,5 +1,27 @@
 ##! Behavior coverage for what the execution census concludes from a guest's record.
+use pm.fingerprint
+use pm.recipe
+use pm.types as pm_types
 use system.execution_census as census
+
+test census_only_reports_matching_target_inputs [fs, env, error] {
+  let root = fs.cwd()?
+  let target = pm_types.X86_64LinuxMusl
+  let pkg = recipe.load_package_for_target(root / "packages/xtty", target)?
+  let digest = fingerprint.package_build_input(root, pkg, target)?
+  let receipt = pm_types.GenerationReceipt(
+    format: "test", generation_sha256: "test", build_plan_sha256: "test", root_sha256: "test",
+    profile: {name: "test", overlay_sha256: "test", replacements: [], state_format: null},
+    target:, runtime_roots: ["xtty"], artifacts: [{package_name: "xtty", package_id: "xtty", artifact_key: "terminal"}],
+  )
+  let pins = census.source_pins(root, receipt, {terminal: digest})?.get("terminal")?
+  assert pins.len() == 1 and pins[0].repository == "laputa-systems/xtty"
+  let source = pkg.upstream_sources[0]
+  assert pins[0].revision.byte_len() == 40 and pins[0].revision in source.source.display()
+  assert pins[0].sha256 == fingerprint.applicable_checksum(source, target)?
+  assert pins[0].sha256 != fingerprint.applicable_checksum(source, pm_types.Aarch64LinuxMusl)?
+  assert census.source_pins(root, receipt, {terminal: "different"})?.is_empty()
+}
 
 # A boot in which PID 1 is first the census agent and then the system's init, a script starts a program that ends within a millisecond, and the agent starts something itself.
 const TRACE = """# tracer: nop

@@ -1,5 +1,7 @@
 ##! What the execution census makes of a guest's record: which programs ran in each scenario and what started them, what stayed resident, and what the list of known programs does not explain.
 
+use pm.catalog as pm_catalog
+use pm.fingerprint as pm_fingerprint
 use pm.types as pm_types
 
 const TRACE_LINE = rx"^ *(.+)-([0-9]+) +\[[0-9]+\] +[^ ]+ +([0-9]+)\.([0-9]+): ([a-z_]+|0x[0-9a-f]+): (.*)$"
@@ -427,6 +429,37 @@ export pure summary_of(report: Report, known: List[Known]) -> Str {
 
 ## Package implementations from the native census and Workstation-specific migration targets.
 export type Provider = {package: Str, language: Str}
+
+## A pinned upstream input can be one of several in the same package.
+export type SourcePin = {repository: Str, revision: Str, sha256: Str}
+
+## Only attribute sources from the same recipe and target as the installed artifact.
+export proc source_pins(
+  root: Path, receipt: pm_types.GenerationReceipt, recipes: Map[Str],
+) [fs, env, error] -> Result[Map[Str, List[SourcePin]], Error] {
+  let catalog = pm_catalog.load_for_target(root, receipt.target)?
+  let packages = {[one.name]: one for one in catalog.packages}
+  let arch = pm_types.pm_target_arch(receipt.target)
+  var result: Map[Str, List[SourcePin]] = {}
+  for artifact in receipt.artifacts {
+    guard let pkg = packages.get(artifact.package_name) else { continue }
+    let pins: List[SourcePin] = collect {
+      for source in pkg.upstream_sources {
+        continue unless arch in source.architectures or "all" in source.architectures
+        if let [_, repository, revision] = rx"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:releases/download/release-|archive/)([0-9a-f]{40})(?:/|\.tar\.gz(?: |$))".captures(source.source.display()) {
+          yield {repository, revision, sha256: pm_fingerprint.applicable_checksum(source, receipt.target)?}
+        }
+      }
+    }
+    continue when pins.is_empty()
+    let input = {...pkg, dir: catalog.root / pkg.dir}
+    let digest = pm_fingerprint.package_build_input(catalog.root, input, receipt.target)?
+    if digest == recipes.get(artifact.artifact_key)? {
+      result = result.set(artifact.artifact_key, pins)
+    }
+  }
+  result
+}
 
 ## Workstation provider and intended successor, where known.
 export type Migration = {package: Str, language: Str?, repository: Str?, replacement: Str?}

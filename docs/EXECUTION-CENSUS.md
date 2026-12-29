@@ -23,7 +23,11 @@ The run writes three files to `target/laputa/qemu-workstation/census/`:
   leased build plan and recomputes its runtime generation before writing
   `build_plan_sha256` and `recipe_sha256_by_artifact`. Look up a file's
   artifact key in that map for its exact PM recipe input digest. Build-only
-  packages are excluded. The artifact key names the
+  packages are excluded. `github_inputs_by_artifact` records GitHub release
+  and source archive pins with full commit IDs and target checksums only
+  when the local recipe reproduces that input digest. One package may use
+  multiple repositories. A missing entry gives no revision evidence.
+  The artifact key names the
   package build, not a source commit. The native census supplies package-level
   languages, repositories and intended replacements. A null value means
   unassigned or unknown. A traced exec with the same path and owner is
