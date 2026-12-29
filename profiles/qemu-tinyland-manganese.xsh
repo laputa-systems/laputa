@@ -8,6 +8,7 @@ export let profile: types.SystemProfile = {
   name: "qemu-tinyland-manganese",
   package_roots: [@desktop.profile.package_roots, "manganese"],
   qemu_memory: "2048M",
+  qemu_audio: .VirtioSnd,
   proof: {
     cmdline_flag: "LAPUTA_QEMU_TINYLAND_MANGANESE_PROOF",
     ready_marker: "LAPUTA_TINYLAND_MANGANESE_PROOF_READY",

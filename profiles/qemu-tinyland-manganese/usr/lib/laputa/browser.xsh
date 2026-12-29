@@ -11,9 +11,12 @@ proc main() [fs, process, env, error] {
   config.close()
   home.close()
   let directory = fp"{account.home}/.config/manganese"
+  let cards = [line for line in p"/proc/asound/cards".read_lines()? if "VirtIO SoundCard" in line and "[" in line]
+  guard cards.len() == 1 else { fail "expected one VirtIO playback card" }
+  let card = cards[0].split("[")[0].trim().parse_int_decimal()?
   unix.exec(process.command_argv(
     p"/usr/bin/manganese",
-    ["manganese", "--wayland", f"--user-data-dir={directory}"],
+    ["manganese", "--wayland", f"--alsa-device=hw:{card},0", f"--user-data-dir={directory}"],
     cwd: account.home,
     env: {HOME: account.home, USER: account.name, LOGNAME: account.name, LANG: "C.UTF-8"},
   ))

@@ -103,6 +103,7 @@ test test_qemu_tinyland_manganese_adds_one_browser_to_the_software_desktop [fs, 
   assert "chromium" in value.forbidden_packages
   assert value.forbidden_sonames == desktop.forbidden_sonames
   assert value.qemu_gpu == .Virtio2d
+  assert value.qemu_audio == .VirtioSnd
   assert value.proof.input_mode == .ProofAddress
   assert profile.digest(value)? != profile.digest({...value, proof.input_mode: .ProofBrowser})?
 }

@@ -722,8 +722,7 @@ export proc verify_audio_wav(outputs: build.ProfileOutputs) [fs, error] -> Resul
   var peak = 0
   var index = offset
   while index + 1 < data.len() {
-    let raw = (data.byte_at(index) ?? 0) + (data.byte_at(index + 1) ?? 0) * 256
-    let sample = if raw >= 32768 { raw - 65536 } else { raw }
+    let sample = sample_i16(data, index)
     let magnitude = if sample < 0 { -sample } else { sample }
     if magnitude > 0 {
       nonzero += 1
@@ -735,6 +734,43 @@ export proc verify_audio_wav(outputs: build.ProfileOutputs) [fs, error] -> Resul
     return Err(types.LaputaError.Profile(f"QEMU WAV recording at {path_value} has only {nonzero} nonzero samples (peak {peak})"))
   }
   Ok({bytes: data.len(), nonzero: nonzero, peak: peak})
+}
+
+pure sample_i16(data: Bytes, index: Int) -> Int {
+  let raw = (data.byte_at(index) ?? 0) + (data.byte_at(index + 1) ?? 0) * 256
+  if raw >= 32768 { raw - 65536 } else { raw }
+}
+
+## Check the order page's half second of stereo PCM in the QEMU 44.1 kHz WAV recording.
+export proc verify_order_sound(data: Bytes) [error] -> Result[Unit, Error] {
+  let offset = wav_data_offset(data)
+  guard data.len() >= 44 and data[..4] == b"RIFF" and data[8..12] == b"WAVE" and offset >= 44 and offset < data.len() and (data.len() - offset) % 4 == 0 and
+      data[20..28] == b"\x01\x00\x02\x00\x44\xac\x00\x00" and data[32..36] == b"\x04\x00\x10\x00" else {
+    fail "expected 16-bit stereo PCM at 44.1 kHz"
+  }
+  var positive = 0
+  var negative = 0
+  var edges = 0
+  var sign = 0
+  var index = offset
+  while index < data.len() {
+    let left = sample_i16(data, index)
+    let right = sample_i16(data, index + 2)
+    # Resampling changes the samples around each transition. Count the two steady levels.
+    if left >= 4094 and left <= 4098 and right >= -2050 and right <= -2046 {
+      positive += 1
+      edges += 1 when sign == -1
+      sign = 1
+    } else if left >= -4098 and left <= -4094 and right >= 2046 and right <= 2050 {
+      negative += 1
+      edges += 1 when sign == 1
+      sign = -1
+    }
+    index += 4
+  }
+  guard positive >= 10000 and negative >= 10000 and edges >= 95 and edges <= 103 else {
+    fail f"unexpected browser audio with {positive} positive frames, {negative} negative frames and {edges} transitions"
+  }
 }
 
 pure requested_captures(console: Str) -> List[Str] {
@@ -966,6 +1002,9 @@ export proc run_test(
   vm.stop(guest)
   if profile.qemu_audio != types.NoAudio {
     let wav = verify_audio_wav(outputs)?
+    if profile.proof.input_mode == .ProofAddress {
+      verify_order_sound(audio_wav_path(outputs).read_bytes()?)
+    }
     eprint f"laputa test {profile.name}: audio wav bytes={wav.bytes} nonzero_samples={wav.nonzero} peak={wav.peak}"
   }
   proof.verify_console(profile.proof, vm.qemu_log_text(outputs.console_log, outputs.qemu_log)?)

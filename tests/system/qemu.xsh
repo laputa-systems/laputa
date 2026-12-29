@@ -356,6 +356,20 @@ test test_browser_profile_attaches_virtio_sound_and_its_wav_output [error] {
   assert ! ("virtio-sound-pci,streams=1,audiodev=snd0" in qemu.qemu_command_argv(config, fixture_profile(), outputs, types.Test)), "no audio for a silent profile"
 }
 
+test test_browser_order_sound_requires_the_channel_levels_and_pulse_rate [error] {
+  let header = b"RIFF\xac\x58\x01\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x02\x00\x44\xac\x00\x00\x10\xb1\x02\x00\x04\x00\x10\x00data\x88\x58\x01\x00"
+  let positive = b"\x00\x10\x00\xf8"
+  let negative = b"\x00\xf0\x00\x08"
+  let samples = [if frame % 441 < 220 { positive } else { negative } for frame in range(22050)]
+  let wave = bytes.concat([header, @samples])
+  qemu.verify_order_sound(wave)
+  assert qemu.verify_order_sound(wave[..40000]) is Err(_)
+  let slow = [if frame % 882 < 441 { positive } else { negative } for frame in range(22050)]
+  assert qemu.verify_order_sound(bytes.concat([header, @slow])) is Err(_)
+  let mono = [if frame % 441 < 220 { b"\x00\x10\x00\x10" } else { b"\x00\xf0\x00\xf0" } for frame in range(22050)]
+  assert qemu.verify_order_sound(bytes.concat([header, @mono])) is Err(_)
+}
+
 test test_audio_wav_check_requires_nonzero_samples [fs, error] { |ctx|
   let root = test.temp_dir(ctx, name: "qemu-audio-wav")?
   let outputs = build.outputs(root)

@@ -23,7 +23,25 @@ if (receipt) {
 }
 if (saved !== null) field.value = saved;
 field.focus();
-document.querySelector('form').onsubmit = event => {
+async function sound() {
+  const context = new AudioContext({sampleRate: 48000});
+  await context.resume();
+  const buffer = context.createBuffer(2, 28800, 48000);
+  const left = buffer.getChannelData(0);
+  const right = buffer.getChannelData(1);
+  for (let i = 0; i < 24000; ++i) {
+    left[i] = i % 480 < 240 ? 0.125 : -0.125;
+    right[i] = -left[i] / 2;
+  }
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.connect(context.destination);
+  const ended = new Promise(resolve => source.onended = resolve);
+  source.start();
+  await ended;
+  await context.close();
+}
+document.querySelector('form').onsubmit = async event => {
   event.preventDefault();
   if (!event.isTrusted || field.value !== 'LAPUTA!') return;
   if (receipt) {
@@ -34,6 +52,7 @@ document.querySelector('form').onsubmit = event => {
     fetch('/offer/' + ++offers);
     return;
   }
+  await sound();
   localStorage.setItem('order', field.value);
   fetch('/order/' + encodeURIComponent(localStorage.getItem('order'))).then(async response => {
     if (response.ok && await response.text() === 'ok') location.assign('/receipt');
@@ -109,6 +128,7 @@ proc browser_proof() [fs, net, process, time, error] {
     if attempt == 1 {
       wait until download.exists() within 10s every 100ms
       guard download.read_text()? == "Order LAPUTA!" else { fail "wrong order receipt" }
+      guard !("ALSA playback disabled" in log.read_text()?) else { fail "browser could not play through ALSA" }
       p"/dev/console".write("LAPUTA_BROWSER_ORDERED\n")
       wait until "populated 0" in fp"{browser}/cgroup.events".read_lines()? within 20s every 100ms
       guard "oom_kill 0" in fp"{browser}/memory.events".read_lines()? else { fail "browser died under memory pressure" }
@@ -123,7 +143,7 @@ proc browser_proof() [fs, net, process, time, error] {
 match browser_proof() {
   Ok(_) => { p"/dev/console".write("LAPUTA_TINYLAND_MANGANESE_PROOF_OK\n") }
   Err(problem) => {
-    for path in [p"/run/xinit/tinyland.json", p"/var/log/tinyland/current", p"/var/log/seatd/current"] {
+    for path in [p"/proc/asound/cards", p"/proc/asound/pcm", p"/run/xinit/tinyland.json", p"/var/log/tinyland/current", p"/var/log/seatd/current"] {
       if let Ok(text) = path.read_text() {
         p"/dev/console".write(f"{path} {text}\n")
       }
