@@ -86,9 +86,14 @@ proc main() [fs, process, env, error] {
     LIBSEAT_BACKEND: "seatd",
     SEATD_SOCK: "/run/seatd.sock",
   }) {
+    let terminal = if "LAPUTA_QEMU_XTTY_PROOF=1" in p"/proc/cmdline".read_text()? {
+      ["/usr/bin/xtty", "--still", "--"]
+    } else {
+      ["/usr/bin/ghostty-custom", "-e"]
+    }
     let session = spawn process.command_argv(
       p"/usr/bin/tinyland",
-      ["tinyland", "--seat", "--", "/usr/bin/ghostty-custom", "-e", "/bin/xsh", "/usr/lib/laputa/tinyland-ghostty-read.xsh"],
+      ["tinyland", "--seat", "--", @terminal, "/bin/xsh", "/usr/lib/laputa/tinyland-ghostty-read.xsh"],
     )?
     let leader = session.pid
     fp"{runtime}/laputa-tinyland.pid".write(f"{leader}")

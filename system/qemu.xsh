@@ -874,7 +874,7 @@ export proc run_test(
   let captured = serve_captures_until(proving, profile.proof.ready_marker, [])?
   qemu_qmp_retry(QmpRetryReady, outputs.qmp_socket, deadline)
   let required = match profile.name {
-    "qemu-tinyland-terminal" => ["ghostty-text"]
+    "qemu-tinyland-terminal" | "qemu-xtty" => ["ghostty-text"]
     "qemu-tinyland-ghostty" => {
       # The centered cursor can form a sixth row in Play before it hides.
       # Park it at (7/8, 1/4) outside both text samples using the virtio tablet.
@@ -883,12 +883,13 @@ export proc run_test(
     }
     else => []
   }
-  if profile.name == "qemu-tinyland-terminal" {
+  let terminal = profile.name in ["qemu-tinyland-terminal", "qemu-xtty"]
+  if terminal {
     let first_frame = capture_path(outputs, "terminal-ready")
     loop {
       qemu_qmp_retry(QmpRetryScreenshot(first_frame), outputs.qmp_socket, deadline)
       break when screenshot_has_visual_marker(first_frame)
-      guard time.monotonic()? < deadline else { fail "Ghostty never presented its first frame" }
+      guard time.monotonic()? < deadline else { fail f"{profile.name} never presented its first frame" }
       time.sleep(100ms)
     }
   }
@@ -907,9 +908,9 @@ export proc run_test(
   }
 
   qemu_qmp_retry(QmpRetryScreenshot(outputs.screenshot), outputs.qmp_socket, deadline)
-  if profile.name == "qemu-tinyland-terminal" {
+  if terminal {
     while ! text_pixels.terminal_input_visible(outputs.screenshot.read_bytes()?) {
-      guard time.monotonic()? < deadline else { fail "Ghostty never presented the echoed input" }
+      guard time.monotonic()? < deadline else { fail f"{profile.name} never presented the echoed input" }
       time.sleep(100ms)
       qemu_qmp_retry(QmpRetryScreenshot(outputs.screenshot), outputs.qmp_socket, deadline)
     }

@@ -36,6 +36,31 @@ cells below the five text rows within that same deadline. The image excludes
 Play and Chromium. Virgl, media playback and lifecycle recovery remain
 separate requirements of `qemu-tinyland-ghostty`.
 
+### Experimental XTTY session
+
+`qemu-xtty` exercises one candidate terminal in the same Tinyland session.
+It forbids Ghostty Custom, Play and Chromium. Use a disposable checkout
+and a trusted native build of [XTTY](https://github.com/laputa-systems/xtty/tree/00aa7ef92b1e5baa5a55d01c8c6353291fea9c67)
+from `make build-linux` with its pinned toolchain on matching Alpine.
+After the normal Laputa bootstrap, run the following from Laputa.
+
+```sh
+cp ../xtty/target/release/xtty "packages/xtty/xtty-$(uname -m)"
+xsh laputa.xsh -- build qemu-xtty --jobs 4
+xsh laputa.xsh -- test qemu-xtty --jobs 4
+```
+
+PM includes the selected local executable in its input digest. This is
+an experimental build that executes the supplied binary for its terminfo.
+It does not authenticate it. Replace that input with checksum-pinned
+Linux releases before adoption. Interactive sessions start XTTY normally.
+The proof uses `--still` to disable CRT effects and sound for the pixel
+checks. It retains the exact marker, multilingual rows, seven echoed
+cells, device denials and deadline. The historical capture name remains
+`ghostty-text`. Identical missing glyphs fail even when input succeeds.
+
+### Other ARM64 profiles
+
 For aarch64, `qemu-maintained` provides the services proof. The
 `qemu-tinyland-ghostty` graph includes x86_64-only Play. On 2026-11-20 on an
 M1 Max under HVF (QEMU 11.1), `maintained_guest.xsh --proof`,

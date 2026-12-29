@@ -4,6 +4,22 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+### Desktop candidates, 2026-12-29
+
+Use [qemu-xtty](QEMU.md#experimental-xtty-session) to test the terminal
+in isolation on x86-64 and ARM64. The personal font policy conflicts
+with multilingual acceptance (LAP-230). Keep both terminal candidates
+under evaluation. Keep the Chromium Workstation and standalone browser
+proofs as reference coverage, including PDF, DevTools and lifecycle checks.
+
+Compose the same desktop for both architectures in Laputa. Integrate
+native Manganese with Vanadium, Play, View and img as their contracts
+qualify. Retain Tinyland, the shared Wayland client, XSH, xinit, seatd-rs,
+mdevd-rs and ALSA. Verify Forge and Crabc provenance with each producer.
+Before promotion require clean immutable release inputs, the full session
+corpus, and independent ARM64 runs at 4 KiB and 16 KiB. Apple BSP testing
+provides the two Aurora kernels and owns the hardware-specific gates.
+
 ### Linux displacement, 2026-12-28
 
 The owner restarted [Asterinas development](https://github.com/laputa-systems/asterinas/blob/main/docs/roadmap.md#linux-displacement-for-laputa-2026-12-28).
