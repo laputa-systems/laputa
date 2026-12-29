@@ -42,5 +42,7 @@ proc main(root = p"/rootfs") [fs, process, env, error] {
   check_segments(binary)
   let version = run.text $binary "--version"
   guard version.trim() == f"xtty {proof.package_version(root, "xtty")?}" else { fail "wrong XTTY version" }
-  guard (root / "usr/share/terminfo/x/xterm-ghostty").is_file() else { fail "missing terminal description" }
+  let database = root / "usr/share/terminfo"
+  guard (database / "x/xterm-ghostty").is_file() else { fail "missing terminal description" }
+  guard (database / "g/ghostty").readlink()? == p"../x/xterm-ghostty" else { fail "wrong Ghostty terminfo alias" }
 }

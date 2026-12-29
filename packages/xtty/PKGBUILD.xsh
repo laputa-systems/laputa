@@ -8,7 +8,7 @@ export const package_kind = "payload"
 ## XTTY workspace version.
 export const ver = "0.1.0"
 ## Workstation package revision.
-export const rel = "2"
+export const rel = "3"
 ## The executable has no shared library dependencies.
 export const deps: List[Str] = []
 ## Unpacking uses the package manager alone.
@@ -32,7 +32,8 @@ export const upstream_sources = [
 ## The terminal owns the entry compiled from its embedded source.
 export const filetree = [
   {path: p"usr/bin/xtty", kind: "binary"},
-  {path: p"usr/share/terminfo", kind: "tree"},
+  {path: p"usr/share/terminfo/x/xterm-ghostty", kind: "file"},
+  {path: p"usr/share/terminfo/g/ghostty", kind: "symlink"},
   {path: p"usr/share/licenses/xtty", kind: "tree"},
 ]
 
