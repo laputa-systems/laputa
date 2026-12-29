@@ -269,7 +269,10 @@ with `--config`, alongside the crates.io directory-source configuration.
 The original Git identity remains in Cargo.lock; builds stay offline and
 locked. Undeclared revisions, archives without sha256, and sources selected
 only for another architecture remain rejected. This path supports a root crate
-or workspace archives whose packages live in child directories.
+or workspace archives whose packages live in child directories. For a root
+crate, PM exposes direct path dependencies from `[dependencies]` as siblings
+through relative symlinks. Their sources stay in the original tree so build
+scripts can still reach vendored files relative to the crate.
 
 ## Catalog and graph
 
