@@ -11,6 +11,9 @@ const marker_rgb = 16711935
 const browser_green = 3394662
 const browser_yellow = 16763904
 const browser_button = 13382502
+const prompt_rule = 1792664
+const prompt_title = 14216183
+const prompt_action = 16316664
 const document_blue = 3368652
 
 ## A decoded screenshot: the PPM bytes, where its pixels start, and its size.
@@ -251,6 +254,35 @@ pure close_to(value: Int, expected: Int, tolerance: Int) -> Bool {
   let green_gap = if green > want_green { green - want_green } else { want_green - green }
   let blue_gap = if blue > want_blue { blue - want_blue } else { want_blue - blue }
   red_gap <= tolerance and green_gap <= tolerance and blue_gap <= tolerance
+}
+
+## Wait for the browser's two-line download banner before sending a shortcut.
+## Sample the blue rule and both backgrounds away from the lines of text.
+export pure browser_download_visible(image: Bytes) -> Result[Bool, Error] {
+  let frame = raster(image)?
+  var y = frame.height - 84
+  while y >= 0 {
+    var matched = 0
+    var x = 0
+    while x < frame.width {
+      if close_to(pixel(frame, x, y), prompt_rule, 8) and
+         close_to(pixel(frame, x, y + 6), prompt_title, 8) and
+         close_to(pixel(frame, x, y + 46), prompt_action, 8) {
+        matched += 8
+        if matched >= 560 {
+          let left = x + 8 - matched
+          let title = runs(frame, left, x, y + 10, y + 34, [prompt_title])
+          let action = runs(frame, left, x, y + 52, y + 76, [prompt_action])
+          return Ok(title.len() >= 2 and action.len() >= 2)
+        }
+      } else {
+        matched = 0
+      }
+      x += 8
+    }
+    y -= 4
+  }
+  false
 }
 
 ## The browser fixture fills the page with known green, a yellow input and a

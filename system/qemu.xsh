@@ -73,7 +73,7 @@ export pure qemu_asterinas_reference_argv(value: vm.QemuConfig, input: QemuAster
   ].extend(data_disk).extend(network).extend(control)
 }
 
-enum QmpOperation { QmpReady, QmpParkPointer, QmpInput, QmpInputModified, QmpInputBrowser, QmpOpenBrowser, QmpCloseBrowser, QmpAddress, QmpScreenshot(Path) }
+enum QmpOperation { QmpReady, QmpParkPointer, QmpInput, QmpInputModified, QmpInputBrowser, QmpOpenBrowser, QmpCloseBrowser, QmpRequestDownload, QmpCancelDownload, QmpSaveDownload, QmpAddress, QmpScreenshot(Path) }
 enum QmpRetryOperation { QmpRetryReady, QmpRetryScreenshot(Path) }
 error QmpFailure = OutcomeIndeterminate(operation: QmpOperation)
 
@@ -429,6 +429,9 @@ pure qmp_mode(operation: QmpOperation) -> Str {
     QmpInputBrowser => "input"
     QmpOpenBrowser => "input"
     QmpCloseBrowser => "input"
+    QmpRequestDownload => "input"
+    QmpCancelDownload => "input"
+    QmpSaveDownload => "input"
     QmpAddress => "input"
     QmpScreenshot(_) => "screenshot"
   }
@@ -508,6 +511,9 @@ proc qmp_steps(operation: QmpOperation) -> Result[List[vm.QmpStep], Error] {
     },
     QmpOpenBrowser => Ok([vm.key_step(["meta_l", "b"], true)?, .QmpDelay(80), vm.key_step(["b", "meta_l"], false)?]),
     QmpCloseBrowser => Ok([vm.key_step(["ctrl", "q"], true)?, .QmpDelay(80), vm.key_step(["q", "ctrl"], false)?]),
+    QmpRequestDownload => Ok([vm.key_step(["ret"], true)?, .QmpDelay(80), vm.key_step(["ret"], false)?]),
+    QmpCancelDownload => Ok([vm.key_step(["esc"], true)?, .QmpDelay(80), vm.key_step(["esc"], false)?]),
+    QmpSaveDownload => Ok([vm.key_step(["ctrl", "shift", "s"], true)?, .QmpDelay(80), vm.key_step(["s", "shift", "ctrl"], false)?]),
     QmpAddress => {
       let steps: List[vm.QmpStep] = collect {
         # Tinyland gives the new window the left tile once the terminal has mapped.
@@ -800,6 +806,17 @@ pure profile_watch(
 # One proof run: its guest and where the run started and must end.
 type ProofRun = {guest: vm.Guest, profile: types.SystemProfile, outputs: build.ProfileOutputs, started: Int, deadline: Int}
 
+proc wait_download_banner(proving: ProofRun, visible: Bool) {
+  let outputs = proving.outputs
+  let capture = capture_path(outputs, if visible { "browser-download" } else { "browser-cancelled" })
+  loop {
+    qemu_qmp_retry(QmpRetryScreenshot(capture), outputs.qmp_socket, proving.deadline)
+    break when text_pixels.browser_download_visible(capture.read_bytes()?)? == visible
+    guard time.monotonic()? < proving.deadline else { fail f"expected visible={visible} for the receipt prompt" }
+    time.sleep(100ms)
+  }
+}
+
 # Wait for MARKER while taking and checking every screenshot the guest asks for that CAPTURED does not name yet. Returns the names taken so far.
 proc serve_captures_until(proving: ProofRun, marker: Str, captured: List[Str]) -> Result[List[Str], Error] {
   let outputs = proving.outputs
@@ -894,6 +911,15 @@ export proc run_test(
       qemu_qmp(QmpAddress, outputs.qmp_socket, deadline)
       captured = serve_captures_until(proving, "LAPUTA_BROWSER_FIELD_READY", captured)?
       qemu_qmp(QmpInputModified, outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_BROWSER_RECEIPT", captured)?
+      qemu_qmp(QmpRequestDownload, outputs.qmp_socket, deadline)
+      wait_download_banner(proving, true)
+      qemu_qmp(QmpCancelDownload, outputs.qmp_socket, deadline)
+      wait_download_banner(proving, false)
+      qemu_qmp(QmpRequestDownload, outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_BROWSER_SAVE_READY", captured)?
+      wait_download_banner(proving, true)
+      qemu_qmp(QmpSaveDownload, outputs.qmp_socket, deadline)
       captured = serve_captures_until(proving, "LAPUTA_BROWSER_ORDERED", captured)?
       qemu_qmp(QmpCloseBrowser, outputs.qmp_socket, deadline)
       captured = serve_captures_until(proving, "LAPUTA_BROWSER_STOPPED", captured)?

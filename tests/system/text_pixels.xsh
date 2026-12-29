@@ -101,6 +101,30 @@ test test_terminal_echo_must_advance_past_a_cursor_or_partial_line [error] {
   assert text_pixels.terminal_input_visible(echo_frame([4, 7, 4, 5, 6, 7, 2])?)?
 }
 
+proc prompt_label(background: Int) -> Result[Bytes] {
+  pixels([@word(80, background), @word(40, black), @word(20, background), @word(80, black), @word(420, background)])?
+}
+
+proc download_frame(width: Int, action: Int, labels = true) -> Result[Bytes] {
+  let rule = pixels([@gap(640 - width), @word(width, 1792664)])?
+  let title = word(640, 14216183) |> pixels(_)?
+  let lower = word(640, action) |> pixels(_)?
+  let name = if labels { prompt_label(14216183)? } else { title }
+  let shortcut = if labels { prompt_label(action)? } else { lower }
+  bytes.concat([
+    b"P6\n640 84\n255\n", @[rule for _ in range(4)],
+    @[title for _ in range(8)], @[name for _ in range(10)], @[title for _ in range(20)],
+    @[lower for _ in range(12)], @[shortcut for _ in range(10)], @[lower for _ in range(20)],
+  ])
+}
+
+test test_browser_download_needs_both_bands_and_a_wide_rule [error] {
+  assert text_pixels.browser_download_visible(download_frame(600, 16316664)?)?
+  assert !text_pixels.browser_download_visible(download_frame(600, 16316664, labels: false)?)?
+  assert !text_pixels.browser_download_visible(download_frame(600, black)?)?
+  assert !text_pixels.browser_download_visible(download_frame(400, 16316664)?)?
+}
+
 # A 640 by 480 desktop: the page's three colors in its columns, the terminal elsewhere with a marker on its first rows.
 proc desktop_frame(page: List[Int], terminal: List[Int]) -> Result[Bytes, Error] {
   let blank = [black for _ in range(terminal.len())]

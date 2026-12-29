@@ -93,9 +93,9 @@ and compositor stay outside the browser limit. Each page has its own
 
 Use a disposable Laputa worktree on Threadripper after
 [host and seed setup](DEVELOPMENT.md). Obtain the exact x86-64
-`manganese-crabc` from the [portable browser replay](https://github.com/laputa-systems/manganese/blob/986244abe0f339826c4ba55dba40d6307265c1f0/oracle/harness/engine-page/README.md#static-results).
-Start at host revision `30a2c6da8cdf` and overlay
-`oracle/harness/engine-page` from `986244ab` before running
+`manganese-crabc` from the [portable browser replay](https://github.com/laputa-systems/manganese/blob/59bdcd5b5387dad1fbdc9d3972e8960ba2a46443/oracle/harness/engine-page/README.md#static-results).
+Start at host revision `09bdf5052a43` and overlay
+`oracle/harness/engine-page` from `59bdcd5b` before running
 `replay.sh --static-crabc-browser`. The build embeds the host
 revision. Set
 `BROWSER` to the executable's absolute path. Stage the
@@ -120,11 +120,20 @@ xsh laputa.xsh -- test qemu-tinyland-manganese
 ```
 
 QMP waits for the terminal, opens a browser, enters the local address,
-submits a form with trusted input, closes the browser, then repeats the
-navigation. The guest checks the order and its restored value, the empty
-session between launches, zero OOM kills and the surviving terminal.
-Inspect `screenshot-browser-page.ppm`, `screenshot.ppm` and
-`console.log` under `target/laputa/qemu-tinyland-manganese/`.
+submits the order and waits for the receipt. The new document checks
+the referrer and reads the order from local storage. Enter offers a
+text file. QMP waits for the banner, cancels with Escape, waits for
+the banner to clear and requests the file again. The guest checks
+that the file is absent before QMP approves the second prompt with
+Ctrl+Shift+S. The guest reads `Order LAPUTA!` from the user's
+`Downloads/laputa-order.txt` before QMP closes the browser.
+
+After the session empties, QMP reopens the browser and enters the
+address again. Require the restored order, zero browser OOM kills
+and the original terminal. Under `target/laputa/qemu-tinyland-manganese/`
+inspect `console.log`, `screenshot-browser-page.ppm`,
+`screenshot-browser-download.ppm`, `screenshot-browser-cancelled.ppm`
+and `screenshot.ppm`.
 This exercises persistence across browser restarts on one disposable
 boot. Installed Workstation upgrades and live accounts remain outside the test.
 

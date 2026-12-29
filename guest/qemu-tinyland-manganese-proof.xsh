@@ -15,17 +15,37 @@ footer { height:36px; background:magenta }
 <script>
 const field = document.getElementById('name');
 const saved = localStorage.getItem('order');
+const receipt = location.pathname === '/receipt';
+let offers = 0;
+if (receipt) {
+  document.title = 'Order receipt';
+  document.querySelector('button').textContent = 'Save receipt';
+}
 if (saved !== null) field.value = saved;
 field.focus();
 document.querySelector('form').onsubmit = event => {
   event.preventDefault();
-  if (event.isTrusted && field.value === 'LAPUTA!') {
-    localStorage.setItem('order', field.value);
-    fetch('/order/' + encodeURIComponent(localStorage.getItem('order')));
+  if (!event.isTrusted || field.value !== 'LAPUTA!') return;
+  if (receipt) {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob(['Order ' + saved]));
+    link.download = 'laputa-order.txt';
+    link.click();
+    fetch('/offer/' + ++offers);
+    return;
   }
+  localStorage.setItem('order', field.value);
+  fetch('/order/' + encodeURIComponent(localStorage.getItem('order'))).then(async response => {
+    if (response.ok && await response.text() === 'ok') location.assign('/receipt');
+  });
 };
 requestAnimationFrame(() => requestAnimationFrame(() => {
-  if (document.activeElement === field) fetch(saved === null ? '/focused' : '/restored/' + encodeURIComponent(saved));
+  if (document.activeElement !== field) return;
+  if (receipt) {
+    if (document.referrer === location.origin + '/') fetch('/receipt/' + encodeURIComponent(saved));
+  } else {
+    fetch(saved === null ? '/focused' : '/restored/' + encodeURIComponent(saved));
+  }
 }));
 </script>"""
 
@@ -40,7 +60,7 @@ proc reply(connection: TcpConnection) [net, error] -> Result[Str, Error] {
   let words = head.split("\r\n")[0].split(" ")
   guard words.len() == 3 and words[0] == "GET" else { fail "expected an HTTP GET" }
   let path = words[1]
-  let body = if path == "/" { page } else { "ok" }
+  let body = if path in ["/", "/receipt"] { page } else { "ok" }
   let response = f"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {body.byte_len()}\r\nConnection: close\r\n\r\n{body}"
   connection.send(bytes.from_text(response), timeout: 5s)
   path
@@ -48,6 +68,8 @@ proc reply(connection: TcpConnection) [net, error] -> Result[Str, Error] {
 
 proc browser_proof() [fs, net, process, time, error] {
   let account = user.lookup("laputa")?
+  let download = fp"{account.home}/Downloads/laputa-order.txt"
+  guard !download.exists() else { fail "order receipt already present" }
   let browser = p"/sys/fs/cgroup/xinit/tinyland/browser"
   let pool = fp"{browser}/renderers"
   let listener = net.listen("127.0.0.1", 18080)?
@@ -68,17 +90,26 @@ proc browser_proof() [fs, net, process, time, error] {
     wait until "populated 1" in fp"{pool}/cgroup.events".read_lines()? within 20s every 100ms
     wait until log.read_text()?.split("TINYLAND_TOPLEVEL_MAPPED mapped=2").len() > attempt within 20s every 100ms
     p"/dev/console".write(f"LAPUTA_BROWSER_WINDOW_{attempt}\n")
-    let requests = if attempt == 1 { ["/", "/focused", "/order/LAPUTA!"] } else { ["/", "/restored/LAPUTA!"] }
+    let requests = if attempt == 1 {
+      ["/", "/focused", "/order/LAPUTA!", "/receipt", "/receipt/LAPUTA!", "/offer/1", "/offer/2"]
+    } else { ["/", "/restored/LAPUTA!"] }
     for expected in requests {
       let incoming = listener.accept(timeout: 20s) ?? { fail f"waiting for {expected}: {.message}" }
       let actual = reply(incoming)?
       guard actual == expected else { fail f"expected {expected}, saw {actual}" }
       if actual == "/focused" {
         p"/dev/console".write("LAPUTA_BROWSER_FIELD_READY\n")
+      } else if actual == "/receipt/LAPUTA!" {
+        p"/dev/console".write("LAPUTA_PROOF_SCREENSHOT browser-page\nLAPUTA_BROWSER_RECEIPT\n")
+      } else if actual == "/offer/2" {
+        guard !download.exists() else { fail "receipt saved before approval" }
+        p"/dev/console".write("LAPUTA_BROWSER_SAVE_READY\n")
       }
     }
     if attempt == 1 {
-      p"/dev/console".write("LAPUTA_PROOF_SCREENSHOT browser-page\nLAPUTA_BROWSER_ORDERED\n")
+      wait until download.exists() within 10s every 100ms
+      guard download.read_text()? == "Order LAPUTA!" else { fail "wrong order receipt" }
+      p"/dev/console".write("LAPUTA_BROWSER_ORDERED\n")
       wait until "populated 0" in fp"{browser}/cgroup.events".read_lines()? within 20s every 100ms
       guard "oom_kill 0" in fp"{browser}/memory.events".read_lines()? else { fail "browser died under memory pressure" }
       p"/dev/console".write("LAPUTA_BROWSER_STOPPED\n")
