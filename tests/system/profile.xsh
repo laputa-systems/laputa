@@ -1,6 +1,7 @@
 ##! Behavior coverage for loading and validating the qemu-tinyland-ghostty profile.
 use system.profile
 use system.types
+use pm.recipe
 
 pure profiles_root() -> Path {
   p"profiles"
@@ -125,6 +126,21 @@ test test_workstation_profile_composes_the_desktop_and_the_developer_closure [fs
   assert value.development
   assert value.qemu_gpu == .Virgl
   assert value.qemu_audio == .VirtioSnd
+}
+
+test test_workstation_files_entry_runs_the_packaged_view [fs, env, error] { |ctx|
+  let overlay = fp"{test.temp_dir(ctx, name: "workstation-files")?}/overlay"
+  profile.copy_overlay(p"profiles/qemu-workstation", overlay)
+  let entry = fp"{overlay}/usr/share/applications/files.desktop".read_lines()?
+  let bindings = fp"{overlay}/usr/share/tinyland/desktop.conf".read_lines()?
+  assert "Exec=/usr/bin/view" in entry
+  assert "bind super+e spawn /usr/bin/view" in bindings
+  let pkg = recipe.load_package(p"packages/tinyland-launcher")?
+  let paths = [item.path for item in pkg.filetree]
+  assert p"usr/bin/view" in paths
+  assert p"usr/bin/see" in paths
+  assert "font-ttf-dejavu-sans" in pkg.runtime_only_deps
+  assert "play" in profile.load_system_profile("qemu-workstation", profiles_root())?.package_roots
 }
 
 test test_workstation_overlay_carries_the_desktop_files_and_the_developer_links [fs, error] { |ctx|

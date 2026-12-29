@@ -17,7 +17,7 @@ export const package_kind = "payload"
 export const ver = "0.1.0"
 
 ## Package recipe export.
-export const rel = "19"
+export const rel = "20"
 
 ## Runtime broker and C runtime.
 export const deps = ["musl", "seatd-rs"]
@@ -115,7 +115,7 @@ export proc build(dest: Path) [fs, process, env, error] {
       "source.vendored-sources.directory=\"vendor\"" "--config" \
       "registries.mycrates.index=\"sparse+https://crates.17166969.xyz/current/registry/\"" "--config" \
       "source.laputa-registry.registry=\"sparse+https://crates.17166969.xyz/current/registry/\"" "--config" \
-      "source.laputa-registry.replace-with=\"vendored-sources\"" "--config" "git-kbvm/.cargo-source.toml" "--release" "--target" $triple "--package" "tinyland" "--bin" "tinyland"
+      "source.laputa-registry.replace-with=\"vendored-sources\"" "--config" "git-kbvm/.cargo-source.toml" "--config" "git-img/.cargo-source.toml" "--release" "--target" $triple "--package" "tinyland" "--bin" "tinyland"
   }
 
   fs.install(fp"target/{triple}/release/tinyland", fp"{dest}/usr/bin/tinyland", 0o755, parents: true, overwrite: true)

@@ -288,6 +288,7 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
 | Shift+Print Screen | Saves one of the focused window |
 | Super+Escape | [Locks](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#lock) the session |
 | Super+D | Opens the [launcher](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#launcher): type to filter, Enter or a click starts, Escape closes |
+| Super+E | Opens Files; `m` browses mounted drives and `r` refreshes the listing |
 
 - **The launcher lists `/usr/share/applications` and nothing else.** The generation brings
   Terminal, Browser, Mount USB drive and Eject USB drive. The binding names the directory, the font and the
@@ -451,6 +452,10 @@ $XSH_HOST tests/integration/lock_rule.xsh -- --doas DOAS
 ```
 
 ### USB drives
+
+Files also opens from the launcher. Open an image with Enter to view it in `see`, or a
+media file to play it with `player`. `view [DIRECTORY]` and `see IMAGE` can also be run
+from a terminal; both accept `--font FILE`.
 
 Nothing is mounted by itself unless you [switch that on](#mount-drives-by-themselves). `drives`
 does it on request, and so do two launcher entries:

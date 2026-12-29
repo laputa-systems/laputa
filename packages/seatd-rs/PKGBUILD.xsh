@@ -17,7 +17,7 @@ export const package_kind = "payload"
 export const ver = "0.9.3"
 
 ## Package recipe export.
-export const rel = "10"
+export const rel = "11"
 
 ## Package recipe export.
 ## The daemon links libc only.
@@ -122,7 +122,7 @@ export proc build(dest: Path) [fs, process, env, error] {
       "source.vendored-sources.directory=\"vendor\"" "--config" \
       "registries.mycrates.index=\"sparse+https://crates.17166969.xyz/current/registry/\"" "--config" \
       "source.laputa-registry.registry=\"sparse+https://crates.17166969.xyz/current/registry/\"" "--config" \
-      "source.laputa-registry.replace-with=\"vendored-sources\"" "--config" "git-kbvm/.cargo-source.toml" "--release" "--target" $triple "--package" "seatd" "--bin" "seatd"
+      "source.laputa-registry.replace-with=\"vendored-sources\"" "--config" "git-kbvm/.cargo-source.toml" "--config" "git-img/.cargo-source.toml" "--release" "--target" $triple "--package" "seatd" "--bin" "seatd"
   }
 
   fs.install(fp"target/{triple}/release/seatd", fp"{dest}/usr/bin/seatd", 0o755, parents: true, overwrite: true)
