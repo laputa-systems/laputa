@@ -111,7 +111,21 @@ has an ESP whose fallback loader is that stub bundled with the kernel
 the root partition inside `disk.img`; no separate `rootfs.ext4` is kept in the
 bundle. `current` is an
 atomic symlink to one complete bundle. `console.log`, `qemu.log`, and
-`screenshot.ppm` are proof outputs at the profile root. Image construction
+`screenshot.ppm` are proof outputs at the profile root.
+The terminal and Ghostty kiosk proofs also require a verified
+`screenshot-ghostty-text.ppm` from the current run. The kiosk additionally
+requires `screenshot-play-text.ppm`. If a console message interrupts a
+capture request, the guest success marker and older files cannot satisfy
+the missing pixel check.
+
+Play announces file load before its first Wayland commit. While waiting
+for guest success the host retries a Play capture only if it is identical
+to the Ghostty frame already checked in this run. The first different
+frame must pass all five subtitle checks. Only the subtitle invocation
+hides the playback controls, which can cover the last line. The ten-frame
+Vulkan proof retains its normal controls.
+
+Image construction
 stages generation and rootfs data on the container's Linux filesystem; only a
 complete verified bundle is copied atomically to the host output mount.
 After a new `current` is in place, unreferenced bundles are pruned unless a
@@ -135,8 +149,13 @@ marker; inspect `console.log` and `qemu.log` first when it fails.
 
 The tinyland profile additionally requires the direct-open denial marker:
 unprivileged opens of the DRM and evdev nodes must fail while the brokered
-session succeeds. Its proof also covers lifecycle behind pre-readiness
-markers: compositor crash reclaim and broker-loss fail-closed restart.
+session succeeds. Before readiness, the kiosk recovers from a compositor
+crash and verifies that Tinyland and Ghostty survive losing the virtio
+keyboard. The aarch64 virt board lacks the PC's PS/2 fallback, so the
+guest rescans PCI and requires that keyboard at its original address
+with group `input` and mode `0660`. It then kills the broker, verifies
+fail-closed recovery and requires the replacement session to accept
+the host's keyboard input.
 
 QMP retries use a closed operation type that admits readiness and screenshot
 requests. Input injection is a separate one-shot operation and cannot be passed

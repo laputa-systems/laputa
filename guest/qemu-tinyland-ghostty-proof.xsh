@@ -88,15 +88,33 @@ proc guest_wait_for_removed(path_value: Path, phase: Str, seconds: Int) {
   }
 }
 
-proc guest_find_input(name: Str, phase: Str) -> Result[Path, Error] {
+proc guest_keyboard() -> Result[Path?, Error] {
   for entry in g"/dev/input/event*" {
     let candidate = fp"/sys/class/input/{entry.name}/device/name"
-
-    return entry when candidate.exists() and candidate.read_text()?.trim() == name
+    return entry when candidate.exists() and candidate.read_text()?.trim() == "QEMU Virtio Keyboard"
   }
+  null
+}
 
-  guest_fail(phase, f"no input device named {name}")
-  Err(GuestProofError.Failed(phase:, message: f"no input device named {name}"))
+# The ARM virt board has no PS/2 fallback. A fresh Tinyland session needs
+# the keyboard back, including the access policy applied after devtmpfs.
+proc guest_replug_keyboard(pci: Str) {
+  p"/sys/bus/pci/rescan".write("1")
+  let input_gid = group.lookup("input")?.gid
+  for _ in range(100) {
+    if let device = guest_keyboard()? {
+      let node = device.metadata()?
+      if node.gid == input_gid and node.mode % 4096 == 0o660 {
+        if guest_pci_of_input(device.name, "device-return")? != pci {
+          guest_fail("device-return", "a different keyboard appeared")
+        }
+        guest_console(f"LAPUTA_TINYLAND_REPLUG target={device} pci={pci} gid={node.gid} mode=0660")
+        return
+      }
+    }
+    time.sleep(100ms)
+  }
+  guest_fail("device-return", f"keyboard {pci} did not return with input access")
 }
 
 ## Resolve the PCI address behind an input event node through sysfs, so the
@@ -261,7 +279,7 @@ proc guest_granted_device_control(runtime: Path) {
   guest_console("LAPUTA_TINYLAND_GRANTED_DEVICE_REJECTED")
 }
 
-proc main() [fs, process, time, error] {
+proc main() [fs, process, env, time, error] {
   guest_tick_boottime("first-userspace", first_userspace_boottime_ns())
   guest_tick("start")
   let devices_pid = guest_wait_unit("devices", -1, true)?
@@ -319,7 +337,10 @@ proc main() [fs, process, time, error] {
   guest_tick("crash-reaped")
   guest_tick("crash-recovered")
 
-  let virtio_event = guest_find_input("QEMU Virtio Keyboard", "device-loss")?
+  guard let virtio_event = guest_keyboard()? else {
+    guest_fail("device-loss", "no input device named QEMU Virtio Keyboard")
+    return
+  }
   let virtio_pci = guest_pci_of_input(virtio_event.name, "device-loss")?
   guest_console(f"LAPUTA_TINYLAND_UNPLUG target={virtio_event} pci={virtio_pci}")
   fp"/sys/bus/pci/devices/{virtio_pci}/remove".write("1")
@@ -338,6 +359,10 @@ proc main() [fs, process, time, error] {
 
   if ! fp"{runtime}/laputa-ghostty-read-ready".exists() {
     guest_fail("device-loss", "Ghostty reader died on single keyboard loss")
+  }
+
+  if system.uname()?.machine == "aarch64" {
+    guest_replug_keyboard(virtio_pci)
   }
 
   guest_tick("broker-loss-before-kill")

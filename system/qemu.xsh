@@ -810,8 +810,12 @@ proc serve_captures_until(proving: ProofRun, marker: Str, captured: List[Str]) -
     for name in requested_captures(vm.qemu_log_text(outputs.console_log, outputs.qemu_log)?) {
       if ! (name in taken) {
         qemu_qmp_retry(QmpRetryScreenshot(capture_path(outputs, name)), outputs.qmp_socket, proving.deadline)
-        taken = [@taken, name]
+        if ticked and name == "play-text" and "ghostty-text" in taken and
+            capture_path(outputs, name).read_bytes()? == capture_path(outputs, "ghostty-text").read_bytes()? {
+          continue
+        }
         verify_capture(name, capture_path(outputs, name), outputs)
+        taken = [@taken, name]
       }
     }
 
@@ -870,7 +874,17 @@ export proc run_test(
   }
   qemu_qmp(input_operation, outputs.qmp_socket, deadline)
 
-  let _ = serve_captures_until(proving, profile.proof.success_marker, captured)?
+  let verified = serve_captures_until(proving, profile.proof.success_marker, captured)?
+  let required = match profile.name {
+    "qemu-tinyland-terminal" => ["ghostty-text"]
+    "qemu-tinyland-ghostty" => ["ghostty-text", "play-text"]
+    else => []
+  }
+  for name in required {
+    guard name in verified else {
+      return Err(types.LaputaError.Profile(f"{profile.name} missing verified screenshot {name}; inspect {qemu_output_locations(outputs)}"))
+    }
+  }
 
   qemu_qmp_retry(QmpRetryScreenshot(outputs.screenshot), outputs.qmp_socket, deadline)
   if profile.name == "qemu-tinyland-terminal" {
