@@ -1,5 +1,5 @@
 ##! Private, protected network selection for the experimental XSH station.
-use profiles.qemu-workstation.usr.lib.laputa.wifi
+use system.wifi_name as wifi
 use system.wifi_wpa_keys as keys
 
 const REQUEST_BYTES = 512
@@ -42,7 +42,7 @@ pure network_of(hex: Str, security: Str) -> Result[Network, Error] {
   Network(bytes.from_text(name), suite)
 }
 
-pure decode_request(raw: Bytes) -> Result[Request, Error] {
+pure parse_request(raw: Bytes) -> Result[Request, Error] {
   let wire = json.decode(raw as Str)?.require_exact(WireRequest)?
   if wire.request == "restart" and wire.ssid == null and wire.security == null and wire.password == null {
     return .Restart
@@ -58,7 +58,14 @@ pure decode_request(raw: Bytes) -> Result[Request, Error] {
   }
 }
 
-## Reads a single bounded JSON request to EOF on stdin. Decoder errors can quote private input.
+## Decode one private control message without propagating parser diagnostics.
+export pure decode_request(raw: Bytes) -> Result[Request, Error] {
+  guard raw.len() <= REQUEST_BYTES else { return Err(SavedError.BadRequest()) }
+  guard let request = parse_request(raw) else { return Err(SavedError.BadRequest()) }
+  request
+}
+
+## Reads a single bounded JSON request to EOF on stdin.
 export proc read_request() [process, net, error] -> Result[Request, Error] {
   var raw = b""
   while raw.len() <= REQUEST_BYTES {
@@ -66,9 +73,7 @@ export proc read_request() [process, net, error] -> Result[Request, Error] {
     break when chunk.is_empty()
     raw = bytes.concat([raw, chunk])
   }
-  guard raw.len() <= REQUEST_BYTES else { return Err(SavedError.BadRequest()) }
-  guard let request = decode_request(raw) else { return Err(SavedError.BadRequest()) }
-  request
+  decode_request(raw)
 }
 
 pure valid_secret(network: Network, secret: Bytes) -> Result[Bool, Error] {
@@ -163,15 +168,23 @@ proc select_action(request: Request, visible: List[Network], snapshot: Snapshot)
   }
 }
 
-## Resolve an explicit request or restore the most recently preferred visible exact match.
-## The caller supplies an existing 0700 directory owned by the service under a trusted parent.
-export proc prepare(directory: Path, request: Request, visible: List[Network]) [fs, process, error] -> Result[Plan, Error] {
+proc load_snapshot(directory: Path) -> Result[Snapshot, Error] {
   let root = fs.open_root(directory)?
   defer root.close()
   let lock = fs.lock(directory)?
   defer fs.unlock(lock)
-  let snapshot = read_locked(root, lock)?
-  select_action(request, visible, snapshot)
+  read_locked(root, lock)
+}
+
+## Preferred protected networks, without credentials. No scan needed for an empty store.
+export proc networks(directory: Path) [fs, process, error] -> Result[List[Network], Error] {
+  [entry.network for entry in load_snapshot(directory)?.entries]
+}
+
+## Resolve an explicit request or restore the most recently preferred visible exact match.
+## The caller supplies an existing 0700 directory owned by the service under a trusted parent.
+export proc prepare(directory: Path, request: Request, visible: List[Network]) [fs, process, error] -> Result[Plan, Error] {
+  select_action(request, visible, load_snapshot(directory)?)
 }
 
 ## Publish only after the driver confirms the join or tears down the forgotten link.
@@ -193,9 +206,9 @@ export proc commit(directory: Path, plan: Plan) [fs, process, error] {
     }
     Remove(network) => { entries = [item for item in entries if item.network != network] }
   }
-  let networks = [WireEntry(ssid: entry.network.ssid.hex(), security: if entry.network.security == .Psk { "psk" } else { "sae" }, secret: entry.secret.base64()) for entry in entries]
+  let records = [WireEntry(ssid: entry.network.ssid.hex(), security: if entry.network.security == .Psk { "psk" } else { "sae" }, secret: entry.secret.base64()) for entry in entries]
   guard current.generation < 9223372036854775807 else { return Err(SavedError.InvalidStore()) }
-  let data = json.encode(Document(version: 1, generation: current.generation + 1, networks:))?
+  let data = json.encode(Document(version: 1, generation: current.generation + 1, networks: records))?
   guard data.byte_len() <= STORE_BYTES else { return Err(SavedError.InvalidStore()) }
   root.write_atomic(p"networks", data, mode: 0o600, replace: "regular_or_absent")
 }
