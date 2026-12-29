@@ -52,6 +52,7 @@ const KEY_A = 30
 const KEY_S = 31
 const KEY_D = 32
 const KEY_F = 33
+const KEY_M = 50
 const KEY_J = 36
 const KEY_C = 46
 const KEY_V = 47
@@ -684,9 +685,9 @@ proc status_bar(here: Desk) -> Result[Bool, Error] {
   ok = report("bar-started-again", again == free_top, f"the tile starts at {again}") and ok
 
   let still = open_still_page(here, "")?
-  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_F])
+  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_M])
   capture("bar-fullscreen")
-  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_F])
+  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_M])
   close_window(here, still)
   ok
 }
@@ -718,7 +719,7 @@ proc lock(here: Desk) -> Result[Bool, Error] {
   set_password("laputa", PASSWORD)
   let _ = open_launcher(here)?
   input.chord(here.keyboard, lock_chord)
-  ok = report("lock-binding", becomes(socket, true, 5)?, "super+esc") and ok
+  ok = report("lock-binding", becomes(socket, true, 5)?, "super+shift+esc") and ok
   time.sleep(1s)
   ok = report("lock-closes-launcher", [window for window in desk.desktop(socket)?.windows if window.app_id == LAUNCHER_APP].is_empty(), "it was open") and ok
   type_password(here)
