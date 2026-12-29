@@ -112,7 +112,12 @@ test test_workstation_profile_composes_the_desktop_and_the_developer_closure [fs
   let desktop = profile.load_system_profile("qemu-tinyland-browser", profiles_root())?
   let developer = profile.load_system_profile("qemu-developer", profiles_root())?
   let value = profile.load_system_profile("qemu-workstation", profiles_root())?
-  let composed = [@desktop.package_roots, @developer.package_roots]
+  assert "ghostty-custom" in value.forbidden_packages
+  for arch in ["x86_64", "aarch64"] {
+    let roots = profile.runtime_roots(value, arch)
+    assert "xtty" in roots and "ghostty-custom" not in roots
+  }
+  let composed = [@[name for name in desktop.package_roots if name != "ghostty-custom"], "xtty", @developer.package_roots]
   for name in composed {
     assert [root for root in value.package_roots if root == name].len() == 1, name
   }
@@ -157,7 +162,7 @@ test test_workstation_files_entry_runs_the_packaged_view [fs, env, error] { |ctx
   }
   assert "bind super+enter spawn /usr/lib/laputa/terminal.xsh" in bindings
   assert "bind ctrl+enter spawn /usr/lib/laputa/terminal.xsh" in bindings
-  assert "bind shift+enter spawn /usr/bin/tinyland-launcher --font /usr/share/fonts/TTF/DejaVuSans.ttf --entries /usr/share/applications -- /usr/bin/ghostty-custom -e" in bindings
+  assert "bind shift+enter spawn /usr/bin/tinyland-launcher --font /usr/share/fonts/TTF/DejaVuSans.ttf --entries /usr/share/applications -- /usr/bin/xtty --" in bindings
   let session = fp"{overlay}/usr/lib/laputa/tinyland-interactive.xsh".read_text()?
   assert "let settings = [\"--desktop\", \"/usr/share/tinyland/desktop.conf\", \"--desktop\", \"/usr/share/laputa/tinyland/desktop.conf\", @if changes.exists()" in session
   assert "let changes = p\"/etc/tinyland/desktop.conf\"" in session
@@ -226,11 +231,10 @@ test test_the_workstation_terminal_starts_without_the_users_shell_or_settings [f
     map_root_user: true,
   )?
   assert status.ok, output.read_text() ?? ""
-  let settings = ["--config-file=?/home/laputa/.config/ghostty/config", "--config-file=?/home/laputa/.config/ghostty/config.ghostty"]
-  let instead = "direct:/usr/lib/laputa/terminal.xsh --instead-of-shell"
+  let instead = ["/usr/lib/laputa/terminal.xsh", "--instead-of-shell"]
   for started in json.read(output)?.require(List[Started])? {
-    let command = if started.plain { "direct:/bin/xshi --no-config" } else if started.shell in ["/bin/xshi", "/usr/bin/xsh"] { f"direct:{started.shell}" } else { instead }
-    assert started.argv == ["ghostty-custom", "--config-default-files=false", f"--command={command}", @if started.plain { [] } else { settings }, "--title=x"], f"{started.shell}: {started.argv.join(" ")}"
+    let command = if started.plain { ["/bin/xshi", "--no-config"] } else if started.shell in ["/bin/xshi", "/usr/bin/xsh"] { [started.shell] } else { instead }
+    assert started.argv == ["xtty", "--still", "--", @command], f"{started.shell}: {started.argv.join(" ")}"
   }
 }
 

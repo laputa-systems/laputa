@@ -5,13 +5,12 @@ const USER = "laputa"
 # The shell that every generation has.
 const SHELL = p"/bin/xshi"
 
-# Ghostty starts the shell it finds by itself through /bin/sh. A command with `direct:` starts without one.
-proc open(command: Str, options: List[Str]) [process, error] {
-  unix.exec(process.command_argv(p"/usr/bin/ghostty-custom", ["ghostty-custom", "--config-default-files=false", f"--command=direct:{command}", @options]))
+proc open(command: List[Str], options: List[Str]) [process, error] {
+  unix.exec(process.command_argv(p"/usr/bin/xtty", ["xtty", @options, "--", @command]))
 }
 
 proc main(...argv: List[Str]) [fs, process, io, error] {
-  if argv[..1] == ["--plain"] { open(f"{SHELL} --no-config", argv[1..]) }
+  if argv[..1] == ["--plain"] { open([SHELL.display(), "--no-config"], argv[1..]) }
   let account = user.lookup(USER)?
   # What the terminal runs when the user's shell can't start.
   if argv == ["--instead-of-shell"] {
@@ -19,8 +18,6 @@ proc main(...argv: List[Str]) [fs, process, io, error] {
     unix.exec(process.command_argv(SHELL, [SHELL.display()]))
   }
   # /etc outlives a generation, so it can name a shell that this one doesn't have.
-  let command = if fp"{account.shell}".executable() ?? false { account.shell } else { "/usr/lib/laputa/terminal.xsh --instead-of-shell" }
-  let settings = fp"{account.home}/.config/ghostty"
-  # Files named here are read after the command line, so a `command` in the user's own configuration still wins.
-  open(command, [f"--config-file=?{settings}/config", f"--config-file=?{settings}/config.ghostty", @argv])
+  let command = if fp"{account.shell}".executable() ?? false { [account.shell] } else { ["/usr/lib/laputa/terminal.xsh", "--instead-of-shell"] }
+  open(command, argv)
 }

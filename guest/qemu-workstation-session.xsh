@@ -6,8 +6,8 @@ use qemu-workstation-input as input
 use qemu-workstation-proof as desk
 
 const SCRIPT = "/usr/lib/laputa/qemu-workstation-session.xsh"
-const TERMINAL = "/usr/bin/ghostty-custom"
-const TERMINAL_APP = "com.mitchellh.ghostty"
+const TERMINAL = "/usr/bin/xtty"
+const TERMINAL_APP = "xtty"
 const LAUNCHER_APP = "tinyland-launcher"
 const BAR = "tinyland-bar"
 const BAR_HEIGHT = desk.BAR_HEIGHT
@@ -217,7 +217,7 @@ proc copy_from_terminal(here: Desk, sample: Sample) -> Result[Int, Error] {
   let ready = fp"{here.session.runtime}/session-shown.ready"
   text.write(sample.text)
   ready.remove()
-  let window = open_window(here, [TERMINAL, "-e", "/bin/xsh", SCRIPT, "show"])?
+  let window = open_window(here, [TERMINAL, "--", "/bin/xsh", SCRIPT, "show"])?
   desk.wait_file(ready, "the terminal did not show the text", 60)
   time.sleep(3s)
   focus(here, window)
@@ -270,7 +270,7 @@ proc paste_into_terminal(here: Desk) -> Result[Pasted?, Error] {
   let received = fp"{here.session.runtime}/session-read.txt"
   ready.remove()
   received.remove()
-  let window = open_window(here, [TERMINAL, "-e", "/bin/xsh", SCRIPT, "read"])?
+  let window = open_window(here, [TERMINAL, "--", "/bin/xsh", SCRIPT, "read"])?
   desk.wait_file(ready, "the reading terminal did not start", 30)
   focus(here, window)
   input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_V])
@@ -851,7 +851,7 @@ proc restarts(here: Desk) -> Result[Bool, Error] {
 
 # A program of the same user that opens a window while the session is locked.
 proc intrude() {
-  unix.exec(process.command_argv(fp"{TERMINAL}", ["ghostty-custom"]))
+  unix.exec(process.command_argv(fp"{TERMINAL}", ["xtty"]))
 }
 
 # The program in the terminal that text is copied from.
