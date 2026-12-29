@@ -6,7 +6,8 @@ const kept_files = ["root/.ssh/authorized_keys", "usr/local/bin/tool"]
 const saved_files = ["usr/share/laputa-proof/settings"]
 # Longer than the 60 seconds after which the kernel's watchdog resets the machine.
 const watchdog_outlasted = 90s
-const plain_actions = ["status", "activate", "confirm", "rollback", "report"]
+
+enum PlainAction { ShowStatus, ActivateGen, ConfirmGen, RollbackGen, ShowReport }
 
 pure word(cmdline: Str, name: Str) -> Str? {
   for item in cmdline.split(" ") {
@@ -100,11 +101,28 @@ proc stall() {
   p"/dev/console".write("LAPUTA_GENERATION_STALLED\n")
 }
 
+pure plain_action(part: Str) -> PlainAction? {
+  match part {
+    "status" => ShowStatus,
+    "activate" => ActivateGen,
+    "confirm" => ConfirmGen,
+    "rollback" => RollbackGen,
+    "report" => ShowReport,
+    else => null
+  }
+}
+
 # A comma-separated list of plain laputa-generation verbs, or empty for a special proof action.
-pure plain_action_list(action: Str) -> List[Str] {
-  let parts = action.split(",")
-  return parts when parts |> all { |part| part in plain_actions }
-  []
+pure plain_actions(action: Str) -> List[PlainAction] {
+  var actions: List[PlainAction] = []
+  for part in action.split(",") {
+    if let parsed = plain_action(part) {
+      actions += [parsed]
+    } else {
+      return []
+    }
+  }
+  actions
 }
 
 pure bundle_device(cmdline: Str) -> Path {
@@ -115,17 +133,27 @@ pure bundle_device(cmdline: Str) -> Path {
   }
 }
 
-proc run_plain_actions(actions: List[Str], bundle: Path, options: List[Str]) {
-  let uses_bundle = "activate" in actions
+pure verb(action: PlainAction) -> Str {
+  match action {
+    ShowStatus => "status"
+    ActivateGen => "activate"
+    ConfirmGen => "confirm"
+    RollbackGen => "rollback"
+    ShowReport => "report"
+  }
+}
+
+proc run_plain_actions(actions: List[PlainAction], bundle: Path, options: List[Str]) {
+  let uses_bundle = ActivateGen in actions
   if uses_bundle {
     bundle_mount.mkdir()
     linux.mount(bundle.bytes(), bundle_mount, fstype: "ext4", options: ["ro"])
   }
   for action in actions {
-    if action == "activate" {
-      laputa_generation(["activate", f"{bundle_mount}", @options])
-    } else if action in ["confirm", "rollback"] {
-      laputa_generation([action, @options])
+    match action {
+      ActivateGen => laputa_generation(["activate", f"{bundle_mount}", @options])
+      ConfirmGen | RollbackGen => laputa_generation([verb(action), @options])
+      ShowStatus | ShowReport => {}
     }
   }
   if uses_bundle { linux.umount(bundle_mount) }
@@ -141,7 +169,7 @@ proc prove() {
   p"/dev/console".write(f"LAPUTA_GENERATION_RUNNING {running}\n")
   let stop = word(cmdline, "LAPUTA_GENERATION_PROOF_STOP_AT")
   let options = if stop == null { [] } else { ["--stop-at", stop] }
-  let plain = plain_action_list(action)
+  let plain = plain_actions(action)
   if ! plain.is_empty() {
     run_plain_actions(plain, bundle_device(cmdline), options)
   } else if action in ["activate", "activate-and-fill", "activate-other-state", "activate-saving", "activate-copying"] {
