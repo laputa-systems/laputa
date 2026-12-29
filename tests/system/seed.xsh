@@ -132,10 +132,11 @@ test test_seed_rejects_registry_cache_after_cargo_source_changes [fs, process, e
   let config = fp"{xsh_root}/.cargo/config.toml"
   config.write("first source")
   let arch = xsh_seed.xsh_seed_arch("x86_64")?
-  xsh_seed.xsh_seed_fetch(p"/bin/true", root, xsh_root, arch)
+  let noop = process.which("true")?
+  xsh_seed.xsh_seed_fetch(noop, root, xsh_root, arch)
   config.write("different source")
 
-  match xsh_seed.xsh_seed_build(p"/bin/true", root, xsh_root, arch, 1) {
+  match xsh_seed.xsh_seed_build(noop, root, xsh_root, arch, 1) {
     Ok(_) => test.fail("a cache for a different Cargo source was accepted")
     Err(problem) => assert "cached crate registry" in problem.message
   }
@@ -211,7 +212,7 @@ proc lock_xsh(root: Path, commit: Str) [fs, error] {
   fp"{root}/infra/asterinas/inputs.lock".write(f"XSH_COMMIT={commit}\n")
 }
 
-proc write_seed(ctx: TestContext) -> Result[Path] {
+proc write_seed(ctx: TestContext, arch = "aarch64", triple = "aarch64-unknown-linux-musl", features = "xsh/net xsh/ssh xsh/tools xsht/native-tests") -> Result[Path] {
   let root = test.temp_dir(ctx, name: "seed-root")?
   let locked = "0123456789abcdef0123456789abcdef01234567"
   lock_xsh(root, locked)
@@ -225,13 +226,28 @@ proc write_seed(ctx: TestContext) -> Result[Path] {
   }
   fp"{seed}/xshi".symlink(to: p"xsh")
 
-  json.write(xsh_seed.xsh_seed_manifest_path(root, "aarch64"), {format: "laputa-xsh-seed-3", xsh_locked: locked, files})
+  json.write(xsh_seed.xsh_seed_manifest_path(root, "aarch64"), {format: "laputa-xsh-seed-3", arch, triple, features, xsh_locked: locked, files})
   root
 }
 
 test test_seed_require_accepts_a_seed_matching_its_manifest [fs, error] { |ctx|
   let root = write_seed(ctx)?
   assert xsh_seed.xsh_seed_require(root, "aarch64")? == xsh_seed.xsh_seed_dir(root, "aarch64")
+}
+
+test test_seed_require_rejects_another_architecture [fs, error] { |ctx|
+  let root = write_seed(ctx, arch: "x86_64")?
+  assert xsh_seed.xsh_seed_require(root, "aarch64") is Err(_)
+}
+
+test test_seed_require_rejects_another_abi [fs, error] { |ctx|
+  let root = write_seed(ctx, triple: "aarch64-unknown-linux-gnu")?
+  assert xsh_seed.xsh_seed_require(root, "aarch64") is Err(_)
+}
+
+test test_seed_require_rejects_missing_features [fs, error] { |ctx|
+  let root = write_seed(ctx, features: "xsh/net xsh/ssh xsh/tools")?
+  assert xsh_seed.xsh_seed_require(root, "aarch64") is Err(_)
 }
 
 test test_seed_require_rejects_a_missing_seed [fs, error] { |ctx|
