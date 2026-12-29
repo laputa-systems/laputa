@@ -1,7 +1,9 @@
 ##! What the execution census makes of a guest's record: which programs ran in each scenario and what started them, what stayed resident, and what the list of known programs does not explain.
 
 use pm.catalog as pm_catalog
+use pm.digest as pm_digest
 use pm.fingerprint as pm_fingerprint
+use pm.generation as pm_generation
 use pm.types as pm_types
 
 const TRACE_LINE = rx"^ *(.+)-([0-9]+) +\[[0-9]+\] +[^ ]+ +([0-9]+)\.([0-9]+): ([a-z_]+|0x[0-9a-f]+): (.*)$"
@@ -43,7 +45,10 @@ export type Installed = {path: Str, kind: FileKind, package: Str, bytes: Int}
 export type PackageSize = {name: Str, files: Int, bytes: Int}
 
 ## What the guest agent sends.
-export type Observed = {receipt_sha256: Str, trace: Str, lost: Int, snapshots: List[Snapshot], files: List[Installed], packages: List[PackageSize]}
+export type Observed = {
+  receipt_sha256: Str, trace: Str, lost: Int, snapshots: List[Snapshot],
+  files: List[Installed], packages: List[PackageSize], installed_sha256_by_path: Map[Str],
+}
 
 ## One program in one scenario. `started_by` names what ran in the process or its parent before; `shortest_ms` is null while every instance still runs.
 export type Executed = {scenario: Str, program: Str, package: Str, count: Int, started_by: List[Str], shortest_ms: Float?}
@@ -473,6 +478,39 @@ export type ClosureEntry = {
   language: Str?, repository: Str?, replacement: Str?, qualification: Evidence,
 }
 
+## Preserve the guest inventory, but distinguish staged proof scripts from shipped programs.
+export pure proof_paths(helpers: Map[Str], installed: Map[Str], files: List[ClosureEntry]) -> Result[List[Str], Error] {
+  let scripts = {[file.path]: true for file in files if file.kind == .Script and file.provider == null and file.repository == null}
+  for path in helpers.keys() {
+    fail f"unexpected proof helper {path}" unless path in scripts and installed.get(path)? == helpers[path]
+  }
+  helpers.keys() |> sort |> collect()
+}
+
+## Attribute unpackaged files only when the complete overlay and individual guest bytes match.
+export proc overlay_files(
+  overlay: Path, expected: Str, installed: Map[Str], files: List[ClosureEntry],
+) [fs, error] -> Result[List[ClosureEntry], Error] {
+  return Ok(files) unless pm_generation.overlay_digest(overlay)? == expected
+  var matched: Map[Bool] = {}
+  for entry in fs.walk(overlay, hidden: true, gitignore: false) {
+    continue unless entry.kind == "file"
+    let path = "/" + entry.path.strip_prefix(overlay)?.display()
+    if let Ok(digest) = installed.get(path) {
+      matched[path] = hash.sha256(entry.path)?.hex() == digest
+    }
+  }
+  collect {
+    for file in files {
+      if file.provider == null and file.kind != .Link and (matched.get(file.path) ?? false) {
+        yield {...file, repository: "laputa-systems/laputa"}
+      } else {
+        yield file
+      }
+    }
+  }
+}
+
 ## Project every guest file, including unowned files and programs absent from the trace.
 export pure closure_of(
   report: Report, artifacts: List[pm_types.GenerationArtifact], providers: List[Provider], migrations: List[Migration],
@@ -509,6 +547,14 @@ export pure closure_of(
 ## Require the receipt that the guest actually read from the selected image.
 export pure verify_receipt(record: Observed, expected: Str) -> Result[Unit, Error] {
   guard record.receipt_sha256 == expected else { fail "guest and image generation receipts differ" }
+  let paths = [file.path for file in record.files if file.kind != .Link]
+  let distinct = {[path]: true for path in paths}
+  guard paths.len() == record.installed_sha256_by_path.len() and paths.len() == distinct.len() else {
+    fail "guest file digests do not cover the installed files exactly once"
+  }
+  for path in paths {
+    guard pm_digest.digest_is_sha256(record.installed_sha256_by_path.get(path)?) else { fail f"invalid installed digest for {path}" }
+  }
 }
 
 ## A retired native path must stay absent, even if another program disappeared too.
