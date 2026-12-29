@@ -154,21 +154,25 @@ test census_binds_native_files_to_the_installed_artifact [fs, error] {
     {path: "/usr/bin/brief", kind: .Executable, package: "seatd-rs", bytes: 10},
     {path: "/usr/bin/new", kind: .Executable, package: "", bytes: 16},
     {path: "/usr/bin/alias", kind: .Link, package: "seatd-rs", bytes: 0},
+    {path: "/usr/lib/buildlib/sdk.xsh", kind: .Script, package: "buildlib", bytes: 42},
   ]
   let report = census.report_of({...record, files}, "g1", [])?
   let artifacts = [
     {package_name: "seatd-rs", package_id: "seatd-rs-1", artifact_key: "first"},
     {package_name: "musl", package_id: "musl-2", artifact_key: "second"},
+    {package_name: "buildlib", package_id: "buildlib-1", artifact_key: "third"},
   ]
   let rows = census.closure_of(report, artifacts, providers, migrations)?
-  assert rows.len() == 4
+  assert rows.len() == 5
   assert rows[0].language == null and rows[0].replacement == null
+  assert rows[0].repository == "laputa-systems/tinyland"
   assert rows[1].path == "/usr/bin/brief" and rows[1].qualification == .ExecutedHere
   assert rows[1].provider == "seatd-rs" and rows[1].artifact_key == "first"
   assert rows[1].repository == "laputa-systems/tinyland" and rows[1].replacement == "XSH"
   assert rows[2].artifact_key == null and rows[2].provider == null
-  assert rows[3].language == "C" and rows[3].qualification == .PresentOnly
-  assert rows[3].replacement == "Crabc" and rows[3].artifact_key == "second"
+  assert rows[3].language == "XSH" and rows[3].repository == "laputa-systems/buildlib"
+  assert rows[4].language == "C" and rows[4].qualification == .PresentOnly
+  assert rows[4].replacement == "Crabc" and rows[4].artifact_key == "second"
   assert census.closure_of(report, [], providers, migrations) is Err(_)
   assert census.closure_of(report, artifacts, providers, [@migrations, @migrations]) is Err(_)
 }

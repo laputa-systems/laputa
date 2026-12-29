@@ -465,7 +465,7 @@ export pure closure_of(
       package_id: if let Ok(pkg) = packages.get(name) { pkg.package_id } else { null },
       artifact_key: if let Ok(pkg) = packages.get(name) { pkg.artifact_key } else { null },
       language,
-      repository: if native and name in targets { targets.get(name)?.repository } else { null },
+      repository: if let Ok(one) = target { one.repository } else { null },
       replacement: if native and name in targets { targets.get(name)?.replacement } else { null },
       qualification: if file.path in ran and ran.get(file.path)? == name { .ExecutedHere } else { .PresentOnly },
     }]
