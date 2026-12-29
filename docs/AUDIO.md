@@ -1,5 +1,13 @@
 # Desktop sound
 
+The `qemu-tinyland-audio` proof profile experiments with the separate
+`laputa-audio-native` package. It retains ALSA's shared mix, moves it through
+one confined XSH service, and uses `volume` for the volume keys. Its saved
+levels are in `/var/lib/laputa-audio/levels.json`; it does not migrate or
+delete the existing `/var/lib/alsa/asound.state`. The Workstation still uses
+`laputa-audio` as described below. The two packages install the same paths and
+must not be installed together.
+
 The `laputa-audio` package lets several programs play and record at once, keeps
 one volume for all of them, and moves the sound when a USB card comes or goes.
 Add it to a profile's package roots; `alsa-lib` and `alsa-utils-minimal` come
@@ -99,7 +107,7 @@ xsh laputa.xsh -- build qemu-tinyland-audio
 xsh tests/integration/audio_guest.xsh
 ```
 
-The drill needs KVM, and boots the image twice on one disk. It plays a 440 Hz tone
+The experimental native-audio drill needs KVM, and boots the image twice on one disk. It plays a 440 Hz tone
 with `aplay` and a 1000 Hz tone with Play's player and requires both in every
 fifth of a second that QEMU recorded. It presses the volume and mute keys on the
 virtual keyboard, plugs and pulls a USB sound card while both programs play, runs
