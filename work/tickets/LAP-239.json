@@ -1,0 +1,29 @@
+{
+  "kind": "ticket",
+  "version": 1,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-239"
+  },
+  "title": "Prove all three legacy station tools absent from the installed image, package graph and execution census",
+  "priority": "P1",
+  "campaign": "laputa-station",
+  "scope": [
+    "profiles",
+    "packages",
+    "system",
+    "guest",
+    "qualification/execution-census"
+  ],
+  "gate_ids": [],
+  "capabilities": [],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-238"
+    }
+  ],
+  "state": "open",
+  "resolution": null,
+  "acceptance": null
+}

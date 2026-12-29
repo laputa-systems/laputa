@@ -1,0 +1,27 @@
+{
+  "kind": "ticket",
+  "version": 1,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-236"
+  },
+  "title": "Keep data flowing across group and pairwise renewal and recover after loss of an access point",
+  "priority": "P1",
+  "campaign": "laputa-station",
+  "scope": [
+    "system/wifi_rsn.xsh",
+    "tests/system/wifi_rsn.xsh",
+    "tests/integration/fixtures"
+  ],
+  "gate_ids": [],
+  "capabilities": [],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-234"
+    }
+  ],
+  "state": "open",
+  "resolution": null,
+  "acceptance": null
+}

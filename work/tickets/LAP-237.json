@@ -1,0 +1,23 @@
+{
+  "kind": "ticket",
+  "version": 1,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-237"
+  },
+  "title": "Protect saved credentials and implement explicit join, forget and restart without argument or log disclosure",
+  "priority": "P1",
+  "campaign": "laputa-station",
+  "scope": [
+    "system",
+    "profiles/qemu-workstation",
+    "tests/system",
+    "tests/integration/fixtures"
+  ],
+  "gate_ids": [],
+  "capabilities": [],
+  "depends_on": [],
+  "state": "open",
+  "resolution": null,
+  "acceptance": null
+}

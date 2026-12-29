@@ -1,0 +1,34 @@
+{
+  "kind": "ticket",
+  "version": 1,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-234"
+  },
+  "title": "Qualify WPA2-PSK, EAPOL and CCMP data with the incumbent station stopped",
+  "priority": "P1",
+  "campaign": "laputa-station",
+  "scope": [
+    "system/wifi_rsn.xsh",
+    "system/wifi_wpa_frame.xsh",
+    "system/wifi_wpa_handshake.xsh",
+    "system/wifi_wpa_keys.xsh",
+    "tests/system",
+    "tests/integration/fixtures"
+  ],
+  "gate_ids": [],
+  "capabilities": [],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-233"
+    },
+    {
+      "repo": "laputa-systems/xsh",
+      "id": "XSH-744"
+    }
+  ],
+  "state": "open",
+  "resolution": null,
+  "acceptance": null
+}

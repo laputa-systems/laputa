@@ -103,7 +103,7 @@ PNPM_ROOT ?= $(MIRROR)/target/pnpm
 	test-firecracker-persistent bench-firecracker-persistent \
 	asterinas-setup asterinas-preflight asterinas-fetch asterinas-build \
 	asterinas-test asterinas-boot asterinas-clean asterinas-viability asterinas-shell \
-	profile-plan profile-build profile-test profile-boot profile-clean census-workstation wifi-workstation terminal-workstation remote-workstation \
+	profile-plan profile-build profile-test profile-boot profile-clean census-workstation wifi-workstation wifi-station terminal-workstation remote-workstation \
 	test-pm-native test-pm-docker xsh-native update-checksums \
 	installer-profile installer-image installer-qemu-test installer-disk-test \
 	installer-generation-test installer-qemu-manual \
@@ -492,10 +492,10 @@ census-workstation: need-xsh
 
 # Join, leave and rejoin Wi-Fi networks in the Workstation guest (docs/TINYLAND.md).
 # The guest boots a kernel with simulated radios and gets an access point for them.
-wifi-workstation: need-xsh
+wifi-workstation wifi-station: need-xsh
 	$(WORLD) build --arch $(ARCH) --jobs $(JOBS) --package linux-hwsim --package wpa_supplicant-ap
 	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build qemu-workstation
-	$(HOST_XSH_ENV) $(XSH) tests/integration/workstation_wifi.xsh
+	$(HOST_XSH_ENV) $(XSH) tests/integration/workstation_wifi.xsh $(if $(filter wifi-station,$@),-- --station)
 
 remote-workstation: need-xsh
 	$(HOST_XSH_ENV) $(XSH) tests/integration/workstation_remote.xsh -- "$(WORKSTATION_ROOT)" "$(TINYLAND_ROOT)" "$(TEST_FONT)"

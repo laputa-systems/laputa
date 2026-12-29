@@ -1,0 +1,35 @@
+{
+  "kind": "ticket",
+  "version": 1,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-238"
+  },
+  "title": "Verify roaming, DHCP, DNS, wired failover and locked-session recovery in the experimental Workstation",
+  "priority": "P1",
+  "campaign": "laputa-station",
+  "scope": [
+    "profiles",
+    "system",
+    "tests/integration"
+  ],
+  "gate_ids": [],
+  "capabilities": [],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-235"
+    },
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-236"
+    },
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-237"
+    }
+  ],
+  "state": "open",
+  "resolution": null,
+  "acceptance": null
+}
