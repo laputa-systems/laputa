@@ -79,7 +79,8 @@ the handoff. Keep each test independent of the production image.
 - [Remote desktop QA](TINYLAND.md#remote-launcher-check) covers the packaged
   launcher, Files and image viewer. Extend the guest file and picker
   [census](EXECUTION-CENSUS.md) to mounted-volume removal and Player dispatch. Preserve
-  opt-in automount. U6 still needs shared typed Wayland calls for XSH.
+  opt-in automount. U6 covers these graphical clients and needs shared typed
+  Wayland calls for XSH.
   Test open, save, upload and cancellation through a narrow Chromium adapter. Keep the
   chromium-build hold and Ghostty's owner-only submission rule. Test authenticated time
   sync with a controlled guest fixture before changing any default network behavior.
@@ -579,11 +580,57 @@ tools that a person starts for development don't count.
 | U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | a chromium-build release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
 | U4 | `seatd` | passing descriptors and reading peer credentials over Unix sockets, device and VT operations | Tinyland's recovery and revocation tests against the unchanged wire protocol, and the security review |
 | U5 | `doas` | U4's socket operations; XSH's account and authentication library | Refusals, lockout, terminal handling, cancellation, and the security review |
-| U6 | `tinyland-launcher`, `tinyland-bar` | a Wayland client library in XSH with shared-memory buffers, input and text | Same pixels and input behavior, start time and memory against the Rust programs |
+| U6 | `tinyland-launcher`, `tinyland-bar`, `view`, `see` | typed Wayland client operations in XSH with shared-memory buffers, input and text; native image decoding through img | Graphical and behavioral parity, installed integration, startup time and memory against the pinned Rust programs, and retirement as specified below |
 | U7 | `alsaloop` | U2, and real-time scheduling without allocation pauses | No underruns over the audio proof and under load |
 
-U1 to U3 don't share files and can overlap. U4 comes before U5 because both need the same socket operations. New desktop
-accessories (network, volume, battery, screenshots) wait for U6.
+U1 to U3 don't share files and can overlap. U4 comes before U5 because both need the same socket operations.
+
+### U6: graphical desktop clients
+
+Write the launcher, bar, status and notification presentation, file manager,
+picker and image viewer behavior and UI in XSH. Future settings and desktop
+accessories, including network, volume, battery and screenshots, use the same
+XSH client foundation. Keep the compositor native and the audio work in U2
+and U7. Image decoding and codecs remain native: expose img's display
+operations to XSH rather than reimplementing them. Keep application policy and
+integration here; put reusable typed Wayland and image operations in their
+owning producers. Tinyland's typed `tinyland.xsh.tlr` drives and observes a
+remote session for tests; it is not a Wayland client library.
+
+Start with the launcher: provide the smallest shared typed Wayland operations
+needed to connect, present shared-memory pixels, handle keyboard and pointer
+input and release resources. Extend the existing
+[`remote-workstation`](TINYLAND.md#remote-launcher-check) scenario to run the
+XSH launcher against the pinned Rust launcher: verify rendered pixels,
+filtering, click and keyboard launch, Escape, focus loss, lock and socket
+cleanup, with independent launch receipts. Then run the installed guest
+session checks and compare startup time and idle PSS on equivalent images and
+the same workload. This first slice does not retire the Rust launcher until its
+full installed behavior and census gates pass.
+
+For each replacement, retain the pinned Rust program as the oracle until its
+installed guest checks and adversarial cases pass. The bar must preserve
+workspace and title, network, volume, battery and clock updates, notification
+replacement and expiry, lock and fullscreen visibility, and idle wakeups.
+For Files and `see`, verify navigation, mounted-volume removal, safe file
+operations, image opening and dispatch to Player, thumbnails and viewer
+controls. Preserve img's supported formats, orientation, color handling and
+resource bounds. For all picker modes, verify selection and cancellation,
+including non-UTF-8 names: success returns absolute path bytes terminated by
+NUL, cancellation returns empty output, and callers discard errors or partial
+records and recheck paths when opening. Exercise open, save, upload and cancel
+through the Chromium adapter. Preserve opt-in automount.
+
+Compare pixels, input and observable results with the pinned programs, and
+measure startup and memory under the same conditions. Run the existing remote
+and installed checks against the replacement, extending file and picker coverage
+to include cleanup and failure cases; retain physical display and device gates separately.
+Only after each replacement passes, remove its old runtime binary and package
+from the profile closure, verify the [execution census](EXECUTION-CENSUS.md)
+and installed image, and retire the corresponding upstream crate or executable
+when no supported consumer needs it. A wrapper around the old program is not a
+port. The native image and codec dependencies remain accounted for in the
+[native census](NATIVE-CENSUS.md).
 
 ### Other installed software
 
