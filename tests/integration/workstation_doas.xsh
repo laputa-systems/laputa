@@ -8,7 +8,8 @@ cli main(installed: Path, memory = "4G", minutes = 10) [fs, process, net, env, t
   let root = path.absolute(process.script_path()?)?.resolve()?.parent().parent().parent()
   let drill = installed_drill.new_drill(root, "installed-doas", memory, minutes)?
   fp"{root}/tests/integration/fixtures/workstation_doas.xsh".copy(to: fp"{drill.staging}/drill.xsh")
-  fp"{root}/guest/installed-state-proof.xsh".copy(to: fp"{drill.staging}/proof.xsh")
+  fp"{root}/guest/installed-state-proof.xsh".copy(to: fp"{drill.staging}/qemu-workstation-state.xsh")
+  fp"{root}/guest/workstation-proof-setup.xsh".copy(to: fp"{drill.staging}/proof-setup.xsh")
   fp"{root}/tests/integration/fixtures/installed_doas_setup.xsh".copy(to: fp"{drill.staging}/setup.xsh")
   let elapsed = installed_drill.run_drill(drill, installed, "LAPUTA_DOAS_", setup: workstation_drill.setup_words("/dev/vdb"))?
   print f"workstation doas: ok, {elapsed} ms after power-on"
