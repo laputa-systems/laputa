@@ -33,7 +33,7 @@ export pure valid_attributes(data: Bytes) -> Bool {
   offset == data.len()
 }
 
-pure candidate_for(message: nl.Message, wanted: Bytes, expected_rsn: Bytes?) -> Candidate? {
+pure candidate_for(message: nl.Message, wanted: Bytes, expected_rsn: Bytes?, expected_rsnxe: Bytes?) -> Candidate? {
   return null when wanted.is_empty() or wanted.len() > 32
   return null when [item for item in message.attrs if item.kind == BSS].len() != 1
   let raw = nl.pick(message.attrs, BSS)
@@ -57,6 +57,7 @@ pure candidate_for(message: nl.Message, wanted: Bytes, expected_rsn: Bytes?) -> 
   var offset = 0
   var ssid = null
   var rsn = null
+  var rsnxe = null
   while offset < elements.len() {
     return null when offset + 2 > elements.len()
     let kind = elements.byte_at(offset) ?? 0
@@ -71,24 +72,27 @@ pure candidate_for(message: nl.Message, wanted: Bytes, expected_rsn: Bytes?) -> 
       return null when rsn != null
       rsn = elements[offset..offset + 2 + length]
     }
-    return null when kind == 244
+    if kind == 244 {
+      return null when rsnxe != null
+      rsnxe = elements[offset..offset + 2 + length]
+    }
     if kind == 221 and body.len() >= 4 {
       return null when body[..4] == b"\x00\x50\xf2\x01" or body[..4] == b"\x50\x6f\x9a\x1c"
     }
     offset += 2 + length
   }
-  return null when ssid == null or ssid != wanted or rsn != expected_rsn
+  return null when ssid == null or ssid != wanted or rsn != expected_rsn or rsnxe != expected_rsnxe
   Candidate(ssid: wanted, bssid:, frequency: freq)
 }
 
 ## Returns a recent open BSS matching the exact SSID bytes, or null.
 export pure open_candidate(message: nl.Message, wanted: Bytes) -> Candidate? {
-  candidate_for(message, wanted, null)
+  candidate_for(message, wanted, null, null)
 }
 
-## Returns a recent private BSS matching the SSID and exact RSN element, or null.
-export pure rsn_candidate(message: nl.Message, wanted: Bytes, rsn: Bytes) -> Candidate? {
-  candidate_for(message, wanted, rsn)
+## Returns a recent private BSS matching both RSN elements exactly, including absence of an extension.
+export pure rsn_candidate(message: nl.Message, wanted: Bytes, rsn: Bytes, rsnxe: Bytes? = null) -> Candidate? {
+  candidate_for(message, wanted, rsn, rsnxe)
 }
 
 ## Builds the open association attributes for one interface and BSS.

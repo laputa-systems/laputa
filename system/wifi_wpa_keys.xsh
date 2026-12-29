@@ -12,7 +12,8 @@ export proc passphrase_pmk(passphrase: Bytes, ssid: Bytes) [error] -> Result[Byt
   crypto.pbkdf2_hmac_sha1(passphrase, ssid, 4096, 32)
 }
 
-pure sorted_pair(a: Bytes, b: Bytes) -> Bytes {
+## Orders two equal-length MAC addresses or nonces for the 802.11 pairwise key context.
+export pure sorted_pair(a: Bytes, b: Bytes) -> Bytes {
   for i in range(a.len()) {
     let left = a.byte_at(i) ?? 0
     let right = b.byte_at(i) ?? 0
