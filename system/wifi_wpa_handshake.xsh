@@ -3,6 +3,12 @@
 use system.wifi_wpa_frame as frame
 use system.wifi_wpa_keys as keys
 
+## Station RSN element for PSK and CCMP with no advertised capabilities.
+export const STATION_RSN = b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x02\x00\x00"
+
+## Accepted AP element with 16 PTKSA and one GTKSA replay counter.
+export const WMM_RSN = b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x02\x0c\x00"
+
 ## Private connection context and authenticated handshake progress.
 export type StationState = {pmk: Bytes, authenticator: Bytes, station: Bytes, rsn: Bytes, snonce: Bytes?, last_snonce: Bytes?, confirmed: keys.PairwiseKeys?, anonce: Bytes?, replay: Bytes?, installed_tk: Bytes?, installed_gtk: Bytes?, authorized: Bool}
 
@@ -16,7 +22,7 @@ export proc start(pmk: Bytes, authenticator: Bytes, station: Bytes, rsn: Bytes) 
   guard authenticator != station else { fail "station and authenticator addresses must differ" }
   guard authenticator != bytes.zero(6)? and station != bytes.zero(6)? else { fail "invalid station address" }
   guard (authenticator.byte_at(0) ?? 1).bit_and(1) == 0 and (station.byte_at(0) ?? 1).bit_and(1) == 0 else { fail "station addresses must be unicast" }
-  guard rsn == b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x02\x00\x00" else { fail "unsupported RSN suites or capabilities" }
+  guard rsn == STATION_RSN or rsn == WMM_RSN else { fail "unsupported RSN suites or capabilities" }
   StationState(pmk:, authenticator:, station:, rsn:, snonce: null, last_snonce: null, confirmed: null, anonce: null, replay: null, installed_tk: null, installed_gtk: null, authorized: false)
 }
 
@@ -40,7 +46,7 @@ export proc receive(state: StationState, raw: Bytes, fresh_nonce: Bytes, encrypt
     let snonce = state.snonce ?? fresh_nonce
     let candidate = keys.pairwise_keys(state.pmk, state.authenticator, state.station, incoming.nonce, snonce)?
     let response_kind: frame.ResponseKind = if state.confirmed == null { .PairwiseProof } else { .PairwiseProofRenewal }
-    let unsigned = frame.response(incoming, response_kind, snonce, state.rsn)?
+    let unsigned = frame.response(incoming, response_kind, snonce, STATION_RSN)?
     let reply = keys.sign_response(candidate.kck, unsigned)?
     let next = StationState(pmk: state.pmk, authenticator: state.authenticator, station: state.station, rsn: state.rsn, snonce:, last_snonce: state.last_snonce, confirmed: state.confirmed, anonce: state.anonce, replay: state.replay, installed_tk: state.installed_tk, installed_gtk: state.installed_gtk, authorized: state.authorized)
     return StationStep(next:, reply:, reply_in_clear: ! encrypted, pairwise: null, group: null, group_index: null, group_rsc: null, authorize: false)

@@ -12,7 +12,13 @@ test test_station_rejects_invalid_context [error] {
   let ap = b"\x02\x00\x00\x00\x00\x00"
   let sta = b"\x02\x00\x00\x00\x01\x00"
   let rsn = b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x02\x00\x00"
+  let wmm_rsn = bytes.concat([rsn[..20], b"\x0c\x00"])
+  assert handshake.STATION_RSN == rsn and handshake.WMM_RSN == wmm_rsn
   assert handshake.start(pmk, ap, sta, rsn) is Ok(_)
+  assert handshake.start(pmk, ap, sta, wmm_rsn) is Ok(_)
+  assert handshake.start(pmk, ap, sta, bytes.concat([rsn[..20], b"\x04\x00"])) is Err(_)
+  assert handshake.start(pmk, ap, sta, bytes.concat([rsn[..20], b"\x8c\x00"])) is Err(_)
+  assert handshake.start(pmk, ap, sta, bytes.concat([rsn[..7], b"\x02", rsn[8..]])) is Err(_)
   assert handshake.start(bytes.zero(32)?, ap, sta, rsn) is Err(_)
   assert handshake.start(pmk, ap, sta, rsn[..21]) is Err(_)
   assert handshake.start(pmk, ap, ap, rsn) is Err(_)
@@ -28,8 +34,24 @@ test test_hwsim_pairwise_and_replay [error] {
   let first = handshake.receive(initial, m1, b"\x9c\xf6\x4f\xb3\x40\xbd\x8a\xa3\x2c\x69\x4f\x90\x17\xd1\x82\xdb\xea\x4b\xa3\x9d\x89\x67\x58\x4c\xc3\xce\xf8\x54\xc8\xd0\x11\xec", false)?
   let reply2 = frame.parse_key(first.reply)
   assert reply2 != null and reply2.info == 266
+  assert reply2.data == rsn
   assert first.pairwise == null and first.group == null and ! first.authorize
+  let wmm_rsn = bytes.concat([rsn[..20], b"\x0c\x00"])
+  let wmm_initial = handshake.start(pmk, b"\x02\x00\x00\x00\x00\x00", b"\x02\x00\x00\x00\x01\x00", wmm_rsn)?
+  assert wmm_initial.rsn == wmm_rsn
+  let wmm_first = handshake.receive(wmm_initial, m1, b"\x9c\xf6\x4f\xb3\x40\xbd\x8a\xa3\x2c\x69\x4f\x90\x17\xd1\x82\xdb\xea\x4b\xa3\x9d\x89\x67\x58\x4c\xc3\xce\xf8\x54\xc8\xd0\x11\xec", false)?
+  let wmm_reply = frame.parse_key(wmm_first.reply)
+  assert wmm_reply != null and wmm_reply.data == rsn
+  assert keys.verify_mic(b"\xe6\x9a\xd0\x4f\x76\xd5\xa0\xe3\xde\xd4\xb3\x38\x9b\xdb\x3d\x0c", wmm_reply)?
+  assert handshake.receive(wmm_first.next, m3, b"", false) is Err(_)
+  let wmm_wrapped = b"\x60\x57\xf5\xfc\x35\x29\xd4\xc8\xf8\x60\x84\x06\x34\x02\xe1\x03\xea\x5a\x70\x4a\xb4\x38\xbe\xc0\x0e\x8b\x4a\x66\x6f\xe4\xf6\xec\xc5\x5c\xb3\xd9\xa8\xe6\xe5\xfa\xc0\xf7\xbc\x13\xa1\x41\x6c\xc5\x17\x61\xb5\xd2\x0e\x84\x11\xcd"
+  let wmm_unsigned = bytes.concat([m3[..81], bytes.zero(16)?, m3[97..99], wmm_wrapped])
+  let wmm_m3 = keys.sign_response(b"\xe6\x9a\xd0\x4f\x76\xd5\xa0\xe3\xde\xd4\xb3\x38\x9b\xdb\x3d\x0c", wmm_unsigned)?
+  assert handshake.receive(first.next, wmm_m3, b"", false) is Err(_)
+  let wmm_final = handshake.receive(wmm_first.next, wmm_m3, b"", false)?
+  assert wmm_final.pairwise != null and wmm_final.group != null and wmm_final.authorize
   let final = handshake.receive(first.next, m3, b"", false)?
+  assert wmm_final.pairwise == final.pairwise and wmm_final.group == final.group
   assert final.pairwise != null and final.pairwise.hex() == "471a633c6e1b312cb7823a488ac158a9"
   assert final.group != null and final.group.hex() == "ee430eef973a301d3bd34911c922f931"
   assert final.group_index == 1 and final.authorize
