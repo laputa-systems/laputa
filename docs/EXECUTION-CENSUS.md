@@ -13,11 +13,18 @@ make census-workstation
 make census-workstation PREVIOUS=/path/to/report.json
 ```
 
-The run writes two files to `target/laputa/qemu-workstation/census/`:
+The run writes three files to `target/laputa/qemu-workstation/census/`:
 
 - `report.json`: programs executed in each scenario with their count, what
   started them and the shortest lifetime; resident processes with threads, PSS
   and private memory; installed programs, scripts and libraries with owner and size.
+- `closure.json` joins every installed row to the leased image's PM receipt.
+  The guest must report the same receipt digest. The artifact key names the
+  package build, not a source commit. The native census supplies package-level
+  languages, repositories and intended replacements. A null value means
+  unassigned or unknown. A traced exec with the same path and owner is
+  `observed`. All other files are `installed`. Neither state proves
+  qualification, library loading or an approved replacement.
 - `summary.txt`: the same as text, without the file list.
 
 The run prints when the guest reached each stage, in milliseconds after
@@ -25,8 +32,11 @@ power-on. At a load of about 10 on a 32-thread host, the kernel started the firs
 program after 18 seconds and the census ended after 159. If the first stage
 takes much longer, repeat the census on a less busy host.
 
-With `PREVIOUS`, the run also prints what changed since that report. Copy a
-report elsewhere before the next run, which replaces it.
+With `PREVIOUS`, compare the same architecture and profile. The run prints
+changes and fails on each added native executable or library, including
+a changed provider or file kind at an existing path. Removals cannot offset
+additions. Copy the accepted report elsewhere before the next run replaces it.
+Without a prior report the run establishes an inventory only.
 
 To see the census fail, add a program that no package owns and that ends at
 once. The run must name `/usr/bin/census-probe`:
