@@ -138,8 +138,8 @@ cli main(minutes = 8, probe = false, previous = "") [fs, process, net, env, time
   if let before = earlier {
     for change in census.changes_of(before, report) { print f"changed: {change}" }
   }
-  let problems = census.problems_of(report, known)
+  let problems = [@census.problems_of(report, known), @census.file_client_problems(report)]
   for problem in problems { print f"CENSUS PROBLEM {problem}" }
-  guard problems.is_empty() else { fail f"the execution census found {problems.len()} problems; {here}/programs.json must account for every program" }
+  guard problems.is_empty() else { fail f"the execution census found {problems.len()} problems" }
   print f"execution census: ok, {known.len()} programs listed; {work}/report.json"
 }

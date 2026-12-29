@@ -60,6 +60,20 @@ test census_names_scripts_and_catches_a_program_that_ends_at_once [error] {
   assert report.executed[2].package == "tools"
 }
 
+test census_requires_on_demand_file_clients_and_their_exit [error] {
+  let base = census.report_of(observed(TRACE), "g1", [])?
+  let view = {...base.executed[0], scenario: "files", program: "/usr/bin/view"}
+  let see = {...view, scenario: "image", program: "/usr/bin/see"}
+  let runs = [view, {...view, scenario: "image"}, see, {...view, scenario: "picker"}]
+  let good = {...base, executed: runs, kernel_threads: [{scenario: "files-closed", count: 50}]}
+  assert census.file_client_problems(good) == []
+  assert census.file_client_problems({...good, executed: [one for one in runs if one != see]}).len() == 1
+  assert census.file_client_problems({...good, executed: [@runs, {...view, scenario: "boot"}]}).len() == 1
+  assert !census.file_client_problems({...good, executed: [@runs, view]}).is_empty()
+  assert census.file_client_problems({...good, resident: [{...base.resident[0], program: see.program}]}).len() == 1
+  assert census.file_client_problems({...good, kernel_threads: []}) == ["missing files-closed snapshot"]
+}
+
 test census_names_the_program_that_starts_itself_again [error] {
   let again = "          brief-21      [002] .....     1.300400: sched_process_exec: filename=/proc/self/exe pid=21 old_pid=21\n"
   let report = census.report_of(observed(TRACE.replace("          brief-21 ", with: f"{again}          brief-21 ")), "g1", [])?

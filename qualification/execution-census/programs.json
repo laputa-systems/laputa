@@ -24,6 +24,8 @@
   {"program": "/usr/lib/laputa/tinyland-interactive.xsh", "package": "", "disposition": "core", "purpose": "starts Tinyland as the desktop user"},
   {"program": "/usr/bin/tinyland", "package": "tinyland", "disposition": "core", "purpose": "compositor, window manager and lock screen"},
   {"program": "/usr/bin/tinyland-bar", "package": "tinyland-launcher", "disposition": "core", "purpose": "the status bar"},
+  {"program": "/usr/bin/view", "package": "tinyland-launcher", "disposition": "on-demand", "purpose": "browses files and selects a path"},
+  {"program": "/usr/bin/see", "package": "tinyland-launcher", "disposition": "on-demand", "purpose": "displays the selected image"},
   {"program": "/usr/lib/laputa/terminal.xsh", "package": "", "disposition": "on-demand", "purpose": "starts the terminal with the user's shell; becomes the terminal"},
   {"program": "/usr/bin/ghostty-custom", "package": "ghostty-custom", "disposition": "on-demand", "purpose": "terminal; the session starts with one"},
   {"program": "/usr/bin/xshi", "package": "xsh", "disposition": "on-demand", "purpose": "interactive shell"},

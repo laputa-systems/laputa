@@ -275,6 +275,34 @@ export pure problems_of(report: Report, known: List[Known]) -> List[Str] {
   }
 }
 
+enum FileClient: Str { Browser = "/usr/bin/view", Viewer = "/usr/bin/see" }
+enum FileScenario: Str { Files = "files", Image = "image", Picker = "picker", Closed = "files-closed" }
+
+## Each file client must run only on request and exit before the next snapshot.
+export pure file_client_problems(report: Report) -> List[Str] {
+  let clients: List[FileClient] = [.Browser, .Viewer]
+  let closed: FileScenario = .Closed
+  collect {
+    for program in clients {
+      let expected: List[FileScenario] = match program {
+        Browser => [.Files, .Image, .Picker],
+        Viewer => [.Image],
+      }
+      let runs = [one for one in report.executed if one.program == f"{program}"]
+      for scenario in expected {
+        let count = [one.count for one in runs if one.scenario == f"{scenario}"] |> sum
+        yield f"{scenario} expected one execution of {program}, got {count}" when count != 1
+      }
+      let total = [one.count for one in runs] |> sum
+      yield f"{program} ran {total} times, expected {expected.len()}" when total > expected.len()
+      for one in report.resident {
+        yield f"{program} remained resident during {one.scenario}" when one.program == f"{program}"
+      }
+    }
+    yield "missing files-closed snapshot" when f"{closed}" not in [one.scenario for one in report.kernel_threads]
+  }
+}
+
 ## Rows whose program neither ran nor stayed in this boot.
 export pure unseen_of(report: Report, known: List[Known]) -> List[Str] {
   let seen = [@[one.program for one in report.executed], @[one.program for one in report.resident]]
