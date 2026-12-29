@@ -82,7 +82,7 @@ test test_xnet_service_is_a_confined_boot_longrun [error] {
   assert service.restart.mode == "always"
   assert service.stop_timeout_ms == 10000
   assert service.dependencies.need == ["firewall", "net"]
-  assert service.confine.read == ["/usr", "/etc", "/proc", "/var/lib/xnet"]
+  assert service.confine.read == ["/usr", "/etc", "/proc", "/var/lib/xnet", "/var/lib/laputa/trust"]
   assert service.confine.write == ["/etc/xnet", "/var/lib/xnet", "/run/xnet"]
   assert service.confine.network
   assert xnet_service.agent_path == p"/etc/xnet/agent.json"

@@ -34,10 +34,11 @@ backoff (1 s doubling to 30 s) after a failure. It runs
 
 with `XSH_MODULE_PATH=/usr/lib/xnet/src`. Without `/etc/xnet/agent.json` the
 daemon exits at startup and xinit retries it at the backoff cap; the rest of the
-system boots normally. The service is confined: it reads `/usr`, `/etc`, `/proc`
-and `/var/lib/xnet`, writes `/etc/xnet`, `/var/lib/xnet` and `/run/xnet`, and
-keeps network access because its adapters open UDP sockets and the daemon
-speaks rtnetlink and WireGuard generic netlink.
+system boots normally. The service is confined: it reads `/usr`, `/etc`, `/proc`,
+`/var/lib/xnet` and `/var/lib/laputa/trust` (where `/etc/laputa/trust-policy`
+links for the XSH TLS client), writes `/etc/xnet`, `/var/lib/xnet` and
+`/run/xnet`, and keeps network access because its adapters open UDP sockets and
+the daemon speaks rtnetlink and WireGuard generic netlink.
 
 Enrollment persists across reboot because `/var/lib/xnet` is on the installed
 disk's state tree. `xinit status xnet` appends the daemon's own status fields
