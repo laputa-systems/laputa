@@ -1,5 +1,6 @@
 ##! Behavior coverage for the typed package-recipe boundary.
 use pm.catalog
+use pm.fingerprint
 use pm.recipe
 use pm.sources
 use pm.target
@@ -546,5 +547,29 @@ test test_laputa_pm_ships_the_trust_command {
   let staged = [source.source.display() for source in pkg.upstream_sources]
   for expected in ["repository/pm.xsh", "repository/pm => pm", "repository/vmlib/c_build.xsh => vmlib", "repository/vmlib/confined_task.xsh => vmlib", "repository/trust.xsh", "repository/trust => trust"] {
     assert expected in staged, expected
+  }
+}
+
+test test_xtty_candidate_is_a_native_payload_on_both_targets [fs, env, error] {
+  for arch in ["aarch64", "x86_64"] {
+    let selected = types.parse_target(arch)?
+    let pkg = recipe.load_package_for_target(p"packages/xtty", selected)?
+    assert pkg.kind == .Payload and pkg.name == "xtty"
+    assert pkg.filetree[0].path == p"usr/bin/xtty"
+    assert pkg.upstream_sources.len() == 1
+    let source = pkg.upstream_sources[0]
+    let url = source.source.display()
+    assert url.starts_with("https://github.com/laputa-systems/xtty/releases/download/release-")
+    let checksum = sources.source_checksum(source, arch)?
+    assert sources.pinned_url_sha256(pkg.name, url, checksum)? == checksum
+    let other = if arch == "aarch64" { "x86_64" } else { "aarch64" }
+    let alternate = sources.source_checksum(source, other)?
+    assert alternate != checksum
+    let changed = {...source, checksums: [{arch: arch, sha256: alternate}]}
+    tempdir tmp {
+      let staged = {...pkg, dir: tmp}
+      let before = fingerprint.package_build_input_with_encoding(p".", staged, selected, "test")?
+      assert fingerprint.package_build_input_with_encoding(p".", {...staged, upstream_sources: [changed]}, selected, "test")? != before
+    }
   }
 }

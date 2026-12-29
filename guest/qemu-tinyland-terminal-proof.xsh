@@ -1,5 +1,5 @@
 #!/bin/xsh
-##! The host injects a shifted line and checks the multilingual Ghostty framebuffer.
+##! The host injects a shifted line and checks the multilingual terminal framebuffer.
 proc wait_for(marker: Path) {
   var seconds = 0
   while ! marker.exists() {
@@ -10,6 +10,18 @@ proc wait_for(marker: Path) {
 }
 
 proc terminal_proof() {
+  if "LAPUTA_QEMU_XTTY_PROOF=1" in p"/proc/cmdline".read_text()? {
+    let auxv = p"/proc/self/auxv".read_bytes()?
+    var size = 0
+    for index in range(auxv.len() / 16) {
+      let offset = index * 16
+      let tag = bytes.unpack_le(auxv, 8, offset:)?
+      break when tag == 0
+      if tag == 6 { size = bytes.unpack_le(auxv, 8, offset: offset + 8)? }
+    }
+    guard size > 0 else { fail "missing AT_PAGESZ" }
+    p"/dev/console".write(f"LAPUTA_XTTY AT_PAGESZ={size}\n")
+  }
   let account = user.lookup("laputa")?
   let runtime = fp"/run/user/{account.uid}"
   p"/run/tinyland-proof-prepared".write("ready\n")

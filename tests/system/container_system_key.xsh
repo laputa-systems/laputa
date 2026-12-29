@@ -3,6 +3,19 @@ use system.container_build
 use system.profile as system_profile
 use system.types
 
+test test_xtty_uses_the_shared_guest_proof_and_rejects_outside_links [fs, error] { |ctx|
+  let profile = system_profile.load_system_profile("qemu-xtty", p"profiles")?
+  assert container_build.container_guest_proof_source(p".", profile)? == p"guest/qemu-tinyland-terminal-proof.xsh".resolve()?
+  let root = test.temp_dir(ctx, name: "guest-proof")?
+  (root / "guest").mkdir()
+  (root / "outside").write("outside")
+  (root / "guest/qemu-xtty-proof.xsh").symlink(to: p"../outside")
+  match container_build.container_guest_proof_source(root, profile) {
+    Ok(_) => test.fail("accepted a proof outside guest")
+    Err(problem) => assert "invalid guest proof source" in problem.message
+  }
+}
+
 const FIXTURE_DIGEST = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 type KeyFixture = {plan: Path, manifest: Path, profile: types.SystemProfile, root: Path}

@@ -20,7 +20,7 @@ export let profile: types.SystemProfile = {
   ...desktop.profile,
   name: "qemu-workstation",
   package_roots: [
-    @desktop.profile.package_roots,
+    @[if name == "ghostty-custom" { "xtty" } else { name } for name in desktop.profile.package_roots],
     @[name for name in developer.profile.package_roots if name not in desktop.profile.package_roots],
     @interactive_tools,
     @wireless,
@@ -28,6 +28,7 @@ export let profile: types.SystemProfile = {
   ],
   qemu_smp: developer.profile.qemu_smp,
   forbidden_packages: [
+    "ghostty-custom",
     @[name for name in desktop.profile.forbidden_packages if name not in build_tools],
     @[name for name in developer.profile.forbidden_packages if name not in desktop.profile.forbidden_packages],
   ],

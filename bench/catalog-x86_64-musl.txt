@@ -106,5 +106,6 @@ xinfra
 xinit
 xkeyboard-config
 xsh
+xtty
 zlib
 zlib-rs

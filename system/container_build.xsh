@@ -32,8 +32,14 @@ pure container_overlay_root(name: Str) -> Path {
   fp"/src/laputa/profiles/{name}"
 }
 
-pure container_guest_proof_source(profile: types.SystemProfile) -> Path {
-  fp"/src/laputa/guest/{profile.name}-proof.xsh"
+## Shared proofs must resolve to a regular file in the checkout's guest directory.
+export proc container_guest_proof_source(root: Path, profile: types.SystemProfile) [fs, error] -> Result[Path, Error] {
+  let guest = root.resolve()? / "guest"
+  let source = (guest / f"{profile.name}-proof.xsh").resolve()?
+  guard source.parent == guest and source.is_file()? else {
+    return Err(ContainerBuildError.Failed(f"invalid guest proof source: {source}"))
+  }
+  Ok(source)
 }
 
 pure container_store_root() -> Path {
@@ -132,10 +138,7 @@ proc main() {
 }
 
 proc container_install_proof(profile: types.SystemProfile, overlay: Path) {
-  let guest_proof = container_guest_proof_source(profile)
-  if ! guest_proof.exists() or ! guest_proof.is_file() {
-    return Err(ContainerBuildError.Failed(f"guest proof source is missing: {guest_proof}"))
-  }
+  let guest_proof = container_guest_proof_source(container_repo_root(), profile)?
 
   fs.install(guest_proof, fp"{overlay}/usr/lib/laputa/{profile.name}-proof.xsh", 0o755, parents: true, overwrite: true)
   fs.install(fp"{container_repo_root()}/system/guest_boot_probe.xsh", fp"{overlay}/usr/lib/init/rc.d/00-laputa-guest-boot-probe.boot", 0o755, parents: true, overwrite: true)

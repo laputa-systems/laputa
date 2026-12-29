@@ -9,7 +9,7 @@ use qemu-workstation-input as input
 use qemu-workstation-proof as desk
 
 const DESKTOP_LOG = p"/var/log/tinyland/current"
-const TERMINAL = "/usr/bin/ghostty-custom"
+const TERMINAL = "/usr/bin/xtty"
 const PAGE_TITLE = "laputa-scroll"
 # No frame may be this close before an input, or the frame after it could belong to something earlier.
 const QUIET_MS = 40
@@ -225,7 +225,7 @@ proc open_windows(session: desk.Session) -> Result[Opened, Error] {
   desk.act(socket, ["close"])
   let _ = desk.wait_windows(socket, 0, "the first terminal did not close", 30)?
   # A blinking cursor would draw frames that no input caused.
-  desk.act(socket, ["spawn", TERMINAL, "--cursor-style-blink=false", "-e", "/usr/bin/cat"])
+  desk.act(socket, ["spawn", TERMINAL, "--still", "--", "/usr/bin/cat"])
   let terminal = desk.wait_windows(socket, 1, "the terminal did not open", 30)?.windows[0].id
   let page = fp"{session.runtime}/workstation-scroll.html"
   page.write(PAGE)
