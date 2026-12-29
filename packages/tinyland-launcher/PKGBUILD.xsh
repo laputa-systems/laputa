@@ -88,7 +88,8 @@ proc notices(crates: List[Str], vendor: Path) [fs, error] -> Result[Str, Error] 
 export proc build(dest: Path) [fs, process, env, error] {
   let cargo = process.which("cargo")?
   let cc = process.which("cc")?
-  let triple = pm_target.rust_triple(pm_target.recipe_target()?)?
+  let target = pm_target.recipe_target()?
+  let triple = pm_target.rust_triple(target)?
   let target_root_value = (e"LAPUTA_ROOT" ?? e"XSH_PM_ROOT" ?? "").trim()
   let target_root = if target_root_value != "" { fp"{target_root_value}" } else { cc.parent.parent }
   var libdir = fp"{target_root}/usr/lib"
@@ -108,9 +109,7 @@ export proc build(dest: Path) [fs, process, env, error] {
     pm_rust.rust_stage_standard_library(target_rustlib, staged_rustlib)
   }
 
-  # rustc links a musl target against the libc bundled with the toolchain unless
-  # link-self-contained is off; the programs must link the patched musl package.
-  let rustflags = f"-C target-feature=+crt-static -C link-self-contained=no -C linker={cc} -L native={libdir} --remap-path-prefix={fs.cwd()?}=/build/tinyland"
+  let rustflags = f"{pm_rust.static_musl_flags(target, cc, libdir)?} --remap-path-prefix={fs.cwd()?}=/build/tinyland"
 
   p".cargo/config.toml".remove()
 
