@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 227
+Next: 230
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -47,6 +47,7 @@ and its remaining limits.
 
 ### LAP-210 · P2 · One wrong line in `/etc/sysctl.d` keeps a machine with `doas` from booting
 
+- **Blocked by:** owner: decision:LAP-210/sysctl
 - **Area:** Boot · settings
 - **Where:** `packages/baselayout/files/rootfs/usr/lib/init/rc.boot` (`sysctl_result`, `require_safe_terminal_policy`); `linux.sysctl_load_dirs` in laputa-systems/xsh (`src/modules/linux/real/fs.rs`)
 - **Problem:** `linux.sysctl_load_dirs` stops at the first line that fails, for example a key of a module that is not loaded, and does not name it. Where `doas` is installed, `rc.boot` then fails, so the kernel panics and the machine restarts every 30 seconds. On an installed disk both generations read the same `/etc`, so only the installer medium helps. Without `doas` the boot goes on, but the settings after that line are missing, such as the one that switches IPv6 off. Reproduced in an emulated machine built from the packages.
@@ -57,6 +58,7 @@ and its remaining limits.
 
 ### LAP-211 · P3 · A `/etc/doas.conf` that doesn't load leaves no way to open the Workstation's lock
 
+- **Blocked by:** owner: decision:LAP-211/doas
 - **Area:** Workstation · lock
 - **Where:** `profiles/qemu-workstation/usr/lib/init/rc.d/01-workstation-lock.boot`, `unlock-check` in `profiles/qemu-workstation/usr/share/tinyland/desktop.conf`, `load_paths` in doas-rs
 - **Problem:** Tinyland asks `doas` to check the password. `doas` loads no rules at all while `/etc/doas.conf` is missing, can be written by others, or has a line that doesn't parse. Then no password opens the lock, and nobody can become root to repair the file. With `lock-at-start yes`, which the installer writes with a password, a reboot doesn't help, and an earlier generation reads the same `/etc`. No other login exists. A changed or deleted rule in a file that loads no longer matters: the lock's rule is in `/etc/doas.d`. `tests/integration/lock_rule.xsh` shows both.
@@ -354,6 +356,7 @@ and its remaining limits.
 
 ### LAP-225 · P2 · Ctrl keys don't reach the editor and tmux, and Git finds no editor
 
+- **Blocked by:** owner: decision:LAP-225/ghostty
 - **Area:** Workstation · Terminal
 - **Where:** `packages/ghostty-custom/PKGBUILD.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-interactive.xsh`; joshuarli/ghostty `src/apprt/wayland/seat.zig`
 - **Problem:** The terminal sends `ESC [19;5u` for Ctrl+S and `ESC [17;5u` for Ctrl+Q, where programs expect one control character. `e` takes neither, so a file can't be saved and the editor can only be ended with its window. Ctrl+C stops no program and Ctrl+B doesn't reach tmux, for the same reason. `git commit` without `-m` stops with `cannot run vi`, because Git's own editor isn't installed and the session names no other. Seen with ghostty-custom 1.4.1-6 and e 0.1.13 on 2026-12-27.
@@ -384,6 +387,7 @@ and its remaining limits.
 
 ### LAP-226 · P3 · The launcher can't turn the Workstation off, and the power button does nothing
 
+- **Blocked by:** owner: decision:LAP-226/launcher, owner: decision:LAP-226/button
 - **Area:** Workstation · Desktop
 - **Where:** `profiles/qemu-workstation/usr/share/applications`; `packages/baselayout/files/rootfs/etc/doas.conf` and `installer/desktop_account.xsh`; tinyland `docs/desktop.md`
 - **Problem:** `doas poweroff` and `doas reboot` are the only ways down, and both are typed in a terminal. The launcher has no entry. No program reads the power button, so a press does nothing and holding it cuts the power.
@@ -391,6 +395,50 @@ and its remaining limits.
 - **Acceptance:** What was decided works in the Workstation, a mistaken key doesn't end the session, and the filesystems are clean afterwards.
 - **Fix with:** none
 - **Effort:** M
+
+### LAP-219 · P3 · Choose a browser pointer theme
+
+- **Area:** Workstation · Browser
+- **Where:** [Pointer-theme branch](https://github.com/laputa-systems/laputa/tree/68641c641a8984ed97599574e38b670d22cc1b84)
+- **Problem:** The browser needs a pointer theme. A prepared branch packages Hackneyed and has not been integrated.
+- **Recommendation:** Follow decision:LAP-219/pointer.
+- **Blocked by:** owner: decision:LAP-219/pointer
+- **Acceptance:** The selected theme is packaged and the browser and session checks pass on the integrated image.
+- **Fix with:** none
+- **Effort:** S
+
+### LAP-227 · P3 · Nothing in the Workstation makes an SSH key
+
+- **Area:** Workstation · Developer tools
+- **Where:** `packages/oxish/PKGBUILD.xsh`, `packages/oxish-client/PKGBUILD.xsh`
+- **Problem:** The generator is in the server package, which the Workstation and Developer profiles do not install. The existing [ticket branch](https://github.com/laputa-systems/laputa/blob/f8293334e899e60bbdf8118c0030b701675d5849/TODO.md) reserves this ID.
+- **Recommendation:** Follow decision:LAP-227/keygen.
+- **Blocked by:** owner: decision:LAP-227/keygen
+- **Acceptance:** The installed generator makes the user's key for the Git-over-SSH drill and the server still makes its host key on first boot.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-228 · P2 · Nothing keeps the Workstation's clock right
+
+- **Area:** Workstation · Time
+- **Where:** `profiles/qemu-workstation.xsh`, `packages/ntpd-rs`, `docs/BOOT.md`
+- **Problem:** The Workstation has no automatic clock correction. The existing [ticket branch](https://github.com/laputa-systems/laputa/blob/f8293334e899e60bbdf8118c0030b701675d5849/TODO.md) reserves this ID.
+- **Recommendation:** Follow decision:LAP-228/time.
+- **Blocked by:** owner: decision:LAP-228/time
+- **Acceptance:** Qualify the chosen behavior in a controlled guest, including offline startup, restart and clock recovery, before changing default network behavior.
+- **Fix with:** none
+- **Effort:** M
+
+### LAP-229 · P3 · Decide which XSH command links the Workstation exposes
+
+- **Area:** Workstation · Commands
+- **Where:** `docs/PM.md`, [commands branch](https://github.com/laputa-systems/laputa/tree/5fb28225791b18bbbbd30f7895640072825a192a)
+- **Problem:** A prepared branch adds 134 links, while the package policy adds links only when needed. It has not been tested in a composed image.
+- **Recommendation:** Follow decision:LAP-229/links.
+- **Blocked by:** owner: decision:LAP-229/links
+- **Acceptance:** The selected links work in a composed image and the applicable profile tests pass.
+- **Fix with:** none
+- **Effort:** S
 
 ### LAP-218 · P1 · The screen stays black after an S3 suspend with virtio-gpu
 

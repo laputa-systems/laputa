@@ -132,20 +132,16 @@ proofs, for a machine without KVM.
 complete image. The drive check passed, its password part too, in a hand-made image. LAP-105 has no result: an automatic safety check stopped the
 session that began it, so the owner decides who takes it.
 
-**Open choices for the owner:**
+**Workstation owner gates**
 
-- **The browser's pointer:** Hackneyed, which is ready and closest to Tinyland's own arrow, or Breeze or Bibata, which
-  need a new package.
-- **Keys in Ghostty (LAP-225):** Ctrl with a letter and Alt often don't reach programs, so the editor `e` can't save or quit in the
-  Workstation and tmux has no prefix key. A patch for `src/apprt/wayland` in joshuarli/ghostty is written, but it was never compiled and is on no branch, because that repository's rules
-  bar agents from opening pull requests. May an agent push it there, and who builds and tests it?
-- **The clock (LAP-228):** may the Workstation ask the three authenticated time servers that `qemu-maintained` uses?
-- **A wrong line in `/etc/sysctl.d` (LAP-210):** go on with the boot and name the line, or keep stopping?
-- **A `/etc/doas.conf` that doesn't load (LAP-211):** put the last good one back at boot, or leave it?
-- **Turning off without a terminal (LAP-226):** an entry in the launcher, with or without a password, and what the
-  power button does.
-- **The 134 links above:** all of them, or only the few that are missed? [PM](PM.md) says to add links only when needed.
-- **An SSH key on the Workstation (LAP-227):** move the key generator into a package that client and server share?
+- Browser pointer theme — decision:LAP-219/pointer. The Hackneyed package is prepared and resembles Tinyland's arrow.
+- Ghostty submission and testing — decision:LAP-225/ghostty. Ctrl and Alt failures prevent saving in `e` and
+  using the tmux prefix. The Wayland patch was uncompiled at handoff. Ghostty's own submission rules still apply.
+- Authenticated clock sources — decision:LAP-228/time. The maintained profile supplies the reference configuration.
+- Invalid boot settings — decision:LAP-210/sysctl and decision:LAP-211/doas.
+- Shutdown through the launcher and the physical button — decision:LAP-226/launcher and decision:LAP-226/button.
+- Selection of the 134 proposed command links — decision:LAP-229/links. [PM](PM.md) scopes links to demonstrated need.
+- Packaging the SSH key generator — decision:LAP-227/keygen.
 
 Choices about windows, input and displays are in
 [Tinyland's roadmap](https://github.com/laputa-systems/tinyland/blob/main/docs/roadmap.md#status).
