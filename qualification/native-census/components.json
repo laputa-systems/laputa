@@ -43,7 +43,8 @@
     {"package": "wpa_supplicant", "language": "C", "repository": null, "replacement": null},
     {"package": "xfsprogs", "language": "C", "repository": null, "replacement": null},
     {"package": "xinit", "language": null, "repository": "laputa-systems/laputa", "replacement": null},
-    {"package": "xsh", "language": null, "repository": "laputa-systems/xsh", "replacement": null}
+    {"package": "xsh", "language": null, "repository": "laputa-systems/xsh", "replacement": null},
+    {"package": "xtty", "language": "Rust", "repository": "laputa-systems/xtty", "replacement": null}
   ],
   "providers": [
     {"package": "alsa-lib", "language": "C", "retention": "retained", "role": "Play audio backend (libasound.so.2)"},
