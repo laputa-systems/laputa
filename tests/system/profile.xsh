@@ -132,7 +132,8 @@ test test_workstation_files_entry_runs_the_packaged_view [fs, env, error] { |ctx
   let overlay = fp"{test.temp_dir(ctx, name: "workstation-files")?}/overlay"
   profile.copy_overlay(p"profiles/qemu-workstation", overlay)
   let entry = fp"{overlay}/usr/share/applications/files.desktop".read_lines()?
-  let bindings = fp"{overlay}/usr/share/tinyland/desktop.conf".read_lines()?
+  let bindings = fp"{overlay}/usr/share/laputa/tinyland/desktop.conf".read_lines()?
+  assert !fp"{overlay}/usr/share/tinyland/desktop.conf".exists()?
   assert "Exec=/usr/bin/view" in entry
   assert !("bind super+e" in bindings)
   assert !("bind super+shift+e spawn /usr/bin/view" in bindings)
@@ -154,6 +155,13 @@ test test_workstation_files_entry_runs_the_packaged_view [fs, env, error] { |ctx
   assert "bind super+enter spawn /usr/lib/laputa/terminal.xsh" in bindings
   assert "bind ctrl+enter spawn /usr/lib/laputa/terminal.xsh" in bindings
   assert "bind shift+enter spawn /usr/bin/tinyland-launcher --font /usr/share/fonts/TTF/DejaVuSans.ttf --entries /usr/share/applications -- /usr/bin/ghostty-custom -e" in bindings
+  let session = fp"{overlay}/usr/lib/laputa/tinyland-interactive.xsh".read_text()?
+  assert "let settings = [\"--desktop\", \"/usr/share/tinyland/desktop.conf\", \"--desktop\", \"/usr/share/laputa/tinyland/desktop.conf\", @if changes.exists()" in session
+  assert "let changes = p\"/etc/tinyland/desktop.conf\"" in session
+  assert "@if changes.exists() { [\"--desktop\", f\"{changes}\"] } else { [] }" in session
+  assert "\"tinyland\", \"--seat\", @settings, \"--\", \"/usr/lib/laputa/terminal.xsh\"" in session
+  let compositor = recipe.load_package(p"packages/tinyland")?
+  assert p"usr/share/tinyland/desktop.conf" in [item.path for item in compositor.filetree]
   let pkg = recipe.load_package(p"packages/tinyland-launcher")?
   let paths = [item.path for item in pkg.filetree]
   assert p"usr/bin/view" in paths

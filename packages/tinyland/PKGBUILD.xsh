@@ -17,7 +17,7 @@ export const package_kind = "payload"
 export const ver = "0.1.0"
 
 ## Package recipe export.
-export const rel = "20"
+export const rel = "21"
 
 ## Runtime broker and C runtime.
 export const deps = ["musl", "seatd-rs"]
@@ -32,7 +32,10 @@ export const mkdeps_host = ["cargo", "llvm-toolchain"]
 export let upstream_sources = upstream_pins.tinyland_workspace_sources
 
 ## Package recipe export.
-export const filetree = [{path: p"usr/bin/tinyland", kind: "binary"}]
+export const filetree = [
+  {path: p"usr/bin/tinyland", kind: "binary"},
+  {path: p"usr/share/tinyland/desktop.conf", kind: "file"},
+]
 
 ## Package recipe export.
 export proc build(dest: Path) [fs, process, env, error] {
@@ -119,4 +122,5 @@ export proc build(dest: Path) [fs, process, env, error] {
   }
 
   fs.install(fp"target/{triple}/release/tinyland", fp"{dest}/usr/bin/tinyland", 0o755, parents: true, overwrite: true)
+  fs.install(p"tinyland/data/desktop.conf", fp"{dest}/usr/share/tinyland/desktop.conf", 0o644, parents: true, overwrite: true)
 }
