@@ -54,10 +54,16 @@ is only printed, because a scenario can miss it.
 ## Scenarios
 
 Cold boot to the desktop, 30 seconds idle, locking, 30 seconds locked,
-unlocking, a second terminal with two commands, the volume keys, opening and
-closing the browser, and a virtual USB sound card plugged in and pulled out.
-Memory and processes are counted at the end of the idle and locked periods and
+unlocking, a second terminal with two commands, Files via Super+E, opening
+an image from a fixture folder in a separate viewer, cancelling a picker,
+the volume keys, opening and closing the browser, and a virtual USB sound
+card plugged in and pulled out. Memory and processes are counted at the
+end of the idle and locked periods, after closing the file clients and
 while the browser shows an empty page.
+
+The census requires an execution of `view` in each file scenario and
+`see` in the image scenario. Neither client may remain in these snapshots.
+The picker runs standalone. Browser upload and save require separate checks.
 
 usr's setup, a system upgrade, an agent's worktree and a self-hosted XSH build
 are not covered.
@@ -74,7 +80,10 @@ therefore not those of the shipped kernel.
   first process starts, so a program that lives for microseconds is recorded.
 - An exec of an XSH script names only `/usr/bin/xsh`. A probe at its first
   instruction records the script. The guest agent sets it up as PID 1, drops the
-  record of how it was put into the guest, and then becomes `/init`.
+  proof disk setup from the report and then becomes `/init`. An agent thread marks
+  the start of measurement once its probe is enabled. The reader checks
+  the prelude against the proof disk shell and two XSH helper invocations.
+  An unexpected program or missing start marker fails the run.
 - The kernel counts events that it lost. The census fails if there is one, if
   the trace stops early, or if a script has no name.
 - The agent and what it starts are left out.

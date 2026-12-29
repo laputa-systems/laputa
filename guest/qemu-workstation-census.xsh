@@ -73,8 +73,8 @@ proc arm() {
   let words = [f"arg{index}=+0(+{8 + index * 8}(%sp)):string" for index in [1, 2, 3]].join(" ")
   fp"{TRACE_MOUNT}/uprobe_events".write(f"p:census/xsh {XSH}:{entry_offset(XSH)?} {words}\n")
   fp"{TRACE_MOUNT}/events/census/xsh/enable".write("1")
-  # What put the agent here is not part of the system.
-  fp"{TRACE_MOUNT}/trace".write("")
+  # Tracefs can retain the proof disk's mount and setup execs across an empty write.
+  fp"{TRACE_MOUNT}/trace_marker".write("census-armed\n")
   linux.umount(TRACE_MOUNT)
 }
 
@@ -168,6 +168,43 @@ proc press(keyboard: Int, codes: List[Int]) {
   time.sleep(100ms)
 }
 
+proc wait_client(socket: Path, count: Int, app: Str) {
+  let desktop = desk.wait_windows(socket, count, f"{app} did not open", 30)?
+  guard [w.app_id for w in desktop.windows if w.focused and w.visible] == [app] else {
+    fail f"expected focused {app}: {json.encode(desktop.windows)?}"
+  }
+}
+
+proc exercise_file_clients(socket: Path, keyboard: Int) {
+  mark("files")
+  press(keyboard, [KEY_LEFTMETA, KEY_E])
+  wait_client(socket, 2, "view")
+  press(keyboard, [KEY_ESC])
+  let _ = desk.wait_windows(socket, 1, "Files did not close", 30)?
+
+  with scratch = fs.tempdir_in(p"/run")? {
+    let folder = scratch.host_path()?
+    let image = folder / "sample image.png"
+    image.write("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4AWL6YMQJAAAA//8OLguYAAAABklEQVQDAANJAS4eUU5BAAAAAElFTkSuQmCC".base64_decode()?, mode: 0o644)
+    folder.chmod(0o755)
+    mark("image")
+    desk.act(socket, ["spawn", "/usr/bin/view", folder.display()])
+    wait_client(socket, 2, "view")
+    press(keyboard, [KEY_ENTER])
+    wait_client(socket, 3, "see")
+    press(keyboard, [KEY_ESC])
+    wait_client(socket, 2, "view")
+    press(keyboard, [KEY_ESC])
+    let _ = desk.wait_windows(socket, 1, "the image folder did not close", 30)?
+
+    mark("picker")
+    desk.act(socket, ["spawn", "/usr/bin/view", "--pick", folder.display()])
+    wait_client(socket, 2, "view")
+    press(keyboard, [KEY_ESC])
+    let _ = desk.wait_windows(socket, 1, "the picker did not close", 30)?
+  }
+}
+
 proc scenarios() -> Result[List[Snapshot], Error] {
   let current = desk.session()?
   desk.wait_file(current.socket, "the desktop did not start", 90)
@@ -211,6 +248,11 @@ proc scenarios() -> Result[List[Snapshot], Error] {
   let _ = desk.wait_windows(current.socket, 1, "the second terminal did not close", 30)?
   time.sleep(2s)
 
+  exercise_file_clients(current.socket, keyboard)
+  mark("files-closed")
+  time.sleep(2s)
+  let closed = snapshot("files-closed")?
+
   mark("volume")
   for key in [KEY_VOLUMEUP, KEY_VOLUMEDOWN, KEY_MUTE, KEY_MUTE] {
     press(keyboard, [key])
@@ -235,7 +277,7 @@ proc scenarios() -> Result[List[Snapshot], Error] {
   mark("usb-remove")
   wait_usb_card(false)
   time.sleep(5s)
-  [idle, locked, browsing]
+  [idle, locked, closed, browsing]
 }
 
 # The kernel's own count of what each processor's buffer lost.

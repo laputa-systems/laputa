@@ -77,8 +77,8 @@ the handoff. Keep each test independent of the production image.
   progress by each service through interruption and recovery. Keep LAP-182's typed lifecycle
   events independent of stdout and stderr.
 - [Remote desktop QA](TINYLAND.md#remote-launcher-check) covers the packaged
-  launcher, Files and image viewer. Add mounted-volume removal, Player dispatch
-  and picker scenarios to the installed guest and execution census. Preserve
+  launcher, Files and image viewer. Extend the guest file and picker
+  [census](EXECUTION-CENSUS.md) to mounted-volume removal and Player dispatch. Preserve
   opt-in automount. U6 still needs shared typed Wayland calls for XSH.
   Test open, save, upload and cancellation through a narrow Chromium adapter. Keep the
   chromium-build hold and Ghostty's owner-only submission rule. Test authenticated time
