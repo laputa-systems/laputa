@@ -170,6 +170,7 @@ proc main(...argv: List[Str]) [fs, process, env, error] {
     }
     else => {
       let seed = xsh_seed.xsh_seed_require(laputa_root, value.arch)?
+      xsh_seed.verify_mounted_core(seed)
       let tag = images.ensure_package_tools(docker, laputa_root, value)?
       let status = process.run(
         process.command_argv(docker, seed_smoke_argv(docker, laputa_root, seed, value, tag, args.suites), laputa_root),

@@ -230,6 +230,35 @@ proc write_seed(ctx: TestContext, arch = "aarch64", triple = "aarch64-unknown-li
   root
 }
 
+test test_seed_smoke_requires_the_packaged_applets [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "mounted applets")?
+  fp"{root}/core".mkdir()
+  let command = fp"{root}/core/cat"
+  command.write("original", mode: 0o755)
+  archive.create(fp"{root}/core.tar.xz", root, [p"core/cat"], .Tar, compression: .Xz)
+  xsh_seed.verify_mounted_core(root)
+  let core = fp"{root}/core"
+  let access = core.metadata()?.mode % 512
+  core.chmod(if access == 0o700 { 0o755 } else { 0o700 })
+  assert xsh_seed.verify_mounted_core(root) is Err(_)
+  core.chmod(access)
+  xsh_seed.verify_mounted_core(root)
+  command.chmod(0o644)
+  assert xsh_seed.verify_mounted_core(root) is Err(_)
+  command.chmod(0o755)
+  command.write("stale", mode: 0o755)
+  assert xsh_seed.verify_mounted_core(root) is Err(_)
+  command.write("original", mode: 0o755)
+  xsh_seed.verify_mounted_core(root)
+  fp"{root}/core/.extra".write("unexpected")
+  assert xsh_seed.verify_mounted_core(root) is Err(_)
+  fp"{root}/core/.extra".remove()
+  command.remove()
+  assert xsh_seed.verify_mounted_core(root) is Err(_)
+  command.symlink(to: p"other")
+  assert xsh_seed.verify_mounted_core(root) is Err(_)
+}
+
 test test_seed_require_accepts_a_seed_matching_its_manifest [fs, error] { |ctx|
   let root = write_seed(ctx)?
   assert xsh_seed.xsh_seed_require(root, "aarch64")? == xsh_seed.xsh_seed_dir(root, "aarch64")
