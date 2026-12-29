@@ -8,8 +8,9 @@ This is the single plan for this repository: all current and future work, and th
 
 Use [qemu-xtty](QEMU.md#experimental-xtty-session) to test the terminal
 in isolation on x86-64 and ARM64. The personal font policy conflicts
-with multilingual acceptance (LAP-230). Keep both terminal candidates
-under evaluation. Keep the Chromium Workstation and standalone browser
+with multilingual acceptance (LAP-230). Keep the current font policy
+and pins. The separate fallback build is on hold. Keep Ghostty in
+Workstation and retain the Chromium Workstation and standalone browser
 proofs as reference coverage, including PDF, DevTools and lifecycle checks.
 
 Compose the same desktop for both architectures in Laputa. Integrate

@@ -18,7 +18,7 @@ and its remaining limits.
 - **Area:** Workstation
 - **Where:** `profiles/qemu-xtty.xsh`, `system/text_pixels.xsh`
 - **Problem:** The personal terminal deliberately has no fallback. The 4 KiB and both 16 KiB ARM64 probes received LAPUTA! and rejected twelve identical Arabic boxes.
-- **Recommendation:** Qualify a separate Laputa build with a fixed fallback set.
+- **Recommendation:** Keep the current font policy and pins. Reopen a separate fallback build only on explicit owner direction.
 - **Blocked by:** owner: decision:LAP-230/font
 - **Acceptance:** Preserve the personal oracle and pass the existing multilingual, input and denial checks on both architectures, including both 16 KiB Aurora kernels. Replace the local package input with verified published artifacts before adoption.
 - **Fix with:** none
