@@ -1,7 +1,7 @@
 ##! Artifact proof for the tinyland-launcher package: static executables, their help and the notices of what they link.
+use packages.upstream_pins
 use pm.proof
 use pm.util as pm_util
-use packages.upstream_pins
 
 proc main(rootfs = p"/rootfs") [fs, process, env, error] {
   proof.package_metadata(rootfs, "tinyland-launcher")

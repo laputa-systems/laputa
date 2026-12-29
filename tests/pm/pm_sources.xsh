@@ -648,7 +648,7 @@ test test_sources_check_names_what_a_build_without_network_would_miss [fs, proce
   assert "sources check 4 stored 0 missing 0 unlisted" in complete.stdout
 }
 
-proc git_source_preserves_locked_identity(ctx: TestContext, root_crate: Bool) [fs, net, process, env, error] {
+proc git_source_preserves_locked_identity(ctx: TestContext, root_crate: Bool) {
   let revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   let git_source = f"git+https://github.com/example/fork?rev={revision}#{revision}"
   let tree = test.temp_dir(ctx, name: "git-workspace-tree")?

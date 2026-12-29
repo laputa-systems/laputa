@@ -76,7 +76,10 @@ the handoff. Keep each test independent of the production image.
   During a stall, bound buffering, account for dropped records and show independent forward
   progress by each service through interruption and recovery. Keep LAP-182's typed lifecycle
   events independent of stdout and stderr.
-- U6 starts with typed Wayland calls shared by the bar, launcher and a small file chooser.
+- [Remote desktop QA](TINYLAND.md#remote-launcher-check) covers the packaged
+  launcher, Files and image viewer. Add mounted-volume removal, Player dispatch
+  and picker scenarios to the installed guest and execution census. Preserve
+  opt-in automount. U6 still needs shared typed Wayland calls for XSH.
   Test open, save, upload and cancellation through a narrow Chromium adapter. Keep the
   chromium-build hold and Ghostty's owner-only submission rule. Test authenticated time
   sync with a controlled guest fixture before changing any default network behavior.
@@ -87,7 +90,7 @@ The owner stopped the agent fleet's work earlier this day. This snapshot records
 "Read" means that a second Claude session read the whole change and found no fault; no
 person has reviewed it. No physical machine and no arm64 machine has run any of it.
 
-**On master since December 26, for the Workstation.** Tinyland is pinned at its commit 9e42070c. The bar shows local
+**Workstation on December 26.** The bar shows local
 time, links in the terminal open in the browser, downloads are saved and open, a copied picture outlives its program,
 `ssh HOST` and tmux work in a fresh terminal, and `doas poweroff` and `doas reboot` leave a clean disk. Tested in QEMU
 without KVM; the whole session check passed except `wifi-services-wait`, which fails there for want of speed.

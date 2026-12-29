@@ -1,7 +1,7 @@
 ##! Behavior coverage for loading and validating the qemu-tinyland-ghostty profile.
+use pm.recipe
 use system.profile
 use system.types
-use pm.recipe
 
 pure profiles_root() -> Path {
   p"profiles"
