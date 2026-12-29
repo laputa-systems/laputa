@@ -142,8 +142,13 @@ marker; inspect `console.log` and `qemu.log` first when it fails.
 
 The tinyland profile additionally requires the direct-open denial marker:
 unprivileged opens of the DRM and evdev nodes must fail while the brokered
-session succeeds. Its proof also covers lifecycle behind pre-readiness
-markers: compositor crash reclaim and broker-loss fail-closed restart.
+session succeeds. Before readiness, the kiosk recovers from a compositor
+crash and verifies that Tinyland and Ghostty survive losing the virtio
+keyboard. The aarch64 virt board lacks the PC's PS/2 fallback, so the
+guest rescans PCI and requires that keyboard at its original address
+with group `input` and mode `0660`. It then kills the broker, verifies
+fail-closed recovery and requires the replacement session to accept
+the host's keyboard input.
 
 QMP retries use a closed operation type that admits readiness and screenshot
 requests. Input injection is a separate one-shot operation and cannot be passed
