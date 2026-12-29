@@ -1,5 +1,7 @@
 ##! What the execution census makes of a guest's record: which programs ran in each scenario and what started them, what stayed resident, and what the list of known programs does not explain.
 
+use pm.types as pm_types
+
 const TRACE_LINE = rx"^ *(.+)-([0-9]+) +\[[0-9]+\] +[^ ]+ +([0-9]+)\.([0-9]+): ([a-z_]+|0x[0-9a-f]+): (.*)$"
 # A kernel without symbols writes the address of the function that marks the trace instead of its name.
 const FIELD = rx"""([a-z_0-9]+)=("[^"]*"|[^ ]*)"""
@@ -39,7 +41,7 @@ export type Installed = {path: Str, kind: FileKind, package: Str, bytes: Int}
 export type PackageSize = {name: Str, files: Int, bytes: Int}
 
 ## What the guest agent sends.
-export type Observed = {trace: Str, lost: Int, snapshots: List[Snapshot], files: List[Installed], packages: List[PackageSize]}
+export type Observed = {receipt_sha256: Str, trace: Str, lost: Int, snapshots: List[Snapshot], files: List[Installed], packages: List[PackageSize]}
 
 ## One program in one scenario. `started_by` names what ran in the process or its parent before; `shortest_ms` is null while every instance still runs.
 export type Executed = {scenario: Str, program: Str, package: Str, count: Int, started_by: List[Str], shortest_ms: Float?}
@@ -421,4 +423,71 @@ export pure summary_of(report: Report, known: List[Known]) -> Str {
     }
   }
   f"{lines.join("\n")}\n"
+}
+
+## Package implementations from the native census and Workstation-specific migration targets.
+export type Provider = {package: Str, language: Str}
+
+## Workstation provider and intended successor, where known.
+export type Migration = {package: Str, language: Str?, repository: Str?, replacement: Str?}
+
+## The strongest evidence the census alone can provide for a file.
+export enum Evidence: Str { PresentOnly = "installed", ExecutedHere = "observed" }
+
+## A PM key identifies an artifact, not a revision inferred from the current checkout.
+export type ClosureEntry = {
+  path: Str, kind: FileKind, provider: Str?, package_id: Str?, artifact_key: Str?,
+  language: Str?, repository: Str?, replacement: Str?, qualification: Evidence,
+}
+
+## Project every guest file, including unowned files and programs absent from the trace.
+export pure closure_of(
+  report: Report, artifacts: List[pm_types.GenerationArtifact], providers: List[Provider], migrations: List[Migration],
+) -> Result[List[ClosureEntry], Error] {
+  let packages = {[one.package_name]: one for one in artifacts}
+  let languages = {[one.package]: one.language for one in providers}
+  let targets = {[one.package]: one for one in migrations}
+  guard packages.len() == artifacts.len() and languages.len() == providers.len() and targets.len() == migrations.len() else {
+    fail "duplicate package in generation or native census"
+  }
+  let ran = {[one.program]: one.package for one in report.executed}
+  var rows: List[ClosureEntry] = []
+  for file in report.installed |> sort-by .path {
+    let name = file.package
+    guard name == "" or name in packages else { fail f"{file.path}: {name} absent from generation" }
+    let native = file.kind == .Executable or file.kind == .Library
+    let target = targets.get(name)
+    let language = if file.kind == .Script and file.path.ends_with(".xsh") { "XSH" } else if native {
+      if let Ok(value) = languages.get(name) { value } else if let Ok(one) = target { one.language } else { null }
+    } else { null }
+    rows += [{
+      path: file.path, kind: file.kind, provider: if name == "" { null } else { name },
+      package_id: if let Ok(pkg) = packages.get(name) { pkg.package_id } else { null },
+      artifact_key: if let Ok(pkg) = packages.get(name) { pkg.artifact_key } else { null },
+      language,
+      repository: if let Ok(one) = target { one.repository } else { null },
+      replacement: if native and name in targets { targets.get(name)?.replacement } else { null },
+      qualification: if file.path in ran and ran.get(file.path)? == name { .ExecutedHere } else { .PresentOnly },
+    }]
+  }
+  rows
+}
+
+## Require the receipt that the guest actually read from the selected image.
+export pure verify_receipt(record: Observed, expected: Str) -> Result[Unit, Error] {
+  guard record.receipt_sha256 == expected else { fail "guest and image generation receipts differ" }
+}
+
+## A retired native path must stay absent, even if another program disappeared too.
+export pure native_additions(before: Report, after: Report) -> List[Str] {
+  let previous = {[one.path]: one for one in before.installed}
+  collect {
+    for file in after.installed {
+      continue unless file.kind == .Executable or file.kind == .Library
+      if let Ok(old) = previous.get(file.path) {
+        continue when old.kind == file.kind and old.package == file.package
+      }
+      yield f"new native {file.path} from {file.package}"
+    }
+  }
 }

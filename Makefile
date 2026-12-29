@@ -484,7 +484,7 @@ profile-clean:
 
 # What the Workstation runs, keeps resident and installs, against the committed list
 # (docs/EXECUTION-CENSUS.md). The guest boots a kernel built with exec tracing.
-# PREVIOUS=REPORT prints what changed since an earlier report.json.
+# PREVIOUS=REPORT rejects native additions and prints changes since that report.
 census-workstation: need-xsh
 	$(WORLD) build --arch $(ARCH) --jobs $(JOBS) --package linux-exec-trace
 	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build qemu-workstation

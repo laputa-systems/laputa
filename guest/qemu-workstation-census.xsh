@@ -362,7 +362,7 @@ proc census() {
   fp"{TRACE_MOUNT}/tracing_on".write("0")
   let trace = fp"{TRACE_MOUNT}/trace".read_text()?
   let present = installed()?
-  send({trace, lost: losses()?, snapshots, files: present.files, packages: present.packages})
+  send({receipt_sha256: hash.sha256(p"/var/lib/laputa/generation.json")?.hex(), trace, lost: losses()?, snapshots, files: present.files, packages: present.packages})
 }
 
 proc main() [fs, process, env, net, time, io, error] {
