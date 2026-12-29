@@ -28,9 +28,9 @@ and its remaining limits.
 
 - **Area:** Bootstrap
 - **Where:** `ci/xsh-release`, `infra/asterinas/inputs.lock`, `seed/xsh_seed.xsh`, `packages/xsh/PKGBUILD.xsh`
-- **Problem:** Crabc 6ce1f6ed fixes the 16 KiB startup failure. The host XSH release d3eddeef pins d783a643. The guest currently consumes a separate locally built musl seed.
-- **Recommendation:** Verify the producer and consumer releases in order.
-- **Blocked by:** owner: decision:LAP-231/crabc, owner: decision:LAP-231/xsh
+- **Problem:** [Crabc 68c0a7d5](https://github.com/joshuarli/crabc/releases/tag/release-68c0a7d5c889d92267567d6aec0bfbe660ef5e1c) ships the 16 KiB startup fix on both Linux targets. The host XSH release d3eddeef still pins d783a643. The guest consumes a separate locally built musl seed.
+- **Recommendation:** Verify the [XSH candidate](https://github.com/laputa-systems/xsh/pull/1813) on all three kernels before requesting publication. Check the guest seed separately.
+- **Blocked by:** owner: decision:LAP-231/xsh
 - **Acceptance:** Verify immutable Crabc releases before relinking XSH. Pin the verified host release. Verify the guest release's applets, features, core archive and manifest before adoption. Boot a clean generation with no local substitution on 4 KiB and both Aurora kernels.
 - **Fix with:** none
 - **Effort:** L
