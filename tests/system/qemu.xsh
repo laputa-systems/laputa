@@ -539,6 +539,8 @@ test test_kiosk_cannot_reuse_a_stale_capture_after_an_interrupted_request [fs, p
     Ok(_) => test.fail("accepted a kiosk proof without a verified Ghostty screenshot")
     Err(problem) => assert "missing verified screenshot ghostty-text" in problem.message, problem.message
   }
+  # One tablet move precedes the fixture's 18 keyboard events.
+  assert (fixture.outputs.root / "native-events").read_lines()?.len() == 19
 }
 
 test test_play_waits_only_for_the_terminal_to_be_replaced [fs, process, net, time, error] { |ctx|

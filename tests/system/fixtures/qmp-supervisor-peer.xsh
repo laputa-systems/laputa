@@ -5,6 +5,10 @@
 type QmpKey = {data: Str}
 type QmpKeyEvent = {key: QmpKey, down: Bool}
 type QmpEvent = {data: QmpKeyEvent}
+enum Axis: Str { X = "x", Y = "y" }
+enum Motion: Str { Absolute = "abs" }
+type QmpCoordinate = {axis: Axis, value: Int}
+type QmpAxis = {type: Motion, data: QmpCoordinate}
 type QmpRequest = {execute: Str, id: Int, arguments: Any}
 
 proc argument_after(name: Str) [error] -> Result[Str] {
@@ -92,9 +96,17 @@ proc serve(conn: Int, root: Path) [net, fs, process, io, error] {
     let arguments = request.arguments.require(Record)?
     if request.execute == "input-send-event" {
       let events: List[Any] = arguments.get("events")?.require()?
-      append_line(fp"{root}/native-events", json.encode(events)?)
-      let keys: List[QmpEvent] = arguments.get("events")?.require()?
-      received += [[f"{event.data.key.data}:{event.data.down}" for event in keys].join(",")]
+      if let Ok(motion) = arguments.get("events")?.require(List[QmpAxis]) {
+        assert !(root / "native-events").exists()?
+        assert motion == [
+          QmpAxis(Absolute, QmpCoordinate(X, 28672)),
+          QmpAxis(Absolute, QmpCoordinate(Y, 8192)),
+        ]
+      } else {
+        let keys: List[QmpEvent] = arguments.get("events")?.require()?
+        received += [[f"{event.data.key.data}:{event.data.down}" for event in keys].join(",")]
+      }
+      append_line(root / "native-events", json.encode(events)?)
     } else if request.execute == "screendump" {
       let filename: Str = arguments.get("filename")?.require()?
       append_line(fp"{root}/screenshot-requests", filename)

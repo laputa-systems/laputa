@@ -73,7 +73,7 @@ export pure qemu_asterinas_reference_argv(value: vm.QemuConfig, input: QemuAster
   ].extend(data_disk).extend(network).extend(control)
 }
 
-enum QmpOperation { QmpReady, QmpInput, QmpInputModified, QmpInputBrowser, QmpOpenBrowser, QmpCloseBrowser, QmpAddress, QmpScreenshot(Path) }
+enum QmpOperation { QmpReady, QmpParkPointer, QmpInput, QmpInputModified, QmpInputBrowser, QmpOpenBrowser, QmpCloseBrowser, QmpAddress, QmpScreenshot(Path) }
 enum QmpRetryOperation { QmpRetryReady, QmpRetryScreenshot(Path) }
 error QmpFailure = OutcomeIndeterminate(operation: QmpOperation)
 
@@ -423,6 +423,7 @@ export proc qemu_run_asterinas_reference(
 pure qmp_mode(operation: QmpOperation) -> Str {
   match operation {
     QmpReady => "ready"
+    QmpParkPointer => "park pointer"
     QmpInput => "input"
     QmpInputModified => "input"
     QmpInputBrowser => "input"
@@ -457,6 +458,13 @@ proc qmp_click(dx: Int, dy: Int, press_ms: Int, settle_ms: Int) -> Result[List[v
 proc qmp_steps(operation: QmpOperation) -> Result[List[vm.QmpStep], Error] {
   match operation {
     QmpReady => Ok([]),
+    QmpParkPointer => Ok([
+      .QmpExecute(
+        "input-send-event",
+        json.encode({events: [{type: "abs", data: {axis: "x", value: 28672}}, {type: "abs", data: {axis: "y", value: 8192}}]})?,
+        vm.QmpMutation,
+      ),
+    ]),
     QmpScreenshot(output) => Ok([.QmpExecute("screendump", json.encode({filename: output.display()})?, vm.QmpReadOnly)]),
     QmpInput => {
       let steps: List[vm.QmpStep] = collect {
@@ -857,6 +865,17 @@ export proc run_test(
   let proving = ProofRun(guest:, profile:, outputs:, started:, deadline:)
   var captured = serve_captures_until(proving, profile.proof.ready_marker, [])?
   qemu_qmp_retry(QmpRetryReady, outputs.qmp_socket, deadline)
+  let required = match profile.name {
+    "qemu-tinyland-terminal" => ["ghostty-text"]
+    "qemu-tinyland-manganese" => ["browser-page"]
+    "qemu-tinyland-ghostty" => {
+      # The centered cursor can form a sixth row in Play before it hides.
+      # Park it at (7/8, 1/4) outside both text samples using the virtio tablet.
+      qemu_qmp(QmpParkPointer, outputs.qmp_socket, deadline)
+      ["ghostty-text", "play-text"]
+    }
+    else => []
+  }
   if profile.name == "qemu-tinyland-terminal" {
     let first_frame = capture_path(outputs, "terminal-ready")
     loop {
@@ -887,12 +906,6 @@ export proc run_test(
   qemu_qmp(input_operation, outputs.qmp_socket, deadline)
 
   let verified = serve_captures_until(proving, profile.proof.success_marker, captured)?
-  let required = match profile.name {
-    "qemu-tinyland-terminal" => ["ghostty-text"]
-    "qemu-tinyland-manganese" => ["browser-page"]
-    "qemu-tinyland-ghostty" => ["ghostty-text", "play-text"]
-    else => []
-  }
   for name in required {
     guard name in verified else {
       return Err(types.LaputaError.Profile(f"{profile.name} missing verified screenshot {name}; inspect {qemu_output_locations(outputs)}"))

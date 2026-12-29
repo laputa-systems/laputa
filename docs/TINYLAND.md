@@ -179,7 +179,7 @@ The compositor runs on the host with a private home and Wayland socket.
 The scenario waits for the launcher pixels, types a filter and clicks the
 result. The test checks that only Wheel ran and both sockets disappeared.
 The entry uses host `touch` to leave its receipt. A second session opens
-Files with Super+E and checks the pixels of a PNG thumbnail, its inline
+Files with Super+Shift+E and checks the pixels of a PNG thumbnail, its inline
 preview and the separate `see` window. Both sessions use Tinyland's
 own TLR client. This covers packaged programs independently of the
 installed guest's display and input tests.
@@ -201,10 +201,12 @@ services and boot hooks by link, and starts Tinyland in
 windows tile, workspaces are numbered, and programs drive the compositor through its
 control socket.
 
-- **Settings come in two files.** Each generation brings its defaults in
-  `/usr/share/tinyland/desktop.conf`. `/etc/tinyland/desktop.conf` holds only the user's
-  changes: a setting or binding there replaces the default. So new defaults reach an
-  installed system, whose `/etc` stays. A default binding can be replaced but not removed.
+- **Settings load in three layers.** The `tinyland` package installs shared defaults
+  at `/usr/share/tinyland/desktop.conf`. The Workstation integration layer at
+  `/usr/share/laputa/tinyland/desktop.conf` supplies its terminal, browser, bar, audio and
+  unlock paths. If present, `/etc/tinyland/desktop.conf` loads last for user changes.
+  Later settings replace earlier ones, so package updates bring shared defaults forward
+  while the user's `/etc` remains in place. Bindings can be replaced but not removed.
 - **A mistake in `/etc/tinyland/desktop.conf` doesn't keep the desktop from starting.** The
   wrong line is skipped, the bar names it for 20 seconds, and it goes to
   `/var/log/tinyland/current`. If the line looks as if it was about locking, the session
@@ -332,19 +334,21 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
 | --- | --- |
 | Print Screen | Saves a [picture](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#screenshots) of the output in the home directory |
 | Shift+Print Screen | Saves one of the focused window |
-| Super+Escape | [Locks](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#lock) the session |
-| Super+D | Opens the [launcher](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#launcher): type to filter, Enter or a click starts, Escape closes |
-| Super+E | Opens Files. Press `m` to browse mounted drives and `r` to refresh the listing |
+| Super+Escape | Exits Tinyland to the console |
+| Super+Shift+Escape | [Locks](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#lock) the session |
+| Shift+Enter | Opens the [launcher](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#launcher): type to filter, Enter or a click starts, Escape closes |
+| Super+E | Toggles the layout |
+| Super+Shift+E | Opens Files. Press `m` to browse mounted drives and `r` to refresh the listing |
 
 - **The launcher lists `/usr/share/applications` and nothing else.** The generation brings
   Terminal, Browser, Files, Mount USB drive and Eject USB drive. The binding names the directory, the font and the
-  terminal for entries that need one, so a changed binding in `/etc/tinyland/desktop.conf`
-  can name others.
+  terminal for entries that need one. The Workstation integration layer supplies the font
+  and terminal paths; a user binding in `/etc/tinyland/desktop.conf` can name others.
 - **The [status bar](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#bar)**
   is `tinyland-bar`, which Tinyland starts with the session. It shows the workspaces, the
   focused window's title, the volume of the first sound card, the network, a battery if
-  there is one, and the local time. The `bar` line in the generation's
-  `desktop.conf` names its place, its font and the card. A line in
+  there is one, and the local time. The `bar` line in the Laputa integration layer
+  names its place, its font and the card. A line in
   `/etc/tinyland/desktop.conf` can replace the bar but not remove it. If the bar dies, its
   rows go back to the windows and it stays away until the next session.
 - **`notify TEXT` shows a [short text](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#notifications)**
