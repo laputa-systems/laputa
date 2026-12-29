@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 230
+Next: 233
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -12,6 +12,39 @@ parallel managers or frameworks. [XSH's queue](https://github.com/laputa-systems
 owns shared substrate changes; peer IDs below identify coordination, not authority
 to modify another checkout. Owning topic documents record qualified behavior
 and its remaining limits.
+
+### LAP-230 · P1 · Resolve missing glyphs in the experimental XTTY session
+
+- **Area:** Workstation
+- **Where:** `profiles/qemu-xtty.xsh`, `system/text_pixels.xsh`
+- **Problem:** The personal terminal deliberately has no fallback. The 4 KiB and both 16 KiB ARM64 probes received LAPUTA! and rejected twelve identical Arabic boxes.
+- **Recommendation:** Qualify a separate Laputa build with a fixed fallback set.
+- **Blocked by:** owner: decision:LAP-230/font
+- **Acceptance:** Preserve the personal oracle and pass the existing multilingual, input and denial checks on both architectures, including both 16 KiB Aurora kernels. Replace the local package input with verified published artifacts before adoption.
+- **Fix with:** none
+- **Effort:** L
+
+### LAP-231 · P1 · Adopt published ARM64 XSH with page-aware static startup
+
+- **Area:** Bootstrap
+- **Where:** `ci/xsh-release`, `infra/asterinas/inputs.lock`, `seed/xsh_seed.xsh`, `packages/xsh/PKGBUILD.xsh`
+- **Problem:** Crabc 6ce1f6ed fixes the 16 KiB startup failure. The host XSH release d3eddeef pins d783a643. The guest currently consumes a separate locally built musl seed.
+- **Recommendation:** Verify the producer and consumer releases in order.
+- **Blocked by:** owner: decision:LAP-231/crabc, owner: decision:LAP-231/xsh
+- **Acceptance:** Verify immutable Crabc releases before relinking XSH. Pin the verified host release. Verify the guest release's applets, features, core archive and manifest before adoption. Boot a clean generation with no local substitution on 4 KiB and both Aurora kernels.
+- **Fix with:** none
+- **Effort:** L
+
+### LAP-232 · P1 · Adopt the published ARM64 Linux player
+
+- **Area:** Workstation
+- **Where:** `packages/play/PKGBUILD.xsh`
+- **Problem:** The ARM64 kiosk uses a local archive from Play 4a6f908.
+- **Recommendation:** Add ARM64 in the next release and qualify both targets.
+- **Blocked by:** owner: decision:LAP-232/play
+- **Acceptance:** Verify the new release and both architecture digests, ELF dependencies, FFmpeg ABI, playback, audio and recovery in clean guest builds.
+- **Fix with:** none
+- **Effort:** M
 
 ### LAP-94 · P2 · Seed host-tools still installs build-base instead of the owned clang
 
