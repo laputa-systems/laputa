@@ -26,9 +26,19 @@ const ATTR_CONTROL_PORT_OVER_NL80211 = 264
 const ETH_P_PAE = 34958
 const CCMP = 1027076
 const PSK = 1027074
+const HANDSHAKE_NS = 15000000000
 
 ## Owner teardown also covers AP disappearance during authentication.
-export error RsnError = HandshakeTimeout(message: Str)
+export error RsnError = HandshakeTimeout(message: Str) | AssociationLost(message: Str) | SharedSocket(message: Str)
+
+## Private link context. The caller owns one socket until the session ends.
+export type Session = {owner: nl.Client, interface: nl.Interface, state: handshake.StationState}
+
+## A completed install, or an idle link whose deadline elapsed before a new exchange.
+export enum Change { Pairwise, GroupKey, Idle }
+
+## The next committed session replaces the input, including on an idle return.
+export type Renewal = {session: Session, change: Change}
 
 ## The AP's exact RSN element is authenticated in message 3.
 export type ProtectedCandidate = {network: station.Candidate, rsn: Bytes}
@@ -107,29 +117,67 @@ export proc driver_requests(index: Int, step: handshake.StationStep) [error] -> 
   requests
 }
 
-proc authenticate(client: nl.Client, owner: nl.Client, interface: nl.Interface, initial: handshake.StationState) [process, env, net, time, error] {
-  var state = initial
-  let deadline = time.monotonic()? + 15000000000
-  while time.monotonic()? < deadline {
-    let ready = unix.poll_fds([{fd: owner.fd, events: ["readable"]}], 250ms)?
-    continue when ready.is_empty()
+proc require_association(client: nl.Client, session: Session) [process, error] {
+  guard station.associated(client, session.interface, session.state.authenticator) else {
+    return Err(RsnError.AssociationLost("wireless association lost"))
+  }
+}
+
+proc exchange(client: nl.Client, events: nl.Client?, session: Session, idle_deadline: Int) [process, env, net, time, error] -> Result[Renewal, Error] {
+  let owner = session.owner
+  let interface = session.interface
+  var state = session.state
+  var deadline = idle_deadline
+  var waits = [{fd: owner.fd, events: ["readable"]}]
+  if events != null { waits += [{fd: events.fd, events: ["readable"]}] }
+  loop {
+    let now = time.monotonic()?
+    break when now >= deadline
+    let timeout = time.millis((deadline - now - 1) / 1000000 + 1)
+    let ready = [entry.fd for entry in unix.poll_fds(waits, timeout)?]
+    if events != null and events.fd in ready {
+      let event = nl.receive_event(events)?
+      if event != null and nl.pick_uint(event.attrs, nl.ATTRS.ifindex) == interface.index {
+        require_association(client, session)
+      }
+    }
+    continue when owner.fd not in ready
     let received = linux.recvfrom(owner.fd, 65536)?
     guard received.address.family == "netlink" and received.size == received.data.len() else { fail "invalid control port datagram" }
     let packet = control_frame(received.address.port, received.data, owner.family, interface.index, state.authenticator)
     continue when packet == null
-    guard station.associated(client, interface, state.authenticator) else { fail "wireless association lost" }
+    require_association(client, session)
     let step = handshake.receive(state, packet.payload, random.secure_bytes(32)?, packet.encrypted)?
     for request in driver_requests(interface.index, step)? {
       let _ = nl.request(client, request.cmd, request.attrs)?
     }
+    if state.authorized and state.snonce == null and step.next.snonce != null {
+      deadline = time.monotonic()? + HANDSHAKE_NS
+    }
     state = step.next
-    return when state.authorized
+    if state.authorized and state.snonce == null and (step.pairwise != null or step.group != null) {
+      let change: Change = if step.pairwise != null { .Pairwise } else { .GroupKey }
+      return Renewal(session: {...session, state: state}, change:)
+    }
+  }
+  if state.authorized and state.snonce == null {
+    require_association(client, session)
+    return Renewal({...session, state: state}, .Idle)
   }
   Err(RsnError.HandshakeTimeout("WPA2 handshake timed out"))
 }
 
-## Opens a dedicated connection owner. Close the returned socket to tear down the link.
-export proc join(client: nl.Client, interface: nl.Interface, selected: ProtectedCandidate, pmk: Bytes) [process, env, net, time, error] -> Result[nl.Client, Error] {
+## Waits until a monotonic nanosecond deadline for renewal or loss. A started pairwise
+## exchange gets 15 seconds to finish. Propagate errors to the owner scope for teardown.
+export proc renew(client: nl.Client, events: nl.Client, session: Session, idle_deadline: Int) [process, env, net, time, error] -> Result[Renewal, Error] {
+  guard events.fd != client.fd and events.fd != session.owner.fd and client.fd != session.owner.fd else {
+    return Err(RsnError.SharedSocket("station control, requests and MLME need separate sockets"))
+  }
+  exchange(client, events, session, idle_deadline)
+}
+
+## Opens a connection. Defer nl.disconnect(session.owner) immediately, including on renewal failure.
+export proc join(client: nl.Client, interface: nl.Interface, selected: ProtectedCandidate, pmk: Bytes) [process, env, net, time, error] -> Result[Session, Error] {
   let candidate = selected.network
   let device = nl.attr_u32(nl.ATTRS.ifindex, interface.index)?
   let info = nl.request(client, nl.CMD.get_interface, [device])?
@@ -143,7 +191,7 @@ export proc join(client: nl.Client, interface: nl.Interface, selected: Protected
   var committed = false
   defer { if ! committed { nl.disconnect(owner) } }
   let _ = nl.request(owner, CMD_CONNECT, association_attrs(interface.index, candidate)?)?
-  authenticate(client, owner, interface, initial)
+  let joined = exchange(client, null, Session(owner:, interface:, state: initial), time.monotonic()? + HANDSHAKE_NS)?
   committed = true
-  owner
+  joined.session
 }

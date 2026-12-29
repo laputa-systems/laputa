@@ -57,3 +57,15 @@ test test_reply_then_keys_then_authorization [error] {
   assert [item.cmd for item in renewal] == [129, 11]
   assert nl.pick(nl.parse_attrs(bytes.concat(renewal[0].attrs), 0), 103) == null
 }
+
+test test_renewal_requires_distinct_owner_request_and_event_sockets [process, net, time, env, error] {
+  let owner = nl.Client(fd: 11, family: 27)
+  let request = nl.Client(fd: 12, family: 27)
+  let events = nl.Client(fd: 13, family: 27)
+  let interface = nl.Interface(name: "wlan0", index: 7, phy: 1)
+  let state = handshake.start(bytes.concat([bytes.zero(31)?, b"\x01"]), PEER, b"\x02\x00\x00\x00\x00\x00", ELEMENT)?
+  let link = rsn.Session(owner:, interface:, state:)
+  assert rsn.renew(owner, events, link, 0) is Err(rsn.RsnError.SharedSocket {..})
+  assert rsn.renew(request, owner, link, 0) is Err(rsn.RsnError.SharedSocket {..})
+  assert rsn.renew(request, request, link, 0) is Err(rsn.RsnError.SharedSocket {..})
+}

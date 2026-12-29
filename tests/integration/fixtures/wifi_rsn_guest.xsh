@@ -11,7 +11,12 @@ const PASSPHRASE = "simulated network"
 
 proc on_air(enabled: Bool) {
   let wanted = fp"{AIR}/wanted"
-  let text = if enabled { json.encode({ssid: bytes.from_text(NAME).hex(), security: ["key_mgmt=WPA-PSK", "proto=RSN", "pairwise=CCMP", f"psk=\"{PASSPHRASE}\""], subnet: [192, 0, 2]})? } else { "" }
+  let security = if p"/usr/lib/laputa-drill/hostapd".exists() {
+    ["wpa=2", "wpa_key_mgmt=WPA-PSK", "rsn_pairwise=CCMP", f"wpa_passphrase={PASSPHRASE}", "wpa_group_rekey=7", "wpa_ptk_rekey=11"]
+  } else {
+    ["key_mgmt=WPA-PSK", "proto=RSN", "pairwise=CCMP", f"psk=\"{PASSPHRASE}\""]
+  }
+  let text = if enabled { json.encode({ssid: bytes.from_text(NAME).hex(), security, subnet: [192, 0, 2]})? } else { "" }
   wanted.write_atomic(text)
   for _ in range(200) {
     return when (fp"{AIR}/started".read_text() ?? "-") == text
@@ -69,11 +74,14 @@ proc exercise() [fs, process, net, time, env, error] {
   guard selected != null else { fail "protected access point not found" }
   let candidate = selected.network
   guest.expect("rsn-scan", true, f"{nl.mac_text(candidate.bssid)} on {candidate.frequency} MHz")
-  let owner = rsn.join(client, interface, selected, pmk)?
-  defer { nl.disconnect(owner) }
+  let link = rsn.join(client, interface, selected, pmk)?
+  defer { nl.disconnect(link.owner) }
   run p"/usr/bin/ip" "addr" "add" "192.0.2.2/24" "dev" "wlan0"
   guest.expect("rsn-associated", station.associated(client, interface, candidate.bssid)? and reaches_ap()?, "authorized and reached the access point")
-  station.leave(owner, events, interface, candidate)
+  if p"/usr/lib/laputa-drill/hostapd".exists() {
+    exercise_renewal(client, events, link)
+  }
+  station.leave(link.owner, events, interface, candidate)
   guest.expect("rsn-disconnected", ! station.associated(client, interface, candidate.bssid)? and ! reaches_ap()?, "association and reachability ended")
   let missing = rsn.scan(client, events, interface, ssid)?
   guard missing != null else { fail "protected access point not found before shutdown" }
@@ -84,7 +92,7 @@ proc exercise() [fs, process, net, time, env, error] {
     }
     Err(problem) => { return Err(problem) }
     Ok(unexpected) => {
-      nl.disconnect(unexpected)
+      nl.disconnect(unexpected.owner)
       fail "joined an unavailable access point"
     }
   }
@@ -94,12 +102,73 @@ proc exercise() [fs, process, net, time, env, error] {
   confirm_rejoin(client, interface, returned, pmk)
   station.wait_disconnected(client, events, interface, returned.network.bssid)
   guest.expect("rsn-owner-close", ! reaches_ap()?, "closing the new owner ended data access")
+  if p"/usr/lib/laputa-drill/hostapd".exists() {
+    let ready = rsn.scan(client, events, interface, ssid)?
+    guard ready != null else { fail "protected access point not found before loss test" }
+    confirm_loss(client, events, interface, ready, pmk)
+    on_air(true)
+    let recovered = rsn.scan(client, events, interface, ssid)?
+    guard recovered != null else { fail "protected access point not found after loss" }
+    confirm_rejoin(client, interface, recovered, pmk)
+  }
+}
+
+proc confirm_loss(client: nl.Client, events: nl.Client, interface: nl.Interface, selected: rsn.ProtectedCandidate, pmk: Bytes) {
+  let link = rsn.join(client, interface, selected, pmk)?
+  defer { nl.disconnect(link.owner) }
+  let idle = rsn.renew(client, events, link, time.monotonic()?)?
+  guest.expect("rsn-idle", idle.change == .Idle and reaches_ap()?, "an idle deadline preserved the link")
+  on_air(false)
+  match rsn.renew(client, events, idle.session, time.monotonic()? + 15000000000) {
+    Err(rsn.RsnError.AssociationLost {..}) => {
+      guest.expect("rsn-loss", ! station.associated(client, interface, selected.network.bssid)? and ! reaches_ap()?, "lost link ended renewal and data access")
+    }
+    Err(problem) => { return Err(problem) }
+    Ok(_) => { fail "link survived loss of the access point" }
+  }
 }
 
 proc confirm_rejoin(client: nl.Client, interface: nl.Interface, selected: rsn.ProtectedCandidate, pmk: Bytes) {
   let next = rsn.join(client, interface, selected, pmk)?
-  defer { nl.disconnect(next) }
+  defer { nl.disconnect(next.owner) }
   guest.expect("rsn-rejoined", reaches_ap()?, "a fresh owner reached the restarted access point")
+}
+
+proc broadcast_reply() -> Result[Bool, Error] {
+  let numbers = linux.net_constants()
+  let fd = linux.socket(numbers.AF_INET, numbers.SOCK_DGRAM)?
+  defer { unix.close_fd(fd) }
+  linux.setsockopt_bytes(fd, numbers.SOL_SOCKET, numbers.SO_BINDTODEVICE, b"wlan0\x00")
+  linux.bind(fd, {family: "inet", address: "0.0.0.0", port: 46568, scope_id: 0})
+  let challenge = random.secure_bytes(16)?
+  let _ = linux.sendto(fd, challenge, {family: "inet", address: "192.0.2.1", port: 46567, scope_id: 0})?
+  let ready = unix.poll_fds([{fd, events: ["readable"]}], 2s)?
+  return false when ready.is_empty()
+  let reply = linux.recvfrom(fd, 32)?
+  reply.address.address == "192.0.2.1" and reply.address.port == 46567 and reply.data == challenge
+}
+
+proc exercise_renewal(client: nl.Client, events: nl.Client, initial: rsn.Session) {
+  var link = initial
+  var pairwise = false
+  var multicast = false
+  let deadline = time.monotonic()? + 30000000000
+  while time.monotonic()? < deadline and (! pairwise or ! multicast) {
+    let renewal = rsn.renew(client, events, link, deadline)?
+    link = renewal.session
+    match renewal.change {
+      rsn.Pairwise => {
+        guest.expect("rsn-pairwise", reaches_ap()?, "data reached the AP after pairwise key renewal")
+        pairwise = true
+      }
+      rsn.GroupKey => {
+        guest.expect("rsn-group", broadcast_reply()? and reaches_ap()?, "received the AP's broadcast and ping reply after group key renewal")
+        multicast = true
+      }
+      rsn.Idle => { break }
+    }
+  }
+  guard multicast and pairwise else { fail "incomplete WPA2 renewal" }
 }
 
 guest.finish(exercise())

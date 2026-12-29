@@ -4,6 +4,7 @@
 ##! NETWORK holds what to send as JSON, or doesn't exist while the access point is off. STARTED gets a copy of it once the network is up.
 const INTERFACE = "wlan1"
 const PROGRAM = "/usr/lib/laputa-drill/wpa_supplicant-ap"
+const HOSTAPD = "/usr/lib/laputa-drill/hostapd"
 # What every name resolves to: a machine that only this side reaches. It takes connections on port 80.
 const FAR = [203, 0, 113, 9]
 const FAR_ADDRESS = "203.0.113.9"
@@ -11,13 +12,13 @@ const FAR_ADDRESS = "203.0.113.9"
 # SUBNET is the first three bytes of its addresses: the access point is .1 and its one lease .100.
 type Network = {ssid: Str, security: List[Str], subnet: List[Int]}
 
-proc dhcp_socket() -> Result[Int, Error] {
+proc broadcast_socket(port: Int) -> Result[Int, Error] {
   let numbers = linux.net_constants()
   let fd = linux.socket(numbers.AF_INET, numbers.SOCK_DGRAM)?
   linux.setsockopt_int(fd, numbers.SOL_SOCKET, numbers.SO_REUSEADDR, 1)
   linux.setsockopt_int(fd, numbers.SOL_SOCKET, numbers.SO_BROADCAST, 1)
   linux.setsockopt_bytes(fd, numbers.SOL_SOCKET, numbers.SO_BINDTODEVICE, bytes.from_text(f"{INTERFACE}\0"))
-  linux.bind(fd, {family: "inet", address: "0.0.0.0", port: 67, scope_id: 0})
+  linux.bind(fd, {family: "inet", address: "0.0.0.0", port, scope_id: 0})
   fd
 }
 
@@ -89,15 +90,23 @@ pure address_of(subnet: List[Int]) -> Str {
 
 proc start(network: Network, work: Path) -> Result[ProcessHandle, Error] {
   let config = fp"{work}/ap.conf"
-  let lines = [f"ctrl_interface={work}/ap-control", "network={", f"ssid={network.ssid}", "mode=2", "frequency=2412", @network.security, "}", ""]
+  let renewal = fp"{HOSTAPD}".exists()?
+  let lines = if renewal {
+    [f"interface={INTERFACE}", "driver=nl80211", "hw_mode=g", "channel=1", f"ssid2={network.ssid}", @network.security, ""]
+  } else {
+    [f"ctrl_interface={work}/ap-control", "network={", f"ssid={network.ssid}", "mode=2", "frequency=2412", @network.security, "}", ""]
+  }
   config.write(lines.join("\n"))
   let log = fp"{work}/ap.log"
   log.remove()
-  let program = spawn process.command_argv(Path(PROGRAM), [PROGRAM, "-i", INTERFACE, "-D", "nl80211", "-c", f"{config}"], stdout: log, stderr: log)?
+  let argv = if renewal { [HOSTAPD, f"{config}"] } else { [PROGRAM, "-i", INTERFACE, "-D", "nl80211", "-c", f"{config}"] }
+  let program = spawn process.command_argv(fp"{argv[0]}", argv, stdout: log, stderr: log)?
   for _ in range(100) {
     return program when "AP-ENABLED" in (log.read_text() ?? "")
     time.sleep(100ms)
   }
+  program.cancel()
+  fail "the reference access point did not start" when renewal
   fail f"the access point did not start: {log.read_text()?}"
 }
 
@@ -109,9 +118,13 @@ proc main(wanted: Path, started: Path) [fs, process, net, env, time, error] {
   run p"/usr/bin/ip" "link" "set" "dev" "lo" "up"
   run p"/usr/bin/ip" "link" "set" "dev" $INTERFACE "up"
   run p"/usr/bin/ip" "addr" "add" f"{FAR_ADDRESS}/32" "dev" "lo"
-  let dhcp = dhcp_socket()?
+  let dhcp = broadcast_socket(67)?
   let names = dns_socket()?
   let web = web_socket()?
+  let probe = if fp"{HOSTAPD}".exists() { broadcast_socket(46567)? } else { null }
+  defer { if probe != null { unix.close_fd(probe) } }
+  var listeners = [dhcp, names, web]
+  if probe != null { listeners += [probe] }
   var sent = ""
   var subnet: List[Int] = []
   var program: ProcessHandle? = null
@@ -137,7 +150,13 @@ proc main(wanted: Path, started: Path) [fs, process, net, env, time, error] {
       sent = text
       started.write(text)
     }
-    let ready = [one.fd for one in unix.poll_fds([{fd, events: ["readable"]} for fd in [dhcp, names, web]], 200ms)?]
+    let ready = [one.fd for one in unix.poll_fds([{fd, events: ["readable"]} for fd in listeners], 200ms)?]
+    if probe != null and probe in ready {
+      let request = linux.recvfrom(probe, 32)?
+      if request.address.address == "192.0.2.2" and request.address.port == 46568 and request.size == 16 {
+        let _ = linux.sendto(probe, request.data, {family: "inet", address: "255.255.255.255", port: 46568, scope_id: 0})?
+      }
+    }
     if dhcp in ready { serve_dhcp(dhcp, subnet) }
     if names in ready { serve_dns(names) }
     if web in ready { unix.close_fd(linux.accept(web)?.fd) }
