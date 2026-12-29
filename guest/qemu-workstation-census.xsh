@@ -177,7 +177,7 @@ proc wait_client(socket: Path, count: Int, app: Str) {
 
 proc exercise_file_clients(socket: Path, keyboard: Int) {
   mark("files")
-  press(keyboard, [KEY_LEFTMETA, KEY_E])
+  press(keyboard, [KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_E])
   wait_client(socket, 2, "view")
   press(keyboard, [KEY_ESC])
   let _ = desk.wait_windows(socket, 1, "Files did not close", 30)?
@@ -219,7 +219,7 @@ proc scenarios() -> Result[List[Snapshot], Error] {
 
   mark("lock")
   set_password("laputa")
-  press(keyboard, [KEY_LEFTMETA, KEY_ESC])
+  press(keyboard, [KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_ESC])
   wait_locked(current.socket, true)
   time.sleep(2s)
 

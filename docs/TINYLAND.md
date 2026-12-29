@@ -136,7 +136,7 @@ The compositor runs on the host with a private home and Wayland socket.
 The scenario waits for the launcher pixels, types a filter and clicks the
 result. The test checks that only Wheel ran and both sockets disappeared.
 The entry uses host `touch` to leave its receipt. A second session opens
-Files with Super+E and checks the pixels of a PNG thumbnail, its inline
+Files with Super+Shift+E and checks the pixels of a PNG thumbnail, its inline
 preview and the separate `see` window. Both sessions use Tinyland's
 own TLR client. This covers packaged programs independently of the
 installed guest's display and input tests.
@@ -289,9 +289,11 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
 | --- | --- |
 | Print Screen | Saves a [picture](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#screenshots) of the output in the home directory |
 | Shift+Print Screen | Saves one of the focused window |
-| Super+Escape | [Locks](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#lock) the session |
-| Super+D | Opens the [launcher](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#launcher): type to filter, Enter or a click starts, Escape closes |
-| Super+E | Opens Files. Press `m` to browse mounted drives and `r` to refresh the listing |
+| Super+Escape | Exits Tinyland to the console |
+| Super+Shift+Escape | [Locks](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#lock) the session |
+| Shift+Enter | Opens the [launcher](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#launcher): type to filter, Enter or a click starts, Escape closes |
+| Super+E | Toggles the layout |
+| Super+Shift+E | Opens Files. Press `m` to browse mounted drives and `r` to refresh the listing |
 
 - **The launcher lists `/usr/share/applications` and nothing else.** The generation brings
   Terminal, Browser, Files, Mount USB drive and Eject USB drive. The binding names the directory, the font and the

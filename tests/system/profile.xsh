@@ -134,7 +134,10 @@ test test_workstation_files_entry_runs_the_packaged_view [fs, env, error] { |ctx
   let entry = fp"{overlay}/usr/share/applications/files.desktop".read_lines()?
   let bindings = fp"{overlay}/usr/share/tinyland/desktop.conf".read_lines()?
   assert "Exec=/usr/bin/view" in entry
-  assert "bind super+e spawn /usr/bin/view" in bindings
+  assert !("bind super+e" in bindings)
+  assert "bind super+shift+e spawn /usr/bin/view" in bindings
+  assert !("bind super+esc" in bindings)
+  assert "bind super+shift+esc lock" in bindings
   let pkg = recipe.load_package(p"packages/tinyland-launcher")?
   let paths = [item.path for item in pkg.filetree]
   assert p"usr/bin/view" in paths

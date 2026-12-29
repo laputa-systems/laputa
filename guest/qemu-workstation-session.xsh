@@ -490,7 +490,7 @@ proc click(here: Desk, x: Int, y: Int) {
 proc open_launcher(here: Desk) -> Result[desk.Window, Error] {
   let socket = here.session.socket
   let count = desk.desktop(socket)?.windows.len()
-  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_D])
+  input.chord(here.keyboard, [KEY_LEFTSHIFT, KEY_ENTER])
   let now = desk.wait_windows(socket, count + 1, "the launcher did not open", 10)?
   let found = [window for window in now.windows if window.app_id == LAUNCHER_APP]
   guard found.len() == 1 else { fail f"the launcher has {found.len()} windows" }
@@ -711,7 +711,7 @@ proc refuses(socket: Path, action: List[Str], reason: Str) -> Bool {
 
 proc lock(here: Desk) -> Result[Bool, Error] {
   let socket = here.session.socket
-  let lock_chord = [KEY_LEFTMETA, KEY_ESC]
+  let lock_chord = [KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_ESC]
   let still = open_still_page(here, "#count")?
   var ok = report("lock-without-password", refuses(socket, ["lock"], "set a password first") and ! is_locked(socket)?, "refused for an account that never had a password")
 
@@ -740,7 +740,7 @@ proc lock(here: Desk) -> Result[Bool, Error] {
   input.send(here.tablet, [input.tap(BTN_LEFT, false)])
   input.chord(here.keyboard, [KEY_LEFTMETA, KEY_3])
   input.chord(here.keyboard, [KEY_LEFTMETA, KEY_ENTER])
-  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_D])
+  input.chord(here.keyboard, [KEY_LEFTSHIFT, KEY_ENTER])
   input.chord(here.keyboard, [KEY_SYSRQ])
   input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_V])
   time.sleep(8s)
