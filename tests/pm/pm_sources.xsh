@@ -656,13 +656,20 @@ proc git_source_preserves_locked_identity(ctx: TestContext, root_crate: Bool) {
   let crate_root = if root_crate { checkout } else { fp"{checkout}/forked" }
   fp"{crate_root}/src".mkdir()
   if ! root_crate { fp"{checkout}/Cargo.toml".write("[workspace]\nmembers = [\"forked\"]\n") }
-  fp"{crate_root}/Cargo.toml".write("[package]\nname = \"forked\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+  let dependency = if root_crate { "[dependencies]\ncodec = { path = \"codecs/nested\" }\n" } else { "" }
+  fp"{crate_root}/Cargo.toml".write("[package]\nname = \"forked\"\nversion = \"0.1.0\"\nedition = \"2021\"\n" + dependency)
+  if root_crate {
+    fp"{checkout}/codecs/nested/src".mkdir()
+    fp"{checkout}/codecs/nested/Cargo.toml".write("[package]\nname = \"codec\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+    fp"{checkout}/codecs/nested/src/lib.rs".write("")
+  }
   fp"{crate_root}/src/lib.rs".write("pub fn answer() -> u32 { 42 }\n")
   let tarball = test.temp_path(ctx, name: "git-workspace.tar.gz")
   archive.create(tarball, tree, [fp"fork-{revision}"], .Tar)
   let cache = test.temp_dir(ctx, name: "git-workspace-cache")?
   let archive_sha256 = cache_file(cache, tarball)?
   let lockfile = test.temp_path(ctx, name: "Cargo.lock")
+  let nested = if root_crate { f"dependencies = [\"codec\"]\n\n[[package]]\nname = \"codec\"\nversion = \"0.1.0\"\nsource = \"{git_source}\"\n" } else { "" }
   lockfile.write(f"""version = 4
 
 [[package]]
@@ -674,6 +681,7 @@ dependencies = ["forked"]
 name = "forked"
 version = "0.1.0"
 source = "{git_source}"
+{nested}
 """)
   let lock_sha256 = cache_file(cache, lockfile)?
   let base = crate_set_package("https://upstream.invalid/Cargo.lock", lock_sha256)
@@ -720,12 +728,15 @@ forked = {{ git = "https://github.com/example/fork", rev = "{revision}" }}
   let from_git: List[Record] = collect {
     for package in packages {
       let name: Str = package.get("name")?.require()?
-      yield package when name == "forked"
+      yield package when name == "forked" or name == "codec"
     }
   }
-  assert from_git.len() == 1
-  let retained: Str = from_git[0].get("source")?.require()?
-  assert retained == git_source
+  let expected = if root_crate { 2 } else { 1 }
+  assert from_git.len() == expected
+  for package in from_git {
+    let retained: Str = package.get("source")?.require()?
+    assert retained == git_source
+  }
   assert fp"{src}/Cargo.lock".read_text()? == lockfile.read_text()?
 }
 
