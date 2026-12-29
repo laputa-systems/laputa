@@ -1,5 +1,6 @@
 ##! Behavior coverage for what the execution census concludes from a guest's record.
 use pm.fingerprint
+use pm.generation
 use pm.recipe
 use pm.types as pm_types
 use system.execution_census as census
@@ -202,6 +203,26 @@ test census_binds_native_files_to_the_installed_artifact [fs, error] {
   assert rows[4].replacement == "Crabc" and rows[4].artifact_key == "second"
   assert census.closure_of(report, [], providers, migrations) is Err(_)
   assert census.closure_of(report, artifacts, providers, [@migrations, @migrations]) is Err(_)
+}
+
+test census_requires_both_overlay_and_guest_bytes [fs, error] { |ctx|
+  let overlay = test.temp_dir(ctx, name: "overlay")?
+  let script = overlay / "command"
+  script.write("hello")
+  let digest = generation.overlay_digest(overlay)?
+  let row: census.ClosureEntry = {
+    path: "/command", kind: .Script, provider: null, package_id: null, artifact_key: null,
+    repository: null, language: null, replacement: null, qualification: .PresentOnly,
+  }
+  let measured = {["/command"]: hash.sha256(script)?.hex()}
+  let owned: census.ClosureEntry = {...row, provider: "package"}
+  let link: census.ClosureEntry = {...row, kind: .Link}
+  let files = census.overlay_files(overlay, digest, measured, [row, owned, link])?
+  assert files[0] == {...row, repository: "laputa-systems/laputa"}
+  assert files[1] == owned and files[2] == link
+  assert census.overlay_files(overlay, digest, {["/command"]: b"changed".sha256().hex()}, [row])? == [row]
+  (overlay / "other").write("unrelated")
+  assert census.overlay_files(overlay, digest, measured, [row])? == [row]
 }
 
 test census_native_closure_rejects_swaps_even_at_equal_count [error] {

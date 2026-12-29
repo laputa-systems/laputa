@@ -3,6 +3,7 @@
 use pm.catalog as pm_catalog
 use pm.digest as pm_digest
 use pm.fingerprint as pm_fingerprint
+use pm.generation as pm_generation
 use pm.types as pm_types
 
 const TRACE_LINE = rx"^ *(.+)-([0-9]+) +\[[0-9]+\] +[^ ]+ +([0-9]+)\.([0-9]+): ([a-z_]+|0x[0-9a-f]+): (.*)$"
@@ -475,6 +476,30 @@ export enum Evidence: Str { PresentOnly = "installed", ExecutedHere = "observed"
 export type ClosureEntry = {
   path: Str, kind: FileKind, provider: Str?, package_id: Str?, artifact_key: Str?,
   language: Str?, repository: Str?, replacement: Str?, qualification: Evidence,
+}
+
+## Attribute unpackaged files only when the complete overlay and individual guest bytes match.
+export proc overlay_files(
+  overlay: Path, expected: Str, installed: Map[Str], files: List[ClosureEntry],
+) [fs, error] -> Result[List[ClosureEntry], Error] {
+  return Ok(files) unless pm_generation.overlay_digest(overlay)? == expected
+  var matched: Map[Bool] = {}
+  for entry in fs.walk(overlay, hidden: true, gitignore: false) {
+    continue unless entry.kind == "file"
+    let path = "/" + entry.path.strip_prefix(overlay)?.display()
+    if let Ok(digest) = installed.get(path) {
+      matched[path] = hash.sha256(entry.path)?.hex() == digest
+    }
+  }
+  collect {
+    for file in files {
+      if file.provider == null and file.kind != .Link and (matched.get(file.path) ?? false) {
+        yield {...file, repository: "laputa-systems/laputa"}
+      } else {
+        yield file
+      }
+    }
+  }
 }
 
 ## Project every guest file, including unowned files and programs absent from the trace.

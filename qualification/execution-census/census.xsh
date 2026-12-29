@@ -7,6 +7,7 @@ use pm.generation as pm_generation
 use pm.plan_json as pm_plan_json
 use system.build
 use system.build_store
+use system.container_build
 use system.execution_census as census
 use system.profile
 use system.qemu
@@ -130,7 +131,11 @@ cli main(minutes = 8, probe = false, previous = "") [fs, process, net, env, time
   let observed = record_of(outputs.console_log.read_text()?, work, hash.sha256(receipt_file)?.hex())?
   let report = census.report_of(observed, bundle.name, [one.package for one in providers])?
   let migrations = json.get(table, ["workstation"])?.require(List[census.Migration])?
-  let files = census.closure_of(report, receipt.artifacts, providers, migrations)?
+  var files = census.closure_of(report, receipt.artifacts, providers, migrations)?
+  tempdir stage {
+    let overlay = container_build.container_prepare_overlay(root, declared, stage)?
+    files = census.overlay_files(overlay, receipt.profile.overlay_sha256, observed.installed_sha256_by_path, files)?
+  }
   json.write(fp"{work}/closure.json", {
     format: "laputa-workstation-closure-1", image: bundle.name, generation: receipt.generation_sha256,
     overlay: receipt.profile.overlay_sha256, build_plan_sha256: plan.plan_sha256,
