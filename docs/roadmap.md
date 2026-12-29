@@ -132,7 +132,11 @@ proofs, for a machine without KVM.
 complete image. The drive check passed, its password part too, in a hand-made image. LAP-105 has no result: an automatic safety check stopped the
 session that began it, so the owner decides who takes it.
 
-**Open choices for the owner:**
+**Open choices for the owner:** The structured records are decision:LAP-219/pointer,
+decision:LAP-225/ghostty, decision:LAP-228/time, decision:LAP-210/sysctl,
+decision:LAP-211/doas, decision:LAP-226/launcher, decision:LAP-226/button,
+decision:LAP-229/links and decision:LAP-227/keygen. The prose remains until the
+reader and its enforcement are adopted here.
 
 - **The browser's pointer:** Hackneyed, which is ready and closest to Tinyland's own arrow, or Breeze or Bibata, which
   need a new package.
