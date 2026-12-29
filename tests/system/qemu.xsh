@@ -726,6 +726,25 @@ test test_firmware_boot_passes_no_kernel_and_carries_kernel_words_in_smbios [err
   assert "type=11,value=laputa.cmdline-extra=a,,b" in qemu.append_kernel_words(interactive, "a,b"), "commas escaped"
 }
 
+test arm64_proof_disk_is_last_in_guest_order [error] {
+  let outputs = build.outputs(p"/work/fixture")
+  let proof = qemu.ProofDisk(disk: p"/work/inputs.qcow2", program: ["proof.xsh"], init: "/init")
+  for os in ["Linux", "Darwin"] {
+    let config = fixture_qemu(os, "aarch64")?
+    for development in [true, false] {
+      let argv = qemu.qemu_command_argv(config, {...fixture_profile(), development}, outputs, types.Test)
+      let attached = qemu.with_proof_disk(argv, config.target, proof)
+      assert attached[0] == config.qemu.display()
+      let index = position(attached, "virtio-blk-device,drive=proof")
+      let first = if development { "root" } else { "state" }
+      assert index > 0 and index < position(attached, f"virtio-blk-device,drive={first}")
+      let words = attached[position(attached, "-append") + 1]
+      let device = if development { "vdb" } else { "vdc" }
+      assert f"mount -t ext4 -o ro /dev/{device} /run" in words
+    }
+  }
+}
+
 test test_a_proof_disk_is_the_last_disk_and_its_setup_the_last_kernel_words [error] {
   let config = fixture_qemu("Linux", "x86_64")?
   let outputs = build.outputs(p"/work/fixture")
