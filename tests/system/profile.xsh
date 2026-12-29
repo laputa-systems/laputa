@@ -77,6 +77,17 @@ test test_qemu_tinyland_ghostty_profile_has_exact_runtime_intent [fs, error] {
   assert value.development
 }
 
+test test_qemu_tinyland_terminal_is_independent_of_media_and_virgl [fs, error] {
+  let kiosk = profile.load_system_profile("qemu-tinyland-ghostty", profiles_root())?
+  let terminal = profile.load_system_profile("qemu-tinyland-terminal", profiles_root())?
+  assert terminal.package_roots == [name for name in kiosk.package_roots if name != "play"].push("font-ttf-dejavu-sans")
+  assert terminal.forbidden_packages == [@kiosk.forbidden_packages, "play", "chromium"]
+  assert terminal.forbidden_sonames == kiosk.forbidden_sonames
+  assert terminal.qemu_gpu == .Virtio2d
+  assert terminal.proof.input_mode == .ProofModifiers
+  assert terminal.proof.success_marker != kiosk.proof.success_marker
+}
+
 test test_qemu_tinyland_browser_profile_reuses_canonical_tinyland_closure [fs, error] {
   let canonical = profile.load_system_profile("qemu-tinyland-ghostty", profiles_root())?
   let value = profile.load_system_profile("qemu-tinyland-browser", profiles_root())?
@@ -288,6 +299,7 @@ test test_only_the_browser_opens_downloads_and_runs_none_of_them [fs, process, e
     let name = if opened.asked == f"{DOWNLOADS}/shown.zip" { "a.pdf" } else if opened.asked == f"{DOWNLOADS}/{downloads.odd}.txt" { "%20a%27b%22c%24%28touch%20ran%29%60touch%20ran%60%3b%2541%23%3f%26%5c%0a-e.txt" } else { opened.asked.replace(f"{DOWNLOADS}/", with: "") }
     assert note.program == "usr/bin/chromium" and note.argv[note.argv.len() - 1] == f"file://{DOWNLOADS}/{name}", f"{opened.asked}: {note.argv[note.argv.len() - 1]}"
     assert note.path == own and note.directory == "/" and note.leads, opened.asked
+    assert "--render-node-override=/dev/dri/renderD129" in note.argv, opened.asked
   }
 
   assert downloads.told.len() == 16

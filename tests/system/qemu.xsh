@@ -306,6 +306,18 @@ test test_qemu_command_on_macos_is_aarch64_under_hvf [error] {
   assert "cocoa,zoom-to-fit=on,show-cursor=on" in pair[1], "cocoa interactive"
 }
 
+test test_terminal_on_hvf_uses_one_readable_scanout_and_no_host_gl [fs, error] {
+  let config = fixture_qemu("Darwin", "aarch64")?
+  let terminal = profile.load_system_profile("qemu-tinyland-terminal", p"profiles")?
+  let outputs = build.outputs(p"target/laputa/qemu-tinyland-terminal")
+  let argv = qemu.qemu_command_argv(config, terminal, outputs, types.Test)
+  assert [word for word in argv if word.starts_with("virtio-gpu")] == ["virtio-gpu-pci,xres=1280,yres=800"]
+  assert display_of(argv) == "none"
+  assert "virtio-keyboard-pci" in argv
+  assert argv |> any "LAPUTA_QEMU_TINYLAND_TERMINAL_PROOF=1" in .
+  assert ! proof.succeeded(terminal.proof, "LAPUTA_TINYLAND_GHOSTTY_PROOF_OK")
+}
+
 test test_qemu_command_on_linux_x86_64_is_q35_under_kvm [error] {
   let config = fixture_qemu("Linux", "x86_64")?
   let pair = command_pair(config)?

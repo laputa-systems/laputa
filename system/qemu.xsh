@@ -854,6 +854,15 @@ export proc run_test(
   let proving = ProofRun(guest:, profile:, outputs:, started:, deadline:)
   let captured = serve_captures_until(proving, profile.proof.ready_marker, [])?
   qemu_qmp_retry(QmpRetryReady, outputs.qmp_socket, deadline)
+  if profile.name == "qemu-tinyland-terminal" {
+    let first_frame = capture_path(outputs, "terminal-ready")
+    loop {
+      qemu_qmp_retry(QmpRetryScreenshot(first_frame), outputs.qmp_socket, deadline)
+      break when screenshot_has_visual_marker(first_frame)
+      guard time.monotonic()? < deadline else { fail "Ghostty never presented its first frame" }
+      time.sleep(100ms)
+    }
+  }
   let input_operation = match profile.proof.input_mode {
     types.ProofPlain => QmpInput
     types.ProofModifiers => QmpInputModified
@@ -864,6 +873,13 @@ export proc run_test(
   let _ = serve_captures_until(proving, profile.proof.success_marker, captured)?
 
   qemu_qmp_retry(QmpRetryScreenshot(outputs.screenshot), outputs.qmp_socket, deadline)
+  if profile.name == "qemu-tinyland-terminal" {
+    while ! text_pixels.terminal_input_visible(outputs.screenshot.read_bytes()?) {
+      guard time.monotonic()? < deadline else { fail "Ghostty never presented the echoed input" }
+      time.sleep(100ms)
+      qemu_qmp_retry(QmpRetryScreenshot(outputs.screenshot), outputs.qmp_socket, deadline)
+    }
+  }
   if ! vm.screenshot_is_valid(outputs.screenshot) {
     return Err(types.LaputaError.Profile(f"QMP did not create a nonempty screenshot; inspect {qemu_output_locations(outputs)}"))
   }

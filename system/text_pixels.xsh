@@ -142,11 +142,9 @@ proc check_emoji_line(name: Str, found: List[Run], cluster_limit: Int) {
   require(found[1].chroma >= emoji_chroma_pixels, f"{name} party popper has {found[1].chroma} colored pixels, not a color emoji")
 }
 
-## Ghostty prints a magenta marker of 40 cells followed by six rows: Arabic,
-## Devanagari, CJK, a ZWJ family with a party popper, and a row of hieroglyphs
-## no installed font covers. The cell size comes from the marker itself.
-export proc check_terminal_text(image: Bytes) [error] -> Result[Unit, Error] {
-  let screen = raster(image)?
+type TerminalGrid = {x0: Int, y0: Int, marker_width: Int, cell_width: Int, cell_height: Int, page: Int}
+
+proc terminal_grid(screen: Raster) -> Result[TerminalGrid] {
   var x0 = -1
   var y0 = -1
   var y = 0
@@ -168,6 +166,25 @@ export proc check_terminal_text(image: Bytes) [error] -> Result[Unit, Error] {
   while pixel(screen, x0, y0 + cell_height) == marker_rgb { cell_height += 1 }
   let cell_width = marker_width / marker_cells
   let page = pixel(screen, 0, 0)
+  require(cell_width > 0 and cell_height > 0, "terminal marker has no cells")
+  {x0, y0, marker_width, cell_width, cell_height, page}
+}
+
+## The reader verifies LAPUTA! before reporting success. Its seven echoed cells
+## may reach the scanout later than that serial report.
+export proc terminal_input_visible(image: Bytes) -> Result[Bool, Error] {
+  let screen = raster(image)?
+  let grid = terminal_grid(screen)?
+  let top = grid.y0 + 6 * grid.cell_height
+  let echo = cells(screen, grid.x0, grid.cell_width, 7, top, top + grid.cell_height, [grid.page])
+  echo.len() == 7 and shows_glyphs(echo)
+}
+
+## Ghostty prints a 40-cell marker, Arabic, Devanagari, CJK, emoji and a row
+## of hieroglyphs no installed font covers.
+export proc check_terminal_text(image: Bytes) [error] -> Result[Unit, Error] {
+  let screen = raster(image)?
+  let {x0, y0, marker_width, cell_width, cell_height, page} = terminal_grid(screen)?
   var lines: List[List[Run]] = []
   var row = 1
   while row <= 5 {

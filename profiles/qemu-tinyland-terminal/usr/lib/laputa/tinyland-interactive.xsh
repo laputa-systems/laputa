@@ -1,0 +1,1 @@
+../../../../qemu-tinyland-ghostty/usr/lib/laputa/tinyland-interactive.xsh
