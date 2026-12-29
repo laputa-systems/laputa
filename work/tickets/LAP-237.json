@@ -14,7 +14,9 @@
     "tests/system",
     "tests/integration/fixtures"
   ],
-  "gate_ids": [],
+  "gate_ids": [
+    "station-saved"
+  ],
   "capabilities": [],
   "depends_on": [],
   "state": "open",

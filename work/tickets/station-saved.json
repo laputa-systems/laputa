@@ -1,0 +1,15 @@
+{
+  "kind": "gate",
+  "version": 1,
+  "id": "station-saved",
+  "scope": [
+    "system",
+    "profiles/qemu-workstation",
+    "tests/system",
+    "tests/integration/fixtures"
+  ],
+  "targets": [
+    "linux-x86_64"
+  ],
+  "tool": "xsht test tests/system/wifi_saved.xsh"
+}
