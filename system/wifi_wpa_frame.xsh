@@ -1,0 +1,106 @@
+##! Parsing of RSN EAPOL-Key frames.
+
+## Parsed key fields and the exact declared bytes covered by the MIC.
+export type KeyFrame = {version: Int, info: Int, key_length: Int, replay: Bytes, nonce: Bytes, iv: Bytes, rsc: Bytes, mic: Bytes, data: Bytes, authenticated: Bytes}
+
+## Supported authenticator messages.
+export enum MessageKind { PairwiseStart, PairwiseInstall, GroupInstall }
+
+## Station response to an authenticator message.
+export enum ResponseKind { PairwiseProof, PairwiseProofRenewal, PairwiseComplete, GroupComplete }
+
+## A CCMP group key and the RSN element carried by decrypted key data.
+export type KeyData = {rsn: Bytes?, gtk: Bytes?, index: Int?}
+
+pure be16(value: Bytes) -> Int {
+  (value.byte_at(0) ?? 0) * 256 + (value.byte_at(1) ?? 0)
+}
+
+## Parses the declared EAPOL frame while excluding Ethernet padding from authenticated bytes.
+export pure parse_key(raw: Bytes) -> KeyFrame? {
+  return null when raw.len() < 99
+  let version = raw.byte_at(0) ?? 0
+  return null when version < 1 or version > 3 or raw.byte_at(1) != 3 or raw.byte_at(4) != 2
+  let data_length = be16(raw[97..99])
+  let total = 99 + data_length
+  return null when raw.len() < total or be16(raw[2..4]) != total - 4
+  KeyFrame(version:, info: be16(raw[5..7]), key_length: be16(raw[7..9]), replay: raw[9..17], nonce: raw[17..49], iv: raw[49..65], rsc: raw[65..73], mic: raw[81..97], data: raw[99..total], authenticated: raw[..total])
+}
+
+## Classifies supported RSN-PSK frames from the authenticator; null is unsupported.
+export pure message_kind(frame: KeyFrame) -> MessageKind? {
+  return null when frame.info.bit_and(7) != 2
+  let info = frame.info.bit_and(65528)
+  if info == 136 or info == 648 {
+    return null when frame.mic != b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+    return .PairwiseStart
+  }
+  return .PairwiseInstall when info == 5064
+  return .GroupInstall when info.bit_and(65487) == 4992
+  null
+}
+
+## Compares two eight-byte replay counters as unsigned big-endian values.
+export pure replay_after(next: Bytes, previous: Bytes) -> Bool {
+  return false when next.len() != 8 or previous.len() != 8
+  for i in range(8) {
+    let a = next.byte_at(i) ?? 0
+    let b = previous.byte_at(i) ?? 0
+    return true when a > b
+    return false when a < b
+  }
+  false
+}
+
+## Builds the exact unsigned response; the caller fills its 16-byte MIC before transmission.
+export proc response(frame: KeyFrame, kind: ResponseKind, nonce: Bytes, data: Bytes) [error] -> Result[Bytes, Error] {
+  guard nonce.len() == 32 else { fail "invalid response nonce length" }
+  guard data.len() <= 65440 else { fail "response key data is too long" }
+  let info = match kind {
+    PairwiseProof => 266
+    PairwiseProofRenewal | PairwiseComplete => 778
+    GroupComplete => 770
+  }
+  bytes.concat([bytes.pack_be(frame.version, 1)?, b"\x03", bytes.pack_be(95 + data.len(), 2)?, b"\x02", bytes.pack_be(info, 2)?, b"\x00\x00", frame.replay, nonce, bytes.zero(48)?, bytes.pack_be(data.len(), 2)?, data])
+}
+
+## Parses authenticated, unwrapped key elements; malformed or duplicate elements fail closed.
+export pure parse_key_data(data: Bytes) -> KeyData? {
+  var rsn = null
+  var gtk = null
+  var index = null
+  var offset = 0
+  while offset < data.len() {
+    let kind = data.byte_at(offset) ?? 0
+    if kind == 221 and (offset + 1 == data.len() or data.byte_at(offset + 1) == 0) {
+      for i in range(data.len() - offset - 1) {
+        return null when data.byte_at(offset + 1 + i) != 0
+      }
+      return KeyData(rsn:, gtk:, index:)
+    }
+    return null when offset + 2 > data.len()
+    let length = data.byte_at(offset + 1) ?? 0
+    let end = offset + 2 + length
+    return null when end > data.len()
+    let body = data[offset + 2..end]
+    if kind == 48 {
+      return null when rsn != null
+      rsn = data[offset..end]
+    }
+    if kind == 221 and body.len() >= 4 and body[..4] == b"\x00\x0f\xac\x01" {
+      return null when gtk != null or body.len() != 22
+      let key_index = (body.byte_at(4) ?? 0).bit_and(3)
+      return null when key_index == 0
+      let key = body[6..22]
+      var nonzero = false
+      for i in range(16) {
+        nonzero = true when key.byte_at(i) != 0
+      }
+      return null unless nonzero
+      gtk = key
+      index = key_index
+    }
+    offset = end
+  }
+  KeyData(rsn:, gtk:, index:)
+}
