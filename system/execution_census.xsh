@@ -1,6 +1,7 @@
 ##! What the execution census makes of a guest's record: which programs ran in each scenario and what started them, what stayed resident, and what the list of known programs does not explain.
 
 use pm.catalog as pm_catalog
+use pm.digest as pm_digest
 use pm.fingerprint as pm_fingerprint
 use pm.types as pm_types
 
@@ -43,7 +44,10 @@ export type Installed = {path: Str, kind: FileKind, package: Str, bytes: Int}
 export type PackageSize = {name: Str, files: Int, bytes: Int}
 
 ## What the guest agent sends.
-export type Observed = {receipt_sha256: Str, trace: Str, lost: Int, snapshots: List[Snapshot], files: List[Installed], packages: List[PackageSize]}
+export type Observed = {
+  receipt_sha256: Str, trace: Str, lost: Int, snapshots: List[Snapshot],
+  files: List[Installed], packages: List[PackageSize], installed_sha256_by_path: Map[Str],
+}
 
 ## One program in one scenario. `started_by` names what ran in the process or its parent before; `shortest_ms` is null while every instance still runs.
 export type Executed = {scenario: Str, program: Str, package: Str, count: Int, started_by: List[Str], shortest_ms: Float?}
@@ -509,6 +513,14 @@ export pure closure_of(
 ## Require the receipt that the guest actually read from the selected image.
 export pure verify_receipt(record: Observed, expected: Str) -> Result[Unit, Error] {
   guard record.receipt_sha256 == expected else { fail "guest and image generation receipts differ" }
+  let paths = [file.path for file in record.files if file.kind != .Link]
+  let distinct = {[path]: true for path in paths}
+  guard paths.len() == record.installed_sha256_by_path.len() and paths.len() == distinct.len() else {
+    fail "guest file digests do not cover the installed files exactly once"
+  }
+  for path in paths {
+    guard pm_digest.digest_is_sha256(record.installed_sha256_by_path.get(path)?) else { fail f"invalid installed digest for {path}" }
+  }
 }
 
 ## A retired native path must stay absent, even if another program disappeared too.
