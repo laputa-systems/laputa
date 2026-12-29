@@ -5,6 +5,7 @@ use packages.laputa-syslog.service as logger_service
 use packages.ntpd-rs.service as ntp_service
 use packages.oxish.hostkey as oxish_hostkey
 use packages.oxish.service as oxish_service
+use packages.xnet.service as xnet_service
 use profiles.qemu-maintained as maintained
 
 test test_dhcp_service_is_a_boot_longrun_with_notify [error] {
@@ -71,6 +72,39 @@ test test_a_packaged_longrun_is_confined_or_says_why_not [fs, process, error] {
     if kind == "longrun" and "confine" not in service and name not in unconfined { unconfined += [name] }
   }
   assert (unconfined |> sort) == (UNCONFINED.keys() |> sort)
+}
+
+test test_xnet_service_is_a_confined_boot_longrun [error] {
+  let service = xnet_service.service
+  assert service.name == "xnet"
+  assert service.kind == "longrun"
+  assert service.targets == ["boot"]
+  assert service.restart.mode == "always"
+  assert service.stop_timeout_ms == 10000
+  assert service.dependencies.need == ["firewall", "net"]
+  assert service.confine.read == ["/usr", "/etc", "/proc", "/var/lib/xnet"]
+  assert service.confine.write == ["/etc/xnet", "/var/lib/xnet", "/run/xnet"]
+  assert service.confine.network
+  assert xnet_service.agent_path == p"/etc/xnet/agent.json"
+  assert xnet_service.state_dir == p"/var/lib/xnet"
+  assert xnet_service.daemon_argv() == [
+    "/usr/lib/xnet/bin/xsh",
+    "/usr/lib/xnet/src/node/daemon.xsh",
+    "--agent",
+    "/etc/xnet/agent.json",
+    "--stop-file",
+    "/run/xnet/stop",
+    "--reload-file",
+    "/run/xnet/reload",
+    "--tick-ms",
+    "500",
+  ]
+}
+
+test test_maintained_profile_carries_the_mesh_node_and_git_clients [error] {
+  for name in ["xnet", "git", "oxish-client"] {
+    assert name in maintained.profile.package_roots, name
+  }
 }
 
 test test_oxish_does_not_wait_on_the_lease [error] {

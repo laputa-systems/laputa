@@ -68,6 +68,7 @@ Host-tool setup, the full target reference, and cleanup are in
 | What the Workstation executes, keeps resident and installs | [Execution census](docs/EXECUTION-CENSUS.md) |
 | Shared font libraries, discovery, shaping, and guest proof | [Font stack](docs/FONT-STACK.md) |
 | Remote administration over XSH's native SSH client | [Remote administration](docs/REMOTE-ADMIN.md) |
+| xnet encrypted mesh node package, xinit service and firewall rules | [xnet](docs/XNET.md) |
 | Tinyland kiosk and Workstation desktop profiles, evidence, and remaining roadmap | [Tinyland](docs/TINYLAND.md) |
 | Desktop sound: mixing, volume, card routing and its drill | [Audio](docs/AUDIO.md) |
 | Installer images, install policy, QEMU harness | [Installer](docs/INSTALLER.md) |

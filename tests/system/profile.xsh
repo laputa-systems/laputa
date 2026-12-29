@@ -115,7 +115,7 @@ test test_workstation_profile_composes_the_desktop_and_the_developer_closure [fs
   for name in composed {
     assert [root for root in value.package_roots if root == name].len() == 1, name
   }
-  assert ([name for name in value.package_roots if name not in composed] |> sort) == ["e", "fastermod", "fz", "gh", "tinyland-launcher", "tmux", "tzdata", "wpa_supplicant"]
+  assert ([name for name in value.package_roots if name not in composed] |> sort) == ["crabtables", "e", "fastermod", "fz", "gh", "tinyland-launcher", "tmux", "tzdata", "wpa_supplicant", "xnet"]
   for name in ["dbus", "pulseaudio", "pipewire", "xwayland", "gtk", "pango", "systemd"] {
     assert name in value.forbidden_packages, name
   }
@@ -484,6 +484,24 @@ test test_runtime_roots_leave_the_efi_stub_out_where_it_is_not_built [fs, error]
   assert "e2fsprogs" in portable
   assert "xfsprogs" in portable
   assert portable.len() == value.package_roots.len() - 1
+}
+
+test test_runtime_roots_follow_each_recipe_architecture [fs, env, error] {
+  let x86_64_only = collect {
+    for entry in fs.children(p"packages") |> sort-by .name {
+      continue unless entry.kind == "dir" and fp"{entry.path}/PKGBUILD.xsh".exists()
+      let pkg = recipe.load_package(entry.path)?
+      yield pkg.name when pkg.architectures == ["x86_64"]
+    }
+  }
+  assert (x86_64_only |> sort) == (profile.x86_64_only_packages |> sort)
+
+  let workstation = profile.load_system_profile("qemu-workstation", profiles_root())?
+  let portable = profile.runtime_roots(workstation, "aarch64")
+  for name in ["chromium", "play"] {
+    assert name in workstation.package_roots and ! (name in portable), name
+  }
+  assert "tinyland" in portable and "ghostty-custom" in portable and "git" in portable
 }
 
 test test_an_overlay_keeps_its_own_links_and_copies_what_links_to_another_profile [fs, error] {
