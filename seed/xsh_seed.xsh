@@ -595,6 +595,40 @@ export proc xsh_seed_require(laputa_root: Path, arch: Str) [fs, error] -> Result
   out
 }
 
+type Applet = {mode: Int, sha256: Str}
+enum CoreEntry { Directory, File(Applet) }
+
+proc core_files(directory: Path) -> Result[Map[CoreEntry]] {
+  let root = path.absolute(directory)?.normalize()
+  guard root.is_dir() and ! root.is_symlink() else {
+    return Err(SeedError.Failed(f"invalid seed core directory: {root}"))
+  }
+  var files: Map[CoreEntry] = {}
+  for entry in fs.walk(root, hidden: true)? {
+    let name = entry.path.strip_prefix(root)?.display()
+    if entry.kind == "dir" {
+      files[name] = .Directory
+    } else if entry.kind == "file" {
+      let mode = entry.path.metadata()?.mode % 4096
+      files[name] = .File({mode, sha256: hash.sha256(entry.path)?.hex()})
+    } else {
+      return Err(SeedError.Failed(f"unexpected {entry.kind} in seed core: {entry.path}"))
+    }
+  }
+  files
+}
+
+## The smoke container mounts loose applets while the guest package extracts the archive.
+export proc verify_mounted_core(seed: Path) [fs, error] -> Result[Unit, Error] {
+  tempdir stage {
+    archive.extract(fp"{seed}/core.tar.xz", stage, .Tar, compression: .Xz)
+    let expected = core_files(fp"{stage}/core")?
+    if expected.is_empty() or core_files(fp"{seed}/core")? != expected {
+      return Err(SeedError.Failed(f"{seed}/core differs from core.tar.xz"))
+    }
+  }
+}
+
 ## Construct the read-only Docker mounts that place a verified seed in a container.
 ## Binaries and core applets come from one seed directory, so a container
 ## never pairs one XSH build's interpreter with another build's applets.
