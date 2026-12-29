@@ -27,6 +27,10 @@ The run writes three files to `target/laputa/qemu-workstation/census/`:
   and source archive pins with full commit IDs and target checksums only
   when the local recipe reproduces that input digest. One package may use
   multiple repositories. A missing entry gives no revision evidence.
+  `installed_sha256_by_path` records the bytes the guest read for each
+  executable, library and script, including files with no known package.
+  Links have no separate digest. The census rejects missing or extra hashes.
+  These measurements alone establish neither origin nor execution.
   The artifact key names the
   package build, not a source commit. The native census supplies package-level
   languages, repositories and intended replacements. A null value means

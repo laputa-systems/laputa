@@ -52,6 +52,7 @@ pure resident(pid: Int, parent: Int, program: Str) -> census.Resident {
 pure observed(trace: Str, lost = 0) -> census.Observed {
   {
     receipt_sha256: "receipt", trace,
+    installed_sha256_by_path: {["/usr/bin/brief"]: b"brief".sha256().hex()},
     lost,
     snapshots: [{
       scenario: "idle",
@@ -171,6 +172,10 @@ test census_binds_native_files_to_the_installed_artifact [fs, error] {
   let record = observed(TRACE)
   census.verify_receipt(record, "receipt")?
   assert census.verify_receipt(record, "different receipt") is Err(_)
+  assert census.verify_receipt({...record, installed_sha256_by_path: {}}, "receipt") is Err(_)
+  assert census.verify_receipt({...record, installed_sha256_by_path: {["/init"]: b"link".sha256().hex()}}, "receipt") is Err(_)
+  assert census.verify_receipt({...record, installed_sha256_by_path: {["/usr/bin/brief"]: "bad"}}, "receipt") is Err(_)
+  assert census.verify_receipt({...record, files: [@record.files, record.files[1]]}, "receipt") is Err(_)
   let files: List[census.Installed] = [
     {path: "/usr/lib/libc.so", kind: .Library, package: "musl", bytes: 15},
     {path: "/usr/bin/brief", kind: .Executable, package: "seatd-rs", bytes: 10},

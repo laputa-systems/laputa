@@ -134,6 +134,7 @@ cli main(minutes = 8, probe = false, previous = "") [fs, process, net, env, time
   json.write(fp"{work}/closure.json", {
     format: "laputa-workstation-closure-1", image: bundle.name, generation: receipt.generation_sha256,
     overlay: receipt.profile.overlay_sha256, build_plan_sha256: plan.plan_sha256,
+    installed_sha256_by_path: observed.installed_sha256_by_path,
     recipe_sha256_by_artifact: recipes, github_inputs_by_artifact: census.source_pins(root, receipt, recipes)?, files,
   })
   json.write(fp"{work}/report.json", report)
