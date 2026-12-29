@@ -299,6 +299,7 @@ test test_only_the_browser_opens_downloads_and_runs_none_of_them [fs, process, e
     let name = if opened.asked == f"{DOWNLOADS}/shown.zip" { "a.pdf" } else if opened.asked == f"{DOWNLOADS}/{downloads.odd}.txt" { "%20a%27b%22c%24%28touch%20ran%29%60touch%20ran%60%3b%2541%23%3f%26%5c%0a-e.txt" } else { opened.asked.replace(f"{DOWNLOADS}/", with: "") }
     assert note.program == "usr/bin/chromium" and note.argv[note.argv.len() - 1] == f"file://{DOWNLOADS}/{name}", f"{opened.asked}: {note.argv[note.argv.len() - 1]}"
     assert note.path == own and note.directory == "/" and note.leads, opened.asked
+    assert "--render-node-override=/dev/dri/renderD129" in note.argv, opened.asked
   }
 
   assert downloads.told.len() == 16
