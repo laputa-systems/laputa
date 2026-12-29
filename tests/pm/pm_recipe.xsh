@@ -553,17 +553,23 @@ test test_laputa_pm_ships_the_trust_command {
 test test_xtty_candidate_is_a_native_payload_on_both_targets [fs, env, error] {
   for arch in ["aarch64", "x86_64"] {
     let selected = types.parse_target(arch)?
-    let pkg = recipe.load_package_for_target(p"packages/xtty", selected)?
+    let pkg = recipe.load_package_for_target(p"packages/xtty".resolve()?, selected)?
     assert pkg.kind == .Payload and pkg.name == "xtty"
     assert pkg.filetree[0].path == p"usr/bin/xtty"
     assert pkg.upstream_sources.len() == 1
-    tempdir tmp {
-      let input = tmp / f"xtty-{arch}"
-      let staged = {...pkg, dir: tmp}
-      input.write("first")
-      let before = fingerprint.package_build_input_with_encoding(p".", staged, selected, "test")?
-      input.write("second")
-      assert fingerprint.package_build_input_with_encoding(p".", staged, selected, "test")? != before
+    let source = pkg.upstream_sources[0]
+    assert (source.checksums |> map .arch |> sort) == ["aarch64", "x86_64"]
+    let downloads = sources.source_fetch_items([pkg], arch)?
+    assert downloads.len() == 1
+    assert downloads[0].urls.len() == 1 and downloads[0].urls[0].ends_with(f"/xtty-{arch}-linux-crabc.tar.xz")
+    assert downloads[0].sha256 == sources.source_checksum(source, arch)?
+    let before = fingerprint.package_build_input_with_encoding(p".", pkg, selected, "test")?
+    for pin in source.checksums {
+      let other = [one.sha256 for one in source.checksums if one.arch != pin.arch][0]
+      let changed = [if one.arch == pin.arch { {...one, sha256: other} } else { one } for one in source.checksums]
+      let staged = {...pkg, upstream_sources: [{...source, checksums: changed}]}
+      let after = fingerprint.package_build_input_with_encoding(p".", staged, selected, "test")?
+      assert (after != before) == (pin.arch == arch)
     }
   }
 }
