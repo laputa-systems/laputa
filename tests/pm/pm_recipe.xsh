@@ -557,13 +557,19 @@ test test_xtty_candidate_is_a_native_payload_on_both_targets [fs, env, error] {
     assert pkg.kind == .Payload and pkg.name == "xtty"
     assert pkg.filetree[0].path == p"usr/bin/xtty"
     assert pkg.upstream_sources.len() == 1
+    let source = pkg.upstream_sources[0]
+    let url = source.source.display()
+    assert url.starts_with("https://github.com/laputa-systems/xtty/releases/download/release-")
+    let checksum = sources.source_checksum(source, arch)?
+    assert sources.pinned_url_sha256(pkg.name, url, checksum)? == checksum
+    let other = if arch == "aarch64" { "x86_64" } else { "aarch64" }
+    let alternate = sources.source_checksum(source, other)?
+    assert alternate != checksum
+    let changed = {...source, checksums: [{arch: arch, sha256: alternate}]}
     tempdir tmp {
-      let input = tmp / f"xtty-{arch}"
       let staged = {...pkg, dir: tmp}
-      input.write("first")
       let before = fingerprint.package_build_input_with_encoding(p".", staged, selected, "test")?
-      input.write("second")
-      assert fingerprint.package_build_input_with_encoding(p".", staged, selected, "test")? != before
+      assert fingerprint.package_build_input_with_encoding(p".", {...staged, upstream_sources: [changed]}, selected, "test")? != before
     }
   }
 }
