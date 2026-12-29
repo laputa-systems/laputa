@@ -536,9 +536,8 @@ It needs `mkfs.vfat` and `mkfs.ext4` on the host.
 Super+Return, the launcher's Terminal and the session's first window all run
 `/usr/lib/laputa/terminal.xsh`. It starts Ghostty with the user's shell from `/etc/passwd`.
 
-- **No POSIX shell takes part.** Ghostty would start the shell it finds by itself through
-  `/bin/sh`, and that `sh` would stay resident. A `command` in the user's own
-  `~/.config/ghostty/config` still wins, and one without `direct:` starts through `sh` again.
+- **Ghostty starts the shell directly.** The launcher passes the account shell after `-e`.
+  A legacy `command` in `~/.config/ghostty/config` cannot replace it.
 - **Without that shell there is still a terminal.** `/etc/passwd` can name a shell that the
   running generation doesn't have. The terminal then runs `/bin/xshi` and says so.
 - **Plain terminal,** in the launcher, takes neither the user's shell nor their settings for

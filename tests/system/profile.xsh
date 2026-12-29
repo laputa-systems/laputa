@@ -226,11 +226,10 @@ test test_the_workstation_terminal_starts_without_the_users_shell_or_settings [f
     map_root_user: true,
   )?
   assert status.ok, output.read_text() ?? ""
-  let settings = ["--config-file=?/home/laputa/.config/ghostty/config", "--config-file=?/home/laputa/.config/ghostty/config.ghostty"]
-  let instead = "direct:/usr/lib/laputa/terminal.xsh --instead-of-shell"
+  let instead = ["/usr/lib/laputa/terminal.xsh", "--instead-of-shell"]
   for started in json.read(output)?.require(List[Started])? {
-    let command = if started.plain { "direct:/bin/xshi --no-config" } else if started.shell in ["/bin/xshi", "/usr/bin/xsh"] { f"direct:{started.shell}" } else { instead }
-    assert started.argv == ["ghostty-custom", "--config-default-files=false", f"--command={command}", @if started.plain { [] } else { settings }, "--title=x"], f"{started.shell}: {started.argv.join(" ")}"
+    let command = if started.plain { ["/bin/xshi", "--no-config"] } else if started.shell in ["/bin/xshi", "/usr/bin/xsh"] { [started.shell] } else { instead }
+    assert started.argv == ["ghostty-custom", "--title=x", "-e", @command], f"{started.shell}: {started.argv.join(" ")}"
   }
 }
 

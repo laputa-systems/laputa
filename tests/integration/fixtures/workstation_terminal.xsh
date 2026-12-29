@@ -130,7 +130,7 @@ proc prove_shells(session: desk.Session, keyboard: Int) {
   let chosen = guest.as_user([SCRIPT, "choose"])?
   guest.expect("settings", chosen.code == 0, chosen.said)
   let mine = open_terminal(session, keyboard)?
-  guest.expect("own-command", [one for one in children(mine.pid)? if "chosen" in one.argv].len() == 1, "a command in the user's settings replaces the shell")
+  guest.expect("account-shell", [one.argv[0] for one in children(mine.pid)?] == ["/bin/xshi"], "a legacy command must not override the account shell")
   close_window(session, 1)
 
   # A command that doesn't exist, and then a shell that doesn't exist, still leave a terminal.
