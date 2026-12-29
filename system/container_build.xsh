@@ -28,10 +28,6 @@ pure container_generation_plan_path() -> Path {
   fp"{container_output_root()}/generation-plan.json"
 }
 
-pure container_overlay_root(name: Str) -> Path {
-  fp"/src/laputa/profiles/{name}"
-}
-
 ## Shared proofs must resolve to a regular file in the checkout's guest directory.
 export proc container_guest_proof_source(root: Path, profile: types.SystemProfile) [fs, error] -> Result[Path, Error] {
   let guest = root.resolve()? / "guest"
@@ -123,8 +119,7 @@ export proc container_install_lifecycle_programs(root: Path, overlay: Path) [fs,
 }
 
 # What a generation needs to run from an installed disk: the early boot hook that mounts state and settles a pending generation, and laputa-generation.
-proc container_install_state_lifecycle(overlay: Path) {
-  let root = container_repo_root()
+proc container_install_state_lifecycle(root: Path, overlay: Path) {
   container_install_lifecycle_programs(root, overlay)
   fs.install(fp"{root}/guest/laputa-generation", fp"{overlay}/usr/bin/laputa-generation", 0o755, parents: true, overwrite: true)
   let hook = fp"{overlay}/usr/lib/init/rc.early.d/00-installed-state.boot"
@@ -137,15 +132,16 @@ proc main() {
   hook.chmod(0o755)
 }
 
-proc container_install_proof(profile: types.SystemProfile, overlay: Path) {
-  let guest_proof = container_guest_proof_source(container_repo_root(), profile)?
+proc container_install_proof(root: Path, profile: types.SystemProfile, overlay: Path) {
+  let guest_proof = container_guest_proof_source(root, profile)?
 
   fs.install(guest_proof, fp"{overlay}/usr/lib/laputa/{profile.name}-proof.xsh", 0o755, parents: true, overwrite: true)
-  fs.install(fp"{container_repo_root()}/system/guest_boot_probe.xsh", fp"{overlay}/usr/lib/init/rc.d/00-laputa-guest-boot-probe.boot", 0o755, parents: true, overwrite: true)
+  fs.install(fp"{root}/system/guest_boot_probe.xsh", fp"{overlay}/usr/lib/init/rc.d/00-laputa-guest-boot-probe.boot", 0o755, parents: true, overwrite: true)
 }
 
-proc container_prepare_overlay(profile: types.SystemProfile, work: Path) -> Result[Path] {
-  let source = container_overlay_root(profile.name)
+## Assemble the exact profile inputs used by PM for composition and census verification.
+export proc container_prepare_overlay(root: Path, profile: types.SystemProfile, work: Path) -> Result[Path, Error] {
+  let source = fp"{root}/profiles/{profile.name}"
   let overlay = fp"{work}/overlay"
   if ! source.exists() or ! source.is_dir() {
     return Err(ContainerBuildError.Failed(f"profile overlay is missing: {source}"))
@@ -154,27 +150,27 @@ proc container_prepare_overlay(profile: types.SystemProfile, work: Path) -> Resu
   system_profile.copy_overlay(source, overlay)
   pm_generation.overlay_declare_state_format(overlay, activation.ACTIVATION_STATE_FORMAT)
   if system_profile.image_carries_proof(profile) {
-    container_install_proof(profile, overlay)
+    container_install_proof(root, profile, overlay)
   }
   if profile.name == "qemu-maintained" {
-    fs.install(fp"{container_repo_root()}/guest/qemu-maintained-health.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-health.xsh", 0o755, parents: true, overwrite: true)
-    fs.install(fp"{container_repo_root()}/guest/qemu-maintained-restore.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-restore.xsh", 0o755, parents: true, overwrite: true)
-    fs.install(fp"{container_repo_root()}/guest/qemu-maintained-repo.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-repo.xsh", 0o755, parents: true, overwrite: true)
-    fs.install(fp"{container_repo_root()}/guest/qemu-maintained-ntp.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-ntp.xsh", 0o755, parents: true, overwrite: true)
+    fs.install(fp"{root}/guest/qemu-maintained-health.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-health.xsh", 0o755, parents: true, overwrite: true)
+    fs.install(fp"{root}/guest/qemu-maintained-restore.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-restore.xsh", 0o755, parents: true, overwrite: true)
+    fs.install(fp"{root}/guest/qemu-maintained-repo.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-repo.xsh", 0o755, parents: true, overwrite: true)
+    fs.install(fp"{root}/guest/qemu-maintained-ntp.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-ntp.xsh", 0o755, parents: true, overwrite: true)
   }
   if profile.name == "qemu-tinyland-ghostty" {
-    fs.install(fp"{container_repo_root()}/guest/doas-qualification.xsh", fp"{overlay}/usr/lib/laputa/doas-qualification.xsh", 0o755, parents: true, overwrite: true)
+    fs.install(fp"{root}/guest/doas-qualification.xsh", fp"{overlay}/usr/lib/laputa/doas-qualification.xsh", 0o755, parents: true, overwrite: true)
   }
 
   if "e2fsprogs" in profile.package_roots {
-    container_install_state_lifecycle(overlay)
+    container_install_state_lifecycle(root, overlay)
   }
 
   if "ca-certificates" in profile.package_roots {
     container_seed_overlay_trust_store(
       overlay,
-      fp"{container_repo_root()}/packages/ca-certificates/files/cacert.pem",
-      fp"{container_repo_root()}/packages/ca-certificates/files/trust-policy",
+      fp"{root}/packages/ca-certificates/files/cacert.pem",
+      fp"{root}/packages/ca-certificates/files/trust-policy",
     )
   }
 
@@ -397,7 +393,7 @@ proc container_execute_profile(profile: types.SystemProfile, jobs: Int) {
   let handle = fs.tempdir()?
   let work = handle.host_path()?
   let build_plan = container_stage_build_plan(work)?
-  let overlay = container_prepare_overlay(profile, work)?
+  let overlay = container_prepare_overlay(container_repo_root(), profile, work)?
   let saved_generation_plan = pm_generation.read_generation_plan(container_generation_plan_path())?
   if saved_generation_plan != container_generation_plan(build_plan, profile, overlay)? {
     return Err(ContainerBuildError.Failed("saved generation plan differs from the current BuildPlan or overlay"))
@@ -443,7 +439,7 @@ proc main(...argv: List[Str]) [fs, net, process, env, time, error] {
   if argv[0] == "plan" {
     let handle = fs.tempdir()?
     let work = handle.host_path()?
-    let overlay = container_prepare_overlay(profile, work)?
+    let overlay = container_prepare_overlay(container_repo_root(), profile, work)?
     let generation_plan = container_generation_plan(container_build_plan_path(), profile, overlay)?
     let staged = fp"{work}/generation-plan.json"
     pm_generation.write_generation_plan(staged, generation_plan)
