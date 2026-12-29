@@ -1,4 +1,5 @@
 ##! Structured QEMU construction and supervision for the QEMU profiles.
+use pm.types as pm_types
 use system.build
 use system.build_store
 use system.efi
@@ -187,15 +188,21 @@ export pure append_kernel_words(argv: List[Str], words: Str) -> List[Str] {
   appended
 }
 
-## Attach PROOF as the last disk of ARGV and have the guest start it. A kernel boot sets it up before the guest's init, and gives what follows `--` to that first program, so no words may be added after these. The boot stub takes no such word from firmware, so there the CI medium's boot hook looks for the disk.
+# On QEMU virt the ARM64 guest discovers virtio-mmio disks in reverse command-line order.
+pure reverse_disk_order(target: vm.QemuTarget) -> Bool {
+  pm_types.parse_target(target.arch) is Ok(pm_types.Aarch64LinuxMusl)
+}
+
+## Attach PROOF as the last disk the guest sees. A kernel boot sets it up before the guest's init, and gives what follows `--` to that first program, so no words may be added after these. The boot stub takes no such word from firmware, so there the CI medium's boot hook looks for the disk.
 export pure with_proof_disk(argv: List[Str], target: vm.QemuTarget, proof: ProofDisk?) -> List[Str] {
   return argv when proof == null
 
   let attached = [word for word in argv if word.starts_with(f"{target.block_device},drive=")].len()
   let device = f"/dev/vd{"abcdefgh"[attached..attached + 1]}"
+  let insert = if reverse_disk_order(target) { 1 } else { argv.len() }
   let setup = f"/usr/bin/xsh /usr/lib/xsh/core/mount -t ext4 -o ro {device} /run && /usr/bin/xsh /run/setup.xsh {proof.program.join(" ")} && exec {proof.init}"
   append_kernel_words(
-    [@argv, "-drive", f"if=none,id=proof,format=qcow2,readonly=on,file={proof.disk}", "-device", f"{target.block_device},drive=proof"],
+    [@argv[..insert], "-drive", f"if=none,id=proof,format=qcow2,readonly=on,file={proof.disk}", "-device", f"{target.block_device},drive=proof", @argv[insert..]],
     if "-append" in argv { f"init=/usr/bin/sh -- -c \"{setup}\"" } else { f"LAPUTA_PROOF_DISK={device} LAPUTA_PROOF_PROGRAM={proof.program.join(",")}" },
   )
 }
@@ -267,7 +274,7 @@ export pure qemu_command_argv(
     ["-drive", f"if=none,id=state,format=raw,file={outputs.root}/state.ext4", "-device", f"{target.block_device},drive=state"]
   }
 
-  let disks = if target.arch == "aarch64" { state_drive.extend(root_drive).extend(extra_drive) } else { root_drive.extend(extra_drive).extend(state_drive) }
+  let disks = if reverse_disk_order(target) { state_drive.extend(root_drive).extend(extra_drive) } else { root_drive.extend(extra_drive).extend(state_drive) }
   let audio_args: List[Str] = match profile.qemu_audio {
     types.NoAudio => []
     types.VirtioSnd => [

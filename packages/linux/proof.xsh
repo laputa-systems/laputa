@@ -79,5 +79,12 @@ proc main(rootfs = p"/rootfs") [fs, env, error] {
     types.TargetReserved => { return Err(ProofError.Failed(kind: "proof-linux", message: "unsupported proof arch")) }
   }
 
+  let sandbox = "Chromium renderer sandbox"
+  ensure_config(config_path, "CONFIG_NAMESPACES", sandbox)
+  ensure_config(config_path, "CONFIG_USER_NS", sandbox)
+  ensure_config(config_path, "CONFIG_PID_NS", sandbox)
+  ensure_config(config_path, "CONFIG_NET_NS", sandbox)
+  ensure_config(config_path, "CONFIG_SECCOMP", sandbox)
+  ensure_config(config_path, "CONFIG_SECCOMP_FILTER", sandbox)
   print "linux ok: vmlinuz"
 }
