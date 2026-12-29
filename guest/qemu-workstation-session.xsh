@@ -52,6 +52,7 @@ const KEY_A = 30
 const KEY_S = 31
 const KEY_D = 32
 const KEY_F = 33
+const KEY_M = 50
 const KEY_J = 36
 const KEY_C = 46
 const KEY_V = 47
@@ -490,7 +491,7 @@ proc click(here: Desk, x: Int, y: Int) {
 proc open_launcher(here: Desk) -> Result[desk.Window, Error] {
   let socket = here.session.socket
   let count = desk.desktop(socket)?.windows.len()
-  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_D])
+  input.chord(here.keyboard, [KEY_LEFTSHIFT, KEY_ENTER])
   let now = desk.wait_windows(socket, count + 1, "the launcher did not open", 10)?
   let found = [window for window in now.windows if window.app_id == LAUNCHER_APP]
   guard found.len() == 1 else { fail f"the launcher has {found.len()} windows" }
@@ -684,9 +685,9 @@ proc status_bar(here: Desk) -> Result[Bool, Error] {
   ok = report("bar-started-again", again == free_top, f"the tile starts at {again}") and ok
 
   let still = open_still_page(here, "")?
-  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_F])
+  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_M])
   capture("bar-fullscreen")
-  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_F])
+  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_M])
   close_window(here, still)
   ok
 }
@@ -711,14 +712,14 @@ proc refuses(socket: Path, action: List[Str], reason: Str) -> Bool {
 
 proc lock(here: Desk) -> Result[Bool, Error] {
   let socket = here.session.socket
-  let lock_chord = [KEY_LEFTMETA, KEY_ESC]
+  let lock_chord = [KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_ESC]
   let still = open_still_page(here, "#count")?
   var ok = report("lock-without-password", refuses(socket, ["lock"], "set a password first") and ! is_locked(socket)?, "refused for an account that never had a password")
 
   set_password("laputa", PASSWORD)
   let _ = open_launcher(here)?
   input.chord(here.keyboard, lock_chord)
-  ok = report("lock-binding", becomes(socket, true, 5)?, "super+esc") and ok
+  ok = report("lock-binding", becomes(socket, true, 5)?, "super+shift+esc") and ok
   time.sleep(1s)
   ok = report("lock-closes-launcher", [window for window in desk.desktop(socket)?.windows if window.app_id == LAUNCHER_APP].is_empty(), "it was open") and ok
   type_password(here)
@@ -740,7 +741,7 @@ proc lock(here: Desk) -> Result[Bool, Error] {
   input.send(here.tablet, [input.tap(BTN_LEFT, false)])
   input.chord(here.keyboard, [KEY_LEFTMETA, KEY_3])
   input.chord(here.keyboard, [KEY_LEFTMETA, KEY_ENTER])
-  input.chord(here.keyboard, [KEY_LEFTMETA, KEY_D])
+  input.chord(here.keyboard, [KEY_LEFTSHIFT, KEY_ENTER])
   input.chord(here.keyboard, [KEY_SYSRQ])
   input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_V])
   time.sleep(8s)
