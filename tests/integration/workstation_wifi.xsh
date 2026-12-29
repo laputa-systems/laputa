@@ -62,20 +62,29 @@ proc started_ms(drill: Drill, machine: Machine) -> Result[Int, Error] {
   fail f"{machine.label}: no desktop was reported"
 }
 
-cli main(memory = "4G", minutes = 15) [fs, process, net, env, time, io, error] {
+cli main(memory = "4G", minutes = 15, station = false) [fs, process, net, env, time, io, error] {
   let root = path.absolute(process.script_path()?)?.resolve()?.parent().parent().parent()
   let profile_root = fp"{root}/target/laputa/qemu-workstation"
-  let work = fp"{profile_root}/wifi"
+  let work = profile_root / (if station { "wifi-station" } else { "wifi" })
   work.remove()
   work.mkdir()
   let config = vm.qemu_config(vm.host_target()?)?
   let composed = proof_packages(root, config.target.arch, work)?
   let fixtures = fp"{root}/tests/integration/fixtures"
+  let image = build.outputs(profile_root)
+  if station {
+    let host = e"XSH_HOST"?
+    let scenario = fixtures / "wifi_station_run.xsh"
+    let kernel = composed / "boot/vmlinuz"
+    let peer = composed / "usr/bin/wpa_supplicant-ap"
+    let disk = image.disk.resolve()?
+    run $host $scenario -- $disk $kernel $peer --memory $memory --minutes $minutes
+    return
+  }
   let inputs = workstation_drill.inputs(root, work, fp"{fixtures}/workstation_wifi.xsh", [
     {from: fp"{fixtures}/workstation_wifi_ap.xsh", to: "ap.xsh"},
     {from: fp"{composed}/usr/bin/wpa_supplicant-ap", to: "wpa_supplicant-ap"},
   ])?
-  let image = build.outputs(profile_root)
   let disk = fp"{work}/disk.qcow2"
   installer_disk.installer_disk_qcow2_from_raw(image.disk.resolve()?, disk)
   let declared = profile.load_system_profile("qemu-workstation", fp"{root}/profiles")?

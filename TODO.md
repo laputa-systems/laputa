@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 233
+Next: 240
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -146,7 +146,7 @@ and its remaining limits.
 - **Area:** Tests
 - **Where:** `system/qemu.xsh:1`, `packages/linux/files/config/aarch64/base-aarch64.fragment:1885`, `packages/linux/files/config/x86_64/base-x86_64.fragment:2092`
 - **Problem:** The graphical proof covers neither sound nor wireless devices. WLAN has no hardware driver in the kernel fragments, and QEMU does not exercise the installed audio tools.
-- **Recommendation:** When hardware work is admitted, qualify audio on the supported device path. The Workstation takes `wpa_supplicant` now (W7), and oxwifid stays a later candidate under the [roadmap decision](docs/roadmap.md#later). Confirm the owned oxwifid fork's license coverage and obtain an independent protocol and crypto audit before adoption. Qualify it on supported hardware for the station and access-point roles in place of the profile-selected `wpa_supplicant` and `hostapd`.
+- **Recommendation:** Qualify sound, firmware, driver offload, RF behavior and installed recovery on supported hardware before promotion. The [XSH station](work/tickets/laputa-station.json) runs independently on simulated radios. Require independent protocol and security review before changing the production default. Keep access-point service separate.
 - **Fix with:** reference-parity
 - **Effort:** M
 

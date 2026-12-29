@@ -1,0 +1,28 @@
+{
+  "kind": "ticket",
+  "version": 1,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-233"
+  },
+  "title": "Qualify scanning, bounded association, disconnect, cancellation and rejoin on mac80211_hwsim",
+  "priority": "P1",
+  "campaign": "laputa-station",
+  "scope": [
+    "system/wifi_station.xsh",
+    "tests/system/wifi_station.xsh",
+    "tests/integration/fixtures/wifi_station_guest.xsh",
+    "tests/integration/fixtures/wifi_station_owner.xsh",
+    "tests/integration/fixtures/wifi_station_run.xsh",
+    "tests/integration/workstation_wifi.xsh",
+    "Makefile"
+  ],
+  "gate_ids": [
+    "station-hwsim"
+  ],
+  "capabilities": [],
+  "depends_on": [],
+  "state": "open",
+  "resolution": null,
+  "acceptance": null
+}

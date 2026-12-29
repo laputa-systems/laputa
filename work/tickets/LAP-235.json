@@ -1,0 +1,31 @@
+{
+  "kind": "ticket",
+  "version": 1,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-235"
+  },
+  "title": "Join WPA3-Personal with SAE and required PMF without falling back to a weaker network",
+  "priority": "P1",
+  "campaign": "laputa-station",
+  "scope": [
+    "system",
+    "tests/system",
+    "tests/integration/fixtures"
+  ],
+  "gate_ids": [],
+  "capabilities": [],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-233"
+    },
+    {
+      "repo": "laputa-systems/xsh",
+      "id": "XSH-745"
+    }
+  ],
+  "state": "open",
+  "resolution": null,
+  "acceptance": null
+}

@@ -82,11 +82,8 @@ the handoff. Keep each test independent of the production image.
 - Tinyland owns CU1 and Laputa owns the DC integration. Run a real Wayland client on a software
   output, observe pixels, supply input from XSH, verify the client's state independently and
   check shutdown. Qualify the pinned cua-driver separately. Keep interactive use gated.
-- The station team owns LAP-16. Preserve the event and cancellation work from
-  `feat/station-events` at `73014536cf4664999561195c5d5e8e572c85cf66`, included in
-  `integrate/station-27` at `9f07492b9ef1661598e468d103768e52fa15629b`. The open-network
-  path rejects protected networks. Demonstrate WPA2-PSK with the incumbent stopped in
-  the simulated guest before changing defaults. Physical radio testing remains separate.
+- [The XSH station](../work/tickets/laputa-station.json) uses QEMU and `mac80211_hwsim`.
+  Run `make wifi-station` for the station and `make wifi-workstation` for the installed client.
 - LAP-218 and LAP-179 are P1. Verify visible output after S3 without switching virtual
   terminals. Bind the installed package inventory, execution trace and memory comparison
   to the same image revision. Keep physical suspend qualification open.
@@ -1898,18 +1895,14 @@ physical or background-toolkit qualification.
 - LAP-86: resolve Asterinas netlink attribute compatibility.
 - LAP-20: retire gnu-stubs when a source-built Rust toolchain is viable.
 - LAP-83: derive the guest self-hosting build flags from the seed module.
-- [LAP-16](../TODO.md#lap-16--p3--exercise-sound-and-wireless-device-support):
-  Workstation stage W7 takes `wpa_supplicant` now, and oxwifid stays a later candidate.
-  For the long term, use a Rust userspace daemon for station and access-point roles in
-  place of `wpa_supplicant` and `hostapd`.
-  The candidate is the owned [laputa-systems/oxwifid fork](https://github.com/laputa-systems/oxwifid/tree/3d31255b3c098488b678a9d991d8d963bd673b4c).
-  Adoption requires confirmed license coverage, an independent audit of its
-  protocol and cryptographic code, and station and access-point qualification
-  on supported hardware. Upstream calls it experimental and reports no
-  independent review for production use. The public code uses Linux Wi-Fi
-  interfaces and contains no hardware-facing userspace driver. The main crate's
-  MIT declaration grants a license for that package. The fork needs a matching
-  license file, and the separate fuzz crate has no explicit license declaration.
+- [LAP-16](../TODO.md#lap-16--p3--exercise-sound-and-wireless-device-support)
+  covers physical qualification. Firmware and radio behavior and an independent
+  security review gate promotion. The [XSH station](../work/tickets/laputa-station.json)
+  uses [vibe-supplicant](https://github.com/gokrazy/vibe-supplicant/tree/79af2dcb4c50d0990f1bd3a991ea85271bbbf0bd)
+  as a protocol reference. The isolated guest uses [hostapd](https://w1.fi/cgit/hostap/commit/?id=831364bf02710ad09c2f27d3efa92abeeb5634c0)
+  and [wpa_supplicant](../packages/wpa_supplicant/objects.xsh) as test peers.
+  The separate [oxwifid experiment](https://github.com/laputa-systems/oxwifid/tree/3d31255b3c098488b678a9d991d8d963bd673b4c)
+  retains unresolved license coverage for the fork and its fuzz crate.
 - Bluetooth and USB follow the
   [Asterinas userspace driver direction](https://github.com/laputa-systems/asterinas/blob/main/docs/roadmap.md#userspace-device-drivers).
   Keep both deferred until that interface is qualified and Laputa has a
