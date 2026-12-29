@@ -6,8 +6,9 @@ export enum QemuMode { Test, Interactive }
 ## The keys the host injects when a profile's ready marker appears:
 ## `ProofPlain` types a lowercase line; `ProofModifiers` drives Caps Lock and
 ## Shift and expects an uppercase line with punctuation; `ProofBrowser` types a
-## lowercase line and then left-clicks the active surface.
-export enum ProofInputMode { ProofPlain, ProofModifiers, ProofBrowser }
+## lowercase line and then left-clicks the active surface. `ProofAddress`
+## navigates through the address field before typing the modified line.
+export enum ProofInputMode { ProofPlain, ProofModifiers, ProofBrowser, ProofAddress }
 
 ## The guest proof markers owned by one system profile. The guest emits the
 ## ready marker when its session accepts input, the success marker only
@@ -79,5 +80,6 @@ export pure proof_input_mode_text(mode: ProofInputMode) -> Str {
     ProofPlain => "plain"
     ProofModifiers => "modifiers"
     ProofBrowser => "browser"
+    ProofAddress => "address"
   }
 }

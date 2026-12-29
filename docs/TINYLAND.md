@@ -79,6 +79,49 @@ Keep package and generation receipts as the artifact identity source.
 A source check, cross-build, or unavailable KVM run is not guest qualification.
 Linux aarch64 and unsupported VT infrastructure require separate evidence.
 
+## Opt-in Crabc browser
+
+The x86-64 `qemu-tinyland-manganese` profile adds one unstripped package
+to the software terminal desktop. Super+B launches the browser as the
+desktop user with a private profile and no CDP listener. Super+Enter
+starts Ghostty. The browser session and renderer subtree have separate
+384 MiB and 256 MiB memory limits, both with swap disabled. The terminal
+and compositor stay outside the browser limit. Each page has its own
+64 MiB limit within the renderer budget.
+
+Use a disposable Laputa worktree on Threadripper after
+[host and seed setup](DEVELOPMENT.md). Obtain the exact x86-64
+`manganese-crabc` from the [combined browser replay](https://github.com/laputa-systems/manganese/tree/993994986c0646b46dcecd73ee449390d5b03f18/oracle/harness/engine-page)
+at `993994986c06` and set `BROWSER` to its absolute path. Stage the
+[local recipe](../qualification/manganese/PKGBUILD.xsh) only in this
+worktree so ordinary package plans remain independent of a local binary.
+PM checks the input digest. The package proof checks the installed bytes,
+version and static PIE linkage.
+
+Run this inside `cpu-slot` and `agent-admit` with the pinned host XSH.
+Give the command its own delegated admission group. For the Docker build,
+set `DOCKER` to a wrapper that also passes that group's path as
+`--cgroup-parent` and the assigned CPU list as `--cpuset-cpus` to
+`docker run`. Check a package container's cgroup and CPU affinity before
+building. The daemon starts containers outside the client's group by default.
+
+```sh
+mkdir packages/manganese
+cp qualification/manganese/*.xsh packages/manganese/
+mkdir -p .out/manganese
+cp "$BROWSER" .out/manganese/manganese
+xsh laputa.xsh -- test qemu-tinyland-manganese
+```
+
+QMP waits for the terminal, opens a browser, enters the local address,
+submits a form with trusted input, closes the browser, then repeats the
+navigation. The guest checks the order and its restored value, the empty
+session between launches, zero OOM kills and the surviving terminal.
+Inspect `screenshot-browser-page.ppm`, `screenshot.ppm` and
+`console.log` under `target/laputa/qemu-tinyland-manganese/`.
+This exercises persistence across browser restarts on one disposable
+boot. Installed Workstation upgrades and live accounts remain outside the test.
+
 ## Current qualification
 
 `make profile-test` builds the canonical image; its last recorded pass on Linux

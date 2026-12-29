@@ -1,0 +1,102 @@
+#!/bin/xsh
+##! The browser has no debugging endpoint. QEMU types the address and the form value.
+const page = """<!doctype html>
+<meta charset="utf-8">
+<title>Laputa order</title>
+<link rel="icon" href="data:,">
+<style>
+body { margin:0; background:#33cc66 }
+input { width:100%; height:100px; padding:0; border:0; background:#ffcc00; font:32px sans-serif }
+button { width:80%; height:200px; margin:72px 10%; background:#cc3366 }
+footer { height:36px; background:magenta }
+</style>
+<form><input id="name" autocomplete="off"><button>Send order</button></form>
+<footer></footer>
+<script>
+const field = document.getElementById('name');
+const saved = localStorage.getItem('order');
+if (saved !== null) field.value = saved;
+field.focus();
+document.querySelector('form').onsubmit = event => {
+  event.preventDefault();
+  if (event.isTrusted && field.value === 'LAPUTA!') {
+    localStorage.setItem('order', field.value);
+    fetch('/order/' + encodeURIComponent(localStorage.getItem('order')));
+  }
+};
+requestAnimationFrame(() => requestAnimationFrame(() => {
+  if (document.activeElement === field) fetch(saved === null ? '/focused' : '/restored/' + encodeURIComponent(saved));
+}));
+</script>"""
+
+proc reply(connection: TcpConnection) [net, error] -> Result[Str, Error] {
+  defer connection.close()
+  var head = ""
+  while ! ("\r\n\r\n" in head) {
+    let part = connection.recv(4096, timeout: 5s)?
+    guard ! part.is_empty() and head.byte_len() + part.len() <= 16384 else { fail "expected bounded HTTP headers" }
+    head += part as Str
+  }
+  let words = head.split("\r\n")[0].split(" ")
+  guard words.len() == 3 and words[0] == "GET" else { fail "expected an HTTP GET" }
+  let path = words[1]
+  let body = if path == "/" { page } else { "ok" }
+  let response = f"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {body.byte_len()}\r\nConnection: close\r\n\r\n{body}"
+  connection.send(bytes.from_text(response), timeout: 5s)
+  path
+}
+
+proc browser_proof() [fs, net, process, time, error] {
+  let account = user.lookup("laputa")?
+  let browser = p"/sys/fs/cgroup/xinit/tinyland/browser"
+  let pool = fp"{browser}/renderers"
+  let listener = net.listen("127.0.0.1", 18080)?
+  defer listener.close()
+  let log = p"/var/log/tinyland/current"
+  wait until log.exists() and "TINYLAND_TOPLEVEL_MAPPED mapped=1" in log.read_text()? within 60s every 100ms
+  let terminal = [entry.pid for entry in process.list()? if entry.status != "Z" and entry.command == "ghostty-custom"]
+  guard terminal.len() == 1 else { fail "expected one Ghostty window before browser launch" }
+  guard fp"/run/user/{account.uid}/tinyland-wayland-0.sock".exists() else { fail "missing Tinyland desktop" }
+  p"/dev/console".write("LAPUTA_TINYLAND_MANGANESE_PROOF_READY\n")
+  guard fp"{browser}/memory.max".read_text()?.trim() == "402653184" and fp"{browser}/memory.swap.max".read_text()?.trim() == "0" else {
+    fail "unbounded browser session"
+  }
+  guard fp"{pool}/memory.max".read_text()?.trim() == "268435456" and fp"{pool}/memory.swap.max".read_text()?.trim() == "0" else {
+    fail "unbounded renderer pool"
+  }
+  for attempt in [1, 2] {
+    wait until "populated 1" in fp"{pool}/cgroup.events".read_lines()? within 20s every 100ms
+    wait until log.read_text()?.split("TINYLAND_TOPLEVEL_MAPPED mapped=2").len() > attempt within 20s every 100ms
+    p"/dev/console".write(f"LAPUTA_BROWSER_WINDOW_{attempt}\n")
+    let requests = if attempt == 1 { ["/", "/focused", "/order/LAPUTA!"] } else { ["/", "/restored/LAPUTA!"] }
+    for expected in requests {
+      let incoming = listener.accept(timeout: 20s) ?? { fail f"waiting for {expected}: {.message}" }
+      let actual = reply(incoming)?
+      guard actual == expected else { fail f"expected {expected}, saw {actual}" }
+      if actual == "/focused" {
+        p"/dev/console".write("LAPUTA_BROWSER_FIELD_READY\n")
+      }
+    }
+    if attempt == 1 {
+      p"/dev/console".write("LAPUTA_PROOF_SCREENSHOT browser-page\nLAPUTA_BROWSER_ORDERED\n")
+      wait until "populated 0" in fp"{browser}/cgroup.events".read_lines()? within 20s every 100ms
+      guard "oom_kill 0" in fp"{browser}/memory.events".read_lines()? else { fail "browser died under memory pressure" }
+      p"/dev/console".write("LAPUTA_BROWSER_STOPPED\n")
+    }
+  }
+  guard [entry.pid for entry in process.list()? if entry.status != "Z" and entry.command == "ghostty-custom"] == terminal else {
+    fail "closing the browser disturbed the terminal"
+  }
+}
+
+match browser_proof() {
+  Ok(_) => { p"/dev/console".write("LAPUTA_TINYLAND_MANGANESE_PROOF_OK\n") }
+  Err(problem) => {
+    for path in [p"/run/xinit/tinyland.json", p"/var/log/tinyland/current", p"/var/log/seatd/current"] {
+      if let Ok(text) = path.read_text() {
+        p"/dev/console".write(f"{path} {text}\n")
+      }
+    }
+    p"/dev/console".write(f"LAPUTA_TINYLAND_MANGANESE_PROOF_FAILED {problem.message}\n")
+  }
+}

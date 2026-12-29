@@ -89,6 +89,18 @@ test test_qemu_tinyland_terminal_is_independent_of_media_and_virgl [fs, error] {
   assert terminal.proof.success_marker != kiosk.proof.success_marker
 }
 
+test test_qemu_tinyland_manganese_adds_one_browser_to_the_software_desktop [fs, error] {
+  let desktop = profile.load_system_profile("qemu-tinyland-terminal", profiles_root())?
+  let value = profile.load_system_profile("qemu-tinyland-manganese", profiles_root())?
+  assert value.package_roots == desktop.package_roots.push("manganese")
+  assert value.forbidden_packages == desktop.forbidden_packages
+  assert "chromium" in value.forbidden_packages
+  assert value.forbidden_sonames == desktop.forbidden_sonames
+  assert value.qemu_gpu == .Virtio2d
+  assert value.proof.input_mode == .ProofAddress
+  assert profile.digest(value)? != profile.digest({...value, proof.input_mode: .ProofBrowser})?
+}
+
 test test_qemu_tinyland_browser_profile_reuses_canonical_tinyland_closure [fs, error] {
   let canonical = profile.load_system_profile("qemu-tinyland-ghostty", profiles_root())?
   let value = profile.load_system_profile("qemu-tinyland-browser", profiles_root())?

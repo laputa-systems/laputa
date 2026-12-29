@@ -42,6 +42,7 @@ aarch64 under HVF on macOS, aarch64 or x86_64 under KVM on Linux.
 Profiles: qemu-tinyland-ghostty (canonical kiosk on virgl),
 qemu-tinyland-terminal (Tinyland and Ghostty on virtio 2D),
 qemu-tinyland-browser (canonical kiosk plus Chromium),
+qemu-tinyland-manganese (opt-in x86_64 Crabc browser on virtio 2D),
 qemu-tinyland-audio (desktop sound),
 qemu-tinyland-venus (experimental Play on Venus),
 qemu-maintained (long-lived services), qemu-self-hosting (disposable guest for

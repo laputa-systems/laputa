@@ -73,7 +73,7 @@ export pure qemu_asterinas_reference_argv(value: vm.QemuConfig, input: QemuAster
   ].extend(data_disk).extend(network).extend(control)
 }
 
-enum QmpOperation { QmpReady, QmpInput, QmpInputModified, QmpInputBrowser, QmpScreenshot(Path) }
+enum QmpOperation { QmpReady, QmpInput, QmpInputModified, QmpInputBrowser, QmpOpenBrowser, QmpCloseBrowser, QmpAddress, QmpScreenshot(Path) }
 enum QmpRetryOperation { QmpRetryReady, QmpRetryScreenshot(Path) }
 error QmpFailure = OutcomeIndeterminate(operation: QmpOperation)
 
@@ -426,6 +426,9 @@ pure qmp_mode(operation: QmpOperation) -> Str {
     QmpInput => "input"
     QmpInputModified => "input"
     QmpInputBrowser => "input"
+    QmpOpenBrowser => "input"
+    QmpCloseBrowser => "input"
+    QmpAddress => "input"
     QmpScreenshot(_) => "screenshot"
   }
 }
@@ -435,6 +438,20 @@ pure qmp_retry_operation(operation: QmpRetryOperation) -> QmpOperation {
     QmpRetryReady => QmpReady
     QmpRetryScreenshot(output) => QmpScreenshot(output)
   }
+}
+
+proc qmp_click(dx: Int, dy: Int, press_ms: Int, settle_ms: Int) -> Result[List[vm.QmpStep], Error] {
+  let motion = [{type: "rel", data: {axis: "x", value: dx}}, {type: "rel", data: {axis: "y", value: dy}}]
+  let steps: List[vm.QmpStep] = collect {
+    yield .QmpExecute("input-send-event", json.encode({events: motion})?, vm.QmpMutation)
+    yield .QmpDelay(150)
+    for down in [true, false] {
+      let events = [{type: "btn", data: {button: "left", down}}]
+      yield .QmpExecute("input-send-event", json.encode({events})?, vm.QmpMutation)
+      yield .QmpDelay(if down { press_ms } else { settle_ms })
+    }
+  }
+  Ok(steps)
 }
 
 proc qmp_steps(operation: QmpOperation) -> Result[List[vm.QmpStep], Error] {
@@ -481,49 +498,31 @@ proc qmp_steps(operation: QmpOperation) -> Result[List[vm.QmpStep], Error] {
       }
       Ok(steps)
     },
+    QmpOpenBrowser => Ok([vm.key_step(["meta_l", "b"], true)?, .QmpDelay(80), vm.key_step(["b", "meta_l"], false)?]),
+    QmpCloseBrowser => Ok([vm.key_step(["ctrl", "q"], true)?, .QmpDelay(80), vm.key_step(["q", "ctrl"], false)?]),
+    QmpAddress => {
+      let steps: List[vm.QmpStep] = collect {
+        # Tinyland gives the new window the left tile once the terminal has mapped.
+        yield @qmp_click(-160, 0, press_ms: 100, settle_ms: 200)?
+        for chord in [
+          ["ctrl", "l"], ["h"], ["t"], ["t"], ["p"], ["shift", "semicolon"], ["slash"], ["slash"],
+          ["1"], ["2"], ["7"], ["dot"], ["0"], ["dot"], ["0"], ["dot"], ["1"],
+          ["shift", "semicolon"], ["1"], ["8"], ["0"], ["8"], ["0"], ["slash"], ["ret"],
+        ] {
+          yield @[vm.key_step(chord, true)?, .QmpDelay(40), vm.key_step(chord, false)?, .QmpDelay(40)]
+        }
+      }
+      Ok(steps)
+    },
     QmpInputBrowser => {
       let steps: List[vm.QmpStep] = collect {
-        yield .QmpExecute(
-          "input-send-event",
-          json.encode({events: [{type: "rel", data: {axis: "x", value: 0}}, {type: "rel", data: {axis: "y", value: -200}}]})?,
-          vm.QmpMutation,
-        )
-        yield .QmpDelay(150)
-        yield .QmpExecute(
-          "input-send-event",
-          json.encode({events: [{type: "btn", data: {button: "left", down: true}}]})?,
-          vm.QmpMutation,
-        )
-        yield .QmpDelay(100)
-        yield .QmpExecute(
-          "input-send-event",
-          json.encode({events: [{type: "btn", data: {button: "left", down: false}}]})?,
-          vm.QmpMutation,
-        )
-        yield .QmpDelay(200)
+        yield @qmp_click(0, -200, press_ms: 100, settle_ms: 200)?
         for key in ["l", "a", "p", "u", "t", "a"] {
           yield @[vm.key_step([key], true)?, .QmpDelay(50), vm.key_step([key], false)?, .QmpDelay(50)]
         }
 
         yield .QmpDelay(300)
-        yield .QmpExecute(
-          "input-send-event",
-          json.encode({events: [{type: "rel", data: {axis: "x", value: 0}}, {type: "rel", data: {axis: "y", value: 400}}]})?,
-          vm.QmpMutation,
-        )
-        yield .QmpDelay(150)
-        yield .QmpExecute(
-          "input-send-event",
-          json.encode({events: [{type: "btn", data: {button: "left", down: true}}]})?,
-          vm.QmpMutation,
-        )
-        yield .QmpDelay(120)
-        yield .QmpExecute(
-          "input-send-event",
-          json.encode({events: [{type: "btn", data: {button: "left", down: false}}]})?,
-          vm.QmpMutation,
-        )
-        yield .QmpDelay(100)
+        yield @qmp_click(0, 400, press_ms: 120, settle_ms: 100)?
       }
       Ok(steps)
     },
@@ -856,7 +855,7 @@ export proc run_test(
   let started = time.monotonic()?
   let deadline = started + 180000000000
   let proving = ProofRun(guest:, profile:, outputs:, started:, deadline:)
-  let captured = serve_captures_until(proving, profile.proof.ready_marker, [])?
+  var captured = serve_captures_until(proving, profile.proof.ready_marker, [])?
   qemu_qmp_retry(QmpRetryReady, outputs.qmp_socket, deadline)
   if profile.name == "qemu-tinyland-terminal" {
     let first_frame = capture_path(outputs, "terminal-ready")
@@ -871,12 +870,26 @@ export proc run_test(
     types.ProofPlain => QmpInput
     types.ProofModifiers => QmpInputModified
     types.ProofBrowser => QmpInputBrowser
+    types.ProofAddress => {
+      qemu_qmp(QmpOpenBrowser, outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_BROWSER_WINDOW_1", captured)?
+      qemu_qmp(QmpAddress, outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_BROWSER_FIELD_READY", captured)?
+      qemu_qmp(QmpInputModified, outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_BROWSER_ORDERED", captured)?
+      qemu_qmp(QmpCloseBrowser, outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_BROWSER_STOPPED", captured)?
+      qemu_qmp(QmpOpenBrowser, outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_BROWSER_WINDOW_2", captured)?
+      QmpAddress
+    }
   }
   qemu_qmp(input_operation, outputs.qmp_socket, deadline)
 
   let verified = serve_captures_until(proving, profile.proof.success_marker, captured)?
   let required = match profile.name {
     "qemu-tinyland-terminal" => ["ghostty-text"]
+    "qemu-tinyland-manganese" => ["browser-page"]
     "qemu-tinyland-ghostty" => ["ghostty-text", "play-text"]
     else => []
   }
@@ -896,6 +909,9 @@ export proc run_test(
   }
   if ! vm.screenshot_is_valid(outputs.screenshot) {
     return Err(types.LaputaError.Profile(f"QMP did not create a nonempty screenshot; inspect {qemu_output_locations(outputs)}"))
+  }
+  if profile.proof.input_mode == .ProofAddress {
+    text_pixels.check_browser_page(outputs.screenshot.read_bytes()?)
   }
   if ! screenshot_has_visual_marker(outputs.screenshot) {
     return Err(

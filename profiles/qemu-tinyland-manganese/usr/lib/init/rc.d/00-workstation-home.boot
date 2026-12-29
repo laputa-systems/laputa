@@ -1,0 +1,1 @@
+../../../../../qemu-workstation/usr/lib/init/rc.d/00-workstation-home.boot

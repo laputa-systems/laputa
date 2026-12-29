@@ -1,0 +1,1 @@
+../../../../qemu-workstation/usr/lib/laputa/terminal.xsh

@@ -84,6 +84,16 @@ the handoff. Keep each test independent of the production image.
   chromium-build hold and Ghostty's owner-only submission rule. Test authenticated time
   sync with a controlled guest fixture before changing any default network behavior.
 
+### Manganese desktop proof, 2026-12-29
+
+The [opt-in x86-64 profile](TINYLAND.md#opt-in-crabc-browser) runs one
+Crabc-linked Manganese executable alongside Ghostty on Tinyland. Keep the
+local recipe out of ordinary builds until there is a reproducible artifact
+source. For each browser update, repeat the paired headed and headless
+consumer checks in Manganese, then the package and two-launch QEMU proof
+here. Retain the installed Workstation gate, its existing browser choice
+and the separate aarch64 qualification.
+
 ### Handoff, 2026-12-27
 
 The owner stopped the agent fleet's work earlier this day. This snapshot records the queue at that stop.
