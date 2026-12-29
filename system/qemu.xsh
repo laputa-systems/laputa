@@ -810,8 +810,12 @@ proc serve_captures_until(proving: ProofRun, marker: Str, captured: List[Str]) -
     for name in requested_captures(vm.qemu_log_text(outputs.console_log, outputs.qemu_log)?) {
       if ! (name in taken) {
         qemu_qmp_retry(QmpRetryScreenshot(capture_path(outputs, name)), outputs.qmp_socket, proving.deadline)
-        taken = [@taken, name]
+        if ticked and name == "play-text" and "ghostty-text" in taken and
+            capture_path(outputs, name).read_bytes()? == capture_path(outputs, "ghostty-text").read_bytes()? {
+          continue
+        }
         verify_capture(name, capture_path(outputs, name), outputs)
+        taken = [@taken, name]
       }
     }
 

@@ -104,8 +104,13 @@ proc serve(conn: Int, root: Path) [net, fs, process, io, error] {
         send_error(conn, request.id, "retry screenshot")
         continue
       }
-      let pixel = bytes.from_ints(if fp"{root}/reader-exits".exists()? { [0, 0, 0] } else { [255, 0, 255] })?
-      fp"{filename}".write(bytes.concat([b"P6\n16 1\n255\n"].extend([pixel for _ in range(16)])))
+      let previous = root / "terminal.ppm"
+      if previous.exists() and !fp"{filename}".exists() {
+        previous.copy(to: fp"{filename}")
+      } else {
+        let pixel = bytes.from_ints(if fp"{root}/reader-exits".exists() { [0, 0, 0] } else { [255, 0, 255] })?
+        fp"{filename}".write(bytes.concat([b"P6\n16 1\n255\n"].extend([pixel for _ in range(16)])))
+      }
       if fp"{root}/ready-after-capture".exists()? {
         print "LAPUTA_FIXTURE_PROOF_READY"
         io.flush_stdout()
@@ -122,11 +127,16 @@ proc serve(conn: Int, root: Path) [net, fs, process, io, error] {
   }
   if received.len() == 18 {
     assert received == expected_input()
-    if fp"{root}/interrupted-capture".exists()? {
+    if fp"{root}/interrupted-capture".exists() {
       print "LAPUTA_PROOF_SCREENSHOT ghostty-clocksource: Watchdog remote CPU 1 read timed out"
       print "text"
     }
-    print "LAPUTA_FIXTURE_PROOF_OK"
+    if (root / "terminal.ppm").exists() {
+      print "LAPUTA_PROOF_SCREENSHOT ghostty-text"
+      print "LAPUTA_PROOF_SCREENSHOT play-text"
+    } else {
+      print "LAPUTA_FIXTURE_PROOF_OK"
+    }
     io.flush_stdout()
   }
 }

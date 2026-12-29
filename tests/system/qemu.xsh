@@ -541,6 +541,23 @@ test test_kiosk_cannot_reuse_a_stale_capture_after_an_interrupted_request [fs, p
   }
 }
 
+test test_play_waits_only_for_the_terminal_to_be_replaced [fs, process, net, time, error] { |ctx|
+  let fixture = supervisor_fixture(ctx)?
+  let root = fixture.outputs.root
+  let black = b"\x00\x00\x00"
+  let bar = bytes.concat([@[b"\xff\x00\xff" for _ in range(400)], black])
+  let line = bytes.concat([if (x >= 10 and x < 14) or (x >= 20 and x < 30) { b"\xff\x00\x00" } else { black } for x in range(401)])
+  let blank = bytes.concat([black for _ in range(401)])
+  (root / "terminal.ppm").write(bytes.concat([b"P6\n401 60\n255\n", @[bar for _ in range(10)], @[line for _ in range(40)], @[blank for _ in range(10)]]))
+  match qemu.run_test(fixture.config, fixture_profile(), fixture.outputs) {
+    Ok(_) => test.fail("accepted the invalid frame after Ghostty")
+    Err(problem) => assert "Play shows" in problem.message, problem.message
+  }
+  let previous = qemu.capture_path(fixture.outputs, "ghostty-text").display()
+  let play = qemu.capture_path(fixture.outputs, "play-text").display()
+  assert (root / "screenshot-requests").read_lines()? == [previous, play, play]
+}
+
 test test_qemu_supervisor_does_not_replay_input_and_reaps_qemu_after_disconnect [fs, process, net, time, error] { |ctx|
   let fixture = supervisor_fixture(ctx)?
   fp"{fixture.outputs.root}/disconnect-input".write("")

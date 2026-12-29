@@ -118,6 +118,13 @@ requires `screenshot-play-text.ppm`. If a console message interrupts a
 capture request, the guest success marker and older files cannot satisfy
 the missing pixel check.
 
+Play announces file load before its first Wayland commit. While waiting
+for guest success the host retries a Play capture only if it is identical
+to the Ghostty frame already checked in this run. The first different
+frame must pass all five subtitle checks. Only the subtitle invocation
+hides the playback controls, which can cover the last line. The ten-frame
+Vulkan proof retains its normal controls.
+
 Image construction
 stages generation and rootfs data on the container's Linux filesystem; only a
 complete verified bundle is copied atomically to the host output mount.
