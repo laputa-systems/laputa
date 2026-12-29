@@ -135,9 +135,25 @@ test test_workstation_files_entry_runs_the_packaged_view [fs, env, error] { |ctx
   let bindings = fp"{overlay}/usr/share/tinyland/desktop.conf".read_lines()?
   assert "Exec=/usr/bin/view" in entry
   assert !("bind super+e" in bindings)
-  assert "bind super+shift+e spawn /usr/bin/view" in bindings
+  assert !("bind super+shift+e spawn /usr/bin/view" in bindings)
   assert !("bind super+esc" in bindings)
-  assert "bind super+shift+esc lock" in bindings
+  assert !("bind super+shift+esc lock" in bindings)
+  assert [line for line in bindings if line.starts_with("gap ")] == []
+  assert [line for line in bindings if line.starts_with("border ")] == []
+  for inherited in [
+    "bind super+k focus prev",
+    "bind super+m layout monocle",
+    "bind super+f toggle-fullscreen",
+    "bind super+6 workspace 6",
+    "bind super+shift+6 move-to-workspace 6",
+    "bind super+9 workspace 9",
+    "bind super+shift+9 move-to-workspace 9",
+  ] {
+    assert !(inherited in bindings), inherited
+  }
+  assert "bind super+enter spawn /usr/lib/laputa/terminal.xsh" in bindings
+  assert "bind ctrl+enter spawn /usr/lib/laputa/terminal.xsh" in bindings
+  assert "bind shift+enter spawn /usr/bin/tinyland-launcher --font /usr/share/fonts/TTF/DejaVuSans.ttf --entries /usr/share/applications -- /usr/bin/ghostty-custom -e" in bindings
   let pkg = recipe.load_package(p"packages/tinyland-launcher")?
   let paths = [item.path for item in pkg.filetree]
   assert p"usr/bin/view" in paths
