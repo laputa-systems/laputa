@@ -569,7 +569,8 @@ test test_xtty_keeps_the_terminal_proof_without_a_browser [fs, error] {
   let candidate = profile.load_system_profile("qemu-xtty", profiles_root())?
   for arch in ["x86_64", "aarch64"] {
     let roots = profile.runtime_roots(candidate, arch)
-    assert "xtty" in roots and "tinyland" in roots and "seatd-rs" in roots
+    assert "xtty" in roots and "tinyland" in roots and "laputa-seat" in roots
+    assert "seatd-rs" not in roots
     for package in ["ghostty-custom", "play", "chromium"] {
       assert package not in roots and package in candidate.forbidden_packages
     }
