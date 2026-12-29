@@ -111,7 +111,14 @@ has an ESP whose fallback loader is that stub bundled with the kernel
 the root partition inside `disk.img`; no separate `rootfs.ext4` is kept in the
 bundle. `current` is an
 atomic symlink to one complete bundle. `console.log`, `qemu.log`, and
-`screenshot.ppm` are proof outputs at the profile root. Image construction
+`screenshot.ppm` are proof outputs at the profile root.
+The terminal and Ghostty kiosk proofs also require a verified
+`screenshot-ghostty-text.ppm` from the current run. The kiosk additionally
+requires `screenshot-play-text.ppm`. If a console message interrupts a
+capture request, the guest success marker and older files cannot satisfy
+the missing pixel check.
+
+Image construction
 stages generation and rootfs data on the container's Linux filesystem; only a
 complete verified bundle is copied atomically to the host output mount.
 After a new `current` is in place, unreferenced bundles are pruned unless a

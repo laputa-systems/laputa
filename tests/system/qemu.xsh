@@ -530,6 +530,17 @@ test test_qemu_supervisor_names_its_unactivated_boot_exactly_once [fs, process, 
   assert (words |> where .starts_with("LAPUTA_BOOT_SERIAL=") |> collect) == ["LAPUTA_BOOT_SERIAL=1"]
 }
 
+test test_kiosk_cannot_reuse_a_stale_capture_after_an_interrupted_request [fs, process, net, time, error] { |ctx|
+  let fixture = supervisor_fixture(ctx)?
+  let kiosk = {...fixture_profile(), name: "qemu-tinyland-ghostty"}
+  fp"{fixture.outputs.root}/interrupted-capture".write("")
+  qemu.capture_path(fixture.outputs, "ghostty-text").write("stale")
+  match qemu.run_test(fixture.config, kiosk, fixture.outputs) {
+    Ok(_) => test.fail("accepted a kiosk proof without a verified Ghostty screenshot")
+    Err(problem) => assert "missing verified screenshot ghostty-text" in problem.message, problem.message
+  }
+}
+
 test test_qemu_supervisor_does_not_replay_input_and_reaps_qemu_after_disconnect [fs, process, net, time, error] { |ctx|
   let fixture = supervisor_fixture(ctx)?
   fp"{fixture.outputs.root}/disconnect-input".write("")

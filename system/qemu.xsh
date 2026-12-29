@@ -870,7 +870,17 @@ export proc run_test(
   }
   qemu_qmp(input_operation, outputs.qmp_socket, deadline)
 
-  let _ = serve_captures_until(proving, profile.proof.success_marker, captured)?
+  let verified = serve_captures_until(proving, profile.proof.success_marker, captured)?
+  let required = match profile.name {
+    "qemu-tinyland-terminal" => ["ghostty-text"]
+    "qemu-tinyland-ghostty" => ["ghostty-text", "play-text"]
+    else => []
+  }
+  for name in required {
+    guard name in verified else {
+      return Err(types.LaputaError.Profile(f"{profile.name} missing verified screenshot {name}; inspect {qemu_output_locations(outputs)}"))
+    }
+  }
 
   qemu_qmp_retry(QmpRetryScreenshot(outputs.screenshot), outputs.qmp_socket, deadline)
   if profile.name == "qemu-tinyland-terminal" {

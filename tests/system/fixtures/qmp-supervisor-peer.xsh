@@ -122,6 +122,10 @@ proc serve(conn: Int, root: Path) [net, fs, process, io, error] {
   }
   if received.len() == 18 {
     assert received == expected_input()
+    if fp"{root}/interrupted-capture".exists()? {
+      print "LAPUTA_PROOF_SCREENSHOT ghostty-clocksource: Watchdog remote CPU 1 read timed out"
+      print "text"
+    }
     print "LAPUTA_FIXTURE_PROOF_OK"
     io.flush_stdout()
   }
