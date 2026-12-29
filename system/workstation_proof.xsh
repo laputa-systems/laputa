@@ -12,16 +12,29 @@ export const DESKTOP = ["qemu-workstation-proof.xsh"]
 
 ## A disk in WORK with the Workstation proofs of the checkout ROOT, set to run PROGRAM, or null for a profile whose image carries its own proof.
 export proc proof_disk(profile: types.SystemProfile, root: Path, work: Path, program: List[Str] = DESKTOP) [fs, process, error] -> Result[qemu.ProofDisk?, Error] {
-  return Ok(null) when system_profile.image_carries_proof(profile)
+  prepare(profile, root, work, program)?.disk
+}
+
+## The helpers copied by workstation-proof-setup.xsh, measured in staging before disk construction.
+export type Prepared = {disk: qemu.ProofDisk?, helpers: Map[Str]}
+
+## Prepare the proof medium and retain its expected guest paths for the execution census.
+export proc prepare(profile: types.SystemProfile, root: Path, work: Path, program: List[Str]) [fs, process, error] -> Result[Prepared, Error] {
+  return Ok({disk: null, helpers: {}}) when system_profile.image_carries_proof(profile)
 
   let staging = fp"{work}/proof/files"
   staging.remove()
   staging.mkdir(parents: true)
+  var helpers: Map[Str] = {}
   for entry in fs.children(fp"{root}/guest")? {
-    entry.path.copy(to: fp"{staging}/{entry.name}") when entry.name.starts_with("qemu-workstation-")
+    continue unless entry.name.starts_with("qemu-workstation-")
+    let staged = staging / entry.name
+    entry.path.copy(to: staged)
+    helpers[f"/usr/lib/laputa/{entry.name}"] = hash.sha256(staged)?.hex()
   }
   fp"{root}/guest/workstation-proof-setup.xsh".copy(to: fp"{staging}/setup.xsh")
-  qemu.ProofDisk(disk: installed_drill.inputs_disk(staging.parent(), staging)?, program:, init: "/init")
+  let disk = qemu.ProofDisk(disk: installed_drill.inputs_disk(staging.parent(), staging)?, program:, init: "/init")
+  {disk, helpers}
 }
 
 # Boot the kernel alone on DISK to put the proof of PLAN into its root file system, and power off.

@@ -220,6 +220,13 @@ test census_requires_both_overlay_and_guest_bytes [fs, error] { |ctx|
   let files = census.overlay_files(overlay, digest, measured, [row, owned, link])?
   assert files[0] == {...row, repository: "laputa-systems/laputa"}
   assert files[1] == owned and files[2] == link
+  assert census.proof_paths(measured, measured, [row])? == ["/command"]
+  assert census.proof_paths({}, measured, [row])?.is_empty()
+  assert census.proof_paths(measured, {}, [row]) is Err(_)
+  assert census.proof_paths(measured, {["/command"]: "wrong"}, [row]) is Err(_)
+  for other in files {
+    assert census.proof_paths(measured, measured, [other]) is Err(_)
+  }
   assert census.overlay_files(overlay, digest, {["/command"]: b"changed".sha256().hex()}, [row])? == [row]
   (overlay / "other").write("unrelated")
   assert census.overlay_files(overlay, digest, measured, [row])? == [row]

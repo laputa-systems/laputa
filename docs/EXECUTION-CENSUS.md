@@ -34,6 +34,9 @@ The run writes three files to `target/laputa/qemu-workstation/census/`:
   An unpackaged regular file is attributed to the Laputa repository when
   rebuilding the profile overlay reproduces the generation's overlay digest
   and the file at that path matches the guest hash. Its PM fields stay null.
+  `proof_paths` lists scripts injected from the qualification disk. Retain
+  them in the guest inventory but exclude them from shipped program counts.
+  Their paths and bytes must match staging and cannot claim a PM or overlay file.
   The artifact key names the
   package build, not a source commit. The native census supplies package-level
   languages, repositories and intended replacements. A null value means

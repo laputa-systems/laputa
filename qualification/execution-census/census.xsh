@@ -119,7 +119,8 @@ cli main(minutes = 8, probe = false, previous = "") [fs, process, net, env, time
   let bundle = held.dir
   let outputs = {...build.outputs(work), disk: fp"{bundle}/disk.img", kernel: traced_kernel(root, config.target.arch, work)?}
   let agent = fp"{census.AGENT}"
-  let proof = workstation_proof.proof_disk(declared, root, work, [agent.name])?
+  let prepared = workstation_proof.prepare(declared, root, work, [agent.name])?
+  let proof = prepared.disk
   record_boot(config, counted, outputs, words, if let disk = proof { {...disk, init: census.AGENT} } else { null }, minutes)
   let receipt_file = fp"{bundle}/generation.json"
   let receipt = pm_generation.read_generation_receipt_file(receipt_file)?
@@ -140,6 +141,7 @@ cli main(minutes = 8, probe = false, previous = "") [fs, process, net, env, time
     format: "laputa-workstation-closure-1", image: bundle.name, generation: receipt.generation_sha256,
     overlay: receipt.profile.overlay_sha256, build_plan_sha256: plan.plan_sha256,
     installed_sha256_by_path: observed.installed_sha256_by_path,
+    proof_paths: census.proof_paths(prepared.helpers, observed.installed_sha256_by_path, files)?,
     recipe_sha256_by_artifact: recipes, github_inputs_by_artifact: census.source_pins(root, receipt, recipes)?, files,
   })
   json.write(fp"{work}/report.json", report)

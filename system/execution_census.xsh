@@ -478,6 +478,15 @@ export type ClosureEntry = {
   language: Str?, repository: Str?, replacement: Str?, qualification: Evidence,
 }
 
+## Preserve the guest inventory, but distinguish staged proof scripts from shipped programs.
+export pure proof_paths(helpers: Map[Str], installed: Map[Str], files: List[ClosureEntry]) -> Result[List[Str], Error] {
+  let scripts = {[file.path]: true for file in files if file.kind == .Script and file.provider == null and file.repository == null}
+  for path in helpers.keys() {
+    fail f"unexpected proof helper {path}" unless path in scripts and installed.get(path)? == helpers[path]
+  }
+  helpers.keys() |> sort |> collect()
+}
+
 ## Attribute unpackaged files only when the complete overlay and individual guest bytes match.
 export proc overlay_files(
   overlay: Path, expected: Str, installed: Map[Str], files: List[ClosureEntry],
