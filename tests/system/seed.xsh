@@ -237,6 +237,12 @@ test test_seed_smoke_requires_the_packaged_applets [fs, error] { |ctx|
   command.write("original", mode: 0o755)
   archive.create(fp"{root}/core.tar.xz", root, [p"core/cat"], .Tar, compression: .Xz)
   xsh_seed.verify_mounted_core(root)
+  let core = fp"{root}/core"
+  let access = core.metadata()?.mode % 512
+  core.chmod(if access == 0o700 { 0o755 } else { 0o700 })
+  assert xsh_seed.verify_mounted_core(root) is Err(_)
+  core.chmod(access)
+  xsh_seed.verify_mounted_core(root)
   command.chmod(0o644)
   assert xsh_seed.verify_mounted_core(root) is Err(_)
   command.chmod(0o755)

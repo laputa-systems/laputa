@@ -596,7 +596,7 @@ export proc xsh_seed_require(laputa_root: Path, arch: Str) [fs, error] -> Result
 }
 
 type Applet = {mode: Int, sha256: Str}
-enum CoreEntry { Directory, File(Applet) }
+enum CoreEntry { Directory(Int), File(Applet) }
 
 proc core_files(directory: Path) -> Result[Map[CoreEntry]] {
   let root = path.absolute(directory)?.normalize()
@@ -604,10 +604,11 @@ proc core_files(directory: Path) -> Result[Map[CoreEntry]] {
     return Err(SeedError.Failed(f"invalid seed core directory: {root}"))
   }
   var files: Map[CoreEntry] = {}
+  files["."] = .Directory(root.metadata()?.mode % 512)
   for entry in fs.walk(root, hidden: true)? {
     let name = entry.path.strip_prefix(root)?.display()
     if entry.kind == "dir" {
-      files[name] = .Directory
+      files[name] = .Directory(entry.path.metadata()?.mode % 512)
     } else if entry.kind == "file" {
       let mode = entry.path.metadata()?.mode % 4096
       files[name] = .File({mode, sha256: hash.sha256(entry.path)?.hex()})
