@@ -424,10 +424,11 @@ proc stage_cargo_git_workspace(line: types.SourceLine, checksum: Str, source_pat
   let pinned = cargo_git_workspace(fp"{line.source} => {line.dest}", checksum)?
   dest.remove()
   dest.parent.mkdir()
-  archive.extract(source_path, dest, .Tar, strip_components: tar_source_strip_components(source_path)?, collision: .Replace)
+  let checkout = fp"{dest}/root"
+  archive.extract(source_path, checkout, .Tar, strip_components: tar_source_strip_components(source_path)?, collision: .Replace)
 
   for entry in fs.walk(dest, gitignore: false)? {
-    if entry.kind == "file" and entry.name == "Cargo.toml" and entry.path != fp"{dest}/Cargo.toml" {
+    if entry.kind == "file" and entry.name == "Cargo.toml" {
       json.write(fp"{entry.path.parent}/.cargo-checksum.json", {files: {}, package: null})
     }
   }
@@ -436,7 +437,10 @@ proc stage_cargo_git_workspace(line: types.SourceLine, checksum: Str, source_pat
   let replacement = json.encode(f"archive+{pinned.url}#{pinned.revision}")?
   let git_url = json.encode(pinned.url)?
   let revision = json.encode(pinned.revision)?
-  let directory = json.encode(path.absolute(dest)?.display())?
+  let root_manifest = fp"{checkout}/Cargo.toml"
+  let manifest = toml.read(root_manifest)?.require(Record)?
+  let source_dir = if manifest.get("package") is Ok(_) { dest } else { checkout }
+  let directory = json.encode(path.absolute(source_dir)?.display())?
   fp"{dest}/.cargo-source.toml".write(f"""[source.{source_name}]
 git = {git_url}
 rev = {revision}

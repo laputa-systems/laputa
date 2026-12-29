@@ -261,8 +261,8 @@ checksums and `DIRECTORY/.cargo-source.toml`. Pass that configuration to Cargo
 with `--config`, alongside the crates.io directory-source configuration.
 The original Git identity remains in Cargo.lock; builds stay offline and
 locked. Undeclared revisions, archives without sha256, and sources selected
-only for another architecture remain rejected. This path supports workspace
-archives whose packages live in child directories.
+only for another architecture remain rejected. This path supports a root crate
+or workspace archives whose packages live in child directories.
 
 ## Catalog and graph
 

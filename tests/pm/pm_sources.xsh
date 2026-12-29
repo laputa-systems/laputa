@@ -648,15 +648,16 @@ test test_sources_check_names_what_a_build_without_network_would_miss [fs, proce
   assert "sources check 4 stored 0 missing 0 unlisted" in complete.stdout
 }
 
-test test_git_workspace_source_preserves_the_locked_git_identity_offline [fs, net, process, env, error] { |ctx|
+proc git_source_preserves_locked_identity(ctx: TestContext, root_crate: Bool) {
   let revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   let git_source = f"git+https://github.com/example/fork?rev={revision}#{revision}"
   let tree = test.temp_dir(ctx, name: "git-workspace-tree")?
   let checkout = fp"{tree}/fork-{revision}"
-  fp"{checkout}/forked/src".mkdir()
-  fp"{checkout}/Cargo.toml".write("[workspace]\nmembers = [\"forked\"]\n")
-  fp"{checkout}/forked/Cargo.toml".write("[package]\nname = \"forked\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
-  fp"{checkout}/forked/src/lib.rs".write("pub fn answer() -> u32 { 42 }\n")
+  let crate_root = if root_crate { checkout } else { fp"{checkout}/forked" }
+  fp"{crate_root}/src".mkdir()
+  if ! root_crate { fp"{checkout}/Cargo.toml".write("[workspace]\nmembers = [\"forked\"]\n") }
+  fp"{crate_root}/Cargo.toml".write("[package]\nname = \"forked\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+  fp"{crate_root}/src/lib.rs".write("pub fn answer() -> u32 { 42 }\n")
   let tarball = test.temp_path(ctx, name: "git-workspace.tar.gz")
   archive.create(tarball, tree, [fp"fork-{revision}"], .Tar)
   let cache = test.temp_dir(ctx, name: "git-workspace-cache")?
@@ -726,6 +727,14 @@ forked = {{ git = "https://github.com/example/fork", rev = "{revision}" }}
   let retained: Str = from_git[0].get("source")?.require()?
   assert retained == git_source
   assert fp"{src}/Cargo.lock".read_text()? == lockfile.read_text()?
+}
+
+test test_git_workspace_source_preserves_the_locked_git_identity_offline [fs, net, process, env, error] { |ctx|
+  git_source_preserves_locked_identity(ctx, false)
+}
+
+test test_git_root_crate_source_preserves_the_locked_git_identity_offline [fs, net, process, env, error] { |ctx|
+  git_source_preserves_locked_identity(ctx, true)
 }
 
 test test_source_downloads_name_their_client_to_hosts_that_require_one [fs, net, process, env, time, error] { |ctx|

@@ -123,10 +123,10 @@ the lock itself was not repinned.
 ## Remote launcher check
 
 On Linux, extract the Workstation `tinyland` and `tinyland-launcher` packages
-under the same root. Supply a trusted Tinyland checkout at
-`0beef342622c76e8aaaa384ab1ff69cb614eeebe` and the DejaVu Sans font used by
-its launcher tests. The target verifies the upstream scenario and its
-`tinyland.xsh.tlr` import before running either.
+under the same root. Supply a trusted checkout at the `tinyland_revision`
+in [the source pins](../packages/upstream_pins.xsh) and the DejaVu Sans
+font used by Tinyland's launcher tests. The target verifies the upstream
+launcher scenario and its `tinyland.xsh.tlr` import before starting a session.
 
 ```sh
 make remote-workstation WORKSTATION_ROOT="$root" TINYLAND_ROOT="$tinyland" TEST_FONT="$font"
@@ -135,8 +135,11 @@ make remote-workstation WORKSTATION_ROOT="$root" TINYLAND_ROOT="$tinyland" TEST_
 The compositor runs on the host with a private home and Wayland socket.
 The scenario waits for the launcher pixels, types a filter and clicks the
 result. The test checks that only Wheel ran and both sockets disappeared.
-The entry uses host `touch` to leave its receipt. This covers packaged
-programs independently of the installed guest's display and input tests.
+The entry uses host `touch` to leave its receipt. A second session opens
+Files with Super+E and checks the pixels of a PNG thumbnail, its inline
+preview and the separate `see` window. Both sessions use Tinyland's
+own TLR client. This covers packaged programs independently of the
+installed guest's display and input tests.
 
 To refresh the [kernel requirements](../qualification/kernel-closure.toml),
 run the command under `strace -ff -s 0 -o "$trace" -e trace=execve,memfd_create,fcntl,ioctl,epoll_create1,sendmsg,recvmsg`.
@@ -288,9 +291,10 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
 | Shift+Print Screen | Saves one of the focused window |
 | Super+Escape | [Locks](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#lock) the session |
 | Super+D | Opens the [launcher](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#launcher): type to filter, Enter or a click starts, Escape closes |
+| Super+E | Opens Files. Press `m` to browse mounted drives and `r` to refresh the listing |
 
 - **The launcher lists `/usr/share/applications` and nothing else.** The generation brings
-  Terminal, Browser, Mount USB drive and Eject USB drive. The binding names the directory, the font and the
+  Terminal, Browser, Files, Mount USB drive and Eject USB drive. The binding names the directory, the font and the
   terminal for entries that need one, so a changed binding in `/etc/tinyland/desktop.conf`
   can name others.
 - **The [status bar](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#bar)**
@@ -451,6 +455,10 @@ $XSH_HOST tests/integration/lock_rule.xsh -- --doas DOAS
 ```
 
 ### USB drives
+
+Files also opens from the launcher. Open an image with Enter to view it in `see`, or a
+media file to play it with `player`. Run `view [DIRECTORY]` or `see IMAGE` from a
+terminal. Both accept `--font FILE`. See the [file browser and picker controls](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#files-and-images).
 
 Nothing is mounted by itself unless you [switch that on](#mount-drives-by-themselves). `drives`
 does it on request, and so do two launcher entries:
