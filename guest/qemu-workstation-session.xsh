@@ -10,8 +10,7 @@ const TERMINAL = "/usr/bin/ghostty-custom"
 const TERMINAL_APP = "com.mitchellh.ghostty"
 const LAUNCHER_APP = "tinyland-launcher"
 const BAR = "tinyland-bar"
-# The rows that the bar has at the top of the output.
-const BAR_HEIGHT = 28
+const BAR_HEIGHT = desk.BAR_HEIGHT
 const BAR_COMMAND = ["/usr/bin/tinyland-bar", "--font", "/usr/share/fonts/TTF/DejaVuSans.ttf", "--volume", "/dev/snd/controlC0"]
 const NOTIFY = "/usr/bin/notify"
 const OPENER = "/usr/lib/laputa/browser-bin/xdg-open"
@@ -515,7 +514,7 @@ proc launcher(here: Desk) -> Result[Bool, Error] {
   let socket = here.session.socket
   let before = [window.id for window in desk.desktop(socket)?.windows]
   let names = [entry.name for entry in fs.children(ENTRIES)? |> sort-by .name]
-  var ok = report("launcher-entries", names == ["browser.desktop", "eject-drive.desktop", "mount-drive.desktop", "plain-terminal.desktop", "terminal.desktop", "wifi.desktop"], names.join(" "))
+  var ok = report("launcher-entries", names == desk.LAUNCHER_ENTRIES, names.join(" "))
 
   let window = open_launcher(here)?
   let output = desk.desktop(socket)?.output
@@ -647,7 +646,7 @@ proc status_bar(here: Desk) -> Result[Bool, Error] {
   let now = desk.desktop(socket)?
   let tile = now.windows[0].id
   let free_top = desk.window_of(now, tile)?.y
-  var ok = report("bar-place", free_top > BAR_HEIGHT and [window for window in now.windows if window.app_id == BAR].is_empty(), f"the tile starts at {free_top} and the bar is not among the {now.windows.len()} windows")
+  var ok = report("bar-place", free_top == BAR_HEIGHT and [window for window in now.windows if window.app_id == BAR].is_empty(), f"the tile starts at {free_top} and the bar is not among the {now.windows.len()} windows")
 
   go_online()?
   capture("bar")

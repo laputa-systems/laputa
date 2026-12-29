@@ -184,8 +184,32 @@ pure right_of(window: Window) -> Int {
   window.x + window.width
 }
 
-pure separate(first: Window, second: Window) -> Bool {
-  right_of(first) <= second.x or right_of(second) <= first.x
+## Rows reserved by the Workstation's top bar.
+export const BAR_HEIGHT = 28
+
+## The complete Workstation launcher inventory in filename order.
+export const LAUNCHER_ENTRIES = [
+  "browser.desktop", "eject-drive.desktop", "files.desktop", "mount-drive.desktop",
+  "plain-terminal.desktop", "terminal.desktop", "wifi.desktop",
+]
+
+pure fills_height(output: Output, window: Window) -> Bool {
+  window.y == BAR_HEIGHT and window.height > 0 and window.y + window.height == output.height
+}
+
+## The shared desktop gives the browser 55 percent and the terminal the remaining width.
+export pure workstation_tiles(output: Output, browser: Window, terminal: Window) -> Bool {
+  browser.visible and terminal.visible and !browser.floating and !terminal.floating and
+    fills_height(output, browser) and fills_height(output, terminal) and
+    browser.x == 0 and browser.width == output.width * 55 / 100 and
+    browser.width > terminal.width and terminal.width > 0 and
+    right_of(browser) == terminal.x and right_of(terminal) == output.width
+}
+
+## Monocle keeps the focused browser at the full output width and hides the terminal.
+export pure workstation_monocle(output: Output, browser: Window, terminal: Window) -> Bool {
+  browser.focused and browser.visible and !browser.floating and !terminal.visible and
+    fills_height(output, browser) and browser.x == 0 and browser.width == output.width
 }
 
 ## Wait until the title of window ID starts with WANTED.
@@ -282,10 +306,9 @@ proc prove_layouts(socket: Path, opened: Pair) {
   let tiled = desktop(socket)?
   let terminal_tile = window_of(tiled, opened.terminal.id)?
   let browser_tile = window_of(tiled, opened.browser.id)?
-  guard layout_of(tiled) == "tile" and terminal_tile.visible and browser_tile.visible and separate(terminal_tile, browser_tile) else {
-    fail f"the two windows are not tiled side by side: {json.encode(tiled.windows)?}"
+  guard layout_of(tiled) == "tile" and workstation_tiles(tiled.output, browser_tile, terminal_tile) else {
+    fail f"the browser and terminal do not fill the output at the configured split: {json.encode(tiled.windows)?}"
   }
-  guard browser_tile.x < terminal_tile.x and browser_tile.width > terminal_tile.width else { fail "the newest window is not the wider master on the left" }
   say(f"LAPUTA_WORKSTATION_TILE browser={browser_tile.x}+{browser_tile.width} terminal={terminal_tile.x}+{terminal_tile.width}")
   say("LAPUTA_PROOF_SCREENSHOT desktop-windows")
   time.sleep(6s)
@@ -294,13 +317,16 @@ proc prove_layouts(socket: Path, opened: Pair) {
   act(socket, ["layout", "monocle"])
   let single = desktop(socket)?
   let whole = window_of(single, opened.browser.id)?
-  guard layout_of(single) == "monocle" and whole.visible and ! window_of(single, opened.terminal.id)?.visible else {
+  guard layout_of(single) == "monocle" and single.output == tiled.output and
+      workstation_monocle(tiled.output, whole, window_of(single, opened.terminal.id)?) else {
     fail f"monocle does not show the focused window alone: {json.encode(single.windows)?}"
   }
-  guard whole.width > browser_tile.width + terminal_tile.width and whole.width <= single.output.width else { fail f"the monocle window is {whole.width} pixels wide" }
   act(socket, ["layout", "tile"])
   let again = desktop(socket)?
-  guard window_of(again, opened.browser.id)?.width == browser_tile.width and window_of(again, opened.terminal.id)?.visible else { fail "tile did not come back" }
+  guard layout_of(again) == layout_of(tiled) and again.output == tiled.output and
+      workstation_tiles(tiled.output, window_of(again, opened.browser.id)?, window_of(again, opened.terminal.id)?) else {
+    fail "tile did not come back"
+  }
   say(f"LAPUTA_WORKSTATION_MONOCLE width={whole.width} of={single.output.width}")
 }
 
