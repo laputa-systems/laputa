@@ -161,6 +161,20 @@ test test_generation_runtime_closure_excludes_build_toolchain [fs, process, env,
   let output = fp"{test.temp_dir(ctx, name: "generation-runtime-output")?}/root"
   let receipt = generation.compose(value, store_root, output, overlay)?
   assert [artifact.package_name for artifact in receipt.artifacts] == ["app", "runtime-lib"]
+  let recipes = generation.runtime_recipes(build_value, receipt)?
+  assert recipes.len() == 2
+  for node in build_value.nodes {
+    if node.name in ["app", "runtime-lib"] {
+      assert recipes.get(node.artifact_key)? == node.recipe_sha256
+    } else {
+      assert node.artifact_key not in recipes
+    }
+  }
+  assert generation.runtime_recipes(build_value, {...receipt, build_plan_sha256: test_generation_sha256("other")}) is Err(_)
+  let other = {...build_value, remote_index_sha256: test_generation_sha256("other index")}
+  let different = {...other, plan_sha256: plan.fingerprint(other)?}
+  plan.validate(different)
+  assert generation.runtime_recipes(different, receipt) is Err(_)
   assert fp"{output}/usr/share/app".read_text()? == "payload app\n"
   assert fp"{output}/usr/share/runtime-lib".read_text()? == "payload runtime-lib\n"
   assert fp"{output}/usr/share/host-tool".exists()? == false

@@ -672,6 +672,17 @@ proc generation_receipt_for(
   }
 }
 
+## Bind installed artifact keys to build inputs without consulting a possibly newer recipe checkout.
+export proc runtime_recipes(build: types.BuildPlan, receipt: types.GenerationReceipt) [error] -> Result[Map[Str], Error] {
+  generation_validate_receipt(receipt)
+  let runtime = plan_profile(build, receipt.runtime_roots, receipt.profile)?
+  if runtime.generation_sha256 != receipt.generation_sha256 {
+    return Err(types.PmError.PackageContract("generation receipt does not match the saved build plan"))
+  }
+  let inputs = {[node.artifact_key]: node.recipe_sha256 for node in build.nodes}
+  {[item.artifact_key]: inputs.get(item.artifact_key)? for item in runtime.artifacts}
+}
+
 ## Reads and validates a standalone completed generation receipt without consulting a package repository.
 ## Profile builders publish this file next to disk images after their temporary generation root is removed.
 export proc read_generation_receipt_file(receipt_path: Path) [fs, error] -> Result[types.GenerationReceipt, Error] {

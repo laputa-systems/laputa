@@ -4,6 +4,7 @@
 ##! --previous also rejects new native paths or providers against an earlier report.json. --probe runs a program no package owns before the system starts, so the census must fail and name it.
 use pm.cli as pm_cli
 use pm.generation as pm_generation
+use pm.plan_json as pm_plan_json
 use system.build
 use system.build_store
 use system.execution_census as census
@@ -122,6 +123,8 @@ cli main(minutes = 8, probe = false, previous = "") [fs, process, net, env, time
   let receipt_file = fp"{bundle}/generation.json"
   let receipt = pm_generation.read_generation_receipt_file(receipt_file)?
   guard receipt.profile.name == declared.name else { fail "unexpected generation profile" }
+  let plan = pm_plan_json.read(fp"{bundle}/build-plan.json")?
+  let recipes = pm_generation.runtime_recipes(plan, receipt)?
   let table = json.read(fp"{root}/qualification/native-census/components.json")?
   let providers = json.get(table, ["providers"])?.require(List[census.Provider])?
   let observed = record_of(outputs.console_log.read_text()?, work, hash.sha256(receipt_file)?.hex())?
@@ -130,7 +133,8 @@ cli main(minutes = 8, probe = false, previous = "") [fs, process, net, env, time
   let files = census.closure_of(report, receipt.artifacts, providers, migrations)?
   json.write(fp"{work}/closure.json", {
     format: "laputa-workstation-closure-1", image: bundle.name, generation: receipt.generation_sha256,
-    overlay: receipt.profile.overlay_sha256, files,
+    overlay: receipt.profile.overlay_sha256, build_plan_sha256: plan.plan_sha256,
+    recipe_sha256_by_artifact: recipes, files,
   })
   json.write(fp"{work}/report.json", report)
   let summary = census.summary_of(report, known)
