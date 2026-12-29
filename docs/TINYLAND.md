@@ -93,9 +93,11 @@ and compositor stay outside the browser limit. Each page has its own
 
 Use a disposable Laputa worktree on Threadripper after
 [host and seed setup](DEVELOPMENT.md). Obtain the exact x86-64
-`manganese-crabc` from the [portable browser replay](https://github.com/laputa-systems/manganese/blob/812b131a4f697f28d9855b6f3e04427d74f14e08/oracle/harness/engine-page/README.md#static-results).
-Use the documented host revision `ef23726eae07` with the four build
-files from `812b131a` to reproduce the pinned label and bytes. Set
+`manganese-crabc` from the [portable browser replay](https://github.com/laputa-systems/manganese/blob/986244abe0f339826c4ba55dba40d6307265c1f0/oracle/harness/engine-page/README.md#static-results).
+Start at host revision `30a2c6da8cdf` and overlay
+`oracle/harness/engine-page` from `986244ab` before running
+`replay.sh --static-crabc-browser`. The build embeds the host
+revision. Set
 `BROWSER` to the executable's absolute path. Stage the
 [local recipe](../qualification/manganese/PKGBUILD.xsh) only in this
 worktree so ordinary package plans remain independent of a local binary.
