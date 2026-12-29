@@ -1,4 +1,4 @@
-##! Explicit open-network station operations over nl80211; the owner socket must stay open.
+##! Station scanning, open association and teardown over nl80211.
 use lib.nl80211 as nl
 
 const BSS = 47
@@ -18,10 +18,11 @@ const ATTR_SOCKET_OWNER = 204
 ## Association failures distinguished from transport errors.
 export error StationError = AssociationTimeout(message: Str)
 
-## One recently observed open access point.
+## One recently observed access point. Recheck its security before association.
 export type Candidate = {ssid: Bytes, bssid: Bytes, frequency: Int}
 
-pure valid_attributes(data: Bytes) -> Bool {
+## Checks the whole attribute stream before using nl80211's prefix parser.
+export pure valid_attributes(data: Bytes) -> Bool {
   var offset = 0
   while offset < data.len() {
     return false when offset + 4 > data.len()
@@ -32,9 +33,9 @@ pure valid_attributes(data: Bytes) -> Bool {
   offset == data.len()
 }
 
-## Returns a recent open BSS matching the exact SSID bytes, or null.
-export pure open_candidate(message: nl.Message, wanted: Bytes) -> Candidate? {
+pure candidate_for(message: nl.Message, wanted: Bytes, expected_rsn: Bytes?) -> Candidate? {
   return null when wanted.is_empty() or wanted.len() > 32
+  return null when [item for item in message.attrs if item.kind == BSS].len() != 1
   let raw = nl.pick(message.attrs, BSS)
   return null when raw == null or ! valid_attributes(raw)
   let attrs = nl.parse_attrs(raw, 0)
@@ -47,12 +48,15 @@ export pure open_candidate(message: nl.Message, wanted: Bytes) -> Candidate? {
   let age_bytes = nl.pick(attrs, BSS_AGE)
   let elements = nl.pick(attrs, BSS_ELEMENTS)
   return null when bssid == null or bssid.len() != 6 or bssid == b"\x00\x00\x00\x00\x00\x00" or (bssid.byte_at(0) ?? 1).bit_and(1) != 0
-  return null when freq_bytes == null or freq_bytes.len() != 4 or cap == null or cap.len() != 2 or nl.uint(cap).bit_and(16) != 0
+  return null when freq_bytes == null or freq_bytes.len() != 4 or cap == null or cap.len() != 2
+  let privacy = nl.uint(cap).bit_and(16) != 0
+  return null when privacy != (expected_rsn != null)
   return null when age_bytes == null or age_bytes.len() != 4 or nl.uint(age_bytes) > 15000 or elements == null
   let freq = nl.uint(freq_bytes)
   return null when freq <= 0
   var offset = 0
   var ssid = null
+  var rsn = null
   while offset < elements.len() {
     return null when offset + 2 > elements.len()
     let kind = elements.byte_at(offset) ?? 0
@@ -63,14 +67,28 @@ export pure open_candidate(message: nl.Message, wanted: Bytes) -> Candidate? {
       return null when ssid != null
       ssid = body
     }
-    return null when kind == 48 or kind == 244
+    if kind == 48 {
+      return null when rsn != null
+      rsn = elements[offset..offset + 2 + length]
+    }
+    return null when kind == 244
     if kind == 221 and body.len() >= 4 {
       return null when body[..4] == b"\x00\x50\xf2\x01" or body[..4] == b"\x50\x6f\x9a\x1c"
     }
     offset += 2 + length
   }
-  return null when ssid == null or ssid != wanted
+  return null when ssid == null or ssid != wanted or rsn != expected_rsn
   Candidate(ssid: wanted, bssid:, frequency: freq)
+}
+
+## Returns a recent open BSS matching the exact SSID bytes, or null.
+export pure open_candidate(message: nl.Message, wanted: Bytes) -> Candidate? {
+  candidate_for(message, wanted, null)
+}
+
+## Returns a recent private BSS matching the SSID and exact RSN element, or null.
+export pure rsn_candidate(message: nl.Message, wanted: Bytes, rsn: Bytes) -> Candidate? {
+  candidate_for(message, wanted, rsn)
 }
 
 ## Builds the open association attributes for one interface and BSS.
@@ -80,8 +98,9 @@ export proc connect_attrs(index: Int, candidate: Candidate) [error] -> Result[Li
    nl.attr_u32(ATTR_AUTH_TYPE, 0)?, nl.attr_flag(ATTR_SOCKET_OWNER)?]
 }
 
-## Scans until completion and returns a matching open BSS, or null if absent.
-export proc scan(client: nl.Client, events: nl.Client, interface: nl.Interface, wanted: Bytes) [process, net, time, error] -> Result[Candidate?, Error] {
+## Scans until completion on an event socket already subscribed to scan notifications.
+export proc scan_results(client: nl.Client, events: nl.Client, interface: nl.Interface) [process, net, time, error] -> Result[List[nl.Message], Error] {
+  guard client.fd != events.fd else { fail "station events need a separate socket" }
   let request = nl.ScanRequest(ssids: [], freqs: [], elements: b"", duration: null, mandatory: false, flags: 0, passive: false)
   let _ = nl.request(client, nl.CMD.trigger_scan, nl.scan_attrs(interface.index, request)?)?
   let deadline = time.monotonic()? + 30000000000
@@ -92,15 +111,19 @@ export proc scan(client: nl.Client, events: nl.Client, interface: nl.Interface, 
     continue when event == null or nl.pick_uint(event.attrs, nl.ATTRS.ifindex) != interface.index
     fail "wireless scan aborted" when event.cmd == nl.CMD.scan_aborted
     if event.cmd == nl.CMD.new_scan_results {
-      let results = nl.request(client, nl.CMD.get_scan, [nl.attr_u32(nl.ATTRS.ifindex, interface.index)?], dump: true)?
-      for message in results {
-        let candidate = open_candidate(message, wanted)
-        return candidate when candidate != null
-      }
-      return null
+      return nl.request(client, nl.CMD.get_scan, [nl.attr_u32(nl.ATTRS.ifindex, interface.index)?], dump: true)
     }
   }
   fail "wireless scan timed out"
+}
+
+## Scans until completion and returns a matching open BSS, or null if absent.
+export proc scan(client: nl.Client, events: nl.Client, interface: nl.Interface, wanted: Bytes) [process, net, time, error] -> Result[Candidate?, Error] {
+  for message in scan_results(client, events, interface)? {
+    let candidate = open_candidate(message, wanted)
+    return candidate when candidate != null
+  }
+  null
 }
 
 ## Reports whether the interface is associated with this BSSID.

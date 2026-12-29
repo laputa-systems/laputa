@@ -1,0 +1,105 @@
+use drill-guest as guest
+use lib.nl80211 as nl
+use system.wifi_rsn as rsn
+use system.wifi_station as station
+use system.wifi_wpa_keys as keys
+
+const AIR = p"/run/laputa-station-air"
+const NAME = "Laputa Protected"
+
+const PASSPHRASE = "simulated network"
+
+proc on_air(enabled: Bool) {
+  let wanted = fp"{AIR}/wanted"
+  let text = if enabled { json.encode({ssid: bytes.from_text(NAME).hex(), security: ["key_mgmt=WPA-PSK", "proto=RSN", "pairwise=CCMP", f"psk=\"{PASSPHRASE}\""], subnet: [192, 0, 2]})? } else { "" }
+  wanted.write_atomic(text)
+  for _ in range(200) {
+    return when (fp"{AIR}/started".read_text() ?? "-") == text
+    time.sleep(100ms)
+  }
+  fail f"access point did not follow: {fp"{AIR}/air.log".read_text() ?? ""}"
+}
+
+proc start_air() -> Result[ProcessHandle, Error] {
+  AIR.mkdir()
+  let log = fp"{AIR}/air.log"
+  let program = spawn process.command_argv(p"/usr/bin/unshare", ["unshare", "-n", "-m", "/usr/bin/xsh", "/usr/lib/laputa-drill/ap.xsh", f"{AIR}/wanted", f"{AIR}/started"], stdout: log, stderr: log)?
+  var handed_off = false
+  defer { if ! handed_off { program.cancel() } }
+  for _ in range(200) {
+    break when fp"{AIR}/pid".exists()
+    time.sleep(100ms)
+  }
+  guard fp"{AIR}/pid".exists() else { fail "access point namespace did not start" }
+  let control = nl.connect()?
+  defer { nl.disconnect(control) }
+  let radio = nl.find_interface(control, "wlan1")?
+  guard radio != null else { fail "second simulated radio missing" }
+  let _ = nl.request(control, 49, [nl.attr_u32(nl.ATTRS.wiphy, radio.phy)?, nl.attr_u32(82, fp"{AIR}/pid".read_text()? as Int)?])?
+  handed_off = true
+  program
+}
+
+proc reaches_ap() -> Result[Bool, Error] {
+  process.run(process.command_argv(p"/usr/lib/xsh/core/ping", ["ping", "-c", "1", "-W", "1", "192.0.2.1"], stdout: p"/dev/null", stderr: p"/dev/null"))?.ok
+}
+
+proc exercise() [fs, process, net, time, env, error] {
+  let stop = run.capture --text p"/usr/bin/xinit" "stop" "wpa_supplicant"
+  guard stop.status.ok else { fail f"could not stop production supplicant: {stop.stderr}" }
+  run p"/usr/bin/ip" "link" "set" "dev" "wlan0" "up"
+  let air = start_air()?
+  defer { air.cancel() }
+  on_air(true)
+  let client = nl.connect()?
+  defer { nl.disconnect(client) }
+  let events = nl.connect()?
+  defer { nl.disconnect(events) }
+  let groups = nl.multicast_groups(events)?
+  guard let scan_group = groups.get("scan") else { fail "scan multicast group missing" }
+  nl.subscribe(events, scan_group)
+  guard let mlme_group = groups.get("mlme") else { fail "mlme multicast group missing" }
+  nl.subscribe(events, mlme_group)
+  let interface = nl.find_interface(client, "wlan0")?
+  guard interface != null else { fail "station radio missing" }
+  let ssid = bytes.from_text(NAME)
+  let pmk = keys.passphrase_pmk(bytes.from_text(PASSPHRASE), ssid)?
+  guest.expect("rsn-refuse-open", station.scan(client, events, interface, ssid)? == null, "open scan refused the private access point")
+  let selected = rsn.scan(client, events, interface, ssid)?
+  guard selected != null else { fail "protected access point not found" }
+  let candidate = selected.network
+  guest.expect("rsn-scan", true, f"{nl.mac_text(candidate.bssid)} on {candidate.frequency} MHz")
+  let owner = rsn.join(client, interface, selected, pmk)?
+  defer { nl.disconnect(owner) }
+  run p"/usr/bin/ip" "addr" "add" "192.0.2.2/24" "dev" "wlan0"
+  guest.expect("rsn-associated", station.associated(client, interface, candidate.bssid)? and reaches_ap()?, "authorized and reached the access point")
+  station.leave(owner, events, interface, candidate)
+  guest.expect("rsn-disconnected", ! station.associated(client, interface, candidate.bssid)? and ! reaches_ap()?, "association and reachability ended")
+  let missing = rsn.scan(client, events, interface, ssid)?
+  guard missing != null else { fail "protected access point not found before shutdown" }
+  on_air(false)
+  match rsn.join(client, interface, missing, pmk) {
+    Err(rsn.RsnError.HandshakeTimeout {..}) => {
+      guest.expect("rsn-timeout", ! station.associated(client, interface, missing.network.bssid)? and ! reaches_ap()?, "no link or data after owner cleanup")
+    }
+    Err(problem) => { return Err(problem) }
+    Ok(unexpected) => {
+      nl.disconnect(unexpected)
+      fail "joined an unavailable access point"
+    }
+  }
+  on_air(true)
+  let returned = rsn.scan(client, events, interface, ssid)?
+  guard returned != null else { fail "protected access point not found after restart" }
+  confirm_rejoin(client, interface, returned, pmk)
+  station.wait_disconnected(client, events, interface, returned.network.bssid)
+  guest.expect("rsn-owner-close", ! reaches_ap()?, "closing the new owner ended data access")
+}
+
+proc confirm_rejoin(client: nl.Client, interface: nl.Interface, selected: rsn.ProtectedCandidate, pmk: Bytes) {
+  let next = rsn.join(client, interface, selected, pmk)?
+  defer { nl.disconnect(next) }
+  guest.expect("rsn-rejoined", reaches_ap()?, "a fresh owner reached the restarted access point")
+}
+
+guest.finish(exercise())
