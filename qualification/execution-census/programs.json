@@ -29,7 +29,7 @@
   {"program": "/usr/bin/view", "package": "tinyland-launcher", "disposition": "on-demand", "purpose": "browses files and selects a path"},
   {"program": "/usr/bin/see", "package": "tinyland-launcher", "disposition": "on-demand", "purpose": "displays the selected image"},
   {"program": "/usr/lib/laputa/terminal.xsh", "package": "", "disposition": "on-demand", "purpose": "starts the terminal with the user's shell; becomes the terminal"},
-  {"program": "/usr/bin/ghostty-custom", "package": "ghostty-custom", "disposition": "on-demand", "purpose": "terminal; the session starts with one"},
+  {"program": "/usr/bin/xtty", "package": "xtty", "disposition": "on-demand", "purpose": "terminal; the session starts with one"},
   {"program": "/usr/bin/xshi", "package": "xsh", "disposition": "on-demand", "purpose": "interactive shell"},
   {"program": "/usr/bin/ls", "package": "xsh", "disposition": "on-demand", "purpose": "typed by the census"},
   {"program": "/usr/bin/less", "package": "laputa-pager", "disposition": "on-demand", "purpose": "typed by the census"},

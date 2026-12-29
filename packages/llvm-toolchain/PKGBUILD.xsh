@@ -11,7 +11,7 @@ export const package_kind = "payload"
 export const ver = "23.1.5"
 
 ## Package release revision.
-export const rel = "2"
+export const rel = "3"
 
 ## Runtime package dependencies.
 export const deps = ["musl"]
@@ -336,35 +336,62 @@ proc host_arch() [env, error] -> Result[Str] {
   return os.machine
 }
 
-proc target_arch(argv: List[Str]) [env, error] -> Result[Str] {
+proc target_triple(argv: List[Str]) [] -> Str {
   var index = 0
+  var triple = ""
 
   while index < argv.len() {
     let arg = argv[index]
 
     if (arg == "-target" or arg == "--target") and index + 1 < argv.len() {
-      let arch = arch_from_triple(argv[index + 1])
-
-      if arch != "" {
-        return arch
-      }
-
+      triple = argv[index + 1]
       index += 2
       continue
     }
 
     if arg.starts_with("--target=") {
-      let arch = arch_from_triple(arg.replace("--target=", with: ""))
-
-      if arch != "" {
-        return arch
-      }
+      triple = arg.replace("--target=", with: "")
     }
 
     index += 1
   }
 
-  return host_arch()?
+  triple
+}
+
+proc target_arch(triple: Str) [env, error] -> Result[Str] {
+  let arch = arch_from_triple(triple)
+  if arch != "" {
+    return arch
+  }
+
+  host_arch()?
+}
+
+proc page_size_controlled(argv: List[Str]) [] -> Bool {
+  for arg in argv {
+    let parts = if arg.starts_with("-Wl,") { arg.split(",") } else { [arg] }
+    for part in parts {
+      if part.starts_with("common-page-size=") or part.starts_with("--common-page-size=") {
+        return true
+      }
+      if (part.starts_with("max-page-size=") or part.starts_with("--max-page-size=")) and part != "max-page-size=65536" and part != "--max-page-size=65536" {
+        return true
+      }
+    }
+  }
+
+  false
+}
+
+proc relocatable_link(argv: List[Str]) [] -> Bool {
+  for arg in argv {
+    if arg == "-r" or (arg.starts_with("-Wl,") and "-r" in arg.split(",")) {
+      return true
+    }
+  }
+
+  false
 }
 
 proc default_march(arch: Str) [] -> Str {
@@ -393,7 +420,8 @@ env ({
     return
   }
 
-  let arch = target_arch(argv)?
+  let triple = target_triple(argv)
+  let arch = target_arch(triple)?
   let sysroot = sysroot_arg(argv)?
   let resource_dir = rooted(sysroot, "usr/lib/llvm23/lib/clang/23")
   let frontend = needs_frontend_flags(argv)
@@ -445,6 +473,10 @@ env ({
       "-L",
       rooted(sysroot, "usr/lib/llvm23/lib").display(),
     ])
+
+    if runtime and "-ffreestanding" not in argv and ! relocatable_link(argv) and ! page_size_controlled(argv) and arch == "aarch64" and (triple == "" or (arch_from_triple(triple) == "aarch64" and "-linux" in triple)) {
+      exec_args = exec_args.push("-Wl,-z,common-page-size=16384")
+    }
 
     if runtime {
       exec_args = exec_args.push("-nostdlib")
