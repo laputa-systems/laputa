@@ -300,7 +300,8 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
 | Super+Shift+E | Opens Files. Press `m` to browse mounted drives and `r` to refresh the listing |
 
 - **The launcher lists `/usr/share/applications` and nothing else.** The generation brings
-  Terminal, Browser, Files, Mount USB drive and Eject USB drive. The binding names the directory, the font and the
+  Terminal, Plain terminal, Browser, Files, Mount USB drive, Eject USB drive and
+  Join Wi-Fi. The binding names the directory, the font and the
   terminal for entries that need one. The Workstation integration layer supplies the font
   and terminal paths; a user binding in `/etc/tinyland/desktop.conf` can name others.
 - **The [status bar](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#bar)**

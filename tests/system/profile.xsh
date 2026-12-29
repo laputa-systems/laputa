@@ -1,4 +1,5 @@
 ##! Behavior coverage for loading and validating the qemu-tinyland-ghostty profile.
+use guest.qemu-workstation-proof as desk
 use pm.recipe
 use system.profile
 use system.types
@@ -131,6 +132,8 @@ test test_workstation_profile_composes_the_desktop_and_the_developer_closure [fs
 test test_workstation_files_entry_runs_the_packaged_view [fs, env, error] { |ctx|
   let overlay = fp"{test.temp_dir(ctx, name: "workstation-files")?}/overlay"
   profile.copy_overlay(p"profiles/qemu-workstation", overlay)
+  let names = [entry.name for entry in fs.children(fp"{overlay}/usr/share/applications")? |> sort-by .name]
+  assert names == desk.LAUNCHER_ENTRIES
   let entry = fp"{overlay}/usr/share/applications/files.desktop".read_lines()?
   let bindings = fp"{overlay}/usr/share/laputa/tinyland/desktop.conf".read_lines()?
   assert !fp"{overlay}/usr/share/tinyland/desktop.conf".exists()?

@@ -187,6 +187,12 @@ pure right_of(window: Window) -> Int {
 ## Rows reserved by the Workstation's top bar.
 export const BAR_HEIGHT = 28
 
+## The complete Workstation launcher inventory in filename order.
+export const LAUNCHER_ENTRIES = [
+  "browser.desktop", "eject-drive.desktop", "files.desktop", "mount-drive.desktop",
+  "plain-terminal.desktop", "terminal.desktop", "wifi.desktop",
+]
+
 pure fills_height(output: Output, window: Window) -> Bool {
   window.y == BAR_HEIGHT and window.height > 0 and window.y + window.height == output.height
 }
