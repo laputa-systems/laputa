@@ -10,6 +10,8 @@ ca-certificates
 cargo
 chromium
 cmake
+crabc-dev
+crabc-runtime
 crabtables
 doas-rs
 e
