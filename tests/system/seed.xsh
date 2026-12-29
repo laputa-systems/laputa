@@ -372,6 +372,14 @@ test test_image_tags_are_content_keys_over_their_own_inputs [fs, error] { |ctx|
   }
 }
 
+test test_checkout_package_images_match_both_seed_keys [fs, error] {
+  for arch in ["aarch64", "x86_64"] {
+    let value = xsh_seed.xsh_seed_arch(arch)?
+    let image = images.package_tools_image(fs.cwd()?, value)?
+    assert image.starts_with("oci.17166969.xyz/laputa-package-tools@sha256:")
+  }
+}
+
 test test_package_image_requires_the_locked_input_key [fs, error] { |ctx|
   let root = image_fixture(ctx)?
   let value = xsh_seed.xsh_seed_arch("aarch64")?
