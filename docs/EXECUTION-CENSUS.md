@@ -19,7 +19,15 @@ The run writes three files to `target/laputa/qemu-workstation/census/`:
   started them and the shortest lifetime; resident processes with threads, PSS
   and private memory; installed programs, scripts and libraries with owner and size.
 - `closure.json` joins every installed row to the leased image's PM receipt.
-  The guest must report the same receipt digest. The artifact key names the
+  The guest must report the same receipt digest. The census validates the
+  leased build plan and recomputes its runtime generation before writing
+  `build_plan_sha256` and `recipe_sha256_by_artifact`. Look up a file's
+  artifact key in that map for its exact PM recipe input digest. Build-only
+  packages are excluded. `github_inputs_by_artifact` records GitHub release
+  and source archive pins with full commit IDs and target checksums only
+  when the local recipe reproduces that input digest. One package may use
+  multiple repositories. A missing entry gives no revision evidence.
+  The artifact key names the
   package build, not a source commit. The native census supplies package-level
   languages, repositories and intended replacements. A null value means
   unassigned or unknown. A traced exec with the same path and owner is

@@ -37,7 +37,8 @@ proc tree_entry_line(root: Path, path_value: Path, prefix: Str) -> Result[Str] {
   }
 }
 
-pure applicable_checksum(source: types.UpstreamSource, target: types.Target) -> Result[Str] {
+## The exact target checksum used by the package input fingerprint.
+export pure applicable_checksum(source: types.UpstreamSource, target: types.Target) -> Result[Str, Error] {
   let arch = types.pm_target_arch(target)
   var all_checksum = ""
 
