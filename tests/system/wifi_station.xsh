@@ -38,3 +38,19 @@ test test_station_requires_separate_event_socket [process, net, time, error] {
   assert station.join(client, client, interface, candidate) is Err(_)
   assert station.wait_disconnected(client, client, interface, candidate.bssid) is Err(_)
 }
+
+test test_rsn_requires_private_network_with_exact_unique_element [error] {
+  let ssid = b"\x00\x04home"
+  let rsn = b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x02\x00\x00"
+  let private = bytes.concat([ssid, rsn])
+  assert station.rsn_candidate(message(17, private)?, b"home", rsn) != null
+  assert station.open_candidate(message(17, private)?, b"home") == null
+  assert station.rsn_candidate(message(1, private)?, b"home", rsn) == null
+  assert station.rsn_candidate(message(17, ssid)?, b"home", rsn) == null
+  assert station.rsn_candidate(message(17, private)?, b"other", rsn) == null
+  for extra in [rsn, b"\xf4\x01\x00", b"\xdd\x04\x00\x50\xf2\x01", b"\x00"] {
+    assert station.rsn_candidate(message(17, bytes.concat([private, extra]))?, b"home", rsn) == null
+  }
+  let other = bytes.concat([ssid, rsn[..19], b"\x01\x00\x00"])
+  assert station.rsn_candidate(message(17, other)?, b"home", rsn) == null
+}
