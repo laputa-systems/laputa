@@ -27,9 +27,15 @@ cli main(root: Path) [fs, process, time, io, error] {
   let checkout = fs.cwd()?
   for name in ["usr/bin", f"usr/lib/laputa/browser-bin", "etc", "run", "proc", "dev", "drive", "home/laputa/Downloads"] { fp"{root}/{name}".mkdir() }
   linux.mount(b"/proc", fp"{root}/proc", options: ["bind", "rec"])
-  let null_device = fp"{root}/dev/null"
-  null_device.write("")
-  linux.mount(b"/dev/null", null_device, options: ["bind"])
+  fp"{root}/dev/null".write("")
+  linux.mount(b"/dev/null", fp"{root}/dev/null", options: ["bind"])
+  fp"{root}/dev/dri".mkdir()
+  for number in [128, 129] {
+    fp"{root}/dev/dri/renderD{number}".write("")
+    let device = fp"{root}/sys/class/drm/renderD{number}/device/virtio{number}"
+    device.mkdir()
+    (device / "features").write(if number == 129 { "1" } else { "0" })
+  }
   fp"{root}/bin".symlink(to: p"usr/bin")
   p"/proc/self/exe".readlink()?.copy(to: fp"{root}/usr/bin/xsh")
   for name in ["usr/bin/xdg-open", "usr/lib/laputa/browser-bin/xdg-open", "usr/lib/laputa/browser.xsh"] {

@@ -5,6 +5,7 @@ use system.execution_census as census
 const TRACE = """# tracer: nop
           <idle>-0       [000] d..1.     0.500000: sched_process_fork: comm=swapper/0 pid=0 child_comm=swapper/0 child_pid=1
              xsh-1       [000] .....     1.000000: sched_process_exec: filename=/usr/lib/laputa/qemu-workstation-census.xsh pid=1 old_pid=1
+             xsh-1       [000] .....     1.000100: tracing_mark_write: census-armed
              xsh-1       [000] .....     1.100000: sched_process_exec: filename=/init pid=1 old_pid=1
              xsh-1       [000] .....     1.100100: xsh: (0x7f0000001000) arg1="--" arg2="/init" arg3=(fault)
              xsh-1       [000] .....     1.200000: sched_process_fork: comm=xsh pid=1 child_comm=xsh child_pid=20
@@ -58,6 +59,35 @@ test census_names_scripts_and_catches_a_program_that_ends_at_once [error] {
   ]
   assert report.executed[2].shortest_ms == 0.4
   assert report.executed[2].package == "tools"
+}
+
+test census_requires_on_demand_file_clients_and_their_exit [error] {
+  let base = census.report_of(observed(TRACE), "g1", [])?
+  let view = {...base.executed[0], scenario: "files", program: "/usr/bin/view"}
+  let see = {...view, scenario: "image", program: "/usr/bin/see"}
+  let runs = [view, {...view, scenario: "image"}, see, {...view, scenario: "picker"}]
+  let good = {...base, executed: runs, kernel_threads: [{scenario: "files-closed", count: 50}]}
+  assert census.file_client_problems(good) == []
+  assert census.file_client_problems({...good, executed: [one for one in runs if one != see]}).len() == 1
+  assert census.file_client_problems({...good, executed: [@runs, {...view, scenario: "boot"}]}).len() == 1
+  assert !census.file_client_problems({...good, executed: [@runs, view]}).is_empty()
+  assert census.file_client_problems({...good, resident: [{...base.resident[0], program: see.program}]}).len() == 1
+  assert census.file_client_problems({...good, kernel_threads: []}) == ["missing files-closed snapshot"]
+}
+
+test census_excludes_only_the_proof_disk_setup_before_the_probe [error] {
+  let setup = """             sh-1       [000] .....     0.600000: sched_process_exec: filename=/usr/bin/sh pid=1 old_pid=1
+              sh-1       [000] .....     0.650000: sched_process_fork: comm=sh pid=1 child_comm=sh child_pid=75
+             xsh-75      [000] .....     0.700000: sched_process_exec: filename=/usr/bin/xsh pid=75 old_pid=75
+              sh-1       [000] .....     0.750000: sched_process_fork: comm=sh pid=1 child_comm=sh child_pid=80
+             xsh-80      [000] .....     0.800000: sched_process_exec: filename=/usr/bin/xsh pid=80 old_pid=80
+"""
+  assert census.report_of(observed(setup + TRACE), "g1", [])? == census.report_of(observed(TRACE), "g1", [])?
+  let fork = "             xsh-1       [001] .....     1.000050: sched_process_fork: comm=xsh pid=1 child_comm=xsh child_pid=82\n"
+  let threaded = TRACE.replace("             xsh-1       [000] .....     1.000100", with: f"{fork}             xsh-82      [000] .....     1.000100")
+  assert census.report_of(observed(setup + threaded), "g1", [])? == census.report_of(observed(TRACE), "g1", [])?
+  assert census.report_of(observed(setup.replace("/usr/bin/sh", with: "/unexpected") + TRACE), "g1", []) is Err(_)
+  assert census.report_of(observed(TRACE.replace("census-armed", with: "unrelated")), "g1", []) is Err(_)
 }
 
 test census_names_the_program_that_starts_itself_again [error] {

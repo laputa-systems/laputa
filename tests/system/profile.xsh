@@ -1,4 +1,6 @@
 ##! Behavior coverage for loading and validating the qemu-tinyland-ghostty profile.
+use guest.qemu-workstation-proof as desk
+use pm.recipe
 use system.profile
 use system.types
 
@@ -77,6 +79,17 @@ test test_qemu_tinyland_ghostty_profile_has_exact_runtime_intent [fs, error] {
   assert value.development
 }
 
+test test_qemu_tinyland_terminal_is_independent_of_media_and_virgl [fs, error] {
+  let kiosk = profile.load_system_profile("qemu-tinyland-ghostty", profiles_root())?
+  let terminal = profile.load_system_profile("qemu-tinyland-terminal", profiles_root())?
+  assert terminal.package_roots == [name for name in kiosk.package_roots if name != "play"].push("font-ttf-dejavu-sans")
+  assert terminal.forbidden_packages == [@kiosk.forbidden_packages, "play", "chromium"]
+  assert terminal.forbidden_sonames == kiosk.forbidden_sonames
+  assert terminal.qemu_gpu == .Virtio2d
+  assert terminal.proof.input_mode == .ProofModifiers
+  assert terminal.proof.success_marker != kiosk.proof.success_marker
+}
+
 test test_qemu_tinyland_browser_profile_reuses_canonical_tinyland_closure [fs, error] {
   let canonical = profile.load_system_profile("qemu-tinyland-ghostty", profiles_root())?
   let value = profile.load_system_profile("qemu-tinyland-browser", profiles_root())?
@@ -114,6 +127,50 @@ test test_workstation_profile_composes_the_desktop_and_the_developer_closure [fs
   assert value.development
   assert value.qemu_gpu == .Virgl
   assert value.qemu_audio == .VirtioSnd
+}
+
+test test_workstation_files_entry_runs_the_packaged_view [fs, env, error] { |ctx|
+  let overlay = fp"{test.temp_dir(ctx, name: "workstation-files")?}/overlay"
+  profile.copy_overlay(p"profiles/qemu-workstation", overlay)
+  let names = [entry.name for entry in fs.children(fp"{overlay}/usr/share/applications")? |> sort-by .name]
+  assert names == desk.LAUNCHER_ENTRIES
+  let entry = fp"{overlay}/usr/share/applications/files.desktop".read_lines()?
+  let bindings = fp"{overlay}/usr/share/laputa/tinyland/desktop.conf".read_lines()?
+  assert !fp"{overlay}/usr/share/tinyland/desktop.conf".exists()?
+  assert "Exec=/usr/bin/view" in entry
+  assert !("bind super+e" in bindings)
+  assert !("bind super+shift+e spawn /usr/bin/view" in bindings)
+  assert !("bind super+esc" in bindings)
+  assert !("bind super+shift+esc lock" in bindings)
+  assert [line for line in bindings if line.starts_with("gap ")] == []
+  assert [line for line in bindings if line.starts_with("border ")] == []
+  for inherited in [
+    "bind super+k focus prev",
+    "bind super+m layout monocle",
+    "bind super+f toggle-fullscreen",
+    "bind super+6 workspace 6",
+    "bind super+shift+6 move-to-workspace 6",
+    "bind super+9 workspace 9",
+    "bind super+shift+9 move-to-workspace 9",
+  ] {
+    assert !(inherited in bindings), inherited
+  }
+  assert "bind super+enter spawn /usr/lib/laputa/terminal.xsh" in bindings
+  assert "bind ctrl+enter spawn /usr/lib/laputa/terminal.xsh" in bindings
+  assert "bind shift+enter spawn /usr/bin/tinyland-launcher --font /usr/share/fonts/TTF/DejaVuSans.ttf --entries /usr/share/applications -- /usr/bin/ghostty-custom -e" in bindings
+  let session = fp"{overlay}/usr/lib/laputa/tinyland-interactive.xsh".read_text()?
+  assert "let settings = [\"--desktop\", \"/usr/share/tinyland/desktop.conf\", \"--desktop\", \"/usr/share/laputa/tinyland/desktop.conf\", @if changes.exists()" in session
+  assert "let changes = p\"/etc/tinyland/desktop.conf\"" in session
+  assert "@if changes.exists() { [\"--desktop\", f\"{changes}\"] } else { [] }" in session
+  assert "\"tinyland\", \"--seat\", @settings, \"--\", \"/usr/lib/laputa/terminal.xsh\"" in session
+  let compositor = recipe.load_package(p"packages/tinyland")?
+  assert p"usr/share/tinyland/desktop.conf" in [item.path for item in compositor.filetree]
+  let pkg = recipe.load_package(p"packages/tinyland-launcher")?
+  let paths = [item.path for item in pkg.filetree]
+  assert p"usr/bin/view" in paths
+  assert p"usr/bin/see" in paths
+  assert "font-ttf-dejavu-sans" in pkg.runtime_only_deps
+  assert "play" in profile.load_system_profile("qemu-workstation", profiles_root())?.package_roots
 }
 
 test test_workstation_overlay_carries_the_desktop_files_and_the_developer_links [fs, error] { |ctx|
@@ -288,6 +345,7 @@ test test_only_the_browser_opens_downloads_and_runs_none_of_them [fs, process, e
     let name = if opened.asked == f"{DOWNLOADS}/shown.zip" { "a.pdf" } else if opened.asked == f"{DOWNLOADS}/{downloads.odd}.txt" { "%20a%27b%22c%24%28touch%20ran%29%60touch%20ran%60%3b%2541%23%3f%26%5c%0a-e.txt" } else { opened.asked.replace(f"{DOWNLOADS}/", with: "") }
     assert note.program == "usr/bin/chromium" and note.argv[note.argv.len() - 1] == f"file://{DOWNLOADS}/{name}", f"{opened.asked}: {note.argv[note.argv.len() - 1]}"
     assert note.path == own and note.directory == "/" and note.leads, opened.asked
+    assert "--render-node-override=/dev/dri/renderD129" in note.argv, opened.asked
   }
 
   assert downloads.told.len() == 16

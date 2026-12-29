@@ -76,7 +76,11 @@ the handoff. Keep each test independent of the production image.
   During a stall, bound buffering, account for dropped records and show independent forward
   progress by each service through interruption and recovery. Keep LAP-182's typed lifecycle
   events independent of stdout and stderr.
-- U6 starts with typed Wayland calls shared by the bar, launcher and a small file chooser.
+- [Remote desktop QA](TINYLAND.md#remote-launcher-check) covers the packaged
+  launcher, Files and image viewer. Extend the guest file and picker
+  [census](EXECUTION-CENSUS.md) to mounted-volume removal and Player dispatch. Preserve
+  opt-in automount. U6 covers these graphical clients and needs shared typed
+  Wayland calls for XSH.
   Test open, save, upload and cancellation through a narrow Chromium adapter. Keep the
   chromium-build hold and Ghostty's owner-only submission rule. Test authenticated time
   sync with a controlled guest fixture before changing any default network behavior.
@@ -87,7 +91,7 @@ The owner stopped the agent fleet's work earlier this day. This snapshot records
 "Read" means that a second Claude session read the whole change and found no fault; no
 person has reviewed it. No physical machine and no arm64 machine has run any of it.
 
-**On master since December 26, for the Workstation.** Tinyland is pinned at its commit 9e42070c. The bar shows local
+**Workstation on December 26.** The bar shows local
 time, links in the terminal open in the browser, downloads are saved and open, a copied picture outlives its program,
 `ssh HOST` and tmux work in a fresh terminal, and `doas poweroff` and `doas reboot` leave a clean disk. Tested in QEMU
 without KVM; the whole session check passed except `wifi-services-wait`, which fails there for want of speed.
@@ -129,20 +133,16 @@ proofs, for a machine without KVM.
 complete image. The drive check passed, its password part too, in a hand-made image. LAP-105 has no result: an automatic safety check stopped the
 session that began it, so the owner decides who takes it.
 
-**Open choices for the owner:**
+**Workstation owner gates**
 
-- **The browser's pointer:** Hackneyed, which is ready and closest to Tinyland's own arrow, or Breeze or Bibata, which
-  need a new package.
-- **Keys in Ghostty (LAP-225):** Ctrl with a letter and Alt often don't reach programs, so the editor `e` can't save or quit in the
-  Workstation and tmux has no prefix key. A patch for `src/apprt/wayland` in joshuarli/ghostty is written, but it was never compiled and is on no branch, because that repository's rules
-  bar agents from opening pull requests. May an agent push it there, and who builds and tests it?
-- **The clock (LAP-228):** may the Workstation ask the three authenticated time servers that `qemu-maintained` uses?
-- **A wrong line in `/etc/sysctl.d` (LAP-210):** go on with the boot and name the line, or keep stopping?
-- **A `/etc/doas.conf` that doesn't load (LAP-211):** put the last good one back at boot, or leave it?
-- **Turning off without a terminal (LAP-226):** an entry in the launcher, with or without a password, and what the
-  power button does.
-- **The 134 links above:** all of them, or only the few that are missed? [PM](PM.md) says to add links only when needed.
-- **An SSH key on the Workstation (LAP-227):** move the key generator into a package that client and server share?
+- Browser pointer theme — decision:LAP-219/pointer. The Hackneyed package is prepared and resembles Tinyland's arrow.
+- Ghostty submission and testing — decision:LAP-225/ghostty. Ctrl and Alt failures prevent saving in `e` and
+  using the tmux prefix. The Wayland patch was uncompiled at handoff. Ghostty's own submission rules still apply.
+- Authenticated clock sources — decision:LAP-228/time. The maintained profile supplies the reference configuration.
+- Invalid boot settings — decision:LAP-210/sysctl and decision:LAP-211/doas.
+- Shutdown through the launcher and the physical button — decision:LAP-226/launcher and decision:LAP-226/button.
+- Selection of the 134 proposed command links — decision:LAP-229/links. [PM](PM.md) scopes links to demonstrated need.
+- Packaging the SSH key generator — decision:LAP-227/keygen.
 
 Choices about windows, input and displays are in
 [Tinyland's roadmap](https://github.com/laputa-systems/tinyland/blob/main/docs/roadmap.md#status).
@@ -580,11 +580,57 @@ tools that a person starts for development don't count.
 | U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | a chromium-build release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
 | U4 | `seatd` (candidate) | independent review and installed-image qualification | Tinyland's recovery and revocation tests against the unchanged wire protocol, and the [security review](SEAT.md#who-may-ask) |
 | U5 | `doas` ([service candidate](DOAS.md)) | independent review and installed-image qualification | Refusals, lockout, terminal handling, cancellation, and the security review |
-| U6 | `tinyland-launcher`, `tinyland-bar` | a Wayland client library in XSH with shared-memory buffers, input and text | Same pixels and input behavior, start time and memory against the Rust programs |
+| U6 | `tinyland-launcher`, `tinyland-bar`, `view`, `see` | typed Wayland client operations in XSH with shared-memory buffers, input and text; native image decoding through img | Graphical and behavioral parity, installed integration, startup time and memory against the pinned Rust programs, and retirement as specified below |
 | U7 | `alsaloop` | U2, and real-time scheduling without allocation pauses | No underruns over the audio proof and under load |
 
-U1 to U3 don't share files and can overlap. New desktop
-accessories (network, volume, battery, screenshots) wait for U6.
+U1 to U3 don't share files and can overlap.
+
+### U6: graphical desktop clients
+
+Write the launcher, bar, status and notification presentation, file manager,
+picker and image viewer behavior and UI in XSH. Future settings and desktop
+accessories, including network, volume, battery and screenshots, use the same
+XSH client foundation. Keep the compositor native and the audio work in U2
+and U7. Image decoding and codecs remain native: expose img's display
+operations to XSH rather than reimplementing them. Keep application policy and
+integration here; put reusable typed Wayland and image operations in their
+owning producers. Tinyland's typed `tinyland.xsh.tlr` drives and observes a
+remote session for tests; it is not a Wayland client library.
+
+Start with the launcher: provide the smallest shared typed Wayland operations
+needed to connect, present shared-memory pixels, handle keyboard and pointer
+input and release resources. Extend the existing
+[`remote-workstation`](TINYLAND.md#remote-launcher-check) scenario to run the
+XSH launcher against the pinned Rust launcher: verify rendered pixels,
+filtering, click and keyboard launch, Escape, focus loss, lock and socket
+cleanup, with independent launch receipts. Then run the installed guest
+session checks and compare startup time and idle PSS on equivalent images and
+the same workload. This first slice does not retire the Rust launcher until its
+full installed behavior and census gates pass.
+
+For each replacement, retain the pinned Rust program as the oracle until its
+installed guest checks and adversarial cases pass. The bar must preserve
+workspace and title, network, volume, battery and clock updates, notification
+replacement and expiry, lock and fullscreen visibility, and idle wakeups.
+For Files and `see`, verify navigation, mounted-volume removal, safe file
+operations, image opening and dispatch to Player, thumbnails and viewer
+controls. Preserve img's supported formats, orientation, color handling and
+resource bounds. For all picker modes, verify selection and cancellation,
+including non-UTF-8 names: success returns absolute path bytes terminated by
+NUL, cancellation returns empty output, and callers discard errors or partial
+records and recheck paths when opening. Exercise open, save, upload and cancel
+through the Chromium adapter. Preserve opt-in automount.
+
+Compare pixels, input and observable results with the pinned programs, and
+measure startup and memory under the same conditions. Run the existing remote
+and installed checks against the replacement, extending file and picker coverage
+to include cleanup and failure cases; retain physical display and device gates separately.
+Only after each replacement passes, remove its old runtime binary and package
+from the profile closure, verify the [execution census](EXECUTION-CENSUS.md)
+and installed image, and retire the corresponding upstream crate or executable
+when no supported consumer needs it. A wrapper around the old program is not a
+port. The native image and codec dependencies remain accounted for in the
+[native census](NATIVE-CENSUS.md).
 
 ### Other installed software
 

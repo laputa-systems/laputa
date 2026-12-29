@@ -129,8 +129,8 @@ test test_a_password_from_the_installer_reaches_the_seeded_desktop_and_locks_its
   assert fp"{state}/etc/tinyland/desktop.conf".read_text()? == "# lock-after 600\nlock-at-start yes\n"
   assert fp"{root}/etc/shadow".read_text()? == shadow, "the installed generation itself stays as it was"
 
-  let defaults = p"profiles/qemu-workstation/usr/share/tinyland/desktop.conf".read_lines()?
-  assert "unlock-check /usr/lib/laputa-doas/unlock.xsh" in defaults
+  let integration = p"profiles/qemu-workstation/usr/share/laputa/tinyland/desktop.conf".read_lines()?
+  assert "unlock-check /usr/lib/laputa-doas/unlock.xsh" in integration
   let policy = [line for line in fp"{state}/etc/doas.conf".read_lines()? if ! line.starts_with("#")]
   assert policy == ["permit :wheel", "permit nopass root", "permit nopass :wheel as root cmd /usr/lib/laputa/check-password.xsh args", "permit nopass :wheel as root cmd /usr/lib/laputa/drives-root.xsh args", "permit nopass :wheel as root cmd /usr/lib/laputa/wifi-root.xsh args"]
 

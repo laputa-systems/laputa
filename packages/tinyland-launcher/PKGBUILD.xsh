@@ -14,10 +14,13 @@ export const package_kind = "payload"
 export const ver = "0.1.0"
 
 ## Package release revision.
-export const rel = "7"
+export const rel = "9"
 
 ## The executables are static; they link no shared library.
 export const deps: List[Str] = []
+
+## The default font used by the clients.
+export const runtime_only_deps = ["font-ttf-dejavu-sans"]
 
 ## The static libc and CRT objects they link.
 export const mkdeps_target = ["musl"]
@@ -32,6 +35,8 @@ export let upstream_sources = upstream_pins.tinyland_workspace_sources
 export const filetree = [
   {path: p"usr/bin/tinyland-bar", kind: "binary"},
   {path: p"usr/bin/tinyland-launcher", kind: "binary"},
+  {path: p"usr/bin/view", kind: "binary"},
+  {path: p"usr/bin/see", kind: "binary"},
   {path: p"usr/share/licenses/tinyland-launcher/LICENSE", kind: "file"},
   {path: p"usr/share/licenses/tinyland-launcher/THIRD-PARTY.txt", kind: "file"},
 ]
@@ -51,6 +56,8 @@ const offline = [
   "source.laputa-registry.replace-with=\"vendored-sources\"",
   "--config",
   "git-kbvm/.cargo-source.toml",
+  "--config",
+  "git-img/.cargo-source.toml",
 ]
 
 # The name, version and license expression of each crate in CRATES, one per line, followed by the license texts it carries. A crate that carries none has to offer Apache-2.0, whose text is the launcher's own license.
@@ -60,7 +67,7 @@ proc notices(crates: List[Str], vendor: Path) [fs, error] -> Result[Str, Error] 
       let parts = entry.split(" | ")
       let words = parts[0].words()
       let title = f"{words[0]} {words[1]}"
-      let source = fp"{vendor}/{words[0]}-{words[1][1..]}"
+      let source = if words[0] == "img" { p"git-img/root" } else { fp"{vendor}/{words[0]}-{words[1][1..]}" }
       let texts = if source.exists()? {
         [file.path for file in fs.children(source)? |> sort-by .name if file.kind == "file" and (file.name.starts_with("LICENSE") or file.name.starts_with("COPY") or file.name.starts_with("UNLICENSE"))]
       } else {
@@ -81,7 +88,8 @@ proc notices(crates: List[Str], vendor: Path) [fs, error] -> Result[Str, Error] 
 export proc build(dest: Path) [fs, process, env, error] {
   let cargo = process.which("cargo")?
   let cc = process.which("cc")?
-  let triple = pm_target.rust_triple(pm_target.recipe_target()?)?
+  let target = pm_target.recipe_target()?
+  let triple = pm_target.rust_triple(target)?
   let target_root_value = (e"LAPUTA_ROOT" ?? e"XSH_PM_ROOT" ?? "").trim()
   let target_root = if target_root_value != "" { fp"{target_root_value}" } else { cc.parent.parent }
   var libdir = fp"{target_root}/usr/lib"
@@ -101,9 +109,7 @@ export proc build(dest: Path) [fs, process, env, error] {
     pm_rust.rust_stage_standard_library(target_rustlib, staged_rustlib)
   }
 
-  # rustc links a musl target against the libc bundled with the toolchain unless
-  # link-self-contained is off; the programs must link the patched musl package.
-  let rustflags = f"-C target-feature=+crt-static -C link-self-contained=no -C linker={cc} -L native={libdir} --remap-path-prefix={fs.cwd()?}=/build/tinyland"
+  let rustflags = f"{pm_rust.static_musl_flags(target, cc, libdir)?} --remap-path-prefix={fs.cwd()?}=/build/tinyland"
 
   p".cargo/config.toml".remove()
 
@@ -112,6 +118,7 @@ export proc build(dest: Path) [fs, process, env, error] {
     CC: cc.display(),
     HOST_CC: cc.display(),
     CARGO_HOME: fp"{fs.cwd()?}/.cargo-home".display(),
+    TINYLAND_REVISION: upstream_pins.tinyland_revision,
     CARGO_PROFILE_RELEASE_LTO: "true",
     CARGO_PROFILE_RELEASE_OPT_LEVEL: "s",
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1",
@@ -129,7 +136,7 @@ export proc build(dest: Path) [fs, process, env, error] {
   }
 
   fs.install(p"tinyland/LICENSE", fp"{dest}/usr/share/licenses/tinyland-launcher/LICENSE", 0o644, parents: true, overwrite: true)
-  for program in ["tinyland-bar", "tinyland-launcher"] {
+  for program in ["tinyland-bar", "tinyland-launcher", "view", "see"] {
     fs.install(fp"target/{triple}/release/{program}", fp"{dest}/usr/bin/{program}", 0o755, parents: true, overwrite: true)
   }
 }

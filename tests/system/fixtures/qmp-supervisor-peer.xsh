@@ -5,6 +5,10 @@
 type QmpKey = {data: Str}
 type QmpKeyEvent = {key: QmpKey, down: Bool}
 type QmpEvent = {data: QmpKeyEvent}
+enum Axis: Str { X = "x", Y = "y" }
+enum Motion: Str { Absolute = "abs" }
+type QmpCoordinate = {axis: Axis, value: Int}
+type QmpAxis = {type: Motion, data: QmpCoordinate}
 type QmpRequest = {execute: Str, id: Int, arguments: Any}
 
 proc argument_after(name: Str) [error] -> Result[Str] {
@@ -92,9 +96,17 @@ proc serve(conn: Int, root: Path) [net, fs, process, io, error] {
     let arguments = request.arguments.require(Record)?
     if request.execute == "input-send-event" {
       let events: List[Any] = arguments.get("events")?.require()?
-      append_line(fp"{root}/native-events", json.encode(events)?)
-      let keys: List[QmpEvent] = arguments.get("events")?.require()?
-      received += [[f"{event.data.key.data}:{event.data.down}" for event in keys].join(",")]
+      if let Ok(motion) = arguments.get("events")?.require(List[QmpAxis]) {
+        assert !(root / "native-events").exists()?
+        assert motion == [
+          QmpAxis(Absolute, QmpCoordinate(X, 28672)),
+          QmpAxis(Absolute, QmpCoordinate(Y, 8192)),
+        ]
+      } else {
+        let keys: List[QmpEvent] = arguments.get("events")?.require()?
+        received += [[f"{event.data.key.data}:{event.data.down}" for event in keys].join(",")]
+      }
+      append_line(root / "native-events", json.encode(events)?)
     } else if request.execute == "screendump" {
       let filename: Str = arguments.get("filename")?.require()?
       append_line(fp"{root}/screenshot-requests", filename)
@@ -104,8 +116,13 @@ proc serve(conn: Int, root: Path) [net, fs, process, io, error] {
         send_error(conn, request.id, "retry screenshot")
         continue
       }
-      let pixel = bytes.from_ints(if fp"{root}/reader-exits".exists()? { [0, 0, 0] } else { [255, 0, 255] })?
-      fp"{filename}".write(bytes.concat([b"P6\n16 1\n255\n"].extend([pixel for _ in range(16)])))
+      let previous = root / "terminal.ppm"
+      if previous.exists() and !fp"{filename}".exists() {
+        previous.copy(to: fp"{filename}")
+      } else {
+        let pixel = bytes.from_ints(if fp"{root}/reader-exits".exists() { [0, 0, 0] } else { [255, 0, 255] })?
+        fp"{filename}".write(bytes.concat([b"P6\n16 1\n255\n"].extend([pixel for _ in range(16)])))
+      }
       if fp"{root}/ready-after-capture".exists()? {
         print "LAPUTA_FIXTURE_PROOF_READY"
         io.flush_stdout()
@@ -122,7 +139,16 @@ proc serve(conn: Int, root: Path) [net, fs, process, io, error] {
   }
   if received.len() == 18 {
     assert received == expected_input()
-    print "LAPUTA_FIXTURE_PROOF_OK"
+    if fp"{root}/interrupted-capture".exists() {
+      print "LAPUTA_PROOF_SCREENSHOT ghostty-clocksource: Watchdog remote CPU 1 read timed out"
+      print "text"
+    }
+    if (root / "terminal.ppm").exists() {
+      print "LAPUTA_PROOF_SCREENSHOT ghostty-text"
+      print "LAPUTA_PROOF_SCREENSHOT play-text"
+    } else {
+      print "LAPUTA_FIXTURE_PROOF_OK"
+    }
     io.flush_stdout()
   }
 }

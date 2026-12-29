@@ -4,6 +4,19 @@ use pm.util as pm_util
 
 proc main(root = p"/rootfs") [fs, process, env, error] {
   proof.package_metadata(root, "tinyland")
+  let desktop = fp"{root}/usr/share/tinyland/desktop.conf"
+  proof.ensure(desktop.exists()?, "proof-tinyland", "shared Tinyland desktop defaults were not packaged")
+  let defaults = desktop.read_text()?
+  for expected in [
+    "tags 5\n",
+    "gap 0\n",
+    "border 0\n",
+    "bind super+k close\n",
+    "bind super+m toggle-fullscreen\n",
+    "bind super+f toggle-floating\n",
+  ] {
+    proof.ensure(expected in defaults, "proof-tinyland", f"shared desktop defaults omit {expected.trim()}")
+  }
   let tinyland = fp"{root}/usr/bin/tinyland"
   proof.target_elf(root, p"usr/bin/tinyland", "tinyland")
   let readelf = proof.readelf_tool()?

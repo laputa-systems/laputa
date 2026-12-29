@@ -306,6 +306,18 @@ test test_qemu_command_on_macos_is_aarch64_under_hvf [error] {
   assert "cocoa,zoom-to-fit=on,show-cursor=on" in pair[1], "cocoa interactive"
 }
 
+test test_terminal_on_hvf_uses_one_readable_scanout_and_no_host_gl [fs, error] {
+  let config = fixture_qemu("Darwin", "aarch64")?
+  let terminal = profile.load_system_profile("qemu-tinyland-terminal", p"profiles")?
+  let outputs = build.outputs(p"target/laputa/qemu-tinyland-terminal")
+  let argv = qemu.qemu_command_argv(config, terminal, outputs, types.Test)
+  assert [word for word in argv if word.starts_with("virtio-gpu")] == ["virtio-gpu-pci,xres=1280,yres=800"]
+  assert display_of(argv) == "none"
+  assert "virtio-keyboard-pci" in argv
+  assert argv |> any "LAPUTA_QEMU_TINYLAND_TERMINAL_PROOF=1" in .
+  assert ! proof.succeeded(terminal.proof, "LAPUTA_TINYLAND_GHOSTTY_PROOF_OK")
+}
+
 test test_qemu_command_on_linux_x86_64_is_q35_under_kvm [error] {
   let config = fixture_qemu("Linux", "x86_64")?
   let pair = command_pair(config)?
@@ -518,6 +530,36 @@ test test_qemu_supervisor_names_its_unactivated_boot_exactly_once [fs, process, 
   assert (words |> where .starts_with("LAPUTA_BOOT_SERIAL=") |> collect) == ["LAPUTA_BOOT_SERIAL=1"]
 }
 
+test test_kiosk_cannot_reuse_a_stale_capture_after_an_interrupted_request [fs, process, net, time, error] { |ctx|
+  let fixture = supervisor_fixture(ctx)?
+  let kiosk = {...fixture_profile(), name: "qemu-tinyland-ghostty"}
+  fp"{fixture.outputs.root}/interrupted-capture".write("")
+  qemu.capture_path(fixture.outputs, "ghostty-text").write("stale")
+  match qemu.run_test(fixture.config, kiosk, fixture.outputs) {
+    Ok(_) => test.fail("accepted a kiosk proof without a verified Ghostty screenshot")
+    Err(problem) => assert "missing verified screenshot ghostty-text" in problem.message, problem.message
+  }
+  # One tablet move precedes the fixture's 18 keyboard events.
+  assert (fixture.outputs.root / "native-events").read_lines()?.len() == 19
+}
+
+test test_play_waits_only_for_the_terminal_to_be_replaced [fs, process, net, time, error] { |ctx|
+  let fixture = supervisor_fixture(ctx)?
+  let root = fixture.outputs.root
+  let black = b"\x00\x00\x00"
+  let bar = bytes.concat([@[b"\xff\x00\xff" for _ in range(400)], black])
+  let line = bytes.concat([if (x >= 10 and x < 14) or (x >= 20 and x < 30) { b"\xff\x00\x00" } else { black } for x in range(401)])
+  let blank = bytes.concat([black for _ in range(401)])
+  (root / "terminal.ppm").write(bytes.concat([b"P6\n401 60\n255\n", @[bar for _ in range(10)], @[line for _ in range(40)], @[blank for _ in range(10)]]))
+  match qemu.run_test(fixture.config, fixture_profile(), fixture.outputs) {
+    Ok(_) => test.fail("accepted the invalid frame after Ghostty")
+    Err(problem) => assert "Play shows" in problem.message, problem.message
+  }
+  let previous = qemu.capture_path(fixture.outputs, "ghostty-text").display()
+  let play = qemu.capture_path(fixture.outputs, "play-text").display()
+  assert (root / "screenshot-requests").read_lines()? == [previous, play, play]
+}
+
 test test_qemu_supervisor_does_not_replay_input_and_reaps_qemu_after_disconnect [fs, process, net, time, error] { |ctx|
   let fixture = supervisor_fixture(ctx)?
   fp"{fixture.outputs.root}/disconnect-input".write("")
@@ -682,6 +724,25 @@ test test_firmware_boot_passes_no_kernel_and_carries_kernel_words_in_smbios [err
 
   let interactive = qemu.qemu_command_argv(config, fixture_profile(), outputs, types.Interactive, qemu.Firmware(firmware))
   assert "type=11,value=laputa.cmdline-extra=a,,b" in qemu.append_kernel_words(interactive, "a,b"), "commas escaped"
+}
+
+test arm64_proof_disk_is_last_in_guest_order [error] {
+  let outputs = build.outputs(p"/work/fixture")
+  let proof = qemu.ProofDisk(disk: p"/work/inputs.qcow2", program: ["proof.xsh"], init: "/init")
+  for os in ["Linux", "Darwin"] {
+    let config = fixture_qemu(os, "aarch64")?
+    for development in [true, false] {
+      let argv = qemu.qemu_command_argv(config, {...fixture_profile(), development}, outputs, types.Test)
+      let attached = qemu.with_proof_disk(argv, config.target, proof)
+      assert attached[0] == config.qemu.display()
+      let index = position(attached, "virtio-blk-device,drive=proof")
+      let first = if development { "root" } else { "state" }
+      assert index > 0 and index < position(attached, f"virtio-blk-device,drive={first}")
+      let words = attached[position(attached, "-append") + 1]
+      let device = if development { "vdb" } else { "vdc" }
+      assert f"mount -t ext4 -o ro /dev/{device} /run" in words
+    }
+  }
 }
 
 test test_a_proof_disk_is_the_last_disk_and_its_setup_the_last_kernel_words [error] {
