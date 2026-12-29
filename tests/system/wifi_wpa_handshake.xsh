@@ -38,6 +38,13 @@ test test_hwsim_pairwise_and_replay [error] {
   assert handshake.receive(final.next, m3, b"", false) is Err(_)
   let changed = frame.parse_key(bytes.concat([m3[..110], b"\x00", m3[111..]]))
   assert changed != null and handshake.receive(first.next, changed.authenticated, b"", false) is Err(_)
+  let corrupt_key_data = bytes.concat([m3[..81], bytes.zero(16)?, m3[97..110], b"\x00", m3[111..]])
+  let authentic_corruption = keys.sign_response(b"\xe6\x9a\xd0\x4f\x76\xd5\xa0\xe3\xde\xd4\xb3\x38\x9b\xdb\x3d\x0c", corrupt_key_data)?
+  let corrupt_frame = frame.parse_key(authentic_corruption)
+  assert corrupt_frame != null
+  assert keys.verify_mic(b"\xe6\x9a\xd0\x4f\x76\xd5\xa0\xe3\xde\xd4\xb3\x38\x9b\xdb\x3d\x0c", corrupt_frame)?
+  assert crypto.aes128_key_unwrap(b"\xde\x24\xe1\x1d\x72\xbc\x87\x57\x92\x4e\x4e\xda\x89\x29\x52\x0f", corrupt_frame.data) is Err(_)
+  assert handshake.receive(first.next, authentic_corruption, b"", false) is Err(_)
   let same = group_message(3, b"\xea\x16\xbc\x50\x9e\xa5\xed\x70\xc9\x64\x6b\xf1\x4f\x3c\x5f\xf3\x5b\x9d\x52\x76\xf4\x2b\x91\xa9\x06\x49\x46\x21\xba\xb6\x37\xf9")?
   let repeated = handshake.receive(final.next, same, b"", true)?
   assert repeated.group == null and repeated.pairwise == null and ! repeated.authorize
@@ -59,4 +66,12 @@ test test_hwsim_pairwise_and_replay [error] {
   let retransmit = keys.sign_response(b"\xe6\x9a\xd0\x4f\x76\xd5\xa0\xe3\xde\xd4\xb3\x38\x9b\xdb\x3d\x0c", bytes.concat([m3[..9], bytes.pack_be(6, 8)?, m3[17..81], bytes.zero(16)?, m3[97..]]))?
   let old_install = handshake.receive(pending.next, retransmit, b"", false)?
   assert old_install.pairwise == null and old_install.next.snonce == fresh
+  let wrapped = b"\x28\x08\x15\xf3\xc4\x84\xe3\x10\xf6\x4b\x13\x8d\x31\x5f\x10\xc7\x4f\xf4\x20\x41\x3b\x4f\x18\x1c\x54\x62\x41\x35\xc8\x79\xbb\x94\x5c\x69\x58\x63\x05\x4c\x0c\x53\x2d\x28\x23\xaf\x00\x47\x5d\x4e\xa3\x68\x0b\x35\xda\x96\x9c\xe4"
+  let unsigned = bytes.concat([b"\x02\x03\x00\x97\x02\x13\xca\x00\x10", bytes.pack_be(7, 8)?, bytes.zero(31)?, b"\x02", bytes.zero(48)?, b"\x00\x38", wrapped])
+  let rekey = keys.sign_response(b"\x6d\x25\xa0\xd4\xda\xda\x96\x79\x37\x9d\x66\xf9\xf6\x8d\x4b\x11", unsigned)?
+  let pairwise_renewal = handshake.receive(old_install.next, rekey, b"", true)?
+  assert pairwise_renewal.pairwise != null
+  assert pairwise_renewal.pairwise.hex() == "37bde97a02a24417303f008fc19de9c2"
+  assert pairwise_renewal.group_index == 2 and ! pairwise_renewal.authorize
+  assert pairwise_renewal.next.snonce == null
 }
