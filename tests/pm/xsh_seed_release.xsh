@@ -1,0 +1,13 @@
+##! Checks the release-backed seed's asset names and sidecar parsing.
+use seed.xsh_seed as xsh_seed
+
+test release_asset_names_follow_the_published_layout [error] { |ctx|
+  let tagged = "release-a8516f74b31f8fff0d319269da0f8411634a0184"
+  assert xsh_seed.xsh_seed_release_asset_names(xsh_seed.xsh_seed_arch("aarch64")?, tagged) == [f"xsh-{tagged}-aarch64-linux-musl", f"xsht-{tagged}-aarch64-linux-musl", f"core-{tagged}.tar.xz"]
+  assert xsh_seed.xsh_seed_release_asset_names(xsh_seed.xsh_seed_arch("x86_64")?, tagged) == [f"xsh-{tagged}-x86_64-linux-musl", f"xsht-{tagged}-x86_64-linux-musl", f"core-{tagged}.tar.xz"]
+}
+
+test sidecar_digest_takes_the_recorded_hash [error] { |ctx|
+  assert xsh_seed.xsh_seed_sidecar_digest("abc123  xsh-release-t-aarch64-linux-musl\n") == "abc123"
+  assert xsh_seed.xsh_seed_sidecar_digest("") == ""
+}

@@ -67,7 +67,11 @@ otherwise from the XSH release that `make host-xsh` writes to
 `ci/xsh-release` downloads it and checks the archive against `ci/xsh-release.sums`,
 the release's `SHA256SUMS`. `sh ci/xsh-release pin COMMIT` moves the pin: it
 rewrites `XSH_COMMIT` and the sums together. `make test-ci`, the CI path filter and
-`make host-xsh` run this one script. Override the directory with `XSH_BIN_DIR`.
+`make host-xsh` run this one script. The guest seed under `.out/seed/<arch>`
+likewise comes from that published release by default: `make seed` downloads
+and verifies the pinned release's target binaries and core tarball against
+their `.sha256` sidecars (`SEED_SOURCE=1 make seed` compiles XSH_ROOT instead,
+for XSH co-development). Override the directory with `XSH_BIN_DIR`.
 The same script installs Buildlib's `vm.xsh`, `c_build.xsh` and `confined_task.xsh` into `vmlib/` at the root
 (git-ignored). `system/qemu.xsh` imports `vmlib.vm`; PM and the C recipes import
 `vmlib.c_build`, which runs a confined task through `confined_task.xsh`. `ci/vm-module.lock` pins the release archive's URL,
