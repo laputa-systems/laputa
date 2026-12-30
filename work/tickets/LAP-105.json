@@ -18,5 +18,8 @@
     "system/qemu.xsh",
     "guest/qemu-maintained-health.xsh",
     "guest/qemu-maintained-proof.xsh"
+  ],
+  "decision_ids": [
+    "LAP-105/lane"
   ]
 }
