@@ -232,6 +232,29 @@ test census_requires_both_overlay_and_guest_bytes [fs, error] { |ctx|
   assert census.overlay_files(overlay, digest, measured, [row])? == [row]
 }
 
+test census_rejects_retired_native_paths_without_execution_or_a_previous_boot [error] {
+  let report = census.report_of(observed(TRACE), "g1", [])?
+  let file: census.Installed = {path: "/usr/bin/unused", kind: .Executable, package: "", bytes: 21}
+  let former: census.Migration = {
+    package: "old-tool", language: "Rust", repository: null, replacement: "XSH",
+    retired_native_paths: [file.path],
+  }
+  let unobserved = {...report, installed: [file]}
+  assert census.closure_of(unobserved, [], [], [former]) is Err(_)
+  let artifacts = [{package_name: "other", package_id: "other-1", artifact_key: "new"}]
+  let renamed: census.Installed = {...file, package: "other", kind: .Library}
+  assert census.closure_of({...report, installed: [renamed]}, artifacts, [], [former]) is Err(_)
+  let planned: census.Migration = {...former, retired_native_paths: null}
+  assert census.closure_of(unobserved, [], [], [planned])?.len() == 1
+  let allowed: List[census.FileKind] = [.Script, .Link]
+  for kind in allowed {
+    assert census.closure_of({...report, installed: [{...file, kind}]}, [], [], [former])?.len() == 1
+  }
+  for invalid in [["usr/bin/unused"], ["/"], ["/usr/../bin/unused"], [file.path, file.path]] {
+    assert census.closure_of({...report, installed: []}, [], [], [{...former, retired_native_paths: invalid}]) is Err(_)
+  }
+}
+
 test census_native_closure_rejects_swaps_even_at_equal_count [error] {
   let base = census.report_of(observed(TRACE), "g1", [])?
   let tool = base.installed[1]

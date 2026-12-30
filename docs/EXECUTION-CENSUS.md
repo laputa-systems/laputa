@@ -96,7 +96,15 @@ With `PREVIOUS`, compare the same architecture and profile. The run prints
 changes and fails on each added native executable or library, including
 a changed provider or file kind at an existing path. Removals cannot offset
 additions. Copy the accepted report elsewhere before the next run replaces it.
-Without a prior report the run establishes an inventory only.
+Without a prior report the run still checks explicit retirements. After a
+replacement qualifies, record the original executable and exclusive library
+paths in the provider's optional `retired_native_paths` array under
+`workstation` in [components.json](../qualification/native-census/components.json).
+Use unique, normalized absolute paths. The closure check rejects an installed
+native file at those paths even if it never runs or another package ships it.
+An intended replacement alone leaves the paths unrestricted. A script or link
+may reuse a command name, so check its targets and exercise it under the
+execution census as well.
 
 To see the census fail, add a program that no package owns and that ends at
 once. The run must name `/usr/bin/census-probe`:

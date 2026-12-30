@@ -467,7 +467,9 @@ export proc source_pins(
 }
 
 ## Workstation provider and intended successor, where known.
-export type Migration = {package: Str, language: Str?, repository: Str?, replacement: Str?}
+export type Migration = {
+  package: Str, language: Str?, repository: Str?, replacement: Str?, retired_native_paths: List[Str]?,
+}
 
 ## The strongest evidence the census alone can provide for a file.
 export enum Evidence: Str { PresentOnly = "installed", ExecutedHere = "observed" }
@@ -518,6 +520,15 @@ export pure closure_of(
   let packages = {[one.package_name]: one for one in artifacts}
   let languages = {[one.package]: one.language for one in providers}
   let targets = {[one.package]: one for one in migrations}
+  var retired: Set[Str] = [].to_set()
+  for migration in migrations {
+    for path in migration.retired_native_paths ?? [] {
+      guard path.starts_with("/") and path != "/" and Path(path).normalize().display() == path and path not in retired else {
+        fail f"invalid or duplicate retired native path: {path}"
+      }
+      retired = retired.add(path)
+    }
+  }
   guard packages.len() == artifacts.len() and languages.len() == providers.len() and targets.len() == migrations.len() else {
     fail "duplicate package in generation or native census"
   }
@@ -527,6 +538,7 @@ export pure closure_of(
     let name = file.package
     guard name == "" or name in packages else { fail f"{file.path}: {name} absent from generation" }
     let native = file.kind == .Executable or file.kind == .Library
+    guard !native or file.path not in retired else { fail f"{file.path}: retired native file from {name}" }
     let target = targets.get(name)
     let language = if file.kind == .Script and file.path.ends_with(".xsh") { "XSH" } else if native {
       if let Ok(value) = languages.get(name) { value } else if let Ok(one) = target { one.language } else { null }
