@@ -103,7 +103,7 @@ PNPM_ROOT ?= $(MIRROR)/target/pnpm
 	test-firecracker-persistent bench-firecracker-persistent \
 	asterinas-setup asterinas-preflight asterinas-fetch asterinas-build \
 	asterinas-test asterinas-boot asterinas-clean asterinas-viability asterinas-shell \
-	profile-plan profile-build profile-test profile-boot profile-clean census-workstation wifi-workstation wifi-station terminal-workstation remote-workstation \
+	profile-plan profile-build profile-test profile-boot profile-clean census-workstation wifi-workstation wifi-station wifi-workstation-station terminal-workstation remote-workstation \
 	test-pm-native test-pm-docker xsh-native update-checksums \
 	installer-profile installer-image installer-qemu-test installer-disk-test \
 	installer-generation-test installer-qemu-manual \
@@ -485,10 +485,12 @@ profile-clean:
 # What the Workstation runs, keeps resident and installs, against the committed list
 # (docs/EXECUTION-CENSUS.md). The guest boots a kernel built with exec tracing.
 # PREVIOUS=REPORT rejects native additions and prints changes since that report.
+# CENSUS_PROFILE=qemu-workstation-station counts the experimental native Wi-Fi station.
+CENSUS_PROFILE ?= qemu-workstation
 census-workstation: need-xsh
 	$(WORLD) build --arch $(ARCH) --jobs $(JOBS) --package linux-exec-trace
-	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build qemu-workstation
-	$(HOST_XSH_ENV) $(XSH) qualification/execution-census/census.xsh -- $(if $(PREVIOUS),--previous "$(PREVIOUS)")
+	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build $(CENSUS_PROFILE)
+	$(HOST_XSH_ENV) $(XSH) qualification/execution-census/census.xsh -- --profile-name $(CENSUS_PROFILE) $(if $(PREVIOUS),--previous "$(PREVIOUS)")
 
 # Join, leave and rejoin Wi-Fi networks in the Workstation guest (docs/TINYLAND.md).
 # The guest boots a kernel with simulated radios and gets an access point for them.
@@ -496,6 +498,14 @@ wifi-workstation wifi-station: need-xsh
 	$(WORLD) build --arch $(ARCH) --jobs $(JOBS) --package linux-hwsim --package wpa_supplicant-ap
 	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build qemu-workstation
 	$(HOST_XSH_ENV) $(XSH) tests/integration/workstation_wifi.xsh $(if $(filter wifi-station,$@),-- --station)
+
+# The same for the experimental profile with the native station, which has no wpa_supplicant.
+# HOSTAPD=DIRECTORY holds the access point and its libraries, for the drill's disk only.
+wifi-workstation-station: need-xsh
+	@[ -n "$(HOSTAPD)" ] || { echo "make $@: HOSTAPD names the directory with hostapd (docs/TINYLAND.md#experimental-native-wi-fi-station)" >&2; exit 1; }
+	$(WORLD) build --arch $(ARCH) --jobs $(JOBS) --package linux-hwsim
+	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build qemu-workstation-station
+	$(HOST_XSH_ENV) $(XSH) tests/integration/workstation_wifi.xsh -- --hostapd "$(HOSTAPD)"
 
 remote-workstation: need-xsh
 	$(HOST_XSH_ENV) $(XSH) tests/integration/workstation_remote.xsh -- "$(WORKSTATION_ROOT)" "$(TINYLAND_ROOT)" "$(TEST_FONT)"

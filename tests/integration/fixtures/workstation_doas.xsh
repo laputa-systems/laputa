@@ -4,6 +4,8 @@ const DOAS = p"/usr/bin/doas"
 const CHECK = "/usr/lib/laputa/check-password.xsh"
 const DRIVES = "/usr/lib/laputa/drives-root.xsh"
 const WIFI = "/usr/lib/laputa/wifi-root.xsh"
+# Only the experimental native station has this directory, which nobody but root can look into.
+const STATION = p"/var/lib/laputa-station"
 const POLICY = p"/etc/doas.conf"
 const LOCK_RULE = p"/etc/doas.d/zz-laputa-lock.conf"
 # What doas itself says of a command it does not start.
@@ -130,9 +132,12 @@ proc prove_check(trap: Trap) {
 proc prove_wifi(trap: Trap) {
   let secret = "hunter2 hunter2"
   let genuine = [DOAS.display(), "-n", WIFI]
+  let native = STATION.exists()?
+  let proper = json.encode(if native { {request: "look", ssid: null} } else { {request: "forget", ssid: "00ff"} })?
+  let reply = if native { "\"networks\":" } else { "no such network is saved" }
   for argv in [genuine, [DOAS.display(), WIFI], [DOAS.display(), "-n", "-u", "root", WIFI], [DOAS.display(), "-n", "-s"]] {
-    let answered = ask(trap, argv, json.encode({request: "forget", ssid: "00ff"})?, WIFI)?
-    guard "no such network is saved" in answered.said else { fail f"{argv.join(" ")} did not answer: {answered.said}" }
+    let answered = ask(trap, argv, proper, WIFI)?
+    guard reply in answered.said else { fail f"{argv.join(" ")} did not answer: {answered.said}" }
     let ssid = bytes.from_text("home").hex()
     let requests = [
       "", "\u{0}", "a".repeat(100000)?, "look", "{}", "[]", "null", secret, f"\"{secret}\"", f"{json.encode({request: "join", ssid, password: secret})?}x",
@@ -149,11 +154,16 @@ proc prove_wifi(trap: Trap) {
     require_unsprung(trap, argv.join(" "))
   }
   for limits in ["exec 0<&-", "exec 1>&- 2>&-", "umask 0", "ulimit -f 0", "ulimit -n 4", "ulimit -s 64", "ulimit -v 60000"] {
-    let _ = ask(trap, ["/usr/bin/sh", "-c", f"{limits}; exec {genuine.join(" ")}"], "{\"request\": \"forget\", \"ssid\": \"00ff\"}")?
+    let _ = ask(trap, ["/usr/bin/sh", "-c", f"{limits}; exec {genuine.join(" ")}"], proper)?
     require_unsprung(trap, limits)
   }
-  let config = p"/etc/wpa_supplicant/wpa_supplicant.conf".metadata()?
-  guard config.uid == 0 and config.mode % 4096 == 0o600 else { fail f"the Wi-Fi configuration has uid {config.uid} and mode {config.mode}" }
+  guard reply in ask(trap, genuine, proper, WIFI)?.said else { fail "the Wi-Fi step stopped answering" }
+  if native {
+    guard fs.children(STATION) is Err(_) else { fail "the station's directory can be read" }
+  } else {
+    let config = p"/etc/wpa_supplicant/wpa_supplicant.conf".metadata()?
+    guard config.uid == 0 and config.mode % 4096 == 0o600 else { fail f"the Wi-Fi configuration has uid {config.uid} and mode {config.mode}" }
+  }
   report("WIFI", "only its own requests are taken, with the same traps, limits and umask, and no password is repeated")
 }
 

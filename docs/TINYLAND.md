@@ -614,6 +614,43 @@ name of a saved one, hostile names, and the attacks of the third proof above get
 make wifi-workstation
 ```
 
+### Experimental native Wi-Fi station
+
+`qemu-workstation-station` is the Workstation with the XSH station of `system/wifi_*.xsh`
+instead of `wpa_supplicant`. Nothing installs it unless you name it, and `qemu-workstation`
+keeps `wpa_supplicant`. Its overlay goes over the one of the Workstation, so the two images
+differ only in the Wi-Fi files and in the package. It is qualified on simulated radios only: no
+physical adapter has run it, and nobody outside the project has reviewed its security.
+
+- **WPA2 with a password and WPA3 work.** WPA3 needs group 19, hash-to-element and protected
+  management frames. The station repeats its commit when the access point asks for an
+  anti-clogging token. Open networks and networks for WPA2 and WPA3 together aren't listed.
+- **Another access point of the same network takes over** when the one in use goes away. The
+  address stays. The station doesn't leave a weak access point for a stronger one.
+- **A saved network that refuses gives way** to another saved one in range at the next attempt.
+- **Refusals carry no reason.** `wifi` says "station unavailable or request refused" for a wrong
+  password as well as for a station that doesn't run.
+- The saved networks are in `/var/lib/laputa-station/networks`, which only root reads. For WPA3
+  that is the password itself, because the handshake needs it. Networks saved by
+  `wpa_supplicant` are not taken over.
+
+The image needs an XSH with the `crypto.sae_p256_*` functions, which the release in
+`ci/xsh-release.sums` may lack: build the seed from such a checkout with `make seed XSH_ROOT=...`.
+
+The proof runs the Wi-Fi proof above against two access points on two radios, and also moves
+between them in both directions, with WPA3 and with WPA2, and while the session is locked. The
+access point is `hostapd`, which no package has: `HOSTAPD` names a directory with the program
+and its libraries, built with `CONFIG_DRIVER_NL80211=y`, `CONFIG_LIBNL32=y`, `CONFIG_SAE=y` and the
+run path `/usr/lib/laputa-drill`. They reach the guest on the drill's disk and are not in the image:
+
+```sh
+make wifi-workstation-station HOSTAPD=/path/to/directory
+make census-workstation CENSUS_PROFILE=qemu-workstation-station
+```
+
+The census fails when `wpa_supplicant`, `wpa_cli` or `wpa_passphrase` is in the package graph, among
+the installed files or in the trace. Its guest has no adapter, so there the station only waits.
+
 ### Measure presentation
 
 ```sh

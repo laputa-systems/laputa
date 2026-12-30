@@ -84,6 +84,7 @@ the handoff. Keep each test independent of the production image.
   check shutdown. Qualify the pinned cua-driver separately. Keep interactive use gated.
 - [The XSH station](../work/tickets/laputa-station.json) uses QEMU and `mac80211_hwsim`.
   Run `make wifi-station` for the station and `make wifi-workstation` for the installed client.
+  `make wifi-workstation-station` runs it as the service of an [experimental profile](TINYLAND.md#experimental-native-wi-fi-station).
 - LAP-218 and LAP-179 are P1. Verify visible output after S3 without switching virtual
   terminals. Bind the installed package inventory, execution trace and memory comparison
   to the same image revision. Keep physical suspend qualification open.
