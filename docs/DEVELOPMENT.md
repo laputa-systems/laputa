@@ -45,6 +45,15 @@ writes through it. You don't need a Rust toolchain or a pre-built XSH. `make
 host-xsh` downloads the pinned XSH release's static binaries (no compiling) and
 `make mirror` builds the mirror in XSH's own build image.
 
+The mirror's package data persists outside the checkout at
+`~/.local/share/laputa/mirror` (`MIRROR_DATA` overrides): publish artifacts
+there with `make publish` (served by `make mirror` on loopback), and other
+checkouts or hosts reuse them by pointing `XSH_PM_REPO` (host PM) or
+`LAPUTA_REPO_URL` (profile Docker builds) at a serving mirror or a synced
+`file://` tree. Plans then resolve exact remote artifacts instead of
+rebuilding; without the variable, builds stay offline. Moving an existing
+`.out/mirror` directory to the persistent path preserves its contents.
+
 The x86_64 compiler wrapper defaults to `-march=x86-64-v3`
 (`packages/llvm-toolchain/PKGBUILD.xsh::default_march`). Native package proofs
 need a CPU that supports that baseline.

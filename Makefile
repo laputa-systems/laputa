@@ -601,10 +601,12 @@ mirror-build:
 	cd $(MIRROR) && $(CARGO) build -j $(CARGO_JOBS) --locked
 
 # Local-only mirror on http://127.0.0.1:$(MIRROR_PORT): packages under
-# .out/mirror (derived), the fetched source cache served read-only at
-# /sources/sha256/<hash>. No auth; loopback only.
+# MIRROR_DATA, persistent outside the checkout so published artifacts
+# survive .out cleaning and reuse across checkouts and hosts, the fetched
+# source cache served read-only at /sources/sha256/<hash>. No auth;
+# loopback only.
 MIRROR_PORT ?= 3000
-MIRROR_DATA ?= $(CURDIR)/.out/mirror
+MIRROR_DATA ?= $(HOME)/.local/share/laputa/mirror
 mirror: $(MIRROR_SERVER_DEPS)
 	mkdir -p "$(MIRROR_DATA)" "$(SOURCE_CACHE)/sha256"
 	$(MIRROR_SERVER) --local "$(MIRROR_DATA)" --listen "127.0.0.1:$(MIRROR_PORT)" --sources "$(SOURCE_CACHE)"
