@@ -259,7 +259,8 @@ proc prove_desktop() {
   step("usb-add")
   let _ = wait_route("USB")?
   step("usb-playing")
-  time.sleep(4s)
+  # QEMU on macOS delivers USB sound several times slower than it plays.
+  time.sleep(7s)
   require_players(players, "on the USB card")
   step("usb-remove")
   let _ = wait_route(speaker)?

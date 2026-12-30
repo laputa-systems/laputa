@@ -6,8 +6,8 @@ const loopback_id = "Loopback"
 const run_dir = p"/run/laputa-audio"
 # The channel that asound.conf mixes into. A program that opens the card itself gets one below it.
 const mix_channel = 7
-const direct_latency_us = 30000
-const pump_latency_us = 60000
+# How much each alsaloop holds (docs/AUDIO.md, "Cost").
+const latency_us = 60000
 const pump_period_frames = 480
 const pump_priority = 20
 const card_check = 200ms
@@ -70,7 +70,7 @@ proc start_pump(device: route.SoundDevice) -> Result[Pump, Error] {
       "-f", "S32_LE",
       "-r", "48000",
       "-c", "2",
-      "-t", f"{pump_latency_us}",
+      "-t", f"{latency_us}",
       "-E", f"{pump_period_frames}",
       "-B", f"{pump_period_frames * 16}",
     ],
@@ -113,7 +113,7 @@ proc start_direct(channel: Int) -> Result[ProcessHandle?, Error] {
       "-f", format,
       "-r", f"{chosen(channel, "Rate")?}",
       "-c", f"{chosen(channel, "Channels")?}",
-      "-t", f"{direct_latency_us}",
+      "-t", f"{latency_us}",
     ],
     same_group: true,
   )?

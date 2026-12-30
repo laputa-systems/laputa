@@ -39,8 +39,8 @@ and its remaining limits.
 
 - **Area:** Workstation
 - **Where:** `packages/play/PKGBUILD.xsh`
-- **Problem:** The recipe pins Play 0.43.6 for both architectures. The kiosk and sound proofs passed in an x86_64 guest only.
-- **Recommendation:** Run the same two proofs in an ARM64 guest.
+- **Problem:** The recipe pins Play 0.43.6 for both architectures. The kiosk and sound proofs passed in an x86_64 guest. In an ARM64 guest the package and sound proofs passed; the kiosk proof stopped at Ghostty, because QEMU on macOS offers no OpenGL 4.3.
+- **Recommendation:** Run `make profile-test` on an ARM64 Linux host with KVM and a virgl QEMU.
 - **Blocked by:** none
 - **Acceptance:** Verify the new release and both architecture digests, ELF dependencies, FFmpeg ABI, playback, audio and recovery in clean guest builds.
 - **Fix with:** none
