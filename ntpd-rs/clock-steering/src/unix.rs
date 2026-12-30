@@ -261,7 +261,8 @@ impl<Timescale> UnixClock<Timescale> {
         // https://man7.org/linux/man-pages/man2/adjtimex.2.html
         #[cfg(all(target_os = "linux", target_env = "musl"))]
         unsafe fn adjtime(timex: *mut libc::timex) -> libc::c_long {
-            linux_clock_adjtime(libc::CLOCK_REALTIME, timex)
+            // SAFETY: the caller passes a valid `libc::timex`.
+            unsafe { linux_clock_adjtime(libc::CLOCK_REALTIME, timex) }
         }
 
         // We don't care about the time status, so the non-error
@@ -712,10 +713,14 @@ fn ignore_not_supported(result: Result<(), ClockError>) -> Result<(), ClockError
     }
 }
 
-/// The system call, because Crabc has neither `clock_adjtime` nor `adjtimex`.
+// The system call, because Crabc has neither `clock_adjtime` nor `adjtimex`.
+/// # Safety
+///
+/// `timex` must point to a valid `libc::timex` that nothing else uses during the call.
 #[cfg(target_os = "linux")]
 unsafe fn linux_clock_adjtime(clock: libc::clockid_t, timex: *mut libc::timex) -> libc::c_long {
-    libc::syscall(libc::SYS_clock_adjtime, clock, timex)
+    // SAFETY: the caller vouches for `timex`, and the kernel checks `clock`.
+    unsafe { libc::syscall(libc::SYS_clock_adjtime, clock, timex) }
 }
 
 fn error_number() -> libc::c_int {
