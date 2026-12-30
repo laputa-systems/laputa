@@ -20,7 +20,7 @@ drawing fails without the master. The service gives out a screen only after it a
 revocation failure it retains the descriptor and retries from the event loop. The old client may still have access.
 No waiting client gets the seat until every outstanding revocation succeeds. The service still answers other requests.
 After all devices are withdrawn and the client is told to stop, the service waits at least five seconds for its acknowledgement.
-It can then grant the seat to a waiting client; an acknowledgement that arrives later is still accepted.
+It can then grant the seat to a waiting client. An acknowledgement that arrives later is still accepted, and gives the client the seat again if nobody has it by then.
 An unplugged input device and a primary DRM file that has already dropped the master need no further revocation.
 The [guest proof](../guest/qemu-tinyland-ghostty-proof.xsh) keeps both descriptors open through a handoff and checks
 that a second file cannot claim the screen while either client owns it.
@@ -33,7 +33,8 @@ ends. They could also have ended the compositor or read its memory, since they r
 user from root, not the user's programs from each other.
 
 A client that breaks the protocol, does not read its answers, or asks for a second seat is disconnected, and its devices are taken
-back. The kernel refuses descriptors that a client sends along. Of 16 clients, the oldest without a seat makes room for the next one.
+back. The kernel refuses descriptors that a client sends along. When there are 16 clients, the process that has the most of them loses one to make room for the next: one without a seat before one that waits, and never the active one.
+Each message is in the log at once. Clients can cause 50 lines in a minute; the service counts the rest.
 
 ## Protocol
 

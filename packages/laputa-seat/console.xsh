@@ -66,7 +66,7 @@ export proc take(console: Int) {
   defer unix.close_fd(fd)
   let before = modes(fd)?
   if let Err(problem) = apply(fd, Modes(switching: switching(ASKS, USR1, USR2)?, keys: KEYS_OFF, picture: GRAPHICS)) {
-    if let Err(second) = apply(fd, before) { eprint f"console {console} stays half taken: {second.message}" }
+    if let Err(second) = apply(fd, before) { eprint --flush f"console {console} stays half taken: {second.message}" }
     return Err(problem)
   }
 }

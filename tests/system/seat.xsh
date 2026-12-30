@@ -171,6 +171,14 @@ proc open_descriptors(service: Service) -> Result[Int, Error] {
   Ok([entry for entry in fs.children(fp"/proc/{service.process.pid}/fd")?].len())
 }
 
+# The memory that the service holds, in KiB.
+proc resident(service: Service) -> Result[Int, Error] {
+  for line in fp"/proc/{service.process.pid}/status".read_lines()? {
+    if line.starts_with("VmRSS:") { return line.words()[1].parse_int() }
+  }
+  fail "no memory figure"
+}
+
 proc is_cut_off(fd: Int) -> Result[Bool, Error] {
   match take(fd, 1) {
     Ok(_) => Ok(false)
@@ -314,7 +322,7 @@ test test_what_came_before_a_wrong_message_in_one_write_still_counts [fs, net, p
   stop(service)
 }
 
-test test_idle_clients_make_room_and_clients_with_a_seat_do_not [fs, net, process, time, error] { |ctx|
+test test_idle_clients_make_room_and_the_active_one_does_not [fs, net, process, time, error] { |ctx|
   let service = start(ctx)?
   let seated = join(service)?
   ask(seated, OPEN_SEAT)
@@ -450,6 +458,139 @@ test test_unacknowledged_disable_expires_and_late_ack_is_safe [fs, net, process,
   assert words(second, 1)? == ["pong"]
   unix.close_fd(first)
   unix.close_fd(second)
+  stop(service)
+}
+
+test test_a_late_acknowledgement_gets_the_free_seat_back [fs, net, process, time, error] { |ctx|
+  let service = start(ctx)?
+  let first = join(service)?
+  let second = join(service)?
+  ask(first, OPEN_SEAT)
+  assert words(first, 2)? == ["opened", "enable"]
+  ask(second, OPEN_SEAT)
+  assert words(second, 1)? == ["opened"]
+  ask(first, SWITCH, whole(2)?)
+  assert words(first, 2)? == ["disable", "switched"]
+  assert words(second, 1)? == ["enable"], "the limit passed"
+  unix.close_fd(second)
+  assert unix.poll_fds([{fd: first, events: ["readable"]}], 200ms)?.is_empty(), "it has not stopped yet"
+  ask(first, DISABLED)
+  assert words(first, 2)? == ["disabled", "enable"]
+  unix.close_fd(first)
+  stop(service)
+}
+
+test test_a_late_acknowledgement_after_the_return_to_its_console_gets_the_seat_back [fs, net, process, time, error] { |ctx|
+  let fixture = start_console_fixture(ctx)?
+  defer unix.close_fd(fixture.events)
+  let service = fixture.service
+  let root = service.socket.parent
+  var running = true
+  defer { if running { let _ = process.kill(service.process.pid, signal: "TERM") } }
+  let client = join(service)?
+  defer unix.close_fd(client)
+  ask(client, OPEN_SEAT)
+  assert words(client, 2)? == ["opened", "enable"]
+  process.kill(service.process.pid, signal: "USR1")
+  assert words(client, 1)? == ["disable"]
+  assert next_event(fixture.events)? == .Released
+  fp"{root}/shown".write("2")
+  process.kill(service.process.pid, signal: "USR2")
+  time.sleep(6500ms)
+  fp"{root}/shown".write("1")
+  process.kill(service.process.pid, signal: "USR2")
+  assert unix.poll_fds([{fd: client, events: ["readable"]}], 200ms)?.is_empty(), "it has not stopped yet"
+  ask(client, DISABLED)
+  assert words(client, 2)? == ["disabled", "enable"]
+  ask(client, SWITCH, whole(2)?)
+  assert words(client, 1)? == ["switched"]
+  stop(service)
+  running = false
+}
+
+test test_a_failed_look_at_the_console_delays_a_switch_and_does_not_lose_it [fs, net, process, time, error] { |ctx|
+  let fixture = start_console_fixture(ctx)?
+  defer unix.close_fd(fixture.events)
+  let service = fixture.service
+  let root = service.socket.parent
+  var running = true
+  defer { if running { let _ = process.kill(service.process.pid, signal: "TERM") } }
+  let client = join(service)?
+  defer unix.close_fd(client)
+  ask(client, OPEN_SEAT)
+  assert words(client, 2)? == ["opened", "enable"]
+  fp"{root}/shown".write("unknown")
+  process.kill(service.process.pid, signal: "USR1")
+  assert words(client, 1)? == ["disable"], "the client stops also when the console is not known"
+  assert unix.poll_fds([{fd: fixture.events, events: ["readable"]}], 100ms)?.is_empty()
+  fp"{root}/shown".write("1")
+  assert next_event(fixture.events)? == .Released
+  ask(client, DISABLED)
+  assert words(client, 1)? == ["disabled"]
+  fp"{root}/shown".write("unknown")
+  process.kill(service.process.pid, signal: "USR2")
+  assert unix.poll_fds([{fd: client, events: ["readable"]}], 100ms)?.is_empty()
+  fp"{root}/shown".write("1")
+  assert words(client, 1)? == ["enable"]
+  stop(service)
+  running = false
+}
+
+test test_the_log_can_be_read_while_the_service_runs_and_a_client_cannot_fill_it [fs, net, process, time, error] { |ctx|
+  let service = start(ctx)?
+  let client = join(service)?
+  ask(client, OPEN_SEAT)
+  ask(client, OPEN_DEVICE, path_body("/dev/input/event99999")?)
+  assert words(client, 3)? == ["opened", "enable", "refused"]
+  let early = service.log.read_text()?
+  assert "event99999 does not open" in early, early
+  let request = message(OPEN_DEVICE, path_body("/dev/input/event99999")?)?
+  let many = bytes.concat([request for _ in range(8)])
+  for _ in range(1000) {
+    let _ = unix.write_all_fd(client, many)?
+    let _ = take(client, 64)?
+  }
+  let before = resident(service)?
+  for _ in range(3000) {
+    let _ = unix.write_all_fd(client, many)?
+    let _ = take(client, 64)?
+  }
+  for _ in range(300) { unix.close_fd(join(service)?) }
+  let after = resident(service)?
+  assert after - before < 4096, f"{before} KiB became {after} KiB"
+  let lines = service.log.read_text()?.lines()
+  assert lines.len() < 200, f"{lines.len()} lines"
+  unix.close_fd(client)
+  stop(service)
+}
+
+test test_waiting_clients_of_one_process_make_room_for_those_of_others [fs, net, process, time, error] { |ctx|
+  let service = start(ctx)?
+  let active = join(service)?
+  ask(active, OPEN_SEAT)
+  assert words(active, 2)? == ["opened", "enable"]
+  let program = fp"{service.socket.parent}/other.xsh"
+  let said = fp"{service.socket.parent}/other"
+  program.write("proc main(socket: Path) [net, io, error] {\n  let fd = unix.connect_stream(socket, 5s)?\n  let _ = unix.write_all_fd(fd, b\"\\x01\\0\\0\\0\")?\n  var data = unix.read_fd(fd, 64)?\n  while !data.is_empty() {\n    print --flush data.hex()\n    data = unix.read_fd(fd, 64)?\n  }\n  print --flush \"left\"\n}\n")
+  let other = spawn process.command_argv(ctx.xsh_bin, ["xsh", program.display(), "--", service.socket.display()], stdout: said, stderr: said)?
+  defer { let _ = process.kill(other.pid, signal: "TERM") }
+  for _ in range(500) {
+    break when "\n" in (said.read_text() ?? "")
+    time.sleep(20ms)
+  }
+  let waiting: List[Int] = []
+  var held = waiting
+  for _ in range(40) {
+    let client = join(service)?
+    ask(client, OPEN_SEAT)
+    assert words(client, 1)? == ["opened"]
+    held += [client]
+  }
+  assert "left" not in said.read_text()?, "the only client of its process stays"
+  assert is_cut_off(held[0])?, "the oldest goes first"
+  ask(active, PING)
+  assert words(active, 1)? == ["pong"]
+  for fd in [active, @held] { unix.close_fd(fd) }
   stop(service)
 }
 
