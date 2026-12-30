@@ -8,8 +8,8 @@
   "title": "Adopt published ARM64 XSH with page-aware static startup",
   "priority": "P1",
   "state": "open",
-  "problem": "[Crabc 68c0a7d5](https://github.com/joshuarli/crabc/releases/tag/release-68c0a7d5c889d92267567d6aec0bfbe660ef5e1c) ships the 16 KiB startup fix on both Linux targets. The host XSH release d3eddeef still pins d783a643. The guest consumes a separate locally built musl seed.",
-  "recommendation": "Verify the [XSH candidate](https://github.com/laputa-systems/xsh/pull/1813) on all three kernels before requesting publication. Check the guest seed separately.",
+  "problem": "[Crabc 68c0a7d5](https://github.com/joshuarli/crabc/releases/tag/release-68c0a7d5c889d92267567d6aec0bfbe660ef5e1c) ships the 16 KiB startup fix on both Linux targets, and [XSH 07701fe8](https://github.com/laputa-systems/xsh/releases/tag/release-07701fe87dadbf5b7b8356e377a4e2af53eac3e2) is published with it. Laputa still pins XSH d3eddeef, which uses Crabc d783a643. The guest consumes a separate locally built musl seed.",
+  "recommendation": "Verify the published release on all three kernels, then move the pins if the owner agrees. Check the guest seed separately.",
   "done_when": [
     "Verify immutable Crabc releases before relinking XSH. Pin the verified host release. Verify the guest release's applets, features, core archive and manifest before adoption. Boot a clean generation with no local substitution on 4 KiB and both Aurora kernels."
   ],

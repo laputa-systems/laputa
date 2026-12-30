@@ -1900,18 +1900,13 @@ physical or background-toolkit qualification.
 - LAP-86: resolve Asterinas netlink attribute compatibility.
 - LAP-20: retire gnu-stubs when a source-built Rust toolchain is viable.
 - LAP-83: derive the guest self-hosting build flags from the seed module.
-- [LAP-16](../work/tickets/LAP-16.json):
-  Workstation stage W7 takes `wpa_supplicant` now, and oxwifid stays a later candidate.
-  For the long term, use a Rust userspace daemon for station and access-point roles in
-  place of `wpa_supplicant` and `hostapd`.
-  The candidate is the owned [laputa-systems/oxwifid fork](https://github.com/laputa-systems/oxwifid/tree/3d31255b3c098488b678a9d991d8d963bd673b4c).
-  Adoption requires confirmed license coverage, an independent audit of its
-  protocol and cryptographic code, and station and access-point qualification
-  on supported hardware. Upstream calls it experimental and reports no
-  independent review for production use. The public code uses Linux Wi-Fi
-  interfaces and contains no hardware-facing userspace driver. The main crate's
-  MIT declaration grants a license for that package. The fork needs a matching
-  license file, and the separate fuzz crate has no explicit license declaration.
+- [LAP-16](../work/tickets/LAP-16.json) covers physical sound and Wi-Fi qualification.
+  Until then the Workstation uses `wpa_supplicant`. The
+  [XSH station](../work/tickets/laputa-station.json) is a separate campaign on
+  simulated radios. An independent protocol and security review and physical
+  trials come before it replaces the default. The
+  [oxwifid experiment](https://github.com/laputa-systems/oxwifid/tree/3d31255b3c098488b678a9d991d8d963bd673b4c)
+  stays unadopted: the fork lacks a license file, and its fuzz crate declares none.
 - Bluetooth and USB follow the
   [Asterinas userspace driver direction](https://github.com/laputa-systems/asterinas/blob/main/docs/roadmap.md#userspace-device-drivers).
   Keep both deferred until that interface is qualified and Laputa has a

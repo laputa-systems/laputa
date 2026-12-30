@@ -9,7 +9,7 @@
   "priority": "P3",
   "state": "open",
   "problem": "The graphical proof covers neither sound nor wireless devices. WLAN has no hardware driver in the kernel fragments, and QEMU does not exercise the installed audio tools. Where: `system/qemu.xsh:1`, `packages/linux/files/config/aarch64/base-aarch64.fragment:1885`, `packages/linux/files/config/x86_64/base-x86_64.fragment:2092`.",
-  "recommendation": "When hardware work is admitted, qualify audio on the supported device path. The Workstation takes `wpa_supplicant` now (W7), and oxwifid stays a later candidate under the [roadmap decision](docs/roadmap.md#later). Confirm the owned oxwifid fork's license coverage and obtain an independent protocol and crypto audit before adoption. Qualify it on supported hardware for the station and access-point roles in place of the profile-selected `wpa_supplicant` and `hostapd`.",
+  "recommendation": "Qualify sound, firmware, driver offload, radio behavior and recovery on supported hardware before promotion. The [XSH station](work/tickets/laputa-station.json) is its own campaign and runs on simulated radios. Its physical trials belong here, and an independent protocol and security review comes before it changes the default. Keep access-point service separate.",
   "scope": [
     "system/qemu.xsh",
     "packages/linux/files/config/aarch64/base-aarch64.fragment",
