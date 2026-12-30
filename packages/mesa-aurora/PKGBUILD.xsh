@@ -493,9 +493,10 @@ export proc build(dest: Path) [fs, process, env, error] {
       }
       let notices = dest / "usr/share/licenses/mesa-aurora"
       fs.install(p"docs/license.rst", notices / "license.rst", 0o644, parents: true, overwrite: true)
-      for entry in fs.walk(p"licenses", gitignore: false)? {
+      let licenses = p"licenses".resolve()?
+      for entry in fs.walk(licenses, gitignore: false)? {
         if entry.kind == "file" {
-          let relative = entry.path.strip_prefix(p"licenses")?
+          let relative = entry.path.strip_prefix(licenses)?
           fs.install(entry.path, notices / "licenses" / relative, 0o644, parents: true, overwrite: true)
         }
       }
