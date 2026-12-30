@@ -89,7 +89,8 @@ proc stop_pump(pump: Pump) {
   pump.process.cancel(signal: "KILL")
 }
 
-type Direct = {channel: Int, process: ProcessHandle}
+# A program whose sample format alsaloop does not take has no process.
+type Direct = {channel: Int, process: ProcessHandle?}
 
 # What the program on the other end of CHANNEL chose, as the loopback card reports it.
 proc chosen(channel: Int, setting: Str) -> Result[Int, Error] {
@@ -97,14 +98,19 @@ proc chosen(channel: Int, setting: Str) -> Result[Int, Error] {
   text.split(": values=")[-1].trim().parse_int()
 }
 
-proc start_direct(channel: Int) -> Result[ProcessHandle, Error] {
+proc start_direct(channel: Int) -> Result[ProcessHandle?, Error] {
+  let number = chosen(channel, "Format")?
+  guard let format = route.format_name(number) else {
+    eprint f"a program on channel {channel} plays sample format {number}, which is not copied into the mix"
+    return Ok(null)
+  }
   let process_handle = spawn process.command_argv(
     p"/usr/bin/alsaloop",
     [
       "alsaloop",
       "-C", f"hw:{loopback_id},1,{channel}",
       "-P", "default",
-      "-f", route.format_name(chosen(channel, "Format")?),
+      "-f", format,
       "-r", f"{chosen(channel, "Rate")?}",
       "-c", f"{chosen(channel, "Channels")?}",
       "-t", f"{direct_latency_us}",
@@ -119,11 +125,15 @@ proc start_direct(channel: Int) -> Result[ProcessHandle, Error] {
 # runs only while they play, because an open mix keeps the real card running.
 proc follow_direct(now: List[Direct]) -> Result[List[Direct], Error] {
   let playing = [channel for channel in route.playing_channels(fp"/proc/asound/{loopback_id}/cable#0".read_text()?) if channel < mix_channel]
-  let running = [direct for direct in now if process.wait_timeout([direct.process], 0ms)? == null]
-  for direct in running {
-    direct.process.cancel(signal: "KILL") when direct.channel not in playing
+  var kept: List[Direct] = []
+  for direct in now {
+    let wanted = direct.channel in playing
+    if let copier = direct.process {
+      continue when process.wait_timeout([copier], 0ms)? != null
+      copier.cancel(signal: "KILL") when ! wanted
+    }
+    kept += [direct] when wanted
   }
-  let kept = [direct for direct in running if direct.channel in playing]
   let known = [direct.channel for direct in kept]
   Ok([@kept, @[Direct(channel:, process: start_direct(channel)?) for channel in playing if channel not in known]])
 }

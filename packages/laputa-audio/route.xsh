@@ -39,12 +39,14 @@ export pure playing_channels(cables: Str) -> List[Int] {
 }
 
 ## The name that ALSA programs take for a sample format, which the kernel reports as a number.
-export pure format_name(number: Int) -> Str {
+export pure format_name(number: Int) -> Str? {
   match number {
     2 => "S16_LE"
+    6 => "S24_LE"
+    10 => "S32_LE"
     14 => "FLOAT_LE"
     32 => "S24_3LE"
-    else => "S32_LE"
+    else => null
   }
 }
 

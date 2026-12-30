@@ -82,10 +82,10 @@ proc player_pids() -> Result[List[Int], Error] {
 }
 
 proc start_players() -> Result[Players, Error] {
-  let handles = [
-    as_user("aplay", ["-q", f"{TONES}/low.wav"])?,
-    as_user("player", ["--no-config", "--no-video", "--really-quiet", f"{TONES}/high.wav"])?,
-  ]
+  # Play opens the sound card itself, so the audio service is the first to open the mix, which aplay must still join.
+  let player = as_user("player", ["--no-config", "--no-video", "--really-quiet", f"{TONES}/high.wav"])?
+  time.sleep(2s)
+  let handles = [player, as_user("aplay", ["-q", f"{TONES}/low.wav"])?]
   time.sleep(2s)
   let pids = player_pids()?
   guard pids.len() == 2 else { fail f"{pids.len()} of 2 players run" }

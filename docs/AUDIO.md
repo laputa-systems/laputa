@@ -87,8 +87,8 @@ Lines are of `.c` and `.h` files in the releases compared on 2026-12-23.
 - The loopback card is card 0 in every kernel Laputa builds. A program that opens
   `default` without `laputa-audio` installed plays into it and is not heard.
 - The mix is 48 kHz, 32-bit stereo.
-- Members of the `audio` group share the mix; its shared memory is closed to
-  other users.
+- The `laputa` group, which also has the sound devices, shares the mix with
+  root; its shared memory is closed to other users.
 - The start of a program that opens the card itself is lost until the service
   sees it, up to a fifth of a second, and its sound is another 30 ms late.
 - Chromium's sandbox allows the System V shared memory that dmix needs on x86_64
