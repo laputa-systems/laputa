@@ -4,6 +4,98 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+### Handoff, 2026-12-30: installer build window
+
+The owner stopped the agent fleet at 23:15Z. This snapshot records the laputa
+installer build-window thread's results, open items and how to resume. Main
+`origin/master` at this handoff is `d394e9a9`.
+
+**Shipped.** Nothing from this thread is merged yet. laputa#282
+(`CONFIG_WIREGUARD=y` in both architecture fragments) is on master and was
+verified in the built kernel. Branch `fix/syslog-confine-etc-group` at
+`2b43cfeb56209fbd7570b47492734da08fcf371b` (PR #287, open, mergeable and
+clean, one CI check passed, based on `4b677fcc`) fixes the maintained
+profile's logger service: its `confine.read` must include `/etc/group` because
+`sock.publish` calls `unix.id()`, which resolves supplementary group names via
+`getgrgid_r` and reads `/etc/group`. Without it `syslogd` fails with
+`cannot publish /run/syslog/log: Permission denied` and `installer-qemu-test`
+fails with `LAPUTA_MAINTAINED_PROOF_FAILED logger never reached running`
+(`logger=dead/5`). The same patch is commit `503e8887` on
+`origin/feat/xnet-stage2` and local `feat/xnet-rollback`; master `d394e9a9`
+still has the old read list.
+
+**Build proof (2026-12-28, sentry HVF).** On `4b677fcc` plus `2b43cfeb`,
+`make installer-qemu-test INSTALLER_PROFILE=qemu-maintained ARCH=aarch64`
+passed under QEMU 11.2/HVF: all install phases ok, `LAPUTA_INSTALLER_CI_OK`,
+`LAPUTA_INSTALLED_STATE_OK {"ready_ms":10104,"rescue_ms":2682,"restarted_ms":9566}`,
+`LAPUTA_INSTALLER_TIMING {"boot":"kernel","build_ms":8779,"install_ms":3094,"ready_ms":10104,"rescue_ms":2682,"restarted_ms":9566,"total_ms":50300,"receipt_sha256":"7bff07c22c800ba32a97a775a73081fb36271f7068f947e1216a1d10ae3d5073"}`.
+Artifacts were: installed disk `target/laputa-installer-aarch64-qemu/laputa-target.img`
+3,076,521,984 B sha256 `b6f26d63609438127d9f0cf2b97b11002a2612222ff5bb6eb9e04084e511cc92`;
+kernel `target/laputa/qemu-maintained/current/vmlinuz` 14,522,880 B sha256
+`4768feaea294c7124ccb5dd97161991f49e24ad3a8088c185396353eb24c013e`;
+installer ISO 451,937,792 B sha256 `0a16e3222d14358a3361b01cca87df9940789389654a6927c373b0941409b174`;
+profile `disk.img` sha256 `f19a7c057742e57400e1a3f1adaa9946097fda74e92f5dd059083e0754fff25c`;
+receipt `generation.json` sha256 `7bff07c22c800ba32a97a775a73081fb36271f7068f947e1216a1d10ae3d5073`.
+The installed guest booted kernel 7.2.15, logged `wireguard: WireGuard 1.0.0
+loaded. See www.wireguard.com for information.` and exposed
+`/sys/module/wireguard` (`version=1.0.0`, built-in; `CONFIG_MODULES` and
+`CONFIG_IKCONFIG`/`/proc/config.gz` are off). The logger ran with
+`/run/syslog/log` published. Detailed log tails are in PR #287; the target
+artifacts were removed by the 2026-12-29 cleanup of sentry build outputs and
+must be rebuilt.
+
+**Blocked.** PR #287 waits on the owner (laputa PRs are owner-merged); it is
+mergeable and clean against `d394e9a9` and its CI check passed. xnet's
+installed-VM qualification (N6-F-UNIT-003) has no installed disk on sentry
+now (`target/laputa-installer-aarch64-qemu/laputa-target.img` was removed
+with the other build outputs), so rebuild before handoff. On QEMU 11.2
+`virt,accel=hvf` with the root disk attached first and the proof disk second,
+the proof disk enumerates as `/dev/vda` and the installed disk as `/dev/vdb`
+(`virtio0=[vda] 537MB`, `virtio1=[vdb] 3.08GB`); use `LAPUTA_PROOF_DISK=/dev/vda`
+or attach the proof disk first. m1-max was retired: its Laputa checkouts, xsh
+checkout, home caches and four Colima `laputa-*` images were removed. Dirty
+worktree diffs saved before removal are at
+`/Users/josh/m1-max-laputa-worktree-diffs.txt` on sentry (52 KB: diffs for
+`images-p029`, `mac-arm-kiosk`, `mac-xtty-local`; all other m1-max worktrees
+were clean and every HEAD was already on origin); keep them if those lanes
+are revived.
+
+**Cleanup (2026-12-30).** This thread's owned sentry scratch was removed:
+17 files under `.work/tmp` (build logs `01`–`14`, `pkgs.txt`, `pr-body.md`,
+`m1-max-laputa-worktree-diffs.txt`; 383,846 B total) after confirming no open
+handle or consumer process. `.out`, `target` and `.cache` were already absent.
+Other lanes' `.work/wt/*`, `.work/worker-bridge`, the other `.work/tmp`
+entries, host caches and all threadripper storage (`.work` 223G, `.out` 2.1G,
+`target` 1.6G, `.cache` 1.4G; active lanes) were preserved. Sentry
+`/dev/disk3s5` available 243,588,376 -> 254,079,868 KiB (own removal ~375 KiB;
+the rest is concurrent lane activity); threadripper `/` 206,408,332 ->
+207,622,732 KiB (nothing removed by this lane).
+
+**Next step / how to resume.**
+
+1. Owner merges PR #287 (or picks `503e8887` from `feat/xnet-stage2`); refetch
+   and rebase first if master moved.
+2. Rebuild the aarch64 maintained image on sentry. Copy the operator-provisioned
+   public trust key to `packages/ca-certificates/files/trust-update-key`
+   (32-byte Ed25519 public key, git-ignored; sha256
+   `81c9fca6fa236a65bd4b7c917a1fe1520b6df012b1a2f94c78dd8cb52efa1cab` in the
+   threadripper checkout). Set
+   `DOCKER_HOST=unix://$HOME/.local/share/ctrs/run/docker.sock`,
+   `XSH_BIN_DIR=$PWD/.out/host/aarch64`, and add
+   `$HOME/.rustup/toolchains/nightly-2026-11-09-aarch64-apple-darwin/bin` to
+   `PATH` for the host mirror; run `make host-xsh fetch seed mirror-build`,
+   start `make mirror &`, then build and publish the targeted closure
+   `PKGS="baselayout ca-certificates xsh laputa-pm xinit oxish crabtables laputa-net laputa-net-ipv6 ntpd-rs laputa-syslog laputa-diagnostics laputa-timers laputa-backup rustic xinfra e2fsprogs xfsprogs linux laputa-fs"`
+   (`laputa-efi-stub` is x86_64-only and must be omitted), run
+   `make installer-profile INSTALLER_PROFILE=qemu-maintained ARCH=aarch64`
+   and `make installer-qemu-test INSTALLER_PROFILE=qemu-maintained ARCH=aarch64`,
+   then stop the mirror.
+3. Send xnet's captain (`4cc64065-aa62-4035-827b-3a228dba2a48`) the rebuilt
+   installed disk path, kernel, digests and the `/dev/vda` proof-disk order
+   above; the installed disk keeps the CI hooks and
+   `LAPUTA_PROOF_DISK=/dev/vda LAPUTA_PROOF_PROGRAM=xnet-drill.xsh` runs the
+   drill as root.
+
 ### Desktop candidates, 2026-12-29
 
 Workstation uses XTTY for hardware trials. The owner accepted the known
