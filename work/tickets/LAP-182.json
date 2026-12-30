@@ -20,7 +20,7 @@
   ],
   "resolution": "done",
   "completion": {
-    "revision": "c2770173487446322dd55a78a767923e1df6d824",
+    "revision": "48f7cf8c1fc288df109cacc85912d3cf17b14556",
     "verified": "The scanner writes one typed JSON line per service change to its own log, capped at about 1 MiB. Tests against a live scanner replay startup, a readiness timeout, crashes with backoff, a reload, an operator restart and shutdown, check order and reasons, keep a secret in an error out of the log, and start a service when the log cannot be written. In a QEMU guest the log survived the reboot, told how the last boot ended and agreed with the state of every service. xinit/docs/INIT.md has the schema, limits and a query. No exporter was added: nothing consumes one yet."
   }
 }
