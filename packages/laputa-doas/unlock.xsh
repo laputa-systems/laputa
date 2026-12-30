@@ -3,7 +3,7 @@
 use wire
 
 proc main() {
-  let connection = unix.connect_stream(wire.SOCKET, 5s)?
+  let connection = unix.connect_stream(wire.UNLOCK_SOCKET, 5s)?
   defer unix.close_fd(connection)
   let names = linux.net_constants()
   let peer = linux.getsockopt_bytes(connection, names.SOL_SOCKET, names.SO_PEERCRED, 12)?

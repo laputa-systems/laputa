@@ -1,9 +1,11 @@
 #!/bin/xsh
 ##! One request of doas: who asks, whether they may, the password, and the command until it ends. Runs as root and belongs to nobody's terminal.
+use confine
 use policy
 use wire
 
 const POLICY = p"/etc/doas.conf"
+const MORE_POLICY = p"/etc/doas.d"
 const SHADOW = p"/etc/shadow"
 const START = "/usr/lib/laputa-doas/start.xsh"
 
@@ -14,6 +16,7 @@ const STREAMS = 40
 
 const LONGEST_REQUEST = 1048576
 const LONGEST_PASSWORD = 4096
+const LONGEST_NAME = 200
 const REQUEST_TIME = 5s
 const PASSWORD_TIME = 2m
 const WRONG_PASSWORD_DELAY = 2s
@@ -35,17 +38,6 @@ proc refuse(why: Str, status: Int = 1) {
   let _ = wire.send(CONNECTION, wire.REFUSED, bytes.concat([bytes.pack_le(status, 1)?, bytes.from_text(why)]))
 }
 
-# A program that may gain no privileges, or lives in another user or mount namespace, is confined, and could not have used a setuid program either.
-proc confined(pid: Int) -> Result[Bool, Error] {
-  for name in ["user", "mnt"] {
-    return Ok(true) when fp"/proc/{pid}/ns/{name}".readlink()? != fp"/proc/self/ns/{name}".readlink()?
-  }
-  for line in fp"/proc/{pid}/status".read_text()?.lines() {
-    return Ok(line.words() != ["NoNewPrivs:", "0"]) when line.starts_with("NoNewPrivs:")
-  }
-  Ok(true)
-}
-
 proc caller() -> Result[Caller, Error] {
   let names = linux.net_constants()
   let peer = linux.getsockopt_bytes(CONNECTION, names.SOL_SOCKET, names.SO_PEERCRED, 12)?
@@ -55,7 +47,7 @@ proc caller() -> Result[Caller, Error] {
   let own = [bytes.unpack_le(number, 4, 0)? for number in linux.getsockopt_bytes(CONNECTION, names.SOL_SOCKET, SO_PEERGROUPS, MOST_GROUPS_BYTES)?.chunks(4)]
   let held = bytes.unpack_le(linux.getsockopt_bytes(CONNECTION, names.SOL_SOCKET, SO_PEERPIDFD, 4)?, 4, 0)?
   defer unix.close_fd(held)
-  let bound = confined(pid)?
+  let bound = confine.confined(fp"/proc/{pid}")?
   let cgroup = group_of(pid)?
   # The number was that of the caller all the time if the caller still runs now.
   guard unix.poll_fds([{fd: held, events: ["readable"]}], 0ms)?.is_empty() else { fail "the caller has ended" }
@@ -134,26 +126,32 @@ proc carry(who: Caller, asked: Asked, target: Str) -> Result[Unit, Error] {
   }
 }
 
-proc serve() -> Result[Unit, Error] {
+# Check the password for the screen lock.
+proc unlock(who: Caller, message: wire.Message) -> Result[Unit, Error] {
+  guard message.kind == wire.UNLOCK and message.lent.is_empty() else { fail "invalid unlock request" }
+  let password = message.body.utf8()?
+  if "\0" not in password and is_password_of(who.name, password, lock_probe: true)? { return wire.send(CONNECTION, wire.UNLOCKED) }
+  if password != "" {
+    log(f"wrong password for the lock: {who.name} (process {who.pid})")
+    time.sleep(WRONG_PASSWORD_DELAY)
+  }
+  refuse("Authentication failed")
+}
+
+pure shortened(name: Str) -> Str {
+  if name.byte_len() <= LONGEST_NAME { name } else { f"{name[0..LONGEST_NAME / 4]}... of {name.byte_len()} bytes" }
+}
+
+proc serve(for_lock: Bool) -> Result[Unit, Error] {
   let who = caller()?
-  let message = wire.receive(CONNECTION, LONGEST_REQUEST, REQUEST_TIME)?
+  let message = wire.receive(CONNECTION, if for_lock { LONGEST_PASSWORD } else { LONGEST_REQUEST }, REQUEST_TIME)?
   guard message != null else { fail "the client left" }
   if who.confined {
     log(f"refused: process {who.pid} of {who.name} is confined")
     refuse("a confined program cannot become another user")
     return
   }
-  if message.kind == wire.UNLOCK {
-    guard message.lent.is_empty() and message.body.len() <= LONGEST_PASSWORD else { fail "invalid unlock request" }
-    let password = message.body.utf8()?
-    if "\0" not in password and is_password_of(who.name, password, lock_probe: true)? {
-      wire.send(CONNECTION, wire.UNLOCKED)
-    } else {
-      time.sleep(WRONG_PASSWORD_DELAY) unless password == ""
-      refuse("Authentication failed")
-    }
-    return
-  }
+  return unlock(who, message) when for_lock
   let asked = read_request(message)?
   let target = user.lookup(asked.target) ?? null
   if target == null {
@@ -165,16 +163,16 @@ proc serve() -> Result[Unit, Error] {
     names += [f":{gid}"]
     if let Ok(known) = group.by_gid(gid) { names += [f":{known.name}"] }
   }
-  let rules = match policy.load(POLICY) {
+  let rules = match policy.load_all(POLICY, MORE_POLICY) {
     Ok(found) => found
     Err(problem) => {
-      log(f"{POLICY} permits nothing: {problem.message}")
-      refuse(f"{POLICY} has an error, so nothing is permitted")
+      log(f"nothing is permitted: {problem.message}")
+      refuse("the policy has an error, so nothing is permitted; the log of the doas service says where")
       return
     }
   }
   let answer = policy.decide(rules, names, named(target.name, target.uid), asked.argv)
-  let what = f"{who.name} (process {who.pid}) as {target.name}: {json.encode(asked.argv[0])?}"
+  let what = f"{who.name} (process {who.pid}) as {target.name}: {json.encode(shortened(asked.argv[0]))?}"
   if answer == .No {
     log(f"refused: {what}")
     refuse("not permitted")
@@ -193,9 +191,9 @@ proc serve() -> Result[Unit, Error] {
   carry(who, asked, target.name)
 }
 
-proc main() [fs, net, process, env, time, io, error] {
+proc main(kind: Str) [fs, net, process, env, time, io, error] {
   unix.pid1_setup([], subreaper: false, allow_non_pid1: true)
-  if let Err(problem) = serve() {
+  if let Err(problem) = serve(kind == "unlock") {
     log(f"a request ends: {problem.message}")
     refuse("the request failed; the log of the doas service says why")
   }

@@ -8,12 +8,9 @@ const PRIVATE = [30, 31]
 const NOT_FOUND = 127
 const NOT_STARTED = 126
 
-# Only root writes the directories that are searched. A name with a slash means what it means to the caller.
-proc find(name: Str, directory: Path) -> Result[Path?, Error] {
-  if "/" in name {
-    let named = if name.starts_with("/") { fp"{name}" } else { fp"{directory.readlink()?}/{name}" }
-    return Ok(if named.exists()? { named } else { null })
-  }
+# Only root writes the directories that are searched. Other names have to be whole, so that a rule means one program.
+proc find(name: Str) -> Result[Path?, Error] {
+  if "/" in name { return Ok(if name.starts_with("/") and fp"{name}".exists()? { fp"{name}" } else { null }) }
   for place in SEARCHED.split(":") {
     let candidate = fp"{place}/{name}"
     continue unless candidate.exists()?
@@ -43,7 +40,7 @@ proc main(...words: List[Str]) [fs, process, env, io, error] {
   let directory = fp"/proc/self/fd/{unix.open_fd(fp"/proc/self/fd/{DIRECTORY}")?}"
   unix.close_fd(DIRECTORY)
   let argv = words[4..]
-  let program = find(argv[0], directory)?
+  let program = find(argv[0])?
   if program == null {
     eprint f"doas: {argv[0]}: not found"
     exit NOT_FOUND
@@ -57,6 +54,8 @@ proc main(...words: List[Str]) [fs, process, env, io, error] {
     eprint f"doas: cannot enter the caller's control group: {problem.message}"
     exit NOT_STARTED
   }
+  # The runtime starts every program with this signal ignored.
+  process.set_signal_action("HUP", "default")
   if let Err(problem) = unix.exec_env(command, environment) { eprint f"doas: {argv[0]}: {problem.message}" }
   exit NOT_STARTED
 }

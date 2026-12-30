@@ -1,7 +1,9 @@
 ##! The messages of doas and its service: a kind, a length of 32 bits, and the content.
 
-## Where the service listens.
+## Where the service listens for commands.
 export const SOCKET = p"/run/doas.sock"
+## Where it listens for the screen lock, which waits for no command.
+export const UNLOCK_SOCKET = p"/run/doas-unlock.sock"
 
 ## The client asks for a command. The body has its flags, the user, the terminal type and the arguments, each ended by a zero byte. The descriptors
 ## are its standard streams, its directory, and a terminal if the command gets one.
@@ -33,9 +35,16 @@ export proc send(fd: Int, kind: Int, body = b"", lent: List[Int] = []) [net, pro
   unix.write_all_fd(fd, body)
 }
 
-## The next message of at most MOST bytes, or null if the other side has left.
+# Wait until FD can be read, at most until PATIENCE has passed since STARTED.
+proc await_input(fd: Int, started: Int, patience: Duration) {
+  let spent = time.millis((time.monotonic()? - started) / 1000000)
+  guard spent < patience and !unix.poll_fds([{fd: fd, events: ["readable"]}], patience - spent)?.is_empty() else { fail "the message did not come in time" }
+}
+
+## The next message of at most MOST bytes, or null if the other side has left. All of it has to come within PATIENCE.
 export proc receive(fd: Int, most: Int, patience: Duration) [net, process, time, error] -> Result[Message?, Error] {
-  guard !unix.poll_fds([{fd: fd, events: ["readable"]}], patience)?.is_empty() else { fail "no message came" }
+  let started = time.monotonic()?
+  await_input(fd, started, patience)
   let head = linux.recvfrom(fd, HEADER)?
   let lent: List[Int] = collect {
     for item in head.control {
@@ -49,7 +58,7 @@ export proc receive(fd: Int, most: Int, patience: Duration) [net, process, time,
   var parts: List[Bytes] = []
   var missing = size
   while missing > 0 {
-    guard !unix.poll_fds([{fd: fd, events: ["readable"]}], patience)?.is_empty() else { fail "the rest of a message did not come" }
+    await_input(fd, started, patience)
     let part = unix.read_fd(fd, missing)?
     guard !part.is_empty() else { fail "a message is cut off" }
     parts += [part]
