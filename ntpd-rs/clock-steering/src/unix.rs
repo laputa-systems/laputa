@@ -232,7 +232,7 @@ impl<Timescale> UnixClock<Timescale> {
         // using an invalid clock id is safe. `clock_adjtime` will return an EINVAL
         // error https://man.archlinux.org/man/clock_adjtime.2.en#EINVAL~4
         #[cfg(target_os = "linux")]
-        use libc::clock_adjtime as adjtime;
+        use linux_clock_adjtime as adjtime;
 
         #[cfg(any(target_os = "freebsd", target_os = "macos"))]
         unsafe fn adjtime(clk_id: libc::clockid_t, buf: *mut libc::timex) -> libc::c_int {
@@ -260,7 +260,10 @@ impl<Timescale> UnixClock<Timescale> {
         //
         // https://man7.org/linux/man-pages/man2/adjtimex.2.html
         #[cfg(all(target_os = "linux", target_env = "musl"))]
-        use libc::adjtimex as adjtime;
+        unsafe fn adjtime(timex: *mut libc::timex) -> libc::c_long {
+            // SAFETY: the caller passes a valid `libc::timex`.
+            unsafe { linux_clock_adjtime(libc::CLOCK_REALTIME, timex) }
+        }
 
         // We don't care about the time status, so the non-error
         // information in the return value of ntp_adjtime can be ignored.
@@ -708,6 +711,16 @@ fn ignore_not_supported(result: Result<(), ClockError>) -> Result<(), ClockError
         Err(ClockError::InvalidValue) => Ok(()),
         result => result,
     }
+}
+
+// The system call, because Crabc has neither `clock_adjtime` nor `adjtimex`.
+/// # Safety
+///
+/// `timex` must point to a valid `libc::timex` that nothing else uses during the call.
+#[cfg(target_os = "linux")]
+unsafe fn linux_clock_adjtime(clock: libc::clockid_t, timex: *mut libc::timex) -> libc::c_long {
+    // SAFETY: the caller vouches for `timex`, and the kernel checks `clock`.
+    unsafe { libc::syscall(libc::SYS_clock_adjtime, clock, timex) }
 }
 
 fn error_number() -> libc::c_int {

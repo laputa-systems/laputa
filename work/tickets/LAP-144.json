@@ -1,0 +1,16 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-144"
+  },
+  "title": "The DHCP VM pause and wall scenarios have not run since their guest was repaired",
+  "priority": "P3",
+  "state": "open",
+  "problem": "The clock guest used to import a module that only `xsht` can load, so both scenarios stopped before they began. It now loads under plain `xsh`, which a test checks, but neither scenario has run on a real guest since. `docs/QEMU.md` reports both as requalified at XSH `b6b5e5a1d`, although the guest already imported that module there, so its record needs the same run. laputa #86 moved the host side to `vm.xsh`, and its QMP `stop` and `cont` calls are proven by `set_link` only. Where: xinit/tests/fixtures/dhcp_vm_host.xsh (`SCENARIO=pause|wall`).",
+  "recommendation": "Run `pause` and `wall` on a host with KVM, inside an admitted bench leaf.",
+  "scope": [
+    "xinit/tests/fixtures/dhcp_vm_host.xsh"
+  ]
+}

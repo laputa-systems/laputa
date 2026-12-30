@@ -2,7 +2,7 @@
   "kind": "campaign",
   "version": 1,
   "id": "laputa-station",
-  "objective": "Run personal Wi-Fi in XSH on an experimental Workstation. Qualify protected connections, renewal and recovery with simulated radios, then prove the installed runtime has no wpa_supplicant, wpa_cli or wpa_passphrase. Keep physical trials and independent security review as separate promotion gates.",
+  "objective": "Run personal Wi-Fi in XSH, without wpa_supplicant. Qualify it on simulated radios first. Physical trials and an independent security review come before it replaces the default.",
   "disposition": "active",
   "required_tickets": [
     {
@@ -32,32 +32,30 @@
     {
       "repo": "laputa-systems/laputa",
       "id": "LAP-239"
+    },
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-242"
+    },
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-243"
+    },
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-244"
+    },
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-245"
     }
   ],
   "scope": [
-    "system/wifi_station.xsh",
-    "tests/system/wifi_station.xsh",
-    "tests/integration/fixtures/wifi_station_guest.xsh",
-    "tests/integration/fixtures/wifi_station_owner.xsh",
-    "tests/integration/fixtures/wifi_station_run.xsh",
-    "tests/integration/workstation_wifi.xsh",
-    "Makefile",
-    "system/wifi_rsn.xsh",
-    "system/wifi_wpa_frame.xsh",
-    "system/wifi_wpa_handshake.xsh",
-    "system/wifi_wpa_keys.xsh",
-    "tests/system",
-    "tests/integration/fixtures",
     "system",
-    "tests/system/wifi_rsn.xsh",
-    "profiles/qemu-workstation",
-    "profiles",
+    "tests/system",
     "tests/integration",
-    "packages",
-    "guest",
+    "profiles",
     "qualification/execution-census"
   ],
-  "gate_ids": [
-    "station-hwsim"
-  ]
+  "gate_ids": []
 }

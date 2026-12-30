@@ -1,27 +1,29 @@
 {
   "kind": "ticket",
-  "version": 1,
+  "version": 2,
   "ref": {
     "repo": "laputa-systems/laputa",
     "id": "LAP-235"
   },
-  "title": "Join WPA3-Personal with SAE and required PMF without falling back to a weaker network",
+  "title": "Join WPA3 networks with the XSH station",
   "priority": "P1",
+  "state": "open",
   "campaign": "laputa-station",
+  "problem": "WPA3 needs a password exchange and protected management frames. Branch `feat/station-service` at 6bd8123c has it, and it passes on simulated radios.",
+  "recommendation": "Land the branch once LAP-231 lets Laputa pin a newer XSH: the pinned one lacks the key-exchange calls.",
+  "done_when": [
+    "The station joins a WPA3 access point with protected management frames.",
+    "It never falls back to a weaker protection for a saved WPA3 network."
+  ],
   "scope": [
     "system",
     "tests/system",
-    "tests/integration/fixtures"
+    "tests/integration"
   ],
-  "gate_ids": [],
-  "capabilities": [],
   "depends_on": [
     {
       "repo": "laputa-systems/laputa",
       "id": "LAP-233"
     }
-  ],
-  "state": "open",
-  "resolution": null,
-  "acceptance": null
+  ]
 }

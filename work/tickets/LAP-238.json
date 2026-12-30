@@ -1,20 +1,25 @@
 {
   "kind": "ticket",
-  "version": 1,
+  "version": 2,
   "ref": {
     "repo": "laputa-systems/laputa",
     "id": "LAP-238"
   },
-  "title": "Verify roaming, DHCP, DNS, wired failover and locked-session recovery in the experimental Workstation",
+  "title": "Use the XSH station in the experimental Workstation",
   "priority": "P1",
+  "state": "open",
   "campaign": "laputa-station",
+  "problem": "The station must work with roaming, addresses, name lookup, a cable and a locked session. Branch `feat/station-service` at 6bd8123c has it, and it passes on simulated radios.",
+  "recommendation": "Land the branch once LAP-231 lets Laputa pin a newer XSH: the pinned one lacks the key-exchange calls.",
+  "done_when": [
+    "`tests/integration/workstation_wifi.xsh` passes on an image built with the pinned XSH.",
+    "It covers roaming, DHCP, DNS, a move to the cable and back, a radio switch and a locked session."
+  ],
   "scope": [
-    "profiles",
     "system",
+    "profiles",
     "tests/integration"
   ],
-  "gate_ids": [],
-  "capabilities": [],
   "depends_on": [
     {
       "repo": "laputa-systems/laputa",
@@ -28,8 +33,5 @@
       "repo": "laputa-systems/laputa",
       "id": "LAP-237"
     }
-  ],
-  "state": "open",
-  "resolution": null,
-  "acceptance": null
+  ]
 }

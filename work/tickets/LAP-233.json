@@ -1,28 +1,28 @@
 {
   "kind": "ticket",
-  "version": 1,
+  "version": 2,
   "ref": {
     "repo": "laputa-systems/laputa",
     "id": "LAP-233"
   },
-  "title": "Qualify scanning, bounded association, disconnect, cancellation and rejoin on mac80211_hwsim",
+  "title": "Scan, join, leave and rejoin a network with the XSH station",
   "priority": "P1",
-  "campaign": "laputa-station",
-  "scope": [
-    "system/wifi_station.xsh",
-    "tests/system/wifi_station.xsh",
-    "tests/integration/fixtures/wifi_station_guest.xsh",
-    "tests/integration/fixtures/wifi_station_owner.xsh",
-    "tests/integration/fixtures/wifi_station_run.xsh",
-    "tests/integration/workstation_wifi.xsh",
-    "Makefile"
-  ],
-  "gate_ids": [
-    "station-hwsim"
-  ],
-  "capabilities": [],
-  "depends_on": [],
   "state": "open",
-  "resolution": null,
-  "acceptance": null
+  "campaign": "laputa-station",
+  "problem": "Laputa joins Wi-Fi networks only through wpa_supplicant. Branch `feat/station-service` at 6bd8123c has it, and it passes on simulated radios.",
+  "recommendation": "Land the branch once LAP-231 lets Laputa pin a newer XSH: the pinned one lacks the key-exchange calls.",
+  "done_when": [
+    "A guest on `mac80211_hwsim` scans, joins, disconnects, cancels a join and rejoins, with a time limit on each step."
+  ],
+  "scope": [
+    "system",
+    "tests/system",
+    "tests/integration"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-231"
+    }
+  ]
 }

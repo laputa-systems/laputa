@@ -79,15 +79,26 @@ export let oxish_release_source = {
 export const oxish_release_documents = ["LICENSE-APACHE", "LICENSE-MIT", "THIRD-PARTY.md", "provenance.json"]
 
 ## Both halves of the installed Crabc ABI must move with the generation.
-export const crabc_revision = "68c0a7d5c889d92267567d6aec0bfbe660ef5e1c"
+export const crabc_revision = "9e3b3d6cb8670098d07a99885dc77a82e5821e3d"
 
-## The dynamic release contains both the interpreter and development files.
+## The dynamic archive holds both the interpreter and development files.
 export let crabc_dynamic_source = {
   source: fp"https://github.com/joshuarli/crabc/releases/download/release-{crabc_revision}/crabc-dynamic-ARCH-unknown-linux-musl.tar.xz => crabc",
   kind: "archive",
   architectures: ["all"],
   checksums: [
-    {arch: "aarch64", sha256: "5109997da137a5c8ae5f4e7448073ccfd93cbbbd28ad607a7701de47e0790171"},
-    {arch: "x86_64", sha256: "c65d93cea6c1500e7f0740bf4d7233eeef845efd9a6d082b379e6c6951aa3f71"},
+    {arch: "aarch64", sha256: "267158985f372f930ca89c782a7976e5389e6b2498c290230945681d1fc2cb38"},
+    {arch: "x86_64", sha256: "5c964a9680ae36c45ab0c7f2b5c7c37b763a01e0e362126502555ec3ed941475"},
+  ],
+}
+
+## The static archive of the same release. Only it carries the unwinder, which shared programs link too.
+export let crabc_static_source = {
+  source: fp"https://github.com/joshuarli/crabc/releases/download/release-{crabc_revision}/crabc-static-ARCH-unknown-linux-musl.tar.xz => crabc",
+  kind: "archive",
+  architectures: ["all"],
+  checksums: [
+    {arch: "aarch64", sha256: "c3aee4fa92a7c41d6ff844d2c5fcdf6f07d176627a54e227dfbc3bad225ac6a9"},
+    {arch: "x86_64", sha256: "f71ca9c5ab44dbc151fcfc5541214d9066946088128bac1be0945d1b9c1a6297"},
   ],
 }

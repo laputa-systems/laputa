@@ -1,27 +1,29 @@
 {
   "kind": "ticket",
-  "version": 1,
+  "version": 2,
   "ref": {
     "repo": "laputa-systems/laputa",
     "id": "LAP-236"
   },
-  "title": "Keep data flowing across group and pairwise renewal and recover after loss of an access point",
+  "title": "Keep the link through key renewal and a lost access point",
   "priority": "P1",
+  "state": "open",
   "campaign": "laputa-station",
-  "scope": [
-    "system/wifi_rsn.xsh",
-    "tests/system/wifi_rsn.xsh",
-    "tests/integration/fixtures"
+  "problem": "Access points renew keys while data flows, and they disappear. Branch `feat/station-service` at 6bd8123c has it, and it passes on simulated radios.",
+  "recommendation": "Land the branch once LAP-231 lets Laputa pin a newer XSH: the pinned one lacks the key-exchange calls.",
+  "done_when": [
+    "Data flows across a group and a pairwise renewal.",
+    "The station finds another access point of the same network after the first is lost."
   ],
-  "gate_ids": [],
-  "capabilities": [],
+  "scope": [
+    "system",
+    "tests/system",
+    "tests/integration"
+  ],
   "depends_on": [
     {
       "repo": "laputa-systems/laputa",
       "id": "LAP-234"
     }
-  ],
-  "state": "open",
-  "resolution": null,
-  "acceptance": null
+  ]
 }

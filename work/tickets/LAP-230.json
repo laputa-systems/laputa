@@ -1,0 +1,23 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-230"
+  },
+  "title": "Resolve missing glyphs in the experimental XTTY session",
+  "priority": "P1",
+  "state": "open",
+  "problem": "The personal terminal deliberately has no fallback. The 4 KiB and both 16 KiB ARM64 probes received LAPUTA! and rejected twelve identical Arabic boxes.",
+  "recommendation": "Workstation uses XTTY with this known gap. Keep the existing multilingual test and personal font. Reopen a separate fallback build only on explicit owner direction.",
+  "done_when": [
+    "Preserve the personal oracle and pass the existing multilingual, input and denial checks on both architectures, including both 16 KiB Aurora kernels."
+  ],
+  "scope": [
+    "profiles/qemu-xtty.xsh",
+    "system/text_pixels.xsh"
+  ],
+  "decision_ids": [
+    "LAP-230/font"
+  ]
+}

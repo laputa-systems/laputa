@@ -72,6 +72,18 @@ test test_elfdeps_resolves_musl_loader_names_to_musl [error] { |_|
   assert lookalike[0].gap == .Unprovided
 }
 
+test test_a_shared_crabc_program_takes_only_its_libc_from_its_interpreter [error] { |_|
+  let loader = "/lib/ld-crabc-x86_64.so.1"
+  assert elfdeps.missing_elf_runtime_dependencies("tinyland", ["crabc-runtime"], ["libc.so"], loader, {}) == []
+
+  let undeclared = elfdeps.missing_elf_runtime_dependencies("tinyland", ["musl"], ["libc.so"], loader, {})
+  assert [failure.gap for failure in undeclared] == [elfdeps.Undeclared("crabc-runtime")]
+
+  let musl_name = elfdeps.missing_elf_runtime_dependencies("tinyland", ["crabc-runtime", "musl"], ["libc.so", "libm.so.6"], loader, {})
+  assert [failure.gap for failure in musl_name] == [elfdeps.Unprovided]
+  assert musl_name[0].soname == "libm.so.6"
+}
+
 test test_elfdeps_resolves_loader_filenames_and_runpath [fs, process, env, error] { |ctx|
   guard system.uname()?.sysname == "Linux" else {
     test.skip("ELF linker fixtures require Linux")

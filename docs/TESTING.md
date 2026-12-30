@@ -95,7 +95,7 @@ documents no suite reads takes about 6 seconds.
 
 `ci/changes.xsh` runs first and decides from the change whether any suite can
 notice it. `ci/skipped-paths.txt` lists the only paths that do not run the tests:
-markdown that no suite opens (`TODO.md`, `README.md`, `AGENTS.md`, `docs/*.md`
+work records and markdown that no suite opens (`work/`, `README.md`, `AGENTS.md`, `docs/*.md`
 and the xinit documents). A path it does not list runs the tests, so a new kind of
 file runs everything. A pull request is diffed against its merge base; a push to
 master only against the commit it replaced, when that commit is the push's parent

@@ -14,7 +14,7 @@ For fleet-owned work, read the [Fleet Creed](https://github.com/laputa-systems/s
 
 The [roadmap](docs/roadmap.md) holds all current and future work; its Status is
 the resume point. Read it before planning feature or architecture work.
-[TODO](TODO.md) owns bounded
+[work/tickets](work/tickets) owns bounded
 follow-ups. Roadmap items are not blanket implementation authority. Do not
 install on real hardware before the Workstation install gate in the roadmap passes;
 preparing drivers, firmware and VM stand-ins is in scope.
@@ -60,7 +60,7 @@ Host-tool setup, the full target reference, and cleanup are in
 | Typed Makefile-style build graphs | [Make task graphs](docs/MAKE.md) |
 | Meson and Ninja build commands (vendored gluon, Laputa harness) | [Development](docs/DEVELOPMENT.md#meson-and-ninja-build-commands) |
 | Vision, scope, priorities, acceptance milestones | [Roadmap](docs/roadmap.md) |
-| Open work | [Laputa TODO](TODO.md), [joint-review TODOs in XSH](https://github.com/laputa-systems/xsh/blob/master/TODO.md) |
+| Open work | [Laputa TODO](work/tickets), [joint-review TODOs in XSH](https://github.com/laputa-systems/xsh/tree/master/work/tickets) |
 | Focused tests and wider verification | [Testing](docs/TESTING.md) |
 | Native Docker/QEMU profile and graphical proof | [QEMU](docs/QEMU.md) |
 | Guest compiler and self-hosting proof | [Self-hosting](docs/SELF-HOSTING.md) |

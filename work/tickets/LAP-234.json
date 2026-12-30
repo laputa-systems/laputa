@@ -1,30 +1,29 @@
 {
   "kind": "ticket",
-  "version": 1,
+  "version": 2,
   "ref": {
     "repo": "laputa-systems/laputa",
     "id": "LAP-234"
   },
-  "title": "Qualify WPA2-PSK, EAPOL and CCMP data with the incumbent station stopped",
+  "title": "Join WPA2 networks with the XSH station",
   "priority": "P1",
+  "state": "open",
   "campaign": "laputa-station",
-  "scope": [
-    "system/wifi_rsn.xsh",
-    "system/wifi_wpa_frame.xsh",
-    "system/wifi_wpa_handshake.xsh",
-    "system/wifi_wpa_keys.xsh",
-    "tests/system",
-    "tests/integration/fixtures"
+  "problem": "WPA2 key exchange and encrypted data depend on wpa_supplicant. Branch `feat/station-service` at 6bd8123c has it, and it passes on simulated radios.",
+  "recommendation": "Land the branch once LAP-231 lets Laputa pin a newer XSH: the pinned one lacks the key-exchange calls.",
+  "done_when": [
+    "The station joins a WPA2 access point and passes data with wpa_supplicant stopped.",
+    "A wrong password, and changed or replayed key frames, are refused."
   ],
-  "gate_ids": [],
-  "capabilities": [],
+  "scope": [
+    "system",
+    "tests/system",
+    "tests/integration"
+  ],
   "depends_on": [
     {
       "repo": "laputa-systems/laputa",
       "id": "LAP-233"
     }
-  ],
-  "state": "open",
-  "resolution": null,
-  "acceptance": null
+  ]
 }
