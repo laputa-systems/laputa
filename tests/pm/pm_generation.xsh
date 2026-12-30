@@ -149,6 +149,58 @@ proc expect_generation_error(_: TestContext, result: Result[types.GenerationRece
   }
 }
 
+test test_generation_checks_hidden_overlay_and_reused_files [fs, process, env, error] { |ctx|
+  let build = generation_build_plan(ctx, "policy-plan")?
+  let store_root = test.temp_dir(ctx, name: "policy-store")?
+  stage_generation_artifacts(ctx, build, store_root)
+  let overlay = empty_overlay(ctx, "policy-overlay")?
+  let output = fp"{test.temp_dir(ctx, name: "policy-output")?}/root"
+  fp"{overlay}/.gitignore".write(".helper\n")
+  let file = fp"{overlay}/.helper"
+  file.write("script", mode: 0o4755)
+  let bad = generation.plan(build, ["app"], generation.overlay_digest(overlay)?)?
+  expect_generation_error(ctx, generation.compose(bad, store_root, output, overlay), "unexpected set-ID")
+  assert ! output.exists()?
+  file.chmod(0o755)
+  let good = generation.plan(build, ["app"], generation.overlay_digest(overlay)?)?
+  let receipt = generation.compose(good, store_root, output, overlay)?
+  generation.verify_reuse(output, good, store_root, receipt)
+  let installed = fp"{output}/.helper"
+  installed.chmod(0o2755)
+  assert generation.verify_reuse(output, good, store_root, receipt) is Err(_)
+  installed.chmod(0o755)
+  installed.write(b"\x7fELF\x02")
+  assert generation.verify_generation(output, receipt) is Err(_)
+}
+
+test test_generation_rejects_linux_capability_even_without_setid_bits [fs, process, env, error] { |ctx|
+  guard system.uname()?.sysname == "Linux" else {
+    test.skip("file capabilities require Linux")
+    return
+  }
+  let build = generation_build_plan(ctx, "caps-plan")?
+  let store_root = test.temp_dir(ctx, name: "caps-store")?
+  stage_generation_artifacts(ctx, build, store_root)
+  let overlay = empty_overlay(ctx, "caps-overlay")?
+  let output = fp"{test.temp_dir(ctx, name: "caps-output")?}/root"
+  let value = generation.plan(build, ["app"], generation.overlay_digest(overlay)?)?
+  let receipt = generation.compose(value, store_root, output, overlay)?
+  let file = output / ".data"
+  file.write("inert data", mode: 0o600)
+  generation.verify_generation(output, receipt)
+  # Linux v2 capability header with empty permitted and inheritable sets.
+  let payload = bytes.concat([b"\0\0\0\x02", bytes.zero(16)?])
+  if let Err(problem) = fs.xattr_set(file, "security.capability", payload) {
+    if problem.errno == 1 or problem.errno == 13 or problem.errno == 95 {
+      test.skip("requires a Linux filesystem and namespace with CAP_SETFCAP")
+      return
+    }
+    return Err(problem)
+  }
+  assert "security.capability" in fs.xattr_list(file)?
+  assert generation.verify_reuse(output, value, store_root, receipt) is Err(_)
+}
+
 test test_generation_runtime_closure_excludes_build_toolchain [fs, process, env, error] { |ctx|
   let build_value = generation_build_plan(ctx, "generation-runtime-plan")?
   let overlay = empty_overlay(ctx, "generation-runtime-overlay")?
@@ -324,7 +376,8 @@ test test_generation_profile_overlay_metadata_and_explicit_replacement [fs, proc
   let replacement_profile = generation.overlay_profile(conflict_overlay)?
   let replacement = generation.plan_profile(build_value, ["app"], replacement_profile)?
   let replacement_output = fp"{test.temp_dir(ctx, name: "generation-replacement-output")?}/root"
-  let _ = generation.compose(replacement, store_root, replacement_output, conflict_overlay)?
+  let replaced = generation.compose(replacement, store_root, replacement_output, conflict_overlay)?
+  generation.verify_reuse(replacement_output, replacement, store_root, replaced)
   assert fp"{replacement_output}/usr/share/app".read_text()? == "replaced app\n"
 }
 

@@ -1,10 +1,11 @@
 ##! Behavior coverage for preflighted immutable roots composed from artifact-store receipts.
 use pm.local
+use pm.elfdeps
 use pm.root
 use pm.store
 use pm.types
 
-type EntrySpec = {path: Str, kind: types.FileKind, content: Str, mode: Int, target: Str}
+type EntrySpec = {path: Str, kind: types.FileKind, content: Bytes, mode: Int, target: Str}
 
 type PreparedArtifact = {node: types.PlanNode, staged: types.StagedArtifact}
 
@@ -13,15 +14,15 @@ pure digest(value: Str) -> Str {
 }
 
 pure payload_file(rel: Str, content: Str, mode = 0o644) -> EntrySpec {
-  {path: rel, kind: types.File, content, mode, target: ""}
+  {path: rel, kind: types.File, content: bytes.from_text(content), mode, target: ""}
 }
 
 pure payload_tree(rel: Str, mode = 0o755) -> EntrySpec {
-  {path: rel, kind: types.Tree, content: "", mode, target: ""}
+  {path: rel, kind: types.Tree, content: b"", mode, target: ""}
 }
 
 pure payload_symlink(rel: Str, target: Str) -> EntrySpec {
-  {path: rel, kind: types.Symlink, content: "", mode: 0o777, target}
+  {path: rel, kind: types.Symlink, content: b"", mode: 0o777, target}
 }
 
 pure metadata_rows(entries: List[EntrySpec]) -> List[Record] {
@@ -29,7 +30,7 @@ pure metadata_rows(entries: List[EntrySpec]) -> List[Record] {
     path: entry.path,
     kind: types.file_kind_text(entry.kind),
     mode: entry.mode,
-    sha256: if entry.kind == .File or entry.kind == .Binary { digest(entry.content) } else { "" },
+    sha256: if entry.kind == .File or entry.kind == .Binary { entry.content.sha256().hex() } else { "" },
     target: entry.target,
   } for entry in entries]
 }
@@ -147,7 +148,7 @@ proc rewrite_legacy_database_payload(
   database.mkdir()
   fp"{database}/manifest.json".write(json.encode([entry.path for entry in entries])?, mode: 0o644)
   let etcsums = [
-    {path: entry.path, sha256: digest(entry.content)}
+    {path: entry.path, sha256: entry.content.sha256().hex()}
     for entry in entries
     if (entry.kind == .File or entry.kind == .Binary) and entry.path.starts_with(
       "etc/",
@@ -233,20 +234,69 @@ test test_root_preflight_preserves_x86_64_target_and_rejects_mixed_receipts [fs,
   expect_root_error(ctx, root.preflight(types.X86_64LinuxMusl, [x86, arm]), "target does not match")
 }
 
+proc helper_elf(loader: Str) -> Result[Bytes] {
+  let interpreter = bytes.from_text(loader + "\0")
+  let size = 176 + interpreter.len()
+  # ELF64 AArch64 ET_EXEC with PT_LOAD and PT_INTERP.
+  bytes.concat([
+    b"\x7fELF\x02\x01\x01", bytes.zero(9)?, b"\x02\0\xb7\0\x01", bytes.zero(11)?,
+    bytes.pack_le(64, 8)?, bytes.zero(12)?, b"\x40\0\x38\0\x02", bytes.zero(7)?,
+    b"\x01\0\0\0\x05", bytes.zero(27)?, bytes.pack_le(size, 8)?, bytes.pack_le(size, 8)?, bytes.zero(8)?,
+    b"\x03\0\0\0\x04\0\0\0", bytes.pack_le(176, 8)?, bytes.zero(16)?,
+    bytes.pack_le(interpreter.len(), 8)?, bytes.pack_le(interpreter.len(), 8)?, bytes.zero(8)?, interpreter,
+  ])
+}
+
 test test_root_preserves_setuid_mode_from_verified_artifact [fs, error] { |ctx|
   let store_root = test.temp_dir(ctx, name: "root-setuid-store")?
+  let helper = payload_file("usr/bin/unix_chkpwd", "", 0o4755)
   let privileged = commit_artifact(
     ctx,
     store_root,
-    "privileged",
+    "linux-pam",
     types.Payload,
-    [payload_tree("usr"), payload_tree("usr/bin"), payload_file("usr/bin/unix_chkpwd", "helper", 0o4755)],
+    [payload_tree("usr"), payload_tree("usr/bin"), {...helper, content: helper_elf("/lib/ld-musl-aarch64.so.1")?}],
   )?
   let plan = root.preflight(types.Aarch64LinuxMusl, [privileged])?
   let output = fp"{test.temp_dir(ctx, name: "root-setuid-output")?}/root"
   let receipt = root.compose_artifacts(output, plan, [privileged])?
   assert fp"{output}/usr/bin/unix_chkpwd".metadata()?.mode % 4096 == 0o4755
   root.verify(output, receipt)
+  fp"{output}/usr/bin/unix_chkpwd".write("changed", mode: 0o4755)
+  assert root.verify_runtime_files(fs.open_root(output)?, receipt) is Err(_)
+}
+
+test test_root_rejects_foreign_interpreter_and_unknown_static_producer [fs, error] { |ctx|
+  let store_root = test.temp_dir(ctx, name: "linkage-store")?
+  let file = store_root / "program"
+  file.write(helper_elf("/lib/ld-crabc-aarch64.so.1")?)
+  assert elfdeps.verify_runtime_elf(file, "aarch64")? == elfdeps.Dynamic
+  file.write(helper_elf("/lib/ld-linux-aarch64.so.1")?)
+  assert elfdeps.verify_runtime_elf(file, "aarch64") is Err(_)
+  file.write(helper_elf("/lib/ld-musl-x86_64.so.1")?)
+  assert elfdeps.verify_runtime_elf(file, "aarch64") is Err(_)
+  let _ = bytes.write_at(file, 56, bytes.pack_le(1, 2)?)?
+  assert elfdeps.verify_runtime_elf(file, "aarch64")? == elfdeps.SelfContained
+  let entry = payload_file("usr/lib/private.so", "")
+  let artifact = commit_artifact(ctx, store_root, "bundle", types.Payload, [{...entry, kind: types.Binary, content: file.read_bytes()?}])?
+  let plan = root.preflight(types.Aarch64LinuxMusl, [artifact])?
+  let output = store_root / "out"
+  assert root.compose_artifacts(output, plan, [artifact]) is Err(_)
+  assert ! output.exists()?
+  let changed = {...artifact, package_id: "xsh-0.0.0-20", package_name: "xsh"}
+  expect_root_error(ctx, root.trusted_preflight(types.Aarch64LinuxMusl, [changed]), "unapproved static recipe")
+}
+
+test test_root_refuses_setuid_impostors_before_publication [fs, error] { |ctx|
+  for name in ["privileged", "linux-pam"] {
+    let store_root = test.temp_dir(ctx, name: f"setuid-{name}")?
+    let helper = payload_file("usr/bin/unix_chkpwd", "helper", 0o4755)
+    let artifact = commit_artifact(ctx, store_root, name, types.Payload, [{...helper, kind: types.Binary}])?
+    let plan = root.preflight(types.Aarch64LinuxMusl, [artifact])?
+    let output = fp"{store_root}/root"
+    assert root.compose_artifacts(output, plan, [artifact]) is Err(_)
+    assert ! output.exists()?
+  }
 }
 
 test test_root_legacy_metadata_defaults_only_omitted_package_kind_to_payload [fs, error] { |ctx|

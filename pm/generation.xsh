@@ -714,7 +714,13 @@ proc generation_compose_staged(
 ) -> Result[types.GenerationReceipt] {
   let package_receipt = pm_root.root_compose_into(output, root_plan, artifacts)?
   generation_apply_overlay(output, overlay, entries, value.profile.replacements)
+  if ! entries.is_empty() {
+    pm_root.verify_runtime_files(output, package_receipt, replacements: value.profile.replacements)
+  }
   let root_receipt = pm_root.root_index_manual_pages(output, package_receipt)?
+  if ! root_receipt.generated_entries.is_empty() {
+    pm_root.verify_runtime_files(output, root_receipt, replacements: value.profile.replacements)
+  }
   let receipt = generation_receipt_for(value, root_receipt)?
   confined.ensure_dir(output, "var/lib/laputa")
   output.write_atomic(
@@ -794,12 +800,24 @@ export proc compose_beneath(
 }
 
 ## Verifies that a completed generation still carries its exact immutable receipt.
-export proc verify_generation(output_root: Path, expected: types.GenerationReceipt) [fs, error] -> Result[Unit, Error] {
+export proc verify_generation(output_root: Path, expected: types.GenerationReceipt, plan: types.RootPlan? = null) [fs, error] -> Result[Unit, Error] {
   generation_validate_receipt(expected)
   let stored = read_generation_receipt(output_root)?
-  pm_root.root_verify_generated_contents(output_root, expected.root_sha256)
+  pm_root.root_verify_generated_contents(output_root, expected.root_sha256, plan:, replacements: expected.profile.replacements)
 
   if stored != expected {
     return Err(types.PmError.PackageContract("generation receipt does not match the completed generation"))
   }
+}
+
+## Reconstruct ownership from the saved plan and Store before trusting a local receipt.
+export proc verify_reuse(output: Path, value: types.GenerationPlan, store_root: Path, receipt: types.GenerationReceipt) [fs, error] -> Result[Unit, Error] {
+  generation_validate_plan(value)
+  if receipt.generation_sha256 != value.generation_sha256 {
+    return Err(types.PmError.PackageContract("existing generation does not match the planned generation"))
+  }
+  let artifacts = generation_store_artifacts(value, store_root)?
+  let verified = [artifact_store.verify_receipt(item)? for item in artifacts]
+  let expected = pm_root.trusted_preflight(value.target, verified)?
+  verify_generation(output, receipt, plan: expected)
 }

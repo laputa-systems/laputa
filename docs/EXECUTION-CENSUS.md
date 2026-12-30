@@ -6,6 +6,41 @@ program runs or stays resident that
 [`programs.json`](../qualification/execution-census/programs.json) does not
 list. Use it before and after you remove something from the system.
 
+## Before a generation can run
+
+PM checks the complete package root, any overlay changes and the output of
+manual indexing before publication. Reuse checks the installed files again
+and compares ownership with verified Store artifacts for the saved plan.
+Hidden and ignored files, non-executable libraries and private bundles are
+in scope. A failure to inspect a file or list its extended attributes fails
+verification. The execution census still checks what actually ran.
+
+Only the following package files may be setuid. When present they must be
+native ELF, mode 4755, owned by the staging root's user, with the exact
+package digest. Profiles need not include all three.
+
+| Package | Path |
+| --- | --- |
+| doas-rs | `/usr/bin/doas` |
+| linux-pam | `/usr/bin/unix_chkpwd` |
+| chromium | `/usr/lib/chromium/chrome_sandbox` |
+
+PM rejects setgid files, other setuid files and any `security.capability`
+attribute on regular files. Keep these exceptions narrow as privilege
+separation replaces helpers. XSH must never run setuid.
+
+The ELF check allows target musl and Crabc interpreters and rejects glibc
+loaders, libc.so.6 and GLIBC version names in versioned dynamic string
+tables. A musl loader alias alone cannot establish provenance. ELF with
+neither an interpreter nor dependencies must match a reviewed producer,
+target recipe fingerprint and installed path in
+[`static_outputs`](../pm/root.xsh). Before changing an entry, verify the
+producer's libc link inputs or pinned release provenance, then compare
+`recipe_sha256` in the target build plan with the reviewed inputs. A change
+of seed, recipe or payload encoding can require fresh review even when the
+package version stays the same. These checks rely on the trusted build and
+Store chain. ELF metadata cannot identify every statically linked object.
+
 ## Run it
 
 ```sh

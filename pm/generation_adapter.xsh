@@ -109,7 +109,7 @@ proc generation_adapter_ensure_generation(
       )
     }
 
-    pm_generation.verify_generation(root, receipt)
+    pm_generation.verify_reuse(root, value, store_root, receipt)
     generation_adapter_publish_receipt(root, receipt, receipt_output)
     return receipt
   }

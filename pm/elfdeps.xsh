@@ -1,6 +1,7 @@
 ##! PM elfdeps operations and shared package-manager policy.
 use elf
 use local
+use types
 use util
 
 ## Why the loader cannot satisfy a DT_NEEDED entry from the package's runtime
@@ -183,17 +184,17 @@ pure elf_search_paths(rel_path: Path, rpath: Str, runpath: Str) -> List[Str] {
 
 type ElfLoadSegment = {offset: Int, size: Int, address: Int, memory_size: Int}
 
-proc loadable_program_headers(file: Path, class: Str, endian: Str) -> Result[Bool, Error] {
-  return false unless class == "ELF64" and endian == "little"
+proc dynamic_loads(file: Path, class: Str, endian: Str) -> Result[List[ElfLoadSegment], Error] {
+  return [] unless class == "ELF64" and endian == "little"
   let length = fs.stat(file)?.size
-  return false when length < 64
+  return [] when length < 64
   let header = bytes.read_at(file, 0, 64)?
   let phoff = bytes.unpack_le(header, 8, offset: 32)?
   let phentsize = bytes.unpack_le(header, 2, offset: 54)?
   let phnum = bytes.unpack_le(header, 2, offset: 56)?
-  return false when phoff < 0 or phentsize < 56 or phnum == 0
-  return false when phoff > length or phnum > (length - phoff) / phentsize
-  return false when phnum > 65536 / phentsize
+  return [] when phoff < 0 or phentsize < 56 or phnum == 0
+  return [] when phoff > length or phnum > (length - phoff) / phentsize
+  return [] when phnum > 65536 / phentsize
   let data = bytes.read_at(file, phoff, phnum * phentsize)?
   var loads: List[ElfLoadSegment] = []
   var dynamic: List[ElfLoadSegment] = []
@@ -204,18 +205,18 @@ proc loadable_program_headers(file: Path, class: Str, endian: Str) -> Result[Boo
       let file_offset = bytes.unpack_le(data, 8, offset: offset + 8)?
       let file_size = bytes.unpack_le(data, 8, offset: offset + 32)?
       let memory_size = bytes.unpack_le(data, 8, offset: offset + 40)?
-      return false when file_offset < 0 or file_size < 0 or memory_size < file_size
-      return false when file_offset > length or file_size > length - file_offset
+      return [] when file_offset < 0 or file_size < 0 or memory_size < file_size
+      return [] when file_offset > length or file_size > length - file_offset
       let address = bytes.unpack_le(data, 8, offset: offset + 16)?
-      return false when address < 0
+      return [] when address < 0
       loads += [{offset: file_offset, size: file_size, address, memory_size}]
     } else if kind == 2 {
       let file_offset = bytes.unpack_le(data, 8, offset: offset + 8)?
       let address = bytes.unpack_le(data, 8, offset: offset + 16)?
       let file_size = bytes.unpack_le(data, 8, offset: offset + 32)?
       let memory_size = bytes.unpack_le(data, 8, offset: offset + 40)?
-      return false when file_offset < 0 or address < 0 or file_size < 16 or memory_size < file_size
-      return false when file_offset > length or file_size > length - file_offset
+      return [] when file_offset < 0 or address < 0 or file_size < 16 or memory_size < file_size
+      return [] when file_offset > length or file_size > length - file_offset
       dynamic += [{offset: file_offset, size: file_size, address, memory_size}]
     }
   }
@@ -227,11 +228,72 @@ proc loadable_program_headers(file: Path, class: Str, endian: Str) -> Result[Boo
       continue when file_delta != memory_delta
       continue when file_delta > load.size or memory_delta > load.memory_size
       if segment.size <= load.size - file_delta and segment.memory_size <= load.memory_size - memory_delta {
-        return true
+        return loads
       }
     }
   }
-  false
+  []
+}
+
+enum VersionTag { StringTable(Int), StringSize(Int), Versions, Other }
+
+pure version_tag(tag: Str, value: Int) -> VersionTag {
+  match tag {
+    "DT_STRTAB" => .StringTable(value)
+    "DT_STRSZ" => .StringSize(value)
+    "DT_VERNEED" => .Versions
+    "DT_VERDEF" => .Versions
+    else => .Other
+  }
+}
+
+# Version names live in the dynamic string table even after stripping section headers.
+proc verify_versions(file: Path, tags: List[VersionTag]) {
+  var address = -1
+  var size = -1
+  var versioned = false
+  for item in tags {
+    match item {
+      StringTable(value) => address = value
+      StringSize(value) => size = value
+      Versions => versioned = true
+      Other => {}
+    }
+  }
+  return unless versioned
+  for load in dynamic_loads(file, "ELF64", "little")? {
+    continue when address < load.address or size <= 0
+    let delta = address - load.address
+    continue when delta > load.size or size > load.size - delta
+    if b"GLIBC_" in bytes.read_at(file, load.offset + delta, size)? {
+      return Err(types.PmError.PackageContract(f"{file} uses glibc symbol versions"))
+    }
+    return
+  }
+  return Err(types.PmError.PackageContract(f"{file} has an invalid version string table"))
+}
+
+## Self-contained ELF needs explicit provenance even when built as a shared object.
+export enum RuntimeLinkage { NonRuntime, SelfContained, Dynamic }
+
+## Check runtime ELF independently of the names that the loader can resolve.
+export proc verify_runtime_elf(file: Path, arch: Str) [fs, error] -> Result[RuntimeLinkage, Error] {
+  let info = elf.inspect(file)?
+  return .NonRuntime unless info.type in ["executable", "shared"]
+  if info.machine != arch or info.class != "ELF64" or info.endian != "little" {
+    return Err(types.PmError.PackageContract(f"{file} is not a {arch} runtime ELF"))
+  }
+  if info.interpreter not in ["", f"/lib/ld-musl-{arch}.so.1", f"/lib/ld-crabc-{arch}.so.1"] {
+    return Err(types.PmError.PackageContract(f"{file} requests interpreter {info.interpreter}"))
+  }
+  for name in info.needed + [info.soname, file.name] {
+    let base = fp"{name}".name
+    if base in ["libc.so.6", "libgcompat.so.0"] or base.starts_with("ld-linux") or base.starts_with("libc-2.") {
+      return Err(types.PmError.PackageContract(f"{file} names forbidden libc component {name}"))
+    }
+  }
+  verify_versions(file, [version_tag(item.tag, item.value) for item in info.dynamic_tags])
+  if info.interpreter == "" and info.needed.is_empty() { .SelfContained } else { .Dynamic }
 }
 
 proc resolved_providers(root: Path, pkg_name: Str, allowed: Map[Bool], needed: List[Str], interpreter: Str, search_dirs: List[Str], class: Str, endian: Str, machine: Str, providers: Map[Str], previous_checks: Map[Bool]) -> Result[ResolvedScan, Error] {
@@ -272,7 +334,7 @@ proc resolved_providers(root: Path, pkg_name: Str, allowed: Map[Bool], needed: L
         }
         let target_key = target.path.display()
         if target_key not in checked {
-          checked[target_key] = info.type == "shared" and ! info.dynamic_tags.is_empty() and loadable_program_headers(candidate, info.class, info.endian)?
+          checked[target_key] = info.type == "shared" and ! info.dynamic_tags.is_empty() and ! dynamic_loads(candidate, info.class, info.endian)?.is_empty()
         }
         if all_owned and (checked.get(target_key) ?? false) {
           var links_allowed = true
@@ -359,7 +421,7 @@ export proc installed_elf_providers(root: Path, rel_path: Path, providers: Map[S
 }
 
 ## Exported PM declaration `package_elf_dependency_failures`.
-export proc package_elf_dependency_failures(root: Path, pkg_name: Str, allowed: Map[Bool], manifest: List[Path], providers: Map[Str]) [fs, error] -> Result[List[ElfDependencyFailure], Error] {
+export proc package_elf_dependency_failures(root: Path, pkg_name: Str, allowed: Map[Bool], manifest: List[Path], providers: Map[Str], arch: Str = "") [fs, error] -> Result[List[ElfDependencyFailure], Error] {
   var own: Map[Bool] = {}
   var starts = []
   var libraries = []
@@ -369,6 +431,9 @@ export proc package_elf_dependency_failures(root: Path, pkg_name: Str, allowed: 
     own[target.path.display()] = true
     let file = fp"{root}/{target.path}"
     continue unless file.is_file()
+    if arch != "" and fs.stat(file)?.size >= 4 and bytes.read_at(file, 0, 4)? == b"\x7fELF" {
+      let _ = verify_runtime_elf(file, arch)?
+    }
     if let Ok(info) = elf.inspect(file) {
       if info.type == "executable" or info.interpreter != "" {
         starts += [target.path]
