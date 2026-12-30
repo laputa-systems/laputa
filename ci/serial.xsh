@@ -8,19 +8,20 @@ proc checksums(names: List[Str]) -> Result[Str, Error] {
   [f"{hash.sha256(fp"{name}")?.hex()}  {name}\n" for name in names].join("")
 }
 
-proc build() {
+cli main() { fail "expected build, pack or publish" }
+
+cli main build() {
   let xsh = p".out/host/aarch64/xsh"
   run $xsh laputa.xsh -- plan qemu-serial
   let plan = plan_json.read(p"target/laputa/qemu-serial/build-plan.json")?
   guard plan.target == .Aarch64LinuxMusl else { fail "expected an ARM64 serial plan" }
   let packages = [node.name for node in plan.nodes]
   run $xsh pm.xsh -- sources fetch --repo . --target aarch64-linux-musl @packages
-  let threads = run.text nproc
-  let jobs = threads.trim()
+  let jobs = cpu.count()
   run $xsh laputa.xsh -- build qemu-serial --jobs $jobs
 }
 
-proc pack() {
+cli main pack() {
   cd (p"target/laputa/qemu-serial/current") {
     let expected = checksums(["build-plan.json", "generation.json", "vmlinuz", "disk.img"])?
     guard expected == p"SHA256SUMS".read_text()? else { fail "serial bundle checksum mismatch" }
@@ -34,7 +35,7 @@ proc pack() {
   }
 }
 
-proc publish() {
+cli main publish() {
   let commit = e"GITHUB_SHA"?
   guard e"GITHUB_REF"? == "refs/heads/master" else { fail "publish only from master" }
   cd (p"dist") {
@@ -46,14 +47,5 @@ proc publish() {
     return when prior.ok
     let notes = f"ARM64 serial candidate from {commit}. SHA256SUMS digest {digest}."
     run gh release create $tag --target $commit --prerelease --notes $notes SHA256SUMS @assets
-  }
-}
-
-proc main(mode: Str) {
-  match mode {
-    "build" => build()
-    "pack" => pack()
-    "publish" => publish()
-    else => { fail "expected build, pack or publish" }
   }
 }
