@@ -35,7 +35,7 @@ export let profile: types.SystemProfile = types.SystemProfile(
     ready_marker: "LAPUTA_SERIAL_PROOF_READY",
     success_marker: "LAPUTA_SERIAL_PROOF_OK",
     failure_marker: "LAPUTA_SERIAL_PROOF_FAILED",
-    input_mode: .ProofPlain,
+    input_mode: .ProofReboot,
   },
   qemu_gpu: .Virtio2d,
   qemu_audio: .NoAudio,

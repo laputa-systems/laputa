@@ -6,6 +6,7 @@ on:
     paths:
       - 'profiles/qemu-serial.xsh'
       - 'profiles/qemu-serial/**'
+      - 'profiles/qemu-maintained/usr/lib/init/rc.early.d/00-maintained-state.boot'
       - 'guest/**'
       - 'packages/**'
       - 'seed/**'
