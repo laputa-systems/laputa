@@ -16,5 +16,11 @@
   "scope": [
     "packages/chromium/PKGBUILD.xsh",
     "qualification/execution-census/programs.json"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/chromium-build",
+      "id": "CHB-37"
+    }
   ]
 }
