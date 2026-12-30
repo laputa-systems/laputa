@@ -31,6 +31,17 @@ export pure sound_devices(pcm: Str, usb_cards: List[Int]) -> List[SoundDevice] {
   }
 }
 
+## The channel that asound.conf mixes into. A program that opens the loopback card itself gets one below it.
+export const mix_channel = 7
+
+## The first value in what `amixer cget` prints for a control.
+export pure control_value(text: Str) -> Int? {
+  for line in text.lines() {
+    return line.replace("  : values=", with: "").split(",")[0].parse_int() ?? null when line.starts_with("  : values=")
+  }
+  null
+}
+
 ## The channels of the loopback card that a program plays to, from the text of its `cable#0` file.
 export pure playing_channels(cables: Str) -> List[Int] {
   let states = [line.trim() for line in cables.lines() if line == "  inactive" or line.starts_with("  valid: ")]

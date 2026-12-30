@@ -4,8 +4,6 @@ use route
 
 const loopback_id = "Loopback"
 const run_dir = p"/run/laputa-audio"
-# The channel that asound.conf mixes into. A program that opens the card itself gets one below it.
-const mix_channel = 7
 # How much each alsaloop holds (docs/AUDIO.md, "Cost").
 const latency_us = 60000
 const pump_period_frames = 480
@@ -65,7 +63,7 @@ proc start_pump(device: route.SoundDevice) -> Result[Pump, Error] {
     p"/usr/bin/alsaloop",
     [
       "alsaloop",
-      "-C", f"hw:{loopback_id},1,{mix_channel}",
+      "-C", f"hw:{loopback_id},1,{route.mix_channel}",
       "-P", f"laputa_speaker:{device.card},{device.device}",
       "-f", "S32_LE",
       "-r", "48000",
@@ -89,13 +87,15 @@ proc stop_pump(pump: Pump) {
   pump.process.cancel(signal: "KILL")
 }
 
-# A program whose sample format alsaloop does not take has no process.
+# A program that cannot be copied has no process.
 type Direct = {channel: Int, process: ProcessHandle?}
 
 # What the program on the other end of CHANNEL chose, as the loopback card reports it.
 proc chosen(channel: Int, setting: Str) -> Result[Int, Error] {
-  let text = run.text amixer "-c" $loopback_id "cget" f"iface=PCM,device=1,subdevice={channel},name=PCM Slave {setting}"
-  text.split(": values=")[-1].trim().parse_int()
+  let control = f"iface=PCM,device=1,subdevice={channel},name=PCM Slave {setting}"
+  let reply = run.capture --text --timeout=5s amixer "-c" $loopback_id "cget" $control
+  guard let value = route.control_value(reply.stdout) else { fail f"amixer did not report {control}: {reply.stderr.trim()}" }
+  Ok(value)
 }
 
 proc start_direct(channel: Int) -> Result[ProcessHandle?, Error] {
@@ -121,10 +121,19 @@ proc start_direct(channel: Int) -> Result[ProcessHandle?, Error] {
   Ok(process_handle)
 }
 
+# One program that cannot be copied must not end the sound of the others.
+proc copier(channel: Int) -> ProcessHandle? {
+  let started = start_direct(channel)
+  if let Err(problem) = started {
+    eprint f"a program on channel {channel} is not copied into the mix: {problem.message}"
+  }
+  started ?? null
+}
+
 # Programs such as Play open the first playback device without alsa-lib, so their sound is copied into the mix here. This
 # runs only while they play, because an open mix keeps the real card running.
 proc follow_direct(now: List[Direct]) -> Result[List[Direct], Error] {
-  let playing = [channel for channel in route.playing_channels(fp"/proc/asound/{loopback_id}/cable#0".read_text()?) if channel < mix_channel]
+  let playing = [channel for channel in route.playing_channels(fp"/proc/asound/{loopback_id}/cable#0".read_text()?) if channel < route.mix_channel]
   var kept: List[Direct] = []
   for direct in now {
     let wanted = direct.channel in playing
@@ -135,7 +144,7 @@ proc follow_direct(now: List[Direct]) -> Result[List[Direct], Error] {
     kept += [direct] when wanted
   }
   let known = [direct.channel for direct in kept]
-  Ok([@kept, @[Direct(channel:, process: start_direct(channel)?) for channel in playing if channel not in known]])
+  Ok([@kept, @[Direct(channel:, process: copier(channel)) for channel in playing if channel not in known]])
 }
 
 type Routing = {cards: List[Int], recording: route.SoundDevice?, pump: Pump?}

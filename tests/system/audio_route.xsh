@@ -57,3 +57,15 @@ test test_only_programs_that_play_to_the_loopback_card_are_copied [error] {
   let text = [f"Cable 0 substream {index}:\n{blocks[index]}" for index in range(blocks.len())].join("")
   assert route.playing_channels(text) == [0, 3, 7]
 }
+
+test test_the_service_and_the_shared_mix_use_the_same_channel [fs, error] {
+  assert f"hw:Loopback,0,{route.mix_channel}" in p"packages/laputa-audio/asound.conf".read_text()?
+}
+
+test test_a_program_is_copied_in_the_format_the_loopback_card_reports [error] {
+  let report = "numid=61,iface=PCM,name='PCM Slave Format',device=1\n  ; type=INTEGER,access=r--v----,values=1,min=0,max=52,step=1\n  : values=14\n"
+  assert route.control_value(report) == 14
+  assert route.control_value("amixer: Cannot find the given element from control hw:0\n") == null
+  assert [route.format_name(number) ?? "" for number in [2, 6, 10, 14, 32]] == ["S16_LE", "S24_LE", "S32_LE", "FLOAT_LE", "S24_3LE"]
+  assert route.format_name(20) == null
+}
