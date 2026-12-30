@@ -9,8 +9,8 @@ proc main(root = p"/rootfs") [fs, env, error] {
   }
   let arch = pm_util.target_arch()?
   let expected = match arch {
-    "x86_64" => "3ba7f854ff36e3766c1e0928e6f637e737fda58fafd62eddd799c995a4e52294"
-    "aarch64" => "7501c44c9622dc391b96f562c3bf05aabb1266ba84232c95d1b7cd7132b683ad"
+    "x86_64" => "6bb51ec0231e99de7461be3bca30fdbc432a2560715b9815beb1977b4a0ee4c7"
+    "aarch64" => "1a741806bc694b6136016a8fdd7596efa25b981284ebf2f86fa1570ca8b3c01e"
     else => { fail "unsupported Crabc architecture" }
   }
   let loader = fp"{root}/usr/lib/ld-crabc-{arch}.so.1"
