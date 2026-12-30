@@ -147,7 +147,7 @@ export proc container_prepare_overlay(root: Path, profile: types.SystemProfile, 
     return Err(ContainerBuildError.Failed(f"profile overlay is missing: {source}"))
   }
 
-  system_profile.copy_overlay(source, overlay)
+  system_profile.prepare_overlay(profile.name, fp"{root}/profiles", overlay)
   pm_generation.overlay_declare_state_format(overlay, activation.ACTIVATION_STATE_FORMAT)
   if system_profile.image_carries_proof(profile) {
     container_install_proof(root, profile, overlay)

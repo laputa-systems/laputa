@@ -202,6 +202,46 @@ test test_workstation_overlay_carries_the_desktop_files_and_the_developer_links 
   }
 }
 
+test test_the_station_profile_is_the_workstation_with_another_wifi [fs, error] {
+  let workstation = profile.load_system_profile("qemu-workstation", profiles_root())?
+  let station = profile.load_system_profile("qemu-workstation-station", profiles_root())?
+  assert "wpa_supplicant" in workstation.package_roots and "wpa_supplicant" not in workstation.forbidden_packages
+  assert station.package_roots == [name for name in workstation.package_roots if name != "wpa_supplicant"]
+  assert station.forbidden_packages == [@workstation.forbidden_packages, "wpa_supplicant"]
+  assert {...station, name: workstation.name, package_roots: workstation.package_roots, forbidden_packages: workstation.forbidden_packages} == workstation
+  assert ! profile.image_carries_proof(station)
+
+  tempdir scratch {
+    let before = scratch / "workstation"
+    let after = scratch / "station"
+    profile.prepare_overlay(workstation.name, profiles_root(), before)
+    profile.prepare_overlay(station.name, profiles_root(), after)
+    let own = ["overlay.json", "usr/lib/laputa/wifi-root.xsh", "usr/lib/laputa/wifi.xsh"]
+    for entry in fs.walk(before, hidden: true)? {
+      let name = f"{entry.path.relative_to(before)}"
+      continue when entry.kind == "dir" or name in own
+      let copied = after / name
+      assert copied.exists(follow_symlinks: false)?, name
+      if entry.kind == "symlink" { assert copied.readlink()? == entry.path.readlink()?, name } else {
+        assert copied.read_bytes()? == entry.path.read_bytes()?, name
+      }
+    }
+    assert ! (before / "usr/lib/laputa-station").exists()?
+    assert ! (before / "usr/lib/xinit/services/laputa-station.xsh").exists()?
+    assert (after / "usr/lib/xinit/services/laputa-station.xsh").is_file()?
+    let modules = [entry for entry in fs.children(after / "usr/lib/laputa-station/system")?]
+    assert modules.len() == 12
+    for entry in modules {
+      assert entry.kind == "file" and entry.path.read_bytes()? == fp"system/{entry.name}".read_bytes()?, entry.name
+    }
+    assert (after / "usr/lib/laputa/wifi-root.xsh").read_bytes()? == p"system/wifi_control.xsh".read_bytes()?
+    assert (after / "usr/lib/laputa/wifi-root.xsh").executable()?
+    for entry in fs.walk(after, hidden: true)? {
+      assert ! entry.name.starts_with("wpa_"), entry.path.display()
+    }
+  }
+}
+
 test test_the_browser_never_asks_for_the_file_chooser_it_lacks [fs, error] { |ctx|
   for name in ["qemu-tinyland-browser", "qemu-workstation"] {
     let overlay = fp"{test.temp_dir(ctx, name: name)?}/overlay"

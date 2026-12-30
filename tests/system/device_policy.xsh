@@ -44,7 +44,7 @@ test test_a_desktop_profile_settles_devices_before_the_session [fs, error] { |ct
     for entry in fs.children(p"profiles")? |> where .name.ends_with(".xsh") {
       let name = entry.name.replace(".xsh", with: "")
       let services = fp"{root}/{name}/usr/lib/xinit/services"
-      profile.copy_overlay(fp"profiles/{name}", fp"{root}/{name}") when fp"profiles/{name}".exists()
+      profile.prepare_overlay(name, p"profiles", fp"{root}/{name}") when fp"profiles/{name}".exists()
       let installed = "seatd-rs" in profile.load_system_profile(name, p"profiles")?.package_roots
       assert fp"{services}/devices.xsh".exists()? == installed, name
       if installed {

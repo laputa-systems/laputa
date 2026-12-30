@@ -192,6 +192,7 @@ the desktop.
 | `dhcp-eth0` | longrun | it signals its readiness descriptor | `dhcpc` on the wired interface |
 | `dhcp-wlan0` | longrun | its process starts | `when-link.xsh`, which waits for `wlan0` and then runs `dhcpc` |
 | `wpa_supplicant` | longrun | its process starts | the Wi-Fi client for `wlan0` |
+| `laputa-station` | longrun | its process starts | in `qemu-workstation-station` only, instead of `wpa_supplicant`: `when-link.xsh`, which waits for `wlan0` and then runs `wifi_service.xsh` |
 | `audio` | longrun | `/run/laputa-audio/ready` exists | sound routing, after it restores the saved levels |
 
 For example, `seatd` cannot open devices until `devices` has set their groups and modes:
