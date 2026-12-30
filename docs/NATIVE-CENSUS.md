@@ -133,7 +133,7 @@ is native code a Rust replacement could plausibly remove.
 
 | Package | Language | Disposition | Role |
 |---|---|---|---|
-| `alsa-lib` | C | retained | Play audio. [LAP-119](../TODO.md#lap-119--p3--qualify-direct-pcm-for-play) tracks the direct PCM spike. |
+| `alsa-lib` | C | retained | Play audio. [LAP-119](../work/tickets/LAP-119.json) tracks the direct PCM spike. |
 | `ffmpeg` | C | retained-exception | FFmpeg runtime and CLI |
 | `freetype` | C | replacement-candidate | glyph rasterizer |
 | `harfbuzz` | C++ | replacement-candidate | shaper |

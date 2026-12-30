@@ -65,10 +65,10 @@ const KEY_LEFTMETA = 125
 # What typing those keys gives.
 const PASSWORD = "aB3"
 
-# The page holds a text to copy and says what was pasted into it: the length and digest of its UTF-8 bytes.
+# The page holds a text to copy and says what was pasted into it: the length and digest of its UTF-8 bytes. Its title changes only once the whole text is there, because the browser shows the start of a long page before it has the rest.
 const PAGE_HEAD = """<!doctype html>
 <meta charset="utf-8">
-<title>laputa-clipboard</title>
+<title>laputa-loading</title>
 <style>textarea { width: 95vw; height: 85vh; }</style>
 <textarea id="text" autofocus>"""
 const PAGE_TAIL = """</textarea>
@@ -77,6 +77,7 @@ const area = document.getElementById('text');
 const focus = () => area.focus();
 addEventListener('focus', focus);
 focus();
+document.title = 'laputa-clipboard';
 let pastes = 0;
 area.addEventListener('paste', async event => {
   event.preventDefault();

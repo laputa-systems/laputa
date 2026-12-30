@@ -1,0 +1,18 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-83"
+  },
+  "title": "Guest drills copy the seed's musl rustflags and XSH features",
+  "priority": "P3",
+  "state": "open",
+  "problem": "The seed builds, with Docker and with installed tools, take their flags and features from `seed/xsh_seed.xsh`. The two scripts that run in a guest without a checkout still write their own copy of the `__isoc23_*` aliases, and the Developer drill has its own feature list (no ssh, with `xsht/native-tests`). A seed flag change does not reach them. Where: `guest/qemu-developer-proof.xsh` (`STATIC_MUSL`, `FEATURES`) and `tests/integration/fixtures/successor_guest.xsh` (`STATIC_MUSL`); `seed/xsh_seed.xsh` (`xsh_seed_clang_rustflags`, `xsh_seed_features`).",
+  "recommendation": "Give both scripts the flags from the host, through the drill's kernel words or the inputs disk, and state the feature difference where the Developer drill is defined; rerun both drills.",
+  "scope": [
+    "guest/qemu-developer-proof.xsh",
+    "tests/integration/fixtures/successor_guest.xsh",
+    "seed/xsh_seed.xsh"
+  ]
+}

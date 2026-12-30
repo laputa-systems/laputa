@@ -10,7 +10,8 @@
 # (tests/system/asterinas_host.sh) or a package payload name (tests/pm/oxish_recipe.xsh).
 # Markdown inside packages/ and mirror/ stays a test input: recipes fingerprint their
 # directories and the mirror's tracked files key its build.
-TODO.md
+work/tickets/*.json
+work/decisions/*.json
 README.md
 AGENTS.md
 docs/*.md

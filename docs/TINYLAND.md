@@ -387,7 +387,7 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   [stops the services and unmounts the filesystems](BOOT.md#shutdown) first. Nobody is asked about unsaved
   work: every window closes at once. They need the password as every `doas` does, and without `doas` they
   say so and change nothing. The launcher has no entry for them and the power button does nothing
-  ([LAP-226](../TODO.md)). A drill turns a copy of the built image off, restarts it and then cuts its power, and
+  ([LAP-226](../work/tickets/LAP-226.json)). A drill turns a copy of the built image off, restarts it and then cuts its power, and
   asks each next boot whether the filesystem had to be repaired:
 
   ```sh
@@ -555,7 +555,7 @@ The session sets what a login would, because there is none: `USER`, `LOGNAME`, `
 `/etc/passwd`, `LANG=C.UTF-8` and `PAGER=less`. `ssh HOST` takes the name from `USER`, tmux shows letters
 outside ASCII only with such a `LANG`, and `gh` needs `PAGER`. The user's own shell configuration can
 change each of them for what it starts. No `EDITOR` is set yet, because `e` can't be left in this terminal
-([LAP-225](../TODO.md)), so give Git its message with `-m`.
+([LAP-225](../work/tickets/LAP-225.json)), so give Git its message with `-m`.
 
 - **Only colors take effect.** Other control characters in the text are shown, such as `^[`.
 - **A file is read where it is looked at.** Opening a log of 100 MB and going to its end
@@ -662,7 +662,7 @@ was looked into.
 
 The earlier revision mapped the scanout buffer again for every frame, which cost about
 2,000 page faults each time. What the rest goes to is
-[LAP-157](../TODO.md#lap-157--p3--what-tinylands-remaining-millisecond-of-cpu-per-frame-goes-to-is-unmeasured).
+[LAP-157](../work/tickets/LAP-157.json).
 
 Moving a window needs no client, and its 7 ms is about half a refresh, the average wait
 for the next flip. Typing and scrolling add the client's own drawing.

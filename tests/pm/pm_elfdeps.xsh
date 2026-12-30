@@ -1,6 +1,39 @@
 ##! ELF runtime-dependency checks applied to package proofs.
 use pm.elfdeps
 
+test test_runtime_elf_checks_version_requirements_and_bundled_providers [fs, process, env, error] { |ctx|
+  let host = system.uname()?
+  guard host.sysname == "Linux" else {
+    test.skip("ELF linker fixtures require Linux")
+    return
+  }
+  let cc = process.which("cc")?
+  let dir = test.temp_dir(ctx, name: "versions")?
+  let provider = dir / "private.so"
+  let consumer = dir / "plugin.so"
+  let definitions = dir / "provider.c"
+  let imports = dir / "consumer.c"
+  let script = dir / "versions.map"
+  definitions.write("int answer(void) { return 42; }\n")
+  imports.write("extern int answer(void); int use_answer(void) { return answer(); }\n")
+  for version in ["GLIBCXX_3.4", "GLIBC_2.34"] {
+    script.write(version + " { global: answer; };\n")
+    run $cc -shared -nostdlib -fPIC "-Wl,-soname,private.so" f"-Wl,--version-script={script}" -o $provider $definitions
+    run $cc -shared -nostdlib -fPIC -o $consumer $imports $provider
+    for file in [provider, consumer] {
+      if version == "GLIBCXX_3.4" {
+        let _ = elfdeps.verify_runtime_elf(file, host.machine)?
+      } else {
+        assert elfdeps.verify_runtime_elf(file, host.machine) is Err(_)
+      }
+    }
+  }
+  run $cc -shared -nostdlib -fPIC "-Wl,-soname,libc.so.6" -o $provider $definitions
+  run $cc -shared -nostdlib -fPIC -o $consumer $imports $provider
+  assert elfdeps.verify_runtime_elf(provider, host.machine) is Err(_)
+  assert elfdeps.verify_runtime_elf(consumer, host.machine) is Err(_)
+}
+
 test test_elfdeps_rejects_a_needed_build_time_path [error] { |_|
   let failures = elfdeps.missing_elf_runtime_dependencies(
     "libva",
@@ -70,6 +103,18 @@ test test_elfdeps_resolves_musl_loader_names_to_musl [error] { |_|
   let lookalike = elfdeps.missing_elf_runtime_dependencies("play", ["musl"], ["libcap.so.2"], "", {})
   assert lookalike.len() == 1
   assert lookalike[0].gap == .Unprovided
+}
+
+test test_a_shared_crabc_program_takes_only_its_libc_from_its_interpreter [error] { |_|
+  let loader = "/lib/ld-crabc-x86_64.so.1"
+  assert elfdeps.missing_elf_runtime_dependencies("tinyland", ["crabc-runtime"], ["libc.so"], loader, {}) == []
+
+  let undeclared = elfdeps.missing_elf_runtime_dependencies("tinyland", ["musl"], ["libc.so"], loader, {})
+  assert [failure.gap for failure in undeclared] == [elfdeps.Undeclared("crabc-runtime")]
+
+  let musl_name = elfdeps.missing_elf_runtime_dependencies("tinyland", ["crabc-runtime", "musl"], ["libc.so", "libm.so.6"], loader, {})
+  assert [failure.gap for failure in musl_name] == [elfdeps.Unprovided]
+  assert musl_name[0].soname == "libm.so.6"
 }
 
 test test_elfdeps_resolves_loader_filenames_and_runpath [fs, process, env, error] { |ctx|

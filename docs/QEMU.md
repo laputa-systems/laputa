@@ -5,6 +5,28 @@ through devices that the [seat service](SEAT.md) lends it and Ghostty Custom ren
 profile's acceptance test boots the immutable image built by `laputa build`;
 it does not assemble a filesystem from a handwritten package list.
 
+## Serial reboot proof
+
+Use a fresh output directory for the private state fixture. From the
+Laputa checkout with the pinned host tools, seed and sources available,
+set `XSH_HOST` to the absolute host XSH path and `XSH_MODULE_PATH` to
+the checkout and XSH core directory as in the Makefile.
+
+```sh
+export LAPUTA_XSH="$XSH_HOST"
+"$XSH_HOST" tests/integration/maintained_guest.xsh -- --state-disk target/laputa/qemu-serial
+"$XSH_HOST" laputa.xsh -- test qemu-serial
+```
+
+The guest uses the maintained state hook to mount its private ext4 disk
+and bind the account and variable data directories. It records the boot ID
+and digests of the account file and running generation receipt, then asks
+PID 1 to reboot. The next boot must have a different ID and matching
+digests. The host requires one ready marker followed by one success marker.
+The serial test permits QEMU to reboot and requires no graphical input.
+Mac separately tests interactive login against the immutable disk.
+Keep the private state disk out of release bundles.
+
 ## Host targets
 
 The profile CLI runs natively on the host, builds the image in Docker for the
@@ -64,7 +86,7 @@ cells, device denials and deadline. The historical capture name remains
 ### Other ARM64 profiles
 
 For aarch64, `qemu-maintained` provides the services proof. The
-`qemu-tinyland-ghostty` graph includes x86_64-only Play. On 2026-11-20 on an
+`qemu-tinyland-ghostty` graph has no recorded run there. On 2026-11-20 on an
 M1 Max under HVF (QEMU 11.1), `maintained_guest.xsh --proof`,
 `maintained_ntp_offline.xsh` and `make installer-qemu-test ARCH=aarch64`
 passed against the aarch64 world, and a guest `perf record` took 17,610

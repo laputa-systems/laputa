@@ -287,6 +287,21 @@ proc assert_profile_devices(argv: List[Str]) {
   assert argv |> any "root=PARTUUID=33333333-3333-3333-3333-333333333333" in ., "root partuuid"
 }
 
+test serial_reboot_needs_one_ordered_pair_and_no_desktop_input [fs, error] {
+  let serial = profile.load_system_profile("qemu-serial", p"profiles")?
+  let config = fixture_qemu("Darwin", "aarch64")?
+  let outputs = build.outputs(p"target/laputa/qemu-serial")
+  assert serial.proof.input_mode == .ProofReboot
+  assert !("-no-reboot" in qemu.qemu_command_argv(config, serial, outputs, types.Test))
+  assert "-no-reboot" in qemu.qemu_command_argv(config, serial, outputs, types.Interactive)
+  let ready = serial.proof.ready_marker
+  let ok = serial.proof.success_marker
+  proof.verify_console(serial.proof, f"{ready}\n{ok}")
+  for bad in [ok, ready, f"{ok}\n{ready}", f"{ready}\n{ready}\n{ok}", f"{ready}\n{ok}\n{ok}", f"{ready}\nKernel panic\n{ok}"] {
+    if let Ok(_) = proof.verify_console(serial.proof, bad) { fail f"accepted {bad}" }
+  }
+}
+
 test test_qemu_command_on_macos_is_aarch64_under_hvf [error] {
   let config = fixture_qemu("Darwin", "aarch64")?
   let pair = command_pair(config)?
@@ -350,7 +365,7 @@ test test_browser_profile_attaches_virtio_sound_and_its_wav_output [error] {
   let outputs = build.outputs(p"target/laputa/qemu-fixture")
   let argv = qemu.qemu_command_argv(config, browser, outputs, types.Test)
   assert "-audiodev" in argv, "audiodev"
-  assert "wav,id=snd0,path=target/laputa/qemu-fixture/audio.wav" in argv, "wav backend"
+  assert "wav,id=snd0,timer-period=2000,path=target/laputa/qemu-fixture/audio.wav" in argv, "wav backend"
   assert "virtio-sound-pci,streams=1,audiodev=snd0" in argv, "virtio sound device"
   assert qemu.audio_wav_path(outputs) == p"target/laputa/qemu-fixture/audio.wav"
   assert ! ("virtio-sound-pci,streams=1,audiodev=snd0" in qemu.qemu_command_argv(config, fixture_profile(), outputs, types.Test)), "no audio for a silent profile"

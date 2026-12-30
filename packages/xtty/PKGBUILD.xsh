@@ -8,7 +8,7 @@ export const package_kind = "payload"
 ## XTTY workspace version.
 export const ver = "0.1.0"
 ## Workstation package revision.
-export const rel = "3"
+export const rel = "4"
 ## The executable has no shared library dependencies.
 export const deps: List[Str] = []
 ## Unpacking uses the package manager alone.
@@ -16,15 +16,15 @@ export const mkdeps_host: List[Str] = []
 ## Keyboard maps loaded by the Wayland client.
 export const runtime_only_deps = ["xkeyboard-config"]
 
-## Native Crabc unwind builds from the same qualification run.
+## Native Crabc builds from the same qualification run (release-9e3b3d6c sysroots).
 export const upstream_sources = [
   {
-    source: p"https://github.com/laputa-systems/xtty/releases/download/release-b7679207baa4727528dd422bf2f98fc1d01c8754/xtty-ARCH-linux-crabc.tar.xz => xtty",
+    source: p"https://github.com/laputa-systems/xtty/releases/download/release-25e73d1253f199e799e541c5b35470f39484c6c9/xtty-ARCH-linux-crabc.tar.xz => xtty",
     kind: "file",
     architectures: ["all"],
     checksums: [
-      {arch: "x86_64", sha256: "2cd2ab4c54421d85bd3317e234b9615fae1370bd2aa53880ec49f675825e6b3e"},
-      {arch: "aarch64", sha256: "13d3642c64ee6629747ed6631f903c913d37e486f248966c4aa3c2fe674b51ea"},
+      {arch: "x86_64", sha256: "16449e16290611b6f2d10fc99015397fcb75f851f83477bd1ccbe7b4821b6aa7"},
+      {arch: "aarch64", sha256: "3b1ea4567130992ca34dd00fdc76c90be5c563474689e4def4f4d4289ed9eeb7"},
     ],
   },
 ]

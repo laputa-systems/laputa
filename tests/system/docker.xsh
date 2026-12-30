@@ -48,6 +48,8 @@ test test_profile_plan_command_has_exact_direct_roots_and_kernel [fs, error] {
     "--root",
     "play",
     "--root",
+    "ffmpeg",
+    "--root",
     "font-ttf-noto-sans-devanagari",
     "--root",
     "font-ttc-noto-sans-cjk",

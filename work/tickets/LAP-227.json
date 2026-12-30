@@ -1,0 +1,23 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-227"
+  },
+  "title": "Nothing in the Workstation makes an SSH key",
+  "priority": "P3",
+  "state": "open",
+  "problem": "The generator is in the server package, which the Workstation and Developer profiles do not install. The existing [ticket branch](https://github.com/laputa-systems/laputa/blob/f8293334e899e60bbdf8118c0030b701675d5849/TODO.md) reserves this ID.",
+  "recommendation": "Follow decision:LAP-227/keygen.",
+  "done_when": [
+    "The installed generator makes the user's key for the Git-over-SSH drill and the server still makes its host key on first boot."
+  ],
+  "scope": [
+    "packages/oxish/PKGBUILD.xsh",
+    "packages/oxish-client/PKGBUILD.xsh"
+  ],
+  "decision_ids": [
+    "LAP-227/keygen"
+  ]
+}

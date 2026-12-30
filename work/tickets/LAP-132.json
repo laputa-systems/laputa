@@ -1,0 +1,16 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-132"
+  },
+  "title": "SMBIOS cmdline extras are unauthenticated and must be gated before Secure Boot",
+  "priority": "P3",
+  "state": "open",
+  "problem": "The stub appends LAPUTA_NAME=value words from SMBIOS type 11 OEM strings. The filter keeps them off root=/init=, but anything with access to firmware OEM strings (a hypervisor, or vendor DMI tools from root on bare metal) can still set LAPUTA_* switches that persist across reinstall. Under Secure Boot this would be an unmeasured input to a signed loader. Where: packages/laputa-efi-stub/files/stub.c (append_extras).",
+  "recommendation": "Before enabling Secure Boot, drop SMBIOS extras when Secure Boot is on (or measure them into a TPM PCR), and list the LAPUTA_* words that are allowed on production boots.",
+  "scope": [
+    "packages/laputa-efi-stub/files/stub.c"
+  ]
+}

@@ -264,6 +264,7 @@ export pure qemu_command_argv(
     SnapshotRaw => f"if=none,id=root,format=raw,file={outputs.disk},snapshot=on"
     Qcow2Overlay => f"if=none,id=root,format=qcow2,file={outputs.disk}"
   }
+  let reboot = if mode == .Test and profile.proof.input_mode == .ProofReboot { [] } else { ["-no-reboot"] }
   let root_drive = ["-drive", root_format, "-device", f"{target.block_device},drive=root{boot_order}"]
   let extra_drive = match extra_disk {
     NoExtraDisk => []
@@ -275,11 +276,12 @@ export pure qemu_command_argv(
   }
 
   let disks = if reverse_disk_order(target) { state_drive.extend(root_drive).extend(extra_drive) } else { root_drive.extend(extra_drive).extend(state_drive) }
+  # QEMU on macOS runs the default 10 ms audio timer too late to keep up with the guest.
   let audio_args: List[Str] = match profile.qemu_audio {
     types.NoAudio => []
     types.VirtioSnd => [
       "-audiodev",
-      f"wav,id=snd0,path={vm.qemu_option_value(audio_wav_path(outputs).display())}",
+      f"wav,id=snd0,timer-period=2000,path={vm.qemu_option_value(audio_wav_path(outputs).display())}",
       "-device",
       "virtio-sound-pci,streams=1,audiodev=snd0",
     ]
@@ -312,7 +314,7 @@ export pure qemu_command_argv(
     @display,
     "-serial",
     "stdio",
-    "-no-reboot",
+    @reboot,
   ]
 }
 
@@ -838,7 +840,7 @@ proc serve_captures_until(proving: ProofRun, marker: Str, captured: List[Str]) -
   }
 }
 
-## Run a bounded headless proof, inject input through QMP, and validate its output. A guest may ask for screenshots at any time before its success marker.
+## Run a bounded guest proof. Graphical sessions use QMP input and screenshot checks.
 export proc run_test(
   value: vm.QemuConfig,
   profile: types.SystemProfile,
@@ -863,7 +865,7 @@ export proc run_test(
   }
   let guest = vm.start(
     value.qemu,
-    append_kernel_words(qemu_command_argv(value, profile, outputs, types.Test), boot_selection_words("current", 1)) |> with_proof_disk(_, value.target, proof_disk),
+    append_kernel_words(boot_command_argv(value, profile, outputs, types.Test)?, boot_selection_words("current", 1)) |> with_proof_disk(_, value.target, proof_disk),
     outputs.console_log,
     outputs.qemu_log,
   )?
@@ -872,6 +874,17 @@ export proc run_test(
   let deadline = started + 180000000000
   let proving = ProofRun(guest:, profile:, outputs:, started:, deadline:)
   let captured = serve_captures_until(proving, profile.proof.ready_marker, [])?
+  let input_operation = match profile.proof.input_mode {
+    types.ProofPlain => QmpInput
+    types.ProofModifiers => QmpInputModified
+    types.ProofBrowser => QmpInputBrowser
+    types.ProofReboot => {
+      let _ = serve_captures_until(proving, profile.proof.success_marker, captured)?
+      proof.verify_console(profile.proof, vm.qemu_log_text(outputs.console_log, outputs.qemu_log)?)
+      print f"laputa test {profile.name}: ok"
+      return
+    }
+  }
   qemu_qmp_retry(QmpRetryReady, outputs.qmp_socket, deadline)
   let required = match profile.name {
     "qemu-tinyland-terminal" | "qemu-xtty" => ["ghostty-text"]
@@ -892,11 +905,6 @@ export proc run_test(
       guard time.monotonic()? < deadline else { fail f"{profile.name} never presented its first frame" }
       time.sleep(100ms)
     }
-  }
-  let input_operation = match profile.proof.input_mode {
-    types.ProofPlain => QmpInput
-    types.ProofModifiers => QmpInputModified
-    types.ProofBrowser => QmpInputBrowser
   }
   qemu_qmp(input_operation, outputs.qmp_socket, deadline)
 

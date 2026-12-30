@@ -1,0 +1,29 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-237"
+  },
+  "title": "Store, use and forget Wi-Fi passwords safely",
+  "priority": "P1",
+  "state": "open",
+  "campaign": "laputa-station",
+  "problem": "Saved passwords must not appear in arguments or logs, and forgetting one must remove every stored form. Branch `feat/station-service` at 6bd8123c has it, and it passes on simulated radios.",
+  "recommendation": "Land the branch once LAP-231 lets Laputa pin a newer XSH: the pinned one lacks the key-exchange calls.",
+  "done_when": [
+    "Join, forget and restart work from the wifi command.",
+    "A search finds the credential in the store before it is forgotten, and in no stored form after."
+  ],
+  "scope": [
+    "system",
+    "tests/system",
+    "profiles/qemu-workstation"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-231"
+    }
+  ]
+}
