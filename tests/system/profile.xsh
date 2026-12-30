@@ -21,6 +21,7 @@ test test_qemu_tinyland_ghostty_profile_has_exact_runtime_intent [fs, error] {
     "tinyland",
     "ghostty-custom",
     "play",
+    "ffmpeg",
     "font-ttf-noto-sans-devanagari",
     "font-ttc-noto-sans-cjk",
     "font-ttf-noto-color-emoji",
@@ -82,7 +83,7 @@ test test_qemu_tinyland_ghostty_profile_has_exact_runtime_intent [fs, error] {
 test test_qemu_tinyland_terminal_is_independent_of_media_and_virgl [fs, error] {
   let kiosk = profile.load_system_profile("qemu-tinyland-ghostty", profiles_root())?
   let terminal = profile.load_system_profile("qemu-tinyland-terminal", profiles_root())?
-  assert terminal.package_roots == [name for name in kiosk.package_roots if name != "play"].push("font-ttf-dejavu-sans")
+  assert terminal.package_roots == [name for name in kiosk.package_roots if name not in ["play", "ffmpeg"]].push("font-ttf-dejavu-sans")
   assert terminal.forbidden_packages == [@kiosk.forbidden_packages, "play", "chromium"]
   assert terminal.forbidden_sonames == kiosk.forbidden_sonames
   assert terminal.qemu_gpu == .Virtio2d
@@ -176,6 +177,7 @@ test test_workstation_files_entry_runs_the_packaged_view [fs, env, error] { |ctx
   assert p"usr/bin/see" in paths
   assert "font-ttf-dejavu-sans" in pkg.runtime_only_deps
   assert "play" in profile.load_system_profile("qemu-workstation", profiles_root())?.package_roots
+  assert p"usr/bin/player" in [item.path for item in recipe.load_package(p"packages/play")?.filetree]
 }
 
 test test_workstation_overlay_carries_the_desktop_files_and_the_developer_links [fs, error] { |ctx|
@@ -250,7 +252,7 @@ test test_the_workstation_session_has_what_a_login_sets_up [fs, process, error] 
   )?
   assert status.ok, output.read_text() ?? ""
   let set = [line for line in output.read_text()?.lines() if ! line.starts_with("PATH=")]
-  assert set == ["HOME=/home/laputa", "LANG=C.UTF-8", "LIBSEAT_BACKEND=seatd", "LOGNAME=laputa", "PAGER=less", "SHELL=/bin/xshi", "USER=laputa", "XDG_RUNTIME_DIR=/run/user/1000"], set.join(" ")
+  assert set == ["HOME=/home/laputa", "LANG=C.UTF-8", "LIBSEAT_BACKEND=seatd", "LOGNAME=laputa", "PAGER=less", "SHELL=/bin/xshi", "TINYLAND_PLAYER_PREVIEWS=/usr/bin/player", "USER=laputa", "XDG_RUNTIME_DIR=/run/user/1000"], set.join(" ")
 }
 
 # The end of the first process of a pid namespace says how the machine went down.

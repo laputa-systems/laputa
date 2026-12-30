@@ -64,7 +64,7 @@ cells, device denials and deadline. The historical capture name remains
 ### Other ARM64 profiles
 
 For aarch64, `qemu-maintained` provides the services proof. The
-`qemu-tinyland-ghostty` graph includes x86_64-only Play. On 2026-11-20 on an
+`qemu-tinyland-ghostty` graph has no recorded run there. On 2026-11-20 on an
 M1 Max under HVF (QEMU 11.1), `maintained_guest.xsh --proof`,
 `maintained_ntp_offline.xsh` and `make installer-qemu-test ARCH=aarch64`
 passed against the aarch64 world, and a guest `perf record` took 17,610

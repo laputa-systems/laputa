@@ -8,6 +8,7 @@ with it.
 ## How a sound travels
 
 ```text
+programs that open the first card themselves -> Loopback card, channel 0 to 6 -> alsaloop -> default
 programs -> default (dmix) -> Loopback card -> alsaloop -> Master volume -> the card in use
 programs <- default (dsnoop) <------------------------------------------ the microphone in use
 ```
@@ -15,6 +16,10 @@ programs <- default (dsnoop) <------------------------------------------ the mic
 - Programs open the ALSA device `default`. alsa-lib mixes them in their own
   processes, through shared memory, into the kernel's `snd-aloop` card.
   `/etc/asound.conf` defines this.
+- Play uses the kernel's sound devices without alsa-lib, so it opens the first
+  one, which is the loopback card. The kernel gives it the lowest free channel,
+  and the mix is on channel 7. While a program plays to a lower channel, the
+  `audio` service runs an `alsaloop` that copies it into the mix.
 - `alsaloop`, from alsa-utils, copies the mix to the real card. It steers the
   loopback card's clock to the real card's, so nothing is resampled. While no
   program plays it has stopped the real card and waits.
@@ -24,7 +29,7 @@ programs <- default (dsnoop) <------------------------------------------ the mic
   program records.
 
 The `audio` service (`/usr/lib/laputa-audio/audio.xsh`) looks for a changed
-card list twice a second and starts `alsaloop` again as soon as it exits. It
+card list five times a second and starts `alsaloop` again as soon as it exits. It
 plays to the USB card that was added last, then to the first built-in device,
 and to HDMI only when nothing else can play. It chooses the microphone the same
 way and writes it to `/run/laputa-audio/capture.conf`, which programs read each
@@ -71,7 +76,7 @@ Lines are of `.c` and `.h` files in the releases compared on 2026-12-23.
 
 ## Cost
 
-- The path from the mix to the card holds 60 ms (`pump_latency_us` in
+- The path from the mix to the card holds 60 ms (`latency_us` in
   `audio.xsh`). A program does not see this delay, so video runs 60 ms ahead of
   its sound. A lower value left gaps in the virtual machine.
 - `alsaloop` runs with round-robin real-time priority. It used no measurable
@@ -82,8 +87,11 @@ Lines are of `.c` and `.h` files in the releases compared on 2026-12-23.
 - The loopback card is card 0 in every kernel Laputa builds. A program that opens
   `default` without `laputa-audio` installed plays into it and is not heard.
 - The mix is 48 kHz, 32-bit stereo.
-- Programs of one user share the mix; its shared memory is closed to other
-  users.
+- The `laputa` group, which also has the sound devices, shares the mix with
+  root; its shared memory is closed to other users.
+- The start of a program that opens the card itself is lost until the service
+  sees it, up to a fifth of a second, and its sound is another 60 ms late.
+  A 30 ms copy left gaps in an arm64 guest.
 - Chromium's sandbox allows the System V shared memory that dmix needs on x86_64
   only. Sound from a sandboxed browser on aarch64 is untested and likely to fail.
 - Echo cancellation, Bluetooth and per-program volume are absent.
@@ -99,7 +107,7 @@ xsh laputa.xsh -- build qemu-tinyland-audio
 xsh tests/integration/audio_guest.xsh
 ```
 
-The drill needs KVM, and boots the image twice on one disk. It plays a 440 Hz tone
+The drill needs KVM or, on an arm64 Mac, HVF, and boots the image twice on one disk. It plays a 440 Hz tone
 with `aplay` and a 1000 Hz tone with Play's player and requires both in every
 fifth of a second that QEMU recorded. It presses the volume and mute keys on the
 virtual keyboard, plugs and pulls a USB sound card while both programs play, runs

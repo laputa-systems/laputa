@@ -16,5 +16,7 @@ unix.exec(process.command_argv(
     PATH: "/usr/lib/rust-nightly/bin:/usr/local/bin:/usr/bin:/bin",
     LANG: "C.UTF-8",
     PAGER: "less",
+    # view shows movie thumbnails and silent previews through this player.
+    TINYLAND_PLAYER_PREVIEWS: "/usr/bin/player",
   },
 ))

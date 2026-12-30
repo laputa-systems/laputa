@@ -181,8 +181,9 @@ the `runtime` archive from a pinned
 libav* libraries, their headers, and pkg-config files, which need `libva`.
 ffmpeg-build owns the sources, components, and qualification. An update changes
 the release tag in the source URL and both target checksums. The play recipe
-installs Play's x86_64 musl release binary and depends on the ffmpeg package.
-Play publishes no aarch64 Linux build. Tailscale uses its package-scoped
+installs Play's release for either architecture and keeps the FFmpeg 9.1
+libraries it was built with in `/usr/lib/play/lib`, because the ffmpeg package
+is older. Tailscale uses its package-scoped
 pinned Go distribution, offline vendor archive and distrust overlay. Its build
 and proof use the ordinary offline PM executor.
 
