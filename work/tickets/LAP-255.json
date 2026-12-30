@@ -16,7 +16,7 @@
   ],
   "scope": [
     "tests/integration/workstation_session.xsh",
-    "tests/fixtures/",
+    "tests/system/fixtures/workstation_session_root.xsh",
     "docs/TINYLAND.md"
   ],
   "decision_ids": []
