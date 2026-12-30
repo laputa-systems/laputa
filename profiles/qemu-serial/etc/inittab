@@ -1,5 +1,5 @@
 ::sysinit:/usr/lib/init/rc.boot
-console::respawn:/usr/bin/xinit scan boot
+::respawn:/usr/bin/xinit scan boot
 ::once:/usr/bin/xsh /usr/lib/laputa/qemu-serial-proof.xsh
 ::restart:/usr/bin/xinit /etc/inittab
 ::shutdown:/usr/lib/init/rc.shutdown
