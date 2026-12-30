@@ -62,3 +62,38 @@ test test_group_key_elements_reject_duplicates_and_invalid_padding {
   assert wpa.parse_key_data(bytes.concat([gtk, b"\xdd\x00\x01"])) == null
   assert wpa.parse_key_data(gtk[..gtk.len() - 1]) == null
 }
+
+test test_rsn_element_is_read_by_meaning [error] {
+  let ccmp = b"\x01\x00\x00\x0f\xac\x04"
+  let psk = b"\x01\x00\x00\x0f\xac\x02"
+  let sae = b"\x01\x00\x00\x0f\xac\x08"
+  let suites = bytes.concat([b"\x01\x00\x00\x0f\xac\x04", ccmp])
+  for body in [
+    bytes.concat([suites, psk]),
+    bytes.concat([suites, psk, b"\xbd\x37"]),
+    bytes.concat([suites, psk, b"\x80\x00\x00\x00\x00\x0f\xac\x06"]),
+  ] {
+    assert wpa.rsn_suite(bytes.concat([b"\x30", bytes.pack_be(body.len(), 1)?, body])) == .Psk, body.hex()
+  }
+  for body in [
+    bytes.concat([suites, sae, b"\xc1\x00\x00\x00"]),
+    bytes.concat([suites, sae, b"\xec\x00\x00\x00\x00\x0f\xac\x06"]),
+  ] {
+    assert wpa.rsn_suite(bytes.concat([b"\x30", bytes.pack_be(body.len(), 1)?, body])) == .Sae, body.hex()
+  }
+  let tkip = b"\x01\x00\x00\x0f\xac\x02"
+  for body in [
+    bytes.concat([suites, psk, b"\xc0\x00"]), bytes.concat([suites, psk, b"\x40\x00"]), bytes.concat([suites, psk, b"\x00\x08"]),
+    bytes.concat([suites, sae, b"\x80\x00"]), bytes.concat([suites, sae, b"\x40\x00"]), bytes.concat([suites, sae]),
+    bytes.concat([suites, sae, b"\xc0\x00\x00\x00\x00\x0f\xac\x0b"]), bytes.concat([suites, sae, b"\xc0\x00\x01\x00"]),
+    bytes.concat([tkip, ccmp, psk]), bytes.concat([ccmp, tkip, psk]), bytes.concat([b"\x02\x00", ccmp[2..], ccmp, psk]),
+    bytes.concat([suites, b"\x02\x00\x00\x0f\xac\x02\x00\x0f\xac\x08", b"\x80\x00"]),
+    bytes.concat([suites, b"\x01\x00\x00\x0f\xac\x06"]), bytes.concat([suites, b"\x01\x00\x00\x0f\xac\x01"]),
+    bytes.concat([suites, psk, b"\x00"]), bytes.concat([suites, psk, b"\x00\x00\x00"]), suites, b"",
+  ] {
+    assert wpa.rsn_suite(bytes.concat([b"\x30", bytes.pack_be(body.len(), 1)?, body])) == null, body.hex()
+  }
+  let valid = bytes.concat([b"\x30\x14", suites, psk, b"\x00\x00"])
+  assert wpa.rsn_suite(valid) == .Psk
+  assert wpa.rsn_suite(valid[..21]) == null and wpa.rsn_suite(bytes.concat([b"\xf4", valid[1..]])) == null
+}

@@ -6,6 +6,7 @@ use system.wifi_rsn as rsn
 
 const AP = b"\x02\x00\x00\x00\x00\x00"
 const LOCAL = b"\x02\x00\x00\x00\x01\x00"
+const SAE_WMM_RSN = b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x08\xcc\x00"
 
 test test_sae_renewal_requires_independent_sockets [process, net, time, env, error] {
   let owner = nl.Client(fd: 10, family: 27)
@@ -33,8 +34,8 @@ test test_sae_requires_exact_h2e_and_pmf_offer [error] {
   assert chosen != null and chosen.rsn == pmf.SAE_RSN
   assert station.rsn_candidate(offer, b"home", pmf.SAE_RSN) == null
   assert sae.candidate(offer, b"away") == null
-  let wmm = sae.candidate(advert(bytes.concat([pmf.SAE_WMM_RSN, pmf.H2E]))?, b"home")
-  assert wmm != null and wmm.rsn == pmf.SAE_WMM_RSN
+  let wmm = sae.candidate(advert(bytes.concat([SAE_WMM_RSN, pmf.H2E]))?, b"home")
+  assert wmm != null and wmm.rsn == SAE_WMM_RSN
   for changed in [
     pmf.SAE_RSN, bytes.concat([elements, pmf.H2E]), bytes.concat([elements, pmf.SAE_RSN]),
     bytes.concat([pmf.SAE_RSN, b"\xf4\x01\x00"]), bytes.concat([elements[..20], b"\x80", elements[21..]]),

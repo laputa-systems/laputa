@@ -90,6 +90,21 @@ export pure open_candidate(message: nl.Message, wanted: Bytes) -> Candidate? {
   candidate_for(message, wanted, null, null)
 }
 
+## The first element of KIND which a scan result carries, with its header.
+export pure element(message: nl.Message, kind: Int) -> Bytes? {
+  let raw = nl.pick(message.attrs, BSS)
+  return null when raw == null or ! valid_attributes(raw)
+  let elements = nl.pick(nl.parse_attrs(raw, 0), BSS_ELEMENTS) ?? b""
+  var at = 0
+  while at + 2 <= elements.len() {
+    let next = at + 2 + (elements.byte_at(at + 1) ?? 0)
+    return null when next > elements.len()
+    return elements[at..next] when elements.byte_at(at) == kind
+    at = next
+  }
+  null
+}
+
 ## Returns a recent private BSS matching both RSN elements exactly, including absence of an extension.
 export pure rsn_candidate(message: nl.Message, wanted: Bytes, rsn: Bytes, rsnxe: Bytes? = null) -> Candidate? {
   candidate_for(message, wanted, rsn, rsnxe)

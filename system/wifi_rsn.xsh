@@ -1,6 +1,7 @@
 ##! Experimental WPA2-PSK CCMP station over the Linux nl80211 control port.
 use lib.nl80211 as nl
 use system.wifi_station as station
+use system.wifi_wpa_frame as frame
 use system.wifi_wpa_handshake as handshake
 
 const CMD_CONNECT = 46
@@ -49,20 +50,27 @@ export type ControlFrame = {payload: Bytes, encrypted: Bool}
 ## One acknowledged driver request. Key data and EAPOL frames must stay private.
 export type DriverRequest = {cmd: Int, attrs: List[Bytes]}
 
+## Selects a fresh single-suite WPA2-PSK CCMP access point which does not require management protection.
+export pure candidate(message: nl.Message, wanted: Bytes) -> ProtectedCandidate? {
+  let offer = station.element(message, 48)
+  return null when offer == null or frame.rsn_suite(offer) != .Psk
+  let network = station.rsn_candidate(message, wanted, offer)
+  return null when network == null
+  ProtectedCandidate(network:, rsn: offer)
+}
+
 ## Finds a fresh single-suite WPA2-PSK CCMP network by exact SSID.
 export proc scan(client: nl.Client, events: nl.Client, interface: nl.Interface, wanted: Bytes) [process, net, time, error] -> Result[ProtectedCandidate?, Error] {
   for message in station.scan_results(client, events, interface)? {
-    for rsn in [handshake.STATION_RSN, handshake.WMM_RSN] {
-      let network = station.rsn_candidate(message, wanted, rsn)
-      return ProtectedCandidate(network:, rsn:) when network != null
-    }
+    let selected = candidate(message, wanted)
+    return selected when selected != null
   }
   null
 }
 
 ## Requests a private association with a closed, userspace-controlled data port.
-export proc association_attrs(index: Int, candidate: station.Candidate) [error] -> Result[List[Bytes], Error] {
-  let base = station.connect_attrs(index, candidate)?
+export proc association_attrs(index: Int, network: station.Candidate) [error] -> Result[List[Bytes], Error] {
+  let base = station.connect_attrs(index, network)?
   [@base, nl.attr(ATTR_IE, handshake.STATION_RSN)?, nl.attr_flag(ATTR_PRIVACY)?,
    nl.attr_u32(ATTR_WPA_VERSIONS, 2)?, nl.attr_u32(ATTR_CIPHER_SUITES_PAIRWISE, CCMP)?,
    nl.attr_u32(ATTR_CIPHER_SUITE_GROUP, CCMP)?, nl.attr_u32(ATTR_AKM_SUITES, PSK)?,
@@ -179,19 +187,18 @@ export proc renew(client: nl.Client, events: nl.Client, session: Session, idle_d
 
 ## Opens a connection. Defer nl.disconnect(session.owner) immediately, including on renewal failure.
 export proc join(client: nl.Client, interface: nl.Interface, selected: ProtectedCandidate, pmk: Bytes) [process, env, net, time, error] -> Result[Session, Error] {
-  let candidate = selected.network
   let device = nl.attr_u32(nl.ATTRS.ifindex, interface.index)?
   let info = nl.request(client, nl.CMD.get_interface, [device])?
   guard info.len() == 1 else { fail "missing station interface" }
   let mac = nl.pick(info[0].attrs, nl.ATTRS.mac)
   guard mac != null else { fail "missing station address" }
-  let initial = handshake.start(pmk, candidate.bssid, mac, selected.rsn)?
+  let initial = handshake.start(pmk, selected.network.bssid, mac, selected.rsn)?
   let results = nl.request(client, nl.CMD.get_scan, [device], dump: true)?
-  guard results |> any { station.rsn_candidate(., candidate.ssid, selected.rsn) == candidate } else { fail "selected WPA2 access point is absent or changed" }
+  guard results |> any { candidate(., selected.network.ssid) == selected } else { fail "selected WPA2 access point is absent or changed" }
   let owner = nl.connect()?
   var committed = false
   defer { if ! committed { nl.disconnect(owner) } }
-  let _ = nl.request(owner, CMD_CONNECT, association_attrs(interface.index, candidate)?)?
+  let _ = nl.request(owner, CMD_CONNECT, association_attrs(interface.index, selected.network)?)?
   let joined = exchange(client, null, Session(owner:, interface:, state: initial), time.monotonic()? + HANDSHAKE_NS)?
   committed = true
   joined.session

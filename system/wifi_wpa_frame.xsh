@@ -18,8 +18,39 @@ export type ManagementKey = {index: Int, ipn: Bytes, key: Bytes}
 ## Group keys and authenticated security elements from the four-way handshake.
 export type ProtectedData = {keys: KeyData, rsnxe: Bytes?, igtk: ManagementKey?}
 
+## The protection of an access point which this station can join.
+export enum Suite { Psk, Sae }
+
 pure be16(value: Bytes) -> Int {
   (value.byte_at(0) ?? 0) * 256 + (value.byte_at(1) ?? 0)
+}
+
+const CCMP = b"\x00\x0f\xac\x04"
+const BIP_CMAC_128 = b"\x00\x0f\xac\x06"
+const MFP_REQUIRED = 64
+const MFP_CAPABLE = 128
+const SPP_AMSDU_REQUIRED = 2048
+
+## Reads an RSN element from an access point. Null for a malformed element, for more than one suite of a kind, and for a cipher, key management or required feature which this station lacks. Other capabilities are the access point's own offers and do not matter.
+export pure rsn_suite(element: Bytes) -> Suite? {
+  return null when element.len() < 20 or element.byte_at(0) != 48 or element.byte_at(1) != element.len() - 2
+  return null when element[2..8] != bytes.concat([b"\x01\x00", CCMP]) or element[8..14] != bytes.concat([b"\x01\x00", CCMP])
+  let suite: Suite = match element[14..20] {
+    b"\x01\x00\x00\x0f\xac\x02" => .Psk
+    b"\x01\x00\x00\x0f\xac\x08" => .Sae
+    else => { return null }
+  }
+  let rest = element[20..]
+  return null when rest.len() not in [0, 2, 4, 8]
+  let capabilities = (rest.byte_at(1) ?? 0) * 256 + (rest.byte_at(0) ?? 0)
+  return null when capabilities.bit_and(SPP_AMSDU_REQUIRED) != 0
+  return null when rest.len() >= 4 and rest[2..4] != b"\x00\x00"
+  let protection = capabilities.bit_and(MFP_REQUIRED + MFP_CAPABLE)
+  match suite {
+    Psk => { return null when protection.bit_and(MFP_REQUIRED) != 0 }
+    Sae => { return null when protection != MFP_REQUIRED + MFP_CAPABLE or (rest.len() == 8 and rest[4..] != BIP_CMAC_128) }
+  }
+  suite
 }
 
 ## Parses the declared EAPOL frame while excluding Ethernet padding from authenticated bytes.

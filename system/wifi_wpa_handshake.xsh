@@ -6,23 +6,20 @@ use system.wifi_wpa_keys as keys
 ## Station RSN element for PSK and CCMP with no advertised capabilities.
 export const STATION_RSN = b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x02\x00\x00"
 
-## Accepted AP element with 16 PTKSA and one GTKSA replay counter.
-export const WMM_RSN = b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x02\x0c\x00"
-
 ## Private connection context and authenticated handshake progress.
 export type StationState = {pmk: Bytes, authenticator: Bytes, station: Bytes, rsn: Bytes, snonce: Bytes?, last_snonce: Bytes?, confirmed: keys.PairwiseKeys?, anonce: Bytes?, replay: Bytes?, installed_tk: Bytes?, installed_gtk: Bytes?, authorized: Bool}
 
 ## A proposed response and ordered driver effects; commit next only after every effect succeeds, otherwise disconnect.
 export type StationStep = {next: StationState, reply: Bytes, reply_in_clear: Bool, pairwise: Bytes?, group: Bytes?, group_index: Int?, group_rsc: Bytes?, authorize: Bool}
 
-## Creates a station for the single-suite PSK/CCMP RSN element with management protection disabled.
+## Creates a station for an access point with this single-suite PSK/CCMP RSN element. The station itself never uses management protection.
 export proc start(pmk: Bytes, authenticator: Bytes, station: Bytes, rsn: Bytes) [error] -> Result[StationState, Error] {
   guard pmk.len() == 32 and authenticator.len() == 6 and station.len() == 6 else { fail "invalid station key context" }
   guard ! crypto.constant_time_equal(pmk, bytes.zero(32)?) else { fail "invalid pairwise master key" }
   guard authenticator != station else { fail "station and authenticator addresses must differ" }
   guard authenticator != bytes.zero(6)? and station != bytes.zero(6)? else { fail "invalid station address" }
   guard (authenticator.byte_at(0) ?? 1).bit_and(1) == 0 and (station.byte_at(0) ?? 1).bit_and(1) == 0 else { fail "station addresses must be unicast" }
-  guard rsn == STATION_RSN or rsn == WMM_RSN else { fail "unsupported RSN suites or capabilities" }
+  guard frame.rsn_suite(rsn) == .Psk else { fail "unsupported RSN suites or capabilities" }
   StationState(pmk:, authenticator:, station:, rsn:, snonce: null, last_snonce: null, confirmed: null, anonce: null, replay: null, installed_tk: null, installed_gtk: null, authorized: false)
 }
 

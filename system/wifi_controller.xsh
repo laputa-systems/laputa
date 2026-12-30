@@ -5,7 +5,6 @@ use system.wifi_rsn as rsn
 use system.wifi_sae as sae
 use system.wifi_saved as saved
 use system.wifi_station as station
-use system.wifi_wpa_handshake as handshake
 
 ## An exact protected offer with signal in dBm.
 export type Offer = {network: saved.Network, candidate: rsn.ProtectedCandidate, signal: Int}
@@ -58,25 +57,12 @@ export pure current(controller: Controller) -> Offer? {
   if link != null { link.offer } else { null }
 }
 
-pure advertised(elements: Bytes) -> Bytes? {
-  var at = 0
-  while at + 2 <= elements.len() {
-    let next = at + 2 + (elements.byte_at(at + 1) ?? 0)
-    return null when next > elements.len()
-    return elements[at + 2..next] when elements.byte_at(at) == 0
-    at = next
-  }
-  null
-}
-
 ## Extract a name first, then require full candidate validation including suite and freshness.
 export pure offer(message: nl.Message) -> Offer? {
-  let raw = nl.pick(message.attrs, 47)
-  return null when raw == null or ! station.valid_attributes(raw)
-  let attrs = nl.parse_attrs(raw, 0)
-  let ssid = advertised(nl.pick(attrs, 6) ?? b"")
-  return null when ssid == null or names.name_of(ssid.hex()) == null
-  let mbm = nl.pick(attrs, 7)
+  let named = station.element(message, 0)
+  return null when named == null or names.name_of(named[2..].hex()) == null
+  let ssid = named[2..]
+  let mbm = nl.pick(nl.parse_attrs(nl.pick(message.attrs, 47) ?? b"", 0), 7)
   var signal = -128
   if mbm != null and mbm.len() == 4 {
     let value = nl.uint(mbm)
@@ -84,11 +70,9 @@ export pure offer(message: nl.Message) -> Offer? {
   }
   let secure = sae.candidate(message, ssid)
   if secure != null { return Offer(network: saved.Network(ssid, .Sae), candidate: secure, signal:) }
-  for ie in [handshake.STATION_RSN, handshake.WMM_RSN] {
-    let candidate = station.rsn_candidate(message, ssid, ie)
-    if candidate != null { return Offer(network: saved.Network(ssid, .Psk), candidate: rsn.ProtectedCandidate(candidate, ie), signal:) }
-  }
-  null
+  let shared = rsn.candidate(message, ssid)
+  return null when shared == null
+  Offer(network: saved.Network(ssid, .Psk), candidate: shared, signal:)
 }
 
 ## Only report networks the driver can authenticate.

@@ -8,6 +8,8 @@ use system.wifi_wpa_handshake as wpa
 
 const FIRST = b"\x02\x00\x00\x00\x01\x00"
 const SECOND = b"\x02\x00\x00\x00\x02\x00"
+const WMM_RSN = b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x02\x0c\x00"
+const SAE_WMM_RSN = b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x08\xcc\x00"
 
 proc beacon(ap: Bytes, mbm: Int, ie: Bytes) -> Result[nl.Message, Error] {
   let attrs = bytes.concat([
@@ -22,15 +24,15 @@ proc beacon(ap: Bytes, mbm: Int, ie: Bytes) -> Result[nl.Message, Error] {
 }
 
 test test_scan_refuses_open_and_partial_security [error] {
-  for ie in [b"", pmf.SAE_RSN, pmf.H2E, bytes.concat([wpa.WMM_RSN, pmf.H2E]), bytes.concat([wpa.STATION_RSN, b"\x00\x04home"])] {
+  for ie in [b"", pmf.SAE_RSN, pmf.H2E, bytes.concat([WMM_RSN, pmf.H2E]), bytes.concat([wpa.STATION_RSN, b"\x00\x04home"])] {
     assert ctl.offer(beacon(FIRST, -4000, ie)?) == null
   }
 }
 
 test test_prefer_other_bss_after_loss_without_switching_suites [error] {
   let first = ctl.offer(beacon(FIRST, -4000, wpa.STATION_RSN)?)
-  let second = ctl.offer(beacon(SECOND, -5500, wpa.WMM_RSN)?)
-  let sae = ctl.offer(beacon(SECOND, -3500, bytes.concat([pmf.SAE_WMM_RSN, pmf.H2E]))?)
+  let second = ctl.offer(beacon(SECOND, -5500, WMM_RSN)?)
+  let sae = ctl.offer(beacon(SECOND, -3500, bytes.concat([SAE_WMM_RSN, pmf.H2E]))?)
   guard first != null and second != null and sae != null else { fail "valid offers missed" }
   let psk = saved.Network(b"home", .Psk)
   assert first.signal == -40 and second.signal == -55
@@ -41,6 +43,17 @@ test test_prefer_other_bss_after_loss_without_switching_suites [error] {
   assert ctl.select([first, second], saved.Network(b"home", .Sae), [FIRST]) == null
   assert ctl.select([first, sae], saved.Network(b"home", .Sae), [FIRST]) == sae
   assert ctl.select([first], saved.Network(b"Home", .Psk), []) == null
+}
+
+test test_ordinary_access_points_are_listed [error] {
+  for capabilities in [b"\x28\x00", b"\x80\x00", b"\x8c\x00", b"\x01\x00"] {
+    let element = bytes.concat([wpa.STATION_RSN[..20], capabilities])
+    let found = ctl.offer(beacon(FIRST, -4000, element)?)
+    assert found != null and found.network.security == .Psk and found.candidate.rsn == element, capabilities.hex()
+  }
+  let explicit = bytes.concat([b"\x30\x1a", pmf.SAE_RSN[2..], b"\x00\x00\x00\x0f\xac\x06"])
+  let secure = ctl.offer(beacon(FIRST, -4000, bytes.concat([explicit, pmf.H2E]))?)
+  assert secure != null and secure.network.security == .Sae and secure.candidate.rsn == explicit
 }
 
 type Air = {ssid: Bytes, ap: Int, mbm: Int}

@@ -13,11 +13,11 @@ test test_station_rejects_invalid_context [error] {
   let sta = b"\x02\x00\x00\x00\x01\x00"
   let rsn = b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x02\x00\x00"
   let wmm_rsn = bytes.concat([rsn[..20], b"\x0c\x00"])
-  assert handshake.STATION_RSN == rsn and handshake.WMM_RSN == wmm_rsn
+  assert handshake.STATION_RSN == rsn
   assert handshake.start(pmk, ap, sta, rsn) is Ok(_)
   assert handshake.start(pmk, ap, sta, wmm_rsn) is Ok(_)
-  assert handshake.start(pmk, ap, sta, bytes.concat([rsn[..20], b"\x04\x00"])) is Err(_)
-  assert handshake.start(pmk, ap, sta, bytes.concat([rsn[..20], b"\x8c\x00"])) is Err(_)
+  assert handshake.start(pmk, ap, sta, bytes.concat([rsn[..20], b"\x8c\x00"])) is Ok(_)
+  assert handshake.start(pmk, ap, sta, bytes.concat([rsn[..20], b"\xc0\x00"])) is Err(_)
   assert handshake.start(pmk, ap, sta, bytes.concat([rsn[..7], b"\x02", rsn[8..]])) is Err(_)
   assert handshake.start(bytes.zero(32)?, ap, sta, rsn) is Err(_)
   assert handshake.start(pmk, ap, sta, rsn[..21]) is Err(_)

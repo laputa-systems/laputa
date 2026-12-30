@@ -7,9 +7,6 @@ use system.wifi_wpa_frame as frame
 ## Single-suite SAE, CCMP-128, MFPC and MFPR with the default BIP-CMAC-128 cipher.
 export const SAE_RSN = b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x08\xc0\x00"
 
-## Same offer with sixteen PTKSA replay counters.
-export const SAE_WMM_RSN = b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x08\xcc\x00"
-
 ## Hash-to-element is the only supported password element method.
 export const H2E = b"\xf4\x01\x20"
 
@@ -97,7 +94,7 @@ proc authenticate(state: State, incoming: frame.KeyFrame, pair: Bool) [error] ->
 ## Handles one AP-bound frame. A retried authenticated install advances the counter and replies without resetting installed keys.
 ## Null means that anyone in range could have sent the frame: drop it and keep the state. Only one which the access point authenticated may fail and end the link.
 export proc receive(index: Int, state: State, packet: rsn.ControlFrame, fresh: Bytes) [error] -> Result[Step?, Error] {
-  guard state.observed == SAE_RSN or state.observed == SAE_WMM_RSN else { fail "unsupported SAE suite" }
+  guard frame.rsn_suite(state.observed) == .Sae else { fail "unsupported SAE suite" }
   let incoming = frame.parse_key(packet.payload)
   return null when incoming == null
   let active = state.installed

@@ -57,10 +57,10 @@ export proc start_air(radios: List[Str] = ["wlan1"]) -> Result[ProcessHandle, Er
   server
 }
 
-## What gives a network the password PASSWORD, in the words of the access point that is there.
+## What gives a network the password PASSWORD, in the words of the access point that is there. The reference one offers management protection, which is optional with WPA2.
 export proc protected(password: Str) -> Result[List[Str], Error] {
   if (DRILL / "hostapd").exists()? {
-    ["wpa=2", "wpa_key_mgmt=WPA-PSK", "rsn_pairwise=CCMP", f"wpa_passphrase={password}"]
+    ["wpa=2", "wpa_key_mgmt=WPA-PSK", "rsn_pairwise=CCMP", "ieee80211w=1", f"wpa_passphrase={password}"]
   } else {
     ["key_mgmt=WPA-PSK", "proto=RSN", "pairwise=CCMP", f"psk=\"{password}\""]
   }

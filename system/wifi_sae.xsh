@@ -3,6 +3,7 @@ use lib.nl80211 as nl
 use system.wifi_station as station
 use system.wifi_rsn as rsn
 use system.wifi_pmf as pmf
+use system.wifi_wpa_frame as frame
 
 const AUTHENTICATE = 37
 const ASSOCIATE = 38
@@ -13,11 +14,11 @@ const ATTR_AUTH_DATA = 156
 
 ## Selects a fresh SAE-only AP which requires PMF and advertises hash-to-element.
 export pure candidate(message: nl.Message, wanted: Bytes) -> rsn.ProtectedCandidate? {
-  for offer in [pmf.SAE_RSN, pmf.SAE_WMM_RSN] {
-    let network = station.rsn_candidate(message, wanted, offer, rsnxe: pmf.H2E)
-    return rsn.ProtectedCandidate(network:, rsn: offer) when network != null
-  }
-  null
+  let offer = station.element(message, 48)
+  return null when offer == null or frame.rsn_suite(offer) != .Sae
+  let network = station.rsn_candidate(message, wanted, offer, rsnxe: pmf.H2E)
+  return null when network == null
+  rsn.ProtectedCandidate(network:, rsn: offer)
 }
 
 ## Uses a separate event socket subscribed to scan notifications.
