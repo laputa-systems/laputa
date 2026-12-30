@@ -69,7 +69,6 @@ proc run_station() {
   defer fs.unlock(lock)
   let _ = store.networks(DIRECTORY)?
   unix.signal_setup(["TERM", "INT"])
-  run p"/usr/bin/ip" "link" "set" "dev" "wlan0" "up"
   var c = ctl.open("wlan0", DIRECTORY)?
   defer { ctl.close(c) }
   let listener = listen()?
@@ -78,6 +77,7 @@ proc run_station() {
     SOCKET.remove()
   }
   while unix.take_signals()?.is_empty() {
+    ctl.attend(c)
     c = ctl.tick(c, time.monotonic()? + 100000000)?.controller
     break unless unix.take_signals()?.is_empty()
     continue when unix.poll_fds([{fd: listener, events: ["readable"]}], 0ms)?.is_empty()

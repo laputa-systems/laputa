@@ -2,6 +2,7 @@
 ##! The drill of the native Wi-Fi station inside a guest of the experimental profile, as root: tests/integration/workstation_wifi.xsh --hostapd starts it, and after a restart it goes on with the second part.
 ##! Two access points send the same network, each from a simulated radio of its own, and share one address range. The desktop user joins with the wifi command, loses either access point, the cable and the session's lock, and stays connected.
 use drill-guest as guest
+use lib.nl80211 as nl
 use qemu-workstation-input as input
 use qemu-workstation-proof as desk
 use wifi-guest as drill
@@ -9,6 +10,11 @@ use wifi-guest as drill
 const DATABASE = p"/var/lib/laputa-station/networks"
 const SERVICE = "/usr/lib/laputa-station/system/wifi_service.xsh"
 const RESTARTED = p"/var/lib/laputa-drill-restarted"
+const LINK = p"/sys/class/net/wlan0"
+const HWSIM_NEW_RADIO = 4
+const HWSIM_DEL_RADIO = 5
+const HWSIM_RADIO_ID = 10
+const HWSIM_PERM_ADDR = 22
 const LEASE = "192.0.2.100"
 const REPLACED = ["wpa_supplicant", "wpa_cli", "wpa_passphrase"]
 const REFUSED = "station unavailable or request refused"
@@ -102,6 +108,39 @@ proc comes_back() {
   guest.expect("daemon-restarted", back != null and now.len() == 1 and now != old, f"{back ?? -1} ms after it was killed")
 }
 
+proc interface_index() -> Result[Int, Error] {
+  (LINK / "ifindex").read_text()?.trim() as Int
+}
+
+proc simulator(command: Int, attrs: List[Bytes]) {
+  let family = linux.genl_family_id("MAC80211_HWSIM")?
+  let client = {...nl.connect()?, family: family}
+  # A new radio is acknowledged with its number, which reads as an error. The caller looks for the interface.
+  let _ = nl.request(client, command, attrs)
+  nl.disconnect(client)
+}
+
+# The radio switch goes off and on, and then the adapter is unplugged and plugged in again: a new interface with the same hardware address.
+proc adapter_returns() {
+  let switches = [entry.path / "soft" for entry in fs.children(LINK / "phy80211")? if entry.name.starts_with("rfkill")]
+  guest.expect("one-radio-switch", switches.len() == 1, f"{switches.len()} radio switches")
+  switches[0].write("1")
+  let off = drill.reached_within(20, false)?
+  time.sleep(3s)
+  switches[0].write("0")
+  let on = drill.reached_within(60)?
+  guest.expect("radio-switch", off != null and on != null and keeps_address()?, f"connected {on ?? -1} ms after the switch was on again")
+
+  let old = interface_index()?
+  guard let address = nl.parse_mac((LINK / "address").read_text()?.trim()) else { fail "no address" }
+  simulator(HWSIM_DEL_RADIO, [nl.attr_u32(HWSIM_RADIO_ID, 0)?])
+  time.sleep(3s)
+  let gone = ! LINK.exists()?
+  simulator(HWSIM_NEW_RADIO, [nl.attr(HWSIM_PERM_ADDR, address)?])
+  let back = drill.reached_within(90)?
+  guest.expect("adapter-replugged", gone and back != null and interface_index()? != old and keeps_address()?, f"connected {back ?? -1} ms after the adapter was there again")
+}
+
 proc open_twin() {
   let mine = DATABASE.read_bytes()?
   drill.on_air(drill.hex(drill.NAME), [])
@@ -144,6 +183,7 @@ proc first(session: desk.Session) {
   keeps_secrets()
   roams("wpa2", drill.NAME, security)
   comes_back()
+  adapter_returns()
   open_twin()
   drill.from_launcher(session, keyboard)
   locks(session, keyboard)

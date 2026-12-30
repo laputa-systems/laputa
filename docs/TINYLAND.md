@@ -629,7 +629,11 @@ physical adapter has run it, and nobody outside the project has reviewed its sec
   require protected management frames aren't listed.
 - **Another access point of the same network takes over** when the one in use goes away. The
   address stays. The station doesn't leave a weak access point for a stronger one.
-- **A saved network that refuses gives way** to another saved one in range at the next attempt.
+- **Each saved network in range gets its turn** when one refuses, and then each of its access
+  points.
+- **The station comes back by itself** after the radio was switched off, or after the adapter
+  was unplugged and plugged in again. An adapter with another hardware address joins too, but
+  `dhcpc` keeps using the old address and gets no lease until its service restarts.
 - **Refusals carry no reason.** `wifi` says "station unavailable or request refused" for a wrong
   password as well as for a station that doesn't run.
 - The saved networks are in `/var/lib/laputa-station/networks`, which only root reads. For WPA3

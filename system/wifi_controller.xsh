@@ -36,6 +36,16 @@ export proc open(interface: Str, directory: Path) [process, net, error] -> Resul
   Controller(client:, events:, interface: device, directory:, link: null, avoid: [], retry: 0)
 }
 
+## Keep the interface up while there is no link. The kernel takes it down for a radio switch or a driver reset and leaves it down.
+## Fails when the interface is gone or has been replaced, as after a replug. The service then ends, and its supervisor starts it for the new one.
+export proc attend(controller: Controller) [fs, net, process, error] {
+  return when controller.link != null
+  let interface = controller.interface
+  guard fp"/sys/class/net/{interface.name}/ifindex".read_text()?.trim() as Int == interface.index else { fail "the station interface was replaced" }
+  # A radio switch that is off refuses this until a later turn.
+  let _ = linux.link_up(interface.name)
+}
+
 pure owner(session: Session) -> nl.Client {
   match session {
     Psk(link) => link.owner

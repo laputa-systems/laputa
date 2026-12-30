@@ -119,6 +119,17 @@ test test_public_ssid_rules [error] {
   }
 }
 
+test test_a_replaced_interface_ends_the_station [fs, process, net, error] { |ctx|
+  let calls = test.temp_file(ctx, name: "calls", contents: b"")?
+  test.linux_fake(ctx, {log: calls})
+  let index = p"/sys/class/net/lo/ifindex".read_text()?.trim() as Int
+  let c = ctl.Controller(client: nl.Client(fd: -1, family: 0), events: nl.Client(fd: -2, family: 0), interface: nl.Interface(name: "lo", index:, phy: 1), directory: p"/", link: null, avoid: [], retry: 0)
+  ctl.attend(c)
+  assert "link_up" in calls.read_text()?
+  assert ctl.attend({...c, interface: nl.Interface(name: "lo", index: index + 1, phy: 1)}) is Err(_)
+  assert ctl.attend({...c, interface: nl.Interface(name: "absent0", index:, phy: 1)}) is Err(_)
+}
+
 test test_idle_empty_store_does_not_scan_and_corruption_is_reported [fs, process, net, env, time, error] { |ctx|
   let directory = test.temp_dir(ctx, name: "empty")?
   directory.chmod(0o700)
