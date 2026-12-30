@@ -1,6 +1,39 @@
 ##! ELF runtime-dependency checks applied to package proofs.
 use pm.elfdeps
 
+test test_runtime_elf_checks_version_requirements_and_bundled_providers [fs, process, env, error] { |ctx|
+  let host = system.uname()?
+  guard host.sysname == "Linux" else {
+    test.skip("ELF linker fixtures require Linux")
+    return
+  }
+  let cc = process.which("cc")?
+  let dir = test.temp_dir(ctx, name: "versions")?
+  let provider = dir / "private.so"
+  let consumer = dir / "plugin.so"
+  let definitions = dir / "provider.c"
+  let imports = dir / "consumer.c"
+  let script = dir / "versions.map"
+  definitions.write("int answer(void) { return 42; }\n")
+  imports.write("extern int answer(void); int use_answer(void) { return answer(); }\n")
+  for version in ["GLIBCXX_3.4", "GLIBC_2.34"] {
+    script.write(version + " { global: answer; };\n")
+    run $cc -shared -nostdlib -fPIC "-Wl,-soname,private.so" f"-Wl,--version-script={script}" -o $provider $definitions
+    run $cc -shared -nostdlib -fPIC -o $consumer $imports $provider
+    for file in [provider, consumer] {
+      if version == "GLIBCXX_3.4" {
+        let _ = elfdeps.verify_runtime_elf(file, host.machine)?
+      } else {
+        assert elfdeps.verify_runtime_elf(file, host.machine) is Err(_)
+      }
+    }
+  }
+  run $cc -shared -nostdlib -fPIC "-Wl,-soname,libc.so.6" -o $provider $definitions
+  run $cc -shared -nostdlib -fPIC -o $consumer $imports $provider
+  assert elfdeps.verify_runtime_elf(provider, host.machine) is Err(_)
+  assert elfdeps.verify_runtime_elf(consumer, host.machine) is Err(_)
+}
+
 test test_elfdeps_rejects_a_needed_build_time_path [error] { |_|
   let failures = elfdeps.missing_elf_runtime_dependencies(
     "libva",

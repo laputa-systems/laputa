@@ -61,12 +61,12 @@ proc package_dependency_map(root: Path) -> Result[Map[List[Str]]] {
 }
 
 ## Exported PM declaration `verify_package_elf_dependencies`.
-export proc verify_package_elf_dependencies(root: Path, name: Str) [fs, error] -> Result[Unit, Error] {
+export proc verify_package_elf_dependencies(root: Path, name: Str) [fs, env, error] -> Result[Unit, Error] {
   let providers = elfdeps.collect_installed_path_owners(root)?
   let package_deps = package_dependency_map(root)?
   let allowed = elfdeps.runtime_dependency_closure(package_deps.get(name) ?? [], package_deps)
   let manifest = local.load_manifest(fp"{root}/var/lib/xsh-pm/packages/{name}")?
-  let failures = elfdeps.package_elf_dependency_failures(root, name, allowed, manifest, providers)?
+  let failures = elfdeps.package_elf_dependency_failures(root, name, allowed, manifest, providers, arch: pm_util.target_arch()?)?
 
   if ! failures.is_empty() {
     let first = failures[0]
