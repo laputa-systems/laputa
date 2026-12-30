@@ -1,0 +1,23 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-240"
+  },
+  "title": "Adopt an XTTY that opens windows and starts where it was launched",
+  "priority": "P1",
+  "state": "open",
+  "problem": "The pinned release b7679207 always starts in full screen, which hides the bar and its drive notices. A terminal opened from a folder starts in the home directory. [XTTY 25e73d12](https://github.com/laputa-systems/xtty/commit/25e73d1253f199e799e541c5b35470f39484c6c9) fixes both.",
+  "recommendation": "Publish both Linux archives of that revision as a prerelease, then pin them with branch `feat/xtty-windowed`.",
+  "done_when": [
+    "The Workstation drive and session drills pass with the published archives."
+  ],
+  "scope": [
+    "packages/xtty/PKGBUILD.xsh",
+    "profiles/qemu-workstation/usr/lib/laputa/terminal.xsh"
+  ],
+  "decision_ids": [
+    "LAP-240/xtty"
+  ]
+}

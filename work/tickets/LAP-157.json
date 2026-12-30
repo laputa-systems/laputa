@@ -1,0 +1,16 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-157"
+  },
+  "title": "What Tinyland's remaining millisecond of CPU per frame goes to is unmeasured",
+  "priority": "P3",
+  "state": "open",
+  "problem": "With the scanout buffers kept mapped, Tinyland spends 1.0 to 1.5 ms of CPU per 1280x800 frame in the Workstation guest. That is reading client buffers, composing and copying to the scanout, all on the CPU; the split is unmeasured. A commit with full damage is read into a newly allocated buffer. Input-to-frame latency is mostly the wait for the next flip and the client's drawing, so this cost does not dominate it. Where: Tinyland `tinyland/src/shm.rs` (`read_rows`), `tinyland/src/server.rs` (`blit_clipped`), `tinyland/src/output.rs` (`queue_present`); `tests/integration/workstation_presentation.xsh`.",
+  "recommendation": "Profile one scenario of the measurement in the guest before changing the composition, and reuse the read buffer first if allocation shows up.",
+  "scope": [
+    "tests/integration/workstation_presentation.xsh"
+  ]
+}

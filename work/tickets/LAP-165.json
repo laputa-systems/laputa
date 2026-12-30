@@ -1,0 +1,16 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-165"
+  },
+  "title": "xsh-infra can't administer a Workstation installed with a password",
+  "priority": "P3",
+  "state": "open",
+  "problem": "`doas` asks for the desktop user's password there, so `doas -n` ends with status 1 and `doas: Authentication failed`. xsh-infra would report that as a failed `privilege` check and change nothing. No one meets this today, because the Workstation has no SSH server. usr's `agent-admit` is not affected: without its cgroup tree it runs the command directly. Where: `installer/desktop_account.xsh` (`DOAS_POLICY`); xsh-infra's Laputa commands and its `doctor`, which run `doas -n`.",
+  "recommendation": "When a Workstation gets remote administration, give it an operator account with its own rule, as the maintained profile does with `xinit-admin`, instead of a free rule for `laputa`.",
+  "scope": [
+    "installer/desktop_account.xsh"
+  ]
+}

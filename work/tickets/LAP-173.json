@@ -1,0 +1,13 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-173"
+  },
+  "title": "Asterinas looks up exFAT names case-sensitively",
+  "priority": "P3",
+  "state": "open",
+  "problem": "exFAT names are case-insensitive on Linux. In Asterinas `create` and `rename` compare them that way, but `lookup` compares exact bytes. With `FOO` in a directory, `open(\"foo\")` fails with `ENOENT` and `open(\"foo\", O_CREAT)` with `EEXIST`; Linux opens `FOO` both times. Only the Workstation mounts exFAT, for USB drives, and it runs Linux. Found on 2026-12-24 by reading the source; the `EEXIST` was seen in the fork's regression suite. Where: `asterinas/kernel/core/src/fs/fs_impls/exfat/inode.rs` (`lookup` at line 1687, `create` at 1589, `rename` at 1732); `asterinas/kernel/core/src/fs/vfs/path/dentry.rs`; `asterinas/test/initramfs/src/regression/fs/exfat/open_create_case.c`.",
+  "recommendation": "Make lookup case-insensitive. The dentry cache is keyed by exact name, so changing only the `lookup` call would give one file two cached names, and removing one would leave the other behind; decide how exFAT names share an entry first. Accept when the regression opens an existing file by another case with and without `O_CREAT`, gets `ENOENT` for both names after an unlink through either, still gets `EEXIST` with `O_EXCL`, and behaves the same on Linux."
+}

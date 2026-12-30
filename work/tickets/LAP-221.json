@@ -1,0 +1,20 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-221"
+  },
+  "title": "The browser can't pick a file or a place to save",
+  "priority": "P3",
+  "state": "open",
+  "problem": "Nothing answers when Chromium wants to show a file chooser, so a person can't attach a file to a mail or a form on a web page, open a local file with Ctrl+O, or save a picture from its menu. The page's button does nothing and says nothing. Chromium takes a chooser from GTK, Qt or a desktop portal over D-Bus, and the profile has none of them on purpose. Where: `packages/chromium/PKGBUILD.xsh`; `docs/BROWSER.md` \"Limits\".",
+  "recommendation": "Decide first whether the Workstation needs uploads. If it does, the small way is a chooser in chromium-build that starts a program of the desktop, such as a list in the style of `tinyland-launcher`, and reads the chosen paths from it.",
+  "done_when": [
+    "A file picked with the keyboard arrives in a page's file field in the Workstation's session proof, and Escape leaves the page as it was."
+  ],
+  "scope": [
+    "packages/chromium/PKGBUILD.xsh",
+    "docs/BROWSER.md"
+  ]
+}

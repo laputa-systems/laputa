@@ -1,0 +1,24 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-228"
+  },
+  "title": "Nothing keeps the Workstation's clock right",
+  "priority": "P2",
+  "state": "open",
+  "problem": "The Workstation has no automatic clock correction. The existing [ticket branch](https://github.com/laputa-systems/laputa/blob/f8293334e899e60bbdf8118c0030b701675d5849/TODO.md) reserves this ID.",
+  "recommendation": "Follow decision:LAP-228/time.",
+  "done_when": [
+    "Qualify the chosen behavior in a controlled guest, including offline startup, restart and clock recovery, before changing default network behavior."
+  ],
+  "scope": [
+    "profiles/qemu-workstation.xsh",
+    "packages/ntpd-rs",
+    "docs/BOOT.md"
+  ],
+  "decision_ids": [
+    "LAP-228/time"
+  ]
+}

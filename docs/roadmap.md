@@ -130,7 +130,7 @@ without KVM; the whole session check passed except `wifi-services-wait`, which f
    - Tested in QEMU with labels, UUIDs, late and missing disks and broken lines. Not tested with the final pin. Tags for NFS, CIFS,
      FUSE, NTFS and exFAT are named, not mounted.
 3. **A pointer theme for the browser (LAP-219).** Branch `feat/pointer-theme` at 68641c641a8984ed97599574e38b670d22cc1b84. Read. It packages
-   Hackneyed, and waits for the first choice below. Then take master in and set `Next` in `TODO.md` to the
+   Hackneyed, and waits for the first choice below. Then take master in and set `Next` in `work/tickets/` to the
    higher number. The browser showed every pointer shape in an image, and the session check gave the same results as before.
 4. **Commands of XSH as links on the Workstation.** Branch `claude/workstation-commands` at 5fb28225791b18bbbbd30f7895640072825a192a. Read. It adds
    134 links and a test that names a new command without one. It conflicts with master in `tests/system/profile.xsh`
@@ -295,7 +295,7 @@ and `.out/mirror` dated from November 14.
 - Last integrated revision: `2c1a87600d9ce4a924f30156e4f39e72afa47bb5` (post-stabilization benchmark repair); the exact XSH `ae9c0c31f4c6bb02a31f8cc1cf58c8aaac578176` seed and warm-rebuild baseline are recorded in [Testing](TESTING.md#post-stabilization-seed-baseline-2026-12-04). The stabilization commits ran their owning gates, not a whole-integration suite. The earlier `300a59cd` zlib qualification likewise does not establish whole-integration green status.
 - Parked: Ghostty's libxkbcommon and OpenGL qualification until Ghostty returns to scope; zlib-rs promotion until its missing ABI is resolved.
 - Track F's Venus guest [presents dma-bufs](QEMU.md#venus-profile-experimental) since 2026-12-23, without `MESA_VK_WSI_DEBUG=sw`. Next slice: compare its frame times with the shared-memory path on a `/dev/dri`-capable host.
-- Near-term desktop work includes the [Play direct PCM spike](../TODO.md#lap-119--p3--qualify-direct-pcm-for-play), starting on Linux.
+- Near-term desktop work includes the [Play direct PCM spike](../work/tickets/LAP-119.json), starting on Linux.
 - aarch64 guest and macOS runs are deferred pending the appropriate environment and scope.
 - Stabilization checkpoint (2026-12-04): consumer parity fails closed on reference failures (LAP-85); `need` waits for readiness (LAP-89); root control authorization ignores the test opt-in (LAP-80); the rescue guest decides through `system.rescue` (LAP-81); the lifecycle storm oracle runs against the root:`xinit-admin` control plane again and covers provider restarts, stops during backoff and shutdown in backoff (LAP-100); backups have a separate data scrub and corruption drill (LAP-106); Make reads the seed's XSH build constants and checks the mirror toolchain (LAP-83, self-hosting copy open); benchmark admission requires the intended XSH commit, and the benchmark container selects the seed proof runner explicitly. Open: LAP-104 needs a world rebuild at current package keys for its package proof.
 
@@ -343,7 +343,7 @@ Play's text uses one distribution library after the HarfRust and Skrifa/Swash
 differential qualifies; Ghostty joins when back in scope. Keep
 `libwayland-client.so.0` while Mesa's Wayland platform consumes it.
 
-Qualify [direct PCM for Play](../TODO.md#lap-119--p3--qualify-direct-pcm-for-play)
+Qualify [direct PCM for Play](../work/tickets/LAP-119.json)
 on Linux first with QEMU virtio-snd and the WAV audiodev output as the
 independent oracle. Run the same device and PCM/control subset under
 [Asterinas LC-51](https://github.com/laputa-systems/asterinas/blob/main/docs/roadmap.md#sequence)
@@ -363,7 +363,7 @@ until another host driver establishes the contract. See [QEMU](QEMU.md).
 
 The zlib 1.4 oracle reveals nine differences, none of them a crash;
 zlib-rs also lacks `gzprintf` and `gzvprintf`. See the
-[census](NATIVE-CENSUS.md#zlib-gate-evidence-zlib-rs) and [backlog](../TODO.md).
+[census](NATIVE-CENSUS.md#zlib-gate-evidence-zlib-rs) and [backlog](../work/tickets).
 
 ### Acceptance
 
@@ -420,7 +420,7 @@ land upstream first. Hardware enablement is deferred.
 ### Reference
 
 [LAP-51 design](rfc/LAP-51-c-free-userspace.md), [font stack](FONT-STACK.md),
-[native census](NATIVE-CENSUS.md), and [ticket backlog](../TODO.md).
+[native census](NATIVE-CENSUS.md), and [ticket backlog](../work/tickets).
 
 ## Campaign: Laputa Workstation
 
@@ -734,7 +734,7 @@ paused XSH campaign is resumed by it.
 ### Execution boundary and non-goals
 
 This document owns direction, sequencing, and acceptance milestones.
-[TODO](../TODO.md) owns bounded defects and follow-ups; the topic documents linked
+[work/tickets](../work/tickets) owns bounded defects and follow-ups; the topic documents linked
 below own current behavior. A roadmap entry is planned work, not a claim of
 implementation or permission to launch every workstream. Before implementation,
 recheck the source, choose a bounded slice, and record its acceptance evidence in
@@ -1204,7 +1204,7 @@ replace package-owned command paths or describe a journal-less image as journale
 
 The [installer root](INSTALLER.md#components) is currently journal-less and
 its XSH checker validates only the superblock.
-[LAP-121](../TODO.md#lap-121--p3--qualify-rootless-installer-root-population-with-mke2fs)
+[LAP-121](../work/tickets/LAP-121.json)
 prefers rootless `mke2fs -d` from the retained e2fsprogs suite. Qualify image
 reproducibility and the macOS host build and run before adoption. Ferrosys
 is limited to disposable test images with e2fsprogs as the oracle.
@@ -1795,7 +1795,7 @@ needs a macOS aarch64 host via Docker; Asterinas has independent gates.
 
 ### Reference
 
-See the [ticket backlog](../TODO.md), [QEMU](QEMU.md), [testing](TESTING.md),
+See the [ticket backlog](../work/tickets), [QEMU](QEMU.md), [testing](TESTING.md),
 and the topic documents linked in each track.
 
 ## Campaign: Agent-operated Laputa desktop
@@ -1900,7 +1900,7 @@ physical or background-toolkit qualification.
 - LAP-86: resolve Asterinas netlink attribute compatibility.
 - LAP-20: retire gnu-stubs when a source-built Rust toolchain is viable.
 - LAP-83: derive the guest self-hosting build flags from the seed module.
-- [LAP-16](../TODO.md#lap-16--p3--exercise-sound-and-wireless-device-support):
+- [LAP-16](../work/tickets/LAP-16.json):
   Workstation stage W7 takes `wpa_supplicant` now, and oxwifid stays a later candidate.
   For the long term, use a Rust userspace daemon for station and access-point roles in
   place of `wpa_supplicant` and `hostapd`.
