@@ -42,11 +42,15 @@ export proc association_attrs(index: Int, network: station.Candidate) [error] ->
    nl.attr_u32(ATTR_USE_MFP, 1)?, nl.attr_flag(68)?, nl.attr_flag(264)?]
 }
 
+pure from_peer(raw: Bytes, ap: Bytes, local: Bytes, transaction: Int) -> Bool {
+  return false when raw.len() < 30 or raw.byte_at(0) != 176 or (raw.byte_at(1) ?? 0).bit_and(3) != 0
+  return false when raw[4..10] != local or raw[10..16] != ap or raw[16..22] != ap
+  raw[24..26] == b"\x03\x00" and nl.uint(raw[26..28]) == transaction
+}
+
 ## Extracts a group 19 H2E commit or confirm only from this station's SAE transaction.
 export pure auth_response(raw: Bytes, ap: Bytes, local: Bytes, transaction: Int) -> Bytes? {
-  return null when raw.len() < 30 or raw.byte_at(0) != 176 or (raw.byte_at(1) ?? 0).bit_and(3) != 0
-  return null when raw[4..10] != local or raw[10..16] != ap or raw[16..22] != ap
-  return null when raw[24..26] != b"\x03\x00" or nl.uint(raw[26..28]) != transaction
+  return null unless from_peer(raw, ap, local, transaction)
   if transaction == 1 {
     return null when raw.len() != 128 or raw[28..32] != b"\x7e\x00\x13\x00"
     return raw[32..]
@@ -55,7 +59,18 @@ export pure auth_response(raw: Bytes, ap: Bytes, local: Bytes, transaction: Int)
   raw[30..]
 }
 
-proc exchange(client: nl.Client, events: nl.Client, index: Int, network: station.Candidate, local: Bytes, transaction: Int, body: Bytes) [process, net, time, error] -> Result[Bytes, Error] {
+## The Anti-Clogging Token Container of an AP which wants the group 19 commit repeated with it.
+export pure token_request(raw: Bytes, ap: Bytes, local: Bytes) -> Bytes? {
+  return null unless from_peer(raw, ap, local, 1)
+  return null when raw.len() < 36 or raw[28..32] != b"\x4c\x00\x13\x00"
+  let container = raw[32..]
+  return null when container.byte_at(0) != 255 or container.byte_at(1) != container.len() - 2 or container.byte_at(2) != 93
+  container
+}
+
+enum Answer { Accepted(Bytes), TokenRequired(Bytes) }
+
+proc exchange(client: nl.Client, events: nl.Client, index: Int, network: station.Candidate, local: Bytes, transaction: Int, body: Bytes) [process, net, time, error] -> Result[Answer, Error] {
   let base = target(index, network)?
   let _ = nl.request(client, AUTHENTICATE, [@base, nl.attr_u32(53, 4)?, nl.attr(ATTR_AUTH_DATA, body)?])?
   let deadline = time.monotonic()? + 5000000000
@@ -73,9 +88,25 @@ proc exchange(client: nl.Client, events: nl.Client, index: Int, network: station
     let raw = nl.pick(attrs, ATTR_FRAME)
     continue when raw == null
     let response = auth_response(raw, network.bssid, local, transaction)
-    return response when response != null
+    return Accepted(response) when response != null
+    let token = if transaction == 1 { token_request(raw, network.bssid, local) } else { null }
+    return TokenRequired(token) when token != null
   }
   Err(rsn.RsnError.HandshakeTimeout(f"no valid SAE response to transaction {transaction}"))
+}
+
+# An AP may change its token key between the request and the repeated commit.
+const COMMIT_ATTEMPTS = 3
+
+proc commit(client: nl.Client, events: nl.Client, index: Int, network: station.Candidate, local: Bytes, element: Bytes) [process, net, time, error] -> Result[Bytes, Error] {
+  var token = b""
+  for _ in range(COMMIT_ATTEMPTS) {
+    match exchange(client, events, index, network, local, 1, bytes.concat([b"\x01\x00\x7e\x00\x13\x00", element, token]))? {
+      Accepted(peer) => return peer
+      TokenRequired(container) => { token = container }
+    }
+  }
+  Err(rsn.RsnError.HandshakeTimeout("access point kept asking for an anti-clogging token"))
 }
 
 const HANDSHAKE_NS = 15000000000
@@ -152,9 +183,12 @@ proc authenticate(client: nl.Client, owner: nl.Client, interface: nl.Interface, 
   guard let mlme = nl.multicast_groups(events)?.get("mlme") else { fail "missing MLME events" }
   nl.subscribe(events, mlme)
   let start = crypto.sae_p256_start(password, network.ssid, local, ap, true)?
-  let peer = exchange(client, events, interface.index, network, local, 1, bytes.concat([b"\x01\x00\x7e\x00\x13\x00", start.commit]))?
+  let peer = commit(client, events, interface.index, network, local, start.commit)?
   let confirm = crypto.sae_p256_confirm(start.state, peer, 1)?
-  let answer = exchange(client, events, interface.index, network, local, 2, bytes.concat([b"\x02\x00\x00\x00\x01\x00", confirm]))?
+  let answer = match exchange(client, events, interface.index, network, local, 2, bytes.concat([b"\x02\x00\x00\x00\x01\x00", confirm]))? {
+    Accepted(value) => value
+    TokenRequired(_) => { fail "unexpected SAE token request" }
+  }
   let session = crypto.sae_p256_finish(start.state, peer, nl.uint(answer[..2]), answer[2..])?
   let _ = nl.request(owner, ASSOCIATE, association_attrs(interface.index, network)?)?
   let state = pmf.State(pmk: session.pmk, pmkid: session.pmkid, ap:, local:, observed: selected.rsn, pending: null, installed: null)

@@ -60,7 +60,25 @@ test test_sae_transactions_require_correct_peer_group_and_status [error] {
     let altered = bytes.concat([commit[..offset], b"\x00", commit[offset + 1..]])
     assert sae.auth_response(altered, AP, LOCAL, 1) == null
   }
+  assert sae.token_request(commit, AP, LOCAL) == null
   let confirm = bytes.concat([header, b"\x02\x00\x00\x00\x01\x00", bytes.zero(32)?])
   assert sae.auth_response(confirm, AP, LOCAL, 2) == confirm[30..]
   assert sae.auth_response(bytes.concat([confirm[..28], b"\x0f", confirm[29..]]), AP, LOCAL, 2) == null
+}
+
+test test_sae_token_request_is_an_exact_h2e_container [error] {
+  let header = bytes.concat([b"\xb0\x00\x00\x00", LOCAL, AP, AP, b"\x00\x00\x03\x00\x01\x00\x4c\x00\x13\x00"])
+  let container = bytes.concat([b"\xff\x21\x5d", bytes.zero(32)?])
+  let request = bytes.concat([header, container])
+  assert sae.token_request(request, AP, LOCAL) == container
+  assert sae.auth_response(request, AP, LOCAL, 1) == null
+  assert sae.token_request(request, LOCAL, AP) == null
+  for offset in [0, 4, 10, 16, 24, 26, 28, 30, 32, 33, 34] {
+    let altered = bytes.concat([request[..offset], b"\x00", request[offset + 1..]])
+    assert sae.token_request(altered, AP, LOCAL) == null
+  }
+  for malformed in [header, bytes.concat([header, b"\xff\x01\x5d"]), bytes.concat([header, bytes.zero(32)?]),
+    request[..request.len() - 1], bytes.concat([request, b"\x00"])] {
+    assert sae.token_request(malformed, AP, LOCAL) == null
+  }
 }
