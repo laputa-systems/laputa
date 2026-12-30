@@ -6,7 +6,7 @@ use system.types
 export let profile: types.SystemProfile = {
   ...kiosk.profile,
   name: "qemu-tinyland-terminal",
-  package_roots: [name for name in kiosk.profile.package_roots if name != "play"].push("font-ttf-dejavu-sans"),
+  package_roots: [name for name in kiosk.profile.package_roots if name not in ["play", "ffmpeg"]].push("font-ttf-dejavu-sans"),
   forbidden_packages: [@kiosk.profile.forbidden_packages, "play", "chromium"],
   qemu_gpu: .Virtio2d,
   proof: {

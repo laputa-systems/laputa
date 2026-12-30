@@ -4,10 +4,11 @@ use route
 
 const loopback_id = "Loopback"
 const run_dir = p"/run/laputa-audio"
-const pump_latency_us = 60000
+# How much each alsaloop holds (docs/AUDIO.md, "Cost").
+const latency_us = 60000
 const pump_period_frames = 480
 const pump_priority = 20
-const card_check = 500ms
+const card_check = 200ms
 const pump_restart_delay = 100ms
 
 type Pump = {process: ProcessHandle, device: route.SoundDevice}
@@ -50,26 +51,30 @@ proc add_volume(device: route.SoundDevice) {
   let _ = run.capture --text --timeout=5s aplay "-q" "-D" f"laputa_speaker:{device.card},{device.device}" "--dump-hw-params" /dev/null
 }
 
+proc raise_priority(alsaloop: ProcessHandle) {
+  if let Err(problem) = process.set_scheduler(alsaloop.pid, "rr", pump_priority) {
+    eprint f"alsaloop runs without real-time priority: {problem.message}"
+  }
+}
+
 proc start_pump(device: route.SoundDevice) -> Result[Pump, Error] {
   add_volume(device)
   let process_handle = spawn process.command_argv(
     p"/usr/bin/alsaloop",
     [
       "alsaloop",
-      "-C", f"hw:{loopback_id},1,0",
+      "-C", f"hw:{loopback_id},1,{route.mix_channel}",
       "-P", f"laputa_speaker:{device.card},{device.device}",
       "-f", "S32_LE",
       "-r", "48000",
       "-c", "2",
-      "-t", f"{pump_latency_us}",
+      "-t", f"{latency_us}",
       "-E", f"{pump_period_frames}",
       "-B", f"{pump_period_frames * 16}",
     ],
     same_group: true,
   )?
-  if let Err(problem) = process.set_scheduler(process_handle.pid, "rr", pump_priority) {
-    eprint f"alsaloop runs without real-time priority: {problem.message}"
-  }
+  raise_priority(process_handle)
   (run_dir / "playing").write_atomic(f"hw:{device.card},{device.device} {device.name}\n")
   Ok(Pump(process: process_handle, device:))
 }
@@ -80,6 +85,66 @@ proc pump_exited(pump: Pump, timeout: Duration) -> Result[Bool, Error] {
 
 proc stop_pump(pump: Pump) {
   pump.process.cancel(signal: "KILL")
+}
+
+# A program that cannot be copied has no process.
+type Direct = {channel: Int, process: ProcessHandle?}
+
+# What the program on the other end of CHANNEL chose, as the loopback card reports it.
+proc chosen(channel: Int, setting: Str) -> Result[Int, Error] {
+  let control = f"iface=PCM,device=1,subdevice={channel},name=PCM Slave {setting}"
+  let reply = run.capture --text --timeout=5s amixer "-c" $loopback_id "cget" $control
+  guard let value = route.control_value(reply.stdout) else { fail f"amixer did not report {control}: {reply.stderr.trim()}" }
+  Ok(value)
+}
+
+proc start_direct(channel: Int) -> Result[ProcessHandle?, Error] {
+  let number = chosen(channel, "Format")?
+  guard let format = route.format_name(number) else {
+    eprint f"a program on channel {channel} plays sample format {number}, which is not copied into the mix"
+    return Ok(null)
+  }
+  let process_handle = spawn process.command_argv(
+    p"/usr/bin/alsaloop",
+    [
+      "alsaloop",
+      "-C", f"hw:{loopback_id},1,{channel}",
+      "-P", "default",
+      "-f", format,
+      "-r", f"{chosen(channel, "Rate")?}",
+      "-c", f"{chosen(channel, "Channels")?}",
+      "-t", f"{latency_us}",
+    ],
+    same_group: true,
+  )?
+  raise_priority(process_handle)
+  Ok(process_handle)
+}
+
+# One program that cannot be copied must not end the sound of the others.
+proc copier(channel: Int) -> ProcessHandle? {
+  let started = start_direct(channel)
+  if let Err(problem) = started {
+    eprint f"a program on channel {channel} is not copied into the mix: {problem.message}"
+  }
+  started ?? null
+}
+
+# Programs such as Play open the first playback device without alsa-lib, so their sound is copied into the mix here. This
+# runs only while they play, because an open mix keeps the real card running.
+proc follow_direct(now: List[Direct]) -> Result[List[Direct], Error] {
+  let playing = [channel for channel in route.playing_channels(fp"/proc/asound/{loopback_id}/cable#0".read_text()?) if channel < route.mix_channel]
+  var kept: List[Direct] = []
+  for direct in now {
+    let wanted = direct.channel in playing
+    if let copier = direct.process {
+      continue when process.wait_timeout([copier], 0ms)? != null
+      copier.cancel(signal: "KILL") when ! wanted
+    }
+    kept += [direct] when wanted
+  }
+  let known = [direct.channel for direct in kept]
+  Ok([@kept, @[Direct(channel:, process: copier(channel)) for channel in playing if channel not in known]])
 }
 
 type Routing = {cards: List[Int], recording: route.SoundDevice?, pump: Pump?}
@@ -122,6 +187,7 @@ proc main() [fs, process, env, time, error] {
   var listing = p"/proc/asound/pcm".read_text()?
   var routing = settle(Routing(cards: settled, recording: null, pump: null), loopback)?
   (run_dir / "ready").write("")
+  var direct: List[Direct] = []
   while true {
     var exited = false
     if let running = routing.pump {
@@ -129,6 +195,7 @@ proc main() [fs, process, env, time, error] {
     } else {
       time.sleep(card_check)
     }
+    direct = follow_direct(direct)?
     let current = p"/proc/asound/pcm".read_text()?
     if exited or current != listing {
       if exited {

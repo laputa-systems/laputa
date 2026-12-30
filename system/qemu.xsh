@@ -275,11 +275,12 @@ export pure qemu_command_argv(
   }
 
   let disks = if reverse_disk_order(target) { state_drive.extend(root_drive).extend(extra_drive) } else { root_drive.extend(extra_drive).extend(state_drive) }
+  # QEMU on macOS runs the default 10 ms audio timer too late to keep up with the guest.
   let audio_args: List[Str] = match profile.qemu_audio {
     types.NoAudio => []
     types.VirtioSnd => [
       "-audiodev",
-      f"wav,id=snd0,path={vm.qemu_option_value(audio_wav_path(outputs).display())}",
+      f"wav,id=snd0,timer-period=2000,path={vm.qemu_option_value(audio_wav_path(outputs).display())}",
       "-device",
       "virtio-sound-pci,streams=1,audiodev=snd0",
     ]

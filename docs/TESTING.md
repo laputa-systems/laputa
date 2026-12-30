@@ -349,7 +349,7 @@ pass under HVF on macOS. `make installer-qemu-test ARCH=aarch64` passes there to
 grown root and a 24 GiB grow with the packaged `e2fsck` and `resize2fs`, which macOS
 runs in package-tools, and boots the installed disk to the profile's ready marker.
 `qemu-maintained` is the aarch64
-profile proof target; the Ghostty graph includes x86_64-only Play. On
+profile proof target; the Ghostty graph has no recorded run there. On
 2026-11-30 the same host built the aarch64 seed and ran `make build PKGS=musl`;
 the packaged regcomp, GB18030, floatscan and resolver regressions and the
 guard-page floatscan reference passed. The zlib, libpng, freetype and mandoc
