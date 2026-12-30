@@ -146,8 +146,9 @@ proc exchange(client: nl.Client, events: nl.Client?, session: Session, idle_dead
     guard received.address.family == "netlink" and received.size == received.data.len() else { fail "invalid control port datagram" }
     let packet = control_frame(received.address.port, received.data, owner.family, interface.index, state.authenticator)
     continue when packet == null
-    require_association(client, session)
     let step = handshake.receive(state, packet.payload, random.secure_bytes(32)?, packet.encrypted)?
+    continue when step == null
+    if step.pairwise != null or step.group != null { require_association(client, session) }
     for request in driver_requests(interface.index, step)? {
       let _ = nl.request(client, request.cmd, request.attrs)?
     }

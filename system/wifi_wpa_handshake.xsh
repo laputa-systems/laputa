@@ -27,17 +27,14 @@ export proc start(pmk: Bytes, authenticator: Bytes, station: Bytes, rsn: Bytes) 
 }
 
 ## Processes a frame already bound to the associated authenticator. The caller supplies truthful encryption metadata and a fresh OS-secure 32-byte nonce when starting a pairwise exchange.
-export proc receive(state: StationState, raw: Bytes, fresh_nonce: Bytes, encrypted: Bool) [error] -> Result[StationStep, Error] {
+## Null means that anyone in range could have sent the frame: drop it and keep the state. Only one which the access point authenticated may fail and end the link.
+export proc receive(state: StationState, raw: Bytes, fresh_nonce: Bytes, encrypted: Bool) [error] -> Result[StationStep?, Error] {
   let incoming = frame.parse_key(raw)
-  guard incoming != null else { fail "invalid EAPOL-Key frame" }
+  return null when incoming == null
   let kind = frame.message_kind(incoming)
-  guard kind != null else { fail "unsupported EAPOL-Key message" }
-  if state.replay != null {
-    guard frame.replay_after(incoming.replay, state.replay) else { fail "replayed EAPOL-Key frame" }
-  }
+  return null when kind == null or (state.replay != null and ! frame.replay_after(incoming.replay, state.replay))
   if kind == .PairwiseStart {
-    guard state.installed_tk == null or encrypted else { fail "unencrypted pairwise renewal" }
-    guard incoming.nonce != bytes.zero(32)? else { fail "invalid authenticator nonce" }
+    return null when (state.installed_tk != null and ! encrypted) or incoming.nonce == bytes.zero(32)?
     if state.snonce == null {
       guard fresh_nonce.len() == 32 else { fail "missing secure station nonce" }
       guard fresh_nonce != bytes.zero(32)? else { fail "invalid station nonce" }
@@ -51,7 +48,7 @@ export proc receive(state: StationState, raw: Bytes, fresh_nonce: Bytes, encrypt
     let next = StationState(pmk: state.pmk, authenticator: state.authenticator, station: state.station, rsn: state.rsn, snonce:, last_snonce: state.last_snonce, confirmed: state.confirmed, anonce: state.anonce, replay: state.replay, installed_tk: state.installed_tk, installed_gtk: state.installed_gtk, authorized: state.authorized)
     return StationStep(next:, reply:, reply_in_clear: ! encrypted, pairwise: null, group: null, group_index: null, group_rsc: null, authorize: false)
   }
-  var selected = state.confirmed
+  var selected = null
   var new_pairwise = false
   if kind == .PairwiseInstall and state.snonce != null {
     let candidate = keys.pairwise_keys(state.pmk, state.authenticator, state.station, incoming.nonce, state.snonce)?
@@ -60,7 +57,10 @@ export proc receive(state: StationState, raw: Bytes, fresh_nonce: Bytes, encrypt
       new_pairwise = true
     }
   }
-  guard selected != null else { fail "key-install message before pairwise proof" }
+  if selected == null and state.confirmed != null {
+    if keys.verify_mic(state.confirmed.kck, incoming) { selected = state.confirmed }
+  }
+  return null when selected == null
   let data = keys.authenticated_key_data(selected, incoming, state.rsn)?
   guard data.gtk != null and data.index != null else { fail "missing group key" }
   if kind == .PairwiseInstall and ! new_pairwise {

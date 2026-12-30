@@ -146,8 +146,9 @@ proc control_exchange(client: nl.Client, events: nl.Client?, session: Session, i
     guard received.address.family == "netlink" and received.size == received.data.len() else { fail "invalid control port datagram" }
     let packet = rsn.control_frame(received.address.port, received.data, owner.family, interface.index, state.ap)
     continue when packet == null
-    require_association(client, session)
     let step = pmf.receive(interface.index, state, packet, random.secure_bytes(32)?)?
+    continue when step == null
+    if step.change != .Idle { require_association(client, session) }
     for request in step.requests {
       let _ = nl.request(client, request.cmd, request.attrs)?
     }
