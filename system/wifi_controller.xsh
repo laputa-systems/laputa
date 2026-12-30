@@ -14,8 +14,8 @@ export type Offer = {network: saved.Network, candidate: rsn.ProtectedCandidate, 
 export enum Session { Psk(rsn.Session), Sae(sae.Session) }
 ## A session is bound to the selected BSSID until teardown.
 export type Link = {offer: Offer, session: Session}
-## One service owns all sockets and serializes commands and ticks.
-export type Controller = {client: nl.Client, events: nl.Client, interface: nl.Interface, directory: Path, link: Link?, avoid: Bytes?, retry: Int}
+## One service owns all sockets and serializes commands and ticks. AVOID holds the access points which failed since the last join.
+export type Controller = {client: nl.Client, events: nl.Client, interface: nl.Interface, directory: Path, link: Link?, avoid: List[Bytes], retry: Int}
 ## Replace the previous controller even on a rejected operation.
 export type Outcome = {controller: Controller, ok: Bool}
 
@@ -34,7 +34,7 @@ export proc open(interface: Str, directory: Path) [process, net, error] -> Resul
   let device = nl.find_interface(client, interface)?
   guard device != null else { fail "missing station interface" }
   ready = true
-  Controller(client:, events:, interface: device, directory:, link: null, avoid: null, retry: 0)
+  Controller(client:, events:, interface: device, directory:, link: null, avoid: [], retry: 0)
 }
 
 pure owner(session: Session) -> nl.Client {
@@ -102,32 +102,36 @@ export proc scan(controller: Controller) [process, net, time, error] -> Result[L
   }
 }
 
-## Prefer a different AP after a loss. Never relax the saved suite.
-export pure select(offers: List[Offer], network: saved.Network, avoid: Bytes?) -> Offer? {
+## Prefer an AP which has not failed yet. Never relax the saved suite.
+export pure select(offers: List[Offer], network: saved.Network, avoid: List[Bytes]) -> Offer? {
   var best: Offer? = null
   for item in offers {
     continue unless item.network == network
     if best == null { best = item } else {
-      let prior = best.candidate.network.bssid == avoid
-      let failed = item.candidate.network.bssid == avoid
+      let prior = best.candidate.network.bssid in avoid
+      let failed = item.candidate.network.bssid in avoid
       if (prior and ! failed) or (prior == failed and item.signal > best.signal) { best = item }
     }
   }
   best
 }
 
-## The networks in range without the one whose access point FAILED, so that a saved network which no longer works does not keep the others from their turn.
-export pure untried(offers: List[Offer], failed: Bytes) -> List[saved.Network] {
-  let given_up = [item.network for item in offers if item.candidate.network.bssid == failed]
-  [item.network for item in offers if item.network not in given_up]
-}
-
+# A retry goes to the networks of which no access point failed, then to those with one left to try, then starts over.
 proc plan_for(c: Controller, request: saved.Request, offers: List[Offer]) -> Result[saved.Plan, Error] {
-  let failed = c.avoid
-  if request == .Restart and c.retry != 0 and failed != null {
-    if let Ok(plan) = saved.prepare(c.directory, request, untried(offers, failed)) { return plan }
+  if request == .Restart and c.retry != 0 {
+    let failed = [item.network for item in offers if item.candidate.network.bssid in c.avoid]
+    let waiting = [item.network for item in offers if item.candidate.network.bssid not in c.avoid]
+    for turn in [[network for network in waiting if network not in failed], waiting] {
+      if let Ok(plan) = saved.prepare(c.directory, request, turn) { return plan }
+    }
   }
   saved.prepare(c.directory, request, [item.network for item in offers])
+}
+
+const REMEMBERED_FAILURES = 64
+
+pure with_failure(avoid: List[Bytes], bssid: Bytes) -> List[Bytes] {
+  if bssid in avoid or avoid.len() >= REMEMBERED_FAILURES { [bssid] } else { [@avoid, bssid] }
 }
 
 proc authenticate(c: Controller, target: Offer, secret: Bytes) -> Result[Session, Error] {
@@ -172,13 +176,13 @@ export proc command(controller: Controller, request: saved.Request) [fs, process
       let target = select(offers, network, c.avoid)
       guard target != null else { return unchanged }
       return Outcome(idle, false) when stop(c) is Err(_)
-      let failed = Outcome({...idle, avoid: target.candidate.network.bssid}, false)
+      let failed = Outcome({...idle, avoid: with_failure(c.avoid, target.candidate.network.bssid)}, false)
       guard let session = authenticate(c, target, secret) else { return failed }
       if saved.commit(c.directory, plan) is Err(_) {
         nl.disconnect(owner(session))
         return failed
       }
-      Outcome({...idle, link: Link(target, session), avoid: null}, true)
+      Outcome({...idle, link: Link(target, session), avoid: []}, true)
     }
   }
 }
@@ -199,7 +203,7 @@ export proc tick(controller: Controller, deadline: Int) [fs, process, env, net, 
   if link != null {
     guard let session = renew(c, link.session, deadline) else {
       nl.disconnect(owner(link.session))
-      return Outcome({...c, link: null, avoid: link.offer.candidate.network.bssid, retry: 0}, false)
+      return Outcome({...c, link: null, avoid: [link.offer.candidate.network.bssid], retry: 0}, false)
     }
     return Outcome({...c, link: Link(link.offer, session)}, true)
   }
