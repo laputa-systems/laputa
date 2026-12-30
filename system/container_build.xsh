@@ -152,6 +152,10 @@ export proc container_prepare_overlay(root: Path, profile: types.SystemProfile, 
   if system_profile.image_carries_proof(profile) {
     container_install_proof(root, profile, overlay)
   }
+  if profile.proof.input_mode == .ProofReboot {
+    fs.install(fp"{root}/profiles/qemu-maintained/usr/lib/init/rc.early.d/00-maintained-state.boot",
+      fp"{overlay}/usr/lib/laputa/serial-state", 0o755, parents: true, overwrite: true)
+  }
   if profile.name == "qemu-maintained" {
     fs.install(fp"{root}/guest/qemu-maintained-health.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-health.xsh", 0o755, parents: true, overwrite: true)
     fs.install(fp"{root}/guest/qemu-maintained-restore.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-restore.xsh", 0o755, parents: true, overwrite: true)

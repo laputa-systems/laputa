@@ -5,6 +5,28 @@ through seatd-mediated devices and Ghostty Custom rendering on virgl. Each
 profile's acceptance test boots the immutable image built by `laputa build`;
 it does not assemble a filesystem from a handwritten package list.
 
+## Serial reboot proof
+
+Use a fresh output directory for the private state fixture. From the
+Laputa checkout with the pinned host tools, seed and sources available,
+set `XSH_HOST` to the absolute host XSH path and `XSH_MODULE_PATH` to
+the checkout and XSH core directory as in the Makefile.
+
+```sh
+export LAPUTA_XSH="$XSH_HOST"
+"$XSH_HOST" tests/integration/maintained_guest.xsh -- --state-disk target/laputa/qemu-serial
+"$XSH_HOST" laputa.xsh -- test qemu-serial
+```
+
+The guest uses the maintained state hook to mount its private ext4 disk
+and bind the account and variable data directories. It records the boot ID
+and digests of the account file and running generation receipt, then asks
+PID 1 to reboot. The next boot must have a different ID and matching
+digests. The host requires one ready marker followed by one success marker.
+The serial test permits QEMU to reboot and requires no graphical input.
+Mac separately tests interactive login against the immutable disk.
+Keep the private state disk out of release bundles.
+
 ## Host targets
 
 The profile CLI runs natively on the host, builds the image in Docker for the
