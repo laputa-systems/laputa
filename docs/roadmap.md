@@ -4,6 +4,62 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+### Handoff, 2026-12-30
+
+Final wind-down. `master` is `d394e9a9` (`Merge pull request #378 from
+laputa-systems/chore/crabc-release`). The two lanes finished in this session
+are ready to merge; neither is merged, and nothing is blocked on further
+Laputa work until their consumers update.
+
+**Shipped work, open PRs (owner merges; all MERGEABLE and CI-passed when
+written):**
+
+| PR | Branch | Head | Work |
+|---|---|---|---|
+| #338 | `feat/asterinas-consumer` | `7c314c13` | Asterinas consumer proofs for xvmm's six `L-X86:CONSUMER/asterinas-*` ids: `tests/system/fixtures/asterinas_guest.xsh` (staged initramfs: PID 1 trampoline sets `XSH_MODULE_PATH`, guest mounts a 64 MiB ext2 store at `/var/lib/laputa/trust`), `tests/system/asterinas_trust_guest.xsh` (persistent barrier reuse, power-cut journal-fsync recovery, restore isolation), `tests/system/asterinas_barrier.xsh` (8 key-change tests), `tests/system/asterinas_parent_death.xsh` + fixture. `system/firecracker*.xsh` and Linux test ids unchanged. |
+| #300 | `feat/xnet-rollback` (stacked on #296) | `64c2ae9a` | Installed generation rollback drill enabler for xnet `N6-F-UNIT-002`: `guest/installed-generation-proof.xsh` takes `LAPUTA_GENERATION_BUNDLE_DISK` and `LAPUTA_GENERATION_PROOF` as an ordered list of plain actions (`status`, `activate`, `confirm`, `rollback`, `report`); pins xnet `285fb1c` (rel 2) for generation two; `docs/XNET.md` documents the words. Retarget to `master` once #296 merges. |
+| #296 | `feat/xnet-stage2` | `9fbe0313` | `xnet` package, xinit unit, narrow firewall admission, profile roots, architecture-filtered profile roots, Git/SSH client in maintained. |
+| #287 | `fix/syslog-confine-etc-group` | `2b43cfeb` | Syslog confinement reads `/etc/group`. |
+
+**Evidence and receipts (durable outside `.work/`):**
+
+- xnet `N6-F-UNIT-002` installed-VM rollback drill passed on x86_64 KVM: xnet
+  `lane-rollback` commit `5a3af68` records
+  `dev/n6/consumers/receipts/laputa-vm-rollback.txt` (qemu-workstation:
+  `rollback_pass=73 rollback_fail=0 host_pass=7 host_fail=0`, six boots
+  activate → unconfirmed candidate → `FELL_BACK` → activate → `confirm,rollback`
+  → `confirm`, ends `drill_ok=1`) and
+  `laputa-vm-rollback-maintained.txt` (qemu-maintained). The receipt names the
+  installed disks and gen-2 bundle ext4 digests; PR #300 carries the table.
+- The built rollback artifacts stay in threadripper
+  `~/repos/laputa-systems/laputa/.work/tmp/xnet-rollback/artifacts/`
+  (`SHA256SUMS`, `drill.xsh`, the two receipt logs) so the xnet receipt can be
+  re-run; they are `.work/` scratch and reproducible from PR #300 and #296.
+- Asterinas consumer tests pass on threadripper x86_64 KVM with Firecracker
+  v1.19.0 (`xsht test --jobs 1 --keep-temp --exact-id`): persistent barrier
+  14.5s, power-cut recovery 7.2s, restore isolation 7.3s, parent death 5.3s,
+  eight barrier-key tests. Markers and the retained temp layout are documented
+  in the PR #338 body; the trust guest calls `fs.sync()` before printing
+  `CUT <phase>` because Asterinas ext2 fsync does not flush just-written inode
+  content before the host kills the VMM.
+
+**Next step / how to resume:**
+
+1. Merge #296, then #300 (retarget `feat/xnet-rollback` to `master`), #338 and
+   #287. Nothing else in Laputa depends on them.
+2. xnet side: merge `lane-rollback` (`5a3af68`) to make `N6-F-UNIT-002`
+   `passing`; re-run the drill from PR #300's bundle images and published
+   columns if re-proving is needed.
+3. xvmm side (captain `ba3d351e` has the full list): add its reviewed epoch
+   pinning Laputa `7c314c13`, wire the six `L-X86:CONSUMER/asterinas-*` trials
+   to the PR #338 ids and backends, and run the sandbox x86_64 cases. The only
+   environment couplings are `/files/{asterinas.elf,laputa-initramfs.cpio.gz}`
+   fallback and writing test temp dirs under `TMPDIR` (tmpfs `/tmp`).
+4. Retired host: `m1-max` holds no Laputa state and is not a Laputa host.
+   `sentry` and `threadripper` remain the working hosts; threadripper holds
+   the xnet receipt artifacts above and the `feat/asterinas-consumer`,
+   `feat/xnet-rollback`, `feat/xnet-stage2` worktrees.
+
 ### Desktop candidates, 2026-12-29
 
 Workstation uses XTTY for hardware trials. The owner accepted the known
