@@ -43,6 +43,17 @@ test test_prefer_other_bss_after_loss_without_switching_suites [error] {
   assert ctl.select([first], saved.Network(b"Home", .Psk), null) == null
 }
 
+test test_a_network_that_failed_leaves_the_others_their_turn [error] {
+  let home = ctl.offer(beacon(FIRST, -4000, wpa.STATION_RSN)?)
+  guard home != null else { fail "valid offer missed" }
+  let candidate = home.candidate
+  let again = {...home, candidate: {...candidate, network: {...candidate.network, bssid: SECOND}}}
+  let work = {...again, network: saved.Network(b"work", .Psk)}
+  assert ctl.untried([home, work], FIRST) == [work.network]
+  assert ctl.untried([home, again], FIRST) == [], "another access point of the network that failed"
+  assert ctl.untried([work], FIRST) == [work.network]
+}
+
 test test_public_ssid_rules_and_private_wire_requests [error] {
   for name in ["", "6c6162", "6C6162", "6162ff", "00", "20", "61e2808b62", "c3a9", "61".repeat(32)?, "61".repeat(33)?] {
     assert names.name_of(name) == wifi.name_of(name)

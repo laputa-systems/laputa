@@ -116,6 +116,20 @@ export pure select(offers: List[Offer], network: saved.Network, avoid: Bytes?) -
   best
 }
 
+## The networks in range without the one whose access point FAILED, so that a saved network which no longer works does not keep the others from their turn.
+export pure untried(offers: List[Offer], failed: Bytes) -> List[saved.Network] {
+  let given_up = [item.network for item in offers if item.candidate.network.bssid == failed]
+  [item.network for item in offers if item.network not in given_up]
+}
+
+proc plan_for(c: Controller, request: saved.Request, offers: List[Offer]) -> Result[saved.Plan, Error] {
+  let failed = c.avoid
+  if request == .Restart and c.retry != 0 and failed != null {
+    if let Ok(plan) = saved.prepare(c.directory, request, untried(offers, failed)) { return plan }
+  }
+  saved.prepare(c.directory, request, [item.network for item in offers])
+}
+
 proc authenticate(c: Controller, target: Offer, secret: Bytes) -> Result[Session, Error] {
   match target.network.security {
     saved.Psk => .Psk(rsn.join(c.client, c.interface, target.candidate, secret)?)
@@ -143,7 +157,7 @@ export proc command(controller: Controller, request: saved.Request) [fs, process
       found
     }
   }
-  guard let plan = saved.prepare(c.directory, request, [item.network for item in offers]) else { return unchanged }
+  guard let plan = plan_for(c, request, offers) else { return unchanged }
   let idle = {...c, link: null, retry: 0}
   match plan.action {
     saved.Remove(network) => {
