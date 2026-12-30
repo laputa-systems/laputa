@@ -335,7 +335,9 @@ The owner approved [shared Crabc within installed generations](rfc/LAP-51-c-free
 on 2026-12-28. Obtain reproducible, digest-pinned dynamic sysroots for both
 Linux architectures. Qualify Tinyland and desktop XSH first, keep the recovery
 path static and switch the loader and applications together. Measurements
-track regressions. Musl remains in use while consumers qualify.
+track regressions. Musl remains in use while consumers qualify. Tinyland,
+ntpd-rs and crabtables link the shared runtime. The kiosk, clock and firewall
+proofs pass with them on x86-64. seatd-rs, doas-rs and desktop XSH follow.
 
 Play's text uses one distribution library after the HarfRust and Skrifa/Swash
 differential qualifies; Ghostty joins when back in scope. Keep
@@ -1121,7 +1123,7 @@ Both passed on Google Cloud on 2026-12-24 ([what it gives](TESTING.md#run-the-cl
 
 #### Time discipline and bootstrap
 
-The in-tree `ntpd-rs` has a Graviola/rustcrypto musl package and xinit service.
+The in-tree `ntpd-rs` has a Graviola/rustcrypto package, on the shared Crabc, and an xinit service.
 It runs as reserved UID/GID 123 with only `CAP_SYS_TIME`; initialization readiness
 does not imply synchronization. The `qemu-maintained` profile enables it with an authenticated NTS-only configuration. Existing systems
 must provision the reserved identity before enabling it. Check

@@ -1,4 +1,5 @@
 ##! Rust package build mechanics.
+use pm.target as pm_target
 use pm.types
 
 ## Link static musl programs against the packaged libc and compiler-rt.
@@ -17,6 +18,41 @@ export proc static_musl_flags(target: types.Target, cc: Path, libdir: Path) [fs,
     }
     types.TargetReserved => Err(types.PmError.PackageContract("unsupported static musl target"))
   }
+}
+
+## Builds release programs that share the installed generation's Crabc, and returns the directory they are in.
+## Buildlib's Crabc linker checks what each of `programs` linked. `cargo` selects the packages, features and programs.
+export proc build_sharing_crabc(programs: List[Str], cargo: List[Str]) [fs, process, env, error] -> Result[Path, Error] {
+  let cc = process.which("cc")?
+  let host = cc.parent.parent
+  let toolchain = host / "lib/rust-nightly"
+  let target_root_value = (e"LAPUTA_ROOT" ?? e"XSH_PM_ROOT" ?? "").trim()
+  let target_root = if target_root_value != "" { fp"{target_root_value}" } else { host.parent }
+  let crabc = target_root / "usr/lib/crabc-dev"
+  let triple = pm_target.rust_triple(pm_target.recipe_target()?)?
+  let release = fp"target/{triple}/release"
+  let binaries = [arg for program in programs for arg in ["--binary", f"{release}/{program}"]]
+  let options = [
+    "--lock", f"{crabc}/sources.lock.json", "--cache", f"{crabc}", "--target", triple, "--linkage", "dynamic",
+    "--linker", "ld.lld", "--rust-std", f"{toolchain}/lib/rustlib", @binaries,
+  ]
+  # A checkout's Cargo config can name a linker and a static musl.
+  p".cargo/config.toml".remove()
+
+  env ({
+    PATH: f"{toolchain}/bin:{cc.parent}:{e"PATH" ?? ""}",
+    CARGO_HOME: fp"{fs.cwd()?}/.cargo-home".display(),
+    CARGO_HOST_LINKER: cc.display(),
+    # rustc loads the proc macros, and the build root has no shared libgcc.
+    CARGO_HOST_RUSTFLAGS: "-C target-feature=-crt-static -C link-arg=-static-libgcc",
+    # panic=abort keeps unwinding out of the image.
+    [f"CARGO_TARGET_{triple.upper().replace("-", with: "_")}_RUSTFLAGS"]: "-C panic=abort",
+  }) {
+    run xsh (host / "lib/buildlib/crabc_cargo.xsh") "--" "--" @options "--" build "--offline" "--locked" "--release" "--config" "source.crates-io.replace-with=\"vendored-sources\"" "--config" \
+      "source.vendored-sources.directory=\"vendor\"" @cargo
+  }
+
+  release
 }
 
 ## Stages the Rust standard library while preserving checkout executable modes and symlink targets.
