@@ -28,6 +28,14 @@ test test_runtime_elf_checks_version_requirements_and_bundled_providers [fs, pro
       }
     }
   }
+  script.write("GLIBC_2.0 { global: answer; };\n")
+  run $cc -shared -nostdlib -fPIC "-Wl,-soname,libgcc_s.so.1" f"-Wl,--version-script={script}" -o $provider $definitions
+  run $cc -shared -nostdlib -fPIC -o $consumer $imports $provider
+  assert elfdeps.verify_runtime_elf(provider, host.machine) is Err(_)
+  let _ = elfdeps.verify_runtime_elf(consumer, host.machine)?
+  run $cc -shared -nostdlib -fPIC "-Wl,-soname,libprivate.so" f"-Wl,--version-script={script}" -o $provider $definitions
+  run $cc -shared -nostdlib -fPIC -o $consumer $imports $provider
+  assert elfdeps.verify_runtime_elf(consumer, host.machine) is Err(_)
   run $cc -shared -nostdlib -fPIC "-Wl,-soname,libc.so.6" -o $provider $definitions
   run $cc -shared -nostdlib -fPIC -o $consumer $imports $provider
   assert elfdeps.verify_runtime_elf(provider, host.machine) is Err(_)

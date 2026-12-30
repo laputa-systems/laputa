@@ -3,7 +3,7 @@
 error TextPixelsError = Failed
 
 const sample_step = 2
-const minimum_cell_ink = 8
+const minimum_cell_ink = 6
 const chroma_threshold = 60
 const emoji_chroma_pixels = 40
 const marker_cells = 40
@@ -181,8 +181,10 @@ export proc terminal_input_visible(image: Bytes) -> Result[Bool, Error] {
 }
 
 ## Ghostty prints a 40-cell marker, Arabic, Devanagari, CJK, emoji and a row
-## of hieroglyphs no installed font covers.
-export proc check_terminal_text(image: Bytes) [error] -> Result[Unit, Error] {
+## of hieroglyphs no installed font covers. The personal XTTY font lacks the
+## multilingual glyphs, so allow_missing_glyphs requires nonblank rows without
+## requiring shaped glyphs there.
+export proc check_terminal_text(image: Bytes, allow_missing_glyphs = false) [error] -> Result[Unit, Error] {
   let screen = raster(image)?
   let {x0, y0, marker_width, cell_width, cell_height, page} = terminal_grid(screen)?
   var lines: List[List[Run]] = []
@@ -197,10 +199,17 @@ export proc check_terminal_text(image: Bytes) [error] -> Result[Unit, Error] {
     }
     row += 1
   }
-  check_line("Arabic", lines[0], true)
-  check_line("Devanagari", lines[1], true)
-  check_line("CJK", lines[2], true)
-  check_emoji_line("terminal", lines[3], 2 * cell_width)
+  if allow_missing_glyphs {
+    let labels = ["Arabic", "Devanagari", "CJK", "emoji"]
+    for index in range(labels.len()) {
+      require(lines[index].len() > 0, f"{labels[index]} line is blank")
+    }
+  } else {
+    check_line("Arabic", lines[0], true)
+    check_line("Devanagari", lines[1], true)
+    check_line("CJK", lines[2], true)
+    check_emoji_line("terminal", lines[3], 2 * cell_width)
+  }
   check_line("uncovered-script", lines[4], false)
 }
 

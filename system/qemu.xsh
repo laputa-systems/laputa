@@ -749,12 +749,12 @@ pure requested_captures(console: Str) -> List[Str] {
   ]
 }
 
-proc verify_capture(name: Str, screenshot: Path, outputs: build.ProfileOutputs) {
+proc verify_capture(name: Str, screenshot: Path, outputs: build.ProfileOutputs, allow_missing_glyphs = false) {
   guard vm.screenshot_is_valid(screenshot) else {
     return Err(types.LaputaError.Profile(f"QMP did not create a nonempty {name} screenshot; inspect {qemu_output_locations(outputs)}"))
   }
   match name {
-    "ghostty-text" => text_pixels.check_terminal_text(screenshot.read_bytes()?)
+    "ghostty-text" => text_pixels.check_terminal_text(screenshot.read_bytes()?, allow_missing_glyphs)
     "play-text" => text_pixels.check_player_text(screenshot.read_bytes()?)
     "browser-page" => text_pixels.check_browser_page(screenshot.read_bytes()?)
     "browser-pdf" => text_pixels.check_browser_pdf(screenshot.read_bytes()?)
@@ -808,7 +808,7 @@ pure profile_watch(
 }
 
 # One proof run: its guest and where the run started and must end.
-type ProofRun = {guest: vm.Guest, profile: types.SystemProfile, outputs: build.ProfileOutputs, started: Int, deadline: Int}
+type ProofRun = {guest: vm.Guest, profile: types.SystemProfile, outputs: build.ProfileOutputs, started: Int, deadline: Int, allow_missing_glyphs: Bool}
 
 # Wait for MARKER while taking and checking every screenshot the guest asks for that CAPTURED does not name yet. Returns the names taken so far.
 proc serve_captures_until(proving: ProofRun, marker: Str, captured: List[Str]) -> Result[List[Str], Error] {
@@ -831,7 +831,7 @@ proc serve_captures_until(proving: ProofRun, marker: Str, captured: List[Str]) -
             capture_path(outputs, name).read_bytes()? == capture_path(outputs, "ghostty-text").read_bytes()? {
           continue
         }
-        verify_capture(name, capture_path(outputs, name), outputs)
+        verify_capture(name, capture_path(outputs, name), outputs, proving.allow_missing_glyphs)
         taken = [@taken, name]
       }
     }
@@ -846,6 +846,7 @@ export proc run_test(
   profile: types.SystemProfile,
   outputs: build.ProfileOutputs,
   proof_disk: ProofDisk? = null,
+  allow_missing_glyphs: Bool = false,
 ) [fs, process, net, time, error] {
   if ! outputs.kernel.exists() or ! outputs.disk.exists() {
     return Err(types.LaputaError.Profile(f"{profile.name} image is missing; run laputa build first"))
@@ -872,7 +873,7 @@ export proc run_test(
   defer vm.stop(guest)
   let started = time.monotonic()?
   let deadline = started + 180000000000
-  let proving = ProofRun(guest:, profile:, outputs:, started:, deadline:)
+  let proving = ProofRun(guest:, profile:, outputs:, started:, deadline:, allow_missing_glyphs:)
   let captured = serve_captures_until(proving, profile.proof.ready_marker, [])?
   let input_operation = match profile.proof.input_mode {
     types.ProofPlain => QmpInput

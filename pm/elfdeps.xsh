@@ -235,42 +235,153 @@ proc dynamic_loads(file: Path, class: Str, endian: Str) -> Result[List[ElfLoadSe
   []
 }
 
-enum VersionTag { StringTable(Int), StringSize(Int), Versions, Other }
+enum VersionTag {
+  StringTable(Int),
+  StringSize(Int),
+  Need(Int),
+  NeedCount(Int),
+  Definition(Int),
+  DefinitionCount(Int),
+  Other,
+}
 
 pure version_tag(tag: Str, value: Int) -> VersionTag {
   match tag {
     "DT_STRTAB" => .StringTable(value)
     "DT_STRSZ" => .StringSize(value)
-    "DT_VERNEED" => .Versions
-    "DT_VERDEF" => .Versions
+    "DT_VERNEED" => .Need(value)
+    "DT_VERNEEDNUM" => .NeedCount(value)
+    "DT_VERDEF" => .Definition(value)
+    "DT_VERDEFNUM" => .DefinitionCount(value)
     else => .Other
   }
 }
 
+# Rust's aarch64 musl cargo dist names the libgcc_s.so.1 unwinding symbols under a GLIBC_2.0 version need; musl ignores version names and gnu-stubs exports the symbols unversioned.
+pure allowed_glibc_need(file: Str, version: Str) -> Bool {
+  file == "libgcc_s.so.1" and version == "GLIBC_2.0"
+}
+
+proc version_table_offset(loads: List[ElfLoadSegment], address: Int, size: Int) -> Result[Int, Error] {
+  guard address >= 0 and size >= 0 else {
+    return Err(types.PmError.PackageContract("ELF version table address is negative"))
+  }
+  for load in loads {
+    continue when address < load.address
+    let delta = address - load.address
+    if delta <= load.size and size <= load.size - delta {
+      return Ok(load.offset + delta)
+    }
+  }
+  Err(types.PmError.PackageContract("ELF version table lies outside its load segments"))
+}
+
+proc version_string(table: Bytes, offset: Int) -> Result[Str, Error] {
+  guard offset >= 0 and offset < table.len() else {
+    return Err(types.PmError.PackageContract("ELF version name offset lies outside its string table"))
+  }
+  let tail = table[offset..]
+  guard let end = tail.find(b"\x00") else {
+    return Err(types.PmError.PackageContract("ELF version name is unterminated"))
+  }
+  tail[..end].utf8()
+}
+
+proc verify_version_needs(file: Path, loads: List[ElfLoadSegment], strings: Bytes, address: Int, count: Int) [fs, error] -> Result[Unit, Error] {
+  var current = address
+  for _ in range(count) {
+    let offset = version_table_offset(loads, current, 16)?
+    let entry = bytes.read_at(file, offset, 16)?
+    let aux_count = bytes.unpack_le(entry, 2, offset: 2)?
+    let name_offset = bytes.unpack_le(entry, 4, offset: 4)?
+    let aux_offset = bytes.unpack_le(entry, 4, offset: 8)?
+    let next = bytes.unpack_le(entry, 4, offset: 12)?
+    let needed_by = version_string(strings, name_offset)?
+    var aux_at = current + aux_offset
+    for _ in range(aux_count) {
+      let aux_file_offset = version_table_offset(loads, aux_at, 16)?
+      let aux = bytes.read_at(file, aux_file_offset, 16)?
+      let version_offset = bytes.unpack_le(aux, 4, offset: 8)?
+      let aux_next = bytes.unpack_le(aux, 4, offset: 12)?
+      let version = version_string(strings, version_offset)?
+      if version.starts_with("GLIBC_") and ! allowed_glibc_need(needed_by, version) {
+        return Err(types.PmError.PackageContract(f"{file} uses glibc symbol versions"))
+      }
+      break when aux_next == 0
+      aux_at += aux_next
+    }
+    break when next == 0
+    current += next
+  }
+  Ok()
+}
+
+proc verify_version_definitions(file: Path, loads: List[ElfLoadSegment], strings: Bytes, address: Int, count: Int) [fs, error] -> Result[Unit, Error] {
+  var current = address
+  for _ in range(count) {
+    let offset = version_table_offset(loads, current, 20)?
+    let entry = bytes.read_at(file, offset, 20)?
+    let aux_count = bytes.unpack_le(entry, 2, offset: 6)?
+    let aux_offset = bytes.unpack_le(entry, 4, offset: 12)?
+    let next = bytes.unpack_le(entry, 4, offset: 16)?
+    var aux_at = current + aux_offset
+    for _ in range(aux_count) {
+      let aux_file_offset = version_table_offset(loads, aux_at, 8)?
+      let aux = bytes.read_at(file, aux_file_offset, 8)?
+      let name_offset = bytes.unpack_le(aux, 4, offset: 0)?
+      let aux_next = bytes.unpack_le(aux, 4, offset: 4)?
+      let version = version_string(strings, name_offset)?
+      if version.starts_with("GLIBC_") {
+        return Err(types.PmError.PackageContract(f"{file} uses glibc symbol versions"))
+      }
+      break when aux_next == 0
+      aux_at += aux_next
+    }
+    break when next == 0
+    current += next
+  }
+  Ok()
+}
+
 # Version names live in the dynamic string table even after stripping section headers.
-proc verify_versions(file: Path, tags: List[VersionTag]) {
+proc verify_versions(file: Path, tags: List[VersionTag]) -> Result[Unit, Error] {
   var address = -1
   var size = -1
-  var versioned = false
+  var verneed = 0
+  var verneed_count = 0
+  var verdef = 0
+  var verdef_count = 0
   for item in tags {
     match item {
       StringTable(value) => address = value
       StringSize(value) => size = value
-      Versions => versioned = true
+      Need(value) => verneed = value
+      NeedCount(value) => verneed_count = value
+      Definition(value) => verdef = value
+      DefinitionCount(value) => verdef_count = value
       Other => {}
     }
   }
-  return unless versioned
-  for load in dynamic_loads(file, "ELF64", "little")? {
-    continue when address < load.address or size <= 0
-    let delta = address - load.address
-    continue when delta > load.size or size > load.size - delta
-    if b"GLIBC_" in bytes.read_at(file, load.offset + delta, size)? {
-      return Err(types.PmError.PackageContract(f"{file} uses glibc symbol versions"))
-    }
-    return
+  return Ok() unless verneed != 0 or verdef != 0
+  guard address >= 0 and size > 0 else {
+    return Err(types.PmError.PackageContract(f"{file} has an invalid version string table"))
   }
-  return Err(types.PmError.PackageContract(f"{file} has an invalid version string table"))
+  let loads = dynamic_loads(file, "ELF64", "little")?
+  let strings_offset = version_table_offset(loads, address, size)?
+  let strings = bytes.read_at(file, strings_offset, size)?
+  if verneed != 0 {
+    guard verneed_count > 0 else {
+      return Err(types.PmError.PackageContract(f"{file} has an invalid version need count"))
+    }
+    verify_version_needs(file, loads, strings, verneed, verneed_count)?
+  }
+  if verdef != 0 {
+    guard verdef_count > 0 else {
+      return Err(types.PmError.PackageContract(f"{file} has an invalid version definition count"))
+    }
+    verify_version_definitions(file, loads, strings, verdef, verdef_count)?
+  }
+  Ok()
 }
 
 ## Self-contained ELF needs explicit provenance even when built as a shared object.
@@ -292,7 +403,7 @@ export proc verify_runtime_elf(file: Path, arch: Str) [fs, error] -> Result[Runt
       return Err(types.PmError.PackageContract(f"{file} names forbidden libc component {name}"))
     }
   }
-  verify_versions(file, [version_tag(item.tag, item.value) for item in info.dynamic_tags])
+  verify_versions(file, [version_tag(item.tag, item.value) for item in info.dynamic_tags])?
   if info.interpreter == "" and info.needed.is_empty() { .SelfContained } else { .Dynamic }
 }
 
