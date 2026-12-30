@@ -24,9 +24,18 @@ pure musl_loader_soname(soname: Str) -> Bool {
   false
 }
 
-## Exported PM declaration `elf_info_mentions_musl`.
-export pure elf_info_mentions_musl(needed: List[Str], interpreter: Str) -> Bool {
-  return true when "ld-musl-" in interpreter
+# A shared Crabc program names its own interpreter, which supplies `libc.so` and none of musl's other
+# library names. A library names no interpreter, so its libc is musl's.
+pure loader_supplies(soname: Str, interpreter: Str) -> Bool {
+  if "ld-crabc-" in interpreter { soname == "libc.so" } else { musl_loader_soname(soname) }
+}
+
+pure loader_package(interpreter: Str) -> Str {
+  if "ld-crabc-" in interpreter { "crabc-runtime" } else { "musl" }
+}
+
+pure needs_loader(needed: List[Str], interpreter: Str) -> Bool {
+  return true when "ld-crabc-" in interpreter or "ld-musl-" in interpreter
 
   for name in needed {
     return true when musl_loader_soname(name)
@@ -76,8 +85,9 @@ export pure missing_elf_runtime_dependencies_with_allowed(
 ) -> List[ElfDependencyFailure] {
   var failures: List[ElfDependencyFailure] = []
 
-  if elf_info_mentions_musl(needed, interpreter) and pkg_name != "musl" and ! (allowed.get("musl") ?? false) {
-    failures += [{pkg: pkg_name, file: fp"", soname: "libc.so", gap: .Undeclared("musl")}]
+  let loader = loader_package(interpreter)
+  if needs_loader(needed, interpreter) and pkg_name != loader and ! (allowed.get(loader) ?? false) {
+    failures += [{pkg: pkg_name, file: fp"", soname: "libc.so", gap: .Undeclared(loader)}]
   }
 
   for soname in needed {
@@ -89,7 +99,7 @@ export pure missing_elf_runtime_dependencies_with_allowed(
       continue
     }
 
-    continue when musl_loader_soname(soname)
+    continue when loader_supplies(soname, interpreter)
     guard let provider = providers.get(soname) else {
       failures += [{pkg: pkg_name, file: fp"", soname, gap: .Unprovided}]
       continue
@@ -224,7 +234,7 @@ proc loadable_program_headers(file: Path, class: Str, endian: Str) -> Result[Boo
   false
 }
 
-proc resolved_providers(root: Path, pkg_name: Str, allowed: Map[Bool], needed: List[Str], search_dirs: List[Str], class: Str, endian: Str, machine: Str, providers: Map[Str], previous_checks: Map[Bool]) -> Result[ResolvedScan, Error] {
+proc resolved_providers(root: Path, pkg_name: Str, allowed: Map[Bool], needed: List[Str], interpreter: Str, search_dirs: List[Str], class: Str, endian: Str, machine: Str, providers: Map[Str], previous_checks: Map[Bool]) -> Result[ResolvedScan, Error] {
   var resolved: Map[ResolvedLibrary] = {}
   var checked = previous_checks
   var dirs = search_dirs
@@ -235,7 +245,7 @@ proc resolved_providers(root: Path, pkg_name: Str, allowed: Map[Bool], needed: L
     dirs += ["/lib", "/usr/local/lib", "/usr/lib"]
   }
   for name in needed {
-    continue when "/" in name or musl_loader_soname(name)
+    continue when "/" in name or loader_supplies(name, interpreter)
     var first_target = p""
     var first_path = p""
     for dir in dirs {
@@ -322,7 +332,7 @@ export proc installed_file_elf_dependency_failures(
 ) [fs, error] -> Result[List[ElfDependencyFailure], Error] {
   return [] when path_value.is_symlink()
   if let Ok(info) = elf.inspect(path_value) {
-    let resolved = resolved_providers(root, pkg_name, allowed, info.needed, elf_search_paths(rel_path, info.rpath, info.runpath), info.class, info.endian, info.machine, providers, {})?.libraries
+    let resolved = resolved_providers(root, pkg_name, allowed, info.needed, info.interpreter, elf_search_paths(rel_path, info.rpath, info.runpath), info.class, info.endian, info.machine, providers, {})?.libraries
     resolved_failures(pkg_name, allowed, rel_path, info.needed, info.interpreter, resolved)
   } else {
     []
@@ -336,10 +346,10 @@ export proc installed_elf_providers(root: Path, rel_path: Path, providers: Map[S
   let target = library_target(root, rel_path)?
   return owners when target.path == ""
   if let Ok(info) = elf.inspect(fp"{root}/{target.path}") {
-    let resolved = resolved_providers(root, "", allowed, info.needed, elf_search_paths(rel_path, info.rpath, info.runpath), info.class, info.endian, info.machine, providers, {})?.libraries
+    let resolved = resolved_providers(root, "", allowed, info.needed, info.interpreter, elf_search_paths(rel_path, info.rpath, info.runpath), info.class, info.endian, info.machine, providers, {})?.libraries
     for name in info.needed {
-      if musl_loader_soname(name) {
-        owners[name] = "musl"
+      if loader_supplies(name, info.interpreter) {
+        owners[name] = loader_package(info.interpreter)
       } else if name in resolved {
         owners[name] = resolved.get(name)?.owner
       }
@@ -393,7 +403,7 @@ export proc package_elf_dependency_failures(root: Path, pkg_name: Str, allowed: 
     if let Ok(info) = elf.inspect(file) {
       reached[target.path.display()] = true
       let dirs = elf_search_paths(walk.path, info.rpath, info.runpath) + walk.inherited
-      let scan = resolved_providers(root, pkg_name, allowed, info.needed, dirs, info.class, info.endian, info.machine, providers, checked)?
+      let scan = resolved_providers(root, pkg_name, allowed, info.needed, info.interpreter, dirs, info.class, info.endian, info.machine, providers, checked)?
       checked = scan.checked
       let resolved = scan.libraries
       if own.get(target.path.display()) ?? false {
