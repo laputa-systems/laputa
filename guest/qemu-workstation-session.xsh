@@ -816,6 +816,30 @@ proc switch_terminals(here: Desk) -> Result[Bool, Error] {
   is_locked(here.session.socket)
 }
 
+proc show_console(number: Int) {
+  let screen = unix.open_fd(p"/dev/tty0", write: true)?
+  defer unix.close_fd(screen)
+  let _ = linux.ioctl(screen, linux.net_constants().VT_ACTIVATE, bytes.pack_le(number, 4)?, 0)?
+}
+
+# A compositor that doesn't answer for longer than the seat service waits gives up the seat late, and gets it back with its console.
+proc switch_while_stopped(here: Desk, compositor: Int) -> Result[Bool, Error] {
+  let away = fp"{here.session.runtime}/laputa-seat-disabled"
+  let back = fp"{here.session.runtime}/laputa-seat-enabled"
+  away.remove()
+  back.remove()
+  process.kill(compositor, signal: "STOP")
+  let shown = show_console(2)
+  time.sleep(7s)
+  process.kill(compositor, signal: "CONT")
+  shown?
+  desk.wait_file(away, "the compositor did not give up the seat", 10)
+  show_console(1)
+  desk.wait_file(back, "the compositor did not get the seat back", 10)
+  time.sleep(1s)
+  is_locked(here.session.socket)
+}
+
 # The idle timeout, a seat that follows the virtual consoles, and a compositor that dies while locked. They need another compositor, so they come last.
 proc restarts(here: Desk) -> Result[Bool, Error] {
   let socket = here.session.socket
@@ -838,6 +862,7 @@ proc restarts(here: Desk) -> Result[Bool, Error] {
   ok = report("idle-locks", becomes(socket, true, 40)?, f"after {(time.monotonic()? - started) / 1000000000} s") and ok
   capture("locked-idle")
   ok = report("lock-vt-switch", switch_terminals(here)?, "there and back") and ok
+  ok = report("lock-vt-switch-late", switch_while_stopped(here, second)? and desk.compositor()? == second, "there and back with a compositor that answers late") and ok
 
   process.kill(second, signal: "KILL")
   let _ = restarted(second)?

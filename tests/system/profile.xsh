@@ -211,15 +211,6 @@ test test_the_browser_never_asks_for_the_file_chooser_it_lacks [fs, error] { |ct
   }
 }
 
-test test_the_workstation_boot_keeps_the_rule_that_opens_its_lock [fs, process, error] { |ctx|
-  let work = test.temp_dir(ctx, name: "lock-rule")?
-  let probe = run.capture --text unshare -Urm mount -t tmpfs tmpfs $work
-  test.skip("unprivileged user and mount namespaces are unavailable") when ! probe.status.ok
-  let drill = run.capture --text $ctx.xsh_bin tests/integration/lock_rule.xsh
-  assert drill.status.ok, drill.stderr
-  assert "PASS hook: " in drill.stdout
-}
-
 type Started = {shell: Str, plain: Bool, argv: List[Str]}
 
 test test_the_workstation_terminal_starts_without_the_users_shell_or_settings [fs, process, error] { |ctx|

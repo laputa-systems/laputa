@@ -349,23 +349,23 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
 - **A compositor that dies while locked comes back locked.** A reboot starts as
   `lock-at-start` says.
 - **With a password from the installer, `doas` asks for it.** The installer writes
-  `/etc/doas.conf` with `permit :wheel` and a free rule for `check-password.xsh` without
-  arguments for older lock configurations, and others for
-  [USB drives](#usb-drives) and [Wi-Fi](#wi-fi). So the user's own programs can test a
-  password, without a limit on tries, but can't become root without one. A program that shows a false prompt
-  can still learn it.
+  `/etc/doas.conf` with `permit :wheel` and free rules for
+  [USB drives](#usb-drives) and [Wi-Fi](#wi-fi). The user's own programs can't become root
+  without the password. They can try passwords at the lock's check, without a limit on
+  tries but with a line in the `doas` log for each wrong one. A program that shows a
+  false prompt can still learn it.
 - **The lock works independently of administrative policy.** A missing, unsafe or
-  malformed `/etc/doas.conf` still prevents administrative commands. Unlocking
+  malformed policy still prevents administrative commands. Unlocking
   does not grant repair privileges. Keep a recovery path available and check
-  edits as the desktop user before restarting. The boot rule in `/etc/doas.d`
-  serves older generations using the previous checker.
+  edits as the desktop user:
 
   ```sh
-  doas -C /etc/doas.conf /usr/lib/laputa/check-password.xsh
+  doas -C /etc/doas.conf /usr/lib/laputa/drives-root.xsh
   ```
 
   An error names the line. `permit` or `deny` means that every line parses. The command
-  doesn't look at the owner and mode: the file has to be root's, with mode 0644.
+  doesn't look at the owner and mode: the file has to be root's, with mode 0644. Files in
+  `/etc/doas.d` [count too](DOAS.md#policy).
 - **What runs `doas -n`, or has no terminal, gets no root there:** it ends with status 1
   and `doas: a password is needed`. `doas` doesn't remember an answer.
 - **The live image and an unattended install keep `permit nopass :wheel`,** so
@@ -374,13 +374,11 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
 
   ```
   permit :wheel
-  permit nopass :wheel as root cmd /usr/lib/laputa/check-password.xsh args
   permit nopass :wheel as root cmd /usr/lib/laputa/drives-root.xsh args
   permit nopass :wheel as root cmd /usr/lib/laputa/wifi-root.xsh args
   ```
 
-  The last matching rule wins, so keep them in this order. Only older lock
-  configurations need the second rule. The other two let `drives` and `wifi` work. A
+  The last matching rule wins, so keep them in this order. The last two let `drives` and `wifi` work. A
   system whose installer set a password before one of them existed needs its line added by
   hand.
 - **`doas poweroff` turns the machine off and `doas reboot` restarts it.** Both ask PID 1, which
@@ -445,20 +443,12 @@ launcher for this boot only. The installed account, policy and services stay in 
 The preceding test covers the firmware boot. As the desktop user, the drill tries to become root
 without the password: through other commands, arguments and spellings of the path, and
 through a planted `PATH`, home, module path, cache, shadow file, working directory, limits
-and umask. Then it types a wrong and the right password at `doas`, adds a rule that takes the
-free ones away and checks that the lock still opens, and changes the password with
-`doas passwd laputa`:
+and umask. Then it types a wrong and the right password at `doas`, asks from confined programs,
+restarts and kills the service while commands run, reads the log, changes the policy and
+checks that the lock still opens, and changes the password with `doas passwd laputa`:
 
 ```sh
 $XSH_HOST tests/integration/workstation_doas.xsh -- target/laputa-installer-x86_64-manual/target.img
-```
-
-The rule for the lock has a drill that needs no disk. As root and with a static `doas`, it
-asks that `doas` for the password under eight versions of `/etc/doas.conf`, before and after
-the boot hook runs. Without `--doas` it proves the hook alone, as any user:
-
-```sh
-$XSH_HOST tests/integration/lock_rule.xsh -- --doas DOAS
 ```
 
 ### USB drives
