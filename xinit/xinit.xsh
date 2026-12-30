@@ -90,6 +90,40 @@ const idle_hook = HookRun(step: "", pid: 0, deadline: 0)
 
 const hook_reported = 70
 
+# The directory name of the scanner's event log, so no service can have it.
+const event_log_name = "xinit"
+const event_log_size = 262144
+const event_log_keep = 3
+
+## What happened to a service, or to the scanner when the event names none.
+enum EventKind: Str {
+  Scan = "scan",
+  Shutdown = "shutdown",
+  Requested = "requested",
+  Started = "started",
+  Ready = "ready",
+  ReadinessTimeout = "readiness-timeout",
+  Exited = "exited",
+  Failed = "failed",
+  Stopping = "stopping",
+  Stopped = "stopped",
+}
+
+type ScanEvent = {
+  format: Str,
+  boot_id: Str,
+  scanner_pid: Int,
+  monotonic_ms: Int,
+  wall_ms: Int,
+  event: EventKind,
+  detail: Str,
+  service: Str,
+  state: Str,
+  pid: Int,
+  restarts: Int,
+  retry_ms: Int?,
+}
+
 ## What a unit has asked to end: process groups and, with `tree`, the cgroup of its service. At `deadline` xinit kills
 ## what is left or, once it is `killed`, gives up. `next` is the step that waits for the end.
 type Ending = {groups: List[Int], tree: Bool, deadline: Int, killed: Bool, next: Str}
@@ -957,6 +991,10 @@ proc check_service_names(values: List[Str], source: Path, field: Str) {
 proc check_service_values(service: Service) {
   let source = service.path
   check_service_name(service.name, source, "name")
+
+  if service.name == event_log_name {
+    service_field_error(source, "name", f"'{event_log_name}' is the scanner's own log")
+  }
 
   if service.kind not in ["longrun", "oneshot", "scripted"] {
     service_field_error(source, "kind", "must be longrun, oneshot, or scripted")
@@ -2266,6 +2304,7 @@ proc report_hook_exit(unit: ServiceUnit, status: Status) {
 proc hook_ended(unit: ServiceUnit, succeeded: Bool, left: List[Int], now: Int) -> Result[ServiceUnit] {
   let idle: ServiceUnit = {...unit, hook: idle_hook}
   let step = unit.hook.step
+  record_event(.Failed, unit, step) when ! succeeded and step in ["stop", "finish", "reload"]
 
   if step == "stop" {
     let settled = if ! succeeded and unit.desired == "down" { "failed" } else { unit.settled }
@@ -2281,7 +2320,7 @@ proc hook_ended(unit: ServiceUnit, succeeded: Bool, left: List[Int], now: Int) -
   return begin_ending(idle, left, "", now)? when step == "reload"
 
   if step == "start" {
-    return fail_unit(idle, unit.restarts, now)? when ! succeeded
+    return fail_unit(idle, step, unit.restarts, now)? when ! succeeded
     return mark_unit_running(idle, true)? when "ready" not in unit.service.hooks
     return begin_hook({...idle, started_at: now}, "ready", now)
   }
@@ -2306,6 +2345,7 @@ proc expire_hook(unit: ServiceUnit, now: Int) -> Result[ServiceUnit] {
 proc mark_unit_running(unit: ServiceUnit, ready: Bool) -> Result[ServiceUnit] {
   let running: ServiceUnit = {...unit, state: "running", ready, notify_fd: -1}
   write_status(unit_saved_status(running))
+  record_event(if ready { .Ready } else { .ReadinessTimeout }, running)
   running
 }
 
@@ -2383,7 +2423,42 @@ proc report_unit_failure(name: Str, step: Str, problem: Error) {
   eprint --flush f"xinit-{step}-failed: service={name} {problem.message}"
 }
 
-proc fail_unit(unit: ServiceUnit, restarts: Int, now: Int) -> Result[ServiceUnit] {
+# Appends one line to the scanner's event log. Its text is a fixed word, a hook name or an exit status and never an
+# error message, which may quote a command. The log is for reading later, so no failure to write it reaches a service.
+proc record_event(event: EventKind, unit: ServiceUnit?, detail = "", retry_ms: Int? = null) {
+  let _ = try {
+    let saved = if unit == null { default_status("") } else { unit_saved_status(unit) }
+    let entry = ScanEvent(
+      format: "xinit-event-1",
+      boot_id: (p"/proc/sys/kernel/random/boot_id".read_text() ?? "").trim(),
+      scanner_pid: process.current_pid()?,
+      monotonic_ms: elapsed_now_ms()?,
+      wall_ms: time.now(),
+      event:,
+      detail:,
+      service: saved.name,
+      state: if unit == null { "" } else { saved.state },
+      pid: saved.pid,
+      restarts: saved.restarts,
+      retry_ms:,
+    )
+    let target = log_path(event_log_name)?
+    target.parent.mkdir()
+    maybe_rotate_log(event_log_name, event_log_size, event_log_keep)
+    target.write("", mode: 0o600) unless target.exists()
+    let fd = unix.open_fd(target, write: true, flags: ["append", "nofollow"])?
+    defer unix.close_fd(fd)
+    unix.write_fd(fd, bytes.from_text(f"{json.encode(entry)?}\n"))
+  }
+}
+
+# How a process ended, as a word and a number.
+proc exit_detail(status: Status) -> Str {
+  if let Ok(signal) = status.signal_number() { return f"signal {signal}" }
+  f"status {status.shell_code() ?? -1}"
+}
+
+proc fail_unit(unit: ServiceUnit, step: Str, restarts: Int, now: Int) -> Result[ServiceUnit] {
   let failed: ServiceUnit = {
     ...unit,
     state: "failed",
@@ -2396,12 +2471,13 @@ proc fail_unit(unit: ServiceUnit, restarts: Int, now: Int) -> Result[ServiceUnit
     notify_fd: -1,
   }
   write_status(unit_saved_status(failed))
+  record_event(.Failed, failed, step, if retry_failed_start(failed) { unit.current_delay } else { null })
   failed
 }
 
 proc mark_unit_failed(unit: ServiceUnit, restarts: Int, step: Str, problem: Error) -> Result[ServiceUnit] {
   report_unit_failure(unit.service.name, step, problem)
-  fail_unit(unit, restarts, elapsed_now_ms()?)?
+  fail_unit(unit, step, restarts, elapsed_now_ms()?)?
 }
 
 pure retry_failed_start(unit: ServiceUnit) -> Bool {
@@ -2460,6 +2536,7 @@ proc reconcile_one(held: ServiceUnit, units: List[ServiceUnit], now: Int) -> Res
   match begin_start(unit, restarts, now) {
     Ok(started) => {
       write_status(unit_saved_status(started))
+      record_event(.Started, started)
       started
     }
     Err(XinitError.Cleanup {message}) => Err(XinitError.Cleanup(message:))
@@ -2553,6 +2630,7 @@ proc settle(unit: ServiceUnit) -> Result[ServiceUnit] {
   }
 
   write_status(unit_saved_status(settled))
+  record_event(.Stopped, settled) unless settled.state == "dead"
   settled
 }
 
@@ -2579,6 +2657,7 @@ proc begin_stop(unit: ServiceUnit, settled: Str, now: Int) -> Result[ServiceUnit
     notify_fd: -1,
     hook: idle_hook,
   }
+  record_event(.Stopping, stopping)
   write_status(unit_saved_status(stopping))
   begin_ending(stopping, started_groups([unit.hook.pid]), "stop", now)?
 }
@@ -2607,6 +2686,7 @@ proc leader_exited(unit: ServiceUnit, status: Status, now: Int) -> Result[Servic
     hook: idle_hook,
     settled: if restarted { "dead" } else { "stopped" },
   }
+  record_event(.Exited, {...exited, state: exited.settled}, exit_detail(status), if restarted { delay } else { null })
   write_status(unit_saved_status(exited))
   begin_ending(exited, started_groups([unit.pid, unit.hook.pid]), "finish", now, tree: true)?
 }
@@ -2704,6 +2784,7 @@ proc apply_one(unit: ServiceUnit, desired: Str, now: Int) -> Result[ServiceUnit]
 
 proc apply_request(units: List[ServiceUnit], name: Str, desired: Str) -> Result[List[ServiceUnit]] {
   let now = elapsed_now_ms()?
+  for unit in units { record_event(.Requested, unit, desired) when unit.service.name == name }
   [if unit.service.name == name { apply_one(unit, desired, now)? } else { unit } for unit in units]
 }
 
@@ -2973,6 +3054,7 @@ proc scan_units(services: List[Service]) {
   let wake_fd = prepare_scanner_wake()?
   defer unix.close_fd(wake_fd)
   write_scanner_marker()
+  record_event(.Scan, null)
 
   while true {
     if ! shutting_down {
@@ -3008,6 +3090,7 @@ proc scan_units(services: List[Service]) {
     if event.kind == "signal" and (event.signal == "TERM" or event.signal == "INT") {
       if ! shutting_down {
         shutting_down = true
+        record_event(.Shutdown, null)
         shutdown_groups = [unit.pid for unit in units if unit.pid > 0]
         units = request_shutdown(units, elapsed_now_ms()?)?
       }

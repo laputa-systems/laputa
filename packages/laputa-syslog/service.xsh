@@ -42,8 +42,9 @@ export let service = {
     stable_after_ms: 10000,
   },
   logging: "append",
-  # It takes text from every process on the system, so it gets its own directory, its program and the boot ID.
-  confine: {read: ["/usr", "/proc/sys/kernel/random"], write: ["/run/syslog"]},
+  # It takes text from every process on the system, so it gets its own directory, its program, the boot ID and the
+  # account names, which XSH reads to tell the receiver its own user.
+  confine: {read: ["/usr", "/proc/sys/kernel/random", "/etc/passwd", "/etc/group"], write: ["/run/syslog"]},
 }
 
 ## Reports whether the socket is published and who owns it. A missing or

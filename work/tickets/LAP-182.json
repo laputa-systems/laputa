@@ -7,7 +7,7 @@
   },
   "title": "Qualify a small typed service-event stream for system diagnostics",
   "priority": "P3",
-  "state": "open",
+  "state": "closed",
   "problem": "Human-oriented logs and status snapshots do not provide one simple queryable timeline of service state transitions, readiness, restart and boot failure. Existing diagnostics, XSH traces and execution census already offer pieces; a new telemetry platform would duplicate them. Where: `xinit/xinit.xsh`, `packages/laputa-diagnostics`, `system/diagnostics.xsh`, existing XSH trace surfaces and fleet stats SDK; LAP-174 owns service output capture.",
   "recommendation": "Pilot a bounded, versioned typed event record for xinit lifecycle transitions, using existing diagnostic persistence and XSH facilities. Include boot/session identity, service, transition/reason, monotonic ordering and optional wall time; keep command secrets out. Keep this distinct from stdout/stderr logs. Demonstrate local inspection and an optional consumer/export adapter compatible with the existing stats direction, without making network telemetry, a database, OTel or an eBPF daemon a boot dependency. Coordinate rather than implement a parallel stats SDK.",
   "done_when": [
@@ -17,5 +17,10 @@
     "xinit/xinit.xsh",
     "packages/laputa-diagnostics",
     "system/diagnostics.xsh"
-  ]
+  ],
+  "resolution": "done",
+  "completion": {
+    "revision": "48f7cf8c1fc288df109cacc85912d3cf17b14556",
+    "verified": "The scanner writes one typed JSON line per service change to its own log, capped at about 1 MiB. Tests against a live scanner replay startup, a readiness timeout, crashes with backoff, a reload, an operator restart and shutdown, check order and reasons, keep a secret in an error out of the log, and start a service when the log cannot be written. In a QEMU guest the log survived the reboot, told how the last boot ended and agreed with the state of every service. xinit/docs/INIT.md has the schema, limits and a query. No exporter was added: nothing consumes one yet."
+  }
 }
