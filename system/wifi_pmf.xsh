@@ -86,7 +86,7 @@ proc authenticate(state: State, incoming: frame.KeyFrame, pair: Bool) [error] ->
     }
   }
   let active = state.installed
-  return null when active == null or ! valid_mic(active.ptk, incoming)?
+  return null when active == null or ! valid_mic(active.ptk, incoming)
   guard ! pair or incoming.nonce == active.anonce else { fail "SAE pairwise nonce changed" }
   Proof(ptk: active.ptk, anonce: active.anonce, snonce: active.snonce, attempts: 0)
 }

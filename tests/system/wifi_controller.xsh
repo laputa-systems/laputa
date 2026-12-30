@@ -8,6 +8,8 @@ use system.wifi_wpa_handshake as wpa
 
 const FIRST = b"\x02\x00\x00\x00\x01\x00"
 const SECOND = b"\x02\x00\x00\x00\x02\x00"
+const SCAN_GROUP = 5
+const MLME_GROUP = 6
 const WMM_RSN = b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x02\x0c\x00"
 const SAE_WMM_RSN = b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x08\xcc\x00"
 
@@ -57,9 +59,6 @@ test test_ordinary_access_points_are_listed [error] {
 }
 
 type Air = {ssid: Bytes, ap: Int, mbm: Int}
-
-const SCAN_GROUP = 5
-const MLME_GROUP = 6
 
 proc on_air(item: Air) -> Result[Bytes, Error] {
   let elements = bytes.concat([b"\x00", bytes.pack_be(item.ssid.len(), 1)?, item.ssid, wpa.STATION_RSN])

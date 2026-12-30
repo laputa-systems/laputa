@@ -6,6 +6,8 @@ use system.wifi_sae as sae
 use system.wifi_saved as saved
 use system.wifi_station as station
 
+const REMEMBERED_FAILURES = 64
+
 ## An exact protected offer with signal in dBm.
 export type Offer = {network: saved.Network, candidate: rsn.ProtectedCandidate, signal: Int}
 
@@ -121,8 +123,6 @@ proc plan_for(c: Controller, request: saved.Request, offers: List[Offer]) -> Res
   }
   saved.prepare(c.directory, request, [item.network for item in offers])
 }
-
-const REMEMBERED_FAILURES = 64
 
 pure with_failure(avoid: List[Bytes], bssid: Bytes) -> List[Bytes] {
   if bssid in avoid or avoid.len() >= REMEMBERED_FAILURES { [bssid] } else { [@avoid, bssid] }

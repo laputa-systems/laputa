@@ -1,5 +1,11 @@
 ##! Parsing of RSN EAPOL-Key frames.
 
+const CCMP = b"\x00\x0f\xac\x04"
+const BIP_CMAC_128 = b"\x00\x0f\xac\x06"
+const MFP_REQUIRED = 64
+const MFP_CAPABLE = 128
+const SPP_AMSDU_REQUIRED = 2048
+
 ## Parsed key fields and the exact declared bytes covered by the MIC.
 export type KeyFrame = {version: Int, info: Int, key_length: Int, replay: Bytes, nonce: Bytes, iv: Bytes, rsc: Bytes, mic: Bytes, data: Bytes, authenticated: Bytes}
 
@@ -24,12 +30,6 @@ export enum Suite { Psk, Sae }
 pure be16(value: Bytes) -> Int {
   (value.byte_at(0) ?? 0) * 256 + (value.byte_at(1) ?? 0)
 }
-
-const CCMP = b"\x00\x0f\xac\x04"
-const BIP_CMAC_128 = b"\x00\x0f\xac\x06"
-const MFP_REQUIRED = 64
-const MFP_CAPABLE = 128
-const SPP_AMSDU_REQUIRED = 2048
 
 ## Reads an RSN element from an access point. Null for a malformed element, for more than one suite of a kind, and for a cipher, key management or required feature which this station lacks. Other capabilities are the access point's own offers and do not matter.
 export pure rsn_suite(element: Bytes) -> Suite? {
