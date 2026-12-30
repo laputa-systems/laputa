@@ -1,25 +1,21 @@
 name: publish-generation
 
-# Publishes the minimal qemu-serial generation (profile bundle and PM
-# artifact tree) as a prerelease tagged by generation digest, for pin
-# consumption by downstream qualification (laputa-systems/mac). The arm64
-# runner is load-bearing: profile target arch follows the host.
-
 on:
   push:
     branches: [master]
     paths:
       - 'profiles/qemu-serial.xsh'
       - 'profiles/qemu-serial/**'
-      - 'guest/qemu-serial-proof.xsh'
+      - 'guest/**'
       - 'packages/**'
       - 'seed/**'
       - 'system/**'
       - 'pm/**'
       - 'pm.xsh'
+      - 'laputa.xsh'
       - 'Makefile'
       - 'infra/asterinas/inputs.lock'
-      - 'ci/xsh-release.sums'
+      - 'ci/**'
       - '.github/workflows/publish-generation.yml'
   workflow_dispatch:
 
@@ -29,67 +25,60 @@ concurrency:
   group: "${{ github.workflow }}-${{ github.ref }}"
   cancel-in-progress: false
 
-defaults:
-  run:
-    shell: bash -euo pipefail {0}
-
 jobs:
   qemu-serial:
-    name: publish qemu-serial generation
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 240
+    permissions:
+      contents: read
+    env:
+      XSH_MODULE_PATH: ${{ github.workspace }}:${{ github.workspace }}/.out/seed/aarch64/core
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: laputa-systems/buildlib/setup@v0.17.0
+        with:
+          tools: rg jaq
+          lock: .github/tools.lock.json
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            .cache/sources
+            .out/artifacts/aarch64
+          key: qemu-serial-${{ github.sha }}
+          restore-keys: qemu-serial-
+      - run: make host-xsh fetch-seed seed
+      - run: .out/host/aarch64/xsh ci/serial.xsh -- build
+      - run: .out/host/aarch64/xsh pm.xsh -- repo publish target/laputa/qemu-serial/current/build-plan.json --store .out/artifacts/aarch64
+        env:
+          XSH_PM_REPO: file://${{ github.workspace }}/.out/pm-tree
+      - run: .out/host/aarch64/xsh ci/serial.xsh -- pack
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: qemu-serial
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  publish:
+    needs: qemu-serial
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          path: laputa
           persist-credentials: false
-      - id: xsh-pin
-        run: echo "commit=$(grep '^XSH_COMMIT=' laputa/infra/asterinas/inputs.lock | cut -d= -f2)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7.0.1
+      - run: make host-xsh
+      - uses: actions/download-artifact@v8.0.2
         with:
-          repository: laputa-systems/xsh
-          ref: ${{ steps.xsh-pin.outputs.commit }}
-          path: xsh
-          persist-credentials: false
-      - uses: laputa-systems/buildlib/setup@v0.17.0
-        with:
-          tools: rg jaq
-          lock: laputa/.github/tools.lock.json
-      - name: source and artifact caches
-        uses: actions/cache@v6.1.0
-        with:
-          path: |
-            laputa/.cache/sources
-            laputa/.cache/cargo
-            laputa/.out/artifacts/aarch64
-          key: qemu-serial-${{ hashFiles('laputa/infra/asterinas/inputs.lock', 'laputa/profiles/qemu-serial.xsh', 'laputa/profiles/qemu-serial/**', 'laputa/packages/**', 'laputa/seed/**', 'laputa/system/**', 'laputa/pm/**', 'laputa/pm.xsh', 'laputa/Makefile') }}
-          restore-keys: |
-            qemu-serial-
-      - name: build and publish
-        working-directory: laputa
+          name: qemu-serial
+          path: dist
+      - run: .out/host/x86_64/xsh ci/serial.xsh -- publish
         env:
+          XSH_MODULE_PATH: ${{ github.workspace }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          make host-xsh
-          make seed ARCH=aarch64
-          make fetch ARCH=aarch64
-          XSH_MODULE_PATH="$PWD:$PWD/../xsh/core" XSH_ROOT="$PWD/../xsh" .out/host/aarch64/xsh laputa.xsh -- build qemu-serial --jobs "$(nproc)"
-          XSH_PM_REPO="file://$PWD/.out/pm-tree" XSH_MODULE_PATH="$PWD:$PWD/../xsh/core" XSH_ROOT="$PWD/../xsh" .out/host/aarch64/xsh pm.xsh -- repo publish target/laputa/qemu-serial/build-plan.json --store .out/artifacts/aarch64
-          digest=$(sha256sum target/laputa/qemu-serial/current/generation.json | cut -d' ' -f1)
-          short=${digest:0:12}
-          tag="gen-qemu-serial-$short"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "release $tag already published; skipping"
-            exit 0
-          fi
-          tar -C target/laputa/qemu-serial/current -cJf "qemu-serial-$short.tar.xz" disk.img generation.json SHA256SUMS build-plan.json vmlinuz
-          tar -C .out/pm-tree -cJf "pm-tree-$short.tar.xz" .
-          gh release create "$tag" --prerelease --title "qemu-serial generation $short" --notes "Minimal qemu-serial generation for downstream serial-login qualification.
-
-          - generation.json sha256: $digest
-          - laputa commit: $GITHUB_SHA
-          - XSH pin: $(grep '^XSH_COMMIT=' infra/asterinas/inputs.lock | cut -d= -f2)
-          - qemu-serial-$short.tar.xz is the profile bundle (disk.img, generation.json, SHA256SUMS, build-plan.json, vmlinuz).
-          - pm-tree-$short.tar.xz is the PM artifact repository tree for XSH_PM_REPO=file:// reuse." "qemu-serial-$short.tar.xz" "pm-tree-$short.tar.xz"
