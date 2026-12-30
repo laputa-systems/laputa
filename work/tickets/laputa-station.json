@@ -1,0 +1,61 @@
+{
+  "kind": "campaign",
+  "version": 1,
+  "id": "laputa-station",
+  "objective": "Run personal Wi-Fi in XSH, without wpa_supplicant. Qualify it on simulated radios first. Physical trials and an independent security review come before it replaces the default.",
+  "disposition": "active",
+  "required_tickets": [
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-233"
+    },
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-234"
+    },
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-235"
+    },
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-236"
+    },
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-237"
+    },
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-238"
+    },
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-239"
+    },
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-242"
+    },
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-243"
+    },
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-244"
+    },
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-245"
+    }
+  ],
+  "scope": [
+    "system",
+    "tests/system",
+    "tests/integration",
+    "profiles",
+    "qualification/execution-census"
+  ],
+  "gate_ids": []
+}

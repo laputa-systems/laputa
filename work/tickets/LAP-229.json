@@ -1,0 +1,22 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-229"
+  },
+  "title": "Decide which XSH command links the Workstation exposes",
+  "priority": "P3",
+  "state": "open",
+  "problem": "A prepared branch adds 134 links, while the package policy adds links only when needed. It has not been tested in a composed image. Where: `docs/PM.md`, [commands branch](https://github.com/laputa-systems/laputa/tree/5fb28225791b18bbbbd30f7895640072825a192a).",
+  "recommendation": "Follow decision:LAP-229/links.",
+  "done_when": [
+    "The selected links work in a composed image and the applicable profile tests pass."
+  ],
+  "scope": [
+    "docs/PM.md"
+  ],
+  "decision_ids": [
+    "LAP-229/links"
+  ]
+}

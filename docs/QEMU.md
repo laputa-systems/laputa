@@ -5,6 +5,28 @@ through seatd-mediated devices and Ghostty Custom rendering on virgl. Each
 profile's acceptance test boots the immutable image built by `laputa build`;
 it does not assemble a filesystem from a handwritten package list.
 
+## Serial reboot proof
+
+Use a fresh output directory for the private state fixture. From the
+Laputa checkout with the pinned host tools, seed and sources available,
+set `XSH_HOST` to the absolute host XSH path and `XSH_MODULE_PATH` to
+the checkout and XSH core directory as in the Makefile.
+
+```sh
+export LAPUTA_XSH="$XSH_HOST"
+"$XSH_HOST" tests/integration/maintained_guest.xsh -- --state-disk target/laputa/qemu-serial
+"$XSH_HOST" laputa.xsh -- test qemu-serial
+```
+
+The guest uses the maintained state hook to mount its private ext4 disk
+and bind the account and variable data directories. It records the boot ID
+and digests of the account file and running generation receipt, then asks
+PID 1 to reboot. The next boot must have a different ID and matching
+digests. The host requires one ready marker followed by one success marker.
+The serial test permits QEMU to reboot and requires no graphical input.
+Mac separately tests interactive login against the immutable disk.
+Keep the private state disk out of release bundles.
+
 ## Host targets
 
 The profile CLI runs natively on the host, builds the image in Docker for the
@@ -22,8 +44,49 @@ then `virtio-gpu-gl-pci` as the render device. QEMU's `screendump` returns
 `no surface` for a GL scanout because those frames stay GL textures, so this
 split keeps both the guest's OpenGL 4.3 context and the host pixel proof.
 
-For aarch64, `qemu-maintained` is the profile proof target. The
-`qemu-tinyland-ghostty` graph includes x86_64-only Play. On 2026-11-20 on an
+For a graphical test on aarch64 hosts without virgl, run
+`xsh laputa.xsh -- test qemu-tinyland-terminal --jobs 4` after bootstrap.
+This profile uses one 2D virtio GPU and guest Mesa software rendering.
+It runs the kiosk's unprivileged Tinyland session through seatd and requires
+Ghostty to read `LAPUTA!` from QMP keyboard events. The reader can be
+ready before the compositor presents Ghostty. The host captures
+`screenshot-terminal-ready.ppm` until the visual marker appears, then
+sends the keys once within the original deadline. It checks the
+multilingual terminal pixels and the visual marker. The reader's success
+message can precede a repaint. The final capture must show seven echoed
+cells below the five text rows within that same deadline. The image excludes
+Play and Chromium. Virgl, media playback and lifecycle recovery remain
+separate requirements of `qemu-tinyland-ghostty`.
+
+### Experimental XTTY session
+
+`qemu-xtty` exercises one candidate terminal in the same Tinyland session.
+It forbids Ghostty Custom, Play and Chromium. The experimental package
+uses the [XTTY hardware candidate](https://github.com/laputa-systems/xtty/releases/tag/release-b7679207baa4727528dd422bf2f98fc1d01c8754)
+with per-architecture SHA-256 checks and its matching compiled terminfo.
+Workstation uses the same XTTY package. Its personal font still renders
+some scripts as missing glyphs. The Ghostty kiosk remains available.
+
+Use x86_64 or a 4 KiB ARM64 kernel for this release. The pinned Forge
+runtime predates Crabc's ARM64 page-size fix. Its 4 KiB RELRO rounding
+can prevent startup on 16 KiB kernels. Keep Aurora acceptance open.
+After the normal Laputa bootstrap, run the following from Laputa.
+
+```sh
+xsh laputa.xsh -- build qemu-xtty --jobs 4
+xsh laputa.xsh -- test qemu-xtty --jobs 4
+```
+
+Interactive sessions start XTTY normally.
+The proof uses `--still` to disable CRT effects and sound for the pixel
+checks. It retains the exact marker, multilingual rows, seven echoed
+cells, device denials and deadline. The historical capture name remains
+`ghostty-text`. Identical missing glyphs fail even when input succeeds.
+
+### Other ARM64 profiles
+
+For aarch64, `qemu-maintained` provides the services proof. The
+`qemu-tinyland-ghostty` graph has no recorded run there. On 2026-11-20 on an
 M1 Max under HVF (QEMU 11.1), `maintained_guest.xsh --proof`,
 `maintained_ntp_offline.xsh` and `make installer-qemu-test ARCH=aarch64`
 passed against the aarch64 world, and a guest `perf record` took 17,610
@@ -97,7 +160,21 @@ has an ESP whose fallback loader is that stub bundled with the kernel
 the root partition inside `disk.img`; no separate `rootfs.ext4` is kept in the
 bundle. `current` is an
 atomic symlink to one complete bundle. `console.log`, `qemu.log`, and
-`screenshot.ppm` are proof outputs at the profile root. Image construction
+`screenshot.ppm` are proof outputs at the profile root.
+The terminal and Ghostty kiosk proofs also require a verified
+`screenshot-ghostty-text.ppm` from the current run. The kiosk additionally
+requires `screenshot-play-text.ppm`. If a console message interrupts a
+capture request, the guest success marker and older files cannot satisfy
+the missing pixel check.
+
+Play announces file load before its first Wayland commit. While waiting
+for guest success the host retries a Play capture only if it is identical
+to the Ghostty frame already checked in this run. The first different
+frame must pass all five subtitle checks. Only the subtitle invocation
+hides the playback controls, which can cover the last line. The ten-frame
+Vulkan proof retains its normal controls.
+
+Image construction
 stages generation and rootfs data on the container's Linux filesystem; only a
 complete verified bundle is copied atomically to the host output mount.
 After a new `current` is in place, unreferenced bundles are pruned unless a
@@ -112,7 +189,7 @@ digests.
 
 ## Proof contract
 
-The guest coldplugs devices, starts seatd, the profile compositor, and its
+The guest gives devices their modes, starts seatd, the profile compositor, and its
 terminal, and emits its `*_PROOF_OK` marker only after the terminal launches,
 then keeps the compositor running until the host stops the guest. A passing test requires
 that marker and a screenshot containing the terminal's magenta visual marker.
@@ -121,8 +198,13 @@ marker; inspect `console.log` and `qemu.log` first when it fails.
 
 The tinyland profile additionally requires the direct-open denial marker:
 unprivileged opens of the DRM and evdev nodes must fail while the brokered
-session succeeds. Its proof also covers lifecycle behind pre-readiness
-markers: compositor crash reclaim and broker-loss fail-closed restart.
+session succeeds. Before readiness, the kiosk recovers from a compositor
+crash and verifies that Tinyland and Ghostty survive losing the virtio
+keyboard. The aarch64 virt board lacks the PC's PS/2 fallback, so the
+guest rescans PCI and requires that keyboard at its original address
+with group `input` and mode `0660`. It then kills the broker, verifies
+fail-closed recovery and requires the replacement session to accept
+the host's keyboard input.
 
 QMP retries use a closed operation type that admits readiness and screenshot
 requests. Input injection is a separate one-shot operation and cannot be passed
@@ -204,8 +286,8 @@ the session Play's dma-bufs open (`LAPUTA_TINYLAND_DMABUF_COMPOSITOR held=4`). W
 screenshots check the pixels. Tinyland composes on the CPU, so it still reads each
 frame from its dma-buf; no frame-time comparison of the two paths was made.
 
-The proof (`guest/qemu-tinyland-venus-proof.xsh`) keeps coldplug, the broker
-census, the runtime-directory attack, the granted-device negative control and
+The proof (`guest/qemu-tinyland-venus-proof.xsh`) keeps the device
+service, the broker census, the runtime-directory attack, the granted-device negative control and
 session readiness, then requires the Venus device name and `libvulkan_virtio.so`
 from both the session Play and the fixture Play, rejects any lavapipe or
 llvmpipe name, and captures the `play-text` frame. The proof kills the first
@@ -623,7 +705,9 @@ One collection writes `/var/log/diagnostics/` on the maintained state disk:
 - `events.log` is JSON Lines with boot id, `CLOCK_BOOTTIME` nanoseconds,
   wall-clock nanoseconds, generation id, boot serial, failed generation, kind,
   and detail. A stable key makes repeated collection idempotent. The newest
-  512 lines and 64 KiB are kept.
+  512 lines and 64 KiB are kept. One collection adds the newest 64 kernel
+  records. Values after a secret-shaped key, authorization headers, passwords
+  in URLs and SSH keys are replaced in kernel and syslog text.
 - `boot-history.json` reduces the health reporter's `/var/log/boot-markers.log`
   to the newest 20 activation entries with generation id, boot serial, failed
   generation, profile, root digest, and named service states.
@@ -694,7 +778,7 @@ daily at 03:17 UTC, and `backup`, which runs
 The shipped configuration keeps the newest three snapshots of `/etc /home /var`
 in `/mnt/backup/repo`, stops `logger` and `dhcp-eth0` through
 `/usr/lib/laputa/backup-quiesce.xsh` before the snapshot, checks the repository
-with `rustic check` after it, prunes with `rustic forget --keep-last 3 --prune`,
+with `rustic check` after it, forgets its older ones and runs `rustic prune`,
 and writes `laputa-backup-receipt.json` beside the repository. The runner
 exits nonzero on any failed step, so the timer records the outcome and applies
 its bounded retries. See [backup](BACKUP.md) for the contract and key policy.

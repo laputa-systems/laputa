@@ -82,7 +82,9 @@ symlink onto `generations/<N>`. Around it:
   update, keyed by what survived: a journal naming a generation below the
   accepted high-water mark or below an already-active newer generation is
   rejected before any branch mutates the store; staged work with its
-  directory intact is removed; a staged journal whose directory already
+  directory intact is removed, its owner token last, so that a removal that is
+  cut too can be finished; a staged journal with neither its directory nor a
+  committed generation is what such a cut leaves, and is dropped; a staged journal whose directory already
   renamed is adopted by verifying and flipping the committed generation,
   with expiry enforced for a candidate that never activated (an
   already-active generation still rolls forward without re-authorization);
@@ -101,8 +103,10 @@ symlink onto `generations/<N>`. Around it:
   ordering — file data before directory entries, directory entries before
   the renames that publish them, and the store directory after the flip —
   so a crash replays to the last journaled step, never to torn state.
-  Process kills alone do not prove the power-loss path; the journal
-  phase tests inject each crash window deterministically.
+  Process kills alone do not prove the power-loss path. The
+  [store fault drill](TESTING.md#lose-power-and-fail-writes-under-durable-state)
+  stops an update after each step, loses the power at every point of the run
+  that finishes it, and fails each write and flush of an update.
 - `accepted` is a high-water mark that never rolls back distrust: updates
   must advance it, and a store whose accepted generation is ahead of active
   refuses to proceed.
@@ -205,7 +209,7 @@ Known TLS consumers and their cutover:
 | `ntpd-rs` (xinit-supervised) | Rustls with the platform verifier for NTS key exchange; no Laputa SPKI policy | `xinit restart ntpd-rs` |
 | `oxish-server` (SSH daemon, xinit-supervised) | Host keys only; Graviola, no TLS roots | None needed |
 | `laputa-net` (`ifup`, oneshot) | No long-lived client | None needed |
-| `mdevd`, `seatd`, `wpa_supplicant` | No TLS | None needed |
+| `seatd`, `wpa_supplicant` | No TLS | None needed |
 | Long-lived XSH network clients | Pool pins its trust snapshot; changes fail closed until the pool is recreated | Close and recreate the pool (`net.close_pool`, then `net.pool`); the service keeps the rest of its state |
 
 `trust update` never restarts services itself, so a restart failure cannot
@@ -283,7 +287,7 @@ directly; it is not a full NTS-KE handshake. The `cargo` row was observed
 with the host `cargo` 1.99.0-nightly and `CARGO_HTTP_CAINFO`; the packaged
 binary is the same upstream OpenSSL-based build but has not been run
 through the fixture. Other packages have no TLS client (`oxish`,
-`wpa_supplicant`, `mdevd-rs`, `seatd-rs`, `laputa-net`) or build `rustic`
+`wpa_supplicant`, `seatd-rs`, `laputa-net`) or build `rustic`
 with `--no-default-features`; the `rustic` network feature set was not
 inspected.
 

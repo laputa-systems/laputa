@@ -1,0 +1,18 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-141"
+  },
+  "title": "The desktop session takes most of profile-ready's boot time",
+  "priority": "P3",
+  "state": "open",
+  "problem": "The phase breakdown from LAP-139, on a busy Threadripper (load 14 to 20), put profile-ready at 23.5 s: firmware 0.46 s, kernel to first userspace 7.56 s, service ready 1.04 s and the desktop session 14.45 s, against a 7 s target. Where: `guest/qemu-tinyland-ghostty-proof.xsh` (session phase after the last service is ready); `bench/scenario.xsh` (`phases.json`); `bench/anchors.tsv:10`.",
+  "recommendation": "Rerun `make bench TIER=scenario WORKLOADS=profile-ready` on a quiet host to confirm the split, then cut the largest phase first. Use the `LAPUTA_TINYLAND_T` ticks inside the session to see where its 14 s go before changing anything.",
+  "scope": [
+    "guest/qemu-tinyland-ghostty-proof.xsh",
+    "bench/scenario.xsh",
+    "bench/anchors.tsv"
+  ]
+}

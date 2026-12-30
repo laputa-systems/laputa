@@ -50,9 +50,13 @@ export proc unlock(session: desk.Session, keyboard: Int) {
 export proc start_entry(session: desk.Session, entry: Str) -> Result[Int, Error] {
   let command = [line for line in fp"/usr/share/applications/{entry}.desktop".read_text()?.lines() if line.starts_with("Exec=")][0][5..]
   let count = desk.desktop(session.socket)?.windows.len()
-  desk.act(session.socket, ["spawn", "/usr/bin/ghostty-custom", "-e", @command.words()])
-  let _ = desk.wait_windows(session.socket, count + 1, f"{entry} opened no window", 30)?
+  desk.act(session.socket, ["spawn", "/usr/bin/xtty", "--", @command.words()])
   count
+}
+
+## Wait for the window that ENTRY opens beside COUNT others.
+export proc wait_entry(session: desk.Session, entry: Str, count: Int) {
+  let _ = desk.wait_windows(session.socket, count + 1, f"{entry} opened no window", 30)?
 }
 
 ## Press Enter in the terminal of ENTRY, which closes it and leaves COUNT windows.

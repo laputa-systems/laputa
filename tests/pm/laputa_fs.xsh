@@ -294,3 +294,23 @@ test test_fat_put_refuses_files_it_cannot_place_before_it_writes [fs, process, e
   assert ! fat_tool_ok("fat-put.xsh", [image.display(), @boot_file(source, "LATER.TXT")])?
   assert hash.sha256(image)?.hex() == full
 }
+
+test test_vfat_formats_the_sizes_where_the_table_takes_a_cluster [fs, process, env, time, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "laputa-fs-vfat-sizes")?
+  let image = fp"{root}/fat.img"
+  image.write(b"")
+
+  # On each of these sizes the search for the table size went back and forth between two values.
+  for sectors in [4160, 65307, 65693, 261660, 262425, 524561] {
+    image.truncate(sectors * 512)
+    within 20s { fat_tool("mkfs.vfat.xsh", [image.display()]) }
+    let boot = bytes.read_at(image, 0, 64)?
+    let fat_sectors = bytes.unpack_le(boot, 2, offset: 22)?
+    let clusters = (sectors - 33 - 2 * fat_sectors) / bytes.unpack_le(boot, 1, offset: 13)?
+    assert (clusters + 2) * 2 <= fat_sectors * 512, f"{sectors} sectors"
+    assert (clusters + 2) * 2 > (fat_sectors - 1) * 512 - 8, f"{sectors} sectors waste table space"
+  }
+
+  assert ! fat_tool_ok("mkfs.vfat.xsh", ["-F", "32", image.display()])?
+  fat_tool("mkfs.vfat.xsh", ["-F", "16", image.display()])
+}

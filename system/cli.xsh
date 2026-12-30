@@ -5,6 +5,7 @@ use system.native
 use system.profile
 use system.qemu
 use system.types
+use system.workstation_proof
 use vmlib.vm
 
 ## The closed public Laputa command surface; all execution choices are explicit command data.
@@ -39,9 +40,12 @@ export pure usage() -> Str {
 Build and test one reference system natively for this host:
 aarch64 under HVF on macOS, aarch64 or x86_64 under KVM on Linux.
 Profiles: qemu-tinyland-ghostty (canonical kiosk on virgl),
+qemu-tinyland-terminal (Tinyland and Ghostty on virtio 2D),
+qemu-xtty (experimental Tinyland and XTTY on virtio 2D),
 qemu-tinyland-browser (canonical kiosk plus Chromium),
 qemu-tinyland-audio (desktop sound),
 qemu-tinyland-venus (experimental Play on Venus),
+qemu-serial (minimal headless serial-login system),
 qemu-maintained (long-lived services), qemu-self-hosting (disposable guest for
 the replay fixtures), qemu-developer (clone, build and test XSH with installed tools),
 qemu-workstation (Tinyland desktop with a terminal, a browser and the
@@ -159,7 +163,7 @@ export proc dispatch(argv: List[Str]) [fs, process, net, env, time, error] {
     }
     LaputaTest => {
       let outputs = build.build_profile(profile_runner(parsed, root, target.arch)?, value, parsed.jobs, parsed.keep)?
-      qemu.run_test(vm.qemu_config(target)?, value, outputs)
+      qemu.run_test(vm.qemu_config(target)?, value, outputs, workstation_proof.proof_disk(value, root, outputs.root)?)
     }
     LaputaBoot => {
       let outputs = build.build_profile(profile_runner(parsed, root, target.arch)?, value, parsed.jobs, parsed.keep)?

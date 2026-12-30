@@ -37,7 +37,7 @@ export proc acquire(connection: transport.Connection, lock_path: Str) [fs, env, 
       } else if execution.code == 75 and text.starts_with("held ") {
         Err(LockError.Contended(hex_or_raw(text.byte_slice(5))))
       } else {
-        Err(LockError.Failed(execution.stderr.utf8() ?? f"exit {execution.code}"))
+        Err(LockError.Failed((execution.stderr.utf8() ?? f"exit {execution.code}").trim()))
       }
     }
   }

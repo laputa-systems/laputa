@@ -4,6 +4,172 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+### Desktop candidates, 2026-12-29
+
+Workstation uses XTTY for hardware trials. The owner accepted the known
+missing glyphs for this switch. Keep LAP-230 open and preserve the
+multilingual test, the personal font and the hold on separate fallback
+fonts. Use [qemu-xtty](QEMU.md#experimental-xtty-session) for isolated
+testing on x86_64 and 4 KiB ARM64. The standalone Ghostty kiosk retains
+OpenGL. Keep the Chromium Workstation and browser proofs for PDF,
+DevTools and lifecycle checks.
+
+Compose the same desktop for both architectures in Laputa. Integrate
+native Manganese with Vanadium, Play, View and img as their contracts
+qualify. Retain Tinyland, the shared Wayland client, XSH, xinit, seatd-rs,
+mdevd-rs and ALSA. Verify Forge and Crabc provenance with each producer.
+Before promotion require clean immutable release inputs, the full session
+corpus, and independent ARM64 runs at 4 KiB and 16 KiB. Apple BSP testing
+provides the two Aurora kernels and owns the hardware-specific gates.
+
+### Linux displacement, 2026-12-28
+
+The owner restarted [Asterinas development](https://github.com/laputa-systems/asterinas/blob/main/docs/roadmap.md#linux-displacement-for-laputa-2026-12-28).
+Laputa owns the [kernel requirements and product proofs](ASTERINAS.md#kernel-closure).
+Qualify server, virtual desktop, physical desktop and virtualization host
+separately. Keep Linux as the reference and shipping backend until each
+product can build, install, update, run and recover on Asterinas.
+
+Start with the paired recovery and native XSH runs at the current pin.
+Expand the manifest with observed syscall flags, ioctl contracts, device
+paths and package inputs for each scenario. Keep missing fixtures visible.
+Add Forge and Buildlib, git-build and Kache, Tinyland and Ghostty alongside
+the independent kernel tests. Require a named machine for physical evidence
+and xvmm guest lifecycle tests for host evidence.
+
+XFS v5 is the sole general-purpose persistent filesystem target. Retire
+ext4 as a product target and keep ext2 for bootstrap while the XFS writer
+is experimental. Replace the boot and corpus images only after writable
+XFS, real reflink, virtio durability and recovery qualify. Remove ext2 once
+the XFS images pass both suites, installation and rollback. Preserve rescue
+and recovery for previously installed generations.
+
+### Workstation restart, 2026-12-27
+
+The owner resumed fleet work after the stop recorded below. **A primary delivery milestone is one installed,
+integrated Workstation image.** Start `integrate/desktop-restart` at master
+`f1a37786a443d437cb257bfb8677fd944e0c871d` and merge `integrate/desktop-27`
+at `4dc408ecfec19e020cfacbb9b1fcda809ddf338a`. The earlier handoff omitted the following work.
+The desktop branch already includes these commits. Merge it once.
+
+| Branch | Commit | Work included |
+|---|---|---|
+| `feat/xsh-audio` | `0d997c6130409d366a003903c1e1a7434914c08d` | One XSH service replaces `amixer`, `aplay`, `alsactl` and `alsaloop` in the desktop session (U2 and U7) |
+| `feat/xsh-seat` | `e4b400be1db409c5f8bc975b5592a275c6cb1cd5` | XSH seat service replaces `seatd` (U4) |
+| `feat/xsh-doas` | `83c388bfe5e83b8f0e7866fc96d5460871fd321f` | XSH client and root service replace setuid `doas` (U5) |
+| `feat/confine-audio` | `d49227125019a07b4a1cbc384fb6c08c0bd0c59c` | Audio confinement, seat revocation, caller cgroup checks and wired client memory savings |
+| `integrate/xsh-workstation` | `3348c9f83fa3dd631333452601c54169c21086c6` | Tinyland integration, installer persistence and unlock independent of administrator policy |
+
+Earlier boots exceeded the **155 MiB (158,720 KiB)** idle PSS limit. The wired client change brought
+159,399 KiB down to 153,421 KiB. At `4dc408ec`, generation `e1ddf02c87d4` passed the firmware install
+and privilege drills on x86_64 and recorded 155,583 KiB, 13 idle processes and 28 threads.
+Qualify the merged generation before accepting the replacements.
+
+- Run all [LAP-164 checks](#handoff-2026-12-27) below and the installed `workstation_doas` drill.
+  Keep the [install gate](#install-gate) in force before any real installation.
+- Obtain independent security reviews of seat handoff and revocation and of privilege escalation,
+  including caller identity, cgroups, terminal isolation, refusals, cancellation and lockout.
+- Repeat the [audio proof](AUDIO.md#proof) with two boots, mixing, capture, mute, volume restoration,
+  restart and USB hotplug. Require zero underruns during the proof and under load.
+- Compare before and after with [`make census-workstation`](EXECUTION-CENSUS.md), verify the unknown-program
+  probe fails, then repeat a clean boot. Check idle PSS, the wired lease and the complete trace from init.
+  Verify all six native programs and their packages are absent from the Workstation runtime closure.
+  Keep the audio drill's reference player separate from that closure.
+
+**Parallel Workstation work.** The following assignments supersede the corresponding questions in
+the handoff. Keep each test independent of the production image.
+
+- Tinyland owns CU1 and Laputa owns the DC integration. Run a real Wayland client on a software
+  output, observe pixels, supply input from XSH, verify the client's state independently and
+  check shutdown. Qualify the pinned cua-driver separately. Keep interactive use gated.
+- The station team owns LAP-16. Preserve the event and cancellation work from
+  `feat/station-events` at `73014536cf4664999561195c5d5e8e572c85cf66`, included in
+  `integrate/station-27` at `9f07492b9ef1661598e468d103768e52fa15629b`. The open-network
+  path rejects protected networks. Demonstrate WPA2-PSK with the incumbent stopped in
+  the simulated guest before changing defaults. Physical radio testing remains separate.
+- LAP-218 and LAP-179 are P1. Verify visible output after S3 without switching virtual
+  terminals. Bind the installed package inventory, execution trace and memory comparison
+  to the same image revision. Keep physical suspend qualification open.
+- For LAP-174 keep one shared logger experimental. Require lossless rotation in normal use.
+  During a stall, bound buffering, account for dropped records and show independent forward
+  progress by each service through interruption and recovery. Keep LAP-182's typed lifecycle
+  events independent of stdout and stderr.
+- [Remote desktop QA](TINYLAND.md#remote-launcher-check) covers the packaged
+  launcher, Files and image viewer. Extend the guest file and picker
+  [census](EXECUTION-CENSUS.md) to mounted-volume removal and Player dispatch. Preserve
+  opt-in automount. U6 covers these graphical clients and needs shared typed
+  Wayland calls for XSH.
+  Test open, save, upload and cancellation through a narrow Chromium adapter. Keep the
+  chromium-build hold and Ghostty's owner-only submission rule. Test authenticated time
+  sync with a controlled guest fixture before changing any default network behavior.
+
+### Handoff, 2026-12-27
+
+The owner stopped the agent fleet's work earlier this day. This snapshot records the queue at that stop.
+"Read" means that a second Claude session read the whole change and found no fault; no
+person has reviewed it. No physical machine and no arm64 machine has run any of it.
+
+**Workstation on December 26.** The bar shows local
+time, links in the terminal open in the browser, downloads are saved and open, a copied picture outlives its program,
+`ssh HOST` and tmux work in a fresh terminal, and `doas poweroff` and `doas reboot` leave a clean disk. Tested in QEMU
+without KVM; the whole session check passed except `wifi-services-wait`, which fails there for want of speed.
+
+**Open work, in the order to take it:**
+
+1. **Two tickets and three lines of documentation.** Branch `docs/workstation-ssh-key` at
+   f8293334e899e60bbdf8118c0030b701675d5849, not read, text only. It files LAP-227 (nothing in the Workstation makes an SSH key) and
+   LAP-228 (nothing corrects its clock), and moves the next ticket number to 229.
+2. **Lines of `/etc/fstab` at boot.** Pull request 230, a draft at 0122c9aa887abf2430e8e66ff4a422649ff2e4f3; the same work with a newer master is
+   branch `claude/boot-fstab-refresh` at 726bdc56f0a3e03e2066a2bfd17a0088b2287cb0. Read. The boot names every line that it could not mount, takes labels
+   and UUIDs, and waits up to 10 seconds for a late disk.
+   - It goes in together with a new XSH pin, never before one: `rc.boot` calls what XSH pull request 1704 added
+     (156c51eba2). The pin is still d3eddeef, and XSH's `release-12ec751e` lacks 1704.
+   - Next step, once a release holds 156c51eba2: put its commit into `infra/asterinas/inputs.lock` and its three
+     checksums into `ci/xsh-release.sums`, in one change with 726bdc56. Commit bfdb7a99 shows how. If XSH pull request
+     1740 is merged first, take the release after it.
+   - Tested in QEMU with labels, UUIDs, late and missing disks and broken lines. Not tested with the final pin. Tags for NFS, CIFS,
+     FUSE, NTFS and exFAT are named, not mounted.
+3. **A pointer theme for the browser (LAP-219).** Branch `feat/pointer-theme` at 68641c641a8984ed97599574e38b670d22cc1b84. Read. It packages
+   Hackneyed, and waits for the first choice below. Then take master in and set `Next` in `work/tickets/` to the
+   higher number. The browser showed every pointer shape in an image, and the session check gave the same results as before.
+4. **Commands of XSH as links on the Workstation.** Branch `claude/workstation-commands` at 5fb28225791b18bbbbd30f7895640072825a192a. Read. It adds
+   134 links and a test that names a new command without one. It conflicts with master in `tests/system/profile.xsh`
+   only, where both add a test. Compose an image before the merge: so far only a root with stand-in packages was made.
+5. **musl fixes.** Pull request 236, a draft at 8d8213b3fd3530aaad7134a9e39ab220c61e0942, held on purpose: LAP-96, 107, 113, 116 and 149. It changes the
+   keys of 69 of 110 packages on x86_64, among them the compiler, Rust, Chromium and the kernel. First plan a full rebuild, compare
+   all six patches with musl's master again (two are our own, one had no answer from a maintainer), and run the
+   package's build and proof on both architectures, where they have run on neither.
+6. **A logger for each service (LAP-174).** Branch `claude/lap-174-service-logger` at 07372815e0ffc959dc1170dec5616835aee3ee88, no pull request. Leave it: with 8
+   services, one logger each takes 58.6 MB and one for all 3.4 MB, and in both designs a hanging logger blocks its
+   services. If it is taken up again, use one process and answer the hanging logger first.
+
+Branch `test/slow-emulation-waits` at 25c34cbce61845e40a61dd682ce953675bfed65f is a help for testing and nothing to merge: longer waits in the guest's
+proofs, for a machine without KVM.
+
+**Checks still owed.** LAP-164 stays open until `make wifi-workstation`, `installer-qemu-test` with
+`INSTALLER_PROFILE=qemu-workstation`, `workstation_installed`, `workstation_guest` and `laputa test qemu-tinyland-ghostty` have run with a
+complete image. The drive check passed, its password part too, in a hand-made image. LAP-105 has no result: an automatic safety check stopped the
+session that began it, and who may run it is open — decision:LAP-105/lane.
+
+**Workstation owner gates**
+
+- Browser pointer theme — decision:LAP-219/pointer. The Hackneyed package is prepared and resembles Tinyland's arrow.
+- Ghostty submission and testing — decision:LAP-225/ghostty. Ctrl and Alt failures prevent saving in `e` and
+  using the tmux prefix. The Wayland patch was uncompiled at handoff. Ghostty's own submission rules still apply.
+- Authenticated clock sources — decision:LAP-228/time. The maintained profile supplies the reference configuration.
+- Invalid boot settings — decision:LAP-210/sysctl and decision:LAP-211/doas.
+- Shutdown through the launcher and the physical button — decision:LAP-226/launcher and decision:LAP-226/button.
+- Selection of the 134 proposed command links — decision:LAP-229/links. [PM](PM.md) scopes links to demonstrated need.
+- Packaging the SSH key generator — decision:LAP-227/keygen.
+
+Choices about windows, input and displays are in
+[Tinyland's roadmap](https://github.com/laputa-systems/tinyland/blob/main/docs/roadmap.md#status).
+
+**Owner direction, 2026-12-26: an XSH userspace.** Replace the native programs that exist only for Laputa with XSH in this
+repository, and delete each old program from the runtime closure. U1, device management, landed in #221.
+U2, U4, U5 and U7 await integrated qualification. Plan:
+[Campaign: XSH userspace](#campaign-xsh-userspace).
+
 **Owner direction, 2026-12-22: Laputa Workstation, tier 1.** Make Laputa the
 owner's everyday computer in place of macOS. Everything a VM can prove comes
 first; the first install on a real machine waits until the
@@ -49,6 +215,16 @@ have landed. Two lanes follow, and they meet at the installer proof:
   ([installer](INSTALLER.md#installed-state-and-generation-upgrades)). LAP-140
   moves the proof's QMP query into buildlib's `vm.xsh`.
 
+**Owner amendment, 2026-12-27: agent-operated desktop and headless QA.** Add
+cua-driver qualification, headless computer-use testing and an eventual
+XSH-native, Skydive-like desktop experience to explicit workstation scope.
+The headless QA and compatibility foundation can proceed independently under
+the December 19 QA exception; interactive agent UX is staged behind system
+stabilization and permission/physical-device qualification. No unrelated
+desktop expansion or change to SH1 priorities. See
+[agent-operated Laputa desktop](#campaign-agent-operated-laputa-desktop) and
+[Tinyland CU0–CU5](https://github.com/laputa-systems/tinyland/blob/main/docs/roadmap.md#campaign-agent-operated-desktop-and-headless-computer-use).
+
 **Owner direction, 2026-12-21: Laputa self-hosting fleet OS, tier 1.** The
 [fleet campaign](https://github.com/laputa-systems/stuff/blob/main/docs/roadmap.md#campaign-laputa-self-hosting-fleet-os-approved-2026-12-21-tier-1)
 makes Laputa the system the fleet is developed in: Server and Developer
@@ -87,10 +263,10 @@ release `ef0be031`. The package manager builds the x86_64 kernel with its tasks 
 builds from the same Kbuild cache gave one byte-identical package. Three alternating pairs took 214, 189 and 210 s
 confined and 198, 187 and 214 s ordinary, on a host with a load of 38 to 95, so the added time (12 s between the
 medians) is not separable from noise. The canonical profile's QEMU proof passes with that kernel. Confinement stays off
-by default; turning it on is the owner's decision, because a build then needs a host with Landlock ABI 6.
+by default, because a build then needs a host with Landlock ABI 6 — decision:LAP-250/confinement.
 `xshi` is a link to `xsh` in the seed, the package and the build root (XSH-639), which takes the canonical disk image
 from 688,914,432 to 612,368,384 bytes. With the network off, the seed and the canonical image build from what
-`make fetch` stored; a machine whose last fetch is older than its pins cannot build, and learns that slowly (LAP-183).
+`make fetch` stored; a machine whose last fetch is older than its pins cannot build, and `make fetch-check` says so.
 The drill did not cover testing XSH or staging a release.
 
 **Owner steering, 2026-12-21 (P1): Firecracker restore density.** Restoring 4, 8, 16 and 32
@@ -119,9 +295,9 @@ and `.out/mirror` dated from November 14.
 - Last integrated revision: `2c1a87600d9ce4a924f30156e4f39e72afa47bb5` (post-stabilization benchmark repair); the exact XSH `ae9c0c31f4c6bb02a31f8cc1cf58c8aaac578176` seed and warm-rebuild baseline are recorded in [Testing](TESTING.md#post-stabilization-seed-baseline-2026-12-04). The stabilization commits ran their owning gates, not a whole-integration suite. The earlier `300a59cd` zlib qualification likewise does not establish whole-integration green status.
 - Parked: Ghostty's libxkbcommon and OpenGL qualification until Ghostty returns to scope; zlib-rs promotion until its missing ABI is resolved.
 - Track F's Venus guest [presents dma-bufs](QEMU.md#venus-profile-experimental) since 2026-12-23, without `MESA_VK_WSI_DEBUG=sw`. Next slice: compare its frame times with the shared-memory path on a `/dev/dri`-capable host.
-- Near-term desktop work includes the [Play direct PCM spike](../TODO.md#lap-119--p3--qualify-direct-pcm-for-play), starting on Linux.
+- Near-term desktop work includes the [Play direct PCM spike](../work/tickets/LAP-119.json), starting on Linux.
 - aarch64 guest and macOS runs are deferred pending the appropriate environment and scope.
-- Stabilization checkpoint (2026-12-04): consumer parity fails closed on reference failures (LAP-85); `need` waits for readiness (LAP-89); root control authorization ignores the test opt-in (LAP-80); the rescue guest decides through `system.rescue` (LAP-81); the lifecycle storm oracle runs against the root:`xinit-admin` control plane again and covers provider restarts, stops during backoff and shutdown in backoff (LAP-100); backups have a separate data scrub and corruption drill (LAP-106); Make reads the seed's XSH build constants and checks the mirror toolchain (LAP-83, self-hosting copy open); benchmark admission requires the intended XSH commit, and the benchmark container selects the seed proof runner explicitly. Open: LAP-104 needs a world rebuild at current package keys for its package proof; LAP-93 needs a VM publication harness with `blkdebug` and guest `dm-log-writes`; LAP-97 needs disorderfs and FUSE tooling on the host; LAP-111 (`mdevd-rs#38`) is merged and pinned and awaits the real-kernel and Tinyland guest proofs.
+- Stabilization checkpoint (2026-12-04): consumer parity fails closed on reference failures (LAP-85); `need` waits for readiness (LAP-89); root control authorization ignores the test opt-in (LAP-80); the rescue guest decides through `system.rescue` (LAP-81); the lifecycle storm oracle runs against the root:`xinit-admin` control plane again and covers provider restarts, stops during backoff and shutdown in backoff (LAP-100); backups have a separate data scrub and corruption drill (LAP-106); Make reads the seed's XSH build constants and checks the mirror toolchain (LAP-83, self-hosting copy open); benchmark admission requires the intended XSH commit, and the benchmark container selects the seed proof runner explicitly. Open: LAP-104 needs a world rebuild at current package keys for its package proof.
 
 ## Charter
 
@@ -141,7 +317,6 @@ is bounded in [the font contract](FONT-STACK.md).
 | W2, W4 | Laputa Workstation | Tinyland upstream | none | `make test` in Tinyland, then a guest with two applications |
 | W3 | Laputa Workstation | `packages/` browser recipe; its profile and guest proof | none | A guest proof this lane adds |
 | LAP-51 F | Owned desktop | Tinyland upstream; `packages/mesa-venus/`, `system/`, `guest/` | Venus pilot; upstream Tinyland change first | `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus`, plus recovery and measured comparison; the new dma-buf gate command is not yet defined. |
-| LAP-111 | Owned desktop | mdevd-rs upstream, then `packages/mdevd-rs/` | Coldplug regression and real-kernel proof upstream | `$XSH_HOST laputa.xsh -- test qemu-tinyland-venus` with the repaired mdevd-rs pin. |
 | LAP-51 C | Owned desktop | zlib-rs fork; `qualification/zlib-rs/`, `packages/zlib-rs/` | Resolve the missing ABI before promotion | `xsh qualification/zlib-rs/run.xsh -- ARCH` on x86_64 and aarch64; the current fork commit has passed on aarch64. |
 | LAP-51 D | Owned desktop | Play upstream; shared provider recipes | Qualified shared font baseline | Differential and final-pixel gates in [native census](NATIVE-CENSUS.md#replacement-gates); exact command not yet defined. |
 | R6, R1–R5, R7, R10 | Maintained VM | `system/`, `installer/`, `xinit/`, `pm/`, `tests/` | See track dependencies below | `xsh tests/integration/g2_lifecycle.xsh --xsh PATH/TO/xsh --bundle target/laputa/qemu-maintained/current`; see [QEMU](QEMU.md) for prerequisites and coverage. |
@@ -151,16 +326,24 @@ is bounded in [the font contract](FONT-STACK.md).
 ### Goal and state
 
 Build a Rust/XSH/Zig-owned desktop on Linux with maintained native media,
-graphics, musl and Linux exceptions. The owner started LAP-51 on 2026-11-22.
+graphics and Linux exceptions. The owner started LAP-51 on 2026-11-22.
 The active pilots are zlib-rs, Play text and Venus; none changes a production default.
 
 ### Decisions
+
+The owner approved [shared Crabc within installed generations](rfc/LAP-51-c-free-userspace.md#track-e-share-crabc-within-each-installed-generation)
+on 2026-12-28. Obtain reproducible, digest-pinned dynamic sysroots for both
+Linux architectures. Qualify Tinyland and desktop XSH first, keep the recovery
+path static and switch the loader and applications together. Measurements
+track regressions. Musl remains in use while consumers qualify. Tinyland,
+ntpd-rs and crabtables link the shared runtime. The kiosk, clock and firewall
+proofs pass with them on x86-64. seatd-rs, doas-rs and desktop XSH follow.
 
 Play's text uses one distribution library after the HarfRust and Skrifa/Swash
 differential qualifies; Ghostty joins when back in scope. Keep
 `libwayland-client.so.0` while Mesa's Wayland platform consumes it.
 
-Qualify [direct PCM for Play](../TODO.md#lap-119--p3--qualify-direct-pcm-for-play)
+Qualify [direct PCM for Play](../work/tickets/LAP-119.json)
 on Linux first with QEMU virtio-snd and the WAV audiodev output as the
 independent oracle. Run the same device and PCM/control subset under
 [Asterinas LC-51](https://github.com/laputa-systems/asterinas/blob/main/docs/roadmap.md#sequence)
@@ -169,8 +352,8 @@ direct-audio profile. Add a mixer only when concurrent applications need one.
 
 ### Baseline
 
-The Rust compositor, Rust seatd daemon and native Tinyland seat client, KBVM,
-mdevd-rs and shared rust-fontconfig discovery are integrated. See [Tinyland](TINYLAND.md)
+The Rust compositor, Rust seatd daemon and native Tinyland seat client, KBVM
+and shared rust-fontconfig discovery are integrated. See [Tinyland](TINYLAND.md)
 and [font stack](FONT-STACK.md). LAP-52 followed the shared native stack and Play
 SRT/native-text work and preceded LAP-51. The x86_64 Venus pilot presents Play
 through host RADV without software Vulkan; the control passes. Its shared-memory
@@ -180,7 +363,7 @@ until another host driver establishes the contract. See [QEMU](QEMU.md).
 
 The zlib 1.4 oracle reveals nine differences, none of them a crash;
 zlib-rs also lacks `gzprintf` and `gzvprintf`. See the
-[census](NATIVE-CENSUS.md#zlib-gate-evidence-zlib-rs) and [backlog](../TODO.md).
+[census](NATIVE-CENSUS.md#zlib-gate-evidence-zlib-rs) and [backlog](../work/tickets).
 
 ### Acceptance
 
@@ -230,14 +413,14 @@ instance workaround.
 
 ### Execution boundary and non-goals
 
-Ghostty, Chromium, FFmpeg and GPU-driver rewrites are out of scope. Retain musl,
-Linux and Mesa. Do not resume crabc or allocator work. Shared component changes
+Ghostty, Chromium, FFmpeg and GPU-driver rewrites are out of scope. Retain
+Linux and Mesa. Do not resume allocator work. Shared component changes
 land upstream first. Hardware enablement is deferred.
 
 ### Reference
 
 [LAP-51 design](rfc/LAP-51-c-free-userspace.md), [font stack](FONT-STACK.md),
-[native census](NATIVE-CENSUS.md), and [ticket backlog](../TODO.md).
+[native census](NATIVE-CENSUS.md), and [ticket backlog](../work/tickets).
 
 ## Campaign: Laputa Workstation
 
@@ -380,6 +563,101 @@ approval and a census before and after.
 The reference laptop is not chosen. W10 needs its model for drivers and
 firmware; no other stage does.
 
+## Campaign: XSH userspace
+
+### XSH userspace goal
+
+Owner direction, 2026-12-26: every userspace component that exists only for Laputa is written in XSH in this
+repository, unless there is a demonstrated technical reason against it. Being security-sensitive is not such a reason.
+The target for an ordinary desktop session is five families of native programs: Tinyland's compositor, Ghostty, the
+browser, the Wi-Fi supplicant and Tailscale. Everything else runs in XSH. Families are not processes, and compilers and
+tools that a person starts for development don't count.
+
+### XSH userspace decisions
+
+- **A port is done when the old program is gone.** The [execution census](EXECUTION-CENSUS.md) no longer lists it, and
+  the package that shipped it is out of the profile's closure. An XSH wrapper around the old binary doesn't count.
+- **Typed operations belong to XSH, policy belongs here.** XSH gains narrow kernel, socket, sound and Wayland operations,
+  each with its own tests. Rules about owners, modes, sessions and permissions live in this repository.
+- **Port what Laputa uses, not what the old program offers.** The device rules become typed XSH data; the mdev
+  configuration language, its regular expressions and its commands are not ported.
+- **The old program is the oracle.** Its pinned release and its adversarial tests decide equivalence until the port is
+  accepted. Then the repository is archived, or the crate removed from Tinyland, and the pinned release stays for tests.
+- **Nothing setuid runs XSH.** Privilege escalation becomes a small root service under `xinit` that identifies its caller
+  from the kernel's socket credentials. It and the seat service each need an independent security review before the old
+  program goes.
+- **Memory is part of acceptance.** An XSH service held 2.8 to 16.3 MiB on 2026-12-24, where `mdevd` and `seatd` are small
+  native programs. Each port records the idle desktop's PSS before and after. The idle total, 141 MiB on 2026-12-24, may
+  reach 155 MiB over the whole campaign; a port that would pass that waits for a smaller XSH runtime.
+- **The compositor stays in Rust,** and real-time audio moves last, only if measured underruns stay at zero.
+
+### XSH userspace stages
+
+| ID | Programs that go | Needs first | Proof beyond the census |
+|---|---|---|---|
+| U1 | `mdevd`, `mdevd-coldplug` (done) | nothing | Lost events, coldplug races, removal, hostile names and links, and a device plugged into the running guest |
+| U2 | `amixer`, `aplay`, `alsactl` | an XSH release with the sound control and PCM operations of xsh#1682, including adding a control element and writing its scale: `aplay` runs only so that alsa-lib creates the shared `Master` controls | Volume keys, levels kept over a reboot, and the USB sound card scenario |
+| U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | a chromium-build release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
+| U4 | `seatd` | passing descriptors and reading peer credentials over Unix sockets, device and VT operations | Tinyland's recovery and revocation tests against the unchanged wire protocol, and the security review |
+| U5 | `doas` | U4's socket operations; XSH's account and authentication library | Refusals, lockout, terminal handling, cancellation, and the security review |
+| U6 | `tinyland-launcher`, `tinyland-bar`, `view`, `see` | typed Wayland client operations in XSH with shared-memory buffers, input and text; native image decoding through img | Graphical and behavioral parity, installed integration, startup time and memory against the pinned Rust programs, and retirement as specified below |
+| U7 | `alsaloop` | U2, and real-time scheduling without allocation pauses | No underruns over the audio proof and under load |
+
+U1 to U3 don't share files and can overlap. U4 comes before U5 because both need the same socket operations.
+
+### U6: graphical desktop clients
+
+Write the launcher, bar, status and notification presentation, file manager,
+picker and image viewer behavior and UI in XSH. Future settings and desktop
+accessories, including network, volume, battery and screenshots, use the same
+XSH client foundation. Keep the compositor native and the audio work in U2
+and U7. Image decoding and codecs remain native: expose img's display
+operations to XSH rather than reimplementing them. Keep application policy and
+integration here; put reusable typed Wayland and image operations in their
+owning producers. Tinyland's typed `tinyland.xsh.tlr` drives and observes a
+remote session for tests; it is not a Wayland client library.
+
+Start with the launcher: provide the smallest shared typed Wayland operations
+needed to connect, present shared-memory pixels, handle keyboard and pointer
+input and release resources. Extend the existing
+[`remote-workstation`](TINYLAND.md#remote-launcher-check) scenario to run the
+XSH launcher against the pinned Rust launcher: verify rendered pixels,
+filtering, click and keyboard launch, Escape, focus loss, lock and socket
+cleanup, with independent launch receipts. Then run the installed guest
+session checks and compare startup time and idle PSS on equivalent images and
+the same workload. This first slice does not retire the Rust launcher until its
+full installed behavior and census gates pass.
+
+For each replacement, retain the pinned Rust program as the oracle until its
+installed guest checks and adversarial cases pass. The bar must preserve
+workspace and title, network, volume, battery and clock updates, notification
+replacement and expiry, lock and fullscreen visibility, and idle wakeups.
+For Files and `see`, verify navigation, mounted-volume removal, safe file
+operations, image opening and dispatch to Player, thumbnails and viewer
+controls. Preserve img's supported formats, orientation, color handling and
+resource bounds. For all picker modes, verify selection and cancellation,
+including non-UTF-8 names: success returns absolute path bytes terminated by
+NUL, cancellation returns empty output, and callers discard errors or partial
+records and recheck paths when opening. Exercise open, save, upload and cancel
+through the Chromium adapter. Preserve opt-in automount.
+
+Compare pixels, input and observable results with the pinned programs, and
+measure startup and memory under the same conditions. Run the existing remote
+and installed checks against the replacement, extending file and picker coverage
+to include cleanup and failure cases; retain physical display and device gates separately.
+Only after each replacement passes, remove its old runtime binary and package
+from the profile closure, verify the [execution census](EXECUTION-CENSUS.md)
+and installed image, and retire the corresponding upstream crate or executable
+when no supported consumer needs it. A wrapper around the old program is not a
+port. The native image and codec dependencies remain accounted for in the
+[native census](NATIVE-CENSUS.md).
+
+### Other installed software
+
+Tracked here so that it isn't lost; none of it is started, and each needs its own case first: `ntpd-rs`, `gzip`, `jaq`,
+`make`, `tmux`, `gh`, `fz`, `pkgconf`, `m4`, `flex`, `bison`, `cmake`, `git`, `e2fsprogs` and `xfsprogs`. The storage
+tools need the strictest correctness proof, and `git` is the largest.
+
 ## Campaign: Maintained VM
 
 ### Goal and state
@@ -434,7 +712,7 @@ and substrate increasingly predictable while userspace grows above them.
 
 Maintain shared native components in their independent upstream repositories.
 Tinyland owns the compositor, separate seat daemon, and shared wire protocol;
-mdevd-rs and doas-rs retain separate upstreams. Land shared changes upstream,
+doas-rs retains a separate upstream. Land shared changes upstream,
 then update checksum-pinned recipe inputs and qualify the installed artifacts.
 Keep distribution policy, package proofs, and guest integration here. Do not
 restore vendored implementation trees or consumer-only patches. XSH remains
@@ -456,7 +734,7 @@ paused XSH campaign is resumed by it.
 ### Execution boundary and non-goals
 
 This document owns direction, sequencing, and acceptance milestones.
-[TODO](../TODO.md) owns bounded defects and follow-ups; the topic documents linked
+[work/tickets](../work/tickets) owns bounded defects and follow-ups; the topic documents linked
 below own current behavior. A roadmap entry is planned work, not a claim of
 implementation or permission to launch every workstream. Before implementation,
 recheck the source, choose a bounded slice, and record its acceptance evidence in
@@ -504,7 +782,7 @@ owners, not a new message bus or resident fleet-management service.
 
 | Area | Existing foundation | Remaining boundary |
 |---|---|---|
-| Native userland | Tinyland, seatd, mdevd, and doas have pinned upstream package inputs; ntpd-rs remains in-tree | Qualify the exact packaged chain, normal boot ownership, and regression coverage; consolidation alone is not a security or release claim. See [tinyland](TINYLAND.md). |
+| Native userland | Tinyland, seatd, and doas have pinned upstream package inputs; ntpd-rs remains in-tree | Qualify the exact packaged chain, normal boot ownership, and regression coverage; consolidation alone is not a security or release claim. See [tinyland](TINYLAND.md). |
 | Packages and images | Typed plans, immutable artifacts, runtime-only generations, atomic publication of host-side system bundles | Installed-system activation, boot success, rollback, and state ownership are not the same as composing a generation. See [PM](PM.md) and [core infrastructure](CORE-INFRASTRUCTURE.md). |
 | Services | xinit scanning, readiness, restart backoff, control, and rotating stdout/stderr | Keep normal boot, tested recovery, and supervisor ownership aligned. See [init](../xinit/docs/INIT.md) and [supervision](../xinit/docs/SUPERVISION.md). |
 | Remote administration | Packaged OxiSH login server (ssh-build `oxish` archive) and an installer/SSH proof | Typed XSH remote execution, persistent identity, first-boot provisioning, and one inspect/stage/recover workflow remain the next integration milestone. |
@@ -566,9 +844,10 @@ Defer broad OCI work, additional utility ports,
 and firmware-boot work unless a concrete G2 workflow requires them. R11
 is last; it starts only after G2 and G4 pass.
 
-Asterinas successor work runs as one serial lane alongside the G2 tracks,
-because every kernel slice moves the same submodule pin and its qualification
-needs quiet-host windows; the G2 tracks keep first claim on host capacity. The
+Run disjoint kernel development and witness work in parallel. One coordinator
+owns shared kernel interfaces, integration and pin movement. Serialize pin
+changes and reserve quiet hosts for qualification. G2 retains first claim
+on host capacity. The
 qualified surface and known limits are in [Asterinas](ASTERINAS.md); the
 remaining compatibility obligations are LAP-54 and LAP-55. In order:
 
@@ -732,7 +1011,7 @@ dependency cascade, a SIGTERM scanner restart with one worker per unit, explicit
 status for a malformed module and a readiness timeout, and a pre-shutdown hook
 that sees no owned workers while the root is still writable. The proof found
 `rc.shutdown` running a command named `hook` instead of each hook. The baselayout
-and installer inittabs each start one `xinit scan boot`, which starts mdevd,
+and installer inittabs each start one `xinit scan boot`, which starts the device service,
 the SSH server and networking from their boot-target modules; `mdev.supervise` is
 gone, and the guest proof reads the scanner line from baselayout. PID 1 starts each respawn
 entry in its own session and sweeps that session when the leader exits, so a
@@ -844,7 +1123,7 @@ Both passed on Google Cloud on 2026-12-24 ([what it gives](TESTING.md#run-the-cl
 
 #### Time discipline and bootstrap
 
-The in-tree `ntpd-rs` has a Graviola/rustcrypto musl package and xinit service.
+The in-tree `ntpd-rs` has a Graviola/rustcrypto package, on the shared Crabc, and an xinit service.
 It runs as reserved UID/GID 123 with only `CAP_SYS_TIME`; initialization readiness
 does not imply synchronization. The `qemu-maintained` profile enables it with an authenticated NTS-only configuration. Existing systems
 must provision the reserved identity before enabling it. Check
@@ -925,7 +1204,7 @@ replace package-owned command paths or describe a journal-less image as journale
 
 The [installer root](INSTALLER.md#components) is currently journal-less and
 its XSH checker validates only the superblock.
-[LAP-121](../TODO.md#lap-121--p3--qualify-rootless-installer-root-population-with-mke2fs)
+[LAP-121](../work/tickets/LAP-121.json)
 prefers rootless `mke2fs -d` from the retained e2fsprogs suite. Qualify image
 reproducibility and the macOS host build and run before adoption. Ferrosys
 is limited to disposable test images with e2fsprogs as the oracle.
@@ -1116,7 +1395,7 @@ See [maintained activation](QEMU.md#maintained-vm-activation) for the contracts.
 
 #### Crabc userspace preview
 
-Use the [P0 Crabc runtime slice](https://github.com/joshuarli/crabc/blob/main/docs/roadmap.md#consumer-owned-static-runtime-p0) once its static XSH artifact passes the paired Linux/Asterinas witnesses. Preview the exact artifact with the existing Laputa agent workload; keep current musl and rollback controls. Take the qualified XSH artifact with [Rustix using Crabc where practical](https://github.com/laputa-systems/xsh/blob/master/docs/roadmap.md#crabc-linked-xsh-on-asterinas); the raw Rustix build is a control. This is downstream qualification only: no change to installed userspace, base image, or the C-free campaign's musl and allocator boundaries.
+Use the [P0 Crabc runtime slice](https://github.com/joshuarli/crabc/blob/main/docs/roadmap.md#consumer-owned-static-runtime-p0) once its static XSH artifact passes the paired Linux/Asterinas witnesses. Preview the exact artifact with the existing Laputa agent workload; keep current musl and rollback controls. Take the qualified XSH artifact with [Rustix using Crabc where practical](https://github.com/laputa-systems/xsh/blob/master/docs/roadmap.md#crabc-linked-xsh-on-asterinas); the raw Rustix build is a control. This preview leaves installed userspace and the base image unchanged.
 
 #### Agent-first preview and promotion
 
@@ -1437,7 +1716,7 @@ of the launchd model to the same typed service model, not a second manager:
 - **Socket activation:** xinit holds the listening socket and passes it to the
   service on first connection, so idle services need not run at boot.
 - **Path, timer, and device triggers:** start a service when a path changes, a
-  calendar or monotonic deadline passes, or mdevd reports a device.
+  calendar or monotonic deadline passes, or the device service sees a device.
 - **Per-user agents:** a user's own services, declared in their home directory
   and supervised without root, as systemd user units and launchd agents are.
 
@@ -1516,26 +1795,118 @@ needs a macOS aarch64 host via Docker; Asterinas has independent gates.
 
 ### Reference
 
-See the [ticket backlog](../TODO.md), [QEMU](QEMU.md), [testing](TESTING.md),
+See the [ticket backlog](../work/tickets), [QEMU](QEMU.md), [testing](TESTING.md),
 and the topic documents linked in each track.
+
+## Campaign: Agent-operated Laputa desktop
+
+**Owner scope, 2026-12-27.** Make the workstation a real agent-operable
+Wayland desktop, with headless execution as the default development/QA loop.
+Qualify upstream computer use first, then implement a typed XSH-native
+computer-use layer. The aspirational interactive experience is
+[OpenAI Skydive](https://openai.com/index/meet-skydive/): continuous visual
+observation, low-latency actions, human/agent collaboration and interruption,
+optionally voice. This is an experience reference, not an API dependency
+or a claim of model parity.
+
+### Scope and architectural decisions
+
+- Tinyland owns compositor state, observations, input routing, frame/damage
+  generation and authorization primitives; its [CU0–CU5 campaign](https://github.com/laputa-systems/tinyland/blob/main/docs/roadmap.md#campaign-agent-operated-desktop-and-headless-computer-use)
+  owns the shared protocol. Laputa owns package/profile integration, session
+  lifecycle, permission UI, end-to-end fixtures, and native XSH policy.
+  Buildlib owns reusable VM supervision; bctl owns its existing remote
+  transport/host display adapter. usr owns agent tool registration and model
+  orchestration; coordinate rather than creating another agent harness.
+- Pin [cua-driver 0.87.0](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.87.0)
+  (prerelease commit `58fd2cf726de3cfae1cba29e0498a2fd97b2bdd1`) as a
+  compatibility oracle, not a permanent workstation dependency. Build from
+  reviewed pinned source with locked deps, Buildlib/kache and musl for amd64
+  and arm64. Inventory licenses, native linkage and runtime closure. Run
+  reference fixtures outside the shipped system as necessary. No systemd,
+  D-Bus, X11/XWayland, PipeWire/portal daemon or glibc added to the canonical
+  desktop to appease one tool. Missing AT-SPI-dependent semantics remain
+  explicit gaps; independently qualify pixel/input and browser routes.
+- Reuse Tinyland `--remote --desktop` for isolated unprivileged software-only
+  sessions (no DRM, GPU, physical seat, monitor, or input device). Use an
+  XSH host adapter for its existing frame/ack/input transport. Reuse existing
+  canonical-generation packages and disposable overlays, not a parallel
+  distribution. Where an app actually requires GPU/physical features, record
+  that limitation and use the current QEMU/physical gates rather than fake
+  success. Headless CI needs no model API or real account.
+- Native XSH API should have typed session, window, frame and element handles;
+  observation (windows, focus, geometry, frame/damage, events), actions
+  (pointer, key/text, scroll/drag, focus, clipboard and app launch), waits
+  (condition/present generation), cancellation and permission status. Use
+  expected state/generation guards, deadlines, structured errors and a
+  separately scoped browser/CDP path with exact window/tab binding.
+  Pixel/keyboard fallback remains valid; prefer application-level semantic
+  interfaces and typed native browser control when present. Do not claim a
+  general accessibility tree without application/toolkit evidence.
+- Native permission policy is explicit session/target/action grants, revocable
+  and time-bounded. Default to disposable isolated agents; interactive sessions
+  are opt-in. Capture and input are independent capabilities. Lock, logout,
+  suspend, user takeover, agent failure and revocation cancel queued actions
+  and release held input. No privileged device access, unrestricted CDP or
+  arbitrary network-exposed control endpoint. Keep user-visible agent status,
+  stop control, approval for consequential actions and local audit metadata;
+  capture data is sensitive, excluded from routine telemetry.
+
+### Dependency-driven execution
+
+| Slice | Owner | Deliverable / promotion gate |
+| --- | --- | --- |
+| DC0 | Coordinator | Align Tinyland CU0 contract, canonical generation and fixture matrix, pin driver and reference environment; one writer for integration and package/profile pins. |
+| DC1 | Headless QA lane | XSH runner over Tinyland remote-only desktop, with deterministic native fixture + terminal/launcher/bar smoke. Run on Linux amd64/arm64; verify state, pixels, input and cleanup independently; capture artifacts only on failure unless explicitly requested. |
+| DC2 | Compatibility/package lane | Optional cua-driver source recipe/harness, native Wayland driver preflight, upstream catalog subset and native versus refused route matrix; same real fixtures in the reference compositor and Tinyland. Reuse upstream harness where useful. Gate on accepted CU2–CU4 interface, but build/reference work starts immediately. |
+| DC3 | Installed desktop lane | Boot canonical generation with cached overlays under existing Buildlib VM supervision; execute the same behavioral scripts in software-output and existing virtio/physical paths as available; qualify Ghostty, browser, launcher, bar, clipboard, settings/lock and native popup workflows. Keep full ISO install for installer changes, and physical/DRM/VT as separate gates. |
+| DC4 | XSH native SDK lane | Implement typed observe/act/wait/events client using frozen CU0 contract and reusable fixtures. Expose CLI and opt-in usr tool/MCP adapter; no Python/TS wrapper, no new repo or permanent daemon without measured need. Differentially check outcomes against cua-driver on common supported actions; test stale handles, races, cancellation, permission failures, reconnect and process cleanup. |
+| DC5 | Live observation and interactive collaboration | Event-driven frame/damage subscription with bounded backpressure and resync; low-latency local action loop; separate human/agent cursor or annotation overlays excluded from model capture; test preemption, approval, pause, revoke and resume on physical device. Explore video encoding and voice/streaming model adapters only after this foundation is proven; no dependency on a proprietary model or endpoint. |
+
+DC1, DC2 reference setup and DC4 contract-driven fixture work can proceed in
+parallel after DC0; integrate small green slices with one owner for shared
+contracts. DC3 starts with the first end-to-end headless slice; DC5 is
+staged behind DC3/DC4, the upstream hardware gates and workstation stabilization.
+No bespoke merge queue, new CI orchestration system or replacement compositor.
+
+### Testing and evidence
+
+Use a synthetic instrumented Wayland fixture and real Ghostty, launcher/bar
+and Chromium-compatible browser builds, then expand toolkit coverage as
+available. Include app launch/close, workspace/focus, text entry including
+Unicode, keyboard shortcuts, mouse, scroll/drag, clipboard, menus/popups,
+window resize, browser form and native dialog, and isolated parallel sessions.
+Assert application state and independent compositor/pixel oracles, not
+successful tool return codes alone. Exercise malformed/unauthorized actions,
+stale frames and handles, target death, lock/suspend, human takeover,
+interrupted drags, partial writes and backpressure.
+
+Track cold/warm session readiness, p50/p95/p99 action-to-observable-state and
+action-to-present, frame age, idle and active CPU/RSS, bytes/frame, dropped
+frames, sessions per host and task success rate. Use Threadripper quiet-host
+measurement and existing fleet perf gates; separate model time, app/render
+time, IPC and transport. Proposed stretch targets pending reproducible
+baseline: headless fixture session ready in under one second warm,
+p95 local action-to-present below 50 ms for a simple 1280x800 fixture,
+and human preemption within one compositor event-loop turn. No absolute
+ratchet until measured. No model access required for regression tests;
+optional offline/replayed or separately evaluated live agent trials with
+objective task scoring. Record exact revisions, commands, hardware, skips,
+unsupported features, and failure artifacts. Headless passes never imply
+physical or background-toolkit qualification.
 
 ## Later
 
 - LAP-86: resolve Asterinas netlink attribute compatibility.
 - LAP-20: retire gnu-stubs when a source-built Rust toolchain is viable.
 - LAP-83: derive the guest self-hosting build flags from the seed module.
-- [LAP-16](../TODO.md#lap-16--p3--exercise-sound-and-wireless-device-support):
-  Workstation stage W7 takes `wpa_supplicant` now, and oxwifid stays a later candidate.
-  For the long term, use a Rust userspace daemon for station and access-point roles in
-  place of `wpa_supplicant` and `hostapd`.
-  The candidate is the owned [laputa-systems/oxwifid fork](https://github.com/laputa-systems/oxwifid/tree/3d31255b3c098488b678a9d991d8d963bd673b4c).
-  Adoption requires confirmed license coverage, an independent audit of its
-  protocol and cryptographic code, and station and access-point qualification
-  on supported hardware. Upstream calls it experimental and reports no
-  independent review for production use. The public code uses Linux Wi-Fi
-  interfaces and contains no hardware-facing userspace driver. The main crate's
-  MIT declaration grants a license for that package. The fork needs a matching
-  license file, and the separate fuzz crate has no explicit license declaration.
+- [LAP-16](../work/tickets/LAP-16.json) covers physical sound and Wi-Fi qualification.
+  Until then the Workstation uses `wpa_supplicant`. The
+  [XSH station](../work/tickets/laputa-station.json) is a separate campaign on
+  simulated radios. An independent protocol and security review and physical
+  trials come before it replaces the default. The
+  [oxwifid experiment](https://github.com/laputa-systems/oxwifid/tree/3d31255b3c098488b678a9d991d8d963bd673b4c)
+  stays unadopted: the fork lacks a license file, and its fuzz crate declares none.
 - Bluetooth and USB follow the
   [Asterinas userspace driver direction](https://github.com/laputa-systems/asterinas/blob/main/docs/roadmap.md#userspace-device-drivers).
   Keep both deferred until that interface is qualified and Laputa has a

@@ -1,0 +1,16 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-121"
+  },
+  "title": "Qualify rootless installer root population with mke2fs",
+  "priority": "P3",
+  "state": "open",
+  "problem": "The XSH formatter writes a journal-less ext2-style root and its checker only validates the superblock. The retained e2fsprogs recipe currently packages `e2fsck`. Where: [Installer components](docs/INSTALLER.md#components), `packages/e2fsprogs/PKGBUILD.xsh`.",
+  "recommendation": "Qualify e2fsprogs' [`mke2fs -d`](https://man7.org/linux/man-pages/man8/mke2fs.8.html) on a regular image file populated rootlessly from the staged installer tree. Fix the hash seed, UUID, and filesystem and staged-tree timestamps for identical inputs. Verify reproducible images, root metadata, offline `e2fsck`, and installed boot, and check that the pinned tool builds and runs on macOS as well as Linux. Evaluate [ferrosys](https://github.com/gregordinary/ferrosys/tree/3733706b300414bf74384391df0aec77467a106b) only for disposable test images, using e2fsprogs as the independent oracle. Production roots use the qualified e2fsprogs path.",
+  "scope": [
+    "packages/e2fsprogs/PKGBUILD.xsh"
+  ]
+}

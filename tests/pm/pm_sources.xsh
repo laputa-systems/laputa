@@ -492,7 +492,7 @@ test test_cargo_vendor_source_stages_cached_crates_as_a_directory_source [fs, ne
 
   assert (fs.children(src)? |> count()) == 0
   assert cache_file(cache, crate_file.path)? == crate_file.item.checksum
-  let items = sources.cargo_crate_fetch_items(cache, [pkg], "aarch64")?
+  let items = sources.cargo_crate_listing(cache, [pkg], "aarch64")?.items
   assert {sha256: owned_crate.item.checksum, urls: [f"https://crates-blobs.17166969.xyz/blobs/{owned_crate.item.checksum}.crate"], packages: ["demo"]} in items
   let owned_entry = sources.source_cache_entry(cache, owned_crate.item.checksum)
   crate_file.path.copy(to: owned_entry)
@@ -602,20 +602,74 @@ test test_sources_fetch_reads_an_in_tree_lockfile_from_the_repository [fs, proce
   assert "1 cached 0 fetched" in output
 }
 
-test test_git_workspace_source_preserves_the_locked_git_identity_offline [fs, net, process, env, error] { |ctx|
+test test_sources_check_names_what_a_build_without_network_would_miss [fs, process, env, error] { |ctx|
+  let crate_file = demo_crate(ctx, "demo_crate", "0.1.0")?
+  let upstream = test.temp_dir(ctx, name: "check-upstream")?
+  let good = fp"{upstream}/good-1.0.txt"
+  good.write("good bytes\n")
+  fp"{upstream}/Cargo.lock".write(crate_set_lock([crate_file.item]))
+  let lock_sha256 = hash.sha256(fp"{upstream}/Cargo.lock")?.hex()
+  let absent = "1111111111111111111111111111111111111111111111111111111111111111"
+  let repository = fetch_repository(
+    ctx,
+    [
+      fetch_source_record(f"file://{good}", hash.sha256(good)?.hex()),
+      fetch_source_record("https://upstream.invalid/absent.txt", absent),
+      f"""{{source: p"file://{upstream}/Cargo.lock => vendor", kind: "cargo-vendor", architectures: ["all"], checksums: [{{arch: "all", sha256: "{lock_sha256}"}}]}},""",
+    ].join(" "),
+  )?
+  let cache = test.temp_dir(ctx, name: "check-cache")?
+  let xsh = runner()?
+  let modules = path.absolute(p".")?
+  let argv = ["sources", "fetch", "--check", "--repo", repository.display(), "--all", "--target", "aarch64-linux-musl"]
+
+  # Nothing is stored: every source is named, and the crates of the absent lockfile can only be announced.
+  let empty = run.capture --text XSH_MODULE_PATH=$modules LAPUTA_SOURCE_CACHE=$cache $xsh pm.xsh -- @argv
+  assert ! empty.status.ok
+  assert f"missing fetchdemo file://{good}" in empty.stdout
+  assert "missing fetchdemo https://upstream.invalid/absent.txt" in empty.stdout
+  assert f"unlisted fetchdemo: its crates, until file://{upstream}/Cargo.lock is stored" in empty.stdout
+  assert "sources check 0 stored 3 missing 1 unlisted" in empty.stdout
+  assert "make fetch" in empty.stderr
+  assert (fs.children(cache)? |> count()) == 0
+
+  let _ = cache_file(cache, good)?
+  let _ = cache_file(cache, fp"{upstream}/Cargo.lock")?
+  let partly = run.capture --text XSH_MODULE_PATH=$modules LAPUTA_SOURCE_CACHE=$cache $xsh pm.xsh -- @argv
+  assert ! partly.status.ok
+  assert f"missing fetchdemo {sources.crate_download_url(crate_file.item)}" in partly.stdout
+  assert "unlisted fetchdemo" not in partly.stdout
+  assert "sources check 2 stored 2 missing 0 unlisted" in partly.stdout
+
+  let _ = cache_file(cache, crate_file.path)?
+  sources.source_cache_entry(cache, absent).write("any bytes: an entry is checked when it is stored\n")
+  let complete = run.capture --text XSH_MODULE_PATH=$modules LAPUTA_SOURCE_CACHE=$cache $xsh pm.xsh -- @argv
+  assert complete.status.ok, complete.stderr
+  assert "sources check 4 stored 0 missing 0 unlisted" in complete.stdout
+}
+
+proc git_source_preserves_locked_identity(ctx: TestContext, root_crate: Bool) {
   let revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   let git_source = f"git+https://github.com/example/fork?rev={revision}#{revision}"
   let tree = test.temp_dir(ctx, name: "git-workspace-tree")?
   let checkout = fp"{tree}/fork-{revision}"
-  fp"{checkout}/forked/src".mkdir()
-  fp"{checkout}/Cargo.toml".write("[workspace]\nmembers = [\"forked\"]\n")
-  fp"{checkout}/forked/Cargo.toml".write("[package]\nname = \"forked\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
-  fp"{checkout}/forked/src/lib.rs".write("pub fn answer() -> u32 { 42 }\n")
+  let crate_root = if root_crate { checkout } else { fp"{checkout}/forked" }
+  fp"{crate_root}/src".mkdir()
+  if ! root_crate { fp"{checkout}/Cargo.toml".write("[workspace]\nmembers = [\"forked\"]\n") }
+  let dependency = if root_crate { "[dependencies]\ncodec = { path = \"codecs/nested\" }\n" } else { "" }
+  fp"{crate_root}/Cargo.toml".write("[package]\nname = \"forked\"\nversion = \"0.1.0\"\nedition = \"2021\"\n" + dependency)
+  if root_crate {
+    fp"{checkout}/codecs/nested/src".mkdir()
+    fp"{checkout}/codecs/nested/Cargo.toml".write("[package]\nname = \"codec\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
+    fp"{checkout}/codecs/nested/src/lib.rs".write("")
+  }
+  fp"{crate_root}/src/lib.rs".write("pub fn answer() -> u32 { 42 }\n")
   let tarball = test.temp_path(ctx, name: "git-workspace.tar.gz")
   archive.create(tarball, tree, [fp"fork-{revision}"], .Tar)
   let cache = test.temp_dir(ctx, name: "git-workspace-cache")?
   let archive_sha256 = cache_file(cache, tarball)?
   let lockfile = test.temp_path(ctx, name: "Cargo.lock")
+  let nested = if root_crate { f"dependencies = [\"codec\"]\n\n[[package]]\nname = \"codec\"\nversion = \"0.1.0\"\nsource = \"{git_source}\"\n" } else { "" }
   lockfile.write(f"""version = 4
 
 [[package]]
@@ -627,6 +681,7 @@ dependencies = ["forked"]
 name = "forked"
 version = "0.1.0"
 source = "{git_source}"
+{nested}
 """)
   let lock_sha256 = cache_file(cache, lockfile)?
   let base = crate_set_package("https://upstream.invalid/Cargo.lock", lock_sha256)
@@ -673,13 +728,24 @@ forked = {{ git = "https://github.com/example/fork", rev = "{revision}" }}
   let from_git: List[Record] = collect {
     for package in packages {
       let name: Str = package.get("name")?.require()?
-      yield package when name == "forked"
+      yield package when name == "forked" or name == "codec"
     }
   }
-  assert from_git.len() == 1
-  let retained: Str = from_git[0].get("source")?.require()?
-  assert retained == git_source
+  let expected = if root_crate { 2 } else { 1 }
+  assert from_git.len() == expected
+  for package in from_git {
+    let retained: Str = package.get("source")?.require()?
+    assert retained == git_source
+  }
   assert fp"{src}/Cargo.lock".read_text()? == lockfile.read_text()?
+}
+
+test test_git_workspace_source_preserves_the_locked_git_identity_offline [fs, net, process, env, error] { |ctx|
+  git_source_preserves_locked_identity(ctx, false)
+}
+
+test test_git_root_crate_source_preserves_the_locked_git_identity_offline [fs, net, process, env, error] { |ctx|
+  git_source_preserves_locked_identity(ctx, true)
 }
 
 test test_source_downloads_name_their_client_to_hosts_that_require_one [fs, net, process, env, time, error] { |ctx|

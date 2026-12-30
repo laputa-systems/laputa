@@ -1,0 +1,27 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-239"
+  },
+  "title": "Show that the station image needs no wpa_supplicant",
+  "priority": "P1",
+  "state": "open",
+  "campaign": "laputa-station",
+  "problem": "The aim is a system without wpa_supplicant, wpa_cli and wpa_passphrase. On the branch the execution census finds none of them in 142 packages, 869 files and 57 executions.",
+  "recommendation": "Repeat the census on the landed image. Keep the default profile unchanged until physical trials and a security review pass.",
+  "done_when": [
+    "The census finds none of the three tools in the package graph, the installed files or the executions."
+  ],
+  "scope": [
+    "qualification/execution-census",
+    "profiles"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-238"
+    }
+  ]
+}

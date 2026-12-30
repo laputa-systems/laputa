@@ -25,7 +25,7 @@ test test_tables_reject_what_they_cannot_match {
 
 test test_the_tests_run_unless_every_path_is_a_skipped_document [fs, error] {
   let patterns = table()?
-  assert ! changes.needs_tests(patterns, ["TODO.md"])
+  assert ! changes.needs_tests(patterns, ["work/tickets/LAP-1.json", "work/decisions/lap-1-choice.json"])
   assert ! changes.needs_tests(
     patterns,
     ["docs/PM.md", "docs/rfc/LAP-51-c-free-userspace.md", "AGENTS.md", "README.md"],
@@ -43,9 +43,9 @@ test test_the_tests_run_unless_every_path_is_a_skipped_document [fs, error] {
   assert ! changes.needs_tests(patterns, [])
 }
 
-test test_only_markdown_is_ever_skipped [fs, error] {
+test test_only_markdown_and_work_records_are_ever_skipped [fs, error] {
   for pattern in table()? {
-    assert pattern.ends_with(".md"), f"{pattern} would skip more than documents"
+    assert pattern.ends_with(".md") or pattern in ["work/tickets/*.json", "work/decisions/*.json"], f"{pattern} would skip more than documents"
   }
 }
 

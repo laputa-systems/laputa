@@ -83,7 +83,7 @@ covers how the installer's media and disks boot.
 | 2 | `LAPUTA_SWAP` | Swap |
 | 3 | `LAPUTA_ROOT` | Root slot A: one generation's root filesystem |
 | 4 | `LAPUTA_ROOT_B` | Root slot B, the same size, empty after an install |
-| 5 | `LAPUTA_STATE` | `/etc`, `/home`, `/var`, the generation images, and the activation record |
+| 5 | `LAPUTA_STATE` | `/etc`, `/home`, `/var` with the [kept folders](#files-saved-outside-the-state-trees), the generation images, and the activation record |
 
 - **Two root slots.** A generation is a kernel and a root that must change together
   (R5). With one root partition, replacing the loader would change only the kernel,
@@ -130,6 +130,70 @@ quotas, realtime volumes, POSIX ACLs, online scrub or the V4 format.
   leaves the space an in-place LUKS2 conversion needs for its header. Encryption
   also needs a way to unlock state before the hook mounts it. Neither is implemented.
 
+### Files saved outside the state trees
+
+**An update keeps `/etc`, `/home`, `/var`, `/root`, `/opt`, `/srv`, `/mnt` and `/usr/local`.**
+The last five live in `/var/laputa-kept`, so the [daily backup](BACKUP.md) covers them, and
+early boot binds each over its place once the state trees are mounted
+(`system/kept_files.xsh`). They are mounted without set-user-ID rights and device files, as
+`/home` is. A disk that is mounted inside one, such as a backup disk at `/mnt/backup`, isn't
+visible below `/var/laputa-kept`, so the backup doesn't read its own repository. An image can't
+ship files there, because the bind would hide them, and the image build refuses one that does.
+VM images don't have these folders on their state disk.
+
+Before it binds them, early boot looks into both root slots for files that a person saved there:
+under a system without this, or in a boot that could not bind them. It copies them with their
+owners, modes, links, times and extended attributes. It changes nothing in the slots.
+
+- **Each file is copied once.** `/var/laputa-kept/.taken/GENERATION` lists what was copied from
+  a slot and when each file last changed. A file that you then delete or edit stays that way.
+  Only what changes later in the slot is looked at again.
+- **The last change wins and nothing is lost.** When a file was changed in two systems, the one
+  that changed last gets the place. The other goes to `/var/laputa-saved`, below the name of its
+  generation or below `kept`, and the console names it.
+- **A link is left alone.** When `/opt`, for example, is a link in a slot, nothing is copied from
+  it, and the console names it. In the running slot it keeps leading where it did.
+- **A cut copy starts again.** The files get their places only when all of them are on disk.
+- **A long copy is announced** on the console. The watchdog is kept alive meanwhile. The boot
+  of a new generation is counted before it, so a power cut during the copy starts the old
+  generation again, and the next activation finishes the job.
+- **Without room** the boot goes on, and `LAPUTA_STATE_NOTICE` says what is missing. The files stay
+  in their slot, and the next boot tries again. Until the first copy succeeds, the folders are
+  the slot's own.
+- **After a rollback** to a generation without this, its own slot's folders are back as it left
+  them. What you save there is copied at the next update.
+
+**Everything else in the root belongs to one generation.** A change to a file under `/usr`, or a
+folder of your own in `/`, stays in its slot when the next generation starts, and the update
+after that overwrites the slot. So `activate` looks for such files first, in the running slot and
+in the one it has to overwrite. When it finds any, it names them, changes nothing and stops. A
+new folder is named once for all it holds. Files that early boot already copied don't count.
+`rollback` does the same for a slot it has to overwrite. There are two ways on:
+
+- Move the files to a folder that an update keeps.
+- Add `--save-files`. It copies them to `/var/laputa-saved/GENERATION`, with owners, modes,
+  links, times and extended attributes, and then goes on. `GENERATION` is the start of the
+  name of the generation they came from. The new system doesn't put them back in place. A copy
+  that fails is removed again, and the update stops. Delete the copies when you no longer need
+  them. The backup covers them too, but not the files in their old places.
+
+How it tells them apart: the image writer gives every inode the same change time
+(`packages/laputa-fs/files/mkfs.ext4.xsh`), and the kernel gives an inode the current time
+whenever its contents, name, owner or mode change. A shipped file that a person deleted isn't
+named. Neither are `/.cache` and `/root/.cache`, which programs fill by themselves, nor what
+lies in the slot's own `/etc`, `/home`, `/var`, `/dev`, `/proc`, `/run`, `/sys` and `/tmp`,
+which are mounted over or hold nothing across a restart.
+
+**The first update that brings this** is still run by the older program. Nothing is lost: the new
+system finds the files in the old slot and puts them in their places at its first boot. An
+older program that doesn't name files elsewhere, such as under `/usr`, says nothing about them.
+They stay in the old slot until the next `activate`, which names them. Don't update twice with a
+program that names nothing: after two updates the files are gone.
+
+If the other slot can't be read, `activate` stops, because it can't know what is in there. Repair
+it with `e2fsck`. If that fails, deleting its record in
+`/run/laputa-state/generations/slots` gives up whatever it held.
+
 ### Damaged state
 
 The hook mounts the partition, and the kernel replays the log that a power loss left.
@@ -163,7 +227,8 @@ kernel together. `laputa-generation` runs on the installed system:
    `vmlinuz`, `disk.img`), checks each file against the bundle's `SHA256SUMS`, publishes its kernel and root image, and admits it.
    First it refuses, before it writes anything, a bundle whose receipt declares another state
    format than the running system has, or none. No generation can convert the shared state,
-   because the fallback could no longer read it.
+   because the fallback could no longer read it. Then it stops when it finds
+   [files saved outside the state trees](#files-saved-outside-the-state-trees).
 2. It writes the root image to the slot that is not running, reads the device back and
    compares it with the image, grows the filesystem, runs `e2fsck -fn` on it, and checks
    the receipt there. It refuses if the live loader doesn't name the running slot.
@@ -281,8 +346,12 @@ from 16 to 48 MiB.
 - A cut while a loader is copied or written can leave unreferenced clusters on the ESP. The next
   replacement reuses the file names but not those clusters, and nothing runs `fsck.vfat`,
   so many cuts in a row could fill the ESP. Replacement then fails and the live loader stays.
-- `disk.img` is copied whole through state, so state needs room for the retained images
-  and one more. The installer sizes it for four.
+- State needs room for the retained images and one more. The installer sizes it for four.
+  `activate` compares the free space first, says how much is missing, and leaves 64 MiB for
+  programs that are running.
+- When the stored copy of the running generation is damaged, `activate` says so and goes on.
+  A new generation that doesn't work still gives way to the old one, which is in its slot,
+  but `confirm` then keeps no earlier generation for `rollback`.
 - Activation is x86_64 only. The aarch64 installed loader is a bare kernel whose
   built-in line names `LAPUTA_ROOT`, so it can't select slot B. It gets the same
   layout and state partition.
@@ -405,6 +474,9 @@ and `installer-qemu-manual.xsh`.
   - Firmware whose variables are lost at power-off keeps the confirmed generation and
     refuses activations until it keeps an entry. A boot without UEFI firmware refuses one too.
   - A bundle that declares another state format is refused, and the first generation boots.
+  - A file saved under `/usr/share` stops an activation, which names it. With `--save-files` it
+    goes on, and the next generation finds the copy. Files saved in `/root` and
+    `/usr/local/bin` are in their places there.
   - A candidate that starts on a full state filesystem falls back, and the first
     generation boots on that filesystem.
   - After a cut halfway through a slot write, or at either step of writing `NEXT.EFI`, the
@@ -439,7 +511,8 @@ and `installer-qemu-manual.xsh`.
   are captured only on failure. The proof prints `LAPUTA_INSTALLER_BASE` with
   the unchanged base hashes and `LAPUTA_INSTALLER_TIMING` with `cold_ms` and
   `warm_ms`; no time gate is applied. Logs are under
-  `target/laputa-installer-ARCH-qemu/scenarios/`.
+  `target/laputa-installer-ARCH-qemu/scenarios/`. It reads the root device from the boot
+  probe in the profile's image, so it refuses `qemu-workstation`, whose image has none.
 - `make installer-qemu-manual` is aarch64-only and requires an aarch64 host
   regardless of `ARCH`. It builds a non-CI image under
   `target/laputa-installer/`, boots the kernel directly with the
@@ -454,7 +527,7 @@ and `installer-qemu-manual.xsh`.
 ## Components
 
 - `installer/` holds `setup-laputa.xsh`, the partition layout (`disk_layout.xsh`), the
-  state seeding (`state_seed.xsh`), the desktop user's password (`desktop_account.xsh`), the console and phase reporting (`phase.xsh`), the payload manifest (`payload.xsh`), the background medium
+  state seeding (`state_seed.xsh`), the desktop user's password (`desktop_account.xsh`), its time zone (`time_zone.xsh`), the console and phase reporting (`phase.xsh`), the payload manifest (`payload.xsh`), the background medium
   hash (`verify-medium.xsh`), and the autoinstall and static-network boot hooks.
   Disk discovery, swap metadata, and IPv4 setup are native XSH; there are no
   installer C helpers. `/etc/laputa-installer/ci` enables the CI hook.
@@ -517,8 +590,9 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
    (`installer/disk_selection.xsh`), so `LAPUTA_ROOT_INCOMPLETE` does not
    match.
 3. For an image with a desktop, asks twice for the desktop user's password without showing
-   it, until both answers are the same and not empty. `--auto` and `--ci` ask nothing and
-   leave the user without a password.
+   it, until both answers are the same and not empty. If the image has time zones, then asks
+   for one until the answer names one or is empty; a region alone lists its places. `--auto`
+   and `--ci` ask nothing: the user has no password and the clock shows UTC.
 4. Generates a fresh version-4 `PARTUUID` for each root slot and for state from the kernel's
    `/proc/sys/kernel/random/uuid`, rejecting the placeholder and the image root
    identity, then writes the five-partition GPT via
@@ -541,7 +615,7 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
    the current generation. The document is parsed before any disk is touched. The hash of
    the desktop user's password goes into the copied `/etc/shadow`, and
    `lock-at-start yes` into `/etc/tinyland/desktop.conf`, so the installed desktop starts
-   locked. `/etc/doas.conf` then [asks for that password](TINYLAND.md#start-copy-capture-and-lock).
+   locked. The chosen time zone becomes the link [`/etc/localtime`](TINYLAND.md#start-copy-capture-and-lock). `/etc/doas.conf` then [asks for that password](TINYLAND.md#start-copy-capture-and-lock).
    `--ci` also copies the proofs' boot hooks from the CI medium into `/etc/rc.d`; no profile
    image and no other medium has them.
    The package database stays on the root slot, beside the files it describes.

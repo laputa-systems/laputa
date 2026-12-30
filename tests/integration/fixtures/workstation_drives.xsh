@@ -256,9 +256,35 @@ proc pull(image: Str, kind: Str, partitioned: Bool) {
   guest.expect(f"pull-{kind}-nothing-hangs", stuck()? == "", stuck()?)
 }
 
+# With the setting, a drive is mounted once when it comes, and never against what the user did since.
+proc automount() {
+  let setting = p"/etc/laputa/automount"
+  let earlier = plug("vfat")?
+  setting.write("")
+  fp"/sys/block/{earlier}/uevent".write("add")
+  time.sleep(3s)
+  guest.expect("automount-from-now-on", mounted_from(earlier)?.is_empty(), "a drive that was there before the setting is not mounted")
+  guest.expect("automount-eject-earlier", drives("eject")?.code == 0, "ejected")
+  unplug(earlier)
+  let disk = plug("vfat")?
+  let place = f"{MEDIA}/{disk}1"
+  notified("automount", f"{disk}1 is mounted at {place}")
+  let entries = mounted_from(disk)?
+  guest.expect("automount", entries.len() == 1 and entries[0].place == place and "noexec" in entries[0].options, f"{entries.len()} mounts")
+  linux.umount(Path(place))
+  fp"/sys/block/{disk}/uevent".write("add")
+  time.sleep(3s)
+  guest.expect("automount-once", mounted_from(disk)?.is_empty(), "what was unmounted stays unmounted")
+  guest.expect("automount-eject", drives("eject")?.code == 0 and disk not in disks()?, "ejected")
+  unplug(disk)
+  setting.remove()
+}
+
 proc from_launcher(session: desk.Session, keyboard: Int, entry: Str, said: Str) {
   let count = guest.start_entry(session, entry)?
+  # A notification lasts five seconds, and the window can take longer on a slow machine.
   notified(entry, said)
+  guest.wait_entry(session, entry, count)
   time.sleep(1s)
   desk.say(f"LAPUTA_PROOF_SCREENSHOT {entry}")
   time.sleep(3s)
@@ -298,6 +324,7 @@ proc drill() {
   pull("pull-exfat", "exfat", false)
   pull("pull-ext4", "ext4", true)
   pull("pull-xfs", "xfs", true)
+  automount()
   use_drive("vfat", "vfat", true)
   let attacks = guest.as_user(["/usr/bin/xsh", "/usr/lib/laputa-drill/doas.xsh"])?
   guest.expect("doas", attacks.code == 0, attacks.said)
@@ -356,7 +383,7 @@ proc fill(folder: Path) {
     let file = fp"{folder}/fill-{index / 16 % 2}"
     let wrote = try {
       let _ = bytes.write_at(file, index % 16 * 1MiB, block, create: true)?
-      fs.fsync(file)
+      fs.fsync(file)?
     }
     if let Err(problem) = wrote {
       progress.write(f"stopped at {index} MiB: {problem.message}")

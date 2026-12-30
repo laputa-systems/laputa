@@ -9,7 +9,9 @@ use system.container_output
 use system.efi
 use system.image
 use system.installed_activation
+use system.kept_files
 use system.profile as system_profile
+use system.saved_files
 use system.types
 
 error ContainerBuildError = Failed : InvalidData
@@ -26,12 +28,14 @@ pure container_generation_plan_path() -> Path {
   fp"{container_output_root()}/generation-plan.json"
 }
 
-pure container_overlay_root(name: Str) -> Path {
-  fp"/src/laputa/profiles/{name}"
-}
-
-pure container_guest_proof_source(profile: types.SystemProfile) -> Path {
-  fp"/src/laputa/guest/{profile.name}-proof.xsh"
+## Shared proofs must resolve to a regular file in the checkout's guest directory.
+export proc container_guest_proof_source(root: Path, profile: types.SystemProfile) [fs, error] -> Result[Path, Error] {
+  let guest = root.resolve()? / "guest"
+  let source = (guest / f"{profile.name}-proof.xsh").resolve()?
+  guard source.parent == guest and source.is_file()? else {
+    return Err(ContainerBuildError.Failed(f"invalid guest proof source: {source}"))
+  }
+  Ok(source)
 }
 
 pure container_store_root() -> Path {
@@ -106,7 +110,7 @@ export proc container_install_lifecycle_programs(root: Path, overlay: Path) [fs,
     parents: true,
     overwrite: true,
   )
-  for name in ["activation.xsh", "boot_next.xsh", "efi.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh"] {
+  for name in ["activation.xsh", "boot_next.xsh", "efi.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "kept_files.xsh", "saved_files.xsh"] {
     fs.install(fp"{root}/system/{name}", fp"{modules}/system/{name}", 0o644, parents: true, overwrite: true)
   }
   for name in ["generation-watchdog.xsh", "installed-state-boot.xsh", "laputa-generation.xsh"] {
@@ -115,8 +119,7 @@ export proc container_install_lifecycle_programs(root: Path, overlay: Path) [fs,
 }
 
 # What a generation needs to run from an installed disk: the early boot hook that mounts state and settles a pending generation, and laputa-generation.
-proc container_install_state_lifecycle(overlay: Path) {
-  let root = container_repo_root()
+proc container_install_state_lifecycle(root: Path, overlay: Path) {
   container_install_lifecycle_programs(root, overlay)
   fs.install(fp"{root}/guest/laputa-generation", fp"{overlay}/usr/bin/laputa-generation", 0o755, parents: true, overwrite: true)
   let hook = fp"{overlay}/usr/lib/init/rc.early.d/00-installed-state.boot"
@@ -129,42 +132,49 @@ proc main() {
   hook.chmod(0o755)
 }
 
-proc container_prepare_overlay(profile: types.SystemProfile, work: Path) -> Result[Path] {
-  let source = container_overlay_root(profile.name)
-  let overlay = fp"{work}/overlay"
-  let guest_proof = container_guest_proof_source(profile)
+proc container_install_proof(root: Path, profile: types.SystemProfile, overlay: Path) {
+  let guest_proof = container_guest_proof_source(root, profile)?
 
+  fs.install(guest_proof, fp"{overlay}/usr/lib/laputa/{profile.name}-proof.xsh", 0o755, parents: true, overwrite: true)
+  fs.install(fp"{root}/system/guest_boot_probe.xsh", fp"{overlay}/usr/lib/init/rc.d/00-laputa-guest-boot-probe.boot", 0o755, parents: true, overwrite: true)
+}
+
+## Assemble the exact profile inputs used by PM for composition and census verification.
+export proc container_prepare_overlay(root: Path, profile: types.SystemProfile, work: Path) -> Result[Path, Error] {
+  let source = fp"{root}/profiles/{profile.name}"
+  let overlay = fp"{work}/overlay"
   if ! source.exists() or ! source.is_dir() {
     return Err(ContainerBuildError.Failed(f"profile overlay is missing: {source}"))
   }
 
-  if ! guest_proof.exists() or ! guest_proof.is_file() {
-    return Err(ContainerBuildError.Failed(f"guest proof source is missing: {guest_proof}"))
-  }
-
   system_profile.copy_overlay(source, overlay)
   pm_generation.overlay_declare_state_format(overlay, activation.ACTIVATION_STATE_FORMAT)
-  fs.install(guest_proof, fp"{overlay}/usr/lib/laputa/{profile.name}-proof.xsh", 0o755, parents: true, overwrite: true)
-  fs.install(fp"{container_repo_root()}/system/guest_boot_probe.xsh", fp"{overlay}/usr/lib/init/rc.d/00-laputa-guest-boot-probe.boot", 0o755, parents: true, overwrite: true)
+  if system_profile.image_carries_proof(profile) {
+    container_install_proof(root, profile, overlay)
+  }
+  if profile.proof.input_mode == .ProofReboot {
+    fs.install(fp"{root}/profiles/qemu-maintained/usr/lib/init/rc.early.d/00-maintained-state.boot",
+      fp"{overlay}/usr/lib/laputa/serial-state", 0o755, parents: true, overwrite: true)
+  }
   if profile.name == "qemu-maintained" {
-    fs.install(fp"{container_repo_root()}/guest/qemu-maintained-health.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-health.xsh", 0o755, parents: true, overwrite: true)
-    fs.install(fp"{container_repo_root()}/guest/qemu-maintained-restore.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-restore.xsh", 0o755, parents: true, overwrite: true)
-    fs.install(fp"{container_repo_root()}/guest/qemu-maintained-repo.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-repo.xsh", 0o755, parents: true, overwrite: true)
-    fs.install(fp"{container_repo_root()}/guest/qemu-maintained-ntp.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-ntp.xsh", 0o755, parents: true, overwrite: true)
+    fs.install(fp"{root}/guest/qemu-maintained-health.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-health.xsh", 0o755, parents: true, overwrite: true)
+    fs.install(fp"{root}/guest/qemu-maintained-restore.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-restore.xsh", 0o755, parents: true, overwrite: true)
+    fs.install(fp"{root}/guest/qemu-maintained-repo.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-repo.xsh", 0o755, parents: true, overwrite: true)
+    fs.install(fp"{root}/guest/qemu-maintained-ntp.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-ntp.xsh", 0o755, parents: true, overwrite: true)
   }
   if profile.name == "qemu-tinyland-ghostty" {
-    fs.install(fp"{container_repo_root()}/guest/doas-qualification.xsh", fp"{overlay}/usr/lib/laputa/doas-qualification.xsh", 0o755, parents: true, overwrite: true)
+    fs.install(fp"{root}/guest/doas-qualification.xsh", fp"{overlay}/usr/lib/laputa/doas-qualification.xsh", 0o755, parents: true, overwrite: true)
   }
 
   if "e2fsprogs" in profile.package_roots {
-    container_install_state_lifecycle(overlay)
+    container_install_state_lifecycle(root, overlay)
   }
 
   if "ca-certificates" in profile.package_roots {
     container_seed_overlay_trust_store(
       overlay,
-      fp"{container_repo_root()}/packages/ca-certificates/files/cacert.pem",
-      fp"{container_repo_root()}/packages/ca-certificates/files/trust-policy",
+      fp"{root}/packages/ca-certificates/files/cacert.pem",
+      fp"{root}/packages/ca-certificates/files/trust-policy",
     )
   }
 
@@ -300,8 +310,19 @@ export proc container_disk_loader(stub: Bytes, kernel: Bytes) [error] -> Result[
   efi.efi_bundle(stub, kernel, image.image_root_cmdline())
 }
 
+## Refuse a ROOT with files in the folders that an installed disk keeps across updates: their bind would hide them.
+export proc container_require_empty_kept_folders(root: Path) [fs, error] -> Result[Unit, Error] {
+  for name in kept_files.kept_folders {
+    continue unless (root / name).exists()?
+    for file in saved_files.tree(root / name)? {
+      guard fs.stat(file)?.kind == "dir" else { fail f"a package installs /{file.strip_prefix(root)?}, which an installed disk hides under its own /{name}" }
+    }
+  }
+}
+
 # A generation that carries the EFI stub boots from firmware: its disk gets an ESP holding the kernel bundled behind the stub, with the image root's fixed PARTUUID on its command line, so the image selects its own root beside another disk.
 proc container_build_images(work: Path, root: Path) {
+  container_require_empty_kept_folders(root)
   let rootfs = container_work_rootfs(work)
   let disk = container_work_disk(work)
   image.image_write_rootfs(root, container_tool_mkfs_ext4(container_repo_root()), rootfs)
@@ -376,7 +397,7 @@ proc container_execute_profile(profile: types.SystemProfile, jobs: Int) {
   let handle = fs.tempdir()?
   let work = handle.host_path()?
   let build_plan = container_stage_build_plan(work)?
-  let overlay = container_prepare_overlay(profile, work)?
+  let overlay = container_prepare_overlay(container_repo_root(), profile, work)?
   let saved_generation_plan = pm_generation.read_generation_plan(container_generation_plan_path())?
   if saved_generation_plan != container_generation_plan(build_plan, profile, overlay)? {
     return Err(ContainerBuildError.Failed("saved generation plan differs from the current BuildPlan or overlay"))
@@ -422,7 +443,7 @@ proc main(...argv: List[Str]) [fs, net, process, env, time, error] {
   if argv[0] == "plan" {
     let handle = fs.tempdir()?
     let work = handle.host_path()?
-    let overlay = container_prepare_overlay(profile, work)?
+    let overlay = container_prepare_overlay(container_repo_root(), profile, work)?
     let generation_plan = container_generation_plan(container_build_plan_path(), profile, overlay)?
     let staged = fp"{work}/generation-plan.json"
     pm_generation.write_generation_plan(staged, generation_plan)

@@ -584,6 +584,7 @@ export proc build_scratch(cc: Path, srcarch: Str, ver: Str) [fs, process, env, t
   write_native_asm_offsets(cc)
   kbuild.copy_text_if_changed(p"rq-offsets.h", p"include/generated/rq-offsets.h")
   write_native_hyp_constants(cc)
+  kbuild.copy_text_if_changed(p"poly1305-core.S", p"lib/crypto/arm64/poly1305-core.S")
   kbuild.copy_text_if_changed(p"sha256-core.S", p"lib/crypto/arm64/sha256-core.S")
   kbuild.copy_text_if_changed(p"sha512-core.S", p"lib/crypto/arm64/sha512-core.S")
   kbuild.generate_scsi_devinfo_table(p".")

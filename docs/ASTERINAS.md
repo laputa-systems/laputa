@@ -1,8 +1,43 @@
 # Asterinas and Firecracker
 
+## Kernel closure
+
+The [inventory](../qualification/kernel-closure.toml) tracks Linux interfaces
+needed by Laputa. Each row identifies a product, consumer, Linux configuration
+symbol, required behavior and current evidence. The symbol locates a build
+prerequisite. It cannot prove syscall semantics or device behavior.
+
+Run `xsht test tests/system/kernel_closure.xsh` from the repository root.
+The test checks both Linux base configurations and the Asterinas input pin.
+It joins named package owners in the [execution census](EXECUTION-CENSUS.md)
+to consumers and checks that each annotation has the required fields.
+Status is a manual assessment against the run history below. The test
+does not verify a guest receipt or prove that a cohort covers a contract.
+Profile scripts with an empty
+package field still need attribution. The census observes exec events, so
+syscalls, flags, ioctl arguments and data durability need separate probes.
+The inventory is an initial sample. Do not report its row count as a
+percentage of Linux compatibility.
+
+| Status | Evidence at the recorded Asterinas pin |
+| --- | --- |
+| `paired` | The named x86-64 cohort ran on Linux and Asterinas. Only its exercised cases count. |
+| `fixture` | A related executable test exists. Its backend, assertions and coverage need qualification. |
+| `missing` | The gap names the owning kernel task or workload. An executable product test is still needed. |
+
+ARM64 is a target with no paired receipts here. Review every status on a
+pin change. Run the named cohort with
+`xsh infra/asterinas/qualify.xsh -- COHORT --backend both` using the prepared
+inputs below. For recovery set `LAPUTA_RECOVERY_REPEATS=10`. Require a separate
+native corpus comparison by test ID. Keep ext2 storage evidence scoped to
+the temporary fixture. XFS installation, shared extents, recovery and removal
+of the ext2 dependency need independent evidence.
+
+## Current pin
+
 The kernel pin is `ASTERINAS_COMMIT` in `infra/asterinas/inputs.lock`, and the
 `asterinas` gitlink must match it. The pin of 2026-12-24 is `680d844df`, the
-fork's `main` with upstream through `18c40bd24`. The kernel ELF SHA-256 is
+fork's `main` with upstream through `18c40bd24`. The December 24 kernel ELF SHA-256 was
 `2094ddbf806ecab05c7956424fb5ba5805b5ce0c50fd16f9059925f799d5aceb`, compiled by the pinned
 rustc `1.102.0-nightly (5b7b37aef 2026-11-08)`.
 
@@ -18,13 +53,22 @@ was checked in the Laputa guest with `run-witness.xsh`:
   `process/execve/script_exe` does not finish in the Laputa guest, so the witness was a program
   that runs itself as the interpreter of a script and compares the two paths.
 
+On 2026-12-28 the x86-64 recovery cohort passed all ten rounds on each backend
+in separate runs. Each round requires a boot, network restart and carrier
+transition. The Asterinas run of `all` failed the clock frequency case.
+After [correcting the NTP source precision](https://github.com/laputa-systems/laputa/pull/283),
+the complete clock cohort passed on each backend. The Linux reference was
+the November 20 `linux-7.2.9-1` payload with legacy ACPI poweroff. The rebuilt
+kernel ELF SHA-256 was `0e5d645713c5685ee850f1556aefe54067c4c84e2aa87121761f5e3813d3a3f1`.
+The compiler and source pin checks passed. The two builds differ.
+
 **Every move of this pin reruns the recovery rounds and the full native XSH
-corpus**, compared per test ID with the last run. At `680d844df` only three of the
-ten recovery rounds have run, and the corpus has not:
+corpus**, compared per test ID with the last run. The native corpus is still
+outstanding at `680d844df`.
 
 | Check | Command | Last run |
 | --- | --- | --- |
-| Recovery rounds, with all cohorts | `LAPUTA_RECOVERY_REPEATS=10 .out/host/x86_64/xsh infra/asterinas/qualify.xsh -- all --backend asterinas`, after `ASTERINAS_EXTRA_PACKAGES=ntpd-rs .out/host/x86_64/xsh infra/asterinas/viability.xsh -- build` | 2026-11-21 at `21c9e9fb4`: all passed, 10 rounds |
+| Recovery | `LAPUTA_RECOVERY_REPEATS=10 .out/host/x86_64/xsh infra/asterinas/qualify.xsh -- recovery --backend both` with `LAPUTA_LINUX_KERNEL_PACKAGE` set | 2026-12-28 at `680d844df`, 10 rounds per backend |
 | Native corpus | [Full native qualification fixture](#full-native-qualification-fixture) | 2026-11-16 at `d27b665aa`: 15,670 passed, 5 failed under load and passed alone, 300 skipped |
 
 The kernel builds in upstream's dev image with Rust that Laputa pins: the fork
@@ -55,7 +99,7 @@ block uevents. Two fork behaviours the port had lost are restored, each with
 its regression: uevent sockets send to multicast groups again, so mdevd
 coldplug completes, and legacy state-changing rtnetlink requests reject a
 malformed trailing attribute with `EINVAL` (`network/rtnl_ack`; Linux ignores
-it, LAP-86). The fork also clears its clippy backlog and replaces upstream's
+it, LAP-86). The fork also replaces upstream's
 CI with `ci.yml` (unit tests, the PVH kernel and a Firecracker boot) and
 `lint.yml` (`make lint`).
 
@@ -191,7 +235,7 @@ including all ten paired boot, restart and carrier recovery rounds. The Linux
 reference can still fail the clock `pause` case on a loaded host, because its
 QEMU peer then holds the guest for 12 to 13.5 s against a 5 s margin.
 The [roadmap](roadmap.md) owns the successor kernel
-slices and the [TODO queue](../TODO.md) owns the remaining compatibility
+slices and the [TODO queue](../work/tickets) owns the remaining compatibility
 obligations.
 
 ## Host CPU budget
@@ -210,7 +254,9 @@ removes their named containers.
   tests on both backends.
 - Devices: block devices appear in the `block` class with `uevent`
   attributes, partitions, and device numbers that match Linux; the packaged
-  `mdevd` and `mdevd-coldplug` coldplug at boot and after a daemon restart.
+  `mdevd` and `mdevd-coldplug` coldplugged at boot and after a daemon restart. The XSH
+  [device service](CORE-INFRASTRUCTURE.md#boot-device-policy) that replaced them passed the boot proof on
+  Asterinas and the `device` cohort on both backends at `680d844df` on 2026-12-26; the other cohorts have not run with it.
 - Clock: `clock_settime`, `adjtimex`, and `clock_adjtime` make CLOCK_REALTIME
   settable and steerable. `STA_INS` and `STA_DEL` schedule a leap second at
   the next UTC day boundary, which CLOCK_REALTIME repeats or skips and which
@@ -1026,9 +1072,9 @@ report `ENOSPC`, refuse the corrupt mount, leave the corrupt image byte for
 byte unchanged, and pass the same classification.
 
 The remaining cohorts run the same way. `device` runs the baseline boot proof, whose
-guest coldplugs three times and after a daemon restart, the `device/block_uevent`, `device/kmsg` and `fs/sync/writeback` witnesses and
+guest repairs a disk node twice from synthetic add events and again after a restart of the device service, the `device/block_uevent`, `device/kmsg` and `fs/sync/writeback` witnesses and
 the modes of `guest/asterinas/device`: `sysfs`, `add` and `nodes` compare the device paths,
-uevent data, synthetic add events and coldplugged node ownership of two disks, their partitions
+uevent data, synthetic add events and scanned node ownership of two disks, their partitions
 and the memory devices with the Linux reference (the case ships `data-disk.sh`, which makes the
 second disk both guests attach), and `missing` is a negative control that must fail with a
 missing add event on both backends. `clock-abi` runs the `time/clock_adjust` witness. `clock` runs the

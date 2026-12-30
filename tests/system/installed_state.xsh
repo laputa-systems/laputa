@@ -1,6 +1,7 @@
 ##! Finding and checking the state partition of an installed disk, and seeding it.
 use installer.desktop_account
 use installer.state_seed
+use installer.time_zone
 use system.installed_state
 
 proc fixture_disk(root: Path, partitions: List[List[Str]]) {
@@ -128,8 +129,8 @@ test test_a_password_from_the_installer_reaches_the_seeded_desktop_and_locks_its
   assert fp"{state}/etc/tinyland/desktop.conf".read_text()? == "# lock-after 600\nlock-at-start yes\n"
   assert fp"{root}/etc/shadow".read_text()? == shadow, "the installed generation itself stays as it was"
 
-  let defaults = p"profiles/qemu-workstation/usr/share/tinyland/desktop.conf".read_lines()?
-  assert "unlock-check /usr/bin/doas /usr/lib/laputa/check-password.xsh" in defaults
+  let integration = p"profiles/qemu-workstation/usr/share/laputa/tinyland/desktop.conf".read_lines()?
+  assert "unlock-check /usr/bin/doas /usr/lib/laputa/check-password.xsh" in integration
   let policy = [line for line in fp"{state}/etc/doas.conf".read_lines()? if ! line.starts_with("#")]
   assert policy == ["permit :wheel", "permit nopass root", "permit nopass :wheel as root cmd /usr/lib/laputa/check-password.xsh args", "permit nopass :wheel as root cmd /usr/lib/laputa/drives-root.xsh args", "permit nopass :wheel as root cmd /usr/lib/laputa/wifi-root.xsh args"]
 
@@ -138,6 +139,35 @@ test test_a_password_from_the_installer_reaches_the_seeded_desktop_and_locks_its
   nobody.mkdir()
   assert state_seed.seed_state(root, nobody, null, hash) is Err(_)
   assert installed_state.check_state_trees(nobody) is Err(_), "a disk without the user is not seeded"
+}
+
+test test_a_time_zone_from_the_installer_reaches_the_seeded_state [fs, process, error] { |ctx|
+  let work = test.temp_dir(ctx, name: "seed-zone")?
+  let root = fp"{work}/root"
+  let state = fp"{work}/state"
+  state.mkdir()
+  fixture_generation(root)
+  assert ! time_zone.has_zones(root)?
+  let zones = fp"{root}/usr/share/zoneinfo"
+  fp"{zones}/America/Argentina".mkdir()
+  fp"{zones}/America/Argentina/Buenos_Aires".write("TZif2...")
+  fp"{zones}/GMT+0".write("TZif2...")
+  fp"{zones}/zone1970.tab".write("# codes\n")
+  fp"{work}/outside".write("TZif2...")
+  assert time_zone.has_zones(root)?
+  for name in ["America/Argentina/Buenos_Aires", "GMT+0"] { assert time_zone.is_zone(root, name)?, name }
+  for name in ["", "/", "America", "America/", "Mars/Olympus", "zone1970.tab", "../../../../outside", "./GMT+0", "America//Argentina/Buenos_Aires", "buenos aires"] {
+    assert ! time_zone.is_zone(root, name)?, name
+  }
+
+  state_seed.seed_state(root, state, null, zone: "America/Argentina/Buenos_Aires")
+  assert fp"{state}/etc/localtime".readlink()? == p"/usr/share/zoneinfo/America/Argentina/Buenos_Aires"
+  assert ! fp"{root}/etc/localtime".exists(follow_symlinks: false)?, "the installed generation itself stays as it was"
+
+  let plain = fp"{work}/plain"
+  plain.mkdir()
+  state_seed.seed_state(root, plain, null)
+  assert ! fp"{plain}/etc/localtime".exists(follow_symlinks: false)?, "no zone means UTC"
 }
 
 test test_seeded_state_is_the_generation_without_its_package_records [fs, error] { |ctx|

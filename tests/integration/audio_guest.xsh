@@ -41,7 +41,7 @@ proc boot(drill: Drill, label: Str, words: Str) [fs, process, time, error] -> Re
       "-audiodev", "none,id=mic0",
       "-device", "intel-hda",
       "-device", "hda-micro,audiodev=mic0",
-      "-audiodev", f"wav,id=usb0,path={vm.qemu_option_value(usb_wav(outputs).display())}",
+      "-audiodev", f"wav,id=usb0,timer-period=2000,path={vm.qemu_option_value(usb_wav(outputs).display())}",
       "-device", "qemu-xhci,id=xhci",
     ],
     f"LAPUTA_GENERATION_ID=current LAPUTA_BOOT_SERIAL=1 {MICROPHONE_CARD} {words}",
@@ -214,7 +214,8 @@ proc rebooted(drill: Drill) {
 
 cli main() [fs, process, net, env, time, io, error] {
   let root = path.absolute(process.script_path()?)?.resolve()?.parent().parent().parent()
-  let intent = profile.load_system_profile("qemu-tinyland-audio", fp"{root}/profiles")?
+  # Nothing here draws in 3D, and QEMU on macOS has no GL display.
+  let intent = {...profile.load_system_profile("qemu-tinyland-audio", fp"{root}/profiles")?, qemu_gpu: types.Virtio2d}
   let config = vm.qemu_config(vm.host_target()?)?
   let built = build.outputs(fp"{root}/target/laputa/qemu-tinyland-audio")
   guard built.kernel.exists()? and built.disk.exists()? else {

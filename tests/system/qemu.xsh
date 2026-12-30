@@ -287,6 +287,21 @@ proc assert_profile_devices(argv: List[Str]) {
   assert argv |> any "root=PARTUUID=33333333-3333-3333-3333-333333333333" in ., "root partuuid"
 }
 
+test serial_reboot_needs_one_ordered_pair_and_no_desktop_input [fs, error] {
+  let serial = profile.load_system_profile("qemu-serial", p"profiles")?
+  let config = fixture_qemu("Darwin", "aarch64")?
+  let outputs = build.outputs(p"target/laputa/qemu-serial")
+  assert serial.proof.input_mode == .ProofReboot
+  assert !("-no-reboot" in qemu.qemu_command_argv(config, serial, outputs, types.Test))
+  assert "-no-reboot" in qemu.qemu_command_argv(config, serial, outputs, types.Interactive)
+  let ready = serial.proof.ready_marker
+  let ok = serial.proof.success_marker
+  proof.verify_console(serial.proof, f"{ready}\n{ok}")
+  for bad in [ok, ready, f"{ok}\n{ready}", f"{ready}\n{ready}\n{ok}", f"{ready}\n{ok}\n{ok}", f"{ready}\nKernel panic\n{ok}"] {
+    if let Ok(_) = proof.verify_console(serial.proof, bad) { fail f"accepted {bad}" }
+  }
+}
+
 test test_qemu_command_on_macos_is_aarch64_under_hvf [error] {
   let config = fixture_qemu("Darwin", "aarch64")?
   let pair = command_pair(config)?
@@ -304,6 +319,18 @@ test test_qemu_command_on_macos_is_aarch64_under_hvf [error] {
   assert ! ("LAPUTA_QEMU_FIXTURE_PROOF=1" in qemu.kernel_cmdline(config.target, types.Interactive, fixture_proof())), "interactive omits proof flag"
   assert "none" in pair[0], "headless test"
   assert "cocoa,zoom-to-fit=on,show-cursor=on" in pair[1], "cocoa interactive"
+}
+
+test test_terminal_on_hvf_uses_one_readable_scanout_and_no_host_gl [fs, error] {
+  let config = fixture_qemu("Darwin", "aarch64")?
+  let terminal = profile.load_system_profile("qemu-tinyland-terminal", p"profiles")?
+  let outputs = build.outputs(p"target/laputa/qemu-tinyland-terminal")
+  let argv = qemu.qemu_command_argv(config, terminal, outputs, types.Test)
+  assert [word for word in argv if word.starts_with("virtio-gpu")] == ["virtio-gpu-pci,xres=1280,yres=800"]
+  assert display_of(argv) == "none"
+  assert "virtio-keyboard-pci" in argv
+  assert argv |> any "LAPUTA_QEMU_TINYLAND_TERMINAL_PROOF=1" in .
+  assert ! proof.succeeded(terminal.proof, "LAPUTA_TINYLAND_GHOSTTY_PROOF_OK")
 }
 
 test test_qemu_command_on_linux_x86_64_is_q35_under_kvm [error] {
@@ -338,7 +365,7 @@ test test_browser_profile_attaches_virtio_sound_and_its_wav_output [error] {
   let outputs = build.outputs(p"target/laputa/qemu-fixture")
   let argv = qemu.qemu_command_argv(config, browser, outputs, types.Test)
   assert "-audiodev" in argv, "audiodev"
-  assert "wav,id=snd0,path=target/laputa/qemu-fixture/audio.wav" in argv, "wav backend"
+  assert "wav,id=snd0,timer-period=2000,path=target/laputa/qemu-fixture/audio.wav" in argv, "wav backend"
   assert "virtio-sound-pci,streams=1,audiodev=snd0" in argv, "virtio sound device"
   assert qemu.audio_wav_path(outputs) == p"target/laputa/qemu-fixture/audio.wav"
   assert ! ("virtio-sound-pci,streams=1,audiodev=snd0" in qemu.qemu_command_argv(config, fixture_profile(), outputs, types.Test)), "no audio for a silent profile"
@@ -518,6 +545,36 @@ test test_qemu_supervisor_names_its_unactivated_boot_exactly_once [fs, process, 
   assert (words |> where .starts_with("LAPUTA_BOOT_SERIAL=") |> collect) == ["LAPUTA_BOOT_SERIAL=1"]
 }
 
+test test_kiosk_cannot_reuse_a_stale_capture_after_an_interrupted_request [fs, process, net, time, error] { |ctx|
+  let fixture = supervisor_fixture(ctx)?
+  let kiosk = {...fixture_profile(), name: "qemu-tinyland-ghostty"}
+  fp"{fixture.outputs.root}/interrupted-capture".write("")
+  qemu.capture_path(fixture.outputs, "ghostty-text").write("stale")
+  match qemu.run_test(fixture.config, kiosk, fixture.outputs) {
+    Ok(_) => test.fail("accepted a kiosk proof without a verified Ghostty screenshot")
+    Err(problem) => assert "missing verified screenshot ghostty-text" in problem.message, problem.message
+  }
+  # One tablet move precedes the fixture's 18 keyboard events.
+  assert (fixture.outputs.root / "native-events").read_lines()?.len() == 19
+}
+
+test test_play_waits_only_for_the_terminal_to_be_replaced [fs, process, net, time, error] { |ctx|
+  let fixture = supervisor_fixture(ctx)?
+  let root = fixture.outputs.root
+  let black = b"\x00\x00\x00"
+  let bar = bytes.concat([@[b"\xff\x00\xff" for _ in range(400)], black])
+  let line = bytes.concat([if (x >= 10 and x < 14) or (x >= 20 and x < 30) { b"\xff\x00\x00" } else { black } for x in range(401)])
+  let blank = bytes.concat([black for _ in range(401)])
+  (root / "terminal.ppm").write(bytes.concat([b"P6\n401 60\n255\n", @[bar for _ in range(10)], @[line for _ in range(40)], @[blank for _ in range(10)]]))
+  match qemu.run_test(fixture.config, fixture_profile(), fixture.outputs) {
+    Ok(_) => test.fail("accepted the invalid frame after Ghostty")
+    Err(problem) => assert "Play shows" in problem.message, problem.message
+  }
+  let previous = qemu.capture_path(fixture.outputs, "ghostty-text").display()
+  let play = qemu.capture_path(fixture.outputs, "play-text").display()
+  assert (root / "screenshot-requests").read_lines()? == [previous, play, play]
+}
+
 test test_qemu_supervisor_does_not_replay_input_and_reaps_qemu_after_disconnect [fs, process, net, time, error] { |ctx|
   let fixture = supervisor_fixture(ctx)?
   fp"{fixture.outputs.root}/disconnect-input".write("")
@@ -598,7 +655,7 @@ test test_browser_profile_shares_the_tinyland_overlay_and_owns_its_proof [fs, er
   assert "LAPUTA_TINYLAND_BROWSER_PROOF_OK" in proof
   assert "LAPUTA_PROOF_SCREENSHOT browser-page" in proof
   assert "LAPUTA_BROWSER_AUDIO_ENDED" in p"profiles/qemu-tinyland-browser/usr/lib/laputa/tinyland-browser-client.xsh".read_text()?
-  for shared in ["etc/inittab", "etc/mdev.conf", "usr/lib/laputa/tinyland-session.xsh", "usr/lib/xinit/services/tinyland.xsh"] {
+  for shared in ["etc/inittab", "usr/lib/laputa/tinyland-session.xsh", "usr/lib/xinit/services/devices.xsh", "usr/lib/xinit/services/tinyland.xsh"] {
     let path_value = fp"profiles/qemu-tinyland-browser/{shared}"
     assert path_value.is_symlink()?, shared
     assert "qemu-tinyland-ghostty" in path_value.readlink()?.display(), shared
@@ -682,6 +739,50 @@ test test_firmware_boot_passes_no_kernel_and_carries_kernel_words_in_smbios [err
 
   let interactive = qemu.qemu_command_argv(config, fixture_profile(), outputs, types.Interactive, qemu.Firmware(firmware))
   assert "type=11,value=laputa.cmdline-extra=a,,b" in qemu.append_kernel_words(interactive, "a,b"), "commas escaped"
+}
+
+test arm64_proof_disk_is_last_in_guest_order [error] {
+  let outputs = build.outputs(p"/work/fixture")
+  let proof = qemu.ProofDisk(disk: p"/work/inputs.qcow2", program: ["proof.xsh"], init: "/init")
+  for os in ["Linux", "Darwin"] {
+    let config = fixture_qemu(os, "aarch64")?
+    for development in [true, false] {
+      let argv = qemu.qemu_command_argv(config, {...fixture_profile(), development}, outputs, types.Test)
+      let attached = qemu.with_proof_disk(argv, config.target, proof)
+      assert attached[0] == config.qemu.display()
+      let index = position(attached, "virtio-blk-device,drive=proof")
+      let first = if development { "root" } else { "state" }
+      assert index > 0 and index < position(attached, f"virtio-blk-device,drive={first}")
+      let words = attached[position(attached, "-append") + 1]
+      let device = if development { "vdb" } else { "vdc" }
+      assert f"mount -t ext4 -o ro /dev/{device} /run" in words
+    }
+  }
+}
+
+test test_a_proof_disk_is_the_last_disk_and_its_setup_the_last_kernel_words [error] {
+  let config = fixture_qemu("Linux", "x86_64")?
+  let outputs = build.outputs(p"/work/fixture")
+  let firmware = {code: p"/usr/share/qemu/edk2-x86_64-code.fd", vars: p"/usr/share/qemu/edk2-i386-vars.fd"}
+  let proof = qemu.ProofDisk(disk: p"/work/inputs.qcow2", program: ["proof.xsh", "installed"], init: "/agent")
+  for kernel_boot in [qemu.DirectKernel, qemu.Firmware(firmware)] {
+    let argv = qemu.append_kernel_words(
+      qemu.qemu_command_argv(config, fixture_profile(), outputs, types.Test, kernel_boot, extra_disk: .ExtraDisk("bundle", p"/work/bundle.qcow2")),
+      "LAPUTA_BOOT_SERIAL=1",
+    )
+    assert qemu.with_proof_disk(argv, config.target, null) == argv
+    let attached = qemu.with_proof_disk(argv, config.target, proof)
+    assert attached[attached.len() - 4..] == ["-drive", "if=none,id=proof,format=qcow2,readonly=on,file=/work/inputs.qcow2", "-device", "virtio-blk-pci,drive=proof"]
+    let words = [word for word in attached if "LAPUTA_BOOT_SERIAL=1" in word]
+    assert words.len() == 1
+    # The boot stub drops every word of the firmware that is not LAPUTA_NAME=value, an init= too.
+    let start = if kernel_boot == .DirectKernel {
+      "init=/usr/bin/sh -- -c \"/usr/bin/xsh /usr/lib/xsh/core/mount -t ext4 -o ro /dev/vdc /run && /usr/bin/xsh /run/setup.xsh proof.xsh installed && exec /agent\""
+    } else {
+      "LAPUTA_PROOF_DISK=/dev/vdc LAPUTA_PROOF_PROGRAM=proof.xsh,,installed"
+    }
+    assert words[0].ends_with(f" LAPUTA_BOOT_SERIAL=1 {start}"), words[0]
+  }
 }
 
 test test_installer_argv_keeps_x86_64_firmware_boot [error] {

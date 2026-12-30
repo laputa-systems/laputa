@@ -424,11 +424,14 @@ proc stage_cargo_git_workspace(line: types.SourceLine, checksum: Str, source_pat
   let pinned = cargo_git_workspace(fp"{line.source} => {line.dest}", checksum)?
   dest.remove()
   dest.parent.mkdir()
-  archive.extract(source_path, dest, .Tar, strip_components: tar_source_strip_components(source_path)?, collision: .Replace)
+  let checkout = fp"{dest}/root"
+  archive.extract(source_path, checkout, .Tar, strip_components: tar_source_strip_components(source_path)?, collision: .Replace)
 
-  for entry in fs.walk(dest, gitignore: false)? {
-    if entry.kind == "file" and entry.name == "Cargo.toml" and entry.path != fp"{dest}/Cargo.toml" {
+  var manifests: List[Path] = []
+  for entry in fs.walk(checkout, gitignore: false)? {
+    if entry.kind == "file" and entry.name == "Cargo.toml" {
       json.write(fp"{entry.path.parent}/.cargo-checksum.json", {files: {}, package: null})
+      manifests += [entry.path.parent]
     }
   }
 
@@ -436,7 +439,24 @@ proc stage_cargo_git_workspace(line: types.SourceLine, checksum: Str, source_pat
   let replacement = json.encode(f"archive+{pinned.url}#{pinned.revision}")?
   let git_url = json.encode(pinned.url)?
   let revision = json.encode(pinned.revision)?
-  let directory = json.encode(path.absolute(dest)?.display())?
+  let root_manifest = fp"{checkout}/Cargo.toml"
+  let manifest = toml.read(root_manifest)?.require(Record)?
+  let source_dir = if manifest.get("package") is Ok(_) { dest } else { checkout }
+  # Cargo directory sources enumerate direct children. Keep nested crates in place for build.rs.
+  if source_dir == dest and manifest.get("dependencies") is Ok(_) {
+    let dependencies = manifest.get("dependencies")?.require(Record)?
+    for index, name in dependencies.keys() {
+      if let Ok(detail) = dependencies.get(name)?.require(Record) {
+        if let Ok(value) = detail.get("path") {
+          let relative = util.ensure_relative_path(Path(value.require(Str)?), "Cargo path dependency")?
+          if checkout / relative in manifests {
+            fp"{dest}/dep-{index}".symlink(to: p"root" / relative)
+          }
+        }
+      }
+    }
+  }
+  let directory = json.encode(path.absolute(source_dir)?.display())?
   fp"{dest}/.cargo-source.toml".write(f"""[source.{source_name}]
 git = {git_url}
 rev = {revision}
@@ -749,15 +769,20 @@ pure sorted_fetch_items(by_sha256: Map[SourceFetchItem]) -> List[SourceFetchItem
   by_sha256.values() |> sort-by f"{.packages[0]}\t{.urls[0]}"
 }
 
+## The `.crate` downloads that lockfiles pin, and the lockfiles that could not
+## be read because they are not stored.
+export type CrateListing = {items: List[SourceFetchItem], unread: List[SourceFetchItem]}
+
 ## Collects the `.crate` downloads the `cargo-vendor` sources of `packages`
 ## pin for `arch`, one item per sha256. A URL lockfile is read from the cache
-## at `root`, so `fetch_sources` must have cached the lockfiles first.
-export proc cargo_crate_fetch_items(
+## at `root`; one that is not there is returned as unread.
+export proc cargo_crate_listing(
   root: Path,
   packages: List[types.Package],
   arch: Str,
-) [fs, net, env, error] -> Result[List[SourceFetchItem], Error] {
+) [fs, net, env, error] -> Result[CrateListing, Error] {
   var by_sha256: Map[SourceFetchItem] = {}
+  var unread: Map[SourceFetchItem] = {}
 
   for pkg in packages {
     for source in pkg.upstream_sources {
@@ -768,10 +793,12 @@ export proc cargo_crate_fetch_items(
       var lockfile = p""
 
       if util.is_url_source(expanded) {
-        lockfile = source_cache_entry(root, pinned_url_sha256(pkg.name, expanded, checksum)?)
+        let sha256 = pinned_url_sha256(pkg.name, expanded, checksum)?
+        lockfile = source_cache_entry(root, sha256)
 
         guard lockfile.exists() else {
-          return Err(types.PmError.SourceNotFound(f"{pkg.name} lockfile {expanded} is not in the source cache {root}"))
+          unread = with_fetch_item(unread, sha256, expanded, pkg.name)
+          continue
         }
       } else {
         let resolved = resolve_source(pkg, line, checksum, arch, arch)?
@@ -785,7 +812,30 @@ export proc cargo_crate_fetch_items(
     }
   }
 
-  sorted_fetch_items(by_sha256)
+  CrateListing(items: sorted_fetch_items(by_sha256), unread: sorted_fetch_items(unread))
+}
+
+## Reads the cache at `root` without a network and names every item it lacks
+## and every lockfile in `unread`, whose crates it cannot name. An entry counts
+## as stored when it exists, because it was checked before it was stored.
+export proc check_sources(root: Path, items: List[SourceFetchItem], unread: List[SourceFetchItem]) [fs, error] -> Result[Unit, Error] {
+  var missing = 0
+
+  for item in items {
+    continue when source_cache_entry(root, item.sha256).exists()
+    missing += 1
+    print f"missing {source_fetch_label(item)}"
+  }
+
+  for lockfile in unread {
+    print f"unlisted {lockfile.packages.join(",")}: its crates, until {lockfile.urls[0]} is stored"
+  }
+
+  print f"sources check {items.len() - missing} stored {missing} missing {unread.len()} unlisted cache {root}"
+
+  if missing > 0 {
+    return Err(types.PmError.SourceNotFound(f"{missing} pinned source(s) are not in the source cache {root}; run `make fetch`"))
+  }
 }
 
 proc fetch_source_item(root: Path, item: SourceFetchItem) -> Result[SourceFetchOutcome] {

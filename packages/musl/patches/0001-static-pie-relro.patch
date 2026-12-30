@@ -1,0 +1,42 @@
+--- a/crt/rcrt1.c
++++ b/crt/rcrt1.c
+@@ -1,6 +1,9 @@
+ #define START "_start"
+ #define _dlstart_c _start_c
+ #include "../ldso/dlstart.c"
++#include <sys/mman.h>
++#include "atomic.h"
++#include "syscall.h"
+
+ int main();
+ weak void _init();
+@@ -10,5 +13,28 @@
+
+ hidden void __dls2(unsigned char *base, size_t *sp)
+ {
+-	__libc_start_main(main, *sp, (void *)(sp+1), _init, _fini, 0);
++#if !DL_FDPIC
++	size_t *auxv = sp + *sp + 2;
++	while (*auxv++) {}
++	size_t aux[AUX_CNT] = {0};
++	for (; auxv[0]; auxv+=2)
++		if (auxv[0]<AUX_CNT) aux[auxv[0]] = auxv[1];
++
++	size_t page_size = aux[AT_PAGESZ];
++	const unsigned char *p = (void *)aux[AT_PHDR];
++	for (size_t n=aux[AT_PHNUM]; n; n--, p+=aux[AT_PHENT]) {
++		const Phdr *ph = (const void *)p;
++		if (ph->p_type != PT_GNU_RELRO || !ph->p_memsz) continue;
++		if (!page_size) a_crash();
++		size_t addr = (size_t)base + ph->p_vaddr;
++		size_t start = addr & -page_size;
++		size_t end = (addr + ph->p_memsz) & -page_size;
++		/* Match the loader's page rounding. The trailing partial page
++		 * can contain writable data. */
++		if (start != end &&
++		    __syscall(SYS_mprotect, start, end-start, PROT_READ))
++			a_crash();
++	}
++#endif
++	__libc_start_main(main, *sp, (void *)(sp+1), _init, _fini, 0);
+ }

@@ -1,3 +1,4 @@
+##! Validate the installed musl runtime and development files.
 use archive
 use pm.sources
 use pm.target as pm_target
@@ -66,6 +67,22 @@ proc compile_static_program(
     fp"{lib_dir}/crt1.o" fp"{lib_dir}/crti.o" $source \
     "-Wl,--wrap=sendto" "-Wl,--wrap=poll" "-Wl,--wrap=recvmsg" \
     f"-L{lib_dir}" "-lc" $builtins fp"{lib_dir}/crtn.o" "-o" $program
+}
+
+proc check_static_pie(cc: Path, rootfs: Path, tmp: Path, triple: Str, builtins: Path, source: Path) {
+  # PM keys the proof on this script. Bind the external C fixture to the same key.
+  ensure(hash.sha256(source)?.hex() == "9aec3db6e814390b68acbd8ae9a83427c83a0313305728eea523097a3f6f95b5",
+    "proof-musl-relro", "unexpected static PIE probe digest")
+  let lib = fp"{rootfs}/usr/lib"
+  for protected in [false, true] {
+    let mode = if protected { "relro" } else { "norelro" }
+    let program = fp"{tmp}/static-pie-{mode}"
+    run $cc f"--target={triple}" f"--sysroot={rootfs}" "-fPIE" "-static-pie" "-nostdlib" \
+      "-Wl,-z,now" f"-Wl,-z,{mode}" fp"{lib}/rcrt1.o" fp"{lib}/crti.o" $source \
+      fp"{lib}/libc.a" $builtins fp"{lib}/crtn.o" "-o" $program
+    let args = if protected { [] } else { ["no-relro"] }
+    run $program @args
+  }
 }
 
 proc write_floatscan_reference(text: Str, dir: Path, guarded: Bool) {
@@ -273,6 +290,16 @@ proc run_regression(dynlinker: Path, program: Path, kind: Str) {
   print result.stdout.trim()
 }
 
+## Reject libc.a entries outside the source-relative object namespace in an ar table.
+export pure check_libc_members(listing: Str) -> Result[Unit, Error] {
+  for member in listing.trim_end().split("\n") {
+    if "/" in member or !member.ends_with(".lo") or !(member.starts_with("src_") or member.starts_with("arch_")) {
+      return Err(ScriptError.Failed(kind: "proof-musl", message: f"expected source-relative libc.a member, got {member}"))
+    }
+  }
+  Ok(())
+}
+
 proc main(rootfs = p"/rootfs") [fs, process, env, error] -> Result[Unit, Error] {
   let target = pm_target.recipe_target()?
   let arch = types.pm_target_arch(target)
@@ -286,6 +313,9 @@ proc main(rootfs = p"/rootfs") [fs, process, env, error] -> Result[Unit, Error] 
     ensure(builtins.exists()? and builtins.is_file()?, "proof-musl", f"missing packaged compiler-rt builtins: {builtins}")
   }
   let readelf = process.which("readelf")?
+  let ar = process.which("ar")?
+  let members = run.text $ar "t" fp"{rootfs}/usr/lib/libc.a"
+  check_libc_members(members)?
   tempdir tmp at fp"{rootfs}/var/tmp/proof-musl" {
     let hello_src = fp"{tmp}/hello.c"
 
@@ -951,6 +981,7 @@ int main(void) {
       print resolver_run.stdout.trim()
 
       let repo = repository_root()?
+      check_static_pie(cc, rootfs, tmp, triple, builtins, fp"{repo}/tests/musl/test-static-pie-relro.c")
       let cache = sources.source_cache_root(repo)?
       let tarball = sources.source_cache_entry(cache, "d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a")
       ensure(tarball.exists()?, "proof-musl-floatscan", f"missing musl source tarball: {tarball}")

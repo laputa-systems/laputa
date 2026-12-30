@@ -82,10 +82,10 @@ proc player_pids() -> Result[List[Int], Error] {
 }
 
 proc start_players() -> Result[Players, Error] {
-  let handles = [
-    as_user("aplay", ["-q", f"{TONES}/low.wav"])?,
-    as_user("player", ["--no-config", "--no-video", "--really-quiet", f"{TONES}/high.wav"])?,
-  ]
+  # Play opens the sound card itself, so the audio service is the first to open the mix, which aplay must still join.
+  let player = as_user("player", ["--no-config", "--no-video", "--really-quiet", f"{TONES}/high.wav"])?
+  time.sleep(2s)
+  let handles = [player, as_user("aplay", ["-q", f"{TONES}/low.wav"])?]
   time.sleep(2s)
   let pids = player_pids()?
   guard pids.len() == 2 else { fail f"{pids.len()} of 2 players run" }
@@ -109,9 +109,14 @@ proc wait_route(part: Str) -> Result[Str, Error] {
   fail f"no route to {part}: {PLAYING.read_text() ?? "none"}"
 }
 
+# The alsaloop that plays the mix to a card, without those that add programs to the mix.
+proc pumps() -> Result[List[Int], Error] {
+  Ok([pid for pid in processes("alsaloop")? if "laputa_speaker" in (fp"/proc/{pid}/cmdline".read_text() ?? "")])
+}
+
 proc cpu_ticks() -> Result[Int, Error] {
-  let pids = processes("alsaloop")?
-  guard pids.len() == 1 else { fail f"{pids.len()} alsaloop processes" }
+  let pids = pumps()?
+  guard pids.len() == 1 else { fail f"{pids.len()} alsaloop processes play the mix" }
   let stat = fp"/proc/{pids[0]}/stat".read_text()?.split(") ")
   let fields = stat[-1].words()
   Ok(fields[11].parse_int()? + fields[12].parse_int()?)
@@ -163,13 +168,13 @@ proc prove_capture() {
   let _ = finish_recording(recorders[1], second)?
   say("LAPUTA_AUDIO_CAPTURE microphone recorders=2 seconds=2")
 
-  # QEMU's microphone is silent, so a second cable of the loopback card stands in for one that hears a tone.
+  # QEMU's microphone is silent, so a cable of the loopback card, used backwards, stands in for one that hears a tone.
   let kept = CAPTURE.read_text()?
-  let cable = spawn process.command_argv(p"/usr/bin/aplay", ["aplay", "-q", "-D", "plughw:Loopback,0,1", f"{TONES}/low.wav"], stdout: p"/dev/console", stderr: p"/dev/console")?
+  let cable = spawn process.command_argv(p"/usr/bin/aplay", ["aplay", "-q", "-D", "plughw:Loopback,1,1", f"{TONES}/low.wav"], stdout: p"/dev/console", stderr: p"/dev/console")?
   CAPTURE.write("""pcm.laputa_capture {
 	type dsnoop
 	ipc_key 1279348735
-	slave { pcm "hw:Loopback,1,1" format S16_LE rate 48000 channels 2 }
+	slave { pcm "hw:Loopback,0,1" format S16_LE rate 48000 channels 2 }
 }
 """)
   time.sleep(1s)
@@ -184,13 +189,13 @@ proc prove_capture() {
 proc prove_restart() {
   let service = json.get(json.read(p"/run/xinit/audio.json")?, ["pid"])?.require(Int)?
   let expected = master()?
-  let before = processes("alsaloop")?
+  let before = pumps()?
   process.kill(service, signal: "KILL")
   for _ in range(100) {
-    let now = processes("alsaloop")?
+    let now = pumps()?
     if now.len() == 1 and now != before {
       time.sleep(1s)
-      guard processes("alsaloop")? == now else { fail "alsaloop did not keep running after the restart" }
+      guard pumps()? == now else { fail "alsaloop did not keep running after the restart" }
       let level = master()?
       guard level == expected else { fail f"restarting the audio service left Master at {level.percent}% on={level.on}" }
       say("LAPUTA_AUDIO_RESTARTED alsaloop=1")
@@ -198,7 +203,7 @@ proc prove_restart() {
     }
     time.sleep(100ms)
   }
-  fail f"killing the audio service left {processes("alsaloop")?.len()} alsaloop processes instead of one new process"
+  fail f"killing the audio service left {pumps()?.len()} alsaloop processes instead of one new process"
 }
 
 proc write_tones() {
@@ -254,7 +259,8 @@ proc prove_desktop() {
   step("usb-add")
   let _ = wait_route("USB")?
   step("usb-playing")
-  time.sleep(4s)
+  # QEMU on macOS delivers USB sound several times slower than it plays.
+  time.sleep(7s)
   require_players(players, "on the USB card")
   step("usb-remove")
   let _ = wait_route(speaker)?

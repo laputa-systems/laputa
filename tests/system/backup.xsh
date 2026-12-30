@@ -7,6 +7,7 @@ const MINUTE = 60000
 const ID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const ID_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 const ID_C = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+const UNREAD_FILE = "[WARN] ignoring error: Error: Error while backing up `/home/ada`\nFailed to read from reader in iterator (kind: related to input/output operations): caused by: Input/output error (os error 5)"
 
 pure raw_config(fields: Record) -> Result[Any, Error] {
   let base = {
@@ -107,15 +108,6 @@ test test_shipped_config_defines_the_backup_contract [fs, error] {
   } else {
     fail "the shipped config has no release hook"
   }
-}
-
-test test_retention_keeps_exactly_the_newest_policy_count [error] {
-  let newest_first = ["s5", "s4", "s3", "s2", "s1"]
-  assert backup.backup_retention_keep_newest(newest_first, 3) == ["s5", "s4", "s3"]
-  assert backup.backup_retention_forget(newest_first, 3) == ["s2", "s1"]
-  assert backup.backup_retention_keep_newest(["s2", "s1"], 3) == ["s2", "s1"]
-  assert backup.backup_retention_forget(["s2", "s1"], 3) == []
-  assert backup.backup_retention_keep_newest([], 3) == []
 }
 
 test test_receipt_roundtrip_and_binding [error] {
@@ -223,15 +215,16 @@ test test_config_rejects_an_exclude_name_with_a_path [error] {
 }
 
 test test_snapshot_listing_accepts_plain_and_grouped_shapes [error] {
-  let plain = json.decode(f"""[{{"id": "{ID_A}"}}, {{"id": "{ID_B}"}}]""")?
-  assert backup.backup_snapshot_ids(plain)? == [ID_A, ID_B]
+  let plain = json.decode(f"""[{{"id": "{ID_A}", "tags": ["mine", "{backup.BACKUP_TAG}"]}}, {{"id": "{ID_B}"}}]""")?
+  assert [found.tagged for found in backup.backup_snapshots(plain)?] == [true, false]
+  assert [found.id for found in backup.backup_snapshots(plain)?] == [ID_A, ID_B]
   let grouped = json.decode(f"""[{{"group_key": {{}}, "snapshots": [{{"id": "{ID_A}"}}]}}, {{"group_key": {{}}, "snapshots": [{{"id": "{ID_B}"}}]}}]""")?
-  assert backup.backup_snapshot_ids(grouped)? == [ID_A, ID_B]
+  assert [found.id for found in backup.backup_snapshots(grouped)?] == [ID_A, ID_B]
 }
 
 test test_snapshot_listing_rejects_a_bad_id [error] {
   let value = json.decode("""[{"id": "latest"}]""")?
-  assert backup.backup_snapshot_ids(value) is Err(_)
+  assert backup.backup_snapshots(value) is Err(_)
 }
 
 test test_path_overlap_is_bidirectional [error] {
@@ -390,4 +383,318 @@ test test_a_held_repository_keeps_every_action_out [fs, process, time, io, env, 
 
   fs.unlock(held)
   assert ! (backup.backup_action(config, .Scrub, 1ms) is Err(backup.BackupLockError.Busy {..}))
+}
+
+test test_rustic_warnings_count_as_missing_files_unless_known_to_be_harmless [error] {
+  let denied = "[WARN] ignoring error: Error: Failed to open ReadSourceOpen at `/etc/a`\nFailed to open file at `/etc/a`. Please make sure the file exists and is accessible. (kind: related to input/output operations): caused by: "
+  let harmless = [
+    "[WARN] ignoring error /var/log/a: IO error for operation on /var/log/a: No such file or directory (os error 2)",
+    "[WARN] ignoring error obtaining xargs: Error getting xattrs for `\"/var/a\"`: `Os { code: 2, kind: NotFound, message: \"No such file or directory\" }`",
+    "[WARN] ignoring error obtaining xargs: Error getting xattrs for `\"/home/net/a\"`: `Os { code: 95, kind: Unsupported, message: \"Not supported\" }`",
+    "[WARN] ignoring error: Error: Failed to map Directory entry to ReadSourceEntry. (kind: related to internal operations): caused by: Error reading link target for `\"/var/a\"`: `Os { code: 2, kind: NotFound, message: \"No such file or directory\" }` : (source: No such file or directory (os error 2))",
+    "[WARN] ignoring error: Error: Failed to get next entry from walk iterator. (kind: related to internal operations): caused by: /var/a: IO error for operation on /var/a: No such file or directory (os error 2)",
+    "[WARN] ignoring error: Error: Failed to map Directory entry to ReadSourceEntry. (kind: related to internal operations): caused by: Error acquiring metadata for `a`: `Io` : (source: /var/a: IO error for operation on /var/a: No such file or directory (os error 2))",
+    denied + "No such file or directory (os error 2)",
+    "[WARN] ignoring parent node a: is no tree!",
+    "[WARN] could not find zoneinfo, concatenated tzdata or bundled time zone database",
+    "[WARN] failed to get system time zone, falling back to `Etc/Unknown` (which behaves like UTC): failed to find system time zone",
+    "[WARN] failed to get system time zone, falling back to `Etc/Unknown` (which behaves like UTC): `TZ` environment variable set, but failed to read value: failed to read `TZ` environment variable value as a TZif file after attempting (and failing) a tzdb lookup for that same value",
+    "[WARN] found Unix timestamp `-576460752303423488` that is outside Jiff's supported range, clamping to `-9999-01-02T01:59:59Z`",
+    "[WARN] leap second occurrence `9223372036854775807` is not in Jiff's supported range",
+    "[WARN] couldn't get elapsed time from system time: SystemTimeError(3600s)",
+    "[WARN] ignoring Datetime error: a span is out of range",
+    "[WARN] error getting user from uid 1000: ENOENT: No such file or directory",
+    "[WARN] error getting group from gid 1000: EMFILE: Too many open files",
+    "[WARN] using no config file, none of these exist: /etc/rustic/home.toml, ./home.toml",
+    "[WARN] Option `profile-substitute-env` is given without any profiles to load! Note that this option does NOT apply to the file where it is specified!",
+  ]
+  let problems = [
+    UNREAD_FILE,
+    denied + "Permission denied (os error 13)",
+    "[WARN] ignoring error /home/closed: IO error for operation on /home/closed: Permission denied (os error 13)",
+    "[WARN] ignoring error: Error: Error while backing up `/etc`\nwriting failed: No such file or directory (os error 2)",
+    "[WARN] ignoring error when loading parent tree a: No such file or directory (os error 2)",
+    "[WARN] ignoring error /home/No such file or directory (os error 2)/a: IO error for operation on it: Input/output error (os error 5)",
+    "[WARN] ignoring error obtaining xargs: Error getting xattrs for `\"/home/a\"`: `Os { code: 5, kind: InputOutputError, message: \"I/O error\" }`",
+    "[WARN] ignoring error obtaining xargs: Error getting xattrs for `\"/home/`: `Os { code: 2, }`\"`: `Os { code: 5, kind: InputOutputError, message: \"I/O error\" }`",
+    "[WARN] missing blobs in index for unchanged file /home/a; re-reading file",
+    "[ERROR] error listing data: Input/output error (os error 5)",
+    "[WARN] 1 file was skipped",
+    "[ERROR] a file was skipped",
+    "WARN skipped a file",
+  ]
+  let started = "[INFO] starting to backup [\"/etc\"] ...\n"
+  let finished = "\n[INFO] backup of /etc done.\n"
+  for entry in harmless {
+    assert backup.backup_log_problems(started + entry + finished).is_empty(), entry
+  }
+  for entry in problems {
+    assert backup.backup_log_problems(started + entry + finished) == [entry], entry
+  }
+  let mixed = [@harmless, UNREAD_FILE, @harmless].join("\n")
+  assert backup.backup_log_problems(started + mixed + finished) == [UNREAD_FILE]
+  for silent in ["", "backup of /etc done\n"] {
+    assert ! backup.backup_log_problems(silent).is_empty()
+  }
+}
+
+pure found(id: Str, tagged = true) -> backup.BackupFound { {id, tagged} }
+
+test test_only_the_runners_own_snapshots_can_be_unfinished [error] {
+  let receipt = backup.backup_receipt_new(BASE, ID_B, ["/etc"], 3, [ID_A, ID_B], BASE)
+  assert backup.backup_unfinished_snapshots(receipt, [found(ID_A, tagged: false), found(ID_B)]).is_empty()
+  assert backup.backup_unfinished_snapshots(receipt, [found(ID_A), found(ID_B), found(ID_C)]) == [ID_C]
+  assert backup.backup_unfinished_snapshots(receipt, [found(ID_C, tagged: false)]).is_empty()
+  assert backup.backup_unfinished_snapshots(null, [found(ID_A), found(ID_B, tagged: false)]) == [ID_A]
+}
+
+test test_retention_keeps_the_newest_complete_snapshots [error] {
+  let receipt = backup.backup_receipt_new(BASE, ID_B, ["/etc"], 3, [ID_A, ID_B], BASE)
+  let listed = [found(ID_C), found(ID_B), found(ID_A)]
+  assert backup.backup_retention(receipt, listed, "new", 3)? == {kept: [ID_A, ID_B, "new"], dropped: [ID_C]}
+  assert backup.backup_retention(receipt, listed, "new", 2)? == {kept: [ID_B, "new"], dropped: [ID_C, ID_A]}
+  assert backup.backup_retention(receipt, [found(ID_B, tagged: false)], "new", 1)? == {kept: ["new"], dropped: [ID_B]}
+}
+
+test test_only_a_receipt_that_knows_the_repository_names_snapshots_to_forget [error] {
+  let stranger = backup.backup_receipt_new(BASE, ID_C, ["/etc"], 3, [ID_C], BASE)
+  let strangers: List[backup.BackupReceipt?] = [null, stranger]
+  let older = [found(ID_A), found(ID_B)]
+  for unknown in strangers {
+    assert backup.backup_retention(unknown, older, "new", 2)? == {kept: [ID_B, "new"], dropped: [ID_A]}
+    assert backup.backup_retention(unknown, older, "new", 1) is Err(_)
+    assert backup.backup_retention(unknown, [], "new", 1)? == {kept: ["new"], dropped: []}
+    assert backup.backup_retention(unknown, [found(ID_A, tagged: false)], "new", 1)? == {kept: ["new"], dropped: []}
+  }
+}
+
+pure snapshot_named(letter: Str) -> Str { [letter for _ in range(64)].join("") }
+
+type Machine = {config: Str, receipt: Path, home: Path, snapshots: Path, warnings: Path, next: Path, broken: Path}
+
+## A repository with no snapshot, and a rustic that keeps snapshot ids in a file, oldest first, each with its tag. It fails at the step named in BROKEN.
+proc machine(root: Path) -> Result[Machine, Error] {
+  let fixture = scrub_fixture(root)?
+  let home = fp"{root}/home"
+  home.mkdir()
+  for name in ["photo1", "photo2"] { fp"{home}/{name}".write(name) }
+  let made = Machine(
+    config: fixture.config.display(),
+    receipt: fp"{fixture.receipt.parent()}/{backup.BACKUP_RECEIPT_NAME}",
+    home:,
+    snapshots: fp"{root}/snapshots",
+    warnings: fp"{root}/warnings",
+    next: fp"{root}/next",
+    broken: fp"{root}/broken",
+  )
+  for file in [made.snapshots, made.warnings, made.broken] { file.write("") }
+  fixture.rustic.write(f"""#!/bin/sh
+broken=$(cat {made.broken})
+[ -n "$broken" ] && case " $* " in *" $broken "*) echo "broken at $broken" >&2; exit 1 ;; esac
+case " $* " in
+*' snapshots '*) sed 's/ /","tags":["/; s/.*/{{"id":"&"]}}/' {made.snapshots} | paste -s -d , | sed 's/.*/[&]/' ;;
+*' backup '*)
+  case " $* " in *' --tag laputa-backup '*) tag=laputa-backup ;; *) tag= ;; esac
+  sed "s/$/ $tag/" {made.next} >> {made.snapshots}
+  echo '[INFO] starting to backup ["/etc"] ...' >&2
+  cat {made.warnings} >&2
+  printf '{{"id":"%s"}}' "$(cat {made.next})" ;;
+*' ls '*) echo '["photo1"]' ;;
+*' forget '*)
+  shift 2
+  for id; do sed -i "/^$id /d" {made.snapshots}; done ;;
+esac
+""", mode: 0o700)
+  made
+}
+
+proc backed_up(on: Machine, letter: Str, warnings = "") {
+  on.next.write(snapshot_named(letter) + "\n")
+  on.warnings.write(warnings)
+  backup.backup_main("run", "--config", on.config)
+}
+
+## The first letters of the snapshots that are left, oldest first.
+proc left(on: Machine) -> Result[Str, Error] {
+  [line[..1] for line in on.snapshots.read_lines()?].join("")
+}
+
+proc recorded(on: Machine) -> Result[Str, Error] {
+  [id[..1] for id in backup.backup_receipt_from_json(json.read(on.receipt)?)?.kept_snapshot_ids].join("")
+}
+
+proc root_only() [process, env, error] -> Result[Bool, Error] {
+  let root = unix.id()?.euid == 0
+  test.skip("only root can create the runner's scratch directory") unless root
+  root
+}
+
+test test_an_incomplete_backup_deletes_no_snapshot_and_no_check_says_ok [fs, process, time, io, env, error] { |ctx|
+  return unless root_only()
+  let on = machine(test.temp_dir(ctx, name: "backup-incomplete")?)?
+  let unread = UNREAD_FILE.replace("/home/ada", with: on.home.display()) + "\n"
+  match backed_up(on, "a", unread) {
+    Ok(_) => fail "a backup without one of its files succeeded"
+    Err(problem) => {
+      assert f"\n{on.home}/photo2: Input/output error (os error 5)" in problem.message
+      assert ! ("photo1" in problem.message)
+    }
+  }
+  assert ! on.receipt.exists()?
+  assert snapshot_named("a") in scrub_failure(fp"{on.config}")?
+
+  backed_up(on, "b")
+  backup.backup_main("scrub", "--config", on.config)
+
+  match backed_up(on, "c", [f"[WARN] {number} files were skipped\n" for number in range(1, 8)].join("")) {
+    Ok(_) => fail "a backup with a warning nobody knows succeeded"
+    Err(problem) => {
+      assert "\n[WARN] 5 files were skipped\nand up to 2 more" in problem.message
+    }
+  }
+  assert left(on)? == "abc"
+  assert recorded(on)? == "ab"
+  assert snapshot_named("c") in scrub_failure(fp"{on.config}")?
+}
+
+test test_incomplete_snapshots_never_push_out_complete_ones [fs, process, time, io, env, error] { |ctx|
+  return unless root_only()
+  let on = machine(test.temp_dir(ctx, name: "backup-retention")?)?
+  for letter in ["a", "b"] { backed_up(on, letter) }
+  for letter in ["1", "2", "3"] {
+    assert backed_up(on, letter, UNREAD_FILE + "\n") is Err(_)
+  }
+  assert left(on)? == "ab123"
+  backed_up(on, "c")
+  assert left(on)? == "abc"
+  backed_up(on, "d")
+  assert left(on)? == "bcd"
+  assert recorded(on)? == "bcd"
+}
+
+test test_a_run_that_ends_while_pruning_costs_no_complete_snapshot [fs, process, time, io, env, error] { |ctx|
+  return unless root_only()
+  let on = machine(test.temp_dir(ctx, name: "backup-cut")?)?
+  for letter in ["a", "b", "c"] { backed_up(on, letter) }
+  assert backed_up(on, "1", UNREAD_FILE + "\n") is Err(_)
+
+  on.broken.write("prune")
+  assert backed_up(on, "2") is Err(_)
+  assert left(on)? == "bc2"
+  assert recorded(on)? == "abc"
+
+  on.broken.write("")
+  backed_up(on, "d")
+  assert left(on)? == "bcd"
+}
+
+test test_a_backup_that_cannot_tell_complete_snapshots_deletes_none [fs, process, time, io, env, error] { |ctx|
+  return unless root_only()
+  let on = machine(test.temp_dir(ctx, name: "backup-unknown")?)?
+  for letter in ["a", "b", "c"] { backed_up(on, letter) }
+  let receipt = on.receipt.read_text()?
+  on.receipt.write("{")
+  match backed_up(on, "1") {
+    Ok(_) => fail "a backup pruned beside an unreadable receipt"
+    Err(problem) => assert "cannot read the last backup receipt" in problem.message, problem.message
+  }
+  on.receipt.remove()
+  match backed_up(on, "2") {
+    Ok(_) => fail "a backup pruned a pile without a receipt"
+    Err(problem) => assert "no receipt tells which of the 4 older snapshots are complete" in problem.message, problem.message
+  }
+  assert left(on)? == "abc12"
+
+  on.receipt.write(receipt)
+  backed_up(on, "d")
+  assert left(on)? == "bcd"
+}
+
+type MountOutcome = {name: Str, failure: Str}
+
+test test_a_backup_fails_while_a_disk_that_fstab_lists_is_missing [fs, process, time, io, env, error] { |ctx|
+  let work = test.temp_dir(ctx, name: "backup-mounts")?
+  let probe = run.capture --text unshare -Urm mount -t tmpfs tmpfs $work
+  test.skip("unprivileged user and mount namespaces are unavailable") when ! probe.status.ok
+  let on = machine(fp"{work}/machine")?
+  let rustic = fp"{work}/machine/rustic"
+  let leaving = fp"{work}/leaving"
+  leaving.write("")
+  rustic.write(rustic.read_text()?.replace("*' backup '*)", with: f"*' backup '*)\n  [ ! -s {leaving} ] || umount \"$(cat {leaving})\""), mode: 0o700)
+
+  let log = fp"{work}/log"
+  let fixture = p"tests/system/fixtures/backup_mounts.xsh".resolve()?
+  let status = linux.run_in_namespaces(
+    process.command_argv(
+      ctx.xsh_bin,
+      ["xsh", fixture, "--", work, on.config, on.next],
+      fs.cwd()?,
+      {XSH_MODULE_PATH: fs.cwd()?.display(), PATH: e"PATH"?},
+      stdout: log,
+    ),
+    unshare: ["user", "mnt"],
+    map_root_user: true,
+    propagation: "private",
+  )?
+  assert status.ok, "the backups did not run in their namespace"
+  let outcomes = json.decode(log.read_lines()?[-1])?.require(List[MountOutcome])?
+  assert outcomes.len() == 19
+  for outcome in outcomes {
+    let expected = outcome.name.split(": ")[0]
+    if expected == "ok" {
+      assert outcome.failure == "", f"{outcome.name}: {outcome.failure}"
+    } else if expected == "/etc/fstab" {
+      assert "cannot read /etc/fstab" in outcome.failure, f"{outcome.name}: {outcome.failure}"
+    } else {
+      assert outcome.failure.lines()[1..] == [f"{expected} is not mounted"], f"{outcome.name}: {outcome.failure}"
+    }
+  }
+}
+
+test test_mount_tables_are_read_as_the_boot_and_the_kernel_write_them [error] {
+  let fstab = "# /old /old ext4 defaults 0 0\nLABEL=a /a\\134040b\\011c/ ext4 rw,nofail 0 2\n/x\\040y /b none rw,rbind\nLABEL=s none swap sw 0 0\n/swap /swap swap sw 0 0\nLABEL=u /usb vfat noauto,user 0 0\nLABEL=short /short ext4\n"
+  let expected = backup.backup_expected_mounts(fstab)
+  assert [mount.place for mount in expected] == ["/a\\040b\tc", "/b"]
+  assert [mount.origin for mount in expected] == ["LABEL=a", "/x y"]
+  assert [mount.bind for mount in expected] == [false, true]
+  let mountinfo = "22 1 0:21 / / rw - ext4 /dev/vda rw\n23 22 0:22 /sub /a\\040b rw shared:1 - xfs /dev/vdb rw\n"
+  assert backup.backup_mount_points(mountinfo) == ["/", "/a b"]
+
+  assert backup.backup_mount_matters("/home", "/home", ["/"])
+  assert backup.backup_mount_matters("/home/ada", "/home", ["/"])
+  assert backup.backup_mount_matters("/var", "/var/lib", ["/"])
+  assert ! backup.backup_mount_matters("/var", "/var/lib", ["/", "/var/lib"])
+  assert ! backup.backup_mount_matters("/homes", "/home", ["/"])
+}
+
+test test_snapshots_saved_by_hand_are_neither_counted_nor_deleted [fs, process, time, io, env, error] { |ctx|
+  return unless root_only()
+  let on = machine(test.temp_dir(ctx, name: "backup-by-hand")?)?
+  for letter in ["1", "a", "2", "b", "3", "4", "c", "d"] {
+    if letter.parse_int() is Ok(_) {
+      on.snapshots.write(f"{on.snapshots.read_text()?}{snapshot_named(letter)} \n")
+    } else {
+      backed_up(on, letter)
+    }
+  }
+  assert left(on)? == "12b34cd"
+  assert recorded(on)? == "bcd"
+  backup.backup_main("scrub", "--config", on.config)
+
+  # Without a receipt the ones saved by hand still don't make a pile.
+  on.receipt.remove()
+  backed_up(on, "e")
+  assert left(on)? == "1234cde"
+}
+
+test test_snapshots_from_before_the_tag_age_out_by_the_receipt [fs, process, time, io, env, error] { |ctx|
+  return unless root_only()
+  let on = machine(test.temp_dir(ctx, name: "backup-untagged")?)?
+  for letter in ["a", "b", "c"] { backed_up(on, letter) }
+  on.snapshots.write(on.snapshots.read_text()?.replace("laputa-backup", with: ""))
+  for {letter, expected} in [{letter: "d", expected: "bcd"}, {letter: "e", expected: "cde"}, {letter: "f", expected: "def"}] {
+    backed_up(on, letter)
+    assert left(on)? == expected
+    assert recorded(on)? == expected
+  }
 }

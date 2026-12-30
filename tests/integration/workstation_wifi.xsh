@@ -81,7 +81,7 @@ cli main(memory = "4G", minutes = 15) [fs, process, net, env, time, io, error] {
   let declared = profile.load_system_profile("qemu-workstation", fp"{root}/profiles")?
   let drill = Drill(
     config:,
-    declared: {...declared, qemu_memory: memory, proof.cmdline_flag: "LAPUTA_WORKSTATION_WIFI"},
+    declared: {...declared, qemu_memory: memory},
     work:,
     disk:,
     inputs:,

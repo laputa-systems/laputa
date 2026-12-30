@@ -1,4 +1,5 @@
 ##! Structured QEMU construction and supervision for the QEMU profiles.
+use pm.types as pm_types
 use system.build
 use system.build_store
 use system.efi
@@ -73,7 +74,7 @@ export pure qemu_asterinas_reference_argv(value: vm.QemuConfig, input: QemuAster
   ].extend(data_disk).extend(network).extend(control)
 }
 
-enum QmpOperation { QmpReady, QmpInput, QmpInputModified, QmpInputBrowser, QmpScreenshot(Path) }
+enum QmpOperation { QmpReady, QmpParkPointer, QmpInput, QmpInputModified, QmpInputBrowser, QmpScreenshot(Path) }
 enum QmpRetryOperation { QmpRetryReady, QmpRetryScreenshot(Path) }
 error QmpFailure = OutcomeIndeterminate(operation: QmpOperation)
 
@@ -82,6 +83,9 @@ export enum QemuDiskStorage { SnapshotRaw, Qcow2Overlay }
 
 ## A second disk attached beside the root disk, with its own block device id, or one that takes two minutes to answer a request. QEMU waits for the open request before it exits, and reads the disk itself at startup unless it is told a geometry.
 export enum QemuExtraDisk { NoExtraDisk, ExtraDisk(Str, Path), UnansweringDisk }
+
+## A disk whose setup puts a guest proof into the root file system, the program and arguments of the proof, and the command that the setup of a kernel boot becomes.
+export type ProofDisk = {disk: Path, program: List[Str], init: Str}
 
 ## The block statistics one QMP `query-blockstats` device reports.
 export type QmpBlockStats = {
@@ -184,6 +188,25 @@ export pure append_kernel_words(argv: List[Str], words: Str) -> List[Str] {
   appended
 }
 
+# On QEMU virt the ARM64 guest discovers virtio-mmio disks in reverse command-line order.
+pure reverse_disk_order(target: vm.QemuTarget) -> Bool {
+  pm_types.parse_target(target.arch) is Ok(pm_types.Aarch64LinuxMusl)
+}
+
+## Attach PROOF as the last disk the guest sees. A kernel boot sets it up before the guest's init, and gives what follows `--` to that first program, so no words may be added after these. The boot stub takes no such word from firmware, so there the CI medium's boot hook looks for the disk.
+export pure with_proof_disk(argv: List[Str], target: vm.QemuTarget, proof: ProofDisk?) -> List[Str] {
+  return argv when proof == null
+
+  let attached = [word for word in argv if word.starts_with(f"{target.block_device},drive=")].len()
+  let device = f"/dev/vd{"abcdefgh"[attached..attached + 1]}"
+  let insert = if reverse_disk_order(target) { 1 } else { argv.len() }
+  let setup = f"/usr/bin/xsh /usr/lib/xsh/core/mount -t ext4 -o ro {device} /run && /usr/bin/xsh /run/setup.xsh {proof.program.join(" ")} && exec {proof.init}"
+  append_kernel_words(
+    [@argv[..insert], "-drive", f"if=none,id=proof,format=qcow2,readonly=on,file={proof.disk}", "-device", f"{target.block_device},drive=proof", @argv[insert..]],
+    if "-append" in argv { f"init=/usr/bin/sh -- -c \"{setup}\"" } else { f"LAPUTA_PROOF_DISK={device} LAPUTA_PROOF_PROGRAM={proof.program.join(",")}" },
+  )
+}
+
 # A virgl profile gets a 2D scanout device first so card0 stays host-readable:
 # QEMU cannot screendump the GL device's scanout, which travels as GL textures,
 # so the compositor scans out on card0 while OpenGL clients use the virgl
@@ -241,6 +264,7 @@ export pure qemu_command_argv(
     SnapshotRaw => f"if=none,id=root,format=raw,file={outputs.disk},snapshot=on"
     Qcow2Overlay => f"if=none,id=root,format=qcow2,file={outputs.disk}"
   }
+  let reboot = if mode == .Test and profile.proof.input_mode == .ProofReboot { [] } else { ["-no-reboot"] }
   let root_drive = ["-drive", root_format, "-device", f"{target.block_device},drive=root{boot_order}"]
   let extra_drive = match extra_disk {
     NoExtraDisk => []
@@ -251,12 +275,13 @@ export pure qemu_command_argv(
     ["-drive", f"if=none,id=state,format=raw,file={outputs.root}/state.ext4", "-device", f"{target.block_device},drive=state"]
   }
 
-  let disks = if target.arch == "aarch64" { state_drive.extend(root_drive).extend(extra_drive) } else { root_drive.extend(extra_drive).extend(state_drive) }
+  let disks = if reverse_disk_order(target) { state_drive.extend(root_drive).extend(extra_drive) } else { root_drive.extend(extra_drive).extend(state_drive) }
+  # QEMU on macOS runs the default 10 ms audio timer too late to keep up with the guest.
   let audio_args: List[Str] = match profile.qemu_audio {
     types.NoAudio => []
     types.VirtioSnd => [
       "-audiodev",
-      f"wav,id=snd0,path={vm.qemu_option_value(audio_wav_path(outputs).display())}",
+      f"wav,id=snd0,timer-period=2000,path={vm.qemu_option_value(audio_wav_path(outputs).display())}",
       "-device",
       "virtio-sound-pci,streams=1,audiodev=snd0",
     ]
@@ -289,7 +314,7 @@ export pure qemu_command_argv(
     @display,
     "-serial",
     "stdio",
-    "-no-reboot",
+    @reboot,
   ]
 }
 
@@ -407,6 +432,7 @@ export proc qemu_run_asterinas_reference(
 pure qmp_mode(operation: QmpOperation) -> Str {
   match operation {
     QmpReady => "ready"
+    QmpParkPointer => "park pointer"
     QmpInput => "input"
     QmpInputModified => "input"
     QmpInputBrowser => "input"
@@ -424,6 +450,13 @@ pure qmp_retry_operation(operation: QmpRetryOperation) -> QmpOperation {
 proc qmp_steps(operation: QmpOperation) -> Result[List[vm.QmpStep], Error] {
   match operation {
     QmpReady => Ok([]),
+    QmpParkPointer => Ok([
+      .QmpExecute(
+        "input-send-event",
+        json.encode({events: [{type: "abs", data: {axis: "x", value: 28672}}, {type: "abs", data: {axis: "y", value: 8192}}]})?,
+        vm.QmpMutation,
+      ),
+    ]),
     QmpScreenshot(output) => Ok([.QmpExecute("screendump", json.encode({filename: output.display()})?, vm.QmpReadOnly)]),
     QmpInput => {
       let steps: List[vm.QmpStep] = collect {
@@ -716,12 +749,12 @@ pure requested_captures(console: Str) -> List[Str] {
   ]
 }
 
-proc verify_capture(name: Str, screenshot: Path, outputs: build.ProfileOutputs) {
+proc verify_capture(name: Str, screenshot: Path, outputs: build.ProfileOutputs, allow_missing_glyphs = false) {
   guard vm.screenshot_is_valid(screenshot) else {
     return Err(types.LaputaError.Profile(f"QMP did not create a nonempty {name} screenshot; inspect {qemu_output_locations(outputs)}"))
   }
   match name {
-    "ghostty-text" => text_pixels.check_terminal_text(screenshot.read_bytes()?)
+    "ghostty-text" => text_pixels.check_terminal_text(screenshot.read_bytes()?, allow_missing_glyphs)
     "play-text" => text_pixels.check_player_text(screenshot.read_bytes()?)
     "browser-page" => text_pixels.check_browser_page(screenshot.read_bytes()?)
     "browser-pdf" => text_pixels.check_browser_pdf(screenshot.read_bytes()?)
@@ -775,7 +808,7 @@ pure profile_watch(
 }
 
 # One proof run: its guest and where the run started and must end.
-type ProofRun = {guest: vm.Guest, profile: types.SystemProfile, outputs: build.ProfileOutputs, started: Int, deadline: Int}
+type ProofRun = {guest: vm.Guest, profile: types.SystemProfile, outputs: build.ProfileOutputs, started: Int, deadline: Int, allow_missing_glyphs: Bool}
 
 # Wait for MARKER while taking and checking every screenshot the guest asks for that CAPTURED does not name yet. Returns the names taken so far.
 proc serve_captures_until(proving: ProofRun, marker: Str, captured: List[Str]) -> Result[List[Str], Error] {
@@ -794,8 +827,12 @@ proc serve_captures_until(proving: ProofRun, marker: Str, captured: List[Str]) -
     for name in requested_captures(vm.qemu_log_text(outputs.console_log, outputs.qemu_log)?) {
       if ! (name in taken) {
         qemu_qmp_retry(QmpRetryScreenshot(capture_path(outputs, name)), outputs.qmp_socket, proving.deadline)
+        if ticked and name == "play-text" and "ghostty-text" in taken and
+            capture_path(outputs, name).read_bytes()? == capture_path(outputs, "ghostty-text").read_bytes()? {
+          continue
+        }
+        verify_capture(name, capture_path(outputs, name), outputs, proving.allow_missing_glyphs)
         taken = [@taken, name]
-        verify_capture(name, capture_path(outputs, name), outputs)
       }
     }
 
@@ -803,11 +840,13 @@ proc serve_captures_until(proving: ProofRun, marker: Str, captured: List[Str]) -
   }
 }
 
-## Run a bounded headless proof, inject input through QMP, and validate its output. A guest may ask for screenshots at any time before its success marker.
+## Run a bounded guest proof. Graphical sessions use QMP input and screenshot checks.
 export proc run_test(
   value: vm.QemuConfig,
   profile: types.SystemProfile,
   outputs: build.ProfileOutputs,
+  proof_disk: ProofDisk? = null,
+  allow_missing_glyphs: Bool = false,
 ) [fs, process, net, time, error] {
   if ! outputs.kernel.exists() or ! outputs.disk.exists() {
     return Err(types.LaputaError.Profile(f"{profile.name} image is missing; run laputa build first"))
@@ -827,26 +866,64 @@ export proc run_test(
   }
   let guest = vm.start(
     value.qemu,
-    append_kernel_words(qemu_command_argv(value, profile, outputs, types.Test), boot_selection_words("current", 1)),
+    append_kernel_words(boot_command_argv(value, profile, outputs, types.Test)?, boot_selection_words("current", 1)) |> with_proof_disk(_, value.target, proof_disk),
     outputs.console_log,
     outputs.qemu_log,
   )?
   defer vm.stop(guest)
   let started = time.monotonic()?
   let deadline = started + 180000000000
-  let proving = ProofRun(guest:, profile:, outputs:, started:, deadline:)
+  let proving = ProofRun(guest:, profile:, outputs:, started:, deadline:, allow_missing_glyphs:)
   let captured = serve_captures_until(proving, profile.proof.ready_marker, [])?
-  qemu_qmp_retry(QmpRetryReady, outputs.qmp_socket, deadline)
   let input_operation = match profile.proof.input_mode {
     types.ProofPlain => QmpInput
     types.ProofModifiers => QmpInputModified
     types.ProofBrowser => QmpInputBrowser
+    types.ProofReboot => {
+      let _ = serve_captures_until(proving, profile.proof.success_marker, captured)?
+      proof.verify_console(profile.proof, vm.qemu_log_text(outputs.console_log, outputs.qemu_log)?)
+      print f"laputa test {profile.name}: ok"
+      return
+    }
+  }
+  qemu_qmp_retry(QmpRetryReady, outputs.qmp_socket, deadline)
+  let required = match profile.name {
+    "qemu-tinyland-terminal" | "qemu-xtty" => ["ghostty-text"]
+    "qemu-tinyland-ghostty" => {
+      # The centered cursor can form a sixth row in Play before it hides.
+      # Park it at (7/8, 1/4) outside both text samples using the virtio tablet.
+      qemu_qmp(QmpParkPointer, outputs.qmp_socket, deadline)
+      ["ghostty-text", "play-text"]
+    }
+    else => []
+  }
+  let terminal = profile.name in ["qemu-tinyland-terminal", "qemu-xtty"]
+  if terminal {
+    let first_frame = capture_path(outputs, "terminal-ready")
+    loop {
+      qemu_qmp_retry(QmpRetryScreenshot(first_frame), outputs.qmp_socket, deadline)
+      break when screenshot_has_visual_marker(first_frame)
+      guard time.monotonic()? < deadline else { fail f"{profile.name} never presented its first frame" }
+      time.sleep(100ms)
+    }
   }
   qemu_qmp(input_operation, outputs.qmp_socket, deadline)
 
-  let _ = serve_captures_until(proving, profile.proof.success_marker, captured)?
+  let verified = serve_captures_until(proving, profile.proof.success_marker, captured)?
+  for name in required {
+    guard name in verified else {
+      return Err(types.LaputaError.Profile(f"{profile.name} missing verified screenshot {name}; inspect {qemu_output_locations(outputs)}"))
+    }
+  }
 
   qemu_qmp_retry(QmpRetryScreenshot(outputs.screenshot), outputs.qmp_socket, deadline)
+  if terminal {
+    while ! text_pixels.terminal_input_visible(outputs.screenshot.read_bytes()?) {
+      guard time.monotonic()? < deadline else { fail f"{profile.name} never presented the echoed input" }
+      time.sleep(100ms)
+      qemu_qmp_retry(QmpRetryScreenshot(outputs.screenshot), outputs.qmp_socket, deadline)
+    }
+  }
   if ! vm.screenshot_is_valid(outputs.screenshot) {
     return Err(types.LaputaError.Profile(f"QMP did not create a nonempty screenshot; inspect {qemu_output_locations(outputs)}"))
   }
@@ -879,6 +956,7 @@ export proc run_until_ready(
   timeout_seconds: Int,
   kernel_boot: QemuKernelBoot = DirectKernel,
   extra_words: List[Str] = [],
+  proof_disk: ProofDisk? = null,
 ) [fs, process, time, error] -> Result[Int, Error] {
   let kernel_missing = match kernel_boot {
     DirectKernel => ! outputs.kernel.exists()?
@@ -902,7 +980,7 @@ export proc run_until_ready(
     append_kernel_words(
       qemu_command_argv(value, profile, outputs, types.Test, kernel_boot),
       [@extra_words, boot_selection_words("current", 1)].join(" "),
-    ),
+    ) |> with_proof_disk(_, value.target, proof_disk),
     outputs.console_log,
     outputs.qemu_log,
   )?

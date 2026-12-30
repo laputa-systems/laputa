@@ -1,14 +1,18 @@
 ##! Boot the published Workstation image under the kernel that traces execs, and compare what ran and what stayed with programs.json.
 ##!   xsh qualification/execution-census/census.xsh -- [--previous REPORT] [--probe] [--minutes 8]
 ##! It writes report.json and summary.txt to target/laputa/qemu-workstation/census and fails when the list does not explain the boot.
-##! --previous prints what changed since an earlier report.json. --probe runs a program no package owns before the system starts, so the census must fail and name it.
+##! --previous also rejects new native paths or providers against an earlier report.json. --probe runs a program no package owns before the system starts, so the census must fail and name it.
 use pm.cli as pm_cli
+use pm.generation as pm_generation
+use pm.plan_json as pm_plan_json
 use system.build
 use system.build_store
+use system.container_build
 use system.execution_census as census
 use system.profile
 use system.qemu
 use system.types
+use system.workstation_proof
 use vmlib.vm
 
 const DATA = "LAPUTA_CENSUS_DATA "
@@ -16,13 +20,12 @@ const END = "LAPUTA_CENSUS_END "
 
 type UsbStep = {name: Str, command: Str, arguments: Record}
 
-let tracing = [
-  f"init={census.AGENT}",
+const tracing = [
   "trace_event=sched:sched_process_exec,sched:sched_process_fork,sched:sched_process_exit",
   "trace_buf_size=16M",
 ]
 
-proc record_of(console: Str, work: Path) -> Result[census.Observed, Error] {
+proc record_of(console: Str, work: Path, receipt_sha256: Str) -> Result[census.Observed, Error] {
   var pieces = []
   var ending = []
   for line in console.replace("\r", with: "").lines() {
@@ -40,7 +43,9 @@ proc record_of(console: Str, work: Path) -> Result[census.Observed, Error] {
   let plain = fp"{work}/record.json"
   packed.write(data)
   compression.transform(source: packed, destination: plain, format: "gzip", decode: true, overwrite: true)
-  json.read(plain)?.require()?
+  let record = json.read(plain)?.require(census.Observed)?
+  census.verify_receipt(record, receipt_sha256)?
+  record
 }
 
 type Boot = {guest: vm.Guest, failures: List[Str], started: Int, deadline: Int}
@@ -53,7 +58,7 @@ proc await_marker(boot: Boot, marker: Str, label: Str) {
 }
 
 # Boots the image and plugs a virtual USB sound card in and out when the guest asks for it. The disk is a snapshot, so the image stays as it is.
-proc record_boot(config: vm.QemuConfig, counted: types.SystemProfile, outputs: build.ProfileOutputs, words: List[Str], minutes: Int) {
+proc record_boot(config: vm.QemuConfig, counted: types.SystemProfile, outputs: build.ProfileOutputs, words: List[Str], proof: qemu.ProofDisk?, minutes: Int) {
   let argv = qemu.append_kernel_words(
     [
       @qemu.qemu_command_argv(config, counted, outputs, types.Test),
@@ -61,7 +66,7 @@ proc record_boot(config: vm.QemuConfig, counted: types.SystemProfile, outputs: b
       "-device", "qemu-xhci,id=xhci",
     ],
     ["LAPUTA_GENERATION_ID=current", "LAPUTA_BOOT_SERIAL=1", @words].join(" "),
-  )
+  ) |> qemu.with_proof_disk(_, config.target, proof)
   outputs.qmp_socket.remove()
   let guest = vm.start(config.qemu, argv, outputs.console_log, outputs.qemu_log)?
   defer vm.stop(guest)
@@ -80,14 +85,6 @@ proc record_boot(config: vm.QemuConfig, counted: types.SystemProfile, outputs: b
     vm.qmp_run(outputs.qmp_socket, [.QmpExecute(step.command, json.encode(step.arguments)?, vm.QmpMutation)], 20000)
   }
   await_marker(boot, counted.proof.ready_marker, "end")
-}
-
-# The packages whose native components are listed for the native-code census.
-proc described_packages(root: Path) -> Result[List[Str], Error] {
-  let table = json.read(fp"{root}/qualification/native-census/components.json")?
-  collect {
-    for one in json.get(table, ["providers"])?.require(List[Record])? { yield json.get(one, ["package"])?.require(Str)? }
-  }
 }
 
 # The kernel the image ships has no trace events, so the census boots the same release built with them.
@@ -109,7 +106,6 @@ cli main(minutes = 8, probe = false, previous = "") [fs, process, net, env, time
   let declared = profile.load_system_profile("qemu-workstation", fp"{root}/profiles")?
   let counted = {
     ...declared,
-    proof.cmdline_flag: "LAPUTA_WORKSTATION_CENSUS",
     proof.ready_marker: "LAPUTA_CENSUS_OK",
     proof.failure_marker: "LAPUTA_CENSUS_FAILED",
   }
@@ -117,17 +113,37 @@ cli main(minutes = 8, probe = false, previous = "") [fs, process, net, env, time
   let image = build.outputs(fp"{root}/target/laputa/qemu-workstation")
   let work = fp"{root}/target/laputa/qemu-workstation/census"
   work.mkdir()
-  let outputs = {...build.outputs(work), disk: image.disk, kernel: traced_kernel(root, config.target.arch, work)?}
   let words = if probe { [@tracing, "LAPUTA_CENSUS_PROBE=1"] } else { tracing }
-  let lease = build_store.lease_path(image.disk)?
-  defer {
-    if let held = lease {
-      let _ = build_store.release_build(held)
-    }
+  guard let held = build_store.lease_path(image.disk)? else { fail "the census requires a published image" }
+  defer { let _ = build_store.release_build(held) }
+  let bundle = held.dir
+  let outputs = {...build.outputs(work), disk: fp"{bundle}/disk.img", kernel: traced_kernel(root, config.target.arch, work)?}
+  let agent = fp"{census.AGENT}"
+  let prepared = workstation_proof.prepare(declared, root, work, [agent.name])?
+  let proof = prepared.disk
+  record_boot(config, counted, outputs, words, if let disk = proof { {...disk, init: census.AGENT} } else { null }, minutes)
+  let receipt_file = fp"{bundle}/generation.json"
+  let receipt = pm_generation.read_generation_receipt_file(receipt_file)?
+  guard receipt.profile.name == declared.name else { fail "unexpected generation profile" }
+  let plan = pm_plan_json.read(fp"{bundle}/build-plan.json")?
+  let recipes = pm_generation.runtime_recipes(plan, receipt)?
+  let table = json.read(fp"{root}/qualification/native-census/components.json")?
+  let providers = json.get(table, ["providers"])?.require(List[census.Provider])?
+  let observed = record_of(outputs.console_log.read_text()?, work, hash.sha256(receipt_file)?.hex())?
+  let report = census.report_of(observed, bundle.name, [one.package for one in providers])?
+  let migrations = json.get(table, ["workstation"])?.require(List[census.Migration])?
+  var files = census.closure_of(report, receipt.artifacts, providers, migrations)?
+  tempdir stage {
+    let overlay = container_build.container_prepare_overlay(root, declared, stage)?
+    files = census.overlay_files(overlay, receipt.profile.overlay_sha256, observed.installed_sha256_by_path, files)?
   }
-  record_boot(config, counted, outputs, words, minutes)
-  let generation = image.disk.resolve()?.parent.name
-  let report = census.report_of(record_of(outputs.console_log.read_text()?, work)?, generation, described_packages(root)?)?
+  json.write(fp"{work}/closure.json", {
+    format: "laputa-workstation-closure-1", image: bundle.name, generation: receipt.generation_sha256,
+    overlay: receipt.profile.overlay_sha256, build_plan_sha256: plan.plan_sha256,
+    installed_sha256_by_path: observed.installed_sha256_by_path,
+    proof_paths: census.proof_paths(prepared.helpers, observed.installed_sha256_by_path, files)?,
+    recipe_sha256_by_artifact: recipes, github_inputs_by_artifact: census.source_pins(root, receipt, recipes)?, files,
+  })
   json.write(fp"{work}/report.json", report)
   let summary = census.summary_of(report, known)
   fp"{work}/summary.txt".write(summary)
@@ -137,8 +153,9 @@ cli main(minutes = 8, probe = false, previous = "") [fs, process, net, env, time
   if let before = earlier {
     for change in census.changes_of(before, report) { print f"changed: {change}" }
   }
-  let problems = census.problems_of(report, known)
+  let additions = if let before = earlier { census.native_additions(before, report) } else { [] }
+  let problems = [@additions, @census.problems_of(report, known), @census.file_client_problems(report)]
   for problem in problems { print f"CENSUS PROBLEM {problem}" }
-  guard problems.is_empty() else { fail f"the execution census found {problems.len()} problems; {here}/programs.json must account for every program" }
+  guard problems.is_empty() else { fail f"the execution census found {problems.len()} problems" }
   print f"execution census: ok, {known.len()} programs listed; {work}/report.json"
 }

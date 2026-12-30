@@ -37,6 +37,14 @@ test test_layout_fills_disks_from_the_smallest_to_large_ones [error] {
   }
 }
 
+test test_a_disk_smaller_than_its_swap_is_refused_with_its_needs [error] {
+  let needed = disk_layout.target_disk_bytes(128MiB, 128GiB, 1GiB) / 1MiB
+  match disk_layout.disk_layout(64GiB / 512, 128MiB, 128GiB, 1GiB) {
+    Ok(_) => fail "a 64 GiB disk took 128 GiB of swap"
+    Err(problem) => assert problem.message == f"the disk has 65536 MiB; this generation needs {needed} MiB, 131072 MiB of them for swap"
+  }
+}
+
 test test_slots_grow_with_the_disk_up_to_their_limit [error] {
   let middle = check_layout(64GiB, 128MiB, 8GiB, 1GiB)?
   let slot = disk_layout.extent_bytes(middle.root_a)

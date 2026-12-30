@@ -71,8 +71,8 @@ proc exercise(root: Path, wrong: Bool) {
   var source = canonical
   if wrong {
     let text = canonical.read_text()?
-    let correct = "unix.shutdown_process_groups([unit.pid], time.millis(unit.service.stop_timeout_ms), 100ms)?"
-    let broken = "unix.shutdown_process_groups([], time.millis(unit.service.stop_timeout_ms), 100ms)?"
+    let correct = "begin_ending(exited, started_groups([unit.pid, unit.hook.pid])"
+    let broken = "begin_ending(exited, started_groups([unit.hook.pid])"
     assert text.split(correct).len() == 2, "wrong-repair mutation must match exactly once"
     source = fp"{root}/wrong-xinit.xsh"
     source.write(text.replace(correct, with: broken))
@@ -80,11 +80,12 @@ proc exercise(root: Path, wrong: Bool) {
   let argv = json.encode(["xsh", fixture.display(), "--", "leader", root.display()])?
   fp"{root}/services/replay.xsh".write(f"""##! An owned leader and descendant for disposable VM replay.
 
-## The scanner owns the complete service process group.
+## The scanner owns the complete service process group and no more: a cgroup would end the descendant in either case.
 export let service = {{
   name: "replay",
   command: process.command_argv("/usr/bin/xsh", {argv}),
   stop_timeout_ms: 200,
+  stop_scope: "group",
   restart: {{mode: "always", delay_ms: 200, max_delay_ms: 200, stable_after_ms: 100000}},
   logging: "append",
 }}

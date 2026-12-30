@@ -1,1 +1,4 @@
-../../qemu-tinyland-ghostty/etc/inittab
+::sysinit:/usr/lib/init/rc.boot
+::respawn:/usr/bin/xinit scan boot
+::restart:/usr/bin/xinit /etc/inittab
+::shutdown:/usr/lib/init/rc.shutdown

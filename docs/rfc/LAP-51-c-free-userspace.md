@@ -5,7 +5,7 @@ Status: active since 2026-11-22
 ## Summary
 
 Build a Rust/XSH/Zig-owned desktop and system layer with maintained exceptions
-for FFmpeg, graphics enablement, musl, and Linux. Target actual remaining
+for FFmpeg, graphics enablement and Linux. Target actual remaining
 implementation dependencies while preserving a usable accelerated system.
 A C calling convention does not require C implementation code.
 
@@ -18,9 +18,10 @@ as the maintained native media dependency without changing its internal
 compression libraries or decoder choices. Play's subtitles, typography, OSD,
 and application-layer work remain in scope.
 
-Musl and Linux remain intentional dependencies. Their replacement, crabc
-adoption or evaluation, allocator work, and GPU-driver rewrites are explicitly
-out of scope. Keep the existing Asterinas/Linux-ABI qualification separate.
+Track E covers adoption of a shared Crabc runtime. Keep musl available for
+unmigrated consumers and recovery of earlier generations. Kernel replacement,
+allocator work and GPU-driver rewrites remain outside this campaign.
+Keep the existing Asterinas/Linux-ABI qualification separate.
 Bare-metal enablement, Wi-Fi, Bluetooth, physical graphics and audio, and
 laptop power management remain deferred.
 
@@ -39,7 +40,6 @@ The current sources already establish several foundations:
 | SSH | XSH vendors OxiSH with Graviola, and xinfra consumes its native client. | Laputa consumes the ssh-build `oxish` archive: its login-mode server replaces Dropbear for login, PTY and SFTP/scp, and `oxish-sftp`/`oxish-scp` are the transfer clients. |
 | Keyboard | Tinyland uses KBVM. xkbcommon belongs to the optional oracle feature. | Audit remaining consumers and preserve keymaps, compose, modifiers, and text input. |
 | Seat management | The Rust seatd daemon is packaged with a C libseat client. | Qualify a seatd-only Rust client for Tinyland before removing the C provider. |
-| Device management | mdevd-rs calls libc POSIX regex functions for matching and captures. | Preserve capture byte offsets, syntax, locale behavior, and errors in a separate compatibility effort. |
 | XSH compression | xsh-archive selects zlib-rs. Its bzip2 0.6.1 dependency defaults to the Rust backend. | Distribution `libz.so.1` replacement and other native compression consumers need separate qualification. |
 
 These are source findings, not new runtime passes. Tinyland's manifest does
@@ -92,10 +92,6 @@ Audit each Wayland consumer's protocol backend and EGL/Vulkan integration.
 Do not disable system features indiscriminately or equate protocol replacement
 with removing libwayland from the complete graphics closure. Tinyland remains
 the compositor; introduce no larger framework for language-count purposes.
-
-Handle mdevd's POSIX regex boundary separately, using the existing matcher as
-the oracle for matching, capture extraction, byte offsets, locale, and errors.
-It has lower urgency while musl remains intentional.
 
 ### Track C: qualify distribution compression providers
 
@@ -181,11 +177,30 @@ Rutabaga/gfxstream after Venus, with a pinned QEMU build that includes it.
 Updating Mesa from 26.2.4 to the current bug-fix release is ordinary package
 maintenance, separate from this track.
 
-### Track E: preserve runtime and kernel independence
+### Track E: share Crabc within each installed generation
 
-Retain musl and Linux. Crabc remains heavy work in progress and is explicitly
-excluded from evaluation, adoption, or prerequisite planning in this roadmap.
-Do not resume its frozen allocator work. Retain the existing Asterinas
+The owner approved shared code on 2026-12-28. Installed desktop applications
+and ordinary utilities should share one Crabc loader and libc image per
+generation. Keep PID 1, bootstrap and rescue independently runnable with a
+static runtime. Standalone fleet releases retain their own static release
+contract. The decision to share code does not depend on a size or speed win.
+
+Crabc's [installed products](https://github.com/joshuarli/crabc/blob/31ea7b81350ac40bdbd284832f2d7377720699bf/docs/build-and-install.md)
+have no cross-revision ABI guarantee. Pin the producer revision and archive
+digest separately for each architecture. Package the interpreter and shared
+libc together in `crabc-runtime`. Keep headers, startup objects, the compiler
+driver and link inputs in a matching `crabc-dev` for development and builds.
+Resolve the interpreter and libraries inside the selected generation, including
+after rollback. Install, activate and revert the runtime and its applications
+as one unit. Never update an active generation's loader in place.
+
+Start with Tinyland and a desktop XSH process on native x86-64 and arm64.
+Verify link inputs as well as ELF interpreter and library resolution. Exercise
+the actual desktop, upgrade, rollback and static rescue with the shared runtime
+unavailable. Record installed bytes, aggregate PSS, startup and throughput to
+detect regressions. Keep the current musl path until each consumer qualifies.
+
+Retain Linux and the allocator hold. Keep the existing Asterinas
 qualification as a separate track with its own pinned sources and evidence.
 A pass on one kernel does not qualify another.
 
@@ -202,15 +217,15 @@ Do not put e2fsprogs replacement on the production roadmap. rust-fs-ext4's
 partial checker can inform disposable-image access, limited formatting, or
 research, subject to independent feature and crash qualification.
 
-The [Play PCM spike](../../TODO.md#lap-119--p3--qualify-direct-pcm-for-play) will
+The [Play PCM spike](../../work/tickets/LAP-119.json) will
 start on Linux with QEMU virtio-snd and a WAV audiodev capture, then qualify
 the same PCM and control ioctl subset on the same virtual device under
 Asterinas LC-51. Keep optional ALSA utilities and UCM data outside the
 direct-audio profile. Add a mixer only when concurrent applications need one.
 Physical audio and wireless work remain deferred.
-The [Wi-Fi decision](../roadmap.md#later) calls for a Rust userspace daemon
-for station and access-point roles. Remove `wpa_supplicant` from the C
-inventory once its audited and qualified Rust replacement ships.
+The [XSH station](../../work/tickets/laputa-station.json) replaces
+`wpa_supplicant`. Remove it from the C inventory once the station is reviewed,
+qualified and shipped.
 
 Retain narrowly configured Mesa and graphics enablement. Rusticl's OpenCL
 implementation does not replace that closure. Zeno, tiny-skia, resvg, and
@@ -272,7 +287,7 @@ this document, and no FFmpeg build qualification is claimed.
 
 Apply the owner's 2026-11-04 corrections. Prioritize existing text and desktop
 infrastructure, distribution compression, and later text backend qualification.
-Exclude FFmpeg/codec replacement, musl/Linux replacement, crabc, allocator work,
+Exclude FFmpeg/codec replacement, Linux replacement, allocator work,
 and GPU-driver rewrites. Keep deferred hardware outside the immediate queue.
 The [roadmap](../roadmap.md#campaign-owned-desktop) owns the campaign's current
 sequence and status. It does not waive acceptance requirements.

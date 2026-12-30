@@ -1,0 +1,20 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-181"
+  },
+  "title": "Expose and qualify Wake-on-LAN configuration",
+  "priority": "P3",
+  "state": "open",
+  "problem": "XSH has an ethtool applet, but it is not in Laputa's declared /usr/bin applet set. The old requirement to configure Wake-on-LAN has no documented installed-system path. Laputa's kernel has no driver for a physical network card yet, so nothing can use the setting today. Where: XSH `core/ethtool.xsh` and its tests, Laputa `packages/xsh/PKGBUILD.xsh`, `packages/laputa-net` and Workstation network policy.",
+  "recommendation": "Wait for the first such driver. Then check the pinned applet's actual Wake-on-LAN get/set coverage; expose it through the existing applet packaging only when useful and coordinate any missing reusable operation with XSH. Add explicit per-interface opt-in policy applied at the correct device lifecycle boundary, not a general ifup shell-hook framework. Handle unsupported adapters cleanly and avoid changing defaults.",
+  "done_when": [
+    "Validate query/configuration and failure paths against existing XSH tests and an installed guest; show persistence/reapplication after interface recreation or reboot. Where a physical NIC supports it, qualify actual wake from the intended power state with the supported firmware/driver and record evidence. Do not claim simulated configuration proves physical wake."
+  ],
+  "scope": [
+    "packages/xsh/PKGBUILD.xsh",
+    "packages/laputa-net"
+  ]
+}

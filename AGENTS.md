@@ -14,7 +14,7 @@ For fleet-owned work, read the [Fleet Creed](https://github.com/laputa-systems/s
 
 The [roadmap](docs/roadmap.md) holds all current and future work; its Status is
 the resume point. Read it before planning feature or architecture work.
-[TODO](TODO.md) owns bounded
+[work/tickets](work/tickets) owns bounded
 follow-ups. Roadmap items are not blanket implementation authority. Do not
 install on real hardware before the Workstation install gate in the roadmap passes;
 preparing drivers, firmware and VM stand-ins is in scope.
@@ -27,7 +27,7 @@ The root `Makefile` is the entry point; `ARCH` defaults to the host.
 - Packages: `make plan`, `make build [PKGS=… | STOP=pre-cmake]`.
 - Mirror and roots: `make mirror`, `make publish`, `make root PKGS="…"`.
 - Check: `make check`; focused tests: `$XSHT test tests/pm/pm_plan.xsh`.
-- Suites: `make test-pm`, `make test-system`, `make test-xinit`, `make test-linux`.
+- Suites: `make test-pm`, `make test-system`, `make test-xinit`, `make test-linux`, `make test-xinfra`, `make test-bench`.
 - Mirror checks: `make mirror-build`, `make mirror-test`.
 
 Host-tool setup, the full target reference, and cleanup are in
@@ -60,7 +60,7 @@ Host-tool setup, the full target reference, and cleanup are in
 | Typed Makefile-style build graphs | [Make task graphs](docs/MAKE.md) |
 | Meson and Ninja build commands (vendored gluon, Laputa harness) | [Development](docs/DEVELOPMENT.md#meson-and-ninja-build-commands) |
 | Vision, scope, priorities, acceptance milestones | [Roadmap](docs/roadmap.md) |
-| Open work | [Laputa TODO](TODO.md), [joint-review TODOs in XSH](https://github.com/laputa-systems/xsh/blob/master/TODO.md) |
+| Open work | [Laputa TODO](work/tickets), [joint-review TODOs in XSH](https://github.com/laputa-systems/xsh/tree/master/work/tickets) |
 | Focused tests and wider verification | [Testing](docs/TESTING.md) |
 | Native Docker/QEMU profile and graphical proof | [QEMU](docs/QEMU.md) |
 | Guest compiler and self-hosting proof | [Self-hosting](docs/SELF-HOSTING.md) |
@@ -93,8 +93,8 @@ or status handling. Fixtures under `tests/*/fixtures/` are inputs, not tests.
 ## Shared native components
 
 Tinyland, seatd, and seatd-protocol are maintained in the independent
-`laputa-systems/tinyland` workspace. mdevd-rs and doas-rs retain separate
-upstreams. Recipes consume checksum-pinned upstream commits and lockfiles.
+`laputa-systems/tinyland` workspace. doas-rs retains a separate
+upstream. Recipes consume checksum-pinned upstream commits and lockfiles.
 Submit shared fixes, adjustments, and features upstream first, verify them
 there, then update recipe pins and qualify the installed artifacts here.
 Do not vendor these implementations or retain consumer-only patches.

@@ -61,7 +61,7 @@ composites on the virgl GPU and hands Tinyland dma-bufs. Their pixels live on th
 Tinyland asks for a copy of each frame before it reads one; its revisions before
 `4b5dc25a` showed the browser black.
 
-QEMU attaches `virtio-sound-pci` with `-audiodev wav,id=snd0,path=.../audio.wav`
+QEMU attaches `virtio-sound-pci` with `-audiodev wav,id=snd0,timer-period=2000,path=.../audio.wav`
 for profiles that select `qemu_audio: .VirtioSnd`. The profile requests 4096M
 of guest memory and 1280x800 virgl scanout. The kernel configuration enables
 `CONFIG_SECCOMP=y` and `CONFIG_SECCOMP_FILTER=y` in addition to the existing
@@ -107,10 +107,33 @@ serves the fixture pages and records their events. The proof checks:
 `browser-audit.xsh` in the overlay owns the sandbox, GPU library and request checks. The
 workstation proof runs the same script on its own browser.
 
+## Crash handler
+
+Chromium starts `chrome_crashpad_handler` with the browser, and two of its processes stay
+resident for 1.8 MiB. This build does not run without it (Chromium 156.0.8078.79, release 3, 2026-12-26):
+
+- With `--disable-crashpad-for-testing`, Chromium's switch for this, the network service
+  aborts with `Crashing due to FD ownership violation` and starts again: 1,117 times in 12 seconds.
+- `--disable-breakpad` changes only reporting. The handler still starts.
+- Without the file, the browser ends at startup: `posix_spawn .../chrome_crashpad_handler: No such file or directory`.
+
+So it stays until a release of chromium-build has no Crashpad (its ticket CHB-37).
+
 ## Limits
 
 - x86_64 only: the release has no aarch64 archive.
-- No file chooser and no screen reader support.
+- No screen reader support.
+- No file chooser. This Chromium asks one for the place of each download, and without the policy
+  `/etc/chromium/policies/managed/no-file-chooser.json` of the profile overlay a download ends without a file or a
+  message, and Ctrl+S or the button that changes the folder for downloads ends the whole browser (segmentation fault).
+  With it, downloads go to `/home/NAME/Downloads`, Ctrl+S does nothing, and that button and `Save link as` are grey.
+  A finished one [opens from the browser's list](TINYLAND.md#start-copy-capture-and-lock).
+  `Save image as`, a page's file field and Ctrl+O still do nothing. The browser's menu says
+  `Managed by your organization`, as it does with any policy.
+- Buttons for a file on the browser's own pages still end it, whatever the policy says: `Import bookmarks` and
+  `Export bookmarks`, `Load unpacked` for extensions, and `Select file` for importing passwords (LAP-222).
+- Ctrl+P and a page's own print button do nothing. A page may be allowed to show notifications, but none appears. For
+  sharing, the browser offers its own tabs, and an empty list of windows.
 - No D-Bus, portal, PipeWire or PulseAudio, and no VA-API.
 - Chromium's blocklist keeps rasterization on the CPU in the guests; only compositing and
   WebGL use the GPU.
@@ -119,4 +142,4 @@ workstation proof runs the same script on its own browser.
   not again in `qemu-workstation`.
 - Tinyland lacks `wp_viewporter`, `zcr_alpha_compositing_v1`, `overlay_prioritizer`, `wp_content_type_v1`, `wp_color_management_surface_v1` and `text-input-v3`.
 - The browser's own proof covers playback only. [Desktop sound](AUDIO.md) proves mixing, capture and hotplug with other programs.
-- Clipboard, downloads, extensions, TLS and media codecs are not tested here.
+- Extensions, TLS and media codecs are not tested here.

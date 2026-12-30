@@ -7,7 +7,7 @@ mkdir -p .work/tmp
 fixture="$repo/.work/tmp/bench-test-$$"
 child=
 cleanup() {
-  if [[ -n $child ]]; then kill -- -"$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; fi
+  if [[ -n $child ]]; then kill -- -"$child" 2>/dev/null || kill "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; fi
   rm -rf "$fixture"
 }
 trap cleanup EXIT
@@ -21,6 +21,11 @@ jaq -n --arg commit "$pin" --arg xsh "$(sha256sum "$fixture/seed/xsh" | cut -d' 
 export BENCH_XSH_ROOT="$fixture/xsh" BENCH_SEED="$fixture/seed"
 cd "$fixture/repo"
 support="$repo/bench/support.sh"
+# The checks list this host's benchmark containers; the fixture has none.
+mkdir -p "$fixture/idle"
+printf '#!/bin/sh\n[ "$1" = ps ]\n' > "$fixture/idle/docker"
+chmod +x "$fixture/idle/docker"
+export PATH="$fixture/idle:$PATH"
 [[ $(bash "$support" verdict 0 105 100 5) == 'within budget' ]]
 [[ $(bash "$support" verdict 0 106 100 5) == regression ]]
 [[ $(bash "$support" verdict 0 106 - 0) == 'inconclusive: no anchor' ]]
@@ -138,6 +143,8 @@ if bash "$support" check artifact-sizes > "$fixture/old-seed" 2>&1; then exit 1;
 rg -q "is not the intended candidate $(git -C "$fixture/xsh" rev-parse HEAD)" "$fixture/old-seed"
 BENCH_XSH_COMMIT=$pin bash "$support" check artifact-sizes
 setsid sleep 300 & child=$!
+# The group exists only once setsid has run.
+for _ in {1..200}; do kill -0 -- -"$child" 2>/dev/null && break; sleep 0.05; done
 printf '%s\n' "$child" > .work/bench/test.pid
 if bash "$support" check selection > "$fixture/child"; then exit 1; fi
 rg -q 'surviving child process group' "$fixture/child"

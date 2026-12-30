@@ -132,13 +132,59 @@ test test_seed_rejects_registry_cache_after_cargo_source_changes [fs, process, e
   let config = fp"{xsh_root}/.cargo/config.toml"
   config.write("first source")
   let arch = xsh_seed.xsh_seed_arch("x86_64")?
-  xsh_seed.xsh_seed_fetch(p"/bin/true", root, xsh_root, arch)
+  let noop = process.which("true")?
+  xsh_seed.xsh_seed_fetch(noop, root, xsh_root, arch)
   config.write("different source")
 
-  match xsh_seed.xsh_seed_build(p"/bin/true", root, xsh_root, arch, 1) {
+  match xsh_seed.xsh_seed_build(noop, root, xsh_root, arch, 1) {
     Ok(_) => test.fail("a cache for a different Cargo source was accepted")
     Err(problem) => assert "cached crate registry" in problem.message
   }
+}
+
+test test_seed_check_names_the_inputs_a_build_without_network_would_miss [fs, process, env, error] { |ctx|
+  let checkout = path.absolute(p".")?
+  let root = image_fixture(ctx)?
+  let value = xsh_seed.xsh_seed_arch("aarch64")?
+  let key = images.package_tools_key(root, value)?
+  let lock = fp"{root}/seed/images.lock"
+  lock.write(lock.read_text()?.replace("}", with: f""","package_key_aarch64":"{key}","package_digest_aarch64":"sha256:{key}"}}"""))
+  fp"{root}/pm.xsh".write("")
+  let xsh_root = fp"{root}/xsh"
+  fp"{xsh_root}/core".mkdir()
+  fp"{xsh_root}/.cargo".mkdir()
+  fp"{xsh_root}/Cargo.lock".write("locked dependencies")
+  fp"{xsh_root}/.cargo/config.toml".write("source")
+  fp"{xsh_root}/Dockerfile.test".write("image")
+  # Knows the images listed in `images`, and fails the test on anything but an inspection.
+  let docker = fp"{root}/docker"
+  docker.write(f"#!/bin/sh\n[ \"$1 $2\" = 'image inspect' ] || {{ echo \"$*\" >> '{root}/calls'; exit 2; }}\ngrep -qxF -- \"$3\" '{root}/images'\n")
+  docker.chmod(0o755)
+  let known = fp"{root}/images"
+  known.write("")
+  let tags = [xsh_seed.xsh_seed_build_image(xsh_root)?, images.host_tools_tag(root, value)?, images.package_tools_image(root, value)?]
+  let xsh = process.which("xsh")?
+  let argv = [xsh.display(), f"{checkout}/seed/seed.xsh", "--", "check", "--arch", "aarch64", "--xsh-root", xsh_root.display()]
+
+  cd (root) {
+    let empty = run.capture --text DOCKER=$docker XSH_MODULE_PATH=$checkout @argv
+    assert ! empty.status.ok
+    assert "missing XSH crates: the cached crate registry does not match" in empty.stdout, empty.stderr
+    for tag in tags { assert f"missing Docker image {tag}" in empty.stdout }
+    assert "4 seed input(s) are missing; run `make fetch`" in empty.stderr
+
+    let native = run.capture --text DOCKER=/nonexistent XSH_MODULE_PATH=$checkout @argv --native
+    assert "1 seed input(s) are missing" in native.stderr
+
+    known.write(tags.join("\n") + "\n")
+    xsh_seed.xsh_seed_cargo_home(root).mkdir()
+    xsh_seed.xsh_seed_record_registry(root, xsh_root)
+    let complete = run.capture --text DOCKER=$docker XSH_MODULE_PATH=$checkout @argv
+    assert complete.status.ok, complete.stderr
+    assert "every input is stored" in complete.stdout
+  }
+
+  assert ! fp"{root}/calls".exists()?
 }
 
 test test_seed_build_image_names_the_xsh_root_dockerfile [fs, error] { |ctx|
@@ -166,7 +212,7 @@ proc lock_xsh(root: Path, commit: Str) [fs, error] {
   fp"{root}/infra/asterinas/inputs.lock".write(f"XSH_COMMIT={commit}\n")
 }
 
-proc write_seed(ctx: TestContext) -> Result[Path] {
+proc write_seed(ctx: TestContext, arch = "aarch64", triple = "aarch64-unknown-linux-musl", features = "xsh/net xsh/ssh xsh/tools xsht/native-tests") -> Result[Path] {
   let root = test.temp_dir(ctx, name: "seed-root")?
   let locked = "0123456789abcdef0123456789abcdef01234567"
   lock_xsh(root, locked)
@@ -180,13 +226,57 @@ proc write_seed(ctx: TestContext) -> Result[Path] {
   }
   fp"{seed}/xshi".symlink(to: p"xsh")
 
-  json.write(xsh_seed.xsh_seed_manifest_path(root, "aarch64"), {format: "laputa-xsh-seed-3", xsh_locked: locked, files})
+  json.write(xsh_seed.xsh_seed_manifest_path(root, "aarch64"), {format: "laputa-xsh-seed-3", arch, triple, features, xsh_locked: locked, files})
   root
+}
+
+test test_seed_smoke_requires_the_packaged_applets [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "mounted applets")?
+  fp"{root}/core".mkdir()
+  let command = fp"{root}/core/cat"
+  command.write("original", mode: 0o755)
+  archive.create(fp"{root}/core.tar.xz", root, [p"core/cat"], .Tar, compression: .Xz)
+  xsh_seed.verify_mounted_core(root)
+  let core = fp"{root}/core"
+  let access = core.metadata()?.mode % 512
+  core.chmod(if access == 0o700 { 0o755 } else { 0o700 })
+  assert xsh_seed.verify_mounted_core(root) is Err(_)
+  core.chmod(access)
+  xsh_seed.verify_mounted_core(root)
+  command.chmod(0o644)
+  assert xsh_seed.verify_mounted_core(root) is Err(_)
+  command.chmod(0o755)
+  command.write("stale", mode: 0o755)
+  assert xsh_seed.verify_mounted_core(root) is Err(_)
+  command.write("original", mode: 0o755)
+  xsh_seed.verify_mounted_core(root)
+  fp"{root}/core/.extra".write("unexpected")
+  assert xsh_seed.verify_mounted_core(root) is Err(_)
+  fp"{root}/core/.extra".remove()
+  command.remove()
+  assert xsh_seed.verify_mounted_core(root) is Err(_)
+  command.symlink(to: p"other")
+  assert xsh_seed.verify_mounted_core(root) is Err(_)
 }
 
 test test_seed_require_accepts_a_seed_matching_its_manifest [fs, error] { |ctx|
   let root = write_seed(ctx)?
   assert xsh_seed.xsh_seed_require(root, "aarch64")? == xsh_seed.xsh_seed_dir(root, "aarch64")
+}
+
+test test_seed_require_rejects_another_architecture [fs, error] { |ctx|
+  let root = write_seed(ctx, arch: "x86_64")?
+  assert xsh_seed.xsh_seed_require(root, "aarch64") is Err(_)
+}
+
+test test_seed_require_rejects_another_abi [fs, error] { |ctx|
+  let root = write_seed(ctx, triple: "aarch64-unknown-linux-gnu")?
+  assert xsh_seed.xsh_seed_require(root, "aarch64") is Err(_)
+}
+
+test test_seed_require_rejects_missing_features [fs, error] { |ctx|
+  let root = write_seed(ctx, features: "xsh/net xsh/ssh xsh/tools")?
+  assert xsh_seed.xsh_seed_require(root, "aarch64") is Err(_)
 }
 
 test test_seed_require_rejects_a_missing_seed [fs, error] { |ctx|
@@ -308,6 +398,14 @@ test test_image_tags_are_content_keys_over_their_own_inputs [fs, error] { |ctx|
       assert "stale" in problem.message
       assert "seed/images.xsh" in problem.message
     }
+  }
+}
+
+test test_checkout_package_images_match_both_seed_keys [fs, error] {
+  for arch in ["aarch64", "x86_64"] {
+    let value = xsh_seed.xsh_seed_arch(arch)?
+    let image = images.package_tools_image(fs.cwd()?, value)?
+    assert image.starts_with("oci.17166969.xyz/laputa-package-tools@sha256:")
   }
 }
 

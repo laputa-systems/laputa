@@ -13,8 +13,8 @@ starts before the session.
 
 Tinyland and its separate seatd daemon come from the independent
 [upstream workspace](https://github.com/laputa-systems/tinyland), pinned once
-in `packages/upstream_pins.xsh`. mdevd-rs and doas-rs retain separate upstream
-repositories. Recipes fetch checksum-pinned archives and lockfiles. Shared
+in `packages/upstream_pins.xsh`. doas-rs retains a separate upstream
+repository. Recipes fetch checksum-pinned archives and lockfiles. Shared
 fixes, adjustments, and features land upstream before recipe pins change.
 No component implementation is vendored here.
 
@@ -36,7 +36,7 @@ Normal boot loads `usr/lib/sysctl.d/10-terminal.conf`, which disables
 to be zero before running user-session hooks. Doas retains its independent
 terminal refusal check. Development passwordless delegation is not a
 production security policy.
-Mdev policy gives the special `/dev/tty` node mode 0666 so an ordinary user
+The [device policy](CORE-INFRASTRUCTURE.md#boot-device-policy) gives the special `/dev/tty` node mode 0666 so an ordinary user
 can open its controlling terminal; numbered VT permissions remain separate.
 
 Privileged setup resolves the `laputa` account and creates `/run/user` as
@@ -58,9 +58,9 @@ XSH su applet and the packaged `/usr/bin/doas`, including terminal-attached
 and detached execution. An explicit loader invocation cannot establish a
 setuid transition.
 
-One xinit scanner owns mdevd, seatd, and the session.
-Mdevd signals readiness before the coldplug oneshot runs. Seatd starts after
-successful coldplug and signals readiness separately. Launchers require actual
+One xinit scanner owns the device service, seatd, and the session.
+The device service signals readiness once every device has its group and mode. Seatd starts
+after that and signals readiness separately. Launchers require actual
 readiness rather than accepting xinit's timeout promotion. Session exit,
 compositor loss, and broker loss restart the session under that scanner.
 The proof counts broker instances and binds reader readiness to each session.
@@ -120,6 +120,34 @@ avoids are in [QEMU](QEMU.md#venus-profile-experimental). The base
 `package_key_x86_64` matched `xsh seed/images.xsh -- key --arch x86_64`;
 the lock itself was not repinned.
 
+## Remote launcher check
+
+On Linux, extract the Workstation `tinyland` and `tinyland-launcher` packages
+under the same root. Supply a trusted checkout at the `tinyland_revision`
+in [the source pins](../packages/upstream_pins.xsh) and the DejaVu Sans
+font used by Tinyland's launcher tests. The target verifies the upstream
+launcher scenario and its `tinyland.xsh.tlr` import before starting a session.
+
+```sh
+make remote-workstation WORKSTATION_ROOT="$root" TINYLAND_ROOT="$tinyland" TEST_FONT="$font"
+```
+
+The compositor runs on the host with a private home and Wayland socket.
+The scenario waits for the launcher pixels, types a filter and clicks the
+result. The test checks that only Wheel ran and both sockets disappeared.
+The entry uses host `touch` to leave its receipt. A second session opens
+Files with Super+Shift+E and checks the pixels of a PNG thumbnail, its inline
+preview and the separate `see` window. Both sessions use Tinyland's
+own TLR client. This covers packaged programs independently of the
+installed guest's display and input tests.
+
+To refresh the [kernel requirements](../qualification/kernel-closure.toml),
+run the command under `strace -ff -s 0 -o "$trace" -e trace=execve,memfd_create,fcntl,ioctl,epoll_create1,sendmsg,recvmsg`.
+Use the successful exec calls to identify the compositor and launcher.
+Verify the seal flags, nonblocking socket setup and descriptor exchange
+against those processes. Keep the guest requirements open until the
+corresponding semantics are exercised on the pinned kernel.
+
 ## Workstation desktop
 
 `qemu-workstation` is the system the [Workstation campaign](roadmap.md#campaign-laputa-workstation)
@@ -130,10 +158,22 @@ services and boot hooks by link, and starts Tinyland in
 windows tile, workspaces are numbered, and programs drive the compositor through its
 control socket.
 
-- **Settings come in two files.** Each generation brings its defaults in
-  `/usr/share/tinyland/desktop.conf`. `/etc/tinyland/desktop.conf` holds only the user's
-  changes: a setting or binding there replaces the default. So new defaults reach an
-  installed system, whose `/etc` stays. A default binding can be replaced but not removed.
+- **Settings load in three layers.** The `tinyland` package installs shared defaults
+  at `/usr/share/tinyland/desktop.conf`. The Workstation integration layer at
+  `/usr/share/laputa/tinyland/desktop.conf` supplies its terminal, browser, bar, audio and
+  unlock paths. If present, `/etc/tinyland/desktop.conf` loads last for user changes.
+  Later settings replace earlier ones, so package updates bring shared defaults forward
+  while the user's `/etc` remains in place. Bindings can be replaced but not removed.
+- **A mistake in `/etc/tinyland/desktop.conf` doesn't keep the desktop from starting.** The
+  wrong line is skipped, the bar names it for 20 seconds, and it goes to
+  `/var/log/tinyland/current`. If the line looks as if it was about locking, the session
+  starts [locked](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#desktop-mode).
+  After changing `unlock-check`, lock and unlock once while there is another way in.
+- **Windows have no title bar.** Tinyland tells programs to leave theirs out and draws none:
+  the bar names the focused window, Super+Shift+Q closes it, and Super with the left button
+  moves a window. The browser still draws its own buttons beside its tabs.
+- **Keyboards, mice and displays can be plugged in and out during a session.** The desktop
+  stays without any of them and takes the next one.
 
 - **The browser is one package root and one command.** Only
   [`usr/lib/laputa/browser.xsh`](BROWSER.md#profile-and-session), shared with the
@@ -153,8 +193,10 @@ $XSH_HOST laputa.xsh -- test qemu-workstation
 - A terminal and the browser open as windows and tile without overlapping. The host
   captures one frame and requires the page's colours and the terminal's marker side
   by side.
-- Monocle, tile, `workspace` and `move-to-workspace` change the reported state as
-  Tinyland documents.
+- The default tiles fill the output with no gaps. The browser gets 55% of the
+  width on the left. Monocle gives the focused browser the entire width and
+  hides the terminal. Returning to tile restores the split. The proof also
+  checks `workspace` and `move-to-workspace`.
 - In the terminal, the unprivileged user compiles a Rust program with the installed
   `rustc`. The program then reads the line QEMU types.
 - The page plays a tone that the host finds in QEMU's audio recording.
@@ -251,30 +293,56 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
 | --- | --- |
 | Print Screen | Saves a [picture](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#screenshots) of the output in the home directory |
 | Shift+Print Screen | Saves one of the focused window |
-| Super+Escape | [Locks](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#lock) the session |
-| Super+D | Opens the [launcher](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#launcher): type to filter, Enter or a click starts, Escape closes |
+| Super+Escape | Exits Tinyland to the console |
+| Super+Shift+Escape | [Locks](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#lock) the session |
+| Shift+Enter | Opens the [launcher](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#launcher): type to filter, Enter or a click starts, Escape closes |
+| Super+E | Toggles the layout |
+| Super+Shift+E | Opens Files. Press `m` to browse mounted drives and `r` to refresh the listing |
 
 - **The launcher lists `/usr/share/applications` and nothing else.** The generation brings
-  Terminal, Browser, Mount USB drive and Eject USB drive. The binding names the directory, the font and the
-  terminal for entries that need one, so a changed binding in `/etc/tinyland/desktop.conf`
-  can name others.
+  Terminal, Plain terminal, Browser, Files, Mount USB drive, Eject USB drive and
+  Join Wi-Fi. The binding names the directory, the font and the
+  terminal for entries that need one. The Workstation integration layer supplies the font
+  and terminal paths; a user binding in `/etc/tinyland/desktop.conf` can name others.
 - **The [status bar](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#bar)**
   is `tinyland-bar`, which Tinyland starts with the session. It shows the workspaces, the
   focused window's title, the volume of the first sound card, the network, a battery if
-  there is one, and the time in UTC (LAP-166). The `bar` line in the generation's
-  `desktop.conf` names its place, its font and the card. A line in
+  there is one, and the local time. The `bar` line in the Laputa integration layer
+  names its place, its font and the card. A line in
   `/etc/tinyland/desktop.conf` can replace the bar but not remove it. If the bar dies, its
   rows go back to the windows and it stays away until the next session.
 - **`notify TEXT` shows a [short text](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#notifications)**
   in place of the title for five seconds, such as `notify 'The build is done'`. It works for
   any program of the session, and there is no history. While the session is locked or no
   bar is shown, it fails and says why. Screenshots and [USB drives](#usb-drives) use it.
+- **Ctrl and a click on a web address in the terminal open it in the browser,** as a new tab
+  when one runs. Ghostty and other programs call `xdg-open ADDRESS` for that, which here is a
+  short script and not the `xdg-utils` package. A program can print any address behind any
+  text, so it takes only `http://` and `https://`, up to 8192 bytes. It refuses
+  files, other schemes, and an address with a space, a control character or an invisible
+  mark that turns the direction of text. Nothing on the screen says so. The browser stays when the terminal closes. Mail links do
+  nothing: there is no mail program, and no `xdg-email`.
+- **In the browser's list of downloads, a click on a name opens the file and the folder button opens a terminal there.**
+  PDFs, pictures (`png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `bmp`) and texts (`txt`, `log`, `md`)
+  open in a tab. For anything else the bar says where the file is. HTML and SVG are among
+  that, because they can hold scripts, and no file is ever run. The browser alone has the `xdg-open` for this, in
+  `/usr/lib/laputa/browser-bin`. Terminals keep the one above.
 - **The installer asks for the password,** and the installed session
   [starts locked](INSTALLER.md#install-flow): autologin stays, so the user types it once.
   The live image and an unattended install have none. There, locking fails and says to set
   one with `doas passwd laputa`: the screen shows the lock for a moment, and the text goes
   to `/var/log/tinyland/current` or to the program that asked. After setting one, add
   `lock-at-start yes` to `/etc/tinyland/desktop.conf` to lock each start.
+- **The installer asks for a time zone too,** and links `/etc/localtime` to it. Without that link,
+  as in the live image and after an unattended install, local time is UTC. Set or change it with:
+
+  ```sh
+  doas ln -sf /usr/share/zoneinfo/Europe/Berlin /etc/localtime
+  ```
+
+  A running program keeps the zone it started with, except the status bar, which follows
+  within a minute. It writes `UTC` beside the time while there is no link.
+  [Timers](TIMERS.md) stay on UTC.
 - **The lock takes the password that `login` takes:**
   Tinyland runs `check-password.xsh` through `doas`, which reads `/etc/shadow` as root
   and answers with its exit status. Tinyland itself stays unprivileged.
@@ -288,6 +356,19 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   [USB drives](#usb-drives) and [Wi-Fi](#wi-fi). So the user's own programs can test a
   password, without a limit on tries, but can't become root without one. A program that shows a false prompt
   can still learn it.
+- **The lock's rule has a file of its own,** `/etc/doas.d/zz-laputa-lock.conf`, which each
+  boot of the Workstation puts back. `doas` reads that directory after `/etc/doas.conf`, and
+  the last match wins, so a rule added, deleted or denied there leaves the lock as it was.
+  A `/etc/doas.conf` that is missing, that others can write, or with a line that doesn't
+  parse still stops `doas` altogether: nobody gets root, and after a restart no password
+  opens the lock. Before you restart, check an edit as the desktop user:
+
+  ```sh
+  doas -C /etc/doas.conf /usr/lib/laputa/check-password.xsh
+  ```
+
+  An error names the line. `permit` or `deny` means that every line parses. The command
+  doesn't look at the owner and mode: the file has to be root's, with mode 0644.
 - **What runs `doas -n`, or has no terminal, gets no root there:** it ends with status 1
   and `doas: Authentication failed` or `tty required`. `doas` doesn't remember an answer.
 - **The live image and an unattended install keep `permit nopass :wheel`,** so
@@ -305,9 +386,19 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   password ends the lock, and without the other two, `drives` and `wifi` don't work. A
   system whose installer set a password before one of them existed needs its line added by
   hand.
+- **`doas poweroff` turns the machine off and `doas reboot` restarts it.** Both ask PID 1, which
+  [stops the services and unmounts the filesystems](BOOT.md#shutdown) first. Nobody is asked about unsaved
+  work: every window closes at once. They need the password as every `doas` does, and without `doas` they
+  say so and change nothing. The launcher has no entry for them and the power button does nothing
+  ([LAP-226](../work/tickets/LAP-226.json)). A drill turns a copy of the built image off, restarts it and then cuts its power, and
+  asks each next boot whether the filesystem had to be repaired:
+
+  ```sh
+  $XSH_HOST tests/integration/workstation_power.xsh
+  ```
 - **Ctrl+Alt+Fn does nothing here.** The profile's seatd binds no virtual terminal.
-- **Text copied from a window survives that window,** up to 16 MiB. There is no primary
-  selection, because Ghostty doesn't use it on Wayland.
+- **What is copied from a window survives that window:** its text, or a picture copied without
+  text, up to 16 MiB. There is no primary selection, because Ghostty doesn't use it on Wayland.
 
 The proof boots the image, types on the guest's own keyboard and compares what the display
 shows with what the guest reports:
@@ -319,6 +410,7 @@ $XSH_HOST tests/integration/workstation_session.xsh
 
 - The terminal and the browser copy to each other a short text with several scripts and
   one of 2.9 MB. Both arrive byte for byte, also after the window they came from is closed.
+- The browser saves a download in the home directory's `Downloads`, and Ctrl+S leaves it running.
 - The picture of the output has the same pixels as the capture QEMU takes of the display,
   and the picture of a window is that part of it.
 - The launcher opens in the middle of the output with its entries, closes on Escape,
@@ -353,16 +445,30 @@ $XSH_HOST tests/integration/workstation_installed.xsh
 The third proof runs on a copy of that disk. As the desktop user, it tries to become root
 without the password: through other commands, arguments and spellings of the path, and
 through a planted `PATH`, home, module path, cache, shadow file, working directory, limits
-and umask. Then it types a wrong and the right password at `doas`, and changes the password
-with `doas passwd laputa`:
+and umask. Then it types a wrong and the right password at `doas`, adds a rule that takes the
+free ones away and checks that the lock still opens, and changes the password with
+`doas passwd laputa`:
 
 ```sh
 $XSH_HOST tests/integration/workstation_doas.xsh -- target/laputa-installer-x86_64-manual/target.img
 ```
 
+The rule for the lock has a drill that needs no disk. As root and with a static `doas`, it
+asks that `doas` for the password under eight versions of `/etc/doas.conf`, before and after
+the boot hook runs. Without `--doas` it proves the hook alone, as any user:
+
+```sh
+$XSH_HOST tests/integration/lock_rule.xsh -- --doas DOAS
+```
+
 ### USB drives
 
-Nothing is mounted by itself. `drives` does it on request, and so do two launcher entries:
+Files also opens from the launcher. Open an image with Enter to view it in `see`, or a
+media file to play it with `player`. Run `view [DIRECTORY]` or `see IMAGE` from a
+terminal. Both accept `--font FILE`. See the [file browser and picker controls](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#files-and-images).
+
+Nothing is mounted by itself unless you [switch that on](#mount-drives-by-themselves). `drives`
+does it on request, and so do two launcher entries:
 
 | Command | What it does |
 | --- | --- |
@@ -386,13 +492,36 @@ Nothing is mounted by itself. `drives` does it on request, and so do two launche
 - **The kernel still reads the partition table of any drive that is plugged in,** also while
   the session is locked, so its USB, SCSI and partition code meets untrusted input then.
 
+#### Mount drives by themselves
+
+```sh
+doas touch /etc/laputa/automount
+```
+
+From then on, each USB drive that is plugged in is mounted as `drives mount` would do it, and
+the status bar says where. Removing the file switches it off.
+
+- **Only what comes from then on, at an open desktop.** A drive that was plugged in before, that
+  is there at boot, or that comes while the session is locked waits for `drives mount`.
+- **Once for each time it is plugged in.** A drive that you unmounted, or that couldn't be
+  mounted, stays as it is. `/var/log/devices/current` has the reason.
+- **Eject before you pull,** as always.
+- **It trusts what is plugged in more:** the kernel then reads the file system of any drive
+  without being asked, not only its partition table.
+- **No program waits for drives.** The `devices` service, which gives each new device its
+  group, starts `automount.xsh` once at its own start and after each block device that comes.
+  That program notes which USB drives are there, mounts those that weren't at its last run,
+  and ends. A card put into a reader that was already plugged in may not be noticed.
+
+#### How it works
+
 The root step is `drives-root.xsh`, which `doas` runs without arguments. Its input is one
 request with at most a kernel name such as `sdb1`, checked against what the kernel reports
 before and after the device is opened. A label from a drive is only ever shown, cleaned of
 control characters.
 
 The proof plugs emulated drives into the built image, mounts, uses and ejects one of each
-file system, and pulls one of each during a write. It also tries drives with hostile names,
+file system, pulls one of each during a write, and mounts one by itself. It also tries drives with hostile names,
 links planted at the mount point, and the attacks of the third proof above, and boots the
 system from a USB drive, which must keep itself back:
 
@@ -401,6 +530,46 @@ $XSH_HOST tests/integration/workstation_drives.xsh
 ```
 
 It needs `mkfs.vfat` and `mkfs.ext4` on the host.
+
+### Terminal and pager
+
+Super+Return, the launcher's Terminal and the session's first window all run
+`/usr/lib/laputa/terminal.xsh`. It starts XTTY with the user's shell from `/etc/passwd`.
+
+- **XTTY starts the shell directly.** The launcher passes the account shell after `--`.
+  A legacy `command` in `~/.config/ghostty/config` cannot replace it.
+- **Without that shell there is still a terminal.** `/etc/passwd` can name a shell that the
+  running generation doesn't have. The terminal then runs `/bin/xshi` and says so.
+- **Plain terminal** starts `/bin/xshi --no-config` for recovery.
+- The XTTY package supplies the static Crabc unwind executable and matching
+  `xterm-ghostty` terminfo. The separate Ghostty profile retains OpenGL.
+- **`epsh` stays installed as `/usr/bin/sh`** for the [Developer closure](#workstation-desktop)
+  and for programs that call `sh` themselves: `make`, `tmux`, `m4`, `cmake`, Git's hooks, shell
+  aliases and merge and submodule scripts, `gh`'s shell aliases, Cargo build scripts, and
+  anything that calls `system` or `popen` in musl.
+
+`less` is Laputa's own pager, from the `laputa-pager` package, and `less --help` lists its keys
+and options. It keeps the name because Git, mandoc and usr start a program called `less`.
+
+The session sets what a login would, because there is none: `USER`, `LOGNAME`, `SHELL` and `HOME` from
+`/etc/passwd`, `LANG=C.UTF-8` and `PAGER=less`. `ssh HOST` takes the name from `USER`, tmux shows letters
+outside ASCII only with such a `LANG`, and `gh` needs `PAGER`. The user's own shell configuration can
+change each of them for what it starts. No `EDITOR` is set yet, because `e` can't be left in this terminal
+([LAP-225](../work/tickets/LAP-225.json)), so give Git its message with `-m`.
+
+- **Only colors take effect.** Other control characters in the text are shown, such as `^[`.
+- **A file is read where it is looked at.** Opening a log of 100 MB and going to its end
+  reads less than 1 MB. A search reads as far as it has to, and Ctrl-C stops it.
+- **A pipe is read as far as it is shown,** and at most its first 256 MiB are kept.
+- **It is not GNU `less`:** there is no horizontal scrolling, no `-S`, `-N` or `lesskey`, and
+  the text doesn't stay on the screen after quitting, `-X` or not. Unknown options are errors.
+
+This proof opens terminals from the keyboard, pages a manual page and a Git log, and checks
+that the browser starts sandboxed and survives a page's WebAssembly fault:
+
+```sh
+make terminal-workstation
+```
 
 ### Wi-Fi
 
@@ -493,7 +662,7 @@ was looked into.
 
 The earlier revision mapped the scanout buffer again for every frame, which cost about
 2,000 page faults each time. What the rest goes to is
-[LAP-157](../TODO.md#lap-157--p3--what-tinylands-remaining-millisecond-of-cpu-per-frame-goes-to-is-unmeasured).
+[LAP-157](../work/tickets/LAP-157.json).
 
 Moving a window needs no client, and its 7 ms is about half a refresh, the average wait
 for the next flip. Typing and scrolling add the client's own drawing.
@@ -557,8 +726,7 @@ upstream commits named by their source records.
 The unbound proof recorded compositor-crash recovery, broker-loss session
 termination, and removal of one keyboard while input continued on another.
 The VT-bound proof recorded tty1-to-tty2-to-tty1 transitions, seat disable and
-resume, and the post-resume magenta marker. Device removal is covered;
-adding devices dynamically remains outside the static kiosk contract.
+resume, and the post-resume magenta marker. Device removal is covered.
 
 Those runs used the old read-based denial assertion and manually managed
 broker recovery. They establish historical rendering and input behavior,

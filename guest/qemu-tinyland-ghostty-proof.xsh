@@ -88,15 +88,33 @@ proc guest_wait_for_removed(path_value: Path, phase: Str, seconds: Int) {
   }
 }
 
-proc guest_find_input(name: Str, phase: Str) -> Result[Path, Error] {
+proc guest_keyboard() -> Result[Path?, Error] {
   for entry in g"/dev/input/event*" {
     let candidate = fp"/sys/class/input/{entry.name}/device/name"
-
-    return entry when candidate.exists() and candidate.read_text()?.trim() == name
+    return entry when candidate.exists() and candidate.read_text()?.trim() == "QEMU Virtio Keyboard"
   }
+  null
+}
 
-  guest_fail(phase, f"no input device named {name}")
-  Err(GuestProofError.Failed(phase:, message: f"no input device named {name}"))
+# The ARM virt board has no PS/2 fallback. A fresh Tinyland session needs
+# the keyboard back, including the access policy applied after devtmpfs.
+proc guest_replug_keyboard(pci: Str) {
+  p"/sys/bus/pci/rescan".write("1")
+  let input_gid = group.lookup("input")?.gid
+  for _ in range(100) {
+    if let device = guest_keyboard()? {
+      let node = device.metadata()?
+      if node.gid == input_gid and node.mode % 4096 == 0o660 {
+        if guest_pci_of_input(device.name, "device-return")? != pci {
+          guest_fail("device-return", "a different keyboard appeared")
+        }
+        guest_console(f"LAPUTA_TINYLAND_REPLUG target={device} pci={pci} gid={node.gid} mode=0660")
+        return
+      }
+    }
+    time.sleep(100ms)
+  }
+  guest_fail("device-return", f"keyboard {pci} did not return with input access")
 }
 
 ## Resolve the PCI address behind an input event node through sysfs, so the
@@ -202,24 +220,24 @@ proc guest_wait_gl(previous: Int, phase: Str) -> Result[Int, Error] {
   Err(GuestProofError.Failed(phase:, message: "Ghostty did not load an OpenGL 4.3 renderer"))
 }
 
-proc guest_require_broker_census(mdevd_pid: Int, seatd_pid: Int) {
-  var mdevd_count = 0
+proc guest_require_broker_census(devices_pid: Int, seatd_pid: Int) {
+  var devices_count = 0
   var seatd_count = 0
-  var matching_mdevd = false
+  var matching_devices = false
   var matching_seatd = false
   for entry in process.list()? {
-    if entry.command == "mdevd" {
-      mdevd_count += 1
-      matching_mdevd = matching_mdevd or entry.pid == mdevd_pid
+    if "/usr/lib/laputa-devices/devices.xsh" in entry.argv {
+      devices_count += 1
+      matching_devices = matching_devices or entry.pid == devices_pid
     }
     if entry.command == "seatd" {
       seatd_count += 1
       matching_seatd = matching_seatd or entry.pid == seatd_pid
     }
   }
-  guard mdevd_count == 1 and matching_mdevd else { fail "mdevd census differs from scanner ownership" }
+  guard devices_count == 1 and matching_devices else { fail "device service census differs from scanner ownership" }
   guard seatd_count == 1 and matching_seatd else { fail "seatd census differs from scanner ownership" }
-  guest_console(f"LAPUTA_TINYLAND_BROKER_CENSUS mdevd={mdevd_pid} seatd={seatd_pid}")
+  guest_console(f"LAPUTA_TINYLAND_BROKER_CENSUS devices={devices_pid} seatd={seatd_pid}")
 }
 
 proc guest_run_required(command: Command, phase: Str) {
@@ -261,15 +279,14 @@ proc guest_granted_device_control(runtime: Path) {
   guest_console("LAPUTA_TINYLAND_GRANTED_DEVICE_REJECTED")
 }
 
-proc main() [fs, process, time, error] {
+proc main() [fs, process, env, time, error] {
   guest_tick_boottime("first-userspace", first_userspace_boottime_ns())
   guest_tick("start")
-  let mdevd_pid = guest_wait_unit("mdevd", -1, true)?
-  let _ = guest_wait_unit("coldplug", -1, true)?
+  let devices_pid = guest_wait_unit("devices", -1, true)?
   let seatd_pid = guest_wait_unit("seatd", -1, true)?
   let _ = guest_wait_unit("tinyland", -1, true)?
-  guest_require_broker_census(mdevd_pid, seatd_pid)
-  guest_console("LAPUTA_TINYLAND_COLDPLUG_COMPLETE")
+  guest_require_broker_census(devices_pid, seatd_pid)
+  guest_console("LAPUTA_TINYLAND_DEVICES_SETTLED")
   guest_run_required(process.command_argv(p"/usr/bin/xsh", ["xsh", "/usr/lib/laputa/doas-qualification.xsh"], stdout: p"/dev/console", stderr: p"/dev/console"), "doas-qualification")
 
   guest_wait_for(p"/dev/dri/card0", "drm-device", 20)
@@ -278,9 +295,6 @@ proc main() [fs, process, time, error] {
     guest_require_input_node(device)
   }
 
-  # Device nodes are owned by mdev rules (see baselayout mdev.conf); log the
-  # effective modes before the unprivileged session needs them. The mdevd
-  # catch-all would set root:root 0660 here, which the session cannot use.
   for node in [p"/dev/ptmx", p"/dev/console"] {
     if let Ok(meta) = node.metadata() {
       guest_console(f"LAPUTA_TINYLAND_NODE {node} mode={meta.mode % 4096}")
@@ -323,7 +337,10 @@ proc main() [fs, process, time, error] {
   guest_tick("crash-reaped")
   guest_tick("crash-recovered")
 
-  let virtio_event = guest_find_input("QEMU Virtio Keyboard", "device-loss")?
+  guard let virtio_event = guest_keyboard()? else {
+    guest_fail("device-loss", "no input device named QEMU Virtio Keyboard")
+    return
+  }
   let virtio_pci = guest_pci_of_input(virtio_event.name, "device-loss")?
   guest_console(f"LAPUTA_TINYLAND_UNPLUG target={virtio_event} pci={virtio_pci}")
   fp"/sys/bus/pci/devices/{virtio_pci}/remove".write("1")
@@ -344,10 +361,14 @@ proc main() [fs, process, time, error] {
     guest_fail("device-loss", "Ghostty reader died on single keyboard loss")
   }
 
+  if system.uname()?.machine == "aarch64" {
+    guest_replug_keyboard(virtio_pci)
+  }
+
   guest_tick("broker-loss-before-kill")
   process.kill(seatd_pid, signal: "KILL")
   let restarted_seatd_pid = guest_wait_unit("seatd", seatd_pid, true)?
-  guest_require_broker_census(mdevd_pid, restarted_seatd_pid)
+  guest_require_broker_census(devices_pid, restarted_seatd_pid)
   let recovered_pid = guest_wait_session(runtime, crash_pid)?
   if guest_process_alive(crash_pid) { guest_fail("broker-loss", "old session survived broker loss") }
   guest_console("LAPUTA_TINYLAND_BROKER_LOSS session exited")
@@ -370,14 +391,14 @@ proc main() [fs, process, time, error] {
   guard shutdown_applications.len() == 1 else { fail "expected one application before scanner shutdown" }
   let gl_before_final = guest_gl_count()?
   process.kill(scanner, signal: "TERM")
-  let shutdown_mdevd = guest_wait_unit("mdevd", mdevd_pid, true)?
+  let shutdown_devices = guest_wait_unit("devices", devices_pid, true)?
   let shutdown_seatd = guest_wait_unit("seatd", restarted_seatd_pid, true)?
   let _ = guest_wait_session(runtime, application_restart_pid)?
   let _ = guest_wait_gl(gl_before_final, "opengl-final")?
-  for old in [scanner, mdevd_pid, restarted_seatd_pid, application_restart_pid, shutdown_applications[0]] {
+  for old in [scanner, devices_pid, restarted_seatd_pid, application_restart_pid, shutdown_applications[0]] {
     guard ! guest_process_alive(old) else { fail f"owned process {old} survived scanner shutdown" }
   }
-  guest_require_broker_census(shutdown_mdevd, shutdown_seatd)
+  guest_require_broker_census(shutdown_devices, shutdown_seatd)
   guest_console("LAPUTA_TINYLAND_SCANNER_SHUTDOWN_REAPED")
 
   let profile_marker_boottime_ns = match time.boottime() {

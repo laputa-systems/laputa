@@ -81,6 +81,13 @@ Package proof entry points validate `Target` before inspecting payload files.
 Recipe architecture declarations and serialized target names remain strings
 validated at their loading boundaries.
 
+Static Rust programs that link Laputa's musl use
+`pm/rust.xsh::static_musl_flags(target, cc, libdir)`. This disables Rust's
+bundled libc. For the ARM64 non-PIE link, Clang looks for `crtbeginT.o`
+and `crtend.o`. The recipe gives Clang a private search directory with
+those names pointing to the packaged compiler-rt pair. The x86_64
+static PIE link already uses the installed names.
+
 Recipe hooks (`build`, optional `prepare` and `prepare_sources`) take one `Path`
 and return `Result[Unit]`. `pm/recipe_hooks.xsh` lists the accepted effect sets,
 compared exactly. A missing optional hook is a no-op; a present hook with an
@@ -215,7 +222,8 @@ URL sources are content-addressed. `pm sources fetch` (`make fetch`, with
 selected packages into `LAPUTA_SOURCE_CACHE` (default `.cache/sources`) as `sha256/<hash>`, at most four
 at a time with retries, verifies each digest before the entry appears, skips
 entries already present, and fails after reporting every dead URL and checksum
-mismatch. The local mirror serves the same layout at `/sources/sha256/<hash>`.
+mismatch. With `--check` it contacts no host and names what the cache lacks
+instead. The local mirror serves the same layout at `/sources/sha256/<hash>`.
 
 A build resolves a URL source from that cache, else from
 `${LAPUTA_MIRROR}/sources/sha256/<hash>` (verified, then added to the cache),
@@ -260,8 +268,11 @@ checksums and `DIRECTORY/.cargo-source.toml`. Pass that configuration to Cargo
 with `--config`, alongside the crates.io directory-source configuration.
 The original Git identity remains in Cargo.lock; builds stay offline and
 locked. Undeclared revisions, archives without sha256, and sources selected
-only for another architecture remain rejected. This path supports workspace
-archives whose packages live in child directories.
+only for another architecture remain rejected. This path supports a root crate
+or workspace archives whose packages live in child directories. For a root
+crate, PM exposes direct path dependencies from `[dependencies]` as siblings
+through relative symlinks. Their sources stay in the original tree so build
+scripts can still reach vendored files relative to the crate.
 
 ## Catalog and graph
 
@@ -614,6 +625,35 @@ TUF-style delegation or threshold signing are deliberately deferred. Reopen when
 more than one independent signer must authorize a snapshot, or when installs
 must proceed unattended without a first-boot document.
 
+## Static C sysroot export
+
+Laputa owns the target headers, startup objects and static libraries. A build
+environment can consume them without installing PM, running a Laputa tool or
+rebuilding the packages. The exporter reads an existing local mirror offline.
+Supply the exact index SHA-256 from a trusted pin or verified PM snapshot.
+Hashing an unknown mirror does not authenticate it.
+
+```sh
+make host-xsh
+export XSH_MODULE_PATH="$PWD"
+.out/host/x86_64/xsh sdk/export.xsh -- "$MIRROR" "$INDEX_SHA256" x86_64-linux-musl sdk.tar.gz > receipt.json
+```
+
+Use a new output path. The JSON receipt records the canonical target, archive
+SHA-256, index SHA-256 and the two PM package rows. Pin the digest and target
+outside the archive before use. The exporter checks each selected payload's
+path, size and digest against the pinned index. It checks for required files,
+including representative headers from both packages. It does not replay the
+package proofs or qualify the compiler and ABI.
+
+The gzip tar contains regular `usr/include/**/*.h` files from `musl` and
+`linux-headers`, and only the following files from musl under `usr/lib`:
+`libc.a`, `crt1.o`, `Scrt1.o`, `rcrt1.o`, `crti.o`, `crtn.o` and
+`libclang_rt.builtins-ARCH.a`. Use explicit object and library paths.
+The caller supplies the compiler and linker separately. There is no loader,
+shared runtime, executable or host tool in the archive. See LAP-94 for
+qualification blockers before replacing any bootstrap input.
+
 ## Root composition
 
 `pm/root.xsh` preflights exact artifact inventories and ownership before it
@@ -753,5 +793,22 @@ The remaining limits are these:
 - Overlay sources are read through a root opened after the overlay was
   digested, and are not re-hashed.
 
-Kill tests establish atomic visibility only. Durability rests on the fsync
-order, observed with `strace`; power loss has not been tested.
+Kill tests establish atomic visibility only. What survives a power cut or a
+failed write is shown by the
+[store fault drill](TESTING.md#lose-power-and-fail-writes-under-durable-state)
+for artifacts, the accepted snapshot and the images and record of an installed
+machine's generations, on ext4 and xfs. Two rules follow from it. A run that
+finds an artifact already published flushes the store directory before it
+reports the artifact as its own result, because the run that published it may
+have been stopped before that flush. Activate, rollback and confirm flush the
+activation record's directory before they build on what the record says, for
+the same reason.
+
+An installed machine's record cannot outlive the image it names. The image is
+renamed into place before the record that admits it is written, and flushing
+that record commits every earlier change of the filesystem's journal with it.
+That holds for ext4 and xfs, the only filesystems a state partition or a store
+is made on, and also when an update is stopped after the image's rename and
+run again. A generation that `pm.generation` composes on a build host is not
+named by any record: it is the input of a disk image, and composing onto an
+existing name is refused.

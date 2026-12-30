@@ -25,6 +25,14 @@ pure kernel_image_for(target: types.Target) -> Result[Path] {
 }
 
 proc build_native_scratch(cc: Path, srcarch: Str, version: Str) {
+  kbuild.copy_text_if_changed(p"consolemap_deftbl.c", p"drivers/tty/vt/consolemap_deftbl.c")
+  # The shipped twins stand in for Kbuild's $(obj)/%: $(src)/%_shipped rule,
+  # which the planner does not model.
+  kbuild.copy_text_if_changed(p"drivers/tty/vt/defkeymap.c_shipped", p"drivers/tty/vt/defkeymap.c")
+  kbuild.copy_text_if_changed(p"drivers/tty/vt/ucs_width_table.h_shipped", p"drivers/tty/vt/ucs_width_table.h")
+  kbuild.copy_text_if_changed(p"drivers/tty/vt/ucs_recompose_table.h_shipped", p"drivers/tty/vt/ucs_recompose_table.h")
+  kbuild.copy_text_if_changed(p"drivers/tty/vt/ucs_fallback_table.h_shipped", p"drivers/tty/vt/ucs_fallback_table.h")
+
   if srcarch == "arm64" {
     PKGBUILD_aarch64.build_scratch(cc, srcarch, version)
     return
