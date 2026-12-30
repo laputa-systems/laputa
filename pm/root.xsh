@@ -32,10 +32,10 @@ const static_outputs: Map[StaticProducer] = {
     },
     paths: ["usr/bin/cmake", "usr/bin/cpack", "usr/bin/ctest"],
   },
-  "crabc-runtime-9e3b3d6cb8670098d07a99885dc77a82e5821e3d-1": {
+  "crabc-runtime-221ebad38e2a808de811c482191f586adce45a1b-1": {
     recipes: {
-      x86_64: "9345b126cc27173ccb1f7c5542de0005baae24547d06d07754ab8fa509e086b3",
-      aarch64: "3d9978859ed0cab6041f799403970f58e7bf059a1270cb0fd7bae073625fcd07",
+      x86_64: "7f1e96d57e899f49306def1c3768b4c97001dc1f719564807a106528f41bbb0a",
+      aarch64: "c5a86a188df715b23a8e22f55c4ab3d607fae35397855d927525726ef7114f13",
     },
     paths: ["usr/lib/crabc/libc.so"],
   },

@@ -79,7 +79,7 @@ export let oxish_release_source = {
 export const oxish_release_documents = ["LICENSE-APACHE", "LICENSE-MIT", "THIRD-PARTY.md", "provenance.json"]
 
 ## Both halves of the installed Crabc ABI must move with the generation.
-export const crabc_revision = "9e3b3d6cb8670098d07a99885dc77a82e5821e3d"
+export const crabc_revision = "221ebad38e2a808de811c482191f586adce45a1b"
 
 ## The dynamic archive holds both the interpreter and development files.
 export let crabc_dynamic_source = {
@@ -87,8 +87,8 @@ export let crabc_dynamic_source = {
   kind: "archive",
   architectures: ["all"],
   checksums: [
-    {arch: "aarch64", sha256: "267158985f372f930ca89c782a7976e5389e6b2498c290230945681d1fc2cb38"},
-    {arch: "x86_64", sha256: "5c964a9680ae36c45ab0c7f2b5c7c37b763a01e0e362126502555ec3ed941475"},
+    {arch: "aarch64", sha256: "07f050e007b7580576a566d818f8af2b74ec6ec7fdf2a0d07bb1979bd4a8c940"},
+    {arch: "x86_64", sha256: "dc4c6cf44453004e4466628a51eae66387ac64152181a07eeb3ed3f53f3a7bec"},
   ],
 }
 
@@ -98,7 +98,7 @@ export let crabc_static_source = {
   kind: "archive",
   architectures: ["all"],
   checksums: [
-    {arch: "aarch64", sha256: "c3aee4fa92a7c41d6ff844d2c5fcdf6f07d176627a54e227dfbc3bad225ac6a9"},
-    {arch: "x86_64", sha256: "f71ca9c5ab44dbc151fcfc5541214d9066946088128bac1be0945d1b9c1a6297"},
+    {arch: "aarch64", sha256: "8b735aa69b1778a5aaec18eb9a82be00ed958d11a7a06d5b5b1c6e5f771ddb64"},
+    {arch: "x86_64", sha256: "cb310e5f977fd38223c2ff5873c1ef11d511e71670788da396d96c60b654dbf1"},
   ],
 }
