@@ -39,9 +39,9 @@ and its remaining limits.
 
 - **Area:** Workstation
 - **Where:** `packages/play/PKGBUILD.xsh`
-- **Problem:** The ARM64 kiosk uses a local archive from Play 4a6f908.
-- **Recommendation:** Add ARM64 in the next release and qualify both targets.
-- **Blocked by:** owner: decision:LAP-232/play
+- **Problem:** The recipe pins Play 0.43.6 for both architectures. The kiosk and sound proofs passed in an x86_64 guest only.
+- **Recommendation:** Run the same two proofs in an ARM64 guest.
+- **Blocked by:** none
 - **Acceptance:** Verify the new release and both architecture digests, ELF dependencies, FFmpeg ABI, playback, audio and recovery in clean guest builds.
 - **Fix with:** none
 - **Effort:** M

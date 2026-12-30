@@ -8,6 +8,7 @@ with it.
 ## How a sound travels
 
 ```text
+programs that open the first card themselves -> Loopback card, channel 0 to 6 -> alsaloop -> default
 programs -> default (dmix) -> Loopback card -> alsaloop -> Master volume -> the card in use
 programs <- default (dsnoop) <------------------------------------------ the microphone in use
 ```
@@ -15,6 +16,10 @@ programs <- default (dsnoop) <------------------------------------------ the mic
 - Programs open the ALSA device `default`. alsa-lib mixes them in their own
   processes, through shared memory, into the kernel's `snd-aloop` card.
   `/etc/asound.conf` defines this.
+- Play uses the kernel's sound devices without alsa-lib, so it opens the first
+  one, which is the loopback card. The kernel gives it the lowest free channel,
+  and the mix is on channel 7. While a program plays to a lower channel, the
+  `audio` service runs an `alsaloop` that copies it into the mix.
 - `alsaloop`, from alsa-utils, copies the mix to the real card. It steers the
   loopback card's clock to the real card's, so nothing is resampled. While no
   program plays it has stopped the real card and waits.
@@ -24,7 +29,7 @@ programs <- default (dsnoop) <------------------------------------------ the mic
   program records.
 
 The `audio` service (`/usr/lib/laputa-audio/audio.xsh`) looks for a changed
-card list twice a second and starts `alsaloop` again as soon as it exits. It
+card list five times a second and starts `alsaloop` again as soon as it exits. It
 plays to the USB card that was added last, then to the first built-in device,
 and to HDMI only when nothing else can play. It chooses the microphone the same
 way and writes it to `/run/laputa-audio/capture.conf`, which programs read each
@@ -82,8 +87,10 @@ Lines are of `.c` and `.h` files in the releases compared on 2026-12-23.
 - The loopback card is card 0 in every kernel Laputa builds. A program that opens
   `default` without `laputa-audio` installed plays into it and is not heard.
 - The mix is 48 kHz, 32-bit stereo.
-- Programs of one user share the mix; its shared memory is closed to other
-  users.
+- Members of the `audio` group share the mix; its shared memory is closed to
+  other users.
+- The start of a program that opens the card itself is lost until the service
+  sees it, up to a fifth of a second, and its sound is another 30 ms late.
 - Chromium's sandbox allows the System V shared memory that dmix needs on x86_64
   only. Sound from a sandboxed browser on aarch64 is untested and likely to fail.
 - Echo cancellation, Bluetooth and per-program volume are absent.

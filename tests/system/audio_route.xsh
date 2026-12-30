@@ -47,3 +47,13 @@ test test_capture_uses_a_format_rate_and_channel_count_the_microphone_has [error
     assert part in usual, usual
   }
 }
+
+test test_only_programs_that_play_to_the_loopback_card_are_copied [error] {
+  let idle = "  inactive\n"
+  let playing = "  valid: 1\n  running: 1\n  pause: 0\n  Playback\n    size_bytes:\t30720\n"
+  let copied = playing.replace("valid: 1", with: "valid: 3")
+  let recorded = playing.replace("valid: 1", with: "valid: 2")
+  let blocks = [playing, idle, recorded, copied, idle, idle, idle, copied]
+  let text = [f"Cable 0 substream {index}:\n{blocks[index]}" for index in range(blocks.len())].join("")
+  assert route.playing_channels(text) == [0, 3, 7]
+}

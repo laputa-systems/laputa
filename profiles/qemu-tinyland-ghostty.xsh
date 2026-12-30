@@ -19,6 +19,8 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "tinyland",
     "ghostty-custom",
     "play",
+    # The proof draws its media fixtures with the command-line tool.
+    "ffmpeg",
     "font-ttf-noto-sans-devanagari",
     "font-ttc-noto-sans-cjk",
     "font-ttf-noto-color-emoji",

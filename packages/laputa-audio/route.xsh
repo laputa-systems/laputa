@@ -31,6 +31,23 @@ export pure sound_devices(pcm: Str, usb_cards: List[Int]) -> List[SoundDevice] {
   }
 }
 
+## The channels of the loopback card that a program plays to, from the text of its `cable#0` file.
+export pure playing_channels(cables: Str) -> List[Int] {
+  let states = [line.trim() for line in cables.lines() if line == "  inactive" or line.starts_with("  valid: ")]
+  # The kernel counts playing as 1 and recording as 2.
+  [channel for channel in range(states.len()) if states[channel] in ["valid: 1", "valid: 3"]]
+}
+
+## The name that ALSA programs take for a sample format, which the kernel reports as a number.
+export pure format_name(number: Int) -> Str {
+  match number {
+    2 => "S16_LE"
+    14 => "FLOAT_LE"
+    32 => "S24_3LE"
+    else => "S32_LE"
+  }
+}
+
 pure preferred(devices: List[SoundDevice]) -> SoundDevice? {
   let usb = [device for device in devices if device.usb]
   if ! usb.is_empty() {
