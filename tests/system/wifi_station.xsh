@@ -31,6 +31,26 @@ test test_open_candidate_rejects_protected_or_malformed_advertisements [error] {
   assert station.open_candidate(message_fields(b"\x02\x00\x00\x00\x01\x00", b"\x6c\x09\x00\x00", b"\x0a", 1, open)?, bytes.from_text("home")) == null
 }
 
+test test_a_scan_drops_what_the_kernel_saw_before_it [fs, process, net, time, error] { |ctx|
+  let own = nl.attr_u32(nl.ATTRS.ifindex, 1)?
+  let fixture = test.temp_file(ctx, name: "scan.jsonl", contents: b"")?
+  fixture.write(json.encode_lines([
+    {op: "genl_family", name: "nl80211", id: 28},
+    {op: "netlink_request", type: 28, cmd: nl.CMD.trigger_scan, replies: []},
+    {op: "netlink_request", type: 28, cmd: nl.CMD.get_scan, replies: []},
+    {op: "netlink_event", type: 28, payload: bytes.concat([bytes.from_ints([nl.CMD.new_scan_results, 0, 0, 0])?, own]).base64()},
+  ])?)
+  let calls = test.temp_file(ctx, name: "calls", contents: b"")?
+  test.linux_fake(ctx, {netlink_fixture: fixture, log: calls})
+  let client = nl.connect()?
+  let events = nl.connect()?
+  assert station.scan_results(client, events, nl.Interface(name: "wlan0", index: 1, phy: 1))?.is_empty()
+  nl.disconnect(client)
+  nl.disconnect(events)
+  let sent = [json.get(json.decode(line)?, ["payload"])?.require(Str)?.base64_decode()? for line in calls.read_lines()? if "\"op\":\"netlink_request\"" in line]
+  assert sent.len() == 2 and b"\x08\x00\x9e\x00\x02\x00\x00\x00" in sent[0]
+}
+
 test test_station_requires_separate_event_socket [process, net, time, error] {
   let client = nl.Client(fd: 1, family: 1)
   let interface = nl.Interface(name: "wlan0", index: 1, phy: 1)

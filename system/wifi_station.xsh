@@ -105,7 +105,7 @@ export proc connect_attrs(index: Int, candidate: Candidate) [error] -> Result[Li
 ## Scans until completion on an event socket already subscribed to scan notifications.
 export proc scan_results(client: nl.Client, events: nl.Client, interface: nl.Interface) [process, net, time, error] -> Result[List[nl.Message], Error] {
   guard client.fd != events.fd else { fail "station events need a separate socket" }
-  let request = nl.ScanRequest(ssids: [], freqs: [], elements: b"", duration: null, mandatory: false, flags: 0, passive: false)
+  let request = nl.ScanRequest(ssids: [], freqs: [], elements: b"", duration: null, mandatory: false, flags: nl.SCAN_FLAGS.flush, passive: false)
   let _ = nl.request(client, nl.CMD.trigger_scan, nl.scan_attrs(interface.index, request)?)?
   let deadline = time.monotonic()? + 30000000000
   while time.monotonic()? < deadline {
