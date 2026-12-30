@@ -4,6 +4,7 @@ const DOAS = p"/usr/bin/doas"
 const UNLOCK = "/usr/lib/laputa-doas/unlock.xsh"
 const DRIVES = "/usr/lib/laputa/drives-root.xsh"
 const WIFI = "/usr/lib/laputa/wifi-root.xsh"
+const SETPRIV = "/usr/lib/xsh/core/setpriv"
 const POLICY = p"/etc/doas.conf"
 const MORE_POLICY = p"/etc/doas.d"
 const XINIT = p"/usr/bin/xinit"
@@ -274,7 +275,8 @@ proc converse(command: Str, answers: List[Reply]) -> Result[Str, Error] {
     run tmux "-L" $server send-keys "-l" $reply.answer
     run tmux "-L" $server send-keys Enter
   }
-  for _ in range(100) {
+  # The restart check takes the longest, about 20 seconds.
+  for _ in range(900) {
     let ended = [line for line in shown(server)?.lines() if line.starts_with("ended-")]
     break when ! ended.is_empty()
     time.sleep(100ms)
@@ -306,29 +308,31 @@ if ! open.is_empty() {
 # A program that has less than the service has gets nothing from it, whoever runs it and whatever the policy says.
 proc prove_confined(trap: Trap) {
   let allowed = [DOAS.display(), "-n", DRIVES]
-  let refused = ask(trap, ["/usr/bin/setpriv", "--nnp", "--", @allowed], "list")?
+  let output = fp"{trap.root.parent()}/confined"
+  let refused = attempt([SETPRIV, "--nnp", "--", @allowed], output, input: "list")?
   guard refused.code != 0 and CONFINED in refused.said else { fail f"a program without new privileges got root: {refused.said}" }
-  guard ask(trap, ["/usr/bin/setpriv", "--nnp", "--", UNLOCK], PASSWORD)?.code != 0 else { fail "a confined program could try the password" }
+  guard attempt([SETPRIV, "--nnp", "--", UNLOCK], output, input: PASSWORD)?.code != 0 else { fail "a confined program could try the password" }
   as_root("confined")
   report("CONFINED", "a program without new privileges, with fewer capabilities or in another network namespace is refused")
 }
 
-proc attempt(argv: List[Str], network = false) -> Result[Asked, Error] {
-  let output = fp"{process.script_path()?.parent()}/confined"
-  let command = process.command_argv(Path(argv[0]), argv, stdin: b"", stdout: output, stderr: output)
+# Run ARGV in this program's own environment: the planted one would reach setpriv, which is an XSH program too.
+proc attempt(argv: List[Str], output: Path, input = "", network = false) -> Result[Asked, Error] {
+  let command = process.command_argv(Path(argv[0]), argv, stdin: bytes.from_text(input), stdout: output, stderr: output)
   let status = if network { linux.run_in_namespaces(command, unshare: ["net"])? } else { process.run(command)? }
   Asked(code: status.shell_code()?, said: output.read_text() ?? "")
 }
 
 proc confined_as_root() {
+  let output = p"/run/doas-drill-confined"
   let asked = [DOAS.display(), "-n", "/usr/bin/true"]
-  guard attempt(asked)?.code == 0 else { fail "root is refused without any confinement" }
+  guard attempt(asked, output)?.code == 0 else { fail "root is refused without any confinement" }
   for {argv, network} in [
-    {argv: ["/usr/bin/setpriv", "--nnp", "--", @asked], network: false},
-    {argv: ["/usr/bin/setpriv", "--bounding-set", "-sys_module", "--", @asked], network: false},
+    {argv: [SETPRIV, "--nnp", "--", @asked], network: false},
+    {argv: [SETPRIV, "--bounding-set", "-sys_module", "--", @asked], network: false},
     {argv: asked, network: true},
   ] {
-    let answer = attempt(argv, network:)?
+    let answer = attempt(argv, output, network:)?
     guard answer.code != 0 and CONFINED in answer.said else { fail f"{argv.join(" ")} was not refused: {answer.said}" }
   }
 }
@@ -347,8 +351,8 @@ proc service_pid() -> Result[Int, Error] {
 
 proc restart_as_root() {
   for how in ["restart", "kill"] {
-    let begun = fp"{process.script_path()?.parent()}/{how}-begun"
-    let done = fp"{process.script_path()?.parent()}/{how}-done"
+    let begun = fp"/run/doas-drill-{how}-begun"
+    let done = fp"/run/doas-drill-{how}-done"
     let asked = process.command_argv(DOAS, ["doas", "-n", "/usr/bin/sh", "-c", f"touch {begun}; sleep 5; touch {done}; exit 7"], stdin: b"")
     let command = spawn asked?
     wait until begun.exists() within 10s every 50ms
