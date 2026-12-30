@@ -34,7 +34,7 @@ user from root, not the user's programs from each other.
 
 A client that breaks the protocol, does not read its answers, or asks for a second seat is disconnected, and its devices are taken
 back. The kernel refuses descriptors that a client sends along. When there are 16 clients, the process that has the most of them loses one to make room for the next: one without a seat before one that waits, and never the active one.
-Each message is in the log at once. Clients can cause 50 lines in a minute; the service counts the rest.
+Each message is in the log at once. Clients can cause 50 lines in a minute, and 50 more about devices that do not open; the service counts the rest. A handoff that is retried says each problem once.
 
 ## Protocol
 

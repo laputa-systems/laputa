@@ -18,7 +18,7 @@ type Answer = {word: Str, body: Bytes}
 
 type Service = {process: ProcessHandle, socket: Path, log: Path}
 type ConsoleFixture = {service: Service, events: Int}
-enum ConsoleEvent { Ready, Released, Withdrawal(Int) }
+enum ConsoleEvent { Ready, Released, Forgotten, Withdrawal(Int) }
 
 proc own_group() -> Result[Str, Error] {
   let own = unix.id()?
@@ -109,6 +109,7 @@ pure decode_event(data: Bytes) -> Result[ConsoleEvent, Error] {
   let value = bytes.unpack_le(data, 8, 1)?
   if tag == b"R" and value == 0 { return Ok(.Ready) }
   if tag == b"L" and value == 0 { return Ok(.Released) }
+  if tag == b"F" and value == 0 { return Ok(.Forgotten) }
   if tag == b"W" and value > 0 { return Ok(.Withdrawal(value)) }
   fail "unknown or malformed console event"
 }
@@ -534,6 +535,58 @@ test test_a_failed_look_at_the_console_delays_a_switch_and_does_not_lose_it [fs,
   assert words(client, 1)? == ["enable"]
   stop(service)
   running = false
+}
+
+test test_a_switch_that_the_kernel_forgot_does_not_hold_the_seat [fs, net, process, time, error] { |ctx|
+  let fixture = start_console_fixture(ctx)?
+  defer unix.close_fd(fixture.events)
+  let service = fixture.service
+  var running = true
+  defer { if running { let _ = process.kill(service.process.pid, signal: "TERM") } }
+  let first = join(service)?
+  ask(first, OPEN_SEAT)
+  assert words(first, 2)? == ["opened", "enable"]
+  ask(first, SWITCH, whole(2)?)
+  assert words(first, 1)? == ["switched"]
+  ask(first, CLOSE_SEAT)
+  assert words(first, 1)? == ["closed"]
+  unix.close_fd(first)
+  process.kill(service.process.pid, signal: "USR1")
+  assert next_event(fixture.events)? == .Forgotten
+  let second = join(service)?
+  defer unix.close_fd(second)
+  ask(second, OPEN_SEAT)
+  assert words(second, 2)? == ["opened", "enable"]
+  process.kill(service.process.pid, signal: "USR1")
+  assert words(second, 1)? == ["disable"]
+  assert next_event(fixture.events)? == .Released, "a later switch works"
+  stop(service)
+  running = false
+}
+
+test test_a_client_that_has_not_stopped_does_not_keep_the_seat_from_others [fs, net, process, time, error] { |ctx|
+  let service = start(ctx)?
+  let oldest = join(service)?
+  let stalled = join(service)?
+  let newest = join(service)?
+  ask(oldest, OPEN_SEAT)
+  assert words(oldest, 2)? == ["opened", "enable"]
+  for fd in [stalled, newest] {
+    ask(fd, OPEN_SEAT)
+    assert words(fd, 1)? == ["opened"]
+  }
+  ask(oldest, SWITCH, whole(2)?)
+  assert words(oldest, 2)? == ["disable", "switched"]
+  ask(oldest, DISABLED)
+  assert words(oldest, 1)? == ["disabled"]
+  assert words(stalled, 1)? == ["enable"]
+  ask(stalled, SWITCH, whole(3)?)
+  assert words(stalled, 2)? == ["disable", "switched"]
+  assert words(newest, 1)? == ["enable"], "the limit passed"
+  unix.close_fd(newest)
+  assert words(oldest, 1)? == ["enable"]
+  for fd in [oldest, stalled] { unix.close_fd(fd) }
+  stop(service)
 }
 
 test test_the_log_can_be_read_while_the_service_runs_and_a_client_cannot_fill_it [fs, net, process, time, error] { |ctx|

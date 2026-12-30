@@ -63,21 +63,35 @@ type Client = {fd: Int, pid: Int, session: Int?, phase: Phase, devices: List[dev
 type Lines = {left: Int, omitted: Int, again: Int}
 
 # Clients are named by their descriptors. JOINED has those with a seat, the newest first. LEAVING_CONSOLE and ARRIVING are set while the kernel
-# waits for an answer about the console that is shown.
-type Seat = {listener: Int, follows: Bool, shown: Int?, clients: List[Client], joined: List[Int], active: Int?, next: Int?, pending: List[device.Device], pending_console: Int?, leaving_console: Bool, arriving: Bool, disable_deadline: Int?, lines: Lines}
+# waits for an answer about the console that is shown. TROUBLE has what was said about the handoff that is being retried.
+type Seat = {listener: Int, follows: Bool, shown: Int?, clients: List[Client], joined: List[Int], active: Int?, next: Int?, pending: List[device.Device], pending_console: Int?, leaving_console: Bool, arriving: Bool, disable_deadline: Int?, trouble: List[Str], client_lines: Lines, device_lines: Lines}
 
 proc say(line: Str) -> Unit {
   eprint --flush $line
 }
 
+proc say_omitted(lines: Lines) -> Unit {
+  if lines.omitted > 0 { say(f"{lines.omitted} lines were left out") }
+}
+
 # Say what a client caused.
-proc note(before: Seat, line: Str) -> Result[Seat, Error] {
+proc note(before: Lines, line: Str) -> Result[Lines, Error] {
   let now = time.monotonic()?
-  let lines = if now < before.lines.again { before.lines } else { Lines(left: MOST_LINES, omitted: 0, again: now + LINES_AGAIN) }
-  if lines != before.lines and before.lines.omitted > 0 { say(f"{before.lines.omitted} lines about clients were left out") }
-  return Ok({...before, lines: {...lines, omitted: lines.omitted + 1}}) when lines.left == 0
+  var lines = before
+  if now >= before.again {
+    say_omitted(before)
+    lines = Lines(left: MOST_LINES, omitted: 0, again: now + LINES_AGAIN)
+  }
+  return Ok({...lines, omitted: lines.omitted + 1}) when lines.left == 0
   say(line)
-  Ok({...before, lines: {...lines, left: lines.left - 1}})
+  Ok({...lines, left: lines.left - 1})
+}
+
+# Say what stops a handoff, once for all its attempts.
+proc complain(before: Seat, line: Str) -> Seat {
+  return before when line in before.trouble
+  say(line)
+  {...before, trouble: [@before.trouble, line]}
 }
 
 pure client_of(seat: Seat, fd: Int) -> Result[Client, Error] {
@@ -127,6 +141,12 @@ proc begin(before: Seat, fd: Int) -> Result[Seat, Error] {
   Ok({...put(before, {...client, devices: devices, phase: .Active}), active: fd})
 }
 
+# A client that has not stopped yet cannot begin, and asks for its turn when it has.
+pure newest_ready(seat: Seat) -> Result[Int?, Error] {
+  for fd in seat.joined { return Ok(fd) when client_of(seat, fd)?.phase != .Leaving }
+  Ok(null)
+}
+
 # Give the seat to the client whose turn it is, if there is one.
 proc pass_on(before: Seat) -> Result[Seat, Error] {
   return Ok(before) when before.active != null or !before.pending.is_empty() or before.leaving_console
@@ -134,7 +154,7 @@ proc pass_on(before: Seat) -> Result[Seat, Error] {
   let turn = if before.next != null {
     before.next
   } else if !before.follows {
-    if before.joined.is_empty() { null } else { before.joined[0] }
+    newest_ready(before)?
   } else if before.shown == null {
     null
   } else {
@@ -153,21 +173,22 @@ proc pass_on(before: Seat) -> Result[Seat, Error] {
 # Take the devices from the active client and tell it.
 proc pause(before: Seat, fd: Int) -> Result[Seat, Error] {
   let client = client_of(before, fd)?
+  var after = before
   var devices: List[device.Device] = []
   var failed = false
   for lent in client.devices {
     match device.revoke(lent) {
       Ok(revoked) => { devices += [revoked] }
       Err(problem) => {
-        say(f"cannot revoke {lent.path}: {problem.message}")
+        after = complain(after, f"cannot revoke {lent.path}: {problem.message}")
         devices += [lent]
         failed = true
       }
     }
   }
-  if failed { return Ok(put(before, {...client, devices: devices, phase: .Pausing})) }
+  if failed { return Ok(put(after, {...client, devices: devices, phase: .Pausing})) }
   tell(fd, DISABLE)
-  Ok({...put(before, {...client, devices: devices, phase: .Leaving}), disable_deadline: time.monotonic()? + DISABLE_LIMIT})
+  Ok({...put(after, {...client, devices: devices, phase: .Leaving}), disable_deadline: time.monotonic()? + DISABLE_LIMIT})
 }
 
 proc leave(before: Seat, fd: Int) -> Result[Seat, Error] {
@@ -251,7 +272,7 @@ proc open_device(before: Seat, client: Client, body: Bytes) -> Result[Seat, Erro
     }
     Err(problem) => {
       refuse(client.fd, problem.errno ?? EIO)
-      note(before, f"{path} does not open: {problem.message}")
+      Ok({...before, device_lines: note(before.device_lines, f"{path} does not open: {problem.message}")?})
     }
   }
 }
@@ -339,7 +360,7 @@ proc answer(before: Seat, fd: Int, word: Int, body: Bytes) -> Result[Seat, Error
 }
 
 proc cut_off(seat: Seat, fd: Int, why: Str) -> Result[Seat, Error] {
-  disconnect(note(seat, f"client {fd} ends: {why}")?, fd)
+  disconnect({...seat, client_lines: note(seat.client_lines, f"client {fd} ends: {why}")?}, fd)
 }
 
 # Read what FD sent, and answer every whole message. One read can hold several: what the first ones changed counts also when a later one is wrong.
@@ -387,7 +408,8 @@ proc welcome(before: Seat) -> Result[Seat, Error] {
   let names = linux.net_constants()
   let peer = linux.getsockopt_bytes(fd, names.SOL_SOCKET, names.SO_PEERCRED, 12)?
   let pid = bytes.unpack_le(peer, 4, 0)?
-  let after = make_room(note(before, f"client {fd} is process {pid} of user {bytes.unpack_le(peer, 4, 4)?}")?)?
+  let lines = note(before.client_lines, f"client {fd} is process {pid} of user {bytes.unpack_le(peer, 4, 4)?}")?
+  let after = make_room({...before, client_lines: lines})?
   Ok({...after, clients: [@after.clients, Client(fd:, pid:, session: null, phase: .New, devices: [], input: b"")]})
 }
 
@@ -398,8 +420,7 @@ proc console_arrived(before: Seat) -> Result[Seat, Error] {
       pass_on({...before, shown: shown, arriving: false})
     }
     Err(problem) => {
-      say(f"the console that is shown is not known: {problem.message}")
-      Ok({...before, arriving: true})
+      Ok({...complain(before, f"the console that is shown is not known: {problem.message}"), arriving: true})
     }
   }
 }
@@ -410,24 +431,33 @@ proc release_console(before: Seat) -> Result[Seat, Error] {
   return Ok(before) when !before.leaving_console or pausing or !before.pending.is_empty()
   match console.shown() {
     Ok(shown) => {
-      if let Err(problem) = console.let_go(shown) {
-        say(f"console {shown} stays: {problem.message}")
-        return Ok(before)
+      match console.let_go(shown) {
+        Ok(_) => Ok({...before, leaving_console: false})
+        Err(problem) => {
+          # The kernel forgets a switch when the console is given back before the answer. Then this console stays shown.
+          return Ok({...before, leaving_console: false, shown: shown}) when problem.errno == EINVAL
+          Ok(complain(before, f"console {shown} stays: {problem.message}"))
+        }
       }
-      Ok({...before, leaving_console: false})
     }
-    Err(problem) => {
-      say(f"the console that is shown is not known: {problem.message}")
-      Ok(before)
-    }
+    Err(problem) => Ok(complain(before, f"the console that is shown is not known: {problem.message}"))
   }
+}
+
+# Once nothing stops a handoff, return a console that is still owed to the kernel, and only then let the next client take one.
+proc settle(before: Seat) -> Result[Seat, Error] {
+  return Ok(before) when before.leaving_console or !before.pending.is_empty()
+  if let own = before.pending_console {
+    if let Err(problem) = console.give_back(own) { say(f"console {own} is not given back: {problem.message}") }
+  }
+  pass_on({...before, pending_console: null})
 }
 
 proc console_leaves(before: Seat) -> Result[Seat, Error] {
   return Ok(before) when before.leaving_console
   var after: Seat = {...before, shown: null, leaving_console: true, arriving: false}
   if let active = before.active { if client_of(before, active)?.phase == .Active { after = pause(after, active)? } }
-  release_console(after)
+  settle(release_console(after)?)
 }
 
 proc retry_handoff(before: Seat) -> Result[Seat, Error] {
@@ -436,15 +466,7 @@ proc retry_handoff(before: Seat) -> Result[Seat, Error] {
     if client_of(after, active)?.phase == .Pausing { after = pause(after, active)? }
   }
   if after.arriving { after = console_arrived(after)? }
-  after = release_console(after)?
-  if !after.leaving_console and after.pending.is_empty() {
-    if let own = after.pending_console {
-      if let Err(problem) = console.give_back(own) { say(f"console {own} is not given back: {problem.message}") }
-      after = {...after, pending_console: null}
-    }
-    after = pass_on(after)?
-  }
-  Ok(after)
+  settle(release_console(after)?)
 }
 
 proc listen(socket: Path, owners: Str) -> Result[Int, Error] {
@@ -464,7 +486,7 @@ proc listen(socket: Path, owners: Str) -> Result[Int, Error] {
 proc main(socket: Path = SOCKET, owners: Str = GROUP) [fs, net, process, env, time, io, error] {
   unix.signal_setup(["USR1", "USR2", "TERM", "INT"])
   let _lock = fs.lock(fp"{socket}.lock", nonblocking: true, mode: 0o600)?
-  var seat = Seat(listener: listen(socket, owners)?, follows: console.follows()?, shown: null, clients: [], joined: [], active: null, next: null, pending: [], pending_console: null, leaving_console: false, arriving: false, disable_deadline: null, lines: Lines(left: 0, omitted: 0, again: 0))
+  var seat = Seat(listener: listen(socket, owners)?, follows: console.follows()?, shown: null, clients: [], joined: [], active: null, next: null, pending: [], pending_console: null, leaving_console: false, arriving: false, disable_deadline: null, trouble: [], client_lines: Lines(left: 0, omitted: 0, again: 0), device_lines: Lines(left: 0, omitted: 0, again: 0))
   let channel = e"NOTIFY_FD" ?? ""
   if channel != "" {
     let _ = unix.write_all_fd(channel.parse_int()?, b"\n")?
@@ -480,7 +502,10 @@ proc main(socket: Path = SOCKET, owners: Str = GROUP) [fs, net, process, env, ti
     let pausing = if let active = seat.active { client_of(seat, active)?.phase == .Pausing } else { false }
     let retrying = !seat.pending.is_empty() or seat.leaving_console or seat.arriving or seat.pending_console != null or pausing
     if retrying and retry_at == null { retry_at = time.monotonic()? + NANOSECONDS }
-    if !retrying { retry_at = null }
+    if !retrying {
+      retry_at = null
+      seat = {...seat, trouble: []}
+    }
     let ready = unix.poll_fds(watched, if accept_at == null and retry_at == null and seat.disable_deadline == null { null } else { ACCEPT_AGAIN })?
     if let due = retry_at {
       if time.monotonic()? >= due {
@@ -517,5 +542,6 @@ proc main(socket: Path = SOCKET, owners: Str = GROUP) [fs, net, process, env, ti
     }
   }
   for client in seat.clients { seat = disconnect(seat, client.fd)? }
+  for lines in [seat.client_lines, seat.device_lines] { say_omitted(lines) }
   socket.remove()
 }
