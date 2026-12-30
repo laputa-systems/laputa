@@ -6,6 +6,13 @@ program runs or stays resident that
 [`programs.json`](../qualification/execution-census/programs.json) does not
 list. Use it before and after you remove something from the system.
 
+For [LAP-179](../work/tickets/LAP-179.json), exercise real usr and agent
+workflows without each retired command's original binary. Compare the
+[native closure](NATIVE-CENSUS.md#native-utility-displacement) before and
+after. Require both an installed-file check and a runtime check. Reintroduce
+an unused retired binary in a test generation and verify rejection even
+without an execution event. Keep unknown executions and lost events fatal.
+
 ## Before a generation can run
 
 PM checks the complete package root, any overlay changes and the output of
