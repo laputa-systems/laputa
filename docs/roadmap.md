@@ -149,7 +149,7 @@ proofs, for a machine without KVM.
 **Checks still owed.** LAP-164 stays open until `make wifi-workstation`, `installer-qemu-test` with
 `INSTALLER_PROFILE=qemu-workstation`, `workstation_installed`, `workstation_guest` and `laputa test qemu-tinyland-ghostty` have run with a
 complete image. The drive check passed, its password part too, in a hand-made image. LAP-105 has no result: an automatic safety check stopped the
-session that began it, so the owner decides who takes it.
+session that began it, and who may run it is open — decision:LAP-105/lane.
 
 **Workstation owner gates**
 
@@ -263,7 +263,7 @@ release `ef0be031`. The package manager builds the x86_64 kernel with its tasks 
 builds from the same Kbuild cache gave one byte-identical package. Three alternating pairs took 214, 189 and 210 s
 confined and 198, 187 and 214 s ordinary, on a host with a load of 38 to 95, so the added time (12 s between the
 medians) is not separable from noise. The canonical profile's QEMU proof passes with that kernel. Confinement stays off
-by default; turning it on is the owner's decision, because a build then needs a host with Landlock ABI 6.
+by default, because a build then needs a host with Landlock ABI 6 — decision:LAP-250/confinement.
 `xshi` is a link to `xsh` in the seed, the package and the build root (XSH-639), which takes the canonical disk image
 from 688,914,432 to 612,368,384 bytes. With the network off, the seed and the canonical image build from what
 `make fetch` stored; a machine whose last fetch is older than its pins cannot build, and `make fetch-check` says so.
