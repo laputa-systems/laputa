@@ -1,5 +1,5 @@
 Prefix: LAP
-Next: 233
+Next: 241
 
 Open work from package-manager development, the local bootstrap, and the
 XSH/Laputa systems-foundation review. Priorities are assumed from impact;
@@ -45,6 +45,17 @@ and its remaining limits.
 - **Acceptance:** Verify the new release and both architecture digests, ELF dependencies, FFmpeg ABI, playback, audio and recovery in clean guest builds.
 - **Fix with:** none
 - **Effort:** M
+
+### LAP-240 · P1 · Adopt an XTTY that opens windows and starts where it was launched
+
+- **Area:** Workstation
+- **Where:** `packages/xtty/PKGBUILD.xsh`, `profiles/qemu-workstation/usr/lib/laputa/terminal.xsh`
+- **Problem:** The pinned release b7679207 always starts in full screen, which hides the bar and its drive notices. A terminal opened from a folder starts in the home directory. [XTTY 25e73d12](https://github.com/laputa-systems/xtty/commit/25e73d1253f199e799e541c5b35470f39484c6c9) fixes both.
+- **Recommendation:** Publish both Linux archives of that revision as a prerelease, then pin them with branch `feat/xtty-windowed`.
+- **Blocked by:** owner: decision:LAP-240/xtty
+- **Acceptance:** The Workstation drive and session drills pass with the published archives.
+- **Fix with:** none
+- **Effort:** S
 
 ### LAP-94 · P2 · Seed host-tools still installs build-base instead of the owned clang
 
