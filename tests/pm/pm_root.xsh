@@ -1,6 +1,6 @@
 ##! Behavior coverage for preflighted immutable roots composed from artifact-store receipts.
-use pm.local
 use pm.elfdeps
+use pm.local
 use pm.root
 use pm.store
 use pm.types
@@ -270,13 +270,13 @@ test test_root_rejects_foreign_interpreter_and_unknown_static_producer [fs, erro
   let store_root = test.temp_dir(ctx, name: "linkage-store")?
   let file = store_root / "program"
   file.write(helper_elf("/lib/ld-crabc-aarch64.so.1")?)
-  assert elfdeps.verify_runtime_elf(file, "aarch64")? == elfdeps.Dynamic
+  assert elfdeps.verify_runtime_elf(file, "aarch64")? == .Dynamic
   file.write(helper_elf("/lib/ld-linux-aarch64.so.1")?)
   assert elfdeps.verify_runtime_elf(file, "aarch64") is Err(_)
   file.write(helper_elf("/lib/ld-musl-x86_64.so.1")?)
   assert elfdeps.verify_runtime_elf(file, "aarch64") is Err(_)
   let _ = bytes.write_at(file, 56, bytes.pack_le(1, 2)?)?
-  assert elfdeps.verify_runtime_elf(file, "aarch64")? == elfdeps.SelfContained
+  assert elfdeps.verify_runtime_elf(file, "aarch64")? == .SelfContained
   let entry = payload_file("usr/lib/private.so", "")
   let artifact = commit_artifact(ctx, store_root, "bundle", types.Payload, [{...entry, kind: types.Binary, content: file.read_bytes()?}])?
   let plan = root.preflight(types.Aarch64LinuxMusl, [artifact])?

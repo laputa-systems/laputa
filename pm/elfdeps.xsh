@@ -286,7 +286,7 @@ export proc verify_runtime_elf(file: Path, arch: Str) [fs, error] -> Result[Runt
   if info.interpreter not in ["", f"/lib/ld-musl-{arch}.so.1", f"/lib/ld-crabc-{arch}.so.1"] {
     return Err(types.PmError.PackageContract(f"{file} requests interpreter {info.interpreter}"))
   }
-  for name in info.needed + [info.soname, file.name] {
+  for name in [@info.needed, info.soname, file.name] {
     let base = fp"{name}".name
     if base in ["libc.so.6", "libgcompat.so.0"] or base.starts_with("ld-linux") or base.starts_with("libc-2.") {
       return Err(types.PmError.PackageContract(f"{file} names forbidden libc component {name}"))
@@ -421,7 +421,7 @@ export proc installed_elf_providers(root: Path, rel_path: Path, providers: Map[S
 }
 
 ## Exported PM declaration `package_elf_dependency_failures`.
-export proc package_elf_dependency_failures(root: Path, pkg_name: Str, allowed: Map[Bool], manifest: List[Path], providers: Map[Str], arch: Str = "") [fs, error] -> Result[List[ElfDependencyFailure], Error] {
+export proc package_elf_dependency_failures(root: Path, pkg_name: Str, allowed: Map[Bool], manifest: List[Path], providers: Map[Str], arch = "") [fs, error] -> Result[List[ElfDependencyFailure], Error] {
   var own: Map[Bool] = {}
   var starts = []
   var libraries = []
