@@ -47,7 +47,7 @@
     {"package": "xtty", "language": "Rust", "repository": "laputa-systems/xtty", "replacement": null}
   ],
   "providers": [
-    {"package": "alsa-lib", "language": "C", "retention": "retained", "role": "Play audio backend (libasound.so.2)"},
+    {"package": "alsa-lib", "language": "C", "retention": "retained", "role": "ALSA client library for Chromium and the sound tools (libasound.so.2)"},
     {"package": "ffmpeg", "language": "C", "retention": "retained-exception", "role": "ffmpeg-build runtime 9.0.2, libav* and CLI; codec replacement is out of scope"},
     {"package": "freetype", "language": "C", "retention": "replacement-candidate", "role": "shared glyph rasterizer for Ghostty and Play"},
     {"package": "ghostty-custom", "language": "Zig+C/C++", "retention": "prebuilt-release", "role": "terminal; statically incorporates the components listed under its binary"},
@@ -55,7 +55,7 @@
     {"package": "libdrm", "language": "C", "retention": "retained", "role": "Mesa and Vulkan driver DRM access"},
     {"package": "libffi", "language": "C", "retention": "retained", "role": "build and Wayland scanner dependency installed with the Wayland client"},
     {"package": "libpng", "language": "C", "retention": "replacement-candidate", "role": "FreeType PNG color bitmaps"},
-    {"package": "libva", "language": "C", "retention": "retained-exception", "role": "VA-API loaded by the FFmpeg runtime"},
+    {"package": "libva", "language": "C", "retention": "retained-exception", "role": "VA-API loaded by the FFmpeg runtimes"},
     {"package": "libxkbcommon", "language": "C", "retention": "replacement-candidate", "role": "Ghostty keyboard translation"},
     {"package": "mesa", "language": "C/C++", "retention": "retained-exception", "role": "EGL, virgl, lavapipe; links LLVM statically; GPU drivers are out of scope"},
     {"package": "musl", "language": "C", "retention": "retained-exception", "role": "libc and dynamic loader"},
@@ -67,7 +67,7 @@
     {"package": "vulkan-loader", "language": "C++", "retention": "retained", "role": "libvulkan.so.1 for Play"},
     {"package": "wayland-libs-client", "language": "C", "retention": "replacement-candidate", "role": "Wayland client protocol library"},
     {"package": "xsh", "language": "Rust+C", "retention": "rust", "role": "shell, tooling, and core commands"},
-    {"package": "zlib", "language": "C", "retention": "replacement-candidate", "role": "distribution libz.so.1 for Play"}
+    {"package": "zlib", "language": "C", "retention": "replacement-candidate", "role": "distribution libz.so.1"}
   ],
   "binaries": [
     {
@@ -98,11 +98,11 @@
     },
     {
       "package": "play",
-      "path": "usr/bin/player",
-      "needed": ["libz.so.1", "librust_fontconfig.so.5.0.2", "libharfbuzz.so.0", "libfreetype.so.6", "libavformat.so.63", "libavcodec.so.63", "libswscale.so.10", "libavutil.so.61", "libc.musl-x86_64.so.1", "libasound.so.2", "libvulkan.so.1", "libwayland-client.so.0"],
+      "path": "usr/lib/play/bin/player",
+      "needed": ["librust_fontconfig.so.5.0.2", "libharfbuzz.so.0", "libfreetype.so.6", "libavcodec.so.63", "libavutil.so.61", "libc.musl-x86_64.so.1", "libvulkan.so.1", "libwayland-client.so.0"],
       "runpath": "$ORIGIN/../lib",
       "components": [
-        {"name": "libplacebo", "language": "C", "version": "7.387.0", "origin": "scripts/build-deps-linux.sh meson static build; linux-link.args links libplacebo.a", "markers": ["v7.387.0", "../src/glsl/spirv_shaderc.c"]},
+        {"name": "libplacebo", "language": "C", "version": "7.387.0", "origin": "scripts/build-deps-linux.sh meson static build; linux-link.args links libplacebo.a", "markers": ["v7.387.0", "src/glsl/spirv_shaderc.c"]},
         {"name": "shaderc", "language": "C++", "version": "2026.4", "origin": "scripts/build-deps-linux.sh cmake build; linux-link.args links libshaderc_combined.a", "markers": ["Google Shaderc over Glslang"]},
         {"name": "glslang", "language": "C++", "version": "e1b562a8bed2", "origin": "shaderc third_party/glslang pinned by GLSLANG_REV", "markers": ["Khronos Glslang Reference Front End"]},
         {"name": "SPIRV-Tools", "language": "C++", "version": "ef96ed763b43", "origin": "shaderc third_party/spirv-tools pinned by SPIRV_TOOLS_REV", "markers": ["Khronos SPIR-V Tools Assembler", "Khronos SPIR-V Tools Linker"]},

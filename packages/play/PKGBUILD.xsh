@@ -6,25 +6,24 @@ export const name = "play"
 export const package_kind = "payload"
 
 ## Package recipe export.
-export const ver = "0.43.2"
+export const ver = "0.43.6"
 
 ## Package recipe export.
 export const rel = "1"
 
-## Play publishes Linux releases for x86_64 musl only.
-export const architectures = ["x86_64"]
+## The architectures with a published Linux musl release.
+export const architectures = ["aarch64", "x86_64"]
 
-## Runtime link inputs matching the release binary's DT_NEEDED entries.
+## Runtime link inputs of the player and its private FFmpeg libraries.
 export const deps = [
   "musl",
-  "alsa-lib",
-  "ffmpeg",
   "freetype",
   "harfbuzz",
+  "libdrm",
+  "libva",
   "rust-fontconfig",
   "vulkan-loader",
   "wayland-libs-client",
-  "zlib",
 ]
 
 ## Subtitles and the on-screen controller look up a font at run time.
@@ -33,29 +32,41 @@ export const runtime_only_deps = ["font-ttf-dejavu-sans"]
 ## Package recipe export.
 export const mkdeps_host: List[Str] = []
 
-## The release links the shared FFmpeg runtime that the ffmpeg package installs in /usr/lib.
+## The release archive holds the player, its stripped FFmpeg 9.1 runtime and copies of system libraries.
 export const upstream_sources = [
   {
-    source: p"https://github.com/joshuarli/play/releases/download/vVERSION/player-x86_64-linux-musl.tar.gz",
+    source: p"https://github.com/joshuarli/play/releases/download/vVERSION/player-ARCH-linux-musl.tar.xz",
     kind: "auto",
-    architectures: [
-      "x86_64",
-    ],
+    architectures: ["all"],
     checksums: [
-      {
-        arch: "x86_64",
-        sha256: "1b259f2cd1bf55b130eeb79535a7223fc6a8c23b26c9ef7af5177110f97272c1",
-      },
+      {arch: "aarch64", sha256: "d0c7e14b827814a598d93a254911480c883560fb1a43b420b08442a4941564ff"},
+      {arch: "x86_64", sha256: "766a8b4501ccd5a6c6b789d6d845feb3d0f1f31b5c3946f614c2c8de9c0fe586"},
     ],
   },
 ]
 
-## Package recipe export.
-export const filetree = [
-  {path: p"usr/bin/player", kind: "binary"},
-]
+# The player loads only these two and needs the FFmpeg it was built with, which is newer than the `ffmpeg` package.
+const ffmpeg_libraries = ["libavcodec.so.63", "libavutil.so.61"]
+const notices = ["FFmpeg-COPYING.LGPLv2.1", "dav1d-COPYING", "zlib-LICENSE"]
 
 ## Package recipe export.
+export let filetree = [
+  {path: p"usr/bin/player", kind: "symlink"},
+  {path: p"usr/lib/play/bin/player", kind: "binary"},
+  @[{path: fp"usr/lib/play/lib/{name}", kind: "binary"} for name in ffmpeg_libraries],
+  @[{path: fp"usr/share/licenses/play/{name}", kind: "file"} for name in notices],
+]
+
+## The player finds its libraries through `$ORIGIN/../lib`.
 export proc build(dest: Path) [fs, error] {
-  fs.install(p"player", fp"{dest}/usr/bin/player", 0o755, parents: true, overwrite: true)
+  let private = fp"{dest}/usr/lib/play"
+  fs.install(p"bin/player", private / "bin/player", 0o755, parents: true, overwrite: true)
+  for name in ffmpeg_libraries {
+    fs.install(fp"lib/{name}", private / "lib" / name, 0o755, parents: true, overwrite: true)
+  }
+  for name in notices {
+    fs.install(fp"licenses/{name}", fp"{dest}/usr/share/licenses/play/{name}", 0o644, parents: true, overwrite: true)
+  }
+  fp"{dest}/usr/bin".mkdir(parents: true)
+  fp"{dest}/usr/bin/player".symlink(to: p"../lib/play/bin/player")
 }
