@@ -554,6 +554,9 @@ Wi-Fi, measured 2026-12-24 on a machine without an adapter: two more idle proces
 3.7 MiB more private memory (119.0 to 122.7 MiB; PSS 141.4 to 146.1 MiB). `when-link.xsh` holds
 2.8 MiB of it and `wpa_supplicant` 0.8 MiB. The wired DHCP client holds 16.3 MiB.
 
+With the seat and `doas` services in XSH and XTTY as the terminal, measured 2026-12-30: 15 processes, 38 threads and
+113.2 MiB PSS. The seat service holds 7.2 MiB and the `doas` service 6.1 MiB.
+
 Next: cover usr's setup and a system upgrade.
 Rows marked `removal-candidate` are the queue. Each removal needs the owner's
 approval and a census before and after.
