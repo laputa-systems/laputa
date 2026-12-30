@@ -1123,7 +1123,7 @@ Both passed on Google Cloud on 2026-12-24 ([what it gives](TESTING.md#run-the-cl
 
 #### Time discipline and bootstrap
 
-The in-tree `ntpd-rs` has a Graviola/rustcrypto musl package and xinit service.
+The in-tree `ntpd-rs` has a Graviola/rustcrypto package, on the shared Crabc, and an xinit service.
 It runs as reserved UID/GID 123 with only `CAP_SYS_TIME`; initialization readiness
 does not imply synchronization. The `qemu-maintained` profile enables it with an authenticated NTS-only configuration. Existing systems
 must provision the reserved identity before enabling it. Check
