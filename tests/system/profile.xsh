@@ -163,7 +163,7 @@ test test_workstation_files_entry_runs_the_packaged_view [fs, env, error] { |ctx
   }
   assert "bind super+enter spawn /usr/lib/laputa/terminal.xsh" in bindings
   assert "bind ctrl+enter spawn /usr/lib/laputa/terminal.xsh" in bindings
-  assert "bind shift+enter spawn /usr/bin/tinyland-launcher --font /usr/share/fonts/TTF/DejaVuSans.ttf --entries /usr/share/applications -- /usr/bin/xtty --" in bindings
+  assert "bind shift+enter spawn /usr/bin/tinyland-launcher --font /usr/share/fonts/TTF/DejaVuSans.ttf --entries /usr/share/applications -- /usr/bin/xtty --windowed --" in bindings
   let session = fp"{overlay}/usr/lib/laputa/tinyland-interactive.xsh".read_text()?
   assert "let settings = [\"--desktop\", \"/usr/share/tinyland/desktop.conf\", \"--desktop\", \"/usr/share/laputa/tinyland/desktop.conf\", @if changes.exists()" in session
   assert "let changes = p\"/etc/tinyland/desktop.conf\"" in session
@@ -236,7 +236,7 @@ test test_the_workstation_terminal_starts_without_the_users_shell_or_settings [f
   let instead = ["/usr/lib/laputa/terminal.xsh", "--instead-of-shell"]
   for started in json.read(output)?.require(List[Started])? {
     let command = if started.plain { ["/bin/xshi", "--no-config"] } else if started.shell in ["/bin/xshi", "/usr/bin/xsh"] { [started.shell] } else { instead }
-    assert started.argv == ["xtty", "--still", "--", @command], f"{started.shell}: {started.argv.join(" ")}"
+    assert started.argv == ["xtty", "--windowed", "--still", "--", @command], f"{started.shell}: {started.argv.join(" ")}"
   }
 }
 
