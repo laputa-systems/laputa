@@ -89,8 +89,8 @@ Make target that runs host XSH runs `sh ci/xsh-release vmlib` first, so a host X
 gets it too. Move the pin by pasting the `archive` row and the `module` rows of those three files that
 Buildlib's `scripts/package_xsh.xsh -- --url URL OUT` prints for the release, and give
 `packages/buildlib/PKGBUILD.xsh` the same release and archive digest. The pinned `xsh` unpacks the archive.
-The ordinary Make targets use this checkout for `core/` (XSH's modules and test
-support, which no release ships); the Asterinas targets build from the locked
+The ordinary Make targets use the XSH checkout for test support. The
+guest seed includes the released core applets. Asterinas builds from the locked
 XSH commit in their managed source snapshot. Make targets set
 `XSH_MODULE_PATH` to this Laputa checkout, which PM needs to load recipes and
 spawn runners. Set it yourself when you run XSH directly:
@@ -111,32 +111,33 @@ export PATH="$XSH_BIN_DIR:$PATH"
 
 ## Seed and package-tools image
 
-Containers run the local XSH seed, never a published release. `make fetch`
-does the networked part once: every pinned source (the LLVM seed included)
-into `.cache/sources/sha256/`, XSH's crates into `.cache/cargo/`, XSH's
-`xsh-test` image, and the published host-tools and package-tools images by
-the digests in `seed/images.lock`.
+Containers mount the seed from `.out/seed/<arch>/`. Run
+`make host-xsh fetch-seed seed` with network access. The default
+`fetch-seed` prepares the build images and `seed` downloads and checks
+the pinned XSH release. For a full source build, `make fetch` also
+populates `.cache/sources/sha256/` with recipe inputs including LLVM.
 
+To compile XSH locally, set `SEED_SOURCE=1` for both `make fetch-seed`
+and `make seed`. The fetch step prepares the XSH crate cache.
 Cargo uses the mycrates archive for crates.io packages and the native mycrates
 registry for selected dependencies. Publish newly locked upstream versions to
 the archive before fetching an updated lockfile. The seed cache tracks both
 XSH's lockfile and its Cargo source configuration.
 
-Then, offline:
+After acquiring the seed, images and required sources, run the smoke check offline.
 
 ```bash
-make seed        # static musl xsh and xsht, xshi as a link to xsh, core.tar.xz under .out/seed/<arch>/
 make seed-smoke  # the seed runs, plans, and passes a PM subset in the image with --network none
 ```
 
-`make seed` requires `XSH_ROOT` HEAD to contain the XSH commit pinned in
+`SEED_SOURCE=1 make seed` requires `XSH_ROOT` HEAD to contain the XSH commit pinned in
 `infra/asterinas/inputs.lock` and records that pin in the seed's manifest. Every
 build that uses the seed checks the manifest's pin, architecture, target triple
 and feature list, even outside Make. Rebuild a stale seed with `make seed`.
 A moved checkout keeps the relative `.out/xsh-target` cache link usable, and
 the seed build removes an obsolete dangling link before creating its target.
 
-`make seed` builds `XSH_ROOT` with the release profile inside `xsh-test`,
+The source build compiles `XSH_ROOT` with the release profile inside `xsh-test`,
 reusing the cargo target `.out/xsh-target`.
 `.out/seed/<arch>/manifest.json` records the sha256 of `xsh`, `xsht` and `core.tar.xz` and the XSH
 commit and dirty flag. `xshi` is a link to `xsh`, which is the interactive shell when it starts
@@ -252,7 +253,7 @@ cd laputa
 make host-xsh        # networked: the pinned XSH release's static xsh/xshi/xsht in .out/host/<arch>/
 make fetch           # the networked step: pinned sources, crates, and published build images
 make seed            # offline: the XSH seed in .out/seed/<arch>/
-make mirror &        # http://127.0.0.1:3000, data in .out/mirror (the first run builds the mirror)
+make mirror &        # http://127.0.0.1:3000, data in ~/.local/share/laputa/mirror by default
 make build           # offline: every package, in Docker with --network none
 make publish         # the same plan's artifacts into the local mirror
 make root PKGS=baselayout   # import from the mirror, compose a root, check it runs
@@ -515,7 +516,7 @@ The unrecovered `refs/stash` object is `92dc314a6198cf00e3aec1f05d72537e81a3a6da
 | `.out/world/<arch>/` | the last plan and the `make root` tree | `make clean` |
 | `.out/cache/linux-kbuild/` | the kernel recipe's Kbuild plan cache | `make clean` |
 | `.out/asterinas-firecracker/` | immutable Asterinas + Laputa bundles, writable run disks, and logs | `make asterinas-clean` |
-| `.out/mirror/` | local mirror data | retained |
+| `~/.local/share/laputa/mirror/` | local mirror data (`MIRROR_DATA`) | retained |
 | `target/` | profile (`target/laputa/`) and installer outputs | `make clean` |
 
 `make clean` removes checkout build outputs and preserves mirror data,
