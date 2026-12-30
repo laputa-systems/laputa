@@ -112,13 +112,11 @@ test test_every_network_and_access_point_gets_its_turn [fs, process, net, env, t
   assert attempts(ctx, "both", [b"work", b"home"], both, 6)? == [1, 2, 3, 1, 2, 3], "another access point of a network that failed waits for the other networks"
 }
 
-test test_public_ssid_rules_and_private_wire_requests [error] {
+test test_public_ssid_rules [error] {
   for name in ["", "6c6162", "6C6162", "6162ff", "00", "20", "61e2808b62", "c3a9", "61".repeat(32)?, "61".repeat(33)?] {
     assert names.name_of(name) == wifi.name_of(name)
     if let text = names.name_of(name) { assert names.hex_of(text)? == name }
   }
-  assert saved.decode_request(b"{\"request\":\"restart\"}")? == .Restart
-  assert saved.decode_request(bytes.zero(513)?) is Err(saved.SavedError.BadRequest)
 }
 
 test test_idle_empty_store_does_not_scan_and_corruption_is_reported [fs, process, net, env, time, error] { |ctx|

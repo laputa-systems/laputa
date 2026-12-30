@@ -5,7 +5,6 @@ const HOME = saved.Network(b"home", .Psk)
 const LAB = saved.Network(b"lab", .Sae)
 const SYNTHETIC = b"fixture-passphrase"
 const OTHER = b"synthetic-sae-secret"
-const CLIENT = p"tests/integration/fixtures/wifi_saved_request.xsh"
 
 proc private_dir(ctx: TestContext) -> Result[Path, Error] {
   let folder = test.temp_dir(ctx, name: "station")?
@@ -26,7 +25,9 @@ test test_private_commit_restart_forget_and_preference [fs, process, error] { |c
   saved.commit(folder, pending)
   assert fs.stat(file)?.mode.bit_and(0o7777) == 0o600 and fs.stat(file)?.uid == applet.current_euid()
   assert SYNTHETIC as Str not in file.read_text()? and SYNTHETIC.base64() not in file.read_text()?
+  let before = file.read_bytes()?
   let second = saved.prepare(folder, .Join(LAB, OTHER), [HOME, LAB])?
+  assert file.read_bytes()? == before
   saved.commit(folder, second)
   assert saved.prepare(folder, .Restart, [HOME, LAB])?.action == .Connect(LAB, OTHER)
   let fallback = saved.prepare(folder, .Restart, [HOME])?
@@ -109,6 +110,8 @@ test test_permissions_aliases_and_corruption_fail_closed [fs, process, error] { 
     json.encode({version: 1, generation: 1, networks: [zero]})?,
     json.encode({version: 1, generation: 1, networks: [{...entry, secret: ""}]})?,
     json.encode({version: 1, generation: 1, networks: [{...entry, secret: "!"}]})?,
+    json.encode({version: 1, generation: 1, networks: [{...entry, ssid: "6C6162"}]})?,
+    json.encode({version: 1, generation: 1, networks: [{...entry, security: "open"}]})?,
   ] {
     file.write(broken, mode: 0o600)
     assert saved.prepare(folder, .Restart, [LAB]) is Err(saved.SavedError.InvalidStore)
@@ -135,68 +138,4 @@ test test_private_interrupted_publication_is_never_promoted [fs, process, error]
   interrupted.write(original, mode: 0o600)
   assert saved.prepare(folder, .Restart, [LAB]) is Err(saved.SavedError.Unavailable)
   assert ! interrupted.exists()?
-}
-
-proc call(ctx: TestContext, folder: Path, request: Bytes, expected: Str) {
-  let log = fp"{folder}/output"
-  let errors = fp"{folder}/errors"
-  let argv = [ctx.xsh_bin.display(), CLIENT.display(), "--", folder.display()]
-  let status = process.run(process.command_argv(ctx.xsh_bin, argv, stdin: request, stdout: log, stderr: errors))?
-  assert status.ok == (expected != "")
-  assert log.read_text()?.trim() == expected
-  let reported = errors.read_bytes()?
-  for secret in [SYNTHETIC, OTHER] {
-    assert reported.find(secret) == null and reported.find(bytes.from_text(secret.base64())) == null
-  }
-}
-
-test test_stdin_only_control_roundtrip_and_redacted_errors [fs, process, error] { |ctx|
-  let folder = private_dir(ctx)?
-  let join = bytes.from_text(json.encode({request: "join", ssid: LAB.ssid.hex(), security: "sae", password: OTHER as Str})?)
-  call(ctx, folder, join, "joined")
-  call(ctx, folder, b"{\"request\":\"restart\"}", "joined")
-  for invalid in [
-    bytes.concat([join, b" unexpected"]),
-    bytes.from_text(json.encode({request: "join", ssid: "6C6162", security: "sae", password: OTHER as Str})?),
-    bytes.from_text(json.encode({request: "join", ssid: "6c6162", security: "open", password: OTHER as Str})?),
-    bytes.from_text(json.encode({request: "forget", ssid: "6c6162", security: "sae", password: OTHER as Str})?),
-    bytes.from_text(json.encode({request: "restart", extra: OTHER as Str})?),
-    bytes.concat([join, bytes.from_text(" ".repeat(512)?)]),
-    bytes.concat([OTHER, b"\xff"]),
-  ] {
-    call(ctx, folder, invalid, "")
-  }
-  assert saved.prepare(folder, .Restart, [LAB])?.action == .Connect(LAB, OTHER)
-  call(ctx, folder, b"{\"request\":\"forget\",\"ssid\":\"6c6162\",\"security\":\"sae\"}", "forgotten")
-  call(ctx, folder, b"{\"request\":\"restart\"}", "")
-}
-
-test test_cancel_pending_join_keeps_old_preference_and_private_input [fs, process, time, error] { |ctx|
-  let folder = private_dir(ctx)?
-  saved.commit(folder, saved.prepare(folder, .Join(LAB, OTHER), [LAB])?)
-  let file = fp"{folder}/networks"
-  let before = file.read_bytes()?
-  let ready = fp"{folder}/ready"
-  let log = fp"{folder}/log"
-  let errors = fp"{folder}/errors"
-  let request = bytes.from_text(json.encode({request: "join", ssid: HOME.ssid.hex(), security: "psk", password: SYNTHETIC as Str})?)
-  let argv = [ctx.xsh_bin.display(), CLIENT.display(), "--", folder.display(), "--pending"]
-  let child = spawn process.command_argv(ctx.xsh_bin, argv, stdin: request, stdout: log, stderr: errors)?
-  defer child.cancel(signal: "KILL", kill_after: 0ms)
-  let deadline = time.monotonic()? + 8000000000
-  while ! ready.exists() and time.monotonic()? < deadline {
-    guard process.wait_timeout([child], 10ms)? == null else { fail "saved station exited before confirmation" }
-  }
-  assert ready.exists()?
-  if p"/proc/self/cmdline".exists() {
-    for name in ["cmdline", "environ"] {
-      let observed = fp"/proc/{child.pid}/{name}".read_bytes()?
-      assert observed.find(SYNTHETIC) == null and observed.find(OTHER) == null
-    }
-  }
-  process.kill(child.pid, signal: "TERM")
-  guard let ended = process.wait_timeout([child], 5s)? else { fail "pending join did not stop" }
-  assert ! ended.status.ok and file.read_bytes()? == before
-  assert log.read_bytes()?.find(SYNTHETIC) == null and errors.read_bytes()?.find(SYNTHETIC) == null
-  assert saved.prepare(folder, .Restart, [HOME, LAB])?.action == .Connect(LAB, OTHER)
 }

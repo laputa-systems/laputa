@@ -2,7 +2,7 @@
 use system.wifi_name as wifi
 use system.wifi_wpa_keys as keys
 
-const REQUEST_BYTES = 512
+const PASSWORD_BYTES = 512
 const STORE_BYTES = 1048576
 
 ## Only suites supported by a protected station flow may be offered for selection.
@@ -26,7 +26,6 @@ export type Plan = {action: Action, revision: Revision, prefer: Bool}
 ## No secret, SSID, or underlying decoder diagnostic is carried by these failures.
 export error SavedError = BadRequest | UnsafeStore | InvalidStore | Unavailable | WrongSecurity | MissingCredential | Changed
 
-type WireRequest = {request: Str, ssid: Str?, security: Str?, password: Str?}
 type WireEntry = {ssid: Str, security: Str, secret: Str}
 type Document = {version: Int, generation: Int, networks: List[WireEntry]}
 type Entry = {network: Network, secret: Bytes}
@@ -42,44 +41,10 @@ pure network_of(hex: Str, security: Str) -> Result[Network, Error] {
   Network(bytes.from_text(name), suite)
 }
 
-pure parse_request(raw: Bytes) -> Result[Request, Error] {
-  let wire = json.decode(raw as Str)?.require_exact(WireRequest)?
-  if wire.request == "restart" and wire.ssid == null and wire.security == null and wire.password == null {
-    return .Restart
-  }
-  let network = network_of(wire.ssid ?? "", wire.security ?? "")?
-  match wire.request {
-    "join" => .Join(network, if wire.password != null { bytes.from_text(wire.password) } else { null })
-    "forget" => {
-      guard wire.password == null else { return Err(SavedError.BadRequest()) }
-      .Forget(network)
-    }
-    else => Err(SavedError.BadRequest())
-  }
-}
-
-## Decode one private control message without propagating parser diagnostics.
-export pure decode_request(raw: Bytes) -> Result[Request, Error] {
-  guard raw.len() <= REQUEST_BYTES else { return Err(SavedError.BadRequest()) }
-  guard let request = parse_request(raw) else { return Err(SavedError.BadRequest()) }
-  request
-}
-
-## Reads a single bounded JSON request to EOF on stdin.
-export proc read_request() [process, net, error] -> Result[Request, Error] {
-  var raw = b""
-  while raw.len() <= REQUEST_BYTES {
-    let chunk = unix.read_fd(0, REQUEST_BYTES + 1 - raw.len())?
-    break when chunk.is_empty()
-    raw = bytes.concat([raw, chunk])
-  }
-  decode_request(raw)
-}
-
 pure valid_secret(network: Network, secret: Bytes) -> Result[Bool, Error] {
   match network.security {
     Psk => secret.len() == 32 and ! crypto.constant_time_equal(secret, bytes.zero(32)?)
-    Sae => ! secret.is_empty() and secret.len() <= REQUEST_BYTES
+    Sae => ! secret.is_empty() and secret.len() <= PASSWORD_BYTES
   }
 }
 
