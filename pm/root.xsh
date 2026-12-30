@@ -9,7 +9,6 @@ use util
 const manual_directory = "usr/share/man"
 
 const setuid_owners: Map[Str] = {
-  "usr/bin/doas": "doas-rs",
   "usr/bin/unix_chkpwd": "linux-pam",
   "usr/lib/chromium/chrome_sandbox": "chromium",
 }
