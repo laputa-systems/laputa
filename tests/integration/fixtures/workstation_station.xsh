@@ -49,14 +49,25 @@ proc joins(name: Str, security: List[Str]) {
   guest.expect("list-connected", [line for line in listed.said.lines() if "connected" in line and line.ends_with(name)].len() == 1, listed.said)
 }
 
+# Forget NAME, whose password must be in the store before and nowhere after. The same search finds it before, so it can fail.
+proc forgets(check: Str, name: Str, password: Str) {
+  let secrets = drill.stored_forms(password, name)?
+  let before = drill.found_in_files(secrets)?
+  let left = drill.wifi(["forget", name])?
+  let after = drill.reached_within(5, false)?
+  let places = drill.found_in_files(secrets)?
+  guest.expect(check, left.code == 0 and after != null and before == [f"{DATABASE}"] and places.is_empty(), f"{left.said.trim()} Out of reach after {after ?? -1} ms. The key was in {before.join(" ")} and is now in {if places.is_empty() { "no file" } else { places.join(" ") }}.")
+}
+
 proc keeps_secrets() {
   let held = DATABASE.metadata()?
   let folder = DATABASE.parent().metadata()?
   guest.expect("key", held.uid == 0 and held.mode % 4096 == 0o600 and folder.uid == 0 and folder.mode % 4096 == 0o700, f"mode {held.mode % 4096} in {folder.mode % 4096}, owner {held.uid}")
   let reading = guest.as_user(["/usr/lib/xsh/core/cat", f"{DATABASE}"])?
   guest.expect("key-unreadable", reading.code != 0 and "ermission denied" in reading.said, reading.said)
-  let places = drill.found_in_files([drill.PASSWORD, drill.WRONG], DATABASE)?
-  guest.expect("secrets-not-in-files", places.is_empty(), if places.is_empty() { "no log, state or temporary file has a password" } else { places.join(" ") })
+  let secrets = [@drill.stored_forms(drill.PASSWORD, drill.NAME)?, @drill.stored_forms(drill.WRONG, drill.NAME)?]
+  let places = drill.found_in_files(secrets)?
+  guest.expect("secrets-not-in-files", places == [f"{DATABASE}"], f"a password or its key is in {places.join(" ")} only")
 }
 
 # The network of NAME comes from the first access point.
@@ -126,8 +137,7 @@ proc first(session: desk.Session) {
 
   joins(WPA3, WPA3_SECURITY)
   roams("wpa3", WPA3, WPA3_SECURITY)
-  let left = drill.wifi(["forget", WPA3])?
-  guest.expect("forget", left.code == 0 and drill.reached_within(5, false)? != null and drill.PASSWORD not in DATABASE.read_bytes()?.decode_lossy(), left.said)
+  forgets("forget", WPA3, drill.PASSWORD)
 
   let security = drill.protected(drill.PASSWORD)?
   joins(drill.NAME, security)
@@ -150,9 +160,7 @@ proc second() {
   drill.on_air(drill.hex(drill.NAME), drill.protected(drill.TYPED)?, radios: BOTH)
   let took = drill.reached_within(90)?
   guest.expect("restart-rejoin", took != null, f"without anyone acting, {took ?? -1} ms after the access points were there")
-  let left = drill.wifi(["forget", drill.NAME])?
-  let after = drill.reached_within(5, false)?
-  guest.expect("restart-forget", left.code == 0 and after != null and drill.TYPED not in DATABASE.read_bytes()?.decode_lossy(), f"{left.said.trim()} Out of reach after {after ?? -1} ms, and no key is left.")
+  forgets("restart-forget", drill.NAME, drill.TYPED)
   drill.attacked()
   air.cancel()
 }

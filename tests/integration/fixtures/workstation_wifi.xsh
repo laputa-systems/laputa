@@ -67,7 +67,7 @@ proc wrong_and_right() {
   guest.expect("key", held.uid == 0 and held.mode % 4096 == 0o600 and rx"^[0-9a-f]{64}$".matches(key) and drill.PASSWORD not in text, f"derived, mode {held.mode % 4096}, owner {held.uid}")
   let reading = guest.as_user(["/usr/lib/xsh/core/cat", f"{CONFIG}"])?
   guest.expect("key-unreadable", reading.code != 0 and "ermission denied" in reading.said and key not in reading.said, reading.said)
-  let places = drill.found_in_files([drill.PASSWORD, drill.WRONG, key], CONFIG)?
+  let places = drill.found_in_files([@drill.stored_forms(drill.PASSWORD, drill.NAME)?, @drill.stored_forms(drill.WRONG, drill.NAME)?, bytes.from_text(key)], CONFIG)?
   guest.expect("secrets-not-in-files", places.is_empty(), if places.is_empty() { "no log, state or temporary file has a password or the key" } else { places.join(" ") })
   let listed = drill.wifi([])?
   guest.expect("list-connected", rx"connected +Café Laputa".matches(listed.said), listed.said)

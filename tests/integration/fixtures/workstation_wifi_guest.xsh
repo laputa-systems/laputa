@@ -120,14 +120,21 @@ export proc join_watched(name: Str, password: Str) -> Result[guest.Answer, Error
   guest.Answer(code: if "Connected to" in said { 0 } else { 1 }, said:)
 }
 
-## Whether one of SECRETS is in a file that the system wrote outside OWN, where the keys belong.
-export proc found_in_files(secrets: List[Str], own: Path) -> Result[List[Str], Error] {
+## Every form in which a program could keep PASSWORD for the network NAME: as it is, in base64, and the WPA2 key made of both as bytes, in hex and in base64.
+export proc stored_forms(password: Str, name: Str) -> Result[List[Bytes], Error] {
+  let plain = bytes.from_text(password)
+  let key = crypto.pbkdf2_hmac_sha1(plain, bytes.from_text(name), 4096, 32)?
+  [plain, bytes.from_text(plain.base64()), key, bytes.from_text(key.hex()), bytes.from_text(key.base64())]
+}
+
+## The files that the system wrote and that hold one of SECRETS, without OWN, where the keys belong.
+export proc found_in_files(secrets: List[Bytes], own: Path? = null) -> Result[List[Str], Error] {
   collect {
     for place in [p"/run", p"/var", p"/tmp", p"/home", p"/etc"] {
       for entry in fs.walk(place, gitignore: false, hidden: true)? {
         continue when entry.kind != "file" or entry.path == own or entry.path.starts_with(AIR) or entry.size > 32MiB
-        let text = (entry.path.read_bytes() ?? b"").decode_lossy()
-        yield f"{entry.path}" when ! [secret for secret in secrets if secret in text].is_empty()
+        let held = entry.path.read_bytes() ?? b""
+        yield f"{entry.path}" when ! [secret for secret in secrets if secret in held].is_empty()
       }
     }
   }
