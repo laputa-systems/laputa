@@ -45,6 +45,7 @@ qemu-xtty (experimental Tinyland and XTTY on virtio 2D),
 qemu-tinyland-browser (canonical kiosk plus Chromium),
 qemu-tinyland-audio (desktop sound),
 qemu-tinyland-venus (experimental Play on Venus),
+qemu-serial (minimal headless serial-login system),
 qemu-maintained (long-lived services), qemu-self-hosting (disposable guest for
 the replay fixtures), qemu-developer (clone, build and test XSH with installed tools),
 qemu-workstation (Tinyland desktop with a terminal, a browser and the
