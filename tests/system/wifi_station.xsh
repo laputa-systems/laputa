@@ -16,21 +16,6 @@ proc message(capability: Int, elements: Bytes) -> Result[nl.Message, Error] {
   message_fields(b"\x02\x00\x00\x00\x01\x00", b"\x6c\x09\x00\x00", b"\x0a\x00\x00\x00", capability, elements)
 }
 
-test test_open_candidate_rejects_protected_or_malformed_advertisements [error] {
-  let open = b"\x00\x04home"
-  let selected = station.open_candidate(message(1, open)?, bytes.from_text("home"))
-  assert selected != null and selected.frequency == 2412 and selected.bssid == b"\x02\x00\x00\x00\x01\x00"
-  assert station.open_candidate(message(17, open)?, bytes.from_text("home")) == null
-  assert station.open_candidate(message(1, bytes.concat([open, b"\x30\x00"]))?, bytes.from_text("home")) == null
-  assert station.open_candidate(message(1, bytes.concat([open, b"\xdd\x04\x00\x50\xf2\x01"]))?, bytes.from_text("home")) == null
-  assert station.open_candidate(message(1, bytes.concat([open, b"\x00\x04home"]))?, bytes.from_text("home")) == null
-  assert station.open_candidate(message(1, bytes.concat([open, b"\x01\x02\x01"]))?, bytes.from_text("home")) == null
-  assert station.open_candidate(message(1, open)?, bytes.from_text("other")) == null
-  assert station.open_candidate(message_fields(b"\x00\x00\x00\x00\x00\x00", b"\x6c\x09\x00\x00", b"\x0a\x00\x00\x00", 1, open)?, bytes.from_text("home")) == null
-  assert station.open_candidate(message_fields(b"\x02\x00\x00\x00\x01\x00", b"\x6c", b"\x0a\x00\x00\x00", 1, open)?, bytes.from_text("home")) == null
-  assert station.open_candidate(message_fields(b"\x02\x00\x00\x00\x01\x00", b"\x6c\x09\x00\x00", b"\x0a", 1, open)?, bytes.from_text("home")) == null
-}
-
 test test_a_scan_drops_what_the_kernel_saw_before_it [fs, process, net, time, error] { |ctx|
   let own = nl.attr_u32(nl.ATTRS.ifindex, 1)?
   let fixture = test.temp_file(ctx, name: "scan.jsonl", contents: b"")?
@@ -55,7 +40,7 @@ test test_station_requires_separate_event_socket [process, net, time, error] {
   let client = nl.Client(fd: 1, family: 1)
   let interface = nl.Interface(name: "wlan0", index: 1, phy: 1)
   let candidate = station.Candidate(ssid: b"home", bssid: b"\x02\x00\x00\x00\x01\x00", frequency: 2412)
-  assert station.join(client, client, interface, candidate) is Err(_)
+  assert station.scan_results(client, client, interface) is Err(_)
   assert station.wait_disconnected(client, client, interface, candidate.bssid) is Err(_)
 }
 
@@ -63,13 +48,22 @@ test test_rsn_requires_private_network_with_exact_unique_element [error] {
   let ssid = b"\x00\x04home"
   let rsn = b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x02\x00\x00"
   let private = bytes.concat([ssid, rsn])
-  assert station.rsn_candidate(message(17, private)?, b"home", rsn) != null
-  assert station.open_candidate(message(17, private)?, b"home") == null
+  let selected = station.rsn_candidate(message(17, private)?, b"home", rsn)
+  assert selected != null and selected.frequency == 2412 and selected.bssid == b"\x02\x00\x00\x00\x01\x00"
   assert station.rsn_candidate(message(1, private)?, b"home", rsn) == null
   assert station.rsn_candidate(message(17, ssid)?, b"home", rsn) == null
   assert station.rsn_candidate(message(17, private)?, b"other", rsn) == null
   for extra in [rsn, b"\xf4\x01\x00", b"\xdd\x04\x00\x50\xf2\x01", b"\x00"] {
     assert station.rsn_candidate(message(17, bytes.concat([private, extra]))?, b"home", rsn) == null
+  }
+  for broken in [
+    message(17, bytes.concat([private, b"\x01\x02\x01"]))?,
+    message(17, bytes.concat([private, ssid]))?,
+    message_fields(b"\x00\x00\x00\x00\x00\x00", b"\x6c\x09\x00\x00", b"\x0a\x00\x00\x00", 17, private)?,
+    message_fields(b"\x02\x00\x00\x00\x01\x00", b"\x6c", b"\x0a\x00\x00\x00", 17, private)?,
+    message_fields(b"\x02\x00\x00\x00\x01\x00", b"\x6c\x09\x00\x00", b"\x0a", 17, private)?,
+  ] {
+    assert station.rsn_candidate(broken, b"home", rsn) == null
   }
   let other = bytes.concat([ssid, rsn[..19], b"\x01\x00\x00"])
   assert station.rsn_candidate(message(17, other)?, b"home", rsn) == null

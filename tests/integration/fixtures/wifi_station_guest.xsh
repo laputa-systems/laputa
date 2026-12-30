@@ -1,5 +1,6 @@
 use drill-guest as guest
 use lib.nl80211 as nl
+use wifi_open as open
 use wifi_station as station
 
 const AIR = p"/run/laputa-station-air"
@@ -43,7 +44,7 @@ proc reaches_ap() -> Result[Bool, Error] {
 proc join_with_owned_socket(events: nl.Client, interface: nl.Interface, candidate: station.Candidate) [process, net, time, error] -> Result[Unit, Error] {
   let owner = nl.connect()?
   defer { nl.disconnect(owner) }
-  station.join(owner, events, interface, candidate)
+  open.join(owner, events, interface, candidate)
 }
 
 proc wait_for_owner(child: ProcessHandle, marker: Path) [fs, process, time, error] -> Result[Unit, Error] {
@@ -94,43 +95,43 @@ proc exercise() [fs, process, net, time, error] {
   nl.subscribe(events, mlme_group)
   let interface = nl.find_interface(client, "wlan0")?
   guard interface != null else { fail "station radio missing" }
-  let candidate = station.scan(client, events, interface, bytes.from_text(NAME))?
+  let candidate = open.scan(client, events, interface, bytes.from_text(NAME))?
   guard candidate != null else { fail "open access point not found" }
   guest.expect("open-scan", true, f"{nl.mac_text(candidate.bssid)} on {candidate.frequency} MHz")
-  station.join(client, events, interface, candidate)
+  open.join(client, events, interface, candidate)
   run p"/usr/bin/ip" "addr" "add" "192.0.2.2/24" "dev" "wlan0"
   guest.expect("open-associated", station.associated(client, interface, candidate.bssid)? and reaches_ap()?, "associated and reached the access point")
   station.leave(client, events, interface, candidate)
   guest.expect("open-disconnected", ! station.associated(client, interface, candidate.bssid)? and ! reaches_ap()?, "association and reachability ended")
-  let again = station.scan(client, events, interface, bytes.from_text(NAME))?
+  let again = open.scan(client, events, interface, bytes.from_text(NAME))?
   guard again != null else { fail "open access point not found after disconnect" }
-  station.join(client, events, interface, again)
+  open.join(client, events, interface, again)
   guest.expect("open-rejoined", station.associated(client, interface, again.bssid)? and reaches_ap()?, "associated again and reached the access point")
   on_air(false)
   station.wait_disconnected(client, events, interface, again.bssid)
   guest.expect("open-lost", ! station.associated(client, interface, again.bssid)?, "association ended after the access point stopped")
   on_air(true)
-  let returned = station.scan(client, events, interface, bytes.from_text(NAME))?
+  let returned = open.scan(client, events, interface, bytes.from_text(NAME))?
   guard returned != null else { fail "open access point not found after restart" }
-  station.join(client, events, interface, returned)
+  open.join(client, events, interface, returned)
   guest.expect("open-returned", station.associated(client, interface, returned.bssid)? and reaches_ap()?, "rejoined the restarted access point and reached it")
   station.leave(client, events, interface, returned)
-  let unavailable = station.scan(client, events, interface, bytes.from_text(NAME))?
+  let unavailable = open.scan(client, events, interface, bytes.from_text(NAME))?
   guard unavailable != null else { fail "open access point not found before timeout test" }
   on_air(false)
   let timed_out = try { join_with_owned_socket(events, interface, unavailable)? }
   match timed_out {
-    Err(station.StationError.AssociationTimeout {..}) => { guest.expect("open-timeout-cleanup", ! station.associated(client, interface, unavailable.bssid)?, "association ended when the timed-out owner closed") }
+    Err(open.OpenError.AssociationTimeout {..}) => { guest.expect("open-timeout-cleanup", ! station.associated(client, interface, unavailable.bssid)?, "association ended when the timed-out owner closed") }
     Err(failure) => { return Err(failure) }
     Ok(_) => { fail "association unexpectedly succeeded after the access point stopped" }
   }
   on_air(true)
-  let after_timeout = station.scan(client, events, interface, bytes.from_text(NAME))?
+  let after_timeout = open.scan(client, events, interface, bytes.from_text(NAME))?
   guard after_timeout != null else { fail "open access point not found after timeout" }
-  station.join(client, events, interface, after_timeout)
+  open.join(client, events, interface, after_timeout)
   guest.expect("open-after-timeout", reaches_ap()?, "associated and reached the access point after owner socket cleanup")
   station.leave(client, events, interface, after_timeout)
-  let closing = station.scan(client, events, interface, bytes.from_text(NAME))?
+  let closing = open.scan(client, events, interface, bytes.from_text(NAME))?
   guard closing != null else { fail "open access point not found before owner close test" }
   join_with_owned_socket(events, interface, closing)
   station.wait_disconnected(client, events, interface, closing.bssid)
@@ -141,9 +142,9 @@ proc exercise() [fs, process, net, time, error] {
   defer { nl.disconnect(retry_events) }
   nl.subscribe(retry_events, scan_group)
   nl.subscribe(retry_events, mlme_group)
-  let after_cancel = station.scan(client, retry_events, interface, bytes.from_text(NAME))?
+  let after_cancel = open.scan(client, retry_events, interface, bytes.from_text(NAME))?
   guard after_cancel != null else { fail "open access point not found after cancellation" }
-  station.join(client, retry_events, interface, after_cancel)
+  open.join(client, retry_events, interface, after_cancel)
   guest.expect("open-after-cancel", reaches_ap()?, "a fresh owner associated after cancellation")
   station.leave(client, retry_events, interface, after_cancel)
 }

@@ -49,6 +49,14 @@ proc reaches_ap() -> Result[Bool, Error] {
   process.run(process.command_argv(p"/usr/lib/xsh/core/ping", ["ping", "-c", "1", "-W", "1", "192.0.2.1"], stdout: p"/dev/null", stderr: p"/dev/null"))?.ok
 }
 
+proc find_ap(client: nl.Client, events: nl.Client, interface: nl.Interface, wanted: Bytes) -> Result[rsn.ProtectedCandidate?, Error] {
+  for message in station.scan_results(client, events, interface)? {
+    let selected = rsn.candidate(message, wanted)
+    return selected when selected != null
+  }
+  null
+}
+
 proc exercise() [fs, process, net, time, env, error] {
   let stop = run.capture --text p"/usr/bin/xinit" "stop" "wpa_supplicant"
   guard stop.status.ok else { fail f"could not stop production supplicant: {stop.stderr}" }
@@ -69,8 +77,7 @@ proc exercise() [fs, process, net, time, env, error] {
   guard interface != null else { fail "station radio missing" }
   let ssid = bytes.from_text(NAME)
   let pmk = keys.passphrase_pmk(bytes.from_text(PASSPHRASE), ssid)?
-  guest.expect("rsn-refuse-open", station.scan(client, events, interface, ssid)? == null, "open scan refused the private access point")
-  let selected = rsn.scan(client, events, interface, ssid)?
+  let selected = find_ap(client, events, interface, ssid)?
   guard selected != null else { fail "protected access point not found" }
   let candidate = selected.network
   guest.expect("rsn-scan", true, f"{nl.mac_text(candidate.bssid)} on {candidate.frequency} MHz")
@@ -83,7 +90,7 @@ proc exercise() [fs, process, net, time, env, error] {
   }
   station.leave(link.owner, events, interface, candidate)
   guest.expect("rsn-disconnected", ! station.associated(client, interface, candidate.bssid)? and ! reaches_ap()?, "association and reachability ended")
-  let missing = rsn.scan(client, events, interface, ssid)?
+  let missing = find_ap(client, events, interface, ssid)?
   guard missing != null else { fail "protected access point not found before shutdown" }
   on_air(false)
   match rsn.join(client, interface, missing, pmk) {
@@ -97,17 +104,17 @@ proc exercise() [fs, process, net, time, env, error] {
     }
   }
   on_air(true)
-  let returned = rsn.scan(client, events, interface, ssid)?
+  let returned = find_ap(client, events, interface, ssid)?
   guard returned != null else { fail "protected access point not found after restart" }
   confirm_rejoin(client, interface, returned, pmk)
   station.wait_disconnected(client, events, interface, returned.network.bssid)
   guest.expect("rsn-owner-close", ! reaches_ap()?, "closing the new owner ended data access")
   if p"/usr/lib/laputa-drill/hostapd".exists() {
-    let ready = rsn.scan(client, events, interface, ssid)?
+    let ready = find_ap(client, events, interface, ssid)?
     guard ready != null else { fail "protected access point not found before loss test" }
     confirm_loss(client, events, interface, ready, pmk)
     on_air(true)
-    let recovered = rsn.scan(client, events, interface, ssid)?
+    let recovered = find_ap(client, events, interface, ssid)?
     guard recovered != null else { fail "protected access point not found after loss" }
     confirm_rejoin(client, interface, recovered, pmk)
   }

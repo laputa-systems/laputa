@@ -16,18 +16,9 @@ const ATTR_AUTH_DATA = 156
 export pure candidate(message: nl.Message, wanted: Bytes) -> rsn.ProtectedCandidate? {
   let offer = station.element(message, 48)
   return null when offer == null or frame.rsn_suite(offer) != .Sae
-  let network = station.rsn_candidate(message, wanted, offer, rsnxe: pmf.H2E)
+  let network = station.rsn_candidate(message, wanted, offer, expected_rsnxe: pmf.H2E)
   return null when network == null
   rsn.ProtectedCandidate(network:, rsn: offer)
-}
-
-## Uses a separate event socket subscribed to scan notifications.
-export proc scan(client: nl.Client, events: nl.Client, interface: nl.Interface, wanted: Bytes) [process, net, time, error] -> Result[rsn.ProtectedCandidate?, Error] {
-  for message in station.scan_results(client, events, interface)? {
-    let selected = candidate(message, wanted)
-    return selected when selected != null
-  }
-  null
 }
 
 proc target(index: Int, network: station.Candidate) [error] -> Result[List[Bytes], Error] {

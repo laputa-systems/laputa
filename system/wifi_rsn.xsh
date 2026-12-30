@@ -59,15 +59,6 @@ export pure candidate(message: nl.Message, wanted: Bytes) -> ProtectedCandidate?
   ProtectedCandidate(network:, rsn: offer)
 }
 
-## Finds a fresh single-suite WPA2-PSK CCMP network by exact SSID.
-export proc scan(client: nl.Client, events: nl.Client, interface: nl.Interface, wanted: Bytes) [process, net, time, error] -> Result[ProtectedCandidate?, Error] {
-  for message in station.scan_results(client, events, interface)? {
-    let selected = candidate(message, wanted)
-    return selected when selected != null
-  }
-  null
-}
-
 ## Requests a private association with a closed, userspace-controlled data port.
 export proc association_attrs(index: Int, network: station.Candidate) [error] -> Result[List[Bytes], Error] {
   let base = station.connect_attrs(index, network)?

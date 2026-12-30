@@ -98,6 +98,14 @@ proc renew_keys(client: nl.Client, events: nl.Client, initial: sae.Session) {
   guest.expect("sae-renewed-pmf", protected_port(client, link.interface, link.state.ap)? and reaches_ap()?, "PMF and data survived both renewals")
 }
 
+proc find_ap(client: nl.Client, events: nl.Client, interface: nl.Interface, wanted: Bytes) -> Result[rsn.ProtectedCandidate?, Error] {
+  for message in station.scan_results(client, events, interface)? {
+    let selected = sae.candidate(message, wanted)
+    return selected when selected != null
+  }
+  null
+}
+
 proc exercise() [fs, process, net, time, env, error] {
   let stop = run.capture --text p"/usr/bin/xinit" "stop" "wpa_supplicant"
   guard stop.status.ok else { fail f"could not stop production supplicant: {stop.stderr}" }
@@ -117,7 +125,7 @@ proc exercise() [fs, process, net, time, env, error] {
   let interface = nl.find_interface(client, "wlan0")?
   guard interface != null else { fail "station radio missing" }
   let ssid = bytes.from_text(NAME)
-  let selected = sae.scan(client, events, interface, ssid)?
+  let selected = find_ap(client, events, interface, ssid)?
   guard selected != null else { fail "SAE AP missing" }
   guest.expect("sae-scan", true, "SAE-only with mandatory PMF and H2E")
   let link = sae.join(client, interface, selected, bytes.from_text(PASSWORD))?
@@ -128,7 +136,7 @@ proc exercise() [fs, process, net, time, env, error] {
   renew_keys(client, events, link)
   station.leave(link.owner, events, interface, selected.network)
   guest.expect("sae-left", ! reaches_ap()?, "link closed")
-  guard let returned = sae.scan(client, events, interface, ssid)? else { fail "missing AP after disconnect" }
+  guard let returned = find_ap(client, events, interface, ssid)? else { fail "missing AP after disconnect" }
   let rejoined = sae.join(client, interface, returned, bytes.from_text(PASSWORD))?
   defer { nl.disconnect(rejoined.owner) }
   guest.expect("sae-rejoined", reaches_ap()?, "new session reached the AP")

@@ -1,5 +1,5 @@
 use lib.nl80211 as nl
-use wifi_station as station
+use wifi_open as open
 
 cli main(ready: Path, joining: Path, finished: Path) [fs, process, net, time, error] {
   let client = nl.connect()?
@@ -13,13 +13,13 @@ cli main(ready: Path, joining: Path, finished: Path) [fs, process, net, time, er
   nl.subscribe(events, mlme_group)
   let interface = nl.find_interface(client, "wlan0")?
   guard interface != null else { fail "station radio missing" }
-  let candidate = station.scan(client, events, interface, bytes.from_text("Laputa Open"))?
+  let candidate = open.scan(client, events, interface, bytes.from_text("Laputa Open"))?
   guard candidate != null else { fail "open access point not found" }
   unix.signal_setup(["USR1"])
   ready.write("ready")
   let _ = unix.poll_fds([], 20s)?
   guard "USR1" in unix.take_signals()? else { fail "owner was not released" }
   joining.write("joining")
-  station.join(client, events, interface, candidate)
+  open.join(client, events, interface, candidate)
   finished.write("finished")
 }
