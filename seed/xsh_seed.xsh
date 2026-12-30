@@ -560,6 +560,15 @@ export pure xsh_seed_release_asset_names(value: SeedArch, tag: Str) -> List[Str]
   [f"xsh-{tag}-{value.release_suffix}", f"xsht-{tag}-{value.release_suffix}", f"core-{tag}.tar.xz"]
 }
 
+## The .sha256 sidecar asset name for a release artifact: archives drop their .tar.xz suffix first.
+export pure xsh_seed_release_sidecar_name(name: Str) -> Str {
+  if name.ends_with(".tar.xz") {
+    f"{name.byte_slice(0, length: name.byte_len() - 7)}.sha256"
+  } else {
+    f"{name}.sha256"
+  }
+}
+
 ## The digest a release .sha256 sidecar records for its artifact.
 export pure xsh_seed_sidecar_digest(text: Str) -> Str {
   let fields = text.trim().split(" ") |> where . != ""
@@ -567,7 +576,7 @@ export pure xsh_seed_sidecar_digest(text: Str) -> Str {
 }
 
 proc xsh_seed_download(curl: Path, url: Str, dest: Path) [process, error] {
-  let status = run.status $curl "-sS" "--fail" "--location" "--proto" "=https" url "-o" dest.display() > /dev/null 2> /dev/null
+  let status = run.status $curl "-sS" "--fail" "--location" "--proto" "=https" $url "-o" $dest > /dev/null 2> /dev/null
   guard status.ok else {
     return Err(SeedError.Failed(f"download failed: {url}"))
   }
@@ -576,14 +585,18 @@ proc xsh_seed_download(curl: Path, url: Str, dest: Path) [process, error] {
 proc xsh_seed_download_verified(curl: Path, base: Str, name: Str, stage: Path) [fs, process, error] -> Result[Path, Error] {
   let dest = fp"{stage}/{name}"
   xsh_seed_download(curl, f"{base}/{name}", dest)
-  let sidecar = fp"{stage}/{name}.sha256"
-  xsh_seed_download(curl, f"{base}/{name}.sha256", sidecar)
+  let sidecar = fp"{stage}/{xsh_seed_release_sidecar_name(name)}"
+  xsh_seed_download(curl, f"{base}/{xsh_seed_release_sidecar_name(name)}", sidecar)
   let expected = xsh_seed_sidecar_digest(sidecar.read_text()?)
   let actual = hash.sha256(dest)?.hex()
   guard actual == expected else {
     return Err(SeedError.Failed(f"{name} sha256 {actual}, its release sidecar records {expected}"))
   }
   dest
+}
+
+pure xsh_seed_release_manifest_features() -> Str {
+  f"{xsh_seed_release_features} {xsh_seed_release_test_features}"
 }
 
 ## Acquire the seed for one architecture from the published XSH release XSH_COMMIT pins, verifying every artifact against its .sha256 sidecar, and record its manifest.
@@ -618,7 +631,7 @@ export proc xsh_seed_release(laputa_root: Path, value: SeedArch) [fs, process, e
       arch: value.arch,
       triple: value.triple,
       cargo_profile: "published release",
-      features: f"{xsh_seed_release_features} {xsh_seed_release_test_features}",
+      features: xsh_seed_release_manifest_features(),
       xsh_commit: commit,
       xsh_dirty: false,
       xsh_locked: commit,
@@ -646,8 +659,8 @@ export proc xsh_seed_require(laputa_root: Path, arch: Str) [fs, error] -> Result
     return Err(SeedError.Failed(f"{manifest} has format {value.format}; run `make seed`"))
   }
   let target = xsh_seed_arch(arch)?
-  if value.arch != target.arch or value.triple != target.triple or value.features != seed_features() {
-    return Err(SeedError.Failed(f"{manifest} requires {target.triple} with {seed_features()}; run `make seed`"))
+  if value.arch != target.arch or value.triple != target.triple or (value.features != seed_features() and value.features != xsh_seed_release_manifest_features()) {
+    return Err(SeedError.Failed(f"{manifest} requires {target.triple} built from source or from the published release; run `make seed`"))
   }
   let built_for = value.xsh_locked
   let locked = locked_xsh_commit(laputa_root)?
