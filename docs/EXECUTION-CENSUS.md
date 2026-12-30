@@ -11,9 +11,14 @@ list. Use it before and after you remove something from the system.
 ```sh
 make census-workstation
 make census-workstation PREVIOUS=/path/to/report.json
+make census-workstation CENSUS_PROFILE=qemu-workstation-station
 ```
 
-The run writes three files to `target/laputa/qemu-workstation/census/`:
+The last one counts the [experimental native Wi-Fi station](TINYLAND.md#experimental-native-wi-fi-station),
+and fails when a program or package of `wpa_supplicant` is left in that system.
+
+The run writes three files to `target/laputa/qemu-workstation/census/`, or to the same place under
+the profile you name:
 
 - `report.json`: programs executed in each scenario with their count, what
   started them and the shortest lifetime; resident processes with threads, PSS

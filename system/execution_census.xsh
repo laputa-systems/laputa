@@ -309,6 +309,18 @@ export pure problems_of(report: Report, known: List[Known]) -> List[Str] {
   }
 }
 
+## Where PROGRAMS, which the system replaced, are still found: among the PACKAGES of the image and of its build, in an installed file, or in a process.
+export pure replaced_problems(report: Report, packages: List[Str], programs: List[Str]) -> List[Str] {
+  collect {
+    for name in packages { yield f"the package {name} is in the graph" when name in programs }
+    for file in report.installed {
+      yield f"{file.path} is installed" when Path(file.path).name() in programs or file.package in programs
+    }
+    for one in report.executed { yield f"{one.scenario}: {one.program} ran" when Path(one.program).name() in programs }
+    for one in report.resident { yield f"{one.scenario}: {one.program} stayed resident" when Path(one.program).name() in programs }
+  }
+}
+
 enum FileClient: Str { Browser = "/usr/bin/view", Viewer = "/usr/bin/see" }
 enum FileScenario: Str { Files = "files", Image = "image", Picker = "picker", Closed = "files-closed" }
 
