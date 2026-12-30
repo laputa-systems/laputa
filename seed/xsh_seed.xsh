@@ -1,7 +1,7 @@
-##! The local XSH seed: static musl `xsh` and `xsht`, `xshi` as a link to `xsh`, and the core applet tarball, built from the XSH_ROOT checkout.
+##! The local XSH seed: static musl `xsh` and `xsht`, `xshi` as a link to `xsh`, and the core applet tarball. Acquired from the published XSH release XSH_COMMIT pins by default; built from the XSH_ROOT checkout only in source mode.
 
 ## One supported seed architecture and the names each tool uses for it.
-export type SeedArch = {arch: Str, triple: Str, docker_platform: Str}
+export type SeedArch = {arch: Str, triple: Str, docker_platform: Str, release_suffix: Str}
 
 ## One environment variable passed to the seed build container.
 export type SeedEnvVar = {name: Str, value: Str}
@@ -12,6 +12,9 @@ export error SeedError = Usage : Usage | Missing : NotFound | Failed : ProcessFa
 const xsh_seed_manifest_format = "laputa-xsh-seed-3"
 const xsh_seed_features = "xsh/net xsh/ssh xsh/tools"
 const xsh_seed_test_tool_features = "xsht/native-tests"
+# Mirrors XSH's dev/targets.xsh distribution features for the published release binaries.
+const xsh_seed_release_features = "xsh/net xsh/ssh xsh/tools xsh/allocator-bun"
+const xsh_seed_release_test_features = "xsht/native-tests,xsht/allocator-bun"
 type SeedManifest = {format: Str, arch: Str, triple: Str, features: Str, xsh_locked: Str, files: Map[Str]}
 
 pure seed_features() -> Str {
@@ -84,8 +87,8 @@ export proc xsh_seed_clear_dangling_target(target: Path) [fs, error] -> Result[U
 ## Resolve a seed architecture name.
 export pure xsh_seed_arch(arch: Str) -> Result[SeedArch, Error] {
   match arch {
-    "aarch64" => {arch: "aarch64", triple: "aarch64-unknown-linux-musl", docker_platform: "linux/arm64"}
-    "x86_64" => {arch: "x86_64", triple: "x86_64-unknown-linux-musl", docker_platform: "linux/amd64"}
+    "aarch64" => {arch: "aarch64", triple: "aarch64-unknown-linux-musl", docker_platform: "linux/arm64", release_suffix: "aarch64-linux-musl"}
+    "x86_64" => {arch: "x86_64", triple: "x86_64-unknown-linux-musl", docker_platform: "linux/amd64", release_suffix: "x86_64-linux-musl"}
     else => Err(SeedError.Usage(f"unsupported seed architecture {arch}; expected aarch64 or x86_64"))
   }
 }
@@ -552,6 +555,96 @@ export proc xsh_seed_publish(laputa_root: Path, xsh_root: Path, value: SeedArch)
   }
 }
 
+## The published release asset names for one seed architecture: the target runners and the arch-independent core tarball.
+export pure xsh_seed_release_asset_names(value: SeedArch, tag: Str) -> List[Str] {
+  [f"xsh-{tag}-{value.release_suffix}", f"xsht-{tag}-{value.release_suffix}", f"core-{tag}.tar.xz"]
+}
+
+## The .sha256 sidecar asset name for a release artifact: archives drop their .tar.xz suffix first.
+export pure xsh_seed_release_sidecar_name(name: Str) -> Str {
+  if name.ends_with(".tar.xz") {
+    f"{name.byte_slice(0, length: name.byte_len() - 7)}.sha256"
+  } else {
+    f"{name}.sha256"
+  }
+}
+
+## The digest a release .sha256 sidecar records for its artifact.
+export pure xsh_seed_sidecar_digest(text: Str) -> Str {
+  let fields = text.trim().split(" ") |> where . != ""
+  fields.get(0) ?? ""
+}
+
+proc xsh_seed_download(curl: Path, url: Str, dest: Path) [process, error] {
+  let status = run.status $curl "-sS" "--fail" "--location" "--proto" "=https" $url "-o" $dest > /dev/null 2> /dev/null
+  guard status.ok else {
+    return Err(SeedError.Failed(f"download failed: {url}"))
+  }
+}
+
+proc xsh_seed_download_verified(curl: Path, base: Str, name: Str, stage: Path) [fs, process, error] -> Result[Path, Error] {
+  let dest = fp"{stage}/{name}"
+  xsh_seed_download(curl, f"{base}/{name}", dest)
+  let sidecar = fp"{stage}/{xsh_seed_release_sidecar_name(name)}"
+  xsh_seed_download(curl, f"{base}/{xsh_seed_release_sidecar_name(name)}", sidecar)
+  let expected = xsh_seed_sidecar_digest(sidecar.read_text()?)
+  let actual = hash.sha256(dest)?.hex()
+  guard actual == expected else {
+    return Err(SeedError.Failed(f"{name} sha256 {actual}, its release sidecar records {expected}"))
+  }
+  dest
+}
+
+pure xsh_seed_release_manifest_features() -> Str {
+  f"{xsh_seed_release_features} {xsh_seed_release_test_features}"
+}
+
+## Acquire the seed for one architecture from the published XSH release XSH_COMMIT pins, verifying every artifact against its .sha256 sidecar, and record its manifest.
+export proc xsh_seed_release(laputa_root: Path, value: SeedArch) [fs, process, error] -> Result[Unit, Error] {
+  let commit = locked_xsh_commit(laputa_root)?
+  let tag = f"release-{commit}"
+  let base = f"https://github.com/laputa-systems/xsh/releases/download/{tag}"
+  let curl = process.which("curl")?
+  tempdir stage {
+    let names = xsh_seed_release_asset_names(value, tag)
+    let xsh_path = xsh_seed_download_verified(curl, base, names[0], stage)?
+    let xsht_path = xsh_seed_download_verified(curl, base, names[1], stage)?
+    let core_path = xsh_seed_download_verified(curl, base, names[2], stage)?
+    let out = xsh_seed_dir(laputa_root, value.arch)
+    let manifest = xsh_seed_manifest_path(laputa_root, value.arch)
+    out.mkdir()
+    xsh_seed_publish_binary(xsh_path, fp"{out}/xsh")
+    xsh_seed_publish_binary(xsht_path, fp"{out}/xsht")
+    let shell = fp"{out}/xshi"
+    if ! xsh_seed_is_shell_link(shell)? {
+      shell.remove()
+      shell.symlink(to: p"xsh")
+    }
+    let core_archive = fp"{out}/core.tar.xz"
+    fs.install(core_path, core_archive, 0o644, parents: true, overwrite: true)
+    fp"{out}/core".remove()
+    archive.extract(core_archive, out, .Tar, compression: .Xz, collision: .Replace)
+    var files: Map[Str] = {product: hash.sha256(fp"{out}/{product}")?.hex() for product in xsh_seed_programs}
+    files["core.tar.xz"] = hash.sha256(core_archive)?.hex()
+    let record = {
+      format: xsh_seed_manifest_format,
+      arch: value.arch,
+      triple: value.triple,
+      cargo_profile: "published release",
+      features: xsh_seed_release_manifest_features(),
+      xsh_commit: commit,
+      xsh_dirty: false,
+      xsh_locked: commit,
+      core_sources_sha256: files["core.tar.xz"],
+      files,
+    }
+    let text = json.encode(record, pretty: true)? + "\n"
+    if ! manifest.exists() or manifest.read_text()? != text {
+      manifest.write_atomic(text)
+    }
+  }
+}
+
 ## Verify a built seed: every product exists and matches the digest its manifest records.
 export proc xsh_seed_require(laputa_root: Path, arch: Str) [fs, error] -> Result[Path, Error] {
   let out = xsh_seed_dir(laputa_root, arch)
@@ -566,8 +659,8 @@ export proc xsh_seed_require(laputa_root: Path, arch: Str) [fs, error] -> Result
     return Err(SeedError.Failed(f"{manifest} has format {value.format}; run `make seed`"))
   }
   let target = xsh_seed_arch(arch)?
-  if value.arch != target.arch or value.triple != target.triple or value.features != seed_features() {
-    return Err(SeedError.Failed(f"{manifest} requires {target.triple} with {seed_features()}; run `make seed`"))
+  if value.arch != target.arch or value.triple != target.triple or (value.features != seed_features() and value.features != xsh_seed_release_manifest_features()) {
+    return Err(SeedError.Failed(f"{manifest} requires {target.triple} built from source or from the published release; run `make seed`"))
   }
   let built_for = value.xsh_locked
   let locked = locked_xsh_commit(laputa_root)?

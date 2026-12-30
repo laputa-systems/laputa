@@ -20,8 +20,9 @@ export let deps = []
 export let mkdeps_host = []
 
 ## Package recipe export.
-## The in-world XSH is the local seed `make seed` builds from XSH_ROOT, not a
-## published release and not compiled in-world. The target's seed directory is
+## The in-world XSH is the seed `make seed` acquires: by default the published,
+## checksum-verified XSH release XSH_COMMIT pins; SEED_SOURCE=1 builds the
+## XSH_ROOT checkout instead. Neither is compiled in-world. The target's seed directory is
 ## a repository input, so its manifest and products are hashed into this
 ## package's build key for that target only; the build verifies each product
 ## against the manifest.
