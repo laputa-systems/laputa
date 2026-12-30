@@ -1,5 +1,8 @@
 # Mirror deployment
 
+This server has been offline since late October 2026. [LAP-256](rfc/LAP-256-distribution.md) proposes static storage as its
+replacement.
+
 Deploy the mirror to Cloudflare R2 and a remotely managed Tunnel.
 Leave `R2_PUBLIC_URL` unset to serve downloads through the mirror.
 

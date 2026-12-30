@@ -1,0 +1,24 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-258"
+  },
+  "title": "Publish releases with signed heads and key epochs",
+  "priority": "P1",
+  "state": "open",
+  "problem": "The snapshot and its signature are two objects, so a reader can see a mismatched pair. A stolen key can block updates with the highest generation number. Nothing publishes a profile generation.",
+  "recommendation": "Write the head and key statement of docs/rfc/LAP-256-distribution.md, and a publisher for a directory first.",
+  "done_when": [
+    "The publisher writes heads and objects to a directory, and an interruption at each step leaves the previous release valid.",
+    "Expired, replayed, unsigned and changed heads are refused.",
+    "A new key epoch replaces a stolen release key after a head with the highest serial."
+  ],
+  "scope": [
+    "pm/repo_snapshot.xsh",
+    "pm/repo.xsh",
+    "system",
+    "tests"
+  ]
+}
