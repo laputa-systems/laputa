@@ -3723,7 +3723,11 @@ fn builtin_include_directories(vm: &mut VM, args: &[CallArg]) -> Result<Object, 
     let is_system = VM::get_arg_bool(args, "is_system", false);
 
     let mut dirs = Vec::new();
+    let mut items = Vec::new();
     for arg in &positional {
+        flatten_objects(arg, &mut items);
+    }
+    for arg in &items {
         if let Object::String(s) = arg {
             // Reject absolute paths that point inside the source tree
             if s.starts_with('/') {
