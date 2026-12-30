@@ -22,10 +22,6 @@
     {
       "repo": "laputa-systems/laputa",
       "id": "LAP-233"
-    },
-    {
-      "repo": "laputa-systems/xsh",
-      "id": "XSH-744"
     }
   ],
   "state": "open",
