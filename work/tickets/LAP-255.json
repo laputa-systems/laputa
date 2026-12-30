@@ -18,4 +18,5 @@
     "tests/integration/workstation_session.xsh",
     "tests/system/fixtures/workstation_session_root.xsh",
     "docs/TINYLAND.md"
-  ]}
+  ]
+}
