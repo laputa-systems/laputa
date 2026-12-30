@@ -335,7 +335,9 @@ The owner approved [shared Crabc within installed generations](rfc/LAP-51-c-free
 on 2026-12-28. Obtain reproducible, digest-pinned dynamic sysroots for both
 Linux architectures. Qualify Tinyland and desktop XSH first, keep the recovery
 path static and switch the loader and applications together. Measurements
-track regressions. Musl remains in use while consumers qualify.
+track regressions. Musl remains in use while consumers qualify. Tinyland is the
+first: its package links the shared runtime, and the kiosk proof passes with it
+on x86-64. ARM64 and desktop XSH follow.
 
 Play's text uses one distribution library after the HarfRust and Skrifa/Swash
 differential qualifies; Ghostty joins when back in scope. Keep

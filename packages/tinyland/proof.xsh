@@ -28,12 +28,13 @@ proc main(root = p"/rootfs") [fs, process, env, error] {
   proof.ensure("/bin/sh" not in strings, "proof-tinyland", "tinyland still names /bin/sh")
 
   let os = system.uname()?
-  let dynlinker = fp"{root}/usr/lib/ld-musl-{os.machine}.so.1"
-
-  env ({LD_LIBRARY_PATH: fp"{root}/usr/lib"}) {
-    let version = run.text $dynlinker $tinyland "--help"
-    proof.ensure(version.trim().starts_with("usage: tinyland"), "proof-tinyland", f"unexpected help text: {version.trim()}")
-  }
+  let loader = f"ld-crabc-{os.machine}.so.1"
+  let segments = run.text $readelf "-l" $tinyland
+  proof.ensure(f"interpreter: /lib/{loader}]" in segments, "proof-tinyland", "tinyland does not use the shared Crabc")
+  let needed = [line for line in dynamic.lines() if "(NEEDED)" in line]
+  proof.ensure(needed.len() == 1 and "[libc.so]" in needed[0], "proof-tinyland", f"unexpected libraries: {needed.join(" ")}")
+  let help = run.text (root / "usr/lib" / loader) $tinyland "--help"
+  proof.ensure(help.trim().starts_with("usage: tinyland"), "proof-tinyland", f"unexpected help text: {help.trim()}")
 
   print "tinyland ok"
 }

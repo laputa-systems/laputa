@@ -13,21 +13,23 @@ proc main(root = p"/rootfs") [fs, env, error] {
       fail f"unexpected {name} revision"
     }
   }
-  let arch = pm_util.target_arch()?
+  let target = f"{pm_util.target_arch()?}-unknown-linux-musl"
   let cache = fp"{root}/usr/lib/crabc-dev"
   let lock = json.read(cache / "sources.lock.json")?.require(Lock)?
-  guard lock.schema_version == 1 and lock.inputs.len() == 1 else { fail "wrong Crabc source lock" }
-  let item = lock.inputs[0]
-  guard item.target == f"{arch}-unknown-linux-musl" and item.name == f"crabc-dynamic-{item.target}.tar.xz"
-    and item.version == f"release-{upstream_pins.crabc_revision}" else { fail "wrong Crabc archive identity" }
-  let file = cache / item.name
-  guard hash.sha256(file)?.hex() == item.sha256 and file.metadata()?.size == item.size else { fail "wrong Crabc archive bytes" }
+  guard lock.schema_version == 1 and [item.name for item in lock.inputs] == [f"crabc-{linkage}-{target}.tar.xz" for linkage in ["dynamic", "static"]] else {
+    fail "wrong Crabc source lock"
+  }
+  for item in lock.inputs {
+    guard item.target == target and item.version == f"release-{upstream_pins.crabc_revision}" else { fail "wrong Crabc archive identity" }
+    let file = cache / item.name
+    guard hash.sha256(file)?.hex() == item.sha256 and file.metadata()?.size == item.size else { fail "wrong Crabc archive bytes" }
+  }
   let stage = fs.tempdir()?
   defer { stage.close()? }
   let sdk = stage.host_path()?
-  archive.extract(file, sdk, .Tar, modes: .Exact)
+  archive.extract(cache / lock.inputs[0].name, sdk, .Tar, modes: .Exact)
   let product = json.read(sdk / "share/crabc/manifest.json")?.require(Product)?
-  guard product.target == f"{arch}-unknown-linux-musl" else { fail "wrong Crabc sysroot target" }
+  guard product.target == target else { fail "wrong Crabc sysroot target" }
   for name in product.files.keys() {
     guard hash.sha256(sdk / name)?.hex() == product.files.get(name)? else { fail f"Crabc input differs: {name}" }
   }
