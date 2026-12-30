@@ -35,7 +35,7 @@ export const mkdeps_target: List[Str] = []
 ## Package recipe export.
 export const upstream_sources = [
   {
-    source: p"https://codeload.github.com/aurora-silicon/mesa/tar.gz/6e98bc6c8765cdc25fcf0a51d140827123203449",
+    source: p"https://github.com/aurora-silicon/mesa/archive/6e98bc6c8765cdc25fcf0a51d140827123203449.tar.gz",
     kind: "auto",
     architectures: ["all"],
     checksums: [
@@ -464,6 +464,11 @@ export proc build(dest: Path) [fs, process, env, error] {
   let jobs_flag = f"-j{cpu.count()}"
   let pc = pm_env.pkg_config_context()?
   let setup_args = pm_meson.setup_args(mesa_options)
+
+  for patch_file in [p"mesa-drm-shim-musl.patch", p"mesa-agx-scalar-channels.patch"] {
+    let _ = patch.apply(p".", patch_file.read_text()?, 1)?
+  }
+
   patch_build()
 
   env ({
