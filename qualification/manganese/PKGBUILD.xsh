@@ -7,7 +7,7 @@ export const package_kind = "payload"
 ## Candidate version.
 export const ver = "0.1.0"
 ## Package revision.
-export const rel = "5"
+export const rel = "6"
 ## Architectures with a qualified static link.
 export const architectures = ["x86_64"]
 ## Preserve the exact verified browser through packaging.
@@ -16,13 +16,13 @@ export const nostrip = true
 export let deps = []
 ## Build dependencies.
 export let mkdeps_host = []
-## Local candidate from the paired browser qualification.
+## Published Crabc executable staged for offline qualification.
 export const upstream_sources = [
   {
     source: p"repository/.out/manganese/manganese",
     kind: "auto",
     architectures: ["x86_64"],
-    checksums: [{arch: "x86_64", sha256: "fd3b587161b43b2b0ad51a18ff2f64375cc3daefe842b40386bd3e4f3c5a05f5"}],
+    checksums: [{arch: "x86_64", sha256: "6dca7b7386fd1b0ccb1e1c09d0f4b34a07bf635645ead6cdf6ca92cf9de403ba"}],
   },
 ]
 ## The browser, renderer and network service share one executable.

@@ -92,12 +92,9 @@ and compositor stay outside the browser limit. Each page has its own
 64 MiB limit within the renderer budget.
 
 Use a disposable Laputa worktree on Threadripper after
-[host and seed setup](DEVELOPMENT.md). Obtain the exact x86-64
-`manganese-crabc` from the [portable browser replay](https://github.com/laputa-systems/manganese/blob/4b9bc66ab79d94d64d379f4dfa46dd59f31ae42b/oracle/harness/engine-page/README.md#static-results).
-Start at host revision `7734be989db2` and overlay
-`oracle/harness/engine-page` from `4b9bc66a` before running
-`replay.sh --static-crabc-browser`. The build embeds the host
-revision. Set
+[host and seed setup](DEVELOPMENT.md). Download the
+[x86-64 Crabc browser](https://oci-blobs.17166969.xyz/sha256/6dca7b7386fd1b0ccb1e1c09d0f4b34a07bf635645ead6cdf6ca92cf9de403ba)
+from [Manganese `4efaac42`](https://github.com/laputa-systems/manganese/commit/4efaac4206ac866ae243c4457af348ae0d20662a). Set
 `BROWSER` to the executable's absolute path. Stage the
 [local recipe](../qualification/manganese/PKGBUILD.xsh) only in this
 worktree so ordinary package plans remain independent of a local binary.
