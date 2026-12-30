@@ -1,0 +1,24 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-256"
+  },
+  "title": "Distribute releases and packages from static storage",
+  "priority": "P1",
+  "state": "open",
+  "problem": "The registry answers HTTP 530, its origin host has been offline since about 2026-11-01, and installed machines have no way to download an update.",
+  "recommendation": "Settle the design in docs/rfc/LAP-256-distribution.md and the owner's decisions, then carry out LAP-257 to LAP-262 in its order.",
+  "done_when": [
+    "The RFC records the owner's decisions, and its status is accepted."
+  ],
+  "scope": [
+    "docs/rfc/LAP-256-distribution.md"
+  ],
+  "decision_ids": [
+    "LAP-256/hosting",
+    "LAP-256/copy",
+    "LAP-256/keys"
+  ]
+}
