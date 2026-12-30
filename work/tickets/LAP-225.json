@@ -1,0 +1,23 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-225"
+  },
+  "title": "Ctrl keys don't reach the editor and tmux, and Git finds no editor",
+  "priority": "P2",
+  "state": "open",
+  "problem": "The terminal sends `ESC [19;5u` for Ctrl+S and `ESC [17;5u` for Ctrl+Q, where programs expect one control character. `e` takes neither, so a file can't be saved and the editor can only be ended with its window. Ctrl+C stops no program and Ctrl+B doesn't reach tmux, for the same reason. `git commit` without `-m` stops with `cannot run vi`, because Git's own editor isn't installed and the session names no other. Seen with ghostty-custom 1.4.1-6 and e 0.1.13 on 2026-12-27. Where: `packages/ghostty-custom/PKGBUILD.xsh`; `profiles/qemu-workstation/usr/lib/laputa/tinyland-interactive.xsh`; joshuarli/ghostty `src/apprt/wayland/seat.zig`.",
+  "recommendation": "Repair the control characters in Ghostty and pin that release, then set `EDITOR: \"e\"` in the session. Not before: Git would open an editor that nobody can leave.",
+  "done_when": [
+    "In the Workstation, Ctrl+C ends `sleep 60`, Ctrl+B and `c` open a window in tmux, `git commit` opens `e`, Ctrl+S and Ctrl+Q save and leave it, and the commit has the text."
+  ],
+  "scope": [
+    "packages/ghostty-custom/PKGBUILD.xsh",
+    "profiles/qemu-workstation/usr/lib/laputa/tinyland-interactive.xsh"
+  ],
+  "decision_ids": [
+    "LAP-225/ghostty"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-219"
+  },
+  "title": "Choose a browser pointer theme",
+  "priority": "P3",
+  "state": "open",
+  "problem": "The browser needs a pointer theme. A prepared branch packages Hackneyed and has not been integrated. Where: [Pointer-theme branch](https://github.com/laputa-systems/laputa/tree/68641c641a8984ed97599574e38b670d22cc1b84).",
+  "recommendation": "Follow decision:LAP-219/pointer.",
+  "done_when": [
+    "The selected theme is packaged and the browser and session checks pass on the integrated image."
+  ],
+  "decision_ids": [
+    "LAP-219/pointer"
+  ]
+}

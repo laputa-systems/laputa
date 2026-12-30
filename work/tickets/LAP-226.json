@@ -1,0 +1,25 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-226"
+  },
+  "title": "The launcher can't turn the Workstation off, and the power button does nothing",
+  "priority": "P3",
+  "state": "open",
+  "problem": "`doas poweroff` and `doas reboot` are the only ways down, and both are typed in a terminal. The launcher has no entry. No program reads the power button, so a press does nothing and holding it cuts the power. Where: `profiles/qemu-workstation/usr/share/applications`; `packages/baselayout/files/rootfs/etc/doas.conf` and `installer/desktop_account.xsh`; tinyland `docs/desktop.md`.",
+  "recommendation": "Decide first, then build. An entry that opens a terminal and asks for the password needs no new rule, but takes several steps. One without a password needs a free `doas` rule, as `drives` and `wifi` have, and something against a mistaken Enter, because no window is asked about unsaved work. The button needs a program that reads its input device as root, and a choice between power-off, lock and nothing.",
+  "done_when": [
+    "What was decided works in the Workstation, a mistaken key doesn't end the session, and the filesystems are clean afterwards."
+  ],
+  "scope": [
+    "profiles/qemu-workstation/usr/share/applications",
+    "packages/baselayout/files/rootfs/etc/doas.conf",
+    "installer/desktop_account.xsh"
+  ],
+  "decision_ids": [
+    "LAP-226/launcher",
+    "LAP-226/button"
+  ]
+}

@@ -217,7 +217,7 @@ Do not put e2fsprogs replacement on the production roadmap. rust-fs-ext4's
 partial checker can inform disposable-image access, limited formatting, or
 research, subject to independent feature and crash qualification.
 
-The [Play PCM spike](../../TODO.md#lap-119--p3--qualify-direct-pcm-for-play) will
+The [Play PCM spike](../../work/tickets/LAP-119.json) will
 start on Linux with QEMU virtio-snd and a WAV audiodev capture, then qualify
 the same PCM and control ioctl subset on the same virtual device under
 Asterinas LC-51. Keep optional ALSA utilities and UCM data outside the

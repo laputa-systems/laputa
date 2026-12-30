@@ -1,0 +1,16 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-131"
+  },
+  "title": "The installer ISO has no El Torito boot record",
+  "priority": "P3",
+  "state": "open",
+  "problem": "The ISO boots only as a hybrid GPT disk through its ESP partition. Firmware that boots optical media through El Torito, and tools that write the ISO to a CD or present it as one (some BMC virtual media), find no boot record. Where: build-installer-image.xsh (ISO layout); system/iso writer.",
+  "recommendation": "A boot record alone is not enough. Linux doesn't read a partition table on a CD drive, and Laputa's kernel has no driver for one (`BLK_DEV_SR`, `ISO9660_FS`), so it would wait forever for its root partition. First decide how the installer gets its root from such a medium, for example from an archive in the ESP that firmware reads. Then add an El Torito UEFI boot catalog entry pointing at the existing ESP image and boot the ISO as a CD-ROM in installer-qemu-test.",
+  "scope": [
+    "build-installer-image.xsh"
+  ]
+}

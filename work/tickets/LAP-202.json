@@ -1,0 +1,20 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-202"
+  },
+  "title": "Remove the browser's crash handler once Chromium is built without it",
+  "priority": "P4",
+  "state": "open",
+  "problem": "`chrome_crashpad_handler` stays resident with the browser and nothing reads its dumps. The pinned release [does not run without it](docs/BROWSER.md#crash-handler). Where: `packages/chromium/PKGBUILD.xsh` (`elf_paths`); `qualification/execution-census/programs.json`.",
+  "recommendation": "When chromium-build's CHB-37 is released, pin that release and drop the file and its census row.",
+  "done_when": [
+    "`make census-workstation` neither runs nor finds the handler, and `make terminal-workstation` and the browser proof pass."
+  ],
+  "scope": [
+    "packages/chromium/PKGBUILD.xsh",
+    "qualification/execution-census/programs.json"
+  ]
+}

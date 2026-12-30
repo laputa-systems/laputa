@@ -1,0 +1,13 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-148"
+  },
+  "title": "Permission tests are skipped in the Developer guest, which runs as root",
+  "priority": "P3",
+  "state": "open",
+  "problem": "Root ignores file modes, so some `test-system` cases that expect a refusal skip themselves and never run in the guest. The usr test with the same cause now fails its write in a way root cannot bypass ([usr #288](https://github.com/joshuarli/usr/pull/288)). Where: the root-bypass skips in `make test-system`.",
+  "recommendation": "Run the guest suites as a non-root user with a writable work tree."
+}

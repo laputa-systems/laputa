@@ -1,0 +1,16 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-116"
+  },
+  "title": "musl 1.2.6 nftw can leak a directory descriptor when the callback stops the walk",
+  "priority": "P3",
+  "state": "open",
+  "problem": "A report on the musl list (2026-12-03, confirmed 2026-12-04) shows `nftw()` returning without closing the directory it opened when the callback returns nonzero; the ancestor-cycle path returns early the same way. The packaged source has that pattern. No direct `nftw` caller was found in the distribution's own sources; third-party packages were not searched, and no upstream fix or CVE exists yet. Unverified on the packaged libc. Where: packages/musl/PKGBUILD.xsh (1.2.6, eight local patches, none touching src/misc/nftw.c).",
+  "recommendation": "Watch for the upstream fix and carry it as a checksum-bound patch when it lands. Add a bounded regression against the packaged libc on both architectures: in a child with a low descriptor limit, stop a walk through a nonzero callback repeatedly and require the callback's value back and an unchanged descriptor count; add a cycle fixture if the second path is confirmed.",
+  "scope": [
+    "packages/musl/PKGBUILD.xsh"
+  ]
+}
