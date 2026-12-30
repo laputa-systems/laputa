@@ -3,7 +3,7 @@
 error TextPixelsError = Failed
 
 const sample_step = 2
-const minimum_cell_ink = 8
+const minimum_cell_ink = 6
 const chroma_threshold = 60
 const emoji_chroma_pixels = 40
 const marker_cells = 40
