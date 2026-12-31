@@ -522,8 +522,8 @@ and `installer-qemu-manual.xsh`.
     the second has an expired head and no objects, so all of it comes from the third.
   - `laputa-update` names the reason and changes nothing for a head with another byte, an unknown root key, an expired head,
     an older head, no connection, damaged packs and a state partition without room. The machine can update afterwards.
-  - A thief's head with the highest serial hides every update. A head with a new release key ends that, and the machine
-    installs the third release directly.
+  - A thief's head with the highest serial hides every update. A head with a new release key ends that. It offers the
+    third release to the first client too, and the machine installs it.
   - No update takes 256 MiB of memory.
 - `make installer-disk-test` is the cached installed-disk proof for x86_64
   firmware boots. It builds the installer ISO through the same shared
