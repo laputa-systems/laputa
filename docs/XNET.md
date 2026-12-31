@@ -2,39 +2,54 @@
 
 xnet is a private encrypted mesh: WireGuard over an underlay adapter, a
 controller-issued peer map, path discovery with a TLS relay fallback and its own
-DNS. The `xnet` package installs the node without enabling a configured device:
-the operator or a lab writes `/etc/xnet/agent.json`, and the supervised daemon
-does the rest.
+DNS. Only `qemu-maintained` includes the node. Workstation keeps its existing
+package set. Verify the installed license and notices before distributing
+an image with xnet.
 
 ## Package
 
 | Path | Contents |
 | --- | --- |
 | `/usr/lib/xnet/src/` | the pinned xnet sources (`src/`), the module path of the daemon |
-| `/usr/lib/xnet/bin/xsh` | the pinned XSH release the sources need (their crypto primitives postdate the image's `xsh` pin) |
+| `/usr/lib/xnet/configured.xsh` | pre-enrollment configuration check using the packaged xnet parser |
 | `/usr/lib/xnet/bin/xnet-adapter` | the static adapter binary from the checksum-pinned xnet release |
+| `/usr/share/licenses/xnet/LICENSE` | Apache License 2.0 for the first-party node and adapter |
+| `/usr/share/licenses/xnet/THIRD-PARTY.txt` | OpenSSL and musl notices for the static adapter |
 | `/usr/lib/xinit/services/xnet.xsh` | the `xnet` xinit service |
 | `/etc/xnet/` | empty; the operator's `agent.json` (0600), optional CA and invitation live here |
 | `/var/lib/xnet/` | empty state directory, mode 0700 root: enrollment keys, controller map, relay grant, adapter state and `daemon.status.json` |
 
-The package pins one xnet commit and the adapter release built from it in
-`packages/xnet/PKGBUILD.xsh`; the recipe ships no license because the upstream
-repository carries none yet.
+The owner selected Apache-2.0 under [LAP-263/xnet](../work/decisions/lap-263-xnet.json)
+for the first-party sources at `d910aac` and `285fb1c` and the adapter from
+`release-d910aac`. Both source pins predate the
+[upstream license](https://github.com/laputa-systems/xnet/blob/cf2ce3ae9ad10f813da1aeba3aaa99d444b56f12/LICENSE).
+Keep a copy alongside the recipe. Both pinned Linux binaries identify
+OpenSSL 3.5.10 and musl 1.2.6 in their build paths. Regenerate the notices
+from the upstream files named in `THIRD-PARTY.txt` when either changes.
+The artifact proof checks both file hashes. Compare both files in the
+installed image with the recipe copies after each install and rollback.
 
 ## Service
 
-`xnet` is a boot longrun. It `need`s `firewall` and `net` and restarts with
+Install `/etc/xnet/agent.json` as a private regular file owned by root (0600)
+before boot. At service discovery, the xnet parser validates the document,
+allowing empty identity keys for initial enrollment. The interface must be
+`wg0` and the underlay base must be 52840. Missing or rejected configuration
+leaves the service out of the boot target. Reboot after adding or removing
+configuration so xinit and the firewall both apply the change.
+
+Once selected, `xnet` needs `firewall` and `net` and restarts with
 backoff (1 s doubling to 30 s) after a failure. It runs
 
 ```text
-/usr/lib/xnet/bin/xsh /usr/lib/xnet/src/node/daemon.xsh \
+/usr/bin/xsh /usr/lib/xnet/src/node/daemon.xsh \
   --agent /etc/xnet/agent.json --stop-file /run/xnet/stop \
   --reload-file /run/xnet/reload --tick-ms 200
 ```
 
-with `XSH_MODULE_PATH=/usr/lib/xnet/src`. Without `/etc/xnet/agent.json` the
-daemon exits at startup and xinit retries it at the backoff cap; the rest of the
-system boots normally. The service is confined: it reads `/usr`, `/etc`, `/proc`,
+with `XSH_MODULE_PATH=/usr/lib/xnet/src`. The daemon uses the system XSH.
+Until enrollment supplies keys, the daemon exits and xinit retries with
+backoff. The service reads `/usr`, `/etc`, `/proc`,
 `/var/lib/xnet`, `/var/lib/laputa/trust` (where `/etc/laputa/trust-policy`
 links for the XSH TLS client) and `/dev/null` (the adapters it spawns), writes
 `/etc/xnet`, `/var/lib/xnet` and `/run/xnet`, and keeps network access because
@@ -53,12 +68,14 @@ interface are operator or lab steps, not package state.
 
 ## Firewall
 
-`/etc/nftables.conf` keeps its default-drop input policy and adds only the two
-rules the mesh node needs:
+The firewall loads `/etc/nftables.conf` unchanged when xnet is absent or
+excluded from boot. When the installed unit selects boot, the firewall
+submits the base ruleset and two additional input rules in one nf_tables
+batch. A rejected batch fails the firewall service and blocks xnet.
 
 ```text
-iifname "wg0" accept
-udp dport 52840-52903 accept
+add rule inet filter input iifname "wg0" accept
+add rule inet filter input udp dport 52840-52903 accept
 ```
 
 - `wg0` accepts the decrypted mesh traffic, so SSH, DNS and Git reach the node
@@ -66,8 +83,7 @@ udp dport 52840-52903 accept
 - The UDP range covers the adapter underlay binds (`underlay_bind_base` 52840
   plus up to 64 peer slots) and the daemon's path-probe port (52900). The
   adapter drops datagrams from any source other than the peer endpoint it was
-  started with. No interface name is pinned: the underlay may be any NIC, and
-  workstation NIC names differ.
+  started with. The underlay may use any NIC.
 - Existing rules stay: established and related traffic, `lo`, TCP 22 for
   `oxish`, ICMP and the ICMPv6 a host needs. `forward` stays drop and `output`
   stays accept; the relay is outbound TCP.
@@ -76,7 +92,7 @@ No profile replaces this ruleset, and the xnet daemon never edits nftables.
 
 ## Git and SSH over the mesh
 
-`qemu-maintained` and `qemu-workstation` carry `git` and `oxish-client`, which
+`qemu-maintained` carries `git` and `oxish-client`, which
 installs the owned client as `/usr/bin/ssh`. Git finds `ssh` in its own
 directory, so a clone or push to a peer's mesh address needs no
 `GIT_SSH_COMMAND` or wrapper.

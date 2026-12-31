@@ -1,0 +1,25 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-232"
+  },
+  "title": "Adopt the published ARM64 Linux player",
+  "priority": "P1",
+  "state": "open",
+  "problem": "The recipe pins Play 0.43.6 for both architectures. The kiosk and sound proofs passed in an x86_64 guest. In an ARM64 guest the package and sound proofs passed; the kiosk proof stopped at Ghostty, because QEMU on macOS offers no OpenGL 4.3. Blocked by: hardware: an ARM64 Linux host with KVM.",
+  "recommendation": "Run `make profile-test` on an ARM64 Linux host with KVM and a virgl QEMU.",
+  "done_when": [
+    "Verify the new release and both architecture digests, ELF dependencies, FFmpeg ABI, playback, audio and recovery in clean guest builds."
+  ],
+  "scope": [
+    "packages/play/PKGBUILD.xsh"
+  ],
+  "capabilities": [
+    "missing-hardware"
+  ],
+  "decision_ids": [
+    "LAP-232/play"
+  ]
+}

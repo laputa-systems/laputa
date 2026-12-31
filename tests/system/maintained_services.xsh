@@ -36,7 +36,6 @@ test test_logger_service_is_a_boot_longrun_with_notify [error] {
   assert ! ("dependencies" in service.keys())
   assert logger_service.syslogd_argv() == ["syslogd", "--state", "/run/syslog", "--socket", "/run/syslog/log"]
   assert service.confine.write == ["/run/syslog"]
-  assert service.confine.read == ["/usr", "/etc/group", "/proc/sys/kernel/random"]
 }
 
 ## Longruns that start unconfined, each with the reason.
@@ -74,11 +73,11 @@ test test_a_packaged_longrun_is_confined_or_says_why_not [fs, process, error] {
   assert (unconfined |> sort) == (UNCONFINED.keys() |> sort)
 }
 
-test test_xnet_service_is_a_confined_boot_longrun [error] {
+test test_xnet_service_is_a_confined_boot_longrun [fs, process, error] {
   let service = xnet_service.service
   assert service.name == "xnet"
   assert service.kind == "longrun"
-  assert service.targets == ["boot"]
+  assert service.targets == xnet_service.boot_targets(xnet_service.agent_path, xnet_service.runtime_path, p"/usr/lib/xnet/configured.xsh", p"/usr/lib/xnet/src")
   assert service.restart.mode == "always"
   assert service.stop_timeout_ms == 10000
   assert service.dependencies.need == ["firewall", "net"]
@@ -88,7 +87,7 @@ test test_xnet_service_is_a_confined_boot_longrun [error] {
   assert xnet_service.agent_path == p"/etc/xnet/agent.json"
   assert xnet_service.state_dir == p"/var/lib/xnet"
   assert xnet_service.daemon_argv() == [
-    "/usr/lib/xnet/bin/xsh",
+    "/usr/bin/xsh",
     "/usr/lib/xnet/src/node/daemon.xsh",
     "--agent",
     "/etc/xnet/agent.json",

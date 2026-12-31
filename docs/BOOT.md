@@ -215,7 +215,7 @@ prints a unit's settings and the file they came from. See
 [supervision model](../xinit/docs/SUPERVISION.md) and the
 [boot device policy](CORE-INFRASTRUCTURE.md#boot-device-policy).
 
-The Workstation has no system logger or SSH server unit. Its `firewall` unit loads the same narrow ruleset as the maintained profile, admitting the xnet mesh interface and underlay ports beside SSH, ICMP and established traffic.
+The Workstation has no firewall, system logger or SSH server unit.
 
 ## 7. Desktop session
 
@@ -271,7 +271,7 @@ Maintained runs these units:
 - `logger` and `firewall` start without dependencies. `firewall` loads its rules once.
 - `oxish`, the SSH server, needs `firewall`, `oxish-hostkey` and `net`. If the firewall rules
   can't be loaded, SSH doesn't start. It is ready when it owns the listener on port 22.
-- `xnet`, the mesh node daemon, needs `firewall` and `net`; it supervises one adapter per peer and keeps its enrollment state in `/var/lib/xnet`.
+- With a valid `/etc/xnet/agent.json`, `firewall` admits the mesh and `xnet` starts after `firewall` and `net`. See [xnet](XNET.md).
 - `dhcp-eth0`, `ra-eth0` and `dhcp6-eth0` configure the network, and `ntpd-rs` sets the clock.
 - `laputa-timers` runs scheduled jobs, and `diagnostics` records the boot after `logger`.
 

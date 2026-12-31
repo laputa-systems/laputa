@@ -14,7 +14,7 @@ export const package_kind = "payload"
 export const ver = "0.1.0"
 
 ## Package release revision.
-export const rel = "8"
+export const rel = "11"
 
 ## The executables are static; they link no shared library.
 export const deps: List[Str] = []
@@ -26,7 +26,7 @@ export const runtime_only_deps = ["font-ttf-dejavu-sans"]
 export const mkdeps_target = ["musl"]
 
 ## Host-side build dependencies.
-export const mkdeps_host = ["cargo", "llvm-toolchain"]
+export const mkdeps_host = ["cargo", "llvm-toolchain", "cmake", "gluon"]
 
 ## The compositor and its clients come from one commit.
 export let upstream_sources = upstream_pins.tinyland_workspace_sources
@@ -67,9 +67,15 @@ proc notices(crates: List[Str], vendor: Path) [fs, error] -> Result[Str, Error] 
       let parts = entry.split(" | ")
       let words = parts[0].words()
       let title = f"{words[0]} {words[1]}"
-      let source = if words[0] == "img" { p"git-img/root" } else { fp"{vendor}/{words[0]}-{words[1][1..]}" }
+      let source = match words[0] {
+        "img" => p"git-img/root"
+        "webpkit" => p"git-img/root/codecs/webpkit"
+        "dav1d-sys" => p"git-img/root/vendor/dav1d"
+        "img-libwebp-sys" => p"git-img/root/vendor/libwebp"
+        else => fp"{vendor}/{words[0]}-{words[1][1..]}"
+      }
       let texts = if source.exists()? {
-        [file.path for file in fs.children(source)? |> sort-by .name if file.kind == "file" and (file.name.starts_with("LICENSE") or file.name.starts_with("COPY") or file.name.starts_with("UNLICENSE"))]
+        [file.path for file in fs.children(source)? |> sort-by .name if file.kind == "file" and (file.name.starts_with("LICENSE") or file.name.starts_with("COPY") or file.name.starts_with("UNLICENSE") or file.name == "PATENTS")]
       } else {
         []
       }
@@ -88,7 +94,8 @@ proc notices(crates: List[Str], vendor: Path) [fs, error] -> Result[Str, Error] 
 export proc build(dest: Path) [fs, process, env, error] {
   let cargo = process.which("cargo")?
   let cc = process.which("cc")?
-  let triple = pm_target.rust_triple(pm_target.recipe_target()?)?
+  let target = pm_target.recipe_target()?
+  let triple = pm_target.rust_triple(target)?
   let target_root_value = (e"LAPUTA_ROOT" ?? e"XSH_PM_ROOT" ?? "").trim()
   let target_root = if target_root_value != "" { fp"{target_root_value}" } else { cc.parent.parent }
   var libdir = fp"{target_root}/usr/lib"
@@ -108,9 +115,7 @@ export proc build(dest: Path) [fs, process, env, error] {
     pm_rust.rust_stage_standard_library(target_rustlib, staged_rustlib)
   }
 
-  # rustc links a musl target against the libc bundled with the toolchain unless
-  # link-self-contained is off; the programs must link the patched musl package.
-  let rustflags = f"-C target-feature=+crt-static -C link-self-contained=no -C linker={cc} -L native={libdir} --remap-path-prefix={fs.cwd()?}=/build/tinyland"
+  let rustflags = f"{pm_rust.static_musl_flags(target, cc, libdir)?} --remap-path-prefix={fs.cwd()?}=/build/tinyland"
 
   p".cargo/config.toml".remove()
 
@@ -118,6 +123,9 @@ export proc build(dest: Path) [fs, process, env, error] {
     PATH: f"{cc.parent}:{e"PATH" ?? ""}",
     CC: cc.display(),
     HOST_CC: cc.display(),
+    CMAKE_GENERATOR: "Ninja",
+    # img's CMake install populates Cargo's OUT_DIR before rustc links the codecs.
+    DESTDIR: "",
     CARGO_HOME: fp"{fs.cwd()?}/.cargo-home".display(),
     TINYLAND_REVISION: upstream_pins.tinyland_revision,
     CARGO_PROFILE_RELEASE_LTO: "true",

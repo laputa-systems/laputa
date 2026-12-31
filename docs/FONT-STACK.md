@@ -252,7 +252,7 @@ stated scope. Native ARM package and graphical qualification remain open.
 No release was published and the production package pin remains unchanged.
 
 The broader work is the [C-free roadmap](rfc/LAP-51-c-free-userspace.md). The cross-repository
-[XSH queue](https://github.com/laputa-systems/xsh/blob/master/TODO.md)
+[XSH queue](https://github.com/laputa-systems/xsh/tree/master/work/tickets)
 records retained source and outstanding checks. macOS execution remains outside this Linux campaign.
 
 ## Installed footprint before promotion

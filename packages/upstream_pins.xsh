@@ -31,7 +31,7 @@ export let linux_kernel_source = {
 }
 
 ## The shared compositor, daemon, and protocol workspace commit.
-export const tinyland_revision = "2e638f170df47905d36d03a6d59def2e82d8292b"
+export const tinyland_revision = "5547e386da69cd678e6b172a0bdc0ff1ef4db70d"
 
 ## Checksum-pinned workspace and dependency sources shared by its packages.
 export let tinyland_workspace_sources = [
@@ -39,13 +39,13 @@ export let tinyland_workspace_sources = [
     source: fp"https://github.com/laputa-systems/tinyland/archive/{tinyland_revision}.tar.gz",
     kind: "auto",
     architectures: ["all"],
-    checksums: [{arch: "all", sha256: "1d87e92f3211f2bd31b4196d2cbeb90066c3206ddbf1cdd0cfcb203782d3630f"}],
+    checksums: [{arch: "all", sha256: "238d968d0365a676f06f366e6adb893af351de37e0e69c05e1e018d10196bf4d"}],
   },
   {
     source: fp"https://raw.githubusercontent.com/laputa-systems/tinyland/{tinyland_revision}/Cargo.lock => vendor",
     kind: "cargo-vendor",
     architectures: ["all"],
-    checksums: [{arch: "all", sha256: "93827adf3876a99b66e6bbecd61683eb372df2f967102c498f2a100046c74d1e"}],
+    checksums: [{arch: "all", sha256: "92583e0cf2a63fa1a06c5ac3e596f7f204064da559f4671c4360e26bc3b1b670"}],
   },
   {
     source: p"https://github.com/laputa-systems/kbvm/archive/c21a0508a6505639ec0d46e6f21a60de2d83e2e4.tar.gz => git-kbvm",
@@ -54,10 +54,10 @@ export let tinyland_workspace_sources = [
     checksums: [{arch: "all", sha256: "f100ee351808d32f0227d4f29938d51f266a83faea6d37615dd4893856d327f3"}],
   },
   {
-    source: p"https://github.com/joshuarli/img/archive/e5ad56bc9ff086f8f1b54eeade54bdee6286c6ad.tar.gz => git-img",
+    source: p"https://github.com/joshuarli/img/archive/79551f4732ac7bf64a965ad74f80dc9b52625bdb.tar.gz => git-img",
     kind: "cargo-git-workspace",
     architectures: ["all"],
-    checksums: [{arch: "all", sha256: "15ce919932bbce56d5d69735ba0f2beb4011465721dfa5852913e3cd90a3a882"}],
+    checksums: [{arch: "all", sha256: "a93f6f44648c3a49b00b04e2c9282f4f50d46fc36c948e7cbb946702b069cfa4"}],
   },
 ]
 
@@ -77,3 +77,28 @@ export let oxish_release_source = {
 
 ## The licenses, notices and provenance record at the top of the release archive.
 export const oxish_release_documents = ["LICENSE-APACHE", "LICENSE-MIT", "THIRD-PARTY.md", "provenance.json"]
+
+## Both halves of the installed Crabc ABI must move with the generation.
+export const crabc_revision = "221ebad38e2a808de811c482191f586adce45a1b"
+
+## The dynamic archive holds both the interpreter and development files.
+export let crabc_dynamic_source = {
+  source: fp"https://github.com/joshuarli/crabc/releases/download/release-{crabc_revision}/crabc-dynamic-ARCH-unknown-linux-musl.tar.xz => crabc",
+  kind: "archive",
+  architectures: ["all"],
+  checksums: [
+    {arch: "aarch64", sha256: "07f050e007b7580576a566d818f8af2b74ec6ec7fdf2a0d07bb1979bd4a8c940"},
+    {arch: "x86_64", sha256: "dc4c6cf44453004e4466628a51eae66387ac64152181a07eeb3ed3f53f3a7bec"},
+  ],
+}
+
+## The static archive of the same release. Only it carries the unwinder, which shared programs link too.
+export let crabc_static_source = {
+  source: fp"https://github.com/joshuarli/crabc/releases/download/release-{crabc_revision}/crabc-static-ARCH-unknown-linux-musl.tar.xz => crabc",
+  kind: "archive",
+  architectures: ["all"],
+  checksums: [
+    {arch: "aarch64", sha256: "8b735aa69b1778a5aaec18eb9a82be00ed958d11a7a06d5b5b1c6e5f771ddb64"},
+    {arch: "x86_64", sha256: "cb310e5f977fd38223c2ff5873c1ef11d511e71670788da396d96c60b654dbf1"},
+  ],
+}

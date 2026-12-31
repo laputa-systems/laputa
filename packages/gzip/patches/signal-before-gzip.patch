@@ -1,0 +1,13 @@
+--- a/gzip.c
++++ b/gzip.c
+@@ -61,3 +61,4 @@
++#include <signal.h>
+ #include "gzip.h"
+ #include "lzw.h"
+ #include "revision.h"
+@@ -80,5 +81,4 @@
+ #include <limits.h>
+ #include <locale.h>
+-#include <signal.h>
+ #include <stdcountof.h>
+ #include <stddef.h>

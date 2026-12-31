@@ -51,8 +51,8 @@ test test_the_firewall_admits_udp_only_from_link_local_dhcpv6_servers [fs, error
   let forward = [index for index in range(rules.len()) if rules[index] == "chain forward {"]
   assert forward.len() == 1, json.encode(rules)?
   let input = rules[..forward[0]]
-  assert [rule for rule in input if "udp" in rule] == ["udp dport 52840-52903 accept", "ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept"]
-  assert [rule for rule in input if rule.ends_with("accept")].len() == 10, json.encode(input)?
+  assert [rule for rule in input if "udp" in rule] == ["ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept"]
+  assert [rule for rule in input if rule.ends_with("accept")].len() == 8, json.encode(input)?
 }
 
 proc started(xsh_bin: Path, root: Path, run_name: Str) [fs, process, time, error] -> Result[ProcessHandle, Error] {

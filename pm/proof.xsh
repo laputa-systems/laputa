@@ -61,12 +61,12 @@ proc package_dependency_map(root: Path) -> Result[Map[List[Str]]] {
 }
 
 ## Exported PM declaration `verify_package_elf_dependencies`.
-export proc verify_package_elf_dependencies(root: Path, name: Str) [fs, error] -> Result[Unit, Error] {
+export proc verify_package_elf_dependencies(root: Path, name: Str) [fs, env, error] -> Result[Unit, Error] {
   let providers = elfdeps.collect_installed_path_owners(root)?
   let package_deps = package_dependency_map(root)?
   let allowed = elfdeps.runtime_dependency_closure(package_deps.get(name) ?? [], package_deps)
   let manifest = local.load_manifest(fp"{root}/var/lib/xsh-pm/packages/{name}")?
-  let failures = elfdeps.package_elf_dependency_failures(root, name, allowed, manifest, providers)?
+  let failures = elfdeps.package_elf_dependency_failures(root, name, allowed, manifest, providers, arch: pm_util.target_arch()?)?
 
   if ! failures.is_empty() {
     let first = failures[0]
@@ -113,6 +113,21 @@ export proc target_elf(root: Path, rel: Path, name: Str) [fs, process, env, erro
   let header = run.text $readelf "-h" $path_value
   let arch = pm_util.target_arch()?
   ensure(elf_machine_name(arch) in header, f"proof-{name}", f"{rel} is not {arch}")
+}
+
+## Requires a program to share the generation's Crabc and to link no other library.
+## Returns Crabc's loader in `root`: a proof runs the program through it, because the root isn't mounted at `/`.
+export proc shares_crabc(root: Path, rel: Path, name: Str) [fs, process, env, error] -> Result[Path, Error] {
+  target_elf(root, rel, name)
+  let program = fp"{root}/{rel}"
+  let loader = f"ld-crabc-{pm_util.target_arch()?}.so.1"
+  let readelf = readelf_tool()?
+  let segments = run.text $readelf "-l" $program
+  ensure(f"interpreter: /lib/{loader}]" in segments, f"proof-{name}", f"{rel} does not use the shared Crabc")
+  let dynamic = run.text $readelf "-d" $program
+  let needed = [line.trim() for line in dynamic.lines() if "(NEEDED)" in line]
+  ensure(needed.len() == 1 and "[libc.so]" in needed[0], f"proof-{name}", f"{rel} links unexpected libraries: {needed.join(" ")}")
+  root / "usr/lib" / loader
 }
 
 proc proof_xsh_runner() -> Result[Path] {

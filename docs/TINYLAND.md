@@ -136,7 +136,7 @@ The compositor runs on the host with a private home and Wayland socket.
 The scenario waits for the launcher pixels, types a filter and clicks the
 result. The test checks that only Wheel ran and both sockets disappeared.
 The entry uses host `touch` to leave its receipt. A second session opens
-Files with Super+E and checks the pixels of a PNG thumbnail, its inline
+Files with Super+Shift+E and checks the pixels of a PNG thumbnail, its inline
 preview and the separate `see` window. Both sessions use Tinyland's
 own TLR client. This covers packaged programs independently of the
 installed guest's display and input tests.
@@ -158,10 +158,12 @@ services and boot hooks by link, and starts Tinyland in
 windows tile, workspaces are numbered, and programs drive the compositor through its
 control socket.
 
-- **Settings come in two files.** Each generation brings its defaults in
-  `/usr/share/tinyland/desktop.conf`. `/etc/tinyland/desktop.conf` holds only the user's
-  changes: a setting or binding there replaces the default. So new defaults reach an
-  installed system, whose `/etc` stays. A default binding can be replaced but not removed.
+- **Settings load in three layers.** The `tinyland` package installs shared defaults
+  at `/usr/share/tinyland/desktop.conf`. The Workstation integration layer at
+  `/usr/share/laputa/tinyland/desktop.conf` supplies its terminal, browser, bar, audio and
+  unlock paths. If present, `/etc/tinyland/desktop.conf` loads last for user changes.
+  Later settings replace earlier ones, so package updates bring shared defaults forward
+  while the user's `/etc` remains in place. Bindings can be replaced but not removed.
 - **A mistake in `/etc/tinyland/desktop.conf` doesn't keep the desktop from starting.** The
   wrong line is skipped, the bar names it for 20 seconds, and it goes to
   `/var/log/tinyland/current`. If the line looks as if it was about locking, the session
@@ -191,8 +193,10 @@ $XSH_HOST laputa.xsh -- test qemu-workstation
 - A terminal and the browser open as windows and tile without overlapping. The host
   captures one frame and requires the page's colours and the terminal's marker side
   by side.
-- Monocle, tile, `workspace` and `move-to-workspace` change the reported state as
-  Tinyland documents.
+- The default tiles fill the output with no gaps. The browser gets 55% of the
+  width on the left. Monocle gives the focused browser the entire width and
+  hides the terminal. Returning to tile restores the split. The proof also
+  checks `workspace` and `move-to-workspace`.
 - In the terminal, the unprivileged user compiles a Rust program with the installed
   `rustc`. The program then reads the line QEMU types.
 - The page plays a tone that the host finds in QEMU's audio recording.
@@ -289,19 +293,22 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
 | --- | --- |
 | Print Screen | Saves a [picture](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#screenshots) of the output in the home directory |
 | Shift+Print Screen | Saves one of the focused window |
-| Super+Escape | [Locks](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#lock) the session |
-| Super+D | Opens the [launcher](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#launcher): type to filter, Enter or a click starts, Escape closes |
-| Super+E | Opens Files. Press `m` to browse mounted drives and `r` to refresh the listing |
+| Super+Escape | Exits Tinyland to the console |
+| Super+Shift+Escape | [Locks](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#lock) the session |
+| Shift+Enter | Opens the [launcher](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#launcher): type to filter, Enter or a click starts, Escape closes |
+| Super+E | Toggles the layout |
+| Super+Shift+E | Opens Files. Press `m` to browse mounted drives and `r` to refresh the listing |
 
 - **The launcher lists `/usr/share/applications` and nothing else.** The generation brings
-  Terminal, Browser, Files, Mount USB drive and Eject USB drive. The binding names the directory, the font and the
-  terminal for entries that need one, so a changed binding in `/etc/tinyland/desktop.conf`
-  can name others.
+  Terminal, Plain terminal, Browser, Files, Mount USB drive, Eject USB drive and
+  Join Wi-Fi. The binding names the directory, the font and the
+  terminal for entries that need one. The Workstation integration layer supplies the font
+  and terminal paths; a user binding in `/etc/tinyland/desktop.conf` can name others.
 - **The [status bar](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#bar)**
   is `tinyland-bar`, which Tinyland starts with the session. It shows the workspaces, the
   focused window's title, the volume of the first sound card, the network, a battery if
-  there is one, and the local time. The `bar` line in the generation's
-  `desktop.conf` names its place, its font and the card. A line in
+  there is one, and the local time. The `bar` line in the Laputa integration layer
+  names its place, its font and the card. A line in
   `/etc/tinyland/desktop.conf` can replace the bar but not remove it. If the bar dies, its
   rows go back to the windows and it stays away until the next session.
 - **`notify TEXT` shows a [short text](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#notifications)**
@@ -383,7 +390,7 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   [stops the services and unmounts the filesystems](BOOT.md#shutdown) first. Nobody is asked about unsaved
   work: every window closes at once. They need the password as every `doas` does, and without `doas` they
   say so and change nothing. The launcher has no entry for them and the power button does nothing
-  ([LAP-226](../TODO.md)). A drill turns a copy of the built image off, restarts it and then cuts its power, and
+  ([LAP-226](../work/tickets/LAP-226.json)). A drill turns a copy of the built image off, restarts it and then cuts its power, and
   asks each next boot whether the filesystem had to be repaired:
 
   ```sh
@@ -527,15 +534,15 @@ It needs `mkfs.vfat` and `mkfs.ext4` on the host.
 ### Terminal and pager
 
 Super+Return, the launcher's Terminal and the session's first window all run
-`/usr/lib/laputa/terminal.xsh`. It starts Ghostty with the user's shell from `/etc/passwd`.
+`/usr/lib/laputa/terminal.xsh`. It starts XTTY with the user's shell from `/etc/passwd`.
 
-- **No POSIX shell takes part.** Ghostty would start the shell it finds by itself through
-  `/bin/sh`, and that `sh` would stay resident. A `command` in the user's own
-  `~/.config/ghostty/config` still wins, and one without `direct:` starts through `sh` again.
+- **XTTY starts the shell directly.** The launcher passes the account shell after `--`.
+  A legacy `command` in `~/.config/ghostty/config` cannot replace it.
 - **Without that shell there is still a terminal.** `/etc/passwd` can name a shell that the
   running generation doesn't have. The terminal then runs `/bin/xshi` and says so.
-- **Plain terminal,** in the launcher, takes neither the user's shell nor their settings for
-  Ghostty and `xshi`. Use it to repair a mistake in one of them.
+- **Plain terminal** starts `/bin/xshi --no-config` for recovery.
+- The XTTY package supplies the static Crabc unwind executable and matching
+  `xterm-ghostty` terminfo. The separate Ghostty profile retains OpenGL.
 - **`epsh` stays installed as `/usr/bin/sh`** for the [Developer closure](#workstation-desktop)
   and for programs that call `sh` themselves: `make`, `tmux`, `m4`, `cmake`, Git's hooks, shell
   aliases and merge and submodule scripts, `gh`'s shell aliases, Cargo build scripts, and
@@ -548,7 +555,7 @@ The session sets what a login would, because there is none: `USER`, `LOGNAME`, `
 `/etc/passwd`, `LANG=C.UTF-8` and `PAGER=less`. `ssh HOST` takes the name from `USER`, tmux shows letters
 outside ASCII only with such a `LANG`, and `gh` needs `PAGER`. The user's own shell configuration can
 change each of them for what it starts. No `EDITOR` is set yet, because `e` can't be left in this terminal
-([LAP-225](../TODO.md)), so give Git its message with `-m`.
+([LAP-225](../work/tickets/LAP-225.json)), so give Git its message with `-m`.
 
 - **Only colors take effect.** Other control characters in the text are shown, such as `^[`.
 - **A file is read where it is looked at.** Opening a log of 100 MB and going to its end
@@ -655,7 +662,7 @@ was looked into.
 
 The earlier revision mapped the scanout buffer again for every frame, which cost about
 2,000 page faults each time. What the rest goes to is
-[LAP-157](../TODO.md#lap-157--p3--what-tinylands-remaining-millisecond-of-cpu-per-frame-goes-to-is-unmeasured).
+[LAP-157](../work/tickets/LAP-157.json).
 
 Moving a window needs no client, and its 7 ms is about half a refresh, the average wait
 for the next flip. Typing and scrolling add the client's own drawing.

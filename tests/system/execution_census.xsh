@@ -1,5 +1,28 @@
 ##! Behavior coverage for what the execution census concludes from a guest's record.
+use pm.fingerprint
+use pm.generation
+use pm.recipe
+use pm.types as pm_types
 use system.execution_census as census
+
+test census_only_reports_matching_target_inputs [fs, env, error] {
+  let root = fs.cwd()?
+  let target = pm_types.X86_64LinuxMusl
+  let pkg = recipe.load_package_for_target(root / "packages/xtty", target)?
+  let digest = fingerprint.package_build_input(root, pkg, target)?
+  let receipt = pm_types.GenerationReceipt(
+    format: "test", generation_sha256: "test", build_plan_sha256: "test", root_sha256: "test",
+    profile: {name: "test", overlay_sha256: "test", replacements: [], state_format: null},
+    target:, runtime_roots: ["xtty"], artifacts: [{package_name: "xtty", package_id: "xtty", artifact_key: "terminal"}],
+  )
+  let pins = census.source_pins(root, receipt, {terminal: digest})?.get("terminal")?
+  assert pins.len() == 1 and pins[0].repository == "laputa-systems/xtty"
+  let source = pkg.upstream_sources[0]
+  assert pins[0].revision.byte_len() == 40 and pins[0].revision in source.source.display()
+  assert pins[0].sha256 == fingerprint.applicable_checksum(source, target)?
+  assert pins[0].sha256 != fingerprint.applicable_checksum(source, pm_types.Aarch64LinuxMusl)?
+  assert census.source_pins(root, receipt, {terminal: "different"})?.is_empty()
+}
 
 # A boot in which PID 1 is first the census agent and then the system's init, a script starts a program that ends within a millisecond, and the agent starts something itself.
 const TRACE = """# tracer: nop
@@ -29,7 +52,8 @@ pure resident(pid: Int, parent: Int, program: Str) -> census.Resident {
 
 pure observed(trace: Str, lost = 0) -> census.Observed {
   {
-    trace,
+    receipt_sha256: "receipt", trace,
+    installed_sha256_by_path: {["/usr/bin/brief"]: b"brief".sha256().hex()},
     lost,
     snapshots: [{
       scenario: "idle",
@@ -140,4 +164,104 @@ test census_reports_what_changed_between_two_boots [error] {
   }
   assert census.changes_of(before, before) == []
   assert census.changes_of(before, after) == ["runs boot: /usr/bin/brief 1 -> 0", "installed tools -6 bytes"]
+}
+
+test census_binds_native_files_to_the_installed_artifact [fs, error] {
+  let table = json.read(p"qualification/native-census/components.json")?
+  let providers = json.get(table, ["providers"])?.require(List[census.Provider])?
+  let migrations = json.get(table, ["workstation"])?.require(List[census.Migration])?
+  let record = observed(TRACE)
+  census.verify_receipt(record, "receipt")?
+  assert census.verify_receipt(record, "different receipt") is Err(_)
+  assert census.verify_receipt({...record, installed_sha256_by_path: {}}, "receipt") is Err(_)
+  assert census.verify_receipt({...record, installed_sha256_by_path: {["/init"]: b"link".sha256().hex()}}, "receipt") is Err(_)
+  assert census.verify_receipt({...record, installed_sha256_by_path: {["/usr/bin/brief"]: "bad"}}, "receipt") is Err(_)
+  assert census.verify_receipt({...record, files: [@record.files, record.files[1]]}, "receipt") is Err(_)
+  let files: List[census.Installed] = [
+    {path: "/usr/lib/libc.so", kind: .Library, package: "musl", bytes: 15},
+    {path: "/usr/bin/brief", kind: .Executable, package: "seatd-rs", bytes: 10},
+    {path: "/usr/bin/new", kind: .Executable, package: "", bytes: 16},
+    {path: "/usr/bin/alias", kind: .Link, package: "seatd-rs", bytes: 0},
+    {path: "/usr/lib/buildlib/sdk.xsh", kind: .Script, package: "buildlib", bytes: 42},
+  ]
+  let report = census.report_of({...record, files}, "g1", [])?
+  let artifacts = [
+    {package_name: "seatd-rs", package_id: "seatd-rs-1", artifact_key: "first"},
+    {package_name: "musl", package_id: "musl-2", artifact_key: "second"},
+    {package_name: "buildlib", package_id: "buildlib-1", artifact_key: "third"},
+  ]
+  let rows = census.closure_of(report, artifacts, providers, migrations)?
+  assert rows.len() == 5
+  assert rows[0].language == null and rows[0].replacement == null
+  assert rows[0].repository == "laputa-systems/tinyland"
+  assert rows[1].path == "/usr/bin/brief" and rows[1].qualification == .ExecutedHere
+  assert rows[1].provider == "seatd-rs" and rows[1].artifact_key == "first"
+  assert rows[1].repository == "laputa-systems/tinyland" and rows[1].replacement == "XSH"
+  assert rows[2].artifact_key == null and rows[2].provider == null
+  assert rows[3].language == "XSH" and rows[3].repository == "laputa-systems/buildlib"
+  assert rows[4].language == "C" and rows[4].qualification == .PresentOnly
+  assert rows[4].replacement == "Crabc" and rows[4].artifact_key == "second"
+  assert census.closure_of(report, [], providers, migrations) is Err(_)
+  assert census.closure_of(report, artifacts, providers, [@migrations, @migrations]) is Err(_)
+}
+
+test census_requires_both_overlay_and_guest_bytes [fs, error] { |ctx|
+  let overlay = test.temp_dir(ctx, name: "overlay")?
+  let script = overlay / "command"
+  script.write("hello")
+  let digest = generation.overlay_digest(overlay)?
+  let row: census.ClosureEntry = {
+    path: "/command", kind: .Script, provider: null, package_id: null, artifact_key: null,
+    repository: null, language: null, replacement: null, qualification: .PresentOnly,
+  }
+  let measured = {["/command"]: hash.sha256(script)?.hex()}
+  let owned: census.ClosureEntry = {...row, provider: "package"}
+  let link: census.ClosureEntry = {...row, kind: .Link}
+  let files = census.overlay_files(overlay, digest, measured, [row, owned, link])?
+  assert files[0] == {...row, repository: "laputa-systems/laputa"}
+  assert files[1] == owned and files[2] == link
+  assert census.proof_paths(measured, measured, [row])? == ["/command"]
+  assert census.proof_paths({}, measured, [row])?.is_empty()
+  assert census.proof_paths(measured, {}, [row]) is Err(_)
+  assert census.proof_paths(measured, {["/command"]: "wrong"}, [row]) is Err(_)
+  for other in files {
+    assert census.proof_paths(measured, measured, [other]) is Err(_)
+  }
+  assert census.overlay_files(overlay, digest, {["/command"]: b"changed".sha256().hex()}, [row])? == [row]
+  (overlay / "other").write("unrelated")
+  assert census.overlay_files(overlay, digest, measured, [row])? == [row]
+}
+
+test census_rejects_retired_native_paths_without_execution_or_a_previous_boot [error] {
+  let report = census.report_of(observed(TRACE), "g1", [])?
+  let file = census.Installed(path: "/usr/bin/unused", kind: .Executable, package: "", bytes: 21)
+  let former = census.Migration(
+    package: "old-tool", language: "Rust", repository: null, replacement: "XSH",
+    retired_native_paths: [file.path],
+  )
+  let unobserved = {...report, installed: [file]}
+  assert census.closure_of(unobserved, [], [], [former]) is Err(_)
+  let artifacts = [{package_name: "other", package_id: "other-1", artifact_key: "new"}]
+  let renamed: census.Installed = {...file, package: "other", kind: .Library}
+  assert census.closure_of({...report, installed: [renamed]}, artifacts, [], [former]) is Err(_)
+  let planned: census.Migration = {...former, retired_native_paths: null}
+  assert census.closure_of(unobserved, [], [], [planned])?.len() == 1
+  let allowed: List[census.FileKind] = [.Script, .Link]
+  for kind in allowed {
+    assert census.closure_of({...report, installed: [{...file, kind}]}, [], [], [former])?.len() == 1
+  }
+  for invalid in [["usr/bin/unused"], ["/"], ["/usr/../bin/unused"], [file.path, file.path]] {
+    assert census.closure_of({...report, installed: []}, [], [], [{...former, retired_native_paths: invalid}]) is Err(_)
+  }
+}
+
+test census_native_closure_rejects_swaps_even_at_equal_count [error] {
+  let base = census.report_of(observed(TRACE), "g1", [])?
+  let tool = base.installed[1]
+  let empty = {...base, installed: []}
+  assert census.native_additions(base, base) == []
+  assert census.native_additions(base, empty) == []
+  assert census.native_additions(empty, base) == ["new native /usr/bin/brief from tools"]
+  assert census.native_additions(base, {...base, installed: [{...tool, package: "other"}]}) == ["new native /usr/bin/brief from other"]
+  assert census.native_additions(base, {...base, installed: [{...tool, kind: .Library}]}) == ["new native /usr/bin/brief from tools"]
 }

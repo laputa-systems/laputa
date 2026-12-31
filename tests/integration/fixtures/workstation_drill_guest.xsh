@@ -50,7 +50,7 @@ export proc unlock(session: desk.Session, keyboard: Int) {
 export proc start_entry(session: desk.Session, entry: Str) -> Result[Int, Error] {
   let command = [line for line in fp"/usr/share/applications/{entry}.desktop".read_text()?.lines() if line.starts_with("Exec=")][0][5..]
   let count = desk.desktop(session.socket)?.windows.len()
-  desk.act(session.socket, ["spawn", "/usr/bin/ghostty-custom", "-e", @command.words()])
+  desk.act(session.socket, ["spawn", "/usr/bin/xtty", "--windowed", "--", @command.words()])
   count
 }
 

@@ -41,9 +41,12 @@ Build and test one reference system natively for this host:
 aarch64 under HVF on macOS, aarch64 or x86_64 under KVM on Linux.
 Profiles: qemu-tinyland-ghostty (canonical kiosk on virgl),
 qemu-tinyland-terminal (Tinyland and Ghostty on virtio 2D),
+qemu-xtty (experimental Tinyland and XTTY on virtio 2D),
+qemu-maintained-xtty (maintained Tinyland and XTTY desktop with OxiSH),
 qemu-tinyland-browser (canonical kiosk plus Chromium),
 qemu-tinyland-audio (desktop sound),
 qemu-tinyland-venus (experimental Play on Venus),
+qemu-serial (minimal headless serial-login system),
 qemu-maintained (long-lived services), qemu-self-hosting (disposable guest for
 the replay fixtures), qemu-developer (clone, build and test XSH with installed tools),
 qemu-workstation (Tinyland desktop with a terminal, a browser and the

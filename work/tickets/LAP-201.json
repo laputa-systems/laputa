@@ -1,0 +1,21 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-201"
+  },
+  "title": "A script killed by a signal under doas can still read as an ordinary failure",
+  "priority": "P3",
+  "state": "open",
+  "problem": "A `doas` built with PAM waits for the command and turns a death by signal into exit 128 plus the signal, so xinfra reports the step as failed without effect when its outcome is unknown. Seen with Ubuntu's doas 6.8.2. Alpine's build and a death by signal over SSH have not been tried. Where: `escalated_command` in `xinfra/lib/infra/shell.xsh`, `capture_result` and `exec_ssh` in `xinfra/lib/infra/transport.xsh`, `output` in `xinfra/lib/infra/mutate.xsh`.",
+  "recommendation": "Run the case on the Alpine fixture, as the plain and as the escalated login. If Alpine's `doas` also hides the signal, decide how an escalated script reports it, because its own exit status can be above 128 too.",
+  "done_when": [
+    "A fixture test kills the script over SSH for both logins and gets an abnormal end."
+  ],
+  "scope": [
+    "xinfra/lib/infra/shell.xsh",
+    "xinfra/lib/infra/transport.xsh",
+    "xinfra/lib/infra/mutate.xsh"
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-244"
+  },
+  "title": "Do not use a WPA3 password on a WPA2 twin at the first join",
+  "priority": "P2",
+  "state": "open",
+  "campaign": "laputa-station",
+  "problem": "A first join takes its protection from what is in range. If only a WPA2 access point with the name of a WPA3 network is heard, the station starts a WPA2 handshake with the typed password. The password is not sent, but the twin can test guesses against the answer offline. Saved WPA3 networks are not affected.",
+  "recommendation": "Show the protection in the list and the prompt, and let the request name the one that the user chose.",
+  "done_when": [
+    "A join that asked for WPA3 sends nothing to a WPA2 access point with the same name.",
+    "The wifi command shows which protection it will use before it asks for the password."
+  ],
+  "scope": [
+    "system",
+    "profiles/qemu-workstation"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-235"
+    }
+  ]
+}

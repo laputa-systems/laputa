@@ -1,0 +1,1 @@
+../../../../../qemu-maintained/usr/lib/init/rc.early.d/00-maintained-state.boot

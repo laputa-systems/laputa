@@ -188,7 +188,7 @@ fixture = "tests/integration/workstation_session.xsh"
 
 [[requirement]]
 product = "virtual-desktop"
-consumer = "ghostty-custom"
+consumer = "xtty"
 linux = "CONFIG_UNIX98_PTYS"
 contract = "PTY allocation, interactive input and terminal exit"
 status = "fixture"

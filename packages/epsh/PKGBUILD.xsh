@@ -1,5 +1,6 @@
 ##! The standalone epsh POSIX shell, built from the owned ish producer at a pinned master commit.
 ##! The Developer profile links it as /usr/bin/sh.
+use pm.rust as pm_rust
 use pm.target as pm_target
 
 ## Package name.
@@ -67,10 +68,8 @@ export proc build(dest: Path) [fs, process, env, error] {
   let cargo = if fp"{toolchain}/cargo".exists() { fp"{toolchain}/cargo" } else { process.which("cargo")? }
   let rustc = if fp"{toolchain}/rustc".exists() { fp"{toolchain}/rustc" } else { process.which("rustc")? }
 
-  # rustc links a musl target against the libc bundled with the toolchain unless
-  # link-self-contained is off; the shell must link the patched musl package.
   # The remap keeps the random build directory out of panic messages, so a rebuild gives the same bytes.
-  let rustflags = f"-C panic=abort -C target-feature=+crt-static -C link-self-contained=no -C linker={cc} -L native={libdir} --remap-path-prefix={fs.cwd()?}=/build/epsh"
+  let rustflags = f"-C panic=abort {pm_rust.static_musl_flags(target, cc, libdir)?} --remap-path-prefix={fs.cwd()?}=/build/epsh"
 
   p".cargo/config.toml".remove()
 

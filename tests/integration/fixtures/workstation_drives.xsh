@@ -224,8 +224,16 @@ proc kept_back() {
   unplug(loader)
 }
 
+# What still can't be interrupted after 10 seconds. A kernel worker sleeps like that for a moment whenever it waits.
 proc stuck() -> Result[Str, Error] {
-  [f"{entry.command} ({entry.pid})" for entry in process.list()? if entry.status.starts_with("D")].join(" ")
+  var waiting: List[Str] = []
+  for attempt in range(11) {
+    let now = [f"{entry.command} ({entry.pid})" for entry in process.list()? if entry.status.starts_with("D")]
+    waiting = if attempt == 0 { now } else { [entry for entry in waiting if entry in now] }
+    return "" when waiting.is_empty()
+    time.sleep(1s)
+  }
+  waiting.join(" ")
 }
 
 # Pull the drive while the user writes to it.
@@ -253,7 +261,8 @@ proc pull(image: Str, kind: Str, partitioned: Bool) {
   guest.expect(f"pull-{kind}-cleared", listed.code == 0 and f"{volume} was pulled out" in listed.said and mounted_from(disk)?.is_empty() and ! place.exists()?, listed.said)
   notified(f"pull-{kind}", f"{volume} was pulled out before it was ejected. What was written last may be missing.")
   time.sleep(2s)
-  guest.expect(f"pull-{kind}-nothing-hangs", stuck()? == "", stuck()?)
+  let hung = stuck()?
+  guest.expect(f"pull-{kind}-nothing-hangs", hung == "", hung)
 }
 
 # With the setting, a drive is mounted once when it comes, and never against what the user did since.

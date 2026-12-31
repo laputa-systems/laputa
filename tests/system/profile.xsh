@@ -1,4 +1,5 @@
 ##! Behavior coverage for loading and validating the qemu-tinyland-ghostty profile.
+use guest.qemu-workstation-proof as desk
 use pm.recipe
 use system.profile
 use system.types
@@ -20,6 +21,7 @@ test test_qemu_tinyland_ghostty_profile_has_exact_runtime_intent [fs, error] {
     "tinyland",
     "ghostty-custom",
     "play",
+    "ffmpeg",
     "font-ttf-noto-sans-devanagari",
     "font-ttc-noto-sans-cjk",
     "font-ttf-noto-color-emoji",
@@ -81,7 +83,7 @@ test test_qemu_tinyland_ghostty_profile_has_exact_runtime_intent [fs, error] {
 test test_qemu_tinyland_terminal_is_independent_of_media_and_virgl [fs, error] {
   let kiosk = profile.load_system_profile("qemu-tinyland-ghostty", profiles_root())?
   let terminal = profile.load_system_profile("qemu-tinyland-terminal", profiles_root())?
-  assert terminal.package_roots == [name for name in kiosk.package_roots if name != "play"].push("font-ttf-dejavu-sans")
+  assert terminal.package_roots == [name for name in kiosk.package_roots if name not in ["play", "ffmpeg"]].push("font-ttf-dejavu-sans")
   assert terminal.forbidden_packages == [@kiosk.forbidden_packages, "play", "chromium"]
   assert terminal.forbidden_sonames == kiosk.forbidden_sonames
   assert terminal.qemu_gpu == .Virtio2d
@@ -111,11 +113,16 @@ test test_workstation_profile_composes_the_desktop_and_the_developer_closure [fs
   let desktop = profile.load_system_profile("qemu-tinyland-browser", profiles_root())?
   let developer = profile.load_system_profile("qemu-developer", profiles_root())?
   let value = profile.load_system_profile("qemu-workstation", profiles_root())?
-  let composed = [@desktop.package_roots, @developer.package_roots]
+  assert "ghostty-custom" in value.forbidden_packages
+  for arch in ["x86_64", "aarch64"] {
+    let roots = profile.runtime_roots(value, arch)
+    assert "xtty" in roots and "ghostty-custom" not in roots
+  }
+  let composed = [@[name for name in desktop.package_roots if name != "ghostty-custom"], "xtty", @developer.package_roots]
   for name in composed {
     assert [root for root in value.package_roots if root == name].len() == 1, name
   }
-  assert ([name for name in value.package_roots if name not in composed] |> sort) == ["crabtables", "e", "fastermod", "fz", "gh", "tinyland-launcher", "tmux", "tzdata", "wpa_supplicant", "xnet"]
+  assert ([name for name in value.package_roots if name not in composed] |> sort) == ["e", "fastermod", "fz", "gh", "tinyland-launcher", "tmux", "tzdata", "wpa_supplicant"]
   for name in ["dbus", "pulseaudio", "pipewire", "xwayland", "gtk", "pango", "systemd"] {
     assert name in value.forbidden_packages, name
   }
@@ -131,16 +138,46 @@ test test_workstation_profile_composes_the_desktop_and_the_developer_closure [fs
 test test_workstation_files_entry_runs_the_packaged_view [fs, env, error] { |ctx|
   let overlay = fp"{test.temp_dir(ctx, name: "workstation-files")?}/overlay"
   profile.copy_overlay(p"profiles/qemu-workstation", overlay)
+  let names = [entry.name for entry in fs.children(fp"{overlay}/usr/share/applications")? |> sort-by .name]
+  assert names == desk.LAUNCHER_ENTRIES
   let entry = fp"{overlay}/usr/share/applications/files.desktop".read_lines()?
-  let bindings = fp"{overlay}/usr/share/tinyland/desktop.conf".read_lines()?
+  let bindings = fp"{overlay}/usr/share/laputa/tinyland/desktop.conf".read_lines()?
+  assert !fp"{overlay}/usr/share/tinyland/desktop.conf".exists()?
   assert "Exec=/usr/bin/view" in entry
-  assert "bind super+e spawn /usr/bin/view" in bindings
+  assert !("bind super+e" in bindings)
+  assert !("bind super+shift+e spawn /usr/bin/view" in bindings)
+  assert !("bind super+esc" in bindings)
+  assert !("bind super+shift+esc lock" in bindings)
+  assert [line for line in bindings if line.starts_with("gap ")] == []
+  assert [line for line in bindings if line.starts_with("border ")] == []
+  for inherited in [
+    "bind super+k focus prev",
+    "bind super+m layout monocle",
+    "bind super+f toggle-fullscreen",
+    "bind super+6 workspace 6",
+    "bind super+shift+6 move-to-workspace 6",
+    "bind super+9 workspace 9",
+    "bind super+shift+9 move-to-workspace 9",
+  ] {
+    assert !(inherited in bindings), inherited
+  }
+  assert "bind super+enter spawn /usr/lib/laputa/terminal.xsh" in bindings
+  assert "bind ctrl+enter spawn /usr/lib/laputa/terminal.xsh" in bindings
+  assert "bind shift+enter spawn /usr/bin/tinyland-launcher --font /usr/share/fonts/TTF/DejaVuSans.ttf --entries /usr/share/applications -- /usr/bin/xtty --windowed --" in bindings
+  let session = fp"{overlay}/usr/lib/laputa/tinyland-interactive.xsh".read_text()?
+  assert "let settings = [\"--desktop\", \"/usr/share/tinyland/desktop.conf\", \"--desktop\", \"/usr/share/laputa/tinyland/desktop.conf\", @if changes.exists()" in session
+  assert "let changes = p\"/etc/tinyland/desktop.conf\"" in session
+  assert "@if changes.exists() { [\"--desktop\", f\"{changes}\"] } else { [] }" in session
+  assert "\"tinyland\", \"--seat\", @settings, \"--\", \"/usr/lib/laputa/terminal.xsh\"" in session
+  let compositor = recipe.load_package(p"packages/tinyland")?
+  assert p"usr/share/tinyland/desktop.conf" in [item.path for item in compositor.filetree]
   let pkg = recipe.load_package(p"packages/tinyland-launcher")?
   let paths = [item.path for item in pkg.filetree]
   assert p"usr/bin/view" in paths
   assert p"usr/bin/see" in paths
   assert "font-ttf-dejavu-sans" in pkg.runtime_only_deps
   assert "play" in profile.load_system_profile("qemu-workstation", profiles_root())?.package_roots
+  assert p"usr/bin/player" in [item.path for item in recipe.load_package(p"packages/play")?.filetree]
 }
 
 test test_workstation_overlay_carries_the_desktop_files_and_the_developer_links [fs, error] { |ctx|
@@ -196,11 +233,10 @@ test test_the_workstation_terminal_starts_without_the_users_shell_or_settings [f
     map_root_user: true,
   )?
   assert status.ok, output.read_text() ?? ""
-  let settings = ["--config-file=?/home/laputa/.config/ghostty/config", "--config-file=?/home/laputa/.config/ghostty/config.ghostty"]
-  let instead = "direct:/usr/lib/laputa/terminal.xsh --instead-of-shell"
+  let instead = ["/usr/lib/laputa/terminal.xsh", "--instead-of-shell"]
   for started in json.read(output)?.require(List[Started])? {
-    let command = if started.plain { "direct:/bin/xshi --no-config" } else if started.shell in ["/bin/xshi", "/usr/bin/xsh"] { f"direct:{started.shell}" } else { instead }
-    assert started.argv == ["ghostty-custom", "--config-default-files=false", f"--command={command}", @if started.plain { [] } else { settings }, "--title=x"], f"{started.shell}: {started.argv.join(" ")}"
+    let command = if started.plain { ["/bin/xshi", "--no-config"] } else if started.shell in ["/bin/xshi", "/usr/bin/xsh"] { [started.shell] } else { instead }
+    assert started.argv == ["xtty", "--windowed", "--still", "--", @command], f"{started.shell}: {started.argv.join(" ")}"
   }
 }
 
@@ -216,7 +252,7 @@ test test_the_workstation_session_has_what_a_login_sets_up [fs, process, error] 
   )?
   assert status.ok, output.read_text() ?? ""
   let set = [line for line in output.read_text()?.lines() if ! line.starts_with("PATH=")]
-  assert set == ["HOME=/home/laputa", "LANG=C.UTF-8", "LIBSEAT_BACKEND=seatd", "LOGNAME=laputa", "PAGER=less", "SHELL=/bin/xshi", "USER=laputa", "XDG_RUNTIME_DIR=/run/user/1000"], set.join(" ")
+  assert set == ["HOME=/home/laputa", "LANG=C.UTF-8", "LIBSEAT_BACKEND=seatd", "LOGNAME=laputa", "MIMALLOC_PURGE_DELAY=0", "PAGER=less", "SHELL=/bin/xshi", "TINYLAND_PLAYER_PREVIEWS=/usr/bin/player", "USER=laputa", "XDG_RUNTIME_DIR=/run/user/1000"], set.join(" ")
 }
 
 # The end of the first process of a pid namespace says how the machine went down.
@@ -486,24 +522,6 @@ test test_runtime_roots_leave_the_efi_stub_out_where_it_is_not_built [fs, error]
   assert portable.len() == value.package_roots.len() - 1
 }
 
-test test_runtime_roots_follow_each_recipe_architecture [fs, env, error] {
-  let x86_64_only = collect {
-    for entry in fs.children(p"packages") |> sort-by .name {
-      continue unless entry.kind == "dir" and fp"{entry.path}/PKGBUILD.xsh".exists()
-      let pkg = recipe.load_package(entry.path)?
-      yield pkg.name when pkg.architectures == ["x86_64"]
-    }
-  }
-  assert (x86_64_only |> sort) == (profile.x86_64_only_packages |> sort)
-
-  let workstation = profile.load_system_profile("qemu-workstation", profiles_root())?
-  let portable = profile.runtime_roots(workstation, "aarch64")
-  for name in ["chromium", "play"] {
-    assert name in workstation.package_roots and ! (name in portable), name
-  }
-  assert "tinyland" in portable and "ghostty-custom" in portable and "git" in portable
-}
-
 test test_an_overlay_keeps_its_own_links_and_copies_what_links_to_another_profile [fs, error] {
   let handle = fs.tempdir()?
   let root = handle.host_path()?
@@ -546,4 +564,47 @@ test test_qemu_maintained_profile_is_not_a_development_image [fs, error] {
   assert value.proof.ready_marker.starts_with("LAPUTA_MAINTAINED_PROOF_")
   assert value.proof.success_marker.starts_with("LAPUTA_MAINTAINED_PROOF_")
   assert value.proof.failure_marker.starts_with("LAPUTA_MAINTAINED_PROOF_")
+}
+
+test test_qemu_maintained_xtty_combines_desktop_and_ssh_roots [fs, error] {
+  let desktop = profile.load_system_profile("qemu-xtty", profiles_root())?
+  let value = profile.load_system_profile("qemu-maintained-xtty", profiles_root())?
+  assert ! value.development
+  assert value.proof == desktop.proof
+  for package in ["xtty", "tinyland", "oxish", "crabtables", "laputa-net", "laputa-net-ipv6", "mesa-aurora"] {
+    assert package in value.package_roots
+  }
+  for package in desktop.package_roots {
+    assert package in value.package_roots
+  }
+  tempdir scratch {
+    let overlay = scratch / "overlay"
+    profile.copy_overlay(profiles_root() / value.name, overlay)
+    assert "qemu-maintained-xtty-proof.xsh" in (overlay / "usr/lib/laputa/tinyland-proof-launch.xsh").read_text()?
+    assert (overlay / "usr/lib/init/rc.early.d/00-maintained-state.boot").is_file()?
+    let inittab = (overlay / "etc/inittab").read_text()?
+    assert "/usr/lib/laputa/qemu-maintained-health.xsh" in inittab
+    assert "/usr/lib/laputa/tinyland-proof-launch.xsh" in inittab
+  }
+}
+
+test test_xtty_keeps_the_terminal_proof_without_a_browser [fs, error] {
+  let reference = profile.load_system_profile("qemu-tinyland-terminal", profiles_root())?
+  let candidate = profile.load_system_profile("qemu-xtty", profiles_root())?
+  for arch in ["x86_64", "aarch64"] {
+    let roots = profile.runtime_roots(candidate, arch)
+    assert "xtty" in roots and "tinyland" in roots and "seatd-rs" in roots
+    for package in ["ghostty-custom", "play", "chromium"] {
+      assert package not in roots and package in candidate.forbidden_packages
+    }
+    assert ("laputa-efi-stub" in roots) == (arch == "x86_64")
+  }
+  assert candidate.proof == {...reference.proof, cmdline_flag: "LAPUTA_QEMU_XTTY_PROOF"}
+  assert candidate.qemu_gpu == .Virtio2d
+  tempdir scratch {
+    let overlay = scratch / "overlay"
+    profile.copy_overlay(profiles_root() / candidate.name, overlay)
+    assert "/usr/bin/xtty" in (overlay / "usr/lib/laputa/tinyland-interactive.xsh").read_text()?
+    assert (overlay / "usr/lib/laputa/tinyland-session.xsh").is_file()?
+  }
 }

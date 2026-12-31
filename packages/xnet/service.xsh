@@ -6,9 +6,8 @@
 export const agent_path = p"/etc/xnet/agent.json"
 ## Durable state directory: enrollment keys, controller map, relay grant, adapter state.
 export const state_dir = p"/var/lib/xnet"
-# The runtime stop and reload markers live under /run/xnet, created with that directory at start.
-## The XSH runtime the xnet sources require, beside the adapter binary.
-export const runtime_path = p"/usr/lib/xnet/bin/xsh"
+## The system XSH shared by the daemon and its configuration check.
+export const runtime_path = p"/usr/bin/xsh"
 ## The daemon entry point of the pinned xnet sources.
 export const daemon_path = p"/usr/lib/xnet/src/node/daemon.xsh"
 
@@ -39,6 +38,13 @@ export pure daemon_argv(
   ]
 }
 
+## Boot only with a valid node configuration. Enrollment supplies keys later.
+export proc boot_targets(agent: Path, runtime: Path, checker: Path, sources: Path) [fs, process, error] -> List[Str] {
+  return [] unless agent.is_file() ?? false
+  let command = process.command_argv(runtime, [runtime, checker, agent], env: {XSH_MODULE_PATH: sources})
+  if process.run(command)?.ok { ["boot"] } else { [] }
+}
+
 ## The xinit service record. The daemon needs the firewall and the network up; its
 ## adapters open UDP sockets and the daemon speaks rtnetlink and WireGuard generic
 ## netlink, so the service keeps network access. It reads its configuration, CA and
@@ -53,9 +59,7 @@ export let service = {
     daemon_argv(),
     env: {XSH_MODULE_PATH: "/usr/lib/xnet/src"},
   ),
-  targets: [
-    "boot",
-  ],
+  targets: boot_targets(agent_path, runtime_path, p"/usr/lib/xnet/configured.xsh", p"/usr/lib/xnet/src"),
   dependencies: {
     need: [
       "firewall",

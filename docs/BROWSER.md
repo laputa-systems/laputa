@@ -61,7 +61,7 @@ composites on the virgl GPU and hands Tinyland dma-bufs. Their pixels live on th
 Tinyland asks for a copy of each frame before it reads one; its revisions before
 `4b5dc25a` showed the browser black.
 
-QEMU attaches `virtio-sound-pci` with `-audiodev wav,id=snd0,path=.../audio.wav`
+QEMU attaches `virtio-sound-pci` with `-audiodev wav,id=snd0,timer-period=2000,path=.../audio.wav`
 for profiles that select `qemu_audio: .VirtioSnd`. The profile requests 4096M
 of guest memory and 1280x800 virgl scanout. The kernel configuration enables
 `CONFIG_SECCOMP=y` and `CONFIG_SECCOMP_FILTER=y` in addition to the existing

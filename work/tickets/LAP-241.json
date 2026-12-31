@@ -1,0 +1,20 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-241"
+  },
+  "title": "Run the trust-update key ceremony with an owned tool",
+  "priority": "P3",
+  "state": "open",
+  "problem": "The key ceremony in docs/CERTIFICATE-TRUST.md tells the operator to create the key and sign with the openssl command line. Laputa ships no such command.",
+  "recommendation": "Use an owned Ed25519 implementation. Keep the raw 32-byte public key and 64-byte signature formats, so installed systems verify the result unchanged. Do not create a production key as part of this work.",
+  "done_when": [
+    "The documented ceremony uses only owned tools.",
+    "A test key made by the new steps signs metadata that the existing trust update accepts, and a changed byte is refused."
+  ],
+  "scope": [
+    "docs/CERTIFICATE-TRUST.md"
+  ]
+}

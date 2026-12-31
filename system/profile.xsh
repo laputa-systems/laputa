@@ -160,23 +160,9 @@ proof-input-mode\t{types.proof_input_mode_text(value.proof.input_mode)}
   bytes.from_text(body).sha256().hex()
 }
 
-## Packages whose recipes declare x86_64 only. The catalog omits a package whose
-## architectures exclude a target, so a profile that names one of these roots is
-## planned without it on another architecture. `tests/system/profile.xsh` keeps
-## this list equal to the recipes' declared architectures.
-export const x86_64_only_packages: List[Str] = [
-  "amd-ucode",
-  "chromium",
-  "laputa-efi-stub",
-  "linux-exec-trace",
-  "linux-hwsim",
-  "play",
-]
-
-## The package roots VALUE selects for ARCH. A root whose package is built only
-## for x86_64 is left out on another architecture, where no recipe exists for it.
+## The package roots VALUE selects for ARCH. The EFI stub is built only for x86_64.
 export pure runtime_roots(value: types.SystemProfile, arch: Str) -> List[Str] {
-  [name for name in value.package_roots if arch == "x86_64" or !(name in x86_64_only_packages)]
+  [name for name in value.package_roots if arch == "x86_64" or name != "laputa-efi-stub"]
 }
 
 ## The runtime packages of a generation that the profile forbids, in generation order.

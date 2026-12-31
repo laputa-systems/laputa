@@ -1,0 +1,22 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-250"
+  },
+  "title": "Decide whether kernel builds are confined by default",
+  "priority": "P3",
+  "state": "open",
+  "problem": "The package manager can build the kernel with its tasks confined by Landlock. 3,497 of 3,501 tasks ran confined, the package was byte-identical to an ordinary build, and the added time was within noise. Confinement is still off by default.",
+  "recommendation": "Turn it on, refuse a host without Landlock ABI 6 with a clear message, and keep an explicit way to turn it off.",
+  "done_when": [
+    "The default matches the owner's answer, and docs/DEVELOPMENT.md states which hosts can build."
+  ],
+  "scope": [
+    "docs/DEVELOPMENT.md"
+  ],
+  "decision_ids": [
+    "LAP-250/confinement"
+  ]
+}

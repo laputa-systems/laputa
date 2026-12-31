@@ -1,0 +1,22 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-211"
+  },
+  "title": "A `/etc/doas.conf` that doesn't load leaves no way to open the Workstation's lock",
+  "priority": "P3",
+  "state": "open",
+  "problem": "Tinyland asks `doas` to check the password. `doas` loads no rules at all while `/etc/doas.conf` is missing, can be written by others, or has a line that doesn't parse. Then no password opens the lock, and nobody can become root to repair the file. With `lock-at-start yes`, which the installer writes with a password, a reboot doesn't help, and an earlier generation reads the same `/etc`. No other login exists. A changed or deleted rule in a file that loads no longer matters: the lock's rule is in `/etc/doas.d`. `tests/integration/lock_rule.xsh` shows both. Where: `profiles/qemu-workstation/usr/lib/init/rc.d/01-workstation-lock.boot`, `unlock-check` in `profiles/qemu-workstation/usr/share/tinyland/desktop.conf`, `load_paths` in doas-rs.",
+  "recommendation": "At boot, keep a copy of the last policy that loads, and put it back when the current one doesn't. That can bring back a looser policy than the one a person was writing, so it needs the owner's decision. A root service that only checks a password would open the lock but leave nobody able to become root. An attempt must cost no less than it does now, and a failed check must never open the lock.",
+  "done_when": [
+    "With a missing or malformed `/etc/doas.conf`, the right password opens the lock after a restart, a wrong one doesn't, and the user can become root to repair the file."
+  ],
+  "scope": [
+    "profiles/qemu-workstation/usr/lib/init/rc.d/01-workstation-lock.boot"
+  ],
+  "decision_ids": [
+    "LAP-211/doas"
+  ]
+}

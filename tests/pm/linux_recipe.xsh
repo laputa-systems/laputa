@@ -197,7 +197,7 @@ test test_baselayout_declares_boot_mount_directories_as_payload [fs, env, error]
   let pkg = recipe.load_package(p"packages/baselayout")?
   let trees = [entry.path.display() for entry in pkg.filetree if entry.kind == .Tree]
 
-  for required in ["dev", "dev/pts", "dev/shm", "proc", "run", "sys", "tmp"] {
+  for required in ["dev", "dev/pts", "dev/shm", "home", "proc", "run", "sys", "tmp"] {
     assert required in trees
   }
 }
@@ -211,13 +211,29 @@ test test_baselayout_build_materializes_empty_boot_mount_directories [fs, net, p
   sources.stage_package_sources(pkg, source)
   recipe.call_build(pkg, source, dest)
 
-  for required in ["dev", "dev/pts", "dev/shm", "proc", "run", "sys", "tmp"] {
+  for required in ["dev", "dev/pts", "dev/shm", "home", "proc", "run", "sys", "tmp"] {
     assert fp"{dest}/{required}".is_dir()?
+  }
+  for entry in fs.children(fp"{dest}/home")? {
+    test.fail(f"home contains {entry.name}")
   }
 
   for scratch in ["tmp", "var/tmp"] {
     assert fp"{dest}/{scratch}".metadata()?.mode % 8192 == 0o1777
   }
+}
+
+test test_baselayout_rejects_unexpected_home_contents [fs, net, process, env, time, error] { |ctx|
+  let pkg = recipe.load_package(p"packages/baselayout")?
+  let root = test.temp_dir(ctx, name: "baselayout-unexpected-home")?
+  let source = fp"{root}/source"
+  let dest = fp"{root}/dest"
+  source.mkdir()
+  sources.stage_package_sources(pkg, source)
+  fp"{source}/home/laputa/keep".write("keep")
+
+  assert recipe.call_build(pkg, source, dest) is Err(_)
+  assert fp"{dest}/home/laputa/keep".read_text()? == "keep"
 }
 
 test test_baselayout_build_links_the_merged_usr_layout [fs, net, process, env, time, error] { |ctx|
@@ -287,12 +303,15 @@ test test_baselayout_artifact_archives_empty_boot_mount_directories [fs, net, pr
 
   archive.extract(archive_path, extracted, .Tar)
 
-  for required in ["dev", "dev/pts", "dev/shm", "proc", "run", "sys", "tmp"] {
+  for required in ["dev", "dev/pts", "dev/shm", "home", "proc", "run", "sys", "tmp"] {
     if ! fp"{extracted}/{required}".exists() {
       test.fail(f"baselayout archive is missing {required}")
     }
 
     assert fp"{extracted}/{required}".is_dir()?
+  }
+  for entry in fs.children(fp"{extracted}/home")? {
+    test.fail(f"home archive contains {entry.name}")
   }
 }
 
