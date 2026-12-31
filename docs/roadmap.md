@@ -4,6 +4,14 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+### Xnet distribution, 2026-12-31
+
+[Decision LAP-263/xnet](../work/decisions/lap-263-xnet.json) applies to both
+generation pins in #296 and #300. Keep images containing xnet out of
+distribution pending the owner's choice. [LAP-263](../work/tickets/LAP-263.json)
+covers the package and image checks. The earlier rollback receipt predates
+the system XSH change and cannot qualify revised images.
+
 ### Handoff, 2026-12-30
 
 Final wind-down. `master` is `d394e9a9` (`Merge pull request #378 from

@@ -227,14 +227,18 @@ impl Parser {
 
     fn parse_ternary(&mut self) -> Result<Expression, String> {
         let expr = self.parse_or()?;
+        self.skip_newlines_in_parens();
         if self.check(&TokenKind::Question) {
             let loc = SourceLocation {
                 line: self.tokens[self.pos].line,
                 col: self.tokens[self.pos].col,
             };
             self.advance();
+            self.skip_newlines_in_parens();
             let true_val = self.parse_or()?;
+            self.skip_newlines_in_parens();
             self.expect_keyword(TokenKind::Colon)?;
+            self.skip_newlines_in_parens();
             let false_val = self.parse_or()?;
             Ok(Expression::Ternary(
                 Box::new(expr),
@@ -693,6 +697,11 @@ mod tests {
     fn test_foreach() {
         let prog = parse_str("foreach x : [1, 2, 3]\n  y = x\nendforeach\n");
         assert!(matches!(prog.statements[0], Statement::Foreach(_)));
+    }
+
+    #[test]
+    fn test_multiline_ternary_in_parens() {
+        parse_str("x = ('a'\n  ? ['b']\n  : ['c'])\n");
     }
 
     #[test]
