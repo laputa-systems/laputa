@@ -1,0 +1,19 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-104"
+  },
+  "title": "Four Wayland recipes duplicate the DTD, scanner and Meson patch machinery",
+  "priority": "P3",
+  "state": "open",
+  "problem": "`write_embedded_dtd`, `patch_python_generator` and `build_wayland` are copied per recipe instead of owned once. Client and server are byte-identical, cursor's `patch_python_generator` takes no native scanner and omits the cross-build Meson replacement, and dev inlines `build_wayland` in its own proc. The copies have already diverged on dependencies: `wayland-libs-server` is the only libs recipe with expat in `deps`, while upstream libwayland-server links ffi, rt and epoll and only the scanner links expat. Every Wayland bump, cross-build fix and new protocol consumer (dma-buf, explicit sync) must be repeated four times, and the duplicated code hides exactly this kind of drift. Where: `packages/wayland-libs-client/PKGBUILD.xsh:63-204` and `:207-219`; `packages/wayland-libs-server/PKGBUILD.xsh:63-204` and `:207-219`; `packages/wayland-libs-cursor/PKGBUILD.xsh:63-179` and `:181-194`; `packages/wayland-dev/PKGBUILD.xsh:143-229` and `:231-291`.",
+  "recommendation": "Move the three procs into one shared package module imported by the four recipes, following the `packages/upstream_pins.xsh` precedent, and keep each recipe's filetree and payload trimming. Settle the drift while moving: rebuild one libs package and read DT_NEEDED to decide whether the scanner needs target expat as `mkdeps_target` or nothing rather than a runtime `deps` edge, and check cursor's build.ninja-only rewrite on a cross build. Accept identical installed manifests, identical generated protocol output for the packaged protocol XML, and an unchanged runtime dependency closure.",
+  "scope": [
+    "packages/wayland-libs-client/PKGBUILD.xsh",
+    "packages/wayland-libs-server/PKGBUILD.xsh",
+    "packages/wayland-libs-cursor/PKGBUILD.xsh",
+    "packages/wayland-dev/PKGBUILD.xsh"
+  ]
+}

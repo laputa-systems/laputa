@@ -1,0 +1,23 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-257"
+  },
+  "title": "Make and apply image delta packs",
+  "priority": "P1",
+  "state": "open",
+  "problem": "An update by whole packages transferred up to 773 MB in the measured releases, where a delta between root images needs tens. A Python prototype rebuilt real images bit for bit, but Laputa has no pack format.",
+  "recommendation": "Implement the pack format of docs/rfc/LAP-256-distribution.md in XSH. XSH first needs zstd compression and decompression with a raw prefix.",
+  "done_when": [
+    "XSH code makes a delta pack and a full pack from real qemu-workstation releases and rebuilds the root image, kernel and receipt bit for bit.",
+    "Changed bytes in the recipe, a frame and the base are refused, and so is a recipe beyond the frame limits.",
+    "The peak memory of applying a pack is below 256 MiB."
+  ],
+  "scope": [
+    "system",
+    "tests",
+    "docs/rfc/LAP-256-distribution.md"
+  ]
+}

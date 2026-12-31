@@ -1,0 +1,27 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-243"
+  },
+  "title": "Stop reading all scan results every 100 ms while connected",
+  "priority": "P3",
+  "state": "open",
+  "campaign": "laputa-station",
+  "problem": "Every idle turn of 100 ms reads all scan results to see whether the link is still associated.",
+  "recommendation": "Rely on the events that the station already receives. Check the association after an event and at a slow interval.",
+  "done_when": [
+    "A test shows that an idle link reads no scan results on each turn.",
+    "The station drill still finds a lost access point and roams."
+  ],
+  "scope": [
+    "system"
+  ],
+  "depends_on": [
+    {
+      "repo": "laputa-systems/laputa",
+      "id": "LAP-236"
+    }
+  ]
+}

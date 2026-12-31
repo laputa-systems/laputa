@@ -1,0 +1,25 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-260"
+  },
+  "title": "Host the registry in object storage",
+  "priority": "P1",
+  "state": "open",
+  "problem": "Reads depend on a tunnel, a VM and a server that have been offline for two months without an alert.",
+  "recommendation": "Declare the bucket, domain, cache, firewall and rate rules of docs/rfc/LAP-256-distribution.md in iac, add the second copy, and extend the outside watch in stuff.",
+  "done_when": [
+    "A head and an object are readable at the public address, and other paths and query strings are refused.",
+    "Overwriting a locked object fails with the publisher's credential.",
+    "Stopping the head raises an alert."
+  ],
+  "scope": [
+    "docs/MIRROR-DEPLOYMENT.md"
+  ],
+  "decision_ids": [
+    "LAP-256/hosting",
+    "LAP-256/copy"
+  ]
+}

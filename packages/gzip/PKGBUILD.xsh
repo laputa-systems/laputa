@@ -1,7 +1,7 @@
 ##! GNU gzip, built from the checksum-pinned upstream release with the packaged LLVM and linked statically against musl.
 ##! The tarball ships its generated `configure`; the build needs only `sh`, `make` and `cc`, no interpreter.
 use pm.target as pm_target
-use pm.util as pm_util
+use pm.types
 
 ## Package name.
 export const name = "gzip"
@@ -21,7 +21,7 @@ export const deps: List[Str] = []
 ## Host-side build dependencies.
 export let mkdeps_host = ["llvm-toolchain"]
 
-## Upstream release archive and checksum.
+## Upstream release and ARM64 header ordering fix.
 export let upstream_sources = [
   {
     source: p"https://ftp.gnu.org/gnu/gzip/gzip-VERSION.tar.xz",
@@ -31,6 +31,14 @@ export let upstream_sources = [
     ],
     checksums: [
       {arch: "all", sha256: "9aa0cc780dec156b8282844833b342ab7cb08c25d2cd9a1869cdd0df31deff48"},
+    ],
+  },
+  {
+    source: p"patches/signal-before-gzip.patch",
+    kind: "auto",
+    architectures: ["aarch64"],
+    checksums: [
+      {arch: "aarch64", sha256: "f03043035843d8a9de640148865e5fa8457f1fd9780e3a711b2cd913ca1b07ad"},
     ],
   },
 ]
@@ -43,9 +51,13 @@ export const filetree = [
 ## Configure, build and install the `gzip` executable.
 export proc build(dest: Path) [fs, process, env, error] {
   let cc = process.which("cc")?
-  let arch = pm_util.target_arch()?
-  let triple = f"{arch}-linux-musl"
-  let cross = pm_util.build_arch()? != arch
+  let target = pm_target.recipe_target()?
+  # gzip.h defines head as a macro. ARM64 musl uses head as a signal context field.
+  if target == types.Aarch64LinuxMusl {
+    let _ = patch.apply(p".", p"signal-before-gzip.patch".read_text()?, 1)?
+  }
+  let triple = types.target_text(target)
+  let cross = pm_target.build_target()? != target
   let host = if cross { [f"--host={triple}"] } else { [] }
   let configure: List[Str] = ["/bin/sh", "./configure", "--prefix=/usr", "--disable-nls", @host]
 

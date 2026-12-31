@@ -81,6 +81,13 @@ Package proof entry points validate `Target` before inspecting payload files.
 Recipe architecture declarations and serialized target names remain strings
 validated at their loading boundaries.
 
+Static Rust programs that link Laputa's musl use
+`pm/rust.xsh::static_musl_flags(target, cc, libdir)`. This disables Rust's
+bundled libc. For the ARM64 non-PIE link, Clang looks for `crtbeginT.o`
+and `crtend.o`. The recipe gives Clang a private search directory with
+those names pointing to the packaged compiler-rt pair. The x86_64
+static PIE link already uses the installed names.
+
 Recipe hooks (`build`, optional `prepare` and `prepare_sources`) take one `Path`
 and return `Result[Unit]`. `pm/recipe_hooks.xsh` lists the accepted effect sets,
 compared exactly. A missing optional hook is a no-op; a present hook with an
@@ -262,7 +269,10 @@ with `--config`, alongside the crates.io directory-source configuration.
 The original Git identity remains in Cargo.lock; builds stay offline and
 locked. Undeclared revisions, archives without sha256, and sources selected
 only for another architecture remain rejected. This path supports a root crate
-or workspace archives whose packages live in child directories.
+or workspace archives whose packages live in child directories. For a root
+crate, PM exposes direct path dependencies from `[dependencies]` as siblings
+through relative symlinks. Their sources stay in the original tree so build
+scripts can still reach vendored files relative to the crate.
 
 ## Catalog and graph
 

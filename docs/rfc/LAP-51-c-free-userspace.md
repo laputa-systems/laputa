@@ -217,15 +217,15 @@ Do not put e2fsprogs replacement on the production roadmap. rust-fs-ext4's
 partial checker can inform disposable-image access, limited formatting, or
 research, subject to independent feature and crash qualification.
 
-The [Play PCM spike](../../TODO.md#lap-119--p3--qualify-direct-pcm-for-play) will
+The [Play PCM spike](../../work/tickets/LAP-119.json) will
 start on Linux with QEMU virtio-snd and a WAV audiodev capture, then qualify
 the same PCM and control ioctl subset on the same virtual device under
 Asterinas LC-51. Keep optional ALSA utilities and UCM data outside the
 direct-audio profile. Add a mixer only when concurrent applications need one.
 Physical audio and wireless work remain deferred.
-The [Wi-Fi decision](../roadmap.md#later) calls for a Rust userspace daemon
-for station and access-point roles. Remove `wpa_supplicant` from the C
-inventory once its audited and qualified Rust replacement ships.
+The [XSH station](../../work/tickets/laputa-station.json) replaces
+`wpa_supplicant`. Remove it from the C inventory once the station is reviewed,
+qualified and shipped.
 
 Retain narrowly configured Mesa and graphics enablement. Rusticl's OpenCL
 implementation does not replace that closure. Zeno, tiny-skia, resvg, and

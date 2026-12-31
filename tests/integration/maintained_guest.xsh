@@ -389,6 +389,7 @@ proc proof_mode() {
     assert maintained_guest_saw(output, logger_ok_marker), "supervised syslog did not report running"
     assert maintained_guest_saw(output, dhcp_ok_marker), "supervised dhcpc did not report a bound lease"
     assert maintained_guest_saw(output, f"{boot_marker_count} 2"), "boot marker log did not accumulate across the reboot"
+    assert maintained_guest_saw(output, "LAPUTA_MAINTAINED_EVENTS_OK"), "the scanner's event log did not survive the reboot"
     let _ = maintained_guest_validate_marker(console2, "current", 1, "")?
     print "PASS proof: identity survived the reboot with logger and dhcp supervised"
   }

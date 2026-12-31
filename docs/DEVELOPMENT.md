@@ -45,6 +45,15 @@ writes through it. You don't need a Rust toolchain or a pre-built XSH. `make
 host-xsh` downloads the pinned XSH release's static binaries (no compiling) and
 `make mirror` builds the mirror in XSH's own build image.
 
+The mirror's package data persists outside the checkout at
+`~/.local/share/laputa/mirror` (`MIRROR_DATA` overrides): publish artifacts
+there with `make publish` (served by `make mirror` on loopback), and other
+checkouts or hosts reuse them by pointing `XSH_PM_REPO` (host PM) or
+`LAPUTA_REPO_URL` (profile Docker builds) at a serving mirror or a synced
+`file://` tree. Plans then resolve exact remote artifacts instead of
+rebuilding; without the variable, builds stay offline. Moving an existing
+`.out/mirror` directory to the persistent path preserves its contents.
+
 The x86_64 compiler wrapper defaults to `-march=x86-64-v3`
 (`packages/llvm-toolchain/PKGBUILD.xsh::default_march`). Native package proofs
 need a CPU that supports that baseline.
@@ -67,7 +76,11 @@ otherwise from the XSH release that `make host-xsh` writes to
 `ci/xsh-release` downloads it and checks the archive against `ci/xsh-release.sums`,
 the release's `SHA256SUMS`. `sh ci/xsh-release pin COMMIT` moves the pin: it
 rewrites `XSH_COMMIT` and the sums together. `make test-ci`, the CI path filter and
-`make host-xsh` run this one script. Override the directory with `XSH_BIN_DIR`.
+`make host-xsh` run this one script. The guest seed under `.out/seed/<arch>`
+likewise comes from that published release by default: `make seed` downloads
+and verifies the pinned release's target binaries and core tarball against
+their `.sha256` sidecars (`SEED_SOURCE=1 make seed` compiles XSH_ROOT instead,
+for XSH co-development). Override the directory with `XSH_BIN_DIR`.
 The same script installs Buildlib's `vm.xsh`, `c_build.xsh` and `confined_task.xsh` into `vmlib/` at the root
 (git-ignored). `system/qemu.xsh` imports `vmlib.vm`; PM and the C recipes import
 `vmlib.c_build`, which runs a confined task through `confined_task.xsh`. `ci/vm-module.lock` pins the release archive's URL,
@@ -76,8 +89,8 @@ Make target that runs host XSH runs `sh ci/xsh-release vmlib` first, so a host X
 gets it too. Move the pin by pasting the `archive` row and the `module` rows of those three files that
 Buildlib's `scripts/package_xsh.xsh -- --url URL OUT` prints for the release, and give
 `packages/buildlib/PKGBUILD.xsh` the same release and archive digest. The pinned `xsh` unpacks the archive.
-The ordinary Make targets use this checkout for `core/` (XSH's modules and test
-support, which no release ships); the Asterinas targets build from the locked
+The ordinary Make targets use the XSH checkout for test support. The
+guest seed includes the released core applets. Asterinas builds from the locked
 XSH commit in their managed source snapshot. Make targets set
 `XSH_MODULE_PATH` to this Laputa checkout, which PM needs to load recipes and
 spawn runners. Set it yourself when you run XSH directly:
@@ -98,32 +111,33 @@ export PATH="$XSH_BIN_DIR:$PATH"
 
 ## Seed and package-tools image
 
-Containers run the local XSH seed, never a published release. `make fetch`
-does the networked part once: every pinned source (the LLVM seed included)
-into `.cache/sources/sha256/`, XSH's crates into `.cache/cargo/`, XSH's
-`xsh-test` image, and the published host-tools and package-tools images by
-the digests in `seed/images.lock`.
+Containers mount the seed from `.out/seed/<arch>/`. Run
+`make host-xsh fetch-seed seed` with network access. The default
+`fetch-seed` prepares the build images and `seed` downloads and checks
+the pinned XSH release. For a full source build, `make fetch` also
+populates `.cache/sources/sha256/` with recipe inputs including LLVM.
 
+To compile XSH locally, set `SEED_SOURCE=1` for both `make fetch-seed`
+and `make seed`. The fetch step prepares the XSH crate cache.
 Cargo uses the mycrates archive for crates.io packages and the native mycrates
 registry for selected dependencies. Publish newly locked upstream versions to
 the archive before fetching an updated lockfile. The seed cache tracks both
 XSH's lockfile and its Cargo source configuration.
 
-Then, offline:
+After acquiring the seed, images and required sources, run the smoke check offline.
 
 ```bash
-make seed        # static musl xsh and xsht, xshi as a link to xsh, core.tar.xz under .out/seed/<arch>/
 make seed-smoke  # the seed runs, plans, and passes a PM subset in the image with --network none
 ```
 
-`make seed` requires `XSH_ROOT` HEAD to contain the XSH commit pinned in
+`SEED_SOURCE=1 make seed` requires `XSH_ROOT` HEAD to contain the XSH commit pinned in
 `infra/asterinas/inputs.lock` and records that pin in the seed's manifest. Every
-build that uses the seed refuses one built for another pin, also when it is
-started without `make`; rebuild a stale seed with `make seed`.
+build that uses the seed checks the manifest's pin, architecture, target triple
+and feature list, even outside Make. Rebuild a stale seed with `make seed`.
 A moved checkout keeps the relative `.out/xsh-target` cache link usable, and
 the seed build removes an obsolete dangling link before creating its target.
 
-`make seed` builds `XSH_ROOT` with the release profile inside `xsh-test`,
+The source build compiles `XSH_ROOT` with the release profile inside `xsh-test`,
 reusing the cargo target `.out/xsh-target`.
 `.out/seed/<arch>/manifest.json` records the sha256 of `xsh`, `xsht` and `core.tar.xz` and the XSH
 commit and dirty flag. `xshi` is a link to `xsh`, which is the interactive shell when it starts
@@ -181,8 +195,9 @@ the `runtime` archive from a pinned
 libav* libraries, their headers, and pkg-config files, which need `libva`.
 ffmpeg-build owns the sources, components, and qualification. An update changes
 the release tag in the source URL and both target checksums. The play recipe
-installs Play's x86_64 musl release binary and depends on the ffmpeg package.
-Play publishes no aarch64 Linux build. Tailscale uses its package-scoped
+installs Play's release for either architecture and keeps the FFmpeg 9.1
+libraries it was built with in `/usr/lib/play/lib`, because the ffmpeg package
+is older. Tailscale uses its package-scoped
 pinned Go distribution, offline vendor archive and distrust overlay. Its build
 and proof use the ordinary offline PM executor.
 
@@ -238,7 +253,7 @@ cd laputa
 make host-xsh        # networked: the pinned XSH release's static xsh/xshi/xsht in .out/host/<arch>/
 make fetch           # the networked step: pinned sources, crates, and published build images
 make seed            # offline: the XSH seed in .out/seed/<arch>/
-make mirror &        # http://127.0.0.1:3000, data in .out/mirror (the first run builds the mirror)
+make mirror &        # http://127.0.0.1:3000, data in ~/.local/share/laputa/mirror by default
 make build           # offline: every package, in Docker with --network none
 make publish         # the same plan's artifacts into the local mirror
 make root PKGS=baselayout   # import from the mirror, compose a root, check it runs
@@ -501,7 +516,7 @@ The unrecovered `refs/stash` object is `92dc314a6198cf00e3aec1f05d72537e81a3a6da
 | `.out/world/<arch>/` | the last plan and the `make root` tree | `make clean` |
 | `.out/cache/linux-kbuild/` | the kernel recipe's Kbuild plan cache | `make clean` |
 | `.out/asterinas-firecracker/` | immutable Asterinas + Laputa bundles, writable run disks, and logs | `make asterinas-clean` |
-| `.out/mirror/` | local mirror data | retained |
+| `~/.local/share/laputa/mirror/` | local mirror data (`MIRROR_DATA`) | retained |
 | `target/` | profile (`target/laputa/`) and installer outputs | `make clean` |
 
 `make clean` removes checkout build outputs and preserves mirror data,

@@ -1,11 +1,175 @@
 ##! Deterministic immutable root plans composed only from verified artifact-store receipts.
 use confined
+use elfdeps
 use pm.digest as pm_digest
 use store as artifact_store
 use types
 use util
 
 const manual_directory = "usr/share/man"
+
+const setuid_owners: Map[Str] = {
+  "usr/bin/doas": "doas-rs",
+  "usr/bin/unix_chkpwd": "linux-pam",
+  "usr/lib/chromium/chrome_sandbox": "chromium",
+}
+
+# Static executables have no interpreter to identify their libc. Restrict them
+# to reviewed recipe revisions and outputs inside the verified artifact closure.
+type StaticProducer = {recipes: Map[Str], paths: List[Str]}
+
+const static_outputs: Map[StaticProducer] = {
+  "chromium-156.0.8078.79-3": {
+    recipes: {
+      x86_64: "8bd80892fd1000c85717f54842097ead12614891480c8c6d852228ab8b123537",
+    },
+    paths: ["usr/lib/chromium/chrome_sandbox"],
+  },
+  "cmake-4.4.5-1": {
+    recipes: {
+      x86_64: "b7af9ee1d6f203510f04306a1a6760d909411afae42f3f7ed398195fbb8bd711",
+      aarch64: "1ae9aca1916ccc905ff2b058a5afd9b1d8ff8e3e04f78e631acd6829270e241d",
+    },
+    paths: ["usr/bin/cmake", "usr/bin/cpack", "usr/bin/ctest"],
+  },
+  "crabc-runtime-221ebad38e2a808de811c482191f586adce45a1b-1": {
+    recipes: {
+      x86_64: "7f1e96d57e899f49306def1c3768b4c97001dc1f719564807a106528f41bbb0a",
+      aarch64: "c5a86a188df715b23a8e22f55c4ab3d607fae35397855d927525726ef7114f13",
+    },
+    paths: ["usr/lib/crabc/libc.so"],
+  },
+  "e-0.1.13-1": {
+    recipes: {
+      x86_64: "baf8b3dffd9d40a92c68f4da184bd743686254ec2aaa798b626ba6341cb89882",
+      aarch64: "68410dfb930566fbe480d200746d3e71bcc4759a792f2986c98075ae2a5875c1",
+    },
+    paths: ["usr/bin/e"],
+  },
+  "epsh-0.0.9-1": {
+    recipes: {
+      x86_64: "aabe78161cc120cbb633e13e2675733ec595b0c5ced4f9455651c784452d1856",
+      aarch64: "8e2fe1fc8f0a49b936c88d5593455af48ffa27c2ccf206119e2af80d3c59d2c3",
+    },
+    paths: ["usr/bin/epsh"],
+  },
+  "fastermod-0.0.1-1": {
+    recipes: {
+      x86_64: "a275bdacde7f150f39db031dbfd565e8afbd93053b3e1a68b5a0714e0de60526",
+      aarch64: "4a869ef74fc9091f8803eb0721aadec6d9dbc620d9042604d80d8399ba49eca2",
+    },
+    paths: ["usr/bin/fastermod"],
+  },
+  "fz-0.1.0-1": {
+    recipes: {
+      x86_64: "12356a840cde68ac182c2a599e3ccf751a8079ae61bfe09b8c78ba0c49f0b1b0",
+      aarch64: "541056c2525cb03592890adad720b9d96087a494ea60f86910b3649f77c2a869",
+    },
+    paths: ["usr/bin/fz"],
+  },
+  "gh-2026.12.12-1": {
+    recipes: {
+      x86_64: "f141f67e9cda928574931feb7e6c5244dbbb0e258196172f8ae730858832fc26",
+      aarch64: "c564046b46831b4618513ee86daf6a525604bd0ce5ac72296940f8c5f4c3a790",
+    },
+    paths: ["usr/bin/gh"],
+  },
+  "git-2.56.0-1": {
+    recipes: {
+      x86_64: "58dbb704624aa085561dfa210b3cf548452cde7946d83211c5691620201bc68e",
+      aarch64: "f5c96a7bd75ba4738df925e4ec63f3fd338d02e92fa0bfe014e5d1e979147157",
+    },
+    paths: [
+      "usr/bin/git", "usr/bin/git-shell", "usr/bin/scalar",
+      "usr/libexec/git-core/git-http-backend", "usr/libexec/git-core/git-remote-http",
+      "usr/libexec/git-core/git-sh-i18n--envsubst", "usr/libexec/git-core/git-shell",
+    ],
+  },
+  "gzip-1.15-1": {
+    recipes: {
+      x86_64: "54b1d64b2aa6475e04bd2fe21ca7a81e3a3757ed75e806b4143cb4587e08f98d",
+      aarch64: "f84fdf16ca77705b43fd4ee696698512975d4e37b3c0a591f38ae9e7bbc527b3",
+    },
+    paths: ["usr/bin/gzip"],
+  },
+  "jaq-3.2.0-1": {
+    recipes: {
+      x86_64: "3e80ac891d5d0b56687c5759e405a042839c10cb34989ca612c9a02783b22078",
+      aarch64: "604eba172c11f5b9d44fc9ce063d676d574e19136e3ac65af3294a7bc0a55234",
+    },
+    paths: ["usr/bin/jaq"],
+  },
+  "linux-pam-1.7.3-1": {
+    recipes: {
+      x86_64: "7496b5073024141d59911e73e396e8f73cea344119097788f25506ace965bbb8",
+      aarch64: "588f63625473c7a0390d936bf389c56207124ef949c5554aab92a1925c038bdd",
+    },
+    paths: ["usr/lib/security/pam_deny.so"],
+  },
+  "make-4.4.1-1": {
+    recipes: {
+      x86_64: "341cf82cb5c953f8275f71254fea4081d483c34471f3dc7a03493c0011a6db64",
+      aarch64: "0695f20615d238fa54890aae777818b01e99945779f7f651f546c28326531349",
+    },
+    paths: ["usr/bin/make"],
+  },
+  "musl-1.2.6-22": {
+    recipes: {
+      x86_64: "390bb047acca96b2f04bbe616121909208f4a3cab40369bc44beb65f53e6bbef",
+      aarch64: "bb069a1c2c438585d6dbafaaa4d240a6010d9d25793b5df762b262a94a6f2d6a",
+    },
+    paths: ["usr/lib/libc.so"],
+  },
+  "oxish-0.2.0-2": {
+    recipes: {
+      x86_64: "4f7b26296964c2440ff75f6c5bf39cda3635a3710ce87dd0a99c964442e28933",
+      aarch64: "8b2f55b8679ade2cac7f0ef1164fbff76aeb4adb4b084f5e9bca5db9e3f69976",
+    },
+    paths: ["usr/bin/oxish-keygen", "usr/bin/oxish-server", "usr/bin/oxish-session"],
+  },
+  "oxish-client-0.2.0-1": {
+    recipes: {
+      x86_64: "d44fd9ae1ffbab7badb127082ca14b6aab57f5ef762aa6a6bf3ebd67e61ec682",
+      aarch64: "421aae50617d6d9e5c1c3fcef0c7349d053201d5a6c2458a9965ea2b20795258",
+    },
+    paths: ["usr/bin/ssh", "usr/bin/oxish-scp", "usr/bin/oxish-sftp"],
+  },
+  "tailscale-1.104.2-3": {
+    recipes: {
+      x86_64: "b32b8a3d2db81932d1787a85fd323a1b5ebdbba011ad0c92b538d2d26b10c9c9",
+      aarch64: "12d51f54ead2b55a05c78f2c8978fdcf67c7946bdca8d4f654eef740a1309fdf",
+    },
+    paths: ["usr/bin/tailscale", "usr/bin/tailscaled"],
+  },
+  "tinyland-launcher-0.1.0-11": {
+    recipes: {
+      x86_64: "2596df18fb9cd56909ec7e1f04b4ab93951ebef64ffc88ef08331a6fdfe94c0d",
+      aarch64: "c8d41c77e470c7eb56d766c4793b93997d275f652586c5eb762e2d97edd733d2",
+    },
+    paths: ["usr/bin/see", "usr/bin/view", "usr/bin/tinyland-bar", "usr/bin/tinyland-launcher"],
+  },
+  "uv-0.13.4-1": {
+    recipes: {
+      x86_64: "f0b2f3d538a8eaad76a9cd7e8fb64a335a9b64928e237f8736b23f47563214c9",
+      aarch64: "4c89342909abacb68e58eb3dcdc8d3bfa543ee08d3d17ebc4d57805eb310b511",
+    },
+    paths: ["usr/bin/uv", "usr/bin/uvx"],
+  },
+  "xsh-0.0.0-20": {
+    recipes: {
+      x86_64: "7911ae390e4c35865a98b59bf1cc72fcebd1e4d604d469ea7c33e5bd7d9cfdd6",
+      aarch64: "7bd040e67ea4b8aa6ace20db6a1d9e0eb6918d93195cd1a654f67f8302c0a85f",
+    },
+    paths: ["usr/bin/xsh", "usr/bin/xsht"],
+  },
+  "xtty-0.1.0-4": {
+    recipes: {
+      x86_64: "b8cad7356671fc7854be0859f3e849a109d4a6de1c062bf0fd352dadfece34bb",
+      aarch64: "b7e34edb80fbb7bba1c553c29b78f4bc0bade6bbef87e4b827457d086ac593eb",
+    },
+    paths: ["usr/bin/xtty"],
+  },
+}
 
 type ArtifactEntryDto = {path: Str, kind: Str, mode: Int, sha256: Str, target: Str}
 
@@ -334,7 +498,7 @@ proc root_verify_payload_entries(receipt: types.ArtifactReceipt, entries: List[t
     }
   }
 
-  for actual in fs.walk(extracted) {
+  for actual in fs.walk(extracted, hidden: true, gitignore: false) {
     let rel = actual.path.strip_prefix(extracted)?
     var owned = actual.kind == "file" or actual.kind == "symlink"
 
@@ -624,6 +788,12 @@ proc root_ownership(target: types.Target, verified: List[types.ArtifactReceipt])
       )
     }
 
+    if let Ok(producer) = static_outputs.get(receipt.package_id) {
+      let arch = types.pm_target_arch(target)
+      if (producer.recipes.get(arch) ?? "") != receipt.recipe_sha256 {
+        return Err(types.PmError.PackageContract(f"unapproved static recipe for {receipt.package_id} on {arch}"))
+      }
+    }
     let metadata = root_artifact_metadata(receipt)?
     let payload = metadata.kind != .Meta
     planned_artifacts += [
@@ -818,6 +988,54 @@ export proc compose_artifacts(
   receipt
 }
 
+## Inspect installed files, including unowned overlay additions and bundled libraries.
+export proc verify_runtime_files(output: FsRoot, receipt: types.RootReceipt, replacements: List[Str] = []) [fs, error] -> Result[Unit, Error] {
+  let root = output.host_path()?
+  let arch = types.pm_target_arch(receipt.target)
+  let owner_uid = fs.stat(root)?.uid
+  let owners: Map[types.RootEntry] = {entry.path: entry for entry in receipt.entries}
+  for entry in receipt.entries {
+    if entry.path not in replacements or entry.path in setuid_owners or entry.path in ["lib", f"usr/lib/ld-musl-{arch}.so.1", f"usr/lib/ld-crabc-{arch}.so.1"] {
+      root_verify_entry_in(output, entry)
+    }
+    if entry.path in setuid_owners {
+      if entry.package_name != setuid_owners.get(entry.path)? or entry.mode != 0o4755 or entry.kind not in [types.File, types.Binary] {
+        return Err(types.PmError.PackageContract(f"invalid setuid package entry {entry.path}"))
+      }
+    }
+  }
+  for row in fs.walk(root, hidden: true, gitignore: false) {
+    continue unless row.kind == "file"
+    let path = row.path.strip_prefix(root)?.display()
+    if "security.capability" in fs.xattr_list(row.path, follow_symlinks: false)? {
+      return Err(types.PmError.PackageContract(f"unexpected file capability on {path}"))
+    }
+    if row.setgid or (row.setuid and (path not in setuid_owners or path not in owners or row.uid != owner_uid)) {
+      return Err(types.PmError.PackageContract(f"unexpected set-ID file {path}"))
+    }
+    let magic = row.size >= 4 and bytes.read_at(row.path, 0, 4)? == b"\x7fELF"
+    let linkage = if magic { elfdeps.verify_runtime_elf(row.path, arch)? } else { elfdeps.NonRuntime }
+    if linkage == .NonRuntime {
+      if row.setuid {
+        return Err(types.PmError.PackageContract(f"setuid file {path} must be native ELF"))
+      }
+      continue
+    }
+    guard let entry = owners.get(path) else {
+      return Err(types.PmError.PackageContract(f"no package provenance for {path}"))
+    }
+    if path in replacements {
+      root_verify_entry_in(output, entry)
+    }
+    if linkage == .SelfContained {
+      if let Ok(producer) = static_outputs.get(entry.package_id) {
+        continue when path in producer.paths
+      }
+      return Err(types.PmError.PackageContract(f"unapproved static ELF {entry.package_id} {path}"))
+    }
+  }
+}
+
 proc root_verify_in(output: FsRoot, receipt: types.RootReceipt) {
   root_validate_receipt(receipt)
   let stored = root_read_receipt_in(output)?
@@ -826,9 +1044,7 @@ proc root_verify_in(output: FsRoot, receipt: types.RootReceipt) {
     return Err(types.PmError.PackageContract("root receipt does not match the completed root"))
   }
 
-  for entry in receipt.entries {
-    root_verify_entry_in(output, entry)
-  }
+  verify_runtime_files(output, receipt)
   for entry in receipt.generated_entries {
     root_verify_entry_in(output, entry)
   }
@@ -956,12 +1172,18 @@ export proc root_index_manual_pages(output: FsRoot, receipt: types.RootReceipt) 
 }
 
 ## Verifies generated root contents against the root identity embedded in a generation receipt.
-export proc root_verify_generated_contents(output: Path, expected_sha256: Str) [fs, error] -> Result[Unit, Error] {
+export proc root_verify_generated_contents(output: Path, expected_sha256: Str, plan: types.RootPlan? = null, replacements: List[Str] = []) [fs, error] -> Result[Unit, Error] {
   let handle = fs.open_root(output)?
   let receipt = root_read_receipt_in(handle)?
+  if let expected = plan {
+    if receipt.target != expected.target or receipt.entries != expected.entries or receipt.artifacts != expected.artifacts {
+      return Err(types.PmError.PackageContract("generation root disagrees with verified Store ownership"))
+    }
+  }
   if receipt.root_sha256 != expected_sha256 {
     return Err(types.PmError.PackageContract("generation root identity does not match its root receipt"))
   }
+  verify_runtime_files(handle, receipt, replacements:)
   for entry in receipt.generated_entries {
     root_verify_entry_in(handle, entry)
   }

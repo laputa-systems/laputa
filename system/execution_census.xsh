@@ -1,5 +1,11 @@
 ##! What the execution census makes of a guest's record: which programs ran in each scenario and what started them, what stayed resident, and what the list of known programs does not explain.
 
+use pm.catalog as pm_catalog
+use pm.digest as pm_digest
+use pm.fingerprint as pm_fingerprint
+use pm.generation as pm_generation
+use pm.types as pm_types
+
 const TRACE_LINE = rx"^ *(.+)-([0-9]+) +\[[0-9]+\] +[^ ]+ +([0-9]+)\.([0-9]+): ([a-z_]+|0x[0-9a-f]+): (.*)$"
 # A kernel without symbols writes the address of the function that marks the trace instead of its name.
 const FIELD = rx"""([a-z_0-9]+)=("[^"]*"|[^ ]*)"""
@@ -39,7 +45,10 @@ export type Installed = {path: Str, kind: FileKind, package: Str, bytes: Int}
 export type PackageSize = {name: Str, files: Int, bytes: Int}
 
 ## What the guest agent sends.
-export type Observed = {trace: Str, lost: Int, snapshots: List[Snapshot], files: List[Installed], packages: List[PackageSize]}
+export type Observed = {
+  receipt_sha256: Str, trace: Str, lost: Int, snapshots: List[Snapshot],
+  files: List[Installed], packages: List[PackageSize], installed_sha256_by_path: Map[Str],
+}
 
 ## One program in one scenario. `started_by` names what ran in the process or its parent before; `shortest_ms` is null while every instance still runs.
 export type Executed = {scenario: Str, program: Str, package: Str, count: Int, started_by: List[Str], shortest_ms: Float?}
@@ -421,4 +430,156 @@ export pure summary_of(report: Report, known: List[Known]) -> Str {
     }
   }
   f"{lines.join("\n")}\n"
+}
+
+## Package implementations from the native census and Workstation-specific migration targets.
+export type Provider = {package: Str, language: Str}
+
+## A pinned upstream input can be one of several in the same package.
+export type SourcePin = {repository: Str, revision: Str, sha256: Str}
+
+## Only attribute sources from the same recipe and target as the installed artifact.
+export proc source_pins(
+  root: Path, receipt: pm_types.GenerationReceipt, recipes: Map[Str],
+) [fs, env, error] -> Result[Map[Str, List[SourcePin]], Error] {
+  let catalog = pm_catalog.load_for_target(root, receipt.target)?
+  let packages = {[one.name]: one for one in catalog.packages}
+  let arch = pm_types.pm_target_arch(receipt.target)
+  var result: Map[Str, List[SourcePin]] = {}
+  for artifact in receipt.artifacts {
+    guard let pkg = packages.get(artifact.package_name) else { continue }
+    let pins: List[SourcePin] = collect {
+      for source in pkg.upstream_sources {
+        continue unless arch in source.architectures or "all" in source.architectures
+        if let [_, repository, revision] = rx"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:releases/download/release-|archive/)([0-9a-f]{40})(?:/|\.tar\.gz(?: |$))".captures(source.source.display()) {
+          yield {repository, revision, sha256: pm_fingerprint.applicable_checksum(source, receipt.target)?}
+        }
+      }
+    }
+    continue when pins.is_empty()
+    let input = {...pkg, dir: catalog.root / pkg.dir}
+    let digest = pm_fingerprint.package_build_input(catalog.root, input, receipt.target)?
+    if digest == recipes.get(artifact.artifact_key)? {
+      result = result.set(artifact.artifact_key, pins)
+    }
+  }
+  result
+}
+
+## Workstation provider and intended successor, where known.
+export type Migration = {
+  package: Str, language: Str?, repository: Str?, replacement: Str?, retired_native_paths: List[Str]?,
+}
+
+## The strongest evidence the census alone can provide for a file.
+export enum Evidence: Str { PresentOnly = "installed", ExecutedHere = "observed" }
+
+## A PM key identifies an artifact, not a revision inferred from the current checkout.
+export type ClosureEntry = {
+  path: Str, kind: FileKind, provider: Str?, package_id: Str?, artifact_key: Str?,
+  language: Str?, repository: Str?, replacement: Str?, qualification: Evidence,
+}
+
+## Preserve the guest inventory, but distinguish staged proof scripts from shipped programs.
+export pure proof_paths(helpers: Map[Str], installed: Map[Str], files: List[ClosureEntry]) -> Result[List[Str], Error] {
+  let scripts = {[file.path]: true for file in files if file.kind == .Script and file.provider == null and file.repository == null}
+  for path in helpers.keys() {
+    fail f"unexpected proof helper {path}" unless path in scripts and installed.get(path)? == helpers[path]
+  }
+  helpers.keys() |> sort |> collect()
+}
+
+## Attribute unpackaged files only when the complete overlay and individual guest bytes match.
+export proc overlay_files(
+  overlay: Path, expected: Str, installed: Map[Str], files: List[ClosureEntry],
+) [fs, error] -> Result[List[ClosureEntry], Error] {
+  return Ok(files) unless pm_generation.overlay_digest(overlay)? == expected
+  var matched: Map[Bool] = {}
+  for entry in fs.walk(overlay, hidden: true, gitignore: false) {
+    continue unless entry.kind == "file"
+    let path = "/" + entry.path.strip_prefix(overlay)?.display()
+    if let Ok(digest) = installed.get(path) {
+      matched[path] = hash.sha256(entry.path)?.hex() == digest
+    }
+  }
+  collect {
+    for file in files {
+      if file.provider == null and file.kind != .Link and (matched.get(file.path) ?? false) {
+        yield {...file, repository: "laputa-systems/laputa"}
+      } else {
+        yield file
+      }
+    }
+  }
+}
+
+## Project every guest file, including unowned files and programs absent from the trace.
+export pure closure_of(
+  report: Report, artifacts: List[pm_types.GenerationArtifact], providers: List[Provider], migrations: List[Migration],
+) -> Result[List[ClosureEntry], Error] {
+  let packages = {[one.package_name]: one for one in artifacts}
+  let languages = {[one.package]: one.language for one in providers}
+  let targets = {[one.package]: one for one in migrations}
+  var retired: Set[Path] = set.empty()
+  for migration in migrations {
+    for raw in migration.retired_native_paths ?? [] {
+      let path = fp"{raw}"
+      guard raw.starts_with("/") and path != p"/" and path.normalize().bytes() == path.bytes() and path not in retired else {
+        fail f"invalid or duplicate retired native path: {raw}"
+      }
+      retired = retired.add(path)
+    }
+  }
+  guard packages.len() == artifacts.len() and languages.len() == providers.len() and targets.len() == migrations.len() else {
+    fail "duplicate package in generation or native census"
+  }
+  let ran = {[one.program]: one.package for one in report.executed}
+  var rows: List[ClosureEntry] = []
+  for file in report.installed |> sort-by .path {
+    let name = file.package
+    guard name == "" or name in packages else { fail f"{file.path}: {name} absent from generation" }
+    let native = file.kind == .Executable or file.kind == .Library
+    guard !native or fp"{file.path}" not in retired else { fail f"{file.path}: retired native file from {name}" }
+    let target = targets.get(name)
+    let language = if file.kind == .Script and file.path.ends_with(".xsh") { "XSH" } else if native {
+      if let Ok(value) = languages.get(name) { value } else if let Ok(one) = target { one.language } else { null }
+    } else { null }
+    rows += [{
+      path: file.path, kind: file.kind, provider: if name == "" { null } else { name },
+      package_id: if let Ok(pkg) = packages.get(name) { pkg.package_id } else { null },
+      artifact_key: if let Ok(pkg) = packages.get(name) { pkg.artifact_key } else { null },
+      language,
+      repository: if let Ok(one) = target { one.repository } else { null },
+      replacement: if native and name in targets { targets.get(name)?.replacement } else { null },
+      qualification: if file.path in ran and ran.get(file.path)? == name { .ExecutedHere } else { .PresentOnly },
+    }]
+  }
+  rows
+}
+
+## Require the receipt that the guest actually read from the selected image.
+export pure verify_receipt(record: Observed, expected: Str) -> Result[Unit, Error] {
+  guard record.receipt_sha256 == expected else { fail "guest and image generation receipts differ" }
+  let paths = [file.path for file in record.files if file.kind != .Link]
+  let distinct = {[path]: true for path in paths}
+  guard paths.len() == record.installed_sha256_by_path.len() and paths.len() == distinct.len() else {
+    fail "guest file digests do not cover the installed files exactly once"
+  }
+  for path in paths {
+    guard pm_digest.digest_is_sha256(record.installed_sha256_by_path.get(path)?) else { fail f"invalid installed digest for {path}" }
+  }
+}
+
+## A retired native path must stay absent, even if another program disappeared too.
+export pure native_additions(before: Report, after: Report) -> List[Str] {
+  let previous = {[one.path]: one for one in before.installed}
+  collect {
+    for file in after.installed {
+      continue unless file.kind == .Executable or file.kind == .Library
+      if let Ok(old) = previous.get(file.path) {
+        continue when old.kind == file.kind and old.package == file.package
+      }
+      yield f"new native {file.path} from {file.package}"
+    }
+  }
 }

@@ -1,0 +1,17 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-98"
+  },
+  "title": "pkgconf compiles libpkgconf twice with no known library consumer",
+  "priority": "P4",
+  "state": "open",
+  "problem": "The recipe builds the 21 libpkgconf sources once shared and once static, installs both libraries plus headers and .pc metadata, and links four tools (pkgconf, bomtool, spdxtool, pccritic). A search of Laputa sources found no direct libpkgconf consumer beyond the recipe and its ABI proof, so the SDK and the duplicate compile may be dead build work. Build time only; the maintained profiles exclude pkgconf. Where: `packages/pkgconf/PKGBUILD.xsh:177-310`, `packages/pkgconf/proof.xsh`.",
+  "recommendation": "Inventory libpkgconf and extra-tool consumers across fetched sources and native dependencies. If there are none, compare a full-featured CLI-only build (not `Makefile.lite`, which changes sysroot and static-link semantics) against the current recipe on compile count, CPU time and output bytes, gated by the existing sysroot, private-dependency and static-link proof plus representative Mesa, Wayland and HarfBuzz builds. Consider importing upstream pkgconf fixture tests into the proof.",
+  "scope": [
+    "packages/pkgconf/PKGBUILD.xsh",
+    "packages/pkgconf/proof.xsh"
+  ]
+}

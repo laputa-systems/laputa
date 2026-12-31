@@ -63,7 +63,7 @@ LAPUTA_PROFILE_ENV = XSH_MODULE_PATH="$(CURDIR):$(XSH_ROOT_ABS)/core" XSH_ROOT="
 # The seed, image, and package target architecture.
 ARCH ?= $(HOST_ARCH)
 SEED = $(HOST_XSH_ENV) $(XSH) seed/seed.xsh --
-SEED_ARGS = --arch $(ARCH) --xsh-root "$(XSH_ROOT_ABS)"
+SEED_ARGS = --arch $(ARCH) --xsh-root "$(XSH_ROOT_ABS)" $(if $(SEED_SOURCE),,--release)
 PKGDIRS ?= $(sort $(patsubst %/PKGBUILD.xsh,%,$(wildcard packages/*/PKGBUILD.xsh)))
 PM_TESTS := $(sort $(wildcard tests/pm/*.xsh))
 UPDATE_CHECKSUM_JOBS ?= 8
@@ -385,9 +385,9 @@ host-mirror:
 	    mv -f "$(HOST_TOOLS_DIR)/$$bin.tmp" "$(HOST_TOOLS_DIR)/$$bin" || exit 1; \
 	done
 
-# Offline: static musl xsh and xsht, xshi as a link to xsh, and core.tar.xz from XSH_ROOT
-# under .out/seed/$(ARCH), requiring the published package-tools image. Incremental through the
-# cargo target dir in .out/xsh-target.
+# The seed under .out/seed/$(ARCH): by default the published XSH release XSH_COMMIT
+# pins, downloaded and verified artifact by artifact; SEED_SOURCE=1 instead compiles
+# XSH_ROOT offline in the published package-tools image, incremental through .out/xsh-target.
 seed: need-host-xsh
 	$(SEED) build $(SEED_ARGS) --jobs $(CARGO_JOBS)
 
@@ -458,9 +458,9 @@ mirror-crates:
 	mkdir -p "$(CARGO_REGISTRY)" "$(CARGO_GIT)"
 	$(HOST_CARGO_FETCH) --env CARGO_NET_GIT_FETCH_WITH_CLI=false --mount type=bind,src=$(CURDIR)/$(MIRROR),dst=/work,readonly $(XSH_TEST_IMAGE) cargo fetch --locked
 
-# The networked seed inputs: XSH's crates for XSH_ROOT's Cargo.lock in
-# .cache/cargo, the xsh-test image (XSH's Dockerfile.test), and the
-# published host-tools and package-tools images.
+# The networked seed inputs: the xsh-test image (XSH's Dockerfile.test) and the
+# published host-tools and package-tools images; for SEED_SOURCE=1 seed builds,
+# also XSH's crates for XSH_ROOT's Cargo.lock in .cache/cargo.
 fetch-seed: need-host-xsh
 	$(SEED) fetch $(SEED_ARGS)
 
@@ -484,7 +484,7 @@ profile-clean:
 
 # What the Workstation runs, keeps resident and installs, against the committed list
 # (docs/EXECUTION-CENSUS.md). The guest boots a kernel built with exec tracing.
-# PREVIOUS=REPORT prints what changed since an earlier report.json.
+# PREVIOUS=REPORT rejects native additions and prints changes since that report.
 census-workstation: need-xsh
 	$(WORLD) build --arch $(ARCH) --jobs $(JOBS) --package linux-exec-trace
 	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build qemu-workstation
@@ -601,10 +601,12 @@ mirror-build:
 	cd $(MIRROR) && $(CARGO) build -j $(CARGO_JOBS) --locked
 
 # Local-only mirror on http://127.0.0.1:$(MIRROR_PORT): packages under
-# .out/mirror (derived), the fetched source cache served read-only at
-# /sources/sha256/<hash>. No auth; loopback only.
+# MIRROR_DATA, persistent outside the checkout so published artifacts
+# survive .out cleaning and reuse across checkouts and hosts, the fetched
+# source cache served read-only at /sources/sha256/<hash>. No auth;
+# loopback only.
 MIRROR_PORT ?= 3000
-MIRROR_DATA ?= $(CURDIR)/.out/mirror
+MIRROR_DATA ?= $(HOME)/.local/share/laputa/mirror
 mirror: $(MIRROR_SERVER_DEPS)
 	mkdir -p "$(MIRROR_DATA)" "$(SOURCE_CACHE)/sha256"
 	$(MIRROR_SERVER) --local "$(MIRROR_DATA)" --listen "127.0.0.1:$(MIRROR_PORT)" --sources "$(SOURCE_CACHE)"

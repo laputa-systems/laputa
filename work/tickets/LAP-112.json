@@ -1,0 +1,19 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-112"
+  },
+  "title": "Package snapshots and trust releases depend on Ed25519 authorization",
+  "priority": "P2",
+  "state": "open",
+  "problem": "Package snapshot keys and signatures use fixed Ed25519 encodings and any provisioned key can authorize a snapshot. Certificate-trust releases use one independently provisioned Ed25519 key. Migrating TLS leaves both authorization paths on Ed25519. A practical compromise is unproven.",
+  "recommendation": "Review independent provisioning, verifier-controlled cutover, rollback protection, and offline recovery before selecting the successor signature format and policy. Design: [Draft RFC](docs/rfc/LAP-112-signing-migration.md)",
+  "scope": [
+    "pm/repo_snapshot.xsh",
+    "trust/release.xsh",
+    "trust/update.xsh",
+    "docs/CERTIFICATE-TRUST.md"
+  ]
+}

@@ -95,7 +95,7 @@ documents no suite reads takes about 6 seconds.
 
 `ci/changes.xsh` runs first and decides from the change whether any suite can
 notice it. `ci/skipped-paths.txt` lists the only paths that do not run the tests:
-markdown that no suite opens (`TODO.md`, `README.md`, `AGENTS.md`, `docs/*.md`
+work records and markdown that no suite opens (`work/`, `README.md`, `AGENTS.md`, `docs/*.md`
 and the xinit documents). A path it does not list runs the tests, so a new kind of
 file runs everything. A pull request is diffed against its merge base; a push to
 master only against the commit it replaced, when that commit is the push's parent
@@ -349,7 +349,7 @@ pass under HVF on macOS. `make installer-qemu-test ARCH=aarch64` passes there to
 grown root and a 24 GiB grow with the packaged `e2fsck` and `resize2fs`, which macOS
 runs in package-tools, and boots the installed disk to the profile's ready marker.
 `qemu-maintained` is the aarch64
-profile proof target; the Ghostty graph includes x86_64-only Play. On
+profile proof target; the Ghostty graph has no recorded run there. On
 2026-11-30 the same host built the aarch64 seed and ran `make build PKGS=musl`;
 the packaged regcomp, GB18030, floatscan and resolver regressions and the
 guard-page floatscan reference passed. The zlib, libpng, freetype and mandoc

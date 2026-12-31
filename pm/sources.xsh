@@ -427,9 +427,11 @@ proc stage_cargo_git_workspace(line: types.SourceLine, checksum: Str, source_pat
   let checkout = fp"{dest}/root"
   archive.extract(source_path, checkout, .Tar, strip_components: tar_source_strip_components(source_path)?, collision: .Replace)
 
-  for entry in fs.walk(dest, gitignore: false)? {
+  var manifests: List[Path] = []
+  for entry in fs.walk(checkout, gitignore: false)? {
     if entry.kind == "file" and entry.name == "Cargo.toml" {
       json.write(fp"{entry.path.parent}/.cargo-checksum.json", {files: {}, package: null})
+      manifests += [entry.path.parent]
     }
   }
 
@@ -440,6 +442,20 @@ proc stage_cargo_git_workspace(line: types.SourceLine, checksum: Str, source_pat
   let root_manifest = fp"{checkout}/Cargo.toml"
   let manifest = toml.read(root_manifest)?.require(Record)?
   let source_dir = if manifest.get("package") is Ok(_) { dest } else { checkout }
+  # Cargo directory sources enumerate direct children. Keep nested crates in place for build.rs.
+  if source_dir == dest and manifest.get("dependencies") is Ok(_) {
+    let dependencies = manifest.get("dependencies")?.require(Record)?
+    for index, name in dependencies.keys() {
+      if let Ok(detail) = dependencies.get(name)?.require(Record) {
+        if let Ok(value) = detail.get("path") {
+          let relative = util.ensure_relative_path(Path(value.require(Str)?), "Cargo path dependency")?
+          if checkout / relative in manifests {
+            fp"{dest}/dep-{index}".symlink(to: p"root" / relative)
+          }
+        }
+      }
+    }
+  }
   let directory = json.encode(path.absolute(source_dir)?.display())?
   fp"{dest}/.cargo-source.toml".write(f"""[source.{source_name}]
 git = {git_url}

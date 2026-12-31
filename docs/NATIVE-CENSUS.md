@@ -18,6 +18,17 @@ tinyland uses its native Rust seat client, needs only `libc.so`, and the C
 `libseat.so.1` client no longer ships. Re-measure before quoting the sizes for
 a later root.
 
+## Native Utility Displacement
+
+For [LAP-179](../work/tickets/LAP-179.json), compare pinned Developer and
+Workstation generations with the [usr adoption contract](https://github.com/laputa-systems/stuff/blob/main/docs/roadmap.md#native-utility-displacement).
+Join installed paths, package and build roots, bundled helpers, static copies
+and transitive providers to the [execution census](EXECUTION-CENSUS.md).
+Count shared runtime bytes once per profile. Report removed bytes and paths,
+retained mechanisms and products with reasons, and unobserved coverage.
+Keep development, bootstrap and isolated oracle dependencies distinct.
+A proposed replacement changes no measured baseline.
+
 ## Run it
 
 Build and compose the profile's runtime roots with the existing commands, then
@@ -133,7 +144,7 @@ is native code a Rust replacement could plausibly remove.
 
 | Package | Language | Disposition | Role |
 |---|---|---|---|
-| `alsa-lib` | C | retained | Play audio. [LAP-119](../TODO.md#lap-119--p3--qualify-direct-pcm-for-play) tracks the direct PCM spike. |
+| `alsa-lib` | C | retained | Play audio. [LAP-119](../work/tickets/LAP-119.json) tracks the direct PCM spike. |
 | `ffmpeg` | C | retained-exception | FFmpeg runtime and CLI |
 | `freetype` | C | replacement-candidate | glyph rasterizer |
 | `harfbuzz` | C++ | replacement-candidate | shaper |

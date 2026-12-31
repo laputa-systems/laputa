@@ -43,6 +43,11 @@ export proc verify_console(proof: types.ProofMarkers, console: Str) [error] -> R
   if ! succeeded(proof, console) {
     return Err(types.LaputaError.Profile(f"guest proof did not emit {proof.success_marker}"))
   }
+  if proof.input_mode == .ProofReboot {
+    let boots = console.split(proof.ready_marker)
+    guard boots.len() == 2 and !(proof.success_marker in boots[0]) and
+        boots[1].split(proof.success_marker).len() == 2 else { fail "expected a single ordered reboot proof" }
+  }
 }
 
 ## Parse the last boot marker line from a maintained guest console and check
