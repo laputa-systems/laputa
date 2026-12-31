@@ -1,0 +1,32 @@
+--- a/src/aurora/compiler/agx3_pack_binary.c
++++ b/src/aurora/compiler/agx3_pack_binary.c
+@@ -571,5 +571,5 @@
+       const agx_index x = I->src[i];
+       if (!agx3_src_is_register(x) || x.memory || x.size != AGX_SIZE_16 ||
+-          agx_channels(x) != 1 || x.abs || x.neg || x.kill ||
++          x.channels_m1 != 0 || x.abs || x.neg || x.kill ||
+           (x.cache && x.discard))
+          return false;
+--- a/src/aurora/compiler/agx3_lower_texture_publications.c
++++ b/src/aurora/compiler/agx3_lower_texture_publications.c
+@@ -1346,5 +1346,5 @@
+          const agx_index src = I->src[i];
+          if (src.type != AGX_INDEX_NORMAL || src.size != AGX_SIZE_32 ||
+-             agx_channels(src) != 1 || src.memory || src.abs || src.neg)
++             src.channels_m1 != 0 || src.memory || src.abs || src.neg)
+             return false;
+       }
+@@ -1362,5 +1362,5 @@
+    for (unsigned i = 0; i < count; ++i) {
+       const agx_index src = I->src[i];
+-      if (agx_channels(src) != 1 || src.memory)
++      if (src.channels_m1 != 0 || src.memory)
+          return false;
+       if (src.type == AGX_INDEX_IMMEDIATE) {
+@@ -1471,5 +1471,5 @@
+          const agx_index src = publication->src[c];
+          if (src.type != AGX_INDEX_NORMAL || src.size != AGX_SIZE_32 ||
+-             agx_channels(src) != 1 || src.abs || src.neg || src.memory ||
++             src.channels_m1 != 0 || src.abs || src.neg || src.memory ||
+              uses[src.value] != 1 || def_block[src.value] != pub_block ||
+              !fma_staging_producer(defs[src.value], immutable))

@@ -158,8 +158,10 @@ export proc container_prepare_overlay(root: Path, profile: types.SystemProfile, 
     fs.install(fp"{root}/profiles/qemu-maintained/usr/lib/init/rc.early.d/00-maintained-state.boot",
       fp"{overlay}/usr/lib/laputa/serial-state", 0o755, parents: true, overwrite: true)
   }
-  if profile.name == "qemu-maintained" {
+  if profile.name == "qemu-maintained" or profile.name == "qemu-maintained-xtty" {
     fs.install(fp"{root}/guest/qemu-maintained-health.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-health.xsh", 0o755, parents: true, overwrite: true)
+  }
+  if profile.name == "qemu-maintained" {
     fs.install(fp"{root}/guest/qemu-maintained-restore.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-restore.xsh", 0o755, parents: true, overwrite: true)
     fs.install(fp"{root}/guest/qemu-maintained-repo.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-repo.xsh", 0o755, parents: true, overwrite: true)
     fs.install(fp"{root}/guest/qemu-maintained-ntp.xsh", fp"{overlay}/usr/lib/laputa/qemu-maintained-ntp.xsh", 0o755, parents: true, overwrite: true)
