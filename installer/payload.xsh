@@ -74,6 +74,30 @@ export proc payload_copy_image(medium: Path, target: Path, length: Int) [fs, err
   }
 }
 
+stream image_chunks(device: Path, length: Int) -> Stream[Bytes] {
+  var start = 0
+  while start < length {
+    let want = if length - start < copy_chunk_bytes { length - start } else { copy_chunk_bytes }
+    yield bytes.read_at(device, start, want)?
+    start += want
+  }
+}
+
+## Hash exactly LENGTH bytes of an image, excluding space after it on the device.
+export proc payload_image_sha256(device: Path, length: Int) [fs, error] -> Result[Str, Error] {
+  return Err(PayloadError.Failed("image length must be positive")) when length <= 0
+  hash.digest_stream(image_chunks(device, length), "sha256")?.hex()
+}
+
+## Reject a target whose image does not match the manifest.
+export proc payload_verify_image(target: Path, length: Int, expected: Str) [fs, error] -> Result[Str, Error] {
+  let actual = payload_image_sha256(target, length)?
+  if actual != expected {
+    return Err(PayloadError.Failed(f"the image on {target} does not match its manifest"))
+  }
+  Ok(actual)
+}
+
 ## Write the manifest for a payload to PATH.
 export proc payload_write(manifest_path: Path, manifest: PayloadManifest) [fs, error] {
   manifest_path.write(
