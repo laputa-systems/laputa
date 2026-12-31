@@ -4,6 +4,77 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+### Golden Path — Laputa Installation & Bring-up
+
+P0, 2026-12-31. [LAP-264](../work/tickets/LAP-264.json) consolidates the
+[existing installer](INSTALLER.md) and [Workstation install gate](#install-gate).
+Prioritize this over additional laptops and experimental desktop components.
+The sole physical laptop is the Dell XPS 13 9343. Exclude X200 and Penryn
+from Laputa acceptance. Keep usr's Alpine policy independent.
+
+Keep the owner hands-off until a final candidate is ready. Exercise the exact
+candidate headlessly, then hand over one checksummed ISO, USB instructions,
+recovery steps and a short checklist of remaining physical tests. Include a
+read-only live hardware check before disk selection. No physical write is
+authorized by this campaign. Physical acceptance precedes production release.
+
+- **GP-0** Reproduce the installation journey and measure controlled baselines.
+  The December ARM64 HVF result (3.094 s install, 10.104 s ready phase,
+  50.300 s full harness) and loaded x86 KVM result (14.1 s install) used
+  different conditions. Neither establishes a laptop budget.
+- **GP-1** Compose production Server and Desktop generations once. Verify a
+  working remote login for Server and a usable local session and terminal
+  for Desktop. Use those same generations in guests.
+- **GP-2** Ship one offline image per architecture, `laputa-x86_64.iso` and
+  `laputa-aarch64.iso`. Both interactive and unattended `setup-laputa` use
+  one typed plan for profile, disk, identity, credentials and networking.
+  Show the destructive changes and require explicit target-bound consent.
+  Recheck disk identity and exclude the installer before writing. No network,
+  resolution, compilation or manual mid-install restart is required.
+- **GP-3** Keep profile differences in data, aiming for over 95% shared logic.
+  Follow usr Alpine's task probes, apply operations and postconditions.
+  Schedule independent work with CPU and storage limits, resource locks and
+  durability barriers. Reconfiguration must preserve state and never replay
+  partitioning. Reuse Buildlib VM supervision and the activation state machine.
+- **GP-4** Prebuild boot artifacts. Measure duplicate reads and copying.
+  Evaluate shared compressed chunks against complete images with equivalent
+  authentication, flushed target readback and recovery guarantees.
+- **GP-5** Run plan, disk safety and cached installed tests on relevant PRs.
+  Installer changes require fresh offline installs of both profiles, corrupt
+  media and write failures ([LAP-126](../work/tickets/LAP-126.json)).
+  Full qualification adds cuts at durability boundaries, reruns, identity
+  persistence, upgrades, rollback and rescue. Restore installed Desktop proof
+  under [LAP-164](../work/tickets/LAP-164.json).
+- **GP-6** Qualify encryption, unlock and recovery, safe credential setup and
+  redacted logs. Keep secrets out of images, receipts and command lines.
+- **GP-7** Exercise UEFI USB boot, AHCI SATA, disk-only reboot and offline
+  operation under QEMU with a Broadwell CPU model and 4 and 8 GiB RAM.
+  Replay input, simulated wireless, audio and suspend faults. Check candidate
+  drivers and firmware for known variants before handoff. On the final USB
+  verify actual PCI IDs, wireless variant, iGPU, display and brightness,
+  touchpad, audio, battery, lid, suspend and firmware before installing.
+- **GP-8** Automate candidate assembly, integrity and release gates. Collect
+  median and p95 phase and confirmation-to-usable times, CPU time, peak RSS,
+  bytes read and written, critical path, ISO size and first boot readiness.
+  Interleave controlled runs on Threadripper. Compare Omarchy on identical
+  hardware with equal encryption and durability only when available.
+
+Provisional Server / Desktop goals in seconds are 5 / 15 for modern SSD
+installation, 15 / 30 for XPS installation and 30 / 45 for XPS confirmation
+to usable system. Set regression thresholds after measuring variation.
+
+**Headless discovery probe, 2026-12-31.** Existing manual Workstation media
+SHA-256 `aec1542bfd4dfb3a0403649ba62be7c237903743072cfa0685cab4d7083b664e`
+booted under QEMU 11.1.4, q35 TCG, Broadwell-v2, two CPUs, 4 GiB, EDK2,
+no NIC and xHCI USB storage with a disposable writable overlay. Attach a
+blank 32 GiB disk as `ide-hd,bus=ide.0` on ICH9 AHCI, then repeat as
+`virtio-blk-pci`. Compare `cat /proc/partitions` and `setup-laputa`.
+Only VirtIO appeared as a blank target. Both runs refused the installer
+`/dev/sda`. The x86 kernel fragment disables ATA. With read-only USB the
+kernel instead failed to mount the writable installer root (error -30).
+TCG lacked PCID, TSC deadline and INVPCID. This isolates storage discovery
+on older media and leaves physical performance and installation untested.
+
 ### Xnet distribution, 2026-12-31
 
 [Decision LAP-263/xnet](../work/decisions/lap-263-xnet.json) applies to both
