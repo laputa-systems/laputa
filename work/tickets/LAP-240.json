@@ -7,9 +7,9 @@
   },
   "title": "Adopt an XTTY that opens windows and starts where it was launched",
   "priority": "P1",
-  "state": "closed",
-  "problem": "The pinned release b7679207 always starts in full screen, which hides the bar and its drive notices. A terminal opened from a folder starts in the home directory. [XTTY 25e73d12](https://github.com/laputa-systems/xtty/commit/25e73d1253f199e799e541c5b35470f39484c6c9) fixes both.",
-  "recommendation": "Publish both Linux archives of that revision as a prerelease, then pin them with branch `feat/xtty-windowed`.",
+  "state": "open",
+  "problem": "The earlier release b7679207 always started in full screen, which hides the bar and its drive notices. A terminal opened from a folder starts in the home directory. [XTTY 25e73d12](https://github.com/laputa-systems/xtty/commit/25e73d1253f199e799e541c5b35470f39484c6c9) fixes both.",
+  "recommendation": "Both Linux archives were published and pinned by #388 at 02144c7f1ada013b6a7667f96427ca88a9573bd2. The Workstation drive and session drills passed in QEMU on x86-64. ARM64 drills remain unverified. Preserve LAP-240/xtty and supply its separate decision proof before closure.",
   "done_when": [
     "The Workstation drive and session drills pass with the published archives."
   ],
@@ -19,10 +19,5 @@
   ],
   "decision_ids": [
     "LAP-240/xtty"
-  ],
-  "resolution": "done",
-  "completion": {
-    "revision": "02144c7f1ada013b6a7667f96427ca88a9573bd2",
-    "verified": "XTTY 25e73d12 was published for both Linux architectures and pinned by #388. With those archives the Workstation drive and session drills passed in QEMU on x86-64. CI, fleet policy and generation publication passed on the merged commit. The drills were not run on ARM64."
-  }
+  ]
 }
