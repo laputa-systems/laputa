@@ -141,9 +141,9 @@ proc begin(before: Seat, fd: Int) -> Result[Seat, Error] {
   Ok({...put(before, {...client, devices: devices, phase: .Active}), active: fd})
 }
 
-# A client that has not stopped yet cannot begin, and asks for its turn when it has.
-pure newest_ready(seat: Seat) -> Result[Int?, Error] {
-  for fd in seat.joined { return Ok(fd) when client_of(seat, fd)?.phase != .Leaving }
+# The first of the clients that can begin. One that has not stopped yet cannot, and asks for its turn when it has.
+pure first_ready(seat: Seat, waiting: List[Int]) -> Result[Int?, Error] {
+  for fd in waiting { return Ok(fd) when client_of(seat, fd)?.phase != .Leaving }
   Ok(null)
 }
 
@@ -151,10 +151,11 @@ pure newest_ready(seat: Seat) -> Result[Int?, Error] {
 proc pass_on(before: Seat) -> Result[Seat, Error] {
   return Ok(before) when before.active != null or !before.pending.is_empty() or before.leaving_console
   let after = {...before, next: null}
-  let turn = if before.next != null {
-    before.next
+  let chosen = if let next = before.next { first_ready(before, [next])? } else { null }
+  let turn = if chosen != null {
+    chosen
   } else if !before.follows {
-    newest_ready(before)?
+    first_ready(before, before.joined)?
   } else if before.shown == null {
     null
   } else {

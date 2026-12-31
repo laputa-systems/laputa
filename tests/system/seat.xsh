@@ -589,6 +589,29 @@ test test_a_client_that_has_not_stopped_does_not_keep_the_seat_from_others [fs, 
   stop(service)
 }
 
+test test_a_switch_to_a_client_that_has_not_stopped_lets_another_begin [fs, net, process, time, error] { |ctx|
+  let service = start(ctx)?
+  let stalled = join(service)?
+  let second = join(service)?
+  let third = join(service)?
+  ask(stalled, OPEN_SEAT)
+  assert words(stalled, 2)? == ["opened", "enable"]
+  for fd in [second, third] {
+    ask(fd, OPEN_SEAT)
+    assert words(fd, 1)? == ["opened"]
+  }
+  ask(stalled, SWITCH, whole(2)?)
+  assert words(stalled, 2)? == ["disable", "switched"]
+  assert words(second, 1)? == ["enable"], "the limit passed"
+  ask(second, SWITCH, whole(1)?)
+  assert words(second, 2)? == ["disable", "switched"]
+  ask(second, DISABLED)
+  assert words(second, 1)? == ["disabled"]
+  assert words(third, 1)? == ["enable"]
+  for fd in [stalled, second, third] { unix.close_fd(fd) }
+  stop(service)
+}
+
 test test_the_log_can_be_read_while_the_service_runs_and_a_client_cannot_fill_it [fs, net, process, time, error] { |ctx|
   let service = start(ctx)?
   let client = join(service)?
@@ -613,8 +636,10 @@ test test_the_log_can_be_read_while_the_service_runs_and_a_client_cannot_fill_it
   assert after - before < 4096, f"{before} KiB became {after} KiB"
   let lines = service.log.read_text()?.lines()
   assert lines.len() < 200, f"{lines.len()} lines"
+  assert [line for line in lines if " is process " in line].len() > 20, "devices that do not open leave no room for clients"
   unix.close_fd(client)
   stop(service)
+  assert service.log.read_text()?.lines()[-1].ends_with(" lines were left out")
 }
 
 test test_waiting_clients_of_one_process_make_room_for_those_of_others [fs, net, process, time, error] { |ctx|
@@ -708,6 +733,7 @@ test test_console_waits_for_failed_revocation_and_serves_requests [fs, net, proc
     previous = now
   }
   assert unix.poll_fds([{fd: first, events: ["readable"]}], 100ms)?.is_empty()
+  assert service.log.read_text()?.split("cannot revoke").len() == 2, "each attempt says it again"
   fp"{root}/allow".write("")
   assert words(first, 1)? == ["disable"]
   for _ in range(500) {
