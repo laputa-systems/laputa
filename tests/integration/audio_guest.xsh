@@ -16,10 +16,12 @@ const FRAME_BYTES = 4
 const WAV_RATE = 44100
 const WINDOW = 8820
 const KEPT_PERCENT = 90
+# QEMU stops playing while it waits for a write to a busy disk, so its recordings go to memory where there is some to write to.
+const SHARED_MEMORY = p"/dev/shm"
 # QEMU's only microphone sits on a card that also plays; numbered after the recorded card, it is not the one to play to.
 const MICROPHONE_CARD = "snd_hda_intel.index=5"
 
-type Drill = {config: vm.QemuConfig, intent: types.SystemProfile, outputs: build.ProfileOutputs}
+type Drill = {config: vm.QemuConfig, intent: types.SystemProfile, outputs: build.ProfileOutputs, recordings: Path}
 
 type Boot = {guest: vm.Guest, outputs: build.ProfileOutputs, started: Int, deadline: Int}
 
@@ -33,7 +35,9 @@ proc boot(drill: Drill, label: Str, words: Str) [fs, process, time, error] -> Re
   let root = fp"{drill.outputs.root}/{label}"
   root.remove()
   root.mkdir()
-  let outputs = {...build.outputs(root), disk: drill.outputs.disk, kernel: drill.outputs.kernel}
+  let recordings = fp"{drill.recordings}/{label}"
+  recordings.mkdir()
+  let outputs = {...build.outputs(root), root: recordings, disk: drill.outputs.disk, kernel: drill.outputs.kernel}
   outputs.qmp_socket.remove()
   let argv = qemu.append_kernel_words(
     [
@@ -256,7 +260,17 @@ cli main() [fs, process, net, env, time, io, error] {
   work.mkdir()
   let disk = work / "disk.qcow2"
   installer_disk.installer_disk_qcow2_from_raw(built.disk.resolve()?, disk)
-  let drill = Drill(config:, intent:, outputs: {...build.outputs(work), disk: disk, kernel: built.kernel})
+  let recordings = if SHARED_MEMORY.is_dir() { fp"{SHARED_MEMORY}/laputa-audio-{random.bytes(8)?.hex()}" } else { work / "recordings" }
+  recordings.mkdir()
+  defer {
+    if recordings.parent() == SHARED_MEMORY {
+      for wav in fs.walk(recordings, gitignore: false) {
+        wav.path.copy(to: work / wav.path.strip_prefix(recordings)?) when wav.kind == "file"
+      }
+      recordings.remove()
+    }
+  }
+  let drill = Drill(config:, intent:, outputs: {...build.outputs(work), disk: disk, kernel: built.kernel}, recordings:)
   desktop_boot(drill)
   rebooted(drill)
   print "audio guest: ok"
