@@ -54,7 +54,8 @@ bind mute spawn /usr/bin/volume mute
 
 The service saves the levels of every card to `/var/lib/laputa-audio/levels.json`
 within 11 seconds of a change and once more when the system stops, and restores a
-card's levels when the card appears. It sets a card without saved levels to 0 dB.
+card's levels when the card appears. `volume save` does the saving in a process of
+its own, so that a slow disk does not hold up the sound. It sets a card without saved levels to 0 dB.
 Levels that alsactl saved in `/var/lib/alsa/asound.state` are not read.
 
 ## Why there is no sound server
@@ -83,6 +84,9 @@ Lines are of `.c` and `.h` files in the releases compared on 2026-12-23.
   program does not see this delay, so video runs 60 ms ahead of its sound. A lower
   value left gaps in the virtual machine. A program that opens the card itself is
   one period, 10 ms, later.
+- When the service is held up for longer than that, the card runs dry and the gap is
+  heard. The service then drops the sound that is too late, so the delay stays at
+  60 ms, and writes `ran out of sound` to its log.
 - The service runs with round-robin real-time priority. It used no measurable CPU
   time while idle, 180 ms in five seconds of playing two programs, and 11 MiB of
   memory (x86_64 guest).

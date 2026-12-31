@@ -47,6 +47,15 @@ test test_short_card_write_retries_the_exact_suffix { |ctx|
   assert current.pending.is_empty()
 }
 
+test test_only_the_newest_sound_that_fits_the_latency_is_played_after_a_gap {
+  let device = route.SoundDevice(card: 0, device: 0, name: "card", usb: false, playback: true, capture: false)
+  let setup = sound.Setup(format: "S16_LE", channels: 2, period: 1, buffer: 8)
+  let card = speaker.Speaker(fd: -1, device:, setup:, latency: 3, pending: b"")
+  assert speaker.in_time(card, b"aaaabbbbccccdddd") == b"ccccdddd"
+  assert speaker.in_time(card, b"ccccdddd") == b"ccccdddd"
+  assert speaker.in_time(card, b"") == b""
+}
+
 pure words(values: List[Int]) -> Result[Bytes, Error] {
   Ok(bytes.concat([bytes.pack_signed(value, 4, "little")? for value in values]))
 }

@@ -61,9 +61,11 @@ export pure converted(mix: Bytes, format: Str, channels: Int) -> Result[Bytes, E
   Ok(bytes.concat(parts))
 }
 
+pure frame_bytes(speaker: Speaker) -> Int { speaker.setup.channels * width(speaker.setup.format) }
+
 proc silence(speaker: Speaker, frames: Int) {
   let count = if frames < speaker.setup.period { speaker.setup.period } else { frames }
-  let _ = unix.write_fd(speaker.fd, bytes.zero(count * speaker.setup.channels * width(speaker.setup.format))?)?
+  let _ = unix.write_fd(speaker.fd, bytes.zero(count * frame_bytes(speaker))?)?
 }
 
 ## Open the card to play. It is silent until it is primed.
@@ -87,10 +89,16 @@ export proc prime(speaker: Speaker, waiting: Int) {
   silence(speaker, speaker.latency - waiting)
 }
 
+## The newest part of DATA, in the format of the card, that fits the latency after at least a period of silence. The rest is too late to play.
+export pure in_time(speaker: Speaker, data: Bytes) -> Bytes {
+  let most = (speaker.latency - speaker.setup.period) * frame_bytes(speaker)
+  if data.len() > most { data[data.len() - most..] } else { data }
+}
+
 ## Submit one mix block or retry the unwritten card-format bytes with an empty mix.
 export proc play(speaker: Speaker, mix: Bytes) -> Result[Playback, Error] {
   fail "pending audio must drain first" if !speaker.pending.is_empty() and !mix.is_empty()
-  let data = if mix.is_empty() { speaker.pending } else { converted(mix, speaker.setup.format, speaker.setup.channels)? }
+  var data = if mix.is_empty() { speaker.pending } else { converted(mix, speaker.setup.format, speaker.setup.channels)? }
   var restarted = false
   loop {
     match unix.write_fd(speaker.fd, data) {
@@ -102,7 +110,8 @@ export proc play(speaker: Speaker, mix: Bytes) -> Result[Playback, Error] {
         return Ok(Playback(speaker: {...speaker, pending: data}, restarted:)) when problem.errno == EAGAIN
         return Err(problem) when problem.errno != EPIPE or restarted
         sound.prepare(speaker.fd)
-        silence(speaker, speaker.latency)
+        data = in_time(speaker, data)
+        prime(speaker, data.len() / frame_bytes(speaker))
         restarted = true
       }
     }

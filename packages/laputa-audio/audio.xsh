@@ -46,6 +46,7 @@ type State = {
   complaint: Str,
   clock: Clock,
   changed: Int?,
+  saving: ProcessHandle?,
 }
 
 proc milliseconds() -> Result[Int, Error] {
@@ -108,16 +109,16 @@ proc settle(before: State, listing: Str) -> Result[State, Error] {
   }
   for card in numbers {
     continue when card == before.loopback or card in [watched.card for watched in cards]
-    if let Err(problem) = levels.restore(card) { eprint f"card {card} keeps its levels: {problem.message}" }
+    if let Err(problem) = levels.restore(card) { eprint --flush f"card {card} keeps its levels: {problem.message}" }
     match watch(card) {
       Ok(watched) => { cards += [watched] }
-      Err(problem) => { eprint f"card {card} is not watched: {problem.message}" }
+      Err(problem) => { eprint --flush f"card {card} is not watched: {problem.message}" }
     }
   }
   let recording = route.capture_device(present, before.loopback)
   if recording != before.recording {
     if let Err(problem) = write_capture(recording) {
-      eprint f"nothing can record: {problem.message}"
+      eprint --flush f"nothing can record: {problem.message}"
       write_capture(null)
     }
   }
@@ -196,7 +197,7 @@ proc open_speaker(before: State) -> Result[State, Error] {
     }
     Err(problem) => {
       let complaint = f"{target.name} does not play: {problem.message}"
-      eprint $complaint when complaint != before.complaint
+      eprint --flush $complaint when complaint != before.complaint
       Ok({...before, complaint: complaint})
     }
   }
@@ -216,11 +217,11 @@ proc move_mix(before: State, now: Int) -> Result[State, Error] {
   return Ok(next.state) when open == null or (next.data.is_empty() and open.pending.is_empty())
   match speakers.play(open, next.data) {
     Ok(sent) => {
-      eprint f"{open.device.name} ran out of sound" when sent.restarted
+      eprint --flush f"{open.device.name} ran out of sound" when sent.restarted
       Ok({...next.state, speaker: sent.speaker, clock: if sent.restarted { still(before.clock.shift)? } else { steer(before, open, now)? }})
     }
     Err(problem) => {
-      eprint f"{open.device.name} stopped: {problem.message}"
+      eprint --flush f"{open.device.name} stopped: {problem.message}"
       silent(next.state)
     }
   }
@@ -275,9 +276,16 @@ proc controls_changed(before: State, fd: Int, now: Int) -> Result[State, Error] 
   }
 }
 
+# A slow disk would hold up the sound, so a process of its own saves the levels and reports what goes wrong.
 proc save_levels(before: State) -> Result[State, Error] {
-  if let Err(problem) = levels.save() { eprint f"the levels are not saved: {problem.message}" }
-  Ok({...before, changed: null})
+  let saving = spawn process.command_argv(p"/usr/bin/volume", ["volume", "save"])?
+  Ok({...before, changed: null, saving: saving})
+}
+
+proc saved(before: State) -> Result[State, Error] {
+  let saving = before.saving
+  return Ok(before) when saving == null or process.wait_timeout([saving], 0ms)? == null
+  Ok({...before, saving: null})
 }
 
 # A program that opened its channel in another format, before this service could set it up, keeps the channel until it ends.
@@ -302,11 +310,11 @@ proc begin() -> Result[State, Error] {
   let mix = open_channel(loopback, controls, MIX_CHANNEL)?
   let empty = State(
     loopback:, controls:, mix:, mixing: false, direct: [], gain: levels.gain(controls)?, listing: "", cards: [], recording: null, target: null, speaker: null,
-    playing: false, ends: null, complaint: "", clock: still(speakers.NO_SHIFT)?, changed: null,
+    playing: false, ends: null, complaint: "", clock: still(speakers.NO_SHIFT)?, changed: null, saving: null,
   )
   let settled = open_direct(settle(empty, p"/proc/asound/pcm".read_text()?)?)?
   for channel in range(MIX_CHANNEL) {
-    eprint f"what a program plays on channel {channel} is not heard until it ends" when channel not in [program.channel for program in settled.direct]
+    eprint --flush f"what a program plays on channel {channel} is not heard until it ends" when channel not in [program.channel for program in settled.direct]
   }
   follow_programs(settled, [MIX_CHANNEL], milliseconds()?)
 }
@@ -315,7 +323,7 @@ proc main() [fs, net, process, env, time, io, error] {
   RUN.mkdir()
   (RUN / "ready").remove()
   write_capture(null)
-  if let Err(problem) = process.set_scheduler(0, "rr", PRIORITY) { eprint f"the sound has no real-time priority: {problem.message}" }
+  if let Err(problem) = process.set_scheduler(0, "rr", PRIORITY, reset_on_fork: true) { eprint --flush f"the sound has no real-time priority: {problem.message}" }
   var state = begin()?
   (RUN / "ready").write("")
   var checked = milliseconds()?
@@ -333,9 +341,10 @@ proc main() [fs, net, process, env, time, io, error] {
       state = if entry.fd == audio_fd { move_mix(state, now)? } else { controls_changed(state, entry.fd, now)? }
     }
     if let ends = state.ends { if now >= ends { state = stop(state)? } }
-    if let changed = state.changed { if now - changed >= SAVE_AFTER { state = save_levels(state)? } }
+    if let changed = state.changed { if now - changed >= SAVE_AFTER and state.saving == null { state = save_levels(state)? } }
     continue when now - checked < CARD_CHECK
     checked = now
+    state = saved(state)?
     let listing = p"/proc/asound/pcm".read_text()?
     if listing != state.listing { state = settle(state, listing)? }
     if state.direct.len() < MIX_CHANNEL { state = open_direct(state)? }

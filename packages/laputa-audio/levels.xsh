@@ -139,7 +139,7 @@ proc open_levels(fd: Int, elements: List[sound.Element]) {
     } else {
       1
     }
-    if let Err(problem) = sound.write_values(fd, element, [value for _ in range(element.count)]) { eprint f"{element.id.name} cannot be set: {problem.message}" }
+    if let Err(problem) = sound.write_values(fd, element, [value for _ in range(element.count)]) { eprint --flush f"{element.id.name} cannot be set: {problem.message}" }
   }
 }
 
@@ -158,7 +158,7 @@ export proc restore(card: Int) {
     let id = sound.Id(iface: level.iface, device: level.device, subdevice: level.subdevice, name: level.name, index: level.index)
     for element in elements {
       continue when element.id != id or element.kind != level.kind or element.count != level.values.len() or !sound.lasting(element)
-      if let Err(problem) = sound.write_values(fd, element, level.values) { eprint f"{name}: {level.name} cannot be set: {problem.message}" }
+      if let Err(problem) = sound.write_values(fd, element, level.values) { eprint --flush f"{name}: {level.name} cannot be set: {problem.message}" }
     }
   }
 }

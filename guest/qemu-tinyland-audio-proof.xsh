@@ -4,6 +4,7 @@
 ##! With LAPUTA_AUDIO_KEPT=PERCENT on the kernel command line it proves that a reboot kept the level instead.
 const PLAYING = p"/run/laputa-audio/playing"
 const CAPTURE = p"/run/laputa-audio/capture.conf"
+const SAVED = p"/var/lib/laputa-audio/levels.json"
 const TONES = p"/var/tmp/laputa-audio"
 const MICROPHONE_BYTES = 192000
 
@@ -86,8 +87,19 @@ proc start_players() -> Result[Players, Error] {
   Ok(Players(handles:, pids:))
 }
 
+proc stolen_ticks() -> Result[Int, Error] {
+  Ok(p"/proc/stat".read_text()?.lines()[0].words()[8] as Int)
+}
+
+proc require_no_gap(phase: Str) {
+  let dry = dry_runs()?
+  guard dry == 0 else { fail f"a card ran out of sound {dry} times: {phase}, stolen_ticks={stolen_ticks()?}" }
+  guard "underrun!!!" not in (TONES / "aplay.log").read_text()? else { fail f"aplay reported an underrun: {phase}, stolen_ticks={stolen_ticks()?}" }
+}
+
 proc require_players(players: Players, phase: Str) {
   guard player_pids()? == players.pids else { fail f"a player stopped: {phase}" }
+  require_no_gap(phase)
   say(f"LAPUTA_AUDIO_PLAYERS_ALIVE {phase}")
 }
 
@@ -206,6 +218,15 @@ proc prove_restart() {
   fail "the audio service was not started again"
 }
 
+# The service saves by itself some seconds after a change, while it plays.
+proc require_saved() {
+  for _ in range(150) {
+    return when SAVED.exists()?
+    time.sleep(100ms)
+  }
+  fail f"the audio service did not save the levels: {p"/var/log/audio/current".read_text()?.trim()}"
+}
+
 proc prove_video_load() {
   step("load-start")
   let fixture = TONES / "video.mkv"
@@ -259,6 +280,7 @@ proc prove_desktop() {
   step("mixed")
   report_cost("playing")
   prove_capture()
+  require_saved()
   require_players(players, "after recording")
   prove_video_load()
   require_players(players, "after video playback")
@@ -297,9 +319,7 @@ proc prove_desktop() {
   time.sleep(1s)
   step("stopped")
   time.sleep(3s)
-  let dry = dry_runs()?
-  guard dry == 0 else { fail f"a card ran out of sound {dry} times" }
-  guard "underrun!!!" not in (TONES / "aplay.log").read_text()? else { fail "aplay reported an underrun" }
+  require_no_gap("after the players were stopped")
   step("done")
 }
 
