@@ -9,7 +9,7 @@ export const package_kind = "payload"
 export const ver = "1"
 
 ## Package recipe export.
-export const rel = "4"
+export const rel = "5"
 
 ## Package recipe export.
 export let deps = []
@@ -25,9 +25,9 @@ type Installed = {source: Path, target: Path, mode: Int}
 let installed = [
   Installed(source: p"unlock.xsh", target: p"usr/lib/laputa-doas/unlock.xsh", mode: 0o755),
   Installed(source: p"doas.xsh", target: p"usr/lib/laputa-doas/doas.xsh", mode: 0o755),
-  Installed(source: p"service.xsh", target: p"usr/lib/laputa-doas/service.xsh", mode: 0o755),
+  Installed(source: p"service.xsh", target: p"usr/lib/laputa-doas/service.xsh", mode: 0o644),
   Installed(source: p"request.xsh", target: p"usr/lib/laputa-doas/request.xsh", mode: 0o755),
-  Installed(source: p"start.xsh", target: p"usr/lib/laputa-doas/start.xsh", mode: 0o755),
+  Installed(source: p"start.xsh", target: p"usr/lib/laputa-doas/start.xsh", mode: 0o644),
   Installed(source: p"confine.xsh", target: p"usr/lib/laputa-doas/confine.xsh", mode: 0o644),
   Installed(source: p"policy.xsh", target: p"usr/lib/laputa-doas/policy.xsh", mode: 0o644),
   Installed(source: p"wire.xsh", target: p"usr/lib/laputa-doas/wire.xsh", mode: 0o644),

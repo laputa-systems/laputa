@@ -22,7 +22,10 @@ that the process holds, which can differ from those in `/etc/group`.
 A confined program can't become another user or ask about a password. The service refuses a caller unless every thread of it has the same capability bounding set,
 the same no-new-privileges flag, the same seccomp filters, the same namespaces and the same root directory as the service itself. If it can't read one of them, it refuses too.
 An unprivileged program can't take up a Landlock domain without giving up new privileges, so that is refused as well. A domain that a privileged program entered
-without that flag has no mark in `/proc`, and the service doesn't notice it.
+without that flag has no mark in `/proc`, and neither have the securebits that only a privileged program can set. The service notices neither.
+
+The service looks once, when the request arrives. What a program does to its threads before or after that doesn't count, so a program has to confine all of itself
+before it runs what it doesn't trust.
 
 ## Policy
 
@@ -36,7 +39,7 @@ After `/etc/doas.conf` come the files `/etc/doas.d/*.conf` in the order of their
 
 `cmd` is compared with the word as it was typed; `args` without words allows none. A `#` starts a comment. There are no quotes and no variables. The options `persist`, `keepenv`,
 `nolog` and `setenv { ... }` of other versions are accepted, so that a policy which has them keeps its meaning, but do nothing: each command asks again, gets no variables of the caller and is logged.
-One line that isn't understood makes the whole policy wrong. Then nothing is permitted, and neither is it if somebody other than root can change one of the files.
+One line that isn't understood makes the whole policy wrong. Then nothing is permitted, and neither is it if somebody other than root can change one of the files or the directory `/etc/doas.d`.
 The log says which file and line. Commands wait for a corrected policy, but the screen lock doesn't.
 `doas -C FILE COMMAND` says what a file answers for the user who runs it.
 
@@ -63,9 +66,9 @@ If `doas` ends early, the command gets `TERM`. A command that ignores it goes on
 If the service can't run, nobody becomes root through it, and the system can't repair itself from inside. Keeping a new generation
 [takes a command as root](INSTALLER.md), so one whose service doesn't start isn't kept, and the next boot returns to the earlier one. If a generation that was kept loses its service, repair the disk from another system.
 
-A user other than root can have 32 commands of `doas` running at a time, and these users together 64. Root is never refused. Questions of the screen lock count apart, 8 for each user, so commands can't keep it closed. The service itself stays out of the caller's control group, which the caller may be able to freeze.
+A user other than root can have 32 commands of `doas` running at a time, and these users together 64. Root is never refused. Questions of the screen lock count apart, 8 for each user, so commands can't keep it closed. A program of the same user that keeps asking such questions can: the lock then refuses the right password until that program ends. The service itself stays out of the caller's control group, which the caller may be able to freeze.
 
-The log of the service, `/var/log/doas/current`, has a line for each request with the user, the process and the program, but no arguments, because they can hold secrets. A long program name is cut. A wrong password at the screen lock has a line too.
+The log of the service, `/var/log/doas/current`, has a line for each request that arrives, with the user, the process and the program, but no arguments, because they can hold secrets. A long program name is cut. A wrong password at the screen lock has a line too.
 
 ## Checks
 

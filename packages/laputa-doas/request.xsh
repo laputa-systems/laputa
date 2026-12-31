@@ -143,9 +143,11 @@ pure shortened(name: Str) -> Str {
 }
 
 proc serve(for_lock: Bool) -> Result[Unit, Error] {
-  let who = caller()?
   let message = wire.receive(CONNECTION, if for_lock { LONGEST_PASSWORD } else { LONGEST_REQUEST }, REQUEST_TIME)?
-  guard message != null else { fail "the client left" }
+  # One that leaves without a request gets no line in the log, which it could fill.
+  return when message == null
+  # A process can confine itself after it connected, so this comes after its request.
+  let who = caller()?
   if who.confined {
     log(f"refused: process {who.pid} of {who.name} is confined")
     refuse("a confined program cannot become another user")

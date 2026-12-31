@@ -1,6 +1,8 @@
 ##! What /etc/doas.conf permits, and what doas says before it asks its service. The guest proofs run commands through the service.
 use packages.laputa-doas.confine
 use packages.laputa-doas.policy
+use packages.laputa-doas.service
+use packages.laputa-doas.start
 use packages.laputa-doas.wire
 
 const DOAS = p"packages/laputa-doas/doas.xsh"
@@ -158,6 +160,31 @@ test test_a_policy_that_others_can_change_permits_nothing [fs, error] { |ctx|
   file.write("permit nopass :wheel\n", mode: 0o666)
   file.chmod(0o666)
   assert policy.load(file) is Err(_)
+  for {uid, mode, own} in [
+    {uid: 0, mode: 0o644, own: true},
+    {uid: 0, mode: 0o755, own: true},
+    {uid: 0, mode: 0o775, own: false},
+    {uid: 0, mode: 0o777, own: false},
+    {uid: 1000, mode: 0o755, own: false},
+  ] { assert policy.only_roots(uid, mode) == own, f"{uid} {mode}" }
+}
+
+test test_commands_leave_room_for_the_screen_lock [error] {
+  let commands = [service.Running(pid: 100 + number, uid: 1000, unlock: false) for number in range(32)]
+  assert !service.has_room(1000, false, commands)
+  assert service.has_room(1000, true, commands)
+  assert service.has_room(1001, false, commands)
+  assert service.has_room(0, false, commands)
+  let questions = [service.Running(pid: 200 + number, uid: 1000, unlock: true) for number in range(8)]
+  assert !service.has_room(1000, true, questions)
+  assert service.has_room(1001, true, questions)
+  assert service.has_room(1000, false, questions)
+}
+
+test test_a_program_is_a_whole_path_or_a_name_in_the_systems_directories [fs, error] {
+  for name in ["./doas.xsh", "packages/laputa-doas/doas.xsh", "../bin/sh", "bin/sh", "/no/such/program"] { assert start.find(name)? == null, name }
+  assert start.find("/bin/sh")? == p"/bin/sh"
+  assert start.find("sh")? != null
 }
 
 test test_check_answers_without_the_service [fs, process, env, error] { |ctx|

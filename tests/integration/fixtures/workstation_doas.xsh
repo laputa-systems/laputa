@@ -120,6 +120,16 @@ proc prove_unlock(trap: Trap) {
   report("UNLOCK", "the lock takes only the password, with a planted PATH, HOME, module path, cache, shadow file, DOAS_USER, working directory, limits and umask")
 }
 
+# As many commands as one user can have still leave room for a question of the lock.
+proc prove_room() {
+  let commands = [unix.connect_stream(p"/run/doas.sock", 5s)? for _ in range(33)]
+  defer { for fd in commands { unix.close_fd(fd) } }
+  guard !unix.poll_fds([{fd: commands[-1], events: ["readable"]}], 4s)?.is_empty() else { fail "a user can have more than 32 commands" }
+  let answer = process.run(process.command_argv(Path(UNLOCK), [UNLOCK], stdin: bytes.from_text(PASSWORD)))?
+  guard answer.ok else { fail "commands kept the lock closed" }
+  report("ROOM", "the lock takes the password while the user has 32 commands")
+}
+
 # The step for Wi-Fi takes one request on its input, writes no other file than its own configuration, and never repeats a password.
 proc prove_wifi(trap: Trap) {
   let secret = "hunter2 hunter2"
@@ -408,6 +418,20 @@ proc read_log_as_root() {
   }
 }
 
+# How a command starts, whatever the policy permits.
+proc command_as_root() {
+  let place = p"/run/doas-drill-command"
+  place.mkdir()
+  defer place.remove()
+  let output = fp"{place}/output"
+  fp"{place}/x".write("#!/usr/bin/xsh\nprint \"ran\"\n", mode: 0o755)
+  let relative = process.run(process.command_argv(DOAS, ["doas", "-n", "./x"], cwd: place, stdout: output, stderr: output))?
+  guard relative.shell_code()? == 127 and "ran" not in output.read_text()? else { fail f"a relative name was not refused: {output.read_text()?}" }
+  guard process.run(process.command_argv(DOAS, ["doas", "-n", "/usr/bin/cat", "/proc/self/status"], stdout: output, stderr: output))?.ok else { fail f"no status: {output.read_text()?}" }
+  let ignored = [line.words()[1] for line in output.read_text()?.lines() if line.starts_with("SigIgn:")]
+  guard ignored.len() == 1 and rx"[02468ace]$".matches(ignored[0]) else { fail f"a command ignores the hangup of its terminal: {ignored.join(" ")}" }
+}
+
 proc prove_passwd(trap: Trap) {
   let said = converse("doas passwd laputa", [{prompt: ") password:", answer: PASSWORD}, {prompt: "New password:", answer: CHANGED}, {prompt: "Retype password:", answer: CHANGED}])?
   guard "ended-0" in said else { fail f"doas passwd laputa failed: {said}" }
@@ -427,8 +451,16 @@ proc invalid_policy_as_root() {
     let result = process.run(process.with_credentials(command, uid: account.uid, gid: account.gid, groups:)?)?
     assert result.ok == (password == PASSWORD)
   }
-  let admin = process.command_argv(DOAS, ["doas", "-n", DRIVES], stdin: b"list")
-  assert ! process.run(process.with_credentials(admin, uid: account.uid, gid: account.gid, groups:)?)?.ok
+  let admin = process.with_credentials(process.command_argv(DOAS, ["doas", "-n", DRIVES], stdin: b"list"), uid: account.uid, gid: account.gid, groups:)?
+  assert ! process.run(admin)?.ok
+  # A directory that others can write counts as wrong, even with nothing in it.
+  POLICY.write(original)
+  MORE_POLICY.mkdir()
+  defer MORE_POLICY.remove()
+  for {mode, permitted} in [{mode: 0o755, permitted: true}, {mode: 0o777, permitted: false}, {mode: 0o775, permitted: false}] {
+    MORE_POLICY.chmod(mode)
+    guard process.run(admin)?.ok == permitted else { fail f"with mode {mode} of {MORE_POLICY} a permitted command {if permitted { "is refused" } else { "runs" }}" }
+  }
 }
 
 proc main(...argv: List[Str]) {
@@ -437,6 +469,7 @@ proc main(...argv: List[Str]) {
     match argv[0] {
       "invalid-policy" => { invalid_policy_as_root() }
       "confined" => { confined_as_root() }
+      "command" => { command_as_root() }
       "restart" => { restart_as_root() }
       "change-policy" => { change_policy_as_root() }
       "log" => { read_log_as_root() }
@@ -453,11 +486,13 @@ proc main(...argv: List[Str]) {
   prove_files()
   wait until p"/run/doas-unlock.sock".exists() within 30s every 50ms
   prove_unlock(trap)
+  prove_room()
   prove_drives(trap)
   prove_wifi(trap)
   prove_refusals(trap)
   prove_terminal(trap)
   as_root("invalid-policy")
+  as_root("command")
   prove_confined(trap)
   prove_restart(trap)
   prove_log(trap)

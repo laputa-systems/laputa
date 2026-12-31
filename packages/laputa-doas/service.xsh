@@ -1,4 +1,3 @@
-#!/bin/xsh
 ##! Listens for doas. Each request gets a process of its own, which decides, asks for the password, and starts the command. This one never reads
 ##! what a client sends.
 use wire
@@ -16,7 +15,8 @@ const MOST_COMMANDS_OF_A_USER = 32
 const MOST_UNLOCKS_OF_A_USER = 8
 const BUSY = 200ms
 
-type Running = {pid: Int, uid: Int, unlock: Bool}
+## A request that has not ended.
+export type Running = {pid: Int, uid: Int, unlock: Bool}
 
 proc listen(socket: Path, owners: Str) -> Result[Int, Error] {
   # The lock belongs to this process, so a socket that is there now has no owner.
@@ -30,7 +30,8 @@ proc listen(socket: Path, owners: Str) -> Result[Int, Error] {
   Ok(listener)
 }
 
-pure has_room(uid: Int, unlock: Bool, requests: List[Running]) -> Bool {
+## Whether a user may begin one more command, or one more question of the screen lock, beside REQUESTS.
+export pure has_room(uid: Int, unlock: Bool, requests: List[Running]) -> Bool {
   let others = [other for other in requests if other.unlock == unlock and other.uid != 0]
   let own = [other for other in others if other.uid == uid].len()
   uid == 0 or (if unlock { own < MOST_UNLOCKS_OF_A_USER } else { own < MOST_COMMANDS_OF_A_USER and others.len() < MOST_COMMANDS })

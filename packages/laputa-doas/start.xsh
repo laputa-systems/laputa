@@ -1,4 +1,3 @@
-#!/bin/xsh
 ##! The last step before a command that doas starts: put its standard streams in place and become the user.
 const SEARCHED = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 const STREAMS = 40
@@ -8,8 +7,8 @@ const PRIVATE = [30, 31]
 const NOT_FOUND = 127
 const NOT_STARTED = 126
 
-# Only root writes the directories that are searched. Other names have to be whole, so that a rule means one program.
-proc find(name: Str) -> Result[Path?, Error] {
+## Only root writes the directories that are searched. Other names have to be whole, so that a rule means one program.
+export proc find(name: Str) -> Result[Path?, Error] {
   if "/" in name { return Ok(if name.starts_with("/") and fp"{name}".exists()? { fp"{name}" } else { null }) }
   for place in SEARCHED.split(":") {
     let candidate = fp"{place}/{name}"

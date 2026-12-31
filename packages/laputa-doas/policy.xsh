@@ -81,10 +81,19 @@ export pure decide(rules: List[Rule], who: List[Str], target: List[Str], argv: L
   answer
 }
 
+## Whether only root can change what has this owner and mode.
+export pure only_roots(uid: Int, mode: Int) -> Bool {
+  uid == 0 and mode.bit_and(0o022) == 0
+}
+
+proc require_roots(place: Path, kind: Str) [fs, error] -> Result[Unit, Error] {
+  let stat = fs.stat(place)?
+  guard stat.kind == kind and only_roots(stat.uid, stat.mode) else { fail f"{place} is not a {kind} that only root can change" }
+}
+
 ## The rules in FILE, which only root may be able to change.
 export proc load(file: Path) [fs, error] -> Result[List[Rule], Error] {
-  let stat = fs.stat(file)?
-  guard stat.kind == "file" and stat.uid == 0 and stat.mode.bit_and(0o022) == 0 else { fail f"{file} is not a file that only root can change" }
+  require_roots(file, "file")
   match parse(file.read_text()?) {
     Ok(rules) => Ok(rules)
     Err(problem) => { fail f"{file}: {problem.message}" }
@@ -98,9 +107,11 @@ export proc more_files(directory: Path) [fs, error] -> Result[List[Path], Error]
   Ok([fp"{directory}/{name}" for name in names])
 }
 
-## The rules in FILE, then those in the files of DIRECTORY. One wrong file makes all of it wrong.
+## The rules in FILE, then those in the files of DIRECTORY. One wrong file makes all of it wrong, and so does a directory where somebody other than
+## root can remove one.
 export proc load_all(file: Path, directory: Path) [fs, error] -> Result[List[Rule], Error] {
   var rules = load(file)?
+  if directory.exists(follow_symlinks: false)? { require_roots(directory, "dir") }
   for more in more_files(directory)? { rules += load(more)? }
   Ok(rules)
 }

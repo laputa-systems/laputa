@@ -165,7 +165,8 @@ control socket.
   wrong line is skipped, the bar names it for 20 seconds, and it goes to
   `/var/log/tinyland/current`. If the line looks as if it was about locking, the session
   starts [locked](https://github.com/laputa-systems/tinyland/blob/main/tinyland/docs/desktop.md#desktop-mode).
-  After changing `unlock-check`, lock and unlock once while there is another way in.
+  After changing `unlock-check`, lock and unlock once while there is another way in. A line
+  that still names `check-password.xsh`, which is gone, keeps the lock closed: delete it.
 - **Windows have no title bar.** Tinyland tells programs to leave theirs out and draws none:
   the bar names the focused window, Super+Shift+Q closes it, and Super with the left button
   moves a window. The browser still draws its own buttons beside its tabs.
