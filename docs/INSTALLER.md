@@ -517,7 +517,13 @@ and `installer-qemu-manual.xsh`.
     first release, and a second `laputa-update install` reaches the second one.
   - After a cut as the firmware starts the candidate, the first release runs again, and naming the second one installs it.
   - An update by a delta downloads that pack and nothing else. The second release's own client then installs the third.
-  - A machine whose kept image is damaged downloads the whole release.
+    The first client cannot install the third release, so the second one also shows the way through the release between.
+  - A machine whose kept image is damaged downloads the whole release. The first address in its settings does not answer and
+    the second has an expired head and no objects, so all of it comes from the third.
+  - `laputa-update` names the reason and changes nothing for a head with another byte, an unknown root key, an expired head,
+    an older head, no connection, damaged packs and a state partition without room. The machine can update afterwards.
+  - A thief's head with the highest serial hides every update. A head with a new release key ends that. It offers the
+    third release to the first client too, and the machine installs it.
   - No update takes 256 MiB of memory.
 - `make installer-disk-test` is the cached installed-disk proof for x86_64
   firmware boots. It builds the installer ISO through the same shared
