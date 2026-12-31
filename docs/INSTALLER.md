@@ -639,7 +639,9 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
    to the target root. Then starts hashing the `LAPUTA_PAYLOAD` partition in the
    background against the manifest.
 5. Formats the ESP in the background while it copies the payload image onto the
-   root partition, then writes the fallback EFI loader on the ESP: on x86_64 it
+   root partition. It flushes the root device, drops its cache and hashes exactly
+   the image bytes read back from the target against the manifest before growing
+   the filesystem or publishing the final GPT. It then writes the fallback EFI loader on the ESP: on x86_64 it
    bundles the payload's stub and kernel with `root=PARTUUID=<target PARTUUID>`
    and the generation id as `EFI/BOOT/BOOTX64.EFI`; on aarch64 it copies the bare kernel as
    `EFI/BOOT/BOOTAA64.EFI`.
@@ -697,8 +699,9 @@ four payload images and 512 MiB (`installer/disk_layout.xsh`).
   its `LAPUTA_ROOT` label, as that kernel's built-in command line does. It does not
   boot the `BOOTAA64.EFI` the installer writes. The installed state layout has not been
   run on aarch64. See [verification limits](TESTING.md).
-- The installer hashes the payload partition on the medium, not a readback of the
-  target; the receipt check covers the written filesystem.
+- The target readback covers the root image before it is grown. It does not prove
+  the contents of the ESP or state after a power loss, or storage that acknowledges
+  writes and reads but later loses them.
 - Networking in the installer runs `ifup -a` when `/usr/bin/ifup` exists;
   otherwise the boot hook parses `/etc/network/interfaces` for static IPv4 only.
   The installed system's network comes from its generation.

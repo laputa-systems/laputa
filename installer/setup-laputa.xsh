@@ -315,11 +315,12 @@ proc write_generation(disk: Path, parts: DiskParts, manifest: payload.PayloadMan
   let copied = try {
     payload.payload_copy_image(medium, parts.root, manifest.image_bytes)
     installed_disk.flush_device(parts.root)?
+    payload.payload_verify_image(parts.root, manifest.image_bytes, manifest.image_sha256)?
   }
 
   let esp_status = wait esp_format?
-  copied?
-  phase.phase_emit(.Image, .Passed, elapsed_ms(image_started)?, {bytes: manifest.image_bytes, sha256: "", expected: ""})
+  let image_sha256 = copied?
+  phase.phase_emit(.Image, .Passed, elapsed_ms(image_started)?, {bytes: manifest.image_bytes, sha256: image_sha256, expected: manifest.image_sha256})
 
   guard esp_status.ok else {
     return Err(InstallerError.Failed(kind: "esp-format", message: "mkfs.vfat failed"))
