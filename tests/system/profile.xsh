@@ -582,7 +582,9 @@ test test_qemu_maintained_xtty_combines_desktop_and_ssh_roots [fs, error] {
     profile.copy_overlay(profiles_root() / value.name, overlay)
     assert "qemu-maintained-xtty-proof.xsh" in (overlay / "usr/lib/laputa/tinyland-proof-launch.xsh").read_text()?
     assert (overlay / "usr/lib/init/rc.early.d/00-maintained-state.boot").is_file()?
-    assert (overlay / "etc/inittab").is_file()?
+    let inittab = (overlay / "etc/inittab").read_text()?
+    assert "/usr/lib/laputa/qemu-maintained-health.xsh" in inittab
+    assert "/usr/lib/laputa/tinyland-proof-launch.xsh" in inittab
   }
 }
 

@@ -888,7 +888,7 @@ export proc run_test(
   }
   qemu_qmp_retry(QmpRetryReady, outputs.qmp_socket, deadline)
   let required = match profile.name {
-    "qemu-tinyland-terminal" | "qemu-xtty" => ["ghostty-text"]
+    "qemu-tinyland-terminal" | "qemu-xtty" | "qemu-maintained-xtty" => ["ghostty-text"]
     "qemu-tinyland-ghostty" => {
       # The centered cursor can form a sixth row in Play before it hides.
       # Park it at (7/8, 1/4) outside both text samples using the virtio tablet.
@@ -897,7 +897,7 @@ export proc run_test(
     }
     else => []
   }
-  let terminal = profile.name in ["qemu-tinyland-terminal", "qemu-xtty"]
+  let terminal = profile.name in ["qemu-tinyland-terminal", "qemu-xtty", "qemu-maintained-xtty"]
   if terminal {
     let first_frame = capture_path(outputs, "terminal-ready")
     loop {
