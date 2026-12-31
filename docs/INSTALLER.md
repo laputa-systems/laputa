@@ -515,7 +515,7 @@ and `installer-qemu-manual.xsh`.
   loopback with `tests/system/fixtures/static_store.xsh`:
   - Power cuts in the middle of the download, at the start of the rebuild and halfway through the slot write each leave the
     first release, and a second `laputa-update install` reaches the second one.
-  - After a cut as the candidate's kernel starts, the first release runs again, and naming the second one installs it.
+  - After a cut as the firmware starts the candidate, the first release runs again, and naming the second one installs it.
   - An update by a delta downloads that pack and nothing else. The second release's own client then installs the third.
   - A machine whose kept image is damaged downloads the whole release.
   - No update takes 256 MiB of memory.
