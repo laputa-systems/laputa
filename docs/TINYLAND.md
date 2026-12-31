@@ -94,8 +94,8 @@ and compositor stay outside the browser limit. Each page has its own
 
 Use a disposable Laputa worktree on Threadripper after
 [host and seed setup](DEVELOPMENT.md). This proof branch uses the
-local Crabc build of [Manganese `3ab4b5df`](https://github.com/laputa-systems/manganese/commit/3ab4b5df71be83ddca5edaf8c3837686514635f6)
-in `~/.local/share/manganese/history-3ab4b5df/browser/manganese-crabc`.
+local Crabc build of [Manganese `ba11c46f`](https://github.com/laputa-systems/manganese/commit/ba11c46f977b5480d212d50c2a73ba7f2cb18237)
+in `~/.local/share/manganese/frame-ba11c46f/browser/manganese-crabc`.
 The published browser lacks the restore flag. Keep the published
 qualification pin unchanged and stage only the test package below. Set
 `BROWSER` to the executable's absolute path. Stage the
@@ -113,10 +113,10 @@ building. The daemon starts containers outside the client's group by default.
 
 ```sh
 mkdir packages/manganese
-sed -e 's/6dca7b7386fd1b0ccb1e1c09d0f4b34a07bf635645ead6cdf6ca92cf9de403ba/f2cfeb6760d8a8ec48d8ef661af943dbedf2e9c9eea4331c6536de187014e66d/' \
-    -e 's/const rel = "6"/const rel = "7"/' qualification/manganese/PKGBUILD.xsh >packages/manganese/PKGBUILD.xsh
+sed -e 's/6dca7b7386fd1b0ccb1e1c09d0f4b34a07bf635645ead6cdf6ca92cf9de403ba/fbac2bf154f1838c4ba4a463f9f4bf7d06cd32ca3b9e1a0db993de504e31b328/' \
+    -e 's/const rel = "6"/const rel = "8"/' qualification/manganese/PKGBUILD.xsh >packages/manganese/PKGBUILD.xsh
 sed -e 's/use qualification.manganese.PKGBUILD/use packages.manganese.PKGBUILD/' \
-    -e 's/4efaac4206ac/3ab4b5df71be/' qualification/manganese/proof.xsh >packages/manganese/proof.xsh
+    -e 's/4efaac4206ac/ba11c46f977b/' qualification/manganese/proof.xsh >packages/manganese/proof.xsh
 mkdir -p .out/manganese
 cp "$BROWSER" .out/manganese/manganese
 xsh laputa.xsh -- test qemu-tinyland-manganese
@@ -141,8 +141,15 @@ for `/a` and `/b`, goes back to `/a` and closes the browser.
 After the session empties, QMP opens the secondary profile and checks
 that the form starts empty. It closes that window and reopens the
 primary profile. Both documents must report their markers before QMP
-sends another key. Forward must reach `/b` in the selected tab, then
-Ctrl+Tab and Back must restore the order in the first tab. Require zero browser OOM kills
+sends another key. Forward must reach `/b` in the selected tab. Click
+the input in the nested frame and type `a`. The frame cancels the first
+wheel event. The second must scroll just the frame by ten CSS pixels.
+Type `x` in the address bar and dismiss it. Switch to the receipt tab,
+type `p` and require a reply from the receipt. Switch back and type
+`c`. The frame must report `ac` with its scroll offset intact and the
+parent still at zero. An unexpected request from the outer page fails
+the test. Ctrl+Tab and Back then restore the order in the first tab.
+Require zero browser OOM kills
 and the original terminal. Under `target/laputa/qemu-tinyland-manganese/`
 inspect `console.log`, `screenshot-browser-page.ppm`,
 `screenshot-browser-download.ppm`, `screenshot-browser-cancelled.ppm`

@@ -23,6 +23,12 @@ if (receipt) {
 }
 if (saved !== null) field.value = saved;
 field.focus();
+field.addEventListener('keydown', event => {
+  if (receipt && event.isTrusted && event.key === 'p') {
+    event.preventDefault();
+    fetch('/receipt-focused');
+  }
+});
 async function sound() {
   const context = new AudioContext({sampleRate: 48000});
   await context.resume();
@@ -69,6 +75,29 @@ requestAnimationFrame(() => requestAnimationFrame(() => {
 }));
 </script>"""
 
+const nested = """<!doctype html><link rel=icon href=data:,>
+<style>body{margin:0;height:2000px}iframe{display:block;width:100%;height:100vh;border:0}</style>
+<iframe srcdoc="<!doctype html>
+  <style>body{margin:0;height:2000px}input{width:95%;height:90vh}</style><input id=edit>
+  <script>
+  let clicked=false, wheels=0;
+  edit.onclick=e=>clicked=e.isTrusted;
+  edit.oninput=e=>{
+    if (clicked && e.isTrusted && document.activeElement===edit && parent.document.activeElement===frameElement)
+      parent.fetch('/edit/'+edit.value+'/'+scrollY+'/'+parent.scrollY);
+  };
+  addEventListener('wheel',e=>{
+    if (!e.isTrusted) return;
+    const count=++wheels;
+    if (count===1) e.preventDefault();
+    setTimeout(()=>parent.fetch('/wheel/'+count+'/'+e.deltaY+'/'+scrollY+'/'+parent.scrollY),500);
+  },{passive:false});
+  </script>"></iframe>
+<script>
+for (const name of ['click','input','wheel']) addEventListener(name,()=>fetch('/outer/'+name));
+requestAnimationFrame(()=>requestAnimationFrame(()=>fetch('/marker'+location.pathname)));
+</script>"""
+
 proc reply(connection: TcpConnection) [net, error] -> Result[Str, Error] {
   defer connection.close()
   var head = ""
@@ -80,7 +109,9 @@ proc reply(connection: TcpConnection) [net, error] -> Result[Str, Error] {
   let words = head.split("\r\n")[0].split(" ")
   guard words.len() == 3 and words[0] == "GET" else { fail "expected an HTTP GET" }
   let path = words[1]
-  let body = if path in ["/", "/receipt"] { page } else if path in ["/a", "/b"] {
+  let body = if path in ["/", "/receipt"] { page } else if path == "/b" {
+    nested
+  } else if path == "/a" {
     """<!doctype html><link rel=icon href=data:,><script>
     requestAnimationFrame(() => requestAnimationFrame(() => fetch('/marker' + location.pathname)));
     </script>"""
@@ -139,6 +170,11 @@ proc browser_proof() [fs, net, process, time, error] {
     }
     if attempt == 3 {
       expect_pages(listener, ["/b", "/marker/b"], "LAPUTA_TAB_FORWARD")
+      expect_pages(listener, ["/edit/a/0/0"], "LAPUTA_FRAME_EDIT")
+      expect_pages(listener, ["/wheel/1/10/0/0"], "LAPUTA_WHEEL_CANCEL")
+      expect_pages(listener, ["/wheel/2/10/10/0"], "LAPUTA_FRAME_SCROLL")
+      expect_pages(listener, ["/receipt-focused"], "LAPUTA_RECEIPT_FOCUS")
+      expect_pages(listener, ["/edit/ac/10/0"], "LAPUTA_FRAME_FOCUS")
     }
     let requests = if attempt == 1 {
       ["/", "/focused", "/order/LAPUTA!", "/receipt", "/receipt/LAPUTA!", "/offer/1", "/offer/2"]

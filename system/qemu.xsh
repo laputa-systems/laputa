@@ -73,7 +73,7 @@ export pure qemu_asterinas_reference_argv(value: vm.QemuConfig, input: QemuAster
   ].extend(data_disk).extend(network).extend(control)
 }
 
-enum QmpOperation { QmpReady, QmpParkPointer, QmpInput, QmpInputModified, QmpInputBrowser, QmpOpenBrowser, QmpCloseBrowser, QmpRequestDownload, QmpCancelDownload, QmpSaveDownload, QmpAddress(Str), QmpChord(Str, Str), QmpScreenshot(Path) }
+enum QmpOperation { QmpReady, QmpParkPointer, QmpInput, QmpInputModified, QmpInputBrowser, QmpOpenBrowser, QmpCloseBrowser, QmpRequestDownload, QmpCancelDownload, QmpSaveDownload, QmpAddress(Str), QmpChord(Str, Str), QmpKey(Str), QmpFrameClick, QmpWheel, QmpScreenshot(Path) }
 enum QmpRetryOperation { QmpRetryReady, QmpRetryScreenshot(Path) }
 error QmpFailure = OutcomeIndeterminate(operation: QmpOperation)
 
@@ -434,6 +434,9 @@ pure qmp_mode(operation: QmpOperation) -> Str {
     QmpSaveDownload => "input"
     QmpAddress(_) => "input"
     QmpChord(_, _) => "input"
+    QmpFrameClick => "input"
+    QmpWheel => "input"
+    QmpKey(_) => "input"
     QmpScreenshot(_) => "screenshot"
   }
 }
@@ -516,6 +519,12 @@ proc qmp_steps(operation: QmpOperation) -> Result[List[vm.QmpStep], Error] {
     QmpCancelDownload => Ok([vm.key_step(["esc"], true)?, .QmpDelay(80), vm.key_step(["esc"], false)?]),
     QmpSaveDownload => Ok([vm.key_step(["ctrl", "shift", "s"], true)?, .QmpDelay(80), vm.key_step(["s", "shift", "ctrl"], false)?]),
     QmpChord(modifier, key) => Ok([vm.key_step([modifier, key], true)?, .QmpDelay(80), vm.key_step([key, modifier], false)?, .QmpDelay(180)]),
+    QmpKey(key) => Ok([vm.key_step([key], true)?, .QmpDelay(80), vm.key_step([key], false)?, .QmpDelay(100)]),
+    QmpFrameClick => qmp_click(-10, 0, press_ms: 100, settle_ms: 200),
+    QmpWheel => {
+      let events = [{type: "btn", data: {button: "wheel-down", down}} for down in [true, false]]
+      Ok([.QmpExecute("input-send-event", json.encode({events})?, vm.QmpMutation)])
+    },
     QmpAddress(suffix) => {
       let steps: List[vm.QmpStep] = collect {
         # Tinyland gives the new window the left tile once the terminal has mapped.
@@ -983,6 +992,22 @@ export proc run_test(
       captured = serve_captures_until(proving, "LAPUTA_BROWSER_WINDOW_3", captured)?
       qemu_qmp(QmpChord("alt", "right"), outputs.qmp_socket, deadline)
       captured = serve_captures_until(proving, "LAPUTA_TAB_FORWARD", captured)?
+      qemu_qmp(QmpFrameClick, outputs.qmp_socket, deadline)
+      qemu_qmp(QmpKey("a"), outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_FRAME_EDIT", captured)?
+      qemu_qmp(QmpWheel, outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_WHEEL_CANCEL", captured)?
+      qemu_qmp(QmpWheel, outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_FRAME_SCROLL", captured)?
+      qemu_qmp(QmpChord("ctrl", "l"), outputs.qmp_socket, deadline)
+      qemu_qmp(QmpKey("x"), outputs.qmp_socket, deadline)
+      qemu_qmp(QmpKey("esc"), outputs.qmp_socket, deadline)
+      qemu_qmp(QmpChord("ctrl", "tab"), outputs.qmp_socket, deadline)
+      qemu_qmp(QmpKey("p"), outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_RECEIPT_FOCUS", captured)?
+      qemu_qmp(QmpChord("ctrl", "tab"), outputs.qmp_socket, deadline)
+      qemu_qmp(QmpKey("c"), outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_FRAME_FOCUS", captured)?
       qemu_qmp(QmpChord("ctrl", "tab"), outputs.qmp_socket, deadline)
       QmpChord("alt", "left")
     }
