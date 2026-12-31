@@ -207,9 +207,11 @@ pin() {
     stage=$(mktemp -d "${TMPDIR:-/tmp}/xsh-release-pin.XXXXXXXX")
     download "https://github.com/$repository/releases/download/release-$commit/SHA256SUMS" "$stage/SHA256SUMS" ||
         fail "release-$commit is not published at github.com/$repository"
-    for triple in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do
+    for triple in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
         grep -q "  xsh-release-$commit-$triple.tar.xz\$" "$stage/SHA256SUMS" || fail "SHA256SUMS lists no $triple archive"
     done
+    grep -q "  xsh-release-$commit-aarch64-apple-darwin.tar.xz\$" "$stage/SHA256SUMS" ||
+        echo "release-$commit has no macOS archive yet; pin it again when it does, or Macs cannot fetch it" >&2
     cp "$stage/SHA256SUMS" "$sums"
     sed -i.bak "s/^XSH_COMMIT=.*/XSH_COMMIT=$commit/" "$lock" && rm -f "$lock.bak"
     echo "pinned release-$commit"

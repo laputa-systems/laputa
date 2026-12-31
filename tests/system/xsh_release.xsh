@@ -8,12 +8,13 @@ proc pinned_commit() -> Result[Str, Error] {
   pins[0][11..]
 }
 
-test test_the_sums_name_the_pinned_release_for_every_host [fs, error] {
+# XSH adds the macOS archive to a release when a Mac has built it, which can be after the pin.
+test test_the_sums_name_the_pinned_release_for_every_linux_host [fs, error] {
   let commit = pinned_commit()?
   let rows = p"ci/xsh-release.sums".read_lines()? |> where . != ""
   let names = [row.words()[1] for row in rows]
-  let expected = [f"xsh-release-{commit}-{triple}.tar.xz" for triple in ["aarch64-apple-darwin", "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl"]]
-  let have = names |> sort
+  let expected = [f"xsh-release-{commit}-{triple}.tar.xz" for triple in ["aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl"]]
+  let have = names |> where . != f"xsh-release-{commit}-aarch64-apple-darwin.tar.xz" |> sort
   let want = expected |> sort
   assert have == want, f"ci/xsh-release.sums names {have.join(" ")}; XSH_COMMIT={commit} needs {want.join(" ")}; run: sh ci/xsh-release pin {commit}"
   for row in rows {
