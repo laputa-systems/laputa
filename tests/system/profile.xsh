@@ -163,7 +163,7 @@ test test_workstation_files_entry_runs_the_packaged_view [fs, env, error] { |ctx
   }
   assert "bind super+enter spawn /usr/lib/laputa/terminal.xsh" in bindings
   assert "bind ctrl+enter spawn /usr/lib/laputa/terminal.xsh" in bindings
-  assert "bind shift+enter spawn /usr/bin/tinyland-launcher --font /usr/share/fonts/TTF/DejaVuSans.ttf --entries /usr/share/applications -- /usr/bin/xtty --" in bindings
+  assert "bind shift+enter spawn /usr/bin/tinyland-launcher --font /usr/share/fonts/TTF/DejaVuSans.ttf --entries /usr/share/applications -- /usr/bin/xtty --windowed --" in bindings
   let session = fp"{overlay}/usr/lib/laputa/tinyland-interactive.xsh".read_text()?
   assert "let settings = [\"--desktop\", \"/usr/share/tinyland/desktop.conf\", \"--desktop\", \"/usr/share/laputa/tinyland/desktop.conf\", @if changes.exists()" in session
   assert "let changes = p\"/etc/tinyland/desktop.conf\"" in session
@@ -227,7 +227,7 @@ test test_the_workstation_terminal_starts_without_the_users_shell_or_settings [f
   let instead = ["/usr/lib/laputa/terminal.xsh", "--instead-of-shell"]
   for started in json.read(output)?.require(List[Started])? {
     let command = if started.plain { ["/bin/xshi", "--no-config"] } else if started.shell in ["/bin/xshi", "/usr/bin/xsh"] { [started.shell] } else { instead }
-    assert started.argv == ["xtty", "--still", "--", @command], f"{started.shell}: {started.argv.join(" ")}"
+    assert started.argv == ["xtty", "--windowed", "--still", "--", @command], f"{started.shell}: {started.argv.join(" ")}"
   }
 }
 
@@ -555,6 +555,28 @@ test test_qemu_maintained_profile_is_not_a_development_image [fs, error] {
   assert value.proof.ready_marker.starts_with("LAPUTA_MAINTAINED_PROOF_")
   assert value.proof.success_marker.starts_with("LAPUTA_MAINTAINED_PROOF_")
   assert value.proof.failure_marker.starts_with("LAPUTA_MAINTAINED_PROOF_")
+}
+
+test test_qemu_maintained_xtty_combines_desktop_and_ssh_roots [fs, error] {
+  let desktop = profile.load_system_profile("qemu-xtty", profiles_root())?
+  let value = profile.load_system_profile("qemu-maintained-xtty", profiles_root())?
+  assert ! value.development
+  assert value.proof == desktop.proof
+  for package in ["xtty", "tinyland", "oxish", "crabtables", "laputa-net", "laputa-net-ipv6", "mesa-aurora"] {
+    assert package in value.package_roots
+  }
+  for package in desktop.package_roots {
+    assert package in value.package_roots
+  }
+  tempdir scratch {
+    let overlay = scratch / "overlay"
+    profile.copy_overlay(profiles_root() / value.name, overlay)
+    assert "qemu-maintained-xtty-proof.xsh" in (overlay / "usr/lib/laputa/tinyland-proof-launch.xsh").read_text()?
+    assert (overlay / "usr/lib/init/rc.early.d/00-maintained-state.boot").is_file()?
+    let inittab = (overlay / "etc/inittab").read_text()?
+    assert "/usr/lib/laputa/qemu-maintained-health.xsh" in inittab
+    assert "/usr/lib/laputa/tinyland-proof-launch.xsh" in inittab
+  }
 }
 
 test test_xtty_keeps_the_terminal_proof_without_a_browser [fs, error] {

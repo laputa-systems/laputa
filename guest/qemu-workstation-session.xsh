@@ -212,7 +212,7 @@ proc close_window(here: Desk, window: Int) {
   let _ = desk.wait_windows(socket, count - 1, "a window did not close", 30)?
 }
 
-# A terminal that shows TEXT and has it selected and copied.
+# A terminal that copies TEXT: a short one is shown and selected, and a long one goes out as tmux sends it, because XTTY keeps no history to select.
 proc copy_from_terminal(here: Desk, sample: Sample) -> Result[Int, Error] {
   let text = fp"{here.session.runtime}/session-shown.txt"
   let ready = fp"{here.session.runtime}/session-shown.ready"
@@ -222,9 +222,13 @@ proc copy_from_terminal(here: Desk, sample: Sample) -> Result[Int, Error] {
   desk.wait_file(ready, "the terminal did not show the text", 60)
   time.sleep(3s)
   focus(here, window)
-  input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_A])
-  time.sleep(1s)
-  input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_C])
+  if is_long(sample.text) {
+    input.chord(here.keyboard, [KEY_ENTER])
+  } else {
+    input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_A])
+    time.sleep(1s)
+    input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_C])
+  }
   time.sleep(2s)
   window
 }
@@ -881,12 +885,22 @@ proc intrude() {
   unix.exec(process.command_argv(fp"{TERMINAL}", ["xtty"]))
 }
 
-# The program in the terminal that text is copied from.
+pure is_long(text: Str) -> Bool { text.byte_len() > 1000 }
+
+# The program in the terminal that text is copied from. It copies a long text itself after Enter.
 proc show() {
   let runtime = desk.session()?.runtime
-  io.write_stdout(fp"{runtime}/session-shown.txt".read_text()?)
+  let text = fp"{runtime}/session-shown.txt".read_text()?
+  let ready = fp"{runtime}/session-shown.ready"
+  if is_long(text) {
+    ready.write("waiting")
+    let _ = unix.read_fd(0, 1)?
+    io.write_stdout(f"\x1b]52;c;{bytes.from_text(text).base64()}\x07")
+  } else {
+    io.write_stdout(text)
+    ready.write("shown")
+  }
   io.flush_stdout()
-  fp"{runtime}/session-shown.ready".write("shown")
   while true { time.sleep(60s) }
 }
 

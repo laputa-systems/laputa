@@ -1,0 +1,23 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-261"
+  },
+  "title": "Publish the first signed production release",
+  "priority": "P1",
+  "state": "open",
+  "problem": "Production signing keys don't exist, so installed machines can't verify a public release.",
+  "recommendation": "Create the keys as LAP-256/keys decides, provision the public root keys in the images and publish a release. LAP-241 supplies the owned key tool.",
+  "done_when": [
+    "Gates 8 and 10 of the RFC pass against the public address, and a rehearsed key replacement succeeds."
+  ],
+  "scope": [
+    "docs/PM.md",
+    "docs/INSTALLER.md"
+  ],
+  "decision_ids": [
+    "LAP-256/keys"
+  ]
+}

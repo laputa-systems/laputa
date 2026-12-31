@@ -6,6 +6,13 @@ program runs or stays resident that
 [`programs.json`](../qualification/execution-census/programs.json) does not
 list. Use it before and after you remove something from the system.
 
+For [LAP-179](../work/tickets/LAP-179.json), exercise real usr and agent
+workflows without each retired command's original binary. Compare the
+[native closure](NATIVE-CENSUS.md#native-utility-displacement) before and
+after. Require both an installed-file check and a runtime check. Reintroduce
+an unused retired binary in a test generation and verify rejection even
+without an execution event. Keep unknown executions and lost events fatal.
+
 ## Before a generation can run
 
 PM checks the complete package root, any overlay changes and the output of
@@ -88,7 +95,15 @@ With `PREVIOUS`, compare the same architecture and profile. The run prints
 changes and fails on each added native executable or library, including
 a changed provider or file kind at an existing path. Removals cannot offset
 additions. Copy the accepted report elsewhere before the next run replaces it.
-Without a prior report the run establishes an inventory only.
+Without a prior report the run still checks explicit retirements. After a
+replacement qualifies, record the original executable and exclusive library
+paths in the provider's optional `retired_native_paths` array under
+`workstation` in [components.json](../qualification/native-census/components.json).
+Use unique, normalized absolute paths. The closure check rejects an installed
+native file at those paths even if it never runs or another package ships it.
+An intended replacement alone leaves the paths unrestricted. A script or link
+may reuse a command name, so check its targets and exercise it under the
+execution census as well.
 
 To see the census fail, add a program that no package owns and that ends at
 once. The run must name `/usr/bin/census-probe`:

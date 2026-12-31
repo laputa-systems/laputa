@@ -1,0 +1,22 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-259"
+  },
+  "title": "Update an installed machine over HTTP",
+  "priority": "P1",
+  "state": "open",
+  "problem": "laputa-generation activate takes a local directory with disk.img. A user has to build or copy the bundle by hand, and nothing checks the refusals of activation before a long download.",
+  "recommendation": "Add laputa-update as docs/rfc/LAP-256-distribution.md describes, an activation entry point for a bare root image, and the installer's check of its retained image.",
+  "done_when": [
+    "Gates 1 to 9 of the RFC pass in a virtual machine against a local HTTP server."
+  ],
+  "scope": [
+    "guest",
+    "system",
+    "installer",
+    "installer-generation-test.xsh"
+  ]
+}
