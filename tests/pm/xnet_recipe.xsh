@@ -55,6 +55,28 @@ test the_xnet_recipe_pins_every_source_for_both_architectures [fs, env, error] {
   }
 }
 
+test xnet_proof_rejects_changed_license_and_adapter_notices [fs, process, env, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "xnet notices")?
+  let metadata = fp"{root}/var/lib/xsh-pm/packages/xnet"
+  metadata.mkdir()
+  json.write(fp"{metadata}/metadata.json", {deps: []})
+  let licenses = fp"{root}/usr/share/licenses/xnet"
+  licenses.mkdir()
+  let xsh = process.which("xsh")?
+  for file in ["LICENSE", "THIRD-PARTY.txt"] {
+    fs.install(fp"packages/xnet/{file}", fp"{licenses}/{file}", 0o644)
+  }
+  for item in [{file: "LICENSE", expected: "wrong Xnet license"}, {file: "THIRD-PARTY.txt", expected: "wrong adapter notices"}] {
+    let installed = fp"{licenses}/{item.file}"
+    installed.write("changed")
+    let stderr = fp"{root}/error-{item.file}"
+    let command = process.command_argv(xsh, [xsh, p"packages/xnet/proof.xsh", "--", root], stderr:)
+    assert ! process.run(command)?.ok
+    assert item.expected in stderr.read_text()?, stderr.read_text()?
+    fs.install(fp"packages/xnet/{item.file}", installed, 0o644, overwrite: true)
+  }
+}
+
 test xnet_recipe_installs_adapter_sources_and_service_without_a_private_runtime [fs, env, error] { |ctx|
   let root = test.temp_dir(ctx, name: "xnet install")?
   let arch = pm_util.target_arch()?
