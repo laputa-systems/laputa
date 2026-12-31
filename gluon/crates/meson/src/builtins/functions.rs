@@ -443,6 +443,8 @@ fn builtin_project(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
     // Priority: CLI > caller subproject() default_options > project() default_options > option file defaults.
     // - For keys set on the command line or by the caller subproject(): use or_insert to preserve.
     // - For all other keys: use insert to override option file defaults and inherited parent values.
+    let mut explicit_option_keys: std::collections::HashSet<String> = vm.cmdline_option_keys.clone();
+    explicit_option_keys.extend(vm.caller_option_keys.iter().cloned());
     for opt_str in &default_options {
         if let Some(eq_pos) = opt_str.find('=') {
             let key = opt_str[..eq_pos].trim().to_string();
@@ -461,6 +463,7 @@ fn builtin_project(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
             } else {
                 crate::options::parse_option_value(val)
             };
+            explicit_option_keys.insert(key.clone());
             if vm.caller_option_keys.contains(&key) || vm.cmdline_option_keys.contains(&key) {
                 // Command line and caller subproject() default_options take priority
                 vm.options.entry(key).or_insert(obj);
@@ -544,11 +547,13 @@ fn builtin_project(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
             }
         }
 
-        // Pass 1: Handle Renamed options (forward values to new option names)
+        // Pass 1: Handle Renamed options (forward explicit values to new option names)
         for def in &defs {
             if let Some(crate::options::DeprecatedInfo::Renamed(new_name)) = &def.deprecated {
                 if let Some(val) = vm.options.get(&def.name).cloned() {
-                    vm.options.insert(new_name.clone(), val);
+                    if explicit_option_keys.contains(&def.name) || !vm.options.contains_key(new_name) {
+                        vm.options.insert(new_name.clone(), val);
+                    }
                 }
             }
         }
@@ -3718,7 +3723,11 @@ fn builtin_include_directories(vm: &mut VM, args: &[CallArg]) -> Result<Object, 
     let is_system = VM::get_arg_bool(args, "is_system", false);
 
     let mut dirs = Vec::new();
+    let mut items = Vec::new();
     for arg in &positional {
+        flatten_objects(arg, &mut items);
+    }
+    for arg in &items {
         if let Object::String(s) = arg {
             // Reject absolute paths that point inside the source tree
             if s.starts_with('/') {
