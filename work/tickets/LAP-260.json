@@ -20,6 +20,7 @@
   ],
   "decision_ids": [
     "LAP-256/hosting",
-    "LAP-256/copy"
+    "LAP-256/copy",
+    "LAP-260/enable-r2"
   ]
 }
