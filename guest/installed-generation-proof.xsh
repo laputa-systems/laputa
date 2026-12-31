@@ -32,10 +32,10 @@ proc laputa_generation(argv: List[Str]) {
   guard result.status.ok else { fail f"laputa-generation {argv[0]} failed" }
 }
 
-# Follow the head that the settings on the bundle disk name, and install what it offers. The output goes to the console as it comes, so that the host can cut the power in the middle.
-proc update(options: List[Str]) {
+# Follow the head that the settings on DEVICE name, and install what it offers. The output goes to the console as it comes, so that the host can cut the power in the middle.
+proc update(device: Path, options: List[Str]) {
   bundle_mount.mkdir()
-  linux.mount(bundle_device.bytes(), bundle_mount, fstype: "ext4", options: ["ro"])
+  linux.mount(device.bytes(), bundle_mount, fstype: "ext4", options: ["ro"])
   p"/etc/laputa".mkdir()
   fp"{bundle_mount}/update.json".copy(to: p"/etc/laputa/update.json", overwrite: true)
   linux.umount(bundle_mount)
@@ -198,10 +198,10 @@ proc prove() {
     fill_state() when action == "activate-and-fill"
   } else if action == "update" {
     let named = word(cmdline, "LAPUTA_GENERATION_PROOF_NAMED")
-    update(if named == null { options } else { [named, @options] })
+    update(bundle_device(cmdline), if named == null { options } else { [named, @options] })
   } else if action == "update-from-damage" {
     fp"/run/laputa-state/generations/images/{generation}/disk".write("damaged")
-    update(options)
+    update(bundle_device(cmdline), options)
   } else if action == "stall" {
     stall()
   } else if action == "outlast" {
