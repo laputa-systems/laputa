@@ -1,6 +1,6 @@
 ##! Hash the payload partition of the install media against its manifest, as one background phase of an install.
-use phase
 use payload
+use phase
 
 proc main(device: Str, image_bytes: Str, image_sha256: Str) [fs, io, time, error] {
   let started = time.monotonic()?
