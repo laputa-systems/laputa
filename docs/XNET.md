@@ -104,7 +104,7 @@ and `/usr/bin/laputa-generation` activates, confirms and rolls back further
 published generations on slot B. Activation is x86_64 only: the aarch64
 installed loader is a bare kernel that cannot select root slot B.
 
-A second `qemu-workstation` bundle with a newer xnet pin is attached as an ext4
+A second `qemu-maintained` bundle with a newer xnet pin is attached as an ext4
 disk holding `generation.json`, `vmlinuz`, `disk.img` and `SHA256SUMS`. The
 CI-installed disk's boot hook `/etc/rc.d/02-installed-generation-proof.boot`
 drives the commands when the kernel command line carries:
