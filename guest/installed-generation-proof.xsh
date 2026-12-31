@@ -31,6 +31,19 @@ proc laputa_generation(argv: List[Str]) {
   guard result.status.ok else { fail f"laputa-generation {argv[0]} failed" }
 }
 
+# Follow the head that the settings on the bundle disk name, and install what it offers. The output goes to the console as it comes, so that the host can cut the power in the middle.
+proc update(options: List[Str]) {
+  bundle_mount.mkdir()
+  linux.mount(bundle_device.bytes(), bundle_mount, fstype: "ext4", options: ["ro"])
+  p"/etc/laputa".mkdir()
+  fp"{bundle_mount}/update.json".copy(to: p"/etc/laputa/update.json", overwrite: true)
+  linux.umount(bundle_mount)
+  let console = p"/dev/console"
+  let status = process.run(process.command_argv(p"/usr/bin/laputa-update", ["laputa-update", "install", @options], stdout: console, stderr: console))?
+  guard status.ok else { fail "laputa-update failed" }
+  console.write(f"LAPUTA_UPDATE_PEAK {status.usage()?.max_rss_bytes}\n")
+}
+
 # A copy of the mounted bundle whose receipt expects another state format, with sums that match it.
 proc other_state_bundle() -> Result[Path, Error] {
   let bundle = p"/run/laputa-other-state"
@@ -121,6 +134,12 @@ proc prove() {
     }
     linux.umount(bundle_mount)
     fill_state() when action == "activate-and-fill"
+  } else if action == "update" {
+    let named = word(cmdline, "LAPUTA_GENERATION_PROOF_NAMED")
+    update(if named == null { options } else { [named, @options] })
+  } else if action == "update-from-damage" {
+    fp"/run/laputa-state/generations/images/{generation}/disk".write("damaged")
+    update(options)
   } else if action == "stall" {
     stall()
   } else if action == "outlast" {

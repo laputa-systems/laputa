@@ -268,6 +268,7 @@ If that fails, it prints `LAPUTA_GENERATION_ERROR` and the boot continues. Runni
 
 - `check` shows the newest release that this machine can install.
 - `install` downloads and rebuilds that release, and boots it once. `laputa-generation confirm` keeps it there.
+- `verify` fails when the running generation reads a release head and can't use it. `confirm` runs it and warns, because such a generation can't replace itself.
 
 It checks the activation record, saved files, firmware and free space before the download. Then it downloads one pack
 made for the running generation, or the whole release when there is no such pack or the kept image is damaged. Run it
@@ -428,7 +429,7 @@ installer QEMU harnesses take the host target and QEMU executable from
 QEMU logs. The manual harness is aarch64-only, requires an aarch64 host, and
 receives `MIRROR_URL` as `LAPUTA_REPO_URL`. Variables are read in
 `build-installer-common.xsh`, `build-installer-image.xsh`,
-`installer-qemu-test.xsh`, `installer-generation-test.xsh`, `installer-disk-test.xsh`,
+`installer-qemu-test.xsh`, `installer-generation-test.xsh`, `installer-update-test.xsh`, `installer-disk-test.xsh`,
 and `installer-qemu-manual.xsh`.
 
 - `make installer-profile` builds `INSTALLER_PROFILE` through `laputa build`; the
@@ -508,6 +509,16 @@ and `installer-qemu-manual.xsh`.
 
   Killing QEMU loses the guest's page cache, not the host's: it does not
   model a drive that loses or reorders writes it has acknowledged.
+- `make installer-update-test` (x86_64) proves `laputa-update` on copies of the same installed disk
+  (`system/installed_update_proof.xsh`). It publishes the installed release and two more to a store,
+  made from the same build with another byte of white space in the receipt, and serves the store on
+  loopback with `tests/system/fixtures/static_store.xsh`:
+  - Power cuts in the middle of the download, at the start of the rebuild and halfway through the slot write each leave the
+    first release, and a second `laputa-update install` reaches the second one.
+  - After a cut as the candidate's kernel starts, the first release runs again, and naming the second one installs it.
+  - An update by a delta downloads that pack and nothing else. The second release's own client then installs the third.
+  - A machine whose kept image is damaged downloads the whole release.
+  - No update takes 256 MiB of memory.
 - `make installer-disk-test` is the cached installed-disk proof for x86_64
   firmware boots. It builds the installer ISO through the same shared
   `system/installer_proof.xsh` build and install checks as
