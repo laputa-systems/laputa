@@ -67,9 +67,10 @@ pure padded(data: Bytes, size: Int) -> Result[Bytes, Error] {
   bytes.concat([data, bytes.zero(size - data.len())?])
 }
 
-pure name_at(data: Bytes, at: Int, size: Int) -> Result[Str, Error] {
+# Any program with the sound devices can add a control, and the kernel does not require that its name is text.
+pure name_at(data: Bytes, at: Int, size: Int) -> Str {
   let field = data[at..at + size]
-  field[..field.find(b"\0") ?? size].utf8()
+  field[..field.find(b"\0") ?? size].decode_lossy()
 }
 
 pure id_bytes(id: Id, number: Int) -> Result[Bytes, Error] {
@@ -82,7 +83,7 @@ pure id_bytes(id: Id, number: Int) -> Result[Bytes, Error] {
 pure id_at(data: Bytes, at: Int) -> Result[Id, Error] {
   Ok(Id(
     iface: bytes.unpack_le(data, 4, at + 4)?, device: bytes.unpack_le(data, 4, at + 8)?, subdevice: bytes.unpack_le(data, 4, at + 12)?,
-    name: name_at(data, at + 16, 44)?, index: bytes.unpack_le(data, 4, at + 60)?,
+    name: name_at(data, at + 16, 44), index: bytes.unpack_le(data, 4, at + 60)?,
   ))
 }
 

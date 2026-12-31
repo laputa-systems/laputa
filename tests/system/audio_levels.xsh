@@ -56,6 +56,21 @@ test test_only_the_newest_sound_that_fits_the_latency_is_played_after_a_gap {
   assert speaker.in_time(card, b"") == b""
 }
 
+test test_a_control_whose_name_is_not_text_is_reported_like_any_other { |ctx|
+  let fifo = fp"{test.temp_dir(ctx, name: "controls")?}/card"
+  fs.mkfifo(fifo, 0o600)
+  let fd = unix.open_fd(fifo, nonblock: true)?
+  defer unix.close_fd(fd)
+  let writer = unix.open_fd(fifo, write: true, nonblock: true)?
+  defer unix.close_fd(writer)
+  let events = collect {
+    for name in [b"\xff\xfe", b"Master"] { yield bytes.concat([bytes.zero(24)?, name, bytes.zero(48 - name.len())?]) }
+  }
+  let _ = unix.write_fd(writer, bytes.concat(events))?
+  let changed = sound.changes(fd)?
+  assert changed.len() == 2 and changed[1].name == "Master"
+}
+
 pure words(values: List[Int]) -> Result[Bytes, Error] {
   Ok(bytes.concat([bytes.pack_signed(value, 4, "little")? for value in values]))
 }
