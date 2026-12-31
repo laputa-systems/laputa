@@ -390,7 +390,7 @@ test test_only_the_browser_opens_downloads_and_runs_none_of_them [fs, process, e
 test test_audio_profile_adds_sound_routing_to_the_canonical_closure [fs, error] {
   let canonical = profile.load_system_profile("qemu-tinyland-ghostty", profiles_root())?
   let value = profile.load_system_profile("qemu-tinyland-audio", profiles_root())?
-  assert value.package_roots == [@canonical.package_roots, "laputa-audio"]
+  assert value.package_roots == [@canonical.package_roots, "laputa-audio", "alsa-utils-minimal"]
   assert value.forbidden_packages == canonical.forbidden_packages
   assert profile.digest(value)? != profile.digest({...value, qemu_audio: .NoAudio})?
 }

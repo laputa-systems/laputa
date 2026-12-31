@@ -40,8 +40,6 @@ test test_logger_service_is_a_boot_longrun_with_notify [error] {
 
 ## Longruns that start unconfined, each with the reason.
 const UNCONFINED: Map[Str, Str] = {
-  audio: "not measured yet: it opens sound devices and serves the desktop session",
-  "audio-levels": "not measured yet: it opens sound devices and saves their levels",
   devices: "reads sysfs and sets ownership and modes on device nodes as they appear",
   "dhcp-eth0": "not measured yet: it configures the network and writes the lease and resolver files",
   "dhcp-wlan0": "not measured yet: it configures the network and writes the lease and resolver files",
