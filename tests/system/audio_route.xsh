@@ -1,5 +1,6 @@
 ##! Which cards the desktop plays to and records from, for the card lists the kernel prints.
 use packages.laputa-audio.route
+use packages.laputa-audio.sound
 
 const LAPTOP = """00-00: Loopback PCM : Loopback PCM : playback 8 : capture 8
 00-01: Loopback PCM : Loopback PCM : playback 8 : capture 8
@@ -38,34 +39,12 @@ test test_hdmi_plays_only_when_nothing_else_does_and_the_loopback_never [error] 
 
 test test_capture_uses_a_format_rate_and_channel_count_the_microphone_has [error] {
   let microphone = route.SoundDevice(card: 2, device: 0, name: "USB Audio", usb: true, playback: false, capture: true)
-  let narrow = route.capture_config(microphone, "FORMAT:  S24_3LE\nCHANNELS: 1\nRATE: [8000 44100]\n")
+  let narrow = route.capture_config(microphone, sound.Hardware(formats: ["S24_3LE"], rate: sound.Range(least: 8000, most: 44100), channels: sound.Range(least: 1, most: 1)))
   for part in ["pcm \"hw:2,0\"", "format S24_3LE", "rate 44100", "channels 1"] {
     assert part in narrow, narrow
   }
-  let usual = route.capture_config(microphone, "FORMAT:  S16_LE S32_LE\nCHANNELS: [1 2]\nRATE: [16000 96000]\n")
+  let usual = route.capture_config(microphone, sound.Hardware(formats: ["S16_LE", "S32_LE"], rate: sound.Range(least: 16000, most: 96000), channels: sound.Range(least: 1, most: 2)))
   for part in ["format S16_LE", "rate 48000", "channels 2"] {
     assert part in usual, usual
   }
-}
-
-test test_only_programs_that_play_to_the_loopback_card_are_copied [error] {
-  let idle = "  inactive\n"
-  let playing = "  valid: 1\n  running: 1\n  pause: 0\n  Playback\n    size_bytes:\t30720\n"
-  let copied = playing.replace("valid: 1", with: "valid: 3")
-  let recorded = playing.replace("valid: 1", with: "valid: 2")
-  let blocks = [playing, idle, recorded, copied, idle, idle, idle, copied]
-  let text = [f"Cable 0 substream {index}:\n{blocks[index]}" for index in range(blocks.len())].join("")
-  assert route.playing_channels(text) == [0, 3, 7]
-}
-
-test test_the_service_and_the_shared_mix_use_the_same_channel [fs, error] {
-  assert f"hw:Loopback,0,{route.mix_channel}" in p"packages/laputa-audio/asound.conf".read_text()?
-}
-
-test test_a_program_is_copied_in_the_format_the_loopback_card_reports [error] {
-  let report = "numid=61,iface=PCM,name='PCM Slave Format',device=1\n  ; type=INTEGER,access=r--v----,values=1,min=0,max=52,step=1\n  : values=14\n"
-  assert route.control_value(report) == 14
-  assert route.control_value("amixer: Cannot find the given element from control hw:0\n") == null
-  assert [route.format_name(number) ?? "" for number in [2, 6, 10, 14, 32]] == ["S16_LE", "S24_LE", "S32_LE", "FLOAT_LE", "S24_3LE"]
-  assert route.format_name(20) == null
 }

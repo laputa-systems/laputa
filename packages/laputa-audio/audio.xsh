@@ -1,210 +1,345 @@
 #!/bin/xsh
-##! Connects the desktop's shared mix to the sound card in use, and follows cards as they come and go.
+##! Connects the desktop's shared mix to the sound card in use, follows cards as they come and go, and saves their levels.
+use levels
+use mix as mixing
 use route
+use sound
+use speaker as speakers
 
-const loopback_id = "Loopback"
-const run_dir = p"/run/laputa-audio"
-# How much each alsaloop holds (docs/AUDIO.md, "Cost").
-const latency_us = 60000
-const pump_period_frames = 480
-const pump_priority = 20
-const card_check = 200ms
-const pump_restart_delay = 100ms
+const RUN = p"/run/laputa-audio"
+const PRIORITY = 20
 
-type Pump = {process: ProcessHandle, device: route.SoundDevice}
+const EAGAIN = 11
+const EPIPE = 32
 
-proc card_number(id: Str) -> Result[Int, Error] {
-  for card in g"/proc/asound/card[0-9]*" {
-    return card.name.replace("card", with: "").parse_int() when fp"{card}/id".read_text()?.trim() == id
-  }
-  fail f"the kernel has no {id} sound card"
+const CARD_CHECK = 500
+const WAIT = 500ms
+const SAVE_AFTER = 10000
+const LINGER = 250
+const MEASURE = 1000
+
+# The kernel hands out channels from 0 up, so a program that opens the card itself does not take the one that asound.conf mixes on.
+const MIX_CHANNEL = 7
+const PLAYING = "PCM Slave Active"
+const SHIFT = "PCM Rate Shift 100000"
+
+type Watched = {card: Int, fd: Int}
+
+type Direct = {channel: Int, fd: Int, playing: Bool, held: Bytes}
+
+type Clock = {since: Int, sum: Int, count: Int, shift: Int}
+
+type State = {
+  loopback: Int,
+  controls: Int,
+  mix: Int,
+  mixing: Bool,
+  direct: List[Direct],
+  gain: Float,
+  listing: Str,
+  cards: List[Watched],
+  recording: route.SoundDevice?,
+  target: route.SoundDevice?,
+  speaker: speakers.Speaker?,
+  playing: Bool,
+  ends: Int?,
+  complaint: Str,
+  clock: Clock,
+  changed: Int?,
 }
 
-proc devices() -> Result[List[route.SoundDevice], Error] {
+proc milliseconds() -> Result[Int, Error] {
+  Ok(time.monotonic()? / 1000000)
+}
+
+proc devices(listing: Str) -> Result[List[route.SoundDevice], Error] {
   let usb = collect {
     for card in g"/proc/asound/card[0-9]*" {
-      yield card.name.replace("card", with: "").parse_int()? when fp"{card}/usbid".exists()
+      yield card.name.replace("card", with: "") as Int when fp"{card}/usbid".exists()
     }
   }
-  Ok(route.sound_devices(p"/proc/asound/pcm".read_text()?, usb))
+  Ok(route.sound_devices(listing, usb))
 }
 
-# A card seen for the first time has no saved levels; alsactl then sets its defaults and exits with a status that says so.
-proc restore_levels(card: Int) {
-  let _ = run.status alsactl "restore" $card
-  let _ = run.status alsactl "--pid-file=/run/laputa-audio/levels.pid" "kill" "rescan"
+proc channel_element(controls: Int, channel: Int, name: Str) -> Result[sound.Element, Error] {
+  let found = sound.element(controls, sound.Id(iface: sound.PCM_INTERFACE, device: 1, subdevice: channel, name:, index: 0))?
+  guard found != null else { fail f"channel {channel} of the loopback card has no control {name}" }
+  Ok(found)
+}
+
+proc plays(controls: Int, channel: Int) -> Result[Bool, Error] {
+  Ok(sound.read_values(controls, channel_element(controls, channel, PLAYING)?)?[0] == 1)
+}
+
+# Every channel runs at the speed of the mix, so that what a program sends matches what the mix takes.
+proc set_shift(controls: Int, shift: Int) {
+  for channel in range(MIX_CHANNEL + 1) { sound.write_values(controls, channel_element(controls, channel, SHIFT)?, [shift]) }
+}
+
+# The other end of a channel that is set up takes only the format of the mix.
+proc open_channel(loopback: Int, controls: Int, channel: Int) -> Result[Int, Error] {
+  sound.prefer(controls, channel)
+  let fd = sound.open_stream(loopback, 1, playback: false)?
+  match sound.set_up(fd, [speakers.FORMAT], speakers.CHANNELS, speakers.RATE, speakers.PERIOD, speakers.PERIOD * 16) {
+    Ok(_) => Ok(fd)
+    Err(problem) => {
+      unix.close_fd(fd)
+      Err(problem)
+    }
+  }
 }
 
 proc write_capture(device: route.SoundDevice?) {
-  let config = run_dir / "capture.conf"
-  if device == null {
-    config.write_atomic(route.no_capture_config)
-    return
+  var config = route.no_capture_config
+  if device != null {
+    let fd = sound.open_stream(device.card, device.device, playback: false)?
+    defer unix.close_fd(fd)
+    config = route.capture_config(device, sound.hardware(fd)?)
   }
-  let dump = run.capture --text --timeout=5s arecord "-q" "-D" f"hw:{device.card},{device.device}" "-d" "1" "--dump-hw-params" /dev/null
-  config.write_atomic(route.capture_config(device, f"{dump.stdout}{dump.stderr}"))
+  (RUN / "capture.conf").write_atomic(config)
 }
 
-# The kernel lets only the process that added a control write it, until that process closes the card. A short-lived one adds
-# Master here, so that alsaloop does not keep the volume keys from it.
-proc add_volume(device: route.SoundDevice) {
-  let _ = run.capture --text --timeout=5s aplay "-q" "-D" f"laputa_speaker:{device.card},{device.device}" "--dump-hw-params" /dev/null
-}
-
-proc raise_priority(alsaloop: ProcessHandle) {
-  if let Err(problem) = process.set_scheduler(alsaloop.pid, "rr", pump_priority) {
-    eprint f"alsaloop runs without real-time priority: {problem.message}"
+proc settle(before: State, listing: Str) -> Result[State, Error] {
+  let present = devices(listing)?
+  let numbers = [device.card for device in present]
+  var cards: List[Watched] = []
+  for watched in before.cards {
+    if watched.card in numbers { cards += [watched] } else { unix.close_fd(watched.fd) }
   }
-}
-
-proc start_pump(device: route.SoundDevice) -> Result[Pump, Error] {
-  add_volume(device)
-  let process_handle = spawn process.command_argv(
-    p"/usr/bin/alsaloop",
-    [
-      "alsaloop",
-      "-C", f"hw:{loopback_id},1,{route.mix_channel}",
-      "-P", f"laputa_speaker:{device.card},{device.device}",
-      "-f", "S32_LE",
-      "-r", "48000",
-      "-c", "2",
-      "-t", f"{latency_us}",
-      "-E", f"{pump_period_frames}",
-      "-B", f"{pump_period_frames * 16}",
-    ],
-    same_group: true,
-  )?
-  raise_priority(process_handle)
-  (run_dir / "playing").write_atomic(f"hw:{device.card},{device.device} {device.name}\n")
-  Ok(Pump(process: process_handle, device:))
-}
-
-proc pump_exited(pump: Pump, timeout: Duration) -> Result[Bool, Error] {
-  Ok(process.wait_timeout([pump.process], timeout)? != null)
-}
-
-proc stop_pump(pump: Pump) {
-  pump.process.cancel(signal: "KILL")
-}
-
-# A program that cannot be copied has no process.
-type Direct = {channel: Int, process: ProcessHandle?}
-
-# What the program on the other end of CHANNEL chose, as the loopback card reports it.
-proc chosen(channel: Int, setting: Str) -> Result[Int, Error] {
-  let control = f"iface=PCM,device=1,subdevice={channel},name=PCM Slave {setting}"
-  let reply = run.capture --text --timeout=5s amixer "-c" $loopback_id "cget" $control
-  guard let value = route.control_value(reply.stdout) else { fail f"amixer did not report {control}: {reply.stderr.trim()}" }
-  Ok(value)
-}
-
-proc start_direct(channel: Int) -> Result[ProcessHandle?, Error] {
-  let number = chosen(channel, "Format")?
-  guard let format = route.format_name(number) else {
-    eprint f"a program on channel {channel} plays sample format {number}, which is not copied into the mix"
-    return Ok(null)
-  }
-  let process_handle = spawn process.command_argv(
-    p"/usr/bin/alsaloop",
-    [
-      "alsaloop",
-      "-C", f"hw:{loopback_id},1,{channel}",
-      "-P", "default",
-      "-f", format,
-      "-r", f"{chosen(channel, "Rate")?}",
-      "-c", f"{chosen(channel, "Channels")?}",
-      "-t", f"{latency_us}",
-    ],
-    same_group: true,
-  )?
-  raise_priority(process_handle)
-  Ok(process_handle)
-}
-
-# One program that cannot be copied must not end the sound of the others.
-proc copier(channel: Int) -> ProcessHandle? {
-  let started = start_direct(channel)
-  if let Err(problem) = started {
-    eprint f"a program on channel {channel} is not copied into the mix: {problem.message}"
-  }
-  started ?? null
-}
-
-# Programs such as Play open the first playback device without alsa-lib, so their sound is copied into the mix here. This
-# runs only while they play, because an open mix keeps the real card running.
-proc follow_direct(now: List[Direct]) -> Result[List[Direct], Error] {
-  let playing = [channel for channel in route.playing_channels(fp"/proc/asound/{loopback_id}/cable#0".read_text()?) if channel < route.mix_channel]
-  var kept: List[Direct] = []
-  for direct in now {
-    let wanted = direct.channel in playing
-    if let copier = direct.process {
-      continue when process.wait_timeout([copier], 0ms)? != null
-      copier.cancel(signal: "KILL") when ! wanted
-    }
-    kept += [direct] when wanted
-  }
-  let known = [direct.channel for direct in kept]
-  Ok([@kept, @[Direct(channel:, process: copier(channel)) for channel in playing if channel not in known]])
-}
-
-type Routing = {cards: List[Int], recording: route.SoundDevice?, pump: Pump?}
-
-proc settle(now: Routing, loopback: Int) -> Result[Routing, Error] {
-  let present = devices()?
-  var cards: List[Int] = []
-  for device in present {
-    if device.card not in cards {
-      restore_levels(device.card) when device.card not in now.cards
-      cards += [device.card]
+  for card in numbers {
+    continue when card == before.loopback or card in [watched.card for watched in cards]
+    if let Err(problem) = levels.restore(card) { eprint f"card {card} keeps its levels: {problem.message}" }
+    match watch(card) {
+      Ok(watched) => { cards += [watched] }
+      Err(problem) => { eprint f"card {card} is not watched: {problem.message}" }
     }
   }
-
-  let recording = route.capture_device(present, loopback)
-  write_capture(recording) when recording != now.recording
-
-  let speaker = route.playback_device(present, loopback)
-  if let running = now.pump {
-    return Ok(Routing(cards:, recording:, pump: running)) when speaker == running.device
-    stop_pump(running)
+  let recording = route.capture_device(present, before.loopback)
+  if recording != before.recording {
+    if let Err(problem) = write_capture(recording) {
+      eprint f"nothing can record: {problem.message}"
+      write_capture(null)
+    }
   }
-  if speaker == null {
-    (run_dir / "playing").remove()
-    return Ok(Routing(cards:, recording:, pump: null))
+  let target = route.playback_device(present, before.loopback)
+  var after = {...before, listing: listing, cards: cards, recording: recording, target: target}
+  if target != before.target {
+    after = silent(after)?
+    if target == null { (RUN / "playing").remove() } else { (RUN / "playing").write_atomic(f"hw:{target.card},{target.device} {target.name}\n") }
   }
-  let pump = start_pump(speaker)?
-  Ok(Routing(cards:, recording:, pump:))
+  Ok(after)
 }
 
-proc main() [fs, process, env, time, error] {
-  run_dir.mkdir()
-  let restarted = (run_dir / "ready").exists()?
-  (run_dir / "ready").remove()
-  p"/run/lock".mkdir()
-  write_capture(null)
-  let loopback = card_number(loopback_id)?
-  # The volume in the kernel outlives this service, and is newer than the saved one.
-  let settled = if restarted { [loopback] } else { [] }
-  var listing = p"/proc/asound/pcm".read_text()?
-  var routing = settle(Routing(cards: settled, recording: null, pump: null), loopback)?
-  (run_dir / "ready").write("")
+proc watch(card: Int) -> Result[Watched, Error] {
+  let fd = sound.open_card(card)?
+  if let Err(problem) = sound.subscribe(fd) {
+    unix.close_fd(fd)
+    return Err(problem)
+  }
+  Ok(Watched(card:, fd:))
+}
+
+proc silent(before: State) -> Result[State, Error] {
+  if let open = before.speaker { unix.close_fd(open.fd) }
+  Ok({...before, speaker: null})
+}
+
+proc still(shift: Int) -> Result[Clock, Error] {
+  Ok(Clock(since: milliseconds()?, sum: 0, count: 0, shift:))
+}
+
+proc start_channel(fd: Int) {
+  sound.prepare(fd)
+  sound.start(fd)
+}
+
+proc read_channel(fd: Int) -> Result[Bytes, Error] {
+  match unix.read_fd(fd, speakers.PERIOD * 16 * speakers.FRAME_BYTES) {
+    Ok(data) => Ok(data)
+    Err(problem) => {
+      if problem.errno == EPIPE { start_channel(fd) } else if problem.errno != EAGAIN { return Err(problem) }
+      Ok(b"")
+    }
+  }
+}
+
+type Block = {state: State, data: Bytes}
+
+# The next block of sound. The channel that programs share sets its size, whether or not one of them plays.
+proc read_mix(before: State) -> Result[Block, Error] {
+  let shared = read_channel(before.mix)?
+  return Ok(Block(before, shared)) when shared.is_empty()
+  var blocks = [shared]
   var direct: List[Direct] = []
+  for program in before.direct {
+    let sent = if program.playing { bytes.concat([program.held, read_channel(program.fd)?]) } else { program.held }
+    if sent.is_empty() {
+      direct += [program]
+      continue
+    }
+    let share = mixing.share(sent, shared.len(), program.playing)?
+    blocks += [share.block]
+    direct += [{...program, held: share.held}]
+  }
+  Ok(Block({...before, direct: direct}, bytes.mix_signed(blocks, before.gain, 4, "little")?))
+}
+
+proc open_speaker(before: State) -> Result[State, Error] {
+  let target = before.target
+  guard target != null else { return Ok(before) }
+  match speakers.open(target) {
+    Ok(open) => {
+      let waiting = read_mix(before)?
+      speakers.prime(open, waiting.data.len() / speakers.FRAME_BYTES)
+      let primed = if waiting.data.is_empty() { open } else { speakers.play(open, waiting.data)?.speaker }
+      Ok({...waiting.state, speaker: primed, clock: still(before.clock.shift)?, complaint: ""})
+    }
+    Err(problem) => {
+      let complaint = f"{target.name} does not play: {problem.message}"
+      eprint $complaint when complaint != before.complaint
+      Ok({...before, complaint: complaint})
+    }
+  }
+}
+
+proc steer(state: State, open: speakers.Speaker, now: Int) -> Result[Clock, Error] {
+  let clock = {...state.clock, sum: state.clock.sum + sound.delay(open.fd)?, count: state.clock.count + 1}
+  return Ok(clock) when now - clock.since < MEASURE
+  let shift = speakers.rate_shift(clock.sum / clock.count, open.latency)
+  set_shift(state.controls, shift) when shift != clock.shift
+  Ok(Clock(since: now, sum: 0, count: 0, shift:))
+}
+
+proc move_mix(before: State, now: Int) -> Result[State, Error] {
+  let open = before.speaker
+  let next = if open != null and !open.pending.is_empty() { Block(before, b"") } else { read_mix(before)? }
+  return Ok(next.state) when open == null or (next.data.is_empty() and open.pending.is_empty())
+  match speakers.play(open, next.data) {
+    Ok(sent) => {
+      eprint f"{open.device.name} ran out of sound" when sent.restarted
+      Ok({...next.state, speaker: sent.speaker, clock: if sent.restarted { still(before.clock.shift)? } else { steer(before, open, now)? }})
+    }
+    Err(problem) => {
+      eprint f"{open.device.name} stopped: {problem.message}"
+      silent(next.state)
+    }
+  }
+}
+
+proc follow_program(before: Direct, playing: Bool) -> Result[Direct, Error] {
+  return Ok(before) when playing == before.playing
+  if playing {
+    start_channel(before.fd)
+    return Ok({...before, playing: true, held: if before.held.is_empty() { mixing.cushion()? } else { before.held }})
+  }
+  let last = read_channel(before.fd)?
+  sound.drop(before.fd)
+  Ok({...before, playing: false, held: bytes.concat([before.held, last])})
+}
+
+proc follow_programs(earlier: State, channels: List[Int], now: Int) -> Result[State, Error] {
+  let shared = if MIX_CHANNEL in channels { plays(earlier.controls, MIX_CHANNEL)? } else { earlier.mixing }
+  let direct = [
+    if program.channel in channels { follow_program(program, plays(earlier.controls, program.channel)?)? } else { program }
+    for program in earlier.direct
+  ]
+  let before = {...earlier, mixing: shared, direct: direct}
+  let playing = shared or true in [program.playing for program in direct]
+  return Ok(before) when playing == before.playing
+  return Ok({...before, playing: false, ends: now + LINGER}) when !playing
+  start_channel(before.mix) when before.ends == null
+  let after = {...before, playing: true, ends: null}
+  if after.speaker == null { open_speaker(after) } else { Ok(after) }
+}
+
+proc stop(before: State) -> Result[State, Error] {
+  sound.drop(before.mix)
+  silent({...before, ends: null})
+}
+
+proc controls_changed(before: State, fd: Int, now: Int) -> Result[State, Error] {
+  match sound.changes(fd) {
+    Ok(ids) => {
+      let on_loopback = fd == before.controls
+      let levels_changed = true in [levels.kept(id, on_loopback) for id in ids]
+      let after: State = {...before, changed: if levels_changed and before.changed == null { now } else { before.changed }}
+      return Ok(after) when !on_loopback
+      let heard = if levels_changed { {...after, gain: levels.gain(fd)?} } else { after }
+      follow_programs(heard, [id.subdevice for id in ids if id.name == PLAYING and id.device == 1], now)
+    }
+    Err(problem) => {
+      return Err(problem) when fd == before.controls
+      unix.close_fd(fd)
+      Ok({...before, cards: [watched for watched in before.cards if watched.fd != fd]})
+    }
+  }
+}
+
+proc save_levels(before: State) -> Result[State, Error] {
+  if let Err(problem) = levels.save() { eprint f"the levels are not saved: {problem.message}" }
+  Ok({...before, changed: null})
+}
+
+# A program that opened its channel in another format, before this service could set it up, keeps the channel until it ends.
+proc open_direct(before: State) -> Result[State, Error] {
+  let known = [program.channel for program in before.direct]
+  let opened = collect {
+    for channel in range(MIX_CHANNEL) {
+      continue when channel in known
+      if let Ok(fd) = open_channel(before.loopback, before.controls, channel) { yield Direct(channel:, fd:, playing: false, held: b"") }
+    }
+  }
+  return Ok(before) when opened.is_empty()
+  follow_programs({...before, direct: [@before.direct, @opened]}, [program.channel for program in opened], milliseconds()?)
+}
+
+proc begin() -> Result[State, Error] {
+  let loopback = levels.card_number(levels.LOOPBACK)?
+  levels.restore(loopback) when levels.make_volume(loopback)
+  let controls = sound.open_card(loopback)?
+  sound.subscribe(controls)
+  set_shift(controls, speakers.NO_SHIFT)
+  let mix = open_channel(loopback, controls, MIX_CHANNEL)?
+  let empty = State(
+    loopback:, controls:, mix:, mixing: false, direct: [], gain: levels.gain(controls)?, listing: "", cards: [], recording: null, target: null, speaker: null,
+    playing: false, ends: null, complaint: "", clock: still(speakers.NO_SHIFT)?, changed: null,
+  )
+  let settled = open_direct(settle(empty, p"/proc/asound/pcm".read_text()?)?)?
+  for channel in range(MIX_CHANNEL) {
+    eprint f"what a program plays on channel {channel} is not heard until it ends" when channel not in [program.channel for program in settled.direct]
+  }
+  follow_programs(settled, [MIX_CHANNEL], milliseconds()?)
+}
+
+proc main() [fs, net, process, env, time, io, error] {
+  RUN.mkdir()
+  (RUN / "ready").remove()
+  write_capture(null)
+  if let Err(problem) = process.set_scheduler(0, "rr", PRIORITY) { eprint f"the sound has no real-time priority: {problem.message}" }
+  var state = begin()?
+  (RUN / "ready").write("")
+  var checked = milliseconds()?
   while true {
-    var exited = false
-    if let running = routing.pump {
-      exited = pump_exited(running, card_check)?
-    } else {
-      time.sleep(card_check)
+    var watched = [{fd: state.controls, events: ["readable"]}]
+    for card in state.cards { watched += [{fd: card.fd, events: ["readable"]}] }
+    let card = state.speaker
+    let audio_fd = if card != null and !card.pending.is_empty() { card.fd } else { state.mix }
+    if state.playing or state.ends != null {
+      watched += [{fd: audio_fd, events: if audio_fd == state.mix { ["readable"] } else { ["writable"] }}]
     }
-    direct = follow_direct(direct)?
-    let current = p"/proc/asound/pcm".read_text()?
-    if exited or current != listing {
-      if exited {
-        time.sleep(pump_restart_delay)
-        routing = Routing(cards: routing.cards, recording: routing.recording, pump: null)
-      }
-      listing = current
-      routing = settle(routing, loopback)?
+    let ready = unix.poll_fds(watched, WAIT)?
+    let now = milliseconds()?
+    for entry in ready {
+      state = if entry.fd == audio_fd { move_mix(state, now)? } else { controls_changed(state, entry.fd, now)? }
     }
+    if let ends = state.ends { if now >= ends { state = stop(state)? } }
+    if let changed = state.changed { if now - changed >= SAVE_AFTER { state = save_levels(state)? } }
+    continue when now - checked < CARD_CHECK
+    checked = now
+    let listing = p"/proc/asound/pcm".read_text()?
+    if listing != state.listing { state = settle(state, listing)? }
+    if state.direct.len() < MIX_CHANNEL { state = open_direct(state)? }
+    if state.playing and state.speaker == null { state = open_speaker(state)? }
   }
 }
 

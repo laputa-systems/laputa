@@ -316,8 +316,8 @@ Choices about windows, input and displays are in
 [Tinyland's roadmap](https://github.com/laputa-systems/tinyland/blob/main/docs/roadmap.md#status).
 
 **Owner direction, 2026-12-26: an XSH userspace.** Replace the native programs that exist only for Laputa with XSH in this
-repository, and delete each old program from the runtime closure. U1, device management, landed in #221.
-U2, U4, U5 and U7 await integrated qualification. Plan:
+repository, and delete each old program from the runtime closure. U1, device management, landed in #221, and U2 and U7
+with one [sound service](AUDIO.md). U4 and U5 await integrated qualification. Plan:
 [Campaign: XSH userspace](#campaign-xsh-userspace).
 
 **Owner direction, 2026-12-22: Laputa Workstation, tier 1.** Make Laputa the
@@ -746,12 +746,12 @@ tools that a person starts for development don't count.
 | ID | Programs that go | Needs first | Proof beyond the census |
 |---|---|---|---|
 | U1 | `mdevd`, `mdevd-coldplug` (done) | nothing | Lost events, coldplug races, removal, hostile names and links, and a device plugged into the running guest |
-| U2 | `amixer`, `aplay`, `alsactl` | an XSH release with the sound control and PCM operations of xsh#1682, including adding a control element and writing its scale: `aplay` runs only so that alsa-lib creates the shared `Master` controls | Volume keys, levels kept over a reboot, and the USB sound card scenario |
+| U2 | `amixer`, `aplay`, `alsactl` (done) | nothing | Volume keys, levels kept over a reboot, and the USB sound card scenario |
 | U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | a chromium-build release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
 | U4 | `seatd` | passing descriptors and reading peer credentials over Unix sockets, device and VT operations | Tinyland's recovery and revocation tests against the unchanged wire protocol, and the security review |
 | U5 | `doas` | U4's socket operations; XSH's account and authentication library | Refusals, lockout, terminal handling, cancellation, and the security review |
 | U6 | `tinyland-launcher`, `tinyland-bar`, `view`, `see` | typed Wayland client operations in XSH with shared-memory buffers, input and text; native image decoding through img | Graphical and behavioral parity, installed integration, startup time and memory against the pinned Rust programs, and retirement as specified below |
-| U7 | `alsaloop` | U2, and real-time scheduling without allocation pauses | No underruns over the audio proof and under load |
+| U7 | `alsaloop` (done) | U2 | No underruns over the audio proof and under load |
 
 U1 to U3 don't share files and can overlap. U4 comes before U5 because both need the same socket operations.
 

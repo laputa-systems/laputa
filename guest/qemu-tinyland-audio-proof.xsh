@@ -16,7 +16,7 @@ proc say(text: Str) {
 }
 
 proc step(name: Str) {
-  say(f"LAPUTA_AUDIO_STEP {name}")
+  p"/dev/kmsg".write(f"LAPUTA_AUDIO_STEP {name}\n")
 }
 
 proc wait_unit(name: Str) {
@@ -31,14 +31,8 @@ proc wait_unit(name: Str) {
 }
 
 proc master() -> Result[Master, Error] {
-  let text = run.text /usr/bin/amixer "sget" "Master"
-  for line in text.lines() {
-    if line.trim().starts_with("Front Left:") {
-      let words = line.replace("[", with: " ").replace("]", with: " ").replace("%", with: " ").words()
-      return Ok(Master(percent: words[4].parse_int()?, on: "on" in words))
-    }
-  }
-  fail f"no Master level: {text}"
+  let words = (run.text /usr/bin/volume).words()
+  Ok(Master(percent: words[0].replace("%", with: "").parse_int()?, on: words[1] == "on"))
 }
 
 proc wait_master(low: Int, high: Int, on: Bool) {
@@ -59,7 +53,7 @@ proc wait_master(low: Int, high: Int, on: Bool) {
 }
 
 # su takes no arguments that start with a dash, so the program and its arguments travel in a script.
-proc as_user(program: Str, arguments: List[Str]) -> Result[ProcessHandle, Error] {
+proc as_user(program: Str, arguments: List[Str], output: Path = p"/dev/console") -> Result[ProcessHandle, Error] {
   let account = user.lookup("laputa")?
   let script = TONES / f"{time.monotonic()?}.xsh"
   script.write(f"#!/bin/xsh\nunix.exec(process.command_argv(p\"/usr/bin/{program}\", {json.encode([program, @arguments])?}))\n")
@@ -68,8 +62,8 @@ proc as_user(program: Str, arguments: List[Str]) -> Result[ProcessHandle, Error]
     p"/usr/bin/su",
     ["su", "-p", "laputa", "-s", "/usr/bin/xsh", script],
     env: {PATH: "/usr/bin:/bin", HOME: "/tmp", XDG_RUNTIME_DIR: f"/run/user/{account.uid}", WAYLAND_DISPLAY: "wayland-0"},
-    stdout: p"/dev/console",
-    stderr: p"/dev/console",
+    stdout: output,
+    stderr: output,
   )
 }
 
@@ -82,10 +76,10 @@ proc player_pids() -> Result[List[Int], Error] {
 }
 
 proc start_players() -> Result[Players, Error] {
-  # Play opens the sound card itself, so the audio service is the first to open the mix, which aplay must still join.
-  let player = as_user("player", ["--no-config", "--no-video", "--really-quiet", f"{TONES}/high.wav"])?
+  # Play opens the sound card itself, and aplay joins the mix that programs share.
+  let player = as_user("player", ["--no-config", "--no-video", "--really-quiet", f"{TONES}/high.wav"], output: TONES / "player.log")?
   time.sleep(2s)
-  let handles = [player, as_user("aplay", ["-q", f"{TONES}/low.wav"])?]
+  let handles = [player, as_user("aplay", ["-q", f"{TONES}/low.wav"], output: TONES / "aplay.log")?]
   time.sleep(2s)
   let pids = player_pids()?
   guard pids.len() == 2 else { fail f"{pids.len()} of 2 players run" }
@@ -109,23 +103,25 @@ proc wait_route(part: Str) -> Result[Str, Error] {
   fail f"no route to {part}: {PLAYING.read_text() ?? "none"}"
 }
 
-# The alsaloop that plays the mix to a card, without those that add programs to the mix.
-proc pumps() -> Result[List[Int], Error] {
-  Ok([pid for pid in processes("alsaloop")? if "laputa_speaker" in (fp"/proc/{pid}/cmdline".read_text() ?? "")])
+proc service_pid() -> Result[Int, Error] {
+  json.get(json.read(p"/run/xinit/audio.json")?, ["pid"])?.require(Int)
 }
 
 proc cpu_ticks() -> Result[Int, Error] {
-  let pids = pumps()?
-  guard pids.len() == 1 else { fail f"{pids.len()} alsaloop processes play the mix" }
-  let stat = fp"/proc/{pids[0]}/stat".read_text()?.split(") ")
+  let stat = fp"/proc/{service_pid()?}/stat".read_text()?.split(") ")
   let fields = stat[-1].words()
   Ok(fields[11].parse_int()? + fields[12].parse_int()?)
 }
 
-proc report_cpu(state: Str) {
+proc report_cost(state: Str) {
   let before = cpu_ticks()?
   time.sleep(5s)
-  say(f"LAPUTA_AUDIO_CPU {state} alsaloop_ticks={cpu_ticks()? - before} seconds=5")
+  let memory = [line.words()[1] for line in fp"/proc/{service_pid()?}/smaps_rollup".read_text()?.lines() if line.starts_with("Pss:")]
+  say(f"LAPUTA_AUDIO_COST {state} ticks={cpu_ticks()? - before} seconds=5 pss_kib={memory[0]}")
+}
+
+proc dry_runs() -> Result[Int, Error] {
+  Ok([line for line in p"/var/log/audio/current".read_text()?.lines() if "ran out of sound" in line].len())
 }
 
 proc record(target: Path) -> Result[ProcessHandle, Error] {
@@ -186,24 +182,49 @@ proc prove_capture() {
   say(f"LAPUTA_AUDIO_CAPTURE tone_hz={edges}")
 }
 
+proc check_filters(pid: Int) {
+  let flags = [line.words() for line in fp"/proc/{pid}/status".read_text()?.lines()]
+  guard ["NoNewPrivs:", "1"] in flags and ["Seccomp:", "2"] in flags else { fail "audio lacks the privilege or socket filter" }
+}
+
 proc prove_restart() {
-  let service = json.get(json.read(p"/run/xinit/audio.json")?, ["pid"])?.require(Int)?
+  let service = service_pid()?
   let expected = master()?
-  let before = pumps()?
   process.kill(service, signal: "KILL")
   for _ in range(100) {
-    let now = pumps()?
-    if now.len() == 1 and now != before {
-      time.sleep(1s)
-      guard pumps()? == now else { fail "alsaloop did not keep running after the restart" }
-      let level = master()?
-      guard level == expected else { fail f"restarting the audio service left Master at {level.percent}% on={level.on}" }
-      say("LAPUTA_AUDIO_RESTARTED alsaloop=1")
-      return
-    }
     time.sleep(100ms)
+    let now = service_pid() ?? 0
+    continue when now == 0 or now == service or !p"/run/laputa-audio/ready".exists()?
+    time.sleep(1s)
+    guard service_pid()? == now else { fail "the audio service did not keep running after the restart" }
+    check_filters(now)
+    let level = master()?
+    guard level == expected else { fail f"restarting the audio service left the volume at {level.percent}% on={level.on}" }
+    say("LAPUTA_AUDIO_RESTARTED")
+    return
   }
-  fail f"killing the audio service left {pumps()?.len()} alsaloop processes instead of one new process"
+  fail "the audio service was not started again"
+}
+
+proc prove_video_load() {
+  step("load-start")
+  let fixture = TONES / "video.mkv"
+  run /usr/bin/ffmpeg "-hide_banner" "-loglevel" "error" "-filter_complex" "testsrc2=size=320x240:rate=10,format=rgb24" "-frames:v" "100" "-c:v" "png" $fixture
+  step("video-generated")
+  let output = TONES / "video.log"
+  let video = as_user("player", ["--no-config", "--vo=gpu-next", "--gpu-context=waylandvk", "--gpu-sw=yes", "--ao=null", "--hwdec=no", "--keep-open=no", fixture.display()], output: output)?
+  let done = process.wait_timeout([video], 90s)?
+  if done == null {
+    video.cancel(signal: "KILL")
+    fail "the video workload did not finish"
+  }
+  guard done.status.ok else { fail "the video workload failed" }
+  let log = output.read_text()?
+  for marker in ["libplacebo: GPU 0: Vulkan device", "vo/gpu-next/wayland: Registered output", "VO: [gpu-next]"] {
+    guard marker in log else { fail f"video workload did not report {marker}" }
+  }
+  step("load-end")
+  say("LAPUTA_AUDIO_VIDEO_LOAD ok")
 }
 
 proc write_tones() {
@@ -230,14 +251,17 @@ proc prove_desktop() {
   write_tones()
   let speaker = wait_route(" ")?
   say(f"LAPUTA_AUDIO_CARDS {p"/proc/asound/pcm".read_text()?.trim().replace("\n", with: " | ")}")
+  run /usr/bin/volume "100%"
   wait_master(100, 100, true)
-  report_cpu("idle")
+  report_cost("idle")
 
   let players = start_players()?
   step("mixed")
-  report_cpu("playing")
+  report_cost("playing")
   prove_capture()
   require_players(players, "after recording")
+  prove_video_load()
+  require_players(players, "after video playback")
 
   step("volume-down")
   wait_master(78, 82, true)
@@ -273,11 +297,15 @@ proc prove_desktop() {
   time.sleep(1s)
   step("stopped")
   time.sleep(3s)
+  let dry = dry_runs()?
+  guard dry == 0 else { fail f"a card ran out of sound {dry} times" }
+  guard "underrun!!!" not in (TONES / "aplay.log").read_text()? else { fail "aplay reported an underrun" }
   step("done")
 }
 
 proc prove() {
-  for unit in ["audio", "audio-levels", "tinyland"] { wait_unit(unit) }
+  for unit in ["audio", "tinyland"] { wait_unit(unit) }
+  check_filters(service_pid()?)
   say("LAPUTA_AUDIO_READY")
   let kept = [word.split("=")[1] for word in p"/proc/cmdline".read_text()?.words() if word.starts_with("LAPUTA_AUDIO_KEPT=")]
   if kept.is_empty() { prove_desktop() } else { prove_kept(kept[0].parse_int()?) }
@@ -285,7 +313,7 @@ proc prove() {
 
 proc main() [fs, process, env, time, error] {
   if let Err(problem) = prove() {
-    for file in [@g"/run/xinit/*.json", p"/var/log/audio/current", p"/var/log/audio-levels/current", p"/var/log/tinyland/current"] {
+    for file in [@g"/run/xinit/*.json", p"/var/log/audio/current", p"/var/log/tinyland/current", TONES / "aplay.log", TONES / "player.log", TONES / "video.log"] {
       say(f"{file}: {file.read_text() ?? ""}")
     }
     say(f"LAPUTA_AUDIO_FAILED {problem.message}")
