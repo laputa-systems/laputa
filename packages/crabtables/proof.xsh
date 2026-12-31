@@ -1,4 +1,5 @@
 ##! XSH module `crabtables` package proof.
+use packages.crabtables.service as firewall
 use pm.proof
 use pm.util as pm_util
 
@@ -61,6 +62,18 @@ proc main(root = p"/rootfs") [fs, process, env, error] {
       )
 
       "kernel refused the batch without CAP_NET_ADMIN"
+    }
+
+    let mesh = fp"{tmp}/mesh.nft"
+    mesh.write(firewall.mesh_rules(ruleset.read_text()?))
+    let configured = run.capture --text $loader $nfcrt "-c" "-f" $mesh
+    if !configured.status.ok {
+      let refused = f"{mesh}:1:1-14: Error: Could not process rule: Operation not permitted"
+      proof.ensure(
+        refused in configured.stderr and configured.stderr.split(": Error: ").len() == 2,
+        "crabtables-mesh-check",
+        f"nfcrt -c rejected the mesh ruleset: {configured.stderr.trim()}",
+      )
     }
 
     let mismatched = fp"{tmp}/mismatched.nft"

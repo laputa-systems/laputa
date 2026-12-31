@@ -2,6 +2,28 @@
 const nfcrt_bin = p"/usr/bin/nfcrt"
 const nfcrt_conf = p"/etc/nftables.conf"
 
+type MeshUnit = module {
+  export let service: Record
+}
+
+type BootSelection = {targets: List[Str]}
+
+## The installed unit owns configuration validation and boot selection.
+export proc mesh_enabled(unit: Path) [fs, process, error] -> Bool {
+  return false unless unit.is_file() ?? false
+  let mesh = module.load(unit)?.require(MeshUnit)?.service.require(BootSelection)?
+  "boot" in mesh.targets
+}
+
+## Send the base policy and conditional additions in one nf_tables batch.
+export pure mesh_rules(base: Str) -> Str {
+  base + """
+
+add rule inet filter input iifname "wg0" accept
+add rule inet filter input udp dport 52840-52903 accept
+"""
+}
+
 ## Argv for the one nfcrt load. A missing ruleset fails closed and runs no nfcrt command.
 export pure firewall_plan(conf_present: Bool) -> Result[List[Str], Error] {
   guard conf_present else {
@@ -32,6 +54,11 @@ export let service = {
 ## Oneshot entry.
 export proc main() [fs, process, error] {
   let argv = firewall_plan(nfcrt_conf.exists()?)?
-  let status = process.run(process.command_argv(nfcrt_bin, argv))?
+  let command = if mesh_enabled(p"/usr/lib/xinit/services/xnet.xsh") {
+    process.command_argv(nfcrt_bin, [nfcrt_bin, "-f", "-"], stdin: bytes.from_text(mesh_rules(nfcrt_conf.read_text()?)))
+  } else {
+    process.command_argv(nfcrt_bin, argv)
+  }
+  let status = process.run(command)?
   firewall_result(status.shell_code()?)
 }

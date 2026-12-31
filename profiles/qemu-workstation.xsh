@@ -15,9 +15,6 @@ const wireless = ["wpa_supplicant"]
 # What /etc/localtime, which the installer links to the chosen zone, points into.
 const time_zones = ["tzdata"]
 
-# The encrypted mesh node and the firewall whose narrow rules admit it.
-const mesh = ["xnet", "crabtables"]
-
 ## The one system the Workstation campaign builds on. Its package roots are those of the two profiles it composes and the interactive tools.
 export let profile: types.SystemProfile = {
   ...desktop.profile,
@@ -28,7 +25,6 @@ export let profile: types.SystemProfile = {
     @interactive_tools,
     @wireless,
     @time_zones,
-    @mesh,
   ],
   qemu_smp: developer.profile.qemu_smp,
   forbidden_packages: [
