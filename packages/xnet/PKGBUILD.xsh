@@ -39,7 +39,7 @@ export const sources_path = p"usr/lib/xnet/src"
 ## The xinit service module installed for `xnet`.
 export const service_path = p"usr/lib/xinit/services/xnet.xsh"
 
-## The xnet source archive, adapter binary and service module.
+## The xnet source archive, adapter binary, service module and license files.
 export let upstream_sources = [
   {
     source: fp"https://github.com/laputa-systems/xnet/archive/{xnet_commit}.tar.gz => xnet",
@@ -84,11 +84,15 @@ export let upstream_sources = [
       },
     ],
   },
+  {source: p"LICENSE", kind: "file", architectures: ["all"], checksums: [{arch: "all", sha256: "SKIP"}]},
+  {source: p"THIRD-PARTY.txt", kind: "file", architectures: ["all"], checksums: [{arch: "all", sha256: "SKIP"}]},
 ]
 
 ## Installed package file tree. The service module, configuration check and sources are files;
 ## /etc/xnet receives the operator's config and /var/lib/xnet the durable state.
 export const filetree = [
+  {path: p"usr/share/licenses/xnet/LICENSE", kind: "file"},
+  {path: p"usr/share/licenses/xnet/THIRD-PARTY.txt", kind: "file"},
   {
     path: adapter_path,
     kind: "binary",
@@ -130,6 +134,9 @@ proc main(agent: Str) {
 }
 """, mode: 0o644)
   fs.install(p"service.xsh", fp"{dest}/{service_path}", 0o644, parents: true, overwrite: true)
+  for file in ["LICENSE", "THIRD-PARTY.txt"] {
+    fs.install(fp"{file}", fp"{dest}/usr/share/licenses/xnet/{file}", 0o644, parents: true, overwrite: true)
+  }
   fp"{dest}/etc/xnet".mkdir()
   fp"{dest}/var/lib/xnet".mkdir()
   fp"{dest}/var/lib/xnet".chmod(0o700)

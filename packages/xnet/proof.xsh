@@ -6,6 +6,9 @@ use pm.util as pm_util
 
 proc main(rootfs = p"/rootfs") [fs, process, env, error] {
   proof.package_metadata(rootfs, "xnet")
+  let licenses = fp"{rootfs}/usr/share/licenses/xnet"
+  proof.ensure(hash.sha256(fp"{licenses}/LICENSE")?.hex() == "23304219e9383ed7be3fb06561475a0e6a4ab8156dcb490dc65c21e826e727b4", "proof-xnet", "wrong Xnet license")
+  proof.ensure(hash.sha256(fp"{licenses}/THIRD-PARTY.txt")?.hex() == "e7ace42e197c1a2e3a0816590f3e6f6b46ca73055a7c3881279c200ae9bf022b", "proof-xnet", "wrong adapter notices")
 
   proof.target_elf(rootfs, p"usr/bin/xsh", "xsh")
   proof.ensure(! fp"{rootfs}/usr/lib/xnet/bin/xsh".exists()?, "proof-xnet", "unexpected private runtime")

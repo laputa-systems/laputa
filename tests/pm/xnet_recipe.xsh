@@ -11,8 +11,10 @@ proc stage_tree(dir: Path, arch: Str, omit: Str) {
     fp"{dir}/adapter".mkdir()
     fp"{dir}/adapter/xnet-adapter-{arch}-linux-musl".write("adapter\n", mode: 0o755)
   }
-  if omit != "service.xsh" {
-    fs.install(p"packages/xnet/service.xsh", fp"{dir}/service.xsh", 0o644, overwrite: true)
+  for file in ["service.xsh", "LICENSE", "THIRD-PARTY.txt"] {
+    if omit != file {
+      fs.install(fp"packages/xnet/{file}", fp"{dir}/{file}", 0o644, overwrite: true)
+    }
   }
   if omit != "xnet/src" {
     fp"{dir}/xnet/src/node".mkdir()
@@ -32,7 +34,8 @@ test the_xnet_recipe_pins_every_source_for_both_architectures [fs, env, error] {
     assert pkg.proof_deps == ["xsh"]
 
     let urls = [pm_util.expand_source(source.source.display(), pkg, arch, arch) for source in pkg.upstream_sources]
-    assert urls.len() == 3
+    assert urls.len() == 5
+    assert urls[3] == "LICENSE" and urls[4] == "THIRD-PARTY.txt"
     assert urls[0].starts_with("https://github.com/laputa-systems/xnet/archive/") and urls[0].ends_with(".tar.gz => xnet")
     assert urls[1].starts_with("https://github.com/laputa-systems/xnet/releases/download/")
     assert urls[1].ends_with(f"/xnet-adapter-{arch}-linux-musl => adapter")
@@ -77,7 +80,11 @@ test xnet_recipe_installs_adapter_sources_and_service_without_a_private_runtime 
     assert fp"{dest}/{entry.path}".exists()?, f"declared but not installed: {entry.path}"
   }
 
-  for missing in ["adapter", "xnet/src", "service.xsh"] {
+  for file in ["LICENSE", "THIRD-PARTY.txt"] {
+    assert fp"{dest}/usr/share/licenses/xnet/{file}".read_bytes()? == fp"packages/xnet/{file}".read_bytes()?
+  }
+
+  for missing in ["adapter", "xnet/src", "service.xsh", "LICENSE", "THIRD-PARTY.txt"] {
     let broken = fp"{root}/broken-{missing.replace("/", with: "-")}"
     broken.mkdir()
     stage_tree(broken, arch, missing)

@@ -3,8 +3,8 @@
 xnet is a private encrypted mesh: WireGuard over an underlay adapter, a
 controller-issued peer map, path discovery with a TLS relay fallback and its own
 DNS. Only `qemu-maintained` includes the node. Workstation keeps its existing
-package set. Distribution of images containing xnet is on hold pending an
-upstream license.
+package set. Verify the installed license and notices before distributing
+an image with xnet.
 
 ## Package
 
@@ -13,13 +13,21 @@ upstream license.
 | `/usr/lib/xnet/src/` | the pinned xnet sources (`src/`), the module path of the daemon |
 | `/usr/lib/xnet/configured.xsh` | pre-enrollment configuration check using the packaged xnet parser |
 | `/usr/lib/xnet/bin/xnet-adapter` | the static adapter binary from the checksum-pinned xnet release |
+| `/usr/share/licenses/xnet/LICENSE` | Apache License 2.0 for the first-party node and adapter |
+| `/usr/share/licenses/xnet/THIRD-PARTY.txt` | OpenSSL and musl notices for the static adapter |
 | `/usr/lib/xinit/services/xnet.xsh` | the `xnet` xinit service |
 | `/etc/xnet/` | empty; the operator's `agent.json` (0600), optional CA and invitation live here |
 | `/var/lib/xnet/` | empty state directory, mode 0700 root: enrollment keys, controller map, relay grant, adapter state and `daemon.status.json` |
 
-The package pins one xnet commit and the adapter release built from it in
-`packages/xnet/PKGBUILD.xsh`; the recipe ships no license because the upstream
-repository carries none yet.
+The owner selected Apache-2.0 under [LAP-263/xnet](../work/decisions/lap-263-xnet.json)
+for the first-party sources at `d910aac` and `285fb1c` and the adapter from
+`release-d910aac`. Both source pins predate the
+[upstream license](https://github.com/laputa-systems/xnet/blob/cf2ce3ae9ad10f813da1aeba3aaa99d444b56f12/LICENSE).
+Keep a copy alongside the recipe. Both pinned Linux binaries identify
+OpenSSL 3.5.10 and musl 1.2.6 in their build paths. Regenerate the notices
+from the upstream files named in `THIRD-PARTY.txt` when either changes.
+The artifact proof checks both file hashes. Compare both files in the
+installed image with the recipe copies after each install and rollback.
 
 ## Service
 

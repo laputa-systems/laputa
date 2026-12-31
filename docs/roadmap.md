@@ -7,9 +7,10 @@ This is the single plan for this repository: all current and future work, and th
 ### Xnet distribution, 2026-12-31
 
 [Decision LAP-263/xnet](../work/decisions/lap-263-xnet.json) applies to both
-generation pins in #296 and #300. Keep images containing xnet out of
-distribution pending the owner's choice. [LAP-263](../work/tickets/LAP-263.json)
-covers the package and image checks. The earlier rollback receipt predates
+generation pins in #296 and #300. The owner selected Apache-2.0 for the
+first-party node and adapter. Keep distribution gated on both installed
+license and notice checks under [LAP-263](../work/tickets/LAP-263.json).
+The earlier rollback receipt predates
 the system XSH change and cannot qualify revised images.
 
 ### Handoff, 2026-12-30
