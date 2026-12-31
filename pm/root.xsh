@@ -155,10 +155,10 @@ const static_outputs: Map[StaticProducer] = {
     },
     paths: ["usr/bin/uv", "usr/bin/uvx"],
   },
-  "xnet-0.1.0-1": {
+  "xnet-0.1.0-2": {
     recipes: {
-      x86_64: "e064f9b35ec1aa31681073442897b937a89c5bf42fb7c5079b3b7ce1bbac3326",
-      aarch64: "56ebeddae3c663a6770bd5f080299da242ff8a3ce6cdf35f5241670983da8e66",
+      x86_64: "922b840a021881e5f625ec39183b1646dbd2ec41867bb5683ee1731e3266ca25",
+      aarch64: "3f9a0f8aae91e3cd052715b3f7954d8e3c78109bfafc026a5d4eb912ac517cd3",
     },
     paths: ["usr/lib/xnet/bin/xnet-adapter"],
   },
