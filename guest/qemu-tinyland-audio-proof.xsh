@@ -53,7 +53,7 @@ proc wait_master(low: Int, high: Int, on: Bool) {
 }
 
 # su takes no arguments that start with a dash, so the program and its arguments travel in a script.
-proc as_user(program: Str, arguments: List[Str]) -> Result[ProcessHandle, Error] {
+proc as_user(program: Str, arguments: List[Str], output: Path = p"/dev/console") -> Result[ProcessHandle, Error] {
   let account = user.lookup("laputa")?
   let script = TONES / f"{time.monotonic()?}.xsh"
   script.write(f"#!/bin/xsh\nunix.exec(process.command_argv(p\"/usr/bin/{program}\", {json.encode([program, @arguments])?}))\n")
@@ -62,8 +62,8 @@ proc as_user(program: Str, arguments: List[Str]) -> Result[ProcessHandle, Error]
     p"/usr/bin/su",
     ["su", "-p", "laputa", "-s", "/usr/bin/xsh", script],
     env: {PATH: "/usr/bin:/bin", HOME: "/tmp", XDG_RUNTIME_DIR: f"/run/user/{account.uid}", WAYLAND_DISPLAY: "wayland-0"},
-    stdout: p"/dev/console",
-    stderr: p"/dev/console",
+    stdout: output,
+    stderr: output,
   )
 }
 
@@ -77,8 +77,8 @@ proc player_pids() -> Result[List[Int], Error] {
 
 proc start_players() -> Result[Players, Error] {
   let handles = [
-    as_user("aplay", ["-q", f"{TONES}/low.wav"])?,
-    as_user("player", ["--no-config", "--no-video", "--really-quiet", f"{TONES}/high.wav"])?,
+    as_user("aplay", ["-q", f"{TONES}/low.wav"], output: TONES / "aplay.log")?,
+    as_user("player", ["--no-config", "--no-video", "--really-quiet", f"{TONES}/high.wav"], output: TONES / "player.log")?,
   ]
   time.sleep(2s)
   let pids = player_pids()?
@@ -206,6 +206,27 @@ proc prove_restart() {
   fail "the audio service was not started again"
 }
 
+proc prove_video_load() {
+  step("load-start")
+  let fixture = TONES / "video.mkv"
+  run /usr/bin/ffmpeg "-hide_banner" "-loglevel" "error" "-filter_complex" "testsrc2=size=320x240:rate=10,format=rgb24" "-frames:v" "100" "-c:v" "png" $fixture
+  step("video-generated")
+  let output = TONES / "video.log"
+  let video = as_user("player", ["--no-config", "--vo=gpu-next", "--gpu-context=waylandvk", "--gpu-sw=yes", "--ao=null", "--hwdec=no", "--keep-open=no", fixture.display()], output: output)?
+  let done = process.wait_timeout([video], 90s)?
+  if done == null {
+    video.cancel(signal: "KILL")
+    fail "the video workload did not finish"
+  }
+  guard done.status.ok else { fail "the video workload failed" }
+  let log = output.read_text()?
+  for marker in ["libplacebo: GPU 0: Vulkan device", "vo/gpu-next/wayland: Registered output", "VO: [gpu-next]"] {
+    guard marker in log else { fail f"video workload did not report {marker}" }
+  }
+  step("load-end")
+  say("LAPUTA_AUDIO_VIDEO_LOAD ok")
+}
+
 proc write_tones() {
   let account = user.lookup("laputa")?
   TONES.mkdir()
@@ -239,6 +260,8 @@ proc prove_desktop() {
   report_cost("playing")
   prove_capture()
   require_players(players, "after recording")
+  prove_video_load()
+  require_players(players, "after video playback")
 
   step("volume-down")
   wait_master(78, 82, true)
@@ -275,6 +298,7 @@ proc prove_desktop() {
   time.sleep(3s)
   let dry = dry_runs()?
   guard dry == 0 else { fail f"a card ran out of sound {dry} times" }
+  guard "underrun!!!" not in (TONES / "aplay.log").read_text()? else { fail "aplay reported an underrun" }
   step("done")
 }
 
@@ -288,7 +312,7 @@ proc prove() {
 
 proc main() [fs, process, env, time, error] {
   if let Err(problem) = prove() {
-    for file in [@g"/run/xinit/*.json", p"/var/log/audio/current", p"/var/log/tinyland/current"] {
+    for file in [@g"/run/xinit/*.json", p"/var/log/audio/current", p"/var/log/tinyland/current", TONES / "aplay.log", TONES / "player.log", TONES / "video.log"] {
       say(f"{file}: {file.read_text() ?? ""}")
     }
     say(f"LAPUTA_AUDIO_FAILED {problem.message}")

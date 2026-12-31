@@ -51,30 +51,30 @@ proc boot(drill: Drill, label: Str, words: Str) [fs, process, time, error] -> Re
   Ok(Boot(guest:, outputs:, started:, deadline: started + 300000000000))
 }
 
-proc await_line(boot: Boot, line: Str) {
-  if let Err(problem) = vm.watch(boot.guest, line, FAILURES, boot.started, boot.deadline) {
-    let lines = vm.qemu_log_text(boot.outputs.console_log, boot.outputs.qemu_log)?.lines()
+proc await_line(running: Boot, line: Str) {
+  if let Err(problem) = vm.watch(running.guest, line, FAILURES, running.started, running.deadline) {
+    let lines = vm.qemu_log_text(running.outputs.console_log, running.outputs.qemu_log)?.lines()
     let from = if lines.len() > 80 { lines.len() - 80 } else { 0 }
     print (lines[from..].join("\n"))
-    fail f"no {line}: {problem.message}; inspect {boot.outputs.console_log}"
+    fail f"no {line}: {problem.message}; inspect {running.outputs.console_log}"
   }
 }
 
-proc await_step(boot: Boot, name: Str) {
-  await_line(boot, f"LAPUTA_AUDIO_STEP {name}\r\n")
+proc await_step(running: Boot, name: Str) {
+  await_line(running, f"LAPUTA_AUDIO_STEP {name}\r\n")
 }
 
-proc press(boot: Boot, key: Str, times: Int) {
+proc press(running: Boot, key: Str, times: Int) {
   let steps: List[vm.QmpStep] = collect {
     for _ in range(times) {
       yield @[vm.key_step([key], true)?, .QmpDelay(50), vm.key_step([key], false)?, .QmpDelay(150)]
     }
   }
-  vm.qmp_run(boot.outputs.qmp_socket, steps, 20000)
+  vm.qmp_run(running.outputs.qmp_socket, steps, 20000)
 }
 
-proc usb_card(boot: Boot, command: Str, arguments: Record) {
-  vm.qmp_run(boot.outputs.qmp_socket, [.QmpExecute(command, json.encode(arguments)?, vm.QmpMutation)], 20000)
+proc usb_card(running: Boot, command: Str, arguments: Record) {
+  vm.qmp_run(running.outputs.qmp_socket, [.QmpExecute(command, json.encode(arguments)?, vm.QmpMutation)], 20000)
 }
 
 proc recorded_frames(wav: Path) -> Result[Int, Error] {
@@ -166,6 +166,10 @@ proc desktop_boot(drill: Drill) {
 
   await_step(running, "mixed")
   let mixed_from = recorded_frames(speaker)?
+  await_step(running, "load-start")
+  let load_from = recorded_frames(speaker)?
+  await_step(running, "load-end")
+  let loaded = Span(wav: speaker, start: load_from, stop: recorded_frames(speaker)?)
   await_step(running, "volume-down")
   let mixed = Span(wav: speaker, start: mixed_from, stop: recorded_frames(speaker)?)
   press(running, "volumedown", 4)
@@ -204,10 +208,13 @@ proc desktop_boot(drill: Drill) {
   await_line(running, "LAPUTA_AUDIO_OK")
   let _ = vm.wait_exit(running.guest, running.deadline)?
 
-  for line in vm.qemu_log_text(running.outputs.console_log, running.outputs.qemu_log)?.lines() {
+  let console = vm.qemu_log_text(running.outputs.console_log, running.outputs.qemu_log)?
+  for line in console.lines() {
     print line.trim() when "underrun!!!" in line or (line.starts_with("LAPUTA_AUDIO_") and ! line.starts_with("LAPUTA_AUDIO_STEP"))
   }
+  guard "underrun!!!" not in console else { fail "an audio player reported an underrun" }
   let full = require_mixed("two programs", mixed, 1000.0)?
+  let _ = require_mixed("during video playback", loaded, 1000.0)?
   let lower = require_mixed("after volume down", quiet, 50.0)?
   for index in range(TONES.len()) {
     guard lower[index] < full[index] * 0.5 else { fail f"the volume keys left {shown(lower)} of {shown(full)}" }

@@ -114,3 +114,9 @@ virtual keyboard, plugs and pulls a USB sound card while both programs play, run
 two recorders at once, kills the `audio` service, and checks that the reboot kept the
 volume. QEMU's microphone is silent, so a second cable of the loopback card
 supplies the tone that proves recorded samples are right.
+
+During the mix the guest also generates a video with FFmpeg and renders it
+with Play through Vulkan and Wayland.
+The workload must finish successfully while both audio players remain alive;
+the host applies the same minimum level to both tones over that whole interval.
+The audio service must report no underruns.
