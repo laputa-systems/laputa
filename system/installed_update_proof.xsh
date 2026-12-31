@@ -123,11 +123,11 @@ proc survives_cuts(request: InstalledUpdateRequest, store: Store, base: Path, fi
   }
 }
 
-# The power goes as the candidate's kernel starts. The machine returns to FIRST, does not try SECOND again by itself, and installs it when someone names it.
+# The power goes as the firmware starts the candidate. The machine returns to FIRST, does not try SECOND again by itself, and installs it when someone names it.
 proc survives_a_cut_first_boot(request: InstalledUpdateRequest, base: Path, first: Release, second: Release) {
   let disk = installed_generation_proof.fork_machine(request.plan, base, "cut-boot")?
   let _ = installed_generation_proof.run_action(request.plan, "cut-boot-update", disk, "update")?
-  installed_generation_proof.cut_action(request.plan, "cut-boot", disk, "report", [], "Linux version")
+  installed_generation_proof.cut_action(request.plan, "cut-boot", disk, "report", [], "BdsDxe: starting ")
   let returned = installed_generation_proof.run_action(request.plan, "cut-boot-return", disk, "report")?
   guard returned.generation == first.row.generation else { fail f"a cut first boot ended on {returned.generation}" }
   let _ = updates_to(request, disk, "cut-boot-named", first, second, words: [f"LAPUTA_GENERATION_PROOF_NAMED={second.row.generation}"])?
