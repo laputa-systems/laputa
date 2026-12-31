@@ -100,6 +100,22 @@ main(@args)?
   )
 
   fs.install(
+    fp"{installer_root}/live_root.xsh",
+    fp"{rootfs}/usr/lib/init/rc.early.d/live_root.xsh",
+    0o644,
+    parents: true,
+    overwrite: true,
+  )
+
+  fs.install(
+    fp"{installer_root}/laputa-live.boot",
+    fp"{rootfs}/usr/lib/init/rc.early.d/00-laputa-live.boot",
+    0o755,
+    parents: true,
+    overwrite: true,
+  )
+
+  fs.install(
     fp"{installer_root}/laputa-network.boot",
     fp"{rootfs}/usr/lib/init/rc.d/laputa-network.boot",
     0o755,

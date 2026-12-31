@@ -26,7 +26,7 @@ export pure payload_installer_kernel_cmdline(arch: Str) -> Str {
   let console = if arch == "x86_64" { "console=ttyS0 console=tty0" } else { "console=ttyAMA0 console=tty0" }
   let video = if arch == "x86_64" { "vga=normal " } else { "" }
   let loglevel = if arch == "x86_64" { "7" } else { "4" }
-  f"root=PARTUUID={payload_installer_root_partuuid()} rootfstype=ext4 rootwait rootdelay=2 rw {console} {video}loglevel={loglevel} devtmpfs.mount=1 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1"
+  f"root=PARTUUID={payload_installer_root_partuuid()} rootfstype=ext4 rootflags=noload rootwait rootdelay=2 ro {console} {video}loglevel={loglevel} devtmpfs.mount=1 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1"
 }
 
 ## The GPT partition GUID of the raw generation image on the media.
