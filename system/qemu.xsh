@@ -73,7 +73,7 @@ export pure qemu_asterinas_reference_argv(value: vm.QemuConfig, input: QemuAster
   ].extend(data_disk).extend(network).extend(control)
 }
 
-enum QmpOperation { QmpReady, QmpParkPointer, QmpInput, QmpInputModified, QmpInputBrowser, QmpOpenBrowser, QmpCloseBrowser, QmpRequestDownload, QmpCancelDownload, QmpSaveDownload, QmpAddress, QmpScreenshot(Path) }
+enum QmpOperation { QmpReady, QmpParkPointer, QmpInput, QmpInputModified, QmpInputBrowser, QmpOpenBrowser, QmpCloseBrowser, QmpRequestDownload, QmpCancelDownload, QmpSaveDownload, QmpAddress(Str), QmpChord(Str, Str), QmpScreenshot(Path) }
 enum QmpRetryOperation { QmpRetryReady, QmpRetryScreenshot(Path) }
 error QmpFailure = OutcomeIndeterminate(operation: QmpOperation)
 
@@ -432,7 +432,8 @@ pure qmp_mode(operation: QmpOperation) -> Str {
     QmpRequestDownload => "input"
     QmpCancelDownload => "input"
     QmpSaveDownload => "input"
-    QmpAddress => "input"
+    QmpAddress(_) => "input"
+    QmpChord(_, _) => "input"
     QmpScreenshot(_) => "screenshot"
   }
 }
@@ -514,17 +515,22 @@ proc qmp_steps(operation: QmpOperation) -> Result[List[vm.QmpStep], Error] {
     QmpRequestDownload => Ok([vm.key_step(["ret"], true)?, .QmpDelay(80), vm.key_step(["ret"], false)?]),
     QmpCancelDownload => Ok([vm.key_step(["esc"], true)?, .QmpDelay(80), vm.key_step(["esc"], false)?]),
     QmpSaveDownload => Ok([vm.key_step(["ctrl", "shift", "s"], true)?, .QmpDelay(80), vm.key_step(["s", "shift", "ctrl"], false)?]),
-    QmpAddress => {
+    QmpChord(modifier, key) => Ok([vm.key_step([modifier, key], true)?, .QmpDelay(80), vm.key_step([key, modifier], false)?, .QmpDelay(180)]),
+    QmpAddress(suffix) => {
       let steps: List[vm.QmpStep] = collect {
         # Tinyland gives the new window the left tile once the terminal has mapped.
-        yield @qmp_click(-160, 0, press_ms: 100, settle_ms: 200)?
+        yield @qmp_click(-160, 0, press_ms: 100, settle_ms: 200)? when suffix == ""
         for chord in [
           ["ctrl", "l"], ["h"], ["t"], ["t"], ["p"], ["shift", "semicolon"], ["slash"], ["slash"],
           ["1"], ["2"], ["7"], ["dot"], ["0"], ["dot"], ["0"], ["dot"], ["1"],
-          ["shift", "semicolon"], ["1"], ["8"], ["0"], ["8"], ["0"], ["slash"], ["ret"],
+          ["shift", "semicolon"], ["1"], ["8"], ["0"], ["8"], ["0"], ["slash"],
         ] {
           yield @[vm.key_step(chord, true)?, .QmpDelay(40), vm.key_step(chord, false)?, .QmpDelay(40)]
         }
+        if suffix != "" {
+          yield @[vm.key_step([suffix], true)?, .QmpDelay(40), vm.key_step([suffix], false)?, .QmpDelay(40)]
+        }
+        yield @[vm.key_step(["ret"], true)?, .QmpDelay(40), vm.key_step(["ret"], false)?]
       }
       Ok(steps)
     },
@@ -944,7 +950,7 @@ export proc run_test(
     types.ProofAddress => {
       qemu_qmp(QmpOpenBrowser, outputs.qmp_socket, deadline)
       captured = serve_captures_until(proving, "LAPUTA_BROWSER_WINDOW_1", captured)?
-      qemu_qmp(QmpAddress, outputs.qmp_socket, deadline)
+      qemu_qmp(QmpAddress(""), outputs.qmp_socket, deadline)
       captured = serve_captures_until(proving, "LAPUTA_BROWSER_FIELD_READY", captured)?
       qemu_qmp(QmpInputModified, outputs.qmp_socket, deadline)
       captured = serve_captures_until(proving, "LAPUTA_BROWSER_RECEIPT", captured)?
@@ -957,11 +963,28 @@ export proc run_test(
       wait_download_banner(proving, true)
       qemu_qmp(QmpSaveDownload, outputs.qmp_socket, deadline)
       captured = serve_captures_until(proving, "LAPUTA_BROWSER_ORDERED", captured)?
+      qemu_qmp(QmpChord("ctrl", "t"), outputs.qmp_socket, deadline)
+      qemu_qmp(QmpAddress("a"), outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_TAB_FIRST", captured)?
+      qemu_qmp(QmpAddress("b"), outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_TAB_SECOND", captured)?
+      qemu_qmp(QmpChord("alt", "left"), outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_TAB_BACK", captured)?
       qemu_qmp(QmpCloseBrowser, outputs.qmp_socket, deadline)
       captured = serve_captures_until(proving, "LAPUTA_BROWSER_STOPPED", captured)?
-      qemu_qmp(QmpOpenBrowser, outputs.qmp_socket, deadline)
+      qemu_qmp(QmpChord("meta_l", "n"), outputs.qmp_socket, deadline)
       captured = serve_captures_until(proving, "LAPUTA_BROWSER_WINDOW_2", captured)?
-      QmpAddress
+      qemu_qmp(QmpAddress(""), outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_SECONDARY_EMPTY", captured)?
+      qemu_qmp(QmpCloseBrowser, outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_SECONDARY_STOPPED", captured)?
+      qemu_qmp(QmpOpenBrowser, outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_TABS_RESTORED", captured)?
+      captured = serve_captures_until(proving, "LAPUTA_BROWSER_WINDOW_3", captured)?
+      qemu_qmp(QmpChord("alt", "right"), outputs.qmp_socket, deadline)
+      captured = serve_captures_until(proving, "LAPUTA_TAB_FORWARD", captured)?
+      qemu_qmp(QmpChord("ctrl", "tab"), outputs.qmp_socket, deadline)
+      QmpChord("alt", "left")
     }
   }
   qemu_qmp(input_operation, outputs.qmp_socket, deadline)

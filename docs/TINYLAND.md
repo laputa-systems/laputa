@@ -83,7 +83,8 @@ Linux aarch64 and unsupported VT infrastructure require separate evidence.
 
 The x86-64 `qemu-tinyland-manganese` profile adds one unstripped package
 to the software terminal desktop. Super+B launches the browser as the
-desktop user with a private profile and no CDP listener. Super+Enter
+desktop user with a private profile and no CDP listener. Super+N opens
+a second private profile. Both use `--restore-last-session`. Super+Enter
 starts Ghostty. The profile keeps these shortcuts in a dedicated
 `/usr/share/laputa/tinyland/desktop.conf` because the compositor package
 owns the shared desktop defaults. The browser session and renderer subtree have separate
@@ -92,9 +93,11 @@ and compositor stay outside the browser limit. Each page has its own
 64 MiB limit within the renderer budget.
 
 Use a disposable Laputa worktree on Threadripper after
-[host and seed setup](DEVELOPMENT.md). Download the
-[x86-64 Crabc browser](https://oci-blobs.17166969.xyz/sha256/6dca7b7386fd1b0ccb1e1c09d0f4b34a07bf635645ead6cdf6ca92cf9de403ba)
-from [Manganese `4efaac42`](https://github.com/laputa-systems/manganese/commit/4efaac4206ac866ae243c4457af348ae0d20662a). Set
+[host and seed setup](DEVELOPMENT.md). This proof branch uses the
+local Crabc build of [Manganese `3ab4b5df`](https://github.com/laputa-systems/manganese/commit/3ab4b5df71be83ddca5edaf8c3837686514635f6)
+in `~/.local/share/manganese/history-3ab4b5df/browser/manganese-crabc`.
+The published browser lacks the restore flag. Keep the published
+qualification pin unchanged and stage only the test package below. Set
 `BROWSER` to the executable's absolute path. Stage the
 [local recipe](../qualification/manganese/PKGBUILD.xsh) only in this
 worktree so ordinary package plans remain independent of a local binary.
@@ -110,7 +113,10 @@ building. The daemon starts containers outside the client's group by default.
 
 ```sh
 mkdir packages/manganese
-cp qualification/manganese/*.xsh packages/manganese/
+sed -e 's/6dca7b7386fd1b0ccb1e1c09d0f4b34a07bf635645ead6cdf6ca92cf9de403ba/f2cfeb6760d8a8ec48d8ef661af943dbedf2e9c9eea4331c6536de187014e66d/' \
+    -e 's/const rel = "6"/const rel = "7"/' qualification/manganese/PKGBUILD.xsh >packages/manganese/PKGBUILD.xsh
+sed -e 's/use qualification.manganese.PKGBUILD/use packages.manganese.PKGBUILD/' \
+    -e 's/4efaac4206ac/3ab4b5df71be/' qualification/manganese/proof.xsh >packages/manganese/proof.xsh
 mkdir -p .out/manganese
 cp "$BROWSER" .out/manganese/manganese
 xsh laputa.xsh -- test qemu-tinyland-manganese
@@ -129,10 +135,14 @@ text file. QMP waits for the banner, cancels with Escape, waits for
 the banner to clear and requests the file again. The guest checks
 that the file is absent before QMP approves the second prompt with
 Ctrl+Shift+S. The guest reads `Order LAPUTA!` from the user's
-`Downloads/laputa-order.txt` before QMP closes the browser.
+`Downloads/laputa-order.txt`. QMP opens a second tab, types the addresses
+for `/a` and `/b`, goes back to `/a` and closes the browser.
 
-After the session empties, QMP reopens the browser and enters the
-address again. Require the restored order, zero browser OOM kills
+After the session empties, QMP opens the secondary profile and checks
+that the form starts empty. It closes that window and reopens the
+primary profile. Both documents must report their markers before QMP
+sends another key. Forward must reach `/b` in the selected tab, then
+Ctrl+Tab and Back must restore the order in the first tab. Require zero browser OOM kills
 and the original terminal. Under `target/laputa/qemu-tinyland-manganese/`
 inspect `console.log`, `screenshot-browser-page.ppm`,
 `screenshot-browser-download.ppm`, `screenshot-browser-cancelled.ppm`

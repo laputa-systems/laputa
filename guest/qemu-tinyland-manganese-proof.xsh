@@ -62,6 +62,7 @@ requestAnimationFrame(() => requestAnimationFrame(() => {
   if (document.activeElement !== field) return;
   if (receipt) {
     if (document.referrer === location.origin + '/') fetch('/receipt/' + encodeURIComponent(saved));
+    if (!document.referrer) fetch('/resumed/' + encodeURIComponent(saved));
   } else {
     fetch(saved === null ? '/focused' : '/restored/' + encodeURIComponent(saved));
   }
@@ -79,10 +80,26 @@ proc reply(connection: TcpConnection) [net, error] -> Result[Str, Error] {
   let words = head.split("\r\n")[0].split(" ")
   guard words.len() == 3 and words[0] == "GET" else { fail "expected an HTTP GET" }
   let path = words[1]
-  let body = if path in ["/", "/receipt"] { page } else { "ok" }
+  let body = if path in ["/", "/receipt"] { page } else if path in ["/a", "/b"] {
+    """<!doctype html><link rel=icon href=data:,><script>
+    requestAnimationFrame(() => requestAnimationFrame(() => fetch('/marker' + location.pathname)));
+    </script>"""
+  } else { "ok" }
   let response = f"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {body.byte_len()}\r\nConnection: close\r\n\r\n{body}"
   connection.send(bytes.from_text(response), timeout: 5s)
   path
+}
+
+proc expect_pages(listener: TcpListener, expected: List[Str], marker: Str) {
+  var pending = expected
+  for _ in expected {
+    let incoming = listener.accept(timeout: 20s) ?? { fail f"waiting for {marker}: {.message}" }
+    let actual = reply(incoming)?
+    guard actual in pending else { fail f"unexpected request {actual} during {marker}" }
+    p"/dev/console".write(f"LAPUTA_BROWSER_REQUEST {actual}\n")
+    pending = [item for item in pending if item != actual]
+  }
+  p"/dev/console".write(f"{marker}\n")
 }
 
 proc browser_proof() [fs, net, process, time, error] {
@@ -105,10 +122,24 @@ proc browser_proof() [fs, net, process, time, error] {
   guard fp"{pool}/memory.max".read_text()?.trim() == "268435456" and fp"{pool}/memory.swap.max".read_text()?.trim() == "0" else {
     fail "unbounded renderer pool"
   }
-  for attempt in [1, 2] {
+  for attempt in [1, 2, 3] {
+    # Restored startup loads the first page before mapping the window.
+    if attempt == 3 {
+      expect_pages(listener, ["/receipt", "/resumed/LAPUTA!", "/a", "/marker/a"], "LAPUTA_TABS_RESTORED")
+    }
     wait until "populated 1" in fp"{pool}/cgroup.events".read_lines()? within 20s every 100ms
     wait until log.read_text()?.split("TINYLAND_TOPLEVEL_MAPPED mapped=2").len() > attempt within 20s every 100ms
     p"/dev/console".write(f"LAPUTA_BROWSER_WINDOW_{attempt}\n")
+    if attempt == 2 {
+      expect_pages(listener, ["/", "/focused"], "LAPUTA_SECONDARY_EMPTY")
+      wait until "populated 0" in fp"{browser}/cgroup.events".read_lines()? within 20s every 100ms
+      guard "oom_kill 0" in fp"{browser}/memory.events".read_lines()? else { fail "secondary browser died under memory pressure" }
+      p"/dev/console".write("LAPUTA_SECONDARY_STOPPED\n")
+      continue
+    }
+    if attempt == 3 {
+      expect_pages(listener, ["/b", "/marker/b"], "LAPUTA_TAB_FORWARD")
+    }
     let requests = if attempt == 1 {
       ["/", "/focused", "/order/LAPUTA!", "/receipt", "/receipt/LAPUTA!", "/offer/1", "/offer/2"]
     } else { ["/", "/restored/LAPUTA!"] }
@@ -116,6 +147,7 @@ proc browser_proof() [fs, net, process, time, error] {
       let incoming = listener.accept(timeout: 20s) ?? { fail f"waiting for {expected}: {.message}" }
       let actual = reply(incoming)?
       guard actual == expected else { fail f"expected {expected}, saw {actual}" }
+      p"/dev/console".write(f"LAPUTA_BROWSER_REQUEST {actual}\n")
       if actual == "/focused" {
         p"/dev/console".write("LAPUTA_BROWSER_FIELD_READY\n")
       } else if actual == "/receipt/LAPUTA!" {
@@ -130,6 +162,9 @@ proc browser_proof() [fs, net, process, time, error] {
       guard download.read_text()? == "Order LAPUTA!" else { fail "wrong order receipt" }
       guard !("ALSA playback disabled" in log.read_text()?) else { fail "browser could not play through ALSA" }
       p"/dev/console".write("LAPUTA_BROWSER_ORDERED\n")
+      expect_pages(listener, ["/a", "/marker/a"], "LAPUTA_TAB_FIRST")
+      expect_pages(listener, ["/b", "/marker/b"], "LAPUTA_TAB_SECOND")
+      expect_pages(listener, ["/a", "/marker/a"], "LAPUTA_TAB_BACK")
       wait until "populated 0" in fp"{browser}/cgroup.events".read_lines()? within 20s every 100ms
       guard "oom_kill 0" in fp"{browser}/memory.events".read_lines()? else { fail "browser died under memory pressure" }
       p"/dev/console".write("LAPUTA_BROWSER_STOPPED\n")
