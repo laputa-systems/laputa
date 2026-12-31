@@ -234,11 +234,11 @@ test census_requires_both_overlay_and_guest_bytes [fs, error] { |ctx|
 
 test census_rejects_retired_native_paths_without_execution_or_a_previous_boot [error] {
   let report = census.report_of(observed(TRACE), "g1", [])?
-  let file: census.Installed = {path: "/usr/bin/unused", kind: .Executable, package: "", bytes: 21}
-  let former: census.Migration = {
+  let file = census.Installed(path: "/usr/bin/unused", kind: .Executable, package: "", bytes: 21)
+  let former = census.Migration(
     package: "old-tool", language: "Rust", repository: null, replacement: "XSH",
     retired_native_paths: [file.path],
-  }
+  )
   let unobserved = {...report, installed: [file]}
   assert census.closure_of(unobserved, [], [], [former]) is Err(_)
   let artifacts = [{package_name: "other", package_id: "other-1", artifact_key: "new"}]

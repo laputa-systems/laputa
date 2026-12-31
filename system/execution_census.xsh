@@ -520,11 +520,12 @@ export pure closure_of(
   let packages = {[one.package_name]: one for one in artifacts}
   let languages = {[one.package]: one.language for one in providers}
   let targets = {[one.package]: one for one in migrations}
-  var retired: Set[Str] = [].to_set()
+  var retired: Set[Path] = set.empty()
   for migration in migrations {
-    for path in migration.retired_native_paths ?? [] {
-      guard path.starts_with("/") and path != "/" and Path(path).normalize().display() == path and path not in retired else {
-        fail f"invalid or duplicate retired native path: {path}"
+    for raw in migration.retired_native_paths ?? [] {
+      let path = fp"{raw}"
+      guard raw.starts_with("/") and path != p"/" and path.normalize().bytes() == path.bytes() and path not in retired else {
+        fail f"invalid or duplicate retired native path: {raw}"
       }
       retired = retired.add(path)
     }
@@ -538,7 +539,7 @@ export pure closure_of(
     let name = file.package
     guard name == "" or name in packages else { fail f"{file.path}: {name} absent from generation" }
     let native = file.kind == .Executable or file.kind == .Library
-    guard !native or file.path not in retired else { fail f"{file.path}: retired native file from {name}" }
+    guard !native or fp"{file.path}" not in retired else { fail f"{file.path}: retired native file from {name}" }
     let target = targets.get(name)
     let language = if file.kind == .Script and file.path.ends_with(".xsh") { "XSH" } else if native {
       if let Ok(value) = languages.get(name) { value } else if let Ok(one) = target { one.language } else { null }
