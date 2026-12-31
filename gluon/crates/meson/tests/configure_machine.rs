@@ -65,3 +65,27 @@ fn old_command_line_remains_readable() {
     assert_eq!(Command::new(dir.join("build/result")).status().unwrap().code(), Some(7));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn renamed_option_keeps_the_replacement_default() {
+    let dir = std::env::temp_dir().join(format!("gluon-configure-renamed-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("meson.options"), "option('amd-options', type: 'array', value: ['use-llvm'], choices: ['use-llvm', 'virtio'])\noption('amdgpu-virtio', type: 'boolean', value: false, deprecated: 'amd-options')\n").unwrap();
+    std::fs::write(dir.join("meson.build"), "project('test')\nassert(get_option('amd-options') == ['use-llvm'])\n").unwrap();
+    meson(&dir, &["setup", "build", "."]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn include_directories_flattens_arrays() {
+    let dir = std::env::temp_dir().join(format!("gluon-configure-include-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(dir.join("include")).unwrap();
+    std::fs::write(dir.join("include/value.h"), "#define VALUE 11\n").unwrap();
+    std::fs::write(dir.join("meson.build"), "project('test', 'c')\ninc = include_directories(['include'])\nexecutable('result', 'main.c', include_directories: inc)\n").unwrap();
+    std::fs::write(dir.join("main.c"), "#include \"value.h\"\nint main(void) { return VALUE; }\n").unwrap();
+    meson(&dir, &["setup", "build", "."]);
+    let output = Command::new("ninja").arg("-C").arg(dir.join("build")).output().unwrap();
+    assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert_eq!(Command::new(dir.join("build/result")).status().unwrap().code(), Some(11));
+    std::fs::remove_dir_all(dir).unwrap();
+}
