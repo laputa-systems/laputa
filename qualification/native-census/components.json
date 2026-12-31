@@ -1,6 +1,5 @@
 {
   "workstation": [
-    {"package": "alsa-utils-minimal", "language": "C", "repository": null, "replacement": null},
     {"package": "baselayout", "language": null, "repository": "laputa-systems/laputa", "replacement": null},
     {"package": "bison", "language": "C", "repository": null, "replacement": null},
     {"package": "buildlib", "language": null, "repository": "laputa-systems/buildlib", "replacement": null},

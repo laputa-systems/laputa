@@ -53,7 +53,7 @@ proc mount_fresh(fresh: List[Str], uid: Int, gid: Int) -> Result[List[Str], Erro
     for volume in drive.volumes {
       match usb_drives.mount_volume(media, volume.name, uid, gid) {
         Ok(place) => said += [f"{volume.name} is mounted at {place}"]
-        Err(problem) => eprint f"{volume.name}: {problem.message}"
+        Err(problem) => eprint --flush f"{volume.name}: {problem.message}"
       }
     }
   }

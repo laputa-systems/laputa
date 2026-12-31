@@ -1,9 +1,11 @@
 ##! Behavior coverage for preflighted immutable roots composed from artifact-store receipts.
+use packages.xnet.PKGBUILD as xnet
 use pm.elfdeps
 use pm.local
 use pm.root
 use pm.store
 use pm.types
+use pm.util
 
 type EntrySpec = {path: Str, kind: types.FileKind, content: Bytes, mode: Int, target: Str}
 
@@ -285,6 +287,8 @@ test test_root_rejects_foreign_interpreter_and_unknown_static_producer [fs, erro
   assert ! output.exists()?
   let changed = {...artifact, package_id: "xsh-0.0.0-20", package_name: "xsh"}
   expect_root_error(ctx, root.trusted_preflight(types.Aarch64LinuxMusl, [changed]), "unapproved static recipe")
+  let adapter = {...artifact, package_id: util.package_id(xnet.name, xnet.ver, xnet.rel), package_name: xnet.name}
+  expect_root_error(ctx, root.trusted_preflight(types.Aarch64LinuxMusl, [adapter]), "unapproved static recipe")
 }
 
 test test_root_refuses_setuid_impostors_before_publication [fs, error] { |ctx|

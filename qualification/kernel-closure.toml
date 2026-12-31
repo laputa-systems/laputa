@@ -276,9 +276,9 @@ gap = "LC-42"
 
 [[requirement]]
 product = "virtual-desktop"
-consumer = "alsa-utils-minimal"
+consumer = "laputa-audio"
 linux = "CONFIG_SND"
-contract = "Reference mixer, capture and playback"
+contract = "ALSA controls, loopback mix, capture and playback"
 status = "fixture"
 fixture = "tests/integration/audio_guest.xsh"
 

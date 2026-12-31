@@ -7,9 +7,10 @@ This is the single plan for this repository: all current and future work, and th
 ### Xnet distribution, 2026-12-31
 
 [Decision LAP-263/xnet](../work/decisions/lap-263-xnet.json) applies to both
-generation pins in #296 and #300. Keep images containing xnet out of
-distribution pending the owner's choice. [LAP-263](../work/tickets/LAP-263.json)
-covers the package and image checks. The earlier rollback receipt predates
+generation pins in #296 and #300. The owner selected Apache-2.0 for the
+first-party node and adapter. Keep distribution gated on both installed
+license and notice checks under [LAP-263](../work/tickets/LAP-263.json).
+The earlier rollback receipt predates
 the system XSH change and cannot qualify revised images.
 
 ### Handoff, 2026-12-30
@@ -314,8 +315,8 @@ Choices about windows, input and displays are in
 [Tinyland's roadmap](https://github.com/laputa-systems/tinyland/blob/main/docs/roadmap.md#status).
 
 **Owner direction, 2026-12-26: an XSH userspace.** Replace the native programs that exist only for Laputa with XSH in this
-repository, and delete each old program from the runtime closure. U1, device management, landed in #221.
-U2, U4, U5 and U7 await integrated qualification. Plan:
+repository, and delete each old program from the runtime closure. U1, device management, landed in #221, and U2 and U7
+with one [sound service](AUDIO.md). U4 and U5 await integrated qualification. Plan:
 [Campaign: XSH userspace](#campaign-xsh-userspace).
 
 **Owner direction, 2026-12-22: Laputa Workstation, tier 1.** Make Laputa the
@@ -748,12 +749,12 @@ tools that a person starts for development don't count.
 | ID | Programs that go | Needs first | Proof beyond the census |
 |---|---|---|---|
 | U1 | `mdevd`, `mdevd-coldplug` (done) | nothing | Lost events, coldplug races, removal, hostile names and links, and a device plugged into the running guest |
-| U2 | `amixer`, `aplay`, `alsactl` | an XSH release with the sound control and PCM operations of xsh#1682, including adding a control element and writing its scale: `aplay` runs only so that alsa-lib creates the shared `Master` controls | Volume keys, levels kept over a reboot, and the USB sound card scenario |
+| U2 | `amixer`, `aplay`, `alsactl` (done) | nothing | Volume keys, levels kept over a reboot, and the USB sound card scenario |
 | U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | a chromium-build release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
 | U4 | `seatd` (candidate) | independent review and installed-image qualification | Tinyland's recovery and revocation tests against the unchanged wire protocol, and the [security review](SEAT.md#who-may-ask) |
 | U5 | `doas` ([service candidate](DOAS.md)) | independent review and installed-image qualification | Refusals, lockout, terminal handling, cancellation, and the security review |
 | U6 | `tinyland-launcher`, `tinyland-bar`, `view`, `see` | typed Wayland client operations in XSH with shared-memory buffers, input and text; native image decoding through img | Graphical and behavioral parity, installed integration, startup time and memory against the pinned Rust programs, and retirement as specified below |
-| U7 | `alsaloop` | U2, and real-time scheduling without allocation pauses | No underruns over the audio proof and under load |
+| U7 | `alsaloop` (done) | U2 | No underruns over the audio proof and under load |
 
 U1 to U3 don't share files and can overlap.
 

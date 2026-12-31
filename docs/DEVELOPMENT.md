@@ -75,7 +75,9 @@ otherwise from the XSH release that `make host-xsh` writes to
 `laputa-systems/xsh`, with `XSH_COMMIT` from `infra/asterinas/inputs.lock`;
 `ci/xsh-release` downloads it and checks the archive against `ci/xsh-release.sums`,
 the release's `SHA256SUMS`. `sh ci/xsh-release pin COMMIT` moves the pin: it
-rewrites `XSH_COMMIT` and the sums together. `make test-ci`, the CI path filter and
+rewrites `XSH_COMMIT` and the sums together. XSH can add the macOS archive to a
+release later than the Linux ones; until the release is pinned again, Macs cannot
+fetch it. `make test-ci`, the CI path filter and
 `make host-xsh` run this one script. The guest seed under `.out/seed/<arch>`
 likewise comes from that published release by default: `make seed` downloads
 and verifies the pinned release's target binaries and core tarball against

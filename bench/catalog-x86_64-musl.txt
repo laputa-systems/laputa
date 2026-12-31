@@ -107,6 +107,7 @@ xfsprogs
 xinfra
 xinit
 xkeyboard-config
+xnet
 xsh
 xtty
 zlib
