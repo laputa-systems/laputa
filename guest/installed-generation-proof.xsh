@@ -114,15 +114,15 @@ pure plain_action(part: Str) -> PlainAction? {
 
 # A comma-separated list of plain laputa-generation verbs, or empty for a special proof action.
 pure plain_actions(action: Str) -> List[PlainAction] {
-  var actions: List[PlainAction] = []
-  for part in action.split(",") {
-    if let parsed = plain_action(part) {
-      actions += [parsed]
-    } else {
-      return []
+  collect {
+    for part in action.split(",") {
+      if let parsed = plain_action(part) {
+        yield parsed
+      } else {
+        return []
+      }
     }
   }
-  actions
 }
 
 pure bundle_device(cmdline: Str) -> Path {
