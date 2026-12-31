@@ -9,7 +9,7 @@
   "priority": "P1",
   "state": "open",
   "problem": "laputa-generation activate takes a local directory with disk.img. A user has to build or copy the bundle by hand, and nothing checks the refusals of activation before a long download.",
-  "recommendation": "Add laputa-update as docs/rfc/LAP-256-distribution.md describes, an activation entry point for a bare root image, and the installer's check of its retained image.",
+  "recommendation": "laputa-update, the activation entry point and the check of the retained image exist. make installer-update-test proves gates 1, 2 and 5 of docs/rfc/LAP-256-distribution.md and the damaged base of gate 3 in an x86_64 virtual machine. tests/system/updater.xsh and publisher.xsh cover gates 3, 4 and 6 to 9 on the host against a local HTTP server. Run gates 3, 4 and 7 to 9 in the guest too.",
   "done_when": [
     "Gates 1 to 9 of the RFC pass in a virtual machine against a local HTTP server."
   ],

@@ -28,8 +28,8 @@ export type LoaderCut = {step: Str, release: Str, root: Str, finished: Bool}
 ## The two generations the proof moved between, and the outcome of every cut.
 export type InstalledGenerationResult = {first: RunningGeneration, second: RunningGeneration, cuts: List[LoaderCut]}
 
-# The byte offset in DISK of the only block that starts with OPENING.
-proc only_block(disk: Path, name: Str, opening: Bytes) -> Result[Int, Error] {
+## The byte offset in DISK of the only block that starts with OPENING.
+export proc only_block(disk: Path, name: Str, opening: Bytes) [fs, error] -> Result[Int, Error] {
   let size = disk.metadata()?.size
   var found: List[Int] = []
   var offset = 0
@@ -70,7 +70,6 @@ export proc write_panicking_bundle(bundle: Path, output: Path) [fs, error] -> Re
 ## Write a qcow2 disk NAME below WORK whose ext4 filesystem holds the published profile bundle in BUNDLE.
 export proc write_bundle_disk(bundle: Path, work: Path, name: Str = "second-bundle") [fs, process, error] -> Result[Path, Error] {
   let staging = fp"{work}/{name}.files"
-  let raw = fp"{work}/{name}.ext4"
   let output = fp"{work}/{name}.qcow2"
   staging.remove()
   staging.mkdir(parents: true)
@@ -83,13 +82,18 @@ export proc write_bundle_disk(bundle: Path, work: Path, name: Str = "second-bund
     size += source.metadata()?.size
   }
 
-  raw.remove()
-  let formatter = process.which("mkfs.ext4") ?? p"/sbin/mkfs.ext4"
-  let mib = size / 1MiB + size / 20MiB + bundle_slack_mib
-  run $formatter "-q" "-F" "-d" $staging $raw f"{mib}M"
-  installer_disk.installer_disk_qcow2_from_raw(raw, output)
-  raw.remove()
+  write_directory_disk(staging, output, size / 1MiB + size / 20MiB + bundle_slack_mib)
   output
+}
+
+## Write a qcow2 disk OUTPUT of MIB MiB whose ext4 filesystem holds what is in DIRECTORY.
+export proc write_directory_disk(directory: Path, output: Path, mib: Int) [fs, process, error] -> Result[Unit, Error] {
+  let raw = fp"{output}.raw"
+  raw.remove()
+  defer raw.remove()
+  let formatter = process.which("mkfs.ext4") ?? p"/sbin/mkfs.ext4"
+  run $formatter "-q" "-F" "-d" $directory $raw f"{mib}M"
+  installer_disk.installer_disk_qcow2_from_raw(raw, output)
 }
 
 pure failures(request: InstalledGenerationRequest) -> List[Str] {
@@ -122,21 +126,22 @@ proc await_action(request: InstalledGenerationRequest, boot: installed_boot.Inst
   running
 }
 
-# Boot DISK, run ACTION in the guest, wait for every marker in ALSO, and cut the power.
-proc run_action(request: InstalledGenerationRequest, label: Str, disk: Path, action: Str, words: List[Str] = [], also: List[Str] = [], bundle_disk: Path? = null) -> Result[RunningGeneration, Error] {
+## Boot DISK, run ACTION in the guest, wait for every marker in ALSO, and cut the power.
+export proc run_action(request: InstalledGenerationRequest, label: Str, disk: Path, action: Str, words: List[Str] = [], also: List[Str] = [], bundle_disk: Path? = null) [fs, process, time, error] -> Result[RunningGeneration, Error] {
   let boot = start_action(request, label, disk, action, words, bundle_disk ?? request.bundle_disk)?
   defer vm.stop(boot.guest)
   await_action(request, boot, label, action, also)
 }
 
-proc require_running(label: Str, actual: RunningGeneration, expected: RunningGeneration) {
+## Fail unless LABEL booted EXPECTED.
+export proc require_running(label: Str, actual: RunningGeneration, expected: RunningGeneration) [error] -> Result[Unit, Error] {
   guard actual == expected else {
     fail f"{label} booted {json.encode(actual)?}, not {json.encode(expected)?}"
   }
 }
 
-# A second machine NAME whose disk and firmware variables start as those of BASE.
-proc fork_machine(request: InstalledGenerationRequest, base: Path, name: Str) -> Result[Path, Error] {
+## A second machine NAME whose disk and firmware variables start as those of BASE.
+export proc fork_machine(request: InstalledGenerationRequest, base: Path, name: Str) [fs, process, error] -> Result[Path, Error] {
   let disk = fp"{request.plan.work}/{name}.qcow2"
   let store = installed_boot.variable_store(disk)
   let variables = installed_boot.variable_store(base)
@@ -146,7 +151,8 @@ proc fork_machine(request: InstalledGenerationRequest, base: Path, name: Str) ->
   disk
 }
 
-proc remove_machine(disk: Path) {
+## Remove the machine DISK and what its firmware remembers.
+export proc remove_machine(disk: Path) [fs, error] -> Result[Unit, Error] {
   disk.remove()
   installed_boot.variable_store(disk).remove()
 }
@@ -334,9 +340,14 @@ proc prove_slot_cut(request: InstalledGenerationRequest, base: Path, first: Runn
 }
 
 proc cut_at(request: InstalledGenerationRequest, disk: Path, action: Str, name: Str) {
-  let boot = start_action(request, f"cut-{name}", disk, action, [f"LAPUTA_GENERATION_PROOF_STOP_AT={name}"], request.bundle_disk)?
+  cut_action(request, f"cut-{name}", disk, action, [f"LAPUTA_GENERATION_PROOF_STOP_AT={name}"], f"LAPUTA_LOADER_STOPPED {name}")
+}
+
+## Boot DISK, start ACTION in the guest, and cut the power when the console says MARKER.
+export proc cut_action(request: InstalledGenerationRequest, label: Str, disk: Path, action: Str, words: List[Str], marker: Str) [fs, process, time, error] -> Result[Unit, Error] {
+  let boot = start_action(request, label, disk, action, words, request.bundle_disk)?
   defer vm.stop(boot.guest)
-  let _ = installed_boot.await_marker(boot, f"LAPUTA_LOADER_STOPPED {name}", failures(request))?
+  let _ = installed_boot.await_marker(boot, marker, failures(request))?
   boot.guest.handle.cancel(signal: "KILL")
 }
 

@@ -29,7 +29,16 @@ proc print_status(system: installed_activation.InstalledSystem) {
   }
 }
 
-proc main(...argv: List[Str]) [fs, process, time, error, io] {
+# Say so when the generation that was just confirmed can't use its release head, because then it can't replace itself either. The update client is another program, so that this one works also when the client is broken.
+proc warn_without_way_on() {
+  match process.run(process.command_argv(p"/usr/bin/laputa-update", ["laputa-update", "verify"])) {
+    Ok(status) => return when status.ok
+    Err(problem) => eprint f"laputa-update did not start: {problem.message}"
+  }
+  eprint "This generation cannot update itself, so it may be unable to install the next one. laputa-generation rollback returns to the one before it."
+}
+
+proc main(...argv: List[Str]) [fs, net, process, time, error, io] {
   var words: List[Str] = []
   var stop_at: installed_activation.ActivationStop? = null
   var save = false
@@ -62,10 +71,14 @@ proc main(...argv: List[Str]) [fs, process, time, error, io] {
       let id = installed_activation.activate_bundle(found, path.absolute(fp"{words[1]}")?, stop_at, save)?
       print installed_activation.next_boot_text(found, id)?
       if installed_activation.running_image_damaged(found)? {
-        eprint "The stored copy of the running generation is damaged. If the new one does not work, the machine still returns to this one by itself, but after laputa-generation confirm there is no way back to it."
+        eprint $installed_activation.damaged_copy_warning
       }
     }
-    "confirm" => print f"generation {installed_activation.confirm_running(found, stop_at)?} is current"
+    "confirm" => {
+      print f"generation {installed_activation.confirm_running(found, stop_at)?} is current"
+      io.flush_stdout()
+      warn_without_way_on()
+    }
     "rollback" => print installed_activation.next_boot_text(found, installed_activation.roll_back(found, stop_at, save)?)?
     else => print_status(found)
   }
