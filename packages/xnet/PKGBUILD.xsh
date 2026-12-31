@@ -12,7 +12,7 @@ export const package_kind = "payload"
 export const ver = "0.1.0"
 
 ## Package release revision.
-export const rel = "1"
+export const rel = "2"
 
 ## The payload is static: the adapter and the XSH sources link no shared library.
 export const deps: List[Str] = []
@@ -26,8 +26,8 @@ export const runtime_only_deps = ["xinit", "xsh", "crabtables", "laputa-net"]
 ## Preserve the released binaries without stripping.
 export const nostrip = true
 
-# The pinned xnet commit. The sources and the adapter release come from it.
-const xnet_commit = "d910aace29bd09147b0c3b6de7400265b35273d5"
+# The pinned xnet commit. The native adapter still comes from the d910aac release.
+const xnet_commit = "285fb1c2bad32ed5e2865602b4e418a07b31b5fa"
 const xnet_release = "release-d910aac"
 
 ## The installed check uses xnet's own parser before enrollment.
@@ -50,7 +50,7 @@ export let upstream_sources = [
     checksums: [
       {
         arch: "all",
-        sha256: "a15190857b8b5419aea7e688edf70cfe2ead91cdaf08ec0335061993bad674c0",
+        sha256: "fcfc6615e46f3b8c58d97d0ed5d3d15cca727512c8a0b837ca4d0168e9555398",
       },
     ],
   },
