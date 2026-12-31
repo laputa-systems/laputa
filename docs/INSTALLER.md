@@ -262,6 +262,27 @@ The early boot hook settles every boot after it mounts state:
 If that fails, it prints `LAPUTA_GENERATION_ERROR` and the boot continues. Running
 `activate`, `rollback` or `confirm` again after an interruption finishes the operation.
 
+### Updating over the network
+
+`laputa-update` gets a release from static storage and hands it to the same activation:
+
+- `check` shows the newest release that this machine can install.
+- `install` downloads and rebuilds that release, and boots it once. `laputa-generation confirm` keeps it there.
+
+It checks the activation record, saved files, firmware and free space before the download. Then it downloads one pack
+made for the running generation, or the whole release when there is no such pack or the kept image is damaged. Run it
+again after an interruption: it goes on with the part it has. A release that did not stay is offered again only when you name it.
+
+`/etc/laputa/update.json` or `/usr/lib/laputa/update.json` holds the settings, and the first one that exists counts. Without
+one, the machine follows no head and `laputa-update` says so:
+
+- `head`: the name of the head to follow, such as `stable`
+- `origins`: the copies of the store in order of preference, each with the URL prefixes `heads` and `objects`
+- `roots`: the root public keys the machine trusts
+
+What the client accepted and downloaded is in `generations/update/` on the state partition. The
+[distribution design](rfc/LAP-256-distribution.md) describes the store, keys and packs.
+
 ### Starting a loader once
 
 `system/boot_next.xsh` writes two UEFI variables through `efivarfs`: a boot entry

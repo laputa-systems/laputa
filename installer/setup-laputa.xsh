@@ -260,6 +260,10 @@ proc retain_generation(state: Path, root: Path, parts: DiskParts, manifest: payl
   let state_format = installed_activation.receipt_state_format((root / installed_activation.installed_receipt_path).read_bytes()?, "the installed generation")?
   let admission = installed_activation.publish_generation(generations, generation, fp"{PAYLOAD_DIR}/{payload.payload_efi_kernel_path}", root_image, state_format)?
   root_image.remove()
+  # Updates start from this copy, so a difference has to stop the installation, not a later update.
+  guard admission.disk_sha256 == manifest.image_sha256 else {
+    return Err(InstallerError.Failed(kind: "image-mismatch", message: f"the kept image {admission.disk_sha256} is not {manifest.image_sha256}"))
+  }
   activation.activation_install(generations, generation, activation.AdmissionPolicy(revision: 1, images: [admission]))
   let slot = installed_activation.Slot(device: parts.root, partuuid: parts.identities.root_a, bytes: disk_layout.extent_bytes(parts.layout.root_a))
   installed_activation.record_slot(generations, slot, generation.id)
