@@ -16,10 +16,12 @@ const FRAME_BYTES = 4
 const WAV_RATE = 44100
 const WINDOW = 8820
 const KEPT_PERCENT = 90
+# QEMU stops playing while it waits for a write to a busy disk, so its recordings go to memory where there is some to write to.
+const SHARED_MEMORY = p"/dev/shm"
 # QEMU's only microphone sits on a card that also plays; numbered after the recorded card, it is not the one to play to.
 const MICROPHONE_CARD = "snd_hda_intel.index=5"
 
-type Drill = {config: vm.QemuConfig, intent: types.SystemProfile, outputs: build.ProfileOutputs}
+type Drill = {config: vm.QemuConfig, intent: types.SystemProfile, outputs: build.ProfileOutputs, recordings: Path}
 
 type Boot = {guest: vm.Guest, outputs: build.ProfileOutputs, started: Int, deadline: Int}
 
@@ -33,7 +35,9 @@ proc boot(drill: Drill, label: Str, words: Str) [fs, process, time, error] -> Re
   let root = fp"{drill.outputs.root}/{label}"
   root.remove()
   root.mkdir()
-  let outputs = {...build.outputs(root), disk: drill.outputs.disk, kernel: drill.outputs.kernel}
+  let recordings = fp"{drill.recordings}/{label}"
+  recordings.mkdir()
+  let outputs = {...build.outputs(root), root: recordings, disk: drill.outputs.disk, kernel: drill.outputs.kernel}
   outputs.qmp_socket.remove()
   let argv = qemu.append_kernel_words(
     [
@@ -51,30 +55,30 @@ proc boot(drill: Drill, label: Str, words: Str) [fs, process, time, error] -> Re
   Ok(Boot(guest:, outputs:, started:, deadline: started + 300000000000))
 }
 
-proc await_line(boot: Boot, line: Str) {
-  if let Err(problem) = vm.watch(boot.guest, line, FAILURES, boot.started, boot.deadline) {
-    let lines = vm.qemu_log_text(boot.outputs.console_log, boot.outputs.qemu_log)?.lines()
+proc await_line(running: Boot, line: Str) {
+  if let Err(problem) = vm.watch(running.guest, line, FAILURES, running.started, running.deadline) {
+    let lines = vm.qemu_log_text(running.outputs.console_log, running.outputs.qemu_log)?.lines()
     let from = if lines.len() > 80 { lines.len() - 80 } else { 0 }
     print (lines[from..].join("\n"))
-    fail f"no {line}: {problem.message}; inspect {boot.outputs.console_log}"
+    fail f"no {line}: {problem.message}; inspect {running.outputs.console_log}"
   }
 }
 
-proc await_step(boot: Boot, name: Str) {
-  await_line(boot, f"LAPUTA_AUDIO_STEP {name}\r\n")
+proc await_step(running: Boot, name: Str) {
+  await_line(running, f"LAPUTA_AUDIO_STEP {name}\r\n")
 }
 
-proc press(boot: Boot, key: Str, times: Int) {
+proc press(running: Boot, key: Str, times: Int) {
   let steps: List[vm.QmpStep] = collect {
     for _ in range(times) {
       yield @[vm.key_step([key], true)?, .QmpDelay(50), vm.key_step([key], false)?, .QmpDelay(150)]
     }
   }
-  vm.qmp_run(boot.outputs.qmp_socket, steps, 20000)
+  vm.qmp_run(running.outputs.qmp_socket, steps, 20000)
 }
 
-proc usb_card(boot: Boot, command: Str, arguments: Record) {
-  vm.qmp_run(boot.outputs.qmp_socket, [.QmpExecute(command, json.encode(arguments)?, vm.QmpMutation)], 20000)
+proc usb_card(running: Boot, command: Str, arguments: Record) {
+  vm.qmp_run(running.outputs.qmp_socket, [.QmpExecute(command, json.encode(arguments)?, vm.QmpMutation)], 20000)
 }
 
 proc recorded_frames(wav: Path) -> Result[Int, Error] {
@@ -101,16 +105,32 @@ pure tone_level(data: Bytes, frame: Int, hz: Int) -> Float {
 }
 
 # The lowest level of each tone in SPAN, over windows of a fifth of a second.
-proc lowest_levels(span: Span) -> Result[List[Float], Error] {
+proc lowest_levels(span: Span, floor: Float) -> Result[List[Float], Error] {
   let data = span.wav.read_bytes()?
   guard span.stop - span.start >= WINDOW * 3 else { fail f"{span.wav} holds {span.stop - span.start} frames of a step" }
+  fail f"short recording in {span.wav}" if data.len() < WAV_HEADER + span.stop * FRAME_BYTES
   let count = (span.stop - span.start) / WINDOW
   Ok(collect {
     for hz in TONES {
       var lowest = tone_level(data, span.start, hz)
-      for index in range(count) {
-        let level = tone_level(data, span.start + index * WINDOW, hz)
-        if level < lowest { lowest = level }
+      var worst = span.start
+      for index in range(1, count) {
+        let frame = span.start + index * WINDOW
+        let level = tone_level(data, frame, hz)
+        if level < lowest {
+          lowest = level
+          worst = frame
+        }
+      }
+      if lowest < floor {
+        var quiet = 0
+        var longest = 0
+        for i in range(WINDOW) {
+          let at = WAV_HEADER + (worst + i) * FRAME_BYTES
+          quiet = if data.byte_at(at) == 0 and data.byte_at(at + 1) == 0 { quiet + 1 } else { 0 }
+          if quiet > longest { longest = quiet }
+        }
+        print f"audio {span.wav.name}: {hz}Hz minimum at frames [{worst}, {worst + WINDOW}), longest left-channel zero run {longest} frames"
       }
       yield lowest
     }
@@ -134,7 +154,7 @@ pure shown(levels: List[Float]) -> Str {
 }
 
 proc require_mixed(name: Str, span: Span, floor: Float) -> Result[List[Float], Error] {
-  let levels = lowest_levels(span)?
+  let levels = lowest_levels(span, floor)?
   print f"audio {name}: lowest {shown(levels)} over {(span.stop - span.start) * 1000 / WAV_RATE} ms of {span.wav.name}"
   for level in levels {
     guard level >= floor else { fail f"{name}: a program is missing from the mix ({shown(levels)})" }
@@ -150,6 +170,10 @@ proc desktop_boot(drill: Drill) {
 
   await_step(running, "mixed")
   let mixed_from = recorded_frames(speaker)?
+  await_step(running, "load-start")
+  let load_from = recorded_frames(speaker)?
+  await_step(running, "load-end")
+  let loaded = Span(wav: speaker, start: load_from, stop: recorded_frames(speaker)?)
   await_step(running, "volume-down")
   let mixed = Span(wav: speaker, start: mixed_from, stop: recorded_frames(speaker)?)
   press(running, "volumedown", 4)
@@ -188,10 +212,13 @@ proc desktop_boot(drill: Drill) {
   await_line(running, "LAPUTA_AUDIO_OK")
   let _ = vm.wait_exit(running.guest, running.deadline)?
 
-  for line in vm.qemu_log_text(running.outputs.console_log, running.outputs.qemu_log)?.lines() {
-    print $line.trim() when line.starts_with("LAPUTA_AUDIO_") and ! line.starts_with("LAPUTA_AUDIO_STEP")
+  let console = vm.qemu_log_text(running.outputs.console_log, running.outputs.qemu_log)?
+  for line in console.lines() {
+    print line.trim() when "underrun!!!" in line or (line.starts_with("LAPUTA_AUDIO_") and ! line.starts_with("LAPUTA_AUDIO_STEP"))
   }
+  guard "underrun!!!" not in console else { fail "an audio player reported an underrun" }
   let full = require_mixed("two programs", mixed, 1000.0)?
+  let _ = require_mixed("during video playback", loaded, 1000.0)?
   let lower = require_mixed("after volume down", quiet, 50.0)?
   for index in range(TONES.len()) {
     guard lower[index] < full[index] * 0.5 else { fail f"the volume keys left {shown(lower)} of {shown(full)}" }
@@ -214,7 +241,7 @@ proc rebooted(drill: Drill) {
 
 cli main() [fs, process, net, env, time, io, error] {
   let root = path.absolute(process.script_path()?)?.resolve()?.parent().parent().parent()
-  # Nothing here draws in 3D, and QEMU on macOS has no GL display.
+  # The desktop is drawn in software, and QEMU on macOS has no GL display.
   let intent = {...profile.load_system_profile("qemu-tinyland-audio", fp"{root}/profiles")?, qemu_gpu: types.Virtio2d}
   let config = vm.qemu_config(vm.host_target()?)?
   let built = build.outputs(fp"{root}/target/laputa/qemu-tinyland-audio")
@@ -233,7 +260,17 @@ cli main() [fs, process, net, env, time, io, error] {
   work.mkdir()
   let disk = work / "disk.qcow2"
   installer_disk.installer_disk_qcow2_from_raw(built.disk.resolve()?, disk)
-  let drill = Drill(config:, intent:, outputs: {...build.outputs(work), disk: disk, kernel: built.kernel})
+  let recordings = if SHARED_MEMORY.is_dir() { fp"{SHARED_MEMORY}/laputa-audio-{random.bytes(8)?.hex()}" } else { work / "recordings" }
+  recordings.mkdir()
+  defer {
+    if recordings.parent() == SHARED_MEMORY {
+      for wav in fs.walk(recordings, gitignore: false) {
+        wav.path.copy(to: work / wav.path.strip_prefix(recordings)?) when wav.kind == "file"
+      }
+      recordings.remove()
+    }
+  }
+  let drill = Drill(config:, intent:, outputs: {...build.outputs(work), disk: disk, kernel: built.kernel}, recordings:)
   desktop_boot(drill)
   rebooted(drill)
   print "audio guest: ok"

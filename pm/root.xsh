@@ -164,8 +164,8 @@ const static_outputs: Map[StaticProducer] = {
   },
   "xsh-0.0.0-20": {
     recipes: {
-      x86_64: "7911ae390e4c35865a98b59bf1cc72fcebd1e4d604d469ea7c33e5bd7d9cfdd6",
-      aarch64: "7bd040e67ea4b8aa6ace20db6a1d9e0eb6918d93195cd1a654f67f8302c0a85f",
+      x86_64: "e49689446a35b2fec91adf9d68522941f7d8bf0fb434f76f7916dc3bb6e5acba",
+      aarch64: "88daaac30e879780a39190228b98d93d15f952975aef9a4205f35e11b09845e3",
     },
     paths: ["usr/bin/xsh", "usr/bin/xsht"],
   },

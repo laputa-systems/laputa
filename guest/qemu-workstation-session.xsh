@@ -619,8 +619,8 @@ proc go_online() {
 }
 
 proc shared_switch() -> Result[Str, Error] {
-  let text = run.text /usr/bin/amixer "sget" "Master"
-  if "[on]" in text { "on" } else if "[off]" in text { "off" } else { fail f"Master has no switch: {text}" }
+  let text = (run.text /usr/bin/volume).trim()
+  if text.ends_with(" on") { "on" } else if text.ends_with(" muted") { "off" } else { fail f"the volume has no switch: {text}" }
 }
 
 # A program of the session notifies. A second notification right after another is refused, and the first stays.
