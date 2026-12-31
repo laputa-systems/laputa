@@ -571,7 +571,7 @@ test test_qemu_maintained_xtty_combines_desktop_and_ssh_roots [fs, error] {
   let value = profile.load_system_profile("qemu-maintained-xtty", profiles_root())?
   assert ! value.development
   assert value.proof == desktop.proof
-  for package in ["xtty", "tinyland", "oxish", "crabtables", "laputa-net", "laputa-net-ipv6"] {
+  for package in ["xtty", "tinyland", "oxish", "crabtables", "laputa-net", "laputa-net-ipv6", "mesa-aurora"] {
     assert package in value.package_roots
   }
   for package in desktop.package_roots {

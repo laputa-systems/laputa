@@ -12,6 +12,7 @@ export let profile: types.SystemProfile = {
     "crabtables",
     "laputa-net",
     "laputa-net-ipv6",
+    "mesa-aurora",
   ],
   development: false,
 }
