@@ -128,6 +128,8 @@ test test_heads_replace_each_other_in_the_store { |ctx|
 
   # A machine that runs the first release could not install the second one.
   assert publisher.announce(store, stable(now), [second], owner) is Err(_)
+  assert publisher.announce(store, stable(now), [second, first], owner) is Err(_), "it would never hear of the second one"
+  assert publisher.announce(store, stable(now), [first], signer(1, keys()?.stolen, keys()?.root)?) is Err(_), "an epoch has one key"
   assert publisher.announce(store, stable(now), [second, step], owner)?.serial == 2
   let found = publisher.published_releases(store, stable(now), roots()?)?
   assert release_head.newest_for(found, release_head.Installed(generation: first.generation, state_format: "s1", client: 1)) == step

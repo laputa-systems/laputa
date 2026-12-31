@@ -53,11 +53,16 @@ proc same(left: update_pack.Release, right: update_pack.Release) [fs, error] -> 
   left.root.read_bytes()? == right.root.read_bytes()? and left.kernel.read_bytes()? == right.kernel.read_bytes()? and left.receipt.read_bytes()? == right.receipt.read_bytes()?
 }
 
-proc refused(ctx: TestContext, name: Str, pack: Path, base: update_pack.Base?) [fs, error] -> Result[Bool, Error] {
+# Why PACK was refused, or "applied".
+proc said(ctx: TestContext, name: Str, pack: Path, base: update_pack.Base?) [fs, error] -> Result[Str, Error] {
   match update_pack.apply(pack, base, fresh(ctx, name)?) {
-    Ok(_) => false
-    Err(_) => true
+    Ok(_) => "applied"
+    Err(problem) => problem.message
   }
+}
+
+proc refused(ctx: TestContext, name: Str, pack: Path, base: update_pack.Base?) [fs, error] -> Result[Bool, Error] {
+  said(ctx, name, pack, base)? != "applied"
 }
 
 test test_file_blocks_name_the_blocks_of_each_file { |ctx|
@@ -130,22 +135,23 @@ test test_a_recipe_beyond_the_limits_is_refused { |ctx|
   assert ! refused(ctx, "crafted-good", pack, base)?
 
   let many = [
-    {name: "copy-outside-base", copies: [[0, 80MiB - 1, 0, 0, 2]], frames: [frame]},
-    {name: "copy-outside-output", copies: [[0, 0, 0, 80MiB - 1, 2]], frames: [frame]},
-    {name: "copy-negative", copies: [[0, -1, 0, 0, 1]], frames: [frame]},
-    {name: "copy-overflow", copies: [[0, 9223372036854775807, 0, 0, 2]], frames: [frame]},
-    {name: "copy-other-file", copies: [[2, 0, 0, 0, 1]], frames: [frame]},
-    {name: "copy-empty", copies: [[0, 0, 0, 0, 0]], frames: [frame]},
-    {name: "copy-short", copies: [[0, 0, 0, 0]], frames: [frame]},
-    {name: "written-twice", copies: [[0, 0, 0, 4095, 1]], frames: [frame]},
-    {name: "base-limit", copies: rest, frames: [{size: zeros.len(), base: [[0, 0, 32MiB + 1]], output: [[0, 0, 4096]]}]},
-    {name: "output-limit", copies: rest, frames: [{size: zeros.len(), base: [], output: [[0, 0, 16MiB + 1]]}]},
-    {name: "output-short", copies: rest, frames: [{size: zeros.len(), base: [], output: [[0, 0, 4097]]}]},
-    {name: "output-long", copies: rest, frames: [{size: zeros.len(), base: [], output: [[0, 0, 4095]]}]},
-    {name: "frame-size", copies: rest, frames: [{size: zeros.len() + 1, base: [], output: [[0, 0, 4096]]}]},
+    {name: "copy-outside-base", why: "copies a range outside", copies: [[0, 80MiB - 1, 0, 0, 2]], frames: [frame]},
+    {name: "copy-outside-output", why: "copies a range outside", copies: [[0, 0, 0, 80MiB - 1, 2]], frames: [frame]},
+    {name: "copy-negative", why: "copies a range outside", copies: [[0, -1, 0, 0, 1]], frames: [frame]},
+    {name: "copy-overflow", why: "copies a range outside", copies: [[0, 9223372036854775807, 0, 0, 2]], frames: [frame]},
+    {name: "copy-other-file", why: "copies a range outside", copies: [[2, 0, 0, 0, 1]], frames: [frame]},
+    {name: "copy-empty", why: "copies a range outside", copies: [[0, 0, 0, 0, 0]], frames: [frame]},
+    {name: "copy-short", why: "copies a range outside", copies: [[0, 0, 0, 0]], frames: [frame]},
+    {name: "written-twice", why: "writes a range twice", copies: [[0, 0, 0, 4095, 1]], frames: [frame]},
+    {name: "base-limit", why: "beyond the limits", copies: rest, frames: [{size: zeros.len(), base: [[0, 0, 32MiB + 1]], output: [[0, 0, 4096]]}]},
+    {name: "output-limit", why: "beyond the limits", copies: rest, frames: [{size: zeros.len(), base: [], output: [[0, 0, 16MiB + 1]]}]},
+    {name: "output-short", why: "frame of another size", copies: rest, frames: [{size: zeros.len(), base: [], output: [[0, 0, 4097]]}]},
+    {name: "output-long", why: "", copies: rest, frames: [{size: zeros.len(), base: [], output: [[0, 0, 4095]]}]},
+    {name: "frame-size", why: "shorter or longer than its recipe", copies: rest, frames: [{size: zeros.len() + 1, base: [], output: [[0, 0, 4096]]}]},
   ]
   for row in many {
     craft(pack, sizes[..2], sizes, row.copies, row.frames, zeros)
-    assert refused(ctx, row.name, pack, base)?, row.name
+    let problem = said(ctx, row.name, pack, base)?
+    assert problem != "applied" and row.why in problem, f"{row.name}: {problem}"
   }
 }

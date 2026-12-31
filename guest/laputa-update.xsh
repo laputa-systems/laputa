@@ -9,13 +9,16 @@ const usage = """usage: laputa-update COMMAND
                     download it and boot it once; run laputa-generation confirm
                     there to keep it. GENERATION names one of the releases on
                     offer, also one that did not stay before
+  verify            fail when this system can read a release head and cannot use
+                    it; laputa-generation confirm runs this
 
 Everything that can stop an update is checked before the download. install can be
 run again after an interruption, and goes on with what was downloaded.
 
 --save-files and --stop-at are those of laputa-generation activate."""
 
-type Request = {command: Str, generation: Str, save: Bool, stop_at: installed_activation.ActivationStop?}
+enum Action { Check, Install, Verify }
+type Request = {command: Action, generation: Str, save: Bool, stop_at: installed_activation.ActivationStop?}
 
 proc parse(argv: List[Str]) -> Result[Request?, Error] {
   var words: List[Str] = []
@@ -33,9 +36,11 @@ proc parse(argv: List[Str]) -> Result[Request?, Error] {
     }
     index += 1
   }
-  return Ok(Request(command: "check", generation: "", save:, stop_at:)) when words == ["check"] and ! save and stop_at == null
+  if words.len() == 1 and words[0] in ["check", "verify"] and ! save and stop_at == null {
+    return Ok(Request(command: if words[0] == "check" { .Check } else { .Verify }, generation: "", save:, stop_at:))
+  }
   return Ok(null) unless words.len() in [1, 2] and words[0] == "install"
-  Ok(Request(command: "install", generation: if words.len() == 2 { words[1] } else { "" }, save:, stop_at:))
+  Ok(Request(command: .Install, generation: if words.len() == 2 { words[1] } else { "" }, save:, stop_at:))
 }
 
 proc main(...argv: List[Str]) [fs, net, process, time, error, io] {
@@ -48,13 +53,24 @@ proc main(...argv: List[Str]) [fs, net, process, time, error, io] {
   guard found != null else { fail "this system was not booted from an installed disk's loader" }
 
   let config = updater.load_config()?
-  let offer = updater.check(found, config, system.uname()?.machine, time.now() / 1000, wanted: request.generation)?
+  let arch = system.uname()?.machine
+  let now = time.now() / 1000
+  if request.command == .Verify {
+    return when config == null
+    let checked = updater.check(found, config, arch, now, tries: 1)
+    # Without a network nothing is known about this system.
+    return when checked is Ok(_) or checked is Err(updater.UpdateError.Unreachable)
+    let _ = checked?
+    return
+  }
+  guard config != null else { fail f"this system has no update settings; {updater.config_paths[0]} can name them" }
+  let offer = updater.check(found, config, arch, now, wanted: request.generation)?
   let release = offer.release
   if release == null {
     print $offer.note
     return
   }
-  if request.command == "check" {
+  if request.command == .Check {
     print f"generation {release.generation} can be installed"
     return
   }

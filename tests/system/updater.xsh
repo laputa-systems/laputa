@@ -32,3 +32,19 @@ test test_a_damaged_image_is_not_a_base [fs, process, env, error] { |ctx| requir
 test test_old_heads_change_nothing [fs, process, env, error] { |ctx| require_scenario(ctx, "old-heads") }
 
 test test_an_update_is_refused_before_it_is_downloaded [fs, process, env, error] { |ctx| require_scenario(ctx, "refusals") }
+
+test test_an_expired_first_copy_does_not_stop_an_update [fs, process, env, error] { |ctx| require_scenario(ctx, "without-first-copy") }
+
+test test_a_new_key_epoch_ends_a_theft [fs, process, env, error] { |ctx| require_scenario(ctx, "theft") }
+
+test test_an_old_client_goes_through_the_release_between [fs, process, env, error] { |ctx| require_scenario(ctx, "between") }
+
+test test_a_release_that_never_ran_stays_on_offer [fs, process, env, error] { |ctx| require_scenario(ctx, "never-ran") }
+
+test test_damaged_state_is_replaced_or_named [fs, process, env, error] { |ctx| require_scenario(ctx, "damaged-state") }
+
+test test_a_bad_start_does_not_spoil_the_next_copy [fs, process, env, error] { |ctx| require_scenario(ctx, "bad-start") }
+
+test test_downloaded_parts_need_no_more_room [fs, process, env, error] { |ctx| require_scenario(ctx, "room") }
+
+test test_without_a_network_nothing_is_refused [fs, process, env, error] { |ctx| require_scenario(ctx, "offline") }

@@ -5,8 +5,8 @@ use system.release_head
 use system.signed_head
 use system.update_pack
 
-## An update that cannot go on: nothing usable was served, or this machine must not install what was.
-export error UpdateError = Refused(message: Str)
+## An update that cannot go on. `Unreachable` means that no copy of the store answered with a head, and `Refused` that this machine must not use what was served or cannot go on by itself.
+export error UpdateError = Refused(message: Str) | Unreachable(message: Str)
 
 ## One copy of the store. The name of a head or the digest of an object follows the prefix.
 export type Origin = {heads: Str, objects: Str}
@@ -24,32 +24,32 @@ export const config_paths = [p"/etc/laputa/update.json", p"/usr/lib/laputa/updat
 
 const directory_name = "update"
 const attempted_name = "attempted.json"
-const retries = 4
+## How often a request is tried before the client gives up.
+export const most_tries = 5
 const read_bytes = 1MiB
 const longest_wait = 60
+# A copy that sends less than this many bytes in a second is given up for the next try, which goes on where this one stopped.
+const slowest_rate = 131072
 const retryable = [408, 429, 500, 502, 503, 504]
 
 type Header = {name: Str, value: Str}
-type CachedHead = {etag: Str, text: Str}
+type FailedAnswer = {problem: Str, retryable: Bool, wait: Int}
 type Attempted = {generations: List[Str]}
-# What came of one request for a body: done, worth another try after so many seconds, or useless.
-enum Received { Done, Again(Str, Int), Useless(Str) }
+# What came of one request for a head.
+enum Answer { Head(Bytes), Failed(FailedAnswer) }
+# What came of one request for a body: done, and whether all of it came in this request, worth another try after so many seconds, or useless.
+enum Received { Done(Bool), Again(Str, Int), Useless(Str) }
 
 pure refuse(message: Str) -> Error {
   UpdateError.Refused(message)
 }
 
-## Whether this machine has update settings.
-export proc has_config() [fs, error] -> Result[Bool, Error] {
-  Ok(! [file for file in config_paths if file.exists()?].is_empty())
-}
-
-## The update settings of this machine.
-export proc load_config() [fs, error] -> Result[UpdateConfig, Error] {
+## The update settings of this machine, or null when it has none.
+export proc load_config() [fs, error] -> Result[UpdateConfig?, Error] {
   for file in config_paths {
-    return json.read(file)?.require_exact(UpdateConfig) when file.exists()?
+    return Ok(json.read(file)?.require_exact(UpdateConfig)?) when file.exists()?
   }
-  Err(refuse(f"this system has no update settings; {config_paths[0]} can name them"))
+  Ok(null)
 }
 
 ## Where the update of a system with activation state in STATE_DIR keeps what it accepted and what it downloads. Activation has its own directory, where it removes what it does not know.
@@ -81,103 +81,123 @@ proc wait_seconds(headers: List[Header], attempt: Int) -> Int {
   base + (time.now() % (base + 1))
 }
 
-# Ask for the head at URL, unless CACHED is still current.
-proc request_head(url: Str, cached: CachedHead?) -> Result[CachedHead, Error] {
-  let condition = if cached == null { [] } else { [{name: "If-None-Match", value: cached.etag}] }
-  var problem = ""
-  for attempt in range(retries + 1) {
-    var waited = 0
-    match net.request({method: "GET", url: url, headers: condition, redirects: 5, timeout: 60s, connect_timeout: 15s, max_body_bytes: signed_head.head_limit, fail_status: false}) {
-      Ok(response) => {
-        return cached when response.status == 304 and cached != null
-        if response.status == 200 {
-          return Ok(CachedHead(etag: header(response.headers, "etag") ?? "", text: response.body as Str))
-        }
-        problem = f"{url} answered {response.status}"
-        break unless response.status in retryable
-        waited = wait_seconds(response.headers, attempt)
-      }
-      Err(failure) => {
-        problem = f"{url}: {failure.message}"
-        waited = wait_seconds([], attempt)
-      }
+# Ask once for the head at URL. ATTEMPT is the number of earlier tries.
+proc request_head(url: Str, attempt: Int) -> Answer {
+  match net.request({method: "GET", url: url, headers: [], redirects: 5, timeout: 60s, connect_timeout: 15s, max_body_bytes: signed_head.head_limit, fail_status: false}) {
+    Ok(response) => {
+      return Head(response.body) when response.status == 200
+      Failed(FailedAnswer(problem: f"{url} answered {response.status}", retryable: response.status in retryable, wait: wait_seconds(response.headers, attempt)))
     }
-    time.sleep(waited * 1s) when attempt < retries
+    Err(failure) => Failed(FailedAnswer(problem: f"{url}: {failure.message}", retryable: true, wait: wait_seconds([], attempt)))
   }
-  Err(refuse(problem))
 }
 
-proc read_accepted(file: Path) -> Result[signed_head.AcceptedHead?, Error] {
-  if file.exists()? { Ok(json.read(file)?.require_exact(signed_head.AcceptedHead)?) } else { Ok(null) }
-}
-
-# The head ORIGIN serves, verified and accepted. The answer is cached, so that an unchanged head costs one empty answer.
-proc accepted_head(config: UpdateConfig, origin: Origin, directory: Path, arch: Str, now: Int) -> Result[signed_head.VerifiedHead, Error] {
-  let url = f"{origin.heads}{config.head}-{arch}"
-  let cache = fp"{directory}/heads/{bytes.from_text(url).sha256().hex()}.json"
-  let cached: CachedHead? = if cache.exists()? { json.read(cache)?.require_exact(CachedHead)? } else { null }
-  let found = request_head(url, cached)?
-  let accepted_file = fp"{directory}/accepted/{config.head}-{arch}.json"
-  let head = signed_head.open_head(bytes.from_text(found.text), signed_head.HeadExpectation(
+# Accept the head in DATA, and remember it before anything acts on it. Two checks at once take turns, so that neither puts back an older one. The outer result is this machine's own trouble, and the inner one says whether the head can be used.
+proc accept_head(config: UpdateConfig, data: Bytes, directory: Path, arch: Str, now: Int) -> Result[Result[signed_head.VerifiedHead, Error], Error] {
+  let accepted_directory = fp"{directory}/accepted"
+  accepted_directory.mkdir()
+  let held = fs.lock(accepted_directory, shared: false)?
+  defer fs.unlock(held)
+  let file = fp"{accepted_directory}/{config.head}-{arch}.json"
+  var accepted: signed_head.AcceptedHead? = null
+  if file.exists()? {
+    accepted = try { json.read(file)?.require_exact(signed_head.AcceptedHead)? } ?? { |problem|
+      return Err(refuse(f"{file} says which release head this machine accepted last, and it is damaged. Without it an old head could pass for the current one. Remove it to go on. {problem.message}"))
+    }
+  }
+  let opened = signed_head.open_head(data, signed_head.HeadExpectation(
     format: release_head.head_format,
     repository: release_head.repository,
     name: config.head,
     arch:,
     roots: config.roots,
-    accepted: read_accepted(accepted_file)?,
+    accepted:,
     now:,
-  ))?
-  write_state(accepted_file, json.encode(head.accepted)?)
-  write_state(cache, json.encode(found)?) when found.etag != ""
-  head
+  ))
+  if let Ok(head) = opened { write_state(file, json.encode(head.accepted)?) }
+  Ok(opened)
 }
 
-# The newest head of all copies that this machine accepts, from the first copy that has one. Null means that every copy that answered is older than what this machine has seen.
-proc current_head(config: UpdateConfig, directory: Path, arch: Str, now: Int) -> Result[signed_head.VerifiedHead?, Error] {
+# The head from the first copy that serves one this machine accepts. A copy that is down does not hold up the next one: all of them are asked once before any is asked again, up to TRIES times. Null means that every copy that answered is older than what this machine has seen.
+proc current_head(config: UpdateConfig, directory: Path, arch: Str, now: Int, tries: Int) -> Result[signed_head.VerifiedHead?, Error] {
+  var waiting = config.origins
+  var refused: List[Str] = []
   var problems: List[Str] = []
   var older = false
-  for origin in config.origins {
-    match accepted_head(config, origin, directory, arch, now) {
-      Ok(head) => return Ok(head)
-      Err(failure) => {
-        older = true when failure is signed_head.HeadError.Older
-        problems += [f"\n  {origin.heads}: {failure.message}"]
+  for attempt in range(tries) {
+    var again: List[Origin] = []
+    var longest = 0
+    problems = []
+    for origin in waiting {
+      match request_head(f"{origin.heads}{config.head}-{arch}", attempt) {
+        Head(data) => {
+          match accept_head(config, data, directory, arch, now)? {
+            Ok(head) => return Ok(head)
+            Err(failure) => {
+              older = true when failure is signed_head.HeadError.Older
+              refused += [f"{origin.heads}: {failure.message}"]
+            }
+          }
+        }
+        Failed(answer) => {
+          problems += [answer.problem]
+          if answer.retryable {
+            again += [origin]
+            longest = answer.wait when answer.wait > longest
+          }
+        }
       }
     }
+    break when older or again.is_empty()
+    waiting = again
+    time.sleep(longest * 1s) when attempt + 1 < tries
   }
   return Ok(null) when older
-  Err(refuse(f"no copy of the release head can be used:{problems.join("")}"))
+  let said = [f"\n  {line}" for line in [@refused, @problems]].join("")
+  return Err(UpdateError.Unreachable(f"no copy of the release head could be read:{said}")) when refused.is_empty()
+  Err(refuse(f"no copy of the release head can be used:{said}"))
 }
 
-# The generations this machine was told to start and that did not stay.
+# The generations this machine was told to start and that do not run now. A damaged list only costs another offer, so it counts as empty.
 proc given_up(system: installed_activation.InstalledSystem) -> Result[List[Str], Error] {
   let file = fp"{update_directory(system.state_dir)}/{attempted_name}"
   return Ok([]) unless file.exists()?
+  let attempted = try { json.read(file)?.require_exact(Attempted)? } ?? Attempted(generations: [])
   let pending = activation.activation_status(system.state_dir)?.pending
   let kept = [system.generation, if pending == null { "" } else { pending.id }]
-  Ok([id for id in json.read(file)?.require_exact(Attempted)?.generations if id not in kept])
+  Ok([id for id in attempted.generations if id not in kept])
 }
 
-# Remember that GENERATION is about to be started. The generation that runs now stayed, so going back to it later is allowed.
+# Remember that the firmware was told to start GENERATION. The generation that runs now stayed, so going back to it later is allowed.
 proc record_attempt(system: installed_activation.InstalledSystem, generation: Str) {
   let earlier = [id for id in given_up(system)? if id != generation]
   write_state(fp"{update_directory(system.state_dir)}/{attempted_name}", json.encode(Attempted(generations: [@earlier, generation]))?)
 }
 
-## What the current head offers SYSTEM. A generation that did not stay before is offered only when WANTED names it.
-export proc check(system: installed_activation.InstalledSystem, config: UpdateConfig, arch: Str, now: Int, wanted: Str = "") [fs, net, time, error] -> Result[Offer, Error] {
-  let head = current_head(config, update_directory(system.state_dir), arch, now)?
+## What the current head offers SYSTEM. A generation that was started before and does not run now is offered only when WANTED names it. The copies are asked up to TRIES times.
+export proc check(system: installed_activation.InstalledSystem, config: UpdateConfig, arch: Str, now: Int, wanted: Str = "", tries: Int = most_tries) [fs, net, time, error] -> Result[Offer, Error] {
+  let head = current_head(config, update_directory(system.state_dir), arch, now, tries)?
   return Ok(Offer(release: null, note: "the copies that answered have only an older head than this machine has seen")) when head == null
   let releases = release_head.releases(head)?
   let machine = release_head.Installed(generation: system.generation, state_format: activation.ACTIVATION_STATE_FORMAT, client: client_version)
-  let named = [row for row in releases if row.generation == wanted]
-  guard wanted == "" or ! named.is_empty() else { return Err(refuse(f"the head has no generation {wanted}")) }
-  let release = if wanted == "" { release_head.newest_for(releases, machine) } else { named[0] }
-  guard release != null and release_head.can_install(release, machine) else {
+
+  if wanted != "" {
+    let named = [row for row in releases if row.generation == wanted]
+    guard ! named.is_empty() else { return Err(refuse(f"the head has no generation {wanted}")) }
+    guard release_head.can_install(named[0], machine) else { return Err(refuse(f"this machine's client or state cannot use generation {wanted}")) }
+    return Ok(Offer(release: null, note: f"generation {wanted} is running")) when wanted == system.generation
+    return Ok(Offer(release: named[0], note: ""))
+  }
+
+  let release = release_head.newest_for(releases, machine)
+  guard release != null else {
     return Err(refuse("the head has no release that this machine's client and state can use; install from new media"))
   }
-  return Ok(Offer(release: null, note: f"generation {release.generation} is the newest and is running")) when release.generation == system.generation
-  if wanted == "" and release.generation in given_up(system)? {
+  if release.generation == system.generation {
+    return Ok(Offer(release: null, note: f"generation {release.generation} is the newest and is running")) when release == releases[0]
+    return Ok(Offer(release: null, note: f"generation {release.generation} is running, and this machine's client or state cannot use the newer generation {releases[0].generation}"))
+  }
+  if release.generation in given_up(system)? {
     return Ok(Offer(release: null, note: f"generation {release.generation} was started before and did not stay; name it to try it again"))
   }
   Ok(Offer(release:, note: ""))
@@ -186,9 +206,10 @@ export proc check(system: installed_activation.InstalledSystem, config: UpdateCo
 # Append what URL still has to FILE, up to SIZE bytes.
 proc receive(url: Str, size: Int, file: Path, attempt: Int) -> Result[Received, Error] {
   var offset = if file.exists()? { file.metadata()?.size } else { 0 }
-  return Ok(Done) when offset == size
+  return Ok(Done(false)) when offset == size
+  var from_start = offset == 0
   let condition = if offset > 0 { [{name: "Range", value: f"bytes={offset}-"}] } else { [] }
-  let opened = net.open({method: "GET", url: url, headers: condition, redirects: 5, connect_timeout: 15s, headers_timeout: 60s, body_idle_timeout: 60s, max_body_bytes: size})
+  let opened = net.open({method: "GET", url: url, headers: condition, redirects: 5, timeout: (60 + (size - offset) / slowest_rate) * 1s, connect_timeout: 15s, headers_timeout: 60s, body_idle_timeout: 60s, max_body_bytes: size})
   if let Err(failure) = opened { return Ok(Again(f"{url}: {failure.message}", wait_seconds([], attempt))) }
   let response = opened?
   defer response.close()
@@ -203,6 +224,7 @@ proc receive(url: Str, size: Int, file: Path, attempt: Int) -> Result[Received, 
   if response.status == 200 {
     file.write(b"")
     offset = 0
+    from_start = true
   }
   while true {
     match response.read(read_bytes) {
@@ -215,34 +237,39 @@ proc receive(url: Str, size: Int, file: Path, attempt: Int) -> Result[Received, 
     }
   }
   return Ok(Again(f"{url} ended early", wait_seconds([], attempt))) when offset < size
-  Ok(Done)
+  Ok(Done(from_start))
+}
+
+proc is_sound(file: Path, object: release_head.StoredObject) -> Result[Bool, Error] {
+  Ok(file.exists()? and hash.sha256(file)?.hex() == object.sha256)
 }
 
 ## Get OBJECT into DIRECTORY from the first of ORIGINS that has it, going on where an earlier run stopped.
 export proc fetch_object(origins: List[Origin], object: release_head.StoredObject, directory: Path) [fs, net, time, error] -> Result[Path, Error] {
   let done = fp"{directory}/{object.sha256}"
-  return Ok(done) when done.exists()?
+  return Ok(done) when is_sound(done, object)?
+  done.remove(missing_ok: true)
   let part = fp"{done}.part"
   if part.exists()? { part.remove() when part.metadata()?.size > object.size }
   var problems: List[Str] = []
   for origin in origins {
     var problem = ""
-    for attempt in range(retries + 1) {
+    for attempt in range(most_tries) {
       match receive(f"{origin.objects}{object.sha256}", object.size, part, attempt)? {
-        Done => {
-          if hash.sha256(part)?.hex() == object.sha256 {
+        Done(from_start) => {
+          if is_sound(part, object)? {
             fs.fsync(part)
             part.rename(to: done)
             return Ok(done)
           }
-          # What an earlier run left may be the damaged part, so the same copy gets one more try.
+          # What an earlier request left may be the damaged part, so this copy gets another try unless all of it came from here.
           part.remove()
           problem = f"{origin.objects}{object.sha256} is damaged"
-          break when attempt > 0
+          break when from_start
         }
         Again(message, seconds) => {
           problem = message
-          time.sleep(seconds * 1s) when attempt < retries
+          time.sleep(seconds * 1s) when attempt + 1 < most_tries
         }
         Useless(message) => {
           problem = message
@@ -312,6 +339,17 @@ proc release_files(system: installed_activation.InstalledSystem, config: UpdateC
   from_full(config, row, directory)
 }
 
+# How many bytes of ROW's full pack are in DIRECTORY already.
+proc downloaded(row: release_head.ReleaseRow, directory: Path) -> Result[Int, Error] {
+  var bytes_here = 0
+  for part in row.full {
+    for file in [fp"{directory}/objects/{part.sha256}", fp"{directory}/objects/{part.sha256}.part"] {
+      bytes_here += file.metadata()?.size when file.exists()?
+    }
+  }
+  Ok(bytes_here)
+}
+
 # Keep only downloads that ROW can still use.
 proc clear_downloads(row: release_head.ReleaseRow?, directory: Path) {
   let wanted = if row == null { [] } else { [object.sha256 for object in [@row.full, @[delta.pack for delta in row.deltas]]] }
@@ -329,18 +367,19 @@ export proc install(system: installed_activation.InstalledSystem, config: Update
   directory.mkdir()
   let held = match fs.lock(directory, shared: false, nonblocking: true) {
     Ok(lock) => lock
-    Err(_) => { return Err(refuse("another update is running")) }
+    Err(failure) => { return Err(refuse(f"{directory} cannot be locked, so another update may be running: {failure.message}")) }
   }
   defer fs.unlock(held)
 
   let candidate = installed_activation.installed_generation(row.receipt.sha256, row.kernel.sha256)
   guard candidate.id == row.generation else { return Err(refuse("the head names a release by another generation than its files have")) }
   clear_downloads(row, directory)
-  let written = total(row.full) * 2 + row.root.size + row.kernel.size
+  let written = total(row.full) * 2 - downloaded(row, directory)? + row.root.size + row.kernel.size
   let missing = installed_activation.require_ready(system, candidate, written, save)?
   let files = if missing { release_files(system, config, row, directory)? } else { null }
-  record_attempt(system, row.generation)
   let started = installed_activation.activate_release(system, candidate, files, stop_at, save)?
+  # Only now: a release whose activation was interrupted never ran, and stays on offer.
+  record_attempt(system, row.generation)
   clear_downloads(null, directory)
   started
 }

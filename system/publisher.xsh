@@ -56,8 +56,8 @@ proc proven_pack(base: update_pack.Base?, target: update_pack.Release, expected:
   let rebuilt = fp"{work}/rebuilt"
   rebuilt.remove(missing_ok: true)
   rebuilt.mkdir()
+  defer rebuilt.remove(missing_ok: true)
   let made = update_pack.apply(pack, base, update_pack.Release(root: fp"{rebuilt}/root", kernel: fp"{rebuilt}/kernel", receipt: fp"{rebuilt}/receipt"))?
-  rebuilt.remove()
   guard made == expected else { return Err(refuse("a pack does not rebuild the release")) }
   pack
 }
@@ -134,12 +134,16 @@ proc require_objects(store: Path, releases: List[release_head.ReleaseRow]) -> Re
   Ok()
 }
 
-# Every release the current head names can be running somewhere, and must find one it can install.
+# Every release the current head names can be running somewhere, and must reach the newest one, directly or through others.
 proc require_ways_on(current: List[release_head.ReleaseRow], next: List[release_head.ReleaseRow]) -> Result[Unit, Error] {
   for row in current {
-    let machine = release_head.Installed(generation: row.generation, state_format: row.state_format, client: row.client)
-    guard release_head.newest_for(next, machine) != null else {
-      return Err(refuse(f"a machine that runs {row.generation} could install none of these releases; name one that it can install first"))
+    var at = row
+    for _ in next {
+      let machine = release_head.Installed(generation: at.generation, state_format: at.state_format, client: at.client)
+      at = release_head.newest_for(next, machine) ?? at
+    }
+    guard at.generation == next[0].generation else {
+      return Err(refuse(f"a machine that runs {row.generation} could not reach {next[0].generation}; name a release between them that it can install"))
     }
   }
   Ok()
@@ -147,8 +151,8 @@ proc require_ways_on(current: List[release_head.ReleaseRow], next: List[release_
 
 type CurrentHead = {accepted: signed_head.AcceptedHead, releases: List[release_head.ReleaseRow]}
 
-pure expectation(request: HeadRequest, roots: List[signed_head.PublicKey], now: Int) -> signed_head.HeadExpectation {
-  signed_head.HeadExpectation(format: release_head.head_format, repository: release_head.repository, name: request.name, arch: request.arch, roots:, accepted: null, now:)
+pure expectation(request: HeadRequest, roots: List[signed_head.PublicKey], now: Int, accepted: signed_head.AcceptedHead? = null) -> signed_head.HeadExpectation {
+  signed_head.HeadExpectation(format: release_head.head_format, repository: release_head.repository, name: request.name, arch: request.arch, roots:, accepted:, now:)
 }
 
 # The head that is published now. It is read as of its issue time, because an expired head must stay replaceable.
@@ -173,8 +177,10 @@ export proc announce(store: Path, request: HeadRequest, releases: List[release_h
   defer fs.unlock(held)
 
   var serial = 1
+  var accepted: signed_head.AcceptedHead? = null
   if target.exists()? {
     let current = current_head(target.read_bytes()?, request, signer.roots)?
+    accepted = current.accepted
     guard statement.epoch >= current.accepted.epoch else { return Err(refuse("the published head has a newer key epoch")) }
     # A new epoch can follow a stolen key, so it neither counts on from the thief's serial nor owes the thief's releases a way on.
     if statement.epoch == current.accepted.epoch {
@@ -194,7 +200,7 @@ export proc announce(store: Path, request: HeadRequest, releases: List[release_h
     expires_at: request.now + request.valid_seconds,
   )
   let sealed = signed_head.seal(signer.statement, release_head.payload(label, releases)?, signer.release_seed)?
-  let _ = signed_head.open_head(sealed, expectation(request, signer.roots, request.now))?
+  let _ = signed_head.open_head(sealed, expectation(request, signer.roots, request.now, accepted:))?
 
   # Kept as an object too, so that a year of heads can say which objects are still needed.
   let kept = object_path(store, sealed.sha256().hex())

@@ -1,4 +1,4 @@
-##! A loopback HTTP server over the directory STORE, with the parts of static hosting that an update uses: ETag, If-None-Match and Range. It writes its address to STORE.url and one line for each answer to STORE.log. A file STORE.faults/NAME spoils the answers for NAME, one line for each: `status CODE`, `cut BYTES`, `damage` or `whole`.
+##! A loopback HTTP server over the directory STORE, with the part of static hosting that an update uses: Range. It writes its address to STORE.url and one line for each answer to STORE.log. A file STORE.faults/NAME spoils the answers for NAME, one line for each: `status CODE`, `cut BYTES`, `stall BYTES`, `zeros BYTES`, `damage` or `whole`.
 const first_port = 20000
 const ports = 20000
 
@@ -45,11 +45,7 @@ proc serve(connection: TcpConnection, store: Path) -> Result[Unit, Error] {
     status = 404
   } else {
     let data = file.read_bytes()?
-    let etag = f"\"{data.sha256().hex()}\""
-    headers = [f"ETag: {etag}"]
-    if header(lines, "if-none-match") == etag {
-      status = 304
-    } else if range_text != "" and fault[0] != "whole" {
+    if range_text != "" and fault[0] != "whole" {
       let start = range_text.delete("bytes=-") as Int
       status = 206
       headers += [f"Content-Range: bytes {start}-{data.len() - 1}/{data.len()}"]
@@ -59,12 +55,15 @@ proc serve(connection: TcpConnection, store: Path) -> Result[Unit, Error] {
     }
     body = bytes.concat([b"damage", body[6..body.len()]]) when fault[0] == "damage"
     length = body.len()
-    body = body[0..argument] when fault[0] == "cut"
+    body = body[0..argument] when fault[0] in ["cut", "stall"]
+    body = bytes.zero(argument)? when fault[0] == "zeros"
   }
   headers += [f"Content-Length: {length}"]
   let journal = fp"{store}.log"
   journal.write(f"{journal.read_text()?}{status} {target} {range_text}\n")
   answer(connection, status, headers, body)
+  # Nothing more arrives until the client gives up or loses its power.
+  if fault[0] == "stall" { let _ = connection.recv(1, timeout: 120s) }
   Ok()
 }
 
@@ -73,7 +72,8 @@ proc main(store_name: Str) [fs, net, time, error] {
   fp"{store}.log".write("")
   var port = first_port + time.now() % ports
   var opened = net.listen("127.0.0.1", port)
-  while opened is Err(_) {
+  for _ in range(100) {
+    break when opened is Ok(_)
     port += 1
     opened = net.listen("127.0.0.1", port)
   }

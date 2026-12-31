@@ -1,7 +1,6 @@
 ##! laputa-generation: activate, confirm, and roll back generations on an installed disk.
 use system.activation
 use system.installed_activation
-use system.updater
 
 const usage = """usage: laputa-generation COMMAND [--save-files] [--stop-at STEP]
   status            show the running, current, fallback, and pending generations
@@ -30,13 +29,12 @@ proc print_status(system: installed_activation.InstalledSystem) {
   }
 }
 
-# Say so when the generation that was just confirmed can't read its release head, because then it can't replace itself either.
-proc require_way_on(running: installed_activation.InstalledSystem) {
-  if ! updater.has_config()? { return }
-  let checked = try { updater.check(running, updater.load_config()?, system.uname()?.machine, time.now() / 1000)? }
-  if let Err(problem) = checked {
-    eprint f"This generation could not check for updates, so it may be unable to install the next one. laputa-generation rollback returns to the one before it. {problem.message}"
+# Say so when the generation that was just confirmed can't use its release head, because then it can't replace itself either. The update client is another program, so that this one works also when the client is broken.
+proc warn_without_way_on() {
+  if let Ok(status) = process.run(process.command_argv(p"/usr/bin/laputa-update", ["laputa-update", "verify"])) {
+    return when status.ok
   }
+  eprint "This generation cannot update itself, so it may be unable to install the next one. laputa-generation rollback returns to the one before it."
 }
 
 proc main(...argv: List[Str]) [fs, net, process, time, error, io] {
@@ -78,7 +76,7 @@ proc main(...argv: List[Str]) [fs, net, process, time, error, io] {
     "confirm" => {
       print f"generation {installed_activation.confirm_running(found, stop_at)?} is current"
       io.flush_stdout()
-      require_way_on(found)
+      warn_without_way_on()
     }
     "rollback" => print installed_activation.next_boot_text(found, installed_activation.roll_back(found, stop_at, save)?)?
     else => print_status(found)

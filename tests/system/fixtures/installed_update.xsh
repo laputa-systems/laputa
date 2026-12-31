@@ -24,9 +24,11 @@ type Published = {row: release_head.ReleaseRow, files: update_pack.Release}
 
 pure seed(fill: Int) -> Result[Bytes, Error] { bytes.from_ints([fill for _ in range(32)]) }
 
-proc signer() -> Result[publisher.Signer, Error] {
-  let statement = signed_head.sign_statement(release_head.repository, 1, signed_head.public_key(seed(3)?)?, seed(1)?)?
-  publisher.Signer(statement:, release_seed: seed(3)?, roots: [signed_head.public_key(seed(1)?)?])
+# The release key of EPOCH, named by the root key.
+proc signer(epoch: Int = 1) -> Result[publisher.Signer, Error] {
+  let release_seed = seed(2 + epoch)?
+  let statement = signed_head.sign_statement(release_head.repository, epoch, signed_head.public_key(release_seed)?, seed(1)?)?
+  publisher.Signer(statement:, release_seed:, roots: [signed_head.public_key(seed(1)?)?])
 }
 
 # The release NAME, as the files a build makes. The first bytes of its root name the directory that the stand-in reads.
@@ -65,10 +67,15 @@ proc publish(name: Str, tools: Tools, earlier: List[Published]) -> Result[Publis
   Published(row: staged.row, files:)
 }
 
-proc announce(at: Path, releases: List[Published], serials: Int = 1) {
-  for _ in range(serials) {
-    let _ = publisher.announce(at, publisher.HeadRequest(name: "stable", arch:, now:, valid_seconds: month), [release.row for release in releases], signer()?)?
-  }
+proc announce(at: Path, releases: List[Published], epoch: Int = 1) {
+  let _ = publisher.announce(at, publisher.HeadRequest(name: "stable", arch:, now:, valid_seconds: month), [release.row for release in releases], signer(epoch:)?)?
+}
+
+# A head of the first key epoch that the publisher would not make.
+proc forge(at: Path, releases: List[Published], serial: Int, expires_at: Int) {
+  let label = signed_head.HeadLabel(format: release_head.head_format, repository: release_head.repository, name: "stable", arch:, epoch: 1, serial:, issued_at: now, expires_at:)
+  let owner = signer()?
+  publisher.head_path(at, "stable", arch).write(signed_head.seal(owner.statement, release_head.payload(label, [release.row for release in releases])?, owner.release_seed)?)
 }
 
 proc slot(name: Str) -> Result[installed_activation.Slot, Error] {
@@ -150,7 +157,7 @@ proc require_started(release: Published) {
   assert bytes.read_at(slot("b")?.device, 0, root_bytes)?.sha256() == hash.sha256(release.files.root)?
   assert hash.sha256(fp"{state}/images/{id}/disk")? == hash.sha256(release.files.root)?
   assert hash.sha256(fp"{state}/images/{id}/kernel")? == hash.sha256(release.files.kernel)?
-  assert [entry.name for entry in fs.children(updater.update_directory(state))? if entry.name not in ["accepted", "attempted.json", "heads", "objects"]] == []
+  assert [entry.name for entry in fs.children(updater.update_directory(state))? if entry.name not in ["accepted", "attempted.json", "objects"]] == []
   assert [entry.name for entry in fs.children(fp"{updater.update_directory(state)}/objects")?] == []
 }
 
@@ -164,7 +171,7 @@ proc updates(first: Published, second: Published) {
   let release = offered(machine)?
   assert release.generation == second.row.generation
   assert offered(machine)? == release
-  assert answers(store)? == ["200 stable-x86_64", "304 stable-x86_64"]
+  assert answers(store)? == ["200 stable-x86_64", "200 stable-x86_64"]
 
   assert updater.install(machine, config()?, release)? == release.generation
   assert answers(store)? == [f"200 {second.row.deltas[0].pack.sha256}"], "an update takes one download"
@@ -204,9 +211,9 @@ proc takes_the_second_copy(first: Published, second: Published) {
   let release = offered(machine)?
   let pack = release.deltas[0].pack
   let _ = answers(store)?
-  spoil(store, pack.sha256, ["damage", "damage"])
+  spoil(store, pack.sha256, ["damage"])
   let _ = updater.install(machine, config()?, release)?
-  assert answers(store)? == [f"200 {pack.sha256}", f"200 {pack.sha256}"]
+  assert answers(store)? == [f"200 {pack.sha256}"]
   assert answers(p"mirror")? == [f"200 {pack.sha256}"]
   require_started(second)
 }
@@ -270,7 +277,114 @@ proc old_heads_change_nothing(first: Published, second: Published) {
   head.remove()
   assert "no copy of the release head can be used" in said(machine)?
   require_nothing_changed()
-  assert fs.children(updater.update_directory(state))? |> all { |entry| entry.name in ["accepted", "heads"] }
+  assert [entry.name for entry in fs.children(updater.update_directory(state))?] == ["accepted"]
+}
+
+# The first copy answers with an expired head and has lost its objects.
+proc goes_on_without_the_first_copy(first: Published, second: Published) {
+  let machine = running(first, "a")?
+  forge(store, [second, first], 1, now + 5)
+  p"store/v3/objects".remove()
+  let release = offered(machine)?
+  let _ = updater.install(machine, config()?, release)?
+  assert [line for line in answers(p"mirror")? if line.starts_with("200 ")].len() == 2
+  require_started(second)
+}
+
+proc a_new_key_ends_a_theft(first: Published, second: Published) {
+  let machine = running(first, "a")?
+  for at in [store, p"mirror"] { forge(at, [first], 9223372036854775807, now + month) }
+  assert "is the newest and is running" in said(machine)?
+  announce(store, [second, first], epoch: 2)
+  let release = offered(machine)?
+  # The mirror still has the thief's head, which no longer counts.
+  publisher.head_path(store, "stable", arch).remove()
+  assert "only an older head" in said(machine)?
+  let _ = updater.install(machine, config()?, release)?
+  require_started(second)
+}
+
+# The newest release needs a newer client, and the one before it brings that client.
+proc goes_through_the_release_between(first: Published, second: Published) {
+  let machine = running(first, "a")?
+  let between = Published(row: {...second.row, client: updater.client_version + 1}, files: second.files)
+  let newest = Published(row: {...first.row, generation: "f".repeat(64)?, client: updater.client_version + 1, needs_client: updater.client_version + 1}, files: first.files)
+  announce(store, [newest, between, first])
+  let release = offered(machine)?
+  assert release.generation == between.row.generation
+  match updater.check(machine, config()?, arch, now + 10, wanted: newest.row.generation) {
+    Ok(_) => fail "a release for a newer client was offered"
+    Err(problem) => assert "client or state cannot use" in problem.message, problem.message
+  }
+  let _ = updater.install(machine, config()?, release)?
+  let _ = installed_activation.settle_boot(running(second, "b")?)?
+  let _ = installed_activation.confirm_running(running(second, "b")?)?
+  assert "cannot use the newer generation" in said(running(second, "b")?)?
+}
+
+proc a_release_that_never_ran_stays_on_offer(first: Published, second: Published) {
+  let machine = running(first, "a")?
+  let release = offered(machine)?
+  p"slot-b.corrupt".write("")
+  assert updater.install(machine, config()?, release) is Err(_)
+  p"slot-b.corrupt".remove()
+  let again = offered(machine)?
+  let _ = answers(store)?
+  let _ = updater.install(machine, config()?, again)?
+  assert answers(store)? == []
+  require_started(second)
+}
+
+# Damage on the state filesystem costs a download, or stops with the name of the file.
+proc damaged_state_is_replaced_or_named(first: Published, second: Published) {
+  let machine = running(first, "a")?
+  let release = offered(machine)?
+  let directory = updater.update_directory(state)
+  fp"{directory}/attempted.json".write("")
+  assert offered(machine)? == release
+  let accepted = fp"{directory}/accepted/stable-x86_64.json"
+  let sound = accepted.read_bytes()?
+  accepted.write("")
+  assert f"{accepted}" in said(machine)?
+  accepted.write(sound)
+
+  let pack = release.deltas[0].pack
+  fp"{directory}/objects".mkdir()
+  fp"{directory}/objects/{pack.sha256}".write("rotten")
+  let _ = answers(store)?
+  let _ = updater.install(machine, config()?, release)?
+  assert answers(store)? == [f"200 {pack.sha256}"]
+  require_started(second)
+}
+
+# What the first copy left does not count against the second one.
+proc a_bad_start_does_not_spoil_the_next_copy(first: Published, second: Published) {
+  let machine = running(first, "a")?
+  let pack = offered(machine)?.deltas[0].pack
+  p"downloads".mkdir()
+  let _ = answers(store)?
+  spoil(store, pack.sha256, ["zeros 100", "status 404"])
+  spoil(p"mirror", pack.sha256, ["status 503"])
+  let _ = updater.fetch_object(config()?.origins, pack, p"downloads")?
+  assert answers(p"mirror")? == [f"503 {pack.sha256} bytes=100-", f"206 {pack.sha256} bytes=100-", f"200 {pack.sha256}"]
+}
+
+proc downloaded_parts_need_no_more_room(first: Published, second: Published) {
+  let machine = running(first, "a")?
+  let release = offered(machine)?
+  let full = release.full[0]
+  let objects = fp"{updater.update_directory(state)}/objects"
+  objects.mkdir()
+  let _ = updater.fetch_object(config()?.origins, full, objects)?
+  p"free".write(f"{full.size + release.root.size + release.kernel.size + 64MiB}")
+  let _ = updater.install(machine, config()?, release)?
+  require_started(second)
+}
+
+proc without_a_network_nothing_is_refused(first: Published) {
+  let nowhere = updater.Origin(heads: "http://127.0.0.1:1/", objects: "http://127.0.0.1:1/")
+  let checked = updater.check(running(first, "a")?, {...config()?, origins: [nowhere, nowhere]}, arch, now + 10, tries: 1)
+  assert checked is Err(updater.UpdateError.Unreachable)
 }
 
 proc refusals_come_before_the_download(first: Published, second: Published) {
@@ -316,6 +430,14 @@ proc main(scenario: Str, checkout: Path, xsh: Path) [fs, net, process, time, io,
     "damaged-image" => does_not_start_from_a_damaged_image(first, second)
     "old-heads" => old_heads_change_nothing(first, second)
     "refusals" => refusals_come_before_the_download(first, second)
+    "without-first-copy" => goes_on_without_the_first_copy(first, second)
+    "theft" => a_new_key_ends_a_theft(first, second)
+    "between" => goes_through_the_release_between(first, second)
+    "never-ran" => a_release_that_never_ran_stays_on_offer(first, second)
+    "damaged-state" => damaged_state_is_replaced_or_named(first, second)
+    "bad-start" => a_bad_start_does_not_spoil_the_next_copy(first, second)
+    "room" => downloaded_parts_need_no_more_room(first, second)
+    "offline" => without_a_network_nothing_is_refused(first)
     else => fail f"unknown scenario {scenario}"
   }
 }
