@@ -399,6 +399,24 @@ test test_first_boot_tightens_an_existing_shadow_mode_without_appending [fs, err
   assert fp"{root}/etc/shadow".metadata()?.mode % 4096 == 0o600
 }
 
+test test_firewall_only_extends_input_for_a_boot_selected_mesh [fs, process, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "mesh")?
+  let unit = root / "xnet.xsh"
+  assert !firewall_service.mesh_enabled(unit)
+  unit.write("##! Inactive.\n## Service.\nexport let service = {targets: []}\n")
+  assert !firewall_service.mesh_enabled(unit)
+  let configured = root / "configured.xsh"
+  configured.write("##! Active.\n## Service.\nexport let service = {targets: [\"boot\"]}\n")
+  assert firewall_service.mesh_enabled(configured)
+  let baseline = p"packages/crabtables/nftables.conf".read_text()?
+  let rules = firewall_service.mesh_rules(baseline)
+  assert rules.starts_with(baseline)
+  assert rules[baseline.count_chars()..].trim().split("\n") == [
+    "add rule inet filter input iifname \"wg0\" accept",
+    "add rule inet filter input udp dport 52840-52903 accept",
+  ]
+}
+
 test test_firewall_fails_closed_without_a_ruleset [fs, error] {
   match firewall_service.firewall_plan(false) {
     Ok(_) => assert false
@@ -422,6 +440,8 @@ test test_firewall_fails_closed_without_a_ruleset [fs, error] {
   assert "icmpv6 type { nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } ip6 hoplimit 255 accept" in ruleset
   assert ! ("meta l4proto icmpv6 accept" in ruleset)
   assert "iif lo accept" in ruleset
+  assert ! ("wg0" in ruleset)
+  assert ! ("52840" in ruleset)
   assert "ct state established,related accept" in ruleset
   assert ! ("dport 23" in ruleset)
   assert "meta skuid 123 tcp dport 4460 accept" in ruleset
