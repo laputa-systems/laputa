@@ -90,10 +90,10 @@ export proc write_bundle_disk(bundle: Path, work: Path, name: Str = "second-bund
 export proc write_directory_disk(directory: Path, output: Path, mib: Int) [fs, process, error] -> Result[Unit, Error] {
   let raw = fp"{output}.raw"
   raw.remove()
+  defer raw.remove()
   let formatter = process.which("mkfs.ext4") ?? p"/sbin/mkfs.ext4"
   run $formatter "-q" "-F" "-d" $directory $raw f"{mib}M"
   installer_disk.installer_disk_qcow2_from_raw(raw, output)
-  raw.remove()
 }
 
 pure failures(request: InstalledGenerationRequest) -> List[Str] {

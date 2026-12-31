@@ -31,8 +31,9 @@ proc print_status(system: installed_activation.InstalledSystem) {
 
 # Say so when the generation that was just confirmed can't use its release head, because then it can't replace itself either. The update client is another program, so that this one works also when the client is broken.
 proc warn_without_way_on() {
-  if let Ok(status) = process.run(process.command_argv(p"/usr/bin/laputa-update", ["laputa-update", "verify"])) {
-    return when status.ok
+  match process.run(process.command_argv(p"/usr/bin/laputa-update", ["laputa-update", "verify"])) {
+    Ok(status) => return when status.ok
+    Err(problem) => eprint f"laputa-update did not start: {problem.message}"
   }
   eprint "This generation cannot update itself, so it may be unable to install the next one. laputa-generation rollback returns to the one before it."
 }

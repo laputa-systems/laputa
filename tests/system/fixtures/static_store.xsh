@@ -29,6 +29,7 @@ proc serve(connection: TcpConnection, store: Path) -> Result[Unit, Error] {
   }
   let lines = text.split("\r\n")
   let target = lines[0].split(" ")[1]
+  return Ok() when ".." in target
   let file = fp"{store}{target}"
   let range_text = header(lines, "range") ?? ""
   let fault = next_fault(store, file.name())?

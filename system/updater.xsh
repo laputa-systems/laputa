@@ -28,7 +28,7 @@ const attempted_name = "attempted.json"
 export const most_tries = 5
 const read_bytes = 1MiB
 const longest_wait = 60
-# A copy that sends less than this many bytes in a second is given up for the next try, which goes on where this one stopped.
+# A try gets a second for each of these bytes that is missing, and a minute more. The next one goes on where it stopped.
 const slowest_rate = 131072
 const retryable = [408, 429, 500, 502, 503, 504]
 

@@ -199,7 +199,7 @@ file with its earlier version. The client knows nothing about packages, files or
 | First download, or an older or damaged base | 4 |
 
 - After an interruption the client asks for the rest of the file with one range request.
-- It tries five times with increasing, randomized waits and honors `Retry-After`. A copy that sends less than 128 KiB a second loses its turn, and the next try goes on with the part that is there.
+- It tries five times with increasing, randomized waits and honors `Retry-After`. Each try has a minute, and a second more for each 128 KiB that is missing. The next try goes on with the part that is there.
 - It tries the second copy when the first one is unreachable **or fails verification**. An older serial there counts as no update.
 - The first copy whose head is acceptable decides. If an attacker holds back that copy only, machines learn of a new release when the old head expires.
 - It records a release only after the firmware was told to start it, so an interrupted installation stays on offer.
