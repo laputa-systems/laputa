@@ -271,6 +271,7 @@ Maintained runs these units:
 - `logger` and `firewall` start without dependencies. `firewall` loads its rules once.
 - `oxish`, the SSH server, needs `firewall`, `oxish-hostkey` and `net`. If the firewall rules
   can't be loaded, SSH doesn't start. It is ready when it owns the listener on port 22.
+- With a valid `/etc/xnet/agent.json`, `firewall` admits the mesh and `xnet` starts after `firewall` and `net`. See [xnet](XNET.md).
 - `dhcp-eth0`, `ra-eth0` and `dhcp6-eth0` configure the network, and `ntpd-rs` sets the clock.
 - `laputa-timers` runs scheduled jobs, and `diagnostics` records the boot after `logger`.
 
