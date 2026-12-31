@@ -566,6 +566,28 @@ test test_qemu_maintained_profile_is_not_a_development_image [fs, error] {
   assert value.proof.failure_marker.starts_with("LAPUTA_MAINTAINED_PROOF_")
 }
 
+test test_qemu_maintained_xtty_combines_desktop_and_ssh_roots [fs, error] {
+  let desktop = profile.load_system_profile("qemu-xtty", profiles_root())?
+  let value = profile.load_system_profile("qemu-maintained-xtty", profiles_root())?
+  assert ! value.development
+  assert value.proof == desktop.proof
+  for package in ["xtty", "tinyland", "oxish", "crabtables", "laputa-net", "laputa-net-ipv6", "mesa-aurora"] {
+    assert package in value.package_roots
+  }
+  for package in desktop.package_roots {
+    assert package in value.package_roots
+  }
+  tempdir scratch {
+    let overlay = scratch / "overlay"
+    profile.copy_overlay(profiles_root() / value.name, overlay)
+    assert "qemu-maintained-xtty-proof.xsh" in (overlay / "usr/lib/laputa/tinyland-proof-launch.xsh").read_text()?
+    assert (overlay / "usr/lib/init/rc.early.d/00-maintained-state.boot").is_file()?
+    let inittab = (overlay / "etc/inittab").read_text()?
+    assert "/usr/lib/laputa/qemu-maintained-health.xsh" in inittab
+    assert "/usr/lib/laputa/tinyland-proof-launch.xsh" in inittab
+  }
+}
+
 test test_xtty_keeps_the_terminal_proof_without_a_browser [fs, error] {
   let reference = profile.load_system_profile("qemu-tinyland-terminal", profiles_root())?
   let candidate = profile.load_system_profile("qemu-xtty", profiles_root())?
