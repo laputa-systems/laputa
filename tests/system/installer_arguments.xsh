@@ -3,6 +3,12 @@ use installer.host
 
 const rejected = [
   {argv: ["--disk"], message: "--disk requires a device"},
+  {argv: ["--disk", "--auto"], message: "--disk requires a device"},
+  {argv: ["--first-boot", "--auto"], message: "--first-boot requires a file"},
+  {argv: ["--profile"], message: "--profile requires server or desktop"},
+  {argv: ["--profile", "--auto"], message: "--profile requires server or desktop"},
+  {argv: ["--profile", "bad"], message: "invalid profile bad"},
+  {argv: ["--profile", "server", "--profile", "desktop"], message: "--profile may only be passed once"},
   {argv: ["--unknown"], message: "unknown argument --unknown"},
 ]
 
