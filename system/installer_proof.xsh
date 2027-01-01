@@ -166,6 +166,78 @@ export type InstallerProofResult = {
   clean_shutdown: Bool,
 }
 
+## Locate the raw generation partition in the installer medium.
+export proc installer_medium_payload_offset(medium: Path) [fs, error] -> Result[Int, Error] {
+  guard bytes.read_at(medium, 512, 8)? == b"EFI PART" else { fail "installer medium has no GPT header" }
+  let size = medium.metadata()?.size
+  var found: Int? = null
+  for index in range(128) {
+    let entry = bytes.read_at(medium, 1024 + index * 128, 128)?
+    if entry[16..32] == b"ffffffffffffffff" {
+      guard found == null else { fail "installer medium has duplicate payload partitions" }
+      let start = bytes.unpack_le(entry, 8, offset: 32)?
+      let end = bytes.unpack_le(entry, 8, offset: 40)?
+      guard start > 1 and end >= start and end < size / 512 else { fail "installer payload partition is outside the medium" }
+      found = start * 512
+    }
+  }
+  guard let offset = found else { fail "installer medium has no payload partition" }
+  offset
+}
+
+## Copy the installer medium and flip one bit in its payload partition.
+export proc installer_corrupt_medium(source: Path, copy: Path) [fs, error] {
+  let offset = installer_medium_payload_offset(source)?
+  source.copy(to: copy, overwrite: false)?
+  let original = bytes.unpack_le(bytes.read_at(copy, offset, 1)?, 1)?
+  let flipped = if original % 2 == 0 { original + 1 } else { original - 1 }
+  let _ = bytes.write_at(copy, offset, bytes.pack_le(flipped, 1)?, create: false)?
+}
+
+stream target_image_chunks(target: Path, offset: Int, length: Int) -> Stream[Bytes] {
+  var copied = 0
+  while copied < length {
+    let remaining = length - copied
+    let size = if remaining < 4MiB { remaining } else { 4MiB }
+    yield bytes.read_at(target, offset + copied, size)?
+    copied += size
+  }
+}
+
+## Require a failed medium digest after partitioning and invalidation of both target GPT headers.
+export proc installer_check_medium_fault(log: Path, target: Path) [fs, error] {
+  let text = log.read_text()?.replace("\r", with: "")
+  guard "LAPUTA_INSTALLER_CI_FAILED" in text and !("LAPUTA_INSTALLER_CI_OK" in text) else { fail "installer did not report failure" }
+  let reports = [phase.phase_parse(line)? for line in text.lines() if phase.phase_is_report(line)]
+  let medium = [report for report in reports if report.phase == .Medium]
+  let partition = [report for report in reports if report.phase == .Partition]
+  guard partition.len() == 1 and partition[0].ok else { fail "installer did not partition the target" }
+  guard medium.len() == 1 and !medium[0].ok and medium[0].detail.bytes > 0 and medium[0].detail.sha256 != "" and medium[0].detail.expected != "" and medium[0].detail.sha256 != medium[0].detail.expected else { fail "installer did not report the payload hash mismatch" }
+  let size = target.metadata()?.size
+  guard size >= 1024 and size % 512 == 0 else { fail "target has invalid size" }
+  guard bytes.read_at(target, 512, 8)? != b"EFI PART" and bytes.read_at(target, size - 512, 8)? != b"EFI PART" else { fail "target retains a GPT header" }
+  let entry = bytes.read_at(target, 1024 + 2 * 128, 128)?
+  let start = bytes.unpack_le(entry, 8, offset: 32)? * 512
+  let end = (bytes.unpack_le(entry, 8, offset: 40)? + 1) * 512
+  guard start > 0 and end > start and end <= size and medium[0].detail.bytes <= end - start else { fail "target root partition is invalid" }
+  let written = hash.digest_stream(target_image_chunks(target, start, medium[0].detail.bytes), "sha256")?.hex()
+  guard written == medium[0].detail.sha256 else { fail "target did not receive the corrupt payload" }
+}
+
+## Install a corrupt copy in a fresh disposable directory and require the medium hash failure to invalidate the target.
+export proc installer_proof_medium_fault(request: InstallerProofRequest) [fs, process, env, net, time, error] {
+  let work = fs.temp_sibling(fp"{request.work}/medium-fault")?
+  work.mkdir(parents: false)?
+  let medium = fp"{work}/installer.iso"
+  installer_corrupt_medium(request.installer_iso, medium)
+  let target = fp"{work}/target.img"
+  let log = fp"{work}/installer.log"
+  let result = installer_proof_install({...request, work, installer_iso: medium, target_image: target, installer_log: log, installer_qemu_log: fp"{work}/qemu.log"})
+  guard result is Err(_) else { fail "installer accepted a corrupt medium" }
+  installer_check_medium_fault(log, target)
+  print "LAPUTA_INSTALLER_MEDIUM_FAULT_OK" $log $target
+}
+
 proc installer_phase_reports(log: Path) -> Result[List[phase.PhaseReport]] {
   let lines = log.read_text()?.replace("\r", with: "").lines()
   [phase.phase_parse(line)? for line in lines if phase.phase_is_report(line)]
