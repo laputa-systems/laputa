@@ -202,14 +202,14 @@ pure tokenize(expr: Str) -> Result[List[Str], Error] {
       continue
     }
     if index + 1 < length {
-      let pair = expr.byte_slice(index, index + 2)
+      let pair = expr.byte_slice(index, 2)
       if pair == "<<" or pair == ">>" {
         tokens += [pair]
         index += 2
         continue
       }
     }
-    let single = expr.byte_slice(index, index + 1)
+    let single = expr.byte_slice(index, 1)
     guard single in ["+", "-", "*", "/", "%", "&", "|", "(", ")", "[", "]"] else {
       return Err(failure("perlasm-expression", f"unexpected character '{single}' in '{expr}'"))
     }
