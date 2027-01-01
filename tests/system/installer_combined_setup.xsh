@@ -10,6 +10,35 @@ proc fixture(root: Path, name: Str, profile: Str) {
   (dir / payload.payload_efi_kernel_path).write("kernel")
 }
 
+proc partition(sys: Path, disk: Str, index: Int, id: Str) {
+  let dir = fp"{sys}/{disk}/{disk}{index}"
+  dir.mkdir(parents: true)
+  (dir / "partition").write(f"{index}\n")
+  (dir / "uevent").write(f"PARTUUID={id}\n")
+}
+
+test test_both_generations_must_share_the_boot_disk [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "combined-disks")?
+  let sys = root / "sys"
+  fixture(root, "server", "qemu-maintained")
+  fixture(root, "desktop", "qemu-workstation")
+  let server = setup.installer_payload(root, profile.Server)?
+  let desktop = setup.installer_payload(root, profile.Desktop)?
+  partition(sys, "sdb", 1, payload.payload_installer_root_partuuid())
+  partition(sys, "sdb", 2, server.partuuid)
+  partition(sys, "sda", 1, desktop.partuuid)
+  for choice in [server, desktop] {
+    assert setup.installer_medium(sys, root, choice) is Err(_)
+  }
+  partition(sys, "sdb", 3, desktop.partuuid)
+  assert setup.installer_medium(sys, root, server) is Err(_)
+  (sys / "sda").remove()
+  assert setup.installer_medium(sys, root, server)? == p"/dev/sdb2"
+  assert setup.installer_medium(sys, root, desktop)? == p"/dev/sdb3"
+  partition(sys, "sdc", 1, payload.payload_installer_root_partuuid())
+  assert setup.installer_medium(sys, root, desktop) is Err(_)
+}
+
 test test_combined_selection_validates_both_payloads [fs, error] { |ctx|
   let root = test.temp_dir(ctx, name: "combined-setup")?
   fixture(root, "server", "qemu-maintained")

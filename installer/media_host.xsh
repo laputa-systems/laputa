@@ -2,11 +2,8 @@
 use installer.payload
 use pm.generation
 use pm.types as pm_types
+use system.boot_next
 use system.image as system_image
-
-const image_guid_byte = 102
-
-const desktop_image_guid_byte = 136
 
 pure efi_boot_filename(arch: Str) -> Result[Str] {
   return "BOOTAA64.EFI" when arch == "aarch64"
@@ -324,14 +321,14 @@ proc write_iso9660(image: Path, volume_id: Str, inputs: List[IsoInput]) {
   }
 }
 
-## A partition of the media's hybrid GPT, filled from SOURCE: its GPT type, partition GUID byte, and name.
-export type IsoPayload = {source: Path, type_guid: Bytes, guid_byte: Int, name: Str}
+## A partition of the media's hybrid GPT, filled from SOURCE: its GPT type, partition UUID, and name.
+export type IsoPayload = {source: Path, type_guid: Bytes, partuuid: Str, name: Str}
 
 ## Describe the two generation partitions on combined media.
 export pure combined_image_payloads(server: Path, desktop: Path, linux_type: Bytes) -> List[IsoPayload] {
   [
-    {source: server, type_guid: linux_type, guid_byte: image_guid_byte, name: "LAPUTA_SERVER"},
-    {source: desktop, type_guid: linux_type, guid_byte: desktop_image_guid_byte, name: "LAPUTA_DESKTOP"},
+    {source: server, type_guid: linux_type, partuuid: payload.payload_image_partuuid(), name: "LAPUTA_SERVER"},
+    {source: desktop, type_guid: linux_type, partuuid: payload.payload_desktop_partuuid(), name: "LAPUTA_DESKTOP"},
   ]
 }
 
@@ -344,7 +341,7 @@ export proc build_installer_iso(iso: Path, kernel: Path, arch: Str, payloads: Li
   let partitions: List[IsoPartition] = collect {
     for payload in payloads {
       let end_lba = next_lba + ceil_div(payload.source.metadata()?.size, 512) - 1
-      yield {type_guid: payload.type_guid, guid: repeated_byte(payload.guid_byte, 16)?, start_lba: next_lba, end_lba, name: payload.name}
+      yield {type_guid: payload.type_guid, guid: boot_next.guid_bytes(payload.partuuid)?, start_lba: next_lba, end_lba, name: payload.name}
       next_lba = ceil_div(end_lba + 1, 2048) * 2048
     }
   }

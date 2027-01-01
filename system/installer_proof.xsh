@@ -5,6 +5,7 @@ use installer.payload
 use installer.phase
 use seed.images
 use seed.xsh_seed
+use system.boot_next
 use system.build as system_build
 use system.build_store
 use system.image
@@ -170,10 +171,11 @@ export type InstallerProofResult = {
 export proc installer_medium_payload_offset(medium: Path) [fs, error] -> Result[Int, Error] {
   guard bytes.read_at(medium, 512, 8)? == b"EFI PART" else { fail "installer medium has no GPT header" }
   let size = medium.metadata()?.size
+  let payload_guid = boot_next.guid_bytes(payload.payload_image_partuuid())?
   var found: Int? = null
   for index in range(128) {
     let entry = bytes.read_at(medium, 1024 + index * 128, 128)?
-    if entry[16..32] == b"ffffffffffffffff" {
+    if entry[16..32] == payload_guid {
       guard found == null else { fail "installer medium has duplicate payload partitions" }
       let start = bytes.unpack_le(entry, 8, offset: 32)?
       let end = bytes.unpack_le(entry, 8, offset: 40)?

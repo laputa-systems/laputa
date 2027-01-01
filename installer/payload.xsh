@@ -34,6 +34,11 @@ export pure payload_image_partuuid() -> Str {
   "66666666-6666-6666-6666-666666666666"
 }
 
+## The second generation on media carrying both Server and Desktop.
+export pure payload_desktop_partuuid() -> Str {
+  "88888888-8888-8888-8888-888888888888"
+}
+
 ## What the media carries: the profile's composed root filesystem image and the SHA-256 of its generation receipt.
 export type PayloadManifest = {
   format: Str,

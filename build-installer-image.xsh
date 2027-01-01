@@ -10,12 +10,7 @@ use system.build_store
 use system.efi
 use system.image as system_image
 
-# The GUID byte of each partition the media's hybrid GPT carries: the installer root and the raw generation image, which payload.xsh spells as text, and the media's ESP.
-const installer_root_guid_byte = 85
-
-const image_guid_byte = 102
-
-const esp_guid_byte = 119
+const installer_esp_partuuid = "77777777-7777-7777-7777-777777777777"
 
 proc run_xsh_tool(root: Path, xsh: Path, tool: Path, argv: List[Str]) [fs, process, env, error] {
   host.installer_run_argv(
@@ -194,7 +189,7 @@ proc build_loaders(work: Path, arch: Str, kernel: Path, stub: Path?, fat_tools: 
   let media_esp = fp"{work}/media-esp.img"
   media_loader.write(efi.efi_bundle(stub_bytes, kernel_bytes, payload.payload_installer_kernel_cmdline(arch))?)
   efi.efi_write_esp(fat_tools, media_loader, media_esp)
-  let esp = {source: media_esp, type_guid: system_image.image_esp_partition_type_guid()?, guid_byte: esp_guid_byte, name: "LAPUTA_INSTALLER_ESP"}
+  let esp = {source: media_esp, type_guid: system_image.image_esp_partition_type_guid()?, partuuid: installer_esp_partuuid, name: "LAPUTA_INSTALLER_ESP"}
   InstallerLoaders(.StubKernel(stub, kernel), [esp])
 }
 
@@ -271,8 +266,8 @@ proc build_host() {
   if combined and kernel_source_raw != "" {
     fail "combined installer requires the server profile kernel"
   }
-  let server = installation.installation_profile_candidate(installation.installation_profile_parse("server")?)
-  let desktop = installation.installation_profile_candidate(installation.installation_profile_parse("desktop")?)
+  let server = installation.installation_profile_candidate(.Server)
+  let desktop = installation.installation_profile_candidate(.Desktop)
   let primary_profile = if combined { server } else { profile }
   let outputs = system_build.outputs(fp"{root}/target/laputa/{primary_profile}")
   let bundle_lease = build_store.lease_path(outputs.disk)?
@@ -343,10 +338,10 @@ proc build_host() {
   let server_share = if combined { fp"{share}/server" } else { share }
   media_host.stage_installer_payload(server_share, arch, loaders.installed, bundle, rootfs)
   var image_payloads: List[media_host.IsoPayload] = [
-    {source: rootfs, type_guid: linux_type, guid_byte: image_guid_byte, name: if combined { "LAPUTA_SERVER" } else { "LAPUTA_PAYLOAD" }},
+    {source: rootfs, type_guid: linux_type, partuuid: payload.payload_image_partuuid(), name: "LAPUTA_PAYLOAD"},
   ]
   let desktop_rootfs = fp"{work}/payload-desktop.ext4"
-  defer desktop_rootfs.remove()
+  defer desktop_rootfs.remove(missing_ok: true)
   if let candidate = desktop_bundle {
     let _ = system_image.extract_root_partition(candidate.disk, desktop_rootfs)?
     guard let stub = candidate.efi_stub else { fail "desktop profile has no stubx64.efi" }
@@ -359,7 +354,7 @@ proc build_host() {
     kernel,
     arch,
     [
-      {source: fp"{work}/installer-root.ext4", type_guid: linux_type, guid_byte: installer_root_guid_byte, name: "LAPUTA_INSTALLER_ROOT"},
+      {source: fp"{work}/installer-root.ext4", type_guid: linux_type, partuuid: payload.payload_installer_root_partuuid(), name: "LAPUTA_INSTALLER_ROOT"},
       @image_payloads,
       @loaders.media,
     ],

@@ -110,8 +110,20 @@ export proc installer_payload(root: Path, selected: installation_profile.Install
   }
   match selected {
     installation_profile.Server => Ok({directory: server, manifest: server_manifest, partuuid: payload.payload_image_partuuid()})
-    installation_profile.Desktop => Ok({directory: desktop, manifest: desktop_manifest, partuuid: "88888888-8888-8888-8888-888888888888"})
+    installation_profile.Desktop => Ok({directory: desktop, manifest: desktop_manifest, partuuid: payload.payload_desktop_partuuid()})
   }
+}
+
+## Resolve both payloads on the boot medium before offering any disk for installation.
+export proc installer_medium(sys_block: Path, root: Path, selected: InstallerPayload) [fs, error] -> Result[Path, Error] {
+  let boot = payload.payload_installer_root_partuuid()
+  let primary = disk_selection.partition_device_on_medium(sys_block, boot, payload.payload_image_partuuid())?
+  if selected.directory != root {
+    let desktop = disk_selection.partition_device_on_medium(sys_block, boot, payload.payload_desktop_partuuid())?
+    return Ok(desktop) when selected.partuuid == payload.payload_desktop_partuuid()
+  }
+  guard selected.partuuid == payload.payload_image_partuuid() else { fail "unexpected installer partition" }
+  primary
 }
 
 # Every disk that can be written to, with what it holds. A disk whose contents cannot be read is reported as in use, because it is not known to be blank.
@@ -129,7 +141,7 @@ proc list_disks() -> Result[List[disk_selection.DiskCandidate]] {
       let candidate = disk_selection.disk_candidate(
         p"/sys/block",
         device.path,
-        [payload.payload_installer_root_partuuid(), payload.payload_image_partuuid(), "88888888-8888-8888-8888-888888888888"],
+        [payload.payload_installer_root_partuuid(), payload.payload_image_partuuid(), payload.payload_desktop_partuuid()],
         mounted,
         swaps,
         signatures,
@@ -490,6 +502,9 @@ proc install_to_disk(disk: Path, ci: Bool, auto: Bool, document: Str?, selected:
   let manifest = selected.manifest
   let desktop = desktop_answers(medium, auto)?
   let answers = Answers(document:, password: desktop.password, zone: desktop.zone, boot_hooks: if ci { PROOF_BOOT_HOOKS } else { null })
+  guard installer_medium(p"/sys/block", fp"{PAYLOAD_DIR}", selected)? == medium else {
+    return Err(InstallerError.Failed(kind: "payload", message: "installer medium changed during setup"))
+  }
   phase.phase_write_line(f"Installing Laputa {manifest.profile} to {disk}")
   install_generation(selected.directory, disk, ci, manifest, medium, answers)
   phase.phase_write_line("Laputa install complete. Remove installer media before booting the target disk.")
@@ -568,11 +583,7 @@ proc run_installer(argv: List[Str]) {
     profile = installation_profile.installation_profile_parse(io.stdin_line()?.trim())?
   }
   let selected = installer_payload(root, profile)?
-  if ! (root / "payload.json").exists()? {
-    let _ = disk_selection.partition_device(p"/sys/block", payload.payload_image_partuuid())?
-    let _ = disk_selection.partition_device(p"/sys/block", "88888888-8888-8888-8888-888888888888")?
-  }
-  let medium = disk_selection.partition_device(p"/sys/block", selected.partuuid)?
+  let medium = installer_medium(p"/sys/block", root, selected)?
   let document = first_boot_document(document_source)?
   let disks = list_disks()?
 
