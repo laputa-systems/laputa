@@ -1,10 +1,9 @@
 ##! Acquire package objects from static origins into a verified local cache.
+use pm.distribution
 use pm.package_catalog as catalog
 use pm.types
-use system.release_head
-use system.updater
 
-proc verify_cached(object: release_head.StoredObject, file: Path) {
+proc verify_cached(object: distribution.StoredObject, file: Path) {
   with root = fs.open_root(file.parent())? {
     let name: RelPath = fp"{object.sha256}".require()?
     let metadata = root.metadata(name)?
@@ -17,7 +16,7 @@ proc verify_cached(object: release_head.StoredObject, file: Path) {
   }
 }
 
-proc acquire_object(origins: List[updater.Origin], object: release_head.StoredObject, cache: Path) -> Result[Path, Error] {
+proc acquire_object(origins: List[distribution.Origin], object: distribution.StoredObject, cache: Path) -> Result[Path, Error] {
   let destination = cache / object.sha256
   if destination.exists(follow_symlinks: false)? {
     verify_cached(object, destination)?
@@ -27,7 +26,7 @@ proc acquire_object(origins: List[updater.Origin], object: release_head.StoredOb
   let temporary = root.tempdir(prefix: ".package-download-")?
   let directory = temporary.host_path()?
   defer directory.remove()
-  let downloaded = updater.fetch_object(origins, object, directory)?
+  let downloaded = distribution.fetch_object(origins, object, directory)?
   verify_cached(object, downloaded)?
   match fs.rename_noreplace(downloaded, destination) {
     Ok(_) => {}
@@ -38,13 +37,13 @@ proc acquire_object(origins: List[updater.Origin], object: release_head.StoredOb
 }
 
 ## Return required catalog objects absent from CACHE after verifying every present object.
-export proc package_download_missing(value: catalog.PackageCatalog, keys: List[Str], cache: Path) [fs, error] -> Result[List[release_head.StoredObject], Error] {
+export proc package_download_missing(value: catalog.PackageCatalog, keys: List[Str], cache: Path) [fs, error] -> Result[List[distribution.StoredObject], Error] {
   let objects = catalog.acquisition(value, keys, [])?
   return objects unless cache.exists(follow_symlinks: false)?
   guard cache.metadata()?.kind == "dir" else {
     return Err(types.PmError.PackageContract("package object cache is not a directory"))
   }
-  var missing: List[release_head.StoredObject] = []
+  var missing: List[distribution.StoredObject] = []
   for object in objects {
     let file = cache / object.sha256
     if file.exists(follow_symlinks: false)? { verify_cached(object, file)? } else { missing += [object] }
@@ -57,7 +56,7 @@ export proc package_download_missing(value: catalog.PackageCatalog, keys: List[S
 export proc package_download_acquire(
   value: catalog.PackageCatalog,
   keys: List[Str],
-  origins: List[updater.Origin],
+  origins: List[distribution.Origin],
   cache: Path,
 ) [fs, net, time, error] -> Result[List[Path], Error] {
   let objects = catalog.acquisition(value, keys, [])?

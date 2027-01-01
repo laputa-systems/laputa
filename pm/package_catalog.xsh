@@ -1,9 +1,9 @@
 ##! Typed metadata and immutable object coordinates for package distribution.
+use pm.distribution
 use pm.digest as pm_digest
 use pm.proof as pm_proof
 use pm.store
 use pm.types
-use system.release_head
 
 ## A package identity and its immutable distribution objects.
 export type PackageRow = {
@@ -17,9 +17,9 @@ export type PackageRow = {
   proof_sha256: Str,
   legacy_payload_sha256: Str,
   tar_sha256: Str,
-  payload: release_head.StoredObject,
-  metadata: release_head.StoredObject,
-  proof: release_head.StoredObject,
+  payload: distribution.StoredObject,
+  metadata: distribution.StoredObject,
+  proof: distribution.StoredObject,
   dependency_keys: List[Str],
   runtime_dependency_keys: List[Str],
 }
@@ -86,9 +86,9 @@ export proc publication_row(value: types.RepoPublication, encoded: Path) [fs, er
   compression.transform(encoded, encoded_tar, format: "zstd", decode: true)?
   let tar_sha256 = hash.sha256(original_tar)?.hex()
   guard tar_sha256 == hash.sha256(encoded_tar)?.hex() else { return Err(types.PmError.PackageContract("encoded payload differs from artifact tar")) }
-  let payload = release_head.StoredObject(sha256: hash.sha256(encoded)?.hex(), size: encoded.metadata()?.size)
-  let metadata = release_head.StoredObject(sha256: receipt.metadata_sha256, size: value.metadata.metadata()?.size)
-  let proof = release_head.StoredObject(sha256: hash.sha256(value.proof)?.hex(), size: value.proof.metadata()?.size)
+  let payload = distribution.StoredObject(sha256: hash.sha256(encoded)?.hex(), size: encoded.metadata()?.size)
+  let metadata = distribution.StoredObject(sha256: receipt.metadata_sha256, size: value.metadata.metadata()?.size)
+  let proof = distribution.StoredObject(sha256: hash.sha256(value.proof)?.hex(), size: value.proof.metadata()?.size)
   let row: PackageRow = {
     name: node.name, ver: node.ver, rel: node.rel, artifact_key: node.artifact_key,
     recipe_sha256: node.recipe_sha256, executor_sha256: receipt.executor_sha256,
@@ -102,12 +102,12 @@ export proc publication_row(value: types.RepoPublication, encoded: Path) [fs, er
   row
 }
 
-pure valid_object(value: release_head.StoredObject) -> Bool {
+pure valid_object(value: distribution.StoredObject) -> Bool {
   value.size > 0 and pm_digest.digest_is_sha256(value.sha256)
 }
 
 ## Verify a downloaded or cached object's bytes against the catalog.
-export proc verify_object(value: release_head.StoredObject, file: Path) [fs, error] -> Result[Unit, Error] {
+export proc verify_object(value: distribution.StoredObject, file: Path) [fs, error] -> Result[Unit, Error] {
   guard valid_object(value) and file.metadata()?.size == value.size and hash.sha256(file)?.hex() == value.sha256 else {
     return Err(types.PmError.PackageContract("package object does not match catalog"))
   }
@@ -125,7 +125,7 @@ export pure validate(value: PackageCatalog) -> Result[Unit, Error] {
   }
   var keys: Map[Bool] = {}
   var objects: Map[Int] = {}
-  var payloads: Map[release_head.StoredObject] = {}
+  var payloads: Map[distribution.StoredObject] = {}
   var tar_by_payload: Map[Str] = {}
   for row in value.packages {
     let digests = [row.artifact_key, row.recipe_sha256, row.executor_sha256, row.proof_key, row.proof_sha256, row.legacy_payload_sha256, row.tar_sha256] + row.dependency_keys + row.runtime_dependency_keys
@@ -177,7 +177,7 @@ export proc decode(text: Str) [error] -> Result[PackageCatalog, Error] {
 }
 
 ## Find an existing payload by the digest of its uncompressed tar bytes.
-export pure reusable_payload(value: PackageCatalog, tar_sha256: Str) -> Result[release_head.StoredObject?, Error] {
+export pure reusable_payload(value: PackageCatalog, tar_sha256: Str) -> Result[distribution.StoredObject?, Error] {
   validate(value)?
   guard pm_digest.digest_is_sha256(tar_sha256) else { return Err(types.PmError.PackageContract("invalid tar digest")) }
   for row in value.packages { return row.payload when row.tar_sha256 == tar_sha256 }
@@ -185,9 +185,9 @@ export pure reusable_payload(value: PackageCatalog, tar_sha256: Str) -> Result[r
 }
 
 ## Plan the distinct objects absent from a verified local object cache.
-export pure acquisition(value: PackageCatalog, keys: List[Str], present: List[Str]) -> Result[List[release_head.StoredObject], Error] {
+export pure acquisition(value: PackageCatalog, keys: List[Str], present: List[Str]) -> Result[List[distribution.StoredObject], Error] {
   validate(value)?
-  var needed: List[release_head.StoredObject] = []
+  var needed: List[distribution.StoredObject] = []
   var seen: Map[Bool] = {}
   for digest in present { seen[digest] = true }
   var rows: Map[PackageRow] = {}

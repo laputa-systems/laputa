@@ -1,14 +1,14 @@
 ##! Stage artifacts from an authenticated package catalog and a local static repository.
+use pm.distribution
 use pm.package_catalog as catalog
 use pm.payload_archive
 use pm.store
 use pm.types
 use pm.util
-use system.release_head
 
 type MetadataIdentity = {name: Str, ver: Str, rel: Str}
 
-proc verified_object(repository: Path?, cache: Path, object: release_head.StoredObject) -> Result[Path, Error] {
+proc verified_object(repository: Path?, cache: Path, object: distribution.StoredObject) -> Result[Path, Error] {
   let destination = cache / object.sha256
   if destination.exists(follow_symlinks: false)? {
     guard destination.metadata()?.kind == "file" else {

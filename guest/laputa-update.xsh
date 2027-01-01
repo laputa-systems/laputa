@@ -1,6 +1,7 @@
 ##! laputa-update: install the newest release from the release head this machine follows.
 use system.installed_activation
 use system.release_head
+use pm.distribution
 use system.updater
 
 const usage = """usage: laputa-update COMMAND
@@ -59,7 +60,7 @@ proc main(...argv: List[Str]) [fs, net, process, time, error, io] {
     return when config == null
     let checked = updater.check(found, config, arch, now, tries: 1)
     # Without a network nothing is known about this system.
-    return when checked is Ok(_) or checked is Err(updater.UpdateError.Unreachable)
+    return when checked is Ok(_) or checked is Err(distribution.UpdateError.Unreachable)
     let _ = checked?
     return
   }

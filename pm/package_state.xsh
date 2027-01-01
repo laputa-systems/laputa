@@ -2,7 +2,7 @@
 use pm.digest as pm_digest
 use pm.package_head
 use pm.types
-use system.signed_head
+use pm.signed_head
 
 ## A package head acceptance state that is damaged or unsafe to use.
 export error PackageStateError = Corrupt(message: Str)

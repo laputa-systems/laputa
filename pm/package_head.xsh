@@ -1,9 +1,9 @@
 ##! The signed package head and its compressed catalog object.
+use pm.distribution
 use pm.digest as pm_digest
 use pm.package_catalog
 use pm.types
-use system.release_head
-use system.signed_head
+use pm.signed_head
 
 ## The format of the packages head.
 export const package_head_format = "laputa-package-head-1"
@@ -11,7 +11,7 @@ const head_name = "packages"
 const catalog_limit = 256MiB
 
 ## A compressed catalog and the descriptor naming its stored bytes.
-export type PackedCatalog = {object: release_head.StoredObject, bytes: Bytes}
+export type PackedCatalog = {object: distribution.StoredObject, bytes: Bytes}
 
 type PackageHeadPayload = {
   format: Str,
@@ -22,12 +22,12 @@ type PackageHeadPayload = {
   serial: Int,
   issued_at: Int,
   expires_at: Int,
-  catalog: release_head.StoredObject,
+  catalog: distribution.StoredObject,
 }
 
-type CatalogObject = {catalog: release_head.StoredObject}
+type CatalogObject = {catalog: distribution.StoredObject}
 
-pure valid_object(object: release_head.StoredObject) -> Bool {
+pure valid_object(object: distribution.StoredObject) -> Bool {
   object.size > 0 and object.size <= catalog_limit and pm_digest.digest_is_sha256(object.sha256)
 }
 
@@ -42,14 +42,14 @@ export proc package_head_pack_catalog(value: package_catalog.PackageCatalog) [er
   let raw = bytes.from_text(package_catalog.encode(value)?)
   guard raw.len() <= catalog_limit else { return Err(types.PmError.PackageContract("package catalog exceeds size limit")) }
   let encoded = compression.compress(raw, .Zstd, level: 19)?
-  let object = release_head.StoredObject(encoded.len(), encoded.sha256().hex())
+  let object = distribution.StoredObject(encoded.len(), encoded.sha256().hex())
   guard valid_object(object) else { return Err(types.PmError.PackageContract("invalid package catalog object")) }
   PackedCatalog(object:, bytes: encoded)
 }
 
 ## Encode the payload of the packages head for LABEL and the compressed catalog descriptor.
-export proc package_head_payload(label: signed_head.HeadLabel, object: release_head.StoredObject) [error] -> Result[Str, Error] {
-  guard label.format == package_head_format and label.repository == release_head.repository and label.name == head_name and (label.arch == "x86_64" or label.arch == "aarch64") and valid_object(object) else {
+export proc package_head_payload(label: signed_head.HeadLabel, object: distribution.StoredObject) [error] -> Result[Str, Error] {
+  guard label.format == package_head_format and label.repository == distribution.repository and label.name == head_name and (label.arch == "x86_64" or label.arch == "aarch64") and valid_object(object) else {
     return Err(types.PmError.PackageContract("invalid package head label or catalog object"))
   }
   json.encode(PackageHeadPayload(
@@ -60,13 +60,13 @@ export proc package_head_payload(label: signed_head.HeadLabel, object: release_h
 
 ## Verify a packages head against TARGET and the caller's trusted roots and accepted state.
 export proc package_head_open(data: Bytes, target: types.Target, roots: List[signed_head.PublicKey], accepted: signed_head.AcceptedHead?, now: Int) [error] -> Result[signed_head.VerifiedHead, Error] {
-  signed_head.open_head(data, signed_head.HeadExpectation(format: package_head_format, repository: release_head.repository, name: head_name, arch: target_arch(target)?, roots:, accepted:, now:))
+  signed_head.open_head(data, signed_head.HeadExpectation(format: package_head_format, repository: distribution.repository, name: head_name, arch: target_arch(target)?, roots:, accepted:, now:))
 }
 
 ## Return the catalog descriptor from a verified packages head for TARGET.
-export proc package_head_object(head: signed_head.VerifiedHead, target: types.Target) [error] -> Result[release_head.StoredObject, Error] {
+export proc package_head_object(head: signed_head.VerifiedHead, target: types.Target) [error] -> Result[distribution.StoredObject, Error] {
   let arch = target_arch(target)?
-  guard head.label.format == package_head_format and head.label.repository == release_head.repository and head.label.name == head_name and head.label.arch == arch else {
+  guard head.label.format == package_head_format and head.label.repository == distribution.repository and head.label.name == head_name and head.label.arch == arch else {
     return Err(types.PmError.PackageContract("package head does not match target"))
   }
   let object = json.decode(head.payload)?.require(CatalogObject)?.catalog

@@ -1,3 +1,4 @@
+use pm.distribution
 use pm.package_catalog as catalog
 use pm.package_download
 use pm.package_fetch as fetch
@@ -5,8 +6,6 @@ use pm.payload_archive
 use pm.proof
 use pm.store
 use pm.types
-use system.release_head
-use system.updater
 
 pure digest(value: Str) -> Str { bytes.from_text(value).sha256().hex() }
 
@@ -111,7 +110,7 @@ test test_fetch_rejects_missing_changed_and_mismatched_objects [fs, error] { |ct
   assert fetch.package_fetch_stage(bad_metadata, .X86_64LinuxMusl, planned, repository, root / "metadata-cache", root / "metadata") is Err(_)
   let other_proof = root / "other-proof"
   proof.write_artifact_receipt(other_proof, node("other"), row.legacy_payload_sha256)?
-  let proof_object = release_head.StoredObject(sha256: hash.sha256(other_proof)?.hex(), size: other_proof.metadata()?.size)
+  let proof_object = distribution.StoredObject(sha256: hash.sha256(other_proof)?.hex(), size: other_proof.metadata()?.size)
   other_proof.copy(to: objects / proof_object.sha256)?
   let bad_proof: catalog.PackageCatalog = {...value, packages: [{...row, proof: proof_object}]}
   assert fetch.package_fetch_stage(bad_proof, .X86_64LinuxMusl, planned, repository, root / "proof-cache", root / "proof") is Err(_)
@@ -130,7 +129,7 @@ test test_fetch_rejects_missing_changed_and_mismatched_objects [fs, error] { |ct
   }
 }
 
-pure release_object(value: Str) -> release_head.StoredObject {
+pure release_object(value: Str) -> distribution.StoredObject {
   {sha256: digest(value), size: value.byte_len()}
 }
 
@@ -178,7 +177,7 @@ test test_cache_only_stages_and_revalidates_without_repository [fs, error] { |ct
   assert fetch.package_fetch_cached(bad_metadata, .X86_64LinuxMusl, first, cache, root / "metadata") is Err(_)
   let wrong_proof = root / "wrong-proof"
   proof.write_artifact_receipt(wrong_proof, node("other"), one.legacy_payload_sha256)?
-  let proof_object = release_head.StoredObject(sha256: hash.sha256(wrong_proof)?.hex(), size: wrong_proof.metadata()?.size)
+  let proof_object = distribution.StoredObject(sha256: hash.sha256(wrong_proof)?.hex(), size: wrong_proof.metadata()?.size)
   wrong_proof.copy(to: cache / proof_object.sha256)?
   let bad_proof: catalog.PackageCatalog = {...value, packages: [{...one, proof: proof_object}]}
   assert fetch.package_fetch_cached(bad_proof, .X86_64LinuxMusl, first, cache, root / "proof") is Err(_)
@@ -234,7 +233,7 @@ test test_downloaded_cache_stages_after_server_stops [fs, process, net, time, er
   let url_file = fp"{repository}.url"
   wait until url_file.exists() within 10s every 20ms
   let url = url_file.read_text()?
-  let origins: List[updater.Origin] = [{heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/"}]
+  let origins: List[distribution.Origin] = [{heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/"}]
   let cache = root / "cache"
   let _ = package_download.package_download_acquire(value, [planned.artifact_key], origins, cache)?
   let log = fp"{repository}.log"

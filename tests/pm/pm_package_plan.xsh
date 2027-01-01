@@ -1,16 +1,17 @@
+use pm.distribution
 use pm.catalog as recipes
 use pm.package_catalog as packages
 use pm.package_plan
 use pm.plan
+use pm.plan_json
 use pm.policy
 use pm.store
 use pm.types
-use system.release_head
 
 pure digest(value: Str) -> Str { bytes.from_text(value).sha256().hex() }
-pure object(value: Str) -> release_head.StoredObject { {size: value.byte_len(), sha256: digest(value)} }
+pure object(value: Str) -> distribution.StoredObject { {size: value.byte_len(), sha256: digest(value)} }
 
-proc local_plan(ctx: TestContext, label: Str, version: Str = "1", root_name: Str = "runtime-lib") [fs, env, error] -> Result[types.BuildPlan, Error] {
+proc local_plan(ctx: TestContext, label: Str, version: Str = "1", root_name: Str = "runtime-lib", target: types.Target = .Aarch64LinuxMusl) [fs, env, error] -> Result[types.BuildPlan, Error] {
   let root = test.temp_dir(ctx, name: label)?
   let _ = fs.copy_tree(p"tests/pm/fixtures/graph-catalog/packages", root / "packages", parents: true, overwrite: true)?
   if version != "1" {
@@ -20,8 +21,9 @@ proc local_plan(ctx: TestContext, label: Str, version: Str = "1", root_name: Str
   (root / "pm").mkdir()
   p"tests/pm/fixtures/fingerprint-executor/pm/proof.xsh".copy(to: root / "pm/proof.xsh")
   let catalog = recipes.load(root)?
-  let snapshot: types.RemoteSnapshot = {target: .Aarch64LinuxMusl, index_sha256: "empty", packages: []}
-  plan.resolve(catalog, snapshot, policy.aarch64_docker(), [root_name], false)?
+  let snapshot: types.RemoteSnapshot = {target, index_sha256: "empty", packages: []}
+  let build_policy = if target == .X86_64LinuxMusl { policy.x86_64_docker() } else { policy.aarch64_docker() }
+  plan.resolve(catalog, snapshot, build_policy, [root_name], false)?
 }
 
 pure row(node: types.PlanNode) -> packages.PackageRow {
@@ -138,4 +140,108 @@ test rejects_corrupt_and_linked_cache_objects_without_scanning_unrelated_files [
   let link = test.temp_dir(ctx, name: "linked-cache-parent")? / "cache"
   link.symlink(to: cache)?
   assert package_plan.package_plan_select(value, catalog, link) is Err(_)
+}
+
+test binds_exact_keys_and_roundtrips_a_mixed_plan [fs, env, error] { |ctx|
+  let value = local_plan(ctx, "bind-mixed", root_name: "app")?
+  assert value.nodes.len() == 4
+  let first = row(value.nodes[0])
+  let third = row(value.nodes[2])
+  let older = {...first, artifact_key: digest("old artifact"), metadata: object("old metadata")}
+  let remote: packages.PackageCatalog = {format: packages.format, target: "aarch64-linux-musl", packages: [older, first, third]}
+  let bound = package_plan.package_plan_bind(value, remote, digest("catalog"))?
+  assert bound.remote_index_sha256 == digest("catalog") and bound.plan_sha256 != value.plan_sha256
+  let all_local = package_plan.package_plan_bind(value, {...remote, packages: []}, digest("catalog"))?
+  assert all_local.nodes == value.nodes and all_local.remote_index_sha256 == digest("catalog")
+  assert package_plan.package_plan_bind(all_local, {...remote, packages: []}, digest("catalog"))? == all_local
+  for i in range(value.nodes.len()) {
+    let original = value.nodes[i]
+    let actual = bound.nodes[i]
+    assert actual.artifact_key == original.artifact_key and actual.proof_key == original.proof_key
+    assert actual.recipe_sha256 == original.recipe_sha256 and actual.proof_sha256 == original.proof_sha256
+    assert actual.dependencies == original.dependencies
+    if i == 0 or i == 2 {
+      let expected = if i == 0 { first } else { third }
+      assert actual.action == .ReusePackage
+      assert actual.remote != null
+      let retrieval = actual.remote
+      assert retrieval.arch == "aarch64"
+      assert retrieval.metadata == f"v3/objects/{expected.metadata.sha256}"
+      assert retrieval.metadata_sha256 == expected.metadata.sha256
+      assert types.remote_payload_tarball(retrieval.payload) == f"v3/objects/{expected.payload.sha256}"
+      assert types.remote_payload_sha256(retrieval.payload) == expected.payload.sha256
+    } else {
+      assert actual == original
+    }
+  }
+  assert package_plan.package_plan_bind(bound, remote, digest("catalog"))? == bound
+  let file = test.temp_dir(ctx, name: "bound-plan")? / "plan.json"
+  plan_json.write_plan(file, bound)?
+  assert plan_json.read(file)? == bound
+}
+
+test binding_rejects_mismatches_and_unmatched_or_legacy_remote_nodes [fs, env, error] { |ctx|
+  let value = local_plan(ctx, "bind-invalid")?
+  let node = value.nodes[0]
+  let good = row(node)
+  let remote: packages.PackageCatalog = {format: packages.format, target: "aarch64-linux-musl", packages: [good]}
+  assert package_plan.package_plan_bind(value, remote, "not-a-sha256") is Err(_)
+  assert package_plan.package_plan_bind(value, {...remote, target: "x86_64-linux-musl"}, digest("catalog")) is Err(_)
+  for changed in [
+    {...good, name: "other"}, {...good, ver: "other"}, {...good, rel: "other"},
+    {...good, recipe_sha256: digest("other recipe")}, {...good, proof_key: digest("other proof key")},
+    {...good, proof_sha256: digest("other proof input")}, {...good, dependency_keys: [digest("other dependency")]},
+  ] {
+    assert package_plan.package_plan_bind(value, {...remote, packages: [changed]}, digest("catalog")) is Err(_)
+  }
+  let bound = package_plan.package_plan_bind(value, remote, digest("catalog"))?
+  assert package_plan.package_plan_bind(bound, {...remote, packages: []}, digest("catalog")) is Err(_)
+  let retrieval: types.RemoteRetrieval = {arch: "aarch64", payload: .RemoteArchive({tarball: "legacy/file", sha256: digest("payload")}), metadata: "legacy/meta", metadata_sha256: digest("metadata")}
+  let legacy_node: types.PlanNode = {...node, action: .ReuseRemote("legacy"), remote: retrieval}
+  let legacy: types.BuildPlan = {...value, nodes: [legacy_node], remote_index_sha256: digest("legacy"), plan_sha256: ""}
+  let valid_legacy = {...legacy, plan_sha256: plan.fingerprint(legacy)?}
+  plan.validate(valid_legacy)?
+  assert package_plan.package_plan_bind(valid_legacy, remote, digest("catalog")) is Err(_)
+  let disguised_node: types.PlanNode = {...legacy_node, action: .ReusePackage}
+  let disguised: types.BuildPlan = {...legacy, nodes: [disguised_node]}
+  assert plan.fingerprint(disguised) is Err(_)
+  let metadata_node = {...disguised_node, remote: {...retrieval, payload: types.MetadataOnly}}
+  assert plan.fingerprint({...disguised, nodes: [metadata_node]}) is Err(_)
+  let changed_row = {...good, metadata: object("new metadata")}
+  let rebound = package_plan.package_plan_bind(bound, {...remote, packages: [changed_row]}, digest("new catalog"))?
+  assert rebound != bound and rebound.nodes[0].remote != bound.nodes[0].remote
+}
+
+test binds_x86_catalog_with_x86_retrieval [fs, env, error] { |ctx|
+  let value = local_plan(ctx, "bind-x86", target: .X86_64LinuxMusl)?
+  let item = row(value.nodes[0])
+  let remote: packages.PackageCatalog = {format: packages.format, target: "x86_64-linux-musl", packages: [item]}
+  let bound = package_plan.package_plan_bind(value, remote, digest("catalog"))?
+  let retrieval = bound.nodes[0].remote
+  assert retrieval != null and retrieval.arch == "x86_64"
+  assert types.remote_payload_sha256(retrieval.payload) == item.payload.sha256
+}
+
+test changed_dependencies_never_reuse_a_prior_key [fs, env, error] { |ctx|
+  let before = local_plan(ctx, "bind-old", "1", "app")?
+  let after = local_plan(ctx, "bind-new", "2", "app")?
+  let rows = [row(node) for node in before.nodes]
+  let remote: packages.PackageCatalog = {format: packages.format, target: "aarch64-linux-musl", packages: rows}
+  let bound = package_plan.package_plan_bind(after, remote, digest("catalog"))?
+  assert bound.nodes.len() == after.nodes.len()
+  var rebuilt = 0
+  for i in range(after.nodes.len()) {
+    let node = bound.nodes[i]
+    if node.artifact_key in [item.artifact_key for item in rows] {
+      assert node.action == .ReusePackage
+    } else {
+      assert node == after.nodes[i]
+      rebuilt += 1
+    }
+  }
+  assert rebuilt > 0
+  let app = rows[3]
+  assert ! app.runtime_dependency_keys.is_empty()
+  let wrong_runtime = [@rows[..3], {...app, runtime_dependency_keys: []}]
+  assert package_plan.package_plan_bind(before, {...remote, packages: wrong_runtime}, digest("catalog")) is Err(_)
 }

@@ -1,7 +1,8 @@
 ##! Heads are refused when they are expired, replayed, unsigned or changed, a new key epoch replaces a stolen key, and an interrupted publication leaves the last one valid.
+use pm.distribution
 use system.publisher
 use system.release_head
-use system.signed_head
+use pm.signed_head
 use system.update_pack
 
 const now = 1000000
@@ -21,22 +22,22 @@ proc roots() [error] -> Result[List[signed_head.PublicKey], Error] {
 }
 
 proc signer(epoch: Int, release_seed: Bytes, root_seed: Bytes) [error] -> Result[publisher.Signer, Error] {
-  let statement = signed_head.sign_statement(release_head.repository, epoch, signed_head.public_key(release_seed)?, root_seed)?
+  let statement = signed_head.sign_statement(distribution.repository, epoch, signed_head.public_key(release_seed)?, root_seed)?
   publisher.Signer(statement:, release_seed:, roots: roots()?)
 }
 
 proc expected(accepted: signed_head.AcceptedHead?, at: Int) [error] -> Result[signed_head.HeadExpectation, Error] {
-  signed_head.HeadExpectation(format: release_head.head_format, repository: release_head.repository, name: "stable", arch: "x86_64", roots: roots()?, accepted:, now: at)
+  signed_head.HeadExpectation(format: release_head.head_format, repository: distribution.repository, name: "stable", arch: "x86_64", roots: roots()?, accepted:, now: at)
 }
 
-pure row(generation: Str, client: Int, needs_client: Int, object: release_head.StoredObject) -> release_head.ReleaseRow {
+pure row(generation: Str, client: Int, needs_client: Int, object: distribution.StoredObject) -> release_head.ReleaseRow {
   let file = update_pack.FileDigest(size: 1, sha256: "a".repeat(64) ?? "")
   release_head.ReleaseRow(generation:, state_format: "s1", client:, needs_client:, root: file, kernel: file, receipt: file, full: [object], deltas: [])
 }
 
 proc head(epoch: Int, serial: Int, release_seed: Bytes, issued_at: Int = now, valid: Int = month) [error] -> Result[Bytes, Error] {
-  let label = signed_head.HeadLabel(format: release_head.head_format, repository: release_head.repository, name: "stable", arch: "x86_64", epoch:, serial:, issued_at:, expires_at: issued_at + valid)
-  let object = release_head.StoredObject(size: 1, sha256: "b".repeat(64)?)
+  let label = signed_head.HeadLabel(format: release_head.head_format, repository: distribution.repository, name: "stable", arch: "x86_64", epoch:, serial:, issued_at:, expires_at: issued_at + valid)
+  let object = distribution.StoredObject(size: 1, sha256: "b".repeat(64)?)
   let payload = release_head.payload(label, [row("c".repeat(64)?, 1, 1, object)])?
   signed_head.seal(signer(epoch, release_seed, keys()?.root)?.statement, payload, release_seed)
 }
@@ -75,7 +76,7 @@ test test_unsigned_and_changed_heads_are_refused { |ctx|
   let text = sound as Str
 
   # A release key that only its owner names.
-  let label = signed_head.HeadLabel(format: release_head.head_format, repository: release_head.repository, name: "stable", arch: "x86_64", epoch: 1, serial: 9, issued_at: now, expires_at: now + month)
+  let label = signed_head.HeadLabel(format: release_head.head_format, repository: distribution.repository, name: "stable", arch: "x86_64", epoch: 1, serial: 9, issued_at: now, expires_at: now + month)
   let self_named = signer(1, stolen, stolen)?.statement
   assert "no root key" in said(signed_head.seal(self_named, json.encode(label)?, stolen)?, expected(null, now)?)?
   # A statement for one key, with a payload that another key signed.
@@ -91,7 +92,7 @@ test test_unsigned_and_changed_heads_are_refused { |ctx|
 
 test test_either_root_key_is_enough { |ctx|
   let release = keys()?.release
-  let label = signed_head.HeadLabel(format: release_head.head_format, repository: release_head.repository, name: "stable", arch: "x86_64", epoch: 1, serial: 1, issued_at: now, expires_at: now + month)
+  let label = signed_head.HeadLabel(format: release_head.head_format, repository: distribution.repository, name: "stable", arch: "x86_64", epoch: 1, serial: 1, issued_at: now, expires_at: now + month)
   let backed_up = signer(1, release, keys()?.backup)?.statement
   assert said(signed_head.seal(backed_up, json.encode(label)?, release)?, expected(null, now)?)? == "accepted"
 }
@@ -104,13 +105,13 @@ test test_a_new_epoch_replaces_a_stolen_key { |ctx|
   assert "two release keys" in said(head(2, 5, keys()?.stolen)?, expected(replaced.accepted, now + 1)?)?
 }
 
-proc put_object(store: Path, text: Str) [fs, error] -> Result[release_head.StoredObject, Error] {
+proc put_object(store: Path, text: Str) [fs, error] -> Result[distribution.StoredObject, Error] {
   let data = bytes.from_text(text)
   let sha256 = data.sha256().hex()
-  let path = publisher.object_path(store, sha256)
+  let path = distribution.object_path(store, sha256)
   path.parent().mkdir()
   path.write(data)
-  release_head.StoredObject(size: data.len(), sha256:)
+  distribution.StoredObject(size: data.len(), sha256:)
 }
 
 pure stable(at: Int) -> publisher.HeadRequest {
@@ -142,11 +143,11 @@ test test_heads_replace_each_other_in_the_store { |ctx|
   assert publisher.announce(store, stable(now + 2 * month), found, owner) is Err(_)
 
   # Nothing names an object that is missing or damaged.
-  let path = publisher.object_path(store, object.sha256)
-  let before = publisher.head_path(store, "stable", "x86_64").read_bytes()?
+  let path = distribution.object_path(store, object.sha256)
+  let before = distribution.head_path(store, "stable", "x86_64").read_bytes()?
   path.write("other")
   assert publisher.announce(store, stable(now + 2 * month), found, signer(2, keys()?.stolen, keys()?.root)?) is Err(_)
-  assert publisher.head_path(store, "stable", "x86_64").read_bytes()? == before
+  assert distribution.head_path(store, "stable", "x86_64").read_bytes()? == before
 }
 
 proc write_release(ctx: TestContext, at: Path, words: Str) [fs, process, error] -> Result[update_pack.Release, Error] {
@@ -169,7 +170,7 @@ proc readable(store: Path) [fs, error] -> Result[Str, Error] {
   let found = publisher.published_releases(store, stable(now), roots()?)?
   for row in found {
     for object in [@row.full, @[delta.pack for delta in row.deltas]] {
-      let path = publisher.object_path(store, object.sha256)
+      let path = distribution.object_path(store, object.sha256)
       guard path.metadata()?.size == object.size and hash.sha256(path)?.hex() == object.sha256 else { fail f"{object.sha256} is damaged" }
     }
   }
@@ -211,6 +212,6 @@ test test_an_interrupted_publication_leaves_the_last_one_valid { |ctx|
 
   # A machine rebuilds the release from the store.
   let out = update_pack.Release(root: fp"{root}/out-root", kernel: fp"{root}/out-kernel", receipt: fp"{root}/out-receipt")
-  let made = update_pack.apply(publisher.object_path(store, second.row.deltas[0].pack.sha256), update_pack.Base(root: old.root, kernel: old.kernel), out)?
+  let made = update_pack.apply(distribution.object_path(store, second.row.deltas[0].pack.sha256), update_pack.Base(root: old.root, kernel: old.kernel), out)?
   assert made == [second.row.root, second.row.kernel, second.row.receipt]
 }

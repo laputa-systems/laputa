@@ -545,6 +545,16 @@ proc validate_node(
       return Err(types.PmError.PackageContract(f"build plan node {node.name} reuses remote without retrieval data"))
     } else {
       validate_retrieval(retrieval, value.target)
+      if node.action == .ReusePackage {
+        let payload = types.remote_payload_sha256(retrieval.payload)
+        guard pm_digest.digest_is_sha256(value.remote_index_sha256)
+          and pm_digest.digest_is_sha256(payload)
+          and pm_digest.digest_is_sha256(retrieval.metadata_sha256)
+          and types.remote_payload_tarball(retrieval.payload) == f"v3/objects/{payload}"
+          and retrieval.metadata == f"v3/objects/{retrieval.metadata_sha256}" else {
+          return Err(types.PmError.PackageContract(f"invalid static package coordinates for {node.name}"))
+        }
+      }
       if node.artifact_key != expected_local {
         return Err(
           types.PmError.PackageContract(f"build plan node {node.name} artifact key does not match remote inputs"),

@@ -1,3 +1,4 @@
+use pm.distribution
 use pm.package_catalog as catalog
 use pm.package_fetch as fetch
 use pm.package_publish
@@ -5,11 +6,10 @@ use pm.payload_archive
 use pm.proof
 use pm.store
 use pm.types
-use system.release_head
 
 pure digest(value: Str) -> Str { bytes.from_text(value).sha256().hex() }
 
-pure object(value: Str) -> release_head.StoredObject { {sha256: digest(value), size: value.byte_len()} }
+pure object(value: Str) -> distribution.StoredObject { {sha256: digest(value), size: value.byte_len()} }
 
 pure row(key: Str, tar: Str, payload: Str) -> catalog.PackageRow {
   {
@@ -52,7 +52,7 @@ test test_catalog_rejects_invalid_or_conflicting_data [error] {
   }
   assert catalog.validate({...value, target: "aarch64-linux-musl"}) is Ok(_)
   assert catalog.decode("{}") is Err(_)
-  assert catalog.validate({...value, packages: [{...good, proof: release_head.StoredObject(sha256: "", size: 0)}]}) is Err(_)
+  assert catalog.validate({...value, packages: [{...good, proof: distribution.StoredObject(sha256: "", size: 0)}]}) is Err(_)
   assert catalog.validate({...value, packages: [good, {...good, artifact_key: digest("two"), payload: object("changed")}]}) is Err(_)
   assert catalog.validate({...value, packages: [good, {...good, artifact_key: digest("two"), tar_sha256: digest("other")}]}) is Err(_)
   assert catalog.validate({...value, packages: [{...good, runtime_dependency_keys: [digest("missing")]}]}) is Err(_)
@@ -122,7 +122,7 @@ test test_remote_fetched_proofs_can_be_republished [fs, error] { |ctx|
   assert catalog.publication_row(remote3, encoded)? == published
   assert package_publish.publish(root / "published-3", .X86_64LinuxMusl, [remote3], null)?.packages == [published]
   let remote_text = json.encode({format: "laputa-package-proof-1", origin: "remote", package_id: node.package_id, proof_key: node.proof_key, proof_input_sha256: node.proof_sha256, metadata_sha256: published.metadata.sha256})?
-  let remote_object = release_head.StoredObject(sha256: digest(remote_text), size: remote_text.byte_len())
+  let remote_object = distribution.StoredObject(sha256: digest(remote_text), size: remote_text.byte_len())
   (objects / remote_object.sha256).write(remote_text)?
   let remote_value: catalog.PackageCatalog = {...value, packages: [{...published, proof: remote_object}]}
   let fetched1 = fetch.package_fetch_stage(remote_value, .X86_64LinuxMusl, node, root / "repository", root / "cache", root / "stage-1")?
@@ -185,7 +185,7 @@ test test_remote_publication_rejects_invalid_proof_identity [fs, error] { |ctx|
     let staged: types.StagedArtifact = {payload: gzip, payload_sha256: hash.sha256(gzip)?.hex(), metadata, proof: proof_path, executor_sha256: digest("executor")}
     let bad = remote_publication(root / f"store-{i}", node, staged)?
     assert catalog.publication_row(bad, encoded) is Err(_), f"invalid proof case {i}"
-    let bad_object = release_head.StoredObject(sha256: hash.sha256(proof_path)?.hex(), size: proof_path.metadata()?.size)
+    let bad_object = distribution.StoredObject(sha256: hash.sha256(proof_path)?.hex(), size: proof_path.metadata()?.size)
     proof_path.copy(to: objects / bad_object.sha256, overwrite: true)?
     let bad_catalog: catalog.PackageCatalog = {format: catalog.format, target: "x86_64-linux-musl", packages: [{...row, proof: bad_object}]}
     assert fetch.package_fetch_stage(bad_catalog, .X86_64LinuxMusl, node, root / "repository", root / f"cache-{i}", root / f"stage-{i}") is Err(_), f"invalid fetched proof case {i}"

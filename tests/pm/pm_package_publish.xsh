@@ -1,3 +1,4 @@
+use pm.distribution
 use pm.package_catalog as catalog
 use pm.package_head
 use pm.package_publish
@@ -5,11 +6,9 @@ use pm.payload_archive
 use pm.proof
 use pm.store
 use pm.types
-use system.publisher
-use system.release_head
-use system.signed_head
+use pm.signed_head
 
-type HeadCatalog = {catalog: release_head.StoredObject}
+type HeadCatalog = {catalog: distribution.StoredObject}
 
 pure digest(value: Str) -> Str { bytes.from_text(value).sha256().hex() }
 
@@ -53,7 +52,7 @@ test test_publish_reuses_an_existing_payload_for_a_new_key [fs, error] { |ctx|
   assert combined_objects.len() == 6
   let initial = package_publish.publish(repository, .X86_64LinuxMusl, [first], null)?
   let row = initial.packages[0]
-  let stored = publisher.object_path(repository, row.payload.sha256)
+  let stored = distribution.object_path(repository, row.payload.sha256)
   catalog.verify_object(row.payload, stored)?
   stored.chmod(0o444)
   let before = fs.stat(stored)?
@@ -72,7 +71,7 @@ test test_publish_reuses_an_existing_payload_for_a_new_key [fs, error] { |ctx|
   }
   assert stored.metadata()?.mode.bit_and(0o777) == 0o444
   for object in [next.packages[0].payload, next.packages[0].metadata, next.packages[0].proof] {
-    catalog.verify_object(object, publisher.object_path(repository, object.sha256))?
+    catalog.verify_object(object, distribution.object_path(repository, object.sha256))?
   }
   let saved = fp"{root}/saved"
   stored.copy(to: saved)
@@ -118,17 +117,17 @@ test test_publish_catalog_verifies_objects_and_immutable_retries [fs, error] { |
   let repository = root / "repository"
   let value = package_publish.publish(repository, .X86_64LinuxMusl, [publication], null)?
   let expected = package_head.package_head_pack_catalog(value)?
-  let target = publisher.object_path(repository, expected.object.sha256)
+  let target = distribution.object_path(repository, expected.object.sha256)
   let row = value.packages[0]
   for object in [row.payload, row.metadata, row.proof] {
-    let stored = publisher.object_path(repository, object.sha256)
+    let stored = distribution.object_path(repository, object.sha256)
     let saved = root / "saved"
     stored.rename(to: saved)
     assert package_publish.package_publish_catalog(repository, value) is Err(_)
     assert ! target.exists()?
     saved.rename(to: stored)
   }
-  let metadata = publisher.object_path(repository, row.metadata.sha256)
+  let metadata = distribution.object_path(repository, row.metadata.sha256)
   let metadata_bytes = metadata.read_bytes()?
   metadata.write("corrupt")
   assert package_publish.package_publish_catalog(repository, value) is Err(_)
@@ -138,7 +137,7 @@ test test_publish_catalog_verifies_objects_and_immutable_retries [fs, error] { |
   assert ! target.exists()?
   let descriptor = package_publish.package_publish_catalog(repository, value)?
   assert descriptor == expected.object
-  let label = signed_head.HeadLabel(format: package_head.package_head_format, repository: release_head.repository, name: "packages", arch: "x86_64", epoch: 1, serial: 1, issued_at: 1000, expires_at: 2000)
+  let label = signed_head.HeadLabel(format: package_head.package_head_format, repository: distribution.repository, name: "packages", arch: "x86_64", epoch: 1, serial: 1, issued_at: 1000, expires_at: 2000)
   let head_payload = package_head.package_head_payload(label, descriptor)?
   assert json.decode(head_payload)?.require(HeadCatalog)?.catalog == descriptor
   assert target.read_bytes()? == expected.bytes

@@ -429,6 +429,8 @@ test test_repo_show_rejects_corrupt_plan [fs, process, env, error] { |ctx|
 test test_repo_plan_ignores_xsh_runner_bytes_and_pm_modules [fs, process, env, error] { |ctx|
   let repository = copied_repository(ctx, "plan-executor-repository")?
   let pm_copy = test.temp_dir(ctx, name: "plan-executor-pm")?
+  # Stop module discovery here even when TMPDIR is inside a full checkout.
+  fp"{pm_copy}/xsht-config.ini".write("")
   p"pm.xsh".copy(to: fp"{pm_copy}/pm.xsh")
   let _ = fs.copy_tree(p"pm", fp"{pm_copy}/pm", parents: true, overwrite: true)?
   fs.install(p"vmlib/c_build.xsh", fp"{pm_copy}/vmlib/c_build.xsh", 0o644, parents: true, overwrite: true)

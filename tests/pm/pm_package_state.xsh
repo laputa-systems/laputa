@@ -1,9 +1,9 @@
+use pm.distribution
 use pm.package_catalog as catalog
 use pm.package_head
 use pm.package_state
 use pm.types
-use system.release_head
-use system.signed_head
+use pm.signed_head
 
 pure seed(fill: Int) -> Result[Bytes, Error] { bytes.from_ints([fill for _ in range(32)]) }
 
@@ -11,9 +11,9 @@ proc head(target: types.Target, serial: Int, change: Str) -> Result[Bytes, Error
   let value: catalog.PackageCatalog = {format: catalog.format, target: types.target_text(target), packages: []}
   let packed = package_head.package_head_pack_catalog(value)?
   let release = seed(2)?
-  let statement = signed_head.sign_statement(release_head.repository, 1, signed_head.public_key(release)?, seed(1)?)?
+  let statement = signed_head.sign_statement(distribution.repository, 1, signed_head.public_key(release)?, seed(1)?)?
   let arch = types.pm_target_arch(target)
-  let label: signed_head.HeadLabel = {format: package_head.package_head_format, repository: release_head.repository, name: "packages", arch, epoch: 1, serial, issued_at: 1000, expires_at: 2000}
+  let label: signed_head.HeadLabel = {format: package_head.package_head_format, repository: distribution.repository, name: "packages", arch, epoch: 1, serial, issued_at: 1000, expires_at: 2000}
   let payload = package_head.package_head_payload(label, packed.object)?
   let changed = if change == "" { payload } else { payload.replace("\"serial\":", with: f"\"extra\":\"{change}\",\"serial\":") }
   signed_head.seal(statement, changed, release)
@@ -97,7 +97,7 @@ test restart_refuses_a_stale_head [fs, process, error] { |ctx|
   let script = root / "client.xsh"
   script.write("""use pm.package_state
 use pm.types
-use system.signed_head
+use pm.signed_head
 
 cli main(state: Path, file: Path) {
   let seed = bytes.from_ints([1 for _ in range(32)])?
