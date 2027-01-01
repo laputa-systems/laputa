@@ -40,6 +40,11 @@ test test_distribution_round_trip_and_duplicate_identity [fs, error] { |ctx|
   let second = commit_fixture(root, original, digest("second"))?
   let object = fp"{root}/object.zst"
   let identity = payload_archive.distribution_encode(first, object)?
+  assert hash.sha256(object)?.hex() == identity.object_sha256
+  assert object.metadata()?.size == identity.object_size
+  let exists_encode = payload_archive.distribution_encode(first, object)
+  assert exists_encode is Err(_)
+  assert hash.sha256(object)?.hex() == identity.object_sha256
   let other = fp"{root}/other.zst"
   let duplicate = payload_archive.distribution_encode(second, other)?
   assert identity == duplicate
@@ -47,6 +52,10 @@ test test_distribution_round_trip_and_duplicate_identity [fs, error] { |ctx|
   let restored = fp"{root}/restored.tar.gz"
   payload_archive.distribution_decode(object, restored, identity.tar_sha256, identity.object_sha256, identity.object_size, first.payload_sha256)
   assert hash.sha256(restored)?.hex() == first.payload_sha256
+  assert restored.read_bytes()? == original.read_bytes()?
+  let exists_decode = payload_archive.distribution_decode(object, restored, identity.tar_sha256, identity.object_sha256, identity.object_size, first.payload_sha256)
+  assert exists_decode is Err(_)
+  assert restored.read_bytes()? == original.read_bytes()?
   let extracted = fp"{root}/extracted"
   extracted.mkdir()
   archive.extract(restored, extracted, .Tar, modes: .Exact)
