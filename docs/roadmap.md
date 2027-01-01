@@ -387,8 +387,8 @@ Choices about windows, input and displays are in
 
 **Owner direction, 2026-12-26: an XSH userspace.** Replace the native programs that exist only for Laputa with XSH in this
 repository, and delete each old program from the runtime closure. U1, device management, landed in #221, and U2 and U7
-with one [sound service](AUDIO.md). U4 and U5 await integrated qualification. Plan:
-[Campaign: XSH userspace](#campaign-xsh-userspace).
+with one [sound service](AUDIO.md). U4 and U5 passed the virtual x86-64 Workstation
+checks in the [XSH userspace campaign](#campaign-xsh-userspace).
 
 **Owner direction, 2026-12-22: Laputa Workstation, tier 1.** Make Laputa the
 owner's everyday computer in place of macOS. Everything a VM can prove comes
@@ -822,12 +822,24 @@ tools that a person starts for development don't count.
 | U1 | `mdevd`, `mdevd-coldplug` (done) | nothing | Lost events, coldplug races, removal, hostile names and links, and a device plugged into the running guest |
 | U2 | `amixer`, `aplay`, `alsactl` (done) | nothing | Volume keys, levels kept over a reboot, and the USB sound card scenario |
 | U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | a chromium-build release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
-| U4 | `seatd` (candidate) | independent review and installed-image qualification | Tinyland's recovery and revocation tests against the unchanged wire protocol, and the [security review](SEAT.md#who-may-ask) |
-| U5 | `doas` ([service candidate](DOAS.md)) | independent review and installed-image qualification | Refusals, lockout, terminal handling, cancellation, and the security review |
+| U4 | `seatd` (virtual x86-64) | [seat review and installed proof](reviews/workstation-seat.md) | Input and display revocation, handoff and broker recovery under the [seat contract](SEAT.md#who-may-ask) |
+| U5 | `doas` (virtual x86-64) | [privilege review and installed proof](reviews/workstation-doas.md) | Refusals, lockout, terminal handling and cancellation under the [service contract](DOAS.md) |
 | U6 | `tinyland-launcher`, `tinyland-bar`, `view`, `see` | typed Wayland client operations in XSH with shared-memory buffers, input and text; native image decoding through img | Graphical and behavioral parity, installed integration, startup time and memory against the pinned Rust programs, and retirement as specified below |
 | U7 | `alsaloop` (done) | U2 | No underruns over the audio proof and under load |
 
-U1 to U3 don't share files and can overlap.
+The [U4 and U5 integration](https://github.com/laputa-systems/laputa/pull/286)
+uses the same image and installed disk identified in the two reports above.
+`make census-workstation` checked the wired DHCP lease and listed 39 programs.
+Idle PSS was 115,243 KiB against a limit of 158,720 KiB. Neither incumbent was
+installed. The separate privilege drill exercised the on-demand client.
+
+At `82d2ededaad44a4d5e1b660f553d0ff239177dca` the installed seat check ran
+`xsh qualification/execution-census/seat_drill.xsh -- target/laputa-installer-x86_64-manual/target.img`.
+The old input and display handles returned `ENODEV` and `EINVAL`. The replacement
+client acquired display control, then the broker and compositor restarted.
+The drill took 23,270 ms. The reports describe the limits of these checks.
+ARM64, physical device loss, audio, fonts and the [install gate](#install-gate)
+retain their own qualification requirements.
 
 ### U6: graphical desktop clients
 
