@@ -4,7 +4,7 @@
 ##! It starts the browser through the desktop's own command and names no browser.
 const FLAG_STATE = "LAPUTA_WORKSTATION_STATE"
 const FLAG_FILES = "LAPUTA_WORKSTATION_FILES"
-const FILE_TOKEN = rx"^[0-9a-f]+$"
+const FILE_TOKEN = rx"\A[0-9a-f]+\z"
 const SCRIPT = "/usr/lib/laputa/qemu-workstation-proof.xsh"
 ## The command that starts the desktop's browser.
 export const BROWSER = "/usr/lib/laputa/browser.xsh"
@@ -100,18 +100,17 @@ proc state_step() -> Result[StateStep, Error] {
 }
 
 ## An operation on the desktop user's file across generation switches.
-export enum WorkstationFileStep { Create, Initial, Edit, Edited, Delete, Absent }
+export enum WorkstationFileStep: Str {
+  Create = "create", Initial = "initial", Edit = "edit", Edited = "edited", Delete = "delete", Absent = "absent",
+}
 
 ## Invalid inputs to the Workstation file proof.
 export error WorkstationFileError = InvalidStep(word: Str) | InvalidToken
 
 ## Parse a file operation from the proof's kernel command line.
 export pure workstation_file_step_parse(word: Str) -> Result[WorkstationFileStep, WorkstationFileError] {
-  match word {
-    "create" => .Create, "initial" => .Initial, "edit" => .Edit,
-    "edited" => .Edited, "delete" => .Delete, "absent" => .Absent,
-    else => { Err(WorkstationFileError.InvalidStep(word)) },
-  }
+  guard let step = word.require(WorkstationFileStep) else { return Err(WorkstationFileError.InvalidStep(word)) }
+  Ok(step)
 }
 
 ## Verify and advance the desktop user's cycle file in HOME.

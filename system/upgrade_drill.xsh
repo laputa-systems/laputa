@@ -21,10 +21,12 @@ export type UpgradeDrill = {
 }
 
 ## Installed generation operations used by the upgrade drill.
-export enum UpgradeAction { Report, Activate, Confirm, Rollback }
+export enum UpgradeAction: Str { Report = "report", Activate = "activate-copying", Confirm = "confirm", Rollback = "rollback" }
 
 ## File operations performed by the Workstation proof.
-export enum UpgradeFileStep { Create, Initial, Edit, Edited, Delete, Absent }
+export enum UpgradeFileStep: Str {
+  Create = "create", Initial = "initial", Edit = "edit", Edited = "edited", Delete = "delete", Absent = "absent",
+}
 
 ## The first and second generation's root slots.
 export enum UpgradeSlot { A, B }
@@ -32,28 +34,20 @@ export enum UpgradeSlot { A, B }
 ## A boot action and the file state the desktop verifies after it.
 export type UpgradeStage = {label: Str, action: UpgradeAction, kept: Bool, file_step: UpgradeFileStep}
 
-pure action_word(action: UpgradeAction) -> Str {
-  match action { Report => "report", Activate => "activate-copying", Confirm => "confirm", Rollback => "rollback" }
-}
-
-pure file_word(step: UpgradeFileStep) -> Str {
-  match step { Create => "create", Initial => "initial", Edit => "edit", Edited => "edited", Delete => "delete", Absent => "absent" }
-}
-
 ## The ordered boots for one cycle or two cycles.
 export pure upgrade_stages(two_cycles: Bool) -> List[UpgradeStage] {
   let first: List[UpgradeStage] = [
     {label: "work", action: .Report, kept: false, file_step: .Create},
     {label: "reboot", action: .Report, kept: true, file_step: .Initial},
-    {label: "activate", action: .Activate, kept: true, file_step: .Edit},
-    {label: "confirm", action: .Confirm, kept: true, file_step: .Edited},
-    {label: "rollback", action: .Rollback, kept: true, file_step: .Delete},
-    {label: "confirm-rollback", action: .Confirm, kept: true, file_step: .Absent},
-    {label: "after-rollback", action: .Report, kept: true, file_step: .Absent},
+    {label: "activate", action: .Activate, kept: true, file_step: .Initial},
+    {label: "confirm", action: .Confirm, kept: true, file_step: .Edit},
+    {label: "rollback", action: .Rollback, kept: true, file_step: .Edited},
+    {label: "confirm-rollback", action: .Confirm, kept: true, file_step: .Edited},
+    {label: "after-rollback", action: .Report, kept: true, file_step: .Edited},
   ]
   if two_cycles { [@first,
-    {label: "activate-2", action: .Activate, kept: true, file_step: .Absent},
-    {label: "confirm-2", action: .Confirm, kept: true, file_step: .Absent},
+    {label: "activate-2", action: .Activate, kept: true, file_step: .Edited},
+    {label: "confirm-2", action: .Confirm, kept: true, file_step: .Delete},
     {label: "rollback-2", action: .Rollback, kept: true, file_step: .Absent},
     {label: "confirm-rollback-2", action: .Confirm, kept: true, file_step: .Absent},
     {label: "after-rollback-2", action: .Report, kept: true, file_step: .Absent},
@@ -81,12 +75,12 @@ export pure upgrade_check_generations(ran: List[installed_generation_proof.Runni
 
 # Boot the installed disk once, run the generation action and then the profile's work, and wait for the guest to power itself off.
 proc run_stage(drill: UpgradeDrill, stage: UpgradeStage, file_token: Str?) -> Result[installed_generation_proof.RunningGeneration, Error] {
-  let files = if let token = file_token { [f"LAPUTA_WORKSTATION_FILES={file_word(stage.file_step)}-{token}"] } else { [] }
-  let words = [@if stage.kept { drill.later_words } else { drill.first_words }, @files, f"LAPUTA_GENERATION_PROOF={action_word(stage.action)}"]
+  let files = if let token = file_token { [f"LAPUTA_WORKSTATION_FILES={stage.file_step}-{token}"] } else { [] }
+  let words = [@if stage.kept { drill.later_words } else { drill.first_words }, @files, f"LAPUTA_GENERATION_PROOF={stage.action}"]
   let boot = installed_boot.start_boot(drill.plan, stage.label, drill.disk, qemu.Qcow2Overlay, words, .ExtraDisk("bundle", drill.bundle_disk))?
   defer vm.stop(boot.guest)
   let failures = [@drill.failures, @installed_failures]
-  let _ = installed_boot.await_marker(boot, f"LAPUTA_GENERATION_PROOF_OK {action_word(stage.action)}", failures)?
+  let _ = installed_boot.await_marker(boot, f"LAPUTA_GENERATION_PROOF_OK {stage.action}", failures)?
   let elapsed = installed_boot.await_marker(boot, drill.done_marker, failures)?
   if vm.wait_exit(boot.guest, boot.deadline) is Err(_) {
     return Err(installed_boot.fail_boot(boot, "the guest did not shut down"))
@@ -97,7 +91,7 @@ proc run_stage(drill: UpgradeDrill, stage: UpgradeStage, file_token: Str?) -> Re
     guard drill.kept_marker in console else { fail f"installed stage {stage.label} did not check that the earlier work was kept" }
   }
   if let token = file_token {
-    guard f"LAPUTA_WORKSTATION_FILES_OK {file_word(stage.file_step)} {token}" in console else { fail f"installed stage {stage.label} did not verify its files" }
+    guard f"LAPUTA_WORKSTATION_FILES_OK {stage.file_step} {token}" in console else { fail f"installed stage {stage.label} did not verify its files" }
   }
 
   let running = installed_generation_proof.running_generation(console)?

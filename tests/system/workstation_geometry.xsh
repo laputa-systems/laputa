@@ -9,10 +9,11 @@ test workstation_two_cycles_preserve_each_boundary [error] {
   assert twice.len() == 12
   assert twice[..7] == single
   let actions: List[upgrade.UpgradeAction] = [.Report, .Report, .Activate, .Confirm, .Rollback, .Confirm, .Report, .Activate, .Confirm, .Rollback, .Confirm, .Report]
-  let files: List[upgrade.UpgradeFileStep] = [.Create, .Initial, .Edit, .Edited, .Delete, .Absent, .Absent, .Absent, .Absent, .Absent, .Absent, .Absent]
+  let files: List[upgrade.UpgradeFileStep] = [.Create, .Initial, .Initial, .Edit, .Edited, .Edited, .Edited, .Edited, .Delete, .Absent, .Absent, .Absent]
   let slots: List[upgrade.UpgradeSlot] = [.A, .A, .A, .B, .B, .A, .A, .A, .B, .B, .A, .A]
   assert [stage.action for stage in twice] == actions
   assert [stage.file_step for stage in twice] == files
+  for step in files { assert desk.workstation_file_step_parse(f"{step}") is Ok(_) }
   assert upgrade.upgrade_expected_slots(true) == slots
   let a = {release: "one", root: "vda3", generation: "first"}
   let b = {release: "two", root: "vda4", generation: "second"}
