@@ -1,4 +1,6 @@
 ##! Behavior coverage for preflighted immutable roots composed from artifact-store receipts.
+use packages.oxish-client.PKGBUILD as oxish_client
+use packages.oxish.PKGBUILD as oxish
 use packages.xnet.PKGBUILD as xnet
 use pm.elfdeps
 use pm.local
@@ -289,6 +291,11 @@ test test_root_rejects_foreign_interpreter_and_unknown_static_producer [fs, erro
   expect_root_error(ctx, root.trusted_preflight(types.Aarch64LinuxMusl, [changed]), "unapproved static recipe")
   let adapter = {...artifact, package_id: util.package_id(xnet.name, xnet.ver, xnet.rel), package_name: xnet.name}
   expect_root_error(ctx, root.trusted_preflight(types.Aarch64LinuxMusl, [adapter]), "unapproved static recipe")
+  let server = {...artifact, package_id: util.package_id(oxish.name, oxish.ver, oxish.rel), package_name: oxish.name}
+  let client = {...artifact, package_id: util.package_id(oxish_client.name, oxish_client.ver, oxish_client.rel), package_name: oxish_client.name}
+  for impostor in [server, client] {
+    expect_root_error(ctx, root.trusted_preflight(types.Aarch64LinuxMusl, [impostor]), "unapproved static recipe")
+  }
 }
 
 test test_root_refuses_setuid_impostors_before_publication [fs, error] { |ctx|
