@@ -29,7 +29,7 @@ proc main(image: Str, seed: Path) [fs, process, env, error] {
     output_root: output,
     artifact_root: artifacts,
     image:,
-    repo_url: "",
+    source: .Offline,
     owner: {uid: identity.uid, gid: identity.gid},
   )
 
