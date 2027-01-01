@@ -392,7 +392,7 @@ pure installer_target(host: vm.QemuTarget) -> vm.QemuTarget {
 export enum InstallerMedium { InstallerRaw, InstallerReadError(Path) }
 
 ## Backend for the disposable installer target.
-export enum InstallerTarget { InstallerTargetRaw, InstallerTargetWriteError(Path) }
+export enum InstallerTarget { InstallerTargetRaw, InstallerTargetWriteError(Path), InstallerTargetNbd(Path) }
 
 ## Construct an installer guest's QEMU argv: the boot kernel or UEFI firmware, the installer ISO, and a blank target disk on the host target. x86_64 installer firmware boots keep the pc board under KVM and the max CPU model without q35's -vga none; other targets use the host target unchanged. FIRMWARE_WORDS goes into the SMBIOS OEM string for a firmware boot; KERNEL_CMDLINE goes onto -append for a direct kernel boot.
 export pure qemu_installer_argv(
@@ -433,12 +433,14 @@ export pure qemu_installer_argv(
   let qmp = if let socket = qmp_socket { ["-qmp", f"unix:{socket},server,nowait"] } else { [] }
   let base = [value.qemu.display(), "-M", target.machine, @target.machine_args, "-cpu", target.cpu, "-m", memory].extend(random).extend(graphics)
   let medium_drive = match medium {
-    InstallerRaw => if target_backend is InstallerTargetWriteError(_) { f"if=none,id=installer,format=raw,readonly=on,file={installer_iso}" } else { f"if=none,id=installer,format=raw,file={installer_iso}" }
+    InstallerRaw => if target_backend != .InstallerTargetRaw { f"if=none,id=installer,format=raw,readonly=on,file={installer_iso}" } else { f"if=none,id=installer,format=raw,file={installer_iso}" }
     InstallerReadError(config) => f"if=none,id=installer,format=raw,readonly=on,file=blkdebug:{config}:{installer_iso}"
   }
   let target_drive = match target_backend {
     InstallerTargetRaw => f"if=none,id=target,format=raw,file={target_image}"
     InstallerTargetWriteError(config) => f"if=none,id=target,format=raw,file=blkdebug:{config}:{target_image}"
+    # Keep image writes observable between guest fsyncs even on a memory-backed host disk.
+    InstallerTargetNbd(socket) => f"if=none,id=target,format=raw,throttling.bps-write={32MiB},file.driver=nbd,file.server.type=unix,file.server.path={socket}"
   }
   base.extend(kernel_args).extend(
     [
@@ -447,7 +449,7 @@ export pure qemu_installer_argv(
       "-drive", target_drive,
       "-device", f"{target.block_device},drive=target",
     ],
-  ).extend(user_net_argv()).extend(qmp).extend(serial)
+  ).extend(if target_backend is InstallerTargetNbd(_) { ["-nic", "none"] } else { user_net_argv() }).extend(qmp).extend(serial)
 }
 
 ## Run the disposable qualification guest until it powers off after its completion marker, or the deadline.

@@ -509,6 +509,17 @@ and `installer-qemu-manual.xsh`.
   `target/laputa-installer-ARCH-qemu/qemu-installer.log` (serial console) and
   `qemu-installer-qemu.log` (QEMU diagnostics), plus the profile's
   `console.log` and `qemu.log` under `target/laputa/INSTALLER_PROFILE/`.
+- `LAPUTA_INSTALLER_TARGET_FAULT=disconnect make installer-qemu-test` starts
+  `qemu-nbd` on a private Unix socket with a fresh disposable disk. It uses
+  read-only installation media and disables the guest network. The harness
+  caps this disk at 32 MiB/s so it can interrupt a write between guest syncs.
+  Once the root superblock matches the source and QMP shows the copy advancing,
+  the harness stops the disk server. It requires a failed write on the target,
+  one installer failure and no completed image phase. A timeout fails the test.
+  `LAPUTA_INSTALLER_TARGET_DISCONNECT_OK` gives the serial log path. The test
+  cannot verify partition-table cleanup while the disk is disconnected.
+  Select only one fault per run. The other target modes (`esp`, `root` and
+  `state`) inject a write error while the disk stays connected.
 - `make installer-generation-test SECOND_BUNDLE=DIR` (x86_64) proves activation on copies
   of the disk the last `installer-qemu-test` left (`system/installed_generation_proof.xsh`).
   DIR is a published bundle (`target/laputa/PROFILE/current`) of the same profile whose

@@ -25,13 +25,16 @@ proc medium_fault_mode() [env, error] -> Result[MediumFaultMode, Error] {
   }
 }
 
-proc target_fault_mode() [env, error] -> Result[installer_proof.InstallerTargetFault?, Error] {
+enum TargetFaultMode { TargetNone, TargetSector(installer_proof.InstallerTargetFault), TargetDisconnect }
+
+proc target_fault_mode() [env, error] -> Result[TargetFaultMode, Error] {
   match host.installer_env_value("LAPUTA_INSTALLER_TARGET_FAULT", "") {
-    "" => null
-    "esp" => installer_proof.Esp
-    "root" => installer_proof.Root
-    "state" => installer_proof.State
-    else => Err(error.failure("LAPUTA_INSTALLER_TARGET_FAULT must be esp, root, or state"))
+    "" => .TargetNone
+    "esp" => .TargetSector(installer_proof.Esp)
+    "root" => .TargetSector(installer_proof.Root)
+    "state" => .TargetSector(installer_proof.State)
+    "disconnect" => .TargetDisconnect
+    else => Err(error.failure("LAPUTA_INSTALLER_TARGET_FAULT must be esp, root, state, or disconnect"))
   }
 }
 
@@ -82,10 +85,14 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
   }
   let mode = medium_fault_mode()?
   let target_fault = target_fault_mode()?
-  guard mode == .Normal or target_fault == null else { fail "medium and target faults cannot be combined" }
-  if let fault = target_fault {
+  guard mode == .Normal or target_fault == .TargetNone else { fail "medium and target faults cannot be combined" }
+  if target_fault != .TargetNone {
     installer_proof.installer_proof_build(root, arch, work, installer_iso, installer_kernel, profile_name, xsh, installer_proof.proof_first_boot(root, profile))
-    installer_proof.installer_proof_target_write_error(request, fault)
+    match target_fault {
+      TargetSector(fault) => installer_proof.installer_proof_target_write_error(request, fault)
+      TargetDisconnect => installer_proof.installer_proof_target_disconnect(request)
+      TargetNone => {}
+    }
     return
   }
   if mode != .Normal {
