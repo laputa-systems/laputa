@@ -1,4 +1,4 @@
-use build-installer-image as builder
+use installer.media_host as builder
 use installer.payload
 use system.image
 
