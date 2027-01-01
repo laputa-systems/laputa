@@ -162,7 +162,7 @@ test binds_exact_keys_and_roundtrips_a_mixed_plan [fs, env, error] { |ctx|
     assert actual.dependencies == original.dependencies
     if i == 0 or i == 2 {
       let expected = if i == 0 { first } else { third }
-      assert actual.action == .ReuseRemote("exact static package")
+      assert actual.action == .ReusePackage
       assert actual.remote != null
       let retrieval = actual.remote
       assert retrieval.arch == "aarch64"
@@ -202,10 +202,11 @@ test binding_rejects_mismatches_and_unmatched_or_legacy_remote_nodes [fs, env, e
   let valid_legacy = {...legacy, plan_sha256: plan.fingerprint(legacy)?}
   plan.validate(valid_legacy)?
   assert package_plan.package_plan_bind(valid_legacy, remote, digest("catalog")) is Err(_)
-  let disguised_node: types.PlanNode = {...legacy_node, action: .ReuseRemote("exact static package")}
+  let disguised_node: types.PlanNode = {...legacy_node, action: .ReusePackage}
   let disguised: types.BuildPlan = {...legacy, nodes: [disguised_node]}
-  let valid_disguised = {...disguised, plan_sha256: plan.fingerprint(disguised)?}
-  assert package_plan.package_plan_bind(valid_disguised, remote, digest("catalog")) is Err(_)
+  assert plan.fingerprint(disguised) is Err(_)
+  let metadata_node = {...disguised_node, remote: {...retrieval, payload: types.MetadataOnly}}
+  assert plan.fingerprint({...disguised, nodes: [metadata_node]}) is Err(_)
   let changed_row = {...good, metadata: object("new metadata")}
   let rebound = package_plan.package_plan_bind(bound, {...remote, packages: [changed_row]}, digest("new catalog"))?
   assert rebound != bound and rebound.nodes[0].remote != bound.nodes[0].remote
@@ -232,7 +233,7 @@ test changed_dependencies_never_reuse_a_prior_key [fs, env, error] { |ctx|
   for i in range(after.nodes.len()) {
     let node = bound.nodes[i]
     if node.artifact_key in [item.artifact_key for item in rows] {
-      assert node.action == .ReuseRemote("exact static package")
+      assert node.action == .ReusePackage
     } else {
       assert node == after.nodes[i]
       rebuilt += 1

@@ -130,7 +130,7 @@ test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, ti
     let bound = plan_json.read(saved)?
     assert bound.remote_index_sha256 == object.sha256
     assert bound.nodes.len() == build.nodes.len()
-    for node in bound.nodes { assert package_plan.static_retrieval(node) }
+    for node in bound.nodes { assert node.action == .ReusePackage }
     let metadata_reads = ["200 /v3/heads/packages-x86_64 ", f"200 /v3/objects/{object.sha256} "]
     assert journal.read_lines()?[before_plan..] == metadata_reads
     assert ! command_store.exists()?
@@ -164,6 +164,15 @@ test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, ti
     assert journal.read_lines()? == after_build + metadata_reads + metadata_reads
     assert ! untouched.exists()?
 
+    let dto = json.read(saved)?.require(plan_json.BuildPlanDto)?
+    let first = dto.nodes[0]
+    guard let retrieval = first.remote else { fail "expected remote binding" }
+    let metadata_only = {...first, remote: {...retrieval, tarball: "", tarball_sha256: ""}}
+    let malformed = builder / "metadata-only.json"
+    malformed.write(json.encode({...dto, nodes: [metadata_only, @dto.nodes[1..]]})?)?
+    let invalid = run.capture --text $xsh pm.xsh -- repo build $malformed --store $untouched
+    assert ! invalid.status.ok and "invalid static package coordinates" in invalid.stderr, invalid.stderr
+    assert ! untouched.exists()?
     let edited = {...bound, remote_index_sha256: b"other index".sha256().hex()}
     let different = builder / "other-plan.json"
     plan_json.write_plan(different, {...edited, plan_sha256: plan.fingerprint(edited)?})

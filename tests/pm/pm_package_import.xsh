@@ -2,6 +2,7 @@ use pm.catalog as recipes
 use pm.execute
 use pm.package_catalog as catalog
 use pm.package_import
+use pm.package_plan
 use pm.package_publish
 use pm.plan
 use pm.policy
@@ -11,20 +12,9 @@ use pm.types
 use system.updater
 
 proc remote_plan(build: types.BuildPlan, remote: catalog.PackageCatalog) -> Result[types.BuildPlan, Error] {
-  let nodes = collect {
-    for index in range(build.nodes.len()) {
-      let node = build.nodes[index]
-      if index < 2 {
-        let row = [row for row in remote.packages if row.artifact_key == node.artifact_key][0]
-        let retrieval: types.RemoteRetrieval = {arch: "x86_64", payload: .MetadataOnly, metadata: "metadata.json", metadata_sha256: row.metadata.sha256}
-        yield {...node, action: types.plan_action_reuse_remote("catalog"), remote: retrieval}
-      } else {
-        yield node
-      }
-    }
-  }
-  let result = {...build, nodes}
-  {...result, plan_sha256: plan.fingerprint(result)?}
+  let keys = [node.artifact_key for node in build.nodes[..2]]
+  let selected = {...remote, packages: [row for row in remote.packages if row.artifact_key in keys]}
+  package_plan.package_plan_bind(build, selected, b"catalog".sha256().hex())
 }
 
 test imports_only_remote_nodes_and_reuses_verified_receipts [fs, net, process, env, time, error] { |ctx|

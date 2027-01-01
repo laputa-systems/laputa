@@ -30,7 +30,7 @@ export proc pm_repo_build_command(args: PmRepoBuildCommandArgs) [fs, net, proces
     package_import.package_import_cached(value, source.catalog, source.origins, source.cache, args.store)
   } else {
     for node in value.nodes {
-      if package_plan.static_retrieval(node) {
+      if node.action == .ReusePackage {
         return Err(types.PmError.Auth("a static package plan requires XSH_PM_PACKAGE_CONFIG"))
       }
     }

@@ -476,9 +476,11 @@ HTTP is available for tests.
 ```
 
 Planning reads only the head and catalog. The plan records the compressed
-catalog digest in `remote_index_sha256` and binds exact matches to immutable
-object paths. Packages absent from the catalog build locally. A conflicting
-row for the same artifact key stops planning. Building rechecks the signed
+catalog digest in `remote_index_sha256`. The `reuse-package` action requires
+both immutable object paths and their digests. Older PM versions reject this
+action. The existing `build` and `reuse-remote` actions are unchanged.
+Packages absent from the catalog build locally. A conflicting row for the
+same artifact key stops planning. Building rechecks the signed
 catalog and the entire binding before importing objects. If the binding
 changed, run `repo plan` again. The verified object cache lives under
 `$XSH_PM_REPO_STATE_DIR/package-objects`. See

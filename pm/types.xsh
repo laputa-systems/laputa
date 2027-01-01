@@ -63,7 +63,8 @@ export enum SourceKind {
 export enum FileKind { File, Binary, Symlink, Tree }
 
 ## The selected execution strategy for one durable build-plan node.
-export enum PlanAction { Build(Str), ReuseRemote(Str) }
+export enum PlanAction { Build(Str), ReuseRemote(Str), ReusePackage }
+const package_reason = "exact static package"
 
 ## The immutable origin of one package artifact in the local store.
 export enum ArtifactOrigin { Built, Remote }
@@ -140,6 +141,7 @@ export pure plan_action_text(action: PlanAction) -> Str {
   match action {
     Build(_) => "build"
     ReuseRemote(_) => "reuse-remote"
+    ReusePackage => "reuse-package"
   }
 }
 
@@ -147,6 +149,7 @@ export pure plan_action_text(action: PlanAction) -> Str {
 export pure plan_action_reason(action: PlanAction) -> Str {
   match action {
     Build(reason) | ReuseRemote(reason) => reason
+    ReusePackage => package_reason
   }
 }
 
@@ -154,7 +157,7 @@ export pure plan_action_reason(action: PlanAction) -> Str {
 export pure plan_action_is_build(action: PlanAction) -> Bool {
   match action {
     Build(_) => true
-    ReuseRemote(_) => false
+    ReuseRemote(_) | ReusePackage => false
   }
 }
 
@@ -163,6 +166,10 @@ export pure parse_plan_action(raw: Str, reason: Str) -> Result[PlanAction, Error
   match raw {
     "build" => Build(reason)
     "reuse-remote" => ReuseRemote(reason)
+    "reuse-package" => {
+      guard reason == package_reason else { return Err(PmError.PackageContract("invalid static package reason")) }
+      ReusePackage
+    }
     else => Err(PmError.PackageContract(f"invalid build-plan action {raw}"))
   }
 }
