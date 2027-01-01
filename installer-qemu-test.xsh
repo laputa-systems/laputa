@@ -14,13 +14,24 @@ use vmlib.vm
 
 error InstallerQemuTestError = Failed(kind: Str, message: Str)
 
-enum MediumFaultMode { Normal, Corrupt }
+enum MediumFaultMode { Normal, Corrupt, ReadError }
 
 proc medium_fault_mode() [env, error] -> Result[MediumFaultMode, Error] {
   match host.installer_env_value("LAPUTA_INSTALLER_MEDIUM_FAULT", "0") {
     "0" => .Normal
     "1" => .Corrupt
-    else => Err(error.failure("LAPUTA_INSTALLER_MEDIUM_FAULT must be 0 or 1"))
+    "read-error" => .ReadError
+    else => Err(error.failure("LAPUTA_INSTALLER_MEDIUM_FAULT must be 0, 1, or read-error"))
+  }
+}
+
+proc target_fault_mode() [env, error] -> Result[installer_proof.InstallerTargetFault?, Error] {
+  match host.installer_env_value("LAPUTA_INSTALLER_TARGET_FAULT", "") {
+    "" => null
+    "esp" => installer_proof.Esp
+    "root" => installer_proof.Root
+    "state" => installer_proof.State
+    else => Err(error.failure("LAPUTA_INSTALLER_TARGET_FAULT must be esp, root, or state"))
   }
 }
 
@@ -69,9 +80,21 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
     timeout_seconds,
     growth_mib,
   }
-  if medium_fault_mode()? == .Corrupt {
+  let mode = medium_fault_mode()?
+  let target_fault = target_fault_mode()?
+  guard mode == .Normal or target_fault == null else { fail "medium and target faults cannot be combined" }
+  if let fault = target_fault {
     installer_proof.installer_proof_build(root, arch, work, installer_iso, installer_kernel, profile_name, xsh, installer_proof.proof_first_boot(root, profile))
-    installer_proof.installer_proof_medium_fault(request)
+    installer_proof.installer_proof_target_write_error(request, fault)
+    return
+  }
+  if mode != .Normal {
+    installer_proof.installer_proof_build(root, arch, work, installer_iso, installer_kernel, profile_name, xsh, installer_proof.proof_first_boot(root, profile))
+    match mode {
+      Corrupt => installer_proof.installer_proof_medium_fault(request)
+      ReadError => installer_proof.installer_proof_medium_read_error(request)
+      Normal => {}
+    }
     return
   }
 
