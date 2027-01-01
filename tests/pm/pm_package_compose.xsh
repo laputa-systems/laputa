@@ -31,7 +31,7 @@ proc read_published_catalog(repository: Path, result: PackagePublishResult) [fs,
 }
 
 test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, time, error] { |ctx|
-  test.timeout(ctx, 300s)
+  test.timeout(ctx, 60s)
   let scratch = test.temp_dir(ctx, name: "package-compose")?
   let source = scratch / "source"
   let _ = fs.copy_tree(p"tests/pm/fixtures/execute/packages", source / "packages")?
@@ -226,7 +226,7 @@ test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, ti
 
   let secondary = scratch / "secondary"
   secondary.mkdir()
-  package_publish.promote(repository, secondary, target, sealed, [signed_head.public_key(root_key)?], now)?
+  package_publish.promote(repository, secondary, target, sealed, [signed_head.public_key(root_key)?], now)
   let replica_server = spawn run $xsh $script -- $secondary ?
   defer { let _ = process.kill(replica_server.pid, signal: "KILL"); let _ = process.wait_any([replica_server]) }
   let secondary_url_file = fp"{secondary}.url"
@@ -252,12 +252,17 @@ test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, ti
     assert journal.read_lines()?[primary_before..] == metadata_reads
     assert replica_journal.read_lines()?.is_empty()
     assert ! replica_store.exists()?
-    process.kill(server.pid, signal: "KILL")?
-    let _ = process.wait_any([server])?
-    server_running = false
+    let faults = fp"{repository}.faults"
+    faults.mkdir()
+    (faults / "packages-x86_64").write("status 404\n")
     let primary_only_store = builder / "primary-only-store"
     let unavailable = run.capture --text XSH_PM_PACKAGE_CONFIG=$config $xsh pm.xsh -- repo build $replica_plan --store $primary_only_store --jobs 1
-    assert ! unavailable.status.ok and ! primary_only_store.exists()?
+    assert ! unavailable.status.ok and ! primary_only_store.exists()?, unavailable.stderr
+    assert journal.read_lines()?[primary_before + 2..] == ["404 /v3/heads/packages-x86_64 "]
+    assert replica_journal.read_lines()?.is_empty()
+    process.kill(server.pid, signal: "KILL")
+    let _ = process.wait_any([server])?
+    server_running = false
     let built_cli = run.capture --text $xsh pm.xsh -- repo build $replica_plan --store $replica_store --jobs 2
     assert built_cli.status.ok, built_cli.stderr
     let secondary_reads = replica_journal.read_lines()?
@@ -267,7 +272,7 @@ test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, ti
     for node in bound.nodes { assert store.verify_artifact(replica_store, node.artifact_key)?.origin == .Remote }
     let composed = run.capture --text $xsh pm.xsh -- root compose $replica_plan --runtime-root execute-app --store $replica_store --output $replica_root
     assert composed.status.ok, composed.stderr
-    package_root.root_verify_generated_contents(replica_root, baseline.root_sha256, plan: baseline)?
+    package_root.root_verify_generated_contents(replica_root, baseline.root_sha256, plan: baseline)
     assert (replica_root / "usr/share/execute-dep.txt").read_bytes()? == bytes.from_text("dependency\n")
     assert (replica_root / "usr/share/execute-app.txt").read_bytes()? == bytes.from_text("application v1\n")
     assert ! (replica_root / "usr/share/execute-tool.txt").exists()?

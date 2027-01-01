@@ -6,8 +6,8 @@ use pm.package_state
 use pm.types
 use pm.signed_head
 
-## A verified head and the catalog named by it.
-export type PackageRemote = {head: signed_head.VerifiedHead, catalog: package_catalog.PackageCatalog}
+## A verified head, its catalog and the order for fetching the objects it names.
+export type PackageRemote = {head: signed_head.VerifiedHead, catalog: package_catalog.PackageCatalog, object_origins: List[distribution.Origin]}
 
 ## A package catalog that no origin could supply or that could not be verified.
 export error PackageRemoteError = Unreachable(message: Str) | Refused(message: Str)
@@ -75,9 +75,10 @@ export proc package_remote_read(
         continue
       }
       let head = opened?
-      let read = catalog_from_head(head, target, origins, destination)?
+      let object_origins = [origin] + [other for other in origins if other != origin]
+      let read = catalog_from_head(head, target, object_origins, destination)?
       match read {
-        Ok(value) => return Ok(PackageRemote(head:, catalog: value))
+        Ok(value) => return Ok(PackageRemote(head:, catalog: value, object_origins:))
         Err(problem) => {
           return Err(problem) when problem is Canceled
           refused = true
