@@ -4,6 +4,53 @@ use system.installer_proof as proof
 use system.qemu
 use vmlib.vm
 
+test test_cli_refuses_combined_medium_and_disconnect_faults [fs, process, env, error] { |ctx|
+  let root = fs.cwd()?
+  let executable = ctx.xsh_bin
+  let script = fp"{root}/installer-qemu-test.xsh"
+  let result = run.capture --text LAPUTA_INSTALLER_PROFILE=qemu-workstation LAPUTA_INSTALLER_MEDIUM_FAULT=read-error LAPUTA_INSTALLER_TARGET_FAULT=disconnect $executable $script
+  assert !result.status.ok
+  assert "medium and target faults cannot be combined" in result.stderr
+}
+
+test test_disconnect_waits_for_copy_beyond_esp_and_before_completion [error] {
+  let partition = phase.PhaseReport(phase: .Partition, ok: true, ms: 1, detail: {bytes: 0, sha256: "", expected: ""})
+  let image = phase.PhaseReport(phase: .Image, ok: true, ms: 1, detail: {bytes: 1, sha256: "a", expected: "a"})
+  let threshold = 64MiB + 16MiB
+  assert !proof.installer_copy_in_progress([], 100, 100 + threshold + 1, 64MiB, true)
+  assert !proof.installer_copy_in_progress([partition], 100, 100 + threshold, 64MiB, true)
+  assert !proof.installer_copy_in_progress([partition], 100, 101 + threshold, 64MiB, false)
+  assert proof.installer_copy_in_progress([partition], 100, 101 + threshold, 64MiB, true)
+  assert !proof.installer_copy_in_progress([partition, image], 100, 101 + threshold, 64MiB, true)
+  assert !proof.installer_copy_in_progress([{...partition, ok: false}], 100, 101 + threshold, 64MiB, true)
+}
+
+test test_disconnect_requires_failed_guest_before_image_completion [fs, error] { |ctx|
+  let dir = test.temp_dir(ctx, name: "target-disconnect")?
+  let log = fp"{dir}/installer.log"
+  let detail = {bytes: 0, sha256: "", expected: ""}
+  let partition = phase.phase_line(.Partition, .Passed, 1, detail)?
+  let image = phase.phase_line(.Image, .Passed, 1, detail)?
+  log.write(f"{partition}\nLAPUTA_INSTALLER_CI_FAILED\n")
+  proof.installer_check_disconnect_log(log)
+  log.write(f"{partition}\n{image}\nLAPUTA_INSTALLER_CI_FAILED\n")
+  assert proof.installer_check_disconnect_log(log) is Err(_)
+  log.write(f"{partition}\nLAPUTA_INSTALLER_CI_OK\n")
+  assert proof.installer_check_disconnect_log(log) is Err(_)
+  log.write("LAPUTA_INSTALLER_CI_FAILED\n")
+  assert proof.installer_check_disconnect_log(log) is Err(_)
+}
+
+test test_nbd_target_uses_unix_socket_and_disables_guest_network [error] {
+  let target = vm.qemu_target("Linux", "x86_64")?
+  let config = vm.QemuConfig(qemu: p"qemu-system-x86_64", target: target)
+  let argv = qemu.qemu_installer_argv(config, qemu.DirectKernel, "", "", "512M", p"/kernel", p"/medium", p"/target", qemu.SerialStdio, target_backend: qemu.InstallerTargetNbd(p"/short/nbd"))
+  assert "if=none,id=target,format=raw,file.driver=nbd,file.server.type=unix,file.server.path=/short/nbd" in argv
+  assert "if=none,id=installer,format=raw,readonly=on,file=/medium" in argv
+  assert "-netdev" not in argv
+  assert "none" in argv and "-nic" in argv
+}
+
 test test_target_fault_selects_each_partition_start [error] {
   let layout = disk_layout.Layout(esp: {start: 2048, end: 4095}, swap: {start: 4096, end: 8191}, root_a: {start: 8192, end: 16383}, root_b: {start: 16384, end: 24575}, state: {start: 24576, end: 32767})
   assert proof.installer_target_fault_sector(layout, proof.Esp) == 2048
