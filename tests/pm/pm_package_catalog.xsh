@@ -46,7 +46,25 @@ test test_catalog_rejects_invalid_or_conflicting_data [error] {
   assert catalog.decode("{}") is Err(_)
   assert catalog.validate({...value, packages: [{...good, proof: release_head.StoredObject(sha256: "", size: 0)}]}) is Err(_)
   assert catalog.validate({...value, packages: [good, {...good, artifact_key: digest("two"), payload: object("changed")}]}) is Err(_)
+  assert catalog.validate({...value, packages: [good, {...good, artifact_key: digest("two"), tar_sha256: digest("other")}]}) is Err(_)
+  assert catalog.validate({...value, packages: [{...good, runtime_dependency_keys: [digest("missing")]}]}) is Err(_)
   assert catalog.validate({...value, packages: [good, good]}) is Err(_)
+}
+
+test test_large_catalog_repeated_keys_and_cached_objects [error] {
+  var rows: List[catalog.PackageRow] = []
+  var keys: List[Str] = []
+  for i in range(2000) {
+    let item = row(f"key-{i}", f"tar-{i}", f"payload-{i}")
+    rows += [item]
+    keys += [item.artifact_key, item.artifact_key]
+  }
+  let value = catalog.PackageCatalog(format: catalog.format, target: "x86_64-linux-musl", packages: rows)
+  let needed = catalog.acquisition(value, keys, [digest("metadata")])?
+  assert needed.len() == 2001
+  assert needed[0] == rows[0].payload
+  assert needed[1] == rows[0].proof
+  assert needed[2000] == rows[1999].payload
 }
 
 test test_publication_checks_bytes_and_proof [fs, error] { |ctx|
@@ -70,6 +88,8 @@ test test_publication_checks_bytes_and_proof [fs, error] { |ctx|
   let receipt = store.commit(types.X86_64LinuxMusl, fp"{root}/store", node, staged)?
   let publication: types.RepoPublication = {node, receipt, payload: fp"{receipt.artifact_dir}/payload.tar.gz", metadata: fp"{receipt.artifact_dir}/metadata.json", proof: fp"{receipt.artifact_dir}/proof.json", kind: .Payload}
   let made = catalog.publication_row(publication, zstd)?
+  assert catalog.publication_row({...publication, node: {...node, proof_sha256: digest("wrong")}}, zstd) is Err(_)
+  assert catalog.publication_row({...publication, node: {...node, ver: "wrong"}}, zstd) is Err(_)
   assert made.tar_sha256 == digest("tar bytes")
   assert made.payload.sha256 == hash.sha256(zstd)?.hex()
   assert made.payload.size == zstd.metadata()?.size

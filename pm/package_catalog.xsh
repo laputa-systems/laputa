@@ -31,6 +31,7 @@ export type PackageCatalog = {format: Str, target: Str, packages: List[PackageRo
 export const format = "laputa-package-catalog-1"
 
 type PackageMetadata = {name: Str, ver: Str, rel: Str}
+type RemoteProof = {format: Str, origin: Str, package_id: Str, proof_key: Str, proof_input_sha256: Str, metadata_sha256: Str}
 
 ## Construct a row from a verified PM publication and encoded payload.
 export proc publication_row(value: types.RepoPublication, encoded: Path) [fs, error] -> Result[PackageRow, Error] {
@@ -48,6 +49,10 @@ export proc publication_row(value: types.RepoPublication, encoded: Path) [fs, er
   } else {
     guard hash.sha256(value.proof)?.hex() == receipt.proof_sha256 and receipt.proof_key == node.proof_key else {
       return Err(types.PmError.PackageContract("remote publication proof changed"))
+    }
+    let proof = json.read(value.proof)?.require(RemoteProof)?
+    guard proof.format == "laputa-package-proof-1" and proof.origin == "remote" and proof.package_id == node.package_id and proof.proof_key == node.proof_key and proof.proof_input_sha256 == node.proof_sha256 and proof.metadata_sha256 == receipt.metadata_sha256 else {
+      return Err(types.PmError.PackageContract("remote publication proof does not match node"))
     }
   }
   let temp = fs.tempdir()?
@@ -94,9 +99,10 @@ export pure validate(value: PackageCatalog) -> Result[Unit, Error] {
   }
   let target = types.parse_target(value.target)?
   guard target != .TargetReserved else { return Err(types.PmError.PackageContract("unsupported package catalog target")) }
-  var keys: List[Str] = []
+  var keys: Map[Bool] = {}
   var objects: Map[Int] = {}
   var payloads: Map[release_head.StoredObject] = {}
+  var tar_by_payload: Map[Str] = {}
   for row in value.packages {
     let digests = [row.artifact_key, row.recipe_sha256, row.executor_sha256, row.proof_key, row.proof_sha256, row.legacy_payload_sha256, row.tar_sha256] + row.dependency_keys + row.runtime_dependency_keys
     guard row.name != "" and row.ver != "" and row.rel != "" and (digests |> all { |d| pm_digest.digest_is_sha256(d) }) else {
@@ -105,9 +111,11 @@ export pure validate(value: PackageCatalog) -> Result[Unit, Error] {
     guard row.artifact_key not in keys else {
       return Err(types.PmError.PackageContract("duplicate package catalog artifact key"))
     }
-    keys += [row.artifact_key]
+    keys[row.artifact_key] = true
+    var dependencies: Map[Bool] = {}
+    for key in row.dependency_keys { dependencies[key] = true }
     for key in row.runtime_dependency_keys {
-      guard key in row.dependency_keys else { return Err(types.PmError.PackageContract("runtime dependency is not a dependency")) }
+      guard key in dependencies else { return Err(types.PmError.PackageContract("runtime dependency is not a dependency")) }
     }
     for object in [row.payload, row.metadata, row.proof] {
       guard valid_object(object) else { return Err(types.PmError.PackageContract("invalid package catalog object")) }
@@ -121,6 +129,11 @@ export pure validate(value: PackageCatalog) -> Result[Unit, Error] {
       guard payloads.get(row.tar_sha256)? == row.payload else { return Err(types.PmError.PackageContract("conflicting payload for tar digest")) }
     } else {
       payloads[row.tar_sha256] = row.payload
+    }
+    if row.payload.sha256 in tar_by_payload {
+      guard tar_by_payload.get(row.payload.sha256)? == row.tar_sha256 else { return Err(types.PmError.PackageContract("conflicting tar digest for payload")) }
+    } else {
+      tar_by_payload[row.payload.sha256] = row.tar_sha256
     }
   }
   Ok()
@@ -151,21 +164,19 @@ export pure reusable_payload(value: PackageCatalog, tar_sha256: Str) -> Result[r
 export pure acquisition(value: PackageCatalog, keys: List[Str], present: List[Str]) -> Result[List[release_head.StoredObject], Error] {
   validate(value)?
   var needed: List[release_head.StoredObject] = []
-  var seen = present
+  var seen: Map[Bool] = {}
+  for digest in present { seen[digest] = true }
+  var rows: Map[PackageRow] = {}
+  for row in value.packages { rows[row.artifact_key] = row }
   for key in keys {
-    var found = false
-    for row in value.packages {
-      if row.artifact_key == key {
-        found = true
-        for object in [row.payload, row.metadata, row.proof] {
-          if object.sha256 not in seen {
-            needed += [object]
-            seen += [object.sha256]
-          }
-        }
+    guard key in rows else { return Err(types.PmError.PackageContract(f"artifact {key} is missing from package catalog")) }
+    let row = rows.get(key)?
+    for object in [row.payload, row.metadata, row.proof] {
+      if object.sha256 not in seen {
+        needed += [object]
+        seen[object.sha256] = true
       }
     }
-    guard found else { return Err(types.PmError.PackageContract(f"artifact {key} is missing from package catalog")) }
   }
   Ok(needed)
 }
