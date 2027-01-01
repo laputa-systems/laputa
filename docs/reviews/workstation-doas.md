@@ -14,11 +14,13 @@ blocking findings. A different independent reviewer subsequently
 at `3cc7d21c7e6273757367caa02c759decb7498662` with XSH
 `086ec50a9bb82feea909bd6fce8f08732afc6029`. Those are reviewer approvals,
 not an owner approval. I confirm that the reviewed package source is identical
-to the package in the candidate below. The existing review remains meaningful
-for that source and runtime; it does not establish qualification of a new
-merged image. I do not issue a new U5 security approval for the merged image
-on the evidence here. LAP-253 and LAP-254 remain open, and promotion remains
-held pending their exact-candidate requirements.
+to the package in the candidate below, and the fresh generation records the
+same package and runtime artifacts. I confirm the applicability of the existing
+public U5 approval to those service artifacts on virtual x86-64. This is an
+independent reconciliation of that approval, not a new security investigation
+or a claim of full incumbent equivalence. I cannot independently approve every
+installed byte or close LAP-253 on the evidence below. LAP-254 and promotion
+remain held pending the remaining requirements.
 
 ## Identity and evidence
 
@@ -44,11 +46,30 @@ idle PSS. The PR reports the installed drill, census and lock/terminal checks
 passing on x86-64 KVM at `57e0f431`. This is prior evidence, not a fresh
 installed run by this reviewer.
 
-`b3a98612` merges later master changes after `57e0f431`; among them,
-`system/container_build.xsh` adds installed lifecycle modules and an update
-command, and installer setup changes. Thus the earlier generation and drill
-cannot be represented as the exact `b3a98612` image. Fresh installed evidence
-and reviewer confirmation must bind the actual candidate and generation.
+`b3a98612` merges later master changes after `57e0f431`, including installed
+lifecycle modules and installer changes. A fresh build and installed run at
+`b3a98612` produced generation
+`e2c8659cee1643cfe29c9317b0dedf61292aec89e96b9aff9492cb2debb55eae`.
+All five files in its `SHA256SUMS` verified, including disk image SHA-256
+`0744babea239d1088aee7ef42c6a3a244080c01812b28e4e90b1804d43d207f8`
+and generation receipt SHA-256
+`496c3a4586970bae44585727016c3b2a695dd6d0a12dfb59eca9dc888817e5af`.
+The installer log reports that same receipt verified and installation complete.
+The fresh generation manifest records the same privilege and XSH artifact keys
+as the previous generation. The privilege payload SHA-256 is
+`05bb906b24e466554676510a3fecabde551ea8630ed0bdbe40187304bd4e7818`;
+the old and new package payloads hash identically, as do the baselayout,
+xinit and XSH payloads. Package metadata's service file hashes match the
+candidate source. This links the build and receipt to the tested generation;
+I did not independently extract and compare every installed file from the disk.
+
+The fresh installed run reported a locked start, refusal of a wrong password,
+unlock and a terminal. Its `workstation_doas` drill passed in 89,102 ms,
+including the refusals, confinement, terminal, policy, password and restart
+checks described below. The fresh census identifies the new generation,
+records the service and unlock helper executing, and reports 115,243 KiB idle
+PSS. These runs were performed by the integrator; I checked their output and
+the referenced generation, not a separate guest run.
 
 Against the candidate source, the pinned release's `xsht test
 tests/system/doas.xsh` passed 15/15 on Linux x86-64. The host XSH release
@@ -60,7 +81,8 @@ installed proof or a substitute for the independent security review.
 
 The client is unprivileged; a root xinit service accepts wheel socket callers,
 uses kernel identity, checks root-controlled policy and authenticates when
-required before launch. Unlock uses a separate socket and is independent of command policy.
+required before launch. Unlock uses a separate socket and is independent of
+command policy.
 The service refuses callers whose confinement differs in the checked process
 properties, and commands inherit the caller's cgroup. The root interpreter,
 its trusted modules, service and policy files remain in the trusted computing
@@ -76,17 +98,32 @@ an unknown-user logging discrepancy. The public record reports no unresolved
 promotion-blocking finding; it does not publish individual severities or the
 private details of fixed findings.
 
+The incumbent recipe pins `doas-rs` `cb97bed0ab617c73f272f7a6794e442ac54cc9a9`.
+Its source and documented behavior provide this comparison, not a fresh
+side-by-side run. Both use last matching policy rules and ordered supplementary
+files. The incumbent supports quoted and escaped policy words, `persist`,
+`keepenv`, `setenv`, `nolog` and `-L`; the candidate does not implement those
+effects, accepts no policy quoting and has no `-L`. The incumbent rejects an
+existing supplementary policy directory with no matching files; the candidate
+accepts an empty directory. The incumbent uses the sanitized caller PATH for
+unrestricted rules and refuses interactive execution when the kernel leaves
+TIOCSTI enabled; the candidate uses system search directories and a separate
+terminal when appropriate. These are source-defined compatibility differences,
+not evidence of equivalent behavior for all policies and callers.
+
 Compatibility is deliberately narrower than a general `doas-rs` replacement:
 only wheel members can reach the command socket; `persist`, `keepenv`,
 `setenv` and `nolog` are accepted but do not grant their usual effects; each
 command authenticates anew when required and receives a restricted environment;
-logging has the known exception described above. Commands use a separate terminal when appropriate, preserve
-exit status, and survive service restart; client termination sends TERM. The
+logging has the known exception described above. Commands use a separate
+terminal when appropriate, preserve exit status, and survive service restart;
+client termination sends TERM. The
 lock can be delayed by another program of the same user. The reviewed tests
-are candidate tests: this reconciliation did not run a side-by-side incumbent
-oracle, so it does not establish full `doas-rs` equivalence.
+are candidate tests: no paired incumbent run or complete mapping of its tested
+operations was available. Reconcile these differences and exercise the required
+incumbent controls before treating LAP-253's compatibility gate as complete.
 
-The approval and prior guest evidence cover virtual x86-64 only. They do not
+The approval and guest evidence cover virtual x86-64 only. They do not
 cover aarch64, real hardware, or a compositor losing a real display device.
 LAP-254 retains both service approvals, incumbent compatibility, installed
 drills, fresh census, DHCP and memory gates, plus the existing install, audio
