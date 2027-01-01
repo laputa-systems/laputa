@@ -62,11 +62,11 @@ test downloaded_objects_stage_without_a_repository [fs, process, net, time, erro
   let cache = root / "cache"
   let _ = package_download.package_download_acquire(value, [node.artifact_key], origins, cache)?
   let staged = package_fetch.package_fetch_stage(value, .X86_64LinuxMusl, node, root / "absent", cache, root / "staged")?
-  assert staged.payload_sha256 == payload_sha256
-  proof.verify_artifact_receipt(staged.proof, node, payload_sha256)?
+  assert staged.files.payload_sha256 == payload_sha256
+  proof.verify_artifact_receipt(staged.files.proof, node, payload_sha256)?
   let extracted = root / "extracted"
   extracted.mkdir()?
-  archive.extract(staged.payload, extracted, .Tar, modes: .Exact)?
+  archive.extract(staged.files.payload, extracted, .Tar, modes: .Exact)?
   assert (extracted / "file").read_text()? == "package data"
 }
 

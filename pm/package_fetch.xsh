@@ -45,7 +45,7 @@ export proc package_fetch_stage(
   repository: Path,
   cache: Path,
   staging: Path,
-) [fs, error] -> Result[types.StagedArtifact, Error] {
+) [fs, error] -> Result[types.CatalogStage, Error] {
   catalog.validate(value)?
   guard value.target == types.target_text(target) and node.package_id == util.package_id(node.name, node.ver, node.rel) else {
     return Err(types.PmError.PackageContract("package target or identity differs from plan"))
@@ -85,5 +85,9 @@ export proc package_fetch_stage(
     return Err(types.PmError.PackageContract("staged payload differs from catalog"))
   }
   fs.rename_noreplace(work, staging)?
-  {payload: staging / "payload.tar.gz", payload_sha256: row.legacy_payload_sha256, metadata: staging / "metadata.json", proof: staging / "proof.json", executor_sha256: row.executor_sha256}
+  let files: types.StagedArtifact = {
+    payload: staging / "payload.tar.gz", payload_sha256: row.legacy_payload_sha256,
+    metadata: staging / "metadata.json", proof: staging / "proof.json", executor_sha256: row.executor_sha256,
+  }
+  {target, node, files, metadata_sha256: row.metadata.sha256, proof_sha256: row.proof.sha256}
 }

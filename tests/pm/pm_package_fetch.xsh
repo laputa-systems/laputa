@@ -57,18 +57,18 @@ test test_fetch_cold_warm_and_reject_changed_objects [fs, error] { |ctx|
   let value: catalog.PackageCatalog = {format: catalog.format, target: "x86_64-linux-musl", packages: [one, two]}
   let cache = root / "cache"
   let cold = fetch.package_fetch_stage(value, .X86_64LinuxMusl, first, repository, cache, root / "cold")?
-  assert hash.sha256(cold.payload)?.hex() == one.legacy_payload_sha256
-  assert cold.metadata.read_bytes()? == (repository / "v3/objects" / one.metadata.sha256).read_bytes()?
-  assert cold.proof.read_bytes()? == (repository / "v3/objects" / one.proof.sha256).read_bytes()?
+  assert hash.sha256(cold.files.payload)?.hex() == one.legacy_payload_sha256
+  assert cold.files.metadata.read_bytes()? == (repository / "v3/objects" / one.metadata.sha256).read_bytes()?
+  assert cold.files.proof.read_bytes()? == (repository / "v3/objects" / one.proof.sha256).read_bytes()?
   let extracted = root / "extracted"
   extracted.mkdir()?
-  archive.extract(cold.payload, extracted, .Tar, modes: .Exact)?
+  archive.extract(cold.files.payload, extracted, .Tar, modes: .Exact)?
   assert (extracted / "recipe").read_bytes()? == (tree / "recipe").read_bytes()?
   assert (extracted / "recipe").metadata()?.mode.bit_and(0o777) == 0o755
   assert (extracted / "link").readlink()? == p"recipe"
   (repository / "v3/objects" / one.payload.sha256).remove()?
   let warm = fetch.package_fetch_stage(value, .X86_64LinuxMusl, second, repository, cache, root / "warm")?
-  assert hash.sha256(warm.payload)?.hex() == two.legacy_payload_sha256
+  assert hash.sha256(warm.files.payload)?.hex() == two.legacy_payload_sha256
   assert fetch.package_fetch_stage(value, .X86_64LinuxMusl, first, repository, cache, root / "cold") is Err(_)
   assert fetch.package_fetch_stage(value, .X86_64LinuxMusl, node("unauthorized"), repository, cache, root / "unauthorized") is Err(_)
   assert ! (root / "unauthorized").exists()?
@@ -118,7 +118,7 @@ test test_fetch_rejects_missing_changed_and_mismatched_objects [fs, error] { |ct
   (objects / remote.sha256).write(remote_text)?
   let remote_catalog: catalog.PackageCatalog = {...value, packages: [{...row, proof: remote}]}
   let remote_stage = fetch.package_fetch_stage(remote_catalog, .X86_64LinuxMusl, planned, repository, root / "remote-cache", root / "remote-stage")?
-  assert remote_stage.proof.read_text()? == remote_text
+  assert remote_stage.files.proof.read_text()? == remote_text
   (root / "remote-cache" / remote.sha256).write("changed")?
   assert fetch.package_fetch_stage(remote_catalog, .X86_64LinuxMusl, planned, repository, root / "remote-cache", root / "bad-cached-proof") is Err(_)
   let bad_tar: catalog.PackageCatalog = {...value, packages: [{...row, tar_sha256: digest("wrong tar")}]}

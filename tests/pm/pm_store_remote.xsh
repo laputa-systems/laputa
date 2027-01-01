@@ -17,7 +17,7 @@ pure node() -> types.PlanNode {
   }
 }
 
-proc fetch_fixture(root: Path) -> Result[types.StagedArtifact, Error] {
+proc fetch_fixture(root: Path) -> Result[types.CatalogStage, Error] {
   let planned = node()
   let tree = root / "tree"
   tree.mkdir()
@@ -52,12 +52,14 @@ test test_commit_catalog_stage_as_remote [fs, error] { |ctx|
   assert receipt.key == node().artifact_key
   assert receipt.recipe_sha256 == node().recipe_sha256
   assert receipt.proof_key == node().proof_key
-  assert receipt.executor_sha256 == staged.executor_sha256
-  assert (receipt.artifact_dir / "payload.tar.gz").read_bytes()? == staged.payload.read_bytes()?
-  assert (receipt.artifact_dir / "metadata.json").read_bytes()? == staged.metadata.read_bytes()?
-  assert (receipt.artifact_dir / "proof.json").read_bytes()? == staged.proof.read_bytes()?
+  assert receipt.executor_sha256 == staged.files.executor_sha256
+  assert (receipt.artifact_dir / "payload.tar.gz").read_bytes()? == staged.files.payload.read_bytes()?
+  assert (receipt.artifact_dir / "metadata.json").read_bytes()? == staged.files.metadata.read_bytes()?
+  assert (receipt.artifact_dir / "proof.json").read_bytes()? == staged.files.proof.read_bytes()?
   assert store.verify_artifact(root / "store", node().artifact_key)? == receipt
   assert store.commit_remote_staged(.X86_64LinuxMusl, root / "store", node(), staged)? == receipt
+  assert store.commit_remote_staged(.X86_64LinuxMusl, root / "store", node(), {...staged, metadata_sha256: digest("different")}) is Err(_)
+  assert store.commit_remote_staged(.X86_64LinuxMusl, root / "store", node(), {...staged, proof_sha256: digest("different")}) is Err(_)
   assert store.commit_remote_staged(.Aarch64LinuxMusl, root / "store", node(), staged) is Err(_)
 }
 
@@ -65,7 +67,36 @@ test test_remote_stage_rejects_invalid_key_and_changed_payload [fs, error] { |ct
   let root = test.temp_dir(ctx, name: "store-remote-invalid")?
   let staged = fetch_fixture(root)?
   assert store.commit_remote_staged(.X86_64LinuxMusl, root / "store", {...node(), artifact_key: "../bad"}, staged) is Err(_)
-  staged.payload.write("changed")
+  staged.files.payload.write("changed")
   assert store.commit_remote_staged(.X86_64LinuxMusl, root / "store", node(), staged) is Err(_)
   assert ! store.artifact_available(root / "store", node().artifact_key)?
+}
+
+test catalog_stage_rejects_changed_inputs_before_publication [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "catalog-stage-integrity")?
+  let staged = fetch_fixture(root)?
+  let target: types.Target = .X86_64LinuxMusl
+  let destination = root / "builder"
+  let planned = node()
+  assert store.commit_remote_staged(.Aarch64LinuxMusl, destination, planned, staged) is Err(_)
+  assert store.commit_remote_staged(target, destination, {...planned, artifact_key: digest("other")}, staged) is Err(_)
+  assert store.commit_remote_staged(target, destination, {...planned, recipe_sha256: digest("other")}, staged) is Err(_)
+  assert ! store.artifact_available(destination, planned.artifact_key)?
+}
+
+test catalog_stage_rejects_changed_files_before_publication [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "catalog-stage-files")?
+  let staged = fetch_fixture(root)?
+  let target: types.Target = .X86_64LinuxMusl
+  let destination = root / "builder"
+  let planned = node()
+  for file in [staged.files.metadata, staged.files.proof] {
+    let bytes_before = file.read_bytes()?
+    file.write("changed")
+    assert store.commit_remote_staged(target, destination, planned, staged) is Err(_)
+    assert ! store.artifact_available(destination, planned.artifact_key)?
+    file.write(bytes_before)
+  }
+  let receipt = store.commit_remote_staged(target, destination, planned, staged)?
+  assert store.verify_artifact(destination, planned.artifact_key)? == receipt
 }

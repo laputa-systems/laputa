@@ -768,6 +768,12 @@ publication and cleanup.
   no-replace. A payload hard link becomes an independent copy, so a generation
   contains no hard links. Each entry is re-verified through the output root
   after it is created.
+- **Catalog imports.** `package_fetch_stage` returns a `CatalogStage` bound to the
+  target, plan node and the catalog's metadata and proof digests. The store
+  checks the copied files against these values under the key lock before
+  publishing the receipt. Reusing a key requires a matching receipt, including
+  the executor, payload and dependency identities. A mismatch leaves an
+  existing committed object in place and rejects the import.
 - **Store inputs:** staged payload, metadata and proof files are opened
   beneath their own directory, so a staged symlink cannot pull in an outside
   file. The payload is hashed once, while it is copied; a copy whose digest

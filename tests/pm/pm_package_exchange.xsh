@@ -67,22 +67,22 @@ test test_signed_published_packages_restore_on_fresh_builder [fs, error] { |ctx|
   builder.mkdir()?
   let cache = builder / "cache"
   let cold = package_fetch.package_fetch_stage(value, .X86_64LinuxMusl, first, repository, cache, builder / "first")?
-  assert cold.payload_sha256 == hash.sha256(tarball)?.hex()
-  proof.verify_artifact_receipt(cold.proof, first, cold.payload_sha256)?
+  assert cold.files.payload_sha256 == hash.sha256(tarball)?.hex()
+  proof.verify_artifact_receipt(cold.files.proof, first, cold.files.payload_sha256)?
   let stored_payload = publisher.object_path(repository, value.packages[0].payload.sha256)
   stored_payload.write("tampered")?
   assert package_fetch.package_fetch_stage(value, .X86_64LinuxMusl, first, repository, builder / "bad-cache", builder / "bad") is Err(_)
   assert ! (builder / "bad").exists()?
   stored_payload.remove()?
   let next = package_fetch.package_fetch_stage(value, .X86_64LinuxMusl, second, repository, cache, builder / "second")?
-  assert next.payload_sha256 == cold.payload_sha256
-  proof.verify_artifact_receipt(next.proof, second, next.payload_sha256)?
-  assert proof.verify_artifact_receipt(next.proof, first, next.payload_sha256) is Err(_)
+  assert next.files.payload_sha256 == cold.files.payload_sha256
+  proof.verify_artifact_receipt(next.files.proof, second, next.files.payload_sha256)?
+  assert proof.verify_artifact_receipt(next.files.proof, first, next.files.payload_sha256) is Err(_)
   repository.remove()?
   let warm = package_fetch.package_fetch_stage(value, .X86_64LinuxMusl, second, repository, cache, builder / "warm")?
-  assert warm.payload.read_bytes()? == tarball.read_bytes()?
+  assert warm.files.payload.read_bytes()? == tarball.read_bytes()?
   let extracted = builder / "extracted"
   extracted.mkdir()?
-  archive.extract(warm.payload, extracted, .Tar, modes: .Exact)?
+  archive.extract(warm.files.payload, extracted, .Tar, modes: .Exact)?
   assert (extracted / "file").read_text()? == "payload contents"
 }

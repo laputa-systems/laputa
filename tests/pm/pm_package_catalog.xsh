@@ -112,8 +112,8 @@ test test_remote_fetched_proofs_can_be_republished [fs, error] { |ctx|
   }
   let value: catalog.PackageCatalog = {format: catalog.format, target: "x86_64-linux-musl", packages: [published]}
   let fetched = fetch.package_fetch_stage(value, .X86_64LinuxMusl, node, root / "repository", root / "cache", root / "stage-3")?
-  assert fetched.proof.read_bytes()? == proof_path.read_bytes()?
-  let remote3 = remote_publication(root / "remote-3", node, fetched)?
+  assert fetched.files.proof.read_bytes()? == proof_path.read_bytes()?
+  let remote3 = remote_publication(root / "remote-3", node, fetched.files)?
   assert catalog.publication_row(remote3, encoded)? == published
   assert package_publish.publish(root / "published-3", .X86_64LinuxMusl, [remote3], null)?.packages == [published]
   let remote_text = json.encode({format: "laputa-package-proof-1", origin: "remote", package_id: node.package_id, proof_key: node.proof_key, proof_input_sha256: node.proof_sha256, metadata_sha256: published.metadata.sha256})?
@@ -121,7 +121,7 @@ test test_remote_fetched_proofs_can_be_republished [fs, error] { |ctx|
   (objects / remote_object.sha256).write(remote_text)?
   let remote_value: catalog.PackageCatalog = {...value, packages: [{...published, proof: remote_object}]}
   let fetched1 = fetch.package_fetch_stage(remote_value, .X86_64LinuxMusl, node, root / "repository", root / "cache", root / "stage-1")?
-  let remote1 = remote_publication(root / "remote-1", node, fetched1)?
+  let remote1 = remote_publication(root / "remote-1", node, fetched1.files)?
   assert catalog.publication_row(remote1, encoded)?.proof == remote_object
   assert package_publish.publish(root / "published-1", .X86_64LinuxMusl, [remote1], null)?.packages[0].proof == remote_object
   assert catalog.publication_row({...remote3, node: {...node, proof_key: digest("other-key")}}, encoded) is Err(_)
