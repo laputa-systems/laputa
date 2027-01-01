@@ -82,7 +82,8 @@ proc run_stage(drill: UpgradeDrill, stage: UpgradeStage, file_token: Str?) -> Re
   let failures = [@drill.failures, @installed_failures]
   let _ = installed_boot.await_marker(boot, f"LAPUTA_GENERATION_PROOF_OK {stage.action}", failures)?
   let elapsed = installed_boot.await_marker(boot, drill.done_marker, failures)?
-  if vm.wait_exit(boot.guest, boot.deadline) is Err(_) {
+  let stopped = vm.wait_exit(boot.guest, boot.deadline)
+  if stopped is Err(_) {
     return Err(installed_boot.fail_boot(boot, "the guest did not shut down"))
   }
 
@@ -91,6 +92,8 @@ proc run_stage(drill: UpgradeDrill, stage: UpgradeStage, file_token: Str?) -> Re
     guard drill.kept_marker in console else { fail f"installed stage {stage.label} did not check that the earlier work was kept" }
   }
   if let token = file_token {
+    let status = stopped?
+    guard status.ok else { fail f"installed stage {stage.label} exited with {status.shell_code()?}" }
     guard f"LAPUTA_WORKSTATION_FILES_OK {stage.file_step} {token}" in console else { fail f"installed stage {stage.label} did not verify its files" }
   }
 
