@@ -26,7 +26,12 @@ test test_power_cut_retains_only_incomplete_gpt_and_no_completion [fs, error] { 
   let saved = target.read_bytes()?
   proof.installer_check_power_cut(log, target)
   target.write(bytes.zero(8192)?)
-  proof.installer_check_power_cut(log, target)
+  assert proof.installer_check_power_cut(log, target) is Err(_)
+  for header in [512, 7680] {
+    target.write(saved)
+    let _ = bytes.write_at(target, header, bytes.zero(8)?, create: false)?
+    assert proof.installer_check_power_cut(log, target) is Err(_)
+  }
   target.write(saved)
   for table in [2, 12] {
     let _ = bytes.write_at(target, table * 512 + 256 + 16, b"XXXXXXXXXXXXXXXX", create: false)?

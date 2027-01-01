@@ -216,7 +216,7 @@ export proc installer_proof_target_disconnect(request: InstallerProofRequest) [f
   print "LAPUTA_INSTALLER_TARGET_DISCONNECT_OK" $log
 }
 
-## Check that neither GPT header names a completed root after a power cut.
+## Require the incomplete root in both partition tables after the copy is interrupted.
 export proc installer_check_power_cut(log: Path, target: Path) [fs, error] {
   let text = log.read_text()?.replace("\r", with: "")
   guard !("LAPUTA_INSTALLER_CI_OK" in text) and !("LAPUTA_INSTALLER_CI_FAILED" in text) else { fail "installer reported completion before the power cut" }
@@ -230,16 +230,15 @@ export proc installer_check_power_cut(log: Path, target: Path) [fs, error] {
   let incomplete_entry = image.image_gpt_entry(bytes.zero(16)?, unfinished, 1, 1, "LAPUTA_ROOT_INCOMPLETE")?
   for offset in [512, size - 512] {
     let header = bytes.read_at(target, offset, 512)?
-    if header[..8] == b"EFI PART" {
-      let table = bytes.unpack_le(header, 8, offset: 72)?
-      let count = bytes.unpack_le(header, 4, offset: 80)?
-      let stride = bytes.unpack_le(header, 4, offset: 84)?
-      guard count >= 3 and stride >= 128 and table > 0 and table < size / 512 and stride <= 4096 else { fail "invalid target GPT entry table" }
-      let entry_offset = table * 512 + 2 * stride
-      guard entry_offset <= size - 128 else { fail "target GPT entry is out of bounds" }
-      let entry = bytes.read_at(target, entry_offset, 128)?
-      guard entry[16..32] == unfinished and entry[56..128] == incomplete_entry[56..128] else { fail "target GPT names a completed root" }
-    }
+    guard header[..8] == b"EFI PART" else { fail "target GPT header is missing" }
+    let table = bytes.unpack_le(header, 8, offset: 72)?
+    let count = bytes.unpack_le(header, 4, offset: 80)?
+    let stride = bytes.unpack_le(header, 4, offset: 84)?
+    guard count >= 3 and stride >= 128 and table > 0 and table < size / 512 and stride <= 4096 else { fail "invalid target GPT entry table" }
+    let entry_offset = table * 512 + 2 * stride
+    guard entry_offset <= size - 128 else { fail "target GPT entry is out of bounds" }
+    let entry = bytes.read_at(target, entry_offset, 128)?
+    guard entry[16..32] == unfinished and entry[56..128] == incomplete_entry[56..128] else { fail "target GPT names a completed root" }
   }
 }
 
