@@ -452,6 +452,33 @@ the index write. The mirror requires this condition and returns HTTP 412 if
 the index changed; PM rereads and merges again, up to five attempts. File
 repository publishers hold `.index.lock` across the read, merge and write.
 
+### Static package catalog
+
+The static package modules can compose a root from a signed catalog. The
+`repo plan`, `repo build` and `repo publish` commands still use the mirror
+described above. The static protocol is qualified on a loopback origin in
+`tests/pm/pm_package_compose.xsh`.
+
+A builder reads `/v3/heads/packages-<arch>` and the compressed catalog it
+names. Catalogs use canonical PM targets such as `x86_64-linux-musl`.
+The builder compares each row with the planned artifact, recipe, proof and
+dependency keys before fetching any package data. It asks for each missing
+object once at `/v3/objects/<sha256>` and verifies its size and digest before
+staging it. A warm object cache can supply the entire import and composition.
+
+The publisher indexes payloads by the digest of the uncompressed tar stream.
+When a changed artifact key produces the same tar, the catalog can point at
+the existing verified `tar.zst` object. The store still checks the local
+receipt, metadata and proof for the selected artifact.
+
+`package_remote_read` requires a caller-owned state directory. Protect and
+retain `package-heads/packages-<arch>.json` there across cache cleanup and
+mirror changes. Each architecture has one accepted head across all origins.
+The client rechecks the head under a lock and persists acceptance before it
+requests the catalog. A missing catalog therefore cannot authorize a return
+to an older head. A damaged state file stops acquisition. Filesystem read
+errors propagate to the caller.
+
 ### Snapshot authentication
 
 `index.json` stays the publishers' mutable working index, but production
