@@ -19,7 +19,7 @@ proc verify_cached(object: release_head.StoredObject, file: Path) {
 
 proc acquire_object(origins: List[updater.Origin], object: release_head.StoredObject, cache: Path) -> Result[Path, Error] {
   let destination = cache / object.sha256
-  if destination.exists()? {
+  if destination.exists(follow_symlinks: false)? {
     verify_cached(object, destination)?
     return Ok(destination)
   }
@@ -31,10 +31,25 @@ proc acquire_object(origins: List[updater.Origin], object: release_head.StoredOb
   verify_cached(object, downloaded)?
   match fs.rename_noreplace(downloaded, destination) {
     Ok(_) => {}
-    Err(problem) => { return Err(problem) unless destination.exists()? }
+    Err(problem) => { return Err(problem) unless destination.exists(follow_symlinks: false)? }
   }
   verify_cached(object, destination)?
   destination
+}
+
+## Return required catalog objects absent from CACHE after verifying every present object.
+export proc package_download_missing(value: catalog.PackageCatalog, keys: List[Str], cache: Path) [fs, error] -> Result[List[release_head.StoredObject], Error] {
+  let objects = catalog.acquisition(value, keys, [])?
+  return objects unless cache.exists(follow_symlinks: false)?
+  guard cache.metadata()?.kind == "dir" else {
+    return Err(types.PmError.PackageContract("package object cache is not a directory"))
+  }
+  var missing: List[release_head.StoredObject] = []
+  for object in objects {
+    let file = cache / object.sha256
+    if file.exists(follow_symlinks: false)? { verify_cached(object, file)? } else { missing += [object] }
+  }
+  missing
 }
 
 ## Acquire objects from an authenticated catalog, returning cache paths in acquisition order.
@@ -47,15 +62,7 @@ export proc package_download_acquire(
 ) [fs, net, time, error] -> Result[List[Path], Error] {
   let objects = catalog.acquisition(value, keys, [])?
   cache.mkdir(parents: true)?
-  var present: List[Str] = []
-  for object in objects {
-    let file = cache / object.sha256
-    if file.exists()? {
-      verify_cached(object, file)?
-      present += [object.sha256]
-    }
-  }
-  let needed = catalog.acquisition(value, keys, present)?
+  let needed = package_download_missing(value, keys, cache)?
   let _ = needed |> par-map(jobs: 8) { |object| acquire_object(origins, object, cache)? }
   for object in objects { verify_cached(object, cache / object.sha256)? }
   [cache / object.sha256 for object in objects]

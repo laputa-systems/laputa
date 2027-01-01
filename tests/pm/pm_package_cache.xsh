@@ -136,11 +136,16 @@ test package_cache_acquires_reuses_and_fails_over [fs, process, net, time, error
   assert ! (truncated / one.payload.sha256).exists()?
   assert [entry.name for entry in fs.children(truncated)? if entry.name.starts_with(".package-download-") or entry.name.ends_with(".part")].is_empty()
 
+  let before_corrupt = log.read_lines()?.len()
   (cache / one.payload.sha256).write("damaged")?
   assert package_download.package_download_acquire(value, [one.artifact_key], origins, cache) is Err(_)
   (cache / one.payload.sha256).remove()?
   (cache / one.payload.sha256).symlink(to: store / "v3/objects" / one.payload.sha256)?
   assert package_download.package_download_acquire(value, [one.artifact_key], origins, cache) is Err(_)
+  (cache / one.payload.sha256).remove()?
+  (cache / one.payload.sha256).symlink(to: root / "missing")?
+  assert package_download.package_download_acquire(value, [one.artifact_key], origins, cache) is Err(_)
+  assert log.read_lines()?.len() == before_corrupt
 
   var batch: List[catalog.PackageRow] = []
   for i in range(12) {
