@@ -404,4 +404,3 @@ export proc stage_installer_payload(share: Path, arch: Str, loader: InstalledLoa
     },
   )
 }
-
