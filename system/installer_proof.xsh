@@ -138,6 +138,20 @@ export type InstallerProofRequest = {
   growth_mib: Int,
 }
 
+## Installer topology for the normal control or offline USB-to-AHCI proof.
+export enum InstallerTopology { VirtioControl, UsbSata }
+
+proc check_usb_sata_target(request: InstallerProofRequest) {
+  guard request.arch == "x86_64" else { fail "USB SATA proof requires x86_64" }
+  guard request.target_image == fp"{request.work}/laputa-target.img" else { fail "USB SATA target must be the proof work directory's laputa-target.img" }
+  guard request.target_image != request.installer_iso and request.target_image != request.installer_kernel and request.target_image != request.outputs.disk and request.target_image != request.installer_log and request.target_image != request.installer_qemu_log else { fail "USB SATA target conflicts with an input or log" }
+  for log in [request.installer_log, request.installer_qemu_log] {
+    guard log != request.installer_iso and log != request.installer_kernel and log != request.outputs.disk and log != request.outputs.generation else { fail "USB SATA log conflicts with an input" }
+  }
+  guard request.installer_log != request.installer_qemu_log else { fail "USB SATA logs must differ" }
+  guard !request.target_image.exists()? else { fail "USB SATA target already exists" }
+}
+
 ## What one shared installer proof run measured and verified.
 export type InstallerProofResult = {
   qemu_config: vm.QemuConfig,
@@ -250,7 +264,8 @@ export proc installer_proof_check_large_grow(root: Path, work: Path, arch: Str, 
 }
 
 ## Build the installer media, then install it and validate it with the shared installer proof.
-export proc installer_proof_build_and_install(request: InstallerProofRequest) [fs, process, env, net, time, error] -> Result[InstallerProofResult, Error] {
+export proc installer_proof_build_and_install(request: InstallerProofRequest, topology: InstallerTopology = VirtioControl) [fs, process, env, net, time, error] -> Result[InstallerProofResult, Error] {
+  if topology == .UsbSata { check_usb_sata_target(request) }
   let lease = build_store.lease_path(request.outputs.disk)?
   defer {
     if let held = lease {
@@ -269,12 +284,13 @@ export proc installer_proof_build_and_install(request: InstallerProofRequest) [f
     proof_first_boot(request.root, request.profile),
   )
   let build_ms = (time.monotonic()? - build_started) / 1000000
-  let result = installer_proof_install(request)?
+  let result = installer_proof_install(request, topology)?
   Ok({...result, build_ms})
 }
 
 ## Install an already-built installer medium to a blank disk, validate every phase and the installed receipt, and run e2fsck on the grown root.
-export proc installer_proof_install(request: InstallerProofRequest) [fs, process, env, net, time, error] -> Result[InstallerProofResult, Error] {
+export proc installer_proof_install(request: InstallerProofRequest, topology: InstallerTopology = VirtioControl) [fs, process, env, net, time, error] -> Result[InstallerProofResult, Error] {
+  if topology == .UsbSata { check_usb_sata_target(request) }
   let lease = build_store.lease_path(request.outputs.disk)?
   defer {
     if let held = lease {
@@ -292,30 +308,35 @@ export proc installer_proof_install(request: InstallerProofRequest) [fs, process
   ensure_file(request.installer_iso, "installer-iso")
   ensure_file(request.installer_kernel, "installer-kernel")
   ensure_dir(request.work)
-  request.target_image.remove()
+  if topology == .VirtioControl { request.target_image.remove() }
   request.installer_log.remove()
   let target_esp_mib = host.installer_target_esp_mib()?
   let partition = image.root_partition(request.outputs.disk)?
   let image_mib = ceil_div(partition.length, 1MiB)
   ensure_dir(request.target_image.parent())
-  request.target_image.write("")
+  if topology == .UsbSata { request.target_image.write_new("") } else { request.target_image.write("") }
   request.target_image.truncate(disk_layout.ci_target_mib(target_esp_mib, image_mib, request.growth_mib) * 1MiB)
 
   let install_started = time.monotonic()?
   let installer_qmp_socket = system_build.qmp_socket_path(fp"{request.work}/installer")
   installer_qmp_socket.remove()
-  let installer_argv = qemu.qemu_installer_argv(
-    qemu_config,
-    kernel_boot,
-    payload.payload_installer_kernel_cmdline(request.arch),
-    rejected_extra_word,
-    qemu_memory(request.arch),
-    request.installer_kernel,
-    request.installer_iso,
-    request.target_image,
-    qemu.SerialFile(request.installer_log),
-    installer_qmp_socket,
-  )
+  let installer_argv = if topology == .UsbSata {
+    let firmware = vm.firmware(qemu_config)?
+    qemu.qemu_usb_sata_installer_argv(qemu_config, firmware, rejected_extra_word, request.installer_iso, request.target_image, qemu.SerialFile(request.installer_log), installer_qmp_socket)?
+  } else {
+    qemu.qemu_installer_argv(
+      qemu_config,
+      kernel_boot,
+      payload.payload_installer_kernel_cmdline(request.arch),
+      rejected_extra_word,
+      qemu_memory(request.arch),
+      request.installer_kernel,
+      request.installer_iso,
+      request.target_image,
+      qemu.SerialFile(request.installer_log),
+      installer_qmp_socket,
+    )
+  }
   print "installer qemu argv:" installer_argv.join(" ")
 
   let guest = vm.start(qemu_config.qemu, installer_argv, request.installer_log, request.installer_qemu_log)?
