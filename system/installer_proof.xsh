@@ -146,7 +146,7 @@ export enum InstallerTopology { VirtioControl, UsbSata }
 export enum InstallerTargetFault { Esp, Root, State }
 
 ## The write in which a disposable NBD target is disconnected.
-export enum InstallerDisconnectPoint { Copy, EspWrite, StateWrite }
+export enum InstallerDisconnectPoint { Copy, EspWrite, GrowWrite, StateWrite }
 
 ## Select the target sector from the installer's computed layout.
 export pure installer_target_fault_sector(layout: disk_layout.Layout, fault: InstallerTargetFault) -> Int {
@@ -183,10 +183,12 @@ export pure installer_disconnect_phase_window(reports: List[phase.PhaseReport], 
   if [report for report in reports if !report.ok].len() > 0 { return false }
   let completed = [report.phase for report in reports if report.phase != .Medium]
   let esp_window: List[phase.InstallPhase] = [.Partition, .Image]
+  let grow_window: List[phase.InstallPhase] = [.Partition, .Image, .Esp]
   let state_window: List[phase.InstallPhase] = [.Partition, .Image, .Esp, .Grow, .Receipt]
   match point {
     Copy => false
     EspWrite => completed == esp_window
+    GrowWrite => completed == grow_window
     StateWrite => completed == state_window
   }
 }
@@ -266,6 +268,7 @@ export proc installer_proof_target_disconnect(request: InstallerProofRequest, po
   match point {
     Copy => print "LAPUTA_INSTALLER_TARGET_DISCONNECT_OK" $log
     EspWrite => print "LAPUTA_INSTALLER_TARGET_DISCONNECT_ESP_OK" $log
+    GrowWrite => print "LAPUTA_INSTALLER_TARGET_DISCONNECT_GROW_OK" $log
     StateWrite => print "LAPUTA_INSTALLER_TARGET_DISCONNECT_STATE_OK" $log
   }
 }
@@ -490,12 +493,33 @@ proc installer_phase_reports(log: Path) -> Result[List[phase.PhaseReport]] {
   [phase.phase_parse(line)? for line in lines if phase.phase_is_report(line)]
 }
 
+pure installer_live_phase_reports(text: Str) -> Result[List[phase.PhaseReport]?, Error] {
+  let lines = text.replace("\r", with: "").split("\n")
+  let reports = [phase.phase_parse(line)? for line in lines[..lines.len() - 1] if phase.phase_is_report(line)]
+  let tail = lines[lines.len() - 1]
+  let marker = "LAPUTA_INSTALL_PHASE "
+  return Ok(null) when phase.phase_is_report(tail)
+  for length in range(1, marker.byte_len()) {
+    return Ok(null) when tail.ends_with(marker.byte_slice(0, length))
+  }
+  reports
+}
+
+## Compare complete live serial samples around target block statistics; null means a report may be in flight.
+export pure installer_disconnect_live_progress(before: Str, after: Str, point: InstallerDisconnectPoint, baseline: qemu.QmpBlockStats, current: qemu.QmpBlockStats) -> Result[Bool?, Error] {
+  let earlier = installer_live_phase_reports(before)?
+  let later = installer_live_phase_reports(after)?
+  return Ok(null) when earlier == null or later == null
+  installer_disconnect_phase_progress(earlier, later, point, baseline, current)
+}
+
 # The serial phases bound periods in which only the selected partition is written.
 # Observe a counter increase within the same window, then cut the backend promptly.
 proc wait_for_disconnect_phase(request: InstallerProofRequest, guest: vm.Guest, point: InstallerDisconnectPoint, qmp_socket: Path, started: Int, deadline: Int) [fs, process, net, time, error] -> Result[Int, Error] {
   let marker = match point {
     Copy => { fail "copy uses its own interruption evidence" }
     EspWrite => "\"phase\":\"image\""
+    GrowWrite => "\"phase\":\"image\""
     StateWrite => "\"phase\":\"receipt\""
   }
   let failures = ["LAPUTA_INSTALLER_CI_FAILED", "LAPUTA_INSTALLER_CI_OK", "Kernel panic", "not syncing", "Attempted to kill init"]
@@ -505,7 +529,18 @@ proc wait_for_disconnect_phase(request: InstallerProofRequest, guest: vm.Guest, 
     guard time.monotonic()? < deadline else { fail "timed out waiting for selected target writes" }
     let text = request.installer_log.read_text()?
     guard [failure for failure in failures if failure in text].is_empty() else { fail "installer stopped before disconnect" }
-    let before = installer_phase_reports(request.installer_log)?
+    let before = installer_live_phase_reports(text)?
+    if before == null {
+      baseline = null
+      if process.wait_timeout([guest.handle], 0ms)? != null { fail "installer exited before disconnect" }
+      time.sleep(1ms)
+      continue
+    }
+    if point == .GrowWrite and installer_disconnect_phase_window(before, .EspWrite) {
+      if process.wait_timeout([guest.handle], 0ms)? != null { fail "installer exited before disconnect" }
+      time.sleep(1ms)
+      continue
+    }
     guard installer_disconnect_phase_window(before, point) else { fail "installer left the selected write phase before disconnect" }
     let observed = time.monotonic()?
     let rows = qemu.qmp_query_blockstats(qmp_socket, 5000)?
@@ -513,15 +548,21 @@ proc wait_for_disconnect_phase(request: InstallerProofRequest, guest: vm.Guest, 
     guard current.failed_wr_operations == 0 else { fail "target writes failed, or their failure counter is missing, before disconnect" }
     let after_text = request.installer_log.read_text()?
     guard [failure for failure in failures if failure in after_text].is_empty() else { fail "installer stopped during disconnect observation" }
-    let after = installer_phase_reports(request.installer_log)?
+    let after = installer_live_phase_reports(after_text)?
+    if after == null {
+      baseline = null
+      if process.wait_timeout([guest.handle], 0ms)? != null { fail "installer exited before disconnect" }
+      time.sleep(1ms)
+      continue
+    }
     guard installer_disconnect_phase_window(after, point) else { fail "installer left the selected write phase during observation" }
     if let previous = baseline {
-      return observed when installer_disconnect_phase_progress(before, after, point, previous, current)
+      return observed when installer_disconnect_live_progress(text, after_text, point, previous, current)? == true
     } else {
       baseline = current
     }
     if process.wait_timeout([guest.handle], 0ms)? != null { fail "installer exited before disconnect" }
-    time.sleep(20ms)
+    time.sleep(if point == .GrowWrite { 1ms } else { 20ms })
   }
 }
 
@@ -785,7 +826,12 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
     } else {
       let total_mib = disk_layout.ci_target_mib(target_esp_mib, image_mib, request.growth_mib)
       let layout = disk_layout.disk_layout(total_mib * 1MiB / disk_layout.layout_sector_bytes, target_esp_mib * 1MiB, disk_layout.ci_swap_bytes, partition.length)?
-      let extent = if disconnect_point == .EspWrite { layout.esp } else { layout.state }
+      let extent = match disconnect_point {
+        EspWrite => layout.esp
+        GrowWrite => layout.root_a
+        StateWrite => layout.state
+        Copy => { fail "copy has no phase extent" }
+      }
       installer_check_disconnect_phase_log(request.installer_log, disconnect_point, extent)
     }
     let rows = qemu.qmp_query_blockstats(installer_qmp_socket, 5000)?

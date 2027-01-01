@@ -35,9 +35,10 @@ proc target_fault_mode() [env, error] -> Result[TargetFaultMode, Error] {
     "state" => .TargetSector(installer_proof.State)
     "disconnect" => .TargetDisconnect(.Copy)
     "disconnect-esp" => .TargetDisconnect(.EspWrite)
+    "disconnect-grow" => .TargetDisconnect(.GrowWrite)
     "disconnect-state" => .TargetDisconnect(.StateWrite)
     "power-cut" => .TargetPowerCut
-    else => Err(error.failure("LAPUTA_INSTALLER_TARGET_FAULT must be esp, root, state, disconnect, disconnect-esp, disconnect-state, or power-cut"))
+    else => Err(error.failure("LAPUTA_INSTALLER_TARGET_FAULT must be esp, root, state, disconnect, disconnect-esp, disconnect-grow, disconnect-state, or power-cut"))
   }
 }
 
