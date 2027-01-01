@@ -1,5 +1,4 @@
 ##! Package recipe metadata and build operations.
-use pm.env as pm_env
 ## Package recipe export.
 export const name = "vulkan-headers"
 
@@ -10,13 +9,13 @@ export const package_kind = "payload"
 export const ver = "1.4.363.0"
 
 ## Package recipe export.
-export const rel = "1"
+export const rel = "2"
 
 ## Package recipe export.
 export const deps: List[Str] = []
 
 ## Package recipe export.
-export const mkdeps_host = ["llvm-toolchain", "cmake", "gluon"]
+export const mkdeps_host: List[Str] = []
 
 ## Package recipe export.
 export const upstream_sources = [
@@ -43,16 +42,43 @@ export const filetree = [
   {path: p"usr/share/vulkan/registry", kind: "tree"},
 ]
 
-## Package recipe export.
-export proc build(dest: Path) [fs, process, env, error] {
-  let cmake = process.which("cmake")?
-  run $cmake "-S" "." "-B" "build" "-G" "Ninja" pm_env.cmake_install_prefix_arg() "-DVULKAN_HEADERS_ENABLE_TESTS=OFF"
-
-  env ({
-    DESTDIR: dest,
-  }) {
-    cd (p"build") {
-      run $cmake "-P" "cmake_install.cmake"
-    }
+## Install the registry with its executable modes and keep the SDK discovery files relocatable.
+export proc build(dest: Path) [fs, error] {
+  for dir in ["vk_video", "vulkan"] {
+    let _ = fs.copy_tree(fp"include/{dir}", fp"{dest}/usr/include/{dir}")?
   }
+  let _ = fs.copy_tree(p"registry", fp"{dest}/usr/share/vulkan/registry")?
+
+  let config = fp"{dest}/usr/share/cmake/VulkanHeaders"
+  config.mkdir()
+  fp"{config}/VulkanHeadersConfig.cmake".write(
+    r"""if(NOT TARGET Vulkan::Headers)
+  get_filename_component(_vk_prefix "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+  add_library(Vulkan::Headers INTERFACE IMPORTED)
+  set_property(TARGET Vulkan::Headers PROPERTY INTERFACE_INCLUDE_DIRECTORIES "${_vk_prefix}/include")
+  unset(_vk_prefix)
+endif()
+""",
+  )
+  let parts = ver.split(".")
+  let version = f"{parts[0]}.{parts[1]}.{parts[2]}"
+  fp"{config}/VulkanHeadersConfigVersion.cmake".write(
+    """set(PACKAGE_VERSION "@version@")
+set(PACKAGE_VERSION_COMPATIBLE FALSE)
+if(PACKAGE_FIND_VERSION_MAJOR STREQUAL "1" AND NOT PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION)
+  if(NOT PACKAGE_FIND_VERSION_RANGE)
+    set(PACKAGE_VERSION_COMPATIBLE TRUE)
+    if(PACKAGE_FIND_VERSION STREQUAL PACKAGE_VERSION)
+      set(PACKAGE_VERSION_EXACT TRUE)
+    endif()
+  elseif(PACKAGE_FIND_VERSION_RANGE_MAX STREQUAL "INCLUDE")
+    if(PACKAGE_FIND_VERSION_MAX_MAJOR STREQUAL "1" AND NOT PACKAGE_FIND_VERSION_MAX VERSION_LESS PACKAGE_VERSION)
+      set(PACKAGE_VERSION_COMPATIBLE TRUE)
+    endif()
+  elseif(NOT PACKAGE_FIND_VERSION_MAX VERSION_GREATER "2" AND PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION_MAX)
+    set(PACKAGE_VERSION_COMPATIBLE TRUE)
+  endif()
+endif()
+""".replace("@version@", with: version),
+  )
 }
