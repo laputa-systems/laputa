@@ -16,11 +16,12 @@ at `3cc7d21c7e6273757367caa02c759decb7498662` with XSH
 not an owner approval. I confirm that the reviewed package source is identical
 to the package in the candidate below, and the fresh generation records the
 same package and runtime artifacts. I confirm the applicability of the existing
-public U5 approval to those service artifacts on virtual x86-64. This is an
-independent reconciliation of that approval, not a new security investigation
-or a claim of full incumbent equivalence. I cannot independently approve every
-installed byte or close LAP-253 on the evidence below. LAP-254 and promotion
-remain held pending the remaining requirements.
+public U5 approval to the installed service artifacts on virtual x86-64. This
+is an independent reconciliation of that approval, not a new security
+investigation or a claim of general incumbent equivalence. The observed
+compatibility differences do not block the shipped virtual policies and uses
+described below; they do limit custom policies. LAP-254 and promotion remain
+held pending their separate requirements.
 
 ## Identity and evidence
 
@@ -60,8 +61,12 @@ as the previous generation. The privilege payload SHA-256 is
 `05bb906b24e466554676510a3fecabde551ea8630ed0bdbe40187304bd4e7818`;
 the old and new package payloads hash identically, as do the baselayout,
 xinit and XSH payloads. Package metadata's service file hashes match the
-candidate source. This links the build and receipt to the tested generation;
-I did not independently extract and compare every installed file from the disk.
+candidate source. I compared the extracted root filesystem byte for byte with
+the installed target's root partition, then independently hashed its extracted
+files against package payloads: all 15 checked files match, including the eight
+privilege scripts, their xinit service, XSH, xinit and the seat files. The
+installed `doas` symlink has the packaged target. This does not compare every
+file in the installation.
 
 The fresh installed run reported a locked start, refusal of a wrong password,
 unlock and a terminal. Its `workstation_doas` drill passed in 89,102 ms,
@@ -99,8 +104,7 @@ promotion-blocking finding; it does not publish individual severities or the
 private details of fixed findings.
 
 The incumbent recipe pins `doas-rs` `cb97bed0ab617c73f272f7a6794e442ac54cc9a9`.
-Its source and documented behavior provide this comparison, not a fresh
-side-by-side run. Both use last matching policy rules and ordered supplementary
+Its source and documented behavior provide this comparison. Both use last matching policy rules and ordered supplementary
 files. The incumbent supports quoted and escaped policy words, `persist`,
 `keepenv`, `setenv`, `nolog` and `-L`; the candidate does not implement those
 effects, accepts no policy quoting and has no `-L`. The incumbent rejects an
@@ -108,8 +112,24 @@ existing supplementary policy directory with no matching files; the candidate
 accepts an empty directory. The incumbent uses the sanitized caller PATH for
 unrestricted rules and refuses interactive execution when the kernel leaves
 TIOCSTI enabled; the candidate uses system search directories and a separate
-terminal when appropriate. These are source-defined compatibility differences,
-not evidence of equivalent behavior for all policies and callers.
+terminal when appropriate. These are compatibility differences, not evidence
+of equivalent behavior for all policies and callers.
+
+I ran unprivileged `-C` comparisons with the incumbent package key
+`4405b1e83d7331737928017d6fa92e099aa13be9c8e06135ee12f30fd8f52ccc`
+and binary SHA-256
+`2a5e8df560e0726c917830cd8be341faf9ba1521dc16bd26439faa70b8c3f77c`.
+As a wheel user, both returned `permit nopass` for `id`, drives and Wi-Fi under
+the shipped base policy; under the installer's password policy both returned
+`permit` for `id` and `permit nopass` for the two exact root helpers. Controls
+also matched on no-match, rule order, target, numeric identity, password,
+exact arguments, extra arguments, comments and malformed input. Diagnostics
+for malformed input differ. A quoted command was accepted by the incumbent
+and rejected by the candidate; a rule combining `persist` and `nopass` was
+rejected by the incumbent but accepted by the candidate. The latter is an
+authorization difference for such a custom policy. Neither form appears in
+the shipped base or installer policy. These checks evaluate policy only; they
+do not exercise the incumbent's privileged execution or its installed session.
 
 Compatibility is deliberately narrower than a general `doas-rs` replacement:
 only wheel members can reach the command socket; `persist`, `keepenv`,
@@ -117,11 +137,14 @@ only wheel members can reach the command socket; `persist`, `keepenv`,
 command authenticates anew when required and receives a restricted environment;
 logging has the known exception described above. Commands use a separate
 terminal when appropriate, preserve exit status, and survive service restart;
-client termination sends TERM. The
-lock can be delayed by another program of the same user. The reviewed tests
-are candidate tests: no paired incumbent run or complete mapping of its tested
-operations was available. Reconcile these differences and exercise the required
-incumbent controls before treating LAP-253's compatibility gate as complete.
+client termination sends TERM. The lock can be delayed by another program of
+the same user. The virtual profile calls the two root helpers with `-n` and
+no arguments; the installed drill exercised both, interactive authentication,
+unlock, refusals, confinement and restart. The `-C` comparisons and installed
+drill support those bounded uses; they do not demonstrate behavior for arbitrary
+administrator policies or a paired incumbent execution. Within that stated
+virtual scope I find no remaining U5 compatibility blocker. LAP-265 remains
+open for the identified test coverage and logging limits.
 
 The approval and guest evidence cover virtual x86-64 only. They do not
 cover aarch64, real hardware, or a compositor losing a real display device.
