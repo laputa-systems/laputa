@@ -635,6 +635,16 @@ export proc commit(
   commit_staged(target, root, node, staged, types.Built)?
 }
 
+## Commits a verified catalog stage as a remote artifact.
+export proc commit_remote_staged(
+  target: types.Target,
+  root: Path,
+  node: types.PlanNode,
+  staged: types.StagedArtifact,
+) [fs, error] -> Result[types.ArtifactReceipt, Error] {
+  commit_staged(target, root, node, staged, types.Remote)?
+}
+
 ## Imports one exact remote artifact into the immutable store without re-resolving remote metadata.
 export proc import_remote(
   target: types.Target,
