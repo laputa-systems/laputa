@@ -1,5 +1,6 @@
 ##! Publish verified package objects to a local immutable repository.
 use pm.package_catalog as catalog
+use pm.package_head
 use pm.payload_archive
 use pm.types
 use system.publisher
@@ -29,6 +30,23 @@ proc store_object(repository: Path, object: release_head.StoredObject, source: P
     }
   }
   verify_stored_object(object, target)
+}
+
+## Publish a catalog only after verifying each object it names, returning its immutable descriptor.
+export proc package_publish_catalog(repository: Path, value: catalog.PackageCatalog) [fs, error] -> Result[release_head.StoredObject, Error] {
+  let packed = package_head.package_head_pack_catalog(value)?
+  for row in value.packages {
+    for object in [row.payload, row.metadata, row.proof] {
+      verify_stored_object(object, publisher.object_path(repository, object.sha256))?
+    }
+  }
+  let handle = fs.tempdir()?
+  let work = handle.host_path()?
+  defer work.remove()
+  let source = work / "catalog.zst"
+  source.write(packed.bytes)
+  store_object(repository, packed.object, source)?
+  packed.object
 }
 
 ## Publish the supplied packages and return their validated catalog. PREVIOUS supplies reusable objects from the same repository.
