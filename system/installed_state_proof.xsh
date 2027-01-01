@@ -106,7 +106,7 @@ export proc prove_installed_state(request: InstalledStateRequest) [fs, process, 
 }
 
 ## A state filesystem's validated on-disk geometry. Offsets are relative to the partition.
-export type RecoveryGeometry = {sector: Int, block: Int, blocks: Int, agblocks: Int, agcount: Int, log_offset: Int, log_length: Int}
+export type RecoveryGeometry = {sector: Int, log_offset: Int, log_length: Int}
 
 ## Independently damaged regions in a disposable copy of the state filesystem.
 export enum RecoveryFault { PrimarySuperblock, AllocationGroupInode, InternalLog }
@@ -141,7 +141,7 @@ export proc recovery_geometry(header: Bytes, partition_bytes: Int) [error] -> Re
   guard logstart > 0 and agno < agcount and agbno < agblocks and logblocks > 0 and logblocks <= agblocks - agbno else { fail "invalid internal XFS log" }
   let physical = agno * agblocks + agbno
   guard physical < blocks and logblocks <= blocks - physical and agbno * block >= 3 * sector else { fail "XFS log lies outside its allocation group" }
-  RecoveryGeometry(sector:, block:, blocks:, agblocks:, agcount:, log_offset: physical * block, log_length: logblocks * block)
+  RecoveryGeometry(sector:, log_offset: physical * block, log_length: logblocks * block)
 }
 
 ## A byte range relative to the state partition.
@@ -162,12 +162,14 @@ export proc prove_installed_recovery(request: InstalledStateRequest) [fs, proces
   let metadata = source.metadata()?
   guard metadata.kind == "file" else { fail "the installed input must be a regular raw file" }
   guard request.plan.profile.name == "qemu-workstation" and request.plan.proof_disk != null else { fail "recovery requires the Workstation CI proof disk" }
-  guard bytes.read_at(source, 512, 8)? == b"EFI PART" else { fail "the input has no GPT" }
-  let entry = bytes.read_at(source, 2 * 512 + 4 * 128, 128)?
+  let gpt = bytes.read_at(source, 512, 512)?
+  guard gpt[..8] == b"EFI PART" and bytes.unpack_le(gpt, 8, 72)? == 2 and bytes.unpack_le(gpt, 4, 80)? >= state_partition_index and bytes.unpack_le(gpt, 4, 84)? == 128 else { fail "expected the installer's GPT layout" }
+  let entry = bytes.read_at(source, 2 * 512 + (state_partition_index - 1) * 128, 128)?
   let start = bytes.unpack_le(entry, 8, 32)?
   let end = bytes.unpack_le(entry, 8, 40)?
-  let state_name = bytes.from_ints([76, 0, 65, 0, 80, 0, 85, 0, 84, 0, 65, 0, 95, 0, 83, 0, 84, 0, 65, 0, 84, 0, 69, 0])?
-  guard entry[..16] == image.image_linux_partition_type_guid()? and entry[56..80] == state_name and start >= 34 and end >= start and end < metadata.size / 512 else { fail "invalid state partition" }
+  guard start >= 34 and end >= start and end < metadata.size / 512 else { fail "invalid state extent" }
+  let state = image.image_gpt_entry(image.image_linux_partition_type_guid()?, entry[16..32], start, end, "LAPUTA_STATE")?
+  guard entry == state else { fail "expected the installed state partition" }
   let offset = start * 512
   let length = (end - start + 1) * 512
   let geometry = recovery_geometry(bytes.read_at(source, offset, 512)?, length)?
@@ -184,7 +186,7 @@ export proc prove_installed_recovery(request: InstalledStateRequest) [fs, proces
   defer vm.stop(setup.guest)
   let _ = installed_boot.await_marker(setup, "reboot: Power down", ["Kernel panic", "err: "])?
   let setup_status = vm.wait_exit(setup.guest, setup.deadline)?
-  guard setup_status.ok else { fail "Workstation proof setup did not exit cleanly" }
+  guard setup_status.ok else { fail f"Workstation proof setup exited with {setup_status.shell_code()?}" }
   let token = random.bytes(8)?.hex()
   let failures = [@qemu.profile_failure_markers(plan.profile), failure_marker, rescue_marker]
   let seed = installed_boot.start_boot({...plan, proof_disk: null}, "seed", baseline, .Qcow2Overlay, [f"LAPUTA_STATE_PROOF_WRITE={token}", f"LAPUTA_WORKSTATION_STATE=write-{token}"])?
@@ -193,7 +195,8 @@ export proc prove_installed_recovery(request: InstalledStateRequest) [fs, proces
   let _ = installed_boot.await_marker(seed, plan.profile.proof.success_marker, failures)?
   let status = vm.wait_exit(seed.guest, seed.deadline)?
   let seed_console = installed_boot.boot_console(seed)?
-  guard status.ok and "reboot: Power down" in seed_console and shutdown_marker not in seed_console else { fail "the seed guest did not shut down cleanly" }
+  guard f"LAPUTA_WORKSTATION_STATE_OK terminal {token}" in seed_console else { fail "the seed guest did not write desktop state" }
+  guard status.ok and "reboot: Restarting system" in seed_console and shutdown_marker not in seed_console else { fail "the seed guest did not reboot cleanly" }
   for fault in [PrimarySuperblock, AllocationGroupInode, InternalLog] {
     let name = match fault {
       PrimarySuperblock => "superblock"
@@ -205,8 +208,10 @@ export proc prove_installed_recovery(request: InstalledStateRequest) [fs, proces
     let variables = installed_boot.variable_store(baseline)
     installer_disk.installer_disk_copy_vars(variables, installed_boot.variable_store(disk)) when variables.exists()
     let range = recovery_fault_range(geometry, fault)
-    let command = f"write -z {offset + range.offset} {range.length}"
-    let damaged = run.capture --text qemu-io -f qcow2 -c $command $disk
+    let region = f"{offset + range.offset} {range.length}"
+    let damage = f"write -z {region}"
+    let verify = f"read -P 0 {region}"
+    let damaged = run.capture --text qemu-io -f qcow2 -c $damage -c $verify $disk
     guard damaged.status.ok else { fail f"cannot damage {name}: {damaged.stderr}" }
     let rescue = installed_boot.start_boot({...plan, proof_disk: null}, f"{name}-rescue", disk, .Qcow2Overlay, [])?
     defer vm.stop(rescue.guest)
@@ -226,10 +231,12 @@ export proc prove_installed_recovery(request: InstalledStateRequest) [fs, proces
     let _ = installed_boot.await_marker(check, f"LAPUTA_STATE_PROOF_FOUND {token}", failures)?
     let _ = installed_boot.await_marker(check, plan.profile.proof.success_marker, failures)?
     let console = installed_boot.boot_console(check)?
+    guard f"LAPUTA_WORKSTATION_STATE_OK terminal-kept {token}" in console else { fail f"{name} lost the desktop state" }
     let files = [line for line in console.lines() if line.starts_with("LAPUTA_STATE_PROOF_FILE ")]
     guard "LAPUTA_STATE_PROOF_FILE /etc/laputa-state-proof" in files and "LAPUTA_STATE_PROOF_FILE /var/lib/laputa/state-proof" in files and [line for line in files if line.starts_with("LAPUTA_STATE_PROOF_FILE /home/") and line.ends_with("/laputa-state-proof")].len() == 1 else { fail f"{name} did not verify every state tree" }
     let stopped = vm.wait_exit(check.guest, check.deadline)?
-    guard stopped.ok and shutdown_marker not in installed_boot.boot_console(check)? else { fail f"{name} verification did not shut down cleanly" }
+    let checked = installed_boot.boot_console(check)?
+    guard stopped.ok and "reboot: Restarting system" in checked and shutdown_marker not in checked else { fail f"{name} verification did not reboot cleanly" }
     print f"LAPUTA_RECOVERY_OK {name}"
   }
 }

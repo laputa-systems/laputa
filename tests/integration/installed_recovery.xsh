@@ -1,8 +1,9 @@
-##! Opt-in XFS recovery on an installed Workstation CI disk. All writes go to private overlays.
+##! Opt-in XFS recovery on an installed Workstation CI disk. Use 2D scanout without an EGL host. All writes go to private overlays.
 ##! xsh tests/integration/installed_recovery.xsh -- DISK KERNEL [--memory 4G] [--minutes 10]
 use system.installed_state_proof
 use system.profile
 use system.qemu
+use system.types
 use system.workstation_proof
 use vmlib.vm
 
@@ -19,7 +20,7 @@ cli main(installed: Path, kernel: Path, memory = "4G", minutes = 10) [fs, proces
   let proof_disk = workstation_proof.proof_disk(declared, root, work)?
   let plan = {
     config,
-    profile: {...declared, qemu_memory: memory},
+    profile: {...declared, qemu_memory: memory, qemu_gpu: types.Virtio2d},
     kernel_boot: qemu.Firmware(vm.firmware(config)?),
     kernel: kernel.resolve()?,
     work,
