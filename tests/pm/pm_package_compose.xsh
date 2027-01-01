@@ -82,7 +82,7 @@ test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, ti
   assert store.verify_all(destination)?.is_empty()
   var restored: List[types.ArtifactReceipt] = []
   for node in build.nodes {
-    let stage = package_fetch.package_fetch_stage(value, target, node, builder / "no-repository", cache, builder / node.artifact_key)?
+    let stage = package_fetch.package_fetch_cached(value, target, node, cache, builder / node.artifact_key)?
     let receipt = store.commit_remote_staged(target, destination, node, stage)?
     assert receipt.origin == .Remote
     assert receipt.key == node.artifact_key
