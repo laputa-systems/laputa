@@ -108,3 +108,33 @@ PARTUUID=33333333-3333-3333-3333-333333333333
   )
   assert disk_selection.ci_target_installed(root, [p"/dev/vda"])? == true
 }
+
+test test_partition_lookup_requires_exact_unique_partuuid [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "partition-identity")?
+  fixture_disk(root, "sda", 8, [["root", "root-id-extra"], ["payload", "payload-id"]])
+  assert disk_selection.partition_device(root, "root-id") is Err(_)
+  fp"{root}/sda/sda1/uevent".write("X=PARTUUID=root-id\n")
+  assert disk_selection.partition_device(root, "root-id") is Err(_)
+  assert disk_selection.partition_device(root, "") is Err(_)
+  assert disk_selection.partition_device(root, "payload-id")? == p"/dev/sda2"
+  fixture_disk(root, "sdb", 9, [["copy", "payload-id"]])
+  assert disk_selection.partition_device(root, "payload-id") is Err(_)
+}
+
+test test_partition_lookup_is_bound_to_unique_root_disk [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "partition-medium")?
+  fixture_disk(root, "sda", 8, [["root", "root-id"], ["payload", "payload-id"]])
+  fixture_disk(root, "sdb", 9, [["other", "other-id"]])
+  assert disk_selection.partition_device_on_medium(root, "root-id", "payload-id")? == p"/dev/sda2"
+  assert disk_selection.partition_device_on_medium(root, "root-id", "other-id") is Err(_)
+  assert disk_selection.partition_device_on_medium(root, "missing", "payload-id") is Err(_)
+  assert disk_selection.partition_device_on_medium(root, "root-id", "missing") is Err(_)
+  assert disk_selection.partition_device_on_medium(root, "", "payload-id") is Err(_)
+  assert disk_selection.partition_device_on_medium(root, "root-id", "") is Err(_)
+  assert disk_selection.partition_device_on_medium(root, "root", "payload-id") is Err(_)
+  assert disk_selection.partition_device_on_medium(root, "root-id", "payload") is Err(_)
+  fp"{root}/sdb/sdb1/uevent".write("PARTUUID=root-id\n")
+  assert disk_selection.partition_device_on_medium(root, "root-id", "payload-id") is Err(_)
+  fp"{root}/sdb/sdb1/uevent".write("PARTUUID=payload-id\n")
+  assert disk_selection.partition_device_on_medium(root, "root-id", "payload-id") is Err(_)
+}
