@@ -21,8 +21,7 @@ pure matches(node: types.PlanNode, row: catalog.PackageRow) -> Bool {
     and row.runtime_dependency_keys == store.receipt_runtime_dependency_keys(node)
 }
 
-## Select from an authenticated catalog and verify present objects in CACHE.
-export proc package_plan_select(value: types.BuildPlan, remote: catalog.PackageCatalog, cache: Path) [fs, error] -> Result[PackagePlanSelection, Error] {
+proc index(value: types.BuildPlan, remote: catalog.PackageCatalog) [error] -> Result[Map[catalog.PackageRow], Error] {
   plan.validate(value)
   catalog.validate(remote)
   guard remote.target == types.target_text(value.target) else {
@@ -30,6 +29,25 @@ export proc package_plan_select(value: types.BuildPlan, remote: catalog.PackageC
   }
   var by_key: Map[catalog.PackageRow] = {}
   for row in remote.packages { by_key[row.artifact_key] = row }
+  by_key
+}
+
+## Check remote identities without opening payloads or touching the builder cache.
+export proc remote_rows(value: types.BuildPlan, remote: catalog.PackageCatalog) [error] -> Result[Map[catalog.PackageRow], Error] {
+  let by_key = index(value, remote)?
+  for node in value.nodes {
+    continue when types.plan_action_is_build(node.action)
+    if let Ok(row) = by_key.get(node.artifact_key) {
+      continue when matches(node, row)
+    }
+    return Err(types.PmError.PackageContract("remote plan node differs from package catalog"))
+  }
+  by_key
+}
+
+## Select from an authenticated catalog and verify present objects in CACHE.
+export proc package_plan_select(value: types.BuildPlan, remote: catalog.PackageCatalog, cache: Path) [fs, error] -> Result[PackagePlanSelection, Error] {
+  let by_key = index(value, remote)?
   var matched: List[catalog.PackageRow] = []
   var missing: List[types.PlanNode] = []
   for node in value.nodes {
@@ -43,7 +61,8 @@ export proc package_plan_select(value: types.BuildPlan, remote: catalog.PackageC
   PackagePlanSelection(matched:, missing:, objects:)
 }
 
-pure static_retrieval(node: types.PlanNode) -> Bool {
+## Whether a node was selected for object storage instead of the legacy repository.
+export pure static_retrieval(node: types.PlanNode) -> Bool {
   if node.action != .ReuseRemote("exact static package") or node.remote == null { return false }
   let remote = node.remote
   let payload = types.remote_payload_sha256(remote.payload)
@@ -56,16 +75,10 @@ pure static_retrieval(node: types.PlanNode) -> Bool {
 ## Bind exact catalog rows to a validated plan without changing package identities.
 ## Existing static bindings may be rebound; legacy or unmatched remote nodes are refused.
 export proc package_plan_bind(value: types.BuildPlan, remote: catalog.PackageCatalog, index_sha256: Str) [error] -> Result[types.BuildPlan, Error] {
-  plan.validate(value)?
-  catalog.validate(remote)?
-  guard remote.target == types.target_text(value.target) else {
-    return Err(types.PmError.PackageContract("package catalog target differs from build plan"))
-  }
+  let by_key = index(value, remote)?
   guard pm_digest.digest_is_sha256(index_sha256) else {
     return Err(types.PmError.PackageContract("invalid package catalog object digest"))
   }
-  var by_key: Map[catalog.PackageRow] = {}
-  for row in remote.packages { by_key[row.artifact_key] = row }
   var nodes: List[types.PlanNode] = []
   for node in value.nodes {
     let was_remote = ! types.plan_action_is_build(node.action)

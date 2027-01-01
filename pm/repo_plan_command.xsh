@@ -1,6 +1,9 @@
 ##! Implementation of the package manager's repo plan command.
 use catalog
 use graph
+use package_plan
+use package_source
+use plan as build_plan
 use plan_json as pm_plan_json
 use policy
 use remote
@@ -77,6 +80,14 @@ export proc pm_repo_plan_command(args: PmRepoPlanCommandArgs) [fs, net, process,
     if roots.is_empty() {
       return Err(types.PmError.Usage(f"no package builds without {args.without.join(", ")}"))
     }
+  }
+
+  if let source = package_source.load(target)? {
+    let empty: types.RemoteSnapshot = {target, index_sha256: source.sha256, packages: []}
+    let local_plan = build_plan.resolve(catalog_value, empty, policy_value, roots, all)?
+    let bound = package_plan.package_plan_bind(local_plan, source.catalog, source.sha256)?
+    print (pm_plan_json.write_plan_and_render(args.output, bound, colors: false)?)
+    return Ok(())
   }
 
   print (pm_plan_json.resolve_write_and_render_plan(

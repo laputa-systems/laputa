@@ -8,6 +8,7 @@ use pm.package_plan
 use pm.package_publish
 use pm.package_remote
 use pm.plan
+use pm.plan_json
 use pm.policy
 use pm.repo
 use pm.root as package_root
@@ -36,7 +37,8 @@ test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, ti
   let repository = scratch / "repository"
   let published = package_publish.publish(repository, target, snapshot.packages, null)?
   let object = package_publish.package_publish_catalog(repository, published)?
-  let label = signed_head.HeadLabel(format: package_head.package_head_format, repository: release_head.repository, name: "packages", arch: "x86_64", epoch: 1, serial: 1, issued_at: 1000, expires_at: 2000)
+  let now = time.now() / 1000
+  let label = signed_head.HeadLabel(format: package_head.package_head_format, repository: release_head.repository, name: "packages", arch: "x86_64", epoch: 1, serial: 1, issued_at: now - 60, expires_at: now + 3600)
   let payload = package_head.package_head_payload(label, object)?
   let root_key = bytes.from_ints([1 for _ in range(32)])?
   let release_key = bytes.from_ints([2 for _ in range(32)])?
@@ -55,7 +57,7 @@ test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, ti
   let origins: List[updater.Origin] = [{heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/"}]
   let builder = scratch / "builder"
   builder.mkdir()
-  let remote = package_remote.package_remote_read(origins, target, [signed_head.public_key(root_key)?], builder / "state", 1500, fs.open_root(builder)?)?
+  let remote = package_remote.package_remote_read(origins, target, [signed_head.public_key(root_key)?], builder / "state", now, fs.open_root(builder)?)?
   let value = remote.catalog
   assert value == published
   assert package_head.package_head_catalog(remote.head, target, bytes.from_text("tampered")) is Err(_)
@@ -113,4 +115,91 @@ test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, ti
   assert receipt.artifacts.len() == 2
   assert receipt.generation_sha256 == generation_plan.generation_sha256
   assert receipt.build_plan_sha256 == build.plan_sha256
+
+  let modules = path.absolute(p".")?
+  let config = builder / "packages.json"
+  config.write(json.encode({origins, roots: [signed_head.public_key(root_key)?]})?)
+  let state = path.absolute(builder / "command-state")?
+  let saved = builder / "plan.json"
+  let command_store = builder / "command-store"
+  let command_root = builder / "command-root"
+  let before_plan = journal.read_lines()?.len()
+  env ({XSH_HOST: xsh.display(), XSH_MODULE_PATH: modules.display(), XSH_PM_REPO: "", XSH_PM_REPO_KEY_FILE: "", XSH_PM_REPO_STATE_DIR: state.display(), XSH_PM_PACKAGE_CONFIG: config.display()}) {
+    let planned = run.capture --text $xsh pm.xsh -- repo plan --repo $source --root execute-app --output $saved
+    assert planned.status.ok, planned.stderr
+    let bound = plan_json.read(saved)?
+    assert bound.remote_index_sha256 == object.sha256
+    assert bound.nodes.len() == build.nodes.len()
+    for node in bound.nodes { assert package_plan.static_retrieval(node) }
+    let metadata_reads = ["200 /v3/heads/packages-x86_64 ", f"200 /v3/objects/{object.sha256} "]
+    assert journal.read_lines()?[before_plan..] == metadata_reads
+    assert ! command_store.exists()?
+    let built_cli = run.capture --text $xsh pm.xsh -- repo build $saved --store $command_store --jobs 2
+    assert built_cli.status.ok, built_cli.stderr
+    let after_build = journal.read_lines()?
+    assert after_build[before_plan + 2..before_plan + 4] == metadata_reads
+    assert after_build.len() == before_plan + 4 + expected_objects.len()
+    assert set.from(after_build[before_plan + 4..]) == set.from([f"200 /v3/objects/{digest} " for digest in expected_objects])
+    for node in bound.nodes { assert store.verify_artifact(command_store, node.artifact_key)?.origin == .Remote }
+    let composed = run.capture --text $xsh pm.xsh -- root compose $saved --runtime-root execute-app --store $command_store --output $command_root
+    assert composed.status.ok, composed.stderr
+    assert receipt.root_sha256 in composed.stdout
+    let warm_store = builder / "warm-store"
+    let rebuilt = run.capture --text $xsh pm.xsh -- repo build $saved --store $warm_store --jobs 1
+    assert rebuilt.status.ok, rebuilt.stderr
+    assert journal.read_lines()?[after_build.len()..] == metadata_reads
+
+    let original = run.capture --text $xsh pm.xsh -- repo build $saved --store $producer --jobs 1
+    assert original.status.ok, original.stderr
+    for node in bound.nodes { assert store.verify_artifact(producer, node.artifact_key)?.origin == .Built }
+    assert journal.read_lines()?[after_build.len()..] == metadata_reads + metadata_reads
+
+    let untouched = builder / "refused-store"
+    let mixed_mode = run.capture --text XSH_PM_REPO=$url $xsh pm.xsh -- repo build $saved --store $untouched
+    assert ! mixed_mode.status.ok and "cannot be combined" in mixed_mode.stderr, mixed_mode.stderr
+    let missing_state = run.capture --text XSH_PM_REPO_STATE_DIR="" $xsh pm.xsh -- repo build $saved --store $untouched
+    assert ! missing_state.status.ok and "absolute XSH_PM_REPO_STATE_DIR" in missing_state.stderr
+    let empty_config = run.capture --text XSH_PM_PACKAGE_CONFIG="" $xsh pm.xsh -- repo build $saved --store $untouched
+    assert ! empty_config.status.ok
+    assert journal.read_lines()? == after_build + metadata_reads + metadata_reads
+    assert ! untouched.exists()?
+
+    let edited = {...bound, remote_index_sha256: b"other index".sha256().hex()}
+    let different = builder / "other-plan.json"
+    plan_json.write_plan(different, {...edited, plan_sha256: plan.fingerprint(edited)?})
+    let rejected = run.capture --text $xsh pm.xsh -- repo build $different --store $untouched
+    assert ! rejected.status.ok and "catalog or plan binding changed" in rejected.stderr, rejected.stderr
+    assert ! untouched.exists()?
+    assert journal.read_lines()?[after_build.len()..] == metadata_reads + metadata_reads + metadata_reads
+
+    let changed = {...published, packages: [row for row in published.packages if row.name != "execute-app"]}
+    let next_object = package_publish.package_publish_catalog(repository, changed)?
+    let next_payload = package_head.package_head_payload({...label, serial: 2}, next_object)?
+    head_file.write_atomic(signed_head.seal(statement, next_payload, release_key)?)?
+    let stale = run.capture --text $xsh pm.xsh -- repo build $saved --store $untouched
+    assert ! stale.status.ok and "absent from catalog" in stale.stderr, stale.stderr
+    assert ! untouched.exists()?
+    let mixed_plan = builder / "mixed.json"
+    let replanned = run.capture --text $xsh pm.xsh -- repo plan --repo $source --root execute-app --output $mixed_plan
+    assert replanned.status.ok, replanned.stderr
+    let mixed = plan_json.read(mixed_plan)?
+    assert mixed.remote_index_sha256 == next_object.sha256 and mixed.plan_sha256 != bound.plan_sha256
+    assert [node.name for node in mixed.nodes if types.plan_action_is_build(node.action)] == ["execute-app"]
+    let mixed_store = builder / "mixed-store"
+    p"pm.xsh".copy(to: source / "pm.xsh")
+    let invoke = process.command_argv(xsh, [xsh.display(), "pm.xsh", "--", "repo", "build", mixed_plan.display(), "--store", mixed_store.display(), "--jobs", "1"], cwd: source)
+    let result = process.capture(invoke)?
+    assert result.status.ok, result.stderr.utf8()?
+    for node in mixed.nodes {
+      let artifact = store.verify_artifact(mixed_store, node.artifact_key)?
+      assert (artifact.origin == .Built) == (node.name == "execute-app")
+    }
+    let fallback = run.capture --text $xsh pm.xsh -- root compose $mixed_plan --runtime-root execute-app --store $mixed_store --output ${builder / "mixed-root"}
+    assert fallback.status.ok and receipt.root_sha256 in fallback.stdout, fallback.stderr
+    head_file.write_atomic(sealed)?
+    let replayed = run.capture --text $xsh pm.xsh -- repo build $saved --store $untouched
+    assert ! replayed.status.ok and ! untouched.exists()?
+  }
+  let no_config = run.capture --text XSH_MODULE_PATH=$modules XSH_PM_REPO=$url $xsh pm.xsh -- repo build $saved --store $command_store
+  assert ! no_config.status.ok and "requires XSH_PM_PACKAGE_CONFIG" in no_config.stderr, no_config.stderr
 }

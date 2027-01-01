@@ -24,18 +24,10 @@ proc verify_existing(target: types.Target, node: types.PlanNode, row: catalog.Pa
 export proc package_import_cached(
   value: types.BuildPlan, remote: catalog.PackageCatalog, origins: List[updater.Origin], cache: Path, destination: Path,
 ) [fs, net, time, error] -> Result[Unit, Error] {
-  catalog.validate(remote)?
-  let nodes = [node for node in value.nodes if !types.plan_action_is_build(node.action)]
-  let keys = [node.artifact_key for node in nodes]
-  let selected_catalog = {...remote, packages: [row for row in remote.packages if row.artifact_key in keys]}
-  let selection = package_plan.package_plan_select(value, selected_catalog, cache)?
-  var rows: Map[catalog.PackageRow] = {}
-  for row in selection.matched { rows[row.artifact_key] = row }
+  let rows = package_plan.remote_rows(value, remote)?
   var needed: List[types.PlanNode] = []
-  for node in nodes {
-    guard node.artifact_key in rows else {
-      return Err(types.PmError.PackageContract("remote plan node differs from package catalog"))
-    }
+  for node in value.nodes {
+    continue when types.plan_action_is_build(node.action)
     let row = rows.get(node.artifact_key)?
     if store.artifact_available(destination, node.artifact_key)? {
       verify_existing(value.target, node, row, destination)?

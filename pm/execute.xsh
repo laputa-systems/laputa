@@ -2,6 +2,7 @@
 use build as pm_build
 use fingerprint
 use local
+use package_plan
 use plan as build_plan
 use plan_json
 use proof as pm_proof
@@ -320,6 +321,9 @@ proc execute_existing_local(context: ExecuteContext, node: types.PlanNode) -> Re
 }
 
 proc execute_remote_node(context: ExecuteContext, node: types.PlanNode) -> Result[types.ArtifactReceipt] {
+  if package_plan.static_retrieval(node) {
+    return Err(types.PmError.PackageContract(f"static package {node.package_id} was not staged"))
+  }
   guard node.remote != null else {
     return Err(
       types.PmError.PackageContract(f"remote plan node {node.package_id} has no immutable retrieval coordinates"),

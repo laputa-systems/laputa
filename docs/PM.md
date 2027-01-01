@@ -121,9 +121,9 @@ print help and exit 0.
 closure contains no excluded package, and records that set as the plan's
 roots; `--all --without cmake --without linux` is the `STOP=pre-cmake`
 selection of `make build`. `repo plan` is the only resolution boundary. It is
-offline unless `XSH_PM_REPO` names a package repository (the local mirror, for
-example `http://127.0.0.1:3000`, or a `file://` tree); there is no default
-remote. It records the target, typed dependency graph, remote retrieval
+offline by default. Set `XSH_PM_PACKAGE_CONFIG` for the [static package
+catalog](#static-package-catalog) or `XSH_PM_REPO` for a legacy mirror such
+as `http://127.0.0.1:3000` or a `file://` tree. The plan records the target, typed dependency graph, remote retrieval
 identity, build/proof inputs, `BUILD_EPOCH`, action reasons, and sorted
 artifact keys in an atomically written plan.
 
@@ -454,10 +454,35 @@ repository publishers hold `.index.lock` across the read, merge and write.
 
 ### Static package catalog
 
-The static package modules can compose a root from a signed catalog. The
-`repo plan`, `repo build` and `repo publish` commands still use the mirror
-described above. The static protocol is qualified on a loopback origin in
-`tests/pm/pm_package_compose.xsh`.
+To use a signed static catalog, point `XSH_PM_PACKAGE_CONFIG` at a trusted
+local JSON file and set `XSH_PM_REPO_STATE_DIR` to an absolute directory
+that persists across builds. Use the same settings for `repo plan` and
+`repo build`. Leave `XSH_PM_REPO` and `XSH_PM_REPO_KEY_FILE` unset.
+`repo publish` still uses the legacy mirror.
+
+The config requires both arrays below. Replace the example prefixes and
+the placeholder with your base64-encoded Ed25519 public root key. Include
+the trailing slash on each prefix. Use HTTPS for remote origins. Loopback
+HTTP is available for tests.
+
+```json
+{
+  "origins": [{
+    "heads": "https://packages.example.org/v3/heads/",
+    "objects": "https://packages.example.org/v3/objects/"
+  }],
+  "roots": [{"algorithm": "ed25519", "key": "<base64 public key>"}]
+}
+```
+
+Planning reads only the head and catalog. The plan records the compressed
+catalog digest in `remote_index_sha256` and binds exact matches to immutable
+object paths. Packages absent from the catalog build locally. A conflicting
+row for the same artifact key stops planning. Building rechecks the signed
+catalog and the entire binding before importing objects. If the binding
+changed, run `repo plan` again. The verified object cache lives under
+`$XSH_PM_REPO_STATE_DIR/package-objects`. See
+`tests/pm/pm_package_compose.xsh` for a complete loopback example.
 
 A builder reads `/v3/heads/packages-<arch>` and the compressed catalog it
 names. Catalogs use canonical PM targets such as `x86_64-linux-musl`.
