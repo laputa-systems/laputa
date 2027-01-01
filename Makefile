@@ -106,7 +106,7 @@ PNPM_ROOT ?= $(MIRROR)/target/pnpm
 	profile-plan profile-build profile-test profile-boot profile-clean census-workstation wifi-workstation terminal-workstation remote-workstation \
 	test-pm-native test-pm-docker xsh-native update-checksums \
 	installer-profile installer-image installer-qemu-test installer-disk-test \
-	installer-generation-test installer-qemu-manual \
+	installer-generation-test installer-update-test installer-qemu-manual \
 	mirror mirror-build mirror-test mirror-frontend mirror-demo mirror-build-x86_64-musl deploy-mirror deploy-mirror-fresh preflight-mirror mirror-clean
 
 # xsht-config.ini owns the module path and the excluded fixture and mirror trees.
@@ -591,6 +591,10 @@ installer-disk-test: need-xsh installer-profile
 # Run installer-qemu-test first; it leaves the installed disk this boots copies of.
 installer-generation-test: need-xsh
 	$(HOST_XSH_ENV) $(INSTALLER_ENV) LAPUTA_INSTALLER_ARCH=$(ARCH) LAPUTA_SECOND_BUNDLE='$(SECOND_BUNDLE)' $(XSH_HOST) installer-generation-test.xsh
+
+# This one too boots copies of the disk that installer-qemu-test left.
+installer-update-test: need-xsh
+	$(HOST_XSH_ENV) $(INSTALLER_ENV) LAPUTA_INSTALLER_ARCH=$(ARCH) $(XSH_HOST) installer-update-test.xsh
 
 installer-qemu-manual: need-xsh installer-profile
 	$(HOST_XSH_ENV) $(INSTALLER_ENV) $(XSH_HOST) installer-qemu-manual.xsh

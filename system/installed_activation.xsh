@@ -49,6 +49,12 @@ export type Slot = {device: Path, partuuid: Str, bytes: Int}
 ## The running generation and the disk it was booted from.
 export type InstalledSystem = {generation: Str, running: Slot, other: Slot, esp: Path, esp_partition: boot_next.LoaderPartition, state_dir: Path}
 
+## The files of a generation: its bare root filesystem image, kernel and receipt.
+export type GenerationFiles = {root: Path, kernel: Path, receipt: Path}
+
+## What to say after an update when running_image_damaged is true.
+export const damaged_copy_warning = "The stored copy of the running generation is damaged. If the new one does not work, the machine still returns to this one by itself, but after laputa-generation confirm there is no way back to it."
+
 ## What early boot has to do about the generation it is running.
 export enum BootStanding {
   Settled,
@@ -361,13 +367,21 @@ proc prepare_slot(system: InstalledSystem, receipt: activation.GenerationReceipt
 
 pure whole_mib(count: Int) -> Int { (count + 1MiB - 1) / 1MiB }
 
-# How much an update writes to the state partition, and leaves free there. Refused unless it has the room. Images that no generation needs are removed first, because the next update removes them anyway.
-proc require_room(state_dir: Path, candidate: activation.GenerationReceipt, bundle: Path, digests: Map[Str]) -> Result[Int, Error] {
+# Whether the image of CANDIDATE is already here, after removing the images that no generation needs, because the next update removes them anyway.
+proc is_retained(state_dir: Path, candidate: activation.GenerationReceipt) -> Result[Bool, Error] {
   let _ = activation.activation_collect_images(state_dir)?
   clear_leftovers(state_dir)
-  return Ok(0) when fp"{state_dir}/images/{candidate.id}".exists()?
+  fp"{state_dir}/images/{candidate.id}".exists()
+}
+
+proc bundle_bytes(bundle: Path, digests: Map[Str]) -> Result[Int, Error] {
   let _ = bundle_file(bundle, digests, disk_name)?
-  let needed = image.root_partition_data(fp"{bundle}/{disk_name}")? + fp"{bundle}/{kernel_name}".metadata()?.size + spare_bytes
+  Ok(image.root_partition_data(fp"{bundle}/{disk_name}")? + fp"{bundle}/{kernel_name}".metadata()?.size)
+}
+
+# How much an update that writes WRITTEN bytes to the state partition needs there, with what it leaves free. Refused unless it has the room.
+proc require_room(state_dir: Path, written: Int) -> Result[Int, Error] {
+  let needed = written + spare_bytes
   let free = installed_disk.free_bytes(state_dir)?
   guard free >= needed else {
     return Err(refuse(f"the state partition has {free / 1MiB} MiB free and this update needs {whole_mib(needed)} MiB, so {whole_mib(needed - free)} MiB in /home or /var have to be freed first; nothing was changed"))
@@ -498,11 +512,10 @@ proc unpack_bundle(state_dir: Path, candidate: activation.GenerationReceipt, sta
   publish_generation(state_dir, candidate, fp"{bundle}/{kernel_name}", root_image, state_format, take_root: true)
 }
 
-proc admit_bundle(system: InstalledSystem, record: activation.ActivationRecord, candidate: activation.GenerationReceipt, state_format: Str, bundle: Path) {
+proc admit(system: InstalledSystem, record: activation.ActivationRecord, candidate: activation.GenerationReceipt, published: Result[activation.ImageAdmission, Error]) {
   let state_dir = system.state_dir
-  let unpacked = unpack_bundle(state_dir, candidate, state_format, bundle)
   clear_leftovers(state_dir)
-  let admission = unpacked?
+  let admission = published?
 
   let kept = [
     item
@@ -517,13 +530,8 @@ proc prepare_next(system: InstalledSystem, receipt: activation.GenerationReceipt
   write_next(system, prepare_slot(system, receipt, stop_at)?, receipt, stop_at)
 }
 
-## Have the firmware start the generation in BUNDLE, a published profile bundle, once at the next boot. The live loader keeps naming the current generation until the new one is confirmed. Files that people saved outside the state trees stop it before it changes anything, unless SAVE copies them first. Running it again after an interruption finishes the work.
-export proc activate_bundle(system: InstalledSystem, bundle: Path, stop_at: ActivationStop? = null, save: Bool = false) [fs, process, time, error] -> Result[Str, Error] {
-  let held = hold_operations(system.state_dir)?
-  let digests = bundle_digests(bundle)?
-  let receipt = bundle_receipt(bundle, digests)?
-  let state_format = receipt_state_format(receipt, f"the generation in {bundle}")?
-  let candidate = installed_generation(receipt.sha256().hex(), bundle_file(bundle, digests, kernel_name)?)
+# The activation record, which must allow SYSTEM to install CANDIDATE now.
+proc require_startable(system: InstalledSystem, candidate: activation.GenerationReceipt) -> Result[activation.ActivationRecord, Error] {
   let record = activation.activation_settled_status(system.state_dir)?
   guard candidate.id != record.current.id else { return Err(refuse(f"generation {candidate.id} is already current")) }
   guard candidate.id != system.generation else { return Err(refuse(f"generation {candidate.id} is already running; confirm it or roll back")) }
@@ -533,15 +541,62 @@ export proc activate_bundle(system: InstalledSystem, bundle: Path, stop_at: Acti
     }
   }
   guard record.current.id == system.generation else { return Err(refuse(f"generation {record.current.id} is current and not running; reboot into it first")) }
+  Ok(record)
+}
 
-  let update_bytes = if record.pending == null { require_room(system.state_dir, candidate, bundle, digests)? } else { 0 }
+# Files that only the disk holds are safe, and the firmware can start a loader once.
+proc require_safe(system: InstalledSystem, candidate: activation.GenerationReceipt, save: Bool, update_bytes: Int) {
   require_other_saved(system, candidate.id, save, update_bytes)
   require_running_saved(system, save, update_bytes)
   claim_boot_entry(system)
-  admit_bundle(system, record, candidate, state_format, bundle) when record.pending == null
+}
+
+# Have the firmware start CANDIDATE, whose image is admitted, once at the next boot.
+proc start_candidate(system: InstalledSystem, record: activation.ActivationRecord, candidate: activation.GenerationReceipt, stop_at: ActivationStop?) {
   prepare_next(system, candidate, stop_at)
   activation.activation_stage(system.state_dir, candidate) when record.pending == null
   start_next(system)
+}
+
+## Have the firmware start the generation in BUNDLE, a published profile bundle, once at the next boot. The live loader keeps naming the current generation until the new one is confirmed. Files that people saved outside the state trees stop it before it changes anything, unless SAVE copies them first. Running it again after an interruption finishes the work.
+export proc activate_bundle(system: InstalledSystem, bundle: Path, stop_at: ActivationStop? = null, save: Bool = false) [fs, process, time, error] -> Result[Str, Error] {
+  let held = hold_operations(system.state_dir)?
+  let digests = bundle_digests(bundle)?
+  let receipt = bundle_receipt(bundle, digests)?
+  let state_format = receipt_state_format(receipt, f"the generation in {bundle}")?
+  let candidate = installed_generation(receipt.sha256().hex(), bundle_file(bundle, digests, kernel_name)?)
+  let record = require_startable(system, candidate)?
+  let update_bytes = if record.pending != null or is_retained(system.state_dir, candidate)? { 0 } else { require_room(system.state_dir, bundle_bytes(bundle, digests)?)? }
+  require_safe(system, candidate, save, update_bytes)
+  admit(system, record, candidate, unpack_bundle(system.state_dir, candidate, state_format, bundle)) when record.pending == null
+  start_candidate(system, record, candidate, stop_at)
+  candidate.id
+}
+
+## Whether SYSTEM still has to get the files of CANDIDATE before it can start it. Everything that can refuse the update is checked first: the activation record, room for WRITTEN bytes, files people saved outside the state trees, and the firmware.
+export proc require_ready(system: InstalledSystem, candidate: activation.GenerationReceipt, written: Int, save: Bool = false) [fs, process, error] -> Result[Bool, Error] {
+  let held = hold_operations(system.state_dir)?
+  let record = require_startable(system, candidate)?
+  let missing = record.pending == null and ! is_retained(system.state_dir, candidate)?
+  require_safe(system, candidate, save, if missing { require_room(system.state_dir, written)? } else { 0 })
+  Ok(missing)
+}
+
+## Have the firmware start CANDIDATE once at the next boot, as activate_bundle does. FILES are its verified files on the filesystem of the state directory, and its root image is moved from there. They are null when the state directory already has them.
+export proc activate_release(system: InstalledSystem, candidate: activation.GenerationReceipt, files: GenerationFiles?, stop_at: ActivationStop? = null, save: Bool = false) [fs, process, time, error] -> Result[Str, Error] {
+  let held = hold_operations(system.state_dir)?
+  let record = require_startable(system, candidate)?
+  require_safe(system, candidate, save, 0)
+  if record.pending == null {
+    let published = if files == null {
+      activation.activation_image_admission(system.state_dir, candidate)
+    } else {
+      let state_format = receipt_state_format(files.receipt.read_bytes()?, f"generation {candidate.id}")?
+      publish_generation(system.state_dir, candidate, files.kernel, files.root, state_format, take_root: true)
+    }
+    admit(system, record, candidate, published)
+  }
+  start_candidate(system, record, candidate, stop_at)
   candidate.id
 }
 

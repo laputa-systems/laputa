@@ -7,9 +7,9 @@
   },
   "title": "Update an installed machine over HTTP",
   "priority": "P1",
-  "state": "open",
+  "state": "closed",
   "problem": "laputa-generation activate takes a local directory with disk.img. A user has to build or copy the bundle by hand, and nothing checks the refusals of activation before a long download.",
-  "recommendation": "Add laputa-update as docs/rfc/LAP-256-distribution.md describes, an activation entry point for a bare root image, and the installer's check of its retained image.",
+  "recommendation": "laputa-update, the activation entry point and the check of the retained image exist.",
   "done_when": [
     "Gates 1 to 9 of the RFC pass in a virtual machine against a local HTTP server."
   ],
@@ -18,5 +18,10 @@
     "system",
     "installer",
     "installer-generation-test.xsh"
-  ]
+  ],
+  "resolution": "done",
+  "completion": {
+    "revision": "7ac36479cc891fe6e187a018bf30d98c9e6db714",
+    "verified": "make installer-update-test passes in an x86_64 virtual machine against a local HTTP server and covers gates 1 to 5 and 7 to 9 of docs/rfc/LAP-256-distribution.md. No update took more than 121 MB of memory. Gate 6 is about the publisher, which runs on the host: tests/system/publisher.xsh interrupts it at each step."
+  }
 }

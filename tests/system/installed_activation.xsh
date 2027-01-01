@@ -227,8 +227,10 @@ test test_lifecycle_programs_resolve_every_import_from_their_own_library [fs, pr
   let xsh = ctx.xsh_bin
 
   cd (library) {
-    let result = run.capture --text env f"XSH_MODULE_PATH={library}" $xsh laputa-generation.xsh
-    assert result.status.exited_with(2), result.stderr
-    assert "usage: laputa-generation COMMAND" in result.stderr, result.stderr
+    for name in ["laputa-generation", "laputa-update"] {
+      let result = run.capture --text env f"XSH_MODULE_PATH={library}" $xsh f"{name}.xsh"
+      assert result.status.exited_with(2), result.stderr
+      assert f"usage: {name} COMMAND" in result.stderr, result.stderr
+    }
   }
 }

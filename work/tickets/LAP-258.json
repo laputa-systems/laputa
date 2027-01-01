@@ -7,7 +7,7 @@
   },
   "title": "Publish releases with signed heads and key epochs",
   "priority": "P1",
-  "state": "open",
+  "state": "closed",
   "problem": "The snapshot and its signature are two objects, so a reader can see a mismatched pair. A stolen key can block updates with the highest generation number. Nothing publishes a profile generation.",
   "recommendation": "Write the head and key statement of docs/rfc/LAP-256-distribution.md, and a publisher for a directory first.",
   "done_when": [
@@ -20,5 +20,10 @@
     "pm/repo.xsh",
     "system",
     "tests"
-  ]
+  ],
+  "resolution": "done",
+  "completion": {
+    "revision": "49d5aa567ea30d1a9363325f4ac36926e72ce9d0",
+    "verified": "tests/system/publisher.xsh interrupts a publication at each step and the previous release stays valid. It refuses expired, replayed, unsigned and changed heads, and a new key epoch replaces a stolen key after a head with the highest serial."
+  }
 }

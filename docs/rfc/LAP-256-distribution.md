@@ -1,6 +1,6 @@
 # LAP-256: Distribute releases and packages from static storage
 
-Status: draft, awaiting the owner's decisions listed at the end
+Status: accepted on 2026-12-30 with the owner's decisions listed at the end
 
 ## Summary
 
@@ -39,7 +39,7 @@ a maintained release line. Sizes are in MB (10^6 bytes).
 
 Changed files total 300.5 MB at level 19.
 
-The next table measures delta packs between root images, at level 19 and within the frame limits below.
+The next table measures delta packs that a Python prototype made between root images, at level 19.
 Two images were no longer available, so step 1 to 3 replaces two steps, and
 generation 7 is a later build of the same branch.
 
@@ -66,7 +66,20 @@ generation 7 is a later build of the same branch.
 - **Most new package keys name old bytes.** Of 145 changed artifact keys, 75 had new payload bytes.
   Naming payloads by their content reduces 2,166 MB of gzip payloads to 592 MB.
 
-The prototype is Python on a development host. Installed hardware, XSH and a real network are not
+`system/update_pack.xsh` then made packs from the same releases within the smaller frame limits below, and applied them with XSH on the same host:
+
+| Step | Prototype, MB | XSH pack, MB | Time to apply, s | Peak memory to apply, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| 0 to 1 | 49.95 | 33.62 | 5 | 187 |
+| 1 to 3 | 4.95 | 1.02 | 20 | 154 |
+| 4 to 5 | 25.20 | 25.70 | 30 | 180 |
+| 5 to 6 | 12.48 | 13.70 | 25 | 178 |
+| 6 to 7 | 23.73 | 24.09 | 10 | 178 |
+| 0 to 7 directly | 51.59 | 50.93 | 35 | 177 |
+| full pack of 7 | not made | 632.71 | 33 | 103 |
+
+Each pack rebuilt the root image, kernel and receipt with the published digests. The times include other
+work on the host, so they only show the order of size. Installed hardware and a real network are not
 measured yet.
 
 ## Design
@@ -100,7 +113,7 @@ root slots can't be a base either, because activation grows them.
 
 ### Heads
 
-A head is one file: a payload and its signatures. It is replaced in one conditional write (`If-Match`). Today the snapshot and
+A head is one file: a payload, its signature and the key statement. The payload is a string inside the file, and nothing reads it before both signatures are verified. The file is replaced in one conditional write (`If-Match`). Today the snapshot and
 its signature are two objects, so a reader can see a mismatched pair.
 
 A release head names:
@@ -153,8 +166,9 @@ A pack is a recipe followed by independent zstd frames. It produces the files of
 
 - The recipe lists the output files with their digests, the ranges to copy from the base files, and
   for each frame the base ranges it uses as its prefix and the output ranges it fills. Everything else is zero.
-- A frame uses at most 64 MiB of base data and gives at most 32 MiB of output. Its window is no larger than the two together. The client refuses
+- A frame uses at most 32 MiB of base data and gives at most 16 MiB of output. Its window is no larger than the two together. The client refuses
   a recipe that exceeds these limits, overlaps or leaves the files.
+- A base is the root image and the kernel. Activation doesn't keep `generation.json`, so a pack carries it whole.
 - A **delta pack** has a base generation. The publisher makes one from each of the last eight releases.
 - A **full pack** has no base. It is split into parts of at most 256 MiB, below the 512 MB limit
   that Cloudflare caches on its Free plan.
@@ -169,7 +183,7 @@ file with its earlier version. The client knows nothing about packages, files or
 
 `laputa-update` does five things:
 
-1. **Check.** Read the head with `If-None-Match`. A 304 ends the run.
+1. **Check.** Read the head, which has at most 64 KiB. The client keeps no copy of it: a cached one with a forged `ETag` could outlive an attack.
 2. **Ask activation first.** Before any download, run its checks: no pending generation, files saved outside the kept folders, firmware variables and
    free space. Stop with its message.
 3. **Fetch.** If a delta exists for the running generation and its retained files have
@@ -185,11 +199,13 @@ file with its earlier version. The client knows nothing about packages, files or
 | First download, or an older or damaged base | 4 |
 
 - After an interruption the client asks for the rest of the file with one range request.
-- It retries four times with increasing, randomized waits and honors `Retry-After`.
+- It tries five times with increasing, randomized waits and honors `Retry-After`. Each try has a minute, and a second more for each 128 KiB that is missing. The next try goes on with the part that is there.
 - It tries the second copy when the first one is unreachable **or fails verification**. An older serial there counts as no update.
+- The first copy whose head is acceptable decides. If an attacker holds back that copy only, machines learn of a new release when the old head expires.
+- It records a release only after the firmware was told to start it, so an interrupted installation stays on offer.
 - It records a generation that failed to boot or that the user rolled back. It doesn't offer that one again unless the user names it.
-- A timer may check for updates. Installing one stays a command, and so does `confirm`. `confirm` warns when the running
-  generation can't fetch and verify a head.
+- A timer may check for updates. Installing one stays a command, and so does `confirm`. `confirm` runs `laputa-update verify` and warns when the running
+  generation can't use the head that it reads. The two are separate programs, so a broken client can't stop a rollback.
 
 XSH has HTTP/2, streaming bodies, positional writes, Ed25519, SHA-256 and zstd. **It lacks zstd compression and decompression with a
 raw prefix**, which is one addition to its codec crate.
@@ -306,8 +322,8 @@ aarch64 activation path.
 | LAP-261 | Production keys and the first public release | LAP-259, LAP-260 |
 | LAP-262 | The package catalog, `tar.zst` payloads and removal of the mirror server | LAP-258, LAP-260 |
 
-## Decisions for the owner
+## Decisions
 
 - `LAP-256/hosting`: serve from an R2 bucket on the Free plan and retire the Oracle host.
-- `LAP-256/copy`: where the second copy lives.
-- `LAP-256/keys`: who holds the release key and the root keys.
+- `LAP-256/copy`: the second copy is on GitHub, as release assets of this repository.
+- `LAP-256/keys`: the owner holds the release key on their machine and both root keys offline. None of them enters CI.

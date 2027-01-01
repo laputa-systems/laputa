@@ -110,18 +110,20 @@ export proc container_install_lifecycle_programs(root: Path, overlay: Path) [fs,
     parents: true,
     overwrite: true,
   )
-  for name in ["activation.xsh", "boot_next.xsh", "efi.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "kept_files.xsh", "saved_files.xsh"] {
+  for name in ["activation.xsh", "boot_next.xsh", "efi.xsh", "ext4_files.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "kept_files.xsh", "release_head.xsh", "saved_files.xsh", "signed_head.xsh", "update_pack.xsh", "updater.xsh"] {
     fs.install(fp"{root}/system/{name}", fp"{modules}/system/{name}", 0o644, parents: true, overwrite: true)
   }
-  for name in ["generation-watchdog.xsh", "installed-state-boot.xsh", "laputa-generation.xsh"] {
+  for name in ["generation-watchdog.xsh", "installed-state-boot.xsh", "laputa-generation.xsh", "laputa-update.xsh"] {
     fs.install(fp"{root}/guest/{name}", fp"{modules}/{name}", 0o644, parents: true, overwrite: true)
   }
 }
 
-# What a generation needs to run from an installed disk: the early boot hook that mounts state and settles a pending generation, and laputa-generation.
+# What a generation needs to run from an installed disk: the early boot hook that mounts state and settles a pending generation, laputa-generation, and laputa-update.
 proc container_install_state_lifecycle(root: Path, overlay: Path) {
   container_install_lifecycle_programs(root, overlay)
-  fs.install(fp"{root}/guest/laputa-generation", fp"{overlay}/usr/bin/laputa-generation", 0o755, parents: true, overwrite: true)
+  for name in ["laputa-generation", "laputa-update"] {
+    fs.install(fp"{root}/guest/{name}", fp"{overlay}/usr/bin/{name}", 0o755, parents: true, overwrite: true)
+  }
   let hook = fp"{overlay}/usr/lib/init/rc.early.d/00-installed-state.boot"
   hook.parent.mkdir()
   hook.write("""#!/bin/xsh

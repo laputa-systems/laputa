@@ -2,6 +2,7 @@
 ##! Report the running generation, and drive laputa-generation when the kernel command line asks for it.
 
 const bundle_mount = p"/run/laputa-bundle"
+const update_settings = p"/etc/laputa/update.json"
 const kept_files = ["root/.ssh/authorized_keys", "usr/local/bin/tool"]
 const saved_files = ["usr/share/laputa-proof/settings"]
 # Longer than the 60 seconds after which the kernel's watchdog resets the machine.
@@ -30,6 +31,50 @@ proc laputa_generation(argv: List[Str]) {
   let result = run.capture --text /usr/bin/laputa-generation @argv
   p"/dev/console".write(f"{result.stdout}{result.stderr}")
   guard result.status.ok else { fail f"laputa-generation {argv[0]} failed" }
+}
+
+# Mount the settings on DEVICE once the network is up.
+proc mount_settings(device: Path) {
+  let lease = p"/run/dhcpc/eth0.status"
+  within 90s {
+    while ! (lease.exists()? and json.get(json.read(lease)?, ["state"], "").require(Str)? == "bound") { time.sleep(200ms) }
+  }
+  bundle_mount.mkdir()
+  linux.mount(device.bytes(), bundle_mount, fstype: "ext4", options: ["ro"])
+  update_settings.parent().mkdir()
+}
+
+# Follow the head that the settings on DEVICE name, and install what it offers. The output goes to the console as it comes, so that the host can cut the power in the middle.
+proc update(device: Path, options: List[Str]) {
+  mount_settings(device)
+  fp"{bundle_mount}/update.json".copy(to: update_settings, overwrite: true)
+  linux.umount(bundle_mount)
+  let console = p"/dev/console"
+  let status = process.run(process.command_argv(p"/usr/bin/laputa-update", ["laputa-update", "install", @options], stdout: console, stderr: console))?
+  guard status.ok else { fail "laputa-update failed" }
+  console.write(f"LAPUTA_UPDATE_PEAK {status.usage()?.max_rss_bytes}\n")
+}
+
+# Try to update with each of the settings in refusals on DEVICE, report what laputa-update said, and require that nothing changed. The state filesystem has room for the release head but not for an update with the settings called full.
+proc try_refused_updates(device: Path) {
+  mount_settings(device)
+  let before = run.capture --text /usr/bin/laputa-generation "status"
+  for settings in fs.children(fp"{bundle_mount}/refusals")? |> sort-by .name {
+    let name = settings.name.split(".")[1]
+    settings.path.copy(to: update_settings, overwrite: true)
+    if name == "full" {
+      fill_state()
+      fp"/home/laputa-fill-{16MiB}-0".remove()
+      fs.sync()
+    }
+    let tried = run.capture --text /usr/bin/laputa-update "install"
+    empty_state() when name == "full"
+    let text = f"{tried.stdout}{tried.stderr}".lines().join(" ")
+    p"/dev/console".write(f"LAPUTA_UPDATE_SAID {name} {text}\n")
+  }
+  linux.umount(bundle_mount)
+  let after = run.capture --text /usr/bin/laputa-generation "status"
+  guard before.status.ok and after.stdout == before.stdout else { fail f"the status changed to {after.stdout}{after.stderr}" }
 }
 
 # A copy of the mounted bundle whose receipt expects another state format, with sums that match it.
@@ -64,6 +109,12 @@ proc fill_state() {
     }
   }
   guard p"/var/laputa-fill-probe".write(block[..4096]) is Err(_) else { fail "the state filesystem is not full" }
+  fs.sync()
+}
+
+# Give back what fill_state took.
+proc empty_state() {
+  for file in fs.children(p"/home")? { file.path.remove() when file.name.starts_with("laputa-fill-") }
   fs.sync()
 }
 
@@ -159,10 +210,24 @@ proc run_plain_actions(actions: List[PlainAction], bundle: Path, options: List[S
   if uses_bundle { linux.umount(bundle_mount) }
 }
 
-proc prove() {
+proc prove(argv: List[Str]) {
   let cmdline = p"/proc/cmdline".read_text()?.trim()
   let action = word(cmdline, "LAPUTA_GENERATION_PROOF")
   return when action == null
+  if action.starts_with("update") and argv.is_empty() {
+    # The network starts after the boot hooks.
+    let _ = process.spawn(process.command_argv(
+      p"/etc/rc.d/02-installed-generation-proof.boot",
+      ["02-installed-generation-proof.boot", "after-boot"],
+      p"/",
+      {PATH: "/usr/bin:/bin"},
+      stdout: p"/dev/console",
+      stderr: p"/dev/console",
+      detach: true,
+      new_session: true,
+    ))?
+    return
+  }
 
   let generation = word(cmdline, "LAPUTA_INSTALLED_GENERATION") ?? "none"
   let running = json.encode({release: system.uname()?.release, root: root_device()?, generation})?
@@ -183,6 +248,14 @@ proc prove() {
     }
     linux.umount(bundle_mount)
     fill_state() when action == "activate-and-fill"
+  } else if action == "update" {
+    let named = word(cmdline, "LAPUTA_GENERATION_PROOF_NAMED")
+    update(bundle_device(cmdline), if named == null { options } else { [named, @options] })
+  } else if action == "update-from-damage" {
+    fp"/run/laputa-state/generations/images/{generation}/disk".write("damaged")
+    update(bundle_device(cmdline), options)
+  } else if action == "update-refusals" {
+    try_refused_updates(bundle_device(cmdline))
   } else if action == "stall" {
     stall()
   } else if action == "outlast" {
@@ -196,8 +269,8 @@ proc prove() {
   p"/dev/console".write(f"LAPUTA_GENERATION_PROOF_OK {action}\n")
 }
 
-proc main() {
-  if let Err(problem) = prove() {
+proc main(...argv: List[Str]) {
+  if let Err(problem) = prove(argv) {
     p"/dev/console".write(f"LAPUTA_GENERATION_PROOF_FAILED {problem.message}\n")
   }
 }
