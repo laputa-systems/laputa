@@ -1,7 +1,58 @@
 use installer.phase
+use installer.disk_layout
 use system.installer_proof as proof
 use system.qemu
 use vmlib.vm
+
+test test_target_fault_selects_each_partition_start [error] {
+  let layout = disk_layout.Layout(esp: {start: 2048, end: 4095}, swap: {start: 4096, end: 8191}, root_a: {start: 8192, end: 16383}, root_b: {start: 16384, end: 24575}, state: {start: 24576, end: 32767})
+  assert proof.installer_target_fault_sector(layout, proof.Esp) == 2048
+  assert proof.installer_target_fault_sector(layout, proof.Root) == 8192
+  assert proof.installer_target_fault_sector(layout, proof.State) == 24576
+}
+
+test test_qmp_fault_evidence_rejects_other_devices_and_operations [error] {
+  let base = qemu.QmpBlockStats(device: "target", node_name: "", rd_bytes: 0, wr_bytes: 0, rd_operations: 0, wr_operations: 0, failed_rd_operations: null, failed_wr_operations: null)
+  assert !proof.installer_target_write_failed([base])
+  assert !proof.installer_target_write_failed([{...base, failed_rd_operations: 1}])
+  assert !proof.installer_target_write_failed([{...base, device: "installer", failed_wr_operations: 1}])
+  assert proof.installer_target_write_failed([{...base, failed_wr_operations: 1}])
+  assert !proof.installer_medium_read_failed([{...base, failed_rd_operations: 1}])
+  assert !proof.installer_medium_read_failed([{...base, device: "installer", failed_wr_operations: 1}])
+  assert proof.installer_medium_read_failed([{...base, device: "installer", failed_rd_operations: 1}])
+}
+
+test test_qmp_fault_counters_are_decoded_and_missing_counters_fail_closed [error] {
+  let rows = qemu.qmp_parse_blockstats(json.decode("[{\"device\":\"target\",\"stats\":{\"failed_wr_operations\":2}},{\"device\":\"installer\",\"stats\":{\"failed_rd_operations\":3}}]")?)?
+  assert proof.installer_target_write_failed(rows)
+  assert proof.installer_medium_read_failed(rows)
+  let missing = qemu.qmp_parse_blockstats(json.decode("[{\"device\":\"target\",\"stats\":{}},{\"device\":\"installer\",\"stats\":{}}]")?)?
+  assert !proof.installer_target_write_failed(missing)
+  assert !proof.installer_medium_read_failed(missing)
+}
+
+test test_target_write_error_requires_failed_guest_and_invalid_gpt [fs, error] { |ctx|
+  let dir = test.temp_dir(ctx, name: "target-write-error")?
+  let target = fp"{dir}/target.img"
+  let log = fp"{dir}/log"
+  target.write(bytes.zero(4096)?)
+  let partition = phase.phase_line(.Partition, .Passed, 1, {bytes: 0, sha256: "", expected: ""})?
+  let error_line = "I/O error, dev vdb, sector 2048 op 0x1:(WRITE) flags 0x0"
+  log.write(f"{partition}\n{error_line}\nLAPUTA_INSTALLER_CI_FAILED\n")
+  proof.installer_check_target_write_error(log, target, 2048)
+  for offset in [512, 3584] {
+    let _ = bytes.write_at(target, offset, b"EFI PART", create: false)?
+    assert proof.installer_check_target_write_error(log, target, 2048) is Err(_)
+    target.write(bytes.zero(4096)?)
+  }
+  assert proof.installer_check_target_write_error(log, target, 2049) is Err(_)
+  for wrong in ["I/O error, dev vda, sector 2048 op 0x1:(WRITE)", "I/O error, dev vdb, sector 2048 op 0x0:(READ)"] {
+    log.write(f"{partition}\n{wrong}\nLAPUTA_INSTALLER_CI_FAILED\n")
+    assert proof.installer_check_target_write_error(log, target, 2048) is Err(_)
+  }
+  log.write(f"{partition}\n{error_line}\nLAPUTA_INSTALLER_CI_OK\n")
+  assert proof.installer_check_target_write_error(log, target, 2048) is Err(_)
+}
 
 test test_read_error_backend_keeps_target_and_boot_unchanged [error] {
   let target = vm.qemu_target("Linux", "x86_64")?
@@ -12,6 +63,20 @@ test test_read_error_backend_keeps_target_and_boot_unchanged [error] {
   let fault_drive = "if=none,id=installer,format=raw,readonly=on,file=blkdebug:/fault:/medium"
   assert normal_drive in normal and fault_drive in fault
   assert [arg for arg in normal if arg != normal_drive] == [arg for arg in fault if arg != fault_drive]
+}
+
+test test_write_error_backend_keeps_medium_and_boot_unchanged [error] {
+  let target = vm.qemu_target("Linux", "x86_64")?
+  let config = vm.QemuConfig(qemu: p"qemu-system-x86_64", target: target)
+  let normal = qemu.qemu_installer_argv(config, qemu.DirectKernel, "", "", "512M", p"/kernel", p"/medium", p"/target", qemu.SerialStdio)
+  let fault = qemu.qemu_installer_argv(config, qemu.DirectKernel, "", "", "512M", p"/kernel", p"/medium", p"/target", qemu.SerialStdio, target_backend: qemu.InstallerTargetWriteError(p"/fault"))
+  let normal_drive = "if=none,id=target,format=raw,file=/target"
+  let fault_drive = "if=none,id=target,format=raw,file=blkdebug:/fault:/target"
+  let normal_medium = "if=none,id=installer,format=raw,file=/medium"
+  let readonly_medium = "if=none,id=installer,format=raw,readonly=on,file=/medium"
+  assert normal_drive in normal and fault_drive in fault
+  assert normal_medium in normal and readonly_medium in fault
+  assert [arg for arg in normal if arg != normal_drive and arg != normal_medium] == [arg for arg in fault if arg != fault_drive and arg != readonly_medium]
 }
 
 test test_read_error_requires_partition_and_both_invalidated_headers [fs, error] { |ctx|

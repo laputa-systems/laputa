@@ -95,6 +95,8 @@ export type QmpBlockStats = {
   wr_bytes: Int,
   rd_operations: Int,
   wr_operations: Int,
+  failed_rd_operations: Int?,
+  failed_wr_operations: Int?,
 }
 
 ## The installed-disk probe marker a guest prints for LAPUTA_INSTALLED_DISK_PROBE=1.
@@ -389,6 +391,9 @@ pure installer_target(host: vm.QemuTarget) -> vm.QemuTarget {
 ## Backend for the installer medium in a disposable guest.
 export enum InstallerMedium { InstallerRaw, InstallerReadError(Path) }
 
+## Backend for the disposable installer target.
+export enum InstallerTarget { InstallerTargetRaw, InstallerTargetWriteError(Path) }
+
 ## Construct an installer guest's QEMU argv: the boot kernel or UEFI firmware, the installer ISO, and a blank target disk on the host target. x86_64 installer firmware boots keep the pc board under KVM and the max CPU model without q35's -vga none; other targets use the host target unchanged. FIRMWARE_WORDS goes into the SMBIOS OEM string for a firmware boot; KERNEL_CMDLINE goes onto -append for a direct kernel boot.
 export pure qemu_installer_argv(
   value: vm.QemuConfig,
@@ -402,6 +407,7 @@ export pure qemu_installer_argv(
   console: QemuInstallerConsole,
   qmp_socket: Path? = null,
   medium: InstallerMedium = InstallerRaw,
+  target_backend: InstallerTarget = InstallerTargetRaw,
 ) -> List[Str] {
   let target = installer_target(value.target)
   let kernel_args: List[Str] = match kernel_boot {
@@ -427,14 +433,18 @@ export pure qemu_installer_argv(
   let qmp = if let socket = qmp_socket { ["-qmp", f"unix:{socket},server,nowait"] } else { [] }
   let base = [value.qemu.display(), "-M", target.machine, @target.machine_args, "-cpu", target.cpu, "-m", memory].extend(random).extend(graphics)
   let medium_drive = match medium {
-    InstallerRaw => f"if=none,id=installer,format=raw,file={installer_iso}"
+    InstallerRaw => if target_backend is InstallerTargetWriteError(_) { f"if=none,id=installer,format=raw,readonly=on,file={installer_iso}" } else { f"if=none,id=installer,format=raw,file={installer_iso}" }
     InstallerReadError(config) => f"if=none,id=installer,format=raw,readonly=on,file=blkdebug:{config}:{installer_iso}"
+  }
+  let target_drive = match target_backend {
+    InstallerTargetRaw => f"if=none,id=target,format=raw,file={target_image}"
+    InstallerTargetWriteError(config) => f"if=none,id=target,format=raw,file=blkdebug:{config}:{target_image}"
   }
   base.extend(kernel_args).extend(
     [
       "-drive", medium_drive,
       "-device", f"{target.block_device},drive=installer{boot_order}",
-      "-drive", f"if=none,id=target,format=raw,file={target_image}",
+      "-drive", target_drive,
       "-device", f"{target.block_device},drive=target",
     ],
   ).extend(user_net_argv()).extend(qmp).extend(serial)
@@ -595,9 +605,9 @@ proc qmp_steps(operation: QmpOperation) -> Result[List[vm.QmpStep], Error] {
   }
 }
 
-## Query a running guest's block statistics over QMP and return one row per block backend.
-export proc qmp_query_blockstats(socket: Path, timeout_ms: Int) [net, process, time, error] -> Result[List[QmpBlockStats], Error] {
-  let rows = vm.qmp_query(socket, "query-blockstats", {}, timeout_ms)?.require(List[Record])?
+## Decode the block backends returned by QMP.
+export pure qmp_parse_blockstats(value: Any) -> Result[List[QmpBlockStats], Error] {
+  let rows = value.require(List[Record])?
   var stats: List[QmpBlockStats] = []
   for row in rows {
     let raw_stats = json.get(row, ["stats"], null).require(Record)?
@@ -610,9 +620,16 @@ export proc qmp_query_blockstats(socket: Path, timeout_ms: Int) [net, process, t
       wr_bytes: json.get(raw_stats, ["wr_bytes"], 0).require(Int)?,
       rd_operations: json.get(raw_stats, ["rd_operations"], 0).require(Int)?,
       wr_operations: json.get(raw_stats, ["wr_operations"], 0).require(Int)?,
+      failed_rd_operations: json.get(raw_stats, ["failed_rd_operations"], null).require(Int?)?,
+      failed_wr_operations: json.get(raw_stats, ["failed_wr_operations"], null).require(Int?)?,
     )]
   }
   Ok(stats)
+}
+
+## Query a running guest's block statistics over QMP and return one row per block backend.
+export proc qmp_query_blockstats(socket: Path, timeout_ms: Int) [net, process, time, error] -> Result[List[QmpBlockStats], Error] {
+  qmp_parse_blockstats(vm.qmp_query(socket, "query-blockstats", {}, timeout_ms)?)
 }
 
 ## The block statistics row for DEVICE, or null when QMP reported no such backend.

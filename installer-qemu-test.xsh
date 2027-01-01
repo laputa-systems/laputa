@@ -25,6 +25,16 @@ proc medium_fault_mode() [env, error] -> Result[MediumFaultMode, Error] {
   }
 }
 
+proc target_fault_mode() [env, error] -> Result[installer_proof.InstallerTargetFault?, Error] {
+  match host.installer_env_value("LAPUTA_INSTALLER_TARGET_FAULT", "") {
+    "" => null
+    "esp" => installer_proof.Esp
+    "root" => installer_proof.Root
+    "state" => installer_proof.State
+    else => Err(error.failure("LAPUTA_INSTALLER_TARGET_FAULT must be esp, root, or state"))
+  }
+}
+
 proc env_int(name: Str, fallback: Int) -> Result[Int] {
   host.installer_env_value(name, f"{fallback}") as Int
 }
@@ -71,6 +81,13 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
     growth_mib,
   }
   let mode = medium_fault_mode()?
+  let target_fault = target_fault_mode()?
+  guard mode == .Normal or target_fault == null else { fail "medium and target faults cannot be combined" }
+  if let fault = target_fault {
+    installer_proof.installer_proof_build(root, arch, work, installer_iso, installer_kernel, profile_name, xsh, installer_proof.proof_first_boot(root, profile))
+    installer_proof.installer_proof_target_write_error(request, fault)
+    return
+  }
   if mode != .Normal {
     installer_proof.installer_proof_build(root, arch, work, installer_iso, installer_kernel, profile_name, xsh, installer_proof.proof_first_boot(root, profile))
     match mode {

@@ -14,10 +14,7 @@ use system.qemu
 use system.types
 use vmlib.vm
 
-error InstallerProofError = Failed(kind: Str, message: Str) | MediumReadError
-
-type InstallerBlockCounts = {failed_rd_operations: Int}
-type InstallerBlockStats = {device: Str, stats: InstallerBlockCounts}
+error InstallerProofError = Failed(kind: Str, message: Str) | MediumReadError | TargetWriteError
 
 const rejected_extra_word = "init=/laputa-rejected-extra"
 
@@ -145,6 +142,32 @@ export type InstallerProofRequest = {
 ## Installer topology for the normal control or offline USB-to-AHCI proof.
 export enum InstallerTopology { VirtioControl, UsbSata }
 
+## The target partition whose first sector refuses writes.
+export enum InstallerTargetFault { Esp, Root, State }
+
+## Select the target sector from the installer's computed layout.
+export pure installer_target_fault_sector(layout: disk_layout.Layout, fault: InstallerTargetFault) -> Int {
+  match fault {
+    Esp => layout.esp.start
+    Root => layout.root_a.start
+    State => layout.state.start
+  }
+}
+
+## Whether QMP observed a failed write on the target backend.
+export pure installer_target_write_failed(rows: List[qemu.QmpBlockStats]) -> Bool {
+  guard let stats = qemu.qmp_blockstats_device(rows, "target") else { return false }
+  guard let failed = stats.failed_wr_operations else { return false }
+  failed > 0
+}
+
+## Whether QMP observed a failed read on the installer backend.
+export pure installer_medium_read_failed(rows: List[qemu.QmpBlockStats]) -> Bool {
+  guard let stats = qemu.qmp_blockstats_device(rows, "installer") else { return false }
+  guard let failed = stats.failed_rd_operations else { return false }
+  failed > 0
+}
+
 proc check_usb_sata_target(request: InstallerProofRequest) {
   guard request.arch == "x86_64" else { fail "USB SATA proof requires x86_64" }
   guard request.target_image == fp"{request.work}/laputa-target.img" else { fail "USB SATA target must be the proof work directory's laputa-target.img" }
@@ -249,8 +272,7 @@ export proc installer_proof_medium_fault(request: InstallerProofRequest) [fs, pr
   print "LAPUTA_INSTALLER_MEDIUM_FAULT_OK" $log $target
 }
 
-## Require installer failure after partitioning and invalidation of both target GPT headers.
-export proc installer_check_medium_read_error(log: Path, target: Path) [fs, error] {
+proc check_failed_install(log: Path, target: Path) [fs, error] {
   let text = log.read_text()?.replace("\r", with: "")
   guard "LAPUTA_INSTALLER_CI_FAILED" in text and !("LAPUTA_INSTALLER_CI_OK" in text) else { fail "installer did not report failure" }
   let reports = [phase.phase_parse(line)? for line in text.lines() if phase.phase_is_report(line)]
@@ -258,6 +280,43 @@ export proc installer_check_medium_read_error(log: Path, target: Path) [fs, erro
   let size = target.metadata()?.size
   guard size >= 1024 and size % 512 == 0 else { fail "target has invalid size" }
   guard bytes.read_at(target, 512, 8)? != b"EFI PART" and bytes.read_at(target, size - 512, 8)? != b"EFI PART" else { fail "target retains a GPT header" }
+}
+
+## Require installer failure after partitioning and invalidation of both target GPT headers.
+export proc installer_check_medium_read_error(log: Path, target: Path) [fs, error] {
+  check_failed_install(log, target)
+}
+
+## Require a failed target write at SECTOR to stop after partitioning and invalidate both GPT headers.
+export proc installer_check_target_write_error(log: Path, target: Path, sector: Int) [fs, error] {
+  check_failed_install(log, target)
+  let lines = log.read_text()?.replace("\r", with: "").lines()
+  let expected = f"dev vdb, sector {sector} "
+  guard [line for line in lines if "I/O error, " in line and expected in line and "(WRITE)" in line].len() > 0 else { fail "the guest did not report the selected target sector write failure" }
+}
+
+## Install to a disposable target that refuses one partition's first sector.
+export proc installer_proof_target_write_error(request: InstallerProofRequest, fault: InstallerTargetFault) [fs, process, env, net, time, error] {
+  let work = fs.temp_sibling(fp"{request.work}/target-write-error")?
+  work.mkdir(parents: false)?
+  let partition = image.root_partition(request.outputs.disk)?
+  let esp_mib = host.installer_target_esp_mib()?
+  let image_mib = ceil_div(partition.length, 1MiB)
+  let total_mib = disk_layout.ci_target_mib(esp_mib, image_mib, request.growth_mib)
+  let layout = disk_layout.disk_layout(total_mib * 1MiB / disk_layout.layout_sector_bytes, esp_mib * 1MiB, disk_layout.ci_swap_bytes, partition.length)?
+  let sector = installer_target_fault_sector(layout, fault)
+  let config = fp"{work}/blkdebug.conf"
+  config.write(f"[inject-error]\nevent = \"write_aio\"\nerrno = \"5\"\nsector = \"{sector}\"\nonce = \"off\"\nimmediately = \"on\"\n")
+  let target = fp"{work}/target.img"
+  let log = fp"{work}/installer.log"
+  let result = installer_proof_install({...request, work, target_image: target, installer_log: log, installer_qemu_log: fp"{work}/qemu.log"}, target_backend: qemu.InstallerTargetWriteError(config))
+  match result {
+    Err(InstallerProofError.TargetWriteError {..}) => {}
+    Err(problem) => return Err(problem)
+    Ok(_) => fail "installer did not encounter the injected target write error"
+  }
+  installer_check_target_write_error(log, target, sector)
+  print "LAPUTA_INSTALLER_TARGET_WRITE_ERROR_OK" $log $target
 }
 
 ## Install with a persistent read error in the payload and require target invalidation.
@@ -404,8 +463,10 @@ export proc installer_proof_build_and_install(request: InstallerProofRequest, to
 }
 
 ## Install an already-built installer medium to a blank disk, validate every phase and the installed receipt, and run e2fsck on the grown root.
-export proc installer_proof_install(request: InstallerProofRequest, topology: InstallerTopology = VirtioControl, medium: qemu.InstallerMedium = qemu.InstallerRaw) [fs, process, env, net, time, error] -> Result[InstallerProofResult, Error] {
+export proc installer_proof_install(request: InstallerProofRequest, topology: InstallerTopology = VirtioControl, medium: qemu.InstallerMedium = qemu.InstallerRaw, target_backend: qemu.InstallerTarget = qemu.InstallerTargetRaw) [fs, process, env, net, time, error] -> Result[InstallerProofResult, Error] {
   guard topology != .UsbSata or medium == qemu.InstallerRaw else { fail "USB SATA installer proof does not support a faulted medium" }
+  guard topology != .UsbSata or target_backend == qemu.InstallerTargetRaw else { fail "USB SATA installer proof does not support a faulted target" }
+  guard medium == qemu.InstallerRaw or target_backend == qemu.InstallerTargetRaw else { fail "medium and target faults cannot be combined" }
   if topology == .UsbSata { check_usb_sata_target(request) }
   let lease = build_store.lease_path(request.outputs.disk)?
   defer {
@@ -452,6 +513,7 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
       qemu.SerialFile(request.installer_log),
       installer_qmp_socket,
       medium:,
+      target_backend:,
     )
   }
   print "installer qemu argv:" installer_argv.join(" ")
@@ -463,12 +525,13 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
   let seen = match vm.watch(guest, "LAPUTA_INSTALLER_CI_OK", failures, watch_started, watch_started + request.timeout_seconds * 1000000000) {
     Ok(seen) => seen
     Err(vm.VmError.GuestFailed {marker}) => {
-      if marker == "LAPUTA_INSTALLER_CI_FAILED" and medium is qemu.InstallerReadError(_) {
-        let rows = vm.qmp_query(installer_qmp_socket, "query-blockstats", {}, 5000)?.require(List[InstallerBlockStats])?
-        for row in rows {
-          if row.device == "installer" and row.stats.failed_rd_operations > 0 {
-            return Err(InstallerProofError.MediumReadError("injected medium read failed"))
-          }
+      if marker == "LAPUTA_INSTALLER_CI_FAILED" {
+        if target_backend is qemu.InstallerTargetWriteError(_) {
+          let rows = qemu.qmp_query_blockstats(installer_qmp_socket, 5000)?
+          if installer_target_write_failed(rows) { return Err(InstallerProofError.TargetWriteError("injected target write failed")) }
+        } else if medium is qemu.InstallerReadError(_) {
+          let rows = qemu.qmp_query_blockstats(installer_qmp_socket, 5000)?
+          if installer_medium_read_failed(rows) { return Err(InstallerProofError.MediumReadError("injected medium read failed")) }
         }
       }
       print_failure_logs(request.installer_log, request.installer_qemu_log)
