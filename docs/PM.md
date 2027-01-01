@@ -155,7 +155,9 @@ disabled Landlock, or an unopenable declared root, fails the spawn before any
 build child starts; no weaker profile is substituted. `policy.closed_build_confinement`
 is the closed-build cohort's profile.
 
-`repo publish` selects the completed plan nodes from verified receipts, uploads
+Set `XSH_PM_PACKAGE_OUTPUT` to [stage a static catalog](#static-package-catalog)
+from completed plan nodes. Without static settings, `repo publish` selects
+the completed plan nodes from verified receipts, uploads
 immutable payload, metadata, and proof objects, then updates the index last.
 Objects are named by key and the index row is the only mutable pointer (see
 "Publication" below). It publishes to `XSH_PM_REPO`, under the plan target's
@@ -458,7 +460,6 @@ To use a signed static catalog, point `XSH_PM_PACKAGE_CONFIG` at a trusted
 local JSON file and set `XSH_PM_REPO_STATE_DIR` to an absolute directory
 that persists across builds. Use the same settings for `repo plan` and
 `repo build`. Leave `XSH_PM_REPO` and `XSH_PM_REPO_KEY_FILE` unset.
-`repo publish` still uses the legacy mirror.
 
 The config requires both arrays below. Replace the example prefixes and
 the placeholder with your base64-encoded Ed25519 public root key. Include
@@ -497,6 +498,23 @@ The builder compares each row with the planned artifact, recipe, proof and
 dependency keys before fetching any package data. It asks for each missing
 object once at `/v3/objects/<sha256>` and verifies its size and digest before
 staging it. A warm object cache can supply the entire import and composition.
+
+To stage a static catalog, use an absolute output directory and a completed
+plan. The command verifies the receipts already in the store.
+
+```sh
+XSH_PM_PACKAGE_OUTPUT="$PWD/registry" xsh pm.xsh -- repo publish plan.json --store "$PWD/store"
+```
+
+The command writes immutable objects under `v3/objects/` and prints a JSON
+record containing `target`, the package count `packages` and a `catalog`
+descriptor with `sha256` and `size`. The catalog covers only the packages
+in this plan. Staging does not upload objects, sign a head or change the
+current release. With no previous catalog, use a locally built plan and
+leave `XSH_PM_PACKAGE_CONFIG` unset. To republish packages from a static
+plan, keep the same configuration and state directory. PM authenticates the
+current catalog again and rejects stale bindings. Leave existing objects
+in the output directory so PM can verify and reuse them.
 
 The publisher indexes payloads by the digest of the uncompressed tar stream.
 When a changed artifact key produces the same tar, the catalog can point at

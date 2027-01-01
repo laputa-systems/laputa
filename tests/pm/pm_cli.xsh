@@ -1,5 +1,6 @@
 ##! Behavior coverage for explicit typed repository planning commands.
 use pm.catalog
+use pm.execute
 use pm.generation
 use pm.plan
 use pm.plan_json
@@ -7,6 +8,116 @@ use pm.policy
 use pm.store
 use pm.types
 use pm.util
+use pm.signed_head
+
+type PublishFixture = {plan: Path, store: Path}
+type PublishResult = {status: Status, stdout: Str, stderr: Str}
+
+proc publish_fixture(ctx: TestContext, name: Str) -> Result[PublishFixture, Error] {
+  let root = test.temp_dir(ctx, name:)?
+  let source = root / "source"
+  let _ = fs.copy_tree(fixture("execute/packages"), source / "packages")?
+  (source / "pm").mkdir()
+  p"pm/proof.xsh".copy(to: source / "pm/proof.xsh")
+  let target = types.X86_64LinuxMusl
+  let snapshot: types.RemoteSnapshot = {target, index_sha256: "empty", packages: []}
+  let value = plan.resolve(catalog.load_for_target(source, target)?, snapshot, policy.x86_64_docker(), ["execute-dep"], false)?
+  let destination = root / "store"
+  let _ = execute.build_plan(value, source, destination, "", 1)?
+  let saved = root / "plan.json"
+  plan_json.write_plan(saved, value)
+  {plan: saved, store: destination}
+}
+
+proc publish_command(fixture: PublishFixture, settings: Map[Bytes]) -> Result[PublishResult, Error] {
+  let xsh = runner()?
+  var variables = settings
+  variables["XSH_HOST"] = bytes.from_text(xsh.display())
+  variables["XSH_MODULE_PATH"] = bytes.from_text((module_root()?).display())
+  variables["PATH"] = bytes.from_text(e"PATH" ?? "")
+  variables["TMPDIR"] = bytes.from_text(e"TMPDIR" ?? "")
+  variables["XSH_ROOT"] = bytes.from_text(e"XSH_ROOT" ?? "")
+  let command = process.command_argv(xsh, [xsh.display(), "pm.xsh", "--", "repo", "publish", fixture.plan.display(), "--store", fixture.store.display()], env: variables, env_clear: true, timeout: 10s)
+  let result = process.capture(command)?
+  {status: result.status, stdout: result.stdout.utf8()?, stderr: result.stderr.utf8()?}
+}
+
+test test_static_publish_refuses_empty_output [fs, process, env, net, time, error] { |ctx|
+  let fixture = publish_fixture(ctx, "publish-invalid-output")?
+  let result = publish_command(fixture, {XSH_PM_PACKAGE_OUTPUT: b""})?
+  assert !result.status.ok and result.stdout == "" and "XSH_PM_PACKAGE_OUTPUT" in result.stderr, result.stderr
+}
+
+test test_static_publish_refuses_undecodable_setting [fs, process, env, net, time, error] { |ctx|
+  let fixture = publish_fixture(ctx, "publish-undecodable")?
+  let output = test.temp_dir(ctx, name: "publish-undecodable-output")?
+  let result = publish_command(fixture, {XSH_PM_PACKAGE_OUTPUT: bytes.from_text(output.display()), XSH_PM_PACKAGE_CONFIG: b"\xff"})?
+  assert !result.status.ok and result.stdout == "", result.stderr
+  assert (fs.children(output)? |> count()) == 0
+}
+
+test test_static_publish_refuses_relative_output [fs, process, env, net, time, error] { |ctx|
+  let fixture = publish_fixture(ctx, "publish-relative-output")?
+  let result = publish_command(fixture, {XSH_PM_PACKAGE_OUTPUT: b"relative-output"})?
+  assert !result.status.ok and result.stdout == "" and "XSH_PM_PACKAGE_OUTPUT" in result.stderr, result.stderr
+}
+
+test test_static_publish_refuses_legacy_settings_before_network [fs, process, env, net, time, error] { |ctx|
+  test.timeout(ctx, 60s)
+  let fixture = publish_fixture(ctx, "publish-legacy-settings")?
+  let repository = test.temp_dir(ctx, name: "publish-legacy-origin")?
+  let xsh = ctx.xsh_bin
+  let script = path.absolute(p"tests/system/fixtures/static_store.xsh")?
+  let server = spawn run $xsh $script -- $repository ?
+  defer { let _ = process.kill(server.pid, signal: "KILL"); let _ = process.wait_any([server]) }
+  let url_file = fp"{repository}.url"
+  wait until url_file.exists() within 10s every 20ms
+  let url = url_file.read_text()?
+  let output = test.temp_dir(ctx, name: "publish-static-output")?
+  let cases: List[Map[Bytes]] = [
+    {XSH_PM_PACKAGE_OUTPUT: bytes.from_text(output.display()), XSH_PM_REPO: bytes.from_text(url)},
+    {XSH_PM_PACKAGE_OUTPUT: bytes.from_text(output.display()), XSH_PM_REPO_KEY_FILE: bytes.from_text("/synthetic/key")},
+    {XSH_PM_PACKAGE_CONFIG: bytes.from_text("/synthetic/config"), XSH_PM_REPO: bytes.from_text(url)},
+  ]
+  var outcomes: List[Bool] = []
+  for settings in cases {
+    let result = publish_command(fixture, settings)?
+    let refused = !result.status.ok and result.stdout == "" and "XSH_PM_PACKAGE" in result.stderr
+    outcomes += [refused]
+    if !refused { eprint f"unexpected publication result: {result.stderr}" }
+  }
+  assert outcomes == [true, true, true]
+  assert (fp"{repository}.log").read_lines()?.is_empty()
+  assert (fs.children(output)? |> count()) == 0
+}
+
+test test_static_publish_refuses_invalid_previous_head_without_writing [fs, process, env, net, time, error] { |ctx|
+  test.timeout(ctx, 60s)
+  let fixture = publish_fixture(ctx, "publish-bad-head")?
+  let repository = test.temp_dir(ctx, name: "publish-bad-origin")?
+  let head = repository / "v3/heads/packages-x86_64"
+  head.parent().mkdir(parents: true)?
+  head.write("invalid head")?
+  let xsh = ctx.xsh_bin
+  let script = path.absolute(p"tests/system/fixtures/static_store.xsh")?
+  let server = spawn run $xsh $script -- $repository ?
+  defer { let _ = process.kill(server.pid, signal: "KILL"); let _ = process.wait_any([server]) }
+  let url_file = fp"{repository}.url"
+  wait until url_file.exists() within 10s every 20ms
+  let url = url_file.read_text()?
+  let key = bytes.from_ints([1 for _ in range(32)])?
+  let config = repository / "config.json"
+  config.write(json.encode({origins: [{heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/"}], roots: [signed_head.public_key(key)?]})?)?
+  let output = test.temp_dir(ctx, name: "publish-bad-output")?
+  let state = test.temp_dir(ctx, name: "publish-bad-state")?
+  let result = publish_command(fixture, {
+    XSH_PM_PACKAGE_OUTPUT: bytes.from_text(output.display()), XSH_PM_PACKAGE_CONFIG: bytes.from_text(config.display()),
+    XSH_PM_REPO_STATE_DIR: bytes.from_text(state.display()),
+  })?
+  assert !result.status.ok and result.stdout == "", result.stderr
+  assert (fp"{repository}.log").read_lines()? == ["200 /v3/heads/packages-x86_64 "]
+  assert (fs.children(output)? |> count()) == 0
+}
 
 pure fixture(name: Str) -> Path {
   fp"tests/pm/fixtures/{name}"
