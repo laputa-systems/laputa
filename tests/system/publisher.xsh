@@ -172,13 +172,16 @@ test test_mirrors_verify_objects_and_repair_only_the_exact_interrupted_head { |c
   secondary_head.write_atomic(interrupted)
   assert publisher.announce_mirrored(primary, secondary, stable(now + 1), [new, old], owner)?.serial == 2
   assert primary_head.read_bytes()? == interrupted and secondary_head.read_bytes()? == interrupted
-  assert publisher.announce_mirrored(primary, secondary, stable(now + 2), [old, new], owner) is Err(_)
   let conflict = {...new, state_format: "different"}
   assert publisher.announce_mirrored(primary, secondary, stable(now + 2), [conflict, old], owner) is Err(_)
   assert primary_head.read_bytes()? == interrupted and secondary_head.read_bytes()? == interrupted
   primary_head.write_atomic(before)
   assert publisher.announce_mirrored(secondary, primary, stable(now + 2), [new, old], owner) is Err(_)
   assert primary_head.read_bytes()? == before and secondary_head.read_bytes()? == interrupted
+  primary_head.write_atomic(interrupted)
+  assert publisher.announce_mirrored(primary, secondary, stable(now + 2), [old, new], owner)?.serial == 3
+  assert readable(primary)? == old.generation and readable(secondary)? == old.generation
+  assert primary_head.read_bytes()? == secondary_head.read_bytes()?
 }
 
 test test_heads_replace_each_other_in_the_store { |ctx|
