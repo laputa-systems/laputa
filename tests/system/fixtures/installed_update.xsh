@@ -1,4 +1,5 @@
 ##! Update an installed machine made of files from a store on loopback. The caller puts the stand-in `system.installed_disk` before the real one on the module path and runs one scenario in an empty directory that holds `stub.efi` and the store's server.
+use pm.distribution
 use system.activation
 use system.boot_next
 use system.efi
@@ -6,7 +7,7 @@ use system.installed_activation
 use system.installed_loader
 use system.publisher
 use system.release_head
-use system.signed_head
+use pm.signed_head
 use system.update_pack
 use system.updater
 
@@ -27,7 +28,7 @@ pure seed(fill: Int) -> Result[Bytes, Error] { bytes.from_ints([fill for _ in ra
 # The release key of EPOCH, named by the root key.
 proc signer(epoch: Int = 1) -> Result[publisher.Signer, Error] {
   let release_seed = seed(2 + epoch)?
-  let statement = signed_head.sign_statement(release_head.repository, epoch, signed_head.public_key(release_seed)?, seed(1)?)?
+  let statement = signed_head.sign_statement(distribution.repository, epoch, signed_head.public_key(release_seed)?, seed(1)?)?
   publisher.Signer(statement:, release_seed:, roots: [signed_head.public_key(seed(1)?)?])
 }
 
@@ -73,9 +74,9 @@ proc announce(at: Path, releases: List[Published], epoch: Int = 1) {
 
 # A head of the first key epoch that the publisher would not make.
 proc forge(at: Path, releases: List[Published], serial: Int, expires_at: Int) {
-  let label = signed_head.HeadLabel(format: release_head.head_format, repository: release_head.repository, name: "stable", arch:, epoch: 1, serial:, issued_at: now, expires_at:)
+  let label = signed_head.HeadLabel(format: release_head.head_format, repository: distribution.repository, name: "stable", arch:, epoch: 1, serial:, issued_at: now, expires_at:)
   let owner = signer()?
-  publisher.head_path(at, "stable", arch).write(signed_head.seal(owner.statement, release_head.payload(label, [release.row for release in releases])?, owner.release_seed)?)
+  distribution.head_path(at, "stable", arch).write(signed_head.seal(owner.statement, release_head.payload(label, [release.row for release in releases])?, owner.release_seed)?)
 }
 
 proc slot(name: Str) -> Result[installed_activation.Slot, Error] {
@@ -117,7 +118,7 @@ proc config() -> Result[updater.UpdateConfig, Error] {
   let origins = collect {
     for at in [store, p"mirror"] {
       let url = fp"{at}.url".read_text()?
-      yield updater.Origin(heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/")
+      yield distribution.Origin(heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/")
     }
   }
   updater.UpdateConfig(head: "stable", origins:, roots: signer()?.roots)
@@ -223,13 +224,13 @@ proc goes_on_after_an_interruption(first: Published, second: Published) {
   let machine = running(first, "a")?
   let release = offered(machine)?
   let pack = release.deltas[0].pack
-  let data = publisher.object_path(store, pack.sha256).read_bytes()?
+  let data = distribution.object_path(store, pack.sha256).read_bytes()?
   let part = fp"{updater.update_directory(state)}/objects/{pack.sha256}.part"
   let _ = answers(store)?
   for left in [data[0..500], bytes.zero(500)?] {
     part.parent().mkdir()
     part.write(left)
-    let file = updater.fetch_object(config()?.origins, pack, part.parent())?
+    let file = distribution.fetch_object(config()?.origins, pack, part.parent())?
     assert hash.sha256(file)?.hex() == pack.sha256
     file.remove()
   }
@@ -244,7 +245,7 @@ proc goes_on_after_an_interruption(first: Published, second: Published) {
 proc takes_the_whole_release(first: Published, second: Published) {
   let machine = running(first, "a")?
   let release = offered(machine)?
-  for at in [store, p"mirror"] { publisher.object_path(at, release.deltas[0].pack.sha256).remove() }
+  for at in [store, p"mirror"] { distribution.object_path(at, release.deltas[0].pack.sha256).remove() }
   let _ = answers(store)?
   let _ = updater.install(machine, config()?, release)?
   assert answers(store)? == [f"404 {release.deltas[0].pack.sha256}", f"200 {release.full[0].sha256}"]
@@ -264,8 +265,8 @@ proc does_not_start_from_a_damaged_image(first: Published, second: Published) {
 # A copy of the store that stands still, one that an attacker rolled back, and one that serves nonsense.
 proc old_heads_change_nothing(first: Published, second: Published) {
   let machine = running(first, "a")?
-  let head = publisher.head_path(store, "stable", arch)
-  let mirrored = publisher.head_path(p"mirror", "stable", arch)
+  let head = distribution.head_path(store, "stable", arch)
+  let mirrored = distribution.head_path(p"mirror", "stable", arch)
   let old = head.read_bytes()?
   announce(store, [second, first])
   assert said(machine)? == "offered"
@@ -298,7 +299,7 @@ proc a_new_key_ends_a_theft(first: Published, second: Published) {
   announce(store, [second, first], epoch: 2)
   let release = offered(machine)?
   # The mirror still has the thief's head, which no longer counts.
-  publisher.head_path(store, "stable", arch).remove()
+  distribution.head_path(store, "stable", arch).remove()
   assert "only an older head" in said(machine)?
   let _ = updater.install(machine, config()?, release)?
   require_started(second)
@@ -365,7 +366,7 @@ proc a_bad_start_does_not_spoil_the_next_copy(first: Published, second: Publishe
   let _ = answers(store)?
   spoil(store, pack.sha256, ["zeros 100", "status 404"])
   spoil(p"mirror", pack.sha256, ["status 503"])
-  let _ = updater.fetch_object(config()?.origins, pack, p"downloads")?
+  let _ = distribution.fetch_object(config()?.origins, pack, p"downloads")?
   assert answers(p"mirror")? == [f"503 {pack.sha256} bytes=100-", f"206 {pack.sha256} bytes=100-", f"200 {pack.sha256}"]
 }
 
@@ -375,16 +376,16 @@ proc downloaded_parts_need_no_more_room(first: Published, second: Published) {
   let full = release.full[0]
   let objects = fp"{updater.update_directory(state)}/objects"
   objects.mkdir()
-  let _ = updater.fetch_object(config()?.origins, full, objects)?
+  let _ = distribution.fetch_object(config()?.origins, full, objects)?
   p"free".write(f"{full.size + release.root.size + release.kernel.size + 64MiB}")
   let _ = updater.install(machine, config()?, release)?
   require_started(second)
 }
 
 proc without_a_network_nothing_is_refused(first: Published) {
-  let nowhere = updater.Origin(heads: "http://127.0.0.1:1/", objects: "http://127.0.0.1:1/")
+  let nowhere = distribution.Origin(heads: "http://127.0.0.1:1/", objects: "http://127.0.0.1:1/")
   let checked = updater.check(running(first, "a")?, {...config()?, origins: [nowhere, nowhere]}, arch, now + 10, tries: 1)
-  assert checked is Err(updater.UpdateError.Unreachable)
+  assert checked is Err(distribution.UpdateError.Unreachable)
 }
 
 proc refusals_come_before_the_download(first: Published, second: Published) {

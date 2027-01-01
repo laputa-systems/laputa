@@ -1,3 +1,4 @@
+use pm.distribution
 use pm.package_catalog as catalog
 use pm.package_download
 use pm.package_fetch
@@ -6,11 +7,9 @@ use pm.payload_archive
 use pm.proof
 use pm.store
 use pm.types
-use system.release_head
-use system.updater
 
 pure digest(value: Str) -> Str { bytes.from_text(value).sha256().hex() }
-pure object(value: Str) -> release_head.StoredObject { {sha256: digest(value), size: value.byte_len()} }
+pure object(value: Str) -> distribution.StoredObject { {sha256: digest(value), size: value.byte_len()} }
 
 pure row(key: Str, proof: Str) -> catalog.PackageRow {
   {
@@ -58,7 +57,7 @@ test downloaded_objects_stage_without_a_repository [fs, process, net, time, erro
   let url_file = fp"{repository}.url"
   wait until url_file.exists() within 10s every 20ms
   let url = url_file.read_text()?
-  let origins: List[updater.Origin] = [{heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/"}]
+  let origins: List[distribution.Origin] = [{heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/"}]
   let cache = root / "cache"
   let _ = package_download.package_download_acquire(value, [node.artifact_key], origins, cache)?
   let staged = package_fetch.package_fetch_stage(value, .X86_64LinuxMusl, node, root / "absent", cache, root / "staged")?
@@ -92,7 +91,7 @@ test package_cache_acquires_reuses_and_fails_over [fs, process, net, time, error
   wait until first_url.exists() and second_url.exists() within 10s every 20ms
   let url = first_url.read_text()?
   let backup = second_url.read_text()?
-  let origins: List[updater.Origin] = [
+  let origins: List[distribution.Origin] = [
     {heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/"},
     {heads: f"{backup}/v3/heads/", objects: f"{backup}/v3/objects/"},
   ]

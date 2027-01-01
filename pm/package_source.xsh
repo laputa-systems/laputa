@@ -1,17 +1,17 @@
 ##! Resolve authenticated static package sources for PM commands.
+use pm.distribution
 use pm.package_catalog
 use pm.package_head
 use pm.package_remote
 use pm.remote
 use pm.types
 use pm.util
-use system.signed_head
-use system.updater
+use pm.signed_head
 
-type Config = {origins: List[updater.Origin], roots: List[signed_head.PublicKey]}
+type Config = {origins: List[distribution.Origin], roots: List[signed_head.PublicKey]}
 
 ## Selected catalog, its signed compressed object identity and the builder cache.
-export type Source = {origins: List[updater.Origin], catalog: package_catalog.PackageCatalog, sha256: Str, cache: Path}
+export type Source = {origins: List[distribution.Origin], catalog: package_catalog.PackageCatalog, sha256: Str, cache: Path}
 
 ## Read the current packages head and catalog only when explicitly configured.
 export proc load(target: types.Target) [fs, env, net, time, error] -> Result[Source?, Error] {

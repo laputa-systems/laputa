@@ -1,11 +1,11 @@
 ##! Import planned static package objects into the artifact store.
+use pm.distribution
 use pm.package_catalog as catalog
 use pm.package_download
 use pm.package_fetch
 use pm.package_plan
 use pm.store
 use pm.types
-use system.updater
 
 proc verify_existing(target: types.Target, node: types.PlanNode, row: catalog.PackageRow, destination: Path) {
   let receipt = store.verify_artifact(destination, node.artifact_key)?
@@ -22,7 +22,7 @@ proc verify_existing(target: types.Target, node: types.PlanNode, row: catalog.Pa
 
 ## Import exact remote nodes from an authenticated catalog; local build nodes remain untouched.
 export proc package_import_cached(
-  value: types.BuildPlan, remote: catalog.PackageCatalog, origins: List[updater.Origin], cache: Path, destination: Path,
+  value: types.BuildPlan, remote: catalog.PackageCatalog, origins: List[distribution.Origin], cache: Path, destination: Path,
 ) [fs, net, time, error] -> Result[Unit, Error] {
   let rows = package_plan.remote_rows(value, remote)?
   var needed: List[types.PlanNode] = []

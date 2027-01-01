@@ -1,3 +1,4 @@
+use pm.distribution
 use pm.catalog as recipes
 use pm.execute
 use pm.generation
@@ -14,10 +15,7 @@ use pm.repo
 use pm.root as package_root
 use pm.store
 use pm.types
-use system.publisher
-use system.release_head
-use system.signed_head
-use system.updater
+use pm.signed_head
 
 test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, time, error] { |ctx|
   test.timeout(ctx, 60s)
@@ -38,13 +36,13 @@ test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, ti
   let published = package_publish.publish(repository, target, snapshot.packages, null)?
   let object = package_publish.package_publish_catalog(repository, published)?
   let now = time.now() / 1000
-  let label = signed_head.HeadLabel(format: package_head.package_head_format, repository: release_head.repository, name: "packages", arch: "x86_64", epoch: 1, serial: 1, issued_at: now - 60, expires_at: now + 3600)
+  let label = signed_head.HeadLabel(format: package_head.package_head_format, repository: distribution.repository, name: "packages", arch: "x86_64", epoch: 1, serial: 1, issued_at: now - 60, expires_at: now + 3600)
   let payload = package_head.package_head_payload(label, object)?
   let root_key = bytes.from_ints([1 for _ in range(32)])?
   let release_key = bytes.from_ints([2 for _ in range(32)])?
-  let statement = signed_head.sign_statement(release_head.repository, 1, signed_head.public_key(release_key)?, root_key)?
+  let statement = signed_head.sign_statement(distribution.repository, 1, signed_head.public_key(release_key)?, root_key)?
   let sealed = signed_head.seal(statement, payload, release_key)?
-  let head_file = publisher.head_path(repository, "packages", "x86_64")
+  let head_file = distribution.head_path(repository, "packages", "x86_64")
   head_file.parent().mkdir()
   head_file.write(sealed)
   let script = path.absolute(p"tests/system/fixtures/static_store.xsh")?
@@ -54,7 +52,7 @@ test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, ti
   let url_file = fp"{repository}.url"
   wait until url_file.exists() within 10s every 20ms
   let url = url_file.read_text()?
-  let origins: List[updater.Origin] = [{heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/"}]
+  let origins: List[distribution.Origin] = [{heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/"}]
   let builder = scratch / "builder"
   builder.mkdir()
   let remote = package_remote.package_remote_read(origins, target, [signed_head.public_key(root_key)?], builder / "state", now, fs.open_root(builder)?)?
@@ -256,11 +254,11 @@ test test_changed_package_key_reuses_payload_across_commands [fs, net, process, 
   recipe.write(original)
 
   let now = time.now() / 1000
-  let label = signed_head.HeadLabel(format: package_head.package_head_format, repository: release_head.repository, name: "packages", arch: "x86_64", epoch: 1, serial: 1, issued_at: now - 60, expires_at: now + 3600)
+  let label = signed_head.HeadLabel(format: package_head.package_head_format, repository: distribution.repository, name: "packages", arch: "x86_64", epoch: 1, serial: 1, issued_at: now - 60, expires_at: now + 3600)
   let root_key = bytes.from_ints([1 for _ in range(32)])?
   let release_key = bytes.from_ints([2 for _ in range(32)])?
-  let statement = signed_head.sign_statement(release_head.repository, 1, signed_head.public_key(release_key)?, root_key)?
-  let head_file = publisher.head_path(repository, "packages", "x86_64")
+  let statement = signed_head.sign_statement(distribution.repository, 1, signed_head.public_key(release_key)?, root_key)?
+  let head_file = distribution.head_path(repository, "packages", "x86_64")
   head_file.parent().mkdir()
   head_file.write(signed_head.seal(statement, package_head.package_head_payload(label, first_object)?, release_key)?)
   let xsh = ctx.xsh_bin
@@ -270,7 +268,7 @@ test test_changed_package_key_reuses_payload_across_commands [fs, net, process, 
   let url_file = fp"{repository}.url"
   wait until url_file.exists() within 10s every 20ms
   let url = url_file.read_text()?
-  let origins: List[updater.Origin] = [{heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/"}]
+  let origins: List[distribution.Origin] = [{heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/"}]
   let builder = scratch / "builder"
   builder.mkdir()
   let config = builder / "packages.json"

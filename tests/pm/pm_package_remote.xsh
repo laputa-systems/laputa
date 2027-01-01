@@ -1,14 +1,13 @@
+use pm.distribution
 use pm.package_catalog as catalog
 use pm.package_head
 use pm.package_remote
 use pm.package_state
 use pm.types
-use system.release_head
-use system.signed_head
-use system.updater
+use pm.signed_head
 
 pure digest(value: Str) -> Str { bytes.from_text(value).sha256().hex() }
-pure object(value: Str) -> release_head.StoredObject { {size: value.byte_len(), sha256: digest(value)} }
+pure object(value: Str) -> distribution.StoredObject { {size: value.byte_len(), sha256: digest(value)} }
 pure seed(fill: Int) -> Result[Bytes, Error] { bytes.from_ints([fill for _ in range(32)]) }
 
 pure example() -> catalog.PackageCatalog {
@@ -25,15 +24,15 @@ pure example() -> catalog.PackageCatalog {
 
 proc head(packed: package_head.PackedCatalog, serial: Int, root_seed: Bytes) -> Result[Bytes, Error] {
   let release = seed(2)?
-  let statement = signed_head.sign_statement(release_head.repository, 1, signed_head.public_key(release)?, root_seed)?
-  let label: signed_head.HeadLabel = {format: package_head.package_head_format, repository: release_head.repository, name: "packages", arch: "x86_64", epoch: 1, serial, issued_at: 1000, expires_at: 2000}
+  let statement = signed_head.sign_statement(distribution.repository, 1, signed_head.public_key(release)?, root_seed)?
+  let label: signed_head.HeadLabel = {format: package_head.package_head_format, repository: distribution.repository, name: "packages", arch: "x86_64", epoch: 1, serial, issued_at: 1000, expires_at: 2000}
   signed_head.seal(statement, package_head.package_head_payload(label, packed.object)?, release)
 }
 
 proc oversized_catalog_head() -> Result[Bytes, Error] {
   let release = seed(2)?
-  let statement = signed_head.sign_statement(release_head.repository, 1, signed_head.public_key(release)?, seed(1)?)?
-  let payload = json.encode({format: package_head.package_head_format, repository: release_head.repository, name: "packages", arch: "x86_64", epoch: 1, serial: 1, issued_at: 1000, expires_at: 2000, catalog: {sha256: digest("oversized"), size: 256MiB + 1}})?
+  let statement = signed_head.sign_statement(distribution.repository, 1, signed_head.public_key(release)?, seed(1)?)?
+  let payload = json.encode({format: package_head.package_head_format, repository: distribution.repository, name: "packages", arch: "x86_64", epoch: 1, serial: 1, issued_at: 1000, expires_at: 2000, catalog: {sha256: digest("oversized"), size: 256MiB + 1}})?
   signed_head.seal(statement, payload, release)
 }
 
@@ -65,7 +64,7 @@ test signed_catalog_from_loopback_with_failover [fs, process, net, time, error] 
   wait until first_url.exists() and second_url.exists() within 10s every 20ms
   let url = first_url.read_text()?
   let backup = second_url.read_text()?
-  let origins: List[updater.Origin] = [
+  let origins: List[distribution.Origin] = [
     {heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/"},
     {heads: f"{backup}/v3/heads/", objects: f"{backup}/v3/objects/"},
   ]

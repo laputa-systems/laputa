@@ -1,17 +1,17 @@
 ##! Select package catalog objects for an existing PM build plan.
+use pm.distribution
 use pm.digest as pm_digest
 use pm.package_catalog as catalog
 use pm.package_download
 use pm.plan
 use pm.store
 use pm.types
-use system.release_head
 
 ## Matched rows, unmatched plan nodes, and uncached immutable objects.
 export type PackagePlanSelection = {
   matched: List[catalog.PackageRow],
   missing: List[types.PlanNode],
-  objects: List[release_head.StoredObject],
+  objects: List[distribution.StoredObject],
 }
 
 pure matches(node: types.PlanNode, row: catalog.PackageRow) -> Bool {

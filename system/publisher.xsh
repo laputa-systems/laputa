@@ -1,7 +1,8 @@
 ##! Publish releases into a store of static files: objects named by their digest, and signed heads.
+use pm.distribution
 use system.installed_activation
 use system.release_head
-use system.signed_head
+use pm.signed_head
 use system.update_pack
 
 ## Publication refused.
@@ -29,24 +30,14 @@ pure refuse(message: Str) -> Error {
   PublishError.Refused(message)
 }
 
-## Where STORE keeps the object with digest SHA256.
-export pure object_path(store: Path, sha256: Str) -> Path {
-  fp"{store}/v3/objects/{sha256}"
-}
-
-## Where STORE keeps the head NAME for ARCH.
-export pure head_path(store: Path, name: Str, arch: Str) -> Path {
-  fp"{store}/v3/heads/{name}-{arch}"
-}
-
 # Give the bytes of FILE from OFFSET on their name in OBJECTS.
-proc stage_object(file: Path, offset: Int, length: Int, objects: Path) -> Result[release_head.StoredObject, Error] {
+proc stage_object(file: Path, offset: Int, length: Int, objects: Path) -> Result[distribution.StoredObject, Error] {
   let part = fp"{objects}/.part"
   part.remove(missing_ok: true)
   let _ = bytes.copy_file(file, part, source_offset: offset, length:)?
   let sha256 = hash.sha256(part)?.hex()
   part.rename(to: fp"{objects}/{sha256}")
-  release_head.StoredObject(size: length, sha256:)
+  distribution.StoredObject(size: length, sha256:)
 }
 
 # Make a pack, apply it, and compare what it gives with TARGET.
@@ -79,7 +70,7 @@ export proc stage(target: update_pack.Release, facts: ReleaseFacts, earlier: Lis
 
   let pack = proven_pack(null, target, files, work, jobs)?
   let size = pack.metadata()?.size
-  var full: List[release_head.StoredObject] = []
+  var full: List[distribution.StoredObject] = []
   var offset = 0
   while offset < size {
     let length = if size - offset < part_limit { size - offset } else { part_limit }
@@ -115,7 +106,7 @@ proc store_file(source: Path, target: Path) {
 ## Put the objects of STAGED into STORE and read each one back. An object that is there already is only read.
 export proc upload(store: Path, staged: StagedRelease) [fs, error] -> Result[Unit, Error] {
   for object in [@staged.row.full, @[delta.pack for delta in staged.row.deltas]] {
-    let target = object_path(store, object.sha256)
+    let target = distribution.object_path(store, object.sha256)
     store_file(fp"{staged.objects}/{object.sha256}", target) unless target.exists()?
   }
   require_objects(store, [staged.row])
@@ -125,7 +116,7 @@ export proc upload(store: Path, staged: StagedRelease) [fs, error] -> Result[Uni
 proc require_objects(store: Path, releases: List[release_head.ReleaseRow]) -> Result[Unit, Error] {
   for row in releases {
     for object in [@row.full, @[delta.pack for delta in row.deltas]] {
-      let path = object_path(store, object.sha256)
+      let path = distribution.object_path(store, object.sha256)
       guard path.exists()? and hash.sha256(path)?.hex() == object.sha256 else {
         return Err(refuse(f"the store has no sound object {object.sha256}"))
       }
@@ -152,7 +143,7 @@ proc require_ways_on(current: List[release_head.ReleaseRow], next: List[release_
 type CurrentHead = {accepted: signed_head.AcceptedHead, releases: List[release_head.ReleaseRow]}
 
 pure expectation(request: HeadRequest, roots: List[signed_head.PublicKey], now: Int, accepted: signed_head.AcceptedHead? = null) -> signed_head.HeadExpectation {
-  signed_head.HeadExpectation(format: release_head.head_format, repository: release_head.repository, name: request.name, arch: request.arch, roots:, accepted:, now:)
+  signed_head.HeadExpectation(format: release_head.head_format, repository: distribution.repository, name: request.name, arch: request.arch, roots:, accepted:, now:)
 }
 
 # The head that is published now. It is read as of its issue time, because an expired head must stay replaceable.
@@ -164,14 +155,14 @@ proc current_head(data: Bytes, request: HeadRequest, roots: List[signed_head.Pub
 
 ## The releases that the head REQUEST names in STORE has now, newest first.
 export proc published_releases(store: Path, request: HeadRequest, roots: List[signed_head.PublicKey]) [fs, error] -> Result[List[release_head.ReleaseRow], Error] {
-  current_head(head_path(store, request.name, request.arch).read_bytes()?, request, roots)?.releases
+  current_head(distribution.head_path(store, request.name, request.arch).read_bytes()?, request, roots)?.releases
 }
 
 ## Sign RELEASES, newest first, as the head REQUEST names, and put it in place of the current one. Its objects must be in STORE already. This is the only step that readers see.
 export proc announce(store: Path, request: HeadRequest, releases: List[release_head.ReleaseRow], signer: Signer) [fs, error] -> Result[signed_head.HeadLabel, Error] {
   require_objects(store, releases)
-  let statement = signed_head.open_statement(signer.statement, release_head.repository, signer.roots)?
-  let target = head_path(store, request.name, request.arch)
+  let statement = signed_head.open_statement(signer.statement, distribution.repository, signer.roots)?
+  let target = distribution.head_path(store, request.name, request.arch)
   target.parent().mkdir()
   let held = fs.lock(target.parent(), shared: false, nonblocking: true)?
   defer fs.unlock(held)
@@ -191,7 +182,7 @@ export proc announce(store: Path, request: HeadRequest, releases: List[release_h
 
   let label = signed_head.HeadLabel(
     format: release_head.head_format,
-    repository: release_head.repository,
+    repository: distribution.repository,
     name: request.name,
     arch: request.arch,
     epoch: statement.epoch,
@@ -203,7 +194,7 @@ export proc announce(store: Path, request: HeadRequest, releases: List[release_h
   let _ = signed_head.open_head(sealed, expectation(request, signer.roots, request.now, accepted:))?
 
   # Kept as an object too, so that a year of heads can say which objects are still needed.
-  let kept = object_path(store, sealed.sha256().hex())
+  let kept = distribution.object_path(store, sealed.sha256().hex())
   kept.write_atomic(sealed)
   fs.fsync(kept)
   fs.fsync(kept.parent())

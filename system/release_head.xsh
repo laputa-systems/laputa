@@ -1,12 +1,10 @@
 ##! What a release head says: the releases a machine can install, and the packs that make them.
-use system.signed_head
+use pm.distribution
+use pm.signed_head
 use system.update_pack
 
-## An object in the store, named by the digest of its bytes.
-export type StoredObject = {size: Int, sha256: Str}
-
 ## The pack that turns generation BASE into the release.
-export type DeltaPack = {base: Str, pack: StoredObject}
+export type DeltaPack = {base: Str, pack: distribution.StoredObject}
 
 ## One release. CLIENT is the client version in it, and NEEDS_CLIENT the oldest one that can install it. FULL lists the parts of its full pack in order.
 export type ReleaseRow = {
@@ -17,7 +15,7 @@ export type ReleaseRow = {
   root: update_pack.FileDigest,
   kernel: update_pack.FileDigest,
   receipt: update_pack.FileDigest,
-  full: List[StoredObject],
+  full: List[distribution.StoredObject],
   deltas: List[DeltaPack],
 }
 
@@ -40,13 +38,11 @@ type Releases = {releases: List[ReleaseRow]}
 
 ## The format of a release head.
 export const head_format = "laputa-release-head-1"
-## The repository of Laputa's own releases.
-export const repository = "laputa"
 const most_releases = 16
 
 pure is_digest(text: Str) -> Bool { text.byte_len() == 64 and text.delete("0123456789abcdef") == "" }
 
-pure is_object(object: StoredObject) -> Bool { object.size > 0 and is_digest(object.sha256) }
+pure is_object(object: distribution.StoredObject) -> Bool { object.size > 0 and is_digest(object.sha256) }
 
 pure is_release(row: ReleaseRow) -> Bool {
   let digests = [row.root, row.kernel, row.receipt] |> all { |file| file.size > 0 and is_digest(file.sha256) }

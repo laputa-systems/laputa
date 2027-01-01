@@ -1,3 +1,4 @@
+use pm.distribution
 use pm.catalog as recipes
 use pm.package_catalog as packages
 use pm.package_plan
@@ -6,10 +7,9 @@ use pm.plan_json
 use pm.policy
 use pm.store
 use pm.types
-use system.release_head
 
 pure digest(value: Str) -> Str { bytes.from_text(value).sha256().hex() }
-pure object(value: Str) -> release_head.StoredObject { {size: value.byte_len(), sha256: digest(value)} }
+pure object(value: Str) -> distribution.StoredObject { {size: value.byte_len(), sha256: digest(value)} }
 
 proc local_plan(ctx: TestContext, label: Str, version: Str = "1", root_name: Str = "runtime-lib", target: types.Target = .Aarch64LinuxMusl) [fs, env, error] -> Result[types.BuildPlan, Error] {
   let root = test.temp_dir(ctx, name: label)?

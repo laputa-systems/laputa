@@ -1,11 +1,10 @@
 ##! Exercise catalog acquisitions through the updater's object transport over loopback.
+use pm.distribution
 use pm.package_catalog as catalog
-use system.release_head
-use system.updater
 
 pure digest(value: Str) -> Str { bytes.from_text(value).sha256().hex() }
 
-pure object(value: Str) -> release_head.StoredObject { {sha256: digest(value), size: value.byte_len()} }
+pure object(value: Str) -> distribution.StoredObject { {sha256: digest(value), size: value.byte_len()} }
 
 pure row(key: Str, proof: Str) -> catalog.PackageRow {
   {
@@ -18,10 +17,10 @@ pure row(key: Str, proof: Str) -> catalog.PackageRow {
   }
 }
 
-proc fetch_all(origins: List[updater.Origin], objects: List[release_head.StoredObject], cache: Path) -> Result[List[Str], Error] {
+proc fetch_all(origins: List[distribution.Origin], objects: List[distribution.StoredObject], cache: Path) -> Result[List[Str], Error] {
   var present: List[Str] = []
   for item in objects {
-    let file = updater.fetch_object(origins, item, cache)?
+    let file = distribution.fetch_object(origins, item, cache)?
     catalog.verify_object(item, file)?
     present += [item.sha256]
   }
@@ -56,7 +55,7 @@ test test_catalog_acquisition_over_updater_http [fs, process, net, time, error] 
   wait until first_url.exists() and second_url.exists() within 10s every 20ms
   let url = first_url.read_text()?
   let backup = second_url.read_text()?
-  let origins: List[updater.Origin] = [
+  let origins: List[distribution.Origin] = [
     {heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/"},
     {heads: f"{backup}/v3/heads/", objects: f"{backup}/v3/objects/"},
   ]
@@ -104,11 +103,11 @@ test test_catalog_acquisition_over_updater_http [fs, process, net, time, error] 
   let isolated = root / "isolated"
   isolated.mkdir()?
   fault.write("damage\n")?
-  assert updater.fetch_object([origins[0]], one.payload, isolated) is Err(_)
+  assert distribution.fetch_object([origins[0]], one.payload, isolated) is Err(_)
   assert ! (isolated / one.payload.sha256).exists()?
   assert ! (isolated / f"{one.payload.sha256}.part").exists()?
   fault.write("damage\n")?
-  let recovered = updater.fetch_object(origins, one.payload, isolated)?
+  let recovered = distribution.fetch_object(origins, one.payload, isolated)?
   catalog.verify_object(one.payload, recovered)?
   assert recovered.read_text()? == "fake package payload"
   assert log.read_lines()?.len() == 6

@@ -486,6 +486,11 @@ changed, run `repo plan` again. The verified object cache lives under
 `$XSH_PM_REPO_STATE_DIR/package-objects`. See
 `tests/pm/pm_package_compose.xsh` for a complete loopback example.
 
+The builder and the installed updater share the signed head verifier and
+the HTTP transport in `pm/signed_head.xsh` and `pm/distribution.xsh`.
+A PM seed needs only its usual PM and VM modules. The installed updater
+ships these two PM modules alongside its lifecycle code.
+
 A builder reads `/v3/heads/packages-<arch>` and the compressed catalog it
 names. Catalogs use canonical PM targets such as `x86_64-linux-musl`.
 The builder compares each row with the planned artifact, recipe, proof and

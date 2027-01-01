@@ -1,3 +1,4 @@
+use pm.distribution
 use pm.catalog as recipes
 use pm.execute
 use pm.package_catalog as catalog
@@ -9,7 +10,6 @@ use pm.policy
 use pm.repo
 use pm.store
 use pm.types
-use system.updater
 
 proc remote_plan(build: types.BuildPlan, remote: catalog.PackageCatalog) -> Result[types.BuildPlan, Error] {
   let keys = [node.artifact_key for node in build.nodes[..2]]
@@ -44,7 +44,7 @@ test imports_only_remote_nodes_and_reuses_verified_receipts [fs, net, process, e
   let url_file = fp"{repository}.url"
   wait until url_file.exists() within 10s every 20ms
   let url = url_file.read_text()?
-  let origins: List[updater.Origin] = [{heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/"}]
+  let origins: List[distribution.Origin] = [{heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/"}]
   let cache = scratch / "cache"
   let destination = scratch / "destination"
   let nodes = remote_build.nodes[..2]

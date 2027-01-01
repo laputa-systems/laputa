@@ -1,10 +1,10 @@
 ##! Retrieve an authenticated package catalog from static origins.
+use pm.distribution
 use pm.package_catalog
 use pm.package_head
 use pm.package_state
 use pm.types
-use system.signed_head
-use system.updater
+use pm.signed_head
 
 ## A verified head and the catalog named by it.
 export type PackageRemote = {head: signed_head.VerifiedHead, catalog: package_catalog.PackageCatalog}
@@ -12,32 +12,16 @@ export type PackageRemote = {head: signed_head.VerifiedHead, catalog: package_ca
 ## A package catalog that no origin could supply or that could not be verified.
 export error PackageRemoteError = Unreachable(message: Str) | Refused(message: Str)
 
-type Header = {name: Str, value: Str}
-const retryable = [408, 429, 500, 502, 503, 504]
-
-proc retry_after(headers: List[Header], attempt: Int) -> Result[Int, Error] {
-  for header in headers {
-    if header.name.lower() == "retry-after" {
-      if let Ok(seconds) = header.value.parse_int_decimal() {
-        if seconds >= 0 { return if seconds < 60 { seconds } else { 60 } }
-      }
-    }
-  }
-  var base = 1
-  for _ in range(attempt) { base *= 2 }
-  base + time.now() % (base + 1)
-}
-
-proc catalog_from_head(head: signed_head.VerifiedHead, target: types.Target, origins: List[updater.Origin], destination: FsRoot) -> Result[Result[package_catalog.PackageCatalog, Error], Error] {
+proc catalog_from_head(head: signed_head.VerifiedHead, target: types.Target, origins: List[distribution.Origin], destination: FsRoot) -> Result[Result[package_catalog.PackageCatalog, Error], Error] {
   let descriptor = package_head.package_head_object(head, target)
   if let Err(problem) = descriptor { return Ok(Err(problem)) }
   let object = descriptor?
   let scratch = destination.tempdir(prefix: ".package-catalog-")?
   let directory = scratch.host_path()?
   defer directory.remove()
-  let downloaded = updater.fetch_object(origins, object, directory)
+  let downloaded = distribution.fetch_object(origins, object, directory)
   if let Err(problem) = downloaded {
-    return Ok(Err(problem)) when problem is updater.UpdateError.Refused
+    return Ok(Err(problem)) when problem is distribution.UpdateError.Refused
     return Err(problem)
   }
   let name: RelPath = fp"{object.sha256}".require()?
@@ -57,7 +41,7 @@ proc catalog_from_head(head: signed_head.VerifiedHead, target: types.Target, ori
 ## Persist the verified package head in STATE_DIR before fetching its catalog.
 ## DESTINATION is a caller-owned root for temporary downloads.
 export proc package_remote_read(
-  origins: List[updater.Origin], target: types.Target, roots: List[signed_head.PublicKey],
+  origins: List[distribution.Origin], target: types.Target, roots: List[signed_head.PublicKey],
   state_dir: Path, now: Int, destination: FsRoot,
 ) [fs, net, time, error] -> Result[PackageRemote, Error] {
   let arch = types.pm_target_arch(target)
@@ -66,31 +50,23 @@ export proc package_remote_read(
   var problems: List[Str] = []
   var refused = false
   var older = false
-  for attempt in range(updater.most_tries) {
-    var again: List[updater.Origin] = []
+  for attempt in range(distribution.most_tries) {
+    var again: List[distribution.Origin] = []
     var longest = 0
     for origin in waiting {
       let url = f"{origin.heads}packages-{arch}"
-      let answer = net.request({method: "GET", url, headers: [], redirects: 5, timeout: 60s, connect_timeout: 15s, max_body_bytes: signed_head.head_limit, fail_status: false})
-      if let Err(problem) = answer {
-        return Err(problem) when problem is Canceled
-        problems += [f"{url}: {problem.message}"]
-        again += [origin]
-        let delay = retry_after([], attempt)?
-        if delay > longest { longest = delay }
-        continue
-      }
-      let response = answer?
-      if response.status != 200 {
-        problems += [f"{url} answered {response.status}"]
-        if response.status in retryable {
-          again += [origin]
-          let delay = retry_after(response.headers, attempt)?
-          if delay > longest { longest = delay }
+      let data = match distribution.request_head(url, attempt)? {
+        distribution.Head(body) => body,
+        distribution.Failed(answer) => {
+          problems += [answer.problem]
+          if answer.retryable {
+            again += [origin]
+            if answer.wait > longest { longest = answer.wait }
+          }
+          continue
         }
-        continue
       }
-      let opened = package_state.package_state_accept(state_dir, response.body, target, roots, now)?
+      let opened = package_state.package_state_accept(state_dir, data, target, roots, now)?
       if let Err(problem) = opened {
         return Err(problem) when problem is Canceled
         refused = true
@@ -111,7 +87,7 @@ export proc package_remote_read(
     }
     break when older or again.is_empty()
     waiting = again
-    time.sleep(longest * 1s) when attempt + 1 < updater.most_tries
+    time.sleep(longest * 1s) when attempt + 1 < distribution.most_tries
   }
   let detail = problems.join("; ")
   return Err(signed_head.HeadError.Older("no current package head was available")) when older

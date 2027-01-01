@@ -1,14 +1,14 @@
+use pm.distribution
 use pm.package_catalog as catalog
 use pm.package_head
 use pm.proof
 use pm.store
 use pm.types
-use system.release_head
-use system.signed_head
+use pm.signed_head
 
 pure digest(value: Str) -> Str { bytes.from_text(value).sha256().hex() }
 
-pure object(value: Str) -> release_head.StoredObject { {size: value.byte_len(), sha256: digest(value)} }
+pure object(value: Str) -> distribution.StoredObject { {size: value.byte_len(), sha256: digest(value)} }
 
 pure sample_catalog(target: Str) -> catalog.PackageCatalog {
   let row = catalog.PackageRow(
@@ -25,13 +25,13 @@ pure sample_catalog(target: Str) -> catalog.PackageCatalog {
 pure seed(fill: Int) -> Result[Bytes, Error] { bytes.from_ints([fill for _ in range(32)]) }
 
 pure label(name: Str, arch: Str) -> signed_head.HeadLabel {
-  {format: package_head.package_head_format, repository: release_head.repository, name, arch, epoch: 1, serial: 1, issued_at: 1000, expires_at: 2000}
+  {format: package_head.package_head_format, repository: distribution.repository, name, arch, epoch: 1, serial: 1, issued_at: 1000, expires_at: 2000}
 }
 
 proc sealed(payload: Str) -> Result[Bytes, Error] {
   let root = seed(1)?
   let release = seed(2)?
-  let statement = signed_head.sign_statement(release_head.repository, 1, signed_head.public_key(release)?, root)?
+  let statement = signed_head.sign_statement(distribution.repository, 1, signed_head.public_key(release)?, root)?
   signed_head.seal(statement, payload, release)
 }
 
@@ -91,7 +91,7 @@ test test_wrong_name_target_and_changed_object_are_rejected [error] {
   assert package_head.package_head_catalog(mismatched, .X86_64LinuxMusl, other.bytes) is Err(_)
   assert package_head.package_head_payload(label("packages", "x86_64"), {size: 0, sha256: ""}) is Err(_)
   let malformed = bytes.from_text("not zstd")
-  let bad_object = release_head.StoredObject(malformed.len(), malformed.sha256().hex())
+  let bad_object = distribution.StoredObject(malformed.len(), malformed.sha256().hex())
   let bad_head = opened(sealed(package_head.package_head_payload(label("packages", "x86_64"), bad_object)?)?, .X86_64LinuxMusl)?
   assert package_head.package_head_catalog(bad_head, .X86_64LinuxMusl, malformed) is Err(_)
 }

@@ -1,3 +1,4 @@
+use pm.distribution
 use pm.package_fetch
 use pm.package_head
 use pm.package_publish
@@ -5,9 +6,7 @@ use pm.payload_archive
 use pm.proof
 use pm.store
 use pm.types
-use system.publisher
-use system.release_head
-use system.signed_head
+use pm.signed_head
 
 pure digest(value: Str) -> Str { bytes.from_text(value).sha256().hex() }
 
@@ -53,11 +52,11 @@ test test_signed_published_packages_restore_on_fresh_builder [fs, error] { |ctx|
   assert published.packages[0].proof != published.packages[1].proof
   assert published.packages[0].payload == published.packages[1].payload
   let packed = package_head.package_head_pack_catalog(published)?
-  let label: signed_head.HeadLabel = {format: package_head.package_head_format, repository: release_head.repository, name: "packages", arch: "x86_64", epoch: 1, serial: 1, issued_at: 1000, expires_at: 2000}
+  let label: signed_head.HeadLabel = {format: package_head.package_head_format, repository: distribution.repository, name: "packages", arch: "x86_64", epoch: 1, serial: 1, issued_at: 1000, expires_at: 2000}
   let payload = package_head.package_head_payload(label, packed.object)?
   let root_key = bytes.from_ints([1 for _ in range(32)])?
   let release_key = bytes.from_ints([2 for _ in range(32)])?
-  let statement = signed_head.sign_statement(release_head.repository, 1, signed_head.public_key(release_key)?, root_key)?
+  let statement = signed_head.sign_statement(distribution.repository, 1, signed_head.public_key(release_key)?, root_key)?
   let sealed = signed_head.seal(statement, payload, release_key)?
   let head = package_head.package_head_open(sealed, .X86_64LinuxMusl, [signed_head.public_key(root_key)?], null, 1500)?
   let value = package_head.package_head_catalog(head, .X86_64LinuxMusl, packed.bytes)?
@@ -69,7 +68,7 @@ test test_signed_published_packages_restore_on_fresh_builder [fs, error] { |ctx|
   let cold = package_fetch.package_fetch_stage(value, .X86_64LinuxMusl, first, repository, cache, builder / "first")?
   assert cold.files.payload_sha256 == hash.sha256(tarball)?.hex()
   proof.verify_artifact_receipt(cold.files.proof, first, cold.files.payload_sha256)?
-  let stored_payload = publisher.object_path(repository, value.packages[0].payload.sha256)
+  let stored_payload = distribution.object_path(repository, value.packages[0].payload.sha256)
   stored_payload.write("tampered")?
   assert package_fetch.package_fetch_stage(value, .X86_64LinuxMusl, first, repository, builder / "bad-cache", builder / "bad") is Err(_)
   assert ! (builder / "bad").exists()?

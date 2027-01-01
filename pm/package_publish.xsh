@@ -1,18 +1,17 @@
 ##! Publish verified package objects to a local immutable repository.
+use pm.distribution
 use pm.package_catalog as catalog
 use pm.package_head
 use pm.payload_archive
 use pm.types
-use system.publisher
-use system.release_head
 
-proc verify_stored_object(object: release_head.StoredObject, file: Path) {
+proc verify_stored_object(object: distribution.StoredObject, file: Path) {
   guard file.metadata()?.kind == "file" else { return Err(types.PmError.PackageContract("package object is not a regular file")) }
   catalog.verify_object(object, file)
 }
 
-proc store_object(repository: Path, object: release_head.StoredObject, source: Path) {
-  let target = publisher.object_path(repository, object.sha256)
+proc store_object(repository: Path, object: distribution.StoredObject, source: Path) {
+  let target = distribution.object_path(repository, object.sha256)
   if target.exists()? {
     verify_stored_object(object, target)?
     return
@@ -33,11 +32,11 @@ proc store_object(repository: Path, object: release_head.StoredObject, source: P
 }
 
 ## Publish a catalog only after verifying each object it names, returning its immutable descriptor.
-export proc package_publish_catalog(repository: Path, value: catalog.PackageCatalog) [fs, error] -> Result[release_head.StoredObject, Error] {
+export proc package_publish_catalog(repository: Path, value: catalog.PackageCatalog) [fs, error] -> Result[distribution.StoredObject, Error] {
   let packed = package_head.package_head_pack_catalog(value)?
   for row in value.packages {
     for object in [row.payload, row.metadata, row.proof] {
-      verify_stored_object(object, publisher.object_path(repository, object.sha256))?
+      verify_stored_object(object, distribution.object_path(repository, object.sha256))?
     }
   }
   let handle = fs.tempdir()?
@@ -77,7 +76,7 @@ export proc publish(
     let reusable = catalog.reusable_payload(known, tar_sha256)?
     let encoded = fp"{work}/payload.tar.zst"
     let source = if reusable != null {
-      let existing = publisher.object_path(repository, reusable.sha256)
+      let existing = distribution.object_path(repository, reusable.sha256)
       verify_stored_object(reusable, existing)?
       let restored = fp"{work}/restored.tar.gz"
       payload_archive.distribution_decode(existing, restored, tar_sha256, reusable.sha256, reusable.size, value.receipt.payload_sha256)?
