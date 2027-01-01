@@ -178,7 +178,8 @@ export pure installer_copy_in_progress(reports: List[phase.PhaseReport], baselin
 ## Require a failed installer whose image-copy phase never completed.
 export proc installer_check_disconnect_log(log: Path) [fs, error] {
   let text = log.read_text()?.replace("\r", with: "")
-  guard "LAPUTA_INSTALLER_CI_FAILED" in text and !("LAPUTA_INSTALLER_CI_OK" in text) else { fail "installer did not report failure after disconnect" }
+  let failures = [line for line in text.lines() if line == "LAPUTA_INSTALLER_CI_FAILED"]
+  guard failures.len() == 1 and !("LAPUTA_INSTALLER_CI_OK" in text) else { fail "installer did not report failure after disconnect" }
   let reports = [phase.phase_parse(line)? for line in text.lines() if phase.phase_is_report(line)]
   guard [report for report in reports if report.phase == .Partition and report.ok].len() == 1 else { fail "installer did not partition the target" }
   guard [report for report in reports if report.phase == .Image or report.phase == .Complete].is_empty() else { fail "installer completed image copy before disconnect" }
@@ -187,14 +188,16 @@ export proc installer_check_disconnect_log(log: Path) [fs, error] {
 ## Install over a disposable NBD target and disconnect it during image copy.
 export proc installer_proof_target_disconnect(request: InstallerProofRequest) [fs, process, env, net, time, error] {
   let work = fs.temp_sibling(fp"{request.work}/target-disconnect")?
-  work.mkdir(parents: false)?
-  let socket_dir = fs.tempdir_in(fp"{env.get("HOME")?}/.s")?
+  work.mkdir(parents: false)
+  let sockets = fp"{e"HOME"?}/.s"
+  ensure_dir(sockets)
+  let socket_dir = fs.tempdir_in(sockets)?
   defer {
     if let Err(problem) = socket_dir.close() { eprint f"NBD socket directory cleanup failed: {problem.message}" }
   }
   let socket = fp"{socket_dir.host_path()?}/nbd"
   let log = fp"{work}/installer.log"
-  let result = installer_proof_install({...request, work, target_image: fp"{work}/target.img", installer_log: log, installer_qemu_log: fp"{work}/qemu.log"}, target_backend: qemu.InstallerTargetNbd(socket))
+  let result = installer_proof_install({...request, work, target_image: fp"{work}/target.img", installer_log: log, installer_qemu_log: fp"{work}/qemu.log"}, target_backend: .InstallerTargetNbd(socket))
   match result {
     Err(InstallerProofError.TargetDisconnected {..}) => {}
     Err(problem) => return Err(problem)
@@ -502,8 +505,8 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
   guard topology != .UsbSata or medium == qemu.InstallerRaw else { fail "USB SATA installer proof does not support a faulted medium" }
   guard topology != .UsbSata or target_backend == qemu.InstallerTargetRaw else { fail "USB SATA installer proof does not support a faulted target" }
   guard medium == qemu.InstallerRaw or target_backend == qemu.InstallerTargetRaw else { fail "medium and target faults cannot be combined" }
-  if target_backend is qemu.InstallerTargetNbd(_) {
-    guard request.target_image == fp"{request.work}/target.img" and !request.target_image.exists()? else { fail "NBD target must be a new image in the proof work directory" }
+  if target_backend is .InstallerTargetNbd(_) {
+    guard request.target_image == fp"{request.work}/target.img" and !request.target_image.exists() else { fail "NBD target must be a new image in the proof work directory" }
   }
   if topology == .UsbSata { check_usb_sata_target(request) }
   let lease = build_store.lease_path(request.outputs.disk)?
@@ -523,18 +526,18 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
   ensure_file(request.installer_iso, "installer-iso")
   ensure_file(request.installer_kernel, "installer-kernel")
   ensure_dir(request.work)
-  if topology == .VirtioControl and !(target_backend is qemu.InstallerTargetNbd(_)) { request.target_image.remove() }
+  if topology == .VirtioControl and !(target_backend is .InstallerTargetNbd(_)) { request.target_image.remove() }
   request.installer_log.remove()
   let target_esp_mib = host.installer_target_esp_mib()?
   let partition = image.root_partition(request.outputs.disk)?
   let image_mib = ceil_div(partition.length, 1MiB)
   ensure_dir(request.target_image.parent())
-  if topology == .UsbSata or target_backend is qemu.InstallerTargetNbd(_) { request.target_image.write_new("") } else { request.target_image.write("") }
+  if topology == .UsbSata or target_backend is .InstallerTargetNbd(_) { request.target_image.write_new("") } else { request.target_image.write("") }
   request.target_image.truncate(disk_layout.ci_target_mib(target_esp_mib, image_mib, request.growth_mib) * 1MiB)
 
-  let nbd: ProcessHandle? = if let qemu.InstallerTargetNbd(socket) = target_backend {
+  let nbd: ProcessHandle? = if let .InstallerTargetNbd(socket) = target_backend {
     let program = process.which("qemu-nbd")?
-    let child = spawn process.command_argv(program, [program.display(), "--socket", socket.display(), "--format", "raw", "--persistent", request.target_image.display()], stdout: fp"{request.work}/nbd.log", stderr: fp"{request.work}/nbd.log")?
+    let child = spawn process.command_argv(program, [program, "--socket", socket, "--format", "raw", "--persistent", request.target_image], stdout: fp"{request.work}/nbd.log", stderr: fp"{request.work}/nbd.log")?
     var ready = false
     defer {
       if !ready {
@@ -542,10 +545,10 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
       }
     }
     let deadline = time.monotonic()? + 10000000000
-    while !socket.exists()? {
-      if process.wait_timeout([child], 0ms)? != null { fail "qemu-nbd exited before its socket was ready" }
+    while !socket.exists() {
+      guard process.wait_timeout([child], 0ms)? == null else { fail "qemu-nbd exited before its socket was ready" }
       guard time.monotonic()? < deadline else { fail "qemu-nbd socket timed out" }
-      time.sleep(50ms)?
+      time.sleep(50ms)
     }
     ready = true
     child
@@ -604,11 +607,10 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
       let root_written = bytes.read_at(request.target_image, marker_offset, 1024)? == marker
       break when installer_copy_in_progress(reports, initial.wr_bytes, stats.wr_bytes, target_esp_mib * 1MiB, root_written)
       if process.wait_timeout([guest.handle], 0ms)? != null { fail "installer exited before target disconnect" }
-      time.sleep(50ms)?
+      time.sleep(50ms)
     }
-    child.cancel(signal: "KILL")?
-    let failure = vm.watch(guest, "LAPUTA_INSTALLER_CI_FAILED", ["LAPUTA_INSTALLER_CI_OK", "Kernel panic", "not syncing", "Attempted to kill init"], watch_started, deadline)?
-    let _ = failure
+    child.cancel(signal: "KILL")
+    let _ = vm.watch(guest, "LAPUTA_INSTALLER_CI_FAILED", ["LAPUTA_INSTALLER_CI_OK", "Kernel panic", "not syncing", "Attempted to kill init"], watch_started, deadline)?
     installer_check_disconnect_log(request.installer_log)
     let rows = qemu.qmp_query_blockstats(installer_qmp_socket, 5000)?
     guard installer_target_write_failed(rows) else { fail "QMP did not report a failed target write after disconnect" }

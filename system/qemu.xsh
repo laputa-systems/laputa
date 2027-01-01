@@ -437,15 +437,16 @@ export pure qemu_installer_argv(
     InstallerReadError(config) => f"if=none,id=installer,format=raw,readonly=on,file=blkdebug:{config}:{installer_iso}"
   }
   let target_drive = match target_backend {
-    InstallerTargetRaw => ["-drive", f"if=none,id=target,format=raw,file={target_image}"]
-    InstallerTargetWriteError(config) => ["-drive", f"if=none,id=target,format=raw,file=blkdebug:{config}:{target_image}"]
-    InstallerTargetNbd(socket) => ["-drive", f"if=none,id=target,format=raw,file.driver=nbd,file.server.type=unix,file.server.path={socket}"]
+    InstallerTargetRaw => f"if=none,id=target,format=raw,file={target_image}"
+    InstallerTargetWriteError(config) => f"if=none,id=target,format=raw,file=blkdebug:{config}:{target_image}"
+    # Keep image writes observable between guest fsyncs even on a memory-backed host disk.
+    InstallerTargetNbd(socket) => f"if=none,id=target,format=raw,throttling.bps-write={32MiB},file.driver=nbd,file.server.type=unix,file.server.path={socket}"
   }
   base.extend(kernel_args).extend(
     [
       "-drive", medium_drive,
       "-device", f"{target.block_device},drive=installer{boot_order}",
-      @target_drive,
+      "-drive", target_drive,
       "-device", f"{target.block_device},drive=target",
     ],
   ).extend(if target_backend is InstallerTargetNbd(_) { ["-nic", "none"] } else { user_net_argv() }).extend(qmp).extend(serial)

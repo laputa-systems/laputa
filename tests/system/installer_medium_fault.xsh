@@ -14,8 +14,8 @@ test test_cli_refuses_combined_medium_and_disconnect_faults [fs, process, env, e
 }
 
 test test_disconnect_waits_for_copy_beyond_esp_and_before_completion [error] {
-  let partition = phase.PhaseReport(phase: .Partition, ok: true, ms: 1, detail: {bytes: 0, sha256: "", expected: ""})
-  let image = phase.PhaseReport(phase: .Image, ok: true, ms: 1, detail: {bytes: 1, sha256: "a", expected: "a"})
+  let partition = phase.PhaseReport(.Partition, true, 1, {bytes: 0, sha256: "", expected: ""})
+  let image = phase.PhaseReport(.Image, true, 1, {bytes: 1, sha256: "a", expected: "a"})
   let threshold = 64MiB + 16MiB
   assert !proof.installer_copy_in_progress([], 100, 100 + threshold + 1, 64MiB, true)
   assert !proof.installer_copy_in_progress([partition], 100, 100 + threshold, 64MiB, true)
@@ -33,6 +33,10 @@ test test_disconnect_requires_failed_guest_before_image_completion [fs, error] {
   let image = phase.phase_line(.Image, .Passed, 1, detail)?
   log.write(f"{partition}\nLAPUTA_INSTALLER_CI_FAILED\n")
   proof.installer_check_disconnect_log(log)
+  for marker in ["prefix LAPUTA_INSTALLER_CI_FAILED", "LAPUTA_INSTALLER_CI_FAILED_EXTRA", "LAPUTA_INSTALLER_CI_FAILED\nLAPUTA_INSTALLER_CI_FAILED"] {
+    log.write(f"{partition}\n{marker}\n")
+    assert proof.installer_check_disconnect_log(log) is Err(_)
+  }
   log.write(f"{partition}\n{image}\nLAPUTA_INSTALLER_CI_FAILED\n")
   assert proof.installer_check_disconnect_log(log) is Err(_)
   log.write(f"{partition}\nLAPUTA_INSTALLER_CI_OK\n")
@@ -43,9 +47,9 @@ test test_disconnect_requires_failed_guest_before_image_completion [fs, error] {
 
 test test_nbd_target_uses_unix_socket_and_disables_guest_network [error] {
   let target = vm.qemu_target("Linux", "x86_64")?
-  let config = vm.QemuConfig(qemu: p"qemu-system-x86_64", target: target)
-  let argv = qemu.qemu_installer_argv(config, qemu.DirectKernel, "", "", "512M", p"/kernel", p"/medium", p"/target", qemu.SerialStdio, target_backend: qemu.InstallerTargetNbd(p"/short/nbd"))
-  assert "if=none,id=target,format=raw,file.driver=nbd,file.server.type=unix,file.server.path=/short/nbd" in argv
+  let config = vm.QemuConfig(p"qemu-system-x86_64", target)
+  let argv = qemu.qemu_installer_argv(config, qemu.DirectKernel, "", "", "512M", p"/kernel", p"/medium", p"/target", qemu.SerialStdio, target_backend: .InstallerTargetNbd(p"/short/nbd"))
+  assert "if=none,id=target,format=raw,throttling.bps-write=33554432,file.driver=nbd,file.server.type=unix,file.server.path=/short/nbd" in argv
   assert "if=none,id=installer,format=raw,readonly=on,file=/medium" in argv
   assert "-netdev" not in argv
   assert "none" in argv and "-nic" in argv
