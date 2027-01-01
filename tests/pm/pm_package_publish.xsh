@@ -40,20 +40,36 @@ test test_publish_reuses_an_existing_payload_for_a_new_key [fs, error] { |ctx|
   payload_archive.create(tarball, tree, [p"file"])
   let first = fixture(root, tarball, "first")?
   let second = fixture(root, tarball, "second")?
+  fp"{tree}/file".write("different contents")
+  let different_tarball = fp"{root}/different.tar.gz"
+  payload_archive.create(different_tarball, tree, [p"file"])
+  let third = fixture(root, different_tarball, "third")?
   let repository = fp"{root}/repository"
-  let combined = package_publish.publish(fp"{root}/combined", .X86_64LinuxMusl, [first, second], null)?
+  let combined = package_publish.publish(fp"{root}/combined", .X86_64LinuxMusl, [first, second, third], null)?
   assert combined.packages[0].payload == combined.packages[1].payload
+  assert combined.packages[0].tar_sha256 != combined.packages[2].tar_sha256
+  assert combined.packages[0].payload != combined.packages[2].payload
+  let combined_objects = [entry for entry in fs.children(fp"{root}/combined/v3/objects")?]
+  assert combined_objects.len() == 6
   let initial = package_publish.publish(repository, .X86_64LinuxMusl, [first], null)?
   let row = initial.packages[0]
   let stored = publisher.object_path(repository, row.payload.sha256)
   catalog.verify_object(row.payload, stored)?
   stored.chmod(0o444)
+  let before = fs.stat(stored)?
+  let events = fs.watch([], [stored], 100ms)?
   let again = package_publish.publish(repository, .X86_64LinuxMusl, [first], initial)?
   assert again == initial
   let next = package_publish.publish(repository, .X86_64LinuxMusl, [second], initial)?
   assert next.packages[0].artifact_key != row.artifact_key
   assert next.packages[0].tar_sha256 == row.tar_sha256
   assert next.packages[0].payload == row.payload
+  let after = fs.stat(stored)?
+  assert before.dev == after.dev and before.ino == after.ino and before.mtime_ns == after.mtime_ns
+  for changed in events {
+    assert !changed
+    break
+  }
   assert stored.metadata()?.mode.bit_and(0o777) == 0o444
   for object in [next.packages[0].payload, next.packages[0].metadata, next.packages[0].proof] {
     catalog.verify_object(object, publisher.object_path(repository, object.sha256))?
