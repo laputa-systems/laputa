@@ -329,6 +329,26 @@ test test_disconnect_phase_requires_progress_between_exact_phase_boundaries [err
   assert !proof.installer_disconnect_phase_progress(esp_window, esp_window, .EspWrite, base, {...moved, failed_wr_operations: 1})
 }
 
+test test_live_disconnect_samples_wait_for_complete_reports [error] {
+  let detail = {bytes: 0, sha256: "", expected: ""}
+  let partition = phase.phase_line(.Partition, .Passed, 1, detail)?
+  let image = phase.phase_line(.Image, .Passed, 1, detail)?
+  let esp = phase.phase_line(.Esp, .Passed, 1, detail)?
+  let complete = f"{partition}\n{image}\n{esp}\n"
+  let base = qemu.QmpBlockStats(device: "target", node_name: "", rd_bytes: 0, wr_bytes: 100, rd_operations: 0, wr_operations: 3, failed_rd_operations: null, failed_wr_operations: 0)
+  let moved = {...base, wr_bytes: 101, wr_operations: 4}
+  assert proof.installer_disconnect_live_progress(complete, complete, .GrowWrite, base, moved)? == true
+  for fragment in ["LAPUTA_INSTA", "LAPUTA_INSTALL_PHASE {\"phase\":\"grow\""] {
+    let partial = f"{complete}{fragment}"
+    assert proof.installer_disconnect_live_progress(partial, complete, .GrowWrite, base, moved)? == null
+    assert proof.installer_disconnect_live_progress(complete, partial, .GrowWrite, base, moved)? == null
+  }
+  let malformed = f"{complete}LAPUTA_INSTALL_PHASE {{bad}}\n"
+  assert proof.installer_disconnect_live_progress(malformed, complete, .GrowWrite, base, moved) is Err(_)
+  assert proof.installer_disconnect_live_progress(complete, malformed, .GrowWrite, base, moved) is Err(_)
+  assert proof.installer_disconnect_live_progress(complete, f"{malformed}LAPUTA_INST", .GrowWrite, base, moved) is Err(_)
+}
+
 test test_disconnect_phase_requires_exact_failure_and_partition_write [fs, error] { |ctx|
   let dir = test.temp_dir(ctx, name: "disconnect-phases")?
   let log = fp"{dir}/installer.log"
