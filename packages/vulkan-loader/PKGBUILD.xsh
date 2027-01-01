@@ -161,11 +161,7 @@ export proc build(dest: Path) [fs, process, env, error] {
   let link = make.link_shared_task(cc, triple, all_objects, "libvulkan.so.1", [], library, [@objects.deps, assembly.name])
   # Link libraries after objects, as upstream does, even under --as-needed.
   let link_argv = [cc, "-target", triple, "-shared", "-Wl,-soname,libvulkan.so.1", "-Wl,-z,relro,-z,now", @all_objects, "-ldl", "-lm", "-o", library]
-  # Clang preprocesses .S through a temporary file. Keep it inside the confined build tree.
-  let work = fs.cwd()?
-  env ({TMPDIR: fp"{work}/obj".display()}) {
-    make.run_tasks([@objects.tasks, assembly, {...link, argv: link_argv}], make.jobs()?)
-  }
+  make.run_tasks([@objects.tasks, assembly, {...link, argv: link_argv}], make.jobs()?)
   let libdir = fp"{dest}/usr/lib"
   libdir.mkdir()
   fs.install(library, fp"{libdir}/libvulkan.so.1.4.363", 0o755, parents: true, overwrite: true)
