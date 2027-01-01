@@ -79,9 +79,11 @@ test test_cli_refuses_combined_medium_and_disconnect_faults [fs, process, env, e
   let root = fs.cwd()?
   let executable = ctx.xsh_bin
   let script = fp"{root}/installer-qemu-test.xsh"
-  let result = run.capture --text LAPUTA_INSTALLER_PROFILE=qemu-workstation LAPUTA_INSTALLER_MEDIUM_FAULT=read-error LAPUTA_INSTALLER_TARGET_FAULT=disconnect $executable $script
-  assert !result.status.ok
-  assert "medium and target faults cannot be combined" in result.stderr
+  for fault in ["disconnect", "disconnect-esp", "disconnect-state"] {
+    let result = run.capture --text LAPUTA_INSTALLER_PROFILE=qemu-workstation LAPUTA_INSTALLER_MEDIUM_FAULT=read-error LAPUTA_INSTALLER_TARGET_FAULT=$fault $executable $script
+    assert !result.status.ok
+    assert "medium and target faults cannot be combined" in result.stderr
+  }
 }
 
 test test_cli_recognizes_power_cut_and_refuses_combined_faults [fs, process, env, error] { |ctx|
@@ -287,4 +289,81 @@ test test_fault_requires_hash_failure_after_partitioning_and_no_gpt_headers [fs,
   assert proof.installer_check_medium_fault(log, target) is Err(_)
   log.write(f"{partition}\n{failed}\nLAPUTA_INSTALLER_CI_OK\n")
   assert proof.installer_check_medium_fault(log, target) is Err(_)
+}
+
+test test_disconnect_phase_requires_progress_between_exact_phase_boundaries [error] {
+  let detail = {bytes: 0, sha256: "", expected: ""}
+  let partition = phase.PhaseReport(.Partition, true, 1, detail)
+  let image = phase.PhaseReport(.Image, true, 1, detail)
+  let esp = phase.PhaseReport(.Esp, true, 1, detail)
+  let grow = phase.PhaseReport(.Grow, true, 1, detail)
+  let receipt = phase.PhaseReport(.Receipt, true, 1, detail)
+  let state = phase.PhaseReport(.State, true, 1, detail)
+  let medium = phase.PhaseReport(.Medium, true, 1, detail)
+  let esp_window = [partition, image]
+  let state_window = [partition, image, esp, grow, receipt]
+  let base = qemu.QmpBlockStats(device: "target", node_name: "", rd_bytes: 0, wr_bytes: 100, rd_operations: 0, wr_operations: 3, failed_rd_operations: null, failed_wr_operations: 0)
+  let moved = {...base, wr_bytes: 101, wr_operations: 4}
+  assert proof.installer_disconnect_phase_progress(esp_window, esp_window, .EspWrite, base, moved)
+  assert proof.installer_disconnect_phase_progress(state_window, [partition, medium, image, esp, grow, receipt], .StateWrite, base, moved)
+  assert !proof.installer_disconnect_phase_progress([partition], esp_window, .EspWrite, base, moved)
+  assert !proof.installer_disconnect_phase_progress(esp_window, [partition, image, esp], .EspWrite, base, moved)
+  assert !proof.installer_disconnect_phase_progress(state_window, [partition, image, esp, grow, receipt, state], .StateWrite, base, moved)
+  assert !proof.installer_disconnect_phase_progress(state_window, state_window, .EspWrite, base, moved)
+  assert !proof.installer_disconnect_phase_progress(esp_window, esp_window, .Copy, base, moved)
+  assert !proof.installer_disconnect_phase_progress([image, partition], [image, partition], .EspWrite, base, moved)
+  assert !proof.installer_disconnect_phase_progress([partition, image, image], [partition, image, image], .EspWrite, base, moved)
+  assert !proof.installer_disconnect_phase_progress([partition, {...image, ok: false}], esp_window, .EspWrite, base, moved)
+  assert !proof.installer_disconnect_phase_progress(esp_window, esp_window, .EspWrite, base, base)
+  assert !proof.installer_disconnect_phase_progress(esp_window, esp_window, .EspWrite, base, {...moved, wr_operations: 3})
+  assert !proof.installer_disconnect_phase_progress(esp_window, esp_window, .EspWrite, base, {...moved, wr_bytes: 100})
+  assert !proof.installer_disconnect_phase_progress(esp_window, esp_window, .EspWrite, base, {...moved, device: "installer"})
+  assert !proof.installer_disconnect_phase_progress(esp_window, esp_window, .EspWrite, {...base, failed_wr_operations: null}, moved)
+  assert !proof.installer_disconnect_phase_progress(esp_window, esp_window, .EspWrite, base, {...moved, failed_wr_operations: 1})
+}
+
+test test_disconnect_phase_requires_exact_failure_and_partition_write [fs, error] { |ctx|
+  let dir = test.temp_dir(ctx, name: "disconnect-phases")?
+  let log = fp"{dir}/installer.log"
+  let detail = {bytes: 0, sha256: "", expected: ""}
+  let partition = phase.phase_line(.Partition, .Passed, 1, detail)?
+  let image = phase.phase_line(.Image, .Passed, 1, detail)?
+  let esp = phase.phase_line(.Esp, .Passed, 1, detail)?
+  let grow = phase.phase_line(.Grow, .Passed, 1, detail)?
+  let receipt = phase.phase_line(.Receipt, .Passed, 1, detail)?
+  let state = phase.phase_line(.State, .Passed, 1, detail)?
+  let range = disk_layout.Extent(start: 2048, end: 4095)
+  let good = "[ 1.0] I/O error, dev vdb, sector 2048 op 0x1:(WRITE) flags 0x8800"
+  let esp_window = f"{partition}\n{image}\n"
+  let state_window = f"{esp_window}{esp}\n{grow}\n{receipt}\n"
+  log.write(f"{esp_window}{good}\nLAPUTA_INSTALLER_CI_FAILED\n")
+  proof.installer_check_disconnect_phase_log(log, .EspWrite, range)
+  log.write(f"{state_window}{good}\nLAPUTA_INSTALLER_CI_FAILED\n")
+  proof.installer_check_disconnect_phase_log(log, .StateWrite, range)
+  log.write(f"{esp_window}I/O error, dev vdb, sector 4095 op 0x1:(WRITE)\nLAPUTA_INSTALLER_CI_FAILED\n")
+  proof.installer_check_disconnect_phase_log(log, .EspWrite, range)
+  for wrong in [
+    "I/O error, dev vda, sector 2048 op 0x1:(WRITE) flags 0x0",
+    "I/O error, dev vdb, sector 2047 op 0x1:(WRITE) flags 0x0",
+    "I/O error, dev vdb, sector 4096 op 0x1:(WRITE) flags 0x0",
+    "I/O error, dev vdb, sector 2048 op 0x0:(READ) flags 0x0",
+    "I/O error, dev vdb, sector 2048 op 0x1:(WRITE)extra",
+    "I/O error, dev vdb, sector +2048 op 0x1:(WRITE)",
+    "I/O error, dev vdb, sector 0 op 0x1:(WRITE) flags 0x0",
+  ] {
+    log.write(f"{esp_window}{wrong}\nLAPUTA_INSTALLER_CI_FAILED\n")
+    assert proof.installer_check_disconnect_phase_log(log, .EspWrite, range) is Err(_)
+  }
+  for marker in ["prefix LAPUTA_INSTALLER_CI_FAILED", "LAPUTA_INSTALLER_CI_FAILED_EXTRA", "LAPUTA_INSTALLER_CI_FAILED\nLAPUTA_INSTALLER_CI_FAILED", "LAPUTA_INSTALLER_CI_FAILED\nLAPUTA_INSTALLER_CI_OK"] {
+    log.write(f"{esp_window}{good}\n{marker}\n")
+    assert proof.installer_check_disconnect_phase_log(log, .EspWrite, range) is Err(_)
+  }
+  log.write(f"{partition}\n{good}\nLAPUTA_INSTALLER_CI_FAILED\n")
+  assert proof.installer_check_disconnect_phase_log(log, .EspWrite, range) is Err(_)
+  log.write(f"{esp_window}{esp}\n{good}\nLAPUTA_INSTALLER_CI_FAILED\n")
+  assert proof.installer_check_disconnect_phase_log(log, .EspWrite, range) is Err(_)
+  log.write(f"{state_window}{state}\n{good}\nLAPUTA_INSTALLER_CI_FAILED\n")
+  assert proof.installer_check_disconnect_phase_log(log, .StateWrite, range) is Err(_)
+  log.write(f"{esp_window}{good}\nKernel panic\nLAPUTA_INSTALLER_CI_FAILED\n")
+  assert proof.installer_check_disconnect_phase_log(log, .EspWrite, range) is Err(_)
 }

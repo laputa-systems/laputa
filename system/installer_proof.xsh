@@ -145,6 +145,9 @@ export enum InstallerTopology { VirtioControl, UsbSata }
 ## The target partition whose first sector refuses writes.
 export enum InstallerTargetFault { Esp, Root, State }
 
+## The write in which a disposable NBD target is disconnected.
+export enum InstallerDisconnectPoint { Copy, EspWrite, StateWrite }
+
 ## Select the target sector from the installer's computed layout.
 export pure installer_target_fault_sector(layout: disk_layout.Layout, fault: InstallerTargetFault) -> Int {
   match fault {
@@ -175,6 +178,43 @@ export pure installer_copy_in_progress(reports: List[phase.PhaseReport], baselin
   partitions.len() == 1 and finished.is_empty() and root_written and baseline >= 0 and esp_bytes > 0 and written - baseline > esp_bytes + 16MiB
 }
 
+## Whether completed phases place the installer in the selected serial write window.
+export pure installer_disconnect_phase_window(reports: List[phase.PhaseReport], point: InstallerDisconnectPoint) -> Bool {
+  if [report for report in reports if !report.ok].len() > 0 { return false }
+  let completed = [report.phase for report in reports if report.phase != .Medium]
+  let esp_window: List[phase.InstallPhase] = [.Partition, .Image]
+  let state_window: List[phase.InstallPhase] = [.Partition, .Image, .Esp, .Grow, .Receipt]
+  match point {
+    Copy => false
+    EspWrite => completed == esp_window
+    StateWrite => completed == state_window
+  }
+}
+
+## Require new target write bytes and operations while the same write window remains open.
+export pure installer_disconnect_phase_progress(before: List[phase.PhaseReport], after: List[phase.PhaseReport], point: InstallerDisconnectPoint, baseline: qemu.QmpBlockStats, current: qemu.QmpBlockStats) -> Bool {
+  installer_disconnect_phase_window(before, point) and installer_disconnect_phase_window(after, point) and
+    baseline.device == "target" and current.device == "target" and baseline.wr_bytes >= 0 and baseline.wr_operations >= 0 and
+    baseline.failed_wr_operations == 0 and current.failed_wr_operations == 0 and
+    current.wr_bytes > baseline.wr_bytes and current.wr_operations > baseline.wr_operations
+}
+
+## Whether the guest reports a write error in the selected target partition.
+export pure installer_disconnect_partition_error(text: Str, extent: disk_layout.Extent) -> Bool {
+  let marker = "I/O error, dev vdb, sector "
+  for line in text.replace("\r", with: "").lines() {
+    continue unless marker in line
+    let tail = line.split(marker, maxsplit: 1)[1]
+    let fields = tail.split(" ", maxsplit: 1)
+    continue unless fields.len() == 2 and fields[0] != "" and fields[0].delete("0123456789") == ""
+    continue unless fields[1] == "op 0x1:(WRITE)" or fields[1].starts_with("op 0x1:(WRITE) ")
+    if let Ok(sector) = fields[0].parse_int() {
+      return true when sector >= extent.start and sector <= extent.end
+    }
+  }
+  false
+}
+
 ## Leave at least 64 MiB unwritten at the QMP observation used for a power cut.
 export pure installer_power_cut_has_headroom(image_bytes: Int, written: Int) -> Bool {
   written >= 0 and image_bytes > 64MiB and written < image_bytes - 64MiB
@@ -195,8 +235,18 @@ export proc installer_check_disconnect_log(log: Path) [fs, error] {
   guard [report for report in reports if report.phase == .Image or report.phase == .Complete].is_empty() else { fail "installer completed image copy before disconnect" }
 }
 
+## Require failure within POINT and a target write error in its selected partition.
+export proc installer_check_disconnect_phase_log(log: Path, point: InstallerDisconnectPoint, extent: disk_layout.Extent) [fs, error] {
+  let text = log.read_text()?.replace("\r", with: "")
+  guard [line for line in text.lines() if line == "LAPUTA_INSTALLER_CI_FAILED"].len() == 1 and !("LAPUTA_INSTALLER_CI_OK" in text) else { fail "installer did not report failure after disconnect" }
+  guard !("Kernel panic" in text) and !("not syncing" in text) and !("Attempted to kill init" in text) else { fail "installer panicked after disconnect" }
+  let reports = [phase.phase_parse(line)? for line in text.lines() if phase.phase_is_report(line)]
+  guard installer_disconnect_phase_window(reports, point) else { fail "installer did not fail in the selected write phase" }
+  guard installer_disconnect_partition_error(text, extent) else { fail "the guest did not report a write failure in the selected target partition" }
+}
+
 ## Install over a disposable NBD target and disconnect it during image copy.
-export proc installer_proof_target_disconnect(request: InstallerProofRequest) [fs, process, env, net, time, error] {
+export proc installer_proof_target_disconnect(request: InstallerProofRequest, point: InstallerDisconnectPoint = Copy) [fs, process, env, net, time, error] {
   let work = fs.temp_sibling(fp"{request.work}/target-disconnect")?
   work.mkdir(parents: false)
   let sockets = fp"{e"HOME"?}/.s"
@@ -207,13 +257,17 @@ export proc installer_proof_target_disconnect(request: InstallerProofRequest) [f
   }
   let socket = fp"{socket_dir.host_path()?}/nbd"
   let log = fp"{work}/installer.log"
-  let result = installer_proof_install({...request, work, target_image: fp"{work}/target.img", installer_log: log, installer_qemu_log: fp"{work}/qemu.log"}, target_backend: .InstallerTargetNbd(socket))
+  let result = installer_proof_install({...request, work, target_image: fp"{work}/target.img", installer_log: log, installer_qemu_log: fp"{work}/qemu.log"}, target_backend: .InstallerTargetNbd(socket), disconnect_point: point)
   match result {
     Err(InstallerProofError.TargetDisconnected {..}) => {}
     Err(problem) => return Err(problem)
     Ok(_) => fail "installer accepted a disconnected target"
   }
-  print "LAPUTA_INSTALLER_TARGET_DISCONNECT_OK" $log
+  match point {
+    Copy => print "LAPUTA_INSTALLER_TARGET_DISCONNECT_OK" $log
+    EspWrite => print "LAPUTA_INSTALLER_TARGET_DISCONNECT_ESP_OK" $log
+    StateWrite => print "LAPUTA_INSTALLER_TARGET_DISCONNECT_STATE_OK" $log
+  }
 }
 
 ## Require the incomplete root in both partition tables after the copy is interrupted.
@@ -436,6 +490,41 @@ proc installer_phase_reports(log: Path) -> Result[List[phase.PhaseReport]] {
   [phase.phase_parse(line)? for line in lines if phase.phase_is_report(line)]
 }
 
+# The serial phases bound periods in which only the selected partition is written.
+# Observe a counter increase within the same window, then cut the backend promptly.
+proc wait_for_disconnect_phase(request: InstallerProofRequest, guest: vm.Guest, point: InstallerDisconnectPoint, qmp_socket: Path, started: Int, deadline: Int) [fs, process, net, time, error] -> Result[Int, Error] {
+  let marker = match point {
+    Copy => { fail "copy uses its own interruption evidence" }
+    EspWrite => "\"phase\":\"image\""
+    StateWrite => "\"phase\":\"receipt\""
+  }
+  let failures = ["LAPUTA_INSTALLER_CI_FAILED", "LAPUTA_INSTALLER_CI_OK", "Kernel panic", "not syncing", "Attempted to kill init"]
+  let _ = vm.watch(guest, marker, failures, started, deadline)?
+  var baseline: qemu.QmpBlockStats? = null
+  loop {
+    guard time.monotonic()? < deadline else { fail "timed out waiting for selected target writes" }
+    let text = request.installer_log.read_text()?
+    guard [failure for failure in failures if failure in text].is_empty() else { fail "installer stopped before disconnect" }
+    let before = installer_phase_reports(request.installer_log)?
+    guard installer_disconnect_phase_window(before, point) else { fail "installer left the selected write phase before disconnect" }
+    let observed = time.monotonic()?
+    let rows = qemu.qmp_query_blockstats(qmp_socket, 5000)?
+    guard let current = qemu.qmp_blockstats_device(rows, "target") else { fail "QMP omitted the target backend" }
+    guard current.failed_wr_operations == 0 else { fail "target writes failed, or their failure counter is missing, before disconnect" }
+    let after_text = request.installer_log.read_text()?
+    guard [failure for failure in failures if failure in after_text].is_empty() else { fail "installer stopped during disconnect observation" }
+    let after = installer_phase_reports(request.installer_log)?
+    guard installer_disconnect_phase_window(after, point) else { fail "installer left the selected write phase during observation" }
+    if let previous = baseline {
+      return observed when installer_disconnect_phase_progress(before, after, point, previous, current)
+    } else {
+      baseline = current
+    }
+    if process.wait_timeout([guest.handle], 0ms)? != null { fail "installer exited before disconnect" }
+    time.sleep(20ms)
+  }
+}
+
 proc wait_for_installer_copy(request: InstallerProofRequest, guest: vm.Guest, partition: image.RootPartition, target_esp_mib: Int, image_mib: Int, qmp_socket: Path, started: Int, deadline: Int, power_cut: Bool) [fs, process, net, time, error] -> Result[Int, Error] {
   let _ = vm.watch(guest, "\"phase\":\"partition\"", ["LAPUTA_INSTALLER_CI_FAILED", "LAPUTA_INSTALLER_CI_OK", "Kernel panic"], started, deadline)?
   let total_mib = disk_layout.ci_target_mib(target_esp_mib, image_mib, request.growth_mib)
@@ -582,10 +671,11 @@ export proc installer_proof_build_and_install(request: InstallerProofRequest, to
 }
 
 ## Install an already-built installer medium to a blank disk, validate every phase and the installed receipt, and run e2fsck on the grown root.
-export proc installer_proof_install(request: InstallerProofRequest, topology: InstallerTopology = VirtioControl, medium: qemu.InstallerMedium = qemu.InstallerRaw, target_backend: qemu.InstallerTarget = qemu.InstallerTargetRaw) [fs, process, env, net, time, error] -> Result[InstallerProofResult, Error] {
+export proc installer_proof_install(request: InstallerProofRequest, topology: InstallerTopology = VirtioControl, medium: qemu.InstallerMedium = qemu.InstallerRaw, target_backend: qemu.InstallerTarget = qemu.InstallerTargetRaw, disconnect_point: InstallerDisconnectPoint = Copy) [fs, process, env, net, time, error] -> Result[InstallerProofResult, Error] {
   guard topology != .UsbSata or medium == qemu.InstallerRaw else { fail "USB SATA installer proof does not support a faulted medium" }
   guard topology != .UsbSata or target_backend == qemu.InstallerTargetRaw else { fail "USB SATA installer proof does not support a faulted target" }
   guard medium == qemu.InstallerRaw or target_backend == qemu.InstallerTargetRaw else { fail "medium and target faults cannot be combined" }
+  guard disconnect_point == .Copy or target_backend is .InstallerTargetNbd(_) else { fail "a disconnect phase requires an NBD target" }
   if target_backend is .InstallerTargetNbd(_) or target_backend == .InstallerTargetPowerCut {
     guard request.target_image == fp"{request.work}/target.img" and !request.target_image.exists() else { fail "fault target must be a new image in the proof work directory" }
   }
@@ -674,7 +764,11 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
   let watch_started = time.monotonic()?
   if nbd != null or target_backend == .InstallerTargetPowerCut {
     let deadline = watch_started + request.timeout_seconds * 1000000000
-    let observed = wait_for_installer_copy(request, guest, partition, target_esp_mib, image_mib, installer_qmp_socket, watch_started, deadline, target_backend == .InstallerTargetPowerCut)?
+    let observed = if disconnect_point == .Copy {
+      wait_for_installer_copy(request, guest, partition, target_esp_mib, image_mib, installer_qmp_socket, watch_started, deadline, target_backend == .InstallerTargetPowerCut)?
+    } else {
+      wait_for_disconnect_phase(request, guest, disconnect_point, installer_qmp_socket, watch_started, deadline)?
+    }
     if target_backend == .InstallerTargetPowerCut {
       process.kill(guest.handle.pid, signal: "KILL")
       guard installer_power_cut_timely(time.monotonic()? - observed) else { fail "power cut was too late after copy observation" }
@@ -684,8 +778,16 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
     }
     guard let child = nbd else { fail "missing NBD server" }
     child.cancel(signal: "KILL")
+    guard disconnect_point == .Copy or installer_power_cut_timely(time.monotonic()? - observed) else { fail "disconnect was too late after observing target writes" }
     let _ = vm.watch(guest, "LAPUTA_INSTALLER_CI_FAILED", ["LAPUTA_INSTALLER_CI_OK", "Kernel panic", "not syncing", "Attempted to kill init"], watch_started, deadline)?
-    installer_check_disconnect_log(request.installer_log)
+    if disconnect_point == .Copy {
+      installer_check_disconnect_log(request.installer_log)
+    } else {
+      let total_mib = disk_layout.ci_target_mib(target_esp_mib, image_mib, request.growth_mib)
+      let layout = disk_layout.disk_layout(total_mib * 1MiB / disk_layout.layout_sector_bytes, target_esp_mib * 1MiB, disk_layout.ci_swap_bytes, partition.length)?
+      let extent = if disconnect_point == .EspWrite { layout.esp } else { layout.state }
+      installer_check_disconnect_phase_log(request.installer_log, disconnect_point, extent)
+    }
     let rows = qemu.qmp_query_blockstats(installer_qmp_socket, 5000)?
     guard installer_target_write_failed(rows) else { fail "QMP did not report a failed target write after disconnect" }
     return Err(InstallerProofError.TargetDisconnected("installer stopped after target disconnect"))
