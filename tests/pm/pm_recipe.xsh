@@ -163,9 +163,9 @@ test test_recipe_loads_every_migrated_production_recipe [fs, env, error] {
   }
 }
 
-test test_cargo_proof_accepts_rust_std_at_declared_lib_path [fs, process, env, error] { |ctx|
+test test_nightly_proof_accepts_rust_std_at_declared_lib_path [fs, process, env, error] { |ctx|
   guard system.uname()?.sysname == "Linux" else {
-    test.skip("cargo's ELF proof runs in the pinned Linux build environment")
+    test.skip("rust-nightly's ELF proof runs in the pinned Linux build environment")
     return
   }
   let readelf_found = match process.which("readelf") {
@@ -173,22 +173,24 @@ test test_cargo_proof_accepts_rust_std_at_declared_lib_path [fs, process, env, e
     Err(_) => process.which("llvm-readelf") is Ok(_),
   }
   guard readelf_found else {
-    test.skip("readelf or llvm-readelf is unavailable for cargo's ELF proof")
+    test.skip("readelf or llvm-readelf is unavailable for rust-nightly's ELF proof")
     return
   }
 
   let target_arch = util.normalize_arch(system.uname()?.machine)
   let build_arch = if target_arch == "aarch64" { "x86_64" } else { "aarch64" }
-  let root = test.temp_dir(ctx, name: "cargo-proof-root")?
+  let root = test.temp_dir(ctx, name: "nightly-proof-root")?
   let xsh = process.which("xsh")?
-  fs.install(xsh, fp"{root}/usr/bin/cargo", 0o755, parents: true, overwrite: true)
-  fs.install(xsh, fp"{root}/usr/bin/rustc", 0o755, parents: true, overwrite: true)
-  fp"{root}/usr/lib/rustlib/{target_arch}-unknown-linux-musl/lib".mkdir()
-  let stderr_path = test.temp_path(ctx, name: "cargo-proof-stderr")
+  fs.install(xsh, fp"{root}/usr/lib/rust-nightly/bin/cargo", 0o755, parents: true, overwrite: true)
+  fs.install(xsh, fp"{root}/usr/lib/rust-nightly/bin/rustc", 0o755, parents: true, overwrite: true)
+  fp"{root}/usr/lib/rust-nightly/lib/rustlib/{target_arch}-unknown-linux-musl/lib".mkdir()
+  fp"{root}/var/lib/xsh-pm/packages/rust-nightly".mkdir(parents: true)
+  fp"{root}/var/lib/xsh-pm/packages/rust-nightly/metadata.json".write("{}")
+  let stderr_path = test.temp_path(ctx, name: "nightly-proof-stderr")
   let status = process.run(
     process.command_argv(
       xsh,
-      ["xsh", "packages/cargo/proof.xsh", "--", root],
+      ["xsh", "packages/rust-nightly/proof.xsh", "--", root],
       fs.cwd()?,
       {XSH_PM_BUILD_ARCH: build_arch, XSH_PM_TARGET_ARCH: target_arch},
       stderr: stderr_path,

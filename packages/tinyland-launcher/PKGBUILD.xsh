@@ -1,5 +1,6 @@
 ##! The Workstation's launcher and status bar, static clients built from the pinned Tinyland workspace.
 use packages.upstream_pins
+use packages.rust-nightly.PKGBUILD as rust_nightly
 use pm.rust as pm_rust
 use pm.target as pm_target
 use pm.types
@@ -14,7 +15,7 @@ export const package_kind = "payload"
 export const ver = "0.1.0"
 
 ## Package release revision.
-export const rel = "11"
+export const rel = "12"
 
 ## The executables are static; they link no shared library.
 export const deps: List[Str] = []
@@ -26,10 +27,10 @@ export const runtime_only_deps = ["font-ttf-dejavu-sans"]
 export const mkdeps_target = ["musl"]
 
 ## Host-side build dependencies.
-export const mkdeps_host = ["cargo", "llvm-toolchain", "cmake", "gluon"]
+export const mkdeps_host = ["rust-nightly", "llvm-toolchain", "cmake", "gluon"]
 
 ## The compositor and its clients come from one commit.
-export let upstream_sources = upstream_pins.tinyland_workspace_sources
+export let upstream_sources = upstream_pins.tinyland_workspace_sources.push(rust_nightly.upstream_sources[2])
 
 ## Installed package file tree.
 export const filetree = [
@@ -92,7 +93,6 @@ proc notices(crates: List[Str], vendor: Path) [fs, error] -> Result[Str, Error] 
 
 ## Build the launcher and the bar from the workspace with the locked, vendored crates, and gather the licenses of what it links.
 export proc build(dest: Path) [fs, process, env, error] {
-  let cargo = process.which("cargo")?
   let cc = process.which("cc")?
   let target = pm_target.recipe_target()?
   let triple = pm_target.rust_triple(target)?
@@ -105,7 +105,9 @@ export proc build(dest: Path) [fs, process, env, error] {
   }
 
   let target_rustlib = fp"rust-std/rust-std-{triple}/lib/rustlib/{triple}"
-  let staged_rustlib = fp"{target_root}/usr/lib/rustlib/{triple}"
+  let toolchain = fp"{cc.parent.parent}/lib/rust-nightly"
+  let cargo = fp"{toolchain}/bin/cargo"
+  let staged_rustlib = fp"{toolchain}/lib/rustlib/{triple}"
 
   if ! fp"{staged_rustlib}/lib".exists() {
     guard target_rustlib.exists() else {
@@ -120,7 +122,7 @@ export proc build(dest: Path) [fs, process, env, error] {
   p".cargo/config.toml".remove()
 
   env ({
-    PATH: f"{cc.parent}:{e"PATH" ?? ""}",
+    PATH: f"{toolchain}/bin:{cc.parent}:{e"PATH" ?? ""}",
     CC: cc.display(),
     HOST_CC: cc.display(),
     CMAKE_GENERATOR: "Ninja",

@@ -1,7 +1,5 @@
-##! The Rust nightly toolchain XSH's rust-toolchain.toml pins, installed beside the
-##! stable `cargo` package under /usr/lib/rust-nightly. XSH's allocator needs
-##! `feature(thread_local)` and its sources use library features that no stable
-##! release has yet, so the stable toolchain cannot build XSH.
+##! The Rust nightly toolchain XSH's rust-toolchain.toml pins, installed under
+##! /usr/lib/rust-nightly. XSH needs unstable language and library features.
 use pm.util as pm_util
 
 ## Package name.
@@ -16,7 +14,7 @@ export const ver = "1.102.0"
 ## Package release revision.
 export const rel = "1"
 
-## Same runtime closure as the stable toolchain.
+## The compiler and its linker run against these libraries.
 export const deps = ["musl", "llvm-toolchain", "gnu-stubs"]
 
 ## Host-side build dependencies: none, the build only installs files.

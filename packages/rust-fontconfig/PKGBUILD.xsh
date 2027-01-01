@@ -1,5 +1,5 @@
 ##! XSH module `rust-fontconfig` package and build operations.
-use packages.upstream_pins
+use packages.rust-nightly.PKGBUILD as rust_nightly
 use pm.rust as pm_rust
 use pm.target as pm_target
 use pm.types
@@ -16,13 +16,13 @@ export const package_kind = "payload"
 export const ver = "5.0.2"
 
 ## Package recipe export.
-export const rel = "3"
+export const rel = "4"
 
 ## Package recipe export.
 export const deps = ["musl"]
 
 ## Package recipe export.
-export const mkdeps_host = ["cargo", "llvm-toolchain"]
+export const mkdeps_host = ["rust-nightly", "llvm-toolchain"]
 
 ## Package recipe export.
 export let mkdeps_target = []
@@ -70,14 +70,7 @@ export let upstream_sources = [
       },
     ],
   },
-  {
-    source: fp"https://static.rust-lang.org/dist/{upstream_pins.rust_distribution_date}/rust-std-1.99.0-ARCH-unknown-linux-musl.tar.xz => rust-std",
-    kind: "auto",
-    architectures: [
-      "all",
-    ],
-    checksums: upstream_pins.rust_std_checksums,
-  },
+  rust_nightly.upstream_sources[2],
 ]
 
 ## Package recipe export.
@@ -110,7 +103,6 @@ export const filetree = [
 
 ## Package recipe export.
 export proc build(dest: Path) [fs, process, env, error] {
-  let cargo = process.which("cargo")?
   let cc = process.which("cc")?
   let target = pm_target.recipe_target()?
   let build_root = fp"{e"XSH_PM_BUILD_ROOT" ?? ""}"
@@ -132,7 +124,9 @@ export proc build(dest: Path) [fs, process, env, error] {
   let host_cc = if fp"{build_root}/usr/bin/cc".exists() { fp"{build_root}/usr/bin/cc" } else { cc }
   let host_libdir = fp"{build_root}/usr/lib"
   let target_rustlib = fp"{root}/rust-std/rust-std-{triple}/lib/rustlib/{triple}"
-  let staged_rustlib = fp"{target_root}/usr/lib/rustlib/{triple}"
+  let toolchain = fp"{host_cc.parent.parent}/lib/rust-nightly"
+  let cargo = fp"{toolchain}/bin/cargo"
+  let staged_rustlib = fp"{toolchain}/lib/rustlib/{triple}"
 
   if ! fp"{staged_rustlib}/lib".exists() {
     guard target_rustlib.exists() else {
@@ -172,7 +166,7 @@ export proc build(dest: Path) [fs, process, env, error] {
     types.TargetReserved => { return Err(types.PmError.PackageContract("unsupported rust-fontconfig target")) }
   }
 
-  let cargo_path = f"{host_cc.parent}:{e"PATH" ?? ""}"
+  let cargo_path = f"{toolchain}/bin:{host_cc.parent}:{e"PATH" ?? ""}"
   let jobs = make.jobs()?
   let command = process.command_argv(
     cargo,
