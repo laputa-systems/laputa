@@ -362,15 +362,14 @@ proc first(session: desk.Session) {
   strangers()
   from_launcher(session, keyboard)
   changes_over()
-  let attacks = guest.as_user(["/usr/bin/xsh", f"{DRILL}/doas.xsh"])?
-  guest.expect("doas", attacks.code == 0, attacks.said)
   guest.expect("session", desk.compositor()? == compositor and ! guest.is_locked(session)?, "the compositor never restarted")
   air.cancel()
   RESTARTED.write("")
   fs.sync()
 }
 
-proc second() {
+proc second(session: desk.Session) {
+  let compositor = desk.compositor()?
   let air = start_air()?
   on_air(hex(NAME), protected(TYPED))
   let took = reached_within(90)?
@@ -378,6 +377,11 @@ proc second() {
   let left = wifi(["forget", NAME])?
   let after = reached_within(3, false)?
   guest.expect("restart-forget", left.code == 0 and after != null and "psk=" not in CONFIG.read_text()?, f"{left.said.trim()} Out of reach after {after ?? -1} ms, and no key is left.")
+  guest.unlock(session, input.open_device("QEMU Virtio Keyboard")?)
+  # The privilege drill changes the policy and password on this disk.
+  let attacks = guest.as_user(["/usr/bin/xsh", f"{DRILL}/doas.xsh"])?
+  guest.expect("doas", attacks.code == 0, attacks.said)
+  guest.expect("restart-session", desk.compositor()? == compositor and ! guest.is_locked(session)?, "the compositor never restarted")
   air.cancel()
 }
 
@@ -406,6 +410,6 @@ proc main() [fs, process, env, net, time, io, error] {
     return
   }
   time.sleep(5s)
-  guest.finish(if RESTARTED.exists()? { second() } else { first(session) })
+  guest.finish(if RESTARTED.exists()? { second(session) } else { first(session) })
 }
 main()
