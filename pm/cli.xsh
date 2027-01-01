@@ -6,6 +6,8 @@ use generation_adapter as pm_generation_adapter
 use graph
 use local
 use maintainer
+use package_publish
+use package_source
 use plan as pm_plan
 use plan_json as pm_plan_json
 use policy
@@ -107,6 +109,31 @@ export proc pm_cli_repo_publish(args: PmRepoPublishArgs) [fs, net, env, time, er
   let value = pm_plan_json.read(args.input)?
   let snapshot = repo.snapshot(value, args.store)?
   let repo_url = remote.repo_url()
+  if let repository = package_source.configured_path("XSH_PM_PACKAGE_OUTPUT")? {
+    guard repository.display().starts_with("/") else {
+      return Err(types.PmError.Usage("XSH_PM_PACKAGE_OUTPUT must name an absolute directory"))
+    }
+    package_source.require_static_settings()
+    let prior = package_source.load(value.target)?
+    for node in value.nodes {
+      if ! types.plan_action_is_build(node.action) {
+        guard prior != null else {
+          return Err(types.PmError.Auth("publishing a remote plan requires XSH_PM_PACKAGE_CONFIG"))
+        }
+        package_source.verify_plan(value, prior)
+        break
+      }
+    }
+    let previous = if prior != null { prior.catalog } else { null }
+    let catalog = package_publish.publish(repository, value.target, snapshot.packages, previous)?
+    let object = package_publish.package_publish_catalog(repository, catalog)?
+    print (json.encode({target: catalog.target, catalog: object, packages: catalog.packages.len()})?)
+    return Ok(())
+  }
+  if package_source.configured_path("XSH_PM_PACKAGE_CONFIG")? != null {
+    return Err(types.PmError.Usage("static package publication needs XSH_PM_PACKAGE_OUTPUT"))
+  }
+  package_source.require_no_bindings(value)
 
   if repo_url == "" {
     return Err(

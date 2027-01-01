@@ -3,6 +3,7 @@ use pm.catalog as recipes
 use pm.execute
 use pm.generation
 use pm.package_download
+use pm.package_catalog
 use pm.package_fetch
 use pm.package_head
 use pm.package_plan
@@ -16,6 +17,18 @@ use pm.root as package_root
 use pm.store
 use pm.types
 use pm.signed_head
+
+type PackagePublishResult = {target: Str, catalog: distribution.StoredObject, packages: Int}
+
+proc read_published_catalog(repository: Path, result: PackagePublishResult) [fs, error] -> Result[package_catalog.PackageCatalog, Error] {
+  let encoded = distribution.object_path(repository, result.catalog.sha256).read_bytes()?
+  assert encoded.len() == result.catalog.size and encoded.sha256().hex() == result.catalog.sha256
+  let value = package_catalog.decode(compression.decompress(encoded, .Zstd, max_bytes: 256MiB)? as Str)?
+  let packed = package_head.package_head_pack_catalog(value)?
+  assert packed.object == result.catalog and packed.bytes == encoded
+  assert value.target == result.target and value.packages.len() == result.packages
+  value
+}
 
 test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, time, error] { |ctx|
   test.timeout(ctx, 60s)
@@ -227,10 +240,19 @@ test test_changed_package_key_reuses_payload_across_commands [fs, net, process, 
   let first_plan = plan.resolve(recipes.load_for_target(source, target)?, available, policy.x86_64_docker(), ["execute-dep"], false)?
   let first_store = scratch / "producer-first"
   let first_built = execute.build_plan(first_plan, source, first_store, "", 1)?
-  let first_snapshot = repo.snapshot(first_plan, first_store)?
-  let repository = scratch / "repository"
-  let first_catalog = package_publish.publish(repository, target, first_snapshot.packages, null)?
-  let first_object = package_publish.package_publish_catalog(repository, first_catalog)?
+  let repository = path.absolute(scratch / "repository")?
+  let xsh = ctx.xsh_bin
+  let modules = path.absolute(p".")?
+  let first_plan_file = scratch / "producer-first.json"
+  plan_json.write_plan(first_plan_file, first_plan)
+  let genesis_command = process.command_argv(xsh, [xsh.display(), "pm.xsh", "--", "repo", "publish", first_plan_file.display(), "--store", first_store.display()], env_clear: true, env: {PATH: e"PATH" ?? "", TMPDIR: e"TMPDIR" ?? "/tmp", XSH_HOST: xsh.display(), XSH_MODULE_PATH: modules.display(), XSH_PM_PACKAGE_OUTPUT: repository.display()})
+  let genesis = process.capture(genesis_command)?
+  assert genesis.status.ok, genesis.stderr.utf8()?
+  let first_result = json.decode(genesis.stdout.utf8()?)?.require(PackagePublishResult)?
+  assert first_result.target == "x86_64-linux-musl" and first_result.packages == 1
+  let first_object = first_result.catalog
+  let first_catalog = read_published_catalog(repository, first_result)?
+  assert ! (repository / "v3/heads").exists()?
   let first = first_catalog.packages[0]
   let objects = fs.open_root(repository / "v3/objects")?
   let object_name: RelPath = fp"{first.payload.sha256}".require()?
@@ -240,17 +262,8 @@ test test_changed_package_key_reuses_payload_across_commands [fs, net, process, 
   let second_plan = plan.resolve(recipes.load_for_target(source, target)?, available, policy.x86_64_docker(), ["execute-dep"], false)?
   let second_store = scratch / "producer-second"
   let second_built = execute.build_plan(second_plan, source, second_store, "", 1)?
-  let second_snapshot = repo.snapshot(second_plan, second_store)?
-  let second_catalog = package_publish.publish(repository, target, second_snapshot.packages, first_catalog)?
-  let second_object = package_publish.package_publish_catalog(repository, second_catalog)?
-  let second = [row for row in second_catalog.packages if row.name == "execute-dep"][0]
-  let after = objects.stat(object_name)?
-  assert before.dev == after.dev and before.ino == after.ino and before.mtime_ns == after.mtime_ns
-  assert first.artifact_key != second.artifact_key and first.proof_key != second.proof_key
-  assert first.payload == second.payload and first.tar_sha256 == second.tar_sha256
-  assert first.legacy_payload_sha256 == second.legacy_payload_sha256
-  assert first.metadata != second.metadata and first.proof != second.proof
-  assert first_built.artifacts[0].payload_sha256 == [item for item in second_built.artifacts if item.package_name == "execute-dep"][0].payload_sha256
+  let second_plan_file = scratch / "producer-second.json"
+  plan_json.write_plan(second_plan_file, second_plan)
   recipe.write(original)
 
   let now = time.now() / 1000
@@ -261,7 +274,6 @@ test test_changed_package_key_reuses_payload_across_commands [fs, net, process, 
   let head_file = distribution.head_path(repository, "packages", "x86_64")
   head_file.parent().mkdir()
   head_file.write(signed_head.seal(statement, package_head.package_head_payload(label, first_object)?, release_key)?)
-  let xsh = ctx.xsh_bin
   let script = path.absolute(p"tests/system/fixtures/static_store.xsh")?
   let server = spawn run $xsh $script -- $repository ?
   defer { let _ = process.kill(server.pid, signal: "KILL"); let _ = process.wait_any([server]) }
@@ -274,17 +286,34 @@ test test_changed_package_key_reuses_payload_across_commands [fs, net, process, 
   let config = builder / "packages.json"
   config.write(json.encode({origins, roots: [signed_head.public_key(root_key)?]})?)
   let state = path.absolute(builder / "state")?
-  let modules = path.absolute(p".")?
   let journal = fp"{repository}.log"
+  var second_catalog = first_catalog
+  var second_object = first_object
   env ({XSH_HOST: xsh.display(), XSH_MODULE_PATH: modules.display(), XSH_PM_REPO: "", XSH_PM_REPO_KEY_FILE: "", XSH_PM_REPO_STATE_DIR: state.display(), XSH_PM_PACKAGE_CONFIG: config.display()}) {
     for serial in [1, 2] {
-      let row = if serial == 1 { first } else { second }
-      let object = if serial == 1 { first_object } else { second_object }
-      let expected = if serial == 1 { first_built } else { second_built }
       if serial == 2 {
         recipe.write(updated)
+        let old_head = head_file.read_bytes()?
+        let published = run.capture --text XSH_PM_PACKAGE_OUTPUT=$repository $xsh pm.xsh -- repo publish $second_plan_file --store $second_store
+        assert published.status.ok, published.stderr
+        let result = json.decode(published.stdout)?.require(PackagePublishResult)?
+        assert result.target == "x86_64-linux-musl" and result.packages == 2
+        second_catalog = read_published_catalog(repository, result)?
+        second_object = result.catalog
+        let second = [row for row in second_catalog.packages if row.name == "execute-dep"][0]
+        let after = objects.stat(object_name)?
+        assert before.dev == after.dev and before.ino == after.ino and before.mtime_ns == after.mtime_ns
+        assert first.artifact_key != second.artifact_key and first.proof_key != second.proof_key
+        assert first.payload == second.payload and first.tar_sha256 == second.tar_sha256
+        assert first.legacy_payload_sha256 == second.legacy_payload_sha256
+        assert first.metadata != second.metadata and first.proof != second.proof
+        assert first_built.artifacts[0].payload_sha256 == [item for item in second_built.artifacts if item.package_name == "execute-dep"][0].payload_sha256
+        assert head_file.read_bytes()? == old_head
         head_file.write_atomic(signed_head.seal(statement, package_head.package_head_payload({...label, serial: 2}, second_object)?, release_key)?)?
       }
+      let row = if serial == 1 { first } else { [item for item in second_catalog.packages if item.name == "execute-dep"][0] }
+      let object = if serial == 1 { first_object } else { second_object }
+      let expected = if serial == 1 { first_built } else { second_built }
       let saved = fp"{builder}/plan-{serial}.json"
       let destination = fp"{builder}/store-{serial}"
       let output = fp"{builder}/root-{serial}"
@@ -318,6 +347,15 @@ test test_changed_package_key_reuses_payload_across_commands [fs, net, process, 
       assert (output / "usr/share/execute-dep.txt").read_bytes()? == bytes.from_text("dependency\n")
       assert (output / "usr/share/execute-tool.txt").exists()? == (serial == 2)
       assert journal.read_lines()?[start..] == requests
+      let current_head = head_file.read_bytes()?
+      let republished = run.capture --text XSH_PM_PACKAGE_OUTPUT=$repository $xsh pm.xsh -- repo publish $saved --store $destination
+      assert republished.status.ok, republished.stderr
+      let receipt = json.decode(republished.stdout)?.require_exact(PackagePublishResult)?
+      assert receipt.catalog == object and receipt.packages == rows.len() and receipt.target == "x86_64-linux-musl"
+      assert head_file.read_bytes()? == current_head
+      let original = objects.stat(object_name)?
+      assert original.dev == before.dev and original.ino == before.ino and original.mtime_ns == before.mtime_ns
+      assert journal.read_lines()?[start..] == requests + headers
       if serial == 1 {
         destination.remove()
         output.remove()
