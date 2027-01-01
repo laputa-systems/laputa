@@ -1,4 +1,5 @@
 ##! Host-side assembly and staging of installer media.
+use installer.installation_profile
 use installer.payload
 use pm.generation
 use pm.types as pm_types
@@ -362,17 +363,30 @@ export proc build_installer_iso(iso: Path, kernel: Path, arch: Str, payloads: Li
   write_iso_hybrid_gpt(iso, total_sectors, partitions)
 }
 
+## A caller-selected single profile or a fixed choice on combined media.
+export enum BundleProfile { Single(Str), Combined(installation_profile.InstallerProfile) }
+
+## Resolve the build directory and receipt name at the profile boundary.
+export pure bundle_name(profile: BundleProfile) -> Str {
+  match profile {
+    Single(name) => name
+    Combined(selection) => installation_profile.installation_profile_candidate(selection)
+  }
+}
+
 ## A profile's disk, generation receipt, kernel and optional EFI stub.
-export type ProfileBundle = {profile: Str, disk: Path, receipt: Path, kernel: Path, efi_stub: Path?}
+export type ProfileBundle = {profile: BundleProfile, disk: Path, receipt: Path, kernel: Path, efi_stub: Path?}
 
 ## Reject a candidate whose generation receipt or loader is incompatible with the media.
 export proc validate_combined_bundle(bundle: ProfileBundle, arch: Str) [fs, error] {
+  if bundle.profile is Single(_) { fail "combined media require a server or desktop candidate" }
+  let name = bundle_name(bundle.profile)
   let receipt = generation.read_generation_receipt_file(bundle.receipt)?
-  if receipt.profile.name != bundle.profile or pm_types.pm_target_arch(receipt.target) != arch {
-    fail f"profile bundle {bundle.profile} has an incompatible generation receipt"
+  if receipt.profile.name != name or pm_types.pm_target_arch(receipt.target) != arch {
+    fail f"profile bundle {name} has an incompatible generation receipt"
   }
   guard bundle.efi_stub != null else {
-    fail f"profile bundle {bundle.profile} has no stubx64.efi"
+    fail f"profile bundle {name} has no stubx64.efi"
   }
 }
 
@@ -397,7 +411,7 @@ export proc stage_installer_payload(share: Path, arch: Str, loader: InstalledLoa
     fp"{share}/payload.json",
     {
       format: payload.payload_format,
-      profile: bundle.profile,
+      profile: bundle_name(bundle.profile),
       image_bytes: rootfs.metadata()?.size,
       image_sha256: hash.sha256(rootfs)?.hex(),
       receipt_sha256: hash.sha256(bundle.receipt)?.hex(),

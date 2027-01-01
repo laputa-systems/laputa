@@ -153,8 +153,9 @@ proc installer_root_size_mb(rootfs: Path, override_mb: Str) -> Result[Int] {
   rootfs_size.image_size_mib(rootfs_size.tree_blocks(rootfs)?)
 }
 
-proc profile_bundle(root: Path, profile: Str, lease: build_store.BuildLease?) -> Result[media_host.ProfileBundle, Error] {
-  let outputs = system_build.outputs(fp"{root}/target/laputa/{profile}")
+proc profile_bundle(root: Path, profile: media_host.BundleProfile, lease: build_store.BuildLease?) -> Result[media_host.ProfileBundle, Error] {
+  let name = media_host.bundle_name(profile)
+  let outputs = system_build.outputs(fp"{root}/target/laputa/{name}")
   let dir = lease?.dir ?? outputs.current
   let disk = fp"{dir}/disk.img"
   let receipt = fp"{dir}/generation.json"
@@ -163,7 +164,7 @@ proc profile_bundle(root: Path, profile: Str, lease: build_store.BuildLease?) ->
 
   for artifact in [disk, receipt, kernel] {
     guard artifact.exists() and artifact.is_file() else {
-      fail f"{artifact} is missing; run `laputa build {profile}` (make installer-profile) first"
+      fail f"{artifact} is missing; run `laputa build {name}` (make installer-profile) first"
     }
   }
 
@@ -266,17 +267,16 @@ proc build_host() {
   if combined and kernel_source_raw != "" {
     fail "combined installer requires the server profile kernel"
   }
-  let server = installation.installation_profile_candidate(.Server)
-  let desktop = installation.installation_profile_candidate(.Desktop)
-  let primary_profile = if combined { server } else { profile }
-  let outputs = system_build.outputs(fp"{root}/target/laputa/{primary_profile}")
+  let primary_profile = if combined { media_host.Combined(installation.Server) } else { media_host.Single(profile) }
+  let desktop = media_host.Combined(installation.Desktop)
+  let outputs = system_build.outputs(fp"{root}/target/laputa/{media_host.bundle_name(primary_profile)}")
   let bundle_lease = build_store.lease_path(outputs.disk)?
   defer {
     if let held = bundle_lease {
       let _ = build_store.release_build(held)
     }
   }
-  let desktop_outputs = system_build.outputs(fp"{root}/target/laputa/{desktop}")
+  let desktop_outputs = system_build.outputs(fp"{root}/target/laputa/{media_host.bundle_name(desktop)}")
   let desktop_lease = if combined { build_store.lease_path(desktop_outputs.disk)? } else { null }
   defer {
     if let held = desktop_lease {

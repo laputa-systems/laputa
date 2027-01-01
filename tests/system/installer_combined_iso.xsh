@@ -1,3 +1,4 @@
+use installer.installation_profile as installation
 use installer.media_host as builder
 use installer.payload
 use system.image
@@ -18,8 +19,8 @@ test test_combined_payload_staging_and_gpt [fs, error] { |ctx|
   server_stub.write("server stub")
   desktop_stub.write("desktop stub")
   receipt.write("receipt")
-  let server: builder.ProfileBundle = {profile: "qemu-maintained", disk: server_image, receipt, kernel: server_kernel, efi_stub: server_stub}
-  let desktop: builder.ProfileBundle = {profile: "qemu-workstation", disk: desktop_image, receipt, kernel: desktop_kernel, efi_stub: desktop_stub}
+  let server: builder.ProfileBundle = {profile: .Combined(installation.Server), disk: server_image, receipt, kernel: server_kernel, efi_stub: server_stub}
+  let desktop: builder.ProfileBundle = {profile: .Combined(installation.Desktop), disk: desktop_image, receipt, kernel: desktop_kernel, efi_stub: desktop_stub}
   let share = dir / "share"
   builder.stage_installer_payload(share / "server", "x86_64", .StubKernel(server_stub, server_kernel), server, server_image)
   builder.stage_installer_payload(share / "desktop", "x86_64", .StubKernel(desktop_stub, desktop_kernel), desktop, desktop_image)
@@ -47,6 +48,9 @@ test test_combined_rejects_invalid_generation_receipt [fs, error] { |ctx|
   let dir = test.temp_dir(ctx, name: "invalid-combined-bundle")?
   let receipt = dir / "generation.json"
   receipt.write("{}")
-  let bundle: builder.ProfileBundle = {profile: "qemu-maintained", disk: dir / "disk", receipt, kernel: dir / "kernel", efi_stub: dir / "stub"}
+  let bundle: builder.ProfileBundle = {profile: .Combined(installation.Server), disk: dir / "disk", receipt, kernel: dir / "kernel", efi_stub: dir / "stub"}
   assert builder.validate_combined_bundle(bundle, "x86_64") is Err(_)
+  let single = builder.Single("qemu-tinyland-ghostty")
+  assert builder.bundle_name(single) == "qemu-tinyland-ghostty"
+  assert builder.validate_combined_bundle({...bundle, profile: single}, "x86_64") is Err(_)
 }
