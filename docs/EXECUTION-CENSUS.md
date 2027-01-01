@@ -24,11 +24,10 @@ verification. The execution census still checks what actually ran.
 
 Only the following package files may be setuid. When present they must be
 native ELF, mode 4755, owned by the staging root's user, with the exact
-package digest. Profiles need not include all three.
+package digest. Profiles need not include both.
 
 | Package | Path |
 | --- | --- |
-| doas-rs | `/usr/bin/doas` |
 | linux-pam | `/usr/bin/unix_chkpwd` |
 | chromium | `/usr/lib/chromium/chrome_sandbox` |
 

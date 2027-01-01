@@ -212,7 +212,7 @@ export proc installer_disk_qcow2_from_raw(source: Path, dest: Path) [fs, process
   }
   dest.remove()?
   let image = process.which("qemu-img")?
-  let converted = run.capture --text --timeout=120s $image convert -f raw -O qcow2 $source $dest
+  let converted = run.capture --text --timeout=600s $image convert -f raw -O qcow2 $source $dest
   guard converted.status.ok else {
     fail f"qemu-img convert failed: {converted.stderr.trim()}"
   }

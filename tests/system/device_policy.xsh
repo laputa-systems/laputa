@@ -45,10 +45,10 @@ test test_a_desktop_profile_settles_devices_before_the_session [fs, error] { |ct
       let name = entry.name.replace(".xsh", with: "")
       let services = fp"{root}/{name}/usr/lib/xinit/services"
       profile.copy_overlay(fp"profiles/{name}", fp"{root}/{name}") when fp"profiles/{name}".exists()
-      let installed = "seatd-rs" in profile.load_system_profile(name, p"profiles")?.package_roots
+      let installed = "laputa-seat" in profile.load_system_profile(name, p"profiles")?.package_roots
       assert fp"{services}/devices.xsh".exists()? == installed, name
       if installed {
-        assert "need: [\"devices\"]" in fp"{services}/seatd.xsh".read_text()?, name
+        assert "need: [\"devices\"]" in p"packages/laputa-seat/seat-service.xsh".read_text()?, name
         yield name
       }
     }

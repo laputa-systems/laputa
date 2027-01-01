@@ -6,6 +6,7 @@ use lib.nettools
 use packages.laputa-net-ipv6.ra-eth0 as ra_service
 use packages.laputa-net-ipv6.ra_resolver as ra
 use packages.laputa-net.dhcp-eth0 as dhcp_service
+use packages.laputa-net.wired
 use profiles.qemu-maintained as maintained
 
 const SECOND = 1000000000
@@ -245,11 +246,11 @@ test test_solicitations_resume_after_a_lost_notification_even_with_servers_known
 test test_the_listener_uses_the_dhcp_service_coordinator_layout [error] {
   let paths = dhcp_service.resolver_paths()
   let layout = ra.coordinator_layout(paths)
-  let argv = dhcp_service.dhcp_argv()
-  for pair in [["--run-dir", f"{layout.run_dir}"], ["--resolv-dir", f"{layout.destination_dir}"], ["--resolv-name", layout.destination], ["--static-file", f"{paths.static_file}"]] {
-    let at = [index for index in range(argv.len() - 1) if argv[index] == pair[0]]
-    assert at.len() == 1 and argv[at[0] + 1] == pair[1], pair[0]
-  }
+  let settings = wired.settings("eth0", paths)
+  assert settings.run_dir == layout.run_dir
+  assert settings.resolv_dir == layout.destination_dir
+  assert settings.resolv_name == layout.destination
+  assert settings.static_path == layout.static_path
   assert layout.static_path == paths.static_file
   assert ra_service.CONTRIBUTION_FILE == fp"{paths.run_dir}/dns/{ra.contribution_interface("eth0")}.dns"
 }

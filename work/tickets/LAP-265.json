@@ -1,0 +1,23 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-265"
+  },
+  "title": "Guard the policy and log rules of the doas service with tests",
+  "priority": "P2",
+  "state": "open",
+  "problem": "The independent review of the `doas` service in #286 approved it and found that some of its rules are held by the code alone. Only the installed drill covers the check of the policy directory. No test covers the order in which the service confines itself, or what it logs about a client that leaves. `docs/DOAS.md` promises a line in the log for every request, but a request for an unknown user leaves none.",
+  "recommendation": "Add the tests to the ones that run without a virtual machine where that is possible, and to `workstation_doas` where it is not. Log the request for an unknown user rather than weaken the promise. A change to `packages/laputa-doas` needs a confirmation from the reviewer.",
+  "done_when": [
+    "Taking out any one of these rules makes a test fail.",
+    "A request for an unknown user leaves one line in the log, or `docs/DOAS.md` says which requests leave none."
+  ],
+  "scope": [
+    "packages/laputa-doas",
+    "tests/system",
+    "tests/integration/workstation_doas.xsh",
+    "docs/DOAS.md"
+  ]
+}

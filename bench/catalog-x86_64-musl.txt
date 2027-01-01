@@ -13,7 +13,6 @@ cmake
 crabc-dev
 crabc-runtime
 crabtables
-doas-rs
 e
 e2fsprogs
 epsh
@@ -43,12 +42,14 @@ jaq
 laputa-audio
 laputa-backup
 laputa-diagnostics
+laputa-doas
 laputa-efi-stub
 laputa-fs
 laputa-net
 laputa-net-ipv6
 laputa-pager
 laputa-pm
+laputa-seat
 laputa-syslog
 laputa-timers
 libcap
@@ -82,7 +83,6 @@ play
 rust-fontconfig
 rust-nightly
 rustic
-seatd-rs
 strace
 tailscale
 tic

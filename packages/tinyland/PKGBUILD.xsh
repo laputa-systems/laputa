@@ -12,10 +12,10 @@ export const package_kind = "payload"
 export const ver = "0.1.0"
 
 ## Package recipe export.
-export const rel = "24"
+export const rel = "25"
 
 ## Runtime broker and C runtime.
-export const deps = ["crabc-runtime", "seatd-rs"]
+export const deps = ["crabc-runtime", "laputa-seat"]
 
 ## XKB data is a runtime lookup, not a link input.
 export const runtime_only_deps = ["xkeyboard-config"]

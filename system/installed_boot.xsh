@@ -65,6 +65,8 @@ export proc start_boot(
   let socket = system_build.qmp_socket_path(fp"{dir}/console")
   outputs.qmp_socket.remove()
   socket.remove()
+  # QEMU appends, and a marker from an earlier boot would count for this one.
+  outputs.console_log.remove()
   let machine = if storage == .Qcow2Overlay {
     {kernel_boot: machine_boot(plan, disk)?, variables: qemu.KeepVariables}
   } else {

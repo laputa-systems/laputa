@@ -1,4 +1,4 @@
-##! Experimental Laputa kiosk profile: unprivileged tinyland through seatd-mediated devices and Play
+##! Experimental Laputa kiosk profile: unprivileged tinyland through brokered devices and Play
 ##! on Mesa's Venus Vulkan driver over QEMU virtio-gpu.
 use system.types
 
@@ -14,8 +14,8 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "xsh",
     "laputa-pm",
     "xinit",
-    "seatd-rs",
-    "doas-rs",
+    "laputa-seat",
+    "laputa-doas",
     "tinyland",
     "mesa-venus",
     "play",

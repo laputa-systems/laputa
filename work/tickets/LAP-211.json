@@ -5,16 +5,18 @@
     "repo": "laputa-systems/laputa",
     "id": "LAP-211"
   },
-  "title": "A `/etc/doas.conf` that doesn't load leaves no way to open the Workstation's lock",
+  "title": "Recover administrative access when the Workstation policy cannot load",
   "priority": "P3",
   "state": "open",
-  "problem": "Tinyland asks `doas` to check the password. `doas` loads no rules at all while `/etc/doas.conf` is missing, can be written by others, or has a line that doesn't parse. Then no password opens the lock, and nobody can become root to repair the file. With `lock-at-start yes`, which the installer writes with a password, a reboot doesn't help, and an earlier generation reads the same `/etc`. No other login exists. A changed or deleted rule in a file that loads no longer matters: the lock's rule is in `/etc/doas.d`. `tests/integration/lock_rule.xsh` shows both. Where: `profiles/qemu-workstation/usr/lib/init/rc.d/01-workstation-lock.boot`, `unlock-check` in `profiles/qemu-workstation/usr/share/tinyland/desktop.conf`, `load_paths` in doas-rs.",
-  "recommendation": "At boot, keep a copy of the last policy that loads, and put it back when the current one doesn't. That can bring back a looser policy than the one a person was writing, so it needs the owner's decision. A root service that only checks a password would open the lock but leave nobody able to become root. An attempt must cost no less than it does now, and a failed check must never open the lock.",
+  "problem": "The default screen lock verifies only the connecting user's password, independently of `/etc/doas.conf`. A missing, unsafe or malformed file still denies administrative commands, including edits to repair the policy. A reboot or generation rollback shares the damaged `/etc`. A local override using the old `doas` checker can still prevent unlocking. Where: `packages/laputa-doas/request.xsh`, `profiles/qemu-workstation/usr/share/tinyland/desktop.conf`, `tests/integration/fixtures/workstation_doas.xsh`.",
+  "recommendation": "Qualify a recovery procedure with an independently authenticated administrator. Do not automatically restore an earlier, possibly more permissive policy or let an unlock request execute a command.",
   "done_when": [
-    "With a missing or malformed `/etc/doas.conf`, the right password opens the lock after a restart, a wrong one doesn't, and the user can become root to repair the file."
+    "After an installed restart with a missing, writable or malformed policy, the default lock accepts the correct password and rejects a wrong one. Ordinary administrative commands remain denied. Prove an authorized recovery path can repair the file without weakening those checks."
   ],
   "scope": [
-    "profiles/qemu-workstation/usr/lib/init/rc.d/01-workstation-lock.boot"
+    "packages/laputa-doas/request.xsh",
+    "profiles/qemu-workstation/usr/share/tinyland/desktop.conf",
+    "tests/integration/fixtures/workstation_doas.xsh"
   ],
   "decision_ids": [
     "LAP-211/doas"
