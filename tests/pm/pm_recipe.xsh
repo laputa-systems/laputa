@@ -1,6 +1,8 @@
 ##! Behavior coverage for the typed package-recipe boundary.
 use pm.catalog
 use pm.fingerprint
+use pm.graph
+use pm.policy
 use pm.recipe
 use pm.sources
 use pm.target
@@ -66,10 +68,11 @@ test test_flex_local_source_matches_declared_checksum [fs, env, error] {
   assert_local_source_checksums("flex")
 }
 
-test test_vulkan_headers_build_root_carries_the_cxx_toolchain [fs, env, error] {
-  let pkg = recipe.load_package(p"packages/vulkan-headers")?
-
-  assert "llvm-toolchain" in pkg.mkdeps_host, "vulkan-headers runs CMake's C++ compiler test, so its build root needs the compiler driver and libc++"
+test test_vulkan_headers_install_needs_only_the_source_archive [fs, env, error] {
+  for build in [policy.x86_64_docker(), policy.aarch64_docker()] {
+    let packages = catalog.load_for_target(p".", build.target)?
+    assert graph.build_closure(packages, ["vulkan-headers"], build)? == ["vulkan-headers"]
+  }
 }
 
 test test_recipe_selects_target_filetree_variant [fs, env, error] {

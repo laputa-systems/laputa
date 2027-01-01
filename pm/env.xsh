@@ -53,16 +53,6 @@ export pure meson_localstatedir_arg() -> Str {
   f"-Dlocalstatedir={localstatedir}"
 }
 
-## Exported PM declaration `cmake_install_prefix_arg`.
-export pure cmake_install_prefix_arg() -> Str {
-  f"-DCMAKE_INSTALL_PREFIX={prefix}"
-}
-
-## Exported PM declaration `cmake_install_libdir_arg`.
-export pure cmake_install_libdir_arg() -> Str {
-  f"-DCMAKE_INSTALL_LIBDIR={libdir_name}"
-}
-
 pure root_is_empty(root: Path) -> Bool {
   root == fp""
 }
