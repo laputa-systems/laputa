@@ -1,5 +1,6 @@
 use installer.build_profiles
 use installer.host
+use installer.media_host
 
 proc environment_for(purpose: host.InstallerBuildPurpose, kernel_source: Str?) -> Record {
   host.installer_build_environment(
@@ -40,9 +41,9 @@ test test_installer_build_environment_passes_a_kernel_source_through [error] {
 }
 
 test test_combined_profile_build_order_and_single_profile_selection [error] {
-  assert build_profiles.candidates("combined") == ["qemu-maintained", "qemu-workstation"]
-  assert build_profiles.candidates("qemu-maintained") == ["qemu-maintained"]
-  assert build_profiles.candidates("qemu-tinyland-ghostty") == ["qemu-tinyland-ghostty"]
+  assert build_profiles.candidates(media_host.media_selection("combined")) == ["qemu-maintained", "qemu-workstation"]
+  assert build_profiles.candidates(media_host.media_selection("qemu-maintained")) == ["qemu-maintained"]
+  assert build_profiles.candidates(media_host.media_selection("qemu-tinyland-ghostty")) == ["qemu-tinyland-ghostty"]
 }
 
 test test_installer_make_prepares_the_selected_profiles_before_one_image [process, error] {

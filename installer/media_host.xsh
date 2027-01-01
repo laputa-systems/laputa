@@ -363,6 +363,14 @@ export proc build_installer_iso(iso: Path, kernel: Path, arch: Str, payloads: Li
   write_iso_hybrid_gpt(iso, total_sectors, partitions)
 }
 
+## A named profile or the Server and Desktop installer.
+export enum MediaSelection { NamedProfile(Str), CombinedMedia }
+
+## Decode the installer profile argument shared by the builder and image assembler.
+export pure media_selection(raw: Str) -> MediaSelection {
+  if raw == "combined" { CombinedMedia } else { NamedProfile(raw) }
+}
+
 ## A caller-selected single profile or a fixed choice on combined media.
 export enum BundleProfile { Single(Str), Combined(installation_profile.InstallerProfile) }
 

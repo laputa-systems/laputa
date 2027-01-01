@@ -255,19 +255,22 @@ proc build_host() {
   let kernel = host.installer_env_path("LAPUTA_INSTALLER_KERNEL", fp"{work}/laputa-installer-{arch}.vmlinuz")?
   let kernel_source_raw = host.installer_env_value("LAPUTA_INSTALLER_KERNEL_SOURCE", "")
   let repo_url = host.installer_env_value("LAPUTA_REPO_URL", "http://127.0.0.1:3000")
-  let profile = host.installer_profile()?
+  let selection = media_host.media_selection(host.installer_profile()?)
   let xsh = host.installer_env_path("XSH_HOST", process.which("xsh")?)?
   let target_esp_mb = f"{host.installer_target_esp_mib()?}"
   let installer_root_mb = host.installer_env_value("LAPUTA_INSTALLER_ROOT_MB", "")
   let installer_ci = host.installer_env_value("LAPUTA_INSTALLER_CI", "1")
-  let combined = profile == "combined"
+  let combined = selection is media_host.CombinedMedia
   if combined and arch != "x86_64" {
     fail "combined installer currently supports x86_64 only"
   }
   if combined and kernel_source_raw != "" {
     fail "combined installer requires the server profile kernel"
   }
-  let primary_profile = if combined { media_host.Combined(installation.Server) } else { media_host.Single(profile) }
+  let primary_profile = match selection {
+    media_host.CombinedMedia => media_host.Combined(installation.Server)
+    media_host.NamedProfile(name) => media_host.Single(name)
+  }
   let desktop = media_host.Combined(installation.Desktop)
   let outputs = system_build.outputs(fp"{root}/target/laputa/{media_host.bundle_name(primary_profile)}")
   let bundle_lease = build_store.lease_path(outputs.disk)?
