@@ -2,7 +2,73 @@ use installer.phase
 use installer.disk_layout
 use system.installer_proof as proof
 use system.qemu
+use system.image
+use system.boot_next
 use vmlib.vm
+
+test test_power_cut_retains_only_incomplete_gpt_and_no_completion [fs, error] { |ctx|
+  let dir = test.temp_dir(ctx, name: "power-cut")?
+  let target = fp"{dir}/target.img"
+  let log = fp"{dir}/installer.log"
+  target.write(bytes.zero(8192)?)
+  let partition = phase.phase_line(.Partition, .Passed, 1, {bytes: 0, sha256: "", expected: ""})?
+  log.write(f"{partition}\n")
+  let incomplete = boot_next.guid_bytes(disk_layout.incomplete_root_partuuid())?
+  let entry = image.image_gpt_entry(bytes.zero(16)?, incomplete, 1, 1, "LAPUTA_ROOT_INCOMPLETE")?
+  for header in [512, 7680] {
+    let table = if header == 512 { 2 } else { 12 }
+    let _ = bytes.write_at(target, header, b"EFI PART", create: false)?
+    let _ = bytes.write_at(target, header + 72, bytes.pack_le(table, 8)?, create: false)?
+    let _ = bytes.write_at(target, header + 80, bytes.pack_le(3, 4)?, create: false)?
+    let _ = bytes.write_at(target, header + 84, bytes.pack_le(128, 4)?, create: false)?
+    let _ = bytes.write_at(target, table * 512 + 256, entry, create: false)?
+  }
+  let saved = target.read_bytes()?
+  proof.installer_check_power_cut(log, target)
+  target.write(bytes.zero(8192)?)
+  proof.installer_check_power_cut(log, target)
+  target.write(saved)
+  for table in [2, 12] {
+    let _ = bytes.write_at(target, table * 512 + 256 + 16, b"XXXXXXXXXXXXXXXX", create: false)?
+    assert proof.installer_check_power_cut(log, target) is Err(_)
+    target.write(saved)
+    let final = image.image_gpt_entry(bytes.zero(16)?, incomplete, 1, 1, "LAPUTA_ROOT")?
+    let _ = bytes.write_at(target, table * 512 + 256, final, create: false)?
+    assert proof.installer_check_power_cut(log, target) is Err(_)
+    target.write(saved)
+  }
+  let _ = bytes.write_at(target, 512 + 72, bytes.pack_le(16, 8)?, create: false)?
+  assert proof.installer_check_power_cut(log, target) is Err(_)
+  target.write(saved)
+  let finished = phase.phase_line(.Image, .Passed, 1, {bytes: 1, sha256: "a", expected: "a"})?
+  log.write(f"{partition}\n{finished}\n")
+  assert proof.installer_check_power_cut(log, target) is Err(_)
+  log.write(f"{partition}\nLAPUTA_INSTALLER_CI_OK\n")
+  assert proof.installer_check_power_cut(log, target) is Err(_)
+  log.write(f"{partition}\nKernel panic\n")
+  assert proof.installer_check_power_cut(log, target) is Err(_)
+}
+
+test test_power_cut_backend_uses_disposable_target_and_no_network [error] {
+  let target = vm.qemu_target("Linux", "x86_64")?
+  let config = vm.QemuConfig(p"qemu-system-x86_64", target)
+  let argv = qemu.qemu_installer_argv(config, qemu.DirectKernel, "", "", "512M", p"/kernel", p"/medium", p"/target", qemu.SerialStdio, target_backend: .InstallerTargetPowerCut)
+  assert "if=none,id=target,format=raw,throttling.bps-write=33554432,file=/target" in argv
+  assert "if=none,id=installer,format=raw,readonly=on,file=/medium" in argv
+  assert "-netdev" not in argv and "-nic" in argv
+}
+
+test test_power_cut_requires_observed_write_headroom [error] {
+  assert proof.installer_power_cut_has_headroom(128MiB, 32MiB)
+  assert !proof.installer_power_cut_has_headroom(128MiB, 64MiB)
+  assert !proof.installer_power_cut_has_headroom(128MiB, 128MiB)
+  assert !proof.installer_power_cut_has_headroom(64MiB, 0)
+  assert !proof.installer_power_cut_has_headroom(128MiB, -1)
+  assert proof.installer_power_cut_timely(0)
+  assert proof.installer_power_cut_timely(1000000000)
+  assert !proof.installer_power_cut_timely(1000000001)
+  assert !proof.installer_power_cut_timely(-1)
+}
 
 test test_cli_refuses_combined_medium_and_disconnect_faults [fs, process, env, error] { |ctx|
   let root = fs.cwd()?
@@ -11,6 +77,18 @@ test test_cli_refuses_combined_medium_and_disconnect_faults [fs, process, env, e
   let result = run.capture --text LAPUTA_INSTALLER_PROFILE=qemu-workstation LAPUTA_INSTALLER_MEDIUM_FAULT=read-error LAPUTA_INSTALLER_TARGET_FAULT=disconnect $executable $script
   assert !result.status.ok
   assert "medium and target faults cannot be combined" in result.stderr
+}
+
+test test_cli_recognizes_power_cut_and_refuses_combined_faults [fs, process, env, error] { |ctx|
+  let root = fs.cwd()?
+  let executable = ctx.xsh_bin
+  let script = fp"{root}/installer-qemu-test.xsh"
+  let result = run.capture --text LAPUTA_INSTALLER_PROFILE=qemu-workstation LAPUTA_INSTALLER_MEDIUM_FAULT=read-error LAPUTA_INSTALLER_TARGET_FAULT=power-cut $executable $script
+  assert !result.status.ok
+  assert "medium and target faults cannot be combined" in result.stderr
+  let invalid = run.capture --text LAPUTA_INSTALLER_PROFILE=qemu-workstation LAPUTA_INSTALLER_TARGET_FAULT=power-cuts $executable $script
+  assert !invalid.status.ok
+  assert "LAPUTA_INSTALLER_TARGET_FAULT must be" in invalid.stderr
 }
 
 test test_disconnect_waits_for_copy_beyond_esp_and_before_completion [error] {

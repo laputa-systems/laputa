@@ -14,7 +14,7 @@ use system.qemu
 use system.types
 use vmlib.vm
 
-error InstallerProofError = Failed(kind: Str, message: Str) | MediumReadError | TargetWriteError | TargetDisconnected
+error InstallerProofError = Failed(kind: Str, message: Str) | MediumReadError | TargetWriteError | TargetDisconnected | TargetPowerCut
 
 const rejected_extra_word = "init=/laputa-rejected-extra"
 
@@ -175,6 +175,16 @@ export pure installer_copy_in_progress(reports: List[phase.PhaseReport], baselin
   partitions.len() == 1 and finished.is_empty() and root_written and baseline >= 0 and esp_bytes > 0 and written - baseline > esp_bytes + 16MiB
 }
 
+## Leave at least 64 MiB unwritten at the QMP observation used for a power cut.
+export pure installer_power_cut_has_headroom(image_bytes: Int, written: Int) -> Bool {
+  written >= 0 and image_bytes > 64MiB and written < image_bytes - 64MiB
+}
+
+## Require the power-cut signal within one second of the QMP observation.
+export pure installer_power_cut_timely(elapsed_ns: Int) -> Bool {
+  elapsed_ns >= 0 and elapsed_ns <= 1000000000
+}
+
 ## Require a failed installer whose image-copy phase never completed.
 export proc installer_check_disconnect_log(log: Path) [fs, error] {
   let text = log.read_text()?.replace("\r", with: "")
@@ -204,6 +214,50 @@ export proc installer_proof_target_disconnect(request: InstallerProofRequest) [f
     Ok(_) => fail "installer accepted a disconnected target"
   }
   print "LAPUTA_INSTALLER_TARGET_DISCONNECT_OK" $log
+}
+
+## Check that neither GPT header names a completed root after a power cut.
+export proc installer_check_power_cut(log: Path, target: Path) [fs, error] {
+  let text = log.read_text()?.replace("\r", with: "")
+  guard !("LAPUTA_INSTALLER_CI_OK" in text) and !("LAPUTA_INSTALLER_CI_FAILED" in text) else { fail "installer reported completion before the power cut" }
+  guard !("Kernel panic" in text) and !("not syncing" in text) and !("Attempted to kill init" in text) else { fail "installer panicked before the power cut" }
+  let reports = [phase.phase_parse(line)? for line in text.lines() if phase.phase_is_report(line)]
+  guard [report for report in reports if report.phase == .Partition and report.ok].len() == 1 else { fail "installer did not partition the target" }
+  guard [report for report in reports if report.phase == .Image or report.phase == .Complete].is_empty() else { fail "installer completed image copy before power cut" }
+  let size = target.metadata()?.size
+  guard size >= 4096 and size % 512 == 0 else { fail "target has invalid size" }
+  let unfinished = boot_next.guid_bytes(disk_layout.incomplete_root_partuuid())?
+  let incomplete_entry = image.image_gpt_entry(bytes.zero(16)?, unfinished, 1, 1, "LAPUTA_ROOT_INCOMPLETE")?
+  for offset in [512, size - 512] {
+    let header = bytes.read_at(target, offset, 512)?
+    if header[..8] == b"EFI PART" {
+      let table = bytes.unpack_le(header, 8, offset: 72)?
+      let count = bytes.unpack_le(header, 4, offset: 80)?
+      let stride = bytes.unpack_le(header, 4, offset: 84)?
+      guard count >= 3 and stride >= 128 and table > 0 and table < size / 512 and stride <= 4096 else { fail "invalid target GPT entry table" }
+      let entry_offset = table * 512 + 2 * stride
+      guard entry_offset <= size - 128 else { fail "target GPT entry is out of bounds" }
+      let entry = bytes.read_at(target, entry_offset, 128)?
+      guard entry[16..32] == unfinished and entry[56..128] == incomplete_entry[56..128] else { fail "target GPT names a completed root" }
+    }
+  }
+}
+
+## Cut power during copy and return the retained target for recovery proofs.
+export proc installer_proof_target_power_cut(request: InstallerProofRequest) [fs, process, env, net, time, error] -> Result[Path, Error] {
+  let work = fs.temp_sibling(fp"{request.work}/target-power-cut")?
+  work.mkdir(parents: false)
+  let target = fp"{work}/target.img"
+  let log = fp"{work}/installer.log"
+  let result = installer_proof_install({...request, work, target_image: target, installer_log: log, installer_qemu_log: fp"{work}/qemu.log"}, target_backend: .InstallerTargetPowerCut)
+  match result {
+    Err(InstallerProofError.TargetPowerCut {..}) => {}
+    Err(problem) => return Err(problem)
+    Ok(_) => fail "installer completed before power cut"
+  }
+  installer_check_power_cut(log, target)
+  print "LAPUTA_INSTALLER_POWER_CUT_OK" $target $log
+  target
 }
 
 proc check_usb_sata_target(request: InstallerProofRequest) {
@@ -383,6 +437,34 @@ proc installer_phase_reports(log: Path) -> Result[List[phase.PhaseReport]] {
   [phase.phase_parse(line)? for line in lines if phase.phase_is_report(line)]
 }
 
+proc wait_for_installer_copy(request: InstallerProofRequest, guest: vm.Guest, partition: image.RootPartition, target_esp_mib: Int, image_mib: Int, qmp_socket: Path, started: Int, deadline: Int, power_cut: Bool) [fs, process, net, time, error] -> Result[Int, Error] {
+  let _ = vm.watch(guest, "\"phase\":\"partition\"", ["LAPUTA_INSTALLER_CI_FAILED", "LAPUTA_INSTALLER_CI_OK", "Kernel panic"], started, deadline)?
+  let total_mib = disk_layout.ci_target_mib(target_esp_mib, image_mib, request.growth_mib)
+  let layout = disk_layout.disk_layout(total_mib * 1MiB / disk_layout.layout_sector_bytes, target_esp_mib * 1MiB, disk_layout.ci_swap_bytes, partition.length)?
+  let marker = bytes.read_at(request.outputs.disk, partition.offset + 1024, 1024)?
+  guard marker != bytes.zero(1024)? else { fail "profile root marker is empty" }
+  let marker_offset = layout.root_a.start * disk_layout.layout_sector_bytes + 1024
+  let initial_rows = qemu.qmp_query_blockstats(qmp_socket, 5000)?
+  guard let initial = qemu.qmp_blockstats_device(initial_rows, "target") else { fail "QMP omitted the target backend" }
+  loop {
+    guard time.monotonic()? < deadline else { fail "timed out waiting for target image copy" }
+    let text = request.installer_log.read_text()?
+    guard !("LAPUTA_INSTALLER_CI_FAILED" in text) and !("LAPUTA_INSTALLER_CI_OK" in text) and !("Kernel panic" in text) else { fail "installer stopped before interruption" }
+    let reports = installer_phase_reports(request.installer_log)?
+    guard [report for report in reports if report.phase == .Image or report.phase == .Complete].is_empty() else { fail "installer finished copying before interruption" }
+    let observed = time.monotonic()?
+    let rows = qemu.qmp_query_blockstats(qmp_socket, 5000)?
+    guard let stats = qemu.qmp_blockstats_device(rows, "target") else { fail "QMP omitted the target backend" }
+    let root_written = bytes.read_at(request.target_image, marker_offset, 1024)? == marker
+    if installer_copy_in_progress(reports, initial.wr_bytes, stats.wr_bytes, target_esp_mib * 1MiB, root_written) {
+      guard !power_cut or installer_power_cut_has_headroom(partition.length, stats.wr_bytes) else { fail "target copy may have finished before power cut" }
+      return observed
+    }
+    if process.wait_timeout([guest.handle], 0ms)? != null { fail "installer exited before interruption" }
+    time.sleep(50ms)
+  }
+}
+
 proc check_phase_reports(reports: List[phase.PhaseReport], receipt_sha256: Str) {
   for expected in phase.phase_all() {
     let seen = [report for report in reports if report.phase == expected]
@@ -505,8 +587,8 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
   guard topology != .UsbSata or medium == qemu.InstallerRaw else { fail "USB SATA installer proof does not support a faulted medium" }
   guard topology != .UsbSata or target_backend == qemu.InstallerTargetRaw else { fail "USB SATA installer proof does not support a faulted target" }
   guard medium == qemu.InstallerRaw or target_backend == qemu.InstallerTargetRaw else { fail "medium and target faults cannot be combined" }
-  if target_backend is .InstallerTargetNbd(_) {
-    guard request.target_image == fp"{request.work}/target.img" and !request.target_image.exists() else { fail "NBD target must be a new image in the proof work directory" }
+  if target_backend is .InstallerTargetNbd(_) or target_backend == .InstallerTargetPowerCut {
+    guard request.target_image == fp"{request.work}/target.img" and !request.target_image.exists() else { fail "fault target must be a new image in the proof work directory" }
   }
   if topology == .UsbSata { check_usb_sata_target(request) }
   let lease = build_store.lease_path(request.outputs.disk)?
@@ -526,13 +608,13 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
   ensure_file(request.installer_iso, "installer-iso")
   ensure_file(request.installer_kernel, "installer-kernel")
   ensure_dir(request.work)
-  if topology == .VirtioControl and !(target_backend is .InstallerTargetNbd(_)) { request.target_image.remove() }
+  if topology == .VirtioControl and !(target_backend is .InstallerTargetNbd(_)) and target_backend != .InstallerTargetPowerCut { request.target_image.remove() }
   request.installer_log.remove()
   let target_esp_mib = host.installer_target_esp_mib()?
   let partition = image.root_partition(request.outputs.disk)?
   let image_mib = ceil_div(partition.length, 1MiB)
   ensure_dir(request.target_image.parent())
-  if topology == .UsbSata or target_backend is .InstallerTargetNbd(_) { request.target_image.write_new("") } else { request.target_image.write("") }
+  if topology == .UsbSata or target_backend is .InstallerTargetNbd(_) or target_backend == .InstallerTargetPowerCut { request.target_image.write_new("") } else { request.target_image.write("") }
   request.target_image.truncate(disk_layout.ci_target_mib(target_esp_mib, image_mib, request.growth_mib) * 1MiB)
 
   let nbd: ProcessHandle? = if let .InstallerTargetNbd(socket) = target_backend {
@@ -562,6 +644,11 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
   let install_started = time.monotonic()?
   let installer_qmp_socket = system_build.qmp_socket_path(fp"{request.work}/installer")
   installer_qmp_socket.remove()
+  defer {
+    if target_backend == .InstallerTargetPowerCut {
+      if let Err(problem) = installer_qmp_socket.remove() { eprint f"power-cut QMP socket cleanup failed: {problem.message}" }
+    }
+  }
   let installer_argv = if topology == .UsbSata {
     let firmware = vm.firmware(qemu_config)?
     qemu.qemu_usb_sata_installer_argv(qemu_config, firmware, rejected_extra_word, request.installer_iso, request.target_image, qemu.SerialFile(request.installer_log), installer_qmp_socket)?
@@ -586,29 +673,17 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
   let guest = vm.start(qemu_config.qemu, installer_argv, request.installer_log, request.installer_qemu_log)?
   defer vm.stop(guest)
   let watch_started = time.monotonic()?
-  if let child = nbd {
+  if nbd != null or target_backend == .InstallerTargetPowerCut {
     let deadline = watch_started + request.timeout_seconds * 1000000000
-    let _ = vm.watch(guest, "\"phase\":\"partition\"", ["LAPUTA_INSTALLER_CI_FAILED", "LAPUTA_INSTALLER_CI_OK", "Kernel panic"], watch_started, deadline)?
-    let total_mib = disk_layout.ci_target_mib(target_esp_mib, image_mib, request.growth_mib)
-    let layout = disk_layout.disk_layout(total_mib * 1MiB / disk_layout.layout_sector_bytes, target_esp_mib * 1MiB, disk_layout.ci_swap_bytes, partition.length)?
-    let marker = bytes.read_at(request.outputs.disk, partition.offset + 1024, 1024)?
-    guard marker != bytes.zero(1024)? else { fail "profile root marker is empty" }
-    let marker_offset = layout.root_a.start * disk_layout.layout_sector_bytes + 1024
-    let initial_rows = qemu.qmp_query_blockstats(installer_qmp_socket, 5000)?
-    guard let initial = qemu.qmp_blockstats_device(initial_rows, "target") else { fail "QMP omitted the target backend" }
-    loop {
-      guard time.monotonic()? < deadline else { fail "timed out waiting for target image copy" }
-      let text = request.installer_log.read_text()?
-      guard !("LAPUTA_INSTALLER_CI_FAILED" in text) and !("LAPUTA_INSTALLER_CI_OK" in text) and !("Kernel panic" in text) else { fail "installer stopped before target disconnect" }
-      let reports = installer_phase_reports(request.installer_log)?
-      guard [report for report in reports if report.phase == .Image or report.phase == .Complete].is_empty() else { fail "installer finished copying before disconnect" }
-      let rows = qemu.qmp_query_blockstats(installer_qmp_socket, 5000)?
-      guard let stats = qemu.qmp_blockstats_device(rows, "target") else { fail "QMP omitted the target backend" }
-      let root_written = bytes.read_at(request.target_image, marker_offset, 1024)? == marker
-      break when installer_copy_in_progress(reports, initial.wr_bytes, stats.wr_bytes, target_esp_mib * 1MiB, root_written)
-      if process.wait_timeout([guest.handle], 0ms)? != null { fail "installer exited before target disconnect" }
-      time.sleep(50ms)
+    let observed = wait_for_installer_copy(request, guest, partition, target_esp_mib, image_mib, installer_qmp_socket, watch_started, deadline, target_backend == .InstallerTargetPowerCut)?
+    if target_backend == .InstallerTargetPowerCut {
+      process.kill(guest.handle.pid, signal: "KILL")
+      guard installer_power_cut_timely(time.monotonic()? - observed) else { fail "power cut was too late after copy observation" }
+      guard let stopped = process.wait_timeout([guest.handle], 5s)? else { fail "power-cut guest did not stop" }
+      guard stopped.status.signaled() and stopped.status.shell_code()? == 137 else { fail "guest exited before power cut" }
+      return Err(InstallerProofError.TargetPowerCut("installer power was cut during image copy"))
     }
+    guard let child = nbd else { fail "missing NBD server" }
     child.cancel(signal: "KILL")
     let _ = vm.watch(guest, "LAPUTA_INSTALLER_CI_FAILED", ["LAPUTA_INSTALLER_CI_OK", "Kernel panic", "not syncing", "Attempted to kill init"], watch_started, deadline)?
     installer_check_disconnect_log(request.installer_log)
