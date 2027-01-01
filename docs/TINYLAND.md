@@ -600,8 +600,12 @@ profile installs, and pulls the cable while Wi-Fi is up. It also compares when t
 there on a machine with a cable, without any adapter, with a cable that nothing answers DHCP
 on, and with a saved network out of range. The access point is the same `wpa_supplicant` source with its access point
 mode, in a network namespace of its own. The user joins with a wrong and the right password,
-the access point goes away and comes back, and the machine restarts. An open network with the
-name of a saved one, hostile names, and the attacks of the third proof above get nowhere:
+the access point goes away and comes back, and the machine restarts. The machine must rejoin
+the saved network on its own and the desktop user must be able to forget it. The drill checks
+hostile names and an open network with the same name as a saved one. It runs the privilege
+checks last because they change the password and access rules on the disk.
+
+Run the full drill with
 
 ```sh
 make wifi-workstation
