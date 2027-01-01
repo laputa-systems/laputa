@@ -1,6 +1,7 @@
 ##! Shared payload archive encoding and its process-scoped fingerprint.
 use store
 use types
+use confined
 
 ## Writes a payload archive with PM's payload encoding.
 export proc create(tarball: Path, dest: Path, archive_paths: List[Path]) [fs, error] -> Result[Unit, Error] {
@@ -43,6 +44,12 @@ proc recreate_legacy(tarball: Path, tree: Path, destination: Path) [fs, error] {
   archive.create(destination, tree, paths, .Tar, compression: .Gzip)
 }
 
+proc publish_verified(source: Path, destination: Path) [fs, error] {
+  let source_root = fs.open_root(source.parent)?
+  let dest_root = fs.open_root(destination.parent)?
+  fs.root_install_file(source_root, confined.rel(source.name)?, dest_root, confined.rel(destination.name)?, 0o644, overwrite: false)
+}
+
 ## Verifies a stored payload and publishes its reproducible distribution object.
 export proc distribution_encode(receipt: types.ArtifactReceipt, destination: Path) [fs, error] -> Result[DistributionPayload, Error] {
   let verified = store.verify_receipt(receipt)?
@@ -70,7 +77,7 @@ export proc distribution_encode(receipt: types.ArtifactReceipt, destination: Pat
     return Err(types.PmError.PackageContract("distribution payload cannot reproduce legacy payload"))
   }
   let result = {tar_sha256, object_sha256: hash.sha256(packed)?.hex(), object_size: packed.metadata()?.size}
-  archive.compress(tarball, destination, format: .Zstd)
+  publish_verified(packed, destination)
   result
 }
 
@@ -101,6 +108,5 @@ export proc distribution_decode(
   if hash.sha256(legacy)?.hex() != legacy_sha256 {
     return Err(types.PmError.PackageContract("distribution payload legacy digest mismatch"))
   }
-  let paths = [entry.path for entry in archive.list(tarball, .Tar, compression: .Plain)?]
-  archive.create(destination, fp"{work}/tree", paths, .Tar, compression: .Gzip)
+  publish_verified(legacy, destination)
 }
