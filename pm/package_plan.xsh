@@ -1,6 +1,6 @@
 ##! Select package catalog objects for an existing PM build plan.
-use pm.digest as pm_digest
 use pm.package_catalog as catalog
+use pm.package_download
 use pm.plan
 use pm.store
 use pm.types
@@ -20,15 +20,12 @@ pure matches(node: types.PlanNode, row: catalog.PackageRow) -> Bool {
     and row.runtime_dependency_keys == store.receipt_runtime_dependency_keys(node)
 }
 
-## Select from an authenticated catalog; PRESENT names objects already verified in the local cache.
-export proc package_plan_select(value: types.BuildPlan, remote: catalog.PackageCatalog, present: List[Str]) [error] -> Result[PackagePlanSelection, Error] {
+## Select from an authenticated catalog and verify present objects in CACHE.
+export proc package_plan_select(value: types.BuildPlan, remote: catalog.PackageCatalog, cache: Path) [fs, error] -> Result[PackagePlanSelection, Error] {
   plan.validate(value)
   catalog.validate(remote)
   guard remote.target == types.target_text(value.target) else {
     return Err(types.PmError.PackageContract("package catalog target differs from build plan"))
-  }
-  for digest in present {
-    guard pm_digest.digest_is_sha256(digest) else { return Err(types.PmError.PackageContract("invalid cached object digest")) }
   }
   var by_key: Map[catalog.PackageRow] = {}
   for row in remote.packages { by_key[row.artifact_key] = row }
@@ -41,6 +38,6 @@ export proc package_plan_select(value: types.BuildPlan, remote: catalog.PackageC
     }
     missing += [node]
   }
-  let objects = catalog.acquisition(remote, [row.artifact_key for row in matched], present)?
+  let objects = package_download.package_download_missing(remote, [row.artifact_key for row in matched], cache)?
   PackagePlanSelection(matched:, missing:, objects:)
 }
