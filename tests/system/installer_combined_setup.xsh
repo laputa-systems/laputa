@@ -5,7 +5,7 @@ use installer.installation_profile as profile
 proc fixture(root: Path, name: Str, profile: Str) {
   let dir = root / name
   (dir / "esp").mkdir(parents: true)
-  payload.payload_write(dir / "payload.json", {format: payload.payload_format, profile: profile, image_bytes: 4, image_sha256: "image", receipt_sha256: "receipt"})
+  payload.payload_write(dir / "payload.json", {format: payload.payload_format, profile: profile, image_bytes: 4, image_sha256: "image", receipt_sha256: "receipt", pack: null})
   (dir / payload.payload_efi_stub_path).write("stub")
   (dir / payload.payload_efi_kernel_path).write("kernel")
 }

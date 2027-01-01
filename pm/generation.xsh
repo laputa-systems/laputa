@@ -698,7 +698,12 @@ export proc read_generation_receipt(output_root: Path) [fs, error] -> Result[typ
 }
 
 proc generation_read_receipt_in(output: FsRoot) -> Result[types.GenerationReceipt] {
-  let dto = json.decode(output.read_text(generation_receipt_rel())?)?.require(GenerationReceiptDto)?
+  parse_generation_receipt(output.read_text(generation_receipt_rel())?)
+}
+
+## Validate a generation receipt from an open root or its filesystem image.
+export proc parse_generation_receipt(text: Str) [error] -> Result[types.GenerationReceipt, Error] {
+  let dto = json.decode(text)?.require(GenerationReceiptDto)?
   let receipt = generation_receipt_from_dto(dto)?
   generation_validate_receipt(receipt)
   receipt

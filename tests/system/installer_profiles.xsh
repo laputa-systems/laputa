@@ -24,6 +24,7 @@ test test_payload_manifest_identity_must_match_selection [fs, error] { |ctx|
     image_bytes: 1,
     image_sha256: "image",
     receipt_sha256: "receipt",
+    pack: null,
   }
   payload.payload_write(file, manifest)
   let read = payload.payload_read(file)?

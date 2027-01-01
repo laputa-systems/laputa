@@ -9,6 +9,7 @@ use system.build as system_build
 use system.build_store
 use system.efi
 use system.image as system_image
+use system.update_pack
 
 const installer_esp_partuuid = "77777777-7777-7777-7777-777777777777"
 
@@ -314,11 +315,12 @@ proc build_host() {
     path_value.remove()
   }
 
+  let jobs = host.installer_env_value("LAPUTA_INSTALLER_JOBS", "4") as Int
   package_roots_host.prepare(
     root,
     arch,
     repo_url,
-    host.installer_env_value("LAPUTA_INSTALLER_JOBS", "4") as Int,
+    jobs,
     fp"{work}/packages",
     roots,
   )
@@ -338,18 +340,26 @@ proc build_host() {
   let loaders = build_loaders(work, arch, boot_kernel, bundle.efi_stub, {xsh, mkfs_vfat: fp"{roots.tools}/usr/bin/mkfs.vfat", fat_put: fp"{roots.tools}/usr/lib/laputa-fs/fat-put"})?
   let linux_type = system_image.image_linux_partition_type_guid()?
   let share = fp"{roots.installer}/usr/share/laputa-installer"
-  let server_share = if combined { fp"{share}/server" } else { share }
-  media_host.stage_installer_payload(server_share, arch, loaders.installed, bundle, rootfs)
   var image_payloads: List[media_host.IsoPayload] = [
     {source: rootfs, type_guid: linux_type, partuuid: payload.payload_image_partuuid(), name: "LAPUTA_PAYLOAD"},
   ]
   let desktop_rootfs = fp"{work}/payload-desktop.ext4"
   defer desktop_rootfs.remove(missing_ok: true)
+  let packs = fs.tempdir_in(work)?
   if let candidate = desktop_bundle {
+    let server_pack = packs.host_path()? / "server.pack"
+    let desktop_pack = packs.host_path()? / "desktop.pack"
     let _ = system_image.extract_root_partition(candidate.disk, desktop_rootfs)?
     guard let stub = candidate.efi_stub else { fail "desktop profile has no stubx64.efi" }
-    media_host.stage_installer_payload(fp"{share}/desktop", arch, .StubKernel(stub, candidate.kernel), candidate, desktop_rootfs)
-    image_payloads = media_host.combined_image_payloads(rootfs, desktop_rootfs, linux_type)
+    let server = update_pack.Release(root: rootfs, kernel: bundle.kernel, receipt: bundle.receipt)
+    let desktop_release = update_pack.Release(root: desktop_rootfs, kernel: candidate.kernel, receipt: candidate.receipt)
+    let _ = update_pack.make(null, server, server_pack, jobs)?
+    let _ = update_pack.make(update_pack.Base(root: server.root, kernel: server.kernel), desktop_release, desktop_pack, jobs)?
+    media_host.stage_installer_payload(share / "server", arch, loaders.installed, bundle, rootfs, server_pack)
+    media_host.stage_installer_payload(share / "desktop", arch, .StubKernel(stub, candidate.kernel), candidate, desktop_rootfs, desktop_pack)
+    image_payloads = media_host.combined_image_payloads(server_pack, desktop_pack, linux_type)
+  } else {
+    media_host.stage_installer_payload(share, arch, loaders.installed, bundle, rootfs)
   }
   build_filesystems(root, work, xsh, target_esp_mb, installer_root_mb, if combined { "0" } else { installer_ci })
   media_host.build_installer_iso(

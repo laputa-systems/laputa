@@ -319,9 +319,21 @@ proc read_recipe(pack: Path, size: Int) -> Result[Opened, Error] {
 
 ## Rebuild the release in PACK from BASE as three new files at OUTPUT, and return their digests. The caller has checked the digest of PACK and compares the returned digests with the signed ones. After a failure, partial files remain.
 export proc apply(pack: Path, base: Base?, output: Release) [fs, error] -> Result[List[FileDigest], Error] {
-  let size = pack.metadata()?.size
+  rebuild(pack, pack.metadata()?.size, base, output, null)
+}
+
+## Rebuild from the verified prefix of a sector-padded partition. A block device has no regular file size.
+## Bind all three outputs to the installer manifest before allocating files on the installed state partition.
+export proc apply_partition(pack: Path, size: Int, base: Base?, output: Release, expected: List[FileDigest]) [fs, error] -> Result[List[FileDigest], Error] {
+  rebuild(pack, size, base, output, expected)
+}
+
+proc rebuild(pack: Path, size: Int, base: Base?, output: Release, expected: List[FileDigest]?) -> Result[List[FileDigest], Error] {
   let {recipe, end} = read_recipe(pack, size)?
   check_recipe(recipe, size - end)
+  if expected != null and (recipe.output != expected or recipe.base.is_empty() != (base == null)) {
+    return Err(refuse("the pack does not describe the chosen generation and base"))
+  }
   let base_paths: List[Path] = if recipe.base.is_empty() { [] } else { base_files(base) }
   guard file_digests(base_paths)? == recipe.base else { return Err(refuse("the pack was made for another base")) }
 

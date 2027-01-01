@@ -64,7 +64,7 @@ test test_console_noise_and_unknown_phases_are_not_reports [error] {
 test test_payload_manifest_round_trips_and_checks_its_format [fs, error] { |ctx|
   let root = test.temp_dir(ctx, name: "installer-payload")?
   let manifest_path = fp"{root}/payload.json"
-  let manifest = {format: payload.payload_format, profile: "qemu-tinyland-ghostty", image_bytes: 4096, image_sha256: "aa", receipt_sha256: "bb"}
+  let manifest: payload.PayloadManifest = {format: payload.payload_format, profile: "qemu-tinyland-ghostty", image_bytes: 4096, image_sha256: "aa", receipt_sha256: "bb", pack: null}
   payload.payload_write(manifest_path, manifest)
   assert payload.payload_read(manifest_path)? == manifest
 

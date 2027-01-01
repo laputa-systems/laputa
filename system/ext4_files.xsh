@@ -21,6 +21,9 @@ export type FileBlocks = {path: Str, size: Int, blocks: List[Int]}
 type Layout = {image: Path, blocks: Int, inodes_per_group: Int, inode_bytes: Int, tables: List[Int]}
 type Entry = {inode: Int, name: Str}
 
+## Filesystem usage in the image, independent of holes in the host file.
+export type Usage = {logical_bytes: Int, allocated_bytes: Int}
+
 pure le(data: Bytes, width: Int, offset: Int) -> Result[Int, Error] {
   bytes.unpack_le(data, width, offset: offset as UInt)
 }
@@ -32,6 +35,7 @@ proc layout(image: Path) -> Result[Layout, Error] {
   }
   let blocks = le(super, 4, 4)?
   let per_group = le(super, 4, 32)?
+  guard blocks > 0 and per_group > 0 else { return Err(Ext4Error.Unsupported("invalid ext4 group dimensions")) }
   let groups = (blocks + per_group - 1) / per_group
   let descriptors = bytes.read_at(image, block_bytes, groups * 32)?
   let tables = [le(descriptors, 4, group * 32 + 8)? for group in range(groups)]
@@ -107,6 +111,40 @@ proc directory_entries(of: Layout, inode: Bytes) -> Result[List[Entry], Error] {
     }
   }
   entries
+}
+
+## Account for all allocated ext4 blocks, including metadata and directories.
+export proc usage(image: Path) [fs, error] -> Result[Usage, Error] {
+  let of = layout(image)?
+  let free = le(bytes.read_at(image, 1024, 1024)?, 4, 12)?
+  guard free <= of.blocks and of.blocks * block_bytes == image.metadata()?.size else {
+    return Err(Ext4Error.Unsupported(f"{image} has inconsistent ext4 block counts"))
+  }
+  Usage(logical_bytes: of.blocks * block_bytes, allocated_bytes: (of.blocks - free) * block_bytes)
+}
+
+## Read a bounded portion of a regular file without mounting the filesystem.
+export proc read_file(image: Path, file: FileBlocks, offset: Int, length: Int) [fs, error] -> Result[Bytes, Error] {
+  guard offset >= 0 and offset <= file.size and length >= 0 and length <= file.size - offset else {
+    return Err(Ext4Error.Unsupported(f"range outside {file.path}"))
+  }
+  var chunks: List[Bytes] = []
+  var pos = offset
+  while pos < offset + length {
+    let index = pos / block_bytes
+    let block = file.blocks[index]
+    let start = pos % block_bytes
+    var count = 1
+    while (index + count) * block_bytes < offset + length and file.blocks[index + count] == (if block == 0 { 0 } else { block + count }) {
+      count += 1
+    }
+    let available = count * block_bytes - start
+    let remaining = offset + length - pos
+    let size = if remaining < available { remaining } else { available }
+    chunks += [if block == 0 { bytes.zero(size)? } else { bytes.read_at(image, (block * block_bytes + start) as UInt, size)? }]
+    pos += size
+  }
+  bytes.concat(chunks)
 }
 
 ## List every regular file of IMAGE in path order.
