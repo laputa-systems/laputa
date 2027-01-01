@@ -29,6 +29,43 @@ retained mechanisms and products with reasons, and unobserved coverage.
 Keep development, bootstrap and isolated oracle dependencies distinct.
 A proposed replacement changes no measured baseline.
 
+## Build dependencies
+
+The PM graph reports which runtime, bootstrap, proof and build inputs lead to
+a provider. It resolves both Linux musl architectures from the same checkout.
+From the repository root, with the pinned host tools on `PATH`, run
+
+```sh
+export XSH_MODULE_PATH="$PWD"
+xsh qualification/native-census/census.xsh -- dependencies
+xsh qualification/native-census/census.xsh -- dependencies --providers llvm-toolchain --providers llvm-static
+xsh qualification/native-census/census.xsh -- ratchet HEAD^1
+```
+
+The default provider is CMake. Compare the output with
+[`cmake.json`](../qualification/native-census/cmake.json). When retiring a
+dependency, regenerate that file with `dependencies` piped through `jaq .` and
+review the removed edges. Tests compare the allowance to the resolved graph.
+CI also rejects additions relative to the integration parent, including a new
+consumer in place of a removed one. The graph records declarations. Cargo build
+scripts, generation tools and the producers of imported artifacts still need
+separate source and execution checks.
+
+The native recipe comparison runs all selected PM proofs with no network in
+the build container. On each native Linux host with Docker, fetch the pinned
+inputs and compare the payload digests from two empty artifact stores.
+
+```sh
+arch=$(uname -m)
+make host-xsh fetch-seed seed
+XSH_MODULE_PATH="$PWD:$PWD/.out/seed/$arch/core" \
+  ".out/host/$arch/xsh" qualification/native-recipes/build.xsh -- qualify "$arch" --fetch
+```
+
+The SDKs still install discovery metadata for external consumers. Only the
+independent comparison against the previous SDK needs an external CMake
+reader. Neither recipe builds nor package proofs execute it.
+
 ## Run it
 
 Build and compose the profile's runtime roots with the existing commands, then
