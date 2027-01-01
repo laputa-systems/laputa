@@ -25,8 +25,8 @@ pure hex_bytes(text: Str) -> Result[Bytes, Error] {
   bytes.from_ints([digits[index * 2] * 16 + digits[index * 2 + 1] for index in range(digits.len() / 2)])
 }
 
-# A GUID is stored with its first three fields little-endian.
-pure guid_bytes(guid: Str) -> Result[Bytes, Error] {
+## Encode a GUID for a GPT entry or UEFI device path, with the first three fields little-endian.
+export pure guid_bytes(guid: Str) -> Result[Bytes, Error] {
   let raw = hex_bytes(guid.replace("-", with: ""))?
   guard raw.len() == 16 else { return Err(BootNextError.Unavailable(f"{guid} is not a GUID")) }
   bytes.concat([

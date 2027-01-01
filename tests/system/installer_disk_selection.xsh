@@ -2,6 +2,7 @@
 use installer.disk_selection
 
 const medium = "99999999-9999-4999-8999-999999999999"
+const medium_uuids = [medium]
 
 # A sysfs block tree whose disks each have the given partitions, as NAME and PARTUUID pairs.
 proc fixture_disk(sys_block: Path, name: Str, major: Int, partitions: List[List[Str]]) {
@@ -30,9 +31,26 @@ proc fixture_candidates(ctx: TestContext) -> Result[List[disk_selection.DiskCand
   let mounted = disk_selection.mounted_numbers("22 1 10:1 / /mnt rw - ext4 /dev/sdc1 rw\n")
   let swaps = disk_selection.swap_devices("Filename Type Size Used Priority\n/dev/sdd1 partition 1 0 -2\n")
   [
-    disk_selection.disk_candidate(root, fp"/dev/{name}", medium, mounted, swaps, if name == "sdf" { ["xfs"] } else { [] })?
+    disk_selection.disk_candidate(root, fp"/dev/{name}", medium_uuids, mounted, swaps, if name == "sdf" { ["xfs"] } else { [] })?
     for name in ["sda", "sdb", "sdc", "sdd", "sde", "sdf", "sdg"]
   ]
+}
+
+test test_any_exact_installer_uuid_marks_the_disk_as_medium [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "installer-identities")?
+  let root_uuid = "11111111-1111-4111-8111-111111111111"
+  let image_uuid = "22222222-2222-4222-8222-222222222222"
+  let desktop_uuid = "88888888-8888-8888-8888-888888888888"
+  fixture_disk(root, "sda", 8, [["root", root_uuid]])
+  fixture_disk(root, "sdb", 9, [["image", image_uuid]])
+  fixture_disk(root, "sdc", 10, [["desktop", desktop_uuid]])
+  fixture_disk(root, "sdd", 11, [["near", f"{root_uuid}-extra"]])
+  let installer_uuids = [root_uuid, image_uuid, desktop_uuid]
+
+  for name in ["sda", "sdb", "sdc"] {
+    assert disk_selection.disk_candidate(root, fp"/dev/{name}", installer_uuids, [], [], [])?.use == disk_selection.Medium
+  }
+  assert disk_selection.disk_candidate(root, p"/dev/sdd", installer_uuids, [], [], [])?.use is disk_selection.Occupied(_)
 }
 
 test test_each_disk_is_known_by_what_it_holds_and_who_uses_it [fs, error] { |ctx|
@@ -107,4 +125,34 @@ PARTUUID=33333333-3333-3333-3333-333333333333
 """,
   )
   assert disk_selection.ci_target_installed(root, [p"/dev/vda"])? == true
+}
+
+test test_partition_lookup_requires_exact_unique_partuuid [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "partition-identity")?
+  fixture_disk(root, "sda", 8, [["root", "root-id-extra"], ["payload", "payload-id"]])
+  assert disk_selection.partition_device(root, "root-id") is Err(_)
+  fp"{root}/sda/sda1/uevent".write("X=PARTUUID=root-id\n")
+  assert disk_selection.partition_device(root, "root-id") is Err(_)
+  assert disk_selection.partition_device(root, "") is Err(_)
+  assert disk_selection.partition_device(root, "payload-id")? == p"/dev/sda2"
+  fixture_disk(root, "sdb", 9, [["copy", "payload-id"]])
+  assert disk_selection.partition_device(root, "payload-id") is Err(_)
+}
+
+test test_partition_lookup_is_bound_to_unique_root_disk [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "partition-medium")?
+  fixture_disk(root, "sda", 8, [["root", "root-id"], ["payload", "payload-id"]])
+  fixture_disk(root, "sdb", 9, [["other", "other-id"]])
+  assert disk_selection.partition_device_on_medium(root, "root-id", "payload-id")? == p"/dev/sda2"
+  assert disk_selection.partition_device_on_medium(root, "root-id", "other-id") is Err(_)
+  assert disk_selection.partition_device_on_medium(root, "missing", "payload-id") is Err(_)
+  assert disk_selection.partition_device_on_medium(root, "root-id", "missing") is Err(_)
+  assert disk_selection.partition_device_on_medium(root, "", "payload-id") is Err(_)
+  assert disk_selection.partition_device_on_medium(root, "root-id", "") is Err(_)
+  assert disk_selection.partition_device_on_medium(root, "root", "payload-id") is Err(_)
+  assert disk_selection.partition_device_on_medium(root, "root-id", "payload") is Err(_)
+  fp"{root}/sdb/sdb1/uevent".write("PARTUUID=root-id\n")
+  assert disk_selection.partition_device_on_medium(root, "root-id", "payload-id") is Err(_)
+  fp"{root}/sdb/sdb1/uevent".write("PARTUUID=payload-id\n")
+  assert disk_selection.partition_device_on_medium(root, "root-id", "payload-id") is Err(_)
 }

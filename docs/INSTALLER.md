@@ -1,8 +1,8 @@
 # Laputa Installer
 
-A compact aarch64 or x86_64 hybrid ISO, written directly by XSH, that installs
-the composed generation of one profile ([QEMU](QEMU.md)) and is exercised under
-QEMU.
+XSH builds a hybrid ISO from the [profile generations](QEMU.md). An x86_64
+image can offer both Server and Desktop. Single-profile images are available
+for x86_64 and aarch64.
 
 **A new generation starts once.** Until it is confirmed, every reset returns to the
 generation that was confirmed last, even when the new kernel dies before userspace. On
@@ -12,9 +12,41 @@ by themselves.
 The generation is the profile build's own: the root filesystem inside
 its `disk.img` and its receipt are the payload, the installer writes that
 filesystem to the root partition and grows it, and the installed system's
-configuration is the profile overlay. The
-installer plans no system of its own. `INSTALLER_PROFILE` selects the profile:
+configuration is the profile overlay. The single-profile defaults remain
 `qemu-tinyland-ghostty` on x86_64 and `qemu-maintained` on aarch64.
+
+## One offline image for Server and Desktop
+
+Run `make installer-image ARCH=x86_64 INSTALLER_PROFILE=combined` with the
+installer packages available in the local mirror described below. This builds
+both generations and writes
+`target/laputa-installer-x86_64/laputa-installer-x86_64.iso`. The installer
+boots the Server kernel and opens an interactive console on this medium.
+It needs no network after assembly.
+
+| Setup choice | Generation | Payload partition |
+| --- | --- | --- |
+| `server` | `qemu-maintained` | `LAPUTA_SERVER` |
+| `desktop` | `qemu-workstation` | `LAPUTA_DESKTOP` |
+
+Run `setup-laputa`, choose the profile and select the target disk. To
+preselect a profile pass `--profile server` or `--profile desktop`.
+Unattended setup requires an explicit profile on combined media. Check
+the target device before using `--disk`. A blank disk can be written
+immediately. A Desktop install with 4 GiB of RAM can exceed 24 GiB once
+both root slots, swap and state are included. Setup checks capacity before
+asking for account details and again before partitioning the target.
+
+The live root is read-only. Temporary trees for `/etc`, `/home`, `/root`,
+`/var`, `/mnt` and `/tmp` live in tmpfs. The payloads must resolve to
+distinct partitions of the boot medium. Setup rechecks their identity
+after the prompts and excludes the entire medium from target selection.
+
+Each payload is the profile's raw root filesystem. Setup streams it from
+the selected partition and verifies every written byte before growth.
+An update delta expects a previous generation. A full update pack also
+needs a regular output file for reconstruction. Direct copies avoid
+staging a second full image before the target is usable.
 
 The installer's own root (the environment that runs `setup-laputa`) comes from
 the local mirror, like `make root`'s, so build and publish its packages first
@@ -63,8 +95,9 @@ covers how the installer's media and disks boot.
 - Root boot without an initramfs needs the kernel's built-in default cpio to
   seed `/dev/console`, `/dev/null`, and `/dev/root`. It is a kernel build
   input, not a QEMU `-initrd`.
-- The installer boots the profile's own kernel (`vmlinuz` of the profile bundle);
-  `LAPUTA_INSTALLER_KERNEL_SOURCE` overrides only the booted kernel file.
+- A single-profile installer boots its own `vmlinuz` unless
+  `LAPUTA_INSTALLER_KERNEL_SOURCE` overrides the booted file. Combined media
+  reject that override. The installed ESP uses the chosen profile's kernel.
 - The installed system is the profile's generation: its contents come only from
   PM packages and the profile overlay, and its receipt
   `/var/lib/laputa/generation.json` is the one the profile build wrote. The
@@ -434,7 +467,7 @@ and `installer-qemu-manual.xsh`.
 
 - `make installer-profile` builds `INSTALLER_PROFILE` through `laputa build`; the
   other installer targets depend on it, and a warm profile build is a no-op.
-- `make installer-image` builds the CI ISO at
+- `make installer-image` builds the selected ISO at
   `target/laputa-installer-ARCH/laputa-installer-ARCH.iso` and extracts the
   matching kernel, which aarch64 boots directly.
 - `make installer-qemu-test` boots the ISO with a blank virtio disk sized from
@@ -616,8 +649,8 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
 
 `setup-laputa`:
 
-1. Lists the writable disks and what each holds: nothing, partitions or a filesystem, this
-   installer, or something in use (mounted, swap, or held by another device).
+1. Resolves the selected generation, then lists disks and identifies blank
+   targets, partitions, filesystems, the installer and devices in use.
 2. Chooses the target. It never writes to the installer medium or a disk in use. `--auto`
    and `--ci` take the first blank disk and otherwise fail. A disk that holds anything is
    erased only with `--erase`, or after the operator types its device name at the prompt.
@@ -636,10 +669,12 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
    identity, then writes the five-partition GPT via
    `linux.write_partition_table` and runs `linux.mkswap`. The slot A entry carries
    a placeholder PARTUUID, so a disk whose install is interrupted never answers
-   to the target root. Then starts hashing the `LAPUTA_PAYLOAD` partition in the
+   to the target root. Then starts hashing the selected payload partition in the
    background against the manifest.
 5. Formats the ESP in the background while it copies the payload image onto the
-   root partition, then writes the fallback EFI loader on the ESP: on x86_64 it
+   root partition. It flushes the root device, drops its cache and hashes exactly
+   the image bytes read back from the target against the manifest before growing
+   the filesystem or publishing the final GPT. It then writes the fallback EFI loader on the ESP: on x86_64 it
    bundles the payload's stub and kernel with `root=PARTUUID=<target PARTUUID>`
    and the generation id as `EFI/BOOT/BOOTX64.EFI`; on aarch64 it copies the bare kernel as
    `EFI/BOOT/BOOTAA64.EFI`.
@@ -684,9 +719,11 @@ four payload images and 512 MiB (`installer/disk_layout.xsh`).
 
 ## Known limits
 
-- Firmware boot is proved on x86_64 OVMF only, with QEMU `pc`, KVM and
-  `-cpu max` for the installer (`system/qemu.xsh`'s installer shim) and `q35`
-  with `-cpu host` for the installed disk. aarch64 boots its kernel directly.
+- Firmware qualification covers x86_64 OVMF. The combined image has also
+  been exercised under QEMU TCG with a Broadwell-v2 CPU, Q35, read-only
+  USB storage, 4 GiB of RAM and offline AHCI disks. Disk-only boot and
+  matching receipts do not establish desktop session readiness or physical
+  laptop compatibility. The aarch64 proof boots its kernel directly.
   The ISO has no El Torito boot record, so it boots from a disk, not as optical
   media.
 - Nothing mounts the installed ESP except `laputa-generation` and the early boot hook,
@@ -697,8 +734,9 @@ four payload images and 512 MiB (`installer/disk_layout.xsh`).
   its `LAPUTA_ROOT` label, as that kernel's built-in command line does. It does not
   boot the `BOOTAA64.EFI` the installer writes. The installed state layout has not been
   run on aarch64. See [verification limits](TESTING.md).
-- The installer hashes the payload partition on the medium, not a readback of the
-  target; the receipt check covers the written filesystem.
+- The target readback covers the root image before it is grown. It does not prove
+  the contents of the ESP or state after a power loss, or storage that acknowledges
+  writes and reads but later loses them.
 - Networking in the installer runs `ifup -a` when `/usr/bin/ifup` exists;
   otherwise the boot hook parses `/etc/network/interfaces` for static IPv4 only.
   The installed system's network comes from its generation.

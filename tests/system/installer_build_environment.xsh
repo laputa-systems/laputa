@@ -1,4 +1,6 @@
+use installer.build_profiles
 use installer.host
+use installer.media_host
 
 proc environment_for(purpose: host.InstallerBuildPurpose, kernel_source: Str?) -> Record {
   host.installer_build_environment(
@@ -35,5 +37,23 @@ test test_installer_build_environment_passes_a_kernel_source_through [error] {
   for purpose in [host.installer_manual_build_purpose(), host.installer_qemu_proof_build_purpose()] {
     let environment = environment_for(purpose, "/kernels/local.bzImage")
     assert environment.get("LAPUTA_INSTALLER_KERNEL_SOURCE")?.require(Str)? == "/kernels/local.bzImage"
+  }
+}
+
+test test_combined_profile_build_order_and_single_profile_selection [error] {
+  assert build_profiles.candidates(media_host.media_selection("combined")) == ["qemu-maintained", "qemu-workstation"]
+  assert build_profiles.candidates(media_host.media_selection("qemu-maintained")) == ["qemu-maintained"]
+  assert build_profiles.candidates(media_host.media_selection("qemu-tinyland-ghostty")) == ["qemu-tinyland-ghostty"]
+}
+
+test test_installer_make_prepares_the_selected_profiles_before_one_image [process, error] {
+  for profile in ["combined", "qemu-maintained"] {
+    let selection = f"INSTALLER_PROFILE={profile}"
+    let output = run.text make -n --no-print-directory installer-image $selection ARCH=x86_64
+    let steps = [line for line in output.lines() if (" installer/build_profiles.xsh -- " in line) or (" build-installer-common.xsh -- " in line)]
+    assert steps.len() == 2
+    assert steps[0].ends_with(f" installer/build_profiles.xsh -- {profile}")
+    assert f"LAPUTA_INSTALLER_PROFILE=\"{profile}\"" in steps[1]
+    assert steps[1].ends_with(" build-installer-common.xsh -- x86_64")
   }
 }

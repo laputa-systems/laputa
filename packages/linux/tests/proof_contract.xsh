@@ -12,8 +12,14 @@ test test_linux_proof_checks_versioned_images_architecture_and_bzimage_headers [
   ])
   let source = p"packages/linux/proof.xsh".read_text()?
   let sandbox = "CONFIG_NAMESPACES=y\nCONFIG_USER_NS=y\nCONFIG_PID_NS=y\nCONFIG_NET_NS=y\nCONFIG_SECCOMP=y\nCONFIG_SECCOMP_FILTER=y\n"
+  let sata = "CONFIG_PCI=y\nCONFIG_ATA=y\nCONFIG_SATA_HOST=y\nCONFIG_SATA_AHCI=y\nCONFIG_SCSI=y\nCONFIG_BLK_DEV_SD=y\n"
   for case in [
-    {arch: "x86_64", config: f"CONFIG_X86_64=y\nCONFIG_SOFT_WATCHDOG=y\nCONFIG_VT=y\n{sandbox}", image, accepted: true, diagnostic: ""},
+    {arch: "x86_64", config: f"CONFIG_X86_64=y\nCONFIG_SOFT_WATCHDOG=y\nCONFIG_VT=y\n{sandbox}{sata}", image, accepted: true, diagnostic: ""},
+    @[
+      {arch: "x86_64", config: f"CONFIG_X86_64=y\nCONFIG_SOFT_WATCHDOG=y\nCONFIG_VT=y\n{sandbox}{sata.replace(setting, with: "")}", image, accepted: false, diagnostic: f"expected {setting}"}
+      for setting in sata.trim().split("\n")
+    ],
+    {arch: "x86_64", config: f"CONFIG_X86_64=y\nCONFIG_SOFT_WATCHDOG=y\nCONFIG_VT=y\n{sandbox}{sata.replace("CONFIG_SATA_AHCI=y", with: "CONFIG_SATA_AHCI=m")}", image, accepted: false, diagnostic: "expected CONFIG_SATA_AHCI=y"},
     {arch: "x86_64", config: "CONFIG_X86_64=y\n", image, accepted: false, diagnostic: "expected CONFIG_SOFT_WATCHDOG=y"},
     {arch: "x86_64", config: "CONFIG_ARM64=y\n", image, accepted: false, diagnostic: "expected CONFIG_X86_64=y"},
     {arch: "x86_64", config: "CONFIG_X86_64=y\nCONFIG_SOFT_WATCHDOG=y\n", image: bytes.from_ints([0 for index in range(518)])?, accepted: false, diagnostic: "missing MZ header"},

@@ -74,6 +74,9 @@ proc main(rootfs = p"/rootfs") [fs, env, error] {
       ensure_config(config_path, "CONFIG_X86_64", "x86_64 arch check")
       ensure_config(config_path, "CONFIG_SOFT_WATCHDOG", "the watchdog installed loaders start")
       ensure_x86_bzimage(fp"{rootfs}/boot/vmlinuz")
+      for key in ["CONFIG_PCI", "CONFIG_ATA", "CONFIG_SATA_HOST", "CONFIG_SATA_AHCI", "CONFIG_SCSI", "CONFIG_BLK_DEV_SD"] {
+        ensure_config(config_path, key, "built-in AHCI disk support")
+      }
     }
     types.Aarch64LinuxMusl => ensure_config(config_path, "CONFIG_ARM64", "arm64 arch check")
     types.TargetReserved => { return Err(ProofError.Failed(kind: "proof-linux", message: "unsupported proof arch")) }
