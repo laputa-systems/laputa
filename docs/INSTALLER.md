@@ -518,8 +518,13 @@ and `installer-qemu-manual.xsh`.
   one installer failure and no completed image phase. A timeout fails the test.
   `LAPUTA_INSTALLER_TARGET_DISCONNECT_OK` gives the serial log path. The test
   cannot verify partition-table cleanup while the disk is disconnected.
-  Select only one fault per run. The other target modes (`esp`, `root` and
-  `state`) inject a write error while the disk stays connected.
+  Use `disconnect-esp` to interrupt boot file writes after image verification,
+  or `disconnect-state` to interrupt state formatting or seeding after the
+  receipt check. Each requires QMP write progress during that phase, a failed
+  target write after disconnection and a guest write error in the selected
+  partition. The ESP check does not cover the earlier format that runs during
+  image copy. Select one fault per run. The modes `esp`, `root` and `state`
+  inject a write error while the disk stays connected.
 - `make installer-generation-test SECOND_BUNDLE=DIR` (x86_64) proves activation on copies
   of the disk the last `installer-qemu-test` left (`system/installed_generation_proof.xsh`).
   DIR is a published bundle (`target/laputa/PROFILE/current`) of the same profile whose
