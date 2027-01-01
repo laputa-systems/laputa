@@ -78,8 +78,10 @@ proc write_offsets(cc: Path, triple: Str, arch: Str, flags: List[Str]) {
   run $cc "-target" $triple "-S" @flags "-O0" "loader/asm_offset.c" "-o" $intermediate
   let text = intermediate.read_text()?
   var output = if arch == "x86_64" { ".set X86_64, 1\n" } else { ".set AARCH_64, 1\n" }
+  # Clang prints the probes' "#" comments in the target's own comment syntax.
+  let comment = if arch == "x86_64" { "#" } else { "//" }
   for offset_name in offset_names {
-    let pattern = regex.compile(f"# {offset_name} = ([0-9]+)")?
+    let pattern = regex.compile(f"{comment} {offset_name} = ([0-9]+)")?
     let values = collect {
       for line in text.lines() {
         let matches = pattern.captures(line)
