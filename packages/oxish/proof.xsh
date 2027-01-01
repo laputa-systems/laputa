@@ -20,8 +20,8 @@ proc public_key(keygen: Path, key: Path) [fs, process, env, error] -> Result[Str
   line.trim()
 }
 
-proc ssh_echo(client: Path, key: Path, host_key: Str, login: Str, port: Int) [fs, process, env, error] -> Result[Str] {
-  let status = run.capture --text --timeout=10s $client "-p" $port "-i" $key "--host-key" $host_key "-T" f"{login}@127.0.0.1" "laputa-ssh-ok"
+proc ssh_echo(client: Path, key: Path, host_key: Str, login: Str, port: Int, command = "laputa-ssh-ok") [fs, process, env, error] -> Result[Str] {
+  let status = run.capture --text --timeout=10s $client "-p" $port "-i" $key "--host-key" $host_key "-T" f"{login}@127.0.0.1" $command
 
   return "" unless status.status.ok
 
@@ -114,4 +114,23 @@ proc main(rootfs = p"/rootfs") [fs, process, env, time, error] {
   proof.ensure(put.ok and get.ok, "proof-oxish", f"oxish-scp round trip failed; server log: {log}")
   proof.ensure(fp"{tmp}/copied".read_text()? == "laputa-scp-ok\n" and download.read_text()? == "laputa-scp-ok\n", "proof-oxish", "oxish-scp copies differ from the source")
   print "oxish ok: pinned host key, public-key login runs a command, unknown key refused, scp round trip"
+
+  let report = tmp / "report.xsh"
+  report.write("print args[0]\n")
+  let fixed = f"{runner} {report} -- pinned-report"
+  accounts.write_atomic(f"{me.name} force-exec=\"{fixed}\" {public_key(keygen, client_key)?}\n")
+  let restricted = spawn run $server "--mode" "login" "--bind" "127.0.0.1" "--port" $port "--host-key-file" $host_key "--accounts" $accounts \
+    "--passwd-file" $passwd "--group-file" $group_file > /dev/null 2> $log_path ?
+  defer restricted.cancel(signal: "TERM", kill_after: 2s)
+  var observed = ""
+  for _ in range(50) {
+    observed = ssh_echo(client, client_key, host_fingerprint, me.name, port, fixed)?
+    break when observed != ""
+    time.sleep(100ms)
+  }
+  proof.ensure(observed == "pinned-report", "proof-oxish", "fixed program did not run directly")
+  let peer = f"{me.name}@127.0.0.1"
+  let changed = run.capture --text --timeout=10s $client "-p" $port "-i" $client_key "--host-key" $host_fingerprint "-T" $peer f"{fixed} extra"
+  proof.ensure(!changed.status.ok and changed.stdout == "", "proof-oxish", "changed command was accepted")
+  proof.ensure(ssh_echo(client, client_key, host_fingerprint, me.name, port, fixed)? == "pinned-report", "proof-oxish", "listener lost after refusal")
 }

@@ -26,6 +26,25 @@ It never runs `ssh`.
   server never reads `~/.ssh`. Reads work without elevated authority; a log the
   operator cannot read is reported as `readable: false`.
 
+## Dedicated observation key
+
+An isolated machine can replace remote administration with a single
+operation. Add one `force-exec /absolute/program arg` line to a
+first-boot document with exactly one Ed25519 key and a new operator
+name. Use a trusted program and fixed printable ASCII arguments with
+single spaces, no double quotes and at most 4096 bytes in total.
+The command is public. Keep secrets out of it.
+
+First boot stages the restricted OxiSH record before publishing state
+and omits the operator from `xinit-admin`. Reapplication requires a
+dedicated account without supplementary groups. The server accepts
+only the exact exec request and passes no client input. Shell, terminal,
+SFTP, forwarding and the general remote operations below are unavailable.
+The [fork's login tests](https://github.com/laputa-systems/ssh-build/blob/561ab1dd0bc5a2419a06e71b3c07ebd5708dc937/vendor/oxish/oxish/src/login_tests.rs#L339-L375)
+exercise command substitution refusal, PTY, SFTP, local and remote
+forwarding denial and discarded input. The package proof repeats exact
+execution, changed-command refusal and listener recovery on the installed files.
+
 ## Operations
 
 | Library call | Guest operation | Behavior |
