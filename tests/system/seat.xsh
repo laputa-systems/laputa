@@ -618,6 +618,9 @@ test test_the_log_can_be_read_while_the_service_runs_and_a_client_cannot_fill_it
   ask(client, OPEN_SEAT)
   ask(client, OPEN_DEVICE, path_body("/dev/input/event99999")?)
   assert words(client, 3)? == ["opened", "enable", "refused"]
+  # The service replies before logging the refusal. Its next reply follows the flushed line.
+  ask(client, PING)
+  assert words(client, 1)? == ["pong"]
   let early = service.log.read_text()?
   assert "event99999 does not open" in early, early
   let request = message(OPEN_DEVICE, path_body("/dev/input/event99999")?)?
