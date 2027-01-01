@@ -2,7 +2,7 @@
 use system.update_pack
 
 ## The payload manifest's format name.
-export const payload_format = "laputa-installer-payload-1"
+export const payload_format = "laputa-installer-payload-2"
 
 ## The x86_64 EFI stub shipped in the installer payload, relative to the payload directory.
 export const payload_efi_stub_path = "esp/stubx64.efi"
@@ -58,13 +58,12 @@ export type Partition = {device: Path, directory: Path, manifest: PayloadManifes
 
 ## Read and check the manifest at PATH.
 export proc payload_read(manifest_path: Path) [fs, error] -> Result[PayloadManifest, Error] {
-  let manifest = json.read(manifest_path)?.require(PayloadManifest)?
-
-  guard manifest.format == payload_format else {
-    return Err(error.failure(f"{manifest_path} is a {manifest.format} manifest, not {payload_format}"))
+  let document = json.read(manifest_path)?
+  let format = document.require(Record)?.get("format")?.require(Str)?
+  guard format == payload_format else {
+    return Err(error.failure(f"{manifest_path} is a {format} manifest, not {payload_format}"))
   }
-
-  manifest
+  document.require(PayloadManifest)?
 }
 
 ## Copy the first LENGTH bytes of the payload partition MEDIUM to TARGET. The source is a block device, which `bytes.copy_file` refuses, so the copy moves fixed chunks.

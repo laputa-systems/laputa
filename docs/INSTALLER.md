@@ -42,11 +42,11 @@ The live root is read-only. Temporary trees for `/etc`, `/home`, `/root`,
 distinct partitions of the boot medium. Setup rechecks their identity
 after the prompts and excludes the entire medium from target selection.
 
-Each payload is the profile's raw root filesystem. Setup streams it from
-the selected partition and verifies every written byte before growth.
-An update delta expects a previous generation. A full update pack also
-needs a regular output file for reconstruction. Direct copies avoid
-staging a second full image before the target is usable.
+The Server partition carries a full compressed release pack; Desktop carries
+a delta against that Server release. Both inputs are on the medium. Setup
+verifies the required packs before partitioning, reconstructs the chosen
+release on the target state filesystem, and verifies every written root byte
+before growth. Single-profile media still carry a raw root filesystem.
 
 The installer's own root (the environment that runs `setup-laputa`) comes from
 the local mirror, like `make root`'s, so build and publish its packages first
@@ -658,12 +658,14 @@ time, or on aarch64 the bare installed loader), and an installer root sized
 from its contents (override with `LAPUTA_INSTALLER_ROOT_MB`;
 `installer/rootfs_size.xsh` accounts for per-group metadata) formatted through
 `laputa-fs`. It writes the hybrid ISO/GPT with XSH byte APIs: the ISO9660 view
-exposes the selected kernel. The GPT view has the installer ext4 root,
-`LAPUTA_PAYLOAD`, and, when the profile carries `laputa-efi-stub`, the installer
-ESP. `LAPUTA_PAYLOAD` holds the root filesystem extracted unchanged from the
-profile's `disk.img` root partition, with no archive step. The manifest in the installer root
-(`/usr/share/laputa-installer/payload.json`) records the profile, the image's
-size and SHA-256, and the SHA-256 of the profile's `generation.json`.
+exposes the selected kernel. Single-profile GPT media contain the installer
+ext4 root, `LAPUTA_PAYLOAD` holding the unchanged root filesystem, and, when
+the profile carries `laputa-efi-stub`, the installer ESP. Combined x86_64
+media instead contain `LAPUTA_SERVER` and `LAPUTA_DESKTOP` packs as above.
+The `laputa-installer-payload-2` manifest in each payload directory records
+the profile, image size and SHA-256, receipt SHA-256, and, for a pack, its
+size and SHA-256 and the reconstructed kernel's size and SHA-256. The reader
+rejects other manifest formats.
 
 ## Install flow
 
@@ -689,8 +691,9 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
    identity, then writes the five-partition GPT via
    `linux.write_partition_table` and runs `linux.mkswap`. The slot A entry carries
    a placeholder PARTUUID, so a disk whose install is interrupted never answers
-   to the target root. Then starts hashing the selected payload partition in the
-   background against the manifest.
+   to the target root. For combined media, the required packs were already
+   checked and are reconstructed on the formatted state partition. For raw
+   media, it starts hashing the selected payload partition in the background.
 5. Formats the ESP in the background while it copies the payload image onto the
    root partition. It flushes the root device, drops its cache and hashes exactly
    the image bytes read back from the target against the manifest before growing
@@ -701,8 +704,8 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
 6. Grows the written filesystem to its partition with `resize2fs` (a failure is
    an install failure), mounts it read-only, and checks that
    `/var/lib/laputa/generation.json` is the receipt the manifest names.
-7. Formats the state partition with `mkfs.xfs`, copies the installed root's `/etc`, `/home`
-   and `/var` into it, and applies the first-boot document (`system/first_boot.xsh`)
+7. Formats the state partition with `mkfs.xfs` if it is not already mounted,
+   copies the installed root's `/etc`, `/home` and `/var` into it, and applies the first-boot document (`system/first_boot.xsh`)
    when there is one: `--first-boot FILE`, or the one the medium was built with
    (`LAPUTA_INSTALLER_FIRST_BOOT`). On x86_64 it also retains the kernel and root image as
    the current generation. The document is parsed before any disk is touched. The hash of
@@ -712,7 +715,7 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
    `--ci` also copies the proofs' boot hooks from the CI medium into `/etc/rc.d`; no profile
    image and no other medium has them.
    The package database stays on the root slot, beside the files it describes.
-8. Waits for the medium hash, which must match, then rewrites the GPT with the
+8. Requires the medium hash to match, then rewrites the GPT with the
    same target root PARTUUID it bundled as its last step and asks for installer
    removal.
 
