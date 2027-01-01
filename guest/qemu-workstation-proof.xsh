@@ -3,6 +3,8 @@
 ##! write-TOKEN leaves a token in the home directory and in the browser profile and changes the volume, check-TOKEN finds all three, and the guest then powers off.
 ##! It starts the browser through the desktop's own command and names no browser.
 const FLAG_STATE = "LAPUTA_WORKSTATION_STATE"
+const FLAG_FILES = "LAPUTA_WORKSTATION_FILES"
+const FILE_TOKEN = rx"^[0-9a-f]+$"
 const SCRIPT = "/usr/lib/laputa/qemu-workstation-proof.xsh"
 ## The command that starts the desktop's browser.
 export const BROWSER = "/usr/lib/laputa/browser.xsh"
@@ -95,6 +97,61 @@ proc state_step() -> Result[StateStep, Error] {
   }
 
   NoState
+}
+
+## An operation on the desktop user's file across generation switches.
+export enum WorkstationFileStep { Create, Initial, Edit, Edited, Delete, Absent }
+
+## Invalid inputs to the Workstation file proof.
+export error WorkstationFileError = InvalidStep(word: Str) | InvalidToken
+
+## Parse a file operation from the proof's kernel command line.
+export pure workstation_file_step_parse(word: Str) -> Result[WorkstationFileStep, WorkstationFileError] {
+  match word {
+    "create" => .Create, "initial" => .Initial, "edit" => .Edit,
+    "edited" => .Edited, "delete" => .Delete, "absent" => .Absent,
+    else => { Err(WorkstationFileError.InvalidStep(word)) },
+  }
+}
+
+## Verify and advance the desktop user's cycle file in HOME.
+export proc workstation_file_step(home: Path, step: WorkstationFileStep, token: Str) [fs, error] -> Result[Unit, Error] {
+  guard token.byte_len() <= 64 and FILE_TOKEN.matches(token) else { return Err(WorkstationFileError.InvalidToken()) }
+  let file = fp"{home}/workstation-cycle-{token}.txt"
+  let initial = f"{token}-initial"
+  let edited = f"{token}-edited"
+  match step {
+    Create => {
+      guard ! file.exists()? else { fail "the cycle file already exists" }
+      file.write(initial)
+      guard file.read_text()? == initial else { fail "the cycle file was not created" }
+    }
+    Initial => { guard file.read_text()? == initial else { fail "the initial cycle file changed" } }
+    Edit => {
+      guard file.read_text()? == initial else { fail "the initial cycle file changed before editing" }
+      file.write(edited)
+      guard file.read_text()? == edited else { fail "the cycle file was not edited" }
+    }
+    Edited => { guard file.read_text()? == edited else { fail "the edited cycle file changed" } }
+    Delete => {
+      guard file.read_text()? == edited else { fail "the edited cycle file changed before deletion" }
+      file.remove()
+      guard ! file.exists()? else { fail "the cycle file was not deleted" }
+    }
+    Absent => { guard ! file.exists()? else { fail "the deleted cycle file returned" } }
+  }
+  Ok()
+}
+
+proc prove_cycle_files(home: Path) {
+  for word in p"/proc/cmdline".read_text()?.words() {
+    continue unless word.starts_with(f"{FLAG_FILES}=")
+    let parts = word.split("=", 1)[1].split("-", 1)
+    guard parts.len() == 2 and parts[1] != "" else { fail "invalid cycle file request" }
+    workstation_file_step(home, workstation_file_step_parse(parts[0])?, parts[1])?
+    fs.sync()
+    say(f"LAPUTA_WORKSTATION_FILES_OK {parts[0]} {parts[1]}")
+  }
 }
 
 ## The desktop user's session.
@@ -427,7 +484,10 @@ proc as_desktop_user() {
   close_first_terminal(current.socket)
   match state_step()? {
     NoState => prove_desktop(current)
-    step => prove_state(current, step)
+    step => {
+      prove_state(current, step)
+      prove_cycle_files(current.home)
+    }
   }
 }
 
