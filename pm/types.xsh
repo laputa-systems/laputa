@@ -428,6 +428,15 @@ export type ArtifactReceipt = {
 ## `executor_sha256` is the provenance digest of the executor that built it.
 export type StagedArtifact = {payload: Path, payload_sha256: Str, metadata: Path, proof: Path, executor_sha256: Str}
 
+## Files verified against a package catalog, bound to the plan used to stage them.
+export type CatalogStage = {
+  target: Target,
+  node: PlanNode,
+  files: StagedArtifact,
+  metadata_sha256: Str,
+  proof_sha256: Str,
+}
+
 ## One selected package artifact in a deterministic root-composition plan.
 export type RootArtifact = {package_name: Str, package_id: Str, artifact_key: Str, payload: Bool}
 

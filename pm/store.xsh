@@ -334,14 +334,38 @@ proc reclaim_interrupted_staging(layout: FsRoot, key: Str) {
   }
 }
 
+enum StoreInput { LocalBuild(types.StagedArtifact), LegacyDownload(types.StagedArtifact), CatalogDownload(types.CatalogStage) }
+
+proc check_catalog_receipt(source: StoreInput, value: types.ArtifactReceipt) {
+  if let CatalogDownload(stage) = source {
+    let node = stage.node
+    guard value.key == node.artifact_key and value.target == stage.target
+      and value.package_name == node.name and value.package_id == node.package_id
+      and value.recipe_sha256 == node.recipe_sha256 and value.proof_key == node.proof_key
+      and value.dependency_keys == receipt_dependency_keys(node)
+      and value.runtime_dependency_keys == receipt_runtime_dependency_keys(node)
+      and value.executor_sha256 == stage.files.executor_sha256 and value.payload_sha256 == stage.files.payload_sha256
+      and value.metadata_sha256 == stage.metadata_sha256 and value.proof_sha256 == stage.proof_sha256 else {
+      return Err(types.PmError.PackageContract("artifact receipt differs from verified package catalog"))
+    }
+  }
+}
+
 proc stage_object(
   target: types.Target,
   node: types.PlanNode,
-  staged: types.StagedArtifact,
-  origin: types.ArtifactOrigin,
+  source: StoreInput,
   object: FsRoot,
   final_dir: Path,
 ) {
+  let staged = match source {
+    LocalBuild(files) | LegacyDownload(files) => files
+    CatalogDownload(stage) => stage.files
+  }
+  let origin = match source {
+    LocalBuild(_) => types.Built
+    LegacyDownload(_) | CatalogDownload(_) => types.Remote
+  }
   let copied_payload_sha256 = install_staged_payload(staged.payload, object, "payload.tar.gz")?
   install_staged_object(staged.metadata, object, "metadata.json")
   install_staged_object(staged.proof, object, "proof.json")
@@ -355,6 +379,7 @@ proc stage_object(
   }
 
   let value = receipt_for(target, node, object, final_dir, copied_payload_sha256, staged.executor_sha256, origin)?
+  check_catalog_receipt(source, value)
   object.write(p"artifact.json", json.encode(receipt_dto(value))? + "\n")
 }
 
@@ -379,8 +404,7 @@ proc commit_locked(
   target: types.Target,
   root: Path,
   node: types.PlanNode,
-  staged: types.StagedArtifact,
-  origin: types.ArtifactOrigin,
+  source: StoreInput,
 ) -> Result[types.ArtifactReceipt] {
   let key = node.artifact_key
   let final_dir = artifact_path(root, key)
@@ -393,6 +417,7 @@ proc commit_locked(
       )
     }
 
+    check_catalog_receipt(source, existing)
     return existing
   }
 
@@ -409,7 +434,7 @@ proc commit_locked(
   let staging_rel = confined.create_staging(layout, "tmp", key)?
   let staging = layout.open_root(confined.rel(staging_rel)?)?
 
-  match stage_object(target, node, staged, origin, staging, final_dir) {
+  match stage_object(target, node, source, staging, final_dir) {
     Ok(_) => {}
     Err(problem) => return Err(confined.discard(layout, staging_rel, staging, problem))
   }
@@ -422,8 +447,7 @@ proc commit_staged(
   target: types.Target,
   root: Path,
   node: types.PlanNode,
-  staged: types.StagedArtifact,
-  origin: types.ArtifactOrigin,
+  source: StoreInput,
 ) -> Result[types.ArtifactReceipt] {
   if types.pm_target_arch(target) == "" {
     return Err(types.PmError.PackageContract("artifact commit target is unsupported"))
@@ -435,7 +459,7 @@ proc commit_staged(
   lock_file.parent.mkdir()
   let lock = fs.lock(lock_file)?
   defer fs.unlock(lock)
-  commit_locked(target, root, node, staged, origin)?
+  commit_locked(target, root, node, source)?
 }
 
 proc fetch_remote_object(remote_repo: Str, rel: Path, cache_path: Path, expected_sha256: Str, label: Str) {
@@ -632,7 +656,20 @@ export proc commit(
   node: types.PlanNode,
   staged: types.StagedArtifact,
 ) [fs, error] -> Result[types.ArtifactReceipt, Error] {
-  commit_staged(target, root, node, staged, types.Built)?
+  commit_staged(target, root, node, LocalBuild(staged))?
+}
+
+## Commits a verified catalog stage as a remote artifact.
+export proc commit_remote_staged(
+  target: types.Target,
+  root: Path,
+  node: types.PlanNode,
+  staged: types.CatalogStage,
+) [fs, error] -> Result[types.ArtifactReceipt, Error] {
+  guard target == staged.target and node == staged.node else {
+    return Err(types.PmError.PackageContract("catalog stage belongs to a different target or plan node"))
+  }
+  commit_staged(target, root, node, CatalogDownload(staged))?
 }
 
 ## Imports one exact remote artifact into the immutable store without re-resolving remote metadata.
@@ -665,7 +702,7 @@ export proc import_remote(
     return existing
   }
 
-  commit_locked(target, root, node, remote_staged_artifact(node, remote_repo, cache)?, types.Remote)?
+  commit_locked(target, root, node, LegacyDownload(remote_staged_artifact(node, remote_repo, cache)?))?
 }
 
 ## Verifies a completed artifact receipt, its key, and hashes of payload, metadata, and proof objects.
