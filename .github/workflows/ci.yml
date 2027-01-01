@@ -72,6 +72,11 @@ jobs:
         run: |
           sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
           make test-ci
+      - name: reject new CMake inputs
+        if: steps.paths.outputs.test == 'true'
+        env:
+          XSH_MODULE_PATH: ${{ github.workspace }}
+        run: .out/host/x86_64/xsh qualification/native-census/census.xsh -- ratchet HEAD^1
       # Root of a user namespace reaches the checkout as a stranger, so its parents must let
       # one pass.
       - name: test as root
@@ -79,3 +84,30 @@ jobs:
         run: |
           chmod a+x "$HOME"
           sudo env "PATH=$PATH" make test-ci-root
+
+  native-libraries:
+    if: github.event_name == 'pull_request'
+    name: native libraries (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: make host-xsh
+      - name: compare two confined source builds
+        env:
+          ARCH: ${{ matrix.arch }}
+          XSH_MODULE_PATH: ${{ github.workspace }}:${{ github.workspace }}/.out/seed/${{ matrix.arch }}/core
+        run: .out/host/"$ARCH"/xsh qualification/native-recipes/build.xsh -- ci "$ARCH"

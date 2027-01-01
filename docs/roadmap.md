@@ -538,6 +538,9 @@ is bounded in [the font contract](FONT-STACK.md).
 
 | ID | Campaign | Owned files | Prerequisites | Acceptance command |
 |---|---|---|---|---|
+| LAP-267–270 | [CMake elimination](#campaign-cmake-elimination) | PM recipes and native census | Pinned sources | `make test-system`, package proofs and cold builds on x86-64 and ARM64 |
+| LAP-272–275 | [Closure order](#closure-order) | Profiles, PM build views, toolchain recipes and vendored generator output | LAP-264 image measurements | The checks in each ticket, and the Developer and Workstation size report |
+| LAP-271 | [Mesa-free operation](#mesa-free-operation-and-xgpu) | Experimental Tinyland profile | Graphics dependency census | Installed guest with no Mesa and matched pixel and performance results |
 | W1 (LAP-128, LAP-130) | Laputa Workstation | `installer/`, `system/efi.xsh`, `packages/baselayout/` | aarch64 installer proof (#105) | `make installer-qemu-test`, plus the state, upgrade, rollback and power-cut checks this lane adds |
 | W2, W4 | Laputa Workstation | Tinyland upstream | none | `make test` in Tinyland, then a guest with two applications |
 | W3 | Laputa Workstation | `packages/` browser recipe; its profile and guest proof | none | A guest proof this lane adds |
@@ -896,8 +899,140 @@ port. The native image and codec dependencies remain accounted for in the
 ### Other installed software
 
 Tracked here so that it isn't lost; none of it is started, and each needs its own case first: `ntpd-rs`, `gzip`, `jaq`,
-`make`, `tmux`, `gh`, `fz`, `pkgconf`, `m4`, `flex`, `bison`, `cmake`, `git`, `e2fsprogs` and `xfsprogs`. The storage
+`make`, `tmux`, `gh`, `fz`, `pkgconf`, `m4`, `flex`, `bison`, `git`, `e2fsprogs` and `xfsprogs`. The storage
 tools need the strictest correctness proof, and `git` is the largest.
+
+## Closure order
+
+Five closures answer different questions. Measure each on its own; removing a
+dependency from one says nothing about the others.
+
+| Closure | Question | Where it is tracked |
+| --- | --- | --- |
+| Runtime | What does the installed system need to run? | Profiles, [execution census](EXECUTION-CENSUS.md) |
+| Construction | What does a build of it execute? | PM graph, [native census](NATIVE-CENSUS.md#build-dependencies) |
+| Bootstrap | What built those tools? | [LLVM boundary L3](#llvm-independence), producer pins |
+| Maintenance | What does the next upstream version need? | [LAP-274](../work/tickets/LAP-274.json) |
+| Qualification | What independent tools show that it is correct? | [Oracle disk](SELF-HOSTING.md), isolated references |
+
+Keep GNU tools, LLVM and musl in the qualification closure after production
+stops using them. It is isolated, and no profile installs it.
+
+**The Developer profile holds what a person runs.** Recipe tools belong in the
+recipe's build root. The target is Base plus Git, Buildlib, one Rust toolchain,
+one C toolchain and its headers. Every other tool needs an exit:
+
+| Tool | Leaves when |
+| --- | --- |
+| CMake, Gluon, pkgconf, m4, Flex, Bison | [LAP-272](../work/tickets/LAP-272.json): recipes already declare them |
+| GNU Make | The repositories' Makefile entry points are gone; no package uses it |
+| jaq, gzip, epsh | XSH covers their remaining callers |
+| rustc and Cargo | Forge and Freight qualify (LLVM boundary L2) |
+| Clang, LLD and musl | The C compiler decision under L3, XLD and Crabc |
+
+Measured at `b9e94903` from x86-64 package payloads, without the kernel: the
+Developer closure is about 1,513 MB unpacked. Rust is 790 MB, LLVM 480 MB and
+CMake 102 MB. Every other recipe tool together is about 8 MB. Removing small
+generators makes the system simpler but hardly smaller; only the toolchains
+move the image size. The Workstation includes this closure, so steps 1 and 2
+also serve the [Golden Path](#golden-path--laputa-installation--bring-up).
+
+1. [LAP-272](../work/tickets/LAP-272.json) takes recipe tools out of the
+   profile and the ambient `/usr` out of native builds. It needs no replacement
+   software, and it exposes undeclared inputs before later steps rely on the graph.
+2. [LAP-273](../work/tickets/LAP-273.json) builds with one Rust distribution
+   instead of two and drops its unused files.
+3. [CMake](#campaign-cmake-elimination) and the LLVM and Mesa boundaries
+   continue as planned. Extend the census to the producers of every imported
+   binary: a build that never runs LLVM can still install LLVM's output.
+4. [LAP-274](../work/tickets/LAP-274.json) makes regeneration reproducible,
+   Linux first. Do not port Mesa's generators before LAP-271 decides its future.
+5. [LAP-275](../work/tickets/LAP-275.json) moves pkg-config metadata into Gluon and PM.
+6. Rust without LLVM (L2), then the full bootstrap (L3). Inventory the C and C++
+   that remains after the steps above before choosing a compiler for it.
+
+None of this goes ahead of LAP-264. Steps 1 and 2 may run beside it because they
+shrink its images; take their measurements with the installer lane.
+
+**No new work:** Docker, Alpine, musl, Tailscale, ext4, desktop libraries and the
+container path already have owners. CPU microcode and device firmware stay as
+pinned vendor inputs, outside the source-built claim. A native debugger waits for
+a question that `perf` and the XSH system call tracer cannot answer.
+
+## Campaign: cmake-elimination
+
+The release criterion is a cold build of Laputa on both Linux musl architectures with
+**zero CMake executions**. Count host tools, target libraries, Cargo build scripts,
+generated configuration, bootstrap seeds and the producers of imported archives.
+An SDK can ship discovery metadata to external consumers. Producing that data must
+require neither a CMake executable nor a graph previously generated by one.
+
+- **M0** — [LAP-267](../work/tickets/LAP-267.json) tracks the [native census](NATIVE-CENSUS.md).
+  Compare dependency identities on both targets. Keep declared paths, tool presence
+  and observed executions separate. A missing trace leaves the corresponding gate open.
+- **M1** — [LAP-268](../work/tickets/LAP-268.json) starts with Vulkan-Headers, zlib,
+  utf8proc, Expat and libpng. XSH installs source data and configures the pinned sources.
+  Use Buildlib for native compilation, archiving and linking.
+- **M2** — [LAP-269](../work/tickets/LAP-269.json) covers FreeType, HarfBuzz, libevent,
+  Vulkan-Loader and the launcher’s img codec builds. Use Gluon for compatible upstream
+  Meson projects. Exercise the resulting libraries in Tinyland, Mesa, XTTY and Play.
+- **M3** — [LAP-270](../work/tickets/LAP-270.json) can proceed alongside M1 and M2.
+  Compare the LLVM producer’s development archive with the exact Mesa requirements,
+  including patches, backends and compression support. Build the necessary graph in
+  Buildlib at the pinned revision. Qualify host TableGen, generated headers, target
+  configuration and archive order against an isolated upstream build. Retire the
+  reference from production inputs.
+- **M4** — Remove CMake from bootstrap requirements and PM helpers, then delete the
+  package. [LAP-272](../work/tickets/LAP-272.json) removes it from the Developer
+  profile earlier, without waiting for M1 to M3. Retire the upstream producer
+  only after the fleet shows zero consumers and preserves recovery artifacts.
+
+For each conversion, compare installed paths and modes, configured headers, features,
+symbol versions, SONAMEs, hardening and optimization. Run package and functional proofs,
+change an input to exercise incremental rebuilding, then reproduce from an empty store
+with confined processes and no network. Neither a cache hit nor a prebuilt toolchain
+proves its own source build. Keep upstream implementations intact and avoid introducing
+another interpreter or build engine.
+
+### LLVM independence
+
+Measure these boundaries separately against the exact generation and producer pins.
+
+| Boundary | Required evidence |
+| --- | --- |
+| L0 · Runtime tools | The ordinary Server and Desktop images contain no LLVM toolchain. Account separately for the optional development tools. |
+| L1 · Runtime code | Package provenance, link maps and binary inspection rule out embedded LLVM, including Mesa software rendering and JIT code. Exercise the desktop and recovery paths without loading a fallback. |
+| L2 · Rust | Forge builds the compiler, host tools, build scripts, procedural macros, standard library and target units with no LLVM backend installed. Verify the compiler, Crabc runtime, linker and utilities actually used. A fallback flag alone cannot prove this. |
+| L3 · Bootstrap | Rebuild and self-host the entire system with LLVM physically absent. Account for Clang, LLD, archive and object tools, compiler runtimes, native C/C++ and Zig inputs, kernel, EFI and the initial seed. |
+
+Begin L1 alongside the toolchain work. The [Mesa measurements](NATIVE-CENSUS.md)
+cover whole libraries and partial code attribution. Measure the replacement in an
+installed generation before claiming savings. Inventory remaining native sources
+before choosing any new compiler.
+
+### Mesa-free operation and xgpu
+
+[LAP-271](../work/tickets/LAP-271.json) starts a bounded investigation for the
+Laputa desktop. Keep the current Workstation qualified while testing an independent
+CPU-rendered baseline. The scope of [LAP-51](rfc/LAP-51-c-free-userspace.md) remains
+unchanged. Use existing applications and Tinyland’s presentation path first.
+
+| Stage | Evidence for advancement |
+| --- | --- |
+| M0 | Trace package, link and runtime dependencies for every graphics consumer, including late loading and software fallbacks. Identify the APIs each application needs and separate guest from host rendering. |
+| M1 | Boot an installed Mesa-free guest. Compare Tinyland DRM scanout and damaged regions, XTTY text, view and img pixels with the qualified desktop. Exercise resizing, device loss and recovery. |
+| M2 | Play presents decoded buffers without Mesa. Verify playback, audio sync, seeking and recovery. |
+| M3 | For workloads that need acceleration, qualify a narrow Rust Venus guest path with explicit resource lifetimes, synchronization and Wayland presentation. Record the host renderer separately. |
+| M4 | Qualify Manganese on installed images, including required web graphics, compatibility and fallback behavior. Retain independent browser references. |
+| M5 | Qualify one physical GPU family at a time. Evaluate AGX first with the Mac project. Hardware acceptance requires device evidence. |
+
+Every stage needs a composed-system dependency census, a negative check for silent
+Mesa loading, pixel comparisons and frame-time, CPU and memory measurements.
+Venus and Aurora built with LLVM disabled still count as Mesa. Use Forge, Buildlib
+and Crabc for new Rust components, with actual build and runtime provenance. Keep
+`xgpu` as a working name until an application demonstrates a shared interface.
+The trial covers the named consumers and grants no authority for a hardware rewrite,
+new repository or production switch.
 
 ## Campaign: Maintained VM
 

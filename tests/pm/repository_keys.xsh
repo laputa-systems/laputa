@@ -143,6 +143,29 @@ test test_c_build_epoch_enters_the_input_of_exactly_the_packages_that_build_with
   assert "buildlib" not in users and "laputa-pm" not in users
 }
 
+test test_sdk_metadata_invalidates_every_recipe_that_installs_it [fs, env, error] { |ctx|
+  let recipes = catalog.load_for_target(p".", types.X86_64LinuxMusl)?
+  let first = test.temp_dir(ctx, name: "original-sdk")?
+  let second = test.temp_dir(ctx, name: "changed-sdk")?
+  for root in [first, second] {
+    fp"{root}/pm".mkdir()
+    fp"{root}/pm/native_build.xsh".write(if root == first { "original" } else { "changed" })
+  }
+  var checked = 0
+  for listed in recipes.packages {
+    let pkg = {...listed, dir: fp"{recipes.root}/packages/{listed.name}"}
+    let uses = "use pm.native_build" in fp"{pkg.dir}/PKGBUILD.xsh".read_text()?
+    continue unless uses or pkg.name == "libevent"
+    let keys = [
+      fingerprint.package_build_input_with_encoding(root, pkg, types.X86_64LinuxMusl, "encoding")?
+      for root in [first, second]
+    ]
+    assert keys[0] != keys[1] == uses, pkg.name
+    checked += 1 when uses
+  }
+  assert checked > 0
+}
+
 test test_no_pm_module_hides_the_c_build_module_from_recipe_inputs [fs, error] {
   for source in p"pm".glob("*.xsh")? {
     let imports = [line for line in source.read_lines()? if line.starts_with("use vmlib.c_build")]

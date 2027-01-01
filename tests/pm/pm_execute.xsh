@@ -1408,3 +1408,31 @@ test test_execute_refuses_a_confined_plan_with_more_than_one_job [fs, net, proce
     Err(problem) => assert problem.message == "confined builds require jobs of one"
   }
 }
+
+test test_confined_build_has_a_private_temporary_directory [fs, process, env, error] { |ctx|
+  test.skip("build confinement requires Linux") when (run.text uname "-s").trim() != "Linux"
+  let repo_root = copied_execute_repository(ctx, "execute-confined-temporary")?
+  let recipe_path = fp"{repo_root}/packages/execute-dep/PKGBUILD.xsh"
+  let writes_scratch = "[fs, env, error] -> Result[Unit, Error] {\n  fp\"{e\"TMPDIR\"?}/probe\".write(\"scratch\")?"
+  recipe_path.write(recipe_path.read_text()?.replace("[fs, error] -> Result[Unit, Error] {", with: writes_scratch))
+  let modules = path.absolute(p".")?
+  let source = r"""use pm.catalog
+use pm.execute
+use pm.plan
+use pm.policy
+use pm.types
+proc main(repo: Path, modules: Path, object_store: Path) [fs, net, process, env, time, error] {
+  let remote: types.RemoteSnapshot = {target: types.Aarch64LinuxMusl, index_sha256: "confined-temporary", packages: []}
+  let resolved = plan.resolve(catalog.load(repo)?, remote, policy.aarch64_docker(), ["execute-dep"], false)?
+  let confinement = types.BuildConfinement(
+    read: [p"/bin", p"/usr", p"/lib", p"/proc", p"/dev/null", p"/dev/urandom", modules],
+    write: [],
+    tcp: false,
+  )
+  let _ = execute.build_plan(resolved, repo, object_store, "", 1, confinement:)?
+}
+main(@args)?
+"""
+  let built = test.run_xsh(ctx, source, [], [repo_root.display(), modules.display(), execute_store(ctx, "execute-confined-temporary-store")?.display()], {XSH_MODULE_PATH: modules})?
+  assert built.success, built.stderr
+}

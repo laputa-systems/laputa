@@ -35,13 +35,16 @@ int main(void) {
     )
 
     let binary = fp"{tmp}/proof-zlib"
+    let static_binary = fp"{tmp}/proof-zlib-static"
     run $cc fp"{tmp}/proof-zlib.c" f"-I{root}/usr/include" f"-L{root}/usr/lib" "-lz" "-o" $binary
+    run $cc fp"{tmp}/proof-zlib.c" f"-I{root}/usr/include" fp"{root}/usr/lib/libz.a" "-o" $static_binary
 
     if pm_util.build_arch()? == pm_util.target_arch()? {
       env ({
         LD_LIBRARY_PATH: fp"{root}/usr/lib".display(),
       }) {
         run $binary
+        run $static_binary
       }
     } else {
       proof.target_elf(root, p"usr/lib/libz.so", "zlib")
@@ -49,6 +52,7 @@ int main(void) {
 
     check(fp"{root}/usr/include/zlib.h".exists()?, "zlib", "missing zlib.h")
     check(fp"{root}/usr/lib/libz.so".exists()?, "zlib", "missing libz.so")
+    check(fp"{root}/usr/lib/libz.a".exists()?, "zlib", "missing libz.a")
     print "zlib ok"
   }
 }
