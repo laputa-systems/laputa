@@ -6,7 +6,7 @@
     "id": "LAP-262"
   },
   "title": "Serve packages from the same storage and remove the mirror server",
-  "priority": "P2",
+  "priority": "P0",
   "state": "open",
   "problem": "Builders depend on the offline mirror. Of 145 changed artifact keys in eight generations, 70 named payload bytes that were already published.",
   "recommendation": "Add the package catalog of docs/rfc/LAP-256-distribution.md, name payloads by content and use tar.zst. Then delete the mirror server and its frontend.",
@@ -19,6 +19,7 @@
     "pm",
     "mirror",
     "docs/PM.md",
-    "docs/MIRROR-DEPLOYMENT.md"
+    "docs/MIRROR-DEPLOYMENT.md",
+    "tests/pm"
   ]
 }
