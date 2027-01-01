@@ -392,7 +392,7 @@ pure installer_target(host: vm.QemuTarget) -> vm.QemuTarget {
 export enum InstallerMedium { InstallerRaw, InstallerReadError(Path) }
 
 ## Backend for the disposable installer target.
-export enum InstallerTarget { InstallerTargetRaw, InstallerTargetWriteError(Path), InstallerTargetNbd(Path) }
+export enum InstallerTarget { InstallerTargetRaw, InstallerTargetWriteError(Path), InstallerTargetNbd(Path), InstallerTargetPowerCut }
 
 ## Construct an installer guest's QEMU argv: the boot kernel or UEFI firmware, the installer ISO, and a blank target disk on the host target. x86_64 installer firmware boots keep the pc board under KVM and the max CPU model without q35's -vga none; other targets use the host target unchanged. FIRMWARE_WORDS goes into the SMBIOS OEM string for a firmware boot; KERNEL_CMDLINE goes onto -append for a direct kernel boot.
 export pure qemu_installer_argv(
@@ -441,6 +441,7 @@ export pure qemu_installer_argv(
     InstallerTargetWriteError(config) => f"if=none,id=target,format=raw,file=blkdebug:{config}:{target_image}"
     # Keep image writes observable between guest fsyncs even on a memory-backed host disk.
     InstallerTargetNbd(socket) => f"if=none,id=target,format=raw,throttling.bps-write={32MiB},file.driver=nbd,file.server.type=unix,file.server.path={socket}"
+    InstallerTargetPowerCut => f"if=none,id=target,format=raw,throttling.bps-write={32MiB},file={target_image}"
   }
   base.extend(kernel_args).extend(
     [
@@ -449,7 +450,7 @@ export pure qemu_installer_argv(
       "-drive", target_drive,
       "-device", f"{target.block_device},drive=target",
     ],
-  ).extend(if target_backend is InstallerTargetNbd(_) { ["-nic", "none"] } else { user_net_argv() }).extend(qmp).extend(serial)
+  ).extend(if target_backend is InstallerTargetNbd(_) or target_backend == .InstallerTargetPowerCut { ["-nic", "none"] } else { user_net_argv() }).extend(qmp).extend(serial)
 }
 
 ## Run the disposable qualification guest until it powers off after its completion marker, or the deadline.
