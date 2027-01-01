@@ -126,12 +126,14 @@ proc list_disks() -> Result[List[disk_selection.DiskCandidate]] {
 
       let probed = linux.block_signatures(device.path)
       let signatures = if let Ok(found) = probed { [signature.type for signature in found] } else { [] }
-      var candidate = disk_selection.disk_candidate(p"/sys/block", device.path, payload.payload_installer_root_partuuid(), mounted, swaps, signatures)?
-      for medium in [payload.payload_image_partuuid(), "88888888-8888-8888-8888-888888888888"] {
-        if candidate.use != disk_selection.Medium {
-          candidate = disk_selection.disk_candidate(p"/sys/block", device.path, medium, mounted, swaps, signatures)?
-        }
-      }
+      let candidate = disk_selection.disk_candidate(
+        p"/sys/block",
+        device.path,
+        [payload.payload_installer_root_partuuid(), payload.payload_image_partuuid(), "88888888-8888-8888-8888-888888888888"],
+        mounted,
+        swaps,
+        signatures,
+      )?
       yield if probed is Err(_) and candidate.use == disk_selection.Blank {
         {...candidate, use: disk_selection.Busy("its contents cannot be read")}
       } else {

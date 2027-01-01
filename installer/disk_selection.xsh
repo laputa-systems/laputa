@@ -96,11 +96,11 @@ export pure swap_devices(swaps: Str) -> List[Path] {
   [fp"{line.words()[0]}" for line in swaps.lines() if line.starts_with("/")]
 }
 
-## Describe DEVICE from its directory under SYS_BLOCK. MEDIUM_PARTUUID is the installer payload's partition, and SIGNATURES the kinds of partition table or filesystem on the whole disk.
+## Describe DEVICE from its directory under SYS_BLOCK. MEDIUM_PARTUUIDS identifies installer partitions, and SIGNATURES the kinds of partition table or filesystem on the whole disk.
 export proc disk_candidate(
   sys_block: Path,
   device: Path,
-  medium_partuuid: Str,
+  medium_partuuids: List[Str],
   mounted: List[Str],
   swaps: List[Path],
   signatures: List[Str],
@@ -110,7 +110,7 @@ export proc disk_candidate(
   var names: List[Str] = []
   for partition in partitions {
     let uevent = fp"{partition}/uevent".read_text()?
-    return Ok(DiskCandidate(device:, use: Medium)) when installed_state.uevent_value(uevent, "PARTUUID") == medium_partuuid
+    return Ok(DiskCandidate(device:, use: Medium)) when installed_state.uevent_value(uevent, "PARTUUID") in medium_partuuids
     let label = installed_state.uevent_value(uevent, "PARTNAME")
     names += [if label == "" { partition.name() } else { label }]
   }
