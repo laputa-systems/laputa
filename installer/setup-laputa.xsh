@@ -226,7 +226,7 @@ proc configured_ci_esp_bytes() -> Result[Int] {
   mb * 1024 * 1024
 }
 
-proc wipe_and_partition(disk: Path, ci: Bool, image_bytes: Int) -> Result[DiskParts] {
+proc target_layout(disk: Path, ci: Bool, image_bytes: Int) -> Result[disk_layout.Layout] {
   let sector_size = fp"/sys/block/{disk.name}/queue/logical_block_size".read_text()?.trim() as Int
   if sector_size != 512 {
     return Err(InstallerError.Failed(kind: "unsupported-sector-size", message: f"{disk} has {sector_size}-byte logical sectors; the installer lays out 512-byte sectors"))
@@ -235,7 +235,11 @@ proc wipe_and_partition(disk: Path, ci: Bool, image_bytes: Int) -> Result[DiskPa
   let total_sectors = fp"/sys/block/{disk.name}/size".read_text()?.trim() as Int
   let esp_bytes = if ci { configured_ci_esp_bytes()? } else { 128MiB }
   let swap_bytes = if ci { disk_layout.ci_swap_bytes } else { linux.meminfo()?.total * 2 }
-  let layout = disk_layout.disk_layout(total_sectors, esp_bytes, swap_bytes, image_bytes)?
+  disk_layout.disk_layout(total_sectors, esp_bytes, swap_bytes, image_bytes)?
+}
+
+proc wipe_and_partition(disk: Path, ci: Bool, image_bytes: Int) -> Result[DiskParts] {
+  let layout = target_layout(disk, ci, image_bytes)?
   let identities = disk_layout.LayoutIdentities(root_a: new_partuuid()?, root_b: new_partuuid()?, state: new_partuuid()?)
   require_unused(disk)
   linux.write_partition_table(disk, disk_layout.incomplete_partition_table(layout, identities))
@@ -500,6 +504,7 @@ proc install_to_disk(disk: Path, ci: Bool, auto: Bool, document: Str?, selected:
   require_file(p"/usr/bin/resize2fs")
   require_file(p"/usr/bin/mkfs.xfs")
   let manifest = selected.manifest
+  if ! auto { let _ = target_layout(disk, ci, manifest.image_bytes)? }
   let desktop = desktop_answers(medium, auto)?
   let answers = Answers(document:, password: desktop.password, zone: desktop.zone, boot_hooks: if ci { PROOF_BOOT_HOOKS } else { null })
   guard installer_medium(p"/sys/block", fp"{PAYLOAD_DIR}", selected)? == medium else {
