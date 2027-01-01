@@ -60,10 +60,10 @@ proc make_release(name: Str, tools: Tools) -> Result[update_pack.Release, Error]
   files
 }
 
-proc publish(name: Str, tools: Tools, earlier: List[Published]) -> Result[Published, Error] {
+proc publish(name: Str, tools: Tools, earlier: List[Published], client: Int) -> Result[Published, Error] {
   let files = make_release(name, tools)?
   let bases = [publisher.EarlierRelease(generation: old.row.generation, files: update_pack.Base(root: old.files.root, kernel: old.files.kernel)) for old in earlier]
-  let staged = publisher.stage(files, publisher.ReleaseFacts(client: 1, needs_client: 1), bases, fp"staged-{name}")?
+  let staged = publisher.stage(files, publisher.ReleaseFacts(client:, needs_client: 1), bases, fp"staged-{name}")?
   publisher.upload(store, staged)
   Published(row: staged.row, files:)
 }
@@ -308,11 +308,11 @@ proc a_new_key_ends_a_theft(first: Published, second: Published) {
 # The newest release needs a newer client, and the one before it brings that client.
 proc goes_through_the_release_between(first: Published, second: Published) {
   let machine = running(first, "a")?
-  let between = Published(row: {...second.row, client: updater.client_version + 1}, files: second.files)
+  assert second.row.client == updater.client_version + 1
   let newest = Published(row: {...first.row, generation: "f".repeat(64)?, client: updater.client_version + 1, needs_client: updater.client_version + 1}, files: first.files)
-  announce(store, [newest, between, first])
+  announce(store, [newest, second, first])
   let release = offered(machine)?
-  assert release.generation == between.row.generation
+  assert release.generation == second.row.generation
   match updater.check(machine, config()?, arch, now + 10, wanted: newest.row.generation) {
     Ok(_) => fail "a release for a newer client was offered"
     Err(problem) => assert "client or state cannot use" in problem.message, problem.message
@@ -409,8 +409,8 @@ proc refusals_come_before_the_download(first: Published, second: Published) {
 
 proc main(scenario: Str, checkout: Path, xsh: Path) [fs, net, process, time, io, error] {
   let tools = Tools(xsh:, mkfs: checkout / "packages/laputa-fs/files/mkfs.ext4.xsh")
-  let first = publish("first", tools, [])?
-  let second = publish("second", tools, [first])?
+  let first = publish("first", tools, [], 1)?
+  let second = publish("second", tools, [first], if scenario == "between" { updater.client_version + 1 } else { 1 })?
   announce(store, [second, first])
   let base = path.absolute(store)?
   for entry in fs.walk(base)? {

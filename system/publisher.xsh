@@ -168,8 +168,8 @@ pure require_generations(current: List[release_head.ReleaseRow], releases: List[
     for known in current {
       continue unless row.generation == known.generation
       guard row.root == known.root and row.kernel == known.kernel and row.receipt == known.receipt
-        and row.state_format == known.state_format else {
-        return Err(refuse("a generation has conflicting files or state format"))
+        and row.state_format == known.state_format and row.client == known.client and row.needs_client == known.needs_client else {
+        return Err(refuse("a generation has conflicting files, state format or updater versions"))
       }
     }
   }
