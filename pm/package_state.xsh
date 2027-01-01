@@ -19,9 +19,10 @@ proc read_accepted(directory: Path, file: Path) -> Result[signed_head.AcceptedHe
   let bad = PackageStateError.Corrupt("accepted package head state is corrupt; refusing rollback")
   with root = fs.open_root(directory)? {
     let name: RelPath = fp"{file.name()}".require()?
-    let snapshot = root.read_regular(name, max_bytes: signed_head.head_limit)
-    if snapshot is Err(_) { return Err(bad) }
-    let decoded = try { json.decode(snapshot?.data as Str)?.require_exact(signed_head.AcceptedHead)? }
+    let metadata = file.metadata()?
+    guard metadata.kind == "file" and metadata.size <= signed_head.head_limit else { return Err(bad) }
+    let snapshot = root.read_regular(name, max_bytes: signed_head.head_limit)?
+    let decoded = try { json.decode(snapshot.data as Str)?.require_exact(signed_head.AcceptedHead)? }
     if decoded is Err(_) { return Err(bad) }
     let value = decoded?
     let public = value.release_key.key.base64_decode()

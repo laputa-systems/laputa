@@ -46,6 +46,11 @@ test test_reuse_is_keyed_by_tar_digest [error] {
 test test_catalog_rejects_invalid_or_conflicting_data [error] {
   let good = row("one", "tar", "payload")
   let value = catalog.PackageCatalog(format: catalog.format, target: "x86_64-linux-musl", packages: [good])
+  for name in ["amd64", "amd64-linux-musl", "x86_64", "arm64", "aarch64", "arm64-linux-musl"] {
+    assert types.parse_target(name) is Ok(_)
+    assert catalog.validate({...value, target: name}) is Err(types.PmError.PackageContract {..})
+  }
+  assert catalog.validate({...value, target: "aarch64-linux-musl"}) is Ok(_)
   assert catalog.decode("{}") is Err(_)
   assert catalog.validate({...value, packages: [{...good, proof: release_head.StoredObject(sha256: "", size: 0)}]}) is Err(_)
   assert catalog.validate({...value, packages: [good, {...good, artifact_key: digest("two"), payload: object("changed")}]}) is Err(_)

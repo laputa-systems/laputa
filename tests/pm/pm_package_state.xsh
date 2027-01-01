@@ -52,6 +52,17 @@ test corrupt_accepted_state_fails_closed [fs, error] { |ctx|
   let accepted = (package_state.package_state_accept(state, data, target, roots, 1500)?)?
   let file = package_state.package_state_path(state, target)?
   let saved = file.read_text()?
+  file.chmod(0o000)?
+  let unreadable = file.read_bytes() is Err(_)
+  let attempt = package_state.package_state_accept(state, data, target, roots, 1500)
+  file.chmod(0o600)?
+  if unreadable {
+    assert attempt is Err(_)
+    assert !(attempt is Err(package_state.PackageStateError.Corrupt {..}))
+    assert file.read_text()? == saved
+  } else {
+    assert (attempt?)? == accepted
+  }
   for invalid in ["", "{}", "not json", json.encode({...accepted.accepted, serial: 0})?, json.encode({...accepted.accepted, payload_sha256: "bad"})?, json.encode({...accepted.accepted, release_key: {algorithm: "other", key: accepted.accepted.release_key.key}})?] {
     file.write(invalid)?
     assert package_state.package_state_accept(state, data, target, roots, 1500) is Err(package_state.PackageStateError.Corrupt {..})

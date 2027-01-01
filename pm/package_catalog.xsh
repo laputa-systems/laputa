@@ -120,7 +120,9 @@ export pure validate(value: PackageCatalog) -> Result[Unit, Error] {
     return Err(types.PmError.PackageContract("unsupported package catalog format or target"))
   }
   let target = types.parse_target(value.target)?
-  guard target != .TargetReserved else { return Err(types.PmError.PackageContract("unsupported package catalog target")) }
+  guard target != .TargetReserved and types.target_text(target) == value.target else {
+    return Err(types.PmError.PackageContract("unsupported or noncanonical package catalog target"))
+  }
   var keys: Map[Bool] = {}
   var objects: Map[Int] = {}
   var payloads: Map[release_head.StoredObject] = {}
