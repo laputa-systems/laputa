@@ -14,7 +14,10 @@ use system.qemu
 use system.types
 use vmlib.vm
 
-error InstallerProofError = Failed(kind: Str, message: Str)
+error InstallerProofError = Failed(kind: Str, message: Str) | MediumReadError
+
+type InstallerBlockCounts = {failed_rd_operations: Int}
+type InstallerBlockStats = {device: Str, stats: InstallerBlockCounts}
 
 const rejected_extra_word = "init=/laputa-rejected-extra"
 
@@ -167,12 +170,13 @@ export type InstallerProofResult = {
   clean_shutdown: Bool,
 }
 
-## Locate the raw generation partition in the installer medium.
-export proc installer_medium_payload_offset(medium: Path) [fs, error] -> Result[Int, Error] {
+type InstallerPayloadExtent = {offset: Int, length: Int}
+
+proc installer_medium_payload_extent(medium: Path) [fs, error] -> Result[InstallerPayloadExtent, Error] {
   guard bytes.read_at(medium, 512, 8)? == b"EFI PART" else { fail "installer medium has no GPT header" }
   let size = medium.metadata()?.size
   let payload_guid = boot_next.guid_bytes(payload.payload_image_partuuid())?
-  var found: Int? = null
+  var found: InstallerPayloadExtent? = null
   for index in range(128) {
     let entry = bytes.read_at(medium, 1024 + index * 128, 128)?
     if entry[16..32] == payload_guid {
@@ -180,11 +184,16 @@ export proc installer_medium_payload_offset(medium: Path) [fs, error] -> Result[
       let start = bytes.unpack_le(entry, 8, offset: 32)?
       let end = bytes.unpack_le(entry, 8, offset: 40)?
       guard start > 1 and end >= start and end < size / 512 else { fail "installer payload partition is outside the medium" }
-      found = start * 512
+      found = {offset: start * 512, length: (end - start + 1) * 512}
     }
   }
-  guard let offset = found else { fail "installer medium has no payload partition" }
-  offset
+  guard let extent = found else { fail "installer medium has no payload partition" }
+  extent
+}
+
+## Locate the raw generation partition in the installer medium.
+export proc installer_medium_payload_offset(medium: Path) [fs, error] -> Result[Int, Error] {
+  installer_medium_payload_extent(medium)?.offset
 }
 
 ## Copy the installer medium and flip one bit in its payload partition.
@@ -238,6 +247,38 @@ export proc installer_proof_medium_fault(request: InstallerProofRequest) [fs, pr
   guard result is Err(_) else { fail "installer accepted a corrupt medium" }
   installer_check_medium_fault(log, target)
   print "LAPUTA_INSTALLER_MEDIUM_FAULT_OK" $log $target
+}
+
+## Require installer failure after partitioning and invalidation of both target GPT headers.
+export proc installer_check_medium_read_error(log: Path, target: Path) [fs, error] {
+  let text = log.read_text()?.replace("\r", with: "")
+  guard "LAPUTA_INSTALLER_CI_FAILED" in text and !("LAPUTA_INSTALLER_CI_OK" in text) else { fail "installer did not report failure" }
+  let reports = [phase.phase_parse(line)? for line in text.lines() if phase.phase_is_report(line)]
+  guard [report for report in reports if report.phase == .Partition and report.ok].len() == 1 else { fail "installer did not partition the target" }
+  let size = target.metadata()?.size
+  guard size >= 1024 and size % 512 == 0 else { fail "target has invalid size" }
+  guard bytes.read_at(target, 512, 8)? != b"EFI PART" and bytes.read_at(target, size - 512, 8)? != b"EFI PART" else { fail "target retains a GPT header" }
+}
+
+## Install with a persistent read error in the payload and require target invalidation.
+export proc installer_proof_medium_read_error(request: InstallerProofRequest) [fs, process, env, net, time, error] {
+  let work = fs.temp_sibling(fp"{request.work}/medium-read-error")?
+  work.mkdir(parents: false)?
+  let extent = installer_medium_payload_extent(request.installer_iso)?
+  guard extent.length > 8MiB else { fail "installer payload is too small for the read-error sector" }
+  let sector = extent.offset / 512 + 16384
+  let config = fp"{work}/blkdebug.conf"
+  config.write(f"[inject-error]\nevent = \"read_aio\"\nerrno = \"5\"\nsector = \"{sector}\"\nonce = \"off\"\nimmediately = \"on\"\n")
+  let target = fp"{work}/target.img"
+  let log = fp"{work}/installer.log"
+  let result = installer_proof_install({...request, work, target_image: target, installer_log: log, installer_qemu_log: fp"{work}/qemu.log"}, medium: qemu.InstallerReadError(config))
+  match result {
+    Err(InstallerProofError.MediumReadError {..}) => {}
+    Err(problem) => return Err(problem)
+    Ok(_) => fail "installer did not encounter the injected read error"
+  }
+  installer_check_medium_read_error(log, target)
+  print "LAPUTA_INSTALLER_MEDIUM_READ_ERROR_OK" $log $target
 }
 
 proc installer_phase_reports(log: Path) -> Result[List[phase.PhaseReport]] {
@@ -363,7 +404,8 @@ export proc installer_proof_build_and_install(request: InstallerProofRequest, to
 }
 
 ## Install an already-built installer medium to a blank disk, validate every phase and the installed receipt, and run e2fsck on the grown root.
-export proc installer_proof_install(request: InstallerProofRequest, topology: InstallerTopology = VirtioControl) [fs, process, env, net, time, error] -> Result[InstallerProofResult, Error] {
+export proc installer_proof_install(request: InstallerProofRequest, topology: InstallerTopology = VirtioControl, medium: qemu.InstallerMedium = qemu.InstallerRaw) [fs, process, env, net, time, error] -> Result[InstallerProofResult, Error] {
+  guard topology != .UsbSata or medium == qemu.InstallerRaw else { fail "USB SATA installer proof does not support a faulted medium" }
   if topology == .UsbSata { check_usb_sata_target(request) }
   let lease = build_store.lease_path(request.outputs.disk)?
   defer {
@@ -409,6 +451,7 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
       request.target_image,
       qemu.SerialFile(request.installer_log),
       installer_qmp_socket,
+      medium:,
     )
   }
   print "installer qemu argv:" installer_argv.join(" ")
@@ -420,6 +463,14 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
   let seen = match vm.watch(guest, "LAPUTA_INSTALLER_CI_OK", failures, watch_started, watch_started + request.timeout_seconds * 1000000000) {
     Ok(seen) => seen
     Err(vm.VmError.GuestFailed {marker}) => {
+      if marker == "LAPUTA_INSTALLER_CI_FAILED" and medium is qemu.InstallerReadError(_) {
+        let rows = vm.qmp_query(installer_qmp_socket, "query-blockstats", {}, 5000)?.require(List[InstallerBlockStats])?
+        for row in rows {
+          if row.device == "installer" and row.stats.failed_rd_operations > 0 {
+            return Err(InstallerProofError.MediumReadError("injected medium read failed"))
+          }
+        }
+      }
       print_failure_logs(request.installer_log, request.installer_qemu_log)
       print f"failure marker: {marker}"
       return Err(InstallerProofError.Failed(kind: "qemu", message: f"failed while waiting for LAPUTA_INSTALLER_CI_OK"))

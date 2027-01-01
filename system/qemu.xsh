@@ -386,6 +386,9 @@ pure installer_target(host: vm.QemuTarget) -> vm.QemuTarget {
   host
 }
 
+## Backend for the installer medium in a disposable guest.
+export enum InstallerMedium { InstallerRaw, InstallerReadError(Path) }
+
 ## Construct an installer guest's QEMU argv: the boot kernel or UEFI firmware, the installer ISO, and a blank target disk on the host target. x86_64 installer firmware boots keep the pc board under KVM and the max CPU model without q35's -vga none; other targets use the host target unchanged. FIRMWARE_WORDS goes into the SMBIOS OEM string for a firmware boot; KERNEL_CMDLINE goes onto -append for a direct kernel boot.
 export pure qemu_installer_argv(
   value: vm.QemuConfig,
@@ -398,6 +401,7 @@ export pure qemu_installer_argv(
   target_image: Path,
   console: QemuInstallerConsole,
   qmp_socket: Path? = null,
+  medium: InstallerMedium = InstallerRaw,
 ) -> List[Str] {
   let target = installer_target(value.target)
   let kernel_args: List[Str] = match kernel_boot {
@@ -422,9 +426,13 @@ export pure qemu_installer_argv(
   }
   let qmp = if let socket = qmp_socket { ["-qmp", f"unix:{socket},server,nowait"] } else { [] }
   let base = [value.qemu.display(), "-M", target.machine, @target.machine_args, "-cpu", target.cpu, "-m", memory].extend(random).extend(graphics)
+  let medium_drive = match medium {
+    InstallerRaw => f"if=none,id=installer,format=raw,file={installer_iso}"
+    InstallerReadError(config) => f"if=none,id=installer,format=raw,readonly=on,file=blkdebug:{config}:{installer_iso}"
+  }
   base.extend(kernel_args).extend(
     [
-      "-drive", f"if=none,id=installer,format=raw,file={installer_iso}",
+      "-drive", medium_drive,
       "-device", f"{target.block_device},drive=installer{boot_order}",
       "-drive", f"if=none,id=target,format=raw,file={target_image}",
       "-device", f"{target.block_device},drive=target",

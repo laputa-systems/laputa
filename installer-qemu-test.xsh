@@ -14,13 +14,14 @@ use vmlib.vm
 
 error InstallerQemuTestError = Failed(kind: Str, message: Str)
 
-enum MediumFaultMode { Normal, Corrupt }
+enum MediumFaultMode { Normal, Corrupt, ReadError }
 
 proc medium_fault_mode() [env, error] -> Result[MediumFaultMode, Error] {
   match host.installer_env_value("LAPUTA_INSTALLER_MEDIUM_FAULT", "0") {
     "0" => .Normal
     "1" => .Corrupt
-    else => Err(error.failure("LAPUTA_INSTALLER_MEDIUM_FAULT must be 0 or 1"))
+    "read-error" => .ReadError
+    else => Err(error.failure("LAPUTA_INSTALLER_MEDIUM_FAULT must be 0, 1, or read-error"))
   }
 }
 
@@ -69,9 +70,14 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
     timeout_seconds,
     growth_mib,
   }
-  if medium_fault_mode()? == .Corrupt {
+  let mode = medium_fault_mode()?
+  if mode != .Normal {
     installer_proof.installer_proof_build(root, arch, work, installer_iso, installer_kernel, profile_name, xsh, installer_proof.proof_first_boot(root, profile))
-    installer_proof.installer_proof_medium_fault(request)
+    match mode {
+      Corrupt => installer_proof.installer_proof_medium_fault(request)
+      ReadError => installer_proof.installer_proof_medium_read_error(request)
+      Normal => {}
+    }
     return
   }
 

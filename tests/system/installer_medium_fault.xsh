@@ -1,5 +1,37 @@
 use installer.phase
 use system.installer_proof as proof
+use system.qemu
+use vmlib.vm
+
+test test_read_error_backend_keeps_target_and_boot_unchanged [error] {
+  let target = vm.qemu_target("Linux", "x86_64")?
+  let config = vm.QemuConfig(qemu: p"qemu-system-x86_64", target: target)
+  let normal = qemu.qemu_installer_argv(config, qemu.DirectKernel, "", "", "512M", p"/kernel", p"/medium", p"/target", qemu.SerialStdio)
+  let fault = qemu.qemu_installer_argv(config, qemu.DirectKernel, "", "", "512M", p"/kernel", p"/medium", p"/target", qemu.SerialStdio, medium: qemu.InstallerReadError(p"/fault"))
+  let normal_drive = "if=none,id=installer,format=raw,file=/medium"
+  let fault_drive = "if=none,id=installer,format=raw,readonly=on,file=blkdebug:/fault:/medium"
+  assert normal_drive in normal and fault_drive in fault
+  assert [arg for arg in normal if arg != normal_drive] == [arg for arg in fault if arg != fault_drive]
+}
+
+test test_read_error_requires_partition_and_both_invalidated_headers [fs, error] { |ctx|
+  let dir = test.temp_dir(ctx, name: "medium-read-error")?
+  let target = fp"{dir}/target.img"
+  target.write(bytes.zero(4096)?)
+  let partition = phase.phase_line(.Partition, .Passed, 1, {bytes: 0, sha256: "", expected: ""})?
+  let log = fp"{dir}/log"
+  log.write(f"{partition}\nLAPUTA_INSTALLER_CI_FAILED\n")
+  proof.installer_check_medium_read_error(log, target)
+  for offset in [512, 3584] {
+    let _ = bytes.write_at(target, offset, b"EFI PART", create: false)?
+    assert proof.installer_check_medium_read_error(log, target) is Err(_)
+    target.write(bytes.zero(4096)?)
+  }
+  log.write("LAPUTA_INSTALLER_CI_FAILED\n")
+  assert proof.installer_check_medium_read_error(log, target) is Err(_)
+  log.write(f"{partition}\nLAPUTA_INSTALLER_CI_OK\n")
+  assert proof.installer_check_medium_read_error(log, target) is Err(_)
+}
 
 proc medium_fixture(dir: Path) -> Result[Path, Error] {
   let source = fp"{dir}/source.img"
