@@ -113,11 +113,11 @@ export proc upload(store: Path, staged: StagedRelease) [fs, error] -> Result[Uni
 }
 
 # Refuse to name an object that a reader could not fetch.
-proc require_objects(store: Path, releases: List[release_head.ReleaseRow]) -> Result[Unit, Error] {
+proc require_objects(store: Path, releases: List[release_head.ReleaseRow], check_size: Bool = false) -> Result[Unit, Error] {
   for row in releases {
     for object in [@row.full, @[delta.pack for delta in row.deltas]] {
       let path = distribution.object_path(store, object.sha256)
-      guard path.exists()? and hash.sha256(path)?.hex() == object.sha256 else {
+      guard path.exists()? and (!check_size or path.metadata()?.size == object.size) and hash.sha256(path)?.hex() == object.sha256 else {
         return Err(refuse(f"the store has no sound object {object.sha256}"))
       }
     }
@@ -158,19 +158,14 @@ export proc published_releases(store: Path, request: HeadRequest, roots: List[si
   current_head(distribution.head_path(store, request.name, request.arch).read_bytes()?, request, roots)?.releases
 }
 
-## Sign RELEASES, newest first, as the head REQUEST names, and put it in place of the current one. Its objects must be in STORE already. This is the only step that readers see.
-export proc announce(store: Path, request: HeadRequest, releases: List[release_head.ReleaseRow], signer: Signer) [fs, error] -> Result[signed_head.HeadLabel, Error] {
-  require_objects(store, releases)
-  let statement = signed_head.open_statement(signer.statement, distribution.repository, signer.roots)?
-  let target = distribution.head_path(store, request.name, request.arch)
-  target.parent().mkdir()
-  let held = fs.lock(target.parent(), shared: false, nonblocking: true)?
-  defer fs.unlock(held)
+type PreparedHead = {label: signed_head.HeadLabel, sealed: Bytes}
 
+proc prepare_head(request: HeadRequest, releases: List[release_head.ReleaseRow], signer: Signer, previous: Bytes?) -> Result[PreparedHead, Error] {
+  let statement = signed_head.open_statement(signer.statement, distribution.repository, signer.roots)?
   var serial = 1
   var accepted: signed_head.AcceptedHead? = null
-  if target.exists()? {
-    let current = current_head(target.read_bytes()?, request, signer.roots)?
+  if let data = previous {
+    let current = current_head(data, request, signer.roots)?
     accepted = current.accepted
     guard statement.epoch >= current.accepted.epoch else { return Err(refuse("the published head has a newer key epoch")) }
     # A new epoch can follow a stolen key, so it neither counts on from the thief's serial nor owes the thief's releases a way on.
@@ -192,7 +187,10 @@ export proc announce(store: Path, request: HeadRequest, releases: List[release_h
   )
   let sealed = signed_head.seal(signer.statement, release_head.payload(label, releases)?, signer.release_seed)?
   let _ = signed_head.open_head(sealed, expectation(request, signer.roots, request.now, accepted:))?
+  PreparedHead(label:, sealed:)
+}
 
+proc write_head(store: Path, target: Path, sealed: Bytes) -> Result[Unit, Error] {
   # Kept as an object too, so that a year of heads can say which objects are still needed.
   let kept = distribution.object_path(store, sealed.sha256().hex())
   kept.write_atomic(sealed)
@@ -201,5 +199,73 @@ export proc announce(store: Path, request: HeadRequest, releases: List[release_h
   target.write_atomic(sealed)
   fs.fsync(target)
   fs.fsync(target.parent())
-  label
+  Ok()
+}
+
+## Sign RELEASES, newest first, as the head REQUEST names, and put it in place of the current one. Its objects must be in STORE already. This is the only step that readers see.
+export proc announce(store: Path, request: HeadRequest, releases: List[release_head.ReleaseRow], signer: Signer) [fs, error] -> Result[signed_head.HeadLabel, Error] {
+  require_objects(store, releases)
+  let target = distribution.head_path(store, request.name, request.arch)
+  target.parent().mkdir()
+  let held = fs.lock(target.parent(), shared: false, nonblocking: true)?
+  defer fs.unlock(held)
+  let previous = if target.exists()? { target.read_bytes()? } else { null }
+  let prepared = prepare_head(request, releases, signer, previous)?
+  write_head(store, target, prepared.sealed)
+  prepared.label
+}
+
+## Publish one signed head to SECONDARY, read it back, then publish it to PRIMARY. Both stores must already contain every referenced object. An interrupted attempt may be retried with the same request and signer.
+export proc announce_mirrored(primary: Path, secondary: Path, request: HeadRequest, releases: List[release_head.ReleaseRow], signer: Signer) [fs, error] -> Result[signed_head.HeadLabel, Error] {
+  let first = fs.stat(primary, follow_symlinks: true)?
+  let second = fs.stat(secondary, follow_symlinks: true)?
+  guard first.kind == "dir" and second.kind == "dir" and (first.dev != second.dev or first.ino != second.ino) else {
+    return Err(refuse("the two stores must be different directories"))
+  }
+  let primary_target = distribution.head_path(primary, request.name, request.arch)
+  let secondary_target = distribution.head_path(secondary, request.name, request.arch)
+  primary_target.parent().mkdir()
+  secondary_target.parent().mkdir()
+  let primary_lock = fs.lock(primary_target.parent(), shared: false, nonblocking: true)?
+  defer fs.unlock(primary_lock)
+  let secondary_lock = fs.lock(secondary_target.parent(), shared: false, nonblocking: true)?
+  defer fs.unlock(secondary_lock)
+  require_objects(primary, releases, check_size: true)
+  require_objects(secondary, releases, check_size: true)
+  for row in releases {
+    for next in releases {
+      if row.generation == next.generation {
+        guard row.root == next.root and row.kernel == next.kernel and row.receipt == next.receipt and row.state_format == next.state_format and row.client == next.client and row.needs_client == next.needs_client else {
+          return Err(refuse("a generation has conflicting files or state format"))
+        }
+      }
+    }
+  }
+  let before = if primary_target.exists()? { primary_target.read_bytes()? } else { null }
+  let other = if secondary_target.exists()? { secondary_target.read_bytes()? } else { null }
+  if let data = before {
+    let current = current_head(data, request, signer.roots)?
+    for row in current.releases {
+      for next in releases {
+        if row.generation == next.generation {
+          guard row.root == next.root and row.kernel == next.kernel and row.receipt == next.receipt and row.state_format == next.state_format and row.client == next.client and row.needs_client == next.needs_client else {
+            return Err(refuse("a generation has conflicting files or state format"))
+          }
+        }
+      }
+    }
+    for row in current.releases[1..] {
+      guard releases.is_empty() or releases[0].generation != row.generation else { return Err(refuse("the requested generation is older than the current one")) }
+    }
+  }
+  if let data = other { let _ = current_head(data, request, signer.roots)? }
+  let prepared = prepare_head(request, releases, signer, before)?
+  guard other == before or other == prepared.sealed else {
+    return Err(refuse("the stores have different previous heads"))
+  }
+  if other != prepared.sealed { write_head(secondary, secondary_target, prepared.sealed) }
+  guard secondary_target.read_bytes()? == prepared.sealed else { return Err(refuse("the secondary head did not read back")) }
+  write_head(primary, primary_target, prepared.sealed)
+  guard primary_target.read_bytes()? == prepared.sealed else { return Err(refuse("the primary head did not read back")) }
+  prepared.label
 }
