@@ -118,6 +118,76 @@ pure stable(at: Int) -> publisher.HeadRequest {
   publisher.HeadRequest(name: "stable", arch: "x86_64", now: at, valid_seconds: month)
 }
 
+test test_mirrors_verify_objects_and_repair_only_the_exact_interrupted_head { |ctx|
+  let root = test.temp_dir(ctx, name: "mirrors")?
+  let primary = fp"{root}/primary"
+  let secondary = fp"{root}/secondary"
+  let old_object = put_object(primary, "old")?
+  let _ = put_object(secondary, "old")?
+  let new_object = put_object(primary, "new")?
+  let _ = put_object(secondary, "new")?
+  let delta = put_object(primary, "delta")?
+  let _ = put_object(secondary, "delta")?
+  let old = row("1".repeat(64)?, 1, 1, old_object)
+  let new = {...row("2".repeat(64)?, 1, 1, new_object), deltas: [release_head.DeltaPack(base: old.generation, pack: delta)]}
+  let owner = signer(1, keys()?.release, keys()?.root)?
+  let primary_head = distribution.head_path(primary, "stable", "x86_64")
+  let secondary_head = distribution.head_path(secondary, "stable", "x86_64")
+  assert publisher.announce_mirrored(primary, secondary, stable(now), [old], owner)?.serial == 1
+  let before = primary_head.read_bytes()?
+  assert secondary_head.read_bytes()? == before
+  assert publisher.announce_mirrored(primary, primary, stable(now + 1), [new, old], owner) is Err(_)
+
+  let secondary_object = distribution.object_path(secondary, new_object.sha256)
+  secondary_object.write("bad")
+  assert publisher.announce_mirrored(primary, secondary, stable(now + 1), [new, old], owner) is Err(_)
+  assert primary_head.read_bytes()? == before and secondary_head.read_bytes()? == before
+  secondary_object.write("new")
+  let secondary_delta = distribution.object_path(secondary, delta.sha256)
+  secondary_delta.remove()
+  assert publisher.announce_mirrored(primary, secondary, stable(now + 1), [new, old], owner) is Err(_)
+  assert primary_head.read_bytes()? == before and secondary_head.read_bytes()? == before
+  secondary_delta.write("delta")
+  let secondary_old = distribution.object_path(secondary, old_object.sha256)
+  secondary_old.remove()
+  assert publisher.announce_mirrored(primary, secondary, stable(now + 1), [new, old], owner) is Err(_)
+  assert primary_head.read_bytes()? == before and secondary_head.read_bytes()? == before
+  secondary_old.write("old")
+  let wrong_size = {...new_object, size: new_object.size + 1}
+  let wrong = row("2".repeat(64)?, 1, 1, wrong_size)
+  assert publisher.announce_mirrored(primary, secondary, stable(now + 1), [wrong, old], owner) is Err(_)
+
+  assert publisher.announce(secondary, stable(now + 1), [new, old], owner)?.serial == 2
+  let interrupted = secondary_head.read_bytes()?
+  assert publisher.announce_mirrored(primary, secondary, stable(now + 2), [new, old], owner) is Err(_)
+  assert primary_head.read_bytes()? == before and secondary_head.read_bytes()? == interrupted
+  secondary_head.write_atomic(before)
+  let kept = distribution.object_path(secondary, interrupted.sha256().hex())
+  kept.remove()
+  kept.mkdir()
+  assert publisher.announce_mirrored(primary, secondary, stable(now + 1), [new, old], owner) is Err(_)
+  assert primary_head.read_bytes()? == before and secondary_head.read_bytes()? == before
+  kept.remove()
+  kept.write(interrupted)
+  secondary_head.write_atomic(interrupted)
+  assert publisher.announce_mirrored(primary, secondary, stable(now + 1), [new, old], owner)?.serial == 2
+  assert primary_head.read_bytes()? == interrupted and secondary_head.read_bytes()? == interrupted
+  for changed in [{...new, client: 2}, {...new, needs_client: 2}] {
+    assert publisher.announce_mirrored(primary, secondary, stable(now + 2), [old, changed], owner) is Err(_)
+    assert primary_head.read_bytes()? == interrupted and secondary_head.read_bytes()? == interrupted
+  }
+  let conflict = {...new, state_format: "different"}
+  assert publisher.announce_mirrored(primary, secondary, stable(now + 2), [conflict, old], owner) is Err(_)
+  assert primary_head.read_bytes()? == interrupted and secondary_head.read_bytes()? == interrupted
+  primary_head.write_atomic(before)
+  assert publisher.announce_mirrored(secondary, primary, stable(now + 2), [new, old], owner) is Err(_)
+  assert primary_head.read_bytes()? == before and secondary_head.read_bytes()? == interrupted
+  primary_head.write_atomic(interrupted)
+  assert publisher.announce_mirrored(primary, secondary, stable(now + 2), [old, new], owner)?.serial == 3
+  assert readable(primary)? == old.generation and readable(secondary)? == old.generation
+  assert primary_head.read_bytes()? == secondary_head.read_bytes()?
+}
+
 test test_heads_replace_each_other_in_the_store { |ctx|
   let store = test.temp_dir(ctx, name: "store")?
   let object = put_object(store, "first")?
@@ -213,5 +283,28 @@ test test_an_interrupted_publication_leaves_the_last_one_valid { |ctx|
   # A machine rebuilds the release from the store.
   let out = update_pack.Release(root: fp"{root}/out-root", kernel: fp"{root}/out-kernel", receipt: fp"{root}/out-receipt")
   let made = update_pack.apply(distribution.object_path(store, second.row.deltas[0].pack.sha256), update_pack.Base(root: old.root, kernel: old.kernel), out)?
+  assert made == [second.row.root, second.row.kernel, second.row.receipt]
+}
+
+test test_staged_releases_are_readable_from_both_mirrors { |ctx|
+  let root = test.temp_dir(ctx, name: "mirror-packs")?
+  let primary = fp"{root}/primary"
+  let secondary = fp"{root}/secondary"
+  let owner = signer(1, keys()?.release, keys()?.root)?
+  let facts = publisher.ReleaseFacts(client: 1, needs_client: 1)
+  let old = write_release(ctx, fp"{root}/old", "old words ")?
+  let new = write_release(ctx, fp"{root}/new", "new words ")?
+  let first = publisher.stage(old, facts, [], fp"{root}/first")?
+  publisher.upload(primary, first)
+  publisher.upload(secondary, first)
+  let _ = publisher.announce_mirrored(primary, secondary, stable(now), [first.row], owner)?
+  let second = publisher.stage(new, facts, [publisher.EarlierRelease(generation: first.row.generation, files: update_pack.Base(root: old.root, kernel: old.kernel))], fp"{root}/second")?
+  publisher.upload(primary, second)
+  publisher.upload(secondary, second)
+  let _ = publisher.announce_mirrored(primary, secondary, stable(now + 1), [second.row, first.row], owner)?
+  assert readable(primary)? == second.row.generation and readable(secondary)? == second.row.generation
+  assert distribution.head_path(primary, "stable", "x86_64").read_bytes()? == distribution.head_path(secondary, "stable", "x86_64").read_bytes()?
+  let out = update_pack.Release(root: fp"{root}/out-root", kernel: fp"{root}/out-kernel", receipt: fp"{root}/out-receipt")
+  let made = update_pack.apply(distribution.object_path(secondary, second.row.deltas[0].pack.sha256), update_pack.Base(root: old.root, kernel: old.kernel), out)?
   assert made == [second.row.root, second.row.kernel, second.row.receipt]
 }

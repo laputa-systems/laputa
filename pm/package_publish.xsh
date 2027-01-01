@@ -3,6 +3,8 @@ use pm.distribution
 use pm.package_catalog as catalog
 use pm.package_head
 use pm.payload_archive
+use pm.publish_head
+use pm.signed_head
 use pm.types
 
 proc verify_stored_object(object: distribution.StoredObject, file: Path) {
@@ -29,6 +31,39 @@ proc store_object(repository: Path, object: distribution.StoredObject, source: P
     }
   }
   verify_stored_object(object, target)
+}
+
+## Copy every object named by a verified package head to a second immutable store.
+export proc replicate(primary: Path, secondary: Path, target: types.Target, head: signed_head.VerifiedHead) [fs, error] -> Result[Unit, Error] {
+  let descriptor = package_head.package_head_object(head, target)?
+  let objects_dir = primary / "v3/objects"
+  let root = fs.open_root(objects_dir)?
+  let replica_dir = secondary / "v3/objects"
+  if replica_dir.exists()? {
+    let source_dir = fs.stat(objects_dir, follow_symlinks: true)?
+    let destination_dir = fs.stat(replica_dir, follow_symlinks: true)?
+    guard source_dir.dev != destination_dir.dev or source_dir.ino != destination_dir.ino else {
+      return Err(types.PmError.PackageContract("package replica uses the primary object directory"))
+    }
+  }
+  let relative: RelPath = fp"{descriptor.sha256}".require()?
+  var chunks: List[Bytes] = []
+  var size = 0
+  for chunk in root.read_chunks(relative)? {
+    guard chunk.len() <= descriptor.size - size else {
+      return Err(types.PmError.PackageContract("package catalog exceeds signed size"))
+    }
+    size += chunk.len()
+    chunks += [chunk]
+  }
+  let value = package_head.package_head_catalog(head, target, bytes.concat(chunks))?
+  let objects = catalog.acquisition(value, [row.artifact_key for row in value.packages], [])?
+  for object in [descriptor, @objects] {
+    verify_stored_object(object, distribution.object_path(primary, object.sha256))?
+  }
+  for object in [@objects, descriptor] {
+    store_object(secondary, object, distribution.object_path(primary, object.sha256))?
+  }
 }
 
 ## Publish a catalog only after verifying each object it names, returning its immutable descriptor.
@@ -99,4 +134,29 @@ export proc publish(
   let result = catalog.PackageCatalog(format: catalog.format, target: target_name, packages: rows)
   catalog.validate(result)?
   result
+}
+
+## Publish an externally signed packages head to two local stores, secondary first.
+export proc promote(
+  primary: Path, secondary: Path, target: types.Target, data: Bytes, roots: List[signed_head.PublicKey], now: Int,
+) [fs, error] -> Result[Unit, Error] {
+  let candidate = package_head.package_head_open(data, target, roots, null, now)?
+  let main = publish_head.prepare(primary, candidate.label.name, candidate.label.arch)?
+  let backup = publish_head.prepare(secondary, candidate.label.name, candidate.label.arch)?
+  let first = fs.lock(main.file.parent(), shared: false, nonblocking: true)?
+  defer fs.unlock(first)
+  let second = fs.lock(backup.file.parent(), shared: false, nonblocking: true)?
+  defer fs.unlock(second)
+  let previous = publish_head.current(main.file)?
+  let replica = publish_head.current(backup.file)?
+  # A retry after interruption can find the new head already visible on the secondary.
+  guard previous == replica or replica == data or (replica == null and previous == data) else {
+    return Err(types.PmError.PackageContract("package heads differ; finish the interrupted publication first"))
+  }
+  if previous != null {
+    let old = package_head.package_head_open(previous, target, roots, null, signed_head.issue_time(previous)?)?
+    let _ = package_head.package_head_open(data, target, roots, old.accepted, now)?
+  }
+  replicate(primary, secondary, target, candidate)?
+  publish_head.publish(main, backup, data)
 }
