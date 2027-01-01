@@ -38,9 +38,7 @@ pure bind_safe(value: Path) -> Bool {
 }
 
 pure overlaps(left: Path, right: Path) -> Bool {
-  let a = left.display()
-  let b = right.display()
-  a == b or a.starts_with(b + "/") or b.starts_with(a + "/")
+  left.strip_prefix(right) is Ok(_) or right.strip_prefix(left) is Ok(_)
 }
 
 proc source_error(message: Str) -> Error { types.LaputaError.Docker(message) }

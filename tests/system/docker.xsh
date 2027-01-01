@@ -267,6 +267,8 @@ test test_static_selection_rejects_conflicts_and_missing_pair [fs, process, env,
   assert !(paths.state / "nested-output").exists()?
   assert docker.command({...config, output_root: paths.checkout / "output", artifact_root: paths.config.parent()}, []) is Err(_)
   let good = {...config, output_root: paths.checkout / "output"}
+  assert docker.command({...good, output_root: p"/"}, []) is Err(_)
+  assert docker.command({...good, artifact_root: p"/"}, []) is Err(_)
   paths.config.write("{}")?
   assert docker.command(good, []) is Err(_)
   assert !(paths.checkout / "output").exists()?
