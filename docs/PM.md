@@ -516,6 +516,17 @@ plan, keep the same configuration and state directory. PM authenticates the
 current catalog again and rejects stale bindings. Leave existing objects
 in the output directory so PM can verify and reuse them.
 
+For a local publication rehearsal, pass the externally signed head bytes,
+target, trusted roots and current time to `pm.package_publish.promote`
+with the staged directory first and an independent secondary directory
+second. The publisher locks both directories, verifies the signed catalog
+and all objects, and copies missing objects. It retains the signed bytes in
+both stores before replacing either head. It publishes the secondary head
+and checks its bytes before replacing the primary. Retry an interrupted
+publication with the same signed bytes. Conflicting histories stop the
+operation. See `tests/pm/pm_package_promotion.xsh` for a recovery example.
+This local operation uses no release secrets or cloud credentials.
+
 The publisher indexes payloads by the digest of the uncompressed tar stream.
 When a changed artifact key produces the same tar, the catalog can point at
 the existing verified `tar.zst` object. The store still checks the local

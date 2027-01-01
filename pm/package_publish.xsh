@@ -3,6 +3,7 @@ use pm.distribution
 use pm.package_catalog as catalog
 use pm.package_head
 use pm.payload_archive
+use pm.publish_head
 use pm.signed_head
 use pm.types
 
@@ -133,4 +134,29 @@ export proc publish(
   let result = catalog.PackageCatalog(format: catalog.format, target: target_name, packages: rows)
   catalog.validate(result)?
   result
+}
+
+## Publish an externally signed packages head to two local stores, secondary first.
+export proc promote(
+  primary: Path, secondary: Path, target: types.Target, data: Bytes, roots: List[signed_head.PublicKey], now: Int,
+) [fs, error] -> Result[Unit, Error] {
+  let candidate = package_head.package_head_open(data, target, roots, null, now)?
+  let main = publish_head.prepare(primary, candidate.label.name, candidate.label.arch)?
+  let backup = publish_head.prepare(secondary, candidate.label.name, candidate.label.arch)?
+  let first = fs.lock(main.file.parent(), shared: false, nonblocking: true)?
+  defer fs.unlock(first)
+  let second = fs.lock(backup.file.parent(), shared: false, nonblocking: true)?
+  defer fs.unlock(second)
+  let previous = publish_head.current(main.file)?
+  let replica = publish_head.current(backup.file)?
+  # A retry after interruption can find the new head already visible on the secondary.
+  guard previous == replica or replica == data or (replica == null and previous == data) else {
+    return Err(types.PmError.PackageContract("package heads differ; finish the interrupted publication first"))
+  }
+  if previous != null {
+    let old = package_head.package_head_open(previous, target, roots, null, signed_head.issue_time(previous)?)?
+    let _ = package_head.package_head_open(data, target, roots, old.accepted, now)?
+  }
+  replicate(primary, secondary, target, candidate)?
+  publish_head.publish(main, backup, data)
 }
