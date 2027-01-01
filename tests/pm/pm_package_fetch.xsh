@@ -23,16 +23,18 @@ proc publication(root: Path, repository: Path, tree: Path, value: types.PlanNode
   let staging = fp"{root}/{value.artifact_key}"
   staging.mkdir()
   let payload = staging / "payload.tar.gz"
-  payload_archive.create(payload, tree, [p"recipe", p"link"])?
+  payload_archive.create(payload, tree, [p"recipe", p"link"])
   let metadata = staging / "metadata.json"
-  metadata.write(metadata_text)?
+  metadata.write(metadata_text)
   let proof_path = staging / "proof.json"
-  proof.write_artifact_receipt(proof_path, value, hash.sha256(payload)?.hex())?
-  let staged: types.StagedArtifact = {payload, payload_sha256: hash.sha256(payload)?.hex(), metadata, proof: proof_path, executor_sha256: digest("executor")}
+  proof.write_artifact_receipt(proof_path, value, hash.sha256(payload)?.hex())
+  let staged = types.StagedArtifact(
+    payload:, payload_sha256: hash.sha256(payload)?.hex(), metadata:, proof: proof_path, executor_sha256: digest("executor"),
+  )
   let receipt = store.commit(.X86_64LinuxMusl, fp"{root}/producer", value, staged)?
   let encoded = staging / "payload.zst"
   let _ = payload_archive.distribution_encode(receipt, encoded)?
-  let source: types.RepoPublication = {node: value, receipt, payload, metadata, proof: proof_path, kind: .Payload}
+  let source = types.RepoPublication(node: value, receipt:, payload:, metadata:, proof: proof_path, kind: .Payload)
   let row = catalog.publication_row(source, encoded)?
   for entry in [{object: row.payload, file: encoded}, {object: row.metadata, file: metadata}, {object: row.proof, file: proof_path}] {
     let dest = repository / "v3/objects" / entry.object.sha256
@@ -213,22 +215,29 @@ test test_cache_only_stages_and_revalidates_without_repository [fs, error] { |ct
   assert [entry.name for entry in fs.children(root)? if entry.name.starts_with(".package-")].is_empty()
 }
 
+proc assert_downloads(requests: List[Str], objects: List[distribution.StoredObject]) {
+  assert requests.len() == objects.len()
+  for object in objects {
+    assert [line for line in requests if line.starts_with(f"200 /v3/objects/{object.sha256} ")].len() == 1
+  }
+}
+
 test test_downloaded_cache_stages_after_server_stops [fs, process, net, time, error] { |ctx|
   test.timeout(ctx, 60s)
   let root = test.temp_dir(ctx, name: "downloaded-cache-only")?
   let repository = root / "repository"
-  (repository / "v3/objects").mkdir(parents: true)?
+  (repository / "v3/objects").mkdir()
   let tree = root / "tree"
-  tree.mkdir()?
-  p"tests/pm/fixtures/recipe-valid-payload/PKGBUILD.xsh".copy(to: tree / "recipe")?
-  (tree / "link").symlink(to: p"recipe")?
+  tree.mkdir()
+  p"tests/pm/fixtures/recipe-valid-payload/PKGBUILD.xsh".copy(to: tree / "recipe")
+  (tree / "link").symlink(to: p"recipe")
   let first = node("first")
   let second = node("second")
   let one = publication(root, repository, tree, first)?
   let two = publication(root, repository, tree, second, """{"name":"fixture","ver":"1","rel":"1","note":"second"}""")?
   assert first.artifact_key != second.artifact_key
   assert one.payload == two.payload and one.metadata != two.metadata and one.proof != two.proof
-  let value: catalog.PackageCatalog = {format: catalog.format, target: "x86_64-linux-musl", packages: [one, two]}
+  let value = catalog.PackageCatalog(format: catalog.format, target: "x86_64-linux-musl", packages: [one, two])
   let script = path.absolute(p"tests/system/fixtures/static_store.xsh")?
   let xsh = ctx.xsh_bin
   let server = spawn run $xsh $script -- $repository ?
@@ -242,30 +251,22 @@ test test_downloaded_cache_stages_after_server_stops [fs, process, net, time, er
   let log = fp"{repository}.log"
   let _ = package_download.package_download_acquire(value, [first.artifact_key], origins, cache)?
   let seed_requests = log.read_lines()?
-  assert seed_requests.len() == 3
-  for object in [one.payload, one.metadata, one.proof] {
-    assert [line for line in seed_requests if line.starts_with(f"200 /v3/objects/{object.sha256} ")].len() == 1
-  }
+  assert_downloads(seed_requests, [one.payload, one.metadata, one.proof])
 
   let _ = package_download.package_download_acquire(value, [second.artifact_key], origins, cache)?
   let warm_requests = log.read_lines()?
-  assert warm_requests.len() == 5
-  for object in [two.metadata, two.proof] {
-    assert [line for line in warm_requests[3..] if line.starts_with(f"200 /v3/objects/{object.sha256} ")].len() == 1
-  }
-  assert [line for line in warm_requests if line.starts_with(f"200 /v3/objects/{two.payload.sha256} ")].len() == 1
+  assert warm_requests[..seed_requests.len()] == seed_requests
+  assert_downloads(warm_requests[seed_requests.len()..], [two.metadata, two.proof])
 
   # The same second key in an empty cache must fetch all three objects.
   let _ = package_download.package_download_acquire(value, [second.artifact_key], origins, root / "cold-control")?
   let cold_requests = log.read_lines()?
-  assert cold_requests.len() == 8
-  for object in [two.payload, two.metadata, two.proof] {
-    assert [line for line in cold_requests[5..] if line.starts_with(f"200 /v3/objects/{object.sha256} ")].len() == 1
-  }
-  process.kill(server.pid, signal: "KILL")?
+  assert cold_requests[..warm_requests.len()] == warm_requests
+  assert_downloads(cold_requests[warm_requests.len()..], [two.payload, two.metadata, two.proof])
+  process.kill(server.pid, signal: "KILL")
   let _ = process.wait_any([server])?
   running = false
-  repository.remove()?
+  repository.remove()
   let staged = fetch.package_fetch_cached(value, .X86_64LinuxMusl, second, cache, root / "staged")?
   assert staged.node == second and staged.metadata_sha256 == two.metadata.sha256 and staged.proof_sha256 == two.proof.sha256
   assert staged.files.metadata.read_bytes()? == (root / second.artifact_key / "metadata.json").read_bytes()?
