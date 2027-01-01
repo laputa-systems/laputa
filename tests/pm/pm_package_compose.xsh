@@ -31,7 +31,7 @@ proc read_published_catalog(repository: Path, result: PackagePublishResult) [fs,
 }
 
 test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, time, error] { |ctx|
-  test.timeout(ctx, 60s)
+  test.timeout(ctx, 300s)
   let scratch = test.temp_dir(ctx, name: "package-compose")?
   let source = scratch / "source"
   let _ = fs.copy_tree(p"tests/pm/fixtures/execute/packages", source / "packages")?
@@ -61,7 +61,8 @@ test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, ti
   let script = path.absolute(p"tests/system/fixtures/static_store.xsh")?
   let xsh = ctx.xsh_bin
   let server = spawn run $xsh $script -- $repository ?
-  defer { let _ = process.kill(server.pid, signal: "KILL"); let _ = process.wait_any([server]) }
+  var server_running = true
+  defer { if server_running { let _ = process.kill(server.pid, signal: "KILL"); let _ = process.wait_any([server]) } }
   let url_file = fp"{repository}.url"
   wait until url_file.exists() within 10s every 20ms
   let url = url_file.read_text()?
@@ -222,6 +223,56 @@ test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, ti
   }
   let no_config = run.capture --text XSH_MODULE_PATH=$modules XSH_PM_REPO=$url $xsh pm.xsh -- repo build $saved --store $command_store
   assert ! no_config.status.ok and "requires XSH_PM_PACKAGE_CONFIG" in no_config.stderr, no_config.stderr
+
+  let secondary = scratch / "secondary"
+  secondary.mkdir()
+  package_publish.promote(repository, secondary, target, sealed, [signed_head.public_key(root_key)?], now)?
+  let replica_server = spawn run $xsh $script -- $secondary ?
+  defer { let _ = process.kill(replica_server.pid, signal: "KILL"); let _ = process.wait_any([replica_server]) }
+  let secondary_url_file = fp"{secondary}.url"
+  wait until secondary_url_file.exists() within 10s every 20ms
+  let secondary_url = secondary_url_file.read_text()?
+  let replicated_origins: List[distribution.Origin] = [@origins, {heads: f"{secondary_url}/v3/heads/", objects: f"{secondary_url}/v3/objects/"}]
+  let replica_config = builder / "replicated-packages.json"
+  replica_config.write(json.encode({origins: replicated_origins, roots: [signed_head.public_key(root_key)?]})?)
+  let replica_state = path.absolute(builder / "replicated-state")?
+  let replica_plan = builder / "replicated-plan.json"
+  let replica_store = builder / "replicated-store"
+  let replica_root = builder / "replicated-root"
+  let replica_journal = fp"{secondary}.log"
+  let primary_before = journal.read_lines()?.len()
+  env ({XSH_HOST: xsh.display(), XSH_MODULE_PATH: modules.display(), XSH_PM_REPO: "", XSH_PM_REPO_KEY_FILE: "", XSH_PM_REPO_STATE_DIR: replica_state.display(), XSH_PM_PACKAGE_CONFIG: replica_config.display()}) {
+    let planned = run.capture --text $xsh pm.xsh -- repo plan --repo $source --root execute-app --output $replica_plan
+    assert planned.status.ok, planned.stderr
+    let bound = plan_json.read(replica_plan)?
+    assert bound.remote_index_sha256 == object.sha256
+    assert bound.nodes.len() == 3
+    for node in bound.nodes { assert node.action == .ReusePackage }
+    let metadata_reads = ["200 /v3/heads/packages-x86_64 ", f"200 /v3/objects/{object.sha256} "]
+    assert journal.read_lines()?[primary_before..] == metadata_reads
+    assert replica_journal.read_lines()?.is_empty()
+    assert ! replica_store.exists()?
+    process.kill(server.pid, signal: "KILL")?
+    let _ = process.wait_any([server])?
+    server_running = false
+    let primary_only_store = builder / "primary-only-store"
+    let unavailable = run.capture --text XSH_PM_PACKAGE_CONFIG=$config $xsh pm.xsh -- repo build $replica_plan --store $primary_only_store --jobs 1
+    assert ! unavailable.status.ok and ! primary_only_store.exists()?
+    let built_cli = run.capture --text $xsh pm.xsh -- repo build $replica_plan --store $replica_store --jobs 2
+    assert built_cli.status.ok, built_cli.stderr
+    let secondary_reads = replica_journal.read_lines()?
+    assert secondary_reads[..2] == metadata_reads
+    assert secondary_reads.len() == 2 + expected_objects.len()
+    assert set.from(secondary_reads[2..]) == set.from([f"200 /v3/objects/{digest} " for digest in expected_objects])
+    for node in bound.nodes { assert store.verify_artifact(replica_store, node.artifact_key)?.origin == .Remote }
+    let composed = run.capture --text $xsh pm.xsh -- root compose $replica_plan --runtime-root execute-app --store $replica_store --output $replica_root
+    assert composed.status.ok, composed.stderr
+    package_root.root_verify_generated_contents(replica_root, baseline.root_sha256, plan: baseline)?
+    assert (replica_root / "usr/share/execute-dep.txt").read_bytes()? == bytes.from_text("dependency\n")
+    assert (replica_root / "usr/share/execute-app.txt").read_bytes()? == bytes.from_text("application v1\n")
+    assert ! (replica_root / "usr/share/execute-tool.txt").exists()?
+    assert replica_journal.read_lines()? == secondary_reads
+  }
 }
 
 test test_changed_package_key_reuses_payload_across_commands [fs, net, process, env, time, error] { |ctx|
