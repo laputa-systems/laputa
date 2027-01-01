@@ -30,6 +30,7 @@ export type FirstBoot = {
   hostname: Str,
   operator: Str,
   keys: List[AuthorizedKey],
+  force_exec: Str?,
   network: BootNetwork,
   trust_key: Bytes?,
   trust_text: Str,
@@ -149,6 +150,7 @@ proc take_field(seen: Map[Bool], name: Str) -> Result[Map[Bool]] {
 export proc parse(document: Str) [error] -> Result[FirstBoot, Error] {
   var hostname = ""
   var operator = ""
+  var force_exec = null
   var network = ""
   var address = ""
   var gateway = ""
@@ -173,6 +175,13 @@ export proc parse(document: Str) [error] -> Result[FirstBoot, Error] {
 
         if name == "authorized-key" {
           yield value
+        } else if name == "force-exec" {
+          seen = take_field(seen, name)?
+          guard value.byte_len() <= 4096 and value.starts_with("/") and "\"" not in value and
+              (value.split(" ") |> all { |word| rx"^[!-~]+$".matches(word) }) else {
+            fail "force-exec requires an absolute program and single-space separated ASCII arguments"
+          }
+          force_exec = value
         } else if name == "hostname" {
           seen = take_field(seen, name)?
           hostname = value
@@ -218,6 +227,7 @@ export proc parse(document: Str) [error] -> Result[FirstBoot, Error] {
   }
 
   let keys = [authorized_key(value)? for value in key_lines]
+  guard force_exec == null or keys.len() == 1 else { fail "force-exec requires exactly one authorized key" }
 
   var seen_keys = []
 
@@ -293,6 +303,7 @@ export proc parse(document: Str) [error] -> Result[FirstBoot, Error] {
     hostname,
     operator,
     keys,
+    force_exec,
     network: parsed_network,
     trust_key: trust,
     trust_text,
@@ -318,9 +329,10 @@ pure installed_key(key: AuthorizedKey) -> Str {
   }
 }
 
-# The OxiSH accounts file: one `name key` line per authorized key of the operator.
-pure accounts_text(config: FirstBoot) -> Str {
-  let lines = [f"{config.operator} {installed_key(key)}" for key in config.keys]
+## Render the server-owned OxiSH accounts file from a validated document.
+export pure accounts_text(config: FirstBoot) -> Str {
+  let option = if let command = config.force_exec { f"force-exec=\"{command}\" " } else { "" }
+  let lines = [f"{config.operator} {option}{installed_key(key)}" for key in config.keys]
   ["# account  key", @lines].join("\n") + "\n"
 }
 
@@ -343,6 +355,7 @@ pure record_text(config: FirstBoot) -> Str {
   let keys = [key_record(key) for key in config.keys]
   let tailscale = if config.tailscale { "yes" } else { "no" }
   var lines = [f"hostname {config.hostname}", f"operator {config.operator}", @keys, @network_lines(config.network)]
+  if let command = config.force_exec { lines += [f"force-exec {command}"] }
 
   if config.trust_text != "" {
     lines += [f"trust-key {config.trust_text}"]
@@ -521,14 +534,31 @@ proc ensure_group_member(rootfs: FsRoot, group_name: Str, member: Str) {
   }
 }
 
-proc ensure_account(rootfs: FsRoot, name: Str) {
+proc ensure_account(rootfs: FsRoot, name: Str, restricted: Bool) {
   let passwd_rel: RelPath = p"etc/passwd"
   let group_rel: RelPath = p"etc/group"
   let shadow_rel: RelPath = p"etc/shadow"
   let existing = read_optional(rootfs, passwd_rel)?
   let group_body = read_optional(rootfs, group_rel)?
+  if restricted {
+    for line in group_body.lines() {
+      let fields = line.split(":")
+      guard fields.len() != 4 or name not in fields[3].split(",") else {
+        fail "restricted account has supplementary groups"
+      }
+    }
+  }
   let id = if passwd_has_name(existing, name) {
-    account_id(existing, name)?
+    let uid = account_id(existing, name)?
+    if restricted {
+      let prior = parse(rootfs.read_text(p"etc/laputa/first-boot/applied")?)?
+      let matches = [line for line in existing.lines() if line.starts_with(f"{name}:")]
+      guard uid >= first_account_id and matches == [f"{name}:x:{uid}:{uid}::/home/{name}:{operator_shell}"] and
+          prior.operator == name and prior.force_exec != null else {
+        fail "restricted login requires a dedicated account"
+      }
+    }
+    uid
   } else {
     let allocated = next_account_id(existing, group_body)?
     write_text(rootfs, passwd_rel, passwd_with_operator(existing, name, allocated), 0o644)
@@ -537,7 +567,7 @@ proc ensure_account(rootfs: FsRoot, name: Str) {
 
   if rootfs.exists(group_rel) {
     ensure_line(rootfs, group_rel, f"{name}:x:{id}:", 0o644)
-    ensure_group_member(rootfs, "xinit-admin", name)
+    if !restricted { ensure_group_member(rootfs, "xinit-admin", name) }
   }
 
   if rootfs.exists(shadow_rel) {
@@ -577,7 +607,7 @@ proc write_tree(rootfs: FsRoot, config: FirstBoot) {
   let tailscale = if config.tailscale { "yes" } else { "no" }
   write_text(rootfs, p"etc/laputa/first-boot/tailscale", f"{tailscale}\n", 0o644)
   write_text(rootfs, accounts_path, accounts_text(config), 0o644)
-  ensure_account(rootfs, config.operator)
+  ensure_account(rootfs, config.operator, config.force_exec != null)
 
   if config.trust_key != null {
     write_bytes(rootfs, p"etc/laputa/trust-update-key", config.trust_key, 0o444)

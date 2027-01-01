@@ -338,6 +338,34 @@ test test_first_boot_and_the_oxish_service_agree_on_the_state_disk_paths [error]
   assert f"{oxish_service.accounts_path}" in oxish_service.oxish_argv()
 }
 
+test dedicated_exec_is_atomic_and_has_no_admin_membership [fs, error] { |ctx|
+  let root = prepare(ctx, name: "dedicated-exec")?
+  (root / "etc").mkdir()
+  (root / "etc/group").write("xinit-admin:x:35:\n")
+  let single = base("new").replace(f"authorized-key ssh-ed25519 {other_ed25519} other\n", with: "")
+  let command = "/usr/bin/xsh /usr/lib/report.xsh -- abc"
+  let document = single + f"\nforce-exec {command}\n"
+  first_boot.apply(root, document)
+  let expected = f"# account  key\npazu force-exec=\"{command}\" ssh-ed25519 {ed25519} pazu@laputa\n"
+  assert (root / "etc/oxish/accounts").read_text()? == expected
+  assert (root / "etc/group").read_text()? == "xinit-admin:x:35:\npazu:x:1000:\n"
+  let applied = (root / "etc/laputa/first-boot/applied").read_text()?
+  assert first_boot.parse(applied)?.force_exec == command
+  let before = snapshot(root)?
+  first_boot.apply(root, applied)
+  assert snapshot(root)? == before
+  reject(ctx, "forced-many", base("new") + f"\nforce-exec {command}\n")
+  reject(ctx, "forced-twice", document + f"force-exec {command}\n")
+  reject(ctx, "forced-relative", single + "\nforce-exec report arg\n")
+  reject(ctx, "forced-spaces", single + "\nforce-exec /bin/echo  arg\n")
+  reject(ctx, "forced-quotes", single + "\nforce-exec /bin/echo \"arg\"\n")
+  reject(ctx, "forced-boundary", single + f"\nforce-exec /bin/echo\" ssh-ed25519 {other_ed25519}\n")
+  first_boot.apply(root, single)
+  let admin = snapshot(root)?
+  assert first_boot.apply(root, document) is Err(_)
+  assert snapshot(root)? == admin
+}
+
 test test_accounts_follow_the_applied_document_on_reapplication [fs, error] { |ctx|
   let root = prepare(ctx, name: "accounts-rotate")?
   first_boot.apply(root, base("new"))

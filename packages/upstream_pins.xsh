@@ -66,12 +66,12 @@ export const oxish_version = "0.2.0"
 
 ## The ssh-build release of the OxiSH server and its clients. The archive has no top-level directory: `bin/` and the documents below.
 export let oxish_release_source = {
-  source: p"https://github.com/laputa-systems/ssh-build/releases/download/release-14ef69a2b82eb04923d23e80135262862a54bcd4/oxish-VERSION-ARCH-unknown-linux-musl.tar.xz => oxish",
+  source: p"https://github.com/laputa-systems/ssh-build/releases/download/release-561ab1dd0bc5a2419a06e71b3c07ebd5708dc937/oxish-VERSION-ARCH-unknown-linux-musl.tar.xz => oxish",
   kind: "auto",
   architectures: ["all"],
   checksums: [
-    {arch: "aarch64", sha256: "8d74ccdd77f7c1a7e2017af5c7656817d01c7a3270eafa03e8d5f55cda4b56eb"},
-    {arch: "x86_64", sha256: "b051a4da080c5b238faa0d62cff1c2feed1a47eb1625834012b54b7048710b6a"},
+    {arch: "aarch64", sha256: "67483c121cb3dd06954d67d248d1aa0d56f3039f11b4a6f65500026dbed2618f"},
+    {arch: "x86_64", sha256: "d6f0a92cfebff3f540f5d6eb3a11a9f67a57a6c47fd8e060a80d920315a3cfa6"},
   ],
 }
 

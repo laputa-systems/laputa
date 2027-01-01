@@ -13,7 +13,7 @@ export const package_kind = "payload"
 export const ver = upstream_pins.oxish_version
 
 ## Package release revision.
-export const rel = "2"
+export const rel = "3"
 
 ## The archive executables are static-pie; they link no shared library.
 export const deps: List[Str] = []
