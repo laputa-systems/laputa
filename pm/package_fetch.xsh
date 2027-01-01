@@ -8,14 +8,17 @@ use system.release_head
 
 type MetadataIdentity = {name: Str, ver: Str, rel: Str}
 
-proc verified_object(repository: Path, cache: Path, object: release_head.StoredObject) -> Result[Path, Error] {
+proc verified_object(repository: Path?, cache: Path, object: release_head.StoredObject) -> Result[Path, Error] {
   let destination = cache / object.sha256
-  if destination.exists()? {
+  if destination.exists(follow_symlinks: false)? {
     guard destination.metadata()?.kind == "file" else {
       return Err(types.PmError.PackageContract("cached package object is not a regular file"))
     }
     catalog.verify_object(object, destination)?
     return Ok(destination)
+  }
+  guard repository != null else {
+    return Err(types.PmError.PackageContract("package object is absent from cache"))
   }
   let root = fs.open_root(cache)?
   let temporary = root.tempdir(prefix: ".object-")?
@@ -27,7 +30,7 @@ proc verified_object(repository: Path, cache: Path, object: release_head.StoredO
   match fs.rename_noreplace(copied, destination) {
     Ok(_) => {}
     Err(problem) => {
-      return Err(problem) unless destination.exists()?
+      return Err(problem) unless destination.exists(follow_symlinks: false)?
       guard destination.metadata()?.kind == "file" else {
         return Err(types.PmError.PackageContract("cached package object is not a regular file"))
       }
@@ -37,12 +40,11 @@ proc verified_object(repository: Path, cache: Path, object: release_head.StoredO
   Ok(destination)
 }
 
-## Stage one planned artifact from an authenticated catalog. REPOSITORY, CACHE and STAGING are separate caller-owned locations; STAGING must not exist.
-export proc package_fetch_stage(
+proc stage(
   value: catalog.PackageCatalog,
   target: types.Target,
   node: types.PlanNode,
-  repository: Path,
+  repository: Path?,
   cache: Path,
   staging: Path,
 ) [fs, error] -> Result[types.CatalogStage, Error] {
@@ -59,8 +61,11 @@ export proc package_fetch_stage(
   guard row.name == node.name and row.ver == node.ver and row.rel == node.rel and row.recipe_sha256 == node.recipe_sha256 and row.proof_key == node.proof_key and row.proof_sha256 == node.proof_sha256 and row.dependency_keys == store.receipt_dependency_keys(node) and row.runtime_dependency_keys == store.receipt_runtime_dependency_keys(node) else {
     return Err(types.PmError.PackageContract("package catalog identity differs from plan"))
   }
-  guard ! staging.exists()? else { return Err(types.PmError.PackageContract("package staging already exists")) }
-  cache.mkdir(parents: true)?
+  guard ! staging.exists(follow_symlinks: false)? else { return Err(types.PmError.PackageContract("package staging already exists")) }
+  if repository != null { cache.mkdir(parents: true)? }
+  guard cache.exists(follow_symlinks: false)? and cache.metadata()?.kind == "dir" else {
+    return Err(types.PmError.PackageContract("package object cache is not a directory"))
+  }
   let packed = verified_object(repository, cache, row.payload)?
   let metadata = verified_object(repository, cache, row.metadata)?
   let proof_file = verified_object(repository, cache, row.proof)?
@@ -90,4 +95,27 @@ export proc package_fetch_stage(
     metadata: staging / "metadata.json", proof: staging / "proof.json", executor_sha256: row.executor_sha256,
   }
   {target, node, files, metadata_sha256: row.metadata.sha256, proof_sha256: row.proof.sha256}
+}
+
+## Stage one planned artifact from an authenticated catalog. REPOSITORY, CACHE and STAGING are separate caller-owned locations; STAGING must not exist.
+export proc package_fetch_stage(
+  value: catalog.PackageCatalog,
+  target: types.Target,
+  node: types.PlanNode,
+  repository: Path,
+  cache: Path,
+  staging: Path,
+) [fs, error] -> Result[types.CatalogStage, Error] {
+  stage(value, target, node, repository, cache, staging)
+}
+
+## Stage one planned artifact using only an existing verified object cache. STAGING must not exist.
+export proc package_fetch_cached(
+  value: catalog.PackageCatalog,
+  target: types.Target,
+  node: types.PlanNode,
+  cache: Path,
+  staging: Path,
+) [fs, error] -> Result[types.CatalogStage, Error] {
+  stage(value, target, node, null, cache, staging)
 }
