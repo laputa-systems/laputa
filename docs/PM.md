@@ -487,6 +487,31 @@ changed, run `repo plan` again. The verified object cache lives under
 `$XSH_PM_REPO_STATE_DIR/package-objects`. See
 `tests/pm/pm_package_compose.xsh` for a complete loopback example.
 
+For a Docker-backed `SystemProfile`, select the same config and a dedicated
+persistent state directory explicitly. The directory must already exist as a
+private, caller-owned direct child of
+`${XDG_STATE_HOME:-$HOME/.local/state}/laputa/package-state/`, outside the
+checkout and its build outputs. The `package-state` parent and the child must
+both be caller-owned and have no group or other permission bits. For example,
+create a `profile-builder` child there, then set `XSH_PM_PACKAGE_CONFIG` to
+the absolute config file and `XSH_PM_REPO_STATE_DIR` to that child's absolute
+path before running the
+profile build. Keep that directory across clean builds: it contains accepted
+head state as well as the package object cache. The Docker runner mounts only
+the config file read-only and this one state directory writable, and passes
+the settings to both planning and build commands. Do not combine static mode
+with `LAPUTA_REPO_URL`, `XSH_PM_REPO`, or `XSH_PM_REPO_KEY_FILE`.
+
+The config file is limited to 64 KiB; it and its parent must be owned by the
+caller or root and must not be group- or world-writable. It contains public
+roots and credential-free HTTPS or loopback HTTP origin prefixes, not credentials.
+Origins must be reachable from the container. The build container runs as
+root; files it creates in this dedicated state directory may be root-owned.
+The runner does not recursively change ownership there; reserve the directory
+for this Docker builder. Without
+a static config or legacy URL, the profile container continues to run with
+`--network none`.
+
 The builder and the installed updater share the signed head verifier and
 the HTTP transport in `pm/signed_head.xsh` and `pm/distribution.xsh`.
 A PM seed needs only its usual PM and VM modules. The installed updater

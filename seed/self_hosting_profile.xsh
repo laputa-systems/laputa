@@ -18,7 +18,7 @@ proc main(repository: Path, artifacts: Path, output: Path, image: Str, architect
     output_root: output,
     artifact_root: artifacts,
     image:,
-    repo_url: "",
+    source: .Offline,
     owner: {uid: identity.uid, gid: identity.gid},
   )
   let intent = profile.load_system_profile("qemu-self-hosting", fp"{repository}/profiles")?
