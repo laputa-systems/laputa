@@ -43,8 +43,8 @@ authorized by this campaign. Physical acceptance precedes production release.
   Installer changes require fresh offline installs of both profiles, corrupt
   media and write failures ([LAP-126](../work/tickets/LAP-126.json)).
   Full qualification adds cuts at durability boundaries, reruns, identity
-  persistence, upgrades, rollback and rescue. Restore installed Desktop proof
-  under [LAP-164](../work/tickets/LAP-164.json).
+  persistence, upgrades, rollback and rescue. Repeat the [installed Workstation
+  checks](../work/tickets/LAP-164.json) on the unified candidate.
 - **GP-6** Qualify encryption, unlock and recovery, safe credential setup and
   redacted logs. Keep secrets out of images, receipts and command lines.
 - **GP-7** Exercise UEFI USB boot, AHCI SATA, disk-only reboot and offline
@@ -285,7 +285,7 @@ Earlier boots exceeded the **155 MiB (158,720 KiB)** idle PSS limit. The wired c
 and privilege drills on x86_64 and recorded 155,583 KiB, 13 idle processes and 28 threads.
 Qualify the merged generation before accepting the replacements.
 
-- Run all [LAP-164 checks](#handoff-2026-12-27) below and the installed `workstation_doas` drill.
+- Repeat the [LAP-164 checks](../work/tickets/LAP-164.json) and the installed `workstation_doas` drill on the release candidate.
   Keep the [install gate](#install-gate) in force before any real installation.
 - Obtain independent security reviews of seat handoff and revocation and of privilege escalation,
   including caller identity, cgroups, terminal isolation, refusals, cancellation and lockout.
@@ -366,10 +366,15 @@ without KVM; the whole session check passed except `wifi-services-wait`, which f
 Branch `test/slow-emulation-waits` at 25c34cbce61845e40a61dd682ce953675bfed65f is a help for testing and nothing to merge: longer waits in the guest's
 proofs, for a machine without KVM.
 
-**Checks still owed.** LAP-164 stays open until `make wifi-workstation`, `installer-qemu-test` with
-`INSTALLER_PROFILE=qemu-workstation`, `workstation_installed`, `workstation_guest` and `laputa test qemu-tinyland-ghostty` have run with a
-complete image. The drive check passed, its password part too, in a hand-made image. LAP-105 has no result: an automatic safety check stopped the
-session that began it, and who may run it is open — decision:LAP-105/lane.
+**Installed Workstation, January 1.** All five [LAP-164 checks](../work/tickets/LAP-164.json)
+passed on Linux x86-64. The firmware install reached the desktop, rescue and restart.
+The installed disk kept its state across seven boots, including an upgrade to
+`7.2.15-lap164b` and rollback to `7.2.15`. The compatibility profile passed
+with its pinned Ghostty release. The [physical install gate](#install-gate) remains open.
+
+The drive check passed, its password part too, in a hand-made image.
+An automatic safety check stopped the LAP-105 session before it produced a
+result. Who may run it remains open under decision:LAP-105/lane.
 
 **Workstation owner gates**
 
