@@ -340,6 +340,46 @@ export pure qemu_reports_failure(output: Str, failures: List[Str]) -> Bool {
 ## Where an installer guest's serial console goes: a log file for the headless CI proof, or the caller's stdio for the manual harness.
 export enum QemuInstallerConsole { SerialFile(Path), SerialStdio }
 
+proc usb_sata_inputs(value: vm.QemuConfig, firmware: vm.Firmware, paths: List[Path]) {
+  guard value.target.arch == "x86_64" else { fail "USB SATA proof requires x86_64" }
+  let all = [firmware.code, firmware.vars, @paths]
+  for index in range(all.len()) {
+    let item = all[index]
+    guard !("," in item.display()) else { fail "USB SATA proof paths cannot contain commas" }
+    guard item not in all[index + 1..] else { fail "USB SATA proof paths must be distinct" }
+  }
+}
+
+pure usb_sata_console_paths(console: QemuInstallerConsole) -> List[Path] {
+  match console {
+    SerialFile(log) => [log]
+    SerialStdio => []
+  }
+}
+
+pure usb_sata_console(console: QemuInstallerConsole) -> List[Str] {
+  match console {
+    SerialFile(log) => ["-display", "none", "-serial", f"file:{log}", "-monitor", "none"]
+    SerialStdio => ["-nographic", "-serial", "stdio", "-monitor", "none"]
+  }
+}
+
+pure usb_sata_base(value: vm.QemuConfig, firmware: vm.Firmware, words: Str) -> List[Str] {
+  [value.qemu.display(), "-M", "q35,accel=tcg", "-cpu", "Broadwell-v2", "-smp", "2", "-m", "4096", @qemu_firmware_argv(firmware, words), "-nic", "none", "-no-reboot"]
+}
+
+## Construct the offline UEFI installer boot with read-only USB media and an AHCI target.
+export proc qemu_usb_sata_installer_argv(value: vm.QemuConfig, firmware: vm.Firmware, words: Str, installer_iso: Path, target_image: Path, console: QemuInstallerConsole, qmp_socket: Path) [error] -> Result[List[Str], Error] {
+  usb_sata_inputs(value, firmware, [installer_iso, target_image, qmp_socket, @usb_sata_console_paths(console)])
+  [@usb_sata_base(value, firmware, words), "-device", "qemu-xhci,id=usb", "-drive", f"if=none,id=installer,format=raw,readonly=on,file={installer_iso}", "-device", "usb-storage,drive=installer,bootindex=0", "-drive", f"if=none,id=target,format=raw,file={target_image}", "-device", "ide-hd,drive=target,bus=ide.0", "-qmp", f"unix:{qmp_socket},server,nowait", @usb_sata_console(console)]
+}
+
+## Construct a disk-only offline UEFI reboot without modifying the installed image.
+export proc qemu_sata_reboot_argv(value: vm.QemuConfig, firmware: vm.Firmware, target_image: Path, console: QemuInstallerConsole, qmp_socket: Path, words: Str = "") [error] -> Result[List[Str], Error] {
+  usb_sata_inputs(value, firmware, [target_image, qmp_socket, @usb_sata_console_paths(console)])
+  [@usb_sata_base(value, firmware, words), "-drive", f"if=none,id=target,format=raw,snapshot=on,file={target_image}", "-device", "ide-hd,drive=target,bus=ide.0,bootindex=0", "-qmp", f"unix:{qmp_socket},server,nowait", @usb_sata_console(console)]
+}
+
 pure installer_target(host: vm.QemuTarget) -> vm.QemuTarget {
   return {...host, machine: "pc", machine_args: ["-accel", "kvm"], cpu: "max"} when host.arch == "x86_64"
 

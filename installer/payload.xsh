@@ -26,12 +26,17 @@ export pure payload_installer_kernel_cmdline(arch: Str) -> Str {
   let console = if arch == "x86_64" { "console=ttyS0 console=tty0" } else { "console=ttyAMA0 console=tty0" }
   let video = if arch == "x86_64" { "vga=normal " } else { "" }
   let loglevel = if arch == "x86_64" { "7" } else { "4" }
-  f"root=PARTUUID={payload_installer_root_partuuid()} rootfstype=ext4 rootwait rootdelay=2 rw {console} {video}loglevel={loglevel} devtmpfs.mount=1 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1"
+  f"root=PARTUUID={payload_installer_root_partuuid()} rootfstype=ext4 rootflags=noload rootwait rootdelay=2 ro {console} {video}loglevel={loglevel} devtmpfs.mount=1 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1"
 }
 
 ## The GPT partition GUID of the raw generation image on the media.
 export pure payload_image_partuuid() -> Str {
   "66666666-6666-6666-6666-666666666666"
+}
+
+## The second generation on media carrying both Server and Desktop.
+export pure payload_desktop_partuuid() -> Str {
+  "88888888-8888-8888-8888-888888888888"
 }
 
 ## What the media carries: the profile's composed root filesystem image and the SHA-256 of its generation receipt.
@@ -72,6 +77,30 @@ export proc payload_copy_image(medium: Path, target: Path, length: Int) [fs, err
       }
     }
   }
+}
+
+stream image_chunks(device: Path, length: Int) -> Stream[Bytes] {
+  var start = 0
+  while start < length {
+    let want = if length - start < copy_chunk_bytes { length - start } else { copy_chunk_bytes }
+    yield bytes.read_at(device, start, want)?
+    start += want
+  }
+}
+
+## Hash exactly LENGTH bytes of an image, excluding space after it on the device.
+export proc payload_image_sha256(device: Path, length: Int) [fs, error] -> Result[Str, Error] {
+  return Err(PayloadError.Failed("image length must be positive")) when length <= 0
+  hash.digest_stream(image_chunks(device, length), "sha256")?.hex()
+}
+
+## Reject a target whose image does not match the manifest.
+export proc payload_verify_image(target: Path, length: Int, expected: Str) [fs, error] -> Result[Str, Error] {
+  let actual = payload_image_sha256(target, length)?
+  if actual != expected {
+    return Err(PayloadError.Failed(f"the image on {target} does not match its manifest"))
+  }
+  Ok(actual)
 }
 
 ## Write the manifest for a payload to PATH.

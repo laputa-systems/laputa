@@ -13,19 +13,36 @@ export type DiskCandidate = {device: Path, use: DiskUse}
 ## The next step towards a target: install on a disk, ask before erasing one that holds something, or ask for one, offering a blank default.
 export enum DiskChoice { Install(Path), Confirm(DiskCandidate), Ask(Path?) }
 
-## The device node of the partition with PARTUUID on any disk under SYS_BLOCK. It is an error when no partition has it.
-export proc partition_device(sys_block: Path, partuuid: Str) [fs, error] -> Result[Path, Error] {
+proc partition_directory(sys_block: Path, partuuid: Str) -> Result[Path, Error] {
+  return Err(error.failure("empty PARTUUID")) when partuuid == ""
+  var found: Path? = null
   for disk in fs.children(sys_block)? {
     for entry in fs.children(disk.path)? {
       let uevent = fp"{entry.path}/uevent"
-
       if entry.kind == "dir" and entry.name.starts_with(disk.name) and fp"{entry.path}/partition".exists() and uevent.exists() {
-        return fp"/dev/{entry.name}" when f"PARTUUID={partuuid}" in uevent.read_text()?
+        if f"PARTUUID={partuuid}" in uevent.read_lines()? {
+          return Err(error.failure(f"multiple partitions have PARTUUID {partuuid}")) when found != null
+          found = entry.path
+        }
       }
     }
   }
-
+  return Ok(found) when found != null
   Err(error.failure(f"no partition has PARTUUID {partuuid}"))
+}
+
+## The device node of the unique partition with PARTUUID under SYS_BLOCK.
+export proc partition_device(sys_block: Path, partuuid: Str) [fs, error] -> Result[Path, Error] {
+  let partition = partition_directory(sys_block, partuuid)?
+  fp"/dev/{partition.name()}"
+}
+
+## The unique PARTUUID partition on the disk containing the unique ROOT_PARTUUID partition.
+export proc partition_device_on_medium(sys_block: Path, root_partuuid: Str, partuuid: Str) [fs, error] -> Result[Path, Error] {
+  let root = partition_directory(sys_block, root_partuuid)?
+  let partition = partition_directory(sys_block, partuuid)?
+  return Err(error.failure(f"PARTUUID {partuuid} is not on the installer medium")) when partition.parent() != root.parent()
+  fp"/dev/{partition.name()}"
 }
 
 ## Report whether any disk has a partition named LAPUTA_ROOT, the finished target root.
@@ -79,11 +96,11 @@ export pure swap_devices(swaps: Str) -> List[Path] {
   [fp"{line.words()[0]}" for line in swaps.lines() if line.starts_with("/")]
 }
 
-## Describe DEVICE from its directory under SYS_BLOCK. MEDIUM_PARTUUID is the installer payload's partition, and SIGNATURES the kinds of partition table or filesystem on the whole disk.
+## Describe DEVICE from its directory under SYS_BLOCK. MEDIUM_PARTUUIDS identifies installer partitions, and SIGNATURES the kinds of partition table or filesystem on the whole disk.
 export proc disk_candidate(
   sys_block: Path,
   device: Path,
-  medium_partuuid: Str,
+  medium_partuuids: List[Str],
   mounted: List[Str],
   swaps: List[Path],
   signatures: List[Str],
@@ -93,7 +110,7 @@ export proc disk_candidate(
   var names: List[Str] = []
   for partition in partitions {
     let uevent = fp"{partition}/uevent".read_text()?
-    return Ok(DiskCandidate(device:, use: Medium)) when installed_state.uevent_value(uevent, "PARTUUID") == medium_partuuid
+    return Ok(DiskCandidate(device:, use: Medium)) when installed_state.uevent_value(uevent, "PARTUUID") in medium_partuuids
     let label = installed_state.uevent_value(uevent, "PARTNAME")
     names += [if label == "" { partition.name() } else { label }]
   }

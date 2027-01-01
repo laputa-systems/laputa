@@ -577,7 +577,7 @@ INSTALLER_PROFILE ?= $(if $(filter aarch64,$(ARCH)),qemu-maintained,qemu-tinylan
 INSTALLER_ENV = LAPUTA_REPO_URL="$(MIRROR_URL)" LAPUTA_INSTALLER_PROFILE="$(INSTALLER_PROFILE)"
 
 installer-profile: need-xsh
-	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build $(INSTALLER_PROFILE)
+	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) installer/build_profiles.xsh -- $(INSTALLER_PROFILE)
 
 installer-image: need-xsh installer-profile
 	$(HOST_XSH_ENV) $(INSTALLER_ENV) $(XSH_HOST) build-installer-common.xsh -- $(ARCH)

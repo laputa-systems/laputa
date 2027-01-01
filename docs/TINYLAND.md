@@ -394,7 +394,7 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   ```
 - **Ctrl+Alt+Fn does nothing here.** The [seat service](SEAT.md#virtual-consoles) follows no console as shipped.
 - **What is copied from a window survives that window:** its text, or a picture copied without
-  text, up to 16 MiB. There is no primary selection, because Ghostty doesn't use it on Wayland.
+  text, up to 16 MiB. There is no primary selection.
 
 The proof boots the image, types on the guest's own keyboard and compares what the display
 shows with what the guest reports:
@@ -405,7 +405,9 @@ $XSH_HOST tests/integration/workstation_session.xsh
 ```
 
 - The terminal and the browser copy to each other a short text with several scripts and
-  one of 2.9 MB. Both arrive byte for byte, also after the window they came from is closed.
+  one of 2.9 MB. For the large terminal copy, a program writes an OSC 52 sequence to XTTY;
+  XTTY does not keep scrollback for a selection of that size. Both texts arrive byte for
+  byte, also after the window they came from is closed.
 - The browser saves a download in the home directory's `Downloads`, and Ctrl+S leaves it running.
 - The picture of the output has the same pixels as the capture QEMU takes of the display,
   and the picture of a window is that part of it.
