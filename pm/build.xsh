@@ -113,8 +113,8 @@ proc direct_xsh_source(xsh: Path, name: Str) -> Result[Path] {
 }
 
 proc seed_xsh_runners(root: Path, xsh: Path) {
-  let bin = fp"{root}/bin"
-  bin.mkdir()
+  let bin = fp"{root}/usr/bin"
+  bin.mkdir(parents: true)
 
   for name in ["xsh", "xsht"] {
     let source = direct_xsh_source(xsh, name)?
@@ -228,6 +228,7 @@ export proc build_prepared_package(pkg_dir: Path, src: Path, dest: Path, tarball
   }
 
   let makeflags = e"MAKEFLAGS" ?? f"-s -j{cpu.count()}"
+  let build_root = e"XSH_PM_BUILD_ROOT" ?? e"LAPUTA_ROOT" ?? "/"
 
   env ({
     DESTDIR: dest,
@@ -247,7 +248,7 @@ export proc build_prepared_package(pkg_dir: Path, src: Path, dest: Path, tarball
     XSH_PM_RECIPE_DIR: pkg_dir.display(),
     XSH_PM_QUIET: "1",
     MAKEFLAGS: makeflags,
-    SHELL: "/bin/xshi",
+    SHELL: fp"{build_root}/usr/bin/xshi",
   }) {
     let runner = fp"{pkg_dir}/run-package-build.xsh"
     let runner_text = """use pm.recipe
@@ -265,6 +266,7 @@ main(@args)?
 
     runner.write(runner_text)
     let trace_path = fp"{pkg_dir.parent}/run-package-build.trace"
+    let stderr_path = fp"{pkg_dir.parent}/run-package-build.stderr"
     let xsht = xsht_runner()?
     let status = process.run(
       process.command_argv(
@@ -280,15 +282,24 @@ main(@args)?
           src,
           dest,
         ],
+        stderr: stderr_path,
       ),
     )?
 
     if ! status.ok {
-      if status.exited() {
-        return Err(types.PmError.ExtensionFailed(f"package build for {pkg.name} exited with status {status.exit_code()?}"))
+      let outcome = if status.exited() {
+        f"package build for {pkg.name} exited with status {status.exit_code()?}"
+      } else {
+        f"package build for {pkg.name} was signaled"
       }
-
-      return Err(types.PmError.ExtensionFailed(f"package build for {pkg.name} was signaled"))
+      let detail = if stderr_path.exists() {
+        let lines = stderr_path.read_text()?.trim().split("\n")
+        if lines.len() > 0 { lines[0] } else { "" }
+      } else {
+        ""
+      }
+      let message = if detail == "" { outcome } else { f"{outcome}: {detail}" }
+      return Err(types.PmError.ExtensionFailed(message))
     }
   }
 

@@ -66,3 +66,67 @@ test test_a_view_has_only_its_mounts_no_network_and_a_read_only_checkout [fs, pr
   assert fp"{shared}/result".read_text()? == "lo"
   assert fp"{checkout}/probe.xsh".read_text()? != "changed"
 }
+
+test test_a_native_profile_view_fails_an_undeclared_tool_by_name [fs, process, env, time, error] { |ctx|
+  test.skip("private views need Linux") when system.uname()?.sysname != "Linux"
+  let root = test.temp_dir(ctx, name: "native-profile-view")?
+  let namespaces = run.capture --text unshare -Urm mount -t tmpfs tmpfs $root
+  test.skip("unprivileged user and mount namespaces are unavailable") when ! namespaces.status.ok
+  let tool = fp"{root}/tool"
+  let fixture = fp"{root}/fixture"
+  tool.mkdir()
+  fp"{fixture}/packages".mkdir(parents: true)
+  let current = applet.current_exe()?
+  let source_xsh = fp"{current.parent}/xsh"
+  let _ = fs.copy_file(source_xsh, fp"{tool}/xsh")?
+  let _ = fs.copy_file(fp"{current.parent}/xsht", fp"{tool}/xsht")?
+  fp"{tool}/xshi".symlink(to: p"xsh")?
+  let _ = fs.copy_tree(
+    p"tests/pm/fixtures/execute/packages",
+    fp"{fixture}/packages",
+    parents: true,
+    overwrite: true,
+  )?
+  fp"{fixture}/pm".mkdir()
+  let _ = fs.copy_file(p"pm/proof.xsh", fp"{fixture}/pm/proof.xsh")?
+  fp"{fixture}/run.xsh".write(
+    r"""use pm.catalog
+use pm.execute
+use pm.plan
+use pm.policy
+use pm.types
+
+proc main(repo: Path) [fs, net, process, env, time, error] {
+  let remote: types.RemoteSnapshot = {target: types.Aarch64LinuxMusl, index_sha256: "native-view-fixture", packages: []}
+  let missing_plan = plan.resolve(catalog.load(repo)?, remote, policy.aarch64_docker(), ["undeclared-tool"], false)?
+  match execute.build_plan(missing_plan, repo, p"/tmp/store", "", 1) {
+    Ok(_) => fail "native fixture resolved undeclared cmake",
+    Err(problem) => print f"native fixture error: {problem.message}",
+  }
+  let dependency_plan = plan.resolve(catalog.load(repo)?, remote, policy.aarch64_docker(), ["execute-dep"], false)?
+  let _ = execute.build_plan(dependency_plan, repo, p"/tmp/store", "", 1)?
+  print "native fixture proof ok"
+}
+
+main(@args)?
+""",
+  )
+  let checkout = path.absolute(p".")?
+  let work = fp"{root}/work"
+  let output = fp"{root}/output"
+  let command = native.NativeCommand(
+    checkout:,
+    cwd: p"/src/laputa",
+    mounts: [
+      {source: f"{tool}", target: "usr/bin"},
+      {source: f"{fixture}", target: "fixture"},
+    ],
+    argv: ["/bin/xsh", "/fixture/run.xsh", "--", "/fixture"],
+    environment: {XSH_MODULE_PATH: "/src/laputa", XSH_HOST: "/bin/xsh", LAPUTA_NATIVE_BUILD: "1"},
+  )
+  let status = native.native_enter(source_xsh, checkout, p"/", work, command, output, false)?
+  let text = output.read_text()?
+  assert status.ok, text
+  assert "cmake" in text, text
+  assert "native fixture proof ok" in text, text
+}

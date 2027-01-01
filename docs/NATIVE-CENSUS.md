@@ -630,7 +630,7 @@ cached FreeType 2.15.0, libpng 1.6.59 and mandoc 1.14.6 sources, and the
 dynamic imports of their installed binaries and of Play 0.43.2; linkage alone
 was not used):
 
-| 1.4 fix | FreeType | libpng | mandoc | Play | build-essential-native members |
+| 1.4 fix | FreeType | libpng | mandoc | Play | former build-essential-native members |
 |---|---|---|---|---|---|
 | `gzwrite` buffer overflow (CVE-2026-85091) | no `gz*` | no `gz*` | reads only (`gzdopen`, `gzread`, `gzerror`, `gzclose`) | no | none imports `libz.so.1` |
 | `inflateGetDictionary`, `inflateSync`, `inflatePrime`, `inflateBack`, `inflateCopy` | no | no | no | no | none |
@@ -648,18 +648,18 @@ FreeType also carries its own zlib copy in `src/gzip`, which the installed
 `inflateInit2_` and `inflateReset` from `libz.so.1`. Play's source was read from
 the working copy at `/home/josh/repos/play` (commit `26e63f8`, no v0.43.2 tag
 there), because the package installs a prebuilt release; the installed
-`player` imports `compress2` and no other zlib symbol. The `build-essential-native`
-members (`ca-certificates`, `musl`, `zlib`, `llvm-toolchain`, `pkgconf`,
-`gluon`, `cmake`, `m4`, `flex`, `bison`, `linux-headers`) and the `cargo` and
-`xsh` packages that its plan also builds have no ELF with `libz.so.1` in
+`player` imports `compress2` and no other zlib symbol. The former
+`build-essential-native` members (`ca-certificates`, `musl`, `zlib`,
+`llvm-toolchain`, `pkgconf`, `gluon`, `cmake`, `m4`, `flex`, `bison`,
+`linux-headers`) and the `cargo` and `xsh` packages that its plan also builds
+have no ELF with `libz.so.1` in
 `DT_NEEDED` or an undefined zlib symbol. `cmake`, `cargo`, `xsh`, `ffmpeg` and
 several `llvm-toolchain` binaries contain zlib strings, which this scan cannot
 attribute to a bundled copy; such a copy is outside this package.
 
 Qualification on the zlib 1.4 build (`make build JOBS=1`, x86_64): `zlib` (`zlib
 ok`), `libpng` (`libpng ok: PNG RGBA round trip`), `freetype` (`freetype ok`),
-`mandoc` (`mandoc ok`), `play` and `build-essential-native` all build and pass
-their proofs. The installed `player` also runs `--version` and plays a
+`mandoc` (`mandoc ok`) and `play` all build and pass their proofs. The installed `player` also runs `--version` and plays a
 half-second WAV headlessly against `libz.so.1.4`, printing `duration=0.5`. zlib 1.4
 also builds and passes its proof on aarch64.
 

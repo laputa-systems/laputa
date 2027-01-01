@@ -119,6 +119,64 @@ proc execute_compose_root(target: types.Target, root: Path, artifacts: List[type
   }
 }
 
+proc execute_run_native_view(
+  context: ExecuteContext,
+  build_root: Path,
+  work: Path,
+  argv: List[Str],
+  environment: Map[Str],
+) [fs, process, env, error] {
+  let pm_root = pm_build.pm_source_root()?
+  let entry = fp"{pm_root}/system/native_entry.xsh"
+  guard entry.exists()? else { return Err(types.PmError.PackageContract(f"missing native view entry: {entry}")) }
+  let run_dir = p"/run"
+  if ! run_dir.exists()? {
+    run_dir.mkdir()?
+  }
+  let root = fp"{run_dir}/laputa-view-{work.name()}"
+  let request = fp"{work}/native-view-request.json"
+  var mounts = [
+    {source: fp"{build_root}/usr".display(), target: "usr"},
+    {source: "/tmp", target: "tmp"},
+    {source: "/proc", target: "proc"},
+    {source: "/dev", target: "dev"},
+  ]
+  if context.repo_root.display() != pm_root.display() {
+    mounts += [{source: context.repo_root.display(), target: f"{context.repo_root.relative_to(p"/")}"}]
+  }
+  json.write(
+    request,
+    {
+      root: root.display(),
+      checkout: pm_root.display(),
+      mounts: mounts,
+      cwd: pm_root.display(),
+      argv: argv,
+      environment: environment,
+    },
+  )
+  let log = fp"{work}/native-view.log"
+  let xsh = execute_xsh_runner()?
+  let status = linux.run_in_namespaces(
+    process.command_argv(xsh, [xsh.display(), entry.display(), "--", request.display()], pm_root, {XSH_MODULE_PATH: pm_root.display()}, stderr: log)?,
+    unshare: ["user", "mnt", "net", "pid", "ipc"],
+    map_root_user: true,
+    propagation: "private",
+    mount_proc: p"/proc",
+    fork: true,
+  )?
+  return when status.ok
+  let detail = if log.exists()? {
+    let lines = log.read_text()?.trim().split("\n")
+    if lines.len() > 0 { lines[0] } else { "" }
+  } else {
+    ""
+  }
+  let rendered = argv.join(" ")
+  let message = if detail == "" { f"native view command failed: {rendered}" } else { f"native view command failed: {rendered}: {detail}" }
+  Err(types.PmError.ExtensionFailed(message))
+}
+
 proc execute_run_confined_build(
   context: ExecuteContext,
   node: types.PlanNode,
@@ -199,14 +257,34 @@ proc execute_stage_local(
   env ({
     LAPUTA_ROOT: build_root.display(),
     XSH_PM_BUILD_ROOT: build_root.display(),
-    PATH: f"{build_root}/bin:{build_root}/usr/bin:{e"PATH" ?? ""}",
+    PATH: f"{build_root}/bin:{build_root}/usr/bin:{build_root}/usr/lib/xsh/core",
     CC: "cc",
     CXX: "c++",
     XSH_PM_TARGET_ARCH: target_arch,
   }) {
     ctx f"building package {node.package_id}" {
       if context.confinement == null {
-        pm_build.build_prepared_package(recipe_dir, source, dest, payload)
+        if (e"LAPUTA_NATIVE_BUILD" ?? "") == "1" {
+          let runner = fp"{work}/native-view-build.xsh"
+          runner.write(confined_build_runner())
+          execute_run_native_view(
+            context,
+            build_root,
+            work,
+            ["/bin/xsh", runner.display(), recipe_dir.display(), source.display(), dest.display(), payload.display()],
+            {
+              XSH_MODULE_PATH: e"XSH_MODULE_PATH" ?? "",
+              LAPUTA_ROOT: build_root.display(),
+              XSH_PM_BUILD_ROOT: build_root.display(),
+              PATH: f"{build_root}/usr/bin:{build_root}/usr/lib/xsh/core",
+              CC: "cc",
+              CXX: "c++",
+              XSH_PM_TARGET_ARCH: target_arch,
+            },
+          )?
+        } else {
+          pm_build.build_prepared_package(recipe_dir, source, dest, payload)
+        }
       } else {
         execute_run_confined_build(context, node, work, build_root, recipe_dir, source, dest, payload)
       }
@@ -242,6 +320,40 @@ proc execute_publish_proof_cache(store_root: Path, node: types.PlanNode, payload
   fs.fsync(cached.parent)
 }
 
+proc execute_run_native_proof_view(
+  context: ExecuteContext,
+  build_root: Path,
+  work: Path,
+  proof_root: Path,
+  pkg: types.Package,
+  target_arch: Str,
+) [fs, process, env, error] {
+  let runner = fp"{work}/native-view-proof.xsh"
+  runner.write(
+    r"""use pm.local as local
+use pm.proof as pm_proof
+
+proc main(pkg_dir: Path, root: Path) [fs, process, env, error] {
+  let packages = local.load_package_dirs([pkg_dir])?
+  pm_proof.run_artifact_proof(root, packages[0])
+}
+
+main(@args)?
+""",
+  )
+  execute_run_native_view(
+    context,
+    build_root,
+    work,
+    ["/bin/xsh", runner.display(), pkg.dir.display(), proof_root.display()],
+    {
+      XSH_MODULE_PATH: e"XSH_MODULE_PATH" ?? "",
+      PATH: "/bin:/usr/lib/xsh/core:/usr/bin",
+      XSH_PM_TARGET_ARCH: target_arch,
+    },
+  )
+}
+
 proc execute_run_proof(
   context: ExecuteContext,
   node: types.PlanNode,
@@ -249,6 +361,7 @@ proc execute_run_proof(
   payload: Path,
   payload_sha256: Str,
   proof: Path,
+  build_root: Path? = null,
 ) {
   if pkg.kind == .Meta {
     pm_proof.write_artifact_receipt(proof, node, payload_sha256)
@@ -265,11 +378,29 @@ proc execute_run_proof(
   let proof_root = fp"{root_handle.host_path()?}/proof-root"
   execute_compose_root(context.plan.target, proof_root, proof_artifacts)
   archive.extract(payload, proof_root, .Tar, collision: .Replace, modes: .Exact)
-  env ({
-    XSH_PM_TARGET_ARCH: types.pm_target_arch(context.plan.target),
-  }) {
+  let target_arch = types.pm_target_arch(context.plan.target)
+  let native_view = (e"LAPUTA_NATIVE_BUILD" ?? "") == "1"
+  var tool_handle: FsRoot? = null
+  let view_build_root = if let existing = build_root {
+    existing
+  } else if native_view {
+    let handle = fs.tempdir()?
+    tool_handle = handle
+    let tool_root = fp"{handle.host_path()?}/build-root"
+    let dependencies = execute_receipt_closure(context, store.receipt_dependency_keys(node))?
+    execute_compose_root(context.plan.target, tool_root, dependencies)
+    pm_build.seed_executor_substrate(tool_root)
+    tool_root
+  } else {
+    p""
+  }
+  env ({XSH_PM_TARGET_ARCH: target_arch}) {
     ctx f"proving package {node.package_id}" {
-      pm_proof.run_artifact_proof(proof_root, pkg)
+      if native_view {
+        execute_run_native_proof_view(context, view_build_root, root_handle.host_path()?, proof_root, pkg, target_arch)?
+      } else {
+        pm_proof.run_artifact_proof(proof_root, pkg)
+      }
     }
   }
   pm_proof.write_artifact_receipt(proof, node, payload_sha256)
@@ -295,7 +426,7 @@ proc execute_build_local(context: ExecuteContext, node: types.PlanNode) -> Resul
   }
 
   let staged = execute_stage_local(context, node, pkg, build_root, work)?
-  execute_run_proof(context, node, pkg, staged.payload, staged.payload_sha256, staged.proof)
+  execute_run_proof(context, node, pkg, staged.payload, staged.payload_sha256, staged.proof, build_root)
 
   let receipt = store.commit(context.plan.target, context.store_root, node, staged)?
   execute_require_receipt(context.plan, node, receipt)

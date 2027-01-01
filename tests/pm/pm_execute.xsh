@@ -31,6 +31,16 @@ proc copied_execute_repository(ctx: TestContext, name: Str) [fs, env, error] -> 
   root
 }
 
+test test_a_recipe_cannot_resolve_an_undeclared_build_tool [fs, net, process, env, time, error] { |ctx|
+  let repo_root = copied_execute_repository(ctx, "execute-undeclared-tool")?
+  let plan = resolve_execute_plan_for_roots(repo_root, ["undeclared-tool"])?
+  let store = execute_store(ctx, "execute-undeclared-tool-store")?
+  match execute.build_plan(plan, repo_root, store, "", 1) {
+    Ok(_) => test.fail("a recipe resolved an undeclared build tool")
+    Err(error) => assert "cmake" in error.message, error.message
+  }
+}
+
 proc resolve_execute_plan_for_roots(repo_root: Path, roots: List[Str]) -> Result[types.BuildPlan] {
   let value = catalog.load(repo_root)?
   plan.resolve(value, empty_remote_snapshot(), policy.aarch64_docker(), roots, false)?

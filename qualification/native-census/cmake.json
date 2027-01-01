@@ -1,11 +1,6 @@
 {
   "aarch64-linux-musl": [
     {
-      "consumer": "build-essential-native",
-      "kind": "runtime",
-      "provider": "cmake"
-    },
-    {
       "consumer": "llvm-static",
       "kind": "build-host",
       "provider": "cmake"
@@ -27,11 +22,6 @@
     }
   ],
   "x86_64-linux-musl": [
-    {
-      "consumer": "build-essential-native",
-      "kind": "runtime",
-      "provider": "cmake"
-    },
     {
       "consumer": "llvm-static",
       "kind": "build-host",

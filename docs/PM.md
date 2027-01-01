@@ -825,9 +825,17 @@ published runner pin.
 
 Package construction must not depend on `/bin/sh`, `/usr/bin/sh`, or `SHELL`,
 including generated Ninja rules. Use XSH `cd` blocks, structured `run` argv,
-direct tool entrypoints, or `#!/bin/xsh` wrappers. Inputs under
-`files/generated/` or package-local `files/*.c` replace heavyweight generators;
-document their regeneration path beside them.
+direct tool entrypoints, or `#!/bin/xsh` wrappers. An upstream `configure` or
+bootstrap script that needs a POSIX shell declares `epsh` in `mkdeps_host` and
+invokes that declared shell. Inputs under `files/generated/` or package-local
+`files/*.c` replace heavyweight generators; document their regeneration path
+beside them.
+
+A native profile build runs in a private view of the runner, the PM checkout
+and the composed work roots, without the installed `/usr`. Recipe and proof
+processes get their tools from the package's composed build root and declared
+proof root, and their `PATH` contains only that build root's `bin`, `usr/bin`
+and seed core applets, never the ambient `PATH`.
 
 The `xsh` recipe exposes only the core applets declared in its `filetree`. Add
 command links only when Laputa needs them. The profile launchers need `/usr/bin/su`.

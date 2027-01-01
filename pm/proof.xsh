@@ -167,7 +167,7 @@ export proc run_artifact_proof(root: Path, pkg: types.Package) [fs, process, env
     XSH_MODULE_PATH: e"XSH_MODULE_PATH" ?? "",
     XSH_PM_PROOF_ROOT: root.display(),
     XSH_PM_PROOF_HOST_PATH: e"PATH" ?? "",
-    SHELL: fp"{root}/bin/xshi",
+    SHELL: fp"{root}/usr/bin/xshi",
   }) {
     let status = process.run(process.command_argv(xsh, [xsh, script, "--", root]))?
     proof_ok = status.ok

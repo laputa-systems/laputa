@@ -4,7 +4,6 @@ alsa-utils-minimal
 amd-ucode
 baselayout
 bison
-build-essential-native
 buildlib
 ca-certificates
 cargo

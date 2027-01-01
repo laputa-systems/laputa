@@ -1,5 +1,6 @@
 ##! GNU make, built from the checksum-pinned upstream release with the packaged LLVM and linked statically against musl.
-##! The tarball ships its generated `configure`; the build needs only `sh`, `make` and `cc`, no interpreter.
+##! The tarball ships its generated `configure` and bootstrap `build.sh`, so the build needs the declared shell and `cc`,
+##! not a preinstalled make.
 use pm.target as pm_target
 use pm.util as pm_util
 
@@ -19,7 +20,7 @@ export const rel = "1"
 export const deps: List[Str] = []
 
 ## Host-side build dependencies.
-export let mkdeps_host = ["llvm-toolchain"]
+export let mkdeps_host = ["llvm-toolchain", "epsh"]
 
 ## Upstream release archive and checksum.
 export let upstream_sources = [
@@ -40,18 +41,22 @@ export const filetree = [
   {path: p"usr/bin/make", kind: "binary"},
 ]
 
-## Configure, build and install the `make` executable.
+## Configure and bootstrap the `make` executable with upstream's `build.sh`.
 export proc build(dest: Path) [fs, process, env, error] {
   let cc = process.which("cc")?
+  let shell = process.which("epsh")?
   let arch = pm_util.target_arch()?
   let triple = f"{arch}-linux-musl"
   let cross = pm_util.build_arch()? != arch
   let host = if cross { [f"--host={triple}"] } else { [] }
-  let configure: List[Str] = ["/bin/sh", "./configure", "--prefix=/usr", "--disable-nls", "--without-guile", "--without-libintl-prefix", @host]
+  let configure: List[Str] = [shell.display(), "./configure", "--prefix=/usr", "--disable-nls", "--without-guile", "--without-libintl-prefix", @host]
 
-  env ({CC: f"{cc}", CFLAGS: "-O2", LDFLAGS: "-static"}) {
+  env ({CC: f"{cc}", CFLAGS: "-O2", LDFLAGS: "-static", CONFIG_SHELL: shell.display()}) {
     run @configure
-    run make "-j4" "ACLOCAL=:" "AUTOCONF=:" "AUTOMAKE=:" "AUTOHEADER=:" "MAKEINFO=:"
+    let status = p"config.status"
+    let lines = status.read_text()?.split("\n")
+    status.write([f"#!{shell}"].extend(lines[1..]).join("\n"))
+    run $shell "build.sh"
   }
 
   fs.install(p"make", fp"{dest}/usr/bin/make", 0o755, parents: true, overwrite: true)

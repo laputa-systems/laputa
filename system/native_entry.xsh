@@ -3,8 +3,16 @@ use system.native
 
 proc bind(root: Path, mount: native.NativeMount) {
   let target = fp"{root}/{mount.target}"
-  target.mkdir() unless target.exists()?
   let source = if mount.source.starts_with("/") { mount.source } else { f"{root}/{mount.source}" }
+  let meta = fp"{source}".metadata()?
+  target.parent().mkdir(parents: true)
+  if ! target.exists()? {
+    if meta.kind == "dir" {
+      target.mkdir()
+    } else {
+      target.write("")
+    }
+  }
   linux.mount(bytes.from_text(source), target, options: ["rbind"])
 }
 
@@ -12,7 +20,7 @@ proc bind(root: Path, mount: native.NativeMount) {
 proc mount_read_only(source: Str, empty: Path, target: Path) {
   guard ":" not in source and "," not in source and "\\" not in source else { fail f"an overlay cannot name {source}" }
   empty.mkdir()
-  target.mkdir()
+  target.mkdir(parents: true)
   linux.mount(b"checkout", target, fstype: "overlay", options: [f"lowerdir={source}:{empty}", "nosuid", "nodev"])
 }
 
