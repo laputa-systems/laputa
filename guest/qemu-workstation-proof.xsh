@@ -238,7 +238,11 @@ proc terminal(kept: Bool) {
   let current = session()?
   let program = program_of(current.home)
   let work = program.parent
+  # Keep solid cells above and below the text so XTTY's CRT effect leaves a measurable interior.
+  let band = "\x1b[48;2;255;0;255m                                        \x1b[0m"
+  for _ in range(2) { print $band }
   print "\x1b[48;2;255;0;255m     LAPUTA_WORKSTATION_TERMINAL_VISUAL  \x1b[0m"
+  for _ in range(2) { print $band }
   io.flush_stdout()
   if ! kept {
     work.mkdir()
