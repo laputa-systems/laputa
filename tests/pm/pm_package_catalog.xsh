@@ -1,4 +1,7 @@
 use pm.package_catalog as catalog
+use pm.package_fetch as fetch
+use pm.package_publish
+use pm.payload_archive
 use pm.proof
 use pm.store
 use pm.types
@@ -65,6 +68,115 @@ test test_large_catalog_repeated_keys_and_cached_objects [error] {
   assert needed[0] == rows[0].payload
   assert needed[1] == rows[0].proof
   assert needed[2000] == rows[1999].payload
+}
+
+# Store does not yet expose a commit for catalog staging. Construct the same
+# verified Remote receipt by changing only the origin of a committed fixture.
+proc remote_publication(root: Path, node: types.PlanNode, staged: types.StagedArtifact) -> Result[types.RepoPublication, Error] {
+  let built = store.commit(.X86_64LinuxMusl, root, node, staged)?
+  let receipt_path = built.artifact_dir / "artifact.json"
+  let text = receipt_path.read_text()?
+  assert "\"origin\":\"built\"" in text
+  receipt_path.write(text.replace("\"origin\":\"built\"", with: "\"origin\":\"remote\""))?
+  let receipt = store.verify_receipt({...built, origin: .Remote})?
+  assert receipt.origin == .Remote
+  {node, receipt, payload: receipt.artifact_dir / "payload.tar.gz", metadata: receipt.artifact_dir / "metadata.json", proof: receipt.artifact_dir / "proof.json", kind: .Payload}
+}
+
+test test_remote_fetched_proofs_can_be_republished [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "catalog-remote-publication")?
+  let node: types.PlanNode = {
+    name: "demo", ver: "1", rel: "1", package_id: "demo-1-1", recipe_dir: p"packages/demo",
+    recipe_sha256: digest("recipe"), proof_sha256: digest("proof-input"), artifact_key: digest("key"),
+    proof_key: digest("proof-key"), action: .Build("test"), level: 0, dependencies: [], remote: null,
+  }
+  let tree = root / "tree"
+  tree.mkdir()?
+  (tree / "file").write("payload")?
+  let gzip = root / "payload.tar.gz"
+  payload_archive.create(gzip, tree, [p"file"])?
+  let metadata = root / "metadata.json"
+  metadata.write("""{"name":"demo","ver":"1","rel":"1"}""")?
+  let proof_path = root / "proof.json"
+  proof.write_artifact_receipt(proof_path, node, hash.sha256(gzip)?.hex())?
+  let staged: types.StagedArtifact = {payload: gzip, payload_sha256: hash.sha256(gzip)?.hex(), metadata, proof: proof_path, executor_sha256: digest("executor")}
+  let built = store.commit(.X86_64LinuxMusl, root / "producer", node, staged)?
+  let encoded = root / "payload.zst"
+  let _ = payload_archive.distribution_encode(built, encoded)?
+  let source: types.RepoPublication = {node, receipt: built, payload: gzip, metadata, proof: proof_path, kind: .Payload}
+  let published = catalog.publication_row(source, encoded)?
+  let objects = root / "repository/v3/objects"
+  objects.mkdir(parents: true)?
+  for entry in [{object: published.payload, file: encoded}, {object: published.metadata, file: metadata}, {object: published.proof, file: proof_path}] {
+    entry.file.copy(to: objects / entry.object.sha256)?
+  }
+  let value: catalog.PackageCatalog = {format: catalog.format, target: "x86_64-linux-musl", packages: [published]}
+  let fetched = fetch.package_fetch_stage(value, .X86_64LinuxMusl, node, root / "repository", root / "cache", root / "stage-3")?
+  assert fetched.proof.read_bytes()? == proof_path.read_bytes()?
+  let remote3 = remote_publication(root / "remote-3", node, fetched)?
+  assert catalog.publication_row(remote3, encoded)? == published
+  assert package_publish.publish(root / "published-3", .X86_64LinuxMusl, [remote3], null)?.packages == [published]
+  let remote_text = json.encode({format: "laputa-package-proof-1", origin: "remote", package_id: node.package_id, proof_key: node.proof_key, proof_input_sha256: node.proof_sha256, metadata_sha256: published.metadata.sha256})?
+  let remote_object = release_head.StoredObject(sha256: digest(remote_text), size: remote_text.byte_len())
+  (objects / remote_object.sha256).write(remote_text)?
+  let remote_value: catalog.PackageCatalog = {...value, packages: [{...published, proof: remote_object}]}
+  let fetched1 = fetch.package_fetch_stage(remote_value, .X86_64LinuxMusl, node, root / "repository", root / "cache", root / "stage-1")?
+  let remote1 = remote_publication(root / "remote-1", node, fetched1)?
+  assert catalog.publication_row(remote1, encoded)?.proof == remote_object
+  assert package_publish.publish(root / "published-1", .X86_64LinuxMusl, [remote1], null)?.packages[0].proof == remote_object
+  assert catalog.publication_row({...remote3, node: {...node, proof_key: digest("other-key")}}, encoded) is Err(_)
+  assert catalog.publication_row({...remote1, node: {...node, proof_key: digest("other-key")}}, encoded) is Err(_)
+  assert catalog.publication_row({...remote3, proof: remote1.proof}, encoded) is Err(_)
+  assert catalog.publication_row({...remote1, proof: remote3.proof}, encoded) is Err(_)
+}
+
+test test_remote_publication_rejects_invalid_proof_identity [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "catalog-remote-invalid")?
+  let node: types.PlanNode = {
+    name: "demo", ver: "1", rel: "1", package_id: "demo-1-1", recipe_dir: p"packages/demo",
+    recipe_sha256: digest("recipe"), proof_sha256: digest("proof-input"), artifact_key: digest("key"),
+    proof_key: digest("proof-key"), action: .Build("test"), level: 0, dependencies: [], remote: null,
+  }
+  let tar = root / "payload.tar"
+  tar.write("tar bytes")?
+  let gzip = root / "payload.tar.gz"
+  let encoded = root / "payload.zst"
+  compression.transform(tar, gzip, format: "gzip")?
+  compression.transform(tar, encoded, format: "zstd")?
+  let metadata = root / "metadata.json"
+  metadata.write("""{"name":"demo","ver":"1","rel":"1"}""")?
+  let proof_path = root / "proof.json"
+  let three = {format: "laputa-package-proof-3", package_id: node.package_id, artifact_key: node.artifact_key, proof_key: node.proof_key, proof_sha256: node.proof_sha256, payload_sha256: hash.sha256(gzip)?.hex()}
+  let one = {format: "laputa-package-proof-1", origin: "remote", package_id: node.package_id, proof_key: node.proof_key, proof_input_sha256: node.proof_sha256, metadata_sha256: hash.sha256(metadata)?.hex()}
+  let cases = [
+    "{}",
+    "not json",
+    json.encode({...three, proof_key: digest("wrong")})?,
+    json.encode({...three, package_id: "other-1-1"})?,
+    json.encode({...three, artifact_key: digest("wrong")})?,
+    json.encode({...three, proof_sha256: digest("wrong")})?,
+    json.encode({...three, payload_sha256: digest("wrong")})?,
+    json.encode({...three, format: "laputa-package-proof-1"})?,
+    json.encode({...three, format: "laputa-package-proof-4"})?,
+    json.encode({...one, proof_key: digest("wrong")})?,
+    json.encode({...one, package_id: "other-1-1"})?,
+    json.encode({...one, proof_input_sha256: digest("wrong")})?,
+    json.encode({...one, metadata_sha256: digest("wrong")})?,
+    json.encode({...one, origin: "built"})?,
+    json.encode({...one, format: "laputa-package-proof-3"})?,
+    json.encode({...one, format: "laputa-package-proof-4"})?,
+  ]
+  for i in range(cases.len()) {
+    proof_path.write(cases[i])?
+    let staged: types.StagedArtifact = {payload: gzip, payload_sha256: hash.sha256(gzip)?.hex(), metadata, proof: proof_path, executor_sha256: digest("executor")}
+    let bad = remote_publication(root / f"store-{i}", node, staged)?
+    assert catalog.publication_row(bad, encoded) is Err(_), f"invalid proof case {i}"
+  }
+  # Receipt identity must be checked even if the supplied proof matches the node.
+  proof.write_artifact_receipt(proof_path, node, hash.sha256(gzip)?.hex())?
+  let staged: types.StagedArtifact = {payload: gzip, payload_sha256: hash.sha256(gzip)?.hex(), metadata, proof: proof_path, executor_sha256: digest("executor")}
+  let wrong_receipt = remote_publication(root / "wrong-receipt", {...node, proof_key: digest("wrong")}, staged)?
+  assert catalog.publication_row({...wrong_receipt, node}, encoded) is Err(_)
 }
 
 test test_publication_checks_bytes_and_proof [fs, error] { |ctx|

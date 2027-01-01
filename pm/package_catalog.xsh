@@ -31,7 +31,18 @@ export type PackageCatalog = {format: Str, target: Str, packages: List[PackageRo
 export const format = "laputa-package-catalog-1"
 
 type PackageMetadata = {name: Str, ver: Str, rel: Str}
+type ProofFormatDto = {format: Str}
 type RemoteProof = {format: Str, origin: Str, package_id: Str, proof_key: Str, proof_input_sha256: Str, metadata_sha256: Str}
+
+enum PublicationProofFormat { Built, Remote }
+
+pure parse_publication_proof_format(raw_format: Str) -> Result[PublicationProofFormat, Error] {
+  match raw_format {
+    "laputa-package-proof-3" => Ok(.Built)
+    "laputa-package-proof-1" => Ok(.Remote)
+    else => Err(types.PmError.PackageContract("unsupported package proof format"))
+  }
+}
 
 ## Construct a row from a verified PM publication and encoded payload.
 export proc publication_row(value: types.RepoPublication, encoded: Path) [fs, error] -> Result[PackageRow, Error] {
@@ -50,9 +61,16 @@ export proc publication_row(value: types.RepoPublication, encoded: Path) [fs, er
     guard hash.sha256(value.proof)?.hex() == receipt.proof_sha256 and receipt.proof_key == node.proof_key else {
       return Err(types.PmError.PackageContract("remote publication proof changed"))
     }
-    let proof = json.read(value.proof)?.require(RemoteProof)?
-    guard proof.format == "laputa-package-proof-1" and proof.origin == "remote" and proof.package_id == node.package_id and proof.proof_key == node.proof_key and proof.proof_input_sha256 == node.proof_sha256 and proof.metadata_sha256 == receipt.metadata_sha256 else {
-      return Err(types.PmError.PackageContract("remote publication proof does not match node"))
+    let raw = json.read(value.proof)?
+    let proof_format = parse_publication_proof_format(raw.require(ProofFormatDto)?.format)?
+    match proof_format {
+      Built => pm_proof.verify_artifact_receipt(value.proof, node, receipt.payload_sha256)?
+      Remote => {
+        let proof = raw.require(RemoteProof)?
+        guard proof.origin == "remote" and proof.package_id == node.package_id and proof.proof_key == node.proof_key and proof.proof_input_sha256 == node.proof_sha256 and proof.metadata_sha256 == receipt.metadata_sha256 else {
+          return Err(types.PmError.PackageContract("remote publication proof does not match node"))
+        }
+      }
     }
   }
   let temp = fs.tempdir()?
