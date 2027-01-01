@@ -1,5 +1,48 @@
 ##! Tinyland's default zero-gap layout and full-width monocle on the Workstation.
 use guest.qemu-workstation-proof as desk
+use system.upgrade_drill as upgrade
+
+test workstation_two_cycles_preserve_each_boundary [error] {
+  let single = upgrade.upgrade_stages(false)
+  let twice = upgrade.upgrade_stages(true)
+  assert single.len() == 7
+  assert twice.len() == 12
+  assert twice[..7] == single
+  let actions: List[upgrade.UpgradeAction] = [.Report, .Report, .Activate, .Confirm, .Rollback, .Confirm, .Report, .Activate, .Confirm, .Rollback, .Confirm, .Report]
+  let files: List[upgrade.UpgradeFileStep] = [.Create, .Initial, .Initial, .Edit, .Edited, .Edited, .Edited, .Edited, .Delete, .Absent, .Absent, .Absent]
+  let slots: List[upgrade.UpgradeSlot] = [.A, .A, .A, .B, .B, .A, .A, .A, .B, .B, .A, .A]
+  assert [stage.action for stage in twice] == actions
+  assert [stage.file_step for stage in twice] == files
+  for step in files { assert desk.workstation_file_step_parse(f"{step}") is Ok(_) }
+  assert upgrade.upgrade_expected_slots(true) == slots
+  let a = {release: "one", root: "vda3", generation: "first"}
+  let b = {release: "two", root: "vda4", generation: "second"}
+  let observed = [a, a, a, b, b, a, a, a, b, b, a, a]
+  upgrade.upgrade_check_generations(observed, true)?
+  assert upgrade.upgrade_check_generations(observed[..7], false) is Ok(_)
+  assert upgrade.upgrade_check_generations(observed[..11], true) is Err(_)
+  assert upgrade.upgrade_check_generations([@observed[..8], a, @observed[9..]], true) is Err(_)
+  assert upgrade.upgrade_check_generations([a, a, a, {...b, release: "one"}, b, a, a], false) is Err(_)
+}
+
+test workstation_files_require_exact_contents_and_deletion [fs, error] { |ctx|
+  let home = test.temp_dir(ctx, name: "workstation-files")?
+  assert desk.workstation_file_step(home, .Create, "../outside") is Err(_)
+  assert desk.workstation_file_step(home, .Initial, "abc") is Err(_)
+  assert desk.workstation_file_step_parse("unknown") is Err(_)
+  desk.workstation_file_step(home, .Create, "abc")?
+  assert desk.workstation_file_step(home, .Create, "abc") is Err(_)
+  desk.workstation_file_step(home, .Initial, "abc")?
+  assert desk.workstation_file_step(home, .Edited, "abc") is Err(_)
+  desk.workstation_file_step(home, .Edit, "abc")?
+  desk.workstation_file_step(home, .Edited, "abc")?
+  assert desk.workstation_file_step(home, .Initial, "abc") is Err(_)
+  desk.workstation_file_step(home, .Delete, "abc")?
+  desk.workstation_file_step(home, .Absent, "abc")?
+  assert desk.workstation_file_step(home, .Edited, "abc") is Err(_)
+  fp"{home}/workstation-cycle-abc.txt".write("abc-edited")
+  assert desk.workstation_file_step(home, .Absent, "abc") is Err(_)
+}
 
 test workstation_requires_both_tiles_and_the_whole_monocle [error] {
   let output: desk.Output = {width: 1280, height: 800}
