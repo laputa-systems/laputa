@@ -73,6 +73,11 @@ export proc request_head(url: Str, attempt: Int) [net, time, error] -> Result[An
   }
 }
 
+proc transfer_failure(url: Str, failure: Error, attempt: Int) -> Result[Received, Error] {
+  return Err(failure) when failure is Canceled
+  Ok(Again(f"{url}: {failure.message}", wait_seconds([], attempt)))
+}
+
 # Append what URL still has to FILE, up to SIZE bytes.
 proc receive(url: Str, size: Int, file: Path, attempt: Int) -> Result[Received, Error] {
   var offset = if file.exists()? { file.metadata()?.size } else { 0 }
@@ -80,7 +85,7 @@ proc receive(url: Str, size: Int, file: Path, attempt: Int) -> Result[Received, 
   var from_start = offset == 0
   let condition = if offset > 0 { [{name: "Range", value: f"bytes={offset}-"}] } else { [] }
   let opened = net.open({method: "GET", url: url, headers: condition, redirects: 5, timeout: (60 + (size - offset) / slowest_rate) * 1s, connect_timeout: 15s, headers_timeout: 60s, body_idle_timeout: 60s, max_body_bytes: size})
-  if let Err(failure) = opened { return Ok(Again(f"{url}: {failure.message}", wait_seconds([], attempt))) }
+  if let Err(failure) = opened { return transfer_failure(url, failure, attempt) }
   let response = opened?
   defer response.close()
   if response.status == 416 or (response.status == 206 and ! (header(response.headers, "content-range") ?? "").starts_with(f"bytes {offset}-")) {
@@ -103,7 +108,7 @@ proc receive(url: Str, size: Int, file: Path, attempt: Int) -> Result[Received, 
         let _ = bytes.write_at(file, offset as UInt, part)?
         offset += part.len()
       }
-      Err(failure) => return Ok(Again(f"{url}: {failure.message}", wait_seconds([], attempt)))
+      Err(failure) => return transfer_failure(url, failure, attempt)
     }
   }
   return Ok(Again(f"{url} ended early", wait_seconds([], attempt))) when offset < size

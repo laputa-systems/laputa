@@ -113,3 +113,43 @@ test test_catalog_acquisition_over_updater_http [fs, process, net, time, error] 
   assert log.read_lines()?.len() == 6
   assert backup_log.read_lines()? == [f"200 /v3/objects/{one.payload.sha256} "]
 }
+
+test test_cancellation_stops_an_object_transfer [fs, process, net, time, error] { |ctx|
+  test.timeout(ctx, 30s)
+  let dir = test.temp_dir(ctx, name: "object-cancel")?
+  let modules = path.absolute(p".")?
+  let runner = ctx.xsh_bin
+  let client = dir / "download.xsh"
+  client.write(r"""
+use pm.distribution
+
+cli main(url: Str, directory: Path) {
+  let origin = distribution.Origin(heads: url, objects: url)
+  let expected = distribution.StoredObject(size: 4, sha256: b"test".sha256().hex())
+  let _ = distribution.fetch_object([origin], expected, directory)?
+}
+""")?
+  let done = dir / digest("test")
+  let part = fp"{done}.part"
+  for body in [false, true] {
+    let listener = net.listen("127.0.0.1", 0)?
+    defer listener.close()
+    let url = f"http://127.0.0.1:{listener.port}/"
+    let err = dir / "stderr"
+    let child = spawn run XSH_MODULE_PATH=$modules $runner $client -- $url $dir 2> $err ?
+    defer child.cancel(kill_after: 100ms)
+    with connection = listener.accept(timeout: 5s)? {
+      let _ = connection.recv(4096, timeout: 5s)?
+      if body {
+        connection.send(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nte")
+        wait until part.exists() and part.metadata()?.size == 2 within 5s every 10ms
+      }
+      process.kill(child.pid, signal: "TERM")?
+      let stopped = process.wait_any([child])?
+      assert stopped.status.exited_with(3), err.read_text()?
+      assert "canceled" in err.read_text()?.lower(), err.read_text()?
+      assert ! done.exists()?
+      assert listener.accept(timeout: 100ms) is Err(_)
+    }
+  }
+}
