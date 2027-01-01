@@ -3,6 +3,7 @@ use pm.distribution
 use pm.package_catalog as catalog
 use pm.package_head
 use pm.payload_archive
+use pm.signed_head
 use pm.types
 
 proc verify_stored_object(object: distribution.StoredObject, file: Path) {
@@ -29,6 +30,39 @@ proc store_object(repository: Path, object: distribution.StoredObject, source: P
     }
   }
   verify_stored_object(object, target)
+}
+
+## Copy every object named by a verified package head to a second immutable store.
+export proc replicate(primary: Path, secondary: Path, target: types.Target, head: signed_head.VerifiedHead) [fs, error] -> Result[Unit, Error] {
+  let descriptor = package_head.package_head_object(head, target)?
+  let objects_dir = primary / "v3/objects"
+  let root = fs.open_root(objects_dir)?
+  let replica_dir = secondary / "v3/objects"
+  if replica_dir.exists()? {
+    let source_dir = fs.stat(objects_dir, follow_symlinks: true)?
+    let destination_dir = fs.stat(replica_dir, follow_symlinks: true)?
+    guard source_dir.dev != destination_dir.dev or source_dir.ino != destination_dir.ino else {
+      return Err(types.PmError.PackageContract("package replica uses the primary object directory"))
+    }
+  }
+  let relative: RelPath = fp"{descriptor.sha256}".require()?
+  var chunks: List[Bytes] = []
+  var size = 0
+  for chunk in root.read_chunks(relative)? {
+    guard chunk.len() <= descriptor.size - size else {
+      return Err(types.PmError.PackageContract("package catalog exceeds signed size"))
+    }
+    size += chunk.len()
+    chunks += [chunk]
+  }
+  let value = package_head.package_head_catalog(head, target, bytes.concat(chunks))?
+  let objects = catalog.acquisition(value, [row.artifact_key for row in value.packages], [])?
+  for object in [descriptor, @objects] {
+    verify_stored_object(object, distribution.object_path(primary, object.sha256))?
+  }
+  for object in [@objects, descriptor] {
+    store_object(secondary, object, distribution.object_path(primary, object.sha256))?
+  }
 }
 
 ## Publish a catalog only after verifying each object it names, returning its immutable descriptor.

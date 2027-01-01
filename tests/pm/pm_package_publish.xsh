@@ -12,7 +12,7 @@ type HeadCatalog = {catalog: distribution.StoredObject}
 
 pure digest(value: Str) -> Str { bytes.from_text(value).sha256().hex() }
 
-proc fixture(root: Path, tarball: Path, key: Str) -> Result[types.RepoPublication, Error] {
+proc fixture(root: Path, tarball: Path, key: Str, metadata_text: Str = """{"name":"fixture","ver":"1","rel":"1"}""") -> Result[types.RepoPublication, Error] {
   let node: types.PlanNode = {
     name: "fixture", ver: "1", rel: "1", package_id: "fixture-1-1",
     recipe_dir: p"tests/pm/fixtures/recipe-valid-payload", recipe_sha256: digest("recipe"),
@@ -20,7 +20,7 @@ proc fixture(root: Path, tarball: Path, key: Str) -> Result[types.RepoPublicatio
     action: .Build("fixture"), level: 0, dependencies: [], remote: null,
   }
   let metadata = fp"{root}/metadata.json"
-  metadata.write("""{"name":"fixture","ver":"1","rel":"1"}""")
+  metadata.write(metadata_text)
   let proof_path = fp"{root}/proof.json"
   proof.write_artifact_receipt(proof_path, node, hash.sha256(tarball)?.hex())?
   let receipt = store.commit(.X86_64LinuxMusl, fp"{root}/store", node, {
@@ -28,6 +28,108 @@ proc fixture(root: Path, tarball: Path, key: Str) -> Result[types.RepoPublicatio
     executor_sha256: digest("executor"),
   })?
   {node, receipt, payload: fp"{receipt.artifact_dir}/payload.tar.gz", metadata: fp"{receipt.artifact_dir}/metadata.json", proof: fp"{receipt.artifact_dir}/proof.json", kind: .Payload}
+}
+
+proc verified_head(object: distribution.StoredObject) -> Result[signed_head.VerifiedHead, Error] {
+  let label = signed_head.HeadLabel(format: package_head.package_head_format, repository: distribution.repository, name: "packages", arch: "x86_64", epoch: 1, serial: 1, issued_at: 1000, expires_at: 2000)
+  let root = bytes.from_ints([1 for _ in range(32)])?
+  let release = bytes.from_ints([2 for _ in range(32)])?
+  let statement = signed_head.sign_statement(distribution.repository, 1, signed_head.public_key(release)?, root)?
+  let sealed = signed_head.seal(statement, package_head.package_head_payload(label, object)?, release)?
+  package_head.package_head_open(sealed, .X86_64LinuxMusl, [signed_head.public_key(root)?], null, 1500)?
+}
+
+test test_replication_verifies_both_stores_and_preserves_shared_payload [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "package-replication")?
+  let tree = root / "tree"
+  tree.mkdir()
+  (tree / "file").write("payload contents")
+  let tarball = root / "payload.tar.gz"
+  payload_archive.create(tarball, tree, [p"file"])
+  let first = fixture(root, tarball, "first")?
+  let second = fixture(root, tarball, "second", """{"name":"fixture","ver":"1","rel":"1","note":"second"}""")?
+  let primary = root / "primary"
+  let secondary = root / "secondary"
+  let value = package_publish.publish(primary, .X86_64LinuxMusl, [first, second], null)?
+  let one = value.packages[0]
+  let two = value.packages[1]
+  assert one.payload == two.payload and one.metadata != two.metadata and one.proof != two.proof
+  let descriptor = package_publish.package_publish_catalog(primary, value)?
+  let head = verified_head(descriptor)?
+  let wrong_size = verified_head({...descriptor, size: descriptor.size + 1})?
+  assert package_publish.replicate(primary, secondary, .X86_64LinuxMusl, wrong_size) is Err(_)
+  assert !secondary.exists()?
+  assert package_publish.replicate(primary, primary, .X86_64LinuxMusl, head) is Err(_)
+  let alias = root / "alias"
+  alias.symlink(to: primary)?
+  assert package_publish.replicate(primary, alias, .X86_64LinuxMusl, head) is Err(_)
+  let last_source = distribution.object_path(primary, two.proof.sha256)
+  let last_bytes = last_source.read_bytes()?
+  last_source.write("damaged")?
+  assert package_publish.replicate(primary, secondary, .X86_64LinuxMusl, head) is Err(_)
+  assert !secondary.exists()?
+  last_source.write(last_bytes)?
+  package_publish.replicate(primary, secondary, .X86_64LinuxMusl, head)?
+  let objects = [descriptor, one.payload, one.metadata, one.proof, two.metadata, two.proof]
+  for object in objects { catalog.verify_object(object, distribution.object_path(secondary, object.sha256))? }
+  assert [entry for entry in fs.children(secondary / "v3/objects")?].len() == objects.len()
+  assert !(secondary / "v3/heads").exists()?
+  let reused = distribution.object_path(secondary, one.payload.sha256)
+  let before = fs.stat(reused)?
+  let primary_head = distribution.head_path(primary, "packages", "x86_64")
+  let replica_head = distribution.head_path(secondary, "packages", "x86_64")
+  primary_head.parent().mkdir(parents: true)?
+  replica_head.parent().mkdir(parents: true)?
+  primary_head.write("primary head")?
+  replica_head.write("secondary head")?
+  package_publish.replicate(primary, secondary, .X86_64LinuxMusl, head)?
+  let after = fs.stat(reused)?
+  assert before.dev == after.dev and before.ino == after.ino and before.mtime_ns == after.mtime_ns
+  assert primary_head.read_text()? == "primary head" and replica_head.read_text()? == "secondary head"
+
+  for object in objects {
+    let source = distribution.object_path(primary, object.sha256)
+    let original = source.read_bytes()?
+    source.write("damaged")?
+    assert package_publish.replicate(primary, secondary, .X86_64LinuxMusl, head) is Err(_)
+    catalog.verify_object(object, distribution.object_path(secondary, object.sha256))?
+    source.write(original)?
+    source.remove()?
+    assert package_publish.replicate(primary, secondary, .X86_64LinuxMusl, head) is Err(_)
+    source.write(original)?
+    let copy = distribution.object_path(secondary, object.sha256)
+    copy.write("damaged")?
+    assert package_publish.replicate(primary, secondary, .X86_64LinuxMusl, head) is Err(_)
+    assert copy.read_text()? == "damaged"
+    copy.write(original)?
+    let saved = root / "saved-object"
+    source.rename(to: saved)?
+    source.symlink(to: saved)?
+    assert package_publish.replicate(primary, secondary, .X86_64LinuxMusl, head) is Err(_)
+    source.remove()?
+    saved.rename(to: source)?
+    copy.rename(to: saved)?
+    copy.symlink(to: saved)?
+    assert package_publish.replicate(primary, secondary, .X86_64LinuxMusl, head) is Err(_)
+    assert copy.readlink()? == saved
+    copy.remove()?
+    saved.rename(to: copy)?
+  }
+  assert package_publish.replicate(primary, secondary, .Aarch64LinuxMusl, head) is Err(_)
+}
+
+test test_replication_rejects_a_valid_head_with_a_foreign_catalog [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "package-replication-foreign")?
+  let primary = root / "primary"
+  let foreign: catalog.PackageCatalog = {format: catalog.format, target: "aarch64-linux-musl", packages: []}
+  let packed = package_head.package_head_pack_catalog(foreign)?
+  let source = distribution.object_path(primary, packed.object.sha256)
+  source.parent().mkdir(parents: true)?
+  source.write(packed.bytes)?
+  let head = verified_head(packed.object)?
+  let secondary = root / "secondary"
+  assert package_publish.replicate(primary, secondary, .X86_64LinuxMusl, head) is Err(_)
+  assert !secondary.exists()?
 }
 
 test test_publish_reuses_an_existing_payload_for_a_new_key [fs, error] { |ctx|
