@@ -14,6 +14,16 @@ use vmlib.vm
 
 error InstallerQemuTestError = Failed(kind: Str, message: Str)
 
+enum MediumFaultMode { Normal, Corrupt }
+
+proc medium_fault_mode() [env, error] -> Result[MediumFaultMode, Error] {
+  match host.installer_env_value("LAPUTA_INSTALLER_MEDIUM_FAULT", "0") {
+    "0" => .Normal
+    "1" => .Corrupt
+    else => Err(error.failure("LAPUTA_INSTALLER_MEDIUM_FAULT must be 0 or 1"))
+  }
+}
+
 proc env_int(name: Str, fallback: Int) -> Result[Int] {
   host.installer_env_value(name, f"{fallback}") as Int
 }
@@ -43,7 +53,7 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
   let profile = {...declared, qemu_memory: host.installer_env_value("LAPUTA_INSTALLED_MEMORY", declared.qemu_memory)}
   let outputs = system_build.outputs(fp"{root}/target/laputa/{profile_name}")
 
-  let install = installer_proof.installer_proof_build_and_install({
+  let request = {
     root,
     arch,
     profile_name,
@@ -58,7 +68,14 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
     xsh,
     timeout_seconds,
     growth_mib,
-  })?
+  }
+  if medium_fault_mode()? == .Corrupt {
+    installer_proof.installer_proof_build(root, arch, work, installer_iso, installer_kernel, profile_name, xsh, installer_proof.proof_first_boot(root, profile))
+    installer_proof.installer_proof_medium_fault(request)
+    return
+  }
+
+  let install = installer_proof.installer_proof_build_and_install(request)?
 
   let output_lease = build_store.lease_path(outputs.disk)?
   defer {
