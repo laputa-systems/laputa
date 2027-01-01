@@ -55,7 +55,7 @@ test test_signed_catalog_builds_root_from_empty_store [fs, net, process, env, ti
   let origins: List[updater.Origin] = [{heads: f"{url}/v3/heads/", objects: f"{url}/v3/objects/"}]
   let builder = scratch / "builder"
   builder.mkdir()
-  let remote = package_remote.package_remote_read(origins, target, [signed_head.public_key(root_key)?], null, 1500, fs.open_root(builder)?)?
+  let remote = package_remote.package_remote_read(origins, target, [signed_head.public_key(root_key)?], builder / "state", 1500, fs.open_root(builder)?)?
   let value = remote.catalog
   assert value == published
   assert package_head.package_head_catalog(remote.head, target, bytes.from_text("tampered")) is Err(_)

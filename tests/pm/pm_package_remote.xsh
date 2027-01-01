@@ -1,6 +1,7 @@
 use pm.package_catalog as catalog
 use pm.package_head
 use pm.package_remote
+use pm.package_state
 use pm.types
 use system.release_head
 use system.signed_head
@@ -69,58 +70,63 @@ test signed_catalog_from_loopback_with_failover [fs, process, net, time, error] 
     {heads: f"{backup}/v3/heads/", objects: f"{backup}/v3/objects/"},
   ]
   let roots = [signed_head.public_key(seed(1)?)?]
+  let state = root / "state"
   with dest = fs.open_root(destination)? {
-    let initial = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, null, 1500, dest)?
+    let initial = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, state, 1500, dest)?
     assert initial.catalog == value and initial.head.label.serial == 1
     assert (fs.children(destination)? |> count()) == 0
     let removed = root / "removed"
     removed.mkdir()?
     with unavailable = fs.open_root(removed)? {
       removed.remove()?
-      let local_failure = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, null, 1500, unavailable)
+      let local_failure = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, state, 1500, unavailable)
       assert local_failure is Err(_)
       assert ! (local_failure is Err(package_remote.PackageRemoteError.Refused {..}))
     }
-    assert package_remote.package_remote_read(origins, .Aarch64LinuxMusl, roots, null, 1500, dest) is Err(_)
-    assert package_remote.package_remote_read(origins, .X86_64LinuxMusl, [signed_head.public_key(seed(9)?)?], null, 1500, dest) is Err(_)
-    assert package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, null, 2000, dest) is Err(_)
-    assert package_remote.package_remote_read([], .X86_64LinuxMusl, roots, null, 1500, dest) is Err(_)
+    assert package_remote.package_remote_read(origins, .Aarch64LinuxMusl, roots, state, 1500, dest) is Err(_)
+    assert package_remote.package_remote_read(origins, .X86_64LinuxMusl, [signed_head.public_key(seed(9)?)?], state, 1500, dest) is Err(_)
+    assert package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, state, 2000, dest) is Err(_)
+    assert package_remote.package_remote_read([], .X86_64LinuxMusl, roots, state, 1500, dest) is Err(_)
     let first_faults = fp"{first}.faults"
     first_faults.mkdir()?
     (first_faults / "packages-x86_64").write("damage\n")?
-    let fallback = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, initial.head.accepted, 1500, dest)?
+    let fallback = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, state, 1500, dest)?
     assert fallback.catalog == value and fallback.head.label.serial == 1
     (first_faults / "packages-x86_64").write("status 503\n")?
-    let unavailable = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, initial.head.accepted, 1500, dest)?
+    let unavailable = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, state, 1500, dest)?
     assert unavailable.catalog == value
     (first_faults / packed.object.sha256).write("damage\n")?
-    let recovered = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, null, 1500, dest)?
+    let recovered = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, state, 1500, dest)?
     assert recovered.catalog == value
     (second / "v3/heads/packages-x86_64").write(second_head)?
-    let newer = package_remote.package_remote_read([origins[1]], .X86_64LinuxMusl, roots, initial.head.accepted, 1500, dest)?
+    let newer = package_remote.package_remote_read([origins[1]], .X86_64LinuxMusl, roots, state, 1500, dest)?
     assert newer.head.label.serial == 2
-    assert package_remote.package_remote_read([origins[0]], .X86_64LinuxMusl, roots, newer.head.accepted, 1500, dest) is Err(signed_head.HeadError.Older {..})
-    let stale_first = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, newer.head.accepted, 1500, dest)?
+    assert package_remote.package_remote_read([origins[0]], .X86_64LinuxMusl, roots, state, 1500, dest) is Err(signed_head.HeadError.Older {..})
+    let stale_first = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, state, 1500, dest)?
     assert stale_first.head.label.serial == 2
     (first / "v3/heads/packages-x86_64").write(bytes.zero(signed_head.head_limit + 1)?)?
-    let oversized = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, null, 1500, dest)?
+    let oversized = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, state, 1500, dest)?
     assert oversized.head.label.serial == 2
     (first / "v3/heads/packages-x86_64").write(oversized_catalog_head()?)?
-    let bounded = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, null, 1500, dest)?
+    let bounded = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, root / "bounded-state", 1500, dest)?
     assert bounded.head.label.serial == 2
     assert [line for line in fp"{first}.log".read_lines()? if f"/v3/objects/{digest("oversized")}" in line].is_empty()
     let changed: catalog.PackageCatalog = {...value, packages: [{...value.packages[0], artifact_key: digest("new key")} ]}
     let changed_packed = package_head.package_head_pack_catalog(changed)?
     (first / "v3/heads/packages-x86_64").write(head(changed_packed, 2, seed(1)?)?)?
     (second / "v3/heads/packages-x86_64").write(first_head)?
-    assert package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, null, 1500, dest) is Err(signed_head.HeadError.Older {..})
+    let changed_state = root / "changed-state"
+    assert package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, changed_state, 1500, dest) is Err(signed_head.HeadError.Older {..})
+    let accepted_file = package_state.package_state_path(changed_state, .X86_64LinuxMusl)?
+    assert json.read(accepted_file)?.require_exact(signed_head.AcceptedHead)?.serial == 2
+    assert package_remote.package_remote_read([origins[1]], .X86_64LinuxMusl, roots, changed_state, 1500, dest) is Err(signed_head.HeadError.Older {..})
     (first / "v3/heads/packages-x86_64").write(first_head)?
     (first / "v3/objects" / packed.object.sha256).write(bytes.zero(packed.object.size)?)?
     (second / "v3/objects" / packed.object.sha256).write(bytes.zero(packed.object.size)?)?
-    assert package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, null, 1500, dest) is Err(package_remote.PackageRemoteError.Refused {..})
+    assert package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, root / "corrupt-state", 1500, dest) is Err(package_remote.PackageRemoteError.Refused {..})
     (first / "v3/objects" / packed.object.sha256).remove()?
     (second / "v3/objects" / packed.object.sha256).remove()?
-    assert package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, null, 1500, dest) is Err(_)
+    assert package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, root / "corrupt-state", 1500, dest) is Err(_)
     assert (fs.children(destination)? |> count()) == 0
   }
 }

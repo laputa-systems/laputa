@@ -1,6 +1,7 @@
 ##! Retrieve an authenticated package catalog from static origins.
 use pm.package_catalog
 use pm.package_head
+use pm.package_state
 use pm.types
 use system.signed_head
 use system.updater
@@ -53,11 +54,11 @@ proc catalog_from_head(head: signed_head.VerifiedHead, target: types.Target, ori
   Ok(package_head.package_head_catalog(head, target, bytes.concat(chunks)))
 }
 
-## Read a verified package head and its catalog; the caller owns acceptance state.
-## DESTINATION is a caller-owned root for temporary downloads. No acceptance state is written.
+## Persist the verified package head in STATE_DIR before fetching its catalog.
+## DESTINATION is a caller-owned root for temporary downloads.
 export proc package_remote_read(
   origins: List[updater.Origin], target: types.Target, roots: List[signed_head.PublicKey],
-  accepted: signed_head.AcceptedHead?, now: Int, destination: FsRoot,
+  state_dir: Path, now: Int, destination: FsRoot,
 ) [fs, net, time, error] -> Result[PackageRemote, Error] {
   let arch = types.pm_target_arch(target)
   guard arch != "" else { return Err(types.PmError.PackageContract("unsupported package head target")) }
@@ -65,7 +66,6 @@ export proc package_remote_read(
   var problems: List[Str] = []
   var refused = false
   var older = false
-  var floor = accepted
   for attempt in range(updater.most_tries) {
     var again: List[updater.Origin] = []
     var longest = 0
@@ -90,7 +90,7 @@ export proc package_remote_read(
         }
         continue
       }
-      let opened = package_head.package_head_open(response.body, target, roots, floor, now)
+      let opened = package_state.package_state_accept(state_dir, response.body, target, roots, now)?
       if let Err(problem) = opened {
         return Err(problem) when problem is Canceled
         refused = true
@@ -99,7 +99,6 @@ export proc package_remote_read(
         continue
       }
       let head = opened?
-      floor = head.accepted
       let read = catalog_from_head(head, target, origins, destination)?
       match read {
         Ok(value) => return Ok(PackageRemote(head:, catalog: value))
