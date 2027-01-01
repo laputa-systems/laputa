@@ -137,11 +137,14 @@ proc execute_run_confined_build(
 
   let runner = fp"{work}/confined-build.xsh"
   runner.write(confined_build_runner())
+  let scratch = fp"{work}/tmp"
+  scratch.mkdir()
   let xsh = execute_xsh_runner()?
   let command = process.command_argv(
     xsh,
     [xsh, runner, recipe_dir, source, dest, payload],
     cwd: work,
+    env: {TMPDIR: scratch.display()},
   )
   let status = linux.run_confined(
     command,

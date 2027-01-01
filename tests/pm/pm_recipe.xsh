@@ -1,7 +1,7 @@
 ##! Behavior coverage for the typed package-recipe boundary.
 use pm.catalog
 use pm.fingerprint
-use pm.plan
+use pm.graph
 use pm.policy
 use pm.recipe
 use pm.sources
@@ -71,9 +71,7 @@ test test_flex_local_source_matches_declared_checksum [fs, env, error] {
 test test_vulkan_headers_install_needs_only_the_source_archive [fs, env, error] {
   for build in [policy.x86_64_docker(), policy.aarch64_docker()] {
     let packages = catalog.load_for_target(p".", build.target)?
-    let snapshot = types.RemoteSnapshot(build.target, "empty", [])
-    let planned = plan.resolve(packages, snapshot, build, ["vulkan-headers"], false)?
-    assert [node.name for node in planned.nodes] == ["vulkan-headers"]
+    assert graph.build_closure(packages, ["vulkan-headers"], build)? == ["vulkan-headers"]
   }
 }
 
