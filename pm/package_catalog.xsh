@@ -44,6 +44,22 @@ pure parse_publication_proof_format(raw_format: Str) -> Result[PublicationProofF
   }
 }
 
+## Verify the proof format and its binding to the planned package and object digests.
+export proc package_verify_proof(file: Path, node: types.PlanNode, payload_sha256: Str, metadata_sha256: Str, origin: types.ArtifactOrigin) [fs, error] -> Result[Unit, Error] {
+  let raw = json.read(file)?
+  let proof_format = parse_publication_proof_format(raw.require(ProofFormatDto)?.format)?
+  match proof_format {
+    Built => pm_proof.verify_artifact_receipt(file, node, payload_sha256)?
+    Remote => {
+      guard origin == .Remote else { return Err(types.PmError.PackageContract("built publication requires a built proof")) }
+      let value = raw.require(RemoteProof)?
+      guard value.origin == "remote" and value.package_id == node.package_id and value.proof_key == node.proof_key and value.proof_input_sha256 == node.proof_sha256 and value.metadata_sha256 == metadata_sha256 else {
+        return Err(types.PmError.PackageContract("remote proof identity differs from package"))
+      }
+    }
+  }
+}
+
 ## Construct a row from a verified PM publication and encoded payload.
 export proc publication_row(value: types.RepoPublication, encoded: Path) [fs, error] -> Result[PackageRow, Error] {
   let receipt = store.verify_receipt(value.receipt)?
@@ -55,24 +71,12 @@ export proc publication_row(value: types.RepoPublication, encoded: Path) [fs, er
   guard hash.sha256(value.metadata)?.hex() == receipt.metadata_sha256 else { return Err(types.PmError.PackageContract("publication metadata changed")) }
   let core = json.read(value.metadata)?.require(PackageMetadata)?
   guard core.name == node.name and core.ver == node.ver and core.rel == node.rel else { return Err(types.PmError.PackageContract("publication metadata identity differs")) }
-  if receipt.origin == .Built {
-    pm_proof.verify_artifact_receipt(value.proof, node, receipt.payload_sha256)?
-  } else {
+  if receipt.origin == .Remote {
     guard hash.sha256(value.proof)?.hex() == receipt.proof_sha256 and receipt.proof_key == node.proof_key else {
       return Err(types.PmError.PackageContract("remote publication proof changed"))
     }
-    let raw = json.read(value.proof)?
-    let proof_format = parse_publication_proof_format(raw.require(ProofFormatDto)?.format)?
-    match proof_format {
-      Built => pm_proof.verify_artifact_receipt(value.proof, node, receipt.payload_sha256)?
-      Remote => {
-        let proof = raw.require(RemoteProof)?
-        guard proof.origin == "remote" and proof.package_id == node.package_id and proof.proof_key == node.proof_key and proof.proof_input_sha256 == node.proof_sha256 and proof.metadata_sha256 == receipt.metadata_sha256 else {
-          return Err(types.PmError.PackageContract("remote publication proof does not match node"))
-        }
-      }
-    }
   }
+  package_verify_proof(value.proof, node, receipt.payload_sha256, receipt.metadata_sha256, receipt.origin)?
   let temp = fs.tempdir()?
   let directory = temp.host_path()?
   defer directory.remove()
