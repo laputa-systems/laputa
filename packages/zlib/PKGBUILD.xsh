@@ -1,4 +1,5 @@
 ##! Package recipe metadata and build operations.
+use pm.native_build
 use pm.util as pm_util
 use vmlib.c_build as make
 
@@ -12,7 +13,7 @@ export const package_kind = "payload"
 export const ver = "1.4"
 
 ## Package recipe export.
-export const rel = "1"
+export const rel = "2"
 
 ## Package recipe export.
 export const deps = ["musl"]
@@ -34,6 +35,12 @@ export const upstream_sources = [
         sha256: "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584",
       },
     ],
+  },
+  {
+    source: p"repository/pm/native_build.xsh => laputa-native-build.xsh",
+    kind: "auto",
+    architectures: ["all"],
+    checksums: [{arch: "all", sha256: "SKIP"}],
   },
 ]
 
@@ -125,8 +132,7 @@ export const filetree = [
   },
 ]
 
-# These are the installed CMake package interfaces, not a build graph. Keep
-# both component names and their relocatable imported targets for SDK users.
+# SDK users rely on both component names and relocatable imported targets.
 const shared_import = r"""if(NOT TARGET ZLIB::ZLIB)
   get_filename_component(_zlib_real "${CMAKE_CURRENT_LIST_DIR}" REALPATH)
   get_filename_component(_zlib_system "/usr/lib/cmake/zlib" REALPATH)
@@ -185,30 +191,6 @@ const static_release = r"""set_property(TARGET ZLIB::ZLIBSTATIC APPEND PROPERTY 
 set_target_properties(ZLIB::ZLIBSTATIC PROPERTIES
   IMPORTED_LINK_INTERFACE_LANGUAGES_RELEASE "C"
   IMPORTED_LOCATION_RELEASE "${_IMPORT_PREFIX}/lib/libz.a")
-"""
-
-# AnyNewerVersion and 64-bit pointer-size compatibility, as upstream requests.
-const version_config = r"""set(PACKAGE_VERSION "1.4")
-if(PACKAGE_FIND_VERSION_RANGE)
-  if((PACKAGE_FIND_VERSION_RANGE_MIN STREQUAL "INCLUDE" AND PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION_MIN)
-      OR (PACKAGE_FIND_VERSION_RANGE_MAX STREQUAL "INCLUDE" AND PACKAGE_VERSION VERSION_GREATER PACKAGE_FIND_VERSION_MAX)
-      OR (PACKAGE_FIND_VERSION_RANGE_MAX STREQUAL "EXCLUDE" AND PACKAGE_VERSION VERSION_GREATER_EQUAL PACKAGE_FIND_VERSION_MAX))
-    set(PACKAGE_VERSION_COMPATIBLE FALSE)
-  else()
-    set(PACKAGE_VERSION_COMPATIBLE TRUE)
-  endif()
-elseif(PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION)
-  set(PACKAGE_VERSION_COMPATIBLE FALSE)
-else()
-  set(PACKAGE_VERSION_COMPATIBLE TRUE)
-  if(PACKAGE_FIND_VERSION STREQUAL PACKAGE_VERSION)
-    set(PACKAGE_VERSION_EXACT TRUE)
-  endif()
-endif()
-if(NOT "${CMAKE_SIZEOF_VOID_P}" STREQUAL "" AND NOT CMAKE_SIZEOF_VOID_P STREQUAL "8")
-  set(PACKAGE_VERSION "${PACKAGE_VERSION} (64bit)")
-  set(PACKAGE_VERSION_UNSUITABLE TRUE)
-endif()
 """
 
 const sources = [
@@ -277,7 +259,7 @@ export proc build(dest: Path) [fs, process, env, error] {
   let cmakedir = fp"{libdir}/cmake/zlib"
   cmakedir.mkdir()
   fs.install(p"zlibConfig.cmake.in", fp"{cmakedir}/ZLIBConfig.cmake", 0o644, overwrite: true)
-  fp"{cmakedir}/ZLIBConfigVersion.cmake".write(version_config, mode: 0o644)
+  native_build.install_version(fp"{cmakedir}/ZLIBConfigVersion.cmake", ver, .AnyNewer)
   fp"{cmakedir}/ZLIB-shared.cmake".write(shared_import, mode: 0o644)
   fp"{cmakedir}/ZLIB-shared-release.cmake".write(shared_release, mode: 0o644)
   fp"{cmakedir}/ZLIB-static.cmake".write(static_import, mode: 0o644)

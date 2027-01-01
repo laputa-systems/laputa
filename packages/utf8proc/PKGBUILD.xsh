@@ -1,4 +1,5 @@
 ##! Package recipe metadata and build operations.
+use pm.native_build
 use pm.util as pm_util
 use vmlib.c_build as make
 
@@ -12,7 +13,7 @@ export const package_kind = "payload"
 export const ver = "2.12.0"
 
 ## Package recipe export.
-export const rel = "1"
+export const rel = "2"
 
 ## Package recipe export.
 export const deps = ["musl"]
@@ -34,6 +35,12 @@ export const upstream_sources = [
         sha256: "f564011d38b2888d583d510b08e69ffa15aa117155db1b9b49ef1dfe1fa25111",
       },
     ],
+  },
+  {
+    source: p"repository/pm/native_build.xsh => laputa-native-build.xsh",
+    kind: "auto",
+    architectures: ["all"],
+    checksums: [{arch: "all", sha256: "SKIP"}],
   },
 ]
 
@@ -77,9 +84,7 @@ export const filetree = [
   },
 ]
 
-# The installed CMake package is a consumer interface, not a build graph.
-# Keep the names, imported target, Release location and SameMajorVersion policy
-# of upstream's CMake install while callers still use find_package().
+# SDK consumers expect the upstream Release target and major-version constraint.
 proc install_cmake_package(dest: Path) {
   let dir = fp"{dest}/usr/lib/cmake/utf8proc"
   dir.mkdir(true)
@@ -129,45 +134,14 @@ if(NOT EXISTS "${_utf8proc_prefix}/lib/libutf8proc.so.3.3.0")
 endif()
 """,
   )
-  fp"{dir}/utf8proc-config-version.cmake".write(
-    r"""set(PACKAGE_VERSION "@VERSION@")
-if(PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION)
-  set(PACKAGE_VERSION_COMPATIBLE FALSE)
-elseif(PACKAGE_FIND_VERSION_RANGE)
-  if(NOT PACKAGE_FIND_VERSION_MIN_MAJOR STREQUAL "2"
-      OR (PACKAGE_FIND_VERSION_RANGE_MAX STREQUAL "INCLUDE" AND NOT PACKAGE_FIND_VERSION_MAX_MAJOR STREQUAL "2")
-      OR (PACKAGE_FIND_VERSION_RANGE_MAX STREQUAL "EXCLUDE" AND NOT PACKAGE_FIND_VERSION_MAX VERSION_LESS_EQUAL "3"))
-    set(PACKAGE_VERSION_COMPATIBLE FALSE)
-  elseif((PACKAGE_FIND_VERSION_RANGE_MAX STREQUAL "INCLUDE" AND PACKAGE_VERSION VERSION_LESS_EQUAL PACKAGE_FIND_VERSION_MAX)
-      OR (PACKAGE_FIND_VERSION_RANGE_MAX STREQUAL "EXCLUDE" AND PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION_MAX))
-    set(PACKAGE_VERSION_COMPATIBLE TRUE)
-  else()
-    set(PACKAGE_VERSION_COMPATIBLE FALSE)
-  endif()
-else()
-  if(PACKAGE_FIND_VERSION_MAJOR STREQUAL "2")
-    set(PACKAGE_VERSION_COMPATIBLE TRUE)
-  else()
-    set(PACKAGE_VERSION_COMPATIBLE FALSE)
-  endif()
-  if(PACKAGE_FIND_VERSION STREQUAL PACKAGE_VERSION)
-    set(PACKAGE_VERSION_EXACT TRUE)
-  endif()
-endif()
-if(NOT "${CMAKE_SIZEOF_VOID_P}" STREQUAL "" AND NOT CMAKE_SIZEOF_VOID_P STREQUAL "8")
-  set(PACKAGE_VERSION "${PACKAGE_VERSION} (64bit)")
-  set(PACKAGE_VERSION_UNSUITABLE TRUE)
-endif()
-""".replace("@VERSION@", with: ver),
-  )
+  native_build.install_version(fp"{dir}/utf8proc-config-version.cmake", ver, .SameMajor)
 }
 
 ## Package recipe export.
 export proc build(dest: Path) [fs, process, env, error] {
   let cc = process.which("cc")?
   let triple = f"{pm_util.target_arch()?}-linux-musl"
-  # Upstream CMake Release: -O3 -DNDEBUG, PIC and both export definitions.
-  # utf8proc_data.c is included by the one translation unit, not compiled separately.
+  # utf8proc.c includes utf8proc_data.c directly.
   let library = make.c_shared_library({
     cc,
     triple,

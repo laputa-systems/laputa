@@ -1,4 +1,5 @@
 ##! XSH module `PKGBUILD` package and build operations.
+use pm.native_build
 use pm.util as pm_util
 use vmlib.c_build as make
 
@@ -12,7 +13,7 @@ export const package_kind = "payload"
 export const ver = "2.11.0"
 
 ## Exported declaration `rel`.
-export const rel = "1"
+export const rel = "2"
 
 ## Exported declaration `deps`.
 export const deps = ["musl"]
@@ -34,6 +35,12 @@ export const upstream_sources = [
         sha256: "61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa",
       },
     ],
+  },
+  {
+    source: p"repository/pm/native_build.xsh => laputa-native-build.xsh",
+    kind: "auto",
+    architectures: ["all"],
+    checksums: [{arch: "all", sha256: "SKIP"}],
   },
 ]
 
@@ -133,8 +140,7 @@ proc configure_header() {
   }
 }
 
-# Minimal relocatable CMake consumer interface, not a CMake build graph.
-# Keep the upstream target and component names while downstreams use them.
+# Config-mode consumers rely on the upstream target and component names.
 proc install_cmake_metadata(dest: Path) {
   let dir = fp"{dest}/usr/lib/cmake/expat-{ver}"
   dir.mkdir(true)
@@ -161,7 +167,7 @@ unset(_component)
     r"""if(NOT TARGET expat::expat)
   get_filename_component(_expat_prefix "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
   get_filename_component(_expat_current "${CMAKE_CURRENT_LIST_DIR}" REALPATH)
-  get_filename_component(_expat_original "/usr/lib/cmake/expat-2.11.0" REALPATH)
+  get_filename_component(_expat_original "/usr/lib/cmake/expat-@version@" REALPATH)
   if(_expat_current STREQUAL _expat_original)
     set(_expat_prefix "/usr")
   endif()
@@ -177,7 +183,7 @@ unset(_component)
   include("${CMAKE_CURRENT_LIST_DIR}/expat-release.cmake")
   unset(_expat_prefix)
 endif()
-""",
+""".replace("@version@", with: ver),
   )
   fp"{dir}/expat-release.cmake".write(
     r"""set_property(TARGET expat::expat APPEND PROPERTY IMPORTED_CONFIGURATIONS RELEASE)
@@ -186,29 +192,7 @@ set_target_properties(expat::expat PROPERTIES
   IMPORTED_SONAME_RELEASE "libexpat.so.1")
 """,
   )
-  fp"{dir}/expat-config-version.cmake".write(
-    r"""set(PACKAGE_VERSION "2.11.0")
-set(PACKAGE_VERSION_COMPATIBLE FALSE)
-if(NOT PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION)
-  if(PACKAGE_FIND_VERSION_RANGE)
-    if(PACKAGE_FIND_VERSION_MIN_MAJOR STREQUAL "2" AND
-       ((PACKAGE_FIND_VERSION_RANGE_MAX STREQUAL "INCLUDE" AND PACKAGE_FIND_VERSION_MAX_MAJOR STREQUAL "2" AND PACKAGE_VERSION VERSION_LESS_EQUAL PACKAGE_FIND_VERSION_MAX) OR
-        (PACKAGE_FIND_VERSION_RANGE_MAX STREQUAL "EXCLUDE" AND PACKAGE_FIND_VERSION_MAX VERSION_LESS_EQUAL "3" AND PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION_MAX)))
-      set(PACKAGE_VERSION_COMPATIBLE TRUE)
-    endif()
-  elseif(PACKAGE_FIND_VERSION_MAJOR STREQUAL "2")
-    set(PACKAGE_VERSION_COMPATIBLE TRUE)
-    if(PACKAGE_FIND_VERSION STREQUAL PACKAGE_VERSION)
-      set(PACKAGE_VERSION_EXACT TRUE)
-    endif()
-  endif()
-endif()
-if(DEFINED CMAKE_SIZEOF_VOID_P AND NOT CMAKE_SIZEOF_VOID_P STREQUAL "" AND NOT CMAKE_SIZEOF_VOID_P STREQUAL "8")
-  set(PACKAGE_VERSION "${PACKAGE_VERSION} (64bit)")
-  set(PACKAGE_VERSION_UNSUITABLE TRUE)
-endif()
-""",
-  )
+  native_build.install_version(fp"{dir}/expat-config-version.cmake", ver, .SameMajor)
 }
 
 proc install_pc(libdir: Path) {

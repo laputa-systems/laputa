@@ -13,7 +13,7 @@ export const package_kind = "payload"
 export const ver = "3.0.7"
 
 ## Package recipe export.
-export const rel = "1"
+export const rel = "2"
 
 ## Package recipe export.
 export const deps = ["musl"]
@@ -154,7 +154,14 @@ export proc build(dest: Path) [fs, process, env, error] {
   defines["VERSION"] = f"\"{ver}\""
   configure.config_h(p"libpkgconf/config.h.in", p"libpkgconf/config.h", defines)
 
-  let cflags = ["-g", "-O2", "-Wall", "-Wextra", "-Wformat=2", "-std=c99"]
+  let source = fs.cwd()?
+  let build_root = e"LAPUTA_ROOT"?
+  guard build_root != "" else { fail "missing package build root" }
+  let cflags = [
+    "-g", "-O2", "-Wall", "-Wextra", "-Wformat=2", "-std=c99",
+    f"-fdebug-prefix-map={source}=/build/pkgconf",
+    f"-fdebug-prefix-map={build_root}=/sysroot",
+  ]
 
   let defs = [
     "-D_ATFILE_SOURCE",

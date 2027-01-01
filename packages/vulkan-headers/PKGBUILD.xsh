@@ -1,4 +1,5 @@
 ##! Package recipe metadata and build operations.
+use pm.native_build
 ## Package recipe export.
 export const name = "vulkan-headers"
 
@@ -32,6 +33,12 @@ export const upstream_sources = [
       },
     ],
   },
+  {
+    source: p"repository/pm/native_build.xsh => laputa-native-build.xsh",
+    kind: "auto",
+    architectures: ["all"],
+    checksums: [{arch: "all", sha256: "SKIP"}],
+  },
 ]
 
 ## Package recipe export.
@@ -60,25 +67,5 @@ export proc build(dest: Path) [fs, error] {
 endif()
 """,
   )
-  let parts = ver.split(".")
-  let version = f"{parts[0]}.{parts[1]}.{parts[2]}"
-  fp"{config}/VulkanHeadersConfigVersion.cmake".write(
-    """set(PACKAGE_VERSION "@version@")
-set(PACKAGE_VERSION_COMPATIBLE FALSE)
-if(PACKAGE_FIND_VERSION_MAJOR STREQUAL "1" AND NOT PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION)
-  if(NOT PACKAGE_FIND_VERSION_RANGE)
-    set(PACKAGE_VERSION_COMPATIBLE TRUE)
-    if(PACKAGE_FIND_VERSION STREQUAL PACKAGE_VERSION)
-      set(PACKAGE_VERSION_EXACT TRUE)
-    endif()
-  elseif(PACKAGE_FIND_VERSION_RANGE_MAX STREQUAL "INCLUDE")
-    if(PACKAGE_FIND_VERSION_MAX_MAJOR STREQUAL "1" AND NOT PACKAGE_FIND_VERSION_MAX VERSION_LESS PACKAGE_VERSION)
-      set(PACKAGE_VERSION_COMPATIBLE TRUE)
-    endif()
-  elseif(NOT PACKAGE_FIND_VERSION_MAX VERSION_GREATER "2" AND PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION_MAX)
-    set(PACKAGE_VERSION_COMPATIBLE TRUE)
-  endif()
-endif()
-""".replace("@version@", with: version),
-  )
+  native_build.install_version(fp"{config}/VulkanHeadersConfigVersion.cmake", native_build.vulkan_version(ver), .SameMajor, headers_only: true)
 }
