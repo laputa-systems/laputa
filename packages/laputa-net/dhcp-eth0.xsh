@@ -32,25 +32,9 @@ export pure resolver_paths() -> ResolverPaths {
   {run_dir: p"/run/dhcpc", resolv_dir: p"/etc", resolv_name: "resolv.conf", static_file: p"/etc/dhcpc/resolv.static"}
 }
 
-## The exact dhcpc invocation for the maintained profile. Lease state persists
-## in /var/lib/dhcpc on the state disk, and the coordinator uses
-## `resolver_paths()`.
+## The wired client prepares and serves under the same PID.
 export pure dhcp_argv() -> List[Str] {
-  let paths = resolver_paths()
-  [
-    "dhcpc",
-    "--lease-dir",
-    "/var/lib/dhcpc",
-    "--run-dir",
-    f"{paths.run_dir}",
-    "--resolv-dir",
-    f"{paths.resolv_dir}",
-    "--resolv-name",
-    paths.resolv_name,
-    "--static-file",
-    f"{paths.static_file}",
-    interface,
-  ]
+  ["xsh", "/usr/lib/laputa-net/wired.xsh", "prepare", interface]
 }
 
 ## The xinit service record. Nothing needs the lease: a missing DHCP server
@@ -64,7 +48,7 @@ export pure dhcp_argv() -> List[Str] {
 export let service = {
   name: f"dhcp-{interface}",
   kind: "longrun",
-  command: process.command_argv(p"/usr/bin/dhcpc", dhcp_argv()),
+  command: process.command_argv(p"/usr/bin/xsh", dhcp_argv(), env: {XSH_MODULE_PATH: "/usr/lib/xsh/core", XSH_PREPARED_CACHE: "/run/dhcpc-prepared"}),
   targets: [
     "boot",
   ],

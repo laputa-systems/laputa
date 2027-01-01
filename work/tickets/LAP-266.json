@@ -1,0 +1,21 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "laputa-systems/laputa",
+    "id": "LAP-266"
+  },
+  "title": "Try again when the seat service cannot take a console",
+  "priority": "P3",
+  "state": "open",
+  "problem": "When a client is about to get the seat and the service cannot take its console, `pass_on` in `packages/laputa-seat/seat.xsh` logs it and stops. Nothing asks again until the next client, answer or console switch, so the seat can stay free although a client waits. A failed look at the console is already retried.",
+  "recommendation": "Keep the turn and try again with the retry that a failed look at the console has. Do not add a second timer.",
+  "done_when": [
+    "A test in `tests/system/seat.xsh` lets the console fail once, and the waiting client then gets the seat without another event.",
+    "The log says the problem once for all attempts."
+  ],
+  "scope": [
+    "packages/laputa-seat/seat.xsh",
+    "tests/system/seat.xsh"
+  ]
+}

@@ -237,8 +237,7 @@ DevTools and lifecycle checks.
 
 Compose the same desktop for both architectures in Laputa. Integrate
 native Manganese with Vanadium, Play, View and img as their contracts
-qualify. Retain Tinyland, the shared Wayland client, XSH, xinit, seatd-rs,
-mdevd-rs and ALSA. Verify Forge and Crabc provenance with each producer.
+qualify. Retain Tinyland, the shared Wayland client, XSH, xinit and ALSA. Verify Forge and Crabc provenance with each producer.
 Before promotion require clean immutable release inputs, the full session
 corpus, and independent ARM64 runs at 4 KiB and 16 KiB. Apple BSP testing
 provides the two Aurora kernels and owns the hardware-specific gates.
@@ -388,8 +387,8 @@ Choices about windows, input and displays are in
 
 **Owner direction, 2026-12-26: an XSH userspace.** Replace the native programs that exist only for Laputa with XSH in this
 repository, and delete each old program from the runtime closure. U1, device management, landed in #221, and U2 and U7
-with one [sound service](AUDIO.md). U4 and U5 await integrated qualification. Plan:
-[Campaign: XSH userspace](#campaign-xsh-userspace).
+with one [sound service](AUDIO.md). U4 and U5 passed the virtual x86-64 Workstation
+checks in the [XSH userspace campaign](#campaign-xsh-userspace).
 
 **Owner direction, 2026-12-22: Laputa Workstation, tier 1.** Make Laputa the
 owner's everyday computer in place of macOS. Everything a VM can prove comes
@@ -558,7 +557,8 @@ Linux architectures. Qualify Tinyland and desktop XSH first, keep the recovery
 path static and switch the loader and applications together. Measurements
 track regressions. Musl remains in use while consumers qualify. Tinyland,
 ntpd-rs and crabtables link the shared runtime. The kiosk, clock and firewall
-proofs pass with them on x86-64. seatd-rs, doas-rs and desktop XSH follow.
+proofs pass with them on x86-64. Desktop XSH follows; the seat and `doas`
+services are XSH programs and link nothing.
 
 Play's text uses one distribution library after the HarfRust and Skrifa/Swash
 differential qualifies; Ghostty joins when back in scope. Keep
@@ -573,7 +573,7 @@ direct-audio profile. Add a mixer only when concurrent applications need one.
 
 ### Baseline
 
-The Rust compositor, Rust seatd daemon and native Tinyland seat client, KBVM
+The Rust compositor with its native seat client, the XSH [seat service](SEAT.md), KBVM
 and shared rust-fontconfig discovery are integrated. See [Tinyland](TINYLAND.md)
 and [font stack](FONT-STACK.md). LAP-52 followed the shared native stack and Play
 SRT/native-text work and preceded LAP-51. The x86_64 Venus pilot presents Play
@@ -775,6 +775,9 @@ Wi-Fi, measured 2026-12-24 on a machine without an adapter: two more idle proces
 3.7 MiB more private memory (119.0 to 122.7 MiB; PSS 141.4 to 146.1 MiB). `when-link.xsh` holds
 2.8 MiB of it and `wpa_supplicant` 0.8 MiB. The wired DHCP client holds 16.3 MiB.
 
+With the seat and `doas` services in XSH and XTTY as the terminal, measured 2026-12-30: 15 processes, 38 threads and
+113.2 MiB PSS. The seat service holds 7.2 MiB and the `doas` service 5.9 MiB.
+
 Next: cover usr's setup and a system upgrade.
 Rows marked `removal-candidate` are the queue. Each removal needs the owner's
 approval and a census before and after.
@@ -807,7 +810,7 @@ tools that a person starts for development don't count.
 - **Nothing setuid runs XSH.** Privilege escalation becomes a small root service under `xinit` that identifies its caller
   from the kernel's socket credentials. It and the seat service each need an independent security review before the old
   program goes.
-- **Memory is part of acceptance.** An XSH service held 2.8 to 16.3 MiB on 2026-12-24, where `mdevd` and `seatd` are small
+- **Memory is part of acceptance.** An XSH service held 2.8 to 16.3 MiB on 2026-12-24, where `mdevd` and `seatd` were small
   native programs. Each port records the idle desktop's PSS before and after. The idle total, 141 MiB on 2026-12-24, may
   reach 155 MiB over the whole campaign; a port that would pass that waits for a smaller XSH runtime.
 - **The compositor stays in Rust,** and real-time audio moves last, only if measured underruns stay at zero.
@@ -819,12 +822,24 @@ tools that a person starts for development don't count.
 | U1 | `mdevd`, `mdevd-coldplug` (done) | nothing | Lost events, coldplug races, removal, hostile names and links, and a device plugged into the running guest |
 | U2 | `amixer`, `aplay`, `alsactl` (done) | nothing | Volume keys, levels kept over a reboot, and the USB sound card scenario |
 | U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | a chromium-build release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
-| U4 | `seatd` | passing descriptors and reading peer credentials over Unix sockets, device and VT operations | Tinyland's recovery and revocation tests against the unchanged wire protocol, and the security review |
-| U5 | `doas` | U4's socket operations; XSH's account and authentication library | Refusals, lockout, terminal handling, cancellation, and the security review |
+| U4 | `seatd` (virtual x86-64) | [seat review and installed proof](reviews/workstation-seat.md) | Input and display revocation, handoff and broker recovery under the [seat contract](SEAT.md#who-may-ask) |
+| U5 | `doas` (virtual x86-64) | [privilege review and installed proof](reviews/workstation-doas.md) | Refusals, lockout, terminal handling and cancellation under the [service contract](DOAS.md) |
 | U6 | `tinyland-launcher`, `tinyland-bar`, `view`, `see` | typed Wayland client operations in XSH with shared-memory buffers, input and text; native image decoding through img | Graphical and behavioral parity, installed integration, startup time and memory against the pinned Rust programs, and retirement as specified below |
 | U7 | `alsaloop` (done) | U2 | No underruns over the audio proof and under load |
 
-U1 to U3 don't share files and can overlap. U4 comes before U5 because both need the same socket operations.
+The [U4 and U5 integration](https://github.com/laputa-systems/laputa/pull/286)
+uses the same image and installed disk identified in the two reports above.
+`make census-workstation` checked the wired DHCP lease and listed 39 programs.
+Idle PSS was 115,243 KiB against a limit of 158,720 KiB. Neither incumbent was
+installed. The separate privilege drill exercised the on-demand client.
+
+At `82d2ededaad44a4d5e1b660f553d0ff239177dca` the installed seat check ran
+`xsh qualification/execution-census/seat_drill.xsh -- target/laputa-installer-x86_64-manual/target.img`.
+The old input and display handles returned `ENODEV` and `EINVAL`. The replacement
+client acquired display control, then the broker and compositor restarted.
+The drill took 23,270 ms. The reports describe the limits of these checks.
+ARM64, physical device loss, audio, fonts and the [install gate](#install-gate)
+retain their own qualification requirements.
 
 ### U6: graphical desktop clients
 
@@ -932,8 +947,7 @@ corresponding host/guest evidence and state its limits. Keep the language core
 and substrate increasingly predictable while userspace grows above them.
 
 Maintain shared native components in their independent upstream repositories.
-Tinyland owns the compositor, separate seat daemon, and shared wire protocol;
-doas-rs retains a separate upstream. Land shared changes upstream,
+Tinyland owns the compositor and shared wire protocol. Land shared changes upstream,
 then update checksum-pinned recipe inputs and qualify the installed artifacts.
 Keep distribution policy, package proofs, and guest integration here. Do not
 restore vendored implementation trees or consumer-only patches. XSH remains
@@ -1003,7 +1017,7 @@ owners, not a new message bus or resident fleet-management service.
 
 | Area | Existing foundation | Remaining boundary |
 |---|---|---|
-| Native userland | Tinyland, seatd, and doas have pinned upstream package inputs; ntpd-rs remains in-tree | Qualify the exact packaged chain, normal boot ownership, and regression coverage; consolidation alone is not a security or release claim. See [tinyland](TINYLAND.md). |
+| Native userland | Tinyland has pinned upstream package inputs. The [seat](SEAT.md) and [doas](DOAS.md) candidates use XSH. ntpd-rs remains in-tree. | Qualify the exact packaged chain, normal boot ownership, and regression coverage. See [tinyland](TINYLAND.md). |
 | Packages and images | Typed plans, immutable artifacts, runtime-only generations, atomic publication of host-side system bundles | Installed-system activation, boot success, rollback, and state ownership are not the same as composing a generation. See [PM](PM.md) and [core infrastructure](CORE-INFRASTRUCTURE.md). |
 | Services | xinit scanning, readiness, restart backoff, control, and rotating stdout/stderr | Keep normal boot, tested recovery, and supervisor ownership aligned. See [init](../xinit/docs/INIT.md) and [supervision](../xinit/docs/SUPERVISION.md). |
 | Remote administration | Packaged OxiSH login server (ssh-build `oxish` archive) and an installer/SSH proof | Typed XSH remote execution, persistent identity, first-boot provisioning, and one inspect/stage/recover workflow remain the next integration milestone. |

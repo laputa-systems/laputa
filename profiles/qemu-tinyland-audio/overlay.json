@@ -1,5 +1,5 @@
 {
   "format": "laputa-generation-overlay-1",
   "profile": "qemu-tinyland-audio",
-  "replacements": ["etc/inittab", "usr/lib/xinit/services/seatd.xsh"]
+  "replacements": ["etc/inittab"]
 }

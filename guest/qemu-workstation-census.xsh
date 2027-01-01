@@ -81,9 +81,9 @@ proc arm() {
 proc start_system() {
   arm()
   if env.get_or(FLAG_PROBE, "")? == "1" {
-    p"/usr/bin/doas".copy(to: PROBE)
+    p"/usr/bin/xsh".copy(to: PROBE)
     PROBE.chmod(0o755)
-    let _ = process.run(process.command_argv(PROBE, [PROBE.name]))?
+    let _ = process.run(process.command_argv(PROBE, [PROBE.name, "--version"]))?
   }
   unix.exec(process.command_argv(p"/init", ["/init"]))
 }
@@ -216,6 +216,8 @@ proc scenarios() -> Result[List[Snapshot], Error] {
   mark("idle")
   time.sleep(WATCH)
   let idle = snapshot("idle")?
+  let lease = json.get(json.read(p"/run/dhcpc/eth0.status")?, ["state"], "").require(Str)?
+  guard lease == "bound" else { fail f"idle wired DHCP lease is {lease}" }
 
   mark("lock")
   set_password("laputa")

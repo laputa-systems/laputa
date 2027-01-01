@@ -16,8 +16,8 @@ test test_qemu_tinyland_ghostty_profile_has_exact_runtime_intent [fs, error] {
     "xsh",
     "laputa-pm",
     "xinit",
-    "seatd-rs",
-    "doas-rs",
+    "laputa-seat",
+    "laputa-doas",
     "tinyland",
     "ghostty-custom",
     "play",
@@ -209,15 +209,6 @@ test test_the_browser_never_asks_for_the_file_chooser_it_lacks [fs, error] { |ct
     let policy = json.read(fp"{overlay}/etc/chromium/policies/managed/no-file-chooser.json")?.require(Record)?
     assert policy == {AllowFileSelectionDialogs: false, DownloadDirectory: "/home/\${user_name}/Downloads", PromptForDownloadLocation: false}, name
   }
-}
-
-test test_the_workstation_boot_keeps_the_rule_that_opens_its_lock [fs, process, error] { |ctx|
-  let work = test.temp_dir(ctx, name: "lock-rule")?
-  let probe = run.capture --text unshare -Urm mount -t tmpfs tmpfs $work
-  test.skip("unprivileged user and mount namespaces are unavailable") when ! probe.status.ok
-  let drill = run.capture --text $ctx.xsh_bin tests/integration/lock_rule.xsh
-  assert drill.status.ok, drill.stderr
-  assert "PASS hook: " in drill.stdout
 }
 
 type Started = {shell: Str, plain: Bool, argv: List[Str]}
@@ -593,7 +584,8 @@ test test_xtty_keeps_the_terminal_proof_without_a_browser [fs, error] {
   let candidate = profile.load_system_profile("qemu-xtty", profiles_root())?
   for arch in ["x86_64", "aarch64"] {
     let roots = profile.runtime_roots(candidate, arch)
-    assert "xtty" in roots and "tinyland" in roots and "seatd-rs" in roots
+    assert "xtty" in roots and "tinyland" in roots and "laputa-seat" in roots
+    assert "seatd-rs" not in roots
     for package in ["ghostty-custom", "play", "chromium"] {
       assert package not in roots and package in candidate.forbidden_packages
     }

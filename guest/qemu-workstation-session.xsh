@@ -23,7 +23,7 @@ const ROW_HEIGHT = 34
 const BROWSER_LOCK = p"/home/laputa/.config/browser/SingletonLock"
 const DESKTOP_LOG = p"/var/log/tinyland/current"
 const CONFIG = p"/etc/tinyland/desktop.conf"
-const SEATD_LAUNCH = p"/usr/lib/laputa/seatd-launch.xsh"
+const SEAT_FOLLOWS = p"/etc/laputa/seat-follows-consoles"
 const LARGE_LINES = 60000
 const DOWNLOADS = p"/home/laputa/Downloads"
 # Where the browser's list of downloads has the newest one's name and its folder button: right of the middle of the window, and below its top edge.
@@ -775,7 +775,7 @@ proc lock(here: Desk) -> Result[Bool, Error] {
 
   input.chord(here.keyboard, [KEY_LEFTCTRL, KEY_LEFTALT, KEY_F2])
   time.sleep(1s)
-  ok = report("lock-vt-keys", is_locked(socket)?, "this seatd binds no virtual terminal") and ok
+  ok = report("lock-vt-keys", is_locked(socket)?, "this seat follows no virtual console") and ok
   capture("locked-vt-keys")
 
   type_password(here)
@@ -820,13 +820,38 @@ proc switch_terminals(here: Desk) -> Result[Bool, Error] {
   is_locked(here.session.socket)
 }
 
-# The idle timeout, a seatd that switches virtual terminals, and a compositor that dies while locked. They need another compositor, so they come last.
+proc show_console(number: Int) {
+  let screen = unix.open_fd(p"/dev/tty0", write: true)?
+  defer unix.close_fd(screen)
+  let _ = linux.ioctl(screen, linux.net_constants().VT_ACTIVATE, bytes.pack_le(number, 4)?, 0)?
+}
+
+# A compositor that doesn't answer for longer than the seat service waits gives up the seat late, and gets it back with its console.
+proc switch_while_stopped(here: Desk, compositor: Int) -> Result[Bool, Error] {
+  let away = fp"{here.session.runtime}/laputa-seat-disabled"
+  let back = fp"{here.session.runtime}/laputa-seat-enabled"
+  away.remove()
+  back.remove()
+  process.kill(compositor, signal: "STOP")
+  let shown = show_console(2)
+  time.sleep(7s)
+  process.kill(compositor, signal: "CONT")
+  shown?
+  desk.wait_file(away, "the compositor did not give up the seat", 10)
+  show_console(1)
+  desk.wait_file(back, "the compositor did not get the seat back", 10)
+  time.sleep(1s)
+  is_locked(here.session.socket)
+}
+
+# The idle timeout, a seat that follows the virtual consoles, and a compositor that dies while locked. They need another compositor, so they come last.
 proc restarts(here: Desk) -> Result[Bool, Error] {
   let socket = here.session.socket
   CONFIG.write(f"{CONFIG.read_text()?}lock-after 20\nbind super+3 workspace 4\n")
-  SEATD_LAUNCH.write(SEATD_LAUNCH.read_text()?.replace("SEATD_VTBOUND: \"0\"", with: "SEATD_VTBOUND: \"1\""))
+  SEAT_FOLLOWS.parent().mkdir()
+  SEAT_FOLLOWS.write("")
   let first = desk.compositor()?
-  for entry in process.list()? { process.kill(entry.pid, signal: "TERM") when entry.command == "seatd" }
+  for entry in process.list()? { process.kill(entry.pid, signal: "TERM") when "/usr/lib/laputa-seat/seat.xsh" in entry.argv }
   let second = restarted(first)?
   desk.wait_file(socket, "the desktop did not come back", 30)
   time.sleep(1s)
@@ -841,6 +866,7 @@ proc restarts(here: Desk) -> Result[Bool, Error] {
   ok = report("idle-locks", becomes(socket, true, 40)?, f"after {(time.monotonic()? - started) / 1000000000} s") and ok
   capture("locked-idle")
   ok = report("lock-vt-switch", switch_terminals(here)?, "there and back") and ok
+  ok = report("lock-vt-switch-late", switch_while_stopped(here, second)? and desk.compositor()? == second, "there and back with a compositor that answers late") and ok
 
   process.kill(second, signal: "KILL")
   let _ = restarted(second)?
@@ -950,6 +976,8 @@ proc installed() -> Result[Bool, Error] {
   input.chord(here.keyboard, [KEY_ENTER])
   time.sleep(3s)
   ok = report("installed-stays-locked", is_locked(current.socket)?, "after a wrong password") and ok
+  # The broker delays a wrong answer for two seconds. Tinyland ignores Enter for another second after receiving it.
+  time.sleep(2s)
   type_password(here)
   input.chord(here.keyboard, [KEY_ENTER])
   ok = report("installed-unlocks", becomes(current.socket, false, 10)?, "with the password") and ok

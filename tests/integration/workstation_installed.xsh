@@ -97,7 +97,6 @@ cli main(minutes = 20) [fs, process, net, env, time, io, error] {
   let firmware = qemu.Firmware(vm.firmware(config)?)
   install(config, firmware, work, iso, kernel, target, minutes)
 
-  fp"{work}/installed".remove()
   let declared = profile.load_system_profile(NAME, fp"{root}/profiles")?
   let plan = {
     config,

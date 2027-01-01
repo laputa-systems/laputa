@@ -179,24 +179,24 @@ test census_binds_native_files_to_the_installed_artifact [fs, error] {
   assert census.verify_receipt({...record, files: [@record.files, record.files[1]]}, "receipt") is Err(_)
   let files: List[census.Installed] = [
     {path: "/usr/lib/libc.so", kind: .Library, package: "musl", bytes: 15},
-    {path: "/usr/bin/brief", kind: .Executable, package: "seatd-rs", bytes: 10},
+    {path: "/usr/bin/brief", kind: .Executable, package: "ghostty-custom", bytes: 10},
     {path: "/usr/bin/new", kind: .Executable, package: "", bytes: 16},
-    {path: "/usr/bin/alias", kind: .Link, package: "seatd-rs", bytes: 0},
+    {path: "/usr/bin/alias", kind: .Link, package: "ghostty-custom", bytes: 0},
     {path: "/usr/lib/buildlib/sdk.xsh", kind: .Script, package: "buildlib", bytes: 42},
   ]
   let report = census.report_of({...record, files}, "g1", [])?
   let artifacts = [
-    {package_name: "seatd-rs", package_id: "seatd-rs-1", artifact_key: "first"},
+    {package_name: "ghostty-custom", package_id: "ghostty-custom-1", artifact_key: "first"},
     {package_name: "musl", package_id: "musl-2", artifact_key: "second"},
     {package_name: "buildlib", package_id: "buildlib-1", artifact_key: "third"},
   ]
   let rows = census.closure_of(report, artifacts, providers, migrations)?
   assert rows.len() == 5
   assert rows[0].language == null and rows[0].replacement == null
-  assert rows[0].repository == "laputa-systems/tinyland"
+  assert rows[0].repository == "joshuarli/ghostty"
   assert rows[1].path == "/usr/bin/brief" and rows[1].qualification == .ExecutedHere
-  assert rows[1].provider == "seatd-rs" and rows[1].artifact_key == "first"
-  assert rows[1].repository == "laputa-systems/tinyland" and rows[1].replacement == "XSH"
+  assert rows[1].provider == "ghostty-custom" and rows[1].artifact_key == "first"
+  assert rows[1].repository == "joshuarli/ghostty" and rows[1].replacement == "XTTY"
   assert rows[2].artifact_key == null and rows[2].provider == null
   assert rows[3].language == "XSH" and rows[3].repository == "laputa-systems/buildlib"
   assert rows[4].language == "C" and rows[4].qualification == .PresentOnly
