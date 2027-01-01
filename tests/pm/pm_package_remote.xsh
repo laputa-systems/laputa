@@ -73,6 +73,7 @@ test signed_catalog_from_loopback_with_failover [fs, process, net, time, error] 
   with dest = fs.open_root(destination)? {
     let initial = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, state, 1500, dest)?
     assert initial.catalog == value and initial.head.label.serial == 1
+    assert initial.object_origins == origins
     assert (fs.children(destination)? |> count()) == 0
     let removed = root / "removed"
     removed.mkdir()?
@@ -91,9 +92,20 @@ test signed_catalog_from_loopback_with_failover [fs, process, net, time, error] 
     (first_faults / "packages-x86_64").write("damage\n")?
     let fallback = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, state, 1500, dest)?
     assert fallback.catalog == value and fallback.head.label.serial == 1
+    let primary_log = fp"{first}.log"
+    let before = primary_log.read_lines()?.len()
     (first_faults / "packages-x86_64").write("status 503\n")?
     let unavailable = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, state, 1500, dest)?
     assert unavailable.catalog == value
+    assert unavailable.object_origins == [origins[1], origins[0]]
+    assert primary_log.read_lines()?[before..] == ["503 /v3/heads/packages-x86_64 "]
+    let second_faults = fp"{second}.faults"
+    second_faults.mkdir()
+    (second_faults / packed.object.sha256).write("damage\n")
+    (first_faults / "packages-x86_64").write("status 404\n")
+    let split = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, state, 1500, dest)?
+    assert split.catalog == value
+    assert primary_log.read_lines()?[before + 1..] == ["404 /v3/heads/packages-x86_64 ", f"200 /v3/objects/{packed.object.sha256} "]
     (first_faults / packed.object.sha256).write("damage\n")?
     let recovered = package_remote.package_remote_read(origins, .X86_64LinuxMusl, roots, state, 1500, dest)?
     assert recovered.catalog == value

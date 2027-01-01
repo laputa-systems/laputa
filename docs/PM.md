@@ -565,6 +565,12 @@ requests the catalog. A missing catalog therefore cannot authorize a return
 to an older head. A damaged state file stops acquisition. Filesystem read
 errors propagate to the caller.
 
+For each command, PM tries the origin that supplied the accepted head first
+for the catalog and package objects. This avoids repeating the primary's
+connection retries for every object when a replica serves the head. The
+remaining origins retain their configured order. Every object still has
+to match its declared size and digest.
+
 ### Snapshot authentication
 
 `index.json` stays the publishers' mutable working index, but production

@@ -68,5 +68,5 @@ export proc load(target: types.Target) [fs, env, net, time, error] -> Result[Sou
   let scratch = fs.tempdir()?
   let selected = package_remote.package_remote_read(config.origins, target, config.roots, fp"{state}", time.now() / 1000, scratch)?
   let object = package_head.package_head_object(selected.head, target)?
-  Ok(Source(origins: config.origins, catalog: selected.catalog, sha256: object.sha256, cache: fp"{state}/package-objects"))
+  Ok(Source(origins: selected.object_origins, catalog: selected.catalog, sha256: object.sha256, cache: fp"{state}/package-objects"))
 }
