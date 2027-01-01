@@ -148,6 +148,15 @@ test test_remote_publication_rejects_invalid_proof_identity [fs, error] { |ctx|
   let proof_path = root / "proof.json"
   let three = {format: "laputa-package-proof-3", package_id: node.package_id, artifact_key: node.artifact_key, proof_key: node.proof_key, proof_sha256: node.proof_sha256, payload_sha256: hash.sha256(gzip)?.hex()}
   let one = {format: "laputa-package-proof-1", origin: "remote", package_id: node.package_id, proof_key: node.proof_key, proof_input_sha256: node.proof_sha256, metadata_sha256: hash.sha256(metadata)?.hex()}
+  proof_path.write(json.encode(three)?)?
+  let good_stage: types.StagedArtifact = {payload: gzip, payload_sha256: hash.sha256(gzip)?.hex(), metadata, proof: proof_path, executor_sha256: digest("executor")}
+  let good_receipt = store.commit(.X86_64LinuxMusl, root / "good", node, good_stage)?
+  let good_publication: types.RepoPublication = {node, receipt: good_receipt, payload: gzip, metadata, proof: proof_path, kind: .Payload}
+  let row = catalog.publication_row(good_publication, encoded)?
+  let objects = root / "repository/v3/objects"
+  objects.mkdir(parents: true)?
+  encoded.copy(to: objects / row.payload.sha256)?
+  metadata.copy(to: objects / row.metadata.sha256)?
   let cases = [
     "{}",
     "not json",
@@ -171,7 +180,16 @@ test test_remote_publication_rejects_invalid_proof_identity [fs, error] { |ctx|
     let staged: types.StagedArtifact = {payload: gzip, payload_sha256: hash.sha256(gzip)?.hex(), metadata, proof: proof_path, executor_sha256: digest("executor")}
     let bad = remote_publication(root / f"store-{i}", node, staged)?
     assert catalog.publication_row(bad, encoded) is Err(_), f"invalid proof case {i}"
+    let bad_object = release_head.StoredObject(sha256: hash.sha256(proof_path)?.hex(), size: proof_path.metadata()?.size)
+    proof_path.copy(to: objects / bad_object.sha256, overwrite: true)?
+    let bad_catalog: catalog.PackageCatalog = {format: catalog.format, target: "x86_64-linux-musl", packages: [{...row, proof: bad_object}]}
+    assert fetch.package_fetch_stage(bad_catalog, .X86_64LinuxMusl, node, root / "repository", root / f"cache-{i}", root / f"stage-{i}") is Err(_), f"invalid fetched proof case {i}"
   }
+  proof_path.write(json.encode(one)?)?
+  let remote_stage: types.StagedArtifact = {payload: gzip, payload_sha256: hash.sha256(gzip)?.hex(), metadata, proof: proof_path, executor_sha256: digest("executor")}
+  let built_receipt = store.commit(.X86_64LinuxMusl, root / "built-proof-1", node, remote_stage)?
+  let built_publication: types.RepoPublication = {node, receipt: built_receipt, payload: gzip, metadata, proof: proof_path, kind: .Payload}
+  assert catalog.publication_row(built_publication, encoded) is Err(_)
   # Receipt identity must be checked even if the supplied proof matches the node.
   proof.write_artifact_receipt(proof_path, node, hash.sha256(gzip)?.hex())?
   let staged: types.StagedArtifact = {payload: gzip, payload_sha256: hash.sha256(gzip)?.hex(), metadata, proof: proof_path, executor_sha256: digest("executor")}

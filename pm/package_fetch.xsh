@@ -1,14 +1,12 @@
 ##! Stage artifacts from an authenticated package catalog and a local static repository.
 use pm.package_catalog as catalog
 use pm.payload_archive
-use pm.proof
 use pm.store
 use pm.types
 use pm.util
 use system.release_head
 
 type MetadataIdentity = {name: Str, ver: Str, rel: Str}
-type RemoteProof = {format: Str, origin: Str, package_id: Str, proof_key: Str, proof_input_sha256: Str, metadata_sha256: Str}
 
 proc verified_object(repository: Path, cache: Path, object: release_head.StoredObject) -> Result[Path, Error] {
   let destination = cache / object.sha256
@@ -37,21 +35,6 @@ proc verified_object(repository: Path, cache: Path, object: release_head.StoredO
     }
   }
   Ok(destination)
-}
-
-proc verify_proof(file: Path, node: types.PlanNode, row: catalog.PackageRow) {
-  let data = json.read(file)?.require(Record)?
-  let format = data.get("format")?.require(Str)?
-  if format == "laputa-package-proof-3" {
-    proof.verify_artifact_receipt(file, node, row.legacy_payload_sha256)?
-  } else if format == "laputa-package-proof-1" {
-    let value = json.read(file)?.require(RemoteProof)?
-    guard value.origin == "remote" and value.package_id == node.package_id and value.proof_key == node.proof_key and value.proof_input_sha256 == node.proof_sha256 and value.metadata_sha256 == row.metadata.sha256 else {
-      return Err(types.PmError.PackageContract("remote proof identity differs from package catalog"))
-    }
-  } else {
-    return Err(types.PmError.PackageContract("unsupported package proof format"))
-  }
 }
 
 ## Stage one planned artifact from an authenticated catalog. REPOSITORY, CACHE and STAGING are separate caller-owned locations; STAGING must not exist.
@@ -96,7 +79,7 @@ export proc package_fetch_stage(
   guard identity.name == row.name and identity.ver == row.ver and identity.rel == row.rel else {
     return Err(types.PmError.PackageContract("package metadata identity differs from catalog"))
   }
-  verify_proof(staged_proof, node, row)?
+  catalog.package_verify_proof(staged_proof, node, row.legacy_payload_sha256, row.metadata.sha256, .Remote)?
   payload_archive.distribution_decode(packed, staged_payload, row.tar_sha256, row.payload.sha256, row.payload.size, row.legacy_payload_sha256)?
   guard hash.sha256(staged_payload)?.hex() == row.legacy_payload_sha256 else {
     return Err(types.PmError.PackageContract("staged payload differs from catalog"))
