@@ -5,7 +5,6 @@ use drill-guest as guest
 use lib.nl80211 as nl
 use qemu-workstation-input as input
 use qemu-workstation-proof as desk
-use system.wifi_station as station
 use wifi-guest as drill
 
 const DATABASE = p"/var/lib/laputa-station/networks"
@@ -18,6 +17,7 @@ const HWSIM_RADIO_ID = 10
 const HWSIM_PERM_ADDR = 22
 const LEASE = "192.0.2.100"
 const REPLACED = ["wpa_supplicant", "wpa_cli", "wpa_passphrase"]
+const UNPROTECTED_DEAUTHENTICATE = 70
 const REFUSED = "station unavailable or request refused"
 const WPA3 = "Laputa WPA3"
 const WPA2_PMF = "Laputa WPA2 PMF"
@@ -148,23 +148,26 @@ proc simulator(command: Int, attrs: List[Bytes]) {
   nl.disconnect(client)
 }
 
-# A separate simulated monitor radio injects clear deauthentication frames. Keep
-# checking the original BSSID so an unnoticed disconnect/rejoin cannot pass.
+proc associated_with(client: nl.Client, interface: nl.Interface) -> Result[Bytes, Error] {
+  for message in nl.request(client, nl.CMD.get_scan, [nl.attr_u32(nl.ATTRS.ifindex, interface.index)?], dump: true)? {
+    let attrs = nl.parse_attrs(nl.pick(message.attrs, 47) ?? b"", 0)
+    if nl.pick_uint(attrs, 9) == 1 { return nl.pick(attrs, 1) ?? b"" }
+  }
+  Ok(b"")
+}
+
+# A separate simulated monitor radio sends clear deauthentication frames. The kernel reports each one that it drops, so
+# a frame that never arrived can't pass. The BSSID shows that the station didn't leave and join again.
 proc forged_deauthentication() {
   let client = nl.connect()?
   defer nl.disconnect(client)
   guard let interface = nl.find_interface(client, "wlan0")? else { fail "no station interface" }
-  let results = nl.request(client, nl.CMD.get_scan, [nl.attr_u32(nl.ATTRS.ifindex, interface.index)?], dump: true)?
-  var peer = null
-  for message in results {
-    let bss = nl.pick(message.attrs, 47)
-    if bss != null {
-      let attrs = nl.parse_attrs(bss, 0)
-      if nl.pick_uint(attrs, 9) == 1 { peer = nl.pick(attrs, 1) }
-    }
-  }
-  guard peer != null and peer.len() == 6 else { fail "no associated access point" }
-  let selected_peer = peer
+  let selected_peer = associated_with(client, interface)?
+  guard selected_peer.len() == 6 else { fail "no associated access point" }
+  let dropped = nl.connect()?
+  defer nl.disconnect(dropped)
+  guard let group = nl.multicast_groups(dropped)?.get("mlme") else { fail "no station events" }
+  nl.subscribe(dropped, group)
   guard let local = nl.parse_mac((LINK / "address").read_text()?.trim()) else { fail "no station address" }
   let address = b"\x02\x00\x00\x00\x05\x00"
   simulator(HWSIM_NEW_RADIO, [nl.attr(HWSIM_PERM_ADDR, address)?])
@@ -173,8 +176,7 @@ proc forged_deauthentication() {
   let name = names[0]
   guard let monitor = nl.find_interface(client, name)? else { fail "no monitor interface" }
   let _ = nl.request(client, nl.CMD.set_interface, [nl.attr_u32(nl.ATTRS.ifindex, monitor.index)?, nl.attr_u32(nl.ATTRS.iftype, 6)?])?
-  let up = process.run(process.command_argv(p"/usr/bin/ip", ["ip", "link", "set", name, "up"], stdout: p"/dev/null", stderr: p"/dev/null"))?
-  guard up.ok else { fail "monitor interface did not start" }
+  linux.link_up(name)?
   defer { let _ = process.run(process.command_argv(p"/usr/bin/ip", ["ip", "link", "set", name, "down"], stdout: p"/dev/null", stderr: p"/dev/null")) }
   let _ = nl.request(client, nl.CMD.set_wiphy, [nl.attr_u32(nl.ATTRS.ifindex, monitor.index)?, nl.attr_u32(nl.ATTRS.freq, 2412)?, nl.attr_u32(nl.ATTRS.width, nl.WIDTHS.noht)?, nl.attr_u32(nl.ATTRS.center1, 2412)?])?
   let c = linux.net_constants()
@@ -186,7 +188,12 @@ proc forged_deauthentication() {
   for _ in range(10) {
     guard linux.sendto(fd, packet)? == packet.len() else { fail "monitor did not transmit" }
     time.sleep(100ms)
-    guest.expect("wpa2-pmf-forged-deauth", station.associated(client, interface, selected_peer)? and keeps_address()?, "the original protected association survived a clear deauthentication")
+    var reported = false
+    while ! unix.poll_fds([{fd: dropped.fd, events: ["readable"]}], 0ms)?.is_empty() {
+      let event = nl.receive_event(dropped)?
+      if event != null and event.cmd == UNPROTECTED_DEAUTHENTICATE { reported = true }
+    }
+    guest.expect("wpa2-pmf-forged-deauth", reported and associated_with(client, interface)? == selected_peer and keeps_address()?, f"the kernel {if reported { "dropped" } else { "did not report" }} a clear deauthentication, and the link stayed")
   }
 }
 
@@ -268,9 +275,11 @@ proc first(session: desk.Session) {
   let protected_wpa2 = ["wpa=2", "wpa_key_mgmt=WPA-PSK-SHA256", "rsn_pairwise=CCMP", "ieee80211w=2", f"wpa_passphrase={drill.PASSWORD}"]
   joins(WPA2_PMF, protected_wpa2)
   forged_deauthentication()
+  roams("wpa2-pmf", WPA2_PMF, protected_wpa2)
   forgets("wpa2-pmf-forget", WPA2_PMF, drill.PASSWORD)
   let mixed = ["wpa=2", "wpa_key_mgmt=WPA-PSK SAE", "rsn_pairwise=CCMP", "ieee80211w=1", "sae_pwe=1", "sae_groups=19", f"wpa_passphrase={drill.PASSWORD}", f"sae_password={drill.PASSWORD}"]
   joins(WPA_MIXED, mixed, "WPA3")
+  roams("mixed", WPA_MIXED, mixed)
   forgets("mixed-forget", WPA_MIXED, drill.PASSWORD)
 
   let security = [@drill.protected(drill.PASSWORD)?, "wpa_group_rekey=2", "logger_stdout=-1", "logger_stdout_level=2"]
