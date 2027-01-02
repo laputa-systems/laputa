@@ -135,9 +135,19 @@ proc exchange(client: nl.Client, events: nl.Client?, session: Session, idle_dead
     let timeout = time.millis((deadline - now - 1) / 1000000 + 1)
     let ready = [entry.fd for entry in unix.poll_fds(waits, timeout)?]
     if events != null and events.fd in ready {
-      let event = nl.receive_event(events)?
-      if event != null and nl.pick_uint(event.attrs, nl.ATTRS.ifindex) == interface.index {
-        require_association(client, session)
+      match nl.receive_event(events) {
+        Ok(event) => {
+          if event != null and nl.pick_uint(event.attrs, nl.ATTRS.ifindex) == interface.index {
+            require_association(client, session)
+          }
+        }
+        Err(nl.IwError.Errno {code: 105, ..}) => {
+          # Events were lost. An unsuccessful query is not proof that the link is gone.
+          if let Ok(associated) = station.associated(client, interface, state.authenticator) {
+            return Err(RsnError.AssociationLost("wireless association lost")) unless associated
+          }
+        }
+        Err(problem) => { return Err(problem) }
       }
     }
     continue when owner.fd not in ready

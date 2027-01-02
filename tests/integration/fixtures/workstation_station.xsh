@@ -39,6 +39,19 @@ proc keeps_address() -> Result[Bool, Error] {
   drill.reaches()? and drill.source_to(drill.ACCESS_POINT)? == LEASE
 }
 
+# The fast hostapd rekey runs throughout repeated scans; its log must confirm an
+# exchange during the drill, and the original association must remain usable.
+proc renewal_during_scans() {
+  let log = p"/run/laputa-drill/wlan1.log"
+  let before = [line for line in (log.read_text() ?? "").lines() if "group key handshake completed" in line].len()
+  for _ in range(8) {
+    let listed = drill.wifi([])?
+    guest.expect("renewal-scan", listed.code == 0 and keeps_address()?, listed.said)
+  }
+  let after = [line for line in (log.read_text() ?? "").lines() if "group key handshake completed" in line].len()
+  guest.expect("renewal-while-scanning", after > before and keeps_address()?, f"{after - before} completed group key exchanges while issuing scans")
+}
+
 proc joins(name: Str, security: List[Str]) {
   drill.on_air(drill.hex(name), security)
   let seen = drill.wifi([])?
@@ -178,9 +191,10 @@ proc first(session: desk.Session) {
   roams("wpa3", WPA3, WPA3_SECURITY)
   forgets("forget", WPA3, drill.PASSWORD)
 
-  let security = drill.protected(drill.PASSWORD)?
+  let security = [@drill.protected(drill.PASSWORD)?, "wpa_group_rekey=2", "logger_stdout=-1", "logger_stdout_level=0"]
   joins(drill.NAME, security)
   keeps_secrets()
+  renewal_during_scans()
   roams("wpa2", drill.NAME, security)
   comes_back()
   adapter_returns()

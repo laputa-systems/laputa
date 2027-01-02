@@ -1,4 +1,7 @@
 use lib.nl80211 as nl
+use system.wifi_controller as ctl
+use system.wifi_saved as saved
+use system.wifi_station as station
 use system.wifi_pmf as pmf
 use system.wifi_rsn as rsn
 use system.wifi_sae as sae
@@ -67,4 +70,49 @@ test test_a_wpa3_link_survives_frames_from_anyone_in_range [fs, process, net, en
   let renewed = sae.renew(sockets.client, sockets.events, session, time.monotonic()? + 10000000000)?
   assert renewed.change == .GroupKey
   assert renewed.session.state == {...state, installed: {...installed, replay: bytes.pack_be(4, 8)?, gtk: b"f".repeat(16)?, index: 2}}
+}
+
+# An overflow and a renewal arrive on the live link before the scan notification.
+test test_group_renewal_and_event_overflow_during_a_scan [fs, process, net, env, time, error] { |ctx|
+  let ptk = keys.PairwiseKeys(kck: b"\xe6\x9a\xd0\x4f\x76\xd5\xa0\xe3\xde\xd4\xb3\x38\x9b\xdb\x3d\x0c", kek: b"\xde\x24\xe1\x1d\x72\xbc\x87\x57\x92\x4e\x4e\xda\x89\x29\x52\x0f", tk: b"6".repeat(16)?)
+  let wrapped = b"\x18\xf8\xda\xba\x1c\xdf\x21\x9c\x25\x0f\xf7\x19\xd5\x3b\xd3\x05\xd2\xb9\x9e\x29\xef\xc5\x53\xe4\x4a\xb4\xd3\x2c\xa7\x08\x00\x23"
+  let rotation = keys.sign_response(ptk.kck, bytes.concat([b"\x02\x03\x00\x7f\x02\x13\x82\x00\x00", bytes.pack_be(4, 8)?, bytes.zero(80)?, b"\x00\x20", wrapped]))?
+  let bss = bytes.concat([nl.attr(1, AP)?, nl.attr_u32(9, 1)?])
+  let associated = bytes.concat([b"\x22\x00\x00\x00", nl.attr(47, bss)?])
+  let groups = nl.attr_nested(5, [nl.attr_str(1, "scan")?, nl.attr_u32(2, 5)?])?
+  let family = bytes.concat([b"\x01\x02\x00\x00", nl.attr_nested(7, [groups])?])
+  let done = bytes.concat([bytes.from_ints([nl.CMD.new_scan_results, 0, 0, 0])?, nl.attr_u32(nl.ATTRS.ifindex, 7)?])
+  let attrs = [nl.attr_u32(nl.ATTRS.ifindex, 7)?, nl.attr(nl.ATTRS.mac, AP)?, nl.attr_u16(102, 34958)?, nl.attr(51, rotation)?]
+  let fixture = test.temp_file(ctx, name: "pending-scan.jsonl", contents: b"")?
+  fixture.write(json.encode_lines([
+    {op: "genl_family", name: "nl80211", id: 28},
+    {op: "netlink_request", type: 16, replies: [{type: 16, payload: family.base64()}]},
+    {op: "netlink_request", type: 28, cmd: nl.CMD.get_scan, replies: [{type: 28, payload: associated.base64()}]},
+    {op: "netlink_request", type: 28, cmd: nl.CMD.trigger_scan, replies: []},
+    {op: "netlink_request", type: 28, cmd: 129, replies: []},
+    {op: "netlink_request", type: 28, cmd: 11, replies: []},
+    {op: "netlink_event", type: 28, group: 6, errno: 105},
+    {op: "netlink_event", type: 28, group: 5, payload: done.base64()},
+    {op: "netlink_event", type: 28, payload: bytes.concat([b"\x81\x00\x00\x00", @attrs]).base64()},
+  ])?)
+  test.linux_fake(ctx, {netlink_fixture: fixture})
+  let owner = nl.connect()?
+  let client = nl.connect()?
+  let events = nl.connect()?
+  nl.subscribe(events, 6)
+  let interface = nl.Interface(name: "wlan0", index: 7, phy: 1)
+  let candidate = station.Candidate(ssid: b"home", bssid: AP, frequency: 2412)
+  let offer = ctl.Offer(network: saved.Network(b"home", .Psk), candidate: rsn.ProtectedCandidate(candidate, handshake.STATION_RSN), signal: -40)
+  let session = rsn.Session(owner:, interface:, state: link_state(ptk))
+  let c = ctl.Controller(client:, events:, interface:, directory: ctx.temp_root, link: ctl.Link(offer, .Psk(session)), avoid: [], retry: 0)
+  let scanned = ctl.scan(c)?
+  defer { ctl.close(scanned.controller) }
+  assert scanned.offers != null and scanned.controller.link != null
+  match scanned.controller.link.session {
+    ctl.Psk(updated) => {
+      assert updated.state.replay == bytes.pack_be(4, 8)?
+      assert updated.state.installed_gtk == b"\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20"
+    }
+    ctl.Sae(_) => { fail "unexpected session" }
+  }
 }
