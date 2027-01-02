@@ -50,6 +50,16 @@ test test_sae_requires_exact_h2e_and_pmf_offer [error] {
   for flag in [68, 204, 264] { assert nl.pick(attrs, flag) == b"" }
 }
 
+test test_mixed_offer_prefers_sae_without_psk_fallback [error] {
+  let mixed = b"\x30\x18\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x02\x00\x00\x0f\xac\x02\x00\x0f\xac\x08\x8c\x00"
+  let h2e = advert(bytes.concat([mixed, pmf.H2E]))?
+  let chosen = sae.candidate(h2e, b"home")
+  assert chosen != null and chosen.rsn == mixed
+  assert rsn.candidate(h2e, b"home") == null
+  let no_h2e = advert(mixed)?
+  assert sae.candidate(no_h2e, b"home") == null and rsn.candidate(no_h2e, b"home") == null
+}
+
 test test_sae_transactions_require_correct_peer_group_and_status [error] {
   let header = bytes.concat([b"\xb0\x00\x00\x00", LOCAL, AP, AP, b"\x00\x00\x03\x00"])
   let commit = bytes.concat([header, b"\x01\x00\x7e\x00\x13\x00", bytes.zero(96)?])

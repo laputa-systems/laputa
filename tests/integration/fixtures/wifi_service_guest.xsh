@@ -54,8 +54,8 @@ proc reaches_ap() -> Result[Bool, Error] {
 type Row = {ssid: Str, signal: Int, protection: Str}
 type Overview = {networks: List[Row], saved: List[Str], connected: Str}
 
-proc ask(request: Str, ssid: Str?, password: Str?) -> Result[Str, Error] {
-  let raw = bytes.from_text(json.encode({request, ssid, password})?)
+proc ask(request: Str, ssid: Str?, password: Str?, protection: Str? = null) -> Result[Str, Error] {
+  let raw = bytes.from_text(json.encode({request, ssid, password, protection})?)
   let result = run.capture --text $XSH $CONTROL < $raw
   guard PASSWORD not in result.stdout and PASSWORD not in result.stderr else { fail "credential appeared in control output" }
   guard result.status.ok else { fail "station rejected control request" }
@@ -110,11 +110,12 @@ proc exercise() {
     let duplicate = run.capture --text $XSH $SERVICE
     guard ! duplicate.status.ok else { fail "second daemon acquired the station" }
     let seen = look()?
-    guest.expect("service-look", seen.networks |> any { .ssid == ssid and .protection == "password" }, "legacy overview found a protected network")
+    let protection = if network.security == .Psk { "wpa2" } else { "wpa3" }
+    guest.expect("service-look", seen.networks |> any { .ssid == ssid and .protection == protection }, "overview identifies the protected network")
     let malformed = bytes.from_text(json.encode({request: "invalid", ssid, password: PASSWORD})?)
     let refused = run.capture --text $XSH $CONTROL < $malformed
     guest.expect("service-refusal", ! refused.status.ok and refused.stdout == "" and refused.stderr.trim() == "wifi: station unavailable or request refused", "malformed request failed without private input")
-    guard ask("join", ssid, PASSWORD)? == "" else { fail "join reply was not empty" }
+    guard ask("join", ssid, PASSWORD, protection)? == "" else { fail "join reply was not empty" }
     require_data()
     let active = look()?
     guest.expect("service-join", active.connected == ssid and active.saved == [ssid], "joined and saved with the root client")

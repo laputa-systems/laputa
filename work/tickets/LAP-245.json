@@ -7,7 +7,7 @@
   },
   "title": "Protect management frames on WPA2 links too",
   "priority": "P2",
-  "state": "open",
+  "state": "closed",
   "campaign": "laputa-station",
   "problem": "The station never negotiates protected management frames with WPA2. Forged frames can end such a link. Networks that require the protection, or that offer WPA2 and WPA3 together, are not listed.",
   "recommendation": "Negotiate the protection when the access point can, and choose WPA3 on a mixed network. Keep the exact comparison in message 3.",
@@ -23,5 +23,10 @@
       "repo": "laputa-systems/laputa",
       "id": "LAP-236"
     }
-  ]
+  ],
+  "resolution": "done",
+  "completion": {
+    "revision": "51a8f889cfb4afe8e15061979da5c1f5de12b218",
+    "verified": "The Wi-Fi drill on 2027-01-02 joined and roamed with hostapd at ieee80211w=2 and on a mixed WPA2 and WPA3 network. The kernel dropped ten forged deauthentications, and the WPA2 link stayed."
+  }
 }

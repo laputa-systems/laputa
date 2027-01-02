@@ -7,7 +7,7 @@
   },
   "title": "Join WPA2 networks with the XSH station",
   "priority": "P1",
-  "state": "open",
+  "state": "closed",
   "campaign": "laputa-station",
   "problem": "WPA2 key exchange and encrypted data depend on wpa_supplicant. Branch `feat/station-service` at 6bd8123c has it, and it passes on simulated radios.",
   "recommendation": "Land the branch once LAP-231 lets Laputa pin a newer XSH: the pinned one lacks the key-exchange calls.",
@@ -25,5 +25,10 @@
       "repo": "laputa-systems/laputa",
       "id": "LAP-233"
     }
-  ]
+  ],
+  "resolution": "done",
+  "completion": {
+    "revision": "140678e11471737bc97583b9a7ad559cc4f5b851",
+    "verified": "`make wifi-workstation-station` (virtual machine, mac80211_hwsim) passed on 2027-01-02: the station joined a WPA2 access point and passed data with no wpa_supplicant in the image. tests/system/wifi_wpa_handshake.xsh refuses wrong passwords and changed or replayed key frames."
+  }
 }

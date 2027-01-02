@@ -12,10 +12,10 @@ const ATTR_FRAME = 51
 const ATTR_USE_MFP = 66
 const ATTR_AUTH_DATA = 156
 
-## Selects a fresh SAE-only AP which requires PMF and advertises hash-to-element.
+## Selects a fresh AP which offers SAE with PMF and advertises hash-to-element. It can offer WPA2-PSK too.
 export pure candidate(message: nl.Message, wanted: Bytes) -> rsn.ProtectedCandidate? {
   let offer = station.element(message, 48)
-  return null when offer == null or frame.rsn_suite(offer) != .Sae
+  return null when offer == null or frame.offer_suite(offer) != .OfferedSae
   let network = station.rsn_candidate(message, wanted, offer, expected_rsnxe: pmf.H2E)
   return null when network == null
   rsn.ProtectedCandidate(network:, rsn: offer)
@@ -128,9 +128,19 @@ proc control_exchange(client: nl.Client, events: nl.Client?, session: Session, i
     let timeout = time.millis((deadline - now - 1) / 1000000 + 1)
     let ready = [entry.fd for entry in unix.poll_fds(waits, timeout)?]
     if events != null and events.fd in ready {
-      let event = nl.receive_event(events)?
-      if event != null and nl.pick_uint(event.attrs, nl.ATTRS.ifindex) == interface.index {
-        require_association(client, session)
+      match nl.receive_event(events) {
+        Ok(event) => {
+          if event != null and nl.pick_uint(event.attrs, nl.ATTRS.ifindex) == interface.index {
+            require_association(client, session)
+          }
+        }
+        Err(nl.IwError.Errno {code: 105, ..}) => {
+          # Events were lost. An unsuccessful query is not proof that the link is gone.
+          if let Ok(associated) = station.associated(client, interface, state.ap) {
+            return Err(rsn.RsnError.AssociationLost("wireless association lost")) unless associated
+          }
+        }
+        Err(problem) => { return Err(problem) }
       }
     }
     continue when owner.fd not in ready
@@ -153,7 +163,6 @@ proc control_exchange(client: nl.Client, events: nl.Client?, session: Session, i
     }
   }
   if state.installed != null and state.pending == null {
-    require_association(client, session)
     return Renewal({...session, state: state}, .Idle)
   }
   Err(rsn.RsnError.HandshakeTimeout("SAE handshake timed out"))
