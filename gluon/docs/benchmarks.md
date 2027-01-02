@@ -1,9 +1,5 @@
 # Benchmarks
 
-The harness is written in [XSH](https://github.com/laputa-systems/xsh). `make`
-runs it with `XSH` and `XSHT`, which default to `xsh` and `xsht` on `PATH`;
-`tests/benchmarks/run.sh` uses `XSH` the same way.
-
 `make bench-list` lists workloads, tiers, areas and commands. `make bench`
 defaults to the Change ceiling. Set `BENCH_ARGS`, for example:
 
@@ -24,15 +20,20 @@ lockfile. Component measurements are diagnostic and do not establish a gate.
 
 | Workload | Tier / area | Purpose and requirements |
 | --- | --- | --- |
-| controls | Edit / harness | Selection, oracle and verdict tests; XSH. |
+| controls | Edit / harness | Selection, oracle and verdict tests; Python 3. |
 | engine, graph, state, meson, ninja | Change / respective crate | Synthetic component measurements; Cargo. |
 | cli-corpus | Scenario / cli | Setup, dry-run and rebuild corpus plus libdrm; pinned reference tools, compiler and release binaries. |
 | all-components | Full / components | Entire Rustybench workspace; Cargo. |
 
 Runs write logs and a summary under `.work/bench/<date-time>/`. The CLI corpus
-checks command failures, artifacts and command counts. Its libdrm workload uses
+checks command failures, artifacts and command counts. Its header rebuild
+changes only a header included by the compiled program and checks the
+executable output before and after the change. Its libdrm workload uses
 the pinned 2.4.134 archive, verifies its SHA-256, and builds with Laputa's
-libc-only configuration using both pinned reference Meson/Ninja and gluon. It
+libc-only configuration using both pinned reference Meson/Ninja and gluon; the
+references are checked as the differential harness checks them. Both
+runners get `CC=cc` and `CCACHE_DISABLE=1`, because reference Meson otherwise
+wraps the compiler in an installed ccache and its builds become cache hits. It
 compares object and library output file sets and full-build, no-op and
 one-source rebuild command counts. No-op must execute zero commands; full and
 incremental builds must execute work. It measures cold setup, full build,
@@ -42,21 +43,19 @@ and reports medians of qualified samples. Each measurement is bracketed by
 inconclusive; its timings are discarded. Run just this workload with:
 
 ```
-xsh tests/benchmarks/libdrm.xsh
+python3 tests/benchmarks/libdrm.py
 ```
 
 A committed `tests/benchmarks/libdrm-anchor.json` records the accepted gluon
 median in seconds for each phase, fractional tolerance, commit, host and date.
-The host is the kernel name, release and machine followed by the os-release ID
-and version. A matching host and a qualified run yield `within budget` or
-`regression` by comparing each median to its anchor plus tolerance. A missing or
-uncommitted anchor, different host, or busy gate yields `inconclusive` with a
-reason.
+A matching host and a qualified run yield `within budget` or `regression` by
+comparing each median to its anchor plus tolerance. A missing or uncommitted
+anchor, different host, or busy gate yields `inconclusive` with a reason.
 Invalid committed anchors fail rather than passing. Capture on a quiet host
 from a clean accepted revision, review the generated file and commit it:
 
 ```
-xsh tests/benchmarks/libdrm.xsh -- --capture-anchor --tolerance 0.10
+python3 tests/benchmarks/libdrm.py --capture-anchor --tolerance 0.10
 ```
 
 The capture refuses dirty worktrees and unqualified runs. No anchor is supplied

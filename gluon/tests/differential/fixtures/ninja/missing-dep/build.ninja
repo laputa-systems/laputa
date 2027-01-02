@@ -1,3 +1,0 @@
-rule touch
-  command = touch $out
-build output: touch missing.in

@@ -90,10 +90,12 @@ fn hotdoc_generate_doc(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<O
         feed: false,
         install,
         install_dir: vec![install_dir],
-        install_tag: Vec::new(),
+        install_mode: None,
+        install_tag: vec![Some("doc".to_string())],
+        subproject: vm.subproject_name.clone(),
         build_by_default,
         build_always_stale: false,
-        env: std::collections::HashMap::new(),
+        env: Vec::new(),
         subdir: vm.current_subdir.clone(),
     });
 

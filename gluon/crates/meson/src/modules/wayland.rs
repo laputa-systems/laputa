@@ -97,10 +97,12 @@ fn scanner_target(vm: &mut VM, name: String, source: &str, output: String, comma
         feed: false,
         install: false,
         install_dir: Vec::new(),
+        install_mode: None,
         install_tag: Vec::new(),
+        subproject: vm.subproject_name.clone(),
         build_by_default: false,
         build_always_stale: false,
-        env: std::collections::HashMap::new(),
+        env: Vec::new(),
         subdir: vm.current_subdir.clone(),
     });
     Object::CustomTarget(CustomTargetRef {
@@ -128,7 +130,7 @@ fn wayland_find_protocol(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result
         "unstable" => format!("{}-unstable-v{}.xml", name, required_version()?),
         other => return Err(format!("wayland.find_protocol: unknown state '{}'", other)),
     };
-    let protocols = crate::dependencies::find_dependency(vm, "wayland-protocols", &[])
+    let protocols = crate::dependencies::find_dependency(vm, "wayland-protocols", &[])?
         .ok_or("wayland.find_protocol: dependency wayland-protocols not found")?;
     let pkgdatadir = crate::builtins::methods::dep_get_pkgconfig_variable(
         vm,

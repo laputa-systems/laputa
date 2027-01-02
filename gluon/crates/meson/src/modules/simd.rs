@@ -49,7 +49,7 @@ fn simd_check(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Object, St
         if let Some(source_file) = source {
             // Check if the compiler supports this flag
             let supported = if let Some(Object::Compiler(ref c)) = compiler {
-                crate::compilers::has_argument(c, flag)
+                crate::compilers::has_arguments(c, &[flag.to_string()])
             } else {
                 false
             };
@@ -73,6 +73,8 @@ fn simd_check(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Object, St
                     objects: Vec::new(),
                     dependencies: Vec::new(),
                     include_dirs: Vec::new(),
+                    include_dir_system: None,
+                    pkgconfig_include_dirs: None,
                     link_with: Vec::new(),
                     link_whole: Vec::new(),
                     link_args: Vec::new(),
@@ -85,6 +87,7 @@ fn simd_check(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Object, St
                     install: false,
                     install_dir: None,
                     install_mode: None,
+                    install_tag: None,
                     install_rpath: String::new(),
                     build_rpath: String::new(),
                     pic: None,
@@ -110,6 +113,7 @@ fn simd_check(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Object, St
                     soversion: None,
                     darwin_versions: None,
                     shared_library_only: false,
+                    subproject: vm.subproject_name.clone(),
                 };
 
                 let target_ref = BuildTargetRef {

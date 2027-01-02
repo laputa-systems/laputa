@@ -127,6 +127,53 @@ fn recorded_header_changes_rebuild_the_output() {
 }
 
 #[test]
+fn gcc_depfile_preserves_utf8_and_escaped_hash_headers() {
+    let dir = scratch("depfile-utf8-hash");
+    fs::write(
+        dir.join("build.ninja"),
+        "rule compile\n  command = cc -MMD -MF app.d app.c -o app\n  depfile = app.d\n  deps = gcc\nbuild app: compile app.c\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.c"),
+        "#include \"café.h\"\n#include \"name#part.h\"\nint main(void) { return A + B; }\n",
+    )
+    .unwrap();
+    write_source(&dir.join("café.h"), "#define A 1\n", 1_700_000_000);
+    write_source(&dir.join("name#part.h"), "#define B 2\n", 1_700_000_000);
+    build(&dir, &[]);
+    assert_eq!(Command::new(dir.join("app")).status().unwrap().code(), Some(3));
+    let idle = run(&dir, &[]);
+    assert!(idle.status.success(), "{idle:?}");
+    assert_eq!(idle.stdout, b"ninja: no work to do.\n");
+
+    for (header, definition, expected) in [
+        ("café.h", "#define A 4\n", 6),
+        ("name#part.h", "#define B 5\n", 9),
+    ] {
+        let newer = fs::metadata(dir.join("app"))
+            .unwrap()
+            .modified()
+            .unwrap()
+            + Duration::from_millis(2);
+        fs::write(dir.join(header), definition).unwrap();
+        File::open(dir.join(header))
+            .unwrap()
+            .set_times(FileTimes::new().set_modified(newer))
+            .unwrap();
+        // The next command must start in a later tick of the file clock.
+        let delay = newer.duration_since(SystemTime::now()).unwrap_or_default();
+        std::thread::sleep(delay + Duration::from_millis(20));
+        build(&dir, &[]);
+        assert_eq!(Command::new(dir.join("app")).status().unwrap().code(), Some(expected));
+        let idle = run(&dir, &[]);
+        assert!(idle.status.success(), "{idle:?}");
+        assert_eq!(idle.stdout, b"ninja: no work to do.\n");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn missing_dependency_record_rebuilds_the_output() {
     for missing in ["absent", "truncated", "other-output"] {
         let dir = scratch("missing-dependency-record");
@@ -176,6 +223,40 @@ fn secondary_outputs_without_dependency_records_stay_idle() {
         assert_eq!(idle.stdout, b"ninja: no work to do.\n", "{outputs}");
         fs::remove_dir_all(dir).unwrap();
     }
+}
+
+#[test]
+fn gcc_depfile_the_command_never_writes_stays_idle() {
+    // nasm -MF without -MD, as dav1d's x86 generator runs it, writes no depfile.
+    let dir = scratch("gcc-unwritten-depfile");
+    fs::write(
+        dir.join("build.ninja"),
+        "rule generate\n  command = cp input output\n  depfile = output.d\n  deps = gcc\nbuild output: generate input\n",
+    )
+    .unwrap();
+    write_source(&dir.join("input"), "input", 1);
+    build(&dir, &[]);
+    let idle = run(&dir, &[]);
+    assert!(idle.status.success(), "{idle:?}");
+    assert_eq!(idle.stdout, b"ninja: no work to do.\n");
+    // The build and immediate write can land on the same filesystem clock tick.
+    // Explicitly establish a newer input rather than requiring elapsed wall time.
+    let output_time = fs::metadata(dir.join("output")).unwrap().modified().unwrap();
+    let newer = output_time + Duration::from_millis(2);
+    fs::write(dir.join("input"), "changed").unwrap();
+    File::open(dir.join("input"))
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(newer))
+        .unwrap();
+    assert!(fs::metadata(dir.join("input")).unwrap().modified().unwrap() > output_time);
+    // The next command must start in a later tick of the file clock.
+    let delay = newer.duration_since(SystemTime::now()).unwrap_or_default();
+    std::thread::sleep(delay + Duration::from_millis(20));
+    let rebuilt = run(&dir, &[]);
+    assert!(rebuilt.status.success(), "{rebuilt:?}");
+    assert_ne!(rebuilt.stdout, b"ninja: no work to do.\n");
+    assert_eq!(fs::read_to_string(dir.join("output")).unwrap(), "changed");
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -235,6 +316,23 @@ default direct implicit ordered through-alias result
     assert_eq!(fs::read_to_string(dir.join("stable-runs")).unwrap(), "run\nrun\n");
     assert_eq!(fs::read_to_string(dir.join("downstream-runs")).unwrap(), "run\n");
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn restat_is_on_for_any_value_but_an_empty_one() {
+    for (value, runs) in [("0", "run\nrun\n"), ("", "run\nrun\nrun\n")] {
+        let dir = scratch("restat-value");
+        let manifest = format!("rule stable\n  command = test -f out || touch out; echo run >> runs\n  restat = {value}\nbuild out: stable input\n");
+        fs::write(dir.join("build.ninja"), manifest).unwrap();
+        fs::write(dir.join("input"), "first").unwrap();
+        build(&dir, &[]);
+        std::thread::sleep(Duration::from_millis(25));
+        fs::write(dir.join("input"), "second").unwrap();
+        build(&dir, &[]);
+        build(&dir, &[]);
+        assert_eq!(fs::read_to_string(dir.join("runs")).unwrap(), runs, "restat = {value:?}");
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[test]

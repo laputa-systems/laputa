@@ -110,23 +110,20 @@ impl Status {
     /// else passes through unchanged.
     fn render_prefix(&self) -> String {
         let mut out = String::new();
-        let bytes = self.format.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'%' && i + 1 < bytes.len() {
-                match bytes[i + 1] {
-                    b'f' => out.push_str(&self.finished.to_string()),
-                    b't' => out.push_str(&self.total.to_string()),
-                    b'%' => out.push('%'),
-                    other => {
-                        out.push('%');
-                        out.push(other as char);
-                    }
+        let mut chars = self.format.chars();
+        while let Some(c) = chars.next() {
+            if c != '%' {
+                out.push(c);
+                continue;
+            }
+            match chars.next() {
+                Some('f') => out.push_str(&self.finished.to_string()),
+                Some('t') => out.push_str(&self.total.to_string()),
+                Some('%') | None => out.push('%'),
+                Some(other) => {
+                    out.push('%');
+                    out.push(other);
                 }
-                i += 2;
-            } else {
-                out.push(bytes[i] as char);
-                i += 1;
             }
         }
         out

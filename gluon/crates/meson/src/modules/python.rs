@@ -1,4 +1,5 @@
 /// Python module: find_installation, extension_module.
+use crate::builtins::functions::resolved_file_path;
 use crate::objects::*;
 use crate::vm::*;
 
@@ -95,14 +96,9 @@ fn python_find_installation(
                     }
                 }
 
-                // Find the full path
-                let which = std::process::Command::new("which").arg(candidate).output();
-                let path = match which {
-                    Ok(out) if out.status.success() => {
-                        String::from_utf8_lossy(&out.stdout).trim().to_string()
-                    }
-                    _ => candidate.to_string(),
-                };
+                let search = std::env::var_os("PATH");
+                let path = crate::tool_path::find(std::ffi::OsStr::new(candidate), search.as_deref())
+                    .map_or_else(|| candidate.to_string(), |path| path.to_string_lossy().into_owned());
 
                 return Ok(Object::ExternalProgram(ExternalProgramData {
                     name: candidate.to_string(),
@@ -144,7 +140,7 @@ fn python_extension_module(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Resu
         .skip(1)
         .filter_map(|o| match o {
             Object::String(s) => Some(s.clone()),
-            Object::File(f) => Some(f.path.clone()),
+            Object::File(f) => Some(resolved_file_path(vm, f)),
             _ => None,
         })
         .collect();
@@ -172,6 +168,8 @@ fn python_extension_module(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Resu
         objects: Vec::new(),
         dependencies,
         include_dirs: Vec::new(),
+        include_dir_system: None,
+        pkgconfig_include_dirs: None,
         link_with: Vec::new(),
         link_whole: Vec::new(),
         link_args: Vec::new(),
@@ -184,6 +182,7 @@ fn python_extension_module(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Resu
         install,
         install_dir,
         install_mode: None,
+        install_tag: None,
         install_rpath: String::new(),
         build_rpath: String::new(),
         pic: Some(true),
@@ -213,6 +212,7 @@ fn python_extension_module(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Resu
         soversion: None,
         darwin_versions: None,
         shared_library_only: false,
+        subproject: vm.subproject_name.clone(),
     };
 
     let target_ref = BuildTargetRef {

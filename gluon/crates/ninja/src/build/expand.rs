@@ -6,49 +6,92 @@
 
 use crate::graph::{Edge, State};
 use crate::manifest::expand;
+use std::borrow::Cow;
+use std::cell::RefCell;
 
-/// Look up `name` in the standard layered scope:
-///   1. synthesized `$in` / `$out`
-///   2. per-edge bindings
-///   3. rule bindings (recursively expanded against file scope)
-///   4. file-scope bindings
-pub fn expand_in_edge(state: &State, edge: &Edge, value: &str) -> String {
-    let rule = state.rules.get(&edge.rule);
-    let in_str = edge.inputs.join(" ");
-    // `$in_newline` is the newline-separated form of `$in`. CMake's Ninja
-    // generator puts a link edge's object files ONLY in the response file, via
-    // `rspfile_content = $in_newline ...`; without this the rsp is written empty
-    // and the link fails with "ld: no object files specified" (seen on the one
-    // ~900-object link, libsystem_kernel_firstpass).
-    let in_newline_str = edge.inputs.join("\n");
-    let out_str = edge.outputs.join(" ");
-    expand(value, &|name| match name {
-        "in" => Some(in_str.clone()),
-        "in_newline" => Some(in_newline_str.clone()),
-        "out" => Some(out_str.clone()),
-        _ => {
-            if let Some(v) = edge.bindings.get(name) {
-                return Some(v.clone());
-            }
-            if let Some(r) = rule
-                && let Some(v) = r.bindings.get(name)
-            {
-                // Recursive expansion against file scope only.
-                return Some(expand(v, &|n2| state.bindings.get(n2).cloned()));
-            }
-            state.bindings.get(name).cloned()
+/// Quotes `path` for a POSIX shell when it holds a character Ninja does not
+/// know to be safe.
+pub(crate) fn shell_path(path: &str) -> Cow<'_, str> {
+    if path.bytes().all(|c| c.is_ascii_alphanumeric() || b"_+-./".contains(&c)) {
+        Cow::Borrowed(path)
+    } else {
+        Cow::Owned(format!("'{}'", path.replace('\'', "'\\''")))
+    }
+}
+
+fn plain_path(path: &str) -> Cow<'_, str> {
+    Cow::Borrowed(path)
+}
+
+fn join<'a>(paths: &'a [String], separator: &str, form: fn(&'a str) -> Cow<'a, str>) -> String {
+    paths.iter().map(|path| form(path)).collect::<Vec<_>>().join(separator)
+}
+
+struct Scope<'a> {
+    state: &'a State,
+    edge: &'a Edge,
+    form: for<'p> fn(&'p str) -> Cow<'p, str>,
+    /// Rule bindings being expanded, outermost first.
+    active: RefCell<Vec<&'a str>>,
+}
+
+impl Scope<'_> {
+    fn expand(&self, value: &str) -> String {
+        expand(value, &|name| self.lookup(name))
+    }
+
+    /// Look up `name` in the standard layered scope:
+    ///   1. synthesized `$in` / `$out`, each path in this scope's form
+    ///   2. per-edge bindings
+    ///   3. rule bindings, expanded in this same scope
+    ///   4. file-scope bindings
+    fn lookup(&self, name: &str) -> Option<String> {
+        match name {
+            "in" => return Some(join(&self.edge.inputs, " ", self.form)),
+            // `$in_newline` is the newline-separated form of `$in`. CMake's Ninja
+            // generator puts a link edge's object files ONLY in the response file, via
+            // `rspfile_content = $in_newline ...`; without this the rsp is written empty
+            // and the link fails with "ld: no object files specified" (seen on the one
+            // ~900-object link, libsystem_kernel_firstpass).
+            "in_newline" => return Some(join(&self.edge.inputs, "\n", self.form)),
+            "out" => return Some(join(&self.edge.outputs, " ", self.form)),
+            _ => {}
         }
-    })
+        if let Some(value) = self.edge.bindings.get(name) {
+            return Some(value.clone());
+        }
+        let rule = self.state.rules.get(&self.edge.rule);
+        let Some((key, value)) = rule.and_then(|rule| rule.bindings.get_key_value(name)) else {
+            return self.state.binding(self.edge.subninja, name).cloned();
+        };
+        let first = self.active.borrow().iter().position(|active| active == key);
+        self.active.borrow_mut().push(key);
+        if let Some(first) = first {
+            eprintln!("ninja: fatal: cycle in rule variables: {}", self.active.borrow()[first..].join(" -> "));
+            std::process::exit(1);
+        }
+        let expanded = self.expand(value);
+        self.active.borrow_mut().pop();
+        Some(expanded)
+    }
+}
+
+/// Expands `value` with `$in` and `$out` quoted for the shell.
+pub fn expand_in_edge(state: &State, edge: &Edge, value: &str) -> String {
+    Scope { state, edge, form: shell_path, active: RefCell::default() }.expand(value)
 }
 
 /// The value of `key` as Ninja evaluates it for this edge: a build-statement
 /// binding was already evaluated when the manifest was parsed, and a rule
-/// binding is expanded in the edge's scope.
-pub(super) fn edge_binding(state: &State, edge: &Edge, rule: &crate::graph::Rule, key: &str) -> Option<String> {
+/// binding is expanded in the edge's scope. Bindings that name a file hold
+/// `$in` and `$out` as they are; the others quote them for the shell.
+pub(crate) fn edge_binding(state: &State, edge: &Edge, rule: &crate::graph::Rule, key: &str) -> Option<String> {
     if let Some(value) = edge.bindings.get(key) {
         return Some(value.clone());
     }
-    rule.bindings.get(key).map(|value| expand_in_edge(state, edge, value))
+    let form = if matches!(key, "depfile" | "rspfile") { plain_path } else { shell_path };
+    let scope = Scope { state, edge, form, active: RefCell::default() };
+    rule.bindings.get(key).map(|value| scope.expand(value))
 }
 
 /// Look up `key` in `edge.bindings` first, falling back to `rule.bindings`.
@@ -65,7 +108,7 @@ pub(crate) fn is_generator(state: &State, edge: &Edge) -> bool {
         .rules
         .get(&edge.rule)
         .and_then(|rule| edge_binding(state, edge, rule, "generator"))
-        .or_else(|| state.bindings.get("generator").cloned())
+        .or_else(|| state.binding(edge.subninja, "generator").cloned())
         .is_some_and(|value| !value.is_empty())
 }
 
@@ -83,8 +126,10 @@ mod tests {
             inputs: inputs.iter().map(|s| s.to_string()).collect(),
             implicit_inputs: vec![],
             order_only_inputs: vec![],
+            validations: vec![],
             bindings: HashMap::new(),
             dyndep: None,
+            subninja: None,
         }
     }
 

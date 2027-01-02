@@ -19,7 +19,7 @@ export const rel = "2"
 export const deps = ["musl", "libdrm", "wayland-libs-client"]
 
 ## Exported declaration `mkdeps_host`.
-export const mkdeps_host = ["llvm-toolchain", "linux-headers", "gluon", "pkgconf", "libdrm", "wayland-dev"]
+export const mkdeps_host = ["llvm-toolchain", "linux-headers", "gluon", "libdrm", "wayland-dev"]
 
 ## Exported declaration `mkdeps_target`.
 export const mkdeps_target = ["wayland-dev"]
@@ -243,7 +243,7 @@ export proc build(dest: Path) [fs, process, env, error] {
   let meson = process.which("meson")?
   let ninja = process.which("ninja")?
   let jobs_flag = f"-j{cpu.count()}"
-  let pc = pm_env.pkg_config_context()?
+  let pc = pm_env.pkg_config_context()
   let build_root = e"XSH_PM_BUILD_ROOT" ?? ""
   let native_scanner = pm_util.build_arch()? != pm_util.target_arch()? and build_root != ""
 
@@ -255,7 +255,6 @@ export proc build(dest: Path) [fs, process, env, error] {
 
   env ({
     LD_LIBRARY_PATH: native_tools_ld,
-    PKG_CONFIG: pc.pkg_config,
     PKG_CONFIG_LIBDIR: pc.pkg_config_libdir,
     PKG_CONFIG_PATH: pc.pkg_config_path,
     PKG_CONFIG_SYSROOT_DIR: pc.pkg_config_sysroot,

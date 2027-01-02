@@ -383,7 +383,8 @@ impl Lexer {
         let mut s = String::new();
         loop {
             match self.peek() {
-                None | Some('\n') => {
+                // Meson only warns about a newline here.
+                None => {
                     return Err(format!("{}:{}: Unterminated string literal", line, col));
                 }
                 Some('\'') => {
@@ -493,7 +494,7 @@ impl Lexer {
         let mut s = String::new();
         loop {
             match self.peek() {
-                None | Some('\n') => {
+                None => {
                     return Err(format!("{}:{}: Unterminated f-string", line, col));
                 }
                 Some('\'') => {

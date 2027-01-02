@@ -28,7 +28,7 @@ fn deps_log_roundtrip_1k(bencher: rustybench::Bencher) {
     let path = dir.join(".ninja_deps").to_string_lossy().to_string();
     let mut log = state::deps_log::DepsLog::load(&path);
     for i in 0..1_000 {
-        log.record(&format!("o{i}.o"), 1, &[format!("a{i}.h")]).unwrap();
+        log.record(&format!("o{i}.o"), 1, &[format!("a{i}.h").into()]).unwrap();
     }
     bencher.bench_local(|| {
         let loaded = state::deps_log::DepsLog::load(rustybench::black_box(&path));
@@ -40,10 +40,25 @@ fn deps_log_roundtrip_1k(bencher: rustybench::Bencher) {
 
 #[rustybench::bench(sample_count = 5, sample_size = 1)]
 fn depfile_parse_realistic(bencher: rustybench::Bencher) {
-    let text = "o1.o: a1.c a1.h a2.h \\\n a3.h\n";
+    let text = b"o1.o: a1.c a1.h a2.h \\\n a3.h\n";
     bencher.bench_local(|| {
-        let deps = state::depfile::parse(rustybench::black_box(text));
-        assert!(!deps.targets.is_empty());
+        let deps = state::depfile::parse(rustybench::black_box(text)).unwrap();
+        assert_eq!(deps.ins.len(), 4);
+        rustybench::black_box(deps);
+    });
+}
+
+/// A C++ translation unit with `-MP`, which repeats each header as a target.
+#[rustybench::bench(sample_count = 5, sample_size = 1)]
+fn depfile_parse_3k_headers(bencher: rustybench::Bencher) {
+    let headers: Vec<_> = (0..3_000).map(|i| format!("../src/third_party/base/module_{}/header_{i}.h", i % 97)).collect();
+    let mut text = format!("obj/base/unit.o: {}\n", headers.join(" \\\n "));
+    for header in &headers {
+        text.push_str(&format!("\n{header}:\n"));
+    }
+    bencher.bench_local(|| {
+        let deps = state::depfile::parse(rustybench::black_box(text.as_bytes())).unwrap();
+        assert_eq!(deps.ins.len(), headers.len());
         rustybench::black_box(deps);
     });
 }

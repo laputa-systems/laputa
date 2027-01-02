@@ -17,7 +17,7 @@ export const rel = "1"
 export let deps = []
 
 ## Package recipe export.
-export const mkdeps_host = ["gluon", "pkgconf", "wayland-dev"]
+export const mkdeps_host = ["gluon", "wayland-dev"]
 
 ## Package recipe export.
 export const upstream_sources = [
@@ -531,11 +531,10 @@ proc prune_x_compat_protocols(root: Path) {
 export proc build(dest: Path) [fs, process, env, error] {
   let meson = process.which("meson")?
   let ninja = process.which("ninja")?
-  let pc = pm_env.pkg_config_context()?
+  let pc = pm_env.pkg_config_context()
 
   env ({
     LD_LIBRARY_PATH: pc.ld_library_path,
-    PKG_CONFIG: pc.pkg_config,
     PKG_CONFIG_LIBDIR: pc.pkg_config_libdir,
     PKG_CONFIG_PATH: pc.pkg_config_path,
     PKG_CONFIG_SYSROOT_DIR: pc.pkg_config_sysroot,

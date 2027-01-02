@@ -898,7 +898,7 @@ port. The native image and codec dependencies remain accounted for in the
 ### Other installed software
 
 Tracked here so that it isn't lost; none of it is started, and each needs its own case first: `ntpd-rs`, `gzip`, `jaq`,
-`make`, `tmux`, `gh`, `fz`, `pkgconf`, `m4`, `flex`, `bison`, `git`, `e2fsprogs` and `xfsprogs`. The storage
+`make`, `tmux`, `gh`, `fz`, `m4`, `flex`, `bison`, `git`, `e2fsprogs` and `xfsprogs`. The storage
 tools need the strictest correctness proof, and `git` is the largest.
 
 ## Closure order
@@ -923,7 +923,7 @@ one C toolchain and its headers. Every other tool needs an exit:
 
 | Tool | Leaves when |
 | --- | --- |
-| Gluon, pkgconf, m4, Flex, Bison | [LAP-272](../work/tickets/LAP-272.json): recipes already declare them |
+| Gluon, m4, Flex, Bison | [LAP-272](../work/tickets/LAP-272.json): recipes already declare them |
 | GNU Make | The repositories' Makefile entry points are gone; no package uses it |
 | jaq, gzip, epsh | XSH covers their remaining callers |
 | rustc and Cargo | Forge and Freight qualify (LLVM boundary L2) |
@@ -946,8 +946,7 @@ also serve the [Golden Path](#golden-path--laputa-installation--bring-up).
    binary: a build that never runs LLVM can still install LLVM's output.
 4. [LAP-274](../work/tickets/LAP-274.json) makes regeneration reproducible,
    Linux first. Do not port Mesa's generators before LAP-271 decides its future.
-5. [LAP-275](../work/tickets/LAP-275.json) moves pkg-config metadata into Gluon and PM.
-6. Rust without LLVM (L2), then the full bootstrap (L3). Inventory the C and C++
+5. Rust without LLVM (L2), then the full bootstrap (L3). Inventory the C and C++
    that remains after the steps above before choosing a compiler for it.
 
 None of this goes ahead of LAP-264. Steps 1 and 2 may run beside it because they

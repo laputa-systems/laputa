@@ -17,62 +17,15 @@ impl Interpreter {
         let mut vm = VM::new();
         vm.source_root = source_root.to_string();
         vm.build_root = build_root.to_string();
-        vm.top_source_root = source_root.to_string();
-        vm.top_build_root = build_root.to_string();
         builtins::register_all(&mut vm);
         Self { vm }
     }
 
     pub fn set_options(&mut self, opts: &[(String, String)]) {
-        // Options known to be array-typed in Meson
-        const ARRAY_OPTIONS: &[&str] = &[
-            "c_args",
-            "cpp_args",
-            "c_link_args",
-            "cpp_link_args",
-            "rust_args",
-            "objc_args",
-            "objcpp_args",
-            "objc_link_args",
-            "objcpp_link_args",
-        ];
         for (key, value) in opts {
-            let obj = if options::builtin_option_key(key).is_some() {
-                options::parse_builtin_option_value(key, value)
-            } else {
-                options::parse_option_value(value)
-            };
-            // Wrap scalar values in arrays for known array-type options
-            let obj = if ARRAY_OPTIONS.contains(&key.as_str()) {
-                match obj {
-                    crate::objects::Object::Array(_) => obj,
-                    single => crate::objects::Object::Array(vec![single]),
-                }
-            } else {
-                obj
-            };
+            let obj = options::parse_named_option_value(key, value);
             self.vm.options.insert(key.clone(), obj);
             self.vm.cmdline_option_keys.insert(key.clone());
-        }
-    }
-
-    pub fn load_options_file(&mut self, source_root: &str) {
-        // Try meson.options first, then meson_options.txt
-        let options_file = format!("{}/meson.options", source_root);
-        let legacy_options = format!("{}/meson_options.txt", source_root);
-
-        let path = if Path::new(&options_file).exists() {
-            Some(options_file)
-        } else if Path::new(&legacy_options).exists() {
-            Some(legacy_options)
-        } else {
-            None
-        };
-
-        if let Some(path) = path {
-            if let Ok(source) = std::fs::read_to_string(&path) {
-                options::parse_options_file(&source, &mut self.vm.options);
-            }
         }
     }
 

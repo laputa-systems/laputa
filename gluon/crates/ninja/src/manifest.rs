@@ -7,7 +7,7 @@
 //! The parser is intentionally tolerant: unknown statements at the top
 //! level are reported as errors with a line number.
 
-use crate::graph::{Edge, Rule, State};
+use crate::graph::{Edge, Rule, State, Subninja};
 use std::collections::HashMap;
 
 /// Visible names in one manifest scope. `include` extends the enclosing
@@ -15,14 +15,14 @@ use std::collections::HashMap;
 /// copy, so its rules and variables never leak back to the includer.
 ///
 /// Rule definitions are always stored in `State::rules` under a
-/// qualified key: the bare name at top level, or `name@<scope>` inside a
+/// qualified key: the bare name at top level, or `name@<index>` inside a
 /// subninja. Edges are rewritten to that key while parsing, which keeps
 /// lookup at build time a plain map hit while making a subninja rule
 /// invisible to its parent.
 struct Scope {
     rules: HashMap<String, String>,
     bindings: HashMap<String, String>,
-    qualifier: Option<String>,
+    subninja: Option<usize>,
 }
 
 impl Scope {
@@ -30,21 +30,21 @@ impl Scope {
         Self {
             rules: HashMap::new(),
             bindings: HashMap::new(),
-            qualifier: None,
+            subninja: None,
         }
     }
 
-    fn child(&self, id: usize) -> Self {
+    fn child(&self, index: usize) -> Self {
         Self {
             rules: self.rules.clone(),
             bindings: self.bindings.clone(),
-            qualifier: Some(id.to_string()),
+            subninja: Some(index),
         }
     }
 
     fn rule_key(&self, name: &str) -> String {
-        match &self.qualifier {
-            Some(q) => format!("{name}@{q}"),
+        match self.subninja {
+            Some(index) => format!("{name}@{index}"),
             None => name.to_string(),
         }
     }
@@ -53,14 +53,7 @@ impl Scope {
 pub fn parse(src: &str) -> Result<State, String> {
     let mut state = State::default();
     let mut scope = Scope::top_level();
-    let mut next_scope = 0;
-    parse_into(
-        &mut state,
-        &mut scope,
-        src,
-        std::path::Path::new("."),
-        &mut next_scope,
-    )?;
+    parse_into(&mut state, &mut scope, src, std::path::Path::new("."))?;
     state.bindings = scope.bindings;
     Ok(state)
 }
@@ -75,8 +68,7 @@ pub fn parse_file(path: &str) -> Result<State, String> {
     let base = p.parent().unwrap_or_else(|| std::path::Path::new("."));
     let src = std::fs::read_to_string(path).map_err(|e| format!("loading '{path}': {e}"))?;
     let mut scope = Scope::top_level();
-    let mut next_scope = 0;
-    parse_into(&mut state, &mut scope, &src, base, &mut next_scope)?;
+    parse_into(&mut state, &mut scope, &src, base)?;
     state.bindings = scope.bindings;
     Ok(state)
 }
@@ -89,7 +81,6 @@ fn parse_into(
     scope: &mut Scope,
     src: &str,
     base_dir: &std::path::Path,
-    next_scope: &mut usize,
 ) -> Result<(), String> {
     let builds = count_build_stmts(src);
     state.edges.reserve(builds);
@@ -189,14 +180,14 @@ fn parse_into(
                 if kw == "include" {
                     // `include` extends the current scope in place: rules
                     // and variables it declares stay visible here.
-                    parse_into(state, scope, &nested_src, &nested_base, next_scope)?;
+                    parse_into(state, scope, &nested_src, &nested_base)?;
                 } else {
                     // `subninja` opens a child scope that inherits the
                     // current one. Definitions made inside stay in the
                     // child; the parent scope is left untouched.
-                    let mut child = scope.child(*next_scope);
-                    *next_scope += 1;
-                    parse_into(state, &mut child, &nested_src, &nested_base, next_scope)?;
+                    let mut child = scope.child(state.subninjas.len());
+                    state.subninjas.push(Subninja { parent: scope.subninja, bindings: HashMap::new() });
+                    parse_into(state, &mut child, &nested_src, &nested_base)?;
                 }
             }
             "" => {
@@ -210,6 +201,9 @@ fn parse_into(
                     p.bump();
                     let value = p.read_value();
                     let expanded = expand_simple(&value, &scope.bindings, None, None);
+                    if let Some(index) = scope.subninja {
+                        state.subninjas[index].bindings.insert(other.to_string(), expanded.clone());
+                    }
                     scope.bindings.insert(other.to_string(), expanded);
                 } else {
                     return Err(with_line(
@@ -244,6 +238,7 @@ fn count_build_stmts(src: &str) -> usize {
 }
 
 struct Parser<'a> {
+    text: &'a str,
     bytes: &'a [u8],
     pos: usize,
     line: usize,
@@ -252,6 +247,7 @@ struct Parser<'a> {
 impl<'a> Parser<'a> {
     fn new(s: &'a str) -> Self {
         Self {
+            text: s,
             bytes: s.as_bytes(),
             pos: 0,
             line: 1,
@@ -280,8 +276,16 @@ impl<'a> Parser<'a> {
     }
 
     fn skip_spaces(&mut self) {
-        while matches!(self.peek(), Some(' ' | '\t')) {
-            self.pos += 1;
+        loop {
+            while matches!(self.peek(), Some(' ' | '\t')) {
+                self.pos += 1;
+            }
+            if self.peek() == Some('$') && self.peek_at(1) == Some('\n') {
+                self.pos += 2;
+                self.line += 1;
+            } else {
+                break;
+            }
         }
     }
 
@@ -331,21 +335,25 @@ impl<'a> Parser<'a> {
     fn read_value(&mut self) -> String {
         self.skip_spaces();
         let mut out = String::new();
-        while let Some(c) = self.peek() {
-            if c == '$' && self.peek_at(1) == Some('\n') {
-                self.pos += 2;
-                self.line += 1;
-                self.skip_spaces();
-                continue;
+        let mut start = self.pos;
+        loop {
+            match self.peek() {
+                Some('$') if self.peek_at(1) == Some('\n') => {
+                    out.push_str(&self.text[start..self.pos]);
+                    self.pos += 2;
+                    self.line += 1;
+                    self.skip_spaces();
+                    start = self.pos;
+                }
+                Some('$') if self.peek_at(1) == Some('$') => self.pos += 2,
+                None | Some('\n') => {
+                    out.push_str(&self.text[start..self.pos]);
+                    self.bump();
+                    return out;
+                }
+                Some(_) => self.pos += 1,
             }
-            if c == '\n' {
-                self.bump();
-                break;
-            }
-            out.push(c);
-            self.pos += 1;
         }
-        out
     }
 
     fn expect_newline(&mut self) -> Result<(), String> {
@@ -432,8 +440,10 @@ impl<'a> Parser<'a> {
             inputs: vec![inp],
             implicit_inputs: vec![],
             order_only_inputs: vec![],
+            validations: vec![],
             bindings: HashMap::new(),
             dyndep: None,
+            subninja: scope.subninja,
         }))
     }
 
@@ -475,8 +485,8 @@ impl<'a> Parser<'a> {
         Some(s.to_string())
     }
 
-    /// Reads the next path-ish token on a build line. Returns None when
-    /// it hits `:`, `|`, `||`, or end of line.
+    /// Reads the next path-ish token on a build line, leaving `$` escapes for
+    /// [`expand`]. Returns None when it hits `:`, `|`, `||`, or end of line.
     fn next_path(&mut self) -> Result<Option<String>, String> {
         self.skip_spaces();
         match self.peek() {
@@ -490,8 +500,9 @@ impl<'a> Parser<'a> {
                 '$' => {
                     self.pos += 1;
                     match self.peek() {
-                        Some(' ') | Some(':') | Some('$') | Some('|') => {
-                            out.push(self.peek().unwrap());
+                        Some(escaped @ (' ' | ':' | '$' | '|')) => {
+                            out.push('$');
+                            out.push(escaped);
                             self.pos += 1;
                         }
                         Some('\n') => {
@@ -503,8 +514,11 @@ impl<'a> Parser<'a> {
                     }
                 }
                 _ => {
-                    out.push(c);
-                    self.pos += 1;
+                    let start = self.pos;
+                    while !matches!(self.peek(), None | Some(' ' | '\t' | '\n' | ':' | '|' | '$')) {
+                        self.pos += 1;
+                    }
+                    out.push_str(&self.text[start..self.pos]);
                 }
             }
         }
@@ -579,9 +593,17 @@ impl<'a> Parser<'a> {
         }
         let mut implicit_inputs = Vec::new();
         let mut order_only_inputs = Vec::new();
+        let mut validations = Vec::new();
         loop {
             self.skip_spaces();
             match (self.peek(), self.peek_at(1)) {
+                (Some('|'), Some('@')) => {
+                    self.bump();
+                    self.bump();
+                    while let Some(p) = self.next_path()? {
+                        validations.push(p);
+                    }
+                }
                 (Some('|'), Some('|')) => {
                     self.bump();
                     self.bump();
@@ -616,12 +638,11 @@ impl<'a> Parser<'a> {
             let value = expand(&raw, &|name| bindings.get(name).cloned().or_else(|| scope.bindings.get(name).cloned()));
             bindings.insert(key, value);
         }
-        // Expand paths against file-scope bindings.
         let expand_all = |v: Vec<String>| {
             v.into_iter()
                 .map(|s| {
                     if s.as_bytes().contains(&b'$') {
-                        expand_simple(&s, &scope.bindings, None, None)
+                        expand_simple(&s, &scope.bindings, Some(&bindings), None)
                     } else {
                         s
                     }
@@ -652,8 +673,10 @@ impl<'a> Parser<'a> {
             inputs: expand_all(inputs),
             implicit_inputs: expand_all(implicit_inputs),
             order_only_inputs: expand_all(order_only_inputs),
+            validations: expand_all(validations),
             bindings,
             dyndep,
+            subninja: scope.subninja,
         })
     }
 }
@@ -697,10 +720,10 @@ pub fn expand<F: Fn(&str) -> Option<String>>(s: &str, lookup: &F) -> String {
     let bytes = s.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        let c = bytes[i] as char;
-        if c != '$' {
-            out.push(c);
-            i += 1;
+        if bytes[i] != b'$' {
+            let end = s[i..].find('$').map_or(s.len(), |offset| i + offset);
+            out.push_str(&s[i..end]);
+            i = end;
             continue;
         }
         i += 1;
@@ -754,11 +777,7 @@ pub fn expand<F: Fn(&str) -> Option<String>>(s: &str, lookup: &F) -> String {
                     out.push_str(&v);
                 }
             }
-            _ => {
-                out.push('$');
-                out.push(n);
-                i += 1;
-            }
+            _ => out.push('$'),
         }
     }
     out
@@ -789,6 +808,42 @@ mod tests {
         let edge = &state.edges[0];
         let command = crate::build::expand_in_edge_pub(&state, edge, &state.rules["link"].bindings["command"]);
         assert_eq!(command, "cc -Wl,-rpath,\"\\$ORIGIN/../lib\" lit$x /r/lib -Wl,-rpath,\"\\$ORIGIN/../lib\" lit$x");
+    }
+
+    #[test]
+    fn build_rule_may_follow_a_line_continuation() {
+        let src = "rule mkdir_stamp\n  command = mkdir -p $dir && touch $out\nbuild obj/.dir | /tmp/dir.stamp: $\n    mkdir_stamp\n  dir = obj\n";
+        let state = parse(src).unwrap();
+        let edge = &state.edges[0];
+        assert_eq!(edge.rule, "mkdir_stamp");
+        assert_eq!(edge.outputs, vec!["obj/.dir".to_string()]);
+        assert_eq!(edge.implicit_outputs, vec!["/tmp/dir.stamp".to_string()]);
+        assert_eq!(edge.bindings.get("dir").map(String::as_str), Some("obj"));
+    }
+
+    #[test]
+    fn non_ascii_text_is_kept() {
+        let src = "name = é\nrule r\n  command = printf ü$name > $out\nbuild dé/$name$ x: r in$ é\n";
+        let state = parse(src).unwrap();
+        let edge = &state.edges[0];
+        assert_eq!(edge.outputs, ["dé/é x"]);
+        assert_eq!(edge.inputs, ["in é"]);
+        assert_eq!(
+            crate::build::expand_in_edge_pub(&state, edge, &state.rules["r"].bindings["command"]),
+            "printf üé > 'dé/é x'"
+        );
+    }
+
+    #[test]
+    fn an_escaped_dollar_stays_literal() {
+        let src = "b = wrong\nrule r\n  command = kill $$$$\nbuild a$$b: r\n";
+        let state = parse(src).unwrap();
+        let edge = &state.edges[0];
+        assert_eq!(edge.outputs, ["a$b"]);
+        assert_eq!(
+            crate::build::expand_in_edge_pub(&state, edge, &state.rules["r"].bindings["command"]),
+            "kill $$"
+        );
     }
 
     #[test]
