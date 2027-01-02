@@ -11,8 +11,8 @@ const KEYS: Map[Int] = {
   a: 30, b: 48, d: 32, e: 18, f: 33, o: 24, p: 25, r: 19, s: 31, t: 20, w: 17, "3": 4, " ": 57,
 }
 const KEPT = p"/home/laputa/kept.bin"
-# What ext4 and XFS say when they were not unmounted.
-const REPAIRED = rx"recovery complete|recovering journal|Starting recovery|orphan cleanup"
+# What ext4, with and without a journal, and XFS say when they were not unmounted.
+const REPAIRED = rx"mounting unchecked fs|recovery complete|recovering journal|Starting recovery|orphan cleanup"
 
 proc step() -> Result[Str, Error] {
   [word for word in p"/proc/cmdline".read_text()?.words() if word.starts_with("LAPUTA_POWER_STEP=")][0].split("=")[1]
@@ -74,7 +74,7 @@ proc leave(session: desk.Session, name: Str) {
   guest.expect(f"{name}-needs-root", plain.code == 1 and plain.said == f"{name}: only root can do this, and nothing has changed. Type: doas {name}\n", plain.said)
   KEPT.write(content(name))
   let asked = guest.as_user([SCRIPT, "asked", name])?
-  guest.expect(f"{name}-needs-the-password", asked.code == 1 and "denied" in asked.said, asked.said)
+  guest.expect(f"{name}-needs-the-password", asked.code == 1 and "a password is needed" in asked.said, asked.said)
   let keyboard = input.open_device("QEMU Virtio Keyboard")?
   defer unix.close_fd(keyboard)
   time.sleep(3s)
