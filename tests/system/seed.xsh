@@ -490,24 +490,24 @@ test test_xsh_package_key_follows_the_seed_bytes [fs, env, error] { |ctx|
 
 test test_world_selection_maps_packages_stop_lines_and_everything [error] {
   assert world.world_selection_argv(["xsh", "m4"], "")? == ["--root", "xsh", "--root", "m4"]
-  assert world.world_selection_argv([], "pre-cmake")? == ["--all", "--without", "cmake", "--without", "linux"]
+  assert world.world_selection_argv([], "pre-linux")? == ["--all", "--without", "linux"]
   assert world.world_selection_argv([], "")? == ["--all"]
 
-  match world.world_selection_argv([], "pre-linux") {
+  match world.world_selection_argv([], "pre-rust") {
     Ok(_) => test.fail("an unknown stop line was accepted")
-    Err(problem) => assert "unknown stop line pre-linux" in problem.message
+    Err(problem) => assert "unknown stop line pre-rust" in problem.message
   }
 }
 
 test test_world_args_reject_ambiguous_or_incomplete_commands [error] {
-  let build = world.parse_world_args(["build", "--arch", "aarch64", "--stop", "pre-cmake", "--jobs", "2"])?
-  assert build.stop == "pre-cmake" and build.jobs == 2
+  let build = world.parse_world_args(["build", "--arch", "aarch64", "--stop", "pre-linux", "--jobs", "2"])?
+  assert build.stop == "pre-linux" and build.jobs == 2
 
   for argv in [
-    ["build", "--arch", "aarch64", "--package", "xsh", "--stop", "pre-cmake"],
+    ["build", "--arch", "aarch64", "--package", "xsh", "--stop", "pre-linux"],
     ["publish", "--arch", "aarch64"],
     ["root", "--arch", "aarch64", "--repo", "http://127.0.0.1:3000"],
-    ["build", "--stop", "pre-cmake"],
+    ["build", "--stop", "pre-linux"],
   ] {
     match world.parse_world_args(argv) {
       Ok(_) => test.fail(f"{argv.join(" ")} was accepted")

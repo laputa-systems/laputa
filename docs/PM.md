@@ -119,7 +119,7 @@ print help and exit 0.
 
 `--without PACKAGE` (with `--all` only) plans every package whose build
 closure contains no excluded package, and records that set as the plan's
-roots; `--all --without cmake --without linux` is the `STOP=pre-cmake`
+roots; `--all --without linux` is the `STOP=pre-linux`
 selection of `make build`. `repo plan` is the only resolution boundary. It is
 offline by default. Set `XSH_PM_PACKAGE_CONFIG` for the [static package
 catalog](#static-package-catalog) or `XSH_PM_REPO` for a legacy mirror such
@@ -290,7 +290,7 @@ a runtime-only edge may close a cycle. Plan format 4 (`laputa-build-plan-4`)
 records `runtime-only` and `proof` node dependencies. Older plan formats are
 rejected; resolve a new plan before building. A bootstrap edge names a build
 input a seed substitutes, so it selects no package either: planning `musl` does not pull in
-`zlib`, and through it `cmake`.
+`zlib`.
 The Docker adapter (`system/docker.xsh`) and the native profile view share the
 bootstrap tool source in `pm/policy.xsh`: `bootstrap_llvm_root` names the
 seeded LLVM tree (`/usr/lib/llvm23`) and `bootstrap_llvm_wrappers` the wrappers

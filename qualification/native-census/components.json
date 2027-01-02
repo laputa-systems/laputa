@@ -4,7 +4,6 @@
     {"package": "bison", "language": "C", "repository": null, "replacement": null},
     {"package": "buildlib", "language": null, "repository": "laputa-systems/buildlib", "replacement": null},
     {"package": "chromium", "language": "C++", "repository": "laputa-systems/chromium-build", "replacement": "Manganese"},
-    {"package": "cmake", "language": "C++", "repository": "laputa-systems/cmake-build", "replacement": "Buildlib, XSH and Gluon"},
     {"package": "e", "language": "Rust", "repository": "laputa-systems/e", "replacement": null},
     {"package": "e2fsprogs", "language": "C", "repository": null, "replacement": null},
     {"package": "epsh", "language": "Rust", "repository": "joshuarli/ish", "replacement": null},

@@ -398,8 +398,8 @@ seed-smoke: need-xsh
 # Package builds on the seed (seed/world.xsh). `plan` and `build` run PM in
 # package-tools with --network none, the checkout and source cache read-only,
 # and the artifact store at .out/artifacts/$(ARCH); the plan lands in
-# .out/world/$(ARCH)/plan.json. Select PKGS="a b" (their closures), STOP=pre-cmake
-# (every package whose build closure needs neither cmake nor linux), or
+# .out/world/$(ARCH)/plan.json. Select PKGS="a b" (their closures), STOP=pre-linux
+# (every package whose build closure does not need linux), or
 # neither (every package). The store is the build cache: an unchanged rebuild
 # reuses every artifact.
 #
