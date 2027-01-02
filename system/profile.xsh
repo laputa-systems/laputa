@@ -96,9 +96,12 @@ export proc validate_system_profile(value: types.SystemProfile) [error] -> Resul
   }
 }
 
+const WORKSTATION = "qemu-workstation"
+const STATION = "qemu-workstation-station"
+
 ## Whether the image of VALUE holds its guest proof and what starts it. The Workstation is a system that ships, so its proofs come on a disk of their own.
 export pure image_carries_proof(value: types.SystemProfile) -> Bool {
-  value.name != "qemu-workstation"
+  value.name not in [WORKSTATION, STATION]
 }
 
 ## Load one named profile from `profiles_root` and validate its typed export.
@@ -131,6 +134,12 @@ export proc copy_overlay(source: Path, output: Path) [fs, error] -> Result[Unit,
     copy.unlink()
     let _ = fs.copy_file(target, copy)?
   }
+}
+
+## Copy the overlay of the profile NAME to the new directory OUTPUT. The experimental station's own files go over the whole overlay of the Workstation.
+export proc prepare_overlay(name: Str, profiles_root: Path, output: Path) [fs, error] {
+  copy_overlay(fp"{profiles_root}/{WORKSTATION}", output) when name == STATION
+  copy_overlay(fp"{profiles_root}/{name}", output)
 }
 
 ## Compute a canonical digest from all semantic profile fields.

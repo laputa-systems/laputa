@@ -1,23 +1,36 @@
 #!/usr/bin/xsh
 ##! The access point of the Wi-Fi drill, with a DHCP and a DNS server and a machine behind it, in a network namespace of its own, so that what the desktop reaches there went through the radio.
+##! With a third radio there are two access points, on a bridge, so that one network can come from both and a desktop can move between them.
 ##!   ap.xsh NETWORK STARTED
 ##! NETWORK holds what to send as JSON, or doesn't exist while the access point is off. STARTED gets a copy of it once the network is up.
+use lib.nl80211 as nl
+
 const INTERFACE = "wlan1"
+const SECOND = "wlan2"
+const BRIDGE = "br0"
+const RTM_NEWLINK = 16
+const NLM_F_CREATE_NEW = 1536
+const IFLA_IFNAME = 3
+const IFLA_LINKINFO = 18
+const IFLA_INFO_KIND = 1
 const PROGRAM = "/usr/lib/laputa-drill/wpa_supplicant-ap"
+const HOSTAPD = "/usr/lib/laputa-drill/hostapd"
 # What every name resolves to: a machine that only this side reaches. It takes connections on port 80.
 const FAR = [203, 0, 113, 9]
 const FAR_ADDRESS = "203.0.113.9"
 
 # SUBNET is the first three bytes of its addresses: the access point is .1 and its one lease .100.
 type Network = {ssid: Str, security: List[Str], subnet: List[Int]}
+# The configuration that PROGRAM runs with.
+type AccessPoint = {config: Str, program: ProcessHandle}
 
-proc dhcp_socket() -> Result[Int, Error] {
+proc broadcast_socket(face: Str, port: Int) -> Result[Int, Error] {
   let numbers = linux.net_constants()
   let fd = linux.socket(numbers.AF_INET, numbers.SOCK_DGRAM)?
   linux.setsockopt_int(fd, numbers.SOL_SOCKET, numbers.SO_REUSEADDR, 1)
   linux.setsockopt_int(fd, numbers.SOL_SOCKET, numbers.SO_BROADCAST, 1)
-  linux.setsockopt_bytes(fd, numbers.SOL_SOCKET, numbers.SO_BINDTODEVICE, bytes.from_text(f"{INTERFACE}\0"))
-  linux.bind(fd, {family: "inet", address: "0.0.0.0", port: 67, scope_id: 0})
+  linux.setsockopt_bytes(fd, numbers.SOL_SOCKET, numbers.SO_BINDTODEVICE, bytes.from_text(f"{face}\0"))
+  linux.bind(fd, {family: "inet", address: "0.0.0.0", port, scope_id: 0})
   fd
 }
 
@@ -87,17 +100,35 @@ pure address_of(subnet: List[Int]) -> Str {
   f"{[f"{part}" for part in subnet].join(".")}.1/24"
 }
 
-proc start(network: Network, work: Path) -> Result[ProcessHandle, Error] {
-  let config = fp"{work}/ap.conf"
-  let lines = [f"ctrl_interface={work}/ap-control", "network={", f"ssid={network.ssid}", "mode=2", "frequency=2412", @network.security, "}", ""]
-  config.write(lines.join("\n"))
-  let log = fp"{work}/ap.log"
+proc add_bridge() {
+  let body = bytes.concat([bytes.zero(16)?, nl.attr_str(IFLA_IFNAME, BRIDGE)?, nl.attr_nested(IFLA_LINKINFO, [nl.attr_str(IFLA_INFO_KIND, "bridge")?])?])
+  let answer = linux.netlink_route_request(RTM_NEWLINK, NLM_F_CREATE_NEW, body, 5000)?
+  guard answer.errno == 0 else { fail f"cannot add {BRIDGE}: error {answer.errno}" }
+}
+
+proc config_of(network: Network, radio: Str, face: Str, work: Path) -> Result[Str, Error] {
+  let lines = if fp"{HOSTAPD}".exists()? {
+    [f"interface={radio}", @if face != radio { [f"bridge={face}"] } else { [] }, "driver=nl80211", "hw_mode=g", "channel=1", f"ssid2={network.ssid}", @network.security, ""]
+  } else {
+    [f"ctrl_interface={work}/ap-control", "network={", f"ssid={network.ssid}", "mode=2", "frequency=2412", @network.security, "}", ""]
+  }
+  lines.join("\n")
+}
+
+proc start(radio: Str, text: Str, work: Path) -> Result[ProcessHandle, Error] {
+  let config = fp"{work}/{radio}.conf"
+  config.write(text)
+  let log = fp"{work}/{radio}.log"
   log.remove()
-  let program = spawn process.command_argv(Path(PROGRAM), [PROGRAM, "-i", INTERFACE, "-D", "nl80211", "-c", f"{config}"], stdout: log, stderr: log)?
+  let reference = fp"{HOSTAPD}".exists()?
+  let argv = if reference { [HOSTAPD, f"{config}"] } else { [PROGRAM, "-i", radio, "-D", "nl80211", "-c", f"{config}"] }
+  let program = spawn process.command_argv(fp"{argv[0]}", argv, stdout: log, stderr: log)?
   for _ in range(100) {
     return program when "AP-ENABLED" in (log.read_text() ?? "")
     time.sleep(100ms)
   }
+  program.cancel()
+  fail "the reference access point did not start" when reference
   fail f"the access point did not start: {log.read_text()?}"
 }
 
@@ -107,37 +138,61 @@ proc main(wanted: Path, started: Path) [fs, process, net, env, time, error] {
   own.write_atomic(f"{process.current_pid()?}")
   while ! fp"/sys/class/net/{INTERFACE}".exists()? { time.sleep(50ms) }
   run p"/usr/bin/ip" "link" "set" "dev" "lo" "up"
-  run p"/usr/bin/ip" "link" "set" "dev" $INTERFACE "up"
+  let face = if fp"/sys/class/net/{SECOND}".exists()? { BRIDGE } else { INTERFACE }
+  add_bridge() when face == BRIDGE
+  run p"/usr/bin/ip" "link" "set" "dev" $face "up"
   run p"/usr/bin/ip" "addr" "add" f"{FAR_ADDRESS}/32" "dev" "lo"
-  let dhcp = dhcp_socket()?
+  let dhcp = broadcast_socket(face, 67)?
   let names = dns_socket()?
   let web = web_socket()?
+  let probe = if fp"{HOSTAPD}".exists() { broadcast_socket(face, 46567)? } else { null }
+  defer { if probe != null { unix.close_fd(probe) } }
+  var listeners = [dhcp, names, web]
+  if probe != null { listeners += [probe] }
   var sent = ""
   var subnet: List[Int] = []
-  var program: ProcessHandle? = null
+  var running: Map[AccessPoint] = {}
   while true {
     let text = if wanted.exists()? { wanted.read_text()? } else { "" }
     if text != sent {
-      if let running = program {
-        process.kill(running.pid, signal: "TERM")
-        let _ = process.wait_timeout([running], 10s)?
-      }
-      program = null
+      var configs: Map[Str] = {}
+      var next = subnet
       if text != "" {
-        let network = json.decode(text)?.require(Network)?
-        program = start(network, wanted.parent())?
-        if network.subnet != subnet {
-          let old = address_of(subnet)
-          let new = address_of(network.subnet)
-          if ! subnet.is_empty() { run p"/usr/bin/ip" "addr" "del" $old "dev" $INTERFACE }
-          run p"/usr/bin/ip" "addr" "add" $new "dev" $INTERFACE
-          subnet = network.subnet
+        let asked = json.decode(text)?
+        let network = asked.require(Network)?
+        next = network.subnet
+        for radio in json.get(asked, ["radios"], [INTERFACE]).require(List[Str])? {
+          configs[radio] = config_of(network, radio, face, wanted.parent())?
         }
+      }
+      for radio in [INTERFACE, SECOND] {
+        let config = configs.get(radio) ?? null
+        let held = running.get(radio) ?? null
+        continue when held != null and held.config == config
+        if held != null {
+          process.kill(held.program.pid, signal: "TERM")
+          let _ = process.wait_timeout([held.program], 10s)?
+          running = running.remove(radio)
+        }
+        if config != null { running[radio] = AccessPoint(config:, program: start(radio, config, wanted.parent())?) }
+      }
+      if next != subnet {
+        let old = address_of(subnet)
+        let new = address_of(next)
+        if ! subnet.is_empty() { run p"/usr/bin/ip" "addr" "del" $old "dev" $face }
+        run p"/usr/bin/ip" "addr" "add" $new "dev" $face
+        subnet = next
       }
       sent = text
       started.write(text)
     }
-    let ready = [one.fd for one in unix.poll_fds([{fd, events: ["readable"]} for fd in [dhcp, names, web]], 200ms)?]
+    let ready = [one.fd for one in unix.poll_fds([{fd, events: ["readable"]} for fd in listeners], 200ms)?]
+    if probe != null and probe in ready {
+      let request = linux.recvfrom(probe, 32)?
+      if request.address.address == "192.0.2.2" and request.address.port == 46568 and request.size == 16 {
+        let _ = linux.sendto(probe, request.data, {family: "inet", address: "255.255.255.255", port: 46568, scope_id: 0})?
+      }
+    }
     if dhcp in ready { serve_dhcp(dhcp, subnet) }
     if names in ready { serve_dns(names) }
     if web in ready { unix.close_fd(linux.accept(web)?.fd) }

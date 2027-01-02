@@ -1,6 +1,7 @@
 ##! Boot the published Workstation image under the kernel that traces execs, and compare what ran and what stayed with programs.json.
-##!   xsh qualification/execution-census/census.xsh -- [--previous REPORT] [--probe] [--minutes 8]
-##! It writes report.json and summary.txt to target/laputa/qemu-workstation/census and fails when the list does not explain the boot.
+##!   xsh qualification/execution-census/census.xsh -- [--profile-name qemu-workstation] [--previous REPORT] [--probe] [--minutes 8]
+##! It writes report.json and summary.txt to target/laputa/PROFILE/census and fails when the list does not explain the boot.
+##! For qemu-workstation-station it also fails when wpa_supplicant, wpa_cli or wpa_passphrase is in the package graph, in the installed files or in the trace.
 ##! --previous also rejects new native paths or providers against an earlier report.json. --probe runs a program no package owns before the system starts, so the census must fail and name it.
 use pm.cli as pm_cli
 use pm.generation as pm_generation
@@ -17,6 +18,8 @@ use vmlib.vm
 
 const DATA = "LAPUTA_CENSUS_DATA "
 const END = "LAPUTA_CENSUS_END "
+const STATION = "qemu-workstation-station"
+const STATION_REPLACES = ["wpa_supplicant", "wpa_cli", "wpa_passphrase"]
 
 type UsbStep = {name: Str, command: Str, arguments: Record}
 
@@ -97,21 +100,21 @@ proc traced_kernel(root: Path, arch: Str, work: Path) -> Result[Path, Error] {
   fp"{composed}/boot/vmlinuz"
 }
 
-cli main(minutes = 8, probe = false, previous = "") [fs, process, net, env, time, io, error] {
+cli main(minutes = 8, probe = false, previous = "", profile_name: Str = "qemu-workstation") [fs, process, net, env, time, io, error] {
   guard minutes > 0 else { fail "--minutes must be positive" }
   let here = path.absolute(process.script_path()?)?.resolve()?.parent()
   let root = here.parent().parent()
   let known = json.read(fp"{here}/programs.json")?.require(List[census.Known])?
   let earlier = if previous == "" { null } else { json.read(fp"{previous}")?.require(census.Report)? }
-  let declared = profile.load_system_profile("qemu-workstation", fp"{root}/profiles")?
+  let declared = profile.load_system_profile(profile_name, fp"{root}/profiles")?
   let counted = {
     ...declared,
     proof.ready_marker: "LAPUTA_CENSUS_OK",
     proof.failure_marker: "LAPUTA_CENSUS_FAILED",
   }
   let config = vm.qemu_config(vm.host_target()?)?
-  let image = build.outputs(fp"{root}/target/laputa/qemu-workstation")
-  let work = fp"{root}/target/laputa/qemu-workstation/census"
+  let image = build.outputs(fp"{root}/target/laputa/{profile_name}")
+  let work = fp"{root}/target/laputa/{profile_name}/census"
   work.mkdir()
   let words = if probe { [@tracing, "LAPUTA_CENSUS_PROBE=1"] } else { tracing }
   guard let held = build_store.lease_path(image.disk)? else { fail "the census requires a published image" }
@@ -154,7 +157,10 @@ cli main(minutes = 8, probe = false, previous = "") [fs, process, net, env, time
     for change in census.changes_of(before, report) { print f"changed: {change}" }
   }
   let additions = if let before = earlier { census.native_additions(before, report) } else { [] }
-  let problems = [@additions, @census.problems_of(report, known), @census.file_client_problems(report)]
+  let graph = [@[node.name for node in plan.nodes], @[one.package_name for one in receipt.artifacts]]
+  let replaced = if profile_name == STATION { census.replaced_problems(report, graph, STATION_REPLACES) } else { [] }
+  print f"wpa_supplicant, wpa_cli and wpa_passphrase: {replaced.len()} found among {graph.len()} packages, {report.installed.len()} installed files and {report.executed.len()} executions" when profile_name == STATION
+  let problems = [@additions, @replaced, @census.problems_of(report, known), @census.file_client_problems(report)]
   for problem in problems { print f"CENSUS PROBLEM {problem}" }
   guard problems.is_empty() else { fail f"the execution census found {problems.len()} problems" }
   print f"execution census: ok, {known.len()} programs listed; {work}/report.json"
