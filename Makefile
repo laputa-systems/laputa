@@ -225,8 +225,9 @@ override CLEAN_BUILD_OUTPUTS := ./.out/host ./.out/xsh-target ./.out/fixture-tar
 
 # A build output that is a symlink or a file is not ours to delete through.
 CLEAN_REFUSED = $(shell find ./.out $(CLEAN_BUILD_OUTPUTS) -maxdepth 0 ! -type d 2>/dev/null)
+CLEAN_GUARD = $(if $(CLEAN_REFUSED),$(error make clean: $(CLEAN_REFUSED) must be a local build directory))
 clean:
-	$(if $(CLEAN_REFUSED),$(error make clean: $(CLEAN_REFUSED) must be a local build directory))$(REMOVE_DERIVED) $(CLEAN_BUILD_OUTPUTS)
+	$(CLEAN_GUARD)$(REMOVE_DERIVED) $(CLEAN_BUILD_OUTPUTS)
 
 distclean: clean
 	$(REMOVE_DERIVED) .cache
