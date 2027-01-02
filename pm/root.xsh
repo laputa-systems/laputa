@@ -88,8 +88,8 @@ export const static_outputs: Map[StaticProducer] = {
   },
   "gzip-1.15-1": {
     recipes: {
-      x86_64: "b87caf582792c36e57d7078096fb3294e32f5c84f6574370072dba1e7f877b75",
-      aarch64: "1c22bd9ee0347d53b6f944a864ebc30b22e0db88770a374197e0a17cdcc43da6",
+      x86_64: "11d39d5d0cbcd9170662fe0a762d59e671b8e394b4744ee8818453d2dd608d4e",
+      aarch64: "11c7695edc8a3e82ca42cde4f28c517477a995bcb012f109af07811b2eaf4033",
     },
     paths: ["usr/bin/gzip"],
   },
@@ -109,8 +109,8 @@ export const static_outputs: Map[StaticProducer] = {
   },
   "make-4.4.1-1": {
     recipes: {
-      x86_64: "4ba134458d0726fb7bda51057a211d3aca7290f55ce49a893cdf3ca399b373af",
-      aarch64: "148305fa55c3c572a0a9c851196c37ae260b4e7e2e9b7fed8fedc8699ef3e9ed",
+      x86_64: "6eb21be004998f2c4f4418d5b7b9ad99fec4c5294b96b2009a543e4b75da5cec",
+      aarch64: "e129d708389875b2a10f90686afe589d93402ae55767f3c98f3c900970297f1f",
     },
     paths: ["usr/bin/make"],
   },
