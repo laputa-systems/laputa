@@ -248,6 +248,16 @@ proc build_filesystems(
   )
 }
 
+# Refuse media that cannot reconstruct the exact input release.
+proc proven_installer_pack(base: update_pack.Base?, target: update_pack.Release, pack: Path, jobs: Int) {
+  let _ = update_pack.make(base, target, pack, jobs)?
+  let scratch = fs.tempdir_in(pack.parent())?
+  let directory = scratch.host_path()?
+  let rebuilt = update_pack.Release(root: directory / "root", kernel: directory / "kernel", receipt: directory / "receipt")
+  let actual = update_pack.apply(pack, base, rebuilt)?
+  guard actual == update_pack.digests(target)? else { fail "installer pack does not rebuild its input" }
+}
+
 proc build_host() {
   let root = host.installer_env_path("LAPUTA_ROOT", fs.cwd()?)?
   let arch = host.installer_arch(host.installer_env_value("LAPUTA_INSTALLER_ARCH", "aarch64"))?
@@ -353,15 +363,15 @@ proc build_host() {
     guard let stub = candidate.efi_stub else { fail "desktop profile has no stubx64.efi" }
     let server = update_pack.Release(root: rootfs, kernel: bundle.kernel, receipt: bundle.receipt)
     let desktop_release = update_pack.Release(root: desktop_rootfs, kernel: candidate.kernel, receipt: candidate.receipt)
-    let _ = update_pack.make(null, server, server_pack, jobs)?
-    let _ = update_pack.make(update_pack.Base(root: server.root, kernel: server.kernel), desktop_release, desktop_pack, jobs)?
+    proven_installer_pack(null, server, server_pack, jobs)
+    proven_installer_pack(update_pack.Base(root: server.root, kernel: server.kernel), desktop_release, desktop_pack, jobs)
     media_host.stage_installer_payload(share / "server", arch, loaders.installed, bundle, rootfs, server_pack)
     media_host.stage_installer_payload(share / "desktop", arch, .StubKernel(stub, candidate.kernel), candidate, desktop_rootfs, desktop_pack)
     image_payloads = media_host.combined_image_payloads(server_pack, desktop_pack, linux_type)
   } else {
     media_host.stage_installer_payload(share, arch, loaders.installed, bundle, rootfs)
   }
-  build_filesystems(root, work, xsh, target_esp_mb, installer_root_mb, if combined { "0" } else { installer_ci })
+  build_filesystems(root, work, xsh, target_esp_mb, installer_root_mb, host.installer_ci_setting(selection, installer_ci, host.installer_env_value("LAPUTA_INSTALLER_QEMU_PROOF", "0")))
   media_host.build_installer_iso(
     iso,
     kernel,

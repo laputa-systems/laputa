@@ -1,11 +1,10 @@
 ##! Temporary writable trees for the read-only installer root.
 
 ## Copy the writable trees into tmpfs before binding them over the installer root.
-export proc live_root_prepare(root: Path) [fs, process, error] -> Result[Unit, Error] {
+export proc live_root_prepare(root: Path, copy: Path = p"/usr/bin/cp") [fs, process, error] -> Result[Unit, Error] {
   let state = root / "run/laputa-live"
   state.mkdir()
   linux.mount(b"laputa-live", state, fstype: "tmpfs", options: ["mode=0755", "nosuid", "nodev"])
-  let copy = process.which("cp")?
   let trees = ["etc", "home", "root", "var", "mnt", "tmp"]
   for name in trees {
     let source = root / name

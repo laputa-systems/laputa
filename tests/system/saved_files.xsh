@@ -42,8 +42,11 @@ proc fixture_root(ctx: TestContext) -> Result[Path, Error] {
   (root / "root/.ssh").mkdir()
   (root / "root/.ssh").chmod(0o700)
   (root / "root/.ssh/key").write("key\n")
+  (root / "root/.ssh/key").chmod(0o644)
   (root / "root/-notes").write("notes\n")
   (root / "root/link").symlink(to: p"nowhere")
+  (root / "root").chmod(0o700)
+  fs.set_times(root / "root", atime_ns: image_ns, mtime_ns: image_ns)?
   root
 }
 
@@ -55,18 +58,20 @@ test test_a_copy_counts_until_the_file_changes [fs, process, error] { |ctx|
   let generation = "0123456789abcdef"
   assert saved_files.without_copy(root, names, store, generation)? == names
 
-  let first = saved_files.copy_saved(root, names, store, generation)?
+  let first = saved_files.copy_saved(root, names, store, generation, process.which("cp")?)?
   assert first == store / "0123456789ab"
   assert (first / "root/.ssh/key").read_text()? == "key\n"
   assert (first / "root/link").readlink()? == p"nowhere"
   assert (first / "root/.ssh").metadata()?.mode % 512 == 0o700
+  assert (first / "root").metadata()?.mode % 512 == 0o700
+  assert fs.stat(first / "root")?.mtime_ns == image_ns
   assert store.metadata()?.mode % 512 == 0o700
   assert saved_files.without_copy(root, names, store, generation)? == []
   assert saved_files.without_copy(root, names, store, "another generation")? == names
 
   (root / "root/.ssh/key").write("new\n")
   assert saved_files.without_copy(root, names, store, generation)? == [p"root/.ssh"]
-  let second = saved_files.copy_saved(root, [p"root/.ssh"], store, generation)?
+  let second = saved_files.copy_saved(root, [p"root/.ssh"], store, generation, process.which("cp")?)?
   assert second == store / "0123456789ab-2"
   assert (first / "root/.ssh/key").read_text()? == "key\n"
   assert saved_files.without_copy(root, names, store, generation)? == []
@@ -80,7 +85,23 @@ test test_what_a_cut_copy_left_is_not_taken_for_a_copy [fs, process, error] { |c
   (store / ".partial/root").mkdir()
   (store / ".partial/root/-notes").write("no")
   assert saved_files.without_copy(root, names, store, "0123456789abcdef")? == names
-  let copy = saved_files.copy_saved(root, names, store, "0123456789abcdef")?
+  let copy = saved_files.copy_saved(root, names, store, "0123456789abcdef", process.which("cp")?)?
   assert (copy / "root/-notes").read_text()? == "notes\n"
   assert ! (store / ".partial").exists()?
+}
+
+test test_saved_copy_works_with_path_unset [fs, process, error] { |ctx|
+  let root = fixture_root(ctx)?
+  let work = test.temp_dir(ctx, name: "without-path")?
+  let fixture = work / "copy.xsh"
+  fixture.write("""use system.saved_files
+let root = fp"{args[0]}"
+let store = fp"{args[1]}"
+let copy = fp"{args[2]}"
+let result = saved_files.copy_saved(root, [p"root/.ssh"], store, "0123456789abcdef", copy)?
+assert (result / "root/.ssh/key").read_text()?.trim() == "key"
+""")
+  let copy = process.which("cp")?
+  let status = process.run(process.command_argv(p"/usr/bin/env", ["env", "-u", "PATH", ctx.xsh_bin, fixture, "--", root, work / "saved", copy], fs.cwd()?, {XSH_MODULE_PATH: fs.cwd()?.display()}))?
+  assert status.ok
 }

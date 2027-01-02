@@ -117,16 +117,28 @@ export proc verify_partition(source: Partition) [fs, error] -> Result[Unit, Erro
   guard actual == packed.object.sha256 else { fail f"the pack on {source.device} does not match its manifest" }
 }
 
+## The exact output identities that the payload manifest binds.
+export proc partition_outputs(source: Partition) [fs, error] -> Result[List[update_pack.FileDigest], Error] {
+  guard let packed = source.manifest.pack else { fail "expected a packed generation" }
+  [
+    {size: source.manifest.image_bytes, sha256: source.manifest.image_sha256},
+    packed.kernel,
+    {size: (source.directory / "generation.json").metadata()?.size, sha256: source.manifest.receipt_sha256},
+  ]
+}
+
+## Check the recipe's expected base and outputs before partitioning.
+export proc check_partition_recipe(source: Partition, base: List[update_pack.FileDigest]) [fs, error] {
+  guard let packed = source.manifest.pack else { fail "expected a packed generation" }
+  update_pack.check_partition_recipe(source.device, packed.object.size, base, partition_outputs(source)?)
+}
+
 ## Restore the exact release on XFS. The verified root becomes the initial rollback image.
 export proc restore_partition(source: Partition, directory: Path, base: update_pack.Release?) [fs, error] -> Result[update_pack.Release, Error] {
   let manifest = source.manifest
   guard let packed = manifest.pack else { fail "expected a packed generation" }
   let before = if base != null { update_pack.Base(root: base.root, kernel: base.kernel) } else { null }
-  let expected: List[update_pack.FileDigest] = [
-    {size: manifest.image_bytes, sha256: manifest.image_sha256},
-    packed.kernel,
-    {size: (source.directory / "generation.json").metadata()?.size, sha256: manifest.receipt_sha256},
-  ]
+  let expected = partition_outputs(source)?
   (directory / "esp").mkdir()
   let release = update_pack.Release(root: directory / "root.ext4", kernel: directory / payload_efi_kernel_path, receipt: directory / "generation.json")
   let _ = update_pack.apply_partition(source.device, packed.object.size, before, release, expected)?

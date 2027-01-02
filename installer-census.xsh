@@ -20,6 +20,12 @@ proc main(...argv: List[Str]) [fs, process, env, error] {
     let report = size_census.measure(image)?
     image.remove()
     print f"profile {report.profile} ({report.target}) logical={report.logical_bytes} allocated={report.allocated_bytes} file_bytes={report.file_bytes} file_allocated={report.file_allocated_bytes} filesystem_overhead={report.filesystem_overhead_bytes} duplicate_bytes={report.duplicate_bytes} files={report.files.len()} packages={report.packages.len()}"
+    for package in report.packages |> sort-by 0 - .bytes |> take(20) {
+      print f"  package={package.name} bytes={package.bytes} files={package.files}"
+    }
+    for file in report.files |> sort-by 0 - .bytes |> take(20) {
+      print f"  file={file.path} package={file.package} bytes={file.bytes} allocated={file.allocated_bytes}"
+    }
     reports += [report]
   }
   for index in range(1, reports.len()) {

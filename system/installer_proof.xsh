@@ -2,6 +2,7 @@
 use installer.disk_layout
 use installer.host
 use installer.installation_profile
+use installer.media_host
 use installer.payload
 use installer.phase
 use seed.images
@@ -149,6 +150,9 @@ export enum InstallerTargetFault { Esp, Root, State }
 
 ## The write in which a disposable NBD target is disconnected.
 export enum InstallerDisconnectPoint { Copy, EspWrite, GrowWrite, StateWrite }
+
+## Power can be cut during reconstruction or the later root copy.
+export enum InstallerPowerCutPoint { RootCopy, Reconstruction }
 
 ## Select the target sector from the installer's computed layout.
 export pure installer_target_fault_sector(layout: disk_layout.Layout, fault: InstallerTargetFault) -> Int {
@@ -302,18 +306,27 @@ export proc installer_check_power_cut(log: Path, target: Path) [fs, error] {
 }
 
 ## Cut power during copy and return the retained target for recovery proofs.
-export proc installer_proof_target_power_cut(request: InstallerProofRequest) [fs, process, env, net, time, error] -> Result[Path, Error] {
+export proc installer_proof_target_power_cut(request: InstallerProofRequest, point: InstallerPowerCutPoint = RootCopy) [fs, process, env, net, time, error] -> Result[Path, Error] {
   let work = fs.temp_sibling(fp"{request.work}/target-power-cut")?
   work.mkdir(parents: false)
   let target = fp"{work}/target.img"
   let log = fp"{work}/installer.log"
-  let result = installer_proof_install({...request, work, target_image: target, installer_log: log, installer_qemu_log: fp"{work}/qemu.log"}, target_backend: .InstallerTargetPowerCut)
+  let result = installer_proof_install({...request, work, target_image: target, installer_log: log, installer_qemu_log: fp"{work}/qemu.log"}, target_backend: .InstallerTargetPowerCut, power_cut_point: point)
   match result {
     Err(InstallerProofError.TargetPowerCut {..}) => {}
     Err(problem) => return Err(problem)
     Ok(_) => fail "installer completed before power cut"
   }
   installer_check_power_cut(log, target)
+  let text = log.read_text()?
+  match point {
+    RootCopy => guard phase.phase_root_copy_start in text else { fail "root copy did not start" }
+    Reconstruction => {
+      guard phase.phase_reconstruction_start in text and !(phase.phase_root_copy_start in text) else { fail "power cut was not during reconstruction" }
+      let reports = installer_phase_reports(log)?
+      guard [report for report in reports if report.phase == .Medium].is_empty() else { fail "reconstruction finished before power cut" }
+    }
+  }
   print "LAPUTA_INSTALLER_POWER_CUT_OK" $target $log
   target
 }
@@ -430,10 +443,9 @@ export proc installer_proof_medium_fault(request: InstallerProofRequest) [fs, pr
   let log = fp"{work}/installer.log"
   let result = installer_proof_install({...request, work, installer_iso: medium, target_image: target, installer_log: log, installer_qemu_log: fp"{work}/qemu.log"})
   guard result is Err(_) else { fail "installer accepted a corrupt medium" }
-  if request.media_profile == "combined" {
-    installer_check_packed_medium_rejected(log, target, "does not match its manifest")
-  } else {
-    installer_check_medium_fault(log, target)
+  match media_host.media_selection(request.media_profile) {
+    media_host.CombinedMedia => installer_check_packed_medium_rejected(log, target, "does not match its manifest")
+    media_host.NamedProfile(_) => installer_check_medium_fault(log, target)
   }
   print "LAPUTA_INSTALLER_MEDIUM_FAULT_OK" $log $target
 }
@@ -502,10 +514,9 @@ export proc installer_proof_medium_read_error(request: InstallerProofRequest) [f
     Err(problem) => return Err(problem)
     Ok(_) => fail "installer did not encounter the injected read error"
   }
-  if request.media_profile == "combined" {
-    installer_check_packed_medium_rejected(log, target, null)
-  } else {
-    installer_check_medium_read_error(log, target)
+  match media_host.media_selection(request.media_profile) {
+    media_host.CombinedMedia => installer_check_packed_medium_rejected(log, target, null)
+    media_host.NamedProfile(_) => installer_check_medium_read_error(log, target)
   }
   print "LAPUTA_INSTALLER_MEDIUM_READ_ERROR_OK" $log $target
 }
@@ -589,14 +600,21 @@ proc wait_for_disconnect_phase(request: InstallerProofRequest, guest: vm.Guest, 
 }
 
 proc wait_for_installer_copy(request: InstallerProofRequest, guest: vm.Guest, partition: image.RootPartition, target_esp_mib: Int, image_mib: Int, qmp_socket: Path, started: Int, deadline: Int, power_cut: Bool) [fs, process, net, time, error] -> Result[Int, Error] {
+  while !qmp_socket.exists()? {
+    guard time.monotonic()? < deadline else { fail "timed out waiting for QMP" }
+    if process.wait_timeout([guest.handle], 0ms)? != null { fail "installer exited before QMP was ready" }
+    time.sleep(10ms)
+  }
+  let initial_rows = qemu.qmp_query_blockstats(qmp_socket, 5000)?
+  guard let initial = qemu.qmp_blockstats_device(initial_rows, "target") else { fail "QMP omitted the target backend" }
+  guard !(phase.phase_root_copy_start in request.installer_log.read_text()?) else { fail "root copy started before the write baseline" }
+  var baseline = initial.wr_bytes
   let _ = vm.watch(guest, "\"phase\":\"partition\"", ["LAPUTA_INSTALLER_CI_FAILED", "LAPUTA_INSTALLER_CI_OK", "Kernel panic"], started, deadline)?
   let total_mib = disk_layout.ci_target_mib(target_esp_mib, image_mib, request.growth_mib)
   let layout = disk_layout.disk_layout(total_mib * 1MiB / disk_layout.layout_sector_bytes, target_esp_mib * 1MiB, disk_layout.ci_swap_bytes, partition.length)?
   let marker = bytes.read_at(request.outputs.disk, partition.offset + 1024, 1024)?
   guard marker != bytes.zero(1024)? else { fail "profile root marker is empty" }
   let marker_offset = layout.root_a.start * disk_layout.layout_sector_bytes + 1024
-  let initial_rows = qemu.qmp_query_blockstats(qmp_socket, 5000)?
-  guard let initial = qemu.qmp_blockstats_device(initial_rows, "target") else { fail "QMP omitted the target backend" }
   loop {
     guard time.monotonic()? < deadline else { fail "timed out waiting for target image copy" }
     let text = request.installer_log.read_text()?
@@ -606,13 +624,55 @@ proc wait_for_installer_copy(request: InstallerProofRequest, guest: vm.Guest, pa
     let observed = time.monotonic()?
     let rows = qemu.qmp_query_blockstats(qmp_socket, 5000)?
     guard let stats = qemu.qmp_blockstats_device(rows, "target") else { fail "QMP omitted the target backend" }
-    let root_written = bytes.read_at(request.target_image, marker_offset, 1024)? == marker
-    if installer_copy_in_progress(reports, initial.wr_bytes, stats.wr_bytes, target_esp_mib * 1MiB, root_written) {
-      guard !power_cut or installer_power_cut_has_headroom(partition.length, stats.wr_bytes) else { fail "target copy may have finished before power cut" }
-      return observed
+    # A sample taken before the marker is a conservative upper bound on root-copy writes.
+    # Read the console after QMP so a sample straddling the boundary is never the baseline.
+    let after = request.installer_log.read_text()?
+    if !(phase.phase_root_copy_start in after) {
+      baseline = stats.wr_bytes
+    } else {
+      let root_written = bytes.read_at(request.target_image, marker_offset, 1024)? == marker
+      if installer_copy_in_progress(reports, baseline, stats.wr_bytes, target_esp_mib * 1MiB, root_written) {
+        guard !power_cut or installer_power_cut_has_headroom(partition.length, stats.wr_bytes - baseline) else { fail "target copy may have finished before power cut" }
+        return observed
+      }
     }
     if process.wait_timeout([guest.handle], 0ms)? != null { fail "installer exited before interruption" }
     time.sleep(50ms)
+  }
+}
+
+## Require target writes strictly inside the reconstruction window.
+export pure installer_reconstruction_progress(before: Str, after: Str, baseline: qemu.QmpBlockStats, current: qemu.QmpBlockStats) -> Bool {
+  phase.phase_reconstruction_start in before and phase.phase_reconstruction_start in after and
+    !(phase.phase_root_copy_start in before) and !(phase.phase_root_copy_start in after) and
+    !("\"phase\":\"medium\"" in before) and !("\"phase\":\"medium\"" in after) and
+    baseline.device == "target" and current.device == "target" and baseline.wr_bytes >= 0 and
+    baseline.failed_wr_operations == 0 and current.failed_wr_operations == 0 and
+    current.wr_bytes > baseline.wr_bytes and current.wr_operations > baseline.wr_operations
+}
+
+proc wait_for_installer_reconstruction(request: InstallerProofRequest, guest: vm.Guest, qmp_socket: Path, started: Int, deadline: Int) [fs, process, net, time, error] -> Result[Int, Error] {
+  let failures = ["LAPUTA_INSTALLER_CI_FAILED", "LAPUTA_INSTALLER_CI_OK", "Kernel panic"]
+  let _ = vm.watch(guest, phase.phase_reconstruction_start, failures, started, deadline)?
+  var baseline: qemu.QmpBlockStats? = null
+  var before = ""
+  loop {
+    guard time.monotonic()? < deadline else { fail "timed out waiting for reconstruction writes" }
+    let text = request.installer_log.read_text()?
+    guard [failure for failure in failures if failure in text].is_empty() else { fail "installer stopped during reconstruction" }
+    guard !(phase.phase_root_copy_start in text) and !("\"phase\":\"medium\"" in text) else { fail "reconstruction finished before interruption" }
+    let observed = time.monotonic()?
+    let rows = qemu.qmp_query_blockstats(qmp_socket, 5000)?
+    guard let current = qemu.qmp_blockstats_device(rows, "target") else { fail "QMP omitted the target backend" }
+    let after = request.installer_log.read_text()?
+    if let previous = baseline {
+      return observed when installer_reconstruction_progress(before, after, previous, current)
+    } else {
+      baseline = current
+      before = text
+    }
+    if process.wait_timeout([guest.handle], 0ms)? != null { fail "installer exited before reconstruction interruption" }
+    time.sleep(20ms)
   }
 }
 
@@ -734,7 +794,7 @@ export proc installer_proof_build_and_install(request: InstallerProofRequest, to
 }
 
 ## Install an already-built installer medium to a blank disk, validate every phase and the installed receipt, and run e2fsck on the grown root.
-export proc installer_proof_install(request: InstallerProofRequest, topology: InstallerTopology = VirtioControl, medium: qemu.InstallerMedium = qemu.InstallerRaw, target_backend: qemu.InstallerTarget = qemu.InstallerTargetRaw, disconnect_point: InstallerDisconnectPoint = Copy) [fs, process, env, net, time, error] -> Result[InstallerProofResult, Error] {
+export proc installer_proof_install(request: InstallerProofRequest, topology: InstallerTopology = VirtioControl, medium: qemu.InstallerMedium = qemu.InstallerRaw, target_backend: qemu.InstallerTarget = qemu.InstallerTargetRaw, disconnect_point: InstallerDisconnectPoint = Copy, power_cut_point: InstallerPowerCutPoint = RootCopy) [fs, process, env, net, time, error] -> Result[InstallerProofResult, Error] {
   guard topology != .UsbSata or medium == qemu.InstallerRaw else { fail "USB SATA installer proof does not support a faulted medium" }
   guard topology != .UsbSata or target_backend == qemu.InstallerTargetRaw else { fail "USB SATA installer proof does not support a faulted target" }
   guard medium == qemu.InstallerRaw or target_backend == qemu.InstallerTargetRaw else { fail "medium and target faults cannot be combined" }
@@ -838,7 +898,9 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
   let watch_started = time.monotonic()?
   if nbd != null or target_backend == .InstallerTargetPowerCut {
     let deadline = watch_started + request.timeout_seconds * 1000000000
-    let observed = if disconnect_point == .Copy {
+    let observed = if target_backend == .InstallerTargetPowerCut and power_cut_point == .Reconstruction {
+      wait_for_installer_reconstruction(request, guest, installer_qmp_socket, watch_started, deadline)?
+    } else if disconnect_point == .Copy {
       wait_for_installer_copy(request, guest, partition, target_esp_mib, image_mib, installer_qmp_socket, watch_started, deadline, target_backend == .InstallerTargetPowerCut)?
     } else {
       wait_for_disconnect_phase(request, guest, disconnect_point, installer_qmp_socket, watch_started, deadline)?

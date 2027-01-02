@@ -57,3 +57,15 @@ test test_installer_make_prepares_the_selected_profiles_before_one_image [proces
     assert steps[1].ends_with(" build-installer-common.xsh -- x86_64")
   }
 }
+
+test test_combined_ci_requires_explicit_qemu_proof [error] {
+  let combined = media_host.media_selection("combined")
+  assert host.installer_ci_setting(combined, "1", "0") == "0"
+  assert host.installer_ci_setting(combined, "0", "1") == "0"
+  assert host.installer_ci_setting(combined, "1", "1") == "1"
+  assert host.installer_ci_setting(media_host.media_selection("qemu-maintained"), "1", "0") == "1"
+  let manual = environment_for(host.installer_manual_build_purpose(), null)
+  let proof = environment_for(host.installer_qemu_proof_build_purpose(), null)
+  assert manual.get("LAPUTA_INSTALLER_QEMU_PROOF")?.require(Str)? == "0"
+  assert proof.get("LAPUTA_INSTALLER_QEMU_PROOF")?.require(Str)? == "1"
+}

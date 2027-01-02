@@ -90,7 +90,7 @@ export proc without_copy(root: Path, names: List[Path], store: Path, generation:
 
 const copies_per_command = 200
 
-# cp --parents creates intermediate directories, but some cp implementations leave them with the umask mode. Give those directories their source owners, modes and times.
+# cp --parents creates intermediate directories, but some cp implementations leave them with the umask mode. Give those directories their source owners, modes and times. Parent xattrs are not restored.
 proc restore_parent_metadata(root: Path, folder: Path, names: List[Path]) [fs, error] -> Result[Unit, Error] {
   var seen: Map[Bool] = {}
   for name in names {
@@ -114,9 +114,8 @@ proc restore_parent_metadata(root: Path, folder: Path, names: List[Path]) [fs, e
 }
 
 ## Copy NAMES, paths below ROOT, to the same paths below FOLDER with their owners, modes and times, and write them out.
-export proc copy_into(root: Path, names: List[Path], folder: Path) [fs, process, error] -> Result[Unit, Error] {
+export proc copy_into(root: Path, names: List[Path], folder: Path, copy: Path = p"/usr/bin/cp") [fs, process, error] -> Result[Unit, Error] {
   let target = path.absolute(folder)?
-  let copy = process.which("cp")?
   var rest = names
   while ! rest.is_empty() {
     let batch = rest |> take(copies_per_command) |> collect
@@ -130,13 +129,13 @@ export proc copy_into(root: Path, names: List[Path], folder: Path) [fs, process,
 }
 
 ## Copy NAMES, paths below ROOT, with their owners, modes and times to a new folder of STORE for GENERATION and return it. The folder gets its name once all of them are on disk. A failure leaves STORE as it was.
-export proc copy_saved(root: Path, names: List[Path], store: Path, generation: Str) [fs, process, error] -> Result[Path, Error] {
+export proc copy_saved(root: Path, names: List[Path], store: Path, generation: Str, copy: Path = p"/usr/bin/cp") [fs, process, error] -> Result[Path, Error] {
   store.mkdir()
   store.chmod(0o700)
   let partial = store / partial_name
   partial.remove(missing_ok: true)
   partial.mkdir()
-  if let Err(problem) = copy_into(root, names, partial) {
+  if let Err(problem) = copy_into(root, names, partial, copy) {
     partial.remove(missing_ok: true)
     return Err(problem)
   }

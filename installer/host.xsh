@@ -1,5 +1,6 @@
 ##! Host-side helpers shared by the installer build, size report, and QEMU scripts.
 use installer.installation_profile
+use installer.media_host
 
 ## Read an environment setting, treating an unset or blank value as absent so
 ## an empty `VAR=` from a Makefile or wrapper falls back to the default.
@@ -41,11 +42,14 @@ export type InstallerTestProfile = {profile_name: Str, choice: installation_prof
 
 ## Resolve a host test's argument list against the media profile. Single-profile media take no arguments; combined media require `--profile server` or `--profile desktop`.
 export proc installer_test_profile(media_profile: Str, argv: List[Str]) -> Result[InstallerTestProfile, Error] {
-  if media_profile != "combined" {
-    if !argv.is_empty() {
-      return Err(error.failure(f"{media_profile} media take no profile argument"))
+  match media_host.media_selection(media_profile) {
+    media_host.NamedProfile(name) => {
+      if !argv.is_empty() {
+        return Err(error.failure(f"{name} media take no profile argument"))
+      }
+      return Ok(InstallerTestProfile(profile_name: name, choice: null))
     }
-    return Ok(InstallerTestProfile(profile_name: media_profile, choice: null))
+    media_host.CombinedMedia => {}
   }
   var choice: installation_profile.InstallerProfile? = null
   var index = 0
@@ -94,6 +98,14 @@ export pure installer_qemu_proof_build_purpose() -> InstallerBuildPurpose {
   QemuProof
 }
 
+## Combined media may be unattended only when the QEMU proof explicitly requested it.
+export pure installer_ci_setting(selection: media_host.MediaSelection, ci: Str, qemu_proof: Str) -> Str {
+  match selection {
+    media_host.NamedProfile(_) => ci
+    media_host.CombinedMedia => if qemu_proof == "1" and ci == "1" { "1" } else { "0" }
+  }
+}
+
 ## Build the environment passed to either installer image builder.
 export pure installer_build_environment(
   purpose: InstallerBuildPurpose,
@@ -122,9 +134,9 @@ export pure installer_build_environment(
   }
 
   if kernel_source == null {
-    {...shared, LAPUTA_INSTALLER_CI: ci}
+    {...shared, LAPUTA_INSTALLER_CI: ci, LAPUTA_INSTALLER_QEMU_PROOF: ci}
   } else {
-    {...shared, LAPUTA_INSTALLER_CI: ci, LAPUTA_INSTALLER_KERNEL_SOURCE: kernel_source}
+    {...shared, LAPUTA_INSTALLER_CI: ci, LAPUTA_INSTALLER_QEMU_PROOF: ci, LAPUTA_INSTALLER_KERNEL_SOURCE: kernel_source}
   }
 }
 

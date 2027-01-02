@@ -386,6 +386,7 @@ proc prepare_partitions(disk: Path, parts: DiskParts) {
 
 # Grow the root only after independent, flushed readback. The ESP format runs beside the image write.
 proc write_generation(directory: Path, disk: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, answers: Answers, mounted: Path?) {
+  phase.phase_write_line(phase.phase_root_copy_start)
   let esp_started = time.monotonic()?
   let esp_format = spawn process.command_argv(p"/usr/bin/mkfs.vfat", ["mkfs.vfat", "-n", "LAPUTA_ESP", parts.esp], p"/", {})?
 
@@ -453,7 +454,12 @@ proc packed_inputs(selected: InstallerPayload, medium: Path) -> Result[List[payl
   let inputs = if selected.partuuid == server.partuuid { [source] } else {
     [payload.Partition(device: primary, directory: server.directory, manifest: server.manifest), source]
   }
-  for part in inputs { payload.verify_partition(part) }
+  var base: List[update_pack.FileDigest] = []
+  for part in inputs {
+    payload.verify_partition(part)
+    payload.check_partition_recipe(part, base)
+    base = payload.partition_outputs(part)?[..2]
+  }
   guard installer_medium(p"/sys/block", root, server)? == primary and installer_medium(p"/sys/block", root, selected)? == medium else {
     fail "installer medium changed after verifying the packs"
   }
@@ -468,6 +474,9 @@ proc deploy_packs(inputs: List[payload.Partition], disk: Path, parts: DiskParts,
 
 # Close the temporary directory handle before its caller unmounts XFS.
 proc restore_and_write(inputs: List[payload.Partition], disk: Path, parts: DiskParts, answers: Answers, started: Int, state: Path) {
+  # Drain filesystem formatting before the proof observes reconstruction writes.
+  installed_disk.flush_device(parts.state)
+  phase.phase_write_line(phase.phase_reconstruction_start)
   let scratch = fs.tempdir_in(state)?
   let work = scratch.host_path()?
   var base: update_pack.Release? = null

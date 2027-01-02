@@ -23,7 +23,7 @@ proc medium_fault_mode() [env, error] -> Result[MediumFaultMode, Error] {
   }
 }
 
-enum TargetFaultMode { TargetNone, TargetSector(installer_proof.InstallerTargetFault), TargetDisconnect(installer_proof.InstallerDisconnectPoint), TargetPowerCut }
+enum TargetFaultMode { TargetNone, TargetSector(installer_proof.InstallerTargetFault), TargetDisconnect(installer_proof.InstallerDisconnectPoint), TargetPowerCut(installer_proof.InstallerPowerCutPoint) }
 
 proc target_fault_mode() [env, error] -> Result[TargetFaultMode, Error] {
   match host.installer_env_value("LAPUTA_INSTALLER_TARGET_FAULT", "") {
@@ -35,8 +35,9 @@ proc target_fault_mode() [env, error] -> Result[TargetFaultMode, Error] {
     "disconnect-esp" => .TargetDisconnect(.EspWrite)
     "disconnect-grow" => .TargetDisconnect(.GrowWrite)
     "disconnect-state" => .TargetDisconnect(.StateWrite)
-    "power-cut" => .TargetPowerCut
-    else => Err(error.failure("LAPUTA_INSTALLER_TARGET_FAULT must be esp, root, state, disconnect, disconnect-esp, disconnect-grow, disconnect-state, or power-cut"))
+    "power-cut" => .TargetPowerCut(.RootCopy)
+    "power-cut-reconstruction" => .TargetPowerCut(.Reconstruction)
+    else => Err(error.failure("LAPUTA_INSTALLER_TARGET_FAULT must be esp, root, state, disconnect, disconnect-esp, disconnect-grow, disconnect-state, power-cut, or power-cut-reconstruction"))
   }
 }
 
@@ -91,7 +92,7 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
     match target_fault {
       TargetSector(fault) => installer_proof.installer_proof_target_write_error(request, fault)
       TargetDisconnect(point) => installer_proof.installer_proof_target_disconnect(request, point)
-      TargetPowerCut => { let _ = installer_proof.installer_proof_target_power_cut(request)? }
+      TargetPowerCut(point) => { let _ = installer_proof.installer_proof_target_power_cut(request, point)? }
       TargetNone => {}
     }
     return

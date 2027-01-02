@@ -2,6 +2,11 @@
 
 const phase_marker = "LAPUTA_INSTALL_PHASE "
 
+## Boundaries observed by the headless interruption proofs.
+export const phase_reconstruction_start = "LAPUTA_INSTALL_RECONSTRUCTION_START"
+## Root image copying is about to begin.
+export const phase_root_copy_start = "LAPUTA_INSTALL_ROOT_COPY_START"
+
 ## The serial console the QEMU harness reads, and the one the installed system's login runs on: the PL011 UART on aarch64 virt, the 16550 UART on x86_64 pc. The kernel's /dev/console may be tty0 instead.
 export proc phase_serial_console_name() [fs, error] -> Result[Str, Error] {
   return "ttyAMA0" when p"/dev/ttyAMA0".exists()

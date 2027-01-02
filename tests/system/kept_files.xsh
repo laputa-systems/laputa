@@ -26,7 +26,7 @@ proc plan(slot: Machine, generation: Str, copied: Map[Int]) -> Result[kept_files
 
 proc take(slot: Machine, generation: Str) -> Result[kept_files.Takeover, Error] {
   let planned = plan(slot, generation, {})?
-  kept_files.take_over(slot.root, planned, slot.kept, slot.store)
+  kept_files.take_over(slot.root, planned, slot.kept, slot.store, process.which("cp")?)
   planned
 }
 

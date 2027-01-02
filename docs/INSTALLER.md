@@ -56,7 +56,7 @@ the installer mirror and built profiles:
 - Image and size:
   `make installer-image ARCH=x86_64 INSTALLER_PROFILE=combined`, then
   `make installer-census` for each profile's logical, allocated, file and
-  duplicate bytes and the bytes the two profiles share.
+  duplicate bytes, the largest packages and files, and the bytes the two profiles share.
 - Offline installs:
   `make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=server`
   and
@@ -64,7 +64,8 @@ the installer mirror and built profiles:
 - Interrupted installs:
   `LAPUTA_INSTALLER_TARGET_FAULT=disconnect make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=desktop`
   and
-  `LAPUTA_INSTALLER_TARGET_FAULT=power-cut make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=desktop`.
+  `LAPUTA_INSTALLER_TARGET_FAULT=power-cut make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=desktop`, and
+  `LAPUTA_INSTALLER_TARGET_FAULT=power-cut-reconstruction make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=desktop`.
 - Corrupted payload and recovery:
   `LAPUTA_INSTALLER_MEDIUM_FAULT=1 make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=desktop`
   and
@@ -766,8 +767,10 @@ four payload images and 512 MiB (`installer/disk_layout.xsh`).
 
 ## Known limits
 
-- Firmware qualification covers x86_64 OVMF. The combined image has also
-  been exercised under QEMU TCG with a Broadwell-v2 CPU, Q35, read-only
+- When saved files are copied, metadata on intermediate parent directories
+  preserves ownership, mode and timestamps, but not extended attributes.
+- Firmware qualification covers x86_64 OVMF. An earlier raw-format combined image
+  was exercised under QEMU TCG with a Broadwell-v2 CPU, Q35, read-only
   USB storage, 4 GiB of RAM and offline AHCI disks. Disk-only boot and
   matching receipts do not establish desktop session readiness or physical
   laptop compatibility. The aarch64 proof boots its kernel directly.

@@ -12,7 +12,7 @@ export type FileSize = {
 
 ## An inventory of one immutable image, ordered by path and package name.
 export type Report = {
-  profile: Str, target: Str, generation_sha256: Str, image_sha256: Str,
+  profile: Str, target: Str,
   logical_bytes: Int, allocated_bytes: Int, file_bytes: Int, file_allocated_bytes: Int,
   filesystem_overhead_bytes: Int, duplicate_bytes: Int,
   packages: List[execution_census.PackageSize], files: List[FileSize],
@@ -78,7 +78,6 @@ export proc measure(image: Path) [fs, error] -> Result[Report, Error] {
   guard allocated <= space.allocated_bytes else { fail "file allocation exceeds filesystem usage" }
   Report(
     profile: built.profile.name, target: types.target_text(built.target),
-    generation_sha256: built.generation_sha256, image_sha256: hash.sha256(image)?.hex(),
     logical_bytes: space.logical_bytes, allocated_bytes: space.allocated_bytes,
     file_bytes: total, file_allocated_bytes: allocated, duplicate_bytes: duplicates,
     filesystem_overhead_bytes: space.allocated_bytes - allocated,
