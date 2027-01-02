@@ -521,13 +521,19 @@ and `installer-qemu-manual.xsh`.
   argv:`). The boots use overlays or `snapshot=on` drives, so the installed disk is
   left as installed. It ends with a `LAPUTA_INSTALLER_TIMING {json}` line:
   `boot` (`firmware` or `kernel`), `build_ms`, `install_ms`, `ready_ms`,
-  `restarted_ms`, `rescue_ms`, `disk_ready_ms` (0 on a kernel boot), and `total_ms`. x86_64 runs under KVM.
+  `restarted_ms`, `rescue_ms`, `disk_ready_ms` (0 on a kernel boot), `total_ms`, and the SHA-256 of the installer image. x86_64 runs under KVM.
   The installer guest keeps `pc` under KVM and `-cpu max` through the
   installer shim in `system/qemu.xsh`; the installed disk and profile disk
   boot through the host target's `q35` with `-cpu host`. Logs:
   `target/laputa-installer-ARCH-qemu/qemu-installer.log` (serial console) and
   `qemu-installer-qemu.log` (QEMU diagnostics), plus the profile's
   `console.log` and `qemu.log` under `target/laputa/INSTALLER_PROFILE/`.
+- `LAPUTA_INSTALLER_TOPOLOGY=usb-sata make installer-qemu-test ARCH=x86_64` installs from a
+  read-only USB stick to an AHCI SATA disk without network, then boots that disk alone to the
+  profile's ready marker. The guest is a two-processor Broadwell with 4 GiB under software emulation,
+  so its times say nothing about a laptop. The reboot has a network that answers DHCP and reaches
+  nothing outside. Give each run an empty `LAPUTA_INSTALLER_WORK`, because the proof refuses an
+  existing target, and raise `LAPUTA_INSTALLER_QEMU_TIMEOUT` to 3600.
 - `LAPUTA_INSTALLER_TARGET_FAULT=disconnect make installer-qemu-test` starts
   `qemu-nbd` on a private Unix socket with a fresh disposable disk. It uses
   read-only installation media and disables the guest network. The harness

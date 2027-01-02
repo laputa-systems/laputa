@@ -2,6 +2,19 @@
 
 const DISK_GROUP = 9
 
+# The disk that holds "/": a partition's parent, or the whole device of an image without partitions.
+proc root_disk() -> Result[Path] {
+  for line in p"/proc/self/mountinfo".read_lines()? {
+    let fields = line.split(" ")
+    if fields[4] == "/" {
+      let device = fp"/sys/dev/block/{fields[2]}".resolve()?
+      let disk = if fp"{device}/partition".exists() { device.parent() } else { device }
+      return Ok(fp"/dev/{disk.name()}")
+    }
+  }
+  fail "no mounted root filesystem"
+}
+
 proc listener_ready() -> Result[Bool] {
   let status = p"/run/xinit/oxish.json"
   return false unless status.exists()
@@ -157,9 +170,10 @@ proc run_proof() {
     return
   }
 
-  let disk = fs.stat(p"/dev/vda")?
+  let device = root_disk()?
+  let disk = fs.stat(device)?
   guard disk.kind == "block" and disk.uid == 0 and disk.gid == DISK_GROUP and disk.mode.bit_and(0o7777) == 0o660 else {
-    fail f"the boot scan left /dev/vda as {disk.uid}:{disk.gid} with mode {disk.mode}"
+    fail f"the boot scan left {device} as {disk.uid}:{disk.gid} with mode {disk.mode}"
   }
 
   let applied = p"/etc/laputa/first-boot/applied".read_text()?

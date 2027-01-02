@@ -842,6 +842,30 @@ export proc installer_proof_build_and_install(request: InstallerProofRequest, to
   Ok({...result, build_ms})
 }
 
+## Boot only the SATA disk that a USB install left, and return the milliseconds to the profile's ready marker. PROOF carries the readiness program for an image without one. The disk is left as installed.
+export proc installer_proof_sata_reboot(request: InstallerProofRequest, proof: qemu.ProofDisk?) [fs, process, env, time, error] -> Result[Int, Error] {
+  let config = vm.qemu_config(vm.host_target()?)?
+  let console = fp"{request.work}/sata-reboot.log"
+  let diagnostics = fp"{request.work}/sata-reboot-qemu.log"
+  console.remove()
+  let socket = system_build.qmp_socket_path(fp"{request.work}/sata-reboot")
+  socket.remove()
+  let words = f"{qemu.firmware_kernel_words(.Test, request.profile.proof)} LAPUTA_GENERATION_ID=current LAPUTA_BOOT_SERIAL=1"
+  let base = qemu.qemu_sata_reboot_argv(config, vm.firmware(config)?, request.target_image, qemu.SerialFile(console), socket, words, qemu.qemu_test_display(request.profile))?
+  let argv = qemu.with_proof_disk([@base, @qemu.qemu_screen_argv(request.profile)], config.target, proof)
+  print "SATA reboot qemu argv:" argv.join(" ")
+  let guest = vm.start(config.qemu, argv, console, diagnostics)?
+  defer vm.stop(guest)
+  let started = time.monotonic()?
+  match vm.watch(guest, request.profile.proof.ready_marker, qemu.profile_failure_markers(request.profile), started, started + request.timeout_seconds * 1000000000) {
+    Ok(seen) => Ok(seen.elapsed_ms)
+    Err(problem) => {
+      print_failure_logs(console, diagnostics)
+      Err(problem)
+    }
+  }
+}
+
 ## Install an already-built installer medium to a blank disk, validate every phase and the installed receipt, and run e2fsck on the grown root.
 export proc installer_proof_install(request: InstallerProofRequest, topology: InstallerTopology = VirtioControl, medium: qemu.InstallerMedium = qemu.InstallerRaw, target_backend: qemu.InstallerTarget = qemu.InstallerTargetRaw, disconnect_point: InstallerDisconnectPoint = Copy, power_cut_point: InstallerPowerCutPoint = RootCopy, target_start: InstallerTargetStart = Blank) [fs, process, env, net, time, error] -> Result[InstallerProofResult, Error] {
   guard target_start == .Blank or (topology == .VirtioControl and target_backend == qemu.InstallerTargetRaw) else { fail "an install onto a used disk supports only the plain target" }
