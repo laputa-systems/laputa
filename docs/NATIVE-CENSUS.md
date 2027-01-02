@@ -489,7 +489,7 @@ replaces nothing.
 
 The `zlib-rs` package (`packages/zlib-rs`) builds `libz.so.1` from
 laputa-systems/zlib-rs at `7495b3eda94f4f37a6e0fa88c20aa678a6e30d91`
-(zlib-rs 0.6.8, the `libz-rs-sys` C API with the `gz` feature, stable Rust 1.99.0). Cargo
+(zlib-rs 0.6.8, the `libz-rs-sys` C API with the `gz` feature, rust-nightly 1.102.0). Cargo
 builds a static archive and the C toolchain links it under the fork's
 `zlib.map` version script, because Rust cannot version symbols itself. The
 package installs under `usr/lib/zlib-rs/`, shares no path with `packages/zlib`,
