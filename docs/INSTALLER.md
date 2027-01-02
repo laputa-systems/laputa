@@ -48,6 +48,30 @@ verifies the required packs before partitioning, reconstructs the chosen
 release on the target state filesystem, and verifies every written root byte
 before growth. Single-profile media still carry a raw root filesystem.
 
+The combined format 2 image has not yet been built or qualified on a host
+with the profile bundles. The last combined ISO measured before the format 2
+manifest rename was 785,384,960 bytes. Pending proofs from a checkout with
+the installer mirror and built profiles:
+
+- Image and size:
+  `make installer-image ARCH=x86_64 INSTALLER_PROFILE=combined`, then
+  `make installer-census` for each profile's logical, allocated, file and
+  duplicate bytes and the bytes the two profiles share.
+- Offline installs:
+  `make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=server`
+  and
+  `make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=desktop`.
+- Interrupted installs:
+  `LAPUTA_INSTALLER_TARGET_FAULT=disconnect make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=desktop`
+  and
+  `LAPUTA_INSTALLER_TARGET_FAULT=power-cut make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=desktop`.
+- Corrupted payload and recovery:
+  `LAPUTA_INSTALLER_MEDIUM_FAULT=1 make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=desktop`
+  and
+  `LAPUTA_INSTALLER_MEDIUM_FAULT=read-error make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=desktop`;
+  packed media reject corruption before partitioning, leaving the target
+  untouched for a normal offline install afterwards.
+
 The installer's own root (the environment that runs `setup-laputa`) comes from
 the local mirror, like `make root`'s, so build and publish its packages first
 (`make build`, `make mirror`, `make publish` for `baselayout xsh xinit

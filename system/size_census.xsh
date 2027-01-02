@@ -5,10 +5,9 @@ use pm.types
 use system.execution_census
 use system.ext4_files
 
-## The actual contents of a regular file. Allocation excludes indirect blocks.
+## One regular file's size, allocation and content identity.
 export type FileSize = {
-  path: Str, package: Str, kind: Str, bytes: Int, allocated_bytes: Int,
-  sha256: Str, identical_to: Str?,
+  path: Str, package: Str, bytes: Int, allocated_bytes: Int, sha256: Str,
 }
 
 ## An inventory of one immutable image, ordered by path and package name.
@@ -19,7 +18,10 @@ export type Report = {
   packages: List[execution_census.PackageSize], files: List[FileSize],
 }
 
-type Owner = {name: Str, sha256: Str, executable: Bool}
+## The file contents two reports share, counted once for each SHA-256. Allocation is the left report's.
+export type Shared = {files: Int, file_bytes: Int, file_allocated_bytes: Int}
+
+type Owner = {name: Str, sha256: Str}
 
 proc metadata(image: Path, files: List[ext4_files.FileBlocks], path: Str) -> Result[Str, Error] {
   let matches = [file for file in files if file.path == path]
@@ -35,19 +37,6 @@ stream contents(image: Path, file: ext4_files.FileBlocks) -> Stream[Bytes] {
     yield ext4_files.read_file(image, file, start, count)?
     start += count
   }
-}
-
-pure kind_of(path: Str, prefix: Bytes, executable: Bool) -> Str {
-  return "firmware" when path.starts_with("/usr/lib/firmware/") or path.starts_with("/lib/firmware/")
-  if prefix == b"\x7fELF" {
-    let name = path.split("/")[-1]
-    return "library" when name.ends_with(".so") or ".so." in name
-    return "executable"
-  }
-  return "archive" when path.ends_with(".a") or path.ends_with(".rlib")
-  return "script" when prefix.starts_with(b"#!")
-  return "executable" when executable
-  "resource"
 }
 
 ## Count shipped bytes, including files replaced or added after package composition.
@@ -66,7 +55,7 @@ export proc measure(image: Path) [fs, error] -> Result[Report, Error] {
   }
   for item in record.entries {
     if item.kind == .File or item.kind == .Binary {
-      owners[f"/{item.path}"] = {name: item.package_name, sha256: item.sha256, executable: item.mode / 64 % 2 == 1}
+      owners[f"/{item.path}"] = {name: item.package_name, sha256: item.sha256}
     }
   }
   var files: List[FileSize] = []
@@ -76,18 +65,15 @@ export proc measure(image: Path) [fs, error] -> Result[Report, Error] {
   var total = 0
   for file in entries {
     let digest = hash.digest_stream(contents(image, file), "sha256")?.hex()
-    let owner = owners.get(file.path) ?? Owner(name: "@generation", sha256: "", executable: false)
+    let owner = owners.get(file.path) ?? Owner(name: "@generation", sha256: "")
     let package = if owner.sha256 == digest { owner.name } else { "@generation" }
     let prev = packages.get(package) ?? execution_census.PackageSize(name: package, files: 0, bytes: 0)
     packages[package] = {name: package, files: prev.files + 1, bytes: prev.bytes + file.size}
     let used = [block for block in file.blocks if block != 0].len() * ext4_files.block_bytes
-    let prefix = ext4_files.read_file(image, file, 0, if file.size < 4 { file.size } else { 4 })?
-    let kind = kind_of(file.path, prefix, owner.executable)
-    let identical_to = if digest in seen { seen.get(digest)? } else { null }
-    if identical_to == null { seen[digest] = file.path } else { duplicates += file.size }
+    if digest in seen { duplicates += file.size } else { seen[digest] = file.path }
     allocated += used
     total += file.size
-    files += [FileSize(path: file.path, package:, kind:, bytes: file.size, allocated_bytes: used, sha256: digest, identical_to:)]
+    files += [FileSize(path: file.path, package:, bytes: file.size, allocated_bytes: used, sha256: digest)]
   }
   guard allocated <= space.allocated_bytes else { fail "file allocation exceeds filesystem usage" }
   Report(
@@ -98,4 +84,23 @@ export proc measure(image: Path) [fs, error] -> Result[Report, Error] {
     filesystem_overhead_bytes: space.allocated_bytes - allocated,
     packages: packages.values() |> sort-by .name, files:,
   )
+}
+
+## The file contents two reports share, counted once for each SHA-256. Allocation is LEFT's.
+export pure shared_bytes(left: Report, right: Report) -> Shared {
+  var right_digests: Set[Str] = set.empty()
+  for file in right.files { right_digests = right_digests.add(file.sha256) }
+  var seen: Set[Str] = set.empty()
+  var files = 0
+  var bytes = 0
+  var allocated = 0
+  for file in left.files {
+    if file.sha256 in right_digests and file.sha256 not in seen {
+      seen = seen.add(file.sha256)
+      files += 1
+      bytes += file.bytes
+      allocated += file.allocated_bytes
+    }
+  }
+  Shared(files:, file_bytes: bytes, file_allocated_bytes: allocated)
 }
