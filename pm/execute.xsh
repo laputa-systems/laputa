@@ -138,12 +138,16 @@ proc execute_run_native_view(
   run_dir.mkdir(parents: true)?
   let root = fs.temp_sibling(fp"{run_dir}/laputa-view")?
   let request = fs.temp_sibling(fp"{work}/native-view-request.json")?
+  let kbuild_cache = p"/var/cache/laputa/linux-kbuild"
   var mounts = [
     {source: fp"{build_root}/usr".display(), target: "usr"},
     {source: "/tmp", target: "tmp"},
     {source: "/proc", target: "proc"},
     {source: "/dev", target: "dev"},
   ]
+  if kbuild_cache.exists()? {
+    mounts += [{source: kbuild_cache.display(), target: "var/cache/laputa/linux-kbuild"}]
+  }
   if context.repo_root.display() != pm_root.display() {
     mounts += [{source: context.repo_root.display(), target: f"{context.repo_root.relative_to(p"/")}"}]
   }
@@ -160,26 +164,39 @@ proc execute_run_native_view(
   )
   let log = fp"{work}/native-view.log"
   let xsh = execute_xsh_runner()?
+  let wrapper = fp"{work}/native-view-wrapper.xsh"
+  wrapper.write(
+    r"""proc main(xsh: Path, entry: Path, request: Path, root: Path) [process, error] {
+  let command = process.command_argv(
+    xsh,
+    [xsh.display(), entry.display(), "--", request.display()],
+    root,
+    {XSH_MODULE_PATH: root.display()},
+  )
   let status = linux.run_in_namespaces(
-    process.command_argv(xsh, [xsh.display(), entry.display(), "--", request.display()], pm_root, {XSH_MODULE_PATH: pm_root.display()}, stderr: log)?,
+    command,
     unshare: ["user", "mnt", "net", "pid", "ipc"],
     map_root_user: true,
     propagation: "private",
     mount_proc: p"/proc",
     fork: true,
   )?
-  let stderr_text = if log.exists()? {
-    let data = log.read_bytes()?
-    if data.len() > 0 {
-      let text = data.decode_lossy()
-      eprint (text)
-      text
-    } else {
-      ""
-    }
-  } else {
-    ""
-  }
+  exit status.shell_code()?
+}
+
+main(@args)?
+""",
+  )
+  let command = process.command_argv(
+    xsh,
+    [xsh.display(), wrapper.display(), "--", xsh.display(), entry.display(), request.display(), pm_root.display()],
+    pm_root,
+    {XSH_MODULE_PATH: pm_root.display()},
+    stderr: log,
+    stderr_append: true,
+  )
+  let status = pm_build.run_streaming_stderr(command, log)?
+  let stderr_text = log.read_bytes()?.decode_lossy()
   return when status.ok
   let detail = pm_build.build_error_cause(stderr_text)
   let rendered = argv.join(" ")
@@ -364,6 +381,36 @@ main(@args)?
   )
 }
 
+proc execute_proof_toolchain_key(context: ExecuteContext) -> Result[Str?, Error] {
+  for node in context.plan.nodes {
+    if node.name == "llvm-toolchain" and store.artifact_available(context.store_root, node.artifact_key)? {
+      return node.artifact_key
+    }
+  }
+
+  null
+}
+
+proc execute_compose_proof_toolchain(
+  context: ExecuteContext,
+  node: types.PlanNode,
+  pkg: types.Package,
+  payload: Path,
+  tool_root: Path,
+) -> Result[Unit, Error] {
+  if pkg.name == "llvm-toolchain" {
+    let dependencies = execute_receipt_closure(context, store.receipt_dependency_keys(node))?
+    execute_compose_root(context.plan.target, tool_root, dependencies)
+    archive.extract(payload, tool_root, .Tar, collision: .Replace, modes: .Exact)
+  } else if let key = execute_proof_toolchain_key(context)? {
+    let dependencies = execute_receipt_closure(context, [key])?
+    execute_compose_root(context.plan.target, tool_root, dependencies)
+  } else {
+    tool_root.mkdir()
+  }
+  pm_build.seed_executor_substrate(tool_root)
+}
+
 proc execute_run_proof(
   context: ExecuteContext,
   node: types.PlanNode,
@@ -371,7 +418,6 @@ proc execute_run_proof(
   payload: Path,
   payload_sha256: Str,
   proof: Path,
-  build_root: Path? = null,
 ) {
   if pkg.kind == .Meta {
     pm_proof.write_artifact_receipt(proof, node, payload_sha256)
@@ -391,23 +437,17 @@ proc execute_run_proof(
   let target_arch = types.pm_target_arch(context.plan.target)
   let native_view = context.native_build
   var tool_handle: FsRoot? = null
-  let view_build_root = if let existing = build_root {
-    existing
-  } else if native_view {
+  var view_root = p""
+  if native_view {
     let handle = fs.tempdir()?
     tool_handle = handle
-    let tool_root = fp"{handle.host_path()?}/build-root"
-    let dependencies = execute_receipt_closure(context, store.receipt_dependency_keys(node))?
-    execute_compose_root(context.plan.target, tool_root, dependencies)
-    pm_build.seed_executor_substrate(tool_root)
-    tool_root
-  } else {
-    p""
+    view_root = fp"{handle.host_path()?}/proof-toolchain"
+    execute_compose_proof_toolchain(context, node, pkg, payload, view_root)?
   }
   env ({XSH_PM_TARGET_ARCH: target_arch}) {
     ctx f"proving package {node.package_id}" {
       if native_view {
-        execute_run_native_proof_view(context, view_build_root, root_handle.host_path()?, proof_root, pkg, target_arch)?
+        execute_run_native_proof_view(context, view_root, root_handle.host_path()?, proof_root, pkg, target_arch)?
       } else {
         pm_proof.run_artifact_proof(proof_root, pkg)
       }
@@ -436,7 +476,7 @@ proc execute_build_local(context: ExecuteContext, node: types.PlanNode) -> Resul
   }
 
   let staged = execute_stage_local(context, node, pkg, build_root, work)?
-  execute_run_proof(context, node, pkg, staged.payload, staged.payload_sha256, staged.proof, build_root)
+  execute_run_proof(context, node, pkg, staged.payload, staged.payload_sha256, staged.proof)
 
   let receipt = store.commit(context.plan.target, context.store_root, node, staged)?
   execute_require_receipt(context.plan, node, receipt)
@@ -626,9 +666,13 @@ proc execute_scheduled(
       continue
     }
 
-    print f"repo build FAILED {entry.node.name} after {seconds}s; log {entry.log}:"
-    let tail = execute_log_tail(entry.log, 40)?
-    print $tail
+    eprint --flush f"repo build FAILED {entry.node.name} after {seconds}s; log {entry.log}:"
+    if entry.log.exists() {
+      let text = entry.log.read_bytes()?.decode_lossy()
+      if text != "" {
+        eprint --flush $text
+      }
+    }
 
     if failure == "" {
       failure = f"build log {entry.log}:\n{execute_log_errors(entry.log)?}"

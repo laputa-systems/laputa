@@ -922,7 +922,7 @@ test test_kbuild_confined_tasks_read_only_what_they_declare [fs, process, env, e
     path.parent.mkdir()
     path.write(text)
   }
-  fs.install(ctx.xsh_bin, fp"{tools}/bin/xsh", 0o755)
+  fs.install(ctx.xsh_bin, fp"{tools}/usr/bin/xsh", 0o755)
   let modules = path.absolute(p".")?
   cd (tree) {
     env ({XSH_LINUX_KBUILD_CONFINE: "1", XSH_PM_BUILD_ROOT: tools.display(), XSH_MODULE_PATH: modules.display()}) {
@@ -937,7 +937,7 @@ test test_kbuild_confined_tasks_read_only_what_they_declare [fs, process, env, e
         let out = p"obj/out.o"
         let compile: make.MakeTask = {
           name: "compile", outputs: [out], inputs: [source, @[p"usr/embedded" for _ in range(1) if declared]], deps: [],
-          argv: [fp"{tools}/bin/xsh", compiler, "--", "-Iinclude", out, @reads],
+          argv: [fp"{tools}/usr/bin/xsh", compiler, "--", "-Iinclude", out, @reads],
           cwd: p".", env: {}, depfile: p"obj/out.o.d", stamp: p"",
         }
         let result = kbuild.run_archive_tasks_output([compile], out)

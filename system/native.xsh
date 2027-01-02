@@ -87,7 +87,10 @@ export proc native_enter(xsh: Path, laputa_root: Path, system: Path, work: Path,
   let argv = ["xsh", f"{laputa_root}/system/native_entry.xsh", "--", f"{file}"]
   let environment = {XSH_MODULE_PATH: f"{laputa_root}"}
   let entry = if let output = log {
-    process.command_argv(xsh, argv, laputa_root, environment, stdout: output)
+    if ! output.exists() {
+      output.write("")
+    }
+    process.command_argv(xsh, argv, laputa_root, environment, stdout: output, stderr: output, stdout_append: true, stderr_append: true)
   } else {
     process.command_argv(xsh, argv, laputa_root, environment)
   }

@@ -53,9 +53,6 @@ export proc build(dest: Path) [fs, process, env, error] {
 
   env ({CC: f"{cc}", CFLAGS: "-O2", LDFLAGS: "-static", CONFIG_SHELL: shell.display()}) {
     run @configure
-    let status = p"config.status"
-    let lines = status.read_text()?.split("\n")
-    status.write([f"#!{shell}"].extend(lines[1..]).join("\n"))
     run $shell "build.sh"
   }
 

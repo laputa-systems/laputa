@@ -18,9 +18,16 @@ export let upstream_sources = []
 ## Declared output.
 export let filetree = [{path: p"usr/share/stderr-failure.txt", kind: "file"}]
 
-## Writes two stderr lines, then fails.
+## Writes stderr lines whose first two are beyond a 40-line tail, then fails.
 export proc build(dest: Path) [fs, env, error] -> Result[Unit, Error] {
-  eprint "first stderr line"
-  eprint "second stderr line"
+  for index in range(0, 46) {
+    if index == 0 {
+      eprint "first stderr line"
+    } else if index == 1 {
+      eprint "second stderr line"
+    } else {
+      eprint f"stderr padding line {index}"
+    }
+  }
   error.fail("intentional stderr failure")?
 }

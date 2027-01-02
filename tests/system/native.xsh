@@ -46,11 +46,14 @@ test test_a_view_has_only_its_mounts_no_network_and_a_read_only_checkout [fs, pr
   test.skip("unprivileged user and mount namespaces are unavailable") when ! namespaces.status.ok
   let checkout = fp"{root}/checkout"
   let shared = fp"{root}/shared"
+  let shared_link = fp"{root}/shared-link"
   checkout.mkdir()
   shared.mkdir()
+  shared_link.symlink(to: shared)
   fp"{checkout}/probe.xsh".write("""proc main() [fs, net, error] {
   assert p"/work/probe.xsh".write("changed") is Err(_)
   assert ! p"/home".exists()?
+  assert p"/linked".exists()?
   let interfaces = [line.split(":")[0].trim() for line in p"/proc/net/dev".lines()? if ":" in line]
   p"/shared/result".write(interfaces.join(" "))
 }
@@ -60,7 +63,7 @@ test test_a_view_has_only_its_mounts_no_network_and_a_read_only_checkout [fs, pr
   let tool = fp"{root}/tool"
   tool.mkdir()
   let _ = fs.copy_file(fp"{xsh.parent}/xsh", fp"{tool}/xsh")?
-  let command = native.NativeCommand(checkout:, cwd: p"/work", mounts: [{source: f"{shared}", target: "shared"}, {source: f"{tool}", target: "tool"}], argv: ["/tool/xsh", "/work/probe.xsh"], environment: {})
+  let command = native.NativeCommand(checkout:, cwd: p"/work", mounts: [{source: f"{shared}", target: "shared"}, {source: f"{shared_link}", target: "linked"}, {source: f"{tool}", target: "tool"}], argv: ["/tool/xsh", "/work/probe.xsh"], environment: {})
   let status = native.native_enter(fp"{tool}/xsh", laputa, p"/", fp"{root}/work", command)?
   assert status.ok
   assert fp"{shared}/result".read_text()? == "lo"
@@ -106,6 +109,14 @@ proc main(repo: Path) [fs, net, process, env, time, error] {
   let dependency_plan = plan.resolve(catalog.load(repo)?, remote, policy.aarch64_docker(), ["execute-dep"], false)?
   let _ = execute.build_plan(dependency_plan, repo, p"/tmp/store", "", 1)?
   print "native fixture proof ok"
+  let stderr_plan = plan.resolve(catalog.load(repo)?, remote, policy.aarch64_docker(), ["stderr-failure"], false)?
+  match execute.build_plan(stderr_plan, repo, p"/tmp/store", "", 2) {
+    Ok(_) => fail "native fixture built stderr-failure",
+    Err(problem) => print f"native stderr error: {problem.message}",
+  }
+  let proof_plan = plan.resolve(catalog.load(repo)?, remote, policy.aarch64_docker(), ["readelf-proof"], false)?
+  let _ = execute.build_plan(proof_plan, repo, p"/tmp/store", "", 1)?
+  print "native readelf proof ok"
 }
 
 main(@args)?
@@ -122,11 +133,15 @@ main(@args)?
       {source: f"{fixture}", target: "fixture"},
     ],
     argv: ["/bin/xsh", "/fixture/run.xsh", "--", "/fixture"],
-    environment: {XSH_MODULE_PATH: "/src/laputa", XSH_HOST: "/bin/xsh", LAPUTA_NATIVE_BUILD: "1"},
+    environment: {XSH_MODULE_PATH: "/src/laputa", XSH_HOST: "/bin/xsh", PATH: "/bin:/usr/lib/xsh/core:/usr/bin", LAPUTA_NATIVE_BUILD: "1"},
   )
   let status = native.native_enter(source_xsh, checkout, p"/", work, command, output, false)?
   let text = output.read_text()?
   assert status.ok, text
   assert "cmake" in text, text
   assert "native fixture proof ok" in text, text
+  assert "first stderr line" in text, text
+  assert "second stderr line" in text, text
+  assert "native stderr error:" in text, text
+  assert "native readelf proof ok" in text, text
 }

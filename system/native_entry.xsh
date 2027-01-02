@@ -3,8 +3,9 @@ use system.native
 
 proc bind(root: Path, mount: native.NativeMount) {
   let target = fp"{root}/{mount.target}"
-  let source = if mount.source.starts_with("/") { mount.source } else { f"{root}/{mount.source}" }
-  let meta = fp"{source}".metadata()?
+  let source_path = if mount.source.starts_with("/") { fp"{mount.source}" } else { fp"{root}/{mount.source}" }
+  let source = source_path.resolve()?
+  let meta = source.metadata()?
   target.parent().mkdir(parents: true)
   if ! target.exists()? {
     if meta.kind == "dir" {
@@ -13,7 +14,7 @@ proc bind(root: Path, mount: native.NativeMount) {
       target.write("")
     }
   }
-  linux.mount(bytes.from_text(source), target, options: ["rbind"])
+  linux.mount(bytes.from_text(source.display()), target, options: ["rbind"])
 }
 
 # An overlay without an upper layer is read-only, and it needs two lower ones.

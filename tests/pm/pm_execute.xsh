@@ -32,16 +32,19 @@ proc copied_execute_repository(ctx: TestContext, name: Str) [fs, env, error] -> 
 }
 
 test test_a_failed_build_prints_all_stderr_lines [fs, net, process, env, time, error] { |ctx|
-  let repo_root = copied_execute_repository(ctx, "execute-stderr-failure")?
-  let value = resolve_execute_plan_for_roots(repo_root, ["stderr-failure"])?
-  let store = execute_store(ctx, "execute-stderr-failure-store")?
-  let saved_plan = test.temp_path(ctx, name: "execute-stderr-failure-plan.json")
-  plan_json.write_plan(saved_plan, value)
-  let output = execute_plan_output(ctx, saved_plan, repo_root, store, 1)?
-  assert ! output.success, output.stderr
-  assert "first stderr line" in output.stderr, output.stderr
-  assert "second stderr line" in output.stderr, output.stderr
-  assert "intentional stderr failure" in output.stderr, output.stderr
+  for jobs in [1, 2] {
+    let repo_root = copied_execute_repository(ctx, f"execute-stderr-failure-{jobs}")?
+    let value = resolve_execute_plan_for_roots(repo_root, ["stderr-failure"])?
+    let store = execute_store(ctx, f"execute-stderr-failure-store-{jobs}")?
+    let saved_plan = test.temp_path(ctx, name: f"execute-stderr-failure-plan-{jobs}.json")
+    plan_json.write_plan(saved_plan, value)
+    let output = execute_plan_output(ctx, saved_plan, repo_root, store, jobs)?
+    let combined = output.stdout + "\n" + output.stderr
+    assert ! output.success, combined
+    assert "first stderr line" in combined, combined
+    assert "second stderr line" in combined, combined
+    assert "intentional stderr failure" in combined, combined
+  }
 }
 
 test test_a_recipe_cannot_resolve_an_undeclared_build_tool [fs, net, process, env, time, error] { |ctx|
