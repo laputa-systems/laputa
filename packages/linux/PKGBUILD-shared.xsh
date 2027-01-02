@@ -641,3 +641,20 @@ export proc write_default_builtin_initramfs(cc: Path) [fs, process, env, error] 
 
   p"usr/initramfs_inc_data".write(output.stdout)
 }
+
+## Start softdog before every driver. Upstream starts softdog among the last device drivers. An installed loader asks for it at boot (softdog.soft_active_on_boot) to end a hang, and a driver's probe is where a new kernel is most likely to hang. The watchdog core takes devices that register before it is up.
+export proc start_softdog_early() [fs, error] {
+  let source = p"drivers/watchdog/softdog.c"
+  let upstream = "module_init(softdog_init);"
+  let early = "core_initcall(softdog_init);"
+  let text = source.read_text()?
+  return when early in text
+
+  guard text.split(upstream).len() == 2 else {
+    return Err(
+      kbuild.ScriptError.Failed(kind: "linux-softdog", message: f"{source} does not have one {upstream}"),
+    )
+  }
+
+  source.write(text.replace(upstream, with: early))
+}

@@ -20,14 +20,15 @@ test test_linux_proof_checks_versioned_images_architecture_and_bzimage_headers [
       for setting in sata.trim().split("\n")
     ],
     {arch: "x86_64", config: f"CONFIG_X86_64=y\nCONFIG_SOFT_WATCHDOG=y\nCONFIG_VT=y\n{sandbox}{sata.replace("CONFIG_SATA_AHCI=y", with: "CONFIG_SATA_AHCI=m")}", image, accepted: false, diagnostic: "expected CONFIG_SATA_AHCI=y"},
-    {arch: "x86_64", config: "CONFIG_X86_64=y\n", image, accepted: false, diagnostic: "expected CONFIG_SOFT_WATCHDOG=y"},
+    {arch: "x86_64", config: f"CONFIG_X86_64=y\n{sata}", image, accepted: false, diagnostic: "expected CONFIG_SOFT_WATCHDOG=y"},
+    {arch: "aarch64", config: f"CONFIG_ARM64=y\nCONFIG_VT=y\n{sandbox}", image, accepted: false, diagnostic: "expected CONFIG_SOFT_WATCHDOG=y"},
     {arch: "x86_64", config: "CONFIG_ARM64=y\n", image, accepted: false, diagnostic: "expected CONFIG_X86_64=y"},
     {arch: "x86_64", config: "CONFIG_X86_64=y\nCONFIG_SOFT_WATCHDOG=y\n", image: bytes.from_ints([0 for index in range(518)])?, accepted: false, diagnostic: "missing MZ header"},
     {arch: "x86_64", config: "CONFIG_X86_64=y\nCONFIG_SOFT_WATCHDOG=y\n", image: bytes.concat([bytes.from_text("MZ"), bytes.from_ints([0 for index in range(516)])?]), accepted: false, diagnostic: "missing HdrS setup header"},
-    {arch: "aarch64", config: f"CONFIG_ARM64=y\nCONFIG_VT=y\n{sandbox}", image: bytes.from_text("arm64 kernel"), accepted: true, diagnostic: ""},
-    {arch: "aarch64", config: f"CONFIG_ARM64=y\n{sandbox}", image, accepted: false, diagnostic: "expected CONFIG_VT=y"},
+    {arch: "aarch64", config: f"CONFIG_ARM64=y\nCONFIG_SOFT_WATCHDOG=y\nCONFIG_VT=y\n{sandbox}", image: bytes.from_text("arm64 kernel"), accepted: true, diagnostic: ""},
+    {arch: "aarch64", config: f"CONFIG_ARM64=y\nCONFIG_SOFT_WATCHDOG=y\n{sandbox}", image, accepted: false, diagnostic: "expected CONFIG_VT=y"},
     @[
-      {arch: "aarch64", config: f"CONFIG_ARM64=y\nCONFIG_VT=y\n{sandbox.replace(setting, with: "")}", image, accepted: false, diagnostic: f"expected {setting}"}
+      {arch: "aarch64", config: f"CONFIG_ARM64=y\nCONFIG_SOFT_WATCHDOG=y\nCONFIG_VT=y\n{sandbox.replace(setting, with: "")}", image, accepted: false, diagnostic: f"expected {setting}"}
       for setting in sandbox.trim().split("\n")
     ],
     {arch: "aarch64", config: "CONFIG_X86_64=y\n", image, accepted: false, diagnostic: "expected CONFIG_ARM64=y"},

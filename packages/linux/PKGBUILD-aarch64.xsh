@@ -548,6 +548,8 @@ export proc build_scratch(cc: Path, srcarch: Str, ver: Str) [fs, process, env, t
     )
   }
 
+  PKGBUILD_shared.start_softdog_early()
+
   if (e"XSH_LINUX_KBUILD_ARCHIVE_ONLY" ?? "") == "1" {
     let plan_start = PKGBUILD_shared.timing_start("plan")
     let plan = PKGBUILD_shared.cached_package_plan(srcarch)?

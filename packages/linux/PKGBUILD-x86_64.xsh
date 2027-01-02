@@ -687,23 +687,6 @@ proc build_x86_realmode_payload(cc: Path) {
   )
 }
 
-# Upstream starts softdog among the last device drivers. An installed loader asks for it at boot (softdog.soft_active_on_boot) to end a hang, and a driver's probe is where a new kernel is most likely to hang, so it starts before every driver. The watchdog core takes devices that register before it is up.
-proc start_softdog_early() {
-  let source = p"drivers/watchdog/softdog.c"
-  let upstream = "module_init(softdog_init);"
-  let early = "core_initcall(softdog_init);"
-  let text = source.read_text()?
-  return when early in text
-
-  guard text.split(upstream).len() == 2 else {
-    return Err(
-      kbuild.ScriptError.Failed(kind: "linux-softdog", message: f"{source} does not have one {upstream}"),
-    )
-  }
-
-  source.write(text.replace(upstream, with: early))
-}
-
 ## Exported declaration `build_x86_64_scratch`.
 export proc build_x86_64_scratch(cc: Path, srcarch: Str, ver: Str) [fs, process, env, time, error] {
   let prepare_start = PKGBUILD_shared.timing_start("prepare")
@@ -724,7 +707,7 @@ export proc build_x86_64_scratch(cc: Path, srcarch: Str, ver: Str) [fs, process,
   generate_x86_rq_offsets_header(cc)
   generate_x86_capflags_source()
   generate_x86_inat_tables()
-  start_softdog_early()
+  PKGBUILD_shared.start_softdog_early()
   kbuild.generate_scsi_devinfo_table(p".")
   kbuild.generate_empty_root_dtb_asm(p".")
   kbuild.generate_crc32table_header(p".", cc)

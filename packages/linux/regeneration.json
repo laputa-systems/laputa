@@ -17,7 +17,7 @@
         {
           "path": "files/config/aarch64/base-aarch64.fragment",
           "scope": "package",
-          "sha256": "68842f0209fa411a90c744f82272c0d9d8358e5f627fdb5e235817ae50c52e8e"
+          "sha256": "70a97a437fbb57844451241b150b5f571f4eeae26cfbe1ee40d9a2e051d81ee6"
         }
       ],
       "sha256": "c7daffc2aa5a964969421942bb000e65a2b9866d2a2a11529689c379005ef1f1",
@@ -179,7 +179,7 @@
         {
           "path": "files/config/aarch64/base-aarch64.fragment",
           "scope": "package",
-          "sha256": "68842f0209fa411a90c744f82272c0d9d8358e5f627fdb5e235817ae50c52e8e"
+          "sha256": "70a97a437fbb57844451241b150b5f571f4eeae26cfbe1ee40d9a2e051d81ee6"
         },
         {
           "path": "files/config/x86_64/base-x86_64.fragment",
@@ -260,7 +260,7 @@
         {
           "path": "files/config/aarch64/base-aarch64.fragment",
           "scope": "package",
-          "sha256": "68842f0209fa411a90c744f82272c0d9d8358e5f627fdb5e235817ae50c52e8e"
+          "sha256": "70a97a437fbb57844451241b150b5f571f4eeae26cfbe1ee40d9a2e051d81ee6"
         },
         {
           "path": "files/config/x86_64/base-x86_64.fragment",
