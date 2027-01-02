@@ -13,7 +13,7 @@ use system.update_pack
 
 const installer_esp_partuuid = "77777777-7777-7777-7777-777777777777"
 # The image that carries both systems. Its next target is 512 MiB.
-const COMBINED_CEILING = 768 * 1024 * 1024
+const COMBINED_CEILING = 768MiB
 
 proc run_xsh_tool(root: Path, xsh: Path, tool: Path, argv: List[Str]) [fs, process, env, error] {
   host.installer_run_argv(
