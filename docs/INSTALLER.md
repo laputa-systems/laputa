@@ -1,8 +1,8 @@
 # Laputa Installer
 
-XSH builds a hybrid ISO from the [profile generations](QEMU.md). An x86_64
-image can offer both Server and Desktop. Single-profile images are available
-for x86_64 and aarch64.
+XSH builds a hybrid ISO from the [profile generations](QEMU.md). The x86_64
+image offers both Server and Desktop. aarch64 images carry one profile, and
+`INSTALLER_PROFILE=NAME` builds such an image for x86_64 too.
 
 **A new generation starts once.** Until it is confirmed, every reset returns to the
 generation that was confirmed last, even when the new kernel dies before userspace. On
@@ -12,12 +12,11 @@ by themselves.
 The generation is the profile build's own: the root filesystem inside
 its `disk.img` and its receipt are the payload, the installer writes that
 filesystem to the root partition and grows it, and the installed system's
-configuration is the profile overlay. The single-profile defaults remain
-`qemu-tinyland-ghostty` on x86_64 and `qemu-maintained` on aarch64.
+configuration is the profile overlay. aarch64 images carry `qemu-maintained`.
 
 ## One offline image for Server and Desktop
 
-Run `make installer-image ARCH=x86_64 INSTALLER_PROFILE=combined` with the
+Run `make installer-image ARCH=x86_64` with the
 installer packages available in the local mirror described below. This builds
 both generations and writes
 `target/laputa-installer-x86_64/laputa-installer-x86_64.iso`. The installer
@@ -48,29 +47,22 @@ verifies the required packs before partitioning, reconstructs the chosen
 release on the target state filesystem, and verifies every written root byte
 before growth. Single-profile media still carry a raw root filesystem.
 
-The combined format 2 image has not yet been built or qualified on a host
-with the profile bundles. The last combined ISO measured before the format 2
-manifest rename was 785,384,960 bytes. Pending proofs from a checkout with
-the installer mirror and built profiles:
+The image built on 2027-01-02 is 696,256,000 bytes (664 MiB). Both offline installs pass from it
+under KVM, and so do the five fault runs. To repeat the proof, with the installer packages in the
+local mirror:
 
 - Image and size:
-  `make installer-image ARCH=x86_64 INSTALLER_PROFILE=combined`, then
+  `make installer-image ARCH=x86_64`, then
   `make installer-census` for each profile's logical, allocated, file and
   duplicate bytes, the largest packages and files, and the bytes the two profiles share.
 - Offline installs:
-  `make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=server`
+  `make installer-qemu-test ARCH=x86_64 INSTALLER_CHOICE=server`
   and
-  `make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=desktop`.
-- Interrupted installs:
-  `LAPUTA_INSTALLER_TARGET_FAULT=disconnect make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=desktop`
-  and
-  `LAPUTA_INSTALLER_TARGET_FAULT=power-cut make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=desktop`, and
-  `LAPUTA_INSTALLER_TARGET_FAULT=power-cut-reconstruction make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=desktop`.
-- Corrupted payload and recovery:
-  `LAPUTA_INSTALLER_MEDIUM_FAULT=1 make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=desktop`
-  and
-  `LAPUTA_INSTALLER_MEDIUM_FAULT=read-error make installer-qemu-test ARCH=x86_64 INSTALLER_PROFILE=combined INSTALLER_CHOICE=desktop`;
-  packed media reject corruption before partitioning, leaving the target
+  `make installer-qemu-test ARCH=x86_64`, which installs Desktop.
+- Interrupted installs: the Desktop test with `LAPUTA_INSTALLER_TARGET_FAULT` set to
+  `disconnect`, `power-cut` or `power-cut-reconstruction`.
+- Corrupted payload and recovery: the Desktop test with `LAPUTA_INSTALLER_MEDIUM_FAULT` set to
+  `1` or `read-error`. Packed media reject corruption before partitioning, leaving the target
   untouched for a normal offline install afterwards.
 
 The installer's own root (the environment that runs `setup-laputa`) comes from

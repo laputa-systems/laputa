@@ -58,6 +58,27 @@ test test_installer_make_prepares_the_selected_profiles_before_one_image [proces
   }
 }
 
+proc installer_command(script: Str, target: Str, arch: Str) [process, error] -> Result[Str, Error] {
+  let output = run.text make -n --no-print-directory $target f"ARCH={arch}"
+  let found = [line for line in output.lines() if script in line]
+  assert found.len() == 1, output
+  Ok(found[0])
+}
+
+test test_installer_targets_default_to_combined_media_on_x86_64 [process, error] {
+  let install = installer_command("installer-qemu-test.xsh", "installer-qemu-test", "x86_64")?
+  assert "LAPUTA_INSTALLER_PROFILE=\"combined\"" in install
+  assert install.ends_with(" -- --profile desktop")
+  # A test of an installed disk needs the one profile on that disk.
+  for target in ["installer-generation-test", "installer-update-test"] {
+    assert "LAPUTA_INSTALLER_PROFILE=\"qemu-workstation\"" in installer_command(f"{target}.xsh", target, "x86_64")?
+  }
+  assert "LAPUTA_INSTALLER_PROFILE=\"qemu-tinyland-ghostty\"" in installer_command("installer-disk-test.xsh", "installer-disk-test", "x86_64")?
+  let single = installer_command("installer-qemu-test.xsh", "installer-qemu-test", "aarch64")?
+  assert "LAPUTA_INSTALLER_PROFILE=\"qemu-maintained\"" in single
+  assert "--profile" not in single
+}
+
 test test_combined_ci_requires_explicit_qemu_proof [error] {
   let combined = media_host.media_selection("combined")
   assert host.installer_ci_setting(combined, "1", "0") == "0"
