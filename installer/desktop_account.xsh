@@ -11,6 +11,8 @@ permit nopass root
 permit nopass :wheel as root cmd /usr/lib/laputa/drives-root.xsh args
 # The wifi command joins and forgets networks through this program, which reads one request, the password included, and takes no arguments.
 permit nopass :wheel as root cmd /usr/lib/laputa/wifi-root.xsh args
+# The launcher turns the machine off and restarts it through this program, which reads one word, takes no arguments and serves only the user at the screen.
+permit nopass :wheel as root cmd /usr/lib/laputa/power-root.xsh args
 """
 
 ## Whether the system at ROOT has a desktop.

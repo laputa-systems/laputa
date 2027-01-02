@@ -38,6 +38,36 @@ proc type_line(keyboard: Int, text: Str) {
   input.chord(keyboard, [KEY_ENTER])
 }
 
+# What the root step behind the launcher's entries says to USER_NAME, who asks it for REQUEST.
+proc refused(user_name: Str, request: Str) -> Result[Str, Error] {
+  let output = p"/run/laputa-drill-power"
+  let status = process.run(process.command_argv(p"/usr/lib/laputa/power-root.xsh", ["power-root.xsh"], env: {DOAS_USER: user_name}, stdin: bytes.from_text(request), stdout: output, stderr: output))?
+  guard status.shell_code()? == 1 else { fail f"power-root.xsh served {user_name}" }
+  output.read_text()?.trim()
+}
+
+# The launcher's entry turns the machine off without a password, but only after the word is typed.
+proc leave_from_launcher(session: desk.Session) {
+  let stranger = refused("root", "poweroff")?
+  guest.expect("power-needs-the-seat", stranger == "power: root is not at the screen", stranger)
+  let other = refused("laputa", "halt")?
+  guest.expect("power-knows-two-requests", other == "power: the request is poweroff or reboot", other)
+  KEPT.write(content("poweroff"))
+  let keyboard = input.open_device("QEMU Virtio Keyboard")?
+  defer unix.close_fd(keyboard)
+  time.sleep(3s)
+  if guest.is_locked(session) { guest.unlock(session, keyboard) }
+  let count = guest.start_entry(session, "poweroff")?
+  guest.wait_entry(session, "poweroff", count)
+  time.sleep(3s)
+  guest.close_entry(session, keyboard, "poweroff", count)
+  guest.expect("a-mistaken-enter-changes-nothing", true, "the entry closed and the session went on")
+  let again = guest.start_entry(session, "poweroff")?
+  guest.wait_entry(session, "poweroff", again)
+  time.sleep(3s)
+  type_line(keyboard, "off")
+}
+
 # What a person meets who wants the machine to do NAME: without doas it says what to type, doas wants the password, and with it, typed in the terminal, the machine goes down.
 proc leave(session: desk.Session, name: Str) {
   let plain = guest.as_user([SCRIPT, "plain", name])?
@@ -63,7 +93,7 @@ proc drill() -> Result[Unit, Error] {
   desk.wait_file(session.socket, "the desktop did not start", 120)
   let _ = desk.wait_windows(session.socket, 1, "the session did not start with one terminal", 120)?
   match step()? {
-    "poweroff" => leave(session, "poweroff")
+    "poweroff" => leave_from_launcher(session)
     "reboot" => {
       look("poweroff", true)
       leave(session, "reboot")

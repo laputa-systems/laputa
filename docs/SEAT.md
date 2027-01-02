@@ -32,6 +32,9 @@ has the screen and the keyboard. So the desktop user's own programs can wait for
 ends. They could also have ended the compositor or read its memory, since they run as the same user: the service separates that
 user from root, not the user's programs from each other.
 
+The service writes the process ID of the active client to `/run/seatd.sock.holder`, which only root reads, and empties the
+file when nobody has the seat. The launcher's power entries use it to serve only the user at the screen.
+
 A client that breaks the protocol, does not read its answers, or asks for a second seat is disconnected, and its devices are taken
 back. The kernel refuses descriptors that a client sends along. When there are 16 clients, the process that has the most of them loses one to make room for the next: one without a seat before one that waits, and never the active one.
 Each message is in the log at once. Clients can cause 50 lines in a minute, and 50 more about devices that do not open; the service counts the rest. A handoff that is retried says each problem once.

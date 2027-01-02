@@ -470,6 +470,14 @@ proc retry_handoff(before: Seat) -> Result[Seat, Error] {
   settle(release_console(after)?)
 }
 
+# What the file beside the socket says: the process ID of the client that has the screen and the keyboard, and nothing when no client does.
+pure holder(seat: Seat) -> Result[Str, Error] {
+  let active = seat.active
+  return Ok("") when active == null
+  let client = client_of(seat, active)?
+  Ok(if client.phase == .Active { f"{client.pid}" } else { "" })
+}
+
 proc listen(socket: Path, owners: Str) -> Result[Int, Error] {
   # The lock belongs to this process, so a socket that is there now has no owner.
   if socket.exists() {
@@ -488,6 +496,9 @@ proc main(socket: Path = SOCKET, owners: Str = GROUP) [fs, net, process, env, ti
   unix.signal_setup(["USR1", "USR2", "TERM", "INT"])
   let _lock = fs.lock(fp"{socket}.lock", nonblocking: true, mode: 0o600)?
   var seat = Seat(listener: listen(socket, owners)?, follows: console.follows()?, shown: null, clients: [], joined: [], active: null, next: null, pending: [], pending_console: null, leaving_console: false, arriving: false, disable_deadline: null, trouble: [], client_lines: Lines(left: 0, omitted: 0, again: 0), device_lines: Lines(left: 0, omitted: 0, again: 0))
+  let shown_to_root = fp"{socket}.holder"
+  var held = holder(seat)?
+  shown_to_root.write(held, mode: 0o600)
   let channel = e"NOTIFY_FD" ?? ""
   if channel != "" {
     let _ = unix.write_all_fd(channel.parse_int()?, b"\n")?
@@ -497,6 +508,11 @@ proc main(socket: Path = SOCKET, owners: Str = GROUP) [fs, net, process, env, ti
   var accept_at: Int? = null
   var retry_at: Int? = null
   while running {
+    let holds = holder(seat)?
+    if holds != held {
+      held = holds
+      shown_to_root.write(held, mode: 0o600)
+    }
     if let due = accept_at { accept_at = null when time.monotonic()? >= due }
     var watched = [{fd: client.fd, events: ["readable"]} for client in seat.clients]
     if accept_at == null { watched += [{fd: seat.listener, events: ["readable"]}] }
