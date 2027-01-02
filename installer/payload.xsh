@@ -1,7 +1,8 @@
 ##! The installer payload: one composed generation image, the receipt it carries, and the manifest that binds them to the media.
+use system.update_pack
 
 ## The payload manifest's format name.
-export const payload_format = "laputa-installer-payload-1"
+export const payload_format = "laputa-installer-payload-2"
 
 ## The x86_64 EFI stub shipped in the installer payload, relative to the payload directory.
 export const payload_efi_stub_path = "esp/stubx64.efi"
@@ -29,7 +30,7 @@ export pure payload_installer_kernel_cmdline(arch: Str) -> Str {
   f"root=PARTUUID={payload_installer_root_partuuid()} rootfstype=ext4 rootflags=noload rootwait rootdelay=2 ro {console} {video}loglevel={loglevel} devtmpfs.mount=1 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1"
 }
 
-## The GPT partition GUID of the raw generation image on the media.
+## The GPT partition GUID of the first generation on the media.
 export pure payload_image_partuuid() -> Str {
   "66666666-6666-6666-6666-666666666666"
 }
@@ -39,24 +40,30 @@ export pure payload_desktop_partuuid() -> Str {
   "88888888-8888-8888-8888-888888888888"
 }
 
-## What the media carries: the profile's composed root filesystem image and the SHA-256 of its generation receipt.
+## The compressed partition prefix and kernel. The root and receipt identities stay in the payload manifest.
+export type Packed = {object: update_pack.FileDigest, kernel: update_pack.FileDigest}
+
+## The profile's composed image and receipt. Single-profile media carry a raw image.
 export type PayloadManifest = {
   format: Str,
   profile: Str,
   image_bytes: Int,
   image_sha256: Str,
   receipt_sha256: Str,
+  pack: Packed?,
 }
+
+## One pack on the boot medium, with setup inputs on the read-only live root.
+export type Partition = {device: Path, directory: Path, manifest: PayloadManifest}
 
 ## Read and check the manifest at PATH.
 export proc payload_read(manifest_path: Path) [fs, error] -> Result[PayloadManifest, Error] {
-  let manifest = json.read(manifest_path)?.require(PayloadManifest)?
-
-  guard manifest.format == payload_format else {
-    return Err(error.failure(f"{manifest_path} is a {manifest.format} manifest, not {payload_format}"))
+  let document = json.read(manifest_path)?
+  let format = document.require(Record)?.get("format")?.require(Str)?
+  guard format == payload_format else {
+    return Err(error.failure(f"{manifest_path} is a {format} manifest, not {payload_format}"))
   }
-
-  manifest
+  document.require(PayloadManifest)?
 }
 
 ## Copy the first LENGTH bytes of the payload partition MEDIUM to TARGET. The source is a block device, which `bytes.copy_file` refuses, so the copy moves fixed chunks.
@@ -101,6 +108,42 @@ export proc payload_verify_image(target: Path, length: Int, expected: Str) [fs, 
     return Err(PayloadError.Failed(f"the image on {target} does not match its manifest"))
   }
   Ok(actual)
+}
+
+## Verify only the pack bytes. GPT sector padding is outside the compressed object.
+export proc verify_partition(source: Partition) [fs, error] -> Result[Unit, Error] {
+  guard let packed = source.manifest.pack else { fail "expected a packed generation" }
+  let actual = payload_image_sha256(source.device, packed.object.size)?
+  guard actual == packed.object.sha256 else { fail f"the pack on {source.device} does not match its manifest" }
+}
+
+## The exact output identities that the payload manifest binds.
+export proc partition_outputs(source: Partition) [fs, error] -> Result[List[update_pack.FileDigest], Error] {
+  guard let packed = source.manifest.pack else { fail "expected a packed generation" }
+  [
+    {size: source.manifest.image_bytes, sha256: source.manifest.image_sha256},
+    packed.kernel,
+    {size: (source.directory / "generation.json").metadata()?.size, sha256: source.manifest.receipt_sha256},
+  ]
+}
+
+## Check the recipe's expected base and outputs before partitioning.
+export proc check_partition_recipe(source: Partition, base: List[update_pack.FileDigest]) [fs, error] {
+  guard let packed = source.manifest.pack else { fail "expected a packed generation" }
+  update_pack.check_partition_recipe(source.device, packed.object.size, base, partition_outputs(source)?)
+}
+
+## Restore the exact release on XFS. The verified root becomes the initial rollback image.
+export proc restore_partition(source: Partition, directory: Path, base: update_pack.Release?) [fs, error] -> Result[update_pack.Release, Error] {
+  let manifest = source.manifest
+  guard let packed = manifest.pack else { fail "expected a packed generation" }
+  let before = if base != null { update_pack.Base(root: base.root, kernel: base.kernel) } else { null }
+  let expected = partition_outputs(source)?
+  (directory / "esp").mkdir()
+  let release = update_pack.Release(root: directory / "root.ext4", kernel: directory / payload_efi_kernel_path, receipt: directory / "generation.json")
+  let _ = update_pack.apply_partition(source.device, packed.object.size, before, release, expected)?
+  (source.directory / payload_efi_stub_path).copy(to: directory / payload_efi_stub_path)
+  release
 }
 
 ## Write the manifest for a payload to PATH.

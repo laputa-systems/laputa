@@ -105,7 +105,7 @@ PNPM_ROOT ?= $(MIRROR)/target/pnpm
 	asterinas-test asterinas-boot asterinas-clean asterinas-viability asterinas-shell \
 	profile-plan profile-build profile-test profile-boot profile-clean census-workstation wifi-workstation terminal-workstation remote-workstation \
 	test-pm-native test-pm-docker xsh-native update-checksums \
-	installer-profile installer-image installer-qemu-test installer-disk-test \
+	installer-profile installer-image installer-census installer-qemu-test installer-disk-test \
 	installer-generation-test installer-update-test installer-qemu-manual \
 	mirror mirror-build mirror-test mirror-frontend mirror-demo mirror-build-x86_64-musl deploy-mirror deploy-mirror-fresh preflight-mirror mirror-clean
 
@@ -569,12 +569,16 @@ update-checksums: need-xsh
 # The installer deploys the composed generation of INSTALLER_PROFILE: its
 # root filesystem image and receipt come from that profile's build, and
 # everything else the installed system needs comes from the profile overlay.
+# x86_64 media offer both systems, and INSTALLER_CHOICE names the one a test
+# installs.
 # The installer's own root imports ARCH's installer roots from the local
 # mirror, so the image targets need `make mirror` running and `make publish`
 # done for those roots; the QEMU proof builds the image, installs it, checks
 # the grown filesystem, and boots the installed disk (KVM on x86_64).
-INSTALLER_PROFILE ?= $(if $(filter aarch64,$(ARCH)),qemu-maintained,qemu-tinyland-ghostty)
+INSTALLER_PROFILE ?= $(if $(filter aarch64,$(ARCH)),qemu-maintained,combined)
+INSTALLER_CHOICE ?= $(if $(filter combined,$(INSTALLER_PROFILE)),desktop)
 INSTALLER_ENV = LAPUTA_REPO_URL="$(MIRROR_URL)" LAPUTA_INSTALLER_PROFILE="$(INSTALLER_PROFILE)"
+INSTALLER_QEMU_ARGS = $(if $(INSTALLER_CHOICE),-- --profile $(INSTALLER_CHOICE))
 
 installer-profile: need-xsh
 	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) installer/build_profiles.xsh -- $(INSTALLER_PROFILE)
@@ -582,17 +586,22 @@ installer-profile: need-xsh
 installer-image: need-xsh installer-profile
 	$(HOST_XSH_ENV) $(INSTALLER_ENV) $(XSH_HOST) build-installer-common.xsh -- $(ARCH)
 
-installer-qemu-test: need-xsh installer-profile
-	$(HOST_XSH_ENV) $(INSTALLER_ENV) LAPUTA_INSTALLER_ARCH=$(ARCH) $(XSH_HOST) installer-qemu-test.xsh
+installer-census: need-xsh
+	$(HOST_XSH_ENV) $(XSH_HOST) installer-census.xsh
 
+installer-qemu-test: need-xsh installer-profile
+	$(HOST_XSH_ENV) $(INSTALLER_ENV) LAPUTA_INSTALLER_ARCH=$(ARCH) $(XSH_HOST) installer-qemu-test.xsh $(INSTALLER_QEMU_ARGS)
+
+# Its boots ask the installed root for answers, so it needs a profile whose image carries the boot probe.
+installer-disk-test: override INSTALLER_PROFILE := $(INSTALLER_PROFILE:combined=qemu-tinyland-ghostty)
 installer-disk-test: need-xsh installer-profile
 	$(HOST_XSH_ENV) $(INSTALLER_ENV) LAPUTA_INSTALLER_ARCH=$(ARCH) $(XSH_HOST) installer-disk-test.xsh
 
-# Run installer-qemu-test first; it leaves the installed disk this boots copies of.
+# These two boot copies of the disk that installer-qemu-test left, so they take the profile it installed.
+installer-generation-test installer-update-test: override INSTALLER_PROFILE := $(INSTALLER_PROFILE:combined=$(if $(filter server,$(INSTALLER_CHOICE)),qemu-maintained,qemu-workstation))
 installer-generation-test: need-xsh
 	$(HOST_XSH_ENV) $(INSTALLER_ENV) LAPUTA_INSTALLER_ARCH=$(ARCH) LAPUTA_SECOND_BUNDLE='$(SECOND_BUNDLE)' $(XSH_HOST) installer-generation-test.xsh
 
-# This one too boots copies of the disk that installer-qemu-test left.
 installer-update-test: need-xsh
 	$(HOST_XSH_ENV) $(INSTALLER_ENV) LAPUTA_INSTALLER_ARCH=$(ARCH) $(XSH_HOST) installer-update-test.xsh
 

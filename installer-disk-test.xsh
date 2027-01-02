@@ -469,7 +469,8 @@ proc main(...argv: List[Str]) [fs, process, net, env, time, error] {
     let install = installer_proof.installer_proof_install({
       root,
       arch,
-      profile_name,
+      media_profile: profile_name,
+      profile_choice: null,
       profile,
       outputs,
       work,

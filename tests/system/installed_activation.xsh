@@ -36,6 +36,12 @@ proc require_scenario(ctx: TestContext, scenario: Str) {
   let modules = fp"{work}/modules"
   let checkout = fs.cwd()?
   fs.install(p"tests/system/fixtures/installed_disk.xsh", fp"{modules}/system/installed_disk.xsh", 0o644, parents: true)
+  # The installed path is fixed; the host fixture supplies the host's cp instead.
+  let copy = process.which("cp")?.display()
+  let saved = p"system/saved_files.xsh".read_text()?.replace("/usr/bin/cp", with: copy)
+  fp"{modules}/system/saved_files.xsh".write(saved)
+  let kept = p"system/kept_files.xsh".read_text()?.replace("/usr/bin/cp", with: copy)
+  fp"{modules}/system/kept_files.xsh".write(kept)
   let devices = fp"{work}/devices"
   devices.mkdir()
   fp"{devices}/stub.efi".write(efi_stub.fixture_stub()?)
