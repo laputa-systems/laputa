@@ -108,6 +108,13 @@ export pure maintenance_manifest_rel(spec: MaintenanceSpec) -> Str? {
   null
 }
 
+const OUTPUT_VERSION_RE = rx"-[0-9]+([.][0-9]+)+"
+
+# Output path without the version in its file name, so a pin bump keeps its identity.
+pure output_identity(path: Str) -> Str {
+  OUTPUT_VERSION_RE.replace(path, with: "")
+}
+
 ## Maintenance input identities compare package, tool name and output without versions.
 export pure maintenance_identities(spec: MaintenanceSpec, manifest: MaintenanceManifest?) -> List[Str] {
   var raw: List[Str] = []
@@ -117,7 +124,7 @@ export pure maintenance_identities(spec: MaintenanceSpec, manifest: MaintenanceM
       raw += [f"{record.package} tool {tool.name}"]
     }
     for output in record.outputs {
-      raw += [f"{record.package} output {output}"]
+      raw += [f"{record.package} output {output_identity(output)}"]
     }
     if record.manifest != null {
       if let loaded = manifest {
@@ -129,7 +136,7 @@ export pure maintenance_identities(spec: MaintenanceSpec, manifest: MaintenanceM
           for tool in item.tools {
             raw += [f"{record.package} tool {tool.name}"]
           }
-          raw += [f"{record.package} output {item.file}"]
+          raw += [f"{record.package} output {output_identity(item.file)}"]
         }
       }
     }

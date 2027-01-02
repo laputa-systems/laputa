@@ -51,7 +51,10 @@ update to the next kernel point release or change a configuration fragment:
    `regeneration.json`. If a ported upstream generator (`*.pl` or `*.bc`)
    changed, it stops instead: review and update the XSH port, then record the
    new generator digest before rerunning.
-3. Run `verify` from a fresh extraction of the same pinned tarball.
+3. Run `XSH_MODULE_PATH="$PWD" xsh pm.xsh -- repo update-checksums --repo . linux`
+   to record the new source and regenerated file checksums in the recipe, and
+   update the Linux version in `qualification/native-census/maintenance.json`.
+4. Run `verify` from a fresh extraction of the same pinned tarball.
 
 Check only the manifest, recorded inputs and checked-in bytes with:
 

@@ -95,7 +95,7 @@ test test_maintenance_ratchet_rejects_added_tool_and_accepts_version_bump {
             yield source + " 9.9.9"
           }
         }
-        {...pkg, tools: bumped_tools, sources: bumped_sources}
+        {...pkg, tools: bumped_tools, sources: bumped_sources, outputs: ["files/generated/fontconfig-9.9.9-generated.tar.xz"]}
       } else {
         pkg
       }
@@ -103,6 +103,18 @@ test test_maintenance_ratchet_rejects_added_tool_and_accepts_version_bump {
   }
   let bumped_spec = {...baseline, packages: bumped_packages}
   assert build_closure.maintenance_ratchet_ok(bumped_spec, baseline, null, null)
+
+  let extra_output_packages = collect {
+    for pkg in baseline.packages {
+      yield if pkg.package == "mesa-aurora" {
+        {...pkg, outputs: pkg.outputs + ["files/generated/mesa-aurora-27.0.0-generated-3.tar.xz"]}
+      } else {
+        pkg
+      }
+    }
+  }
+  let extra_output = build_closure.maintenance_additions({...baseline, packages: extra_output_packages}, baseline, null, null)
+  assert extra_output == ["mesa-aurora output files/generated/mesa-aurora-generated-3.tar.xz"]
 
   let expanded_records = collect {
     for record in manifest.generated {

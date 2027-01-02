@@ -95,9 +95,9 @@ generator, tool or output in the Linux regeneration manifest, relative to the
 given revision; versions and source strings are not compared, so pin bumps pass.
 It runs in CI beside the CMake ratchet.
 
-`tests/pm/linux_regeneration.xsh` checks manifest rejection cases and perlasm
-helper outputs compared with literals derived from the real Perl output, and
-`tests/system/native_census_maintenance.xsh` checks the maintenance census and
+`tests/pm/linux_regeneration.xsh` checks manifest rejection cases,
+`tests/pm/perlasm.xsh` compares perlasm helper outputs with literals derived
+from the real Perl output, and `tests/system/native_census_maintenance.xsh` checks the maintenance census and
 ratchet. Full Linux regeneration verification is run by hand with the offline
 command in [the Linux README](../packages/linux/README.md); `verify` regenerates
 every recorded file for both architectures and compares bytes.

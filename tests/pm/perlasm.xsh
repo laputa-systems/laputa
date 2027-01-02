@@ -24,6 +24,15 @@ test test_perlasm_eval_expr_matches_perl_output {
   assert perlasm.eval_backticks(rendered, {}, {})? == "\t# 18 and 8"
 }
 
+test test_perlasm_replace_first_changes_only_the_first_match {
+  let replaced = perlasm.replace_first("mov x0, x0", rx"x([0-9])", "w$1")
+  assert replaced.matched
+  assert replaced.text == "mov w0, x0"
+  let missed = perlasm.replace_first("mov x0", rx"v[0-9]", "q0")
+  assert !missed.matched
+  assert missed.text == "mov x0"
+}
+
 test test_perlasm_comment_header_matches_checked_in_output {
   let input = "#! /usr/bin/env perl\n# SPDX-License-Identifier: GPL-2.0\n\n# This code is taken from the OpenSSL project but the author (Andy Polyakov)\nprint \"x\";\n"
   let checked = p"packages/linux/files/generated/sha256-core.S".read_text()?
