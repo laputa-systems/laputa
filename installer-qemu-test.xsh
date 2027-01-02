@@ -41,6 +41,14 @@ proc target_fault_mode() [env, error] -> Result[TargetFaultMode, Error] {
   }
 }
 
+proc topology() [env, error] -> Result[installer_proof.InstallerTopology, Error] {
+  match host.installer_env_value("LAPUTA_INSTALLER_TOPOLOGY", "virtio") {
+    "virtio" => .VirtioControl
+    "usb-sata" => .UsbSata
+    else => Err(error.failure("LAPUTA_INSTALLER_TOPOLOGY must be virtio or usb-sata"))
+  }
+}
+
 proc env_int(name: Str, fallback: Int) -> Result[Int] {
   host.installer_env_value(name, f"{fallback}") as Int
 }
@@ -107,6 +115,27 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
       ReadError => installer_proof.installer_proof_medium_read_error(request)
       Normal => {}
     }
+    return
+  }
+
+  if topology()? == .UsbSata {
+    guard mode == .Normal and target_fault == .TargetNone else { fail "the USB SATA proof takes no fault" }
+    let install = installer_proof.installer_proof_build_and_install(request, .UsbSata)?
+    let ready_ms = installer_proof.installer_proof_sata_reboot(request, workstation_proof.proof_disk(profile, root, work)?)?
+    for report in install.reports {
+      print f"  {phase.phase_name(report.phase)} {report.ms} ms"
+    }
+    let timing = json.encode({
+      profile: profile_name,
+      boot: "usb-sata",
+      build_ms: install.build_ms,
+      install_ms: install.install_ms,
+      ready_ms,
+      total_ms: (time.monotonic()? - total_started) / 1000000,
+      receipt_sha256: install.receipt_sha256,
+      iso_sha256: hash.sha256(installer_iso)?.hex(),
+    })?
+    print "LAPUTA_INSTALLER_TIMING" $timing
     return
   }
 
@@ -181,6 +210,7 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
     disk_ready_ms,
     total_ms,
     receipt_sha256: install.receipt_sha256,
+    iso_sha256: hash.sha256(installer_iso)?.hex(),
   })?
   print "LAPUTA_INSTALLER_TIMING" $timing
   print "installer qemu logs:" $installer_log $installer_qemu_log fp"{work}/installed-state"

@@ -69,11 +69,14 @@ booted under QEMU 11.1.4, q35 TCG, Broadwell-v2, two CPUs, 4 GiB, EDK2,
 no NIC and xHCI USB storage with a disposable writable overlay. Attach a
 blank 32 GiB disk as `ide-hd,bus=ide.0` on ICH9 AHCI, then repeat as
 `virtio-blk-pci`. Compare `cat /proc/partitions` and `setup-laputa`.
-Only VirtIO appeared as a blank target. Both runs refused the installer
-`/dev/sda`. The x86 kernel fragment disables ATA. With read-only USB the
-kernel instead failed to mount the writable installer root (error -30).
-TCG lacked PCID, TSC deadline and INVPCID. This isolates storage discovery
-on older media and leaves physical performance and installation untested.
+Only VirtIO appeared as a blank target, because that media's kernel had no
+ATA driver. With read-only USB it failed to mount its writable root.
+
+Current media fixes both. `make installer-qemu-test` with
+`LAPUTA_INSTALLER_TOPOLOGY=usb-sata` installs each profile from read-only USB
+to AHCI SATA on that CPU model, then boots the disk alone to the profile's
+ready marker. See [installer proof](INSTALLER.md). TCG lacks PCID, TSC
+deadline and INVPCID, so physical performance and hardware stay untested.
 
 ### Xnet distribution, 2026-12-31
 

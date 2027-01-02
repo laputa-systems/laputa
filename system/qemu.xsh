@@ -14,6 +14,7 @@ use vmlib.vm
 export const guest_poweroff_timeout_seconds = 60
 const capture_request_prefix = "LAPUTA_PROOF_SCREENSHOT "
 const capture_name = rx"^[a-z]+(-[a-z]+)*$"
+const no_display = ["-display", "none"]
 
 ## Whether a disposable qualification guest has a virtio network device and
 ## which existing host TAP device it uses.
@@ -228,6 +229,20 @@ pure gpu_args(profile: types.SystemProfile) -> List[Str] {
   }
 }
 
+## The display a headless proof of PROFILE needs: an OpenGL device starts only behind a display that has OpenGL.
+export pure qemu_test_display(profile: types.SystemProfile) -> List[Str] {
+  if profile.qemu_gpu == .Virtio2d { no_display } else { ["-display", "egl-headless"] }
+}
+
+pure input_args() -> List[Str] {
+  ["-device", "virtio-keyboard-pci", "-device", "virtio-tablet-pci", "-device", "virtio-mouse-pci"]
+}
+
+## The GPU and input devices PROFILE's guest draws to and reads from.
+export pure qemu_screen_argv(profile: types.SystemProfile) -> List[Str] {
+  [@gpu_args(profile), @input_args()]
+}
+
 ## The WAV file the host audio backend records for a profile with a guest sound device.
 export pure audio_wav_path(outputs: build.ProfileOutputs) -> Path {
   fp"{outputs.root}/audio.wav"
@@ -249,11 +264,7 @@ export pure qemu_command_argv(
   variables: QemuVariables = DiscardVariables,
 ) -> List[Str] {
   let target = value.target
-  let display: List[Str] = match profile.qemu_gpu {
-    types.Virtio2d => if mode == .Test { ["-display", "none"] } else { interactive_display(target, false) }
-    types.Virgl => if mode == .Test { ["-display", "egl-headless"] } else { interactive_display(target, true) }
-    types.Venus(_) => if mode == .Test { ["-display", "egl-headless"] } else { interactive_display(target, true) }
-  }
+  let display = if mode == .Test { qemu_test_display(profile) } else { interactive_display(target, profile.qemu_gpu != .Virtio2d) }
   let kernel_args = match kernel_boot {
     DirectKernel => ["-kernel", outputs.kernel.display(), "-append", kernel_cmdline(target, mode, profile.proof)]
     Firmware(firmware) => qemu_firmware_argv(firmware, firmware_kernel_words(mode, profile.proof), variables)
@@ -305,12 +316,7 @@ export pure qemu_command_argv(
     @user_net_argv(),
     @gpu_args(profile),
     @audio_args,
-    "-device",
-    "virtio-keyboard-pci",
-    "-device",
-    "virtio-tablet-pci",
-    "-device",
-    "virtio-mouse-pci",
+    @input_args(),
     "-qmp",
     f"unix:{outputs.qmp_socket},server,nowait",
     @display,
@@ -359,27 +365,27 @@ pure usb_sata_console_paths(console: QemuInstallerConsole) -> List[Path] {
   }
 }
 
-pure usb_sata_console(console: QemuInstallerConsole) -> List[Str] {
+pure usb_sata_console(console: QemuInstallerConsole, display: List[Str] = no_display) -> List[Str] {
   match console {
-    SerialFile(log) => ["-display", "none", "-serial", f"file:{log}", "-monitor", "none"]
+    SerialFile(log) => [@display, "-serial", f"file:{log}", "-monitor", "none"]
     SerialStdio => ["-nographic", "-serial", "stdio", "-monitor", "none"]
   }
 }
 
 pure usb_sata_base(value: vm.QemuConfig, firmware: vm.Firmware, words: Str) -> List[Str] {
-  [value.qemu.display(), "-M", "q35,accel=tcg", "-cpu", "Broadwell-v2", "-smp", "2", "-m", "4096", @qemu_firmware_argv(firmware, words), "-nic", "none", "-no-reboot"]
+  [value.qemu.display(), "-M", "q35,accel=tcg", "-cpu", "Broadwell-v2", "-smp", "2", "-m", "4096", @qemu_firmware_argv(firmware, words), "-no-reboot"]
 }
 
 ## Construct the offline UEFI installer boot with read-only USB media and an AHCI target.
 export proc qemu_usb_sata_installer_argv(value: vm.QemuConfig, firmware: vm.Firmware, words: Str, installer_iso: Path, target_image: Path, console: QemuInstallerConsole, qmp_socket: Path) [error] -> Result[List[Str], Error] {
   usb_sata_inputs(value, firmware, [installer_iso, target_image, qmp_socket, @usb_sata_console_paths(console)])
-  [@usb_sata_base(value, firmware, words), "-device", "qemu-xhci,id=usb", "-drive", f"if=none,id=installer,format=raw,readonly=on,file={installer_iso}", "-device", "usb-storage,drive=installer,bootindex=0", "-drive", f"if=none,id=target,format=raw,file={target_image}", "-device", "ide-hd,drive=target,bus=ide.0", "-qmp", f"unix:{qmp_socket},server,nowait", @usb_sata_console(console)]
+  [@usb_sata_base(value, firmware, words), "-nic", "none", "-device", "qemu-xhci,id=usb", "-drive", f"if=none,id=installer,format=raw,readonly=on,file={installer_iso}", "-device", "usb-storage,drive=installer,bootindex=0", "-drive", f"if=none,id=target,format=raw,file={target_image}", "-device", "ide-hd,drive=target,bus=ide.0", "-qmp", f"unix:{qmp_socket},server,nowait", @usb_sata_console(console)]
 }
 
-## Construct a disk-only offline UEFI reboot without modifying the installed image.
-export proc qemu_sata_reboot_argv(value: vm.QemuConfig, firmware: vm.Firmware, target_image: Path, console: QemuInstallerConsole, qmp_socket: Path, words: Str = "") [error] -> Result[List[Str], Error] {
+## Construct a disk-only UEFI reboot without modifying the installed image. Its network answers DHCP and reaches nothing outside the guest.
+export proc qemu_sata_reboot_argv(value: vm.QemuConfig, firmware: vm.Firmware, target_image: Path, console: QemuInstallerConsole, qmp_socket: Path, words: Str = "", display: List[Str] = no_display) [error] -> Result[List[Str], Error] {
   usb_sata_inputs(value, firmware, [target_image, qmp_socket, @usb_sata_console_paths(console)])
-  [@usb_sata_base(value, firmware, words), "-drive", f"if=none,id=target,format=raw,snapshot=on,file={target_image}", "-device", "ide-hd,drive=target,bus=ide.0,bootindex=0", "-qmp", f"unix:{qmp_socket},server,nowait", @usb_sata_console(console)]
+  [@usb_sata_base(value, firmware, words), "-nic", "user,restrict=on,model=virtio-net-pci", "-drive", f"if=none,id=target,format=raw,snapshot=on,file={target_image}", "-device", "ide-hd,drive=target,bus=ide.0,bootindex=0", "-qmp", f"unix:{qmp_socket},server,nowait", @usb_sata_console(console, display)]
 }
 
 pure installer_target(host: vm.QemuTarget) -> vm.QemuTarget {
