@@ -15,8 +15,6 @@ unix.exec(process.command_argv(
     PATH: "/usr/lib/rust-nightly/bin:/usr/local/bin:/usr/bin:/bin",
     LANG: "C.UTF-8",
     PAGER: "less",
-    # Crabc's allocator otherwise keeps freed memory until the program's next allocation (CRAB-75).
-    MIMALLOC_PURGE_DELAY: "0",
     # view shows movie thumbnails and silent previews through this player.
     TINYLAND_PLAYER_PREVIEWS: "/usr/bin/player",
   },

@@ -28,7 +28,7 @@ export let linux_kernel_source = {
 }
 
 ## The shared compositor, daemon, and protocol workspace commit.
-export const tinyland_revision = "47dee1193f23ecb1e070cd8ee6677dd6a2493cad"
+export const tinyland_revision = "a6214fa7a3bf20526d0c546564004fc73ecfe3fa"
 
 ## Checksum-pinned workspace and dependency sources shared by its packages.
 export let tinyland_workspace_sources = [
@@ -36,7 +36,7 @@ export let tinyland_workspace_sources = [
     source: fp"https://github.com/laputa-systems/tinyland/archive/{tinyland_revision}.tar.gz",
     kind: "auto",
     architectures: ["all"],
-    checksums: [{arch: "all", sha256: "6fdf8f5093aaf3f92db3455eee36494c65493e914f970f259ca3cf9c2fd55651"}],
+    checksums: [{arch: "all", sha256: "ecb69ab76464132d9c146be5a602ff217797ecb031b5eec8bbe39c7874ef4a02"}],
   },
   {
     source: fp"https://raw.githubusercontent.com/laputa-systems/tinyland/{tinyland_revision}/Cargo.lock => vendor",
@@ -76,7 +76,7 @@ export let oxish_release_source = {
 export const oxish_release_documents = ["LICENSE-APACHE", "LICENSE-MIT", "THIRD-PARTY.md", "provenance.json"]
 
 ## Both halves of the installed Crabc ABI must move with the generation.
-export const crabc_revision = "221ebad38e2a808de811c482191f586adce45a1b"
+export const crabc_revision = "45fd7fa3de05c540d24b724d1daadd55eca6bf6e"
 
 ## The dynamic archive holds both the interpreter and development files.
 export let crabc_dynamic_source = {
@@ -84,8 +84,8 @@ export let crabc_dynamic_source = {
   kind: "archive",
   architectures: ["all"],
   checksums: [
-    {arch: "aarch64", sha256: "07f050e007b7580576a566d818f8af2b74ec6ec7fdf2a0d07bb1979bd4a8c940"},
-    {arch: "x86_64", sha256: "dc4c6cf44453004e4466628a51eae66387ac64152181a07eeb3ed3f53f3a7bec"},
+    {arch: "aarch64", sha256: "12ef03ef4445c6610d8ef5bf8f4506207aed40170bcaece1499a52a67ca3703d"},
+    {arch: "x86_64", sha256: "28ddcfbf7493b3d6a9f680b208b7d36a57652a67e7b5525355abf4250a2087ab"},
   ],
 }
 
@@ -95,7 +95,7 @@ export let crabc_static_source = {
   kind: "archive",
   architectures: ["all"],
   checksums: [
-    {arch: "aarch64", sha256: "8b735aa69b1778a5aaec18eb9a82be00ed958d11a7a06d5b5b1c6e5f771ddb64"},
-    {arch: "x86_64", sha256: "cb310e5f977fd38223c2ff5873c1ef11d511e71670788da396d96c60b654dbf1"},
+    {arch: "aarch64", sha256: "38b504fbbd261d1045dd900c8417713a20b1be99ae579eea53fe2cbcc51fbe00"},
+    {arch: "x86_64", sha256: "bb28b89cdfb2e9fce871389b2c46f9fcff855f0374e0b5cdb1cb104a30b79f1b"},
   ],
 }
