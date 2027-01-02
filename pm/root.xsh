@@ -142,10 +142,10 @@ export const static_outputs: Map[StaticProducer] = {
     },
     paths: ["usr/bin/tailscale", "usr/bin/tailscaled"],
   },
-  "tinyland-launcher-0.1.0-12": {
+  "tinyland-launcher-0.1.0-13": {
     recipes: {
-      x86_64: "2e7250db2d35429a7a4d68130c6a3a4d13d019b7b5dd64484b0e46b5dc5e3b87",
-      aarch64: "af0950c3d64af4d175eb0ea4e18c2d24200a0ded8e4885f1dbb2a04fd0f678f1",
+      x86_64: "95db5485a6ef436caee1854e67d41b668049086c1465edac8cc7df479fe5e2c6",
+      aarch64: "18bf1cad79301834ba6e68ca606e6bef26c9c467767df3ececc83a1ebbef3b24",
     },
     paths: ["usr/bin/see", "usr/bin/view", "usr/bin/tinyland-bar", "usr/bin/tinyland-launcher"],
   },
