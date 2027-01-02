@@ -650,9 +650,9 @@ the working copy at `/home/josh/repos/play` (commit `26e63f8`, no v0.43.2 tag
 there), because the package installs a prebuilt release; the installed
 `player` imports `compress2` and no other zlib symbol. The `build-essential-native`
 members (`ca-certificates`, `musl`, `zlib`, `llvm-toolchain`, `pkgconf`,
-`gluon`, `cmake`, `m4`, `flex`, `bison`, `linux-headers`) and the `cargo` and
-`xsh` packages that its plan also builds have no ELF with `libz.so.1` in
-`DT_NEEDED` or an undefined zlib symbol. `cmake`, `cargo`, `xsh`, `ffmpeg` and
+`gluon`, `cmake`, `m4`, `flex`, `bison`, `linux-headers`) and the `rust-nightly`
+and `xsh` packages that its plan also builds have no ELF with `libz.so.1` in
+`DT_NEEDED` or an undefined zlib symbol. `cmake`, `rust-nightly`'s cargo, `xsh`, `ffmpeg` and
 several `llvm-toolchain` binaries contain zlib strings, which this scan cannot
 attribute to a bundled copy; such a copy is outside this package.
 

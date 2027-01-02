@@ -238,8 +238,8 @@ read `/etc/laputa/trust-policy`. Root omission is enforced, but a blocked
 intermediate that reaches a retained root remains accepted. uv remains an
 explicit gap in per-consumer intermediate distrust enforcement.
 
-The `cargo` package repackages the upstream musl distribution and `ntpd-rs`
-is built from source against upstream `rustls-webpki` 0.103.15 through
+The `rust-nightly` package repackages the upstream musl distributions and
+`ntpd-rs` is built from source against upstream `rustls-webpki` 0.103.15 through
 `rustls-platform-verifier` 0.7.1. Neither reads `/etc/laputa/trust-policy`,
 so both share the uv gap. `ntpd-rs` fetches no data over TLS beyond NTS key
 exchange with its three configured operators, but a blocked intermediate
@@ -284,9 +284,9 @@ Enforcing consumers: XSH and `tailscaled`. Non-enforcing consumers: `uv`,
 `rustls-platform-verifier` 0.7.1 and `rustls-webpki` 0.103.15 with the
 retained `cross-r1` root as an extra root, calling `verify_server_cert`
 directly; it is not a full NTS-KE handshake. The `cargo` row was observed
-with the host `cargo` 1.99.0-nightly and `CARGO_HTTP_CAINFO`; the packaged
-binary is the same upstream OpenSSL-based build but has not been run
-through the fixture. Other packages have no TLS client (`oxish`,
+with the host `cargo` 1.99.0-nightly and `CARGO_HTTP_CAINFO`; the
+`rust-nightly` cargo has not been run through the fixture. Other packages
+have no TLS client (`oxish`,
 `wpa_supplicant`, `laputa-net`) or build `rustic`
 with `--no-default-features`; the `rustic` network feature set was not
 inspected.

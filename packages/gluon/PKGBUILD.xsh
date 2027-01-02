@@ -2,7 +2,6 @@
 use packages.rust-nightly.PKGBUILD as rust_nightly
 use pm.rust as pm_rust
 use pm.target as pm_target
-use pm.types
 
 error GluonBuildError = MissingRustStd(path: Str)
 
@@ -88,7 +87,6 @@ export proc build(dest: Path) [fs, process, env, error] {
     libdir = fp"{cc.parent.parent}/lib"
   }
 
-  let build_target = pm_target.build_target()?
   let triple = pm_target.rust_triple(target)?
   let host_cc = if fp"{build_root}/usr/bin/cc".exists() { fp"{build_root}/usr/bin/cc" } else { cc }
   let host_libdir = fp"{build_root}/usr/lib"
@@ -111,28 +109,6 @@ export proc build(dest: Path) [fs, process, env, error] {
   # static libc to close against.
   let target_rustflags = f"-C panic=abort -C target-feature=-crt-static -C linker={cc} -L native={libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed"
   let host_rustflags = f"-C panic=abort -C target-feature=-crt-static -C linker={host_cc} -L native={host_libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed"
-  let aarch64_rustflags = match target {
-    types.Aarch64LinuxMusl => target_rustflags
-    types.X86_64LinuxMusl => host_rustflags
-    types.TargetReserved => { return Err(types.PmError.PackageContract("unsupported gluon target")) }
-  }
-
-  let x86_64_rustflags = if build_target == .X86_64LinuxMusl and target != build_target {
-    host_rustflags
-  } else {
-    target_rustflags
-  }
-
-  let aarch64_linker = match target {
-    types.Aarch64LinuxMusl => cc.display()
-    types.X86_64LinuxMusl => host_cc.display()
-    types.TargetReserved => { return Err(types.PmError.PackageContract("unsupported gluon target")) }
-  }
-  let x86_64_linker = match target {
-    types.Aarch64LinuxMusl => host_cc.display()
-    types.X86_64LinuxMusl => cc.display()
-    types.TargetReserved => { return Err(types.PmError.PackageContract("unsupported gluon target")) }
-  }
 
   # The port carries no container cargo config; the recipe supplies its own
   # link flags below. Tolerate its absence on future pins.
@@ -146,12 +122,14 @@ export proc build(dest: Path) [fs, process, env, error] {
     CC: host_cc.display(),
     HOST_CC: host_cc.display(),
     CARGO_HOME: fp"{fs.cwd()?}/.cargo-home".display(),
-    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64_linker,
-    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: aarch64_rustflags,
-    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: x86_64_linker,
-    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: x86_64_rustflags,
+    CARGO_HOST_LINKER: host_cc.display(),
+    CARGO_HOST_RUSTFLAGS: host_rustflags,
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: cc.display(),
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: target_rustflags,
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: cc.display(),
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: target_rustflags,
   }) {
-    run $cargo build "--offline" "--locked" "--config" "source.crates-io.replace-with=\"vendored-sources\"" "--config" \
+    run $cargo "-Zhost-config" "-Ztarget-applies-to-host" build "--offline" "--locked" "--config" "source.crates-io.replace-with=\"vendored-sources\"" "--config" \
       "source.vendored-sources.directory=\"vendor\"" "--release" "--target" $triple "--bin" "meson" "--bin" "ninja"
   }
 

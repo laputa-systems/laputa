@@ -2,7 +2,6 @@
 use packages.rust-nightly.PKGBUILD as rust_nightly
 use pm.rust as pm_rust
 use pm.target as pm_target
-use pm.types
 use vmlib.c_build as make
 
 ## Package recipe export.
@@ -119,7 +118,6 @@ export proc build(dest: Path) [fs, process, env, error] {
   let _ = fs.copy_tree(fp"{root}/vendor", fp"{project}/vendor", parents: true, overwrite: true)?
   fs.install(fp"{root}/lock/Cargo.lock", fp"{project}/Cargo.lock", 0o644, parents: true, overwrite: true)
 
-  let build_target = pm_target.build_target()?
   let triple = pm_target.rust_triple(target)?
   let host_cc = if fp"{build_root}/usr/bin/cc".exists() { fp"{build_root}/usr/bin/cc" } else { cc }
   let host_libdir = fp"{build_root}/usr/lib"
@@ -143,44 +141,24 @@ export proc build(dest: Path) [fs, process, env, error] {
   # ships libc.so but no libc.a.
   let target_rustflags = f"-C target-feature=-crt-static -C linker={cc} -L native={libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed -C link-arg=-Wl,-soname,{soname}"
   let host_rustflags = f"-C target-feature=-crt-static -C linker={host_cc} -L native={host_libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed -C link-arg=-Wl,-soname,{soname}"
-  let aarch64_rustflags = match target {
-    types.Aarch64LinuxMusl => target_rustflags
-    types.X86_64LinuxMusl => host_rustflags
-    types.TargetReserved => { return Err(types.PmError.PackageContract("unsupported rust-fontconfig target")) }
-  }
-
-  let x86_64_rustflags = if build_target == .X86_64LinuxMusl and target != build_target {
-    host_rustflags
-  } else {
-    target_rustflags
-  }
-
-  let aarch64_linker = match target {
-    types.Aarch64LinuxMusl => cc.display()
-    types.X86_64LinuxMusl => host_cc.display()
-    types.TargetReserved => { return Err(types.PmError.PackageContract("unsupported rust-fontconfig target")) }
-  }
-  let x86_64_linker = match target {
-    types.Aarch64LinuxMusl => host_cc.display()
-    types.X86_64LinuxMusl => cc.display()
-    types.TargetReserved => { return Err(types.PmError.PackageContract("unsupported rust-fontconfig target")) }
-  }
 
   let cargo_path = f"{toolchain}/bin:{host_cc.parent}:{e"PATH" ?? ""}"
   let jobs = make.jobs()?
   let command = process.command_argv(
     cargo,
-    [cargo, "rustc", "--offline", "--locked", "--jobs", f"{jobs}", "--no-default-features", "--features", "ffi", "--config", "source.crates-io.replace-with=\"vendored-sources\"", "--config", "source.vendored-sources.directory=\"vendor\"", "--config", "profile.release.lto=\"fat\"", "--config", "profile.release.opt-level=\"s\"", "--config", "profile.release.codegen-units=1", "--release", "--target", triple, "--lib", "--crate-type", "cdylib"],
+    [cargo, "-Zhost-config", "-Ztarget-applies-to-host", "rustc", "--offline", "--locked", "--jobs", f"{jobs}", "--no-default-features", "--features", "ffi", "--config", "source.crates-io.replace-with=\"vendored-sources\"", "--config", "source.vendored-sources.directory=\"vendor\"", "--config", "profile.release.lto=\"fat\"", "--config", "profile.release.opt-level=\"s\"", "--config", "profile.release.codegen-units=1", "--release", "--target", triple, "--lib", "--crate-type", "cdylib"],
     project,
     {
       PATH: cargo_path,
-      CC: host_cc,
-      HOST_CC: host_cc,
-      CARGO_HOME: fp"{root}/.cargo-home",
-      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64_linker,
-      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: aarch64_rustflags,
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: x86_64_linker,
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: x86_64_rustflags,
+      CC: host_cc.display(),
+      HOST_CC: host_cc.display(),
+      CARGO_HOME: fp"{root}/.cargo-home".display(),
+      CARGO_HOST_LINKER: host_cc.display(),
+      CARGO_HOST_RUSTFLAGS: host_rustflags,
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: cc.display(),
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: target_rustflags,
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: cc.display(),
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: target_rustflags,
     },
   )
   let status = process.run(command)?

@@ -118,6 +118,8 @@ export proc build(dest: Path) [fs, process, env, error] {
   }
 
   let rustflags = f"{pm_rust.static_musl_flags(target, cc, libdir)?} --remap-path-prefix={fs.cwd()?}=/build/tinyland"
+  # Host proc macros discard the static CRT and statically link the unwinder.
+  let host_rustflags = f"-C target-feature=-crt-static -C linker={cc} -L native={libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed"
 
   p".cargo/config.toml".remove()
 
@@ -134,12 +136,14 @@ export proc build(dest: Path) [fs, process, env, error] {
     CARGO_PROFILE_RELEASE_OPT_LEVEL: "s",
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1",
     CARGO_PROFILE_RELEASE_PANIC: "abort",
+    CARGO_HOST_LINKER: cc.display(),
+    CARGO_HOST_RUSTFLAGS: host_rustflags,
     CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: cc.display(),
     CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: rustflags,
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: cc.display(),
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: rustflags,
   }) {
-    run $cargo build @offline "--release" "--target" $triple "--package" "tinyland-launcher" "--bins"
+    run $cargo "-Zhost-config" "-Ztarget-applies-to-host" build @offline "--release" "--target" $triple "--package" "tinyland-launcher" "--bins"
     let tree = run.text $cargo tree @offline "--package" "tinyland-launcher" "--target" $triple "--edges" "normal,no-proc-macro" "--prefix" "none" "--no-dedupe" "--format" "{p} | {l}"
     let crates = [line for line in tree.trim().lines() |> unique-by . |> sort() if ! line.starts_with("tinyland-launcher ")]
     fp"{dest}/usr/share/licenses/tinyland-launcher".mkdir(parents: true)
