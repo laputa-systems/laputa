@@ -85,32 +85,34 @@ test test_rsn_element_is_read_by_meaning [error] {
   let psk = b"\x01\x00\x00\x0f\xac\x02"
   let sae = b"\x01\x00\x00\x0f\xac\x08"
   let suites = bytes.concat([b"\x01\x00\x00\x0f\xac\x04", ccmp])
-  for body in [
-    bytes.concat([suites, psk]),
-    bytes.concat([suites, psk, b"\xbd\x37"]),
-    bytes.concat([suites, psk, b"\x80\x00\x00\x00\x00\x0f\xac\x06"]),
+  for item in [
+    {body: bytes.concat([suites, psk]), offer: wpa.OfferedPsk(.Legacy)},
+    {body: bytes.concat([suites, b"\x01\x00\x00\x0f\xac\x06"]), offer: wpa.OfferedPsk(.Sha256)},
+    {body: bytes.concat([suites, psk, b"\xc0\x00"]), offer: wpa.OfferedPsk(.LegacyPmf)},
+    {body: bytes.concat([suites, psk, b"\xbd\x37"]), offer: wpa.OfferedPsk(.LegacyPmf)},
+    {body: bytes.concat([suites, psk, b"\x80\x00\x00\x00\x00\x0f\xac\x06"]), offer: wpa.OfferedPsk(.LegacyPmf)},
   ] {
-    assert wpa.rsn_suite(bytes.concat([b"\x30", bytes.pack_be(body.len(), 1)?, body])) == .Psk, body.hex()
+    assert wpa.offer_suite(bytes.concat([b"\x30", bytes.pack_be(item.body.len(), 1)?, item.body])) == item.offer, item.body.hex()
   }
   for body in [
     bytes.concat([suites, sae, b"\xc1\x00\x00\x00"]),
     bytes.concat([suites, sae, b"\xec\x00\x00\x00\x00\x0f\xac\x06"]),
+    bytes.concat([suites, b"\x02\x00\x00\x0f\xac\x02\x00\x0f\xac\x08", b"\x80\x00"]),
   ] {
-    assert wpa.rsn_suite(bytes.concat([b"\x30", bytes.pack_be(body.len(), 1)?, body])) == .Sae, body.hex()
+    assert wpa.offer_suite(bytes.concat([b"\x30", bytes.pack_be(body.len(), 1)?, body])) == .OfferedSae, body.hex()
   }
   let tkip = b"\x01\x00\x00\x0f\xac\x02"
   for body in [
-    bytes.concat([suites, psk, b"\xc0\x00"]), bytes.concat([suites, psk, b"\x40\x00"]), bytes.concat([suites, psk, b"\x00\x08"]),
+    bytes.concat([suites, psk, b"\x40\x00"]), bytes.concat([suites, psk, b"\x00\x08"]),
     bytes.concat([suites, sae, b"\x80\x00"]), bytes.concat([suites, sae, b"\x40\x00"]), bytes.concat([suites, sae]),
     bytes.concat([suites, sae, b"\xc0\x00\x00\x00\x00\x0f\xac\x0b"]), bytes.concat([suites, sae, b"\xc0\x00\x01\x00"]),
     bytes.concat([tkip, ccmp, psk]), bytes.concat([ccmp, tkip, psk]), bytes.concat([b"\x02\x00", ccmp[2..], ccmp, psk]),
-    bytes.concat([suites, b"\x02\x00\x00\x0f\xac\x02\x00\x0f\xac\x08", b"\x80\x00"]),
-    bytes.concat([suites, b"\x01\x00\x00\x0f\xac\x06"]), bytes.concat([suites, b"\x01\x00\x00\x0f\xac\x01"]),
+    bytes.concat([suites, b"\x02\x00\x00\x0f\xac\x02\x00\x0f\xac\x08"]), bytes.concat([suites, b"\x01\x00\x00\x0f\xac\x01"]),
     bytes.concat([suites, psk, b"\x00"]), bytes.concat([suites, psk, b"\x00\x00\x00"]), suites, b"",
   ] {
-    assert wpa.rsn_suite(bytes.concat([b"\x30", bytes.pack_be(body.len(), 1)?, body])) == null, body.hex()
+    assert wpa.offer_suite(bytes.concat([b"\x30", bytes.pack_be(body.len(), 1)?, body])) == null, body.hex()
   }
   let valid = bytes.concat([b"\x30\x14", suites, psk, b"\x00\x00"])
-  assert wpa.rsn_suite(valid) == .Psk
-  assert wpa.rsn_suite(valid[..21]) == null and wpa.rsn_suite(bytes.concat([b"\xf4", valid[1..]])) == null
+  assert wpa.offer_suite(valid) == wpa.OfferedPsk(.Legacy)
+  assert wpa.offer_suite(valid[..21]) == null and wpa.offer_suite(bytes.concat([b"\xf4", valid[1..]])) == null
 }

@@ -12,7 +12,7 @@ const ATTR_FRAME = 51
 const ATTR_USE_MFP = 66
 const ATTR_AUTH_DATA = 156
 
-## Selects a fresh SAE-only AP which requires PMF and advertises hash-to-element.
+## Selects a fresh AP which offers SAE with PMF and advertises hash-to-element. It can offer WPA2-PSK too.
 export pure candidate(message: nl.Message, wanted: Bytes) -> rsn.ProtectedCandidate? {
   let offer = station.element(message, 48)
   return null when offer == null or frame.offer_suite(offer) != .OfferedSae

@@ -50,7 +50,7 @@ export type ControlFrame = {payload: Bytes, encrypted: Bool}
 ## One acknowledged driver request. Key data and EAPOL frames must stay private.
 export type DriverRequest = {cmd: Int, attrs: List[Bytes]}
 
-## Selects a fresh single-suite WPA2-PSK CCMP access point which does not require management protection.
+## Selects a fresh WPA2-PSK CCMP access point which does not offer SAE.
 export pure candidate(message: nl.Message, wanted: Bytes) -> ProtectedCandidate? {
   let offer = station.element(message, 48)
   return null when offer == null
