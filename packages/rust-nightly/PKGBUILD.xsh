@@ -12,7 +12,7 @@ export const package_kind = "payload"
 export const ver = "1.102.0"
 
 ## Package release revision.
-export const rel = "3"
+export const rel = "4"
 
 ## The compiler and its linker run against these libraries.
 export const deps = ["musl", "llvm-toolchain", "gnu-stubs"]
@@ -161,4 +161,12 @@ export proc build(dest: Path) [fs, env, error] {
   for runtime in ["asan", "lsan", "msan", "tsan"] {
     fp"{runtime_lib}/librustc-nightly_rt.{runtime}.a".remove()
   }
+
+  # Keep the licence texts; drop the HTML, README and man-page documentation.
+  let docs = fp"{prefix}/share/doc"
+  fp"{docs}/rust/COPYRIGHT.html".remove()
+  fp"{docs}/rust/COPYRIGHT-library.html".remove()
+  fp"{docs}/rust/README.md".remove()
+  fp"{docs}/cargo/README.md".remove()
+  fp"{prefix}/share/man".remove()
 }
