@@ -15,9 +15,11 @@ const setuid_owners: Map[Str] = {
 
 # Static executables have no interpreter to identify their libc. Restrict them
 # to reviewed recipe revisions and outputs inside the verified artifact closure.
-type StaticProducer = {recipes: Map[Str], paths: List[Str]}
+## The reviewed recipe digests of one package by architecture, and the static executables it may install.
+export type StaticProducer = {recipes: Map[Str], paths: List[Str]}
 
-const static_outputs: Map[StaticProducer] = {
+## Packages, by package ID, whose static executables may enter a composed root.
+export const static_outputs: Map[StaticProducer] = {
   "chromium-156.0.8078.79-3": {
     recipes: {
       x86_64: "8bd80892fd1000c85717f54842097ead12614891480c8c6d852228ab8b123537",
@@ -140,10 +142,10 @@ const static_outputs: Map[StaticProducer] = {
     },
     paths: ["usr/bin/tailscale", "usr/bin/tailscaled"],
   },
-  "tinyland-launcher-0.1.0-11": {
+  "tinyland-launcher-0.1.0-12": {
     recipes: {
-      x86_64: "2596df18fb9cd56909ec7e1f04b4ab93951ebef64ffc88ef08331a6fdfe94c0d",
-      aarch64: "c8d41c77e470c7eb56d766c4793b93997d275f652586c5eb762e2d97edd733d2",
+      x86_64: "2e7250db2d35429a7a4d68130c6a3a4d13d019b7b5dd64484b0e46b5dc5e3b87",
+      aarch64: "af0950c3d64af4d175eb0ea4e18c2d24200a0ded8e4885f1dbb2a04fd0f678f1",
     },
     paths: ["usr/bin/see", "usr/bin/view", "usr/bin/tinyland-bar", "usr/bin/tinyland-launcher"],
   },
