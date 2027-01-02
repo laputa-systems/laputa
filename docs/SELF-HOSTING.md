@@ -38,9 +38,12 @@ composition for the host and the guest. Instead of a container, `system/native.x
 machine in new user, mount, network, process and IPC namespaces. A seed build sees the installed `/usr` for its Rust and
 LLVM tools, the XSH checkout read-only, the Cargo home and the Cargo target directory. A profile build does not mount
 the installed `/usr`; it sees the verified seed runners and core applets at `/usr/bin` and `/usr/lib/xsh/core`, the
-checkout read-only, the store, the outputs and the kbuild cache. Each native recipe build and package proof runs in a
-second private view whose `/usr` is only its composed build or proof toolchain root. No view needs root or has a
-network. On the same inputs the native runner and the package-tools container write the same bundle, byte for byte.
+installed LLVM tree, wrappers and musl loader as the explicit bootstrap tool source, the checkout read-only, the store,
+the outputs and the kbuild cache. Each native recipe build and package proof runs in a second private view whose `/usr`
+is only its composed build or proof toolchain root, plus the installed LLVM tree and musl loader when that root lacks
+them for a bootstrap compiler edge or the strip step. No view needs root or has a network. A failed native profile
+command prints its full output and leaves no partial log. On the same inputs the native runner and the package-tools
+container write the same bundle, byte for byte.
 
 ### Bootstrap inputs
 

@@ -290,10 +290,17 @@ records `runtime-only` and `proof` node dependencies. Older plan formats are
 rejected; resolve a new plan before building. A bootstrap edge names a build
 input a seed substitutes, so it selects no package either: planning `musl` does not pull in
 `zlib`, and through it `cmake`.
-The Docker adapter (`system/docker.xsh`) passes
-`XSH_PM_BOOTSTRAP_LLVM_ROOT=/usr/lib/llvm23` for `gnu-stubs`: its LLVM edge is a
-bootstrap seed, so the recipe uses the preseeded compiler while the replacement
-LLVM package is built.
+The Docker adapter (`system/docker.xsh`) and the native profile view share the
+bootstrap tool source in `pm/policy.xsh`: `bootstrap_llvm_root` names the
+seeded LLVM tree (`/usr/lib/llvm23`) and `bootstrap_llvm_wrappers` the wrappers
+under `/usr/bin`. A package whose `llvm-toolchain` edge is a bootstrap seed gets
+those installed wrappers first on its build `PATH` and the seeded compiler root
+in `XSH_PM_BOOTSTRAP_LLVM_ROOT`, while the replacement `llvm-toolchain` package
+is built. The payload strip step resolves `<bootstrap_llvm_root>/bin/llvm-strip`
+directly rather than searching `PATH`, so every package with a binary output
+uses the same explicit tool source. In the native profile view the installed
+LLVM tree, wrappers and musl loader are mounted explicitly; the inner recipe and
+proof views mount the tree and loader only when their composed root lacks them.
 
 [Make task graphs](MAKE.md) covers the typed build helpers and scheduler.
 
@@ -391,7 +398,12 @@ package is proved, so proofs cannot rely on their files. A native proof view
 also gets an explicit `llvm-toolchain` proof toolchain and its runtime closure
 when the plan built that artifact, so `readelf` and `cc` resolve without the
 installed `/usr`; proofs that use those tools declare `llvm-toolchain` in
-`proof_deps.xsh` so a single-package plan includes and orders it. Recipes see
+`proof_deps.xsh` so a single-package plan includes and orders it. A package
+whose `llvm-toolchain` edge is a bootstrap seed does not need that declaration:
+its native proof view mounts the installed bootstrap LLVM tree and musl loader
+and puts the installed wrappers on `PATH` when the proof tool root lacks them,
+so `musl` proves with `cc`, `ar` and `readelf` even when the plan builds no
+`llvm-toolchain` package. Recipes see
 the build root as both `LAPUTA_ROOT` and `XSH_PM_BUILD_ROOT`, with its `bin` and `usr/bin` first on
 `PATH`, and `CC=cc` and `CXX=c++`, so tools that score every compiler they find
 take the build root's.

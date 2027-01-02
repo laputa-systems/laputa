@@ -4,6 +4,7 @@
 ##! the verified seed as the runners and applets, the store at /artifacts and the outputs at /output. The checkout is
 ##! read-only; recipe tools come only from each package's composed build root inside /tmp. No view has a network, a home
 ##! directory or any of the machine's processes.
+use pm.policy as pm_policy
 use seed.world
 use seed.xsh_seed
 use system.docker
@@ -44,12 +45,20 @@ export proc native_config(laputa_root: Path, profile_name: Str, arch: Str) [fs, 
   )
 }
 
-## The mounts of a profile build. The seed comes from the view's read-only checkout and covers the installed files of the same name.
+## The mounts of a profile build. The seed comes from the view's read-only checkout and covers the installed files of the same name. The installed llvm-toolchain tree, its wrappers and the musl loader are the explicit bootstrap tool source for the few recipe steps and strip that need it.
 export pure native_profile_mounts(value: NativeConfig) -> List[NativeMount] {
   let seed = f"{docker.container_checkout.relative_to(p"/")}/{value.seed.relative_to(value.laputa_root)}"
+  let llvm_root = fp"{pm_policy.bootstrap_llvm_root}".relative_to(p"/")
+  let llvm_target = llvm_root.display()
+  let system_root = value.system.display()
+  let system_prefix = if system_root == "/" { "" } else { system_root }
+  let loader = f"ld-musl-{value.arch}.so.1"
   [
     @[{source: f"{seed}/{product}", target: f"usr/bin/{product}"} for product in xsh_seed.xsh_seed_binaries],
     {source: f"{seed}/core", target: "usr/lib/xsh/core"},
+    @[{source: f"{system_prefix}/usr/bin/{name}", target: f"usr/bin/{name}"} for name in pm_policy.bootstrap_llvm_wrappers],
+    {source: f"{system_prefix}/{llvm_target}", target: llvm_target},
+    {source: f"{system_prefix}/lib/{loader}", target: f"usr/lib/{loader}"},
     {source: f"{value.output_root}", target: "output"},
     {source: f"{value.artifact_root}", target: "artifacts"},
     {source: f"{world.world_kbuild_cache(value.laputa_root)}", target: "var/cache/laputa/linux-kbuild"},
@@ -104,7 +113,18 @@ export proc native_enter(xsh: Path, laputa_root: Path, system: Path, work: Path,
   )
 }
 
-## Run one command of the profile build in its view.
+proc native_fail_output(path_value: Path) [fs, process, error] {
+  if path_value.exists()? {
+    let data = path_value.read_bytes()?
+    if data.len() > 0 {
+      let text = data.decode_lossy()
+      eprint --flush $text
+    }
+    path_value.remove(missing_ok: true)?
+  }
+}
+
+## Run one command of the profile build in its view. LOG is installed atomically on success; a failure prints the full log to stderr and leaves no partial file.
 export proc native_run(value: NativeConfig, inner_argv: List[Str], log: Path? = null) [fs, process, error] -> Result[Unit, Error] {
   var environment = docker.container_environment()
   environment["LAPUTA_NATIVE_BUILD"] = "1"
@@ -115,6 +135,22 @@ export proc native_run(value: NativeConfig, inner_argv: List[Str], log: Path? = 
     argv: inner_argv,
     environment:,
   )
-  let status = native_enter(value.xsh, value.laputa_root, value.system, value.output_root, command, log, false)?
+  if let output = log {
+    output.parent().mkdir()
+    let temporary = fs.temp_sibling(output)?
+    let outcome = native_enter(value.xsh, value.laputa_root, value.system, value.output_root, command, temporary, system_usr: false)
+    if outcome is Err(_) {
+      native_fail_output(temporary)?
+    }
+    let status = outcome?
+    if status.ok {
+      fs.fsync(temporary)?
+      temporary.rename(to: output, overwrite: true)?
+      return
+    }
+    native_fail_output(temporary)?
+    fail f"native build command failed: {inner_argv.join(" ")}"
+  }
+  let status = native_enter(value.xsh, value.laputa_root, value.system, value.output_root, command, null, system_usr: false)?
   guard status.ok else { fail f"native build command failed: {inner_argv.join(" ")}" }
 }

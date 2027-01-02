@@ -8,6 +8,33 @@ use types
 ## recipe's `rel` instead to rebuild one package and its build dependents.
 export const BUILD_EPOCH = 2
 
+## The directory the seeded LLVM toolchain occupies in the bootstrap environment.
+export const bootstrap_llvm_root = "/usr/lib/llvm23"
+
+## The compiler and binary-utility wrappers an installed llvm-toolchain exposes under `/usr/bin`.
+export const bootstrap_llvm_wrappers = [
+  "cc",
+  "clang",
+  "c++",
+  "clang++",
+  "ld",
+  "ld.lld",
+  "ar",
+  "ranlib",
+  "nm",
+  "objcopy",
+  "objdump",
+  "readelf",
+  "strip",
+  "llvm-ar",
+  "llvm-ranlib",
+  "llvm-nm",
+  "llvm-objcopy",
+  "llvm-objdump",
+  "llvm-readelf",
+  "llvm-strip",
+]
+
 ## Returns the aarch64 Docker build policy, including native bootstrap seed rules.
 ## `musl -> llvm-toolchain` breaks the musl/LLVM cycle with the already-seeded compiler.
 ## `musl -> zlib` supplies the native bootstrap toolchain before the rebuilt target runtime is present.

@@ -22,6 +22,9 @@ test test_a_profile_build_sees_the_docker_runners_paths_and_the_checkouts_own_se
     assert sources[f"usr/bin/{product}"] == f"{seed}/{product}"
   }
   assert sources["usr/lib/xsh/core"] == f"{seed}/core"
+  assert sources["usr/bin/cc"] == "/usr/bin/cc"
+  assert sources["usr/lib/llvm23"] == "/usr/lib/llvm23"
+  assert sources["usr/lib/ld-musl-x86_64.so.1"] == "/lib/ld-musl-x86_64.so.1"
   assert sources["output"] == "/home/u/laputa/target/laputa/qemu-developer"
   assert sources["artifacts"] == "/home/u/laputa/.out/artifacts/x86_64"
 }
@@ -77,13 +80,26 @@ test test_a_native_profile_view_fails_an_undeclared_tool_by_name [fs, process, e
   test.skip("unprivileged user and mount namespaces are unavailable") when ! namespaces.status.ok
   let tool = fp"{root}/tool"
   let fixture = fp"{root}/fixture"
+  let bootstrap = fp"{root}/bootstrap"
   tool.mkdir()
+  fp"{bootstrap}/bin".mkdir(parents: true)
   fp"{fixture}/packages".mkdir(parents: true)
   let current = applet.current_exe()?
   let source_xsh = fp"{current.parent}/xsh"
   let _ = fs.copy_file(source_xsh, fp"{tool}/xsh")?
   let _ = fs.copy_file(fp"{current.parent}/xsht", fp"{tool}/xsht")?
   fp"{tool}/xshi".symlink(to: p"xsh")?
+  fp"{tool}/cc".write("", mode: 0o755)?
+  fp"{bootstrap}/bin/llvm-strip".write(
+    r"""#!/bin/xsh
+proc main(...args: List[Str]) [fs, error] {
+  fp"/fixture/strip-marker".write("stripped\n")?
+}
+
+main(@args)?
+""",
+    mode: 0o755,
+  )?
   let _ = fs.copy_tree(
     p"tests/pm/fixtures/execute/packages",
     fp"{fixture}/packages",
@@ -117,6 +133,15 @@ proc main(repo: Path) [fs, net, process, env, time, error] {
   let proof_plan = plan.resolve(catalog.load(repo)?, remote, policy.aarch64_docker(), ["readelf-proof"], false)?
   let _ = execute.build_plan(proof_plan, repo, p"/tmp/store", "", 1)?
   print "native readelf proof ok"
+  let bootstrap_plan = plan.resolve(catalog.load(repo)?, remote, policy.aarch64_docker(), ["gnu-stubs"], false)?
+  let _ = execute.build_plan(bootstrap_plan, repo, p"/tmp/store", "", 1)?
+  print "native bootstrap build ok"
+  let fallback_plan = plan.resolve(catalog.load(repo)?, remote, policy.aarch64_docker(), ["musl"], false)?
+  let _ = execute.build_plan(fallback_plan, repo, p"/tmp/store", "", 1)?
+  print "native musl proof fallback ok"
+  let strip_plan = plan.resolve(catalog.load(repo)?, remote, policy.aarch64_docker(), ["strip-consumer"], false)?
+  let _ = execute.build_plan(strip_plan, repo, p"/tmp/store", "", 1)?
+  print "native strip ok"
 }
 
 main(@args)?
@@ -130,12 +155,13 @@ main(@args)?
     cwd: p"/src/laputa",
     mounts: [
       {source: f"{tool}", target: "usr/bin"},
+      {source: f"{bootstrap}", target: "usr/lib/llvm23"},
       {source: f"{fixture}", target: "fixture"},
     ],
     argv: ["/bin/xsh", "/fixture/run.xsh", "--", "/fixture"],
     environment: {XSH_MODULE_PATH: "/src/laputa", XSH_HOST: "/bin/xsh", PATH: "/bin:/usr/lib/xsh/core:/usr/bin", LAPUTA_NATIVE_BUILD: "1"},
   )
-  let status = native.native_enter(source_xsh, checkout, p"/", work, command, output, false)?
+  let status = native.native_enter(source_xsh, checkout, p"/", work, command, output, system_usr: false)?
   let text = output.read_text()?
   assert status.ok, text
   assert "cmake" in text, text
@@ -144,4 +170,88 @@ main(@args)?
   assert "second stderr line" in text, text
   assert "native stderr error:" in text, text
   assert "native readelf proof ok" in text, text
+  assert "native bootstrap build ok" in text, text
+  assert "native musl proof fallback ok" in text, text
+  assert "native strip ok" in text, text
+  assert fp"{fixture}/strip-marker".read_text()? == "stripped\n"
+}
+
+test test_a_failed_native_profile_command_prints_its_output [fs, process, env, error] { |ctx|
+  test.skip("private views need Linux") when system.uname()?.sysname != "Linux"
+  let root = test.temp_dir(ctx, name: "native-run-log")?
+  let namespaces = run.capture --text unshare -Urm mount -t tmpfs tmpfs $root
+  test.skip("unprivileged user and mount namespaces are unavailable") when ! namespaces.status.ok
+  let machine = system.uname()?.machine
+  let arch = if machine == "aarch64" or machine == "arm64" { "aarch64" } else { "x86_64" }
+  let current = applet.current_exe()?
+  let source_xsh = fp"{current.parent}/xsh"
+  let source_xsht = fp"{current.parent}/xsht"
+  let system_root = fp"{root}/system"
+  fp"{system_root}/usr/bin".mkdir(parents: true)?
+  for name in [
+    "cc", "clang", "c++", "clang++", "ld", "ld.lld", "ar", "ranlib", "nm", "objcopy",
+    "objdump", "readelf", "strip", "llvm-ar", "llvm-ranlib", "llvm-nm", "llvm-objcopy",
+    "llvm-objdump", "llvm-readelf", "llvm-strip",
+  ] {
+    fp"{system_root}/usr/bin/{name}".write("#!/bin/xsh\n", mode: 0o755)?
+  }
+  fp"{system_root}/usr/lib/llvm23".mkdir(parents: true)?
+  fp"{system_root}/lib".mkdir(parents: true)?
+  fp"{system_root}/lib/ld-musl-{arch}.so.1".write("")?
+  let laputa = fp"{root}/laputa"
+  let repository = path.absolute(p".")?
+  laputa.mkdir()?
+  for name in ["system", "pm", "seed", "vmlib"] {
+    if fp"{repository}/{name}".exists()? {
+      fp"{laputa}/{name}".symlink(to: fp"{repository}/{name}")?
+    }
+  }
+  let seed = fp"{laputa}/.out/seed/{arch}"
+  seed.mkdir(parents: true)?
+  fp"{seed}/core".mkdir()?
+  fs.install(source_xsh, fp"{seed}/xsh", 0o755, overwrite: true)?
+  fs.install(source_xsht, fp"{seed}/xsht", 0o755, overwrite: true)?
+  fp"{seed}/xshi".symlink(to: p"xsh")?
+  fp"{laputa}/.out/cache/linux-kbuild".mkdir(parents: true)?
+  fp"{laputa}/probe.xsh".write("""eprint "first native failure line"
+eprint "second native failure line"
+exit 7
+""")?
+  let output_root = fp"{root}/output"
+  output_root.mkdir()?
+  let artifact_root = fp"{root}/artifacts"
+  artifact_root.mkdir()?
+  let log = fp"{output_root}/build.log"
+  let source = r"""use system.native as native
+
+proc main(xsh: Path, system_root: Path, laputa: Path, seed: Path, output_root: Path, artifact_root: Path, log: Path) [fs, process, error] {
+  let value = native.NativeConfig(
+    arch: "__ARCH__",
+    xsh:,
+    system: system_root,
+    laputa_root: laputa,
+    seed:,
+    output_root:,
+    artifact_root:,
+  )
+  match native.native_run(value, ["/bin/xsh", "/src/laputa/probe.xsh"], log) {
+    Ok(_) => fail "native_run accepted a failing command",
+    Err(problem) => print f"native_run failure: {problem.message}",
+  }
+}
+
+main(@args)?
+""".replace("__ARCH__", with: arch)
+  let ran = test.run_xsh(
+    ctx,
+    source,
+    [],
+    [source_xsh.display(), system_root.display(), laputa.display(), seed.display(), output_root.display(), artifact_root.display(), log.display()],
+    {XSH_MODULE_PATH: path.absolute(p".")?.display()},
+  )?
+  assert ran.success, ran.stderr
+  assert "first native failure line" in ran.stderr, ran.stderr
+  assert "second native failure line" in ran.stderr, ran.stderr
+  assert "native_run failure:" in ran.stdout, ran.stdout
+  assert ! log.exists()?, "a failed native_run left a partial log"
 }

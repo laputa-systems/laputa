@@ -229,9 +229,9 @@ export proc build_error_cause(text: Str) -> Str {
   lines[lines.len() - 1]
 }
 
-type StderrProgress = {offset: UInt, partial: Str}
+type StderrProgress = {offset: UInt, partial: Bytes}
 
-proc drain_stderr_file(file: FsFile, offset: UInt, partial: Str) [fs, error] -> Result[StderrProgress, Error] {
+proc drain_stderr_file(file: FsFile, offset: UInt, partial: Bytes) [fs, error] -> Result[StderrProgress, Error] {
   let size = file.size()?
   let end = size as UInt
 
@@ -240,14 +240,15 @@ proc drain_stderr_file(file: FsFile, offset: UInt, partial: Str) [fs, error] -> 
   }
 
   let chunk = file.read_at(offset, end - offset)?
-  let text = partial + chunk.decode_lossy()
-  let lines = text.split("\n")
+  let pending = bytes.concat([partial, chunk])
+  let lines = pending.split(b"\n")
 
   for index in range(0, lines.len() - 1) {
-    eprint --flush lines[index]
+    let line = lines[index].decode_lossy()
+    eprint --flush $line
   }
 
-  let next_partial = if text.ends_with("\n") { "" } else { lines[lines.len() - 1] }
+  let next_partial = if pending.ends_with(b"\n") { b"" } else { lines[lines.len() - 1] }
   {offset: offset + (chunk.len() as UInt), partial: next_partial}
 }
 
@@ -258,7 +259,7 @@ export proc run_streaming_stderr(command: Command, stderr_path: Path) [fs, proce
   with file = fs.open_file(stderr_path, writable: false)? {
     let handle = spawn command?
     var offset: UInt = 0
-    var partial = ""
+    var partial = b""
 
     loop {
       let next = drain_stderr_file(file, offset, partial)?
@@ -270,8 +271,10 @@ export proc run_streaming_stderr(command: Command, stderr_path: Path) [fs, proce
         offset = final.offset
         partial = final.partial
 
-        if partial != "" {
-          eprint --flush $partial
+        let trailing = partial.decode_lossy()
+
+        if trailing != "" {
+          eprint --flush $trailing
         }
 
         return finished.status
