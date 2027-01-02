@@ -11,21 +11,20 @@ proc read_request() -> Result[Str, Error] {
     break when part.is_empty()
     text = bytes.concat([text, part])
   }
-  let request = text.utf8()?
+  let request = text as Str
   guard request in ["poweroff", "reboot"] else { fail "the request is poweroff or reboot" }
   request
 }
 
 proc require_seat(name: Str) {
-  let pid = HOLDER.read_text() ?? ""
-  guard pid != "" else { fail "nobody is at the screen" }
-  let holder = fs.stat(fp"/proc/{pid.parse_int()?}")?.uid
+  guard let pid = HOLDER.read_text() else { fail "nobody is at the screen" }
+  let holder = fs.stat(fp"/proc/{pid as Int}")?.uid
   guard holder == user.lookup(name)?.uid else { fail f"{name} is not at the screen" }
 }
 
 proc serve() -> Result[Str, Error] {
   let request = read_request()?
-  require_seat(env.get("DOAS_USER")?)?
+  require_seat(e"DOAS_USER"?)
   request
 }
 
