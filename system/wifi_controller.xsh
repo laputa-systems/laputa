@@ -1,0 +1,214 @@
+##! Single-owner experimental station. Only current() and scan() return public data.
+use lib.nl80211 as nl
+use system.wifi_name as names
+use system.wifi_rsn as rsn
+use system.wifi_sae as sae
+use system.wifi_saved as saved
+use system.wifi_station as station
+
+const REMEMBERED_FAILURES = 64
+
+## An exact protected offer with signal in dBm.
+export type Offer = {network: saved.Network, candidate: rsn.ProtectedCandidate, signal: Int}
+
+## Private session state. Never log the controller or a command result.
+export enum Session { Psk(rsn.Session), Sae(sae.Session) }
+## A session is bound to the selected BSSID until teardown.
+export type Link = {offer: Offer, session: Session}
+## One service owns all sockets and serializes commands and ticks. AVOID holds the access points which failed since the last join.
+export type Controller = {client: nl.Client, events: nl.Client, interface: nl.Interface, directory: Path, link: Link?, avoid: List[Bytes], retry: Int}
+## Replace the previous controller even on a rejected operation.
+export type Outcome = {controller: Controller, ok: Bool}
+
+## Open the station on an already enabled interface.
+export proc open(interface: Str, directory: Path) [process, net, error] -> Result[Controller, Error] {
+  var ready = false
+  let client = nl.connect()?
+  defer { if ! ready { nl.disconnect(client) } }
+  let events = nl.connect()?
+  defer { if ! ready { nl.disconnect(events) } }
+  let groups = nl.multicast_groups(events)?
+  for name in ["scan", "mlme"] {
+    guard let group = groups.get(name) else { fail "missing station events" }
+    nl.subscribe(events, group)
+  }
+  let device = nl.find_interface(client, interface)?
+  guard device != null else { fail "missing station interface" }
+  ready = true
+  Controller(client:, events:, interface: device, directory:, link: null, avoid: [], retry: 0)
+}
+
+## Keep the interface up while there is no link. The kernel takes it down for a radio switch or a driver reset and leaves it down.
+## Fails when the interface is gone or has been replaced, as after a replug. The service then ends, and its supervisor starts it for the new one.
+export proc attend(controller: Controller) [fs, net, process, error] {
+  return when controller.link != null
+  let interface = controller.interface
+  guard fp"/sys/class/net/{interface.name}/ifindex".read_text()?.trim() as Int == interface.index else { fail "the station interface was replaced" }
+  # A radio switch that is off refuses this until a later turn.
+  let _ = linux.link_up(interface.name)
+}
+
+pure owner(session: Session) -> nl.Client {
+  match session {
+    Psk(link) => link.owner
+    Sae(link) => link.owner
+  }
+}
+
+## Release the last returned controller once, including on shutdown.
+export proc close(controller: Controller) [process, error] {
+  let link = controller.link
+  if link != null { nl.disconnect(owner(link.session)) }
+  nl.disconnect(controller.events)
+  nl.disconnect(controller.client)
+}
+
+## Last authenticated association, or none while reconnecting.
+export pure current(controller: Controller) -> Offer? {
+  let link = controller.link
+  if link != null { link.offer } else { null }
+}
+
+## Extract a name first, then require full candidate validation including suite and freshness.
+export pure offer(message: nl.Message) -> Offer? {
+  let named = station.element(message, 0)
+  return null when named == null or names.name_of(named[2..].hex()) == null
+  let ssid = named[2..]
+  let mbm = nl.pick(nl.parse_attrs(nl.pick(message.attrs, 47) ?? b"", 0), 7)
+  var signal = -128
+  if mbm != null and mbm.len() == 4 {
+    let value = nl.uint(mbm)
+    if value >= 4294954496 { signal = (value - 4294967296) / 100 }
+  }
+  let secure = sae.candidate(message, ssid)
+  if secure != null { return Offer(network: saved.Network(ssid, .Sae), candidate: secure, signal:) }
+  let shared = rsn.candidate(message, ssid)
+  return null when shared == null
+  Offer(network: saved.Network(ssid, .Psk), candidate: shared, signal:)
+}
+
+## Only report networks the driver can authenticate.
+export proc scan(controller: Controller) [process, net, time, error] -> Result[List[Offer], Error] {
+  let messages = station.scan_results(controller.client, controller.events, controller.interface)?
+  collect {
+    for message in messages {
+      let found = offer(message)
+      yield found when found != null
+    }
+  }
+}
+
+## Prefer an AP which has not failed yet. Never relax the saved suite.
+export pure select(offers: List[Offer], network: saved.Network, avoid: List[Bytes]) -> Offer? {
+  var best: Offer? = null
+  for item in offers {
+    continue unless item.network == network
+    if best == null { best = item } else {
+      let prior = best.candidate.network.bssid in avoid
+      let failed = item.candidate.network.bssid in avoid
+      if (prior and ! failed) or (prior == failed and item.signal > best.signal) { best = item }
+    }
+  }
+  best
+}
+
+# A retry goes to the networks of which no access point failed, then to those with one left to try, then starts over.
+proc plan_for(c: Controller, request: saved.Request, offers: List[Offer]) -> Result[saved.Plan, Error] {
+  if request == .Restart and c.retry != 0 {
+    let failed = [item.network for item in offers if item.candidate.network.bssid in c.avoid]
+    let waiting = [item.network for item in offers if item.candidate.network.bssid not in c.avoid]
+    for turn in [[network for network in waiting if network not in failed], waiting] {
+      if let Ok(plan) = saved.prepare(c.directory, request, turn) { return plan }
+    }
+  }
+  saved.prepare(c.directory, request, [item.network for item in offers])
+}
+
+pure with_failure(avoid: List[Bytes], bssid: Bytes) -> List[Bytes] {
+  if bssid in avoid or avoid.len() >= REMEMBERED_FAILURES { [bssid] } else { [@avoid, bssid] }
+}
+
+proc authenticate(c: Controller, target: Offer, secret: Bytes) -> Result[Session, Error] {
+  match target.network.security {
+    saved.Psk => .Psk(rsn.join(c.client, c.interface, target.candidate, secret)?)
+    saved.Sae => .Sae(sae.join(c.client, c.interface, target.candidate, secret)?)
+  }
+}
+
+proc stop(c: Controller) {
+  let link = c.link
+  return when link == null
+  let socket = owner(link.session)
+  defer { nl.disconnect(socket) }
+  return unless station.associated(c.client, c.interface, link.offer.candidate.network.bssid)
+  station.leave(socket, c.events, c.interface, link.offer.candidate.network)
+}
+
+## Resolve before disturbing the old session. Never commit an unconfirmed credential.
+export proc command(controller: Controller, request: saved.Request) [fs, process, env, net, time, error] -> Result[Outcome, Error] {
+  let c = controller
+  let unchanged = Outcome(c, false)
+  let offers: List[Offer] = match request {
+    saved.Forget(_) => []
+    else => {
+      guard let found = scan(c) else { return unchanged }
+      found
+    }
+  }
+  guard let plan = plan_for(c, request, offers) else { return unchanged }
+  let idle = {...c, link: null, retry: 0}
+  match plan.action {
+    saved.Remove(network) => {
+      let active = current(c)
+      if active != null and active.network == network {
+        return Outcome(idle, false) when stop(c) is Err(_)
+        return Outcome(idle, saved.commit(c.directory, plan) is Ok(_))
+      }
+      Outcome(c, saved.commit(c.directory, plan) is Ok(_))
+    }
+    saved.Connect(network, secret) => {
+      let target = select(offers, network, c.avoid)
+      guard target != null else { return unchanged }
+      return Outcome(idle, false) when stop(c) is Err(_)
+      let failed = Outcome({...idle, avoid: with_failure(c.avoid, target.candidate.network.bssid)}, false)
+      guard let session = authenticate(c, target, secret) else { return failed }
+      if saved.commit(c.directory, plan) is Err(_) {
+        nl.disconnect(owner(session))
+        return failed
+      }
+      Outcome({...idle, link: Link(target, session), avoid: []}, true)
+    }
+  }
+}
+
+proc renew(c: Controller, session: Session, deadline: Int) -> Result[Session, Error] {
+  match session {
+    Psk(link) => .Psk(rsn.renew(c.client, c.events, link, deadline)?.session)
+    Sae(link) => .Sae(sae.renew(c.client, c.events, link, deadline)?.session)
+  }
+}
+
+## Wait until an absolute monotonic deadline while idle. A started exchange has its own bound.
+## A lost owner is retired before the next tick attempts one fresh selection.
+export proc tick(controller: Controller, deadline: Int) [fs, process, env, net, time, error] -> Result[Outcome, Error] {
+  let c = controller
+  let link = c.link
+  let now = time.monotonic()?
+  if link != null {
+    guard let session = renew(c, link.session, deadline) else {
+      nl.disconnect(owner(link.session))
+      return Outcome({...c, link: null, avoid: [link.offer.candidate.network.bssid], retry: 0}, false)
+    }
+    return Outcome({...c, link: Link(link.offer, session)}, true)
+  }
+  if now < c.retry {
+    let wake = if deadline < c.retry { deadline } else { c.retry }
+    if wake > now { time.sleep(time.millis((wake - now + 999999) / 1000000)) }
+    return Outcome(c, true)
+  }
+  guard let known = saved.networks(c.directory) else { return Outcome({...c, retry: now + 5000000000}, false) }
+  return Outcome({...c, retry: now + 5000000000}, true) when known.is_empty()
+  let result = command(c, .Restart)?
+  return result when result.ok
+  Outcome({...result.controller, retry: time.monotonic()? + 5000000000}, false)
+}

@@ -1,0 +1,1 @@
+../../../../../system/wifi_name.xsh

@@ -1,0 +1,222 @@
+#!/usr/bin/xsh
+##! The drill of the native Wi-Fi station inside a guest of the experimental profile, as root: tests/integration/workstation_wifi.xsh --hostapd starts it, and after a restart it goes on with the second part.
+##! Two access points send the same network, each from a simulated radio of its own, and share one address range. The desktop user joins with the wifi command, loses either access point, the cable and the session's lock, and stays connected.
+use drill-guest as guest
+use lib.nl80211 as nl
+use qemu-workstation-input as input
+use qemu-workstation-proof as desk
+use wifi-guest as drill
+
+const DATABASE = p"/var/lib/laputa-station/networks"
+const SERVICE = "/usr/lib/laputa-station/system/wifi_service.xsh"
+const RESTARTED = p"/var/lib/laputa-drill-restarted"
+const LINK = p"/sys/class/net/wlan0"
+const HWSIM_NEW_RADIO = 4
+const HWSIM_DEL_RADIO = 5
+const HWSIM_RADIO_ID = 10
+const HWSIM_PERM_ADDR = 22
+const LEASE = "192.0.2.100"
+const REPLACED = ["wpa_supplicant", "wpa_cli", "wpa_passphrase"]
+const REFUSED = "station unavailable or request refused"
+const WPA3 = "Laputa WPA3"
+# The access point asks for a token in answer to every first commit.
+let WPA3_SECURITY = ["wpa=2", "wpa_key_mgmt=SAE", "rsn_pairwise=CCMP", "ieee80211w=2", "sae_pwe=1", "sae_groups=19", "sae_anti_clogging_threshold=0", f"sae_password={drill.PASSWORD}"]
+const FIRST = ["wlan1"]
+const SECOND = ["wlan2"]
+const BOTH = ["wlan1", "wlan2"]
+
+proc station_processes() -> Result[List[Int], Error] {
+  [entry.pid for entry in process.list()? if SERVICE in (fp"/proc/{entry.pid}/cmdline".read_bytes() ?? b"").decode_lossy().split("\0")]
+}
+
+proc nothing_replaced(name: Str) {
+  let files = [f"{entry.path}" for place in [p"/usr", p"/etc", p"/var", p"/opt"] for entry in fs.walk(place, gitignore: false, hidden: true)? if entry.name in REPLACED or entry.name == "wpa_supplicant.conf"]
+  let running = [entry.command for entry in process.list()? if entry.command.starts_with("wpa_")]
+  guest.expect(name, files.is_empty() and running.is_empty(), f"no wpa_supplicant, wpa_cli or wpa_passphrase among the files and processes {[@files, @running].join(" ")}")
+}
+
+proc keeps_address() -> Result[Bool, Error] {
+  drill.reaches()? and drill.source_to(drill.ACCESS_POINT)? == LEASE
+}
+
+proc joins(name: Str, security: List[Str]) {
+  drill.on_air(drill.hex(name), security)
+  let seen = drill.wifi([])?
+  guest.expect("list", seen.code == 0 and rx"(strong|good|weak) +password ".matches(seen.said) and name in seen.said, seen.said)
+  let before = DATABASE.read_bytes() ?? b""
+  let refused = drill.wifi(["join", name], f"{drill.WRONG}\n")?
+  guest.expect("join-wrong-password", refused.code == 1 and REFUSED in refused.said and (DATABASE.read_bytes() ?? b"") == before and ! drill.reaches()?, refused.said)
+  let joined = drill.join_watched(name, drill.PASSWORD)?
+  guest.expect("join", joined.code == 0 and f"Connected to {name}." in joined.said and "no address yet" not in joined.said, joined.said)
+  guest.expect("dhcp", drill.reached_within(5)? != null and keeps_address()?, f"the lease {LEASE}, and {drill.ACCESS_POINT} answers")
+  let lines = drill.routes()?
+  guest.expect("routes", "metric 600" in lines, lines)
+  let listed = drill.wifi([])?
+  guest.expect("list-connected", [line for line in listed.said.lines() if "connected" in line and line.ends_with(name)].len() == 1, listed.said)
+}
+
+# Forget NAME, whose password must be in the store before and nowhere after. The same search finds it before, so it can fail.
+proc forgets(check: Str, name: Str, password: Str) {
+  let secrets = drill.stored_forms(password, name)?
+  let before = drill.found_in_files(secrets)?
+  let left = drill.wifi(["forget", name])?
+  let after = drill.reached_within(5, false)?
+  let places = drill.found_in_files(secrets)?
+  guest.expect(check, left.code == 0 and after != null and before == [f"{DATABASE}"] and places.is_empty(), f"{left.said.trim()} Out of reach after {after ?? -1} ms. The key was in {before.join(" ")} and is now in {if places.is_empty() { "no file" } else { places.join(" ") }}.")
+}
+
+proc keeps_secrets() {
+  let held = DATABASE.metadata()?
+  let folder = DATABASE.parent().metadata()?
+  guest.expect("key", held.uid == 0 and held.mode % 4096 == 0o600 and folder.uid == 0 and folder.mode % 4096 == 0o700, f"mode {held.mode % 4096} in {folder.mode % 4096}, owner {held.uid}")
+  let reading = guest.as_user(["/usr/lib/xsh/core/cat", f"{DATABASE}"])?
+  guest.expect("key-unreadable", reading.code != 0 and "ermission denied" in reading.said, reading.said)
+  let secrets = [@drill.stored_forms(drill.PASSWORD, drill.NAME)?, @drill.stored_forms(drill.WRONG, drill.NAME)?]
+  let places = drill.found_in_files(secrets)?
+  guest.expect("secrets-not-in-files", places == [f"{DATABASE}"], f"a password or its key is in {places.join(" ")} only")
+}
+
+# The network of NAME comes from the first access point.
+proc roams(label: Str, name: Str, security: List[Str]) {
+  for step in [{alone: SECOND, to: "second"}, {alone: FIRST, to: "first"}] {
+    drill.on_air(drill.hex(name), security, radios: BOTH)
+    time.sleep(1s)
+    guest.expect(f"{label}-both", keeps_address()?, "another access point with the name of the network changes nothing")
+    let started = time.monotonic()?
+    drill.on_air(drill.hex(name), security, radios: step.alone)
+    let took = drill.reached_within(60)?
+    guest.expect(f"{label}-roam-{step.to}", took != null and keeps_address()?, f"with the address it had, {(time.monotonic()? - started) / 1000000} ms after the other access point was told to stop")
+  }
+}
+
+proc comes_back() {
+  drill.on_air("", [])
+  guest.expect("off", drill.reached_within(20, false)? != null, "both access points are off")
+  time.sleep(20s)
+  let gone = drill.wifi([])?
+  guest.expect("off-listed", rx"absent +saved +Café Laputa".matches(gone.said), gone.said)
+  drill.on_air(drill.hex(drill.NAME), drill.protected(drill.PASSWORD)?)
+  let took = drill.reached_within(90)?
+  guest.expect("rejoin", took != null, f"without anyone acting, {took ?? -1} ms after an access point came back")
+
+  let old = station_processes()?
+  guest.expect("one-daemon", old.len() == 1, f"{old.len()} station")
+  process.kill(old[0], signal: "KILL")
+  time.sleep(1s)
+  let back = drill.reached_within(60)?
+  let now = station_processes()?
+  guest.expect("daemon-restarted", back != null and now.len() == 1 and now != old, f"{back ?? -1} ms after it was killed")
+}
+
+proc interface_index() -> Result[Int, Error] {
+  (LINK / "ifindex").read_text()?.trim() as Int
+}
+
+proc simulator(command: Int, attrs: List[Bytes]) {
+  let family = linux.genl_family_id("MAC80211_HWSIM")?
+  let client = {...nl.connect()?, family: family}
+  # A new radio is acknowledged with its number, which reads as an error. The caller looks for the interface.
+  let _ = nl.request(client, command, attrs)
+  nl.disconnect(client)
+}
+
+# The radio switch goes off and on, and then the adapter is unplugged and plugged in again: a new interface with the same hardware address.
+proc adapter_returns() {
+  let switches = [entry.path / "soft" for entry in fs.children(LINK / "phy80211")? if entry.name.starts_with("rfkill")]
+  guest.expect("one-radio-switch", switches.len() == 1, f"{switches.len()} radio switches")
+  switches[0].write("1")
+  let off = drill.reached_within(20, false)?
+  time.sleep(3s)
+  switches[0].write("0")
+  let on = drill.reached_within(60)?
+  guest.expect("radio-switch", off != null and on != null and keeps_address()?, f"connected {on ?? -1} ms after the switch was on again")
+
+  let old = interface_index()?
+  guard let address = nl.parse_mac((LINK / "address").read_text()?.trim()) else { fail "no address" }
+  simulator(HWSIM_DEL_RADIO, [nl.attr_u32(HWSIM_RADIO_ID, 0)?])
+  time.sleep(3s)
+  let gone = ! LINK.exists()?
+  simulator(HWSIM_NEW_RADIO, [nl.attr(HWSIM_PERM_ADDR, address)?])
+  let back = drill.reached_within(90)?
+  guest.expect("adapter-replugged", gone and back != null and interface_index()? != old and keeps_address()?, f"connected {back ?? -1} ms after the adapter was there again")
+}
+
+proc open_twin() {
+  let mine = DATABASE.read_bytes()?
+  drill.on_air(drill.hex(drill.NAME), [])
+  time.sleep(10s)
+  let twin = drill.wifi(["join", drill.NAME])?
+  guest.expect("open-twin", twin.code == 1 and DATABASE.read_bytes()? == mine and ! drill.reaches()?, twin.said)
+}
+
+# The access points change while the session is locked, and nobody is there to act.
+proc locks(session: desk.Session, keyboard: Int) {
+  let security = drill.protected(drill.TYPED)?
+  drill.on_air(drill.hex(drill.NAME), security)
+  guest.expect("lock-before", drill.reached_within(60)? != null, "connected before the lock")
+  desk.act(session.socket, ["lock"])
+  time.sleep(20s)
+  guest.expect("lock-keeps", guest.is_locked(session)? and keeps_address()?, "connected 20 s after the session was locked")
+  drill.on_air(drill.hex(drill.NAME), security, radios: SECOND)
+  let took = drill.reached_within(60)?
+  guest.expect("lock-recovers", guest.is_locked(session)? and took != null and keeps_address()?, f"the other access point took over {took ?? -1} ms after it was alone, with the session still locked")
+  guest.unlock(session, keyboard)
+  let listed = drill.wifi([])?
+  guest.expect("unlock-keeps", keeps_address()? and rx"connected +Café Laputa".matches(listed.said), listed.said)
+}
+
+proc first(session: desk.Session) {
+  let compositor = desk.compositor()?
+  let keyboard = input.open_device("QEMU Virtio Keyboard")?
+  let air = drill.start_air(["wlan2", "wlan1"])?
+  nothing_replaced("nothing-replaced")
+  guest.unlock(session, keyboard)
+  let nothing = drill.wifi(["list"])?
+  guest.expect("nothing-in-range", nothing.code == 0 and "No network is in range" in nothing.said, nothing.said)
+
+  joins(WPA3, WPA3_SECURITY)
+  roams("wpa3", WPA3, WPA3_SECURITY)
+  forgets("forget", WPA3, drill.PASSWORD)
+
+  let security = drill.protected(drill.PASSWORD)?
+  joins(drill.NAME, security)
+  keeps_secrets()
+  roams("wpa2", drill.NAME, security)
+  comes_back()
+  adapter_returns()
+  open_twin()
+  drill.from_launcher(session, keyboard)
+  locks(session, keyboard)
+  drill.changes_over()
+  nothing_replaced("still-nothing-replaced")
+  guest.expect("session", desk.compositor()? == compositor and ! guest.is_locked(session)?, "the compositor never restarted")
+  air.cancel()
+  RESTARTED.write("")
+  fs.sync()
+}
+
+proc second(session: desk.Session) {
+  let compositor = desk.compositor()?
+  let air = drill.start_air(["wlan2", "wlan1"])?
+  drill.on_air(drill.hex(drill.NAME), drill.protected(drill.TYPED)?, radios: BOTH)
+  let took = drill.reached_within(90)?
+  guest.expect("restart-rejoin", took != null, f"without anyone acting, {took ?? -1} ms after the access points were there")
+  forgets("restart-forget", drill.NAME, drill.TYPED)
+  guest.unlock(session, input.open_device("QEMU Virtio Keyboard")?)
+  # The privilege drill changes the policy and password on this disk.
+  drill.attacked()
+  guest.expect("restart-session", desk.compositor()? == compositor and ! guest.is_locked(session)?, "the compositor never restarted")
+  air.cancel()
+}
+
+proc main() [fs, process, env, net, time, io, error] {
+  let session = desk.session()?
+  desk.wait_file(session.socket, "the desktop did not start", 90)
+  if "LAPUTA_DRILL_START=1" in p"/proc/cmdline".read_text()?.words() {
+    guest.finish(drill.desktop_start(session))
+    return
+  }
+  time.sleep(5s)
+  guest.finish(if RESTARTED.exists()? { second(session) } else { first(session) })
+}
+main()

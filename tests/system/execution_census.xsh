@@ -141,6 +141,14 @@ test census_names_what_the_list_does_not_explain [error] {
   assert "idle: /usr/lib/laputa/service.xsh stayed resident" in problems[2]
 }
 
+test census_finds_a_replaced_program_wherever_it_is_left [error] {
+  let report = census.report_of(observed(TRACE), "generation", [])?
+  assert census.replaced_problems(report, ["brief-tools"], ["absent"]) == []
+  assert census.replaced_problems(report, ["absent"], ["absent"]) == ["the package absent is in the graph"]
+  let found = census.replaced_problems(report, [], ["brief"])
+  assert "/usr/bin/brief is installed" in found and "boot: /usr/bin/brief ran" in found
+}
+
 test census_rejects_a_wrong_owner_and_a_row_without_a_purpose [error] {
   let report = census.report_of(observed(TRACE), "g1", [])?
   let rows = [{...row, package: if row.program == "/usr/bin/brief" { "other" } else { row.package }, purpose: if row.program == "/init" { " " } else { row.purpose }} for row in listed]
