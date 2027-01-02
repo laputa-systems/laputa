@@ -114,19 +114,26 @@ export const static_outputs: Map[StaticProducer] = {
     },
     paths: ["usr/lib/libc.so"],
   },
-  "oxish-0.2.0-3": {
+  "oxish-0.2.0-4": {
     recipes: {
-      x86_64: "99122741c700551407194109d1620bc949228b7dff05e090c60e06135648f80d",
-      aarch64: "c41492ea1a425ea4a0dcf8c7f5dc99f8094f8a708148ca2d49fe14b17ce5f793",
+      x86_64: "18494659ea00f9d8d7feb47282933652c86e81785822e0292c3f7172e6e3cf17",
+      aarch64: "fd97e3dc5f2263dd2c261183cfd77f200762c4fd37ee66adfe2bd0f72d892dd6",
     },
-    paths: ["usr/bin/oxish-keygen", "usr/bin/oxish-server", "usr/bin/oxish-session"],
+    paths: ["usr/bin/oxish-server", "usr/bin/oxish-session"],
   },
-  "oxish-client-0.2.0-2": {
+  "oxish-client-0.2.0-3": {
     recipes: {
-      x86_64: "1be5d6c3870a859371c5d29e544eb881a56519c42f961c85535fbe41292935bf",
-      aarch64: "ea6b8d0cf25dccfbe3b92ab783de739c4ff1f820ff096e429797a53cfb7d1671",
+      x86_64: "8cbed6085b2300c644b3056157fd3c7230cc2bb1d6f59c3c17dee477cabc5aa3",
+      aarch64: "ecc7760c465918f44703b77685cf2e6cb0be1377d1a540edec525b918916b4c9",
     },
     paths: ["usr/bin/ssh", "usr/bin/oxish-scp", "usr/bin/oxish-sftp"],
+  },
+  "oxish-keygen-0.2.0-1": {
+    recipes: {
+      x86_64: "1300a52bc9f43787dbb997ec223e2edbc0575dec38ceda9f1514bf1f34d12704",
+      aarch64: "6b3d74444fdd2a17a20dd18cf3bc079ed34bc278dbac2ca3540a2c042a8267bc",
+    },
+    paths: ["usr/bin/oxish-keygen"],
   },
   "tailscale-1.104.2-3": {
     recipes: {

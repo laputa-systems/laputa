@@ -352,14 +352,11 @@ without KVM; the whole session check passed except `wifi-services-wait`, which f
 3. **A pointer theme for the browser (LAP-219).** Branch `feat/pointer-theme` at 68641c641a8984ed97599574e38b670d22cc1b84. Read. It packages
    Hackneyed, and waits for the first choice below. Then take master in and set `Next` in `work/tickets/` to the
    higher number. The browser showed every pointer shape in an image, and the session check gave the same results as before.
-4. **Commands of XSH as links on the Workstation.** Branch `claude/workstation-commands` at 5fb28225791b18bbbbd30f7895640072825a192a. Read. It adds
-   134 links and a test that names a new command without one. It conflicts with master in `tests/system/profile.xsh`
-   only, where both add a test. Compose an image before the merge: so far only a root with stand-in packages was made.
-5. **musl fixes.** Pull request 236, a draft at 8d8213b3fd3530aaad7134a9e39ab220c61e0942, held on purpose: LAP-96, 107, 113, 116 and 149. It changes the
+4. **musl fixes.** Pull request 236, a draft at 8d8213b3fd3530aaad7134a9e39ab220c61e0942, held on purpose: LAP-96, 107, 113, 116 and 149. It changes the
    keys of 69 of 110 packages on x86_64, among them the compiler, Rust, Chromium and the kernel. First plan a full rebuild, compare
    all six patches with musl's master again (two are our own, one had no answer from a maintainer), and run the
    package's build and proof on both architectures, where they have run on neither.
-6. **A logger for each service (LAP-174).** Branch `claude/lap-174-service-logger` at 07372815e0ffc959dc1170dec5616835aee3ee88, no pull request. Leave it: with 8
+5. **A logger for each service (LAP-174).** Branch `claude/lap-174-service-logger` at 07372815e0ffc959dc1170dec5616835aee3ee88, no pull request. Leave it: with 8
    services, one logger each takes 58.6 MB and one for all 3.4 MB, and in both designs a hanging logger blocks its
    services. If it is taken up again, use one process and answer the hanging logger first.
 
@@ -383,9 +380,7 @@ result. Who may run it remains open under decision:LAP-105/lane.
   using the tmux prefix. The Wayland patch was uncompiled at handoff. Ghostty's own submission rules still apply.
 - Authenticated clock sources — decision:LAP-228/time. The maintained profile supplies the reference configuration.
 - Invalid boot settings — decision:LAP-210/sysctl and decision:LAP-211/doas.
-- Shutdown through the launcher and the physical button — decision:LAP-226/launcher and decision:LAP-226/button.
-- Selection of the 134 proposed command links — decision:LAP-229/links. [PM](PM.md) scopes links to demonstrated need.
-- Packaging the SSH key generator — decision:LAP-227/keygen.
+- The physical power button — decision:LAP-226/button.
 
 Choices about windows, input and displays are in
 [Tinyland's roadmap](https://github.com/laputa-systems/tinyland/blob/main/docs/roadmap.md#status).
@@ -485,8 +480,8 @@ release `ef0be031`. The package manager builds the x86_64 kernel with its tasks 
 ([how](DEVELOPMENT.md#local-bootstrap)): 3,497 of 3,501 tasks ran confined, and four confined and four ordinary
 builds from the same Kbuild cache gave one byte-identical package. Three alternating pairs took 214, 189 and 210 s
 confined and 198, 187 and 214 s ordinary, on a host with a load of 38 to 95, so the added time (12 s between the
-medians) is not separable from noise. The canonical profile's QEMU proof passes with that kernel. Confinement stays off
-by default, because a build then needs a host with Landlock ABI 6 — decision:LAP-250/confinement.
+medians) is not separable from noise. The canonical profile's QEMU proof passes with that kernel. Confinement became
+the default on 2027-01-02.
 `xshi` is a link to `xsh` in the seed, the package and the build root (XSH-639), which takes the canonical disk image
 from 688,914,432 to 612,368,384 bytes. With the network off, the seed and the canonical image build from what
 `make fetch` stored; a machine whose last fetch is older than its pins cannot build, and `make fetch-check` says so.
@@ -1853,8 +1848,8 @@ the same OxiSH, built in [ssh-build](https://github.com/laputa-systems/ssh-build
 own.** ssh-build is the SSH implementation, and Laputa consumes only its release
 archive, which `packages/upstream_pins.xsh` pins by checksum. The `oxish` package installs
 `oxish-server` (run as `oxish-server --mode login`, supervised by xinit as the
-`oxish` service), its `oxish-session` helper and `oxish-keygen`. The `oxish-client` package
-installs the client as `ssh`, with `oxish-sftp` and `oxish-scp`. First boot's `oxish-hostkey` oneshot makes the host key with
+`oxish` service) and its `oxish-session` helper. The `oxish-client` package
+installs the client as `ssh`, with `oxish-sftp` and `oxish-scp`. Both need the `oxish-keygen` package. First boot's `oxish-hostkey` oneshot makes the host key with
 `oxish-keygen`. Login mode serves public-key logins for accounts listed in
 `/etc/oxish/accounts`, which first boot derives from the operator and
 `authorized-key` fields of its one document, and gives each the account's own

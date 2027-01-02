@@ -30,6 +30,7 @@
     {"package": "make", "language": "C", "repository": null, "replacement": null},
     {"package": "musl", "language": null, "repository": null, "replacement": "Crabc"},
     {"package": "oxish-client", "language": "Rust", "repository": "laputa-systems/ssh-build", "replacement": null},
+    {"package": "oxish-keygen", "language": "Rust", "repository": "laputa-systems/ssh-build", "replacement": null},
     {"package": "play", "language": null, "repository": "joshuarli/play", "replacement": null},
     {"package": "rust-fontconfig", "language": null, "repository": "laputa-systems/rust-fontconfig", "replacement": null},
     {"package": "rust-nightly", "language": "Rust+C++", "repository": "rust-lang/rust", "replacement": null},

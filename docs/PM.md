@@ -234,8 +234,8 @@ pins and add those bytes to the cache. `repo outdated` also contacts its
 explicitly selected upstream release API.
 
 `packages/upstream_pins.xsh` owns shared upstream pins. `linux`,
-`linux-headers`, and `perf` use its kernel version and source record. `oxish`
-and `oxish-client` install the server and the client of its ssh-build release.
+`linux-headers`, and `perf` use its kernel version and source record. `oxish`,
+`oxish-client` and `oxish-keygen` install the server, the client and the key generator of its ssh-build release.
 Recipes that build Rust programs take the standard-library archive from
 `rust-nightly`. Update those declarations once when changing a shared upstream
 release.
@@ -845,7 +845,9 @@ seed core applets, then the bootstrap wrappers for a recipe whose
 `llvm-toolchain` is a seed. It never contains the ambient `PATH`.
 
 The `xsh` recipe exposes only the core applets declared in its `filetree`. Add
-command links only when Laputa needs them. The profile launchers need `/usr/bin/su`.
+command links only when Laputa needs them. The profile launchers need `/usr/bin/su`. On 2027-01-02 no
+program, script or documented step of the Workstation named a command it lacks, so the 134 links that were
+proposed for it stay out.
 
 ## Filesystem authority limits
 
