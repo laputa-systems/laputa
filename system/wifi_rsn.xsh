@@ -50,22 +50,28 @@ export type ControlFrame = {payload: Bytes, encrypted: Bool}
 ## One acknowledged driver request. Key data and EAPOL frames must stay private.
 export type DriverRequest = {cmd: Int, attrs: List[Bytes]}
 
-## Selects a fresh single-suite WPA2-PSK CCMP access point which does not require management protection.
+## Selects a fresh WPA2-PSK CCMP access point which does not offer SAE.
 export pure candidate(message: nl.Message, wanted: Bytes) -> ProtectedCandidate? {
   let offer = station.element(message, 48)
-  return null when offer == null or frame.rsn_suite(offer) != .Psk
+  return null when offer == null
+  let suite = frame.offer_suite(offer)
+  return null when suite == null
+  return null unless suite is .OfferedPsk(_)
   let network = station.rsn_candidate(message, wanted, offer)
   return null when network == null
   ProtectedCandidate(network:, rsn: offer)
 }
 
 ## Requests a private association with a closed, userspace-controlled data port.
-export proc association_attrs(index: Int, network: station.Candidate) [error] -> Result[List[Bytes], Error] {
+export proc association_attrs(index: Int, network: station.Candidate, mode: frame.PskMode = .Legacy) [error] -> Result[List[Bytes], Error] {
   let base = station.connect_attrs(index, network)?
-  [@base, nl.attr(ATTR_IE, handshake.STATION_RSN)?, nl.attr_flag(ATTR_PRIVACY)?,
+  let akm = if mode == .Sha256 or mode == .Sha256Pmf { 1027078 } else { PSK }
+  var attrs = [@base, nl.attr(ATTR_IE, handshake.station_rsn(mode))?, nl.attr_flag(ATTR_PRIVACY)?,
    nl.attr_u32(ATTR_WPA_VERSIONS, 2)?, nl.attr_u32(ATTR_CIPHER_SUITES_PAIRWISE, CCMP)?,
-   nl.attr_u32(ATTR_CIPHER_SUITE_GROUP, CCMP)?, nl.attr_u32(ATTR_AKM_SUITES, PSK)?,
+   nl.attr_u32(ATTR_CIPHER_SUITE_GROUP, CCMP)?, nl.attr_u32(ATTR_AKM_SUITES, akm)?,
    nl.attr_flag(ATTR_CONTROL_PORT)?, nl.attr_flag(ATTR_CONTROL_PORT_OVER_NL80211)?]
+  if mode == .LegacyPmf or mode == .Sha256Pmf { attrs += [nl.attr_u32(66, 1)?] }
+  attrs
 }
 
 ## Accepts only unicast kernel events for this family, interface and authenticator.
@@ -108,8 +114,15 @@ export proc driver_requests(index: Int, step: handshake.StationStep) [error] -> 
       nl.attr(ATTR_KEY_SEQ, step.group_rsc)?, nl.attr(ATTR_KEY_DATA, step.group)?,
     ])]
   }
+  if step.igtk != null {
+    requests += [DriverRequest(CMD_NEW_KEY, [
+      device, nl.attr_u8(ATTR_KEY_IDX, step.igtk.index)?, nl.attr_u32(ATTR_KEY_CIPHER, 1027078)?,
+      nl.attr(ATTR_KEY_SEQ, step.igtk.ipn)?, nl.attr(ATTR_KEY_DATA, step.igtk.key)?,
+    ])]
+  }
   if step.authorize {
     guard step.pairwise != null and step.group != null else { fail "authorization requires both keys" }
+    guard (step.next.mode != .LegacyPmf and step.next.mode != .Sha256Pmf) or step.igtk != null else { fail "authorization requires a management key" }
     let authorized = bytes.pack_le(2, 4)?
     requests += [DriverRequest(CMD_SET_STATION, [device, peer, nl.attr(ATTR_STA_FLAGS2, bytes.concat([authorized, authorized]))?])]
   }
@@ -135,9 +148,19 @@ proc exchange(client: nl.Client, events: nl.Client?, session: Session, idle_dead
     let timeout = time.millis((deadline - now - 1) / 1000000 + 1)
     let ready = [entry.fd for entry in unix.poll_fds(waits, timeout)?]
     if events != null and events.fd in ready {
-      let event = nl.receive_event(events)?
-      if event != null and nl.pick_uint(event.attrs, nl.ATTRS.ifindex) == interface.index {
-        require_association(client, session)
+      match nl.receive_event(events) {
+        Ok(event) => {
+          if event != null and nl.pick_uint(event.attrs, nl.ATTRS.ifindex) == interface.index {
+            require_association(client, session)
+          }
+        }
+        Err(nl.IwError.Errno {code: 105, ..}) => {
+          # Events were lost. An unsuccessful query is not proof that the link is gone.
+          if let Ok(associated) = station.associated(client, interface, state.authenticator) {
+            return Err(RsnError.AssociationLost("wireless association lost")) unless associated
+          }
+        }
+        Err(problem) => { return Err(problem) }
       }
     }
     continue when owner.fd not in ready
@@ -147,7 +170,7 @@ proc exchange(client: nl.Client, events: nl.Client?, session: Session, idle_dead
     continue when packet == null
     let step = handshake.receive(state, packet.payload, random.secure_bytes(32)?, packet.encrypted)?
     continue when step == null
-    if step.pairwise != null or step.group != null { require_association(client, session) }
+    if step.pairwise != null or step.group != null or step.igtk != null { require_association(client, session) }
     for request in driver_requests(interface.index, step)? {
       let _ = nl.request(client, request.cmd, request.attrs)?
     }
@@ -155,13 +178,12 @@ proc exchange(client: nl.Client, events: nl.Client?, session: Session, idle_dead
       deadline = time.monotonic()? + HANDSHAKE_NS
     }
     state = step.next
-    if state.authorized and state.snonce == null and (step.pairwise != null or step.group != null) {
+    if state.authorized and state.snonce == null and (step.pairwise != null or step.group != null or step.igtk != null) {
       let change: Change = if step.pairwise != null { .Pairwise } else { .GroupKey }
       return Renewal(session: {...session, state: state}, change:)
     }
   }
   if state.authorized and state.snonce == null {
-    require_association(client, session)
     return Renewal({...session, state: state}, .Idle)
   }
   Err(RsnError.HandshakeTimeout("WPA2 handshake timed out"))
@@ -189,7 +211,7 @@ export proc join(client: nl.Client, interface: nl.Interface, selected: Protected
   let owner = nl.connect()?
   var committed = false
   defer { if ! committed { nl.disconnect(owner) } }
-  let _ = nl.request(owner, CMD_CONNECT, association_attrs(interface.index, selected.network)?)?
+  let _ = nl.request(owner, CMD_CONNECT, association_attrs(interface.index, selected.network, initial.mode)?)?
   let joined = exchange(client, null, Session(owner:, interface:, state: initial), time.monotonic()? + HANDSHAKE_NS)?
   committed = true
   joined.session

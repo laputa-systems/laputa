@@ -46,6 +46,12 @@ pure strength(signal: Int) -> Str {
 }
 
 pure state_of(seen: Overview, network: Network) -> Str {
+  if network.protection == "wpa2" or network.protection == "wpa3" {
+    let protection = if network.protection == "wpa2" { "WPA2" } else { "WPA3" }
+    return f"{protection} connected" when network.ssid == seen.connected
+    return f"{protection} saved" when network.ssid in seen.saved
+    return protection
+  }
   if network.ssid == seen.connected {
     "connected"
   } else if network.ssid in seen.saved {
@@ -100,11 +106,21 @@ proc join(names: Names, wanted: Str) {
     named[0]
   }
   let name = names.name_of(found.ssid) ?? ""
-  let password = if found.protection == "password" and found.ssid not in seen.saved { read_password(name)? } else { null }
+  guard found.protection in ["password", "open", "wpa2", "wpa3"] else { fail "network protection is unsupported or does not match the saved network" }
+  if found.protection == "wpa2" or found.protection == "wpa3" {
+    print f"Protection: {if found.protection == "wpa2" { "WPA2" } else { "WPA3" }}"
+    io.flush_stdout()
+  }
+  let password = if found.protection != "open" and found.ssid not in seen.saved { read_password(name)? } else { null }
   print f"{name} has no password, so others nearby can read what isn't encrypted." when found.protection == "open"
   print f"Joining {name}..."
   io.flush_stdout()
-  let _ = ask_root({request: "join", ssid: found.ssid, password})?
+  let request = {request: "join", ssid: found.ssid, password}
+  let _ = if found.protection == "wpa2" or found.protection == "wpa3" {
+    ask_root({...request, protection: found.protection})?
+  } else {
+    ask_root(request)?
+  }
   for _ in range(LEASE_SECONDS * 2) {
     if let Ok(lease) = json.read(LEASE) {
       if json.get(lease, ["state"], "") == "bound" {

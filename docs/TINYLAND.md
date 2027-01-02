@@ -625,18 +625,22 @@ physical adapter has run it, and nobody outside the project has reviewed its sec
 
 - **WPA2 with a password and WPA3 work.** WPA3 needs group 19, hash-to-element and protected
   management frames. The station repeats its commit when the access point asks for an
-  anti-clogging token. With WPA2 it never uses protected management frames, even if the access
-  point offers them. Open networks, networks for WPA2 and WPA3 together, and WPA2 networks that
-  require protected management frames aren't listed.
+  anti-clogging token. WPA2 uses protected management frames when offered or required, including
+  PSK-SHA256, and keeps the legacy handshake for access points without them. An adapter without
+  BIP-CMAC-128 can't join an access point that offers them. A mixed WPA2/WPA3
+  offer selects WPA3 without falling back to WPA2 on a failed join. Open networks aren't listed.
 - **Another access point of the same network takes over** when the one in use goes away. The
-  address stays. The station doesn't leave a weak access point for a stronger one.
+  station checks the association on link events and every ten seconds as a backstop. The address
+  stays. The station doesn't leave a weak access point for a stronger one.
 - **Each saved network in range gets its turn** when one refuses, and then each of its access
   points.
 - **The station comes back by itself** after the radio was switched off, or after the adapter
   was unplugged and plugged in again. An adapter with another hardware address joins too, but
   `dhcpc` keeps using the old address and gets no lease until its service restarts.
-- **Refusals carry no reason.** `wifi` says "station unavailable or request refused" for a wrong
-  password as well as for a station that doesn't run.
+- **The protection is shown before the password is requested.** A join carries the selected WPA2
+  or WPA3 protection to the station; if the offer changes, it refuses before starting a different
+  handshake. Other refusals carry no reason: `wifi` says "station unavailable or request refused"
+  for a wrong password as well as for a station that doesn't run.
 - The saved networks are in `/var/lib/laputa-station/networks`, which only root reads. For WPA3
   that is the password itself, because the handshake needs it. Networks saved by
   `wpa_supplicant` are not taken over.

@@ -26,10 +26,10 @@ export const static_outputs: Map[StaticProducer] = {
     },
     paths: ["usr/lib/chromium/chrome_sandbox"],
   },
-  "crabc-runtime-221ebad38e2a808de811c482191f586adce45a1b-1": {
+  "crabc-runtime-45fd7fa3de05c540d24b724d1daadd55eca6bf6e-1": {
     recipes: {
-      x86_64: "7f1e96d57e899f49306def1c3768b4c97001dc1f719564807a106528f41bbb0a",
-      aarch64: "c5a86a188df715b23a8e22f55c4ab3d607fae35397855d927525726ef7114f13",
+      x86_64: "4913868cdd54213a979e58c2d980dca2614fce294f65aaf075682031be9de619",
+      aarch64: "03f9d1e20ef879225920c2685d190f939a8a810d48d194ef45d3265cff1c69af",
     },
     paths: ["usr/lib/crabc/libc.so"],
   },
@@ -142,10 +142,10 @@ export const static_outputs: Map[StaticProducer] = {
     },
     paths: ["usr/bin/tailscale", "usr/bin/tailscaled"],
   },
-  "tinyland-launcher-0.1.0-13": {
+  "tinyland-launcher-0.1.0-14": {
     recipes: {
-      x86_64: "95db5485a6ef436caee1854e67d41b668049086c1465edac8cc7df479fe5e2c6",
-      aarch64: "18bf1cad79301834ba6e68ca606e6bef26c9c467767df3ececc83a1ebbef3b24",
+      x86_64: "e44da76f0cf273d9e96ea0322bf7a1ffec6f6b0f95483590e4a725bb682e8e96",
+      aarch64: "40e94c07f5a3a5bc739dc4df89baeef00135de260f9d8a45587458cd92988a44",
     },
     paths: ["usr/bin/see", "usr/bin/view", "usr/bin/tinyland-bar", "usr/bin/tinyland-launcher"],
   },

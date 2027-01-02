@@ -24,33 +24,47 @@ export type ManagementKey = {index: Int, ipn: Bytes, key: Bytes}
 ## Group keys and authenticated security elements from the four-way handshake.
 export type ProtectedData = {keys: KeyData, rsnxe: Bytes?, igtk: ManagementKey?}
 
-## The protection of an access point which this station can join.
-export enum Suite { Psk, Sae }
+## PSK key management and negotiated management-frame protection.
+export enum PskMode { Legacy, LegacyPmf, Sha256, Sha256Pmf }
+## A mixed offer selects SAE, so that a failed SAE join cannot become a PSK join.
+export enum OfferSuite { OfferedPsk(PskMode), OfferedSae }
 
-pure be16(value: Bytes) -> Int {
-  (value.byte_at(0) ?? 0) * 256 + (value.byte_at(1) ?? 0)
-}
-
-## Reads an RSN element from an access point. Null for a malformed element, for more than one suite of a kind, and for a cipher, key management or required feature which this station lacks. Other capabilities are the access point's own offers and do not matter.
-export pure rsn_suite(element: Bytes) -> Suite? {
+## Reads an RSN element from an access point. Null for a malformed element, for a cipher, key management or required feature which this station lacks, and for more than one cipher. Other capabilities are the access point's own offers and do not matter.
+export pure offer_suite(element: Bytes) -> OfferSuite? {
   return null when element.len() < 20 or element.byte_at(0) != 48 or element.byte_at(1) != element.len() - 2
   return null when element[2..8] != bytes.concat([b"\x01\x00", CCMP]) or element[8..14] != bytes.concat([b"\x01\x00", CCMP])
-  let suite: Suite = match element[14..20] {
-    b"\x01\x00\x00\x0f\xac\x02" => .Psk
-    b"\x01\x00\x00\x0f\xac\x08" => .Sae
-    else => { return null }
+  let count = (element.byte_at(14) ?? 0) + (element.byte_at(15) ?? 0) * 256
+  return null when count < 1 or count > 3 or 16 + count * 4 > element.len()
+  var suites: Set[Int] = set.empty()
+  for i in range(count) {
+    let at = 16 + i * 4
+    let raw = element[at..at + 4]
+    return null when raw[..3] != b"\x00\x0f\xac"
+    let kind = raw.byte_at(3) ?? 0
+    return null when kind not in [2, 6, 8] or kind in suites
+    suites = suites.add(kind)
   }
-  let rest = element[20..]
+  let rest = element[16 + count * 4..]
   return null when rest.len() not in [0, 2, 4, 8]
   let capabilities = (rest.byte_at(1) ?? 0) * 256 + (rest.byte_at(0) ?? 0)
   return null when capabilities.bit_and(SPP_AMSDU_REQUIRED) != 0
   return null when rest.len() >= 4 and rest[2..4] != b"\x00\x00"
+  return null when rest.len() == 8 and rest[4..] != BIP_CMAC_128
   let protection = capabilities.bit_and(MFP_REQUIRED + MFP_CAPABLE)
-  match suite {
-    Psk => { return null when protection.bit_and(MFP_REQUIRED) != 0 }
-    Sae => { return null when protection != MFP_REQUIRED + MFP_CAPABLE or (rest.len() == 8 and rest[4..] != BIP_CMAC_128) }
+  return null when protection == MFP_REQUIRED
+  if 8 in suites {
+    return null when protection.bit_and(MFP_CAPABLE) == 0
+    return null when count == 1 and protection != MFP_REQUIRED + MFP_CAPABLE
+    return .OfferedSae
   }
-  suite
+  if 6 in suites {
+    return .OfferedPsk(if protection.bit_and(MFP_CAPABLE) != 0 { .Sha256Pmf } else { .Sha256 })
+  }
+  .OfferedPsk(if protection.bit_and(MFP_CAPABLE) != 0 { .LegacyPmf } else { .Legacy })
+}
+
+pure be16(value: Bytes) -> Int {
+  (value.byte_at(0) ?? 0) * 256 + (value.byte_at(1) ?? 0)
 }
 
 ## Parses the declared EAPOL frame while excluding Ethernet padding from authenticated bytes.
@@ -77,6 +91,12 @@ export pure message_kind(frame: KeyFrame) -> MessageKind? {
   null
 }
 
+## PSK-SHA256 uses the CMAC key descriptor rather than the SHA-1 descriptor.
+export pure sha256_message_kind(frame: KeyFrame) -> MessageKind? {
+  return null when frame.info.bit_and(7) != 3
+  message_kind({...frame, info: frame.info - 1})
+}
+
 ## Compares two eight-byte replay counters as unsigned big-endian values.
 export pure replay_after(next: Bytes, previous: Bytes) -> Bool {
   return false when next.len() != 8 or previous.len() != 8
@@ -92,6 +112,11 @@ export pure replay_after(next: Bytes, previous: Bytes) -> Bool {
 ## Builds the exact unsigned response; the caller fills its 16-byte MIC before transmission.
 export proc response(frame: KeyFrame, kind: ResponseKind, nonce: Bytes, data: Bytes) [error] -> Result[Bytes, Error] {
   unsigned_response(frame, kind, nonce, data, 2)
+}
+
+## PSK-SHA256 uses the AES-128-CMAC key descriptor version (three).
+export proc sha256_response(frame: KeyFrame, kind: ResponseKind, nonce: Bytes, data: Bytes) [error] -> Result[Bytes, Error] {
+  unsigned_response(frame, kind, nonce, data, 3)
 }
 
 ## SAE uses the AKM-defined key descriptor version (zero).

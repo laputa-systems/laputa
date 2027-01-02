@@ -18,6 +18,11 @@ test test_same_name_requires_one_suite [error] {
   assert protocol.resolve(b"home", [PSK, SAE]) is Err(protocol.ControlError.Ambiguous)
   assert protocol.resolve(b"home", [SAE, PSK]) is Err(protocol.ControlError.Ambiguous)
   assert protocol.resolve(b"Home", [PSK]) is Err(protocol.ControlError.Unavailable)
+  assert protocol.confirm(PSK, [PSK, PSK])? == PSK
+  assert protocol.confirm(SAE, [SAE])? == SAE
+  assert protocol.confirm(SAE, [PSK]) is Err(protocol.ControlError.Unavailable)
+  assert protocol.confirm(PSK, [SAE]) is Err(protocol.ControlError.Unavailable)
+  assert protocol.confirm(SAE, [PSK, SAE]) is Err(protocol.ControlError.Ambiguous)
 }
 
 test test_overview_hides_secrets_and_collapses_bss [error] {
@@ -25,7 +30,8 @@ test test_overview_hides_secrets_and_collapses_bss [error] {
   let sae = offer(SAE, -40)
   let normal = protocol.overview([psk, offer(PSK, -55)], [PSK], psk)
   assert normal.saved == ["686f6d65"] and normal.connected == "686f6d65"
-  assert normal.networks == [protocol.Network(ssid: "686f6d65", signal: -55, protection: "password")]
+  assert normal.networks == [protocol.Network(ssid: "686f6d65", signal: -55, protection: "wpa2")]
+  assert protocol.overview([sae], [], null).networks[0].protection == "wpa3"
   assert protocol.overview([psk, sae], [], null).networks[0].protection == "other"
   assert protocol.overview([psk], [SAE], null).networks[0].protection == "other"
   let absent = protocol.overview([], [SAE], null)

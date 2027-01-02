@@ -72,6 +72,25 @@ the local repository, like `make root`'s, so build and publish its packages firs
 (`make build`, `make publish` for `baselayout xsh xinit
 laputa-fs laputa-net e2fsprogs xfsprogs`). The profile build needs no repository.
 
+### Size and time
+
+`build-installer-image.xsh` refuses a combined image above 768 MiB. The next target is 512 MiB.
+
+These are the times of five runs of each offline install test, on 2027-01-02, under KVM on a
+shared x86_64 host with 32 cores. They are in seconds, as minimum / median / maximum.
+
+| Step | Desktop | Server |
+| --- | --- | --- |
+| Install, from the start of the installer guest | 22.8 / 27.3 / 56.5 | 9.0 / 11.6 / 40.8 |
+| First start from the disk | 31.1 / 34.0 / 36.7 | 15.5 / 22.3 / 55.7 |
+| Second start | 25.5 / 34.0 / 52.5 | 13.7 / 15.9 / 29.1 |
+| Start of the rescue system | 13.4 / 20.7 / 22.6 | 5.9 / 7.9 / 14.3 |
+
+Other work on the host causes most of the spread: its load was between 3 and 57. One earlier
+USB to SATA run took 299 s to reach the Desktop. Use medians of several runs to compare two
+images, and do not make a limit from these numbers. An installation on a laptop still has to be
+measured.
+
 ## Boot model
 
 The [boot chain](BOOT.md) follows an installed disk from firmware to its desktop. This section

@@ -286,7 +286,7 @@ test test_the_workstation_session_has_what_a_login_sets_up [fs, process, error] 
   )?
   assert status.ok, output.read_text() ?? ""
   let set = [line for line in output.read_text()?.lines() if ! line.starts_with("PATH=")]
-  assert set == ["HOME=/home/laputa", "LANG=C.UTF-8", "LIBSEAT_BACKEND=seatd", "LOGNAME=laputa", "MIMALLOC_PURGE_DELAY=0", "PAGER=less", "SHELL=/bin/xshi", "TINYLAND_PLAYER_PREVIEWS=/usr/bin/player", "USER=laputa", "XDG_RUNTIME_DIR=/run/user/1000"], set.join(" ")
+  assert set == ["HOME=/home/laputa", "LANG=C.UTF-8", "LIBSEAT_BACKEND=seatd", "LOGNAME=laputa", "PAGER=less", "SHELL=/bin/xshi", "TINYLAND_PLAYER_PREVIEWS=/usr/bin/player", "USER=laputa", "XDG_RUNTIME_DIR=/run/user/1000"], set.join(" ")
 }
 
 # The end of the first process of a pid namespace says how the machine went down.

@@ -35,27 +35,56 @@ proc listen() -> Result[Int, Error] {
   unix.listen_stream(SOCKET)
 }
 
-proc serve(c: ctl.Controller, request: protocol.Request) -> Result[Reply, Error] {
+proc serve(controller: ctl.Controller, request: protocol.Request) -> Result[Reply, Error] {
+  var c = controller
   let known = store.networks(DIRECTORY)?
   let action: store.Request = match request {
     protocol.Look => {
-      let public = protocol.overview(ctl.scan(c)?, known, ctl.current(c))
+      let scanned = ctl.scan(c)?
+      c = scanned.controller
+      guard scanned.offers != null else { return Reply(c, b"refused") }
+      let public = protocol.overview(scanned.offers, known, ctl.current(c))
       let body = bytes.from_text(json.encode(public)?)
-      guard body.len() <= 65536 else { return Err(protocol.ControlError.Oversize()) }
+      return Reply(c, b"refused") when body.len() > 65536
       return Reply(c, body)
     }
-    protocol.Forget(ssid) => .Forget(protocol.resolve(ssid, known)?)
-    protocol.Join(ssid, password) => .Join(protocol.resolve(ssid, [item.network for item in ctl.scan(c)?])?, password)
+    protocol.Forget(ssid) => {
+      guard let network = protocol.resolve(ssid, known) else { return Reply(c, b"refused") }
+      .Forget(network)
+    }
+    protocol.Join(requested, password) => {
+      let scanned = ctl.scan(c)?
+      c = scanned.controller
+      guard scanned.offers != null else { return Reply(c, b"refused") }
+      guard let network = protocol.confirm(requested, [item.network for item in scanned.offers]) else { return Reply(c, b"refused") }
+      .Join(network, password)
+    }
   }
   let result = ctl.command(c, action)?
   Reply(result.controller, if result.ok { b"ok" } else { b"refused" })
 }
 
-proc turn(c: ctl.Controller, fd: Int) -> Result[ctl.Controller, Error] {
+proc turn(controller: ctl.Controller, fd: Int) -> Result[ctl.Controller, Error] {
   defer unix.close_fd(fd)
-  let request = protocol.receive(fd, time.monotonic()? + 1000000000)
-  let rejected = Reply(c, b"refused")
-  let reply = if let Ok(value) = request { serve(c, value) ?? rejected } else { rejected }
+  var c = controller
+  var data = b""
+  let deadline = time.monotonic()? + 1000000000
+  var complete = false
+  while data.len() <= 512 and time.monotonic()? < deadline {
+    if c.link != null { c = ctl.tick(c, time.monotonic()? + 50000000)?.controller }
+    let pause = if c.link == null { 50ms } else { 0ms }
+    continue when unix.poll_fds([{fd, events: ["readable"]}], pause)?.is_empty()
+    guard let part = unix.read_fd(fd, 513 - data.len()) else { break }
+    if part.is_empty() {
+      complete = true
+      break
+    }
+    data = bytes.concat([data, part])
+  }
+  var reply = Reply(c, b"refused")
+  if complete {
+    if let Ok(request) = protocol.decode(data) { reply = serve(c, request)? }
+  }
   # Nonblocking. A departed client cannot undo a confirmed join or stop renewal.
   let _ = unix.write_fd(fd, reply.body)
   reply.controller
