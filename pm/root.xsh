@@ -170,10 +170,10 @@ export const static_outputs: Map[StaticProducer] = {
     },
     paths: ["usr/bin/xsh", "usr/bin/xsht"],
   },
-  "xtty-0.1.0-4": {
+  "xtty-0.1.0-5": {
     recipes: {
-      x86_64: "b8cad7356671fc7854be0859f3e849a109d4a6de1c062bf0fd352dadfece34bb",
-      aarch64: "b7e34edb80fbb7bba1c553c29b78f4bc0bade6bbef87e4b827457d086ac593eb",
+      x86_64: "2ec8505d8b01fc1317b5f267d231f3dac4e59c2b88272fc7dce2c38a3a6f1e26",
+      aarch64: "a27c04d0163d5955e59ec865d57fc7a9187ced50a96c9cb0247e520a7053082b",
     },
     paths: ["usr/bin/xtty"],
   },
