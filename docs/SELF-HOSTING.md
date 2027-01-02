@@ -257,14 +257,14 @@ Measured on 2026-12-22 in a 5.5 GiB guest with four vCPUs, as root, with Laputa 
 
 | Entry point | Result |
 | --- | --- |
-| Laputa `xsht test tests/pm` | 426 passed, 0 failed, 3 skipped |
-| Laputa `xsht test tests/system`, then `tests/integration` | 548 passed, 0 failed, 23 skipped; then 7 passed |
-| Laputa `xsht test --fail-fast xinit/tests` with umask 022 | 72 passed |
-| Laputa `xsht test packages/linux/tests` and `packages/linux-headers/tests` | 48 and 6 passed |
-| Laputa `xsh infra/asterinas/prepare-xsh.xsh` | passes (the snapshot preparation half of `ci-pins`; the `ci-keys` digest still uses `make -n` and is a reported gap) |
-| Buildlib `xsht check ...` then `xsht test ./vm_test.xsh` | 35 passed |
-| Buildlib `xsht check ...` then `xsht test ./ci_filter_test.xsh` | 38 passed |
-| Buildlib `xsht check ...` then `xsht test ./release_gate_test.xsh` | 12 passed |
+| Laputa `make test-pm` | 426 passed, 0 failed, 3 skipped |
+| Laputa `make test-system` | 548 passed, 0 failed, 23 skipped; then 7 passed |
+| Laputa `make test-xinit` | 72 passed |
+| Laputa `make test-linux` | 48 and 6 passed |
+| Laputa `make ci-pins` | passes (the `test-ci` step that prepares the pinned XSH source snapshot, run by XSH in the guest) |
+| Buildlib `make test-vm` | 35 passed |
+| Buildlib `make test-ci-filter` | 38 passed |
+| Buildlib `make test-release-gate` | 12 passed |
 | usr `test_json_text`, `test_xsh_lock` | 5 and 8 cases passed |
 | usr `test_links` | 82 passed, 1 failed (`test_69_journal_failure_removes_the_staged_link`) |
 
