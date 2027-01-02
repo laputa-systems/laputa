@@ -316,9 +316,8 @@ KVM, both profiles on the same host and QEMU:
 | `proof start` to `session-ready`, guest uptime | 7.71 s to 10.00 s | 7.45 s to 9.52 s |
 | RSS: tinyland, client | 11,316 kB, Ghostty 78,724 kB | 11,320 kB, Play 67,380 kB |
 
-The Venus root also omits Ghostty (27,214,962 bytes), libxkbcommon and the
-control's `llvm-static` build input, so the installed-byte difference is not
-Mesa alone. These numbers are from the shared-memory path. The proof exposes no frame timing, so none is reported;
+The Venus root also omits Ghostty (27,214,962 bytes) and libxkbcommon, so the
+installed-byte difference is not Mesa alone. These numbers are from the shared-memory path. The proof exposes no frame timing, so none is reported;
 CPU and host cost were not measured. A QEMU stop at the end of a run still
 segfaults in the GL teardown on this host; judge the run by the guest marker
 and the screenshot, not the QEMU exit status.

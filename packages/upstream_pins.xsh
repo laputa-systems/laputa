@@ -1,4 +1,16 @@
 ##! Shared upstream pin records for package recipes.
+## Build-only LLVM headers, archives, llvm-config and static zlib for Mesa.
+## Keep this version and revision in lockstep with packages/llvm-toolchain/PKGBUILD.xsh.
+export const llvm_prebuilt_dev_source = {
+  source: p"https://github.com/laputa-systems/llvm-prebuilt-musl/releases/download/llvm-musl-23.1.5-dc0d9b9/clang+llvm-23.1.5-ARCH-linux-musl-dev.tar.xz => llvm-dev",
+  kind: "auto",
+  architectures: ["all"],
+  checksums: [
+    {arch: "aarch64", sha256: "cf6e217a470dbe7b0b19ac10fccb8859ee29db8685a04bb1489ee04efa4b1d62"},
+    {arch: "x86_64", sha256: "cbc92a14a2bbb6c0e52bb6efc1fd1b23000351e40336afb2ceac53df7e45c3f6"},
+  ],
+}
+
 ## The kernel release shared by the kernel, headers, and perf packages.
 export const linux_kernel_version = "7.2.15"
 

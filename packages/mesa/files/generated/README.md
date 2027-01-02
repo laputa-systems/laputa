@@ -28,8 +28,10 @@ Regenerate in an `alpine:3.22` container (musl, like Laputa) with
 python3, glslang, GNU bison, flex, ninja, pkgconf, and a C/C++ compiler from
 apk, and a pkg-config sysroot mounted at `/sysroot` holding Laputa's
 `libdrm`, `wayland-dev`, `wayland-libs-client`, `wayland-protocols`,
-`libffi`, `expat`, and `llvm-static` payloads. The configure step needs their
-`.pc` files and llvm-static's `llvm-config`; nothing is compiled:
+`libffi` and `expat` payloads, and the matching LLVM development archive
+listed in `packages/upstream_pins.xsh` extracted into `/sysroot/llvm-dev`.
+The configure step needs their `.pc` files and the archive's `llvm-config`;
+nothing is compiled:
 
 ```sh
 apk add --no-cache python3 bison flex ninja glslang pkgconf gcc g++ musl-dev
@@ -37,7 +39,7 @@ python3 -m venv /tmp/venv
 /tmp/venv/bin/pip install meson==1.12.1 mako==1.4.3 pyyaml==6.0.3 packaging==26.3
 tar xJf mesa-26.2.4.tar.xz -C /tmp
 cd /tmp/mesa-26.2.4
-export PATH="/tmp/venv/bin:/sysroot/usr/lib/llvm-static/bin:$PATH"
+export PATH="/tmp/venv/bin:/sysroot/llvm-dev/bin:$PATH"
 PKG_CONFIG_SYSROOT_DIR=/sysroot \
 PKG_CONFIG_LIBDIR=/sysroot/usr/lib/pkgconfig:/sysroot/usr/share/pkgconfig \
   meson setup build -Dprefix=/usr -Dlibdir=lib <every option in mesa_options>

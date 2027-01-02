@@ -23,7 +23,7 @@ test test_current_targets_resolve_candidate_and_existing_profiles [fs, env, erro
     let workstation_closure = runtime(packages, profile.runtime_roots(workstation, arch))
     let candidate = runtime(packages, profile.runtime_roots(reference, arch))?
     container_build.container_require_no_forbidden_packages(reference, candidate)
-    for name in ["mesa", "mesa-venus", "llvm-static", @if arch == "aarch64" { ["mesa-aurora"] } else { [] }] {
+    for name in ["mesa", "mesa-venus", @if arch == "aarch64" { ["mesa-aurora"] } else { [] }] {
       let added = runtime(packages, [@profile.runtime_roots(reference, arch), name])?
       match container_build.container_require_no_forbidden_packages(reference, added) {
         Ok(_) => fail f"{arch}: accepted {name}"
