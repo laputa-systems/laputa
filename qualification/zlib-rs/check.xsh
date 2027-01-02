@@ -2,8 +2,8 @@
 use pm.proof
 
 const oracle_missing_in_candidate = [
-  {symbol: "FUNC gzprintf", why: "gzprintf is variadic; zlib-rs defines variadic functions only behind its nightly-only gzprintf feature, and the distribution builds with the pinned stable Rust toolchain"},
-  {symbol: "FUNC gzvprintf@@ZLIB_1.2.7.1", why: "gzvprintf is built on the same nightly-only feature in zlib-rs"},
+  {symbol: "FUNC gzprintf", why: "gzprintf is variadic; zlib-rs defines variadic functions only behind its unstable gzprintf feature, which the recipe does not enable"},
+  {symbol: "FUNC gzvprintf@@ZLIB_1.2.7.1", why: "gzvprintf is built on the same unstable feature in zlib-rs"},
 ]
 
 proc exported_symbols(readelf: Path, library: Path) [fs, process, env, error] -> Result[List[Str], Error] {

@@ -135,7 +135,7 @@ The `qemu-developer` profile boots a guest that clones XSH, builds it and runs `
 | `make` 4.4.1 | GNU release `https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz`, sha256 `dd16fb1d...58fb` (`packages/make/PKGBUILD.xsh`), built with the packaged `cc` and `sh`, linked statically against musl, no Guile or gettext; installs `/usr/bin/make`. It runs the repositories' own `Makefile` targets, which are the test entry points |
 | `rust-nightly` 1.102.0 | the `nightly-2026-11-09` distribution XSH's `rust-toolchain.toml` pins: `cargo`, `rustc` and `rust-std` archives, sha256 per architecture in `packages/rust-nightly/PKGBUILD.xsh`, installed under `/usr/lib/rust-nightly` |
 
-The stable `cargo` package cannot build XSH: `xsh-allocator` needs `feature(thread_local)` and the XSH sources use library features (`drop_guard`, `trim_prefix_suffix`) that no stable release has. `rust-nightly` is the only toolchain in the profile.
+XSH needs `feature(thread_local)` and library features (`drop_guard`, `trim_prefix_suffix`) that no stable release has. `rust-nightly` is the only Rust toolchain in the profile.
 
 Build the generation and run the drill from the repository root. The driver boots the guest through Buildlib's `vm.xsh`, attaches a 24 GiB ext4 work disk that persists between runs (`--fresh` recreates it), and reads the `LAPUTA_DEVELOPER_*` markers from the console:
 

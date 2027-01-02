@@ -7,7 +7,6 @@ bison
 build-essential-native
 buildlib
 ca-certificates
-cargo
 chromium
 cmake
 crabc-dev
@@ -65,7 +64,6 @@ linux-exec-trace
 linux-headers
 linux-hwsim
 linux-pam
-llvm-static
 llvm-toolchain
 m4
 make

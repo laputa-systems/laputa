@@ -35,7 +35,6 @@ export let profile: types.SystemProfile = types.SystemProfile(
     "mesa",
     "ghostty-custom",
     "llvm-toolchain",
-    "llvm-static",
     "pkgconf",
     "cmake",
     "gluon",

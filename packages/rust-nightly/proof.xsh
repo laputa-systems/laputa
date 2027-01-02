@@ -27,6 +27,8 @@ proc main(rootfs = p"/rootfs") [fs, process, env, error] {
   env ({LD_LIBRARY_PATH: fp"{rootfs}/usr/lib".display()}) {
     let compiler = fp"{rootfs}/usr/lib/rust-nightly/bin/rustc"
     rustc = run.text $dynlinker $compiler "--version"
+    let cargo = run.text $dynlinker fp"{rootfs}/usr/lib/rust-nightly/bin/cargo" "--version"
+    proof.ensure(cargo.starts_with("cargo "), "proof-rust-nightly", f"unexpected cargo version: {cargo.trim()}")
     tempdir tmp at fp"{rootfs}/var/tmp/proof-rust-nightly" {
       let source = fp"{tmp}/probe.rs"
       let output = fp"{tmp}/probe.rmeta"

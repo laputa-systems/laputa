@@ -203,7 +203,7 @@ proc check_runtime_needs(root: Path, rels: List[Path]) {
   for rel in rels {
     for needed in elf.inspect(fp"{root}/{rel}")?.needed {
       proof.ensure(
-        ! needed.starts_with("libLLVM") and ! needed.starts_with("libc++"),
+        ! needed.starts_with("libLLVM") and ! needed.starts_with("libc++") and ! needed.starts_with("libz.so"),
         "proof-mesa",
         f"{rel} links {needed}",
       )

@@ -1,8 +1,7 @@
 ##! XSH module `PKGBUILD` package and build operations.
-use packages.upstream_pins
+use packages.rust-nightly.PKGBUILD as rust_nightly
 use pm.rust as pm_rust
 use pm.target as pm_target
-use pm.types
 
 ## Package recipe export.
 export const name = "rustic"
@@ -16,13 +15,13 @@ export const package_kind = "payload"
 export const ver = "0.11.4"
 
 ## Package recipe export.
-export const rel = "2"
+export const rel = "3"
 
 ## Package recipe export.
 export const deps = ["musl"]
 
 ## Package recipe export.
-export const mkdeps_host = ["cargo", "llvm-toolchain"]
+export const mkdeps_host = ["rust-nightly", "llvm-toolchain"]
 
 ## Package recipe export.
 export let mkdeps_target = []
@@ -55,14 +54,7 @@ export let upstream_sources = [
       },
     ],
   },
-  {
-    source: fp"https://static.rust-lang.org/dist/{upstream_pins.rust_distribution_date}/rust-std-1.99.0-ARCH-unknown-linux-musl.tar.xz => rust-std",
-    kind: "auto",
-    architectures: [
-      "all",
-    ],
-    checksums: upstream_pins.rust_std_checksums,
-  },
+  rust_nightly.upstream_sources[2],
 ]
 
 ## Package recipe export.
@@ -75,7 +67,6 @@ export const filetree = [
 
 ## Package recipe export.
 export proc build(dest: Path) [fs, process, env, error] {
-  let cargo = process.which("cargo")?
   let cc = process.which("cc")?
   let target = pm_target.recipe_target()?
   let build_root = fp"{e"XSH_PM_BUILD_ROOT" ?? ""}"
@@ -95,12 +86,13 @@ export proc build(dest: Path) [fs, process, env, error] {
   let _ = fs.copy_tree(fp"{root}/vendor", fp"{root}/source/vendor", parents: true, overwrite: true)?
   let project = fp"{root}/source"
 
-  let build_target = pm_target.build_target()?
   let triple = pm_target.rust_triple(target)?
   let host_cc = if fp"{build_root}/usr/bin/cc".exists() { fp"{build_root}/usr/bin/cc" } else { cc }
   let host_libdir = fp"{build_root}/usr/lib"
   let target_rustlib = fp"{root}/rust-std/rust-std-{triple}/lib/rustlib/{triple}"
-  let staged_rustlib = fp"{target_root}/usr/lib/rustlib/{triple}"
+  let toolchain = fp"{host_cc.parent.parent}/lib/rust-nightly"
+  let cargo = fp"{toolchain}/bin/cargo"
+  let staged_rustlib = fp"{toolchain}/lib/rustlib/{triple}"
 
   if ! fp"{staged_rustlib}/lib".exists() {
     guard target_rustlib.exists() else {
@@ -114,32 +106,10 @@ export proc build(dest: Path) [fs, process, env, error] {
   # but no libc.a, so a fully static Rust link has no static libc to close
   # against. panic=abort keeps unwinding (and the libgcc runtime) out.
   let target_rustflags = f"-C panic=abort -C target-feature=-crt-static -C linker={cc} -L native={libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed"
-  let host_rustflags = f"-C panic=abort -C target-feature=-crt-static -C linker={host_cc} -L native={host_libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed"
-  let aarch64_rustflags = match target {
-    types.Aarch64LinuxMusl => target_rustflags
-    types.X86_64LinuxMusl => host_rustflags
-    types.TargetReserved => { return Err(types.PmError.PackageContract("unsupported rustic target")) }
-  }
-
-  let x86_64_rustflags = if build_target == .X86_64LinuxMusl and target != build_target {
-    host_rustflags
-  } else {
-    target_rustflags
-  }
-
-  let aarch64_linker = match target {
-    types.Aarch64LinuxMusl => cc.display()
-    types.X86_64LinuxMusl => host_cc.display()
-    types.TargetReserved => { return Err(types.PmError.PackageContract("unsupported rustic target")) }
-  }
-  let x86_64_linker = match target {
-    types.Aarch64LinuxMusl => host_cc.display()
-    types.X86_64LinuxMusl => cc.display()
-    types.TargetReserved => { return Err(types.PmError.PackageContract("unsupported rustic target")) }
-  }
+  let host_rustflags = f"-C target-feature=-crt-static -C linker={host_cc} -L native={host_libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed"
 
   let current_path = e"PATH" ?? ""
-  let cargo_path = f"{host_cc.parent}:{current_path}"
+  let cargo_path = f"{toolchain}/bin:{host_cc.parent}:{current_path}"
 
   # The port carries no container cargo config; the recipe supplies its own
   # link flags below. Tolerate its absence on future pins.
@@ -147,17 +117,19 @@ export proc build(dest: Path) [fs, process, env, error] {
 
   let command = process.command_argv(
     cargo,
-    [cargo, "build", "--offline", "--locked", "--no-default-features", "--config", "source.crates-io.replace-with=\"vendored-sources\"", "--config", "source.vendored-sources.directory=\"vendor\"", "--release", "--target", triple, "--bin", "rustic"],
+    [cargo, "-Zhost-config", "-Ztarget-applies-to-host", "build", "--offline", "--locked", "--no-default-features", "--config", "source.crates-io.replace-with=\"vendored-sources\"", "--config", "source.vendored-sources.directory=\"vendor\"", "--release", "--target", triple, "--bin", "rustic"],
     project,
     {
       PATH: cargo_path,
-      CC: host_cc,
-      HOST_CC: host_cc,
-      CARGO_HOME: fp"{root}/.cargo-home",
-      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64_linker,
-      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: aarch64_rustflags,
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: x86_64_linker,
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: x86_64_rustflags,
+      CC: host_cc.display(),
+      HOST_CC: host_cc.display(),
+      CARGO_HOME: fp"{root}/.cargo-home".display(),
+      CARGO_HOST_LINKER: host_cc.display(),
+      CARGO_HOST_RUSTFLAGS: host_rustflags,
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: cc.display(),
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: target_rustflags,
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: cc.display(),
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: target_rustflags,
     },
   )
   let status = process.run(command)?
