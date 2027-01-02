@@ -12,6 +12,8 @@ use system.image as system_image
 use system.update_pack
 
 const installer_esp_partuuid = "77777777-7777-7777-7777-777777777777"
+# The image that carries both systems. Its next target is 512 MiB.
+const COMBINED_CEILING = 768 * 1024 * 1024
 
 proc run_xsh_tool(root: Path, xsh: Path, tool: Path, argv: List[Str]) [fs, process, env, error] {
   host.installer_run_argv(
@@ -382,6 +384,11 @@ proc build_host() {
       @loaders.media,
     ],
   )
+
+  if desktop_bundle != null {
+    let size = fs.stat(iso)?.size
+    fail f"{iso} is {size} bytes, above the ceiling of {COMBINED_CEILING} bytes (docs/INSTALLER.md#size-and-time)" when size > COMBINED_CEILING
+  }
 
   io.write_stdout(f"""{iso}
 """)
