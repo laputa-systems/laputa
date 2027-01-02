@@ -171,7 +171,6 @@ proc exchange(client: nl.Client, events: nl.Client?, session: Session, idle_dead
     }
   }
   if state.authorized and state.snonce == null {
-    require_association(client, session)
     return Renewal({...session, state: state}, .Idle)
   }
   Err(RsnError.HandshakeTimeout("WPA2 handshake timed out"))

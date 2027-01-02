@@ -629,7 +629,8 @@ physical adapter has run it, and nobody outside the project has reviewed its sec
   point offers them. Open networks, networks for WPA2 and WPA3 together, and WPA2 networks that
   require protected management frames aren't listed.
 - **Another access point of the same network takes over** when the one in use goes away. The
-  address stays. The station doesn't leave a weak access point for a stronger one.
+  station checks the association on link events and every ten seconds as a backstop. The address
+  stays. The station doesn't leave a weak access point for a stronger one.
 - **Each saved network in range gets its turn** when one refuses, and then each of its access
   points.
 - **The station comes back by itself** after the radio was switched off, or after the adapter

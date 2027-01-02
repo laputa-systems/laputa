@@ -7,6 +7,8 @@ use system.wifi_saved as saved
 use system.wifi_station as station
 
 const REMEMBERED_FAILURES = 64
+# Events are the primary signal; this bounds recovery from a lost notification.
+const ASSOCIATION_CHECK_NS = 10000000000
 
 ## An exact protected offer with signal in dBm.
 export type Offer = {network: saved.Network, candidate: rsn.ProtectedCandidate, signal: Int}
@@ -14,7 +16,7 @@ export type Offer = {network: saved.Network, candidate: rsn.ProtectedCandidate, 
 ## Private session state. Never log the controller or a command result.
 export enum Session { Psk(rsn.Session), Sae(sae.Session) }
 ## A session is bound to the selected BSSID until teardown.
-export type Link = {offer: Offer, session: Session}
+export type Link = {offer: Offer, session: Session, next_check: Int}
 ## One service owns all sockets and serializes commands and ticks. AVOID holds the access points which failed since the last join.
 export type Controller = {client: nl.Client, events: nl.Client, interface: nl.Interface, directory: Path, link: Link?, avoid: List[Bytes], retry: Int}
 ## Replace the previous controller even on a rejected operation.
@@ -211,7 +213,7 @@ export proc command(controller: Controller, request: saved.Request) [fs, process
         nl.disconnect(owner(session))
         return failed
       }
-      Outcome({...idle, link: Link(target, session), avoid: []}, true)
+      Outcome({...idle, link: Link(target, session, time.monotonic()? + ASSOCIATION_CHECK_NS), avoid: []}, true)
     }
   }
 }
@@ -230,11 +232,20 @@ export proc tick(controller: Controller, deadline: Int) [fs, process, env, net, 
   let link = c.link
   let now = time.monotonic()?
   if link != null {
-    guard let session = renew(c, link.session, deadline) else {
+    var next_check = link.next_check
+    if now >= next_check {
+      guard station.associated(c.client, c.interface, link.offer.candidate.network.bssid) else {
+        nl.disconnect(owner(link.session))
+        return Outcome({...c, link: null, avoid: [link.offer.candidate.network.bssid], retry: 0}, false)
+      }
+      next_check = now + ASSOCIATION_CHECK_NS
+    }
+    let wake = if deadline < next_check { deadline } else { next_check }
+    guard let session = renew(c, link.session, wake) else {
       nl.disconnect(owner(link.session))
       return Outcome({...c, link: null, avoid: [link.offer.candidate.network.bssid], retry: 0}, false)
     }
-    return Outcome({...c, link: Link(link.offer, session)}, true)
+    return Outcome({...c, link: Link(link.offer, session, next_check)}, true)
   }
   if now < c.retry {
     let wake = if deadline < c.retry { deadline } else { c.retry }

@@ -104,7 +104,7 @@ test test_group_renewal_and_event_overflow_during_a_scan [fs, process, net, env,
   let candidate = station.Candidate(ssid: b"home", bssid: AP, frequency: 2412)
   let offer = ctl.Offer(network: saved.Network(b"home", .Psk), candidate: rsn.ProtectedCandidate(candidate, handshake.STATION_RSN), signal: -40)
   let session = rsn.Session(owner:, interface:, state: link_state(ptk))
-  let c = ctl.Controller(client:, events:, interface:, directory: ctx.temp_root, link: ctl.Link(offer, .Psk(session)), avoid: [], retry: 0)
+  let c = ctl.Controller(client:, events:, interface:, directory: ctx.temp_root, link: ctl.Link(offer, .Psk(session), time.monotonic()? + 10000000000), avoid: [], retry: 0)
   let scanned = ctl.scan(c)?
   defer { ctl.close(scanned.controller) }
   assert scanned.offers != null and scanned.controller.link != null
@@ -115,4 +115,41 @@ test test_group_renewal_and_event_overflow_during_a_scan [fs, process, net, env,
     }
     ctl.Sae(_) => { fail "unexpected session" }
   }
+}
+
+test test_idle_link_checks_association_only_at_slow_deadline [fs, process, net, env, time, error] { |ctx|
+  let bss = bytes.concat([nl.attr(1, AP)?, nl.attr_u32(9, 1)?])
+  let associated = bytes.concat([b"\x22\x00\x00\x00", nl.attr(47, bss)?])
+  let fixture = test.temp_file(ctx, name: "idle-link.jsonl", contents: b"")?
+  let healthy = json.encode_lines([
+    {op: "genl_family", name: "nl80211", id: 28},
+    {op: "netlink_request", type: 28, cmd: nl.CMD.get_scan, replies: [{type: 28, payload: associated.base64()}]},
+  ])?
+  fixture.write(healthy)
+  let calls = test.temp_file(ctx, name: "idle-link.calls", contents: b"")?
+  test.linux_fake(ctx, {netlink_fixture: fixture, log: calls})
+  let owner = nl.connect()?
+  let client = nl.connect()?
+  let events = nl.connect()?
+  let interface = nl.Interface(name: "wlan0", index: 7, phy: 1)
+  let ptk = keys.PairwiseKeys(kck: b"1".repeat(16)?, kek: b"2".repeat(16)?, tk: b"3".repeat(16)?)
+  let session = rsn.Session(owner:, interface:, state: link_state(ptk))
+  let candidate = station.Candidate(ssid: b"home", bssid: AP, frequency: 2412)
+  let offer = ctl.Offer(network: saved.Network(b"home", .Psk), candidate: rsn.ProtectedCandidate(candidate, handshake.STATION_RSN), signal: -40)
+  let link = ctl.Link(offer, .Psk(session), time.monotonic()? + 10000000000)
+  var c = ctl.Controller(client:, events:, interface:, directory: ctx.temp_root, link:, avoid: [], retry: 0)
+  for _ in range(20) { c = ctl.tick(c, time.monotonic()?)?.controller }
+  assert c.link != null and "netlink_request" not in calls.read_text()?
+  c = ctl.tick({...c, link: {...link, next_check: 0}}, time.monotonic()?)?.controller
+  assert c.link != null and c.link.next_check > time.monotonic()?
+  let requests = [line for line in calls.read_lines()? if "netlink_request" in line]
+  assert requests.len() == 1
+  fixture.write(json.encode_lines([
+    {op: "genl_family", name: "nl80211", id: 28},
+    {op: "netlink_request", type: 28, cmd: nl.CMD.get_scan, replies: []},
+  ])?)
+  let active = c.link
+  let lost = ctl.tick({...c, link: {...active, next_check: 0}}, time.monotonic()?)?
+  assert ! lost.ok and lost.controller.link == null
+  ctl.close(lost.controller)
 }
