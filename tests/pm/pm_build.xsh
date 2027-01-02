@@ -2,6 +2,7 @@
 use pm.build
 use pm.local
 use pm.recipe
+use pm.types
 
 pure fixture(name: Str) -> Path {
   fp"tests/pm/fixtures/{name}"
@@ -81,4 +82,38 @@ test test_missing_regular_file_is_not_a_staged_package_output [fs, process, env,
     Ok(_) => test.fail("missing declared regular file accepted")
     Err(e) => assert "etc/config" in e.message
   }
+}
+
+test test_strip_uses_the_explicit_bootstrap_llvm_tool [fs, process, env, error] { |ctx|
+  test.skip("strip validation needs a Linux ELF") when system.uname()?.sysname != "Linux"
+  let workspace = test.temp_dir(ctx, name: "strip-tool-root")?
+  let rootfs = fp"{workspace}/bootstrap"
+  fp"{rootfs}/bin".mkdir(parents: true)?
+  let marker = fp"{workspace}/strip-marker"
+  let strip = fp"{rootfs}/bin/llvm-strip"
+  strip.write(f"#!/bin/sh\nprintf 'stripped\\n' > '{marker.display()}'\n", mode: 0o755)?
+  let dest = fp"{workspace}/dest"
+  let source = p"/bin/sh".resolve()?
+  fs.install(source, fp"{dest}/usr/bin/strip-fixture", 0o755, parents: true, overwrite: true)?
+  let pkg: types.Package = types.Package(
+    dir: workspace,
+    name: "strip-fixture",
+    ver: "1.0.0",
+    rel: "1",
+    kind: types.Payload,
+    deps: [],
+    runtime_only_deps: [],
+    proof_deps: [],
+    mkdeps_host: [],
+    mkdeps_target: [],
+    upstream_sources: [],
+    filetree: [{path: p"usr/bin/strip-fixture", kind: types.Binary}],
+    nostrip: false,
+    source_mirror: false,
+    architectures: ["x86_64"],
+  )
+  env ({XSH_PM_BOOTSTRAP_LLVM_ROOT: rootfs.display()}) {
+    local.validate_and_strip_package(pkg, dest, [p"usr/bin/strip-fixture"])?
+  }
+  assert marker.read_text()? == "stripped\n"
 }

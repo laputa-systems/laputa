@@ -1,3 +1,4 @@
 ##! DejaVu Sans proof dependencies.
 ## Rasterizer used to inspect font coverage.
-export const proof_deps = ["freetype"]
+## Compiler for the native font probe.
+export const proof_deps = ["freetype", "llvm-toolchain"]

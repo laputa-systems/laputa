@@ -555,6 +555,7 @@ test test_world_containers_confine_the_kernel_tasks_only_when_asked [error] {
 }
 
 test test_host_mirror_refuses_a_toolchain_other_than_xsh_roots [fs, process, error] { |ctx|
+  test.skip("needs make") when process.which("make") is Err(_)
   let mirror_toolchain = p"mirror/rust-toolchain.toml".read_text()?
   for accepted in [false, true] {
     let xsh_root = test.temp_dir(ctx, name: "mirror-toolchain")?
@@ -573,6 +574,7 @@ test test_host_mirror_refuses_a_toolchain_other_than_xsh_roots [fs, process, err
 }
 
 test test_xsh_test_image_is_built_with_buildkit_as_the_seed_fetch_does [fs, process, error] { |ctx|
+  test.skip("needs make") when process.which("make") is Err(_)
   let xsh_root = test.temp_dir(ctx, name: "xsh-test-image")?
   fp"{xsh_root}/Dockerfile.test".write("FROM alpine\n")
   let image = xsh_seed.xsh_seed_build_image(xsh_root)?

@@ -36,6 +36,24 @@ proc execute(name: Str, dir: Path, argv: List[Str], overlay: Map[Str]) [fs, proc
   }
 }
 
+## Run argv in dir with umask 022, matching the xinit test target.
+proc execute_umask_022(name: Str, dir: Path, argv: List[Str], overlay: Map[Str]) [fs, process, env, error] -> Result[Executed] {
+  let log = fp"{WORK}/logs/{name}.log"
+  log.parent.mkdir()?
+  let ran = cd (dir) { env (overlay) { try run.capture --text --timeout=SUITE_LIMIT --umask=022 @argv }? }?
+  match ran {
+    Ok(out) => {
+      let text = f"{out.stdout}{out.stderr}"
+      log.write(text)?
+      Executed(code: out.status.shell_code()?, text: text)
+    }
+    Err(e) => {
+      log.write(e.message)?
+      Executed(code: 255, text: e.message)
+    }
+  }
+}
+
 proc git(dir: Path, overlay: Map[Str], arguments: List[Str]) [fs, process, env, error] -> Result[Str] {
   let ran = execute("git", dir, [GIT, @arguments], overlay)?
   guard ran.code == 0 else { fail f"git {arguments.join(" ")} exited {ran.code}: {ran.text.trim()}" }
@@ -57,8 +75,13 @@ proc fetch_repo(name: Str, url: Str, revision: Str, overlay: Map[Str]) [fs, proc
 
 ## Run an xsht suite in a session of its own, as a login or a service has, and report its exit status, its totals and its
 ## first failing tests with their first message line. The guest proof itself runs in PID 1's session.
-proc suite(name: Str, dir: Path, argv: List[Str], overlay: Map[Str]) [fs, process, env, error] {
-  let ran = execute(name, dir, ["/usr/lib/xsh/core/setsid", "--wait", @argv], overlay)?
+proc suite(name: Str, dir: Path, argv: List[Str], overlay: Map[Str], umask_022: Bool = false) [fs, process, env, error] {
+  let command = ["/usr/lib/xsh/core/setsid", "--wait", @argv]
+  let ran = if umask_022 {
+    execute_umask_022(name, dir, command, overlay)?
+  } else {
+    execute(name, dir, command, overlay)?
+  }
   var failed: List[Str] = []
   var totals: List[Str] = []
   var reasons: Map[Str] = {}
@@ -114,19 +137,20 @@ proc stage() [fs, process, env, error] {
   guard products != fp"" else { fail "XSH_PRODUCTS is not set" }
   let mirror = fp"{WORK}/target/{TRIPLE}/release/laputa-mirror"
   let tls_fixture = fp"{WORK}/target/{TRIPLE}/release/trust-fixture-server"
+  let laputa = fp"{WORK}/laputa"
+  let bin = fp"{laputa}/.out/host/x86_64"
   let overlay: Map[Str] = {
     XSH_ROOT: "/work/xsh",
     XSH_HOST: f"{products}/xsh",
     XSH_MODULE_PATH: "/work/laputa:/work/xsh/core",
-    PATH: f"{e"PATH" ?? ""}:/usr/lib/xsh/core",
-    LAPUTA_MIRROR_BIN: f"{mirror}",
+    PATH: f"{bin}:{e"PATH" ?? ""}:/usr/lib/xsh/core",
+    LAPUTA_MIRROR_BIN: f"{bin}/laputa-mirror",
+    LAPUTA_TLS_FIXTURE_BIN: f"{bin}/trust-fixture-server",
   }
   fp"{WORK}/logs".mkdir()?
   fetch_repo("laputa", "https://github.com/laputa-systems/laputa", e"LAPUTA_REF" ?? "HEAD", overlay)?
   fetch_repo("buildlib", "https://github.com/laputa-systems/buildlib", "HEAD", overlay)?
   fetch_repo("usr", "https://github.com/joshuarli/usr", "HEAD", overlay)?
-  let laputa = fp"{WORK}/laputa"
-  let bin = fp"{laputa}/.out/host/x86_64"
   bin.mkdir(parents: true)?
   fp"{laputa}/vmlib".mkdir()?
 
@@ -146,17 +170,22 @@ proc stage() [fs, process, env, error] {
   fp"{bin}/trust-fixture-server".remove()?
   fp"{bin}/trust-fixture-server".symlink(to: tls_fixture)?
   say(f"mirror built={mirror.exists()?}")
-  suite("laputa-test-pm", laputa, ["make", "test-pm", "MIRROR_BIN_DEPS="], overlay)?
-  suite("laputa-test-system", laputa, ["make", "test-system", "MIRROR_BIN_DEPS="], overlay)?
-  suite("laputa-test-xinit", laputa, ["make", "test-xinit"], overlay)?
-  suite("laputa-test-linux", laputa, ["make", "test-linux"], overlay)?
-  suite("laputa-ci-pins", laputa, ["make", "ci-pins"], overlay)?
+  suite("laputa-test-pm", laputa, [f"{products}/xsht", "test", "tests/pm"], overlay)?
+  suite("laputa-test-system", laputa, [f"{products}/xsht", "test", "tests/system"], overlay)?
+  suite("laputa-test-integration", laputa, [f"{products}/xsht", "test", "tests/integration"], overlay)?
+  suite("laputa-test-xinit", laputa, [f"{products}/xsht", "test", "--fail-fast", "xinit/tests"], overlay, true)?
+  suite("laputa-test-linux", laputa, [f"{products}/xsht", "test", "packages/linux/tests"], overlay)?
+  suite("laputa-test-linux-headers", laputa, [f"{products}/xsht", "test", "packages/linux-headers/tests"], overlay)?
+  suite("laputa-prepare-xsh", laputa, [f"{products}/xsh", "infra/asterinas/prepare-xsh.xsh"], overlay)?
   let buildlib = fp"{WORK}/buildlib"
-  let xsht = f"XSHT={products}/xsht"
+  let buildlib_xsh = fp"{buildlib}/src/buildlib/xsh"
 
-  for target in ["test-vm", "test-ci-filter", "test-release-gate"] {
-    suite(f"buildlib-{target}", buildlib, ["make", target, xsht], overlay)?
-  }
+  suite("buildlib-test-vm-check", buildlib_xsh, [f"{products}/xsht", "check", "vm.xsh", "vm_test.xsh", "fixtures/vm/fake_console.xsh", "fixtures/vm/fake_qmp.xsh"], overlay)?
+  suite("buildlib-test-vm", buildlib_xsh, [f"{products}/xsht", "test", "./vm_test.xsh"], overlay)?
+  suite("buildlib-test-ci-filter-check", buildlib_xsh, [f"{products}/xsht", "check", "ci_filter.xsh", "ci_filter_test.xsh"], overlay)?
+  suite("buildlib-test-ci-filter", buildlib_xsh, [f"{products}/xsht", "test", "./ci_filter_test.xsh"], overlay)?
+  suite("buildlib-test-release-gate-check", buildlib_xsh, [f"{products}/xsht", "check", "release_gate.xsh", "release_gate_run.xsh", "release_gate_test.xsh"], overlay)?
+  suite("buildlib-test-release-gate", buildlib_xsh, [f"{products}/xsht", "test", "./release_gate_test.xsh"], overlay)?
 
   var usr = overlay
   usr["SYNC_LINKS_XSH"] = f"{products}/xsh"

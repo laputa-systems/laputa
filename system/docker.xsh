@@ -3,6 +3,7 @@ use seed.images
 use seed.world
 use seed.xsh_seed
 use pm.distribution
+use pm.policy as pm_policy
 use pm.signed_head
 use pm.util as pm_util
 use system.profile as system_profile
@@ -220,7 +221,7 @@ export pure container_environment() -> Map[Str] {
   {
     XSH_MODULE_PATH: "/src/laputa",
     PATH: "/bin:/usr/lib/xsh/core:/usr/bin",
-    XSH_PM_BOOTSTRAP_LLVM_ROOT: "/usr/lib/llvm23",
+    XSH_PM_BOOTSTRAP_LLVM_ROOT: pm_policy.bootstrap_llvm_root,
   }
 }
 

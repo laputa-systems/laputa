@@ -1,3 +1,4 @@
 ##! Noto Color Emoji proof dependencies.
 ## Rasterizer used to decode color bitmaps.
-export const proof_deps = ["freetype"]
+## Compiler for the native font probe.
+export const proof_deps = ["freetype", "llvm-toolchain"]

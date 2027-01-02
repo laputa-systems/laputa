@@ -1,22 +1,12 @@
 {
   "aarch64-linux-musl": [
     {
-      "consumer": "build-essential-native",
-      "kind": "runtime",
-      "provider": "cmake"
-    },
-    {
       "consumer": "tinyland-launcher",
       "kind": "build-host",
       "provider": "cmake"
     }
   ],
   "x86_64-linux-musl": [
-    {
-      "consumer": "build-essential-native",
-      "kind": "runtime",
-      "provider": "cmake"
-    },
     {
       "consumer": "tinyland-launcher",
       "kind": "build-host",
