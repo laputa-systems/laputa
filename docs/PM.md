@@ -387,8 +387,12 @@ payload once, directly into the root, after a metadata-only ownership check
 (`pm/root.xsh::trusted_preflight`). A proof root holds the payload's `deps`
 and `proof_deps` packages, following their `deps` edges transitively.
 Runtime-only edges are excluded: their targets may not be built yet when the
-package is proved, so proofs cannot rely on their files. Recipes see the build
-root as both `LAPUTA_ROOT` and `XSH_PM_BUILD_ROOT`, with its `bin` and `usr/bin` first on
+package is proved, so proofs cannot rely on their files. A native proof view
+also gets an explicit `llvm-toolchain` proof toolchain and its runtime closure
+when the plan built that artifact, so `readelf` and `cc` resolve without the
+installed `/usr`; proofs that use those tools declare `llvm-toolchain` in
+`proof_deps.xsh` so a single-package plan includes and orders it. Recipes see
+the build root as both `LAPUTA_ROOT` and `XSH_PM_BUILD_ROOT`, with its `bin` and `usr/bin` first on
 `PATH`, and `CC=cc` and `CXX=c++`, so tools that score every compiler they find
 take the build root's.
 
@@ -832,10 +836,11 @@ invokes that declared shell. Inputs under `files/generated/` or package-local
 beside them.
 
 A native profile build runs in a private view of the runner, the PM checkout
-and the composed work roots, without the installed `/usr`. Recipe and proof
-processes get their tools from the package's composed build root and declared
-proof root, and their `PATH` contains only that build root's `bin`, `usr/bin`
-and seed core applets, never the ambient `PATH`.
+and the composed work roots, without the installed `/usr`. Recipe processes
+get their tools from the package's composed build root; proof processes get
+them from the package's declared proof root and the plan's explicit proof
+toolchain root. Their `PATH` contains only those roots' `bin`, `usr/bin` and
+seed core applets, never the ambient `PATH`.
 
 The `xsh` recipe exposes only the core applets declared in its `filetree`. Add
 command links only when Laputa needs them. The profile launchers need `/usr/bin/su`.

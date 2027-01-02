@@ -35,10 +35,12 @@ rebuilds only the `xsh` package, because artifact keys do not include the runner
 
 `--native` runs the commands the Docker runners run (`system/build.xsh`, `seed/xsh_seed.xsh`), so there is one
 composition for the host and the guest. Instead of a container, `system/native.xsh` gives them a private view of the
-machine in new user, mount, network, process and IPC namespaces: the installed `/usr`, the checkout read-only, the store,
-the outputs, and nothing else. It needs no root and has no network. A seed build sees only XSH, the Cargo home and the
-Cargo target directory. On the same inputs the native runner and the package-tools container write the same bundle, byte
-for byte.
+machine in new user, mount, network, process and IPC namespaces. A seed build sees the installed `/usr` for its Rust and
+LLVM tools, the XSH checkout read-only, the Cargo home and the Cargo target directory. A profile build does not mount
+the installed `/usr`; it sees the verified seed runners and core applets at `/usr/bin` and `/usr/lib/xsh/core`, the
+checkout read-only, the store, the outputs and the kbuild cache. Each native recipe build and package proof runs in a
+second private view whose `/usr` is only its composed build or proof toolchain root. No view needs root or has a
+network. On the same inputs the native runner and the package-tools container write the same bundle, byte for byte.
 
 ### Bootstrap inputs
 
@@ -46,7 +48,7 @@ Everything a successor is built from is one of these. A missing one stops the bu
 
 | Input | Where it comes from | What checks it |
 | --- | --- | --- |
-| The running system's `/usr` | The installed generation: `xsh`, Rust nightly, LLVM, `e2fsprogs`, the EFI stub, Git | Its receipt |
+| The running system's `/usr` | Only outside profile views: the seed build's Rust, LLVM and `xsh`, and the installed generation's `e2fsprogs`, EFI stub and Git for installed-drill steps | Its receipt |
 | Laputa and XSH sources | Git over HTTPS | The commit ids |
 | XSH's crates | `seed.xsh fetch --native`, the only step of the seed that uses the network | `Cargo.lock`, and a stamp of the lock and registry configuration |
 | The unchanged packages' artifacts | `seed/inputs.xsh export` on a system whose store has them, here a read-only disk | The declared SHA-256 of the manifest, and the manifest's SHA-256 and size of every file |
@@ -249,9 +251,9 @@ xsh tests/integration/developer_guest.xsh -- --memory 5500M --cpus 4 --jobs 1 --
   --script tests/integration/developer_laputa.xsh --script-minutes 90 --minutes 150
 ```
 
-`tests/integration/developer_laputa.xsh` is XSH like the rest of the fleet's automation; it clones Laputa, Buildlib and usr at their default branches with the packaged `git` (shallow fetch over HTTPS), copies the packaged `vm.xsh`, `c_build.xsh` and `confined_task.xsh` from `/usr/lib/buildlib` to `vmlib/` (their digests equal the `ci/vm-module.lock` pins), links the guest-built `xsh`, `xshi` and `xsht` into `.out/host/x86_64`, and builds `laputa-mirror` from `mirror/` with the guest's own `rust-nightly` and `cargo` against the crate mirror (1 minute 42 seconds, a 6.5 MB static binary, no Docker). At the measured commit the guest had `make`; the Developer profile now leaves it out, so the stage calls each `Makefile` target's `xsht` or `xsh` command directly. The `ci-pins` target's `ci-keys` half is the remaining exception: `CI_MIRROR_DIGEST` expands with `make -n`, so the stage runs only the `xsh infra/asterinas/prepare-xsh.xsh` preparation command and leaves the key calculation as a reported gap. `/usr/lib/xsh/core/` applets (`sed`, `awk`, `grep`, `find`, `xz`, `curl`, `sha256sum`, `install`, `xargs`, `diff`, `patch`, `mktemp`, `timeout`, `cmp`, `od`, `ps`, `unshare`) are linked into `/usr/bin` by the profile overlay because some tests run with a hermetic `PATH`.
+`tests/integration/developer_laputa.xsh` is XSH like the rest of the fleet's automation; it clones Laputa, Buildlib and usr at their default branches with the packaged `git` (shallow fetch over HTTPS), copies the packaged `vm.xsh`, `c_build.xsh` and `confined_task.xsh` from `/usr/lib/buildlib` to `vmlib/` (their digests equal the `ci/vm-module.lock` pins), links the guest-built `xsh`, `xshi` and `xsht` into `.out/host/x86_64`, and builds `laputa-mirror` from `mirror/` with the guest's own `rust-nightly` and `cargo` against the crate mirror (1 minute 42 seconds, a 6.5 MB static binary, no Docker). At the measured commit the guest had `make`; the Developer profile now leaves it out, so the stage calls each `Makefile` target's `xsht` or `xsh` command directly. That rewritten stage has not been rerun in the guest; the results below are from the earlier `make` run. The `ci-pins` target's `ci-keys` half is the remaining exception: `CI_MIRROR_DIGEST` expands with `make -n`, so the stage runs only the `xsh infra/asterinas/prepare-xsh.xsh` preparation command and leaves the key calculation as a reported gap. `/usr/lib/xsh/core/` applets (`sed`, `awk`, `grep`, `find`, `xz`, `curl`, `sha256sum`, `install`, `xargs`, `diff`, `patch`, `mktemp`, `timeout`, `cmp`, `od`, `ps`, `unshare`) are linked into `/usr/bin` by the profile overlay because some tests run with a hermetic `PATH`.
 
-What `make test-ci` needs and the guest does without: the `xsh-test` Docker image (the guest builds XSH itself and can attach the test-only oracle disk above), `host-mirror` and `mirror-crates` (replaced by the in-guest `laputa-mirror` build, passed as `MIRROR_BIN_DEPS=` empty so `make` does not rebuild it through Docker), and `prepare-xsh`, which is XSH now: the guest runs `xsh infra/asterinas/prepare-xsh.xsh`, the part of `test-ci` that prepares the pinned XSH source snapshot, and it passes. The `ci-keys` half of `make ci-pins` still expands `CI_MIRROR_DIGEST` through `make -n`, so it remains a gap.
+What `make test-ci` needs and the guest does without: the `xsh-test` Docker image (the guest builds XSH itself and can attach the test-only oracle disk above), `host-mirror` and `mirror-crates` (replaced by the in-guest `laputa-mirror` build, passed as `MIRROR_BIN_DEPS=` empty so `make` does not rebuild it through Docker), and `prepare-xsh`, which is XSH now: the guest stage invokes `xsh infra/asterinas/prepare-xsh.xsh`, the part of `test-ci` that prepares the pinned XSH source snapshot. The rewritten direct-command stage has not been rerun in the guest, so the measured row below still records the earlier `make ci-pins` run. The `ci-keys` half of `make ci-pins` still expands `CI_MIRROR_DIGEST` through `make -n`, so it remains a gap.
 
 Measured on 2026-12-22 in a 5.5 GiB guest with four vCPUs, as root, with Laputa at `acda1c5e`, Buildlib at `67e64710` and usr at `0a985d32`. On an empty work disk the whole run took 23 minutes, 20 of them building XSH, and the host side peaked at 7.7 GB. A second run on the kept disk took under two minutes and gave the same results:
 
