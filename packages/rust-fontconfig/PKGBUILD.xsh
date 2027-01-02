@@ -140,7 +140,7 @@ export proc build(dest: Path) [fs, process, env, error] {
   # panic=unwind. -crt-static selects the dynamic CRT: the Laputa musl package
   # ships libc.so but no libc.a.
   let target_rustflags = f"-C target-feature=-crt-static -C linker={cc} -L native={libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed -C link-arg=-Wl,-soname,{soname}"
-  let host_rustflags = f"-C target-feature=-crt-static -C linker={host_cc} -L native={host_libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed -C link-arg=-Wl,-soname,{soname}"
+  let host_rustflags = f"-C target-feature=-crt-static -C linker={host_cc} -L native={host_libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed"
 
   let cargo_path = f"{toolchain}/bin:{host_cc.parent}:{e"PATH" ?? ""}"
   let jobs = make.jobs()?

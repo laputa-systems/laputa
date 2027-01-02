@@ -522,8 +522,8 @@ fixes.
   both, with no `RUNPATH`. The C library exports 95 versioned dynamic symbols
   and the candidate 93, with identical `ZLIB_*` versions on the shared 93 and no
   extra export. The two missing are `gzprintf` and `gzvprintf`: both are variadic
-  and zlib-rs defines variadic functions only behind its nightly-only
-  `gzprintf` feature, which the pinned stable toolchain cannot build. The
+  and zlib-rs defines variadic functions only behind its unstable
+  `gzprintf` feature, which the recipe does not enable. The
   static LLVM unwinder that Rust's `std` pulls in is linked with its symbols
   hidden.
 - ABI. `z_stream` and `gz_header` offsets and sizes, the integer type sizes,

@@ -108,7 +108,7 @@ export proc build(dest: Path) [fs, process, env, error] {
   # package ships libc.so but no libc.a, so a fully static Rust link has no
   # static libc to close against.
   let target_rustflags = f"-C panic=abort -C target-feature=-crt-static -C linker={cc} -L native={libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed"
-  let host_rustflags = f"-C panic=abort -C target-feature=-crt-static -C linker={host_cc} -L native={host_libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed"
+  let host_rustflags = f"-C target-feature=-crt-static -C linker={host_cc} -L native={host_libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed"
 
   # The port carries no container cargo config; the recipe supplies its own
   # link flags below. Tolerate its absence on future pins.

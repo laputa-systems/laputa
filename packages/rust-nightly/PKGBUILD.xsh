@@ -12,7 +12,7 @@ export const package_kind = "payload"
 export const ver = "1.102.0"
 
 ## Package release revision.
-export const rel = "4"
+export const rel = "5"
 
 ## The compiler and its linker run against these libraries.
 export const deps = ["musl", "llvm-toolchain", "gnu-stubs"]
@@ -90,12 +90,7 @@ export let filetree_aarch64 = filetree_common.extend(
     {path: p"usr/lib/rust-nightly/lib/libyoke_derive-f0a8133c78897ddb.so", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/libzerofrom_derive-7425c3d6a68f6a89.so", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/libzerovec_derive-e3fd712454cd553a.so", kind: "binary"},
-    {path: p"usr/lib/rust-nightly/lib/rustlib/aarch64-unknown-linux-musl/bin/gcc-ld/ld.lld", kind: "binary"},
-    {path: p"usr/lib/rust-nightly/lib/rustlib/aarch64-unknown-linux-musl/bin/gcc-ld/ld64.lld", kind: "binary"},
-    {path: p"usr/lib/rust-nightly/lib/rustlib/aarch64-unknown-linux-musl/bin/gcc-ld/lld-link", kind: "binary"},
-    {path: p"usr/lib/rust-nightly/lib/rustlib/aarch64-unknown-linux-musl/bin/gcc-ld/wasm-ld", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/aarch64-unknown-linux-musl/bin/rust-objcopy", kind: "binary"},
-    {path: p"usr/lib/rust-nightly/lib/rustlib/aarch64-unknown-linux-musl/bin/wasm-component-ld", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/aarch64-unknown-linux-musl/lib/libstd-2fb46731a289e6d5.so", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/aarch64-unknown-linux-musl/lib/self-contained/Scrt1.o", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/aarch64-unknown-linux-musl/lib/self-contained/crt1.o", kind: "binary"},
@@ -117,12 +112,7 @@ export let filetree_x86_64 = filetree_common.extend(
     {path: p"usr/lib/rust-nightly/bin/rustc", kind: "binary"},
     {path: p"usr/lib/rust-nightly/bin/rustdoc", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/librustc_driver-640d82e8b6e1301c.so", kind: "binary"},
-    {path: p"usr/lib/rust-nightly/lib/rustlib/x86_64-unknown-linux-musl/bin/gcc-ld/ld.lld", kind: "binary"},
-    {path: p"usr/lib/rust-nightly/lib/rustlib/x86_64-unknown-linux-musl/bin/gcc-ld/ld64.lld", kind: "binary"},
-    {path: p"usr/lib/rust-nightly/lib/rustlib/x86_64-unknown-linux-musl/bin/gcc-ld/lld-link", kind: "binary"},
-    {path: p"usr/lib/rust-nightly/lib/rustlib/x86_64-unknown-linux-musl/bin/gcc-ld/wasm-ld", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/x86_64-unknown-linux-musl/bin/rust-objcopy", kind: "binary"},
-    {path: p"usr/lib/rust-nightly/lib/rustlib/x86_64-unknown-linux-musl/bin/wasm-component-ld", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/x86_64-unknown-linux-musl/lib/libstd-d20800c0e0538567.so", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained/Scrt1.o", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/x86_64-unknown-linux-musl/lib/self-contained/crt1.o", kind: "binary"},
@@ -153,8 +143,12 @@ export proc build(dest: Path) [fs, env, error] {
     fail "the nightly archives did not install bin/rustc and bin/cargo"
   }
 
-  # Laputa links through the LLVM package's lld; no build invokes rust-lld.
-  fp"{prefix}/lib/rustlib/{arch}-unknown-linux-musl/bin/rust-lld".remove()
+  # Laputa links through the LLVM package's lld. The gcc-ld wrappers and
+  # wasm-component-ld only start rust-lld.
+  let tools = fp"{prefix}/lib/rustlib/{arch}-unknown-linux-musl/bin"
+  fp"{tools}/rust-lld".remove()
+  fp"{tools}/gcc-ld".remove()
+  fp"{tools}/wasm-component-ld".remove()
 
   # No Laputa build compiles sanitizer-instrumented code.
   let runtime_lib = fp"{prefix}/lib/rustlib/{arch}-unknown-linux-musl/lib"
@@ -162,10 +156,9 @@ export proc build(dest: Path) [fs, env, error] {
     fp"{runtime_lib}/librustc-nightly_rt.{runtime}.a".remove()
   }
 
-  # Keep the licence texts; drop the HTML, README and man-page documentation.
+  # COPYRIGHT.html and COPYRIGHT-library.html stay: they alone hold the notices
+  # of the crates linked into rustc and std.
   let docs = fp"{prefix}/share/doc"
-  fp"{docs}/rust/COPYRIGHT.html".remove()
-  fp"{docs}/rust/COPYRIGHT-library.html".remove()
   fp"{docs}/rust/README.md".remove()
   fp"{docs}/cargo/README.md".remove()
   fp"{prefix}/share/man".remove()
