@@ -7,7 +7,7 @@
   },
   "title": "Do not use a WPA3 password on a WPA2 twin at the first join",
   "priority": "P2",
-  "state": "open",
+  "state": "closed",
   "campaign": "laputa-station",
   "problem": "A first join takes its protection from what is in range. If only a WPA2 access point with the name of a WPA3 network is heard, the station starts a WPA2 handshake with the typed password. The password is not sent, but the twin can test guesses against the answer offline. Saved WPA3 networks are not affected.",
   "recommendation": "Show the protection in the list and the prompt, and let the request name the one that the user chose.",
@@ -24,5 +24,10 @@
       "repo": "laputa-systems/laputa",
       "id": "LAP-235"
     }
-  ]
+  ],
+  "resolution": "done",
+  "completion": {
+    "revision": "b91f5b87b159b476a1a6d165945152f194a89fac",
+    "verified": "The Wi-Fi drill on 2027-01-02: a join that asked for WPA3 sent nothing to a WPA2 twin, and the wifi command named the protection before it asked for the password."
+  }
 }

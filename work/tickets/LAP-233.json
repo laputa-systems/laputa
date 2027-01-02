@@ -7,7 +7,7 @@
   },
   "title": "Scan, join, leave and rejoin a network with the XSH station",
   "priority": "P1",
-  "state": "open",
+  "state": "closed",
   "campaign": "laputa-station",
   "problem": "Laputa joins Wi-Fi networks only through wpa_supplicant. Branch `feat/station-service` at 6bd8123c has it, and it passes on simulated radios.",
   "recommendation": "Land the branch once LAP-231 lets Laputa pin a newer XSH: the pinned one lacks the key-exchange calls.",
@@ -19,10 +19,9 @@
     "tests/system",
     "tests/integration"
   ],
-  "depends_on": [
-    {
-      "repo": "laputa-systems/laputa",
-      "id": "LAP-231"
-    }
-  ]
+  "resolution": "done",
+  "completion": {
+    "revision": "140678e11471737bc97583b9a7ad559cc4f5b851",
+    "verified": "`make wifi-workstation-station` (virtual machine, mac80211_hwsim) passed on 2027-01-02: scan, join, cancel, leave and rejoin, each with a time limit."
+  }
 }

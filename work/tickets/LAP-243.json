@@ -7,7 +7,7 @@
   },
   "title": "Stop reading all scan results every 100 ms while connected",
   "priority": "P3",
-  "state": "open",
+  "state": "closed",
   "campaign": "laputa-station",
   "problem": "Every idle turn of 100 ms reads all scan results to see whether the link is still associated.",
   "recommendation": "Rely on the events that the station already receives. Check the association after an event and at a slow interval.",
@@ -23,5 +23,10 @@
       "repo": "laputa-systems/laputa",
       "id": "LAP-236"
     }
-  ]
+  ],
+  "resolution": "done",
+  "completion": {
+    "revision": "155652401f0f78cb614685204fbd948adcf3de51",
+    "verified": "A test in tests/system/wifi_renewal.xsh shows that an idle link reads no scan results on each turn. The Wi-Fi drill still found a lost access point and roamed on 2027-01-02."
+  }
 }
