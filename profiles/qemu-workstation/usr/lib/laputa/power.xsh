@@ -28,5 +28,3 @@ proc main(...argv: List[Str]) [process, io, error] {
   let _ = io.stdin_line()
   exit asked.shell_code()?
 }
-
-main(@args)
