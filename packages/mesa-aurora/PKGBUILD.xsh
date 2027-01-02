@@ -472,7 +472,6 @@ export proc build(dest: Path) [fs, process, env, error] {
   patch_build()
 
   env ({
-    PATH: f"{pc.pkg_config_sysroot}/usr/lib/llvm-static/bin:{e"PATH" ?? ""}",
     LD_LIBRARY_PATH: pc.ld_library_path,
     PKG_CONFIG: pc.pkg_config,
     PKG_CONFIG_LIBDIR: pc.pkg_config_libdir,

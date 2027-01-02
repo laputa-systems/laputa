@@ -1,6 +1,8 @@
 ##! Package recipe metadata and build operations.
+use packages.upstream_pins
 use pm.env as pm_env
 use pm.meson as pm_meson
+use pm.target as pm_target
 
 ## Package recipe export.
 export const name = "mesa"
@@ -12,7 +14,7 @@ export const package_kind = "payload"
 export const ver = "26.2.4"
 
 ## Package recipe export.
-export const rel = "4"
+export const rel = "5"
 
 ## Package recipe export.
 export const deps = ["musl", "libdrm", "wayland-libs-client"]
@@ -20,7 +22,6 @@ export const deps = ["musl", "libdrm", "wayland-libs-client"]
 ## Package recipe export.
 export const mkdeps_host = [
   "llvm-toolchain",
-  "llvm-static",
   "linux-headers",
   "gluon",
   "pkgconf",
@@ -48,6 +49,7 @@ export const upstream_sources = [
       },
     ],
   },
+  upstream_pins.llvm_prebuilt_dev_source,
   {
     source: p"files/generated/mesa-26.2.4-generated.tar.xz => generated",
     kind: "archive",
@@ -330,8 +332,36 @@ main(@args)?
   )
 }
 
-proc patch_build() {
+## Set both gallivm JIT paths to the recipe target instead of the producer host.
+export proc mesa_patch_jit_triple(triple: Str) [fs, error] {
+  # The release header records the producer's host triple. Gallivm's ORC JIT
+  # uses LLVM's process triple; make both JIT paths target Laputa's musl ABI.
+  patch_file(
+    p"src/gallium/auxiliary/gallivm/lp_bld_misc.cpp",
+    [{
+      old: "   EngineBuilder builder(std::unique_ptr<Module>(unwrap(M)));",
+      new: f"""#if DETECT_OS_LINUX
+   LLVMSetTarget(M, "{triple}");
+#endif
+   EngineBuilder builder(std::unique_ptr<Module>(unwrap(M)));""",
+    }],
+  )?
+  patch_file(
+    p"src/gallium/auxiliary/gallivm/lp_bld_init_orc.cpp",
+    [{
+      old: "   JITTargetMachineBuilder JTMB((Triple(sys::getProcessTriple())));",
+      new: f"""#if DETECT_OS_LINUX
+   JITTargetMachineBuilder JTMB((Triple("{triple}")));
+#else
+   JITTargetMachineBuilder JTMB((Triple(sys::getProcessTriple())));
+#endif""",
+    }],
+  )?
+}
+
+proc patch_build(triple: Str) {
   write_vendored_generator()
+  mesa_patch_jit_triple(triple)?
 
   patch_file(
     p"meson.build",
@@ -617,6 +647,19 @@ proc add_libgallium_link_map() -> Result[Str, Error] {
   library
 }
 
+## Dynamic LLVM, libc++ and zlib are forbidden in Mesa's runtime libraries.
+export pure mesa_forbidden_library(needed: Str) -> Bool {
+  needed.starts_with("libLLVM") or needed.starts_with("libc++") or needed.starts_with("libz.so")
+}
+
+proc reject_dynamic_llvm_dependencies(library: Path) -> Result[Unit, Error] {
+  for needed in elf.inspect(library)?.needed {
+    if mesa_forbidden_library(needed) {
+      return Err(MesaBuildError.Failed(kind: "mesa-link", message: f"{library} dynamically links {needed}"))
+    }
+  }
+}
+
 proc report_libgallium_link_map(link_map_path: Path, library: Path) -> Result[Str, Error] {
   guard link_map_path.exists() else {
     return Err(MesaBuildError.Failed(kind: "mesa-link-map", message: f"the libgallium link wrote no map at {link_map_path}"))
@@ -638,7 +681,7 @@ proc report_libgallium_link_map(link_map_path: Path, library: Path) -> Result[St
     let size = f"0x{fields[2]}".parse_int() ?? 0
     included_bytes += size
 
-    if "/usr/lib/llvm-static/" in input {
+    if "/llvm-dev/lib/libLLVM" in input {
       llvm_bytes += size
       llvm_sections += 1
     } else if "/usr/lib/llvm23/lib/" in input {
@@ -649,9 +692,11 @@ proc report_libgallium_link_map(link_map_path: Path, library: Path) -> Result[St
 
   if llvm_bytes == 0 {
     return Err(
-      MesaBuildError.Failed(kind: "mesa-link-map", message: f"{link_map_path} attributes no live input section to llvm-static"),
+      MesaBuildError.Failed(kind: "mesa-link-map", message: f"{link_map_path} attributes no live input section to llvm-dev"),
     )
   }
+
+  reject_dynamic_llvm_dependencies(library)?
 
   let file_size = fs.stat(library)?.size
   let map_size = fs.stat(link_map_path)?.size
@@ -665,10 +710,14 @@ export proc build(dest: Path) [fs, process, env, error] {
   let jobs_flag = f"-j{cpu.count()}"
   let pc = pm_env.pkg_config_context()?
   let setup_args = pm_meson.setup_args(mesa_options)
-  patch_build()
+  let llvm_bin = p"llvm-dev/bin".resolve()?
+  if ! p"llvm-dev/lib/libz.a".exists()? or ! fp"{llvm_bin}/llvm-config".exists()? {
+    return Err(MesaBuildError.Failed(kind: "mesa-llvm", message: "LLVM development archive lacks llvm-config or static libz.a"))
+  }
+  patch_build(pm_target.rust_triple(pm_target.recipe_target()?)?)?
 
   env ({
-    PATH: f"{pc.pkg_config_sysroot}/usr/lib/llvm-static/bin:{e"PATH" ?? ""}",
+    PATH: [llvm_bin, @env.PathList.PATH ?? []],
     LD_LIBRARY_PATH: pc.ld_library_path,
     PKG_CONFIG: pc.pkg_config,
     PKG_CONFIG_LIBDIR: pc.pkg_config_libdir,
@@ -680,6 +729,7 @@ export proc build(dest: Path) [fs, process, env, error] {
     let libgallium = add_libgallium_link_map()?
     run $ninja "-C" "build" $jobs_flag
     print report_libgallium_link_map(fp"build/{libgallium_link_map}", fp"build/{libgallium}")?
+    reject_dynamic_llvm_dependencies(p"build/src/gallium/targets/lavapipe/libvulkan_lvp.so")?
 
     env ({
       DESTDIR: dest,

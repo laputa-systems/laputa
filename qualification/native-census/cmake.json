@@ -1,51 +1,16 @@
 {
   "aarch64-linux-musl": [
     {
-      "consumer": "llvm-static",
-      "kind": "build-host",
-      "provider": "cmake"
-    },
-    {
       "consumer": "tinyland-launcher",
       "kind": "build-host",
       "provider": "cmake"
-    },
-    {
-      "consumer": "mesa",
-      "kind": "build-host",
-      "provider": "llvm-static"
-    },
-    {
-      "consumer": "ghostty-custom",
-      "kind": "runtime",
-      "provider": "mesa"
     }
   ],
   "x86_64-linux-musl": [
     {
-      "consumer": "llvm-static",
-      "kind": "build-host",
-      "provider": "cmake"
-    },
-    {
       "consumer": "tinyland-launcher",
       "kind": "build-host",
       "provider": "cmake"
-    },
-    {
-      "consumer": "mesa",
-      "kind": "build-host",
-      "provider": "llvm-static"
-    },
-    {
-      "consumer": "chromium",
-      "kind": "runtime",
-      "provider": "mesa"
-    },
-    {
-      "consumer": "ghostty-custom",
-      "kind": "runtime",
-      "provider": "mesa"
     }
   ]
 }

@@ -38,7 +38,7 @@ From the repository root, with the pinned host tools on `PATH`, run
 ```sh
 export XSH_MODULE_PATH="$PWD"
 xsh qualification/native-census/census.xsh -- dependencies
-xsh qualification/native-census/census.xsh -- dependencies --providers llvm-toolchain --providers llvm-static
+xsh qualification/native-census/census.xsh -- dependencies --providers llvm-toolchain
 xsh qualification/native-census/census.xsh -- ratchet HEAD^1
 ```
 
@@ -65,6 +65,46 @@ XSH_MODULE_PATH="$PWD:$PWD/.out/seed/$arch/core" \
 The SDKs still install discovery metadata for external consumers. Only the
 independent comparison against the previous SDK needs an external CMake
 reader. Neither recipe builds nor package proofs execute it.
+
+## Maintenance inputs
+
+Some recipes build from checked-in generator output; their generator tools are
+maintenance inputs, not build or bootstrap dependencies. They are recorded
+separately from the PM build graph in
+[`maintenance.json`](../qualification/native-census/maintenance.json). Each
+record names the package, generator, pinned tools, sources, generated outputs
+and the command that reproduces them. The Linux record references
+[`regeneration.json`](../packages/linux/regeneration.json), whose per-file
+records name the generator, pinned kernel/package inputs, tools, output digest
+and offline command described in [the Linux README](../packages/linux/README.md).
+
+```sh
+export XSH_MODULE_PATH="$PWD:$XSH_ROOT/core"
+xsh qualification/native-census/census.xsh -- maintenance
+xsh qualification/native-census/census.xsh -- maintenance-ratchet HEAD^1
+```
+
+`maintenance` prints the maintenance inputs separately from the build and
+bootstrap dependency graph and fails when a package has `files/generated`
+without a maintenance record, when a generated file has no record, or when a
+record omits its generator, tools, sources, command or outputs. It records the
+Mesa, fontconfig, perf, tmux and xkeyboard-config inputs with their existing
+host generators; those recipes are not ported. `maintenance-ratchet` rejects a
+new package, tool name or output entry in `maintenance.json`, or a new
+generator, tool or output in the Linux regeneration manifest, relative to the
+given revision; versions and source strings are not compared, so pin bumps pass.
+It runs in CI beside the CMake ratchet.
+
+`tests/pm/linux_regeneration.xsh` checks manifest rejection cases,
+`tests/pm/perlasm.xsh` compares perlasm helper outputs with literals derived
+from the real Perl output, and `tests/system/native_census_maintenance.xsh` checks the maintenance census and
+ratchet. Full Linux regeneration verification is run by hand with the offline
+command in [the Linux README](../packages/linux/README.md); `verify` regenerates
+every recorded file for both architectures and compares bytes.
+
+The maintenance scan only looks in `packages/*/files/generated`, so generated
+files stored elsewhere are not discovered; `packages/e2fsprogs/files` and
+`packages/xfsprogs/files` hold such files and are tracked in LAP-274.
 
 ## Run it
 
@@ -200,13 +240,14 @@ is native code a Rust replacement could plausibly remove.
 
 `play` declares `libva` for the FFmpeg runtime, which links it.
 `libxkbcommon` declares `xkeyboard-config` for its keyboard data. The earlier
-root plan had 20 build-only packages: `llvm-toolchain`, `llvm-static`, `cargo`,
+root plan had 20 build-only packages: `llvm-toolchain`, a separate LLVM library producer, `cargo`,
 `cmake`, `muon`, `samurai`, `pkgconf`, `tic`, `linux-headers`, `gnu-stubs`,
 `expat`, `vulkan-headers`, `wayland-dev`, `wayland-protocols`,
 `wayland-libs-server`, `wayland-libs-cursor`, and the four optional font packs.
 The set tracks the build-system transition: at `d4601fa` the Meson and Ninja
-packages still build through `muon` and `samurai`, and later revisions replace
-both with `gluon`, so the count falls to 19 without changing the installed
+packages still build through `muon` and `samurai`, later revisions replace
+both with `gluon`, and removing the separate LLVM library producer brings the
+count to 18 without changing the installed
 root.
 
 ### DRM device discovery
@@ -354,22 +395,26 @@ only imported zlib function.
 
 ## Other binaries in the root
 
-**Mesa.** `libgallium-26.2.4.so` (69,526,696 bytes) and `libvulkan_lvp.so`
-(72,800,264) each embed LLVM 23.1.5 from `llvm-static` with its libc++abi, and
-libgallium also carries LLVM's libunwind. Both are stripped and need
-`librt.so` (musl's libc alias) and `libdrm.so.2`. `libvulkan_lvp.so`
-exports its LLVM symbols dynamically: 26,119 `llvm::` symbols carry 14,039,676
-of the library's 15,246,662 dynamic symbol bytes — 92% of that symbol table and
-19% of the 72,800,264-byte file, before section padding. `libgallium-26.2.4.so` exports only 83
-symbols through a version script and links `llvm-static` with
-`-Wl,--gc-sections`; the string `LLVM version 23.1.5` is present but no
+**Mesa.** `libgallium-26.2.4.so` (64,825,776 bytes) and `libvulkan_lvp.so`
+(67,300,968) in the current x86_64 build each embed LLVM 23.1.5 from the
+prebuilt development archive of `llvm-toolchain` with the toolchain libc++abi,
+and libgallium also carries LLVM's libunwind. Both are stripped and need
+`librt.so` (musl's libc alias) and `libdrm.so.2`; `libvulkan_lvp.so` also needs
+`libwayland-client.so.0`. `libvulkan_lvp.so` exports its LLVM symbols
+dynamically: 26,062 `llvm::` symbols carry 13,642,673 of the library's
+14,781,103 dynamic symbol bytes — 92% of that symbol table and 20% of the
+67,300,968-byte file, before section padding. `libgallium-26.2.4.so` exports
+only 83 symbols through a version script and links those static LLVM archives
+with `-Wl,--gc-sections`; the string `LLVM version 23.1.5` is present but no
 `llvm::` symbol survives in the stripped library. The Mesa recipe builds the
 link with `-Wl,-Map=libgallium-link.map` and reports the live input-section
-totals to its build log: the 49,181,662-byte map attributes 44,830,058 bytes in
-82,172 sections to `llvm-static` archives and 416,944 bytes in 2,311 sections
-to llvm-toolchain's libc++ and libunwind. That is 56% of the 80,492,448-byte
-linked image and 64% of the 69,526,696-byte stripped file, and it closes the
-byte-share attribution.
+totals to its build log: the 46,359,823-byte map attributes 40,548,973 bytes
+in 71,646 sections to the development archive's LLVM archives and 416,944
+bytes in 2,311 sections to llvm-toolchain's libc++ and libunwind. That is 53.5%
+of the 75,795,768-byte linked image and 62.6% of the 64,825,776-byte stripped
+file, closing the byte-share attribution. The earlier separate LLVM library
+build produced 69,526,696- and 72,798,344-byte libraries with 44,830,058 bytes
+in 82,172 LLVM input sections.
 
 **tinyland.** It needs only `libc.so` (musl) and has no `RUNPATH`; at `d4601fa`
 it also needed `libseat.so.1`. Its only static native code observed is the LLVM libunwind
@@ -489,7 +534,7 @@ replaces nothing.
 
 The `zlib-rs` package (`packages/zlib-rs`) builds `libz.so.1` from
 laputa-systems/zlib-rs at `7495b3eda94f4f37a6e0fa88c20aa678a6e30d91`
-(zlib-rs 0.6.8, the `libz-rs-sys` C API with the `gz` feature, stable Rust 1.99.0). Cargo
+(zlib-rs 0.6.8, the `libz-rs-sys` C API with the `gz` feature, rust-nightly 1.102.0). Cargo
 builds a static archive and the C toolchain links it under the fork's
 `zlib.map` version script, because Rust cannot version symbols itself. The
 package installs under `usr/lib/zlib-rs/`, shares no path with `packages/zlib`,
@@ -522,8 +567,8 @@ fixes.
   both, with no `RUNPATH`. The C library exports 95 versioned dynamic symbols
   and the candidate 93, with identical `ZLIB_*` versions on the shared 93 and no
   extra export. The two missing are `gzprintf` and `gzvprintf`: both are variadic
-  and zlib-rs defines variadic functions only behind its nightly-only
-  `gzprintf` feature, which the pinned stable toolchain cannot build. The
+  and zlib-rs defines variadic functions only behind its unstable
+  `gzprintf` feature, which the recipe does not enable. The
   static LLVM unwinder that Rust's `std` pulls in is linked with its symbols
   hidden.
 - ABI. `z_stream` and `gz_header` offsets and sizes, the integer type sizes,
@@ -651,9 +696,9 @@ there), because the package installs a prebuilt release; the installed
 `player` imports `compress2` and no other zlib symbol. The former
 `build-essential-native` members (`ca-certificates`, `musl`, `zlib`,
 `llvm-toolchain`, `pkgconf`, `gluon`, `cmake`, `m4`, `flex`, `bison`,
-`linux-headers`) and the `cargo` and `xsh` packages that its plan also builds
-have no ELF with `libz.so.1` in
-`DT_NEEDED` or an undefined zlib symbol. `cmake`, `cargo`, `xsh`, `ffmpeg` and
+`linux-headers`) and the `rust-nightly` and `xsh` packages that its plan also
+builds have no ELF with `libz.so.1` in
+`DT_NEEDED` or an undefined zlib symbol. `cmake`, `rust-nightly`'s cargo, `xsh`, `ffmpeg` and
 several `llvm-toolchain` binaries contain zlib strings, which this scan cannot
 attribute to a bundled copy; such a copy is outside this package.
 

@@ -83,6 +83,12 @@ checks. It retains the exact marker, multilingual rows, seven echoed
 cells, device denials and deadline. The historical capture name remains
 `ghostty-text`. Identical missing glyphs fail even when input succeeds.
 
+`qemu-tinyland-2d` is an opt-in XTTY-based 2D reference with the
+`tinyland-launcher` clients. It rejects known Mesa packages, library names and
+ICD files in the composed root. Its terminal guest proof and screenshot follow
+`qemu-xtty`; VM execution and image-client qualification are pending. See
+[graphics qualification](../qualification/graphics/README.md) for limits.
+
 ### Other ARM64 profiles
 
 For aarch64, `qemu-maintained` provides the services proof. The
@@ -310,9 +316,8 @@ KVM, both profiles on the same host and QEMU:
 | `proof start` to `session-ready`, guest uptime | 7.71 s to 10.00 s | 7.45 s to 9.52 s |
 | RSS: tinyland, client | 11,316 kB, Ghostty 78,724 kB | 11,320 kB, Play 67,380 kB |
 
-The Venus root also omits Ghostty (27,214,962 bytes), libxkbcommon and the
-control's `llvm-static` build input, so the installed-byte difference is not
-Mesa alone. These numbers are from the shared-memory path. The proof exposes no frame timing, so none is reported;
+The Venus root also omits Ghostty (27,214,962 bytes) and libxkbcommon, so the
+installed-byte difference is not Mesa alone. These numbers are from the shared-memory path. The proof exposes no frame timing, so none is reported;
 CPU and host cost were not measured. A QEMU stop at the end of a run still
 segfaults in the GL teardown on this host; judge the run by the guest marker
 and the screenshot, not the QEMU exit status.

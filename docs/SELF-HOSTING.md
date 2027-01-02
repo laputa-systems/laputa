@@ -139,7 +139,7 @@ The `qemu-developer` profile boots a guest that clones XSH, builds it and runs `
 | `gzip` 1.15 | GNU release `https://ftp.gnu.org/gnu/gzip/gzip-1.15.tar.xz`, sha256 `9aa0cc78...ff48` (`packages/gzip/PKGBUILD.xsh`), built with the packaged `cc` and the declared `epsh` and `make` build roots from the tarball's own `configure`, linked statically against musl; no interpreter. 1.15's `gunzip` and `zcat` are shell scripts, so only `/usr/bin/gzip` is installed (`gzip -d`, `gzip -dc`) |
 | `rust-nightly` 1.102.0 | the `nightly-2026-11-09` distribution XSH's `rust-toolchain.toml` pins: `cargo`, `rustc` and `rust-std` archives, sha256 per architecture in `packages/rust-nightly/PKGBUILD.xsh`, installed under `/usr/lib/rust-nightly` |
 
-The stable `cargo` package cannot build XSH: `xsh-allocator` needs `feature(thread_local)` and the XSH sources use library features (`drop_guard`, `trim_prefix_suffix`) that no stable release has. `rust-nightly` is the only toolchain in the profile.
+XSH needs `feature(thread_local)` and library features (`drop_guard`, `trim_prefix_suffix`) that no stable release has. `rust-nightly` is the only Rust toolchain in the profile.
 
 The Developer profile does not install GNU make. It is a recipe build tool: `packages/gzip` declares `make` and `epsh`, and `packages/make` bootstraps from its own `build.sh` with the declared `epsh` shell instead of a preinstalled make.
 
