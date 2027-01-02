@@ -214,6 +214,21 @@ proc xsht_runner() -> Result[Path] {
   process.which("xsht")?
 }
 
+## Short cause from a failed build's stderr: prefer the XSH error line when one is present, otherwise the last non-empty line.
+export proc build_error_cause(text: Str) -> Str {
+  let lines = [line.trim() for line in text.split("\n") if line.trim() != ""]
+  var index = lines.len() - 1
+
+  while index >= 0 {
+    let line = lines[index]
+    return line when line.starts_with("err:") or line.starts_with("err[")
+    index -= 1
+  }
+
+  if lines.len() == 0 { return "" }
+  lines[lines.len() - 1]
+}
+
 ## Builds one prepared recipe into a deterministic payload tarball in executor-owned work.
 export proc build_prepared_package(pkg_dir: Path, src: Path, dest: Path, tarball: Path) [fs, process, env, error] -> Result[Unit, Error] {
   let packages = local.load_package_dirs([pkg_dir])?
@@ -286,18 +301,26 @@ main(@args)?
       ),
     )?
 
+    let stderr_text = if stderr_path.exists() {
+      let data = stderr_path.read_bytes()?
+      if data.len() > 0 {
+        let text = data.decode_lossy()
+        eprint (text)
+        text
+      } else {
+        ""
+      }
+    } else {
+      ""
+    }
+
     if ! status.ok {
       let outcome = if status.exited() {
         f"package build for {pkg.name} exited with status {status.exit_code()?}"
       } else {
         f"package build for {pkg.name} was signaled"
       }
-      let detail = if stderr_path.exists() {
-        let lines = stderr_path.read_text()?.trim().split("\n")
-        if lines.len() > 0 { lines[0] } else { "" }
-      } else {
-        ""
-      }
+      let detail = build_error_cause(stderr_text)
       let message = if detail == "" { outcome } else { f"{outcome}: {detail}" }
       return Err(types.PmError.ExtensionFailed(message))
     }

@@ -249,22 +249,22 @@ xsh tests/integration/developer_guest.xsh -- --memory 5500M --cpus 4 --jobs 1 --
   --script tests/integration/developer_laputa.xsh --script-minutes 90 --minutes 150
 ```
 
-`tests/integration/developer_laputa.xsh` is XSH like the rest of the fleet's automation; it clones Laputa, Buildlib and usr at their default branches with the packaged `git` (shallow fetch over HTTPS), copies the packaged `vm.xsh`, `c_build.xsh` and `confined_task.xsh` from `/usr/lib/buildlib` to `vmlib/` (their digests equal the `ci/vm-module.lock` pins), links the guest-built `xsh`, `xshi` and `xsht` into `.out/host/x86_64`, and builds `laputa-mirror` from `mirror/` with the guest's own `rust-nightly` and `cargo` against the crate mirror (1 minute 42 seconds, a 6.5 MB static binary, no Docker). At the measured commit the guest had `make`; the Developer profile now leaves it out, so this stage needs its `Makefile` entry points replaced before it can run again. `/usr/lib/xsh/core/` applets (`sed`, `awk`, `grep`, `find`, `xz`, `curl`, `sha256sum`, `install`, `xargs`, `diff`, `patch`, `mktemp`, `timeout`, `cmp`, `od`, `ps`, `unshare`) are linked into `/usr/bin` by the profile overlay because some tests run with a hermetic `PATH`.
+`tests/integration/developer_laputa.xsh` is XSH like the rest of the fleet's automation; it clones Laputa, Buildlib and usr at their default branches with the packaged `git` (shallow fetch over HTTPS), copies the packaged `vm.xsh`, `c_build.xsh` and `confined_task.xsh` from `/usr/lib/buildlib` to `vmlib/` (their digests equal the `ci/vm-module.lock` pins), links the guest-built `xsh`, `xshi` and `xsht` into `.out/host/x86_64`, and builds `laputa-mirror` from `mirror/` with the guest's own `rust-nightly` and `cargo` against the crate mirror (1 minute 42 seconds, a 6.5 MB static binary, no Docker). At the measured commit the guest had `make`; the Developer profile now leaves it out, so the stage calls each `Makefile` target's `xsht` or `xsh` command directly. The `ci-pins` target's `ci-keys` half is the remaining exception: `CI_MIRROR_DIGEST` expands with `make -n`, so the stage runs only the `xsh infra/asterinas/prepare-xsh.xsh` preparation command and leaves the key calculation as a reported gap. `/usr/lib/xsh/core/` applets (`sed`, `awk`, `grep`, `find`, `xz`, `curl`, `sha256sum`, `install`, `xargs`, `diff`, `patch`, `mktemp`, `timeout`, `cmp`, `od`, `ps`, `unshare`) are linked into `/usr/bin` by the profile overlay because some tests run with a hermetic `PATH`.
 
-What `make test-ci` needs and the guest does without: the `xsh-test` Docker image (the guest builds XSH itself and can attach the test-only oracle disk above), `host-mirror` and `mirror-crates` (replaced by the in-guest `laputa-mirror` build, passed as `MIRROR_BIN_DEPS=` empty so `make` does not rebuild it through Docker), and `prepare-xsh`, which is XSH now: the guest runs `make ci-pins`, the part of `test-ci` that prepares the pinned XSH source snapshot, and it passes.
+What `make test-ci` needs and the guest does without: the `xsh-test` Docker image (the guest builds XSH itself and can attach the test-only oracle disk above), `host-mirror` and `mirror-crates` (replaced by the in-guest `laputa-mirror` build, passed as `MIRROR_BIN_DEPS=` empty so `make` does not rebuild it through Docker), and `prepare-xsh`, which is XSH now: the guest runs `xsh infra/asterinas/prepare-xsh.xsh`, the part of `test-ci` that prepares the pinned XSH source snapshot, and it passes. The `ci-keys` half of `make ci-pins` still expands `CI_MIRROR_DIGEST` through `make -n`, so it remains a gap.
 
 Measured on 2026-12-22 in a 5.5 GiB guest with four vCPUs, as root, with Laputa at `acda1c5e`, Buildlib at `67e64710` and usr at `0a985d32`. On an empty work disk the whole run took 23 minutes, 20 of them building XSH, and the host side peaked at 7.7 GB. A second run on the kept disk took under two minutes and gave the same results:
 
 | Entry point | Result |
 | --- | --- |
-| Laputa `make test-pm` | 426 passed, 0 failed, 3 skipped |
-| Laputa `make test-system` | 548 passed, 0 failed, 23 skipped; then 7 passed |
-| Laputa `make test-xinit` | 72 passed |
-| Laputa `make test-linux` | 48 and 6 passed |
-| Laputa `make ci-pins` | passes (the `test-ci` step that prepares the pinned XSH source snapshot, run by XSH in the guest) |
-| Buildlib `make test-vm` | 35 passed |
-| Buildlib `make test-ci-filter` | 38 passed |
-| Buildlib `make test-release-gate` | 12 passed |
+| Laputa `xsht test tests/pm` | 426 passed, 0 failed, 3 skipped |
+| Laputa `xsht test tests/system`, then `tests/integration` | 548 passed, 0 failed, 23 skipped; then 7 passed |
+| Laputa `xsht test --fail-fast xinit/tests` with umask 022 | 72 passed |
+| Laputa `xsht test packages/linux/tests` and `packages/linux-headers/tests` | 48 and 6 passed |
+| Laputa `xsh infra/asterinas/prepare-xsh.xsh` | passes (the snapshot preparation half of `ci-pins`; the `ci-keys` digest still uses `make -n` and is a reported gap) |
+| Buildlib `xsht check ...` then `xsht test ./vm_test.xsh` | 35 passed |
+| Buildlib `xsht check ...` then `xsht test ./ci_filter_test.xsh` | 38 passed |
+| Buildlib `xsht check ...` then `xsht test ./release_gate_test.xsh` | 12 passed |
 | usr `test_json_text`, `test_xsh_lock` | 5 and 8 cases passed |
 | usr `test_links` | 82 passed, 1 failed (`test_69_journal_failure_removes_the_staged_link`) |
 

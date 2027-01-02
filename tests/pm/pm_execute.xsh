@@ -31,6 +31,19 @@ proc copied_execute_repository(ctx: TestContext, name: Str) [fs, env, error] -> 
   root
 }
 
+test test_a_failed_build_prints_all_stderr_lines [fs, net, process, env, time, error] { |ctx|
+  let repo_root = copied_execute_repository(ctx, "execute-stderr-failure")?
+  let value = resolve_execute_plan_for_roots(repo_root, ["stderr-failure"])?
+  let store = execute_store(ctx, "execute-stderr-failure-store")?
+  let saved_plan = test.temp_path(ctx, name: "execute-stderr-failure-plan.json")
+  plan_json.write_plan(saved_plan, value)
+  let output = execute_plan_output(ctx, saved_plan, repo_root, store, 1)?
+  assert ! output.success, output.stderr
+  assert "first stderr line" in output.stderr, output.stderr
+  assert "second stderr line" in output.stderr, output.stderr
+  assert "intentional stderr failure" in output.stderr, output.stderr
+}
+
 test test_a_recipe_cannot_resolve_an_undeclared_build_tool [fs, net, process, env, time, error] { |ctx|
   let repo_root = copied_execute_repository(ctx, "execute-undeclared-tool")?
   let plan = resolve_execute_plan_for_roots(repo_root, ["undeclared-tool"])?
@@ -96,16 +109,17 @@ proc execute_plan_output(
   plan_path: Path,
   repo_root: Path,
   store_root: Path,
+  jobs: Int = 2,
 ) [fs, process, env, error] {
   let source = r"""use pm.execute
 use pm.plan_json
 
 proc main(...args: List[Str]) [fs, net, process, env, time, error] {
-  let _ = execute.build_plan(plan_json.read(fp"{args[0]}")?, fp"{args[1]}", fp"{args[2]}", "", 2)?
+  let _ = execute.build_plan(plan_json.read(fp"{args[0]}")?, fp"{args[1]}", fp"{args[2]}", "", __JOBS__)?
 }
 
 main(@args)?
-"""
+""".replace("__JOBS__", with: f"{jobs}")
   let modules = path.absolute(p".")?
   test.run_xsh(ctx, source, [], [plan_path.display(), repo_root.display(), store_root.display()], {XSH_MODULE_PATH: modules})?
 }

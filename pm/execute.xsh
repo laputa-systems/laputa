@@ -20,6 +20,11 @@ type ExecuteContext = {
   executor: types.ExecutorProvenance?,
   published: Map[types.ArtifactReceipt],
   confinement: types.BuildConfinement?,
+  native_build: Bool,
+}
+
+proc execute_native_build() [env] -> Bool {
+  (e"LAPUTA_NATIVE_BUILD" ?? "") == "1"
 }
 
 pure confined_build_runner() -> Str {
@@ -130,11 +135,9 @@ proc execute_run_native_view(
   let entry = fp"{pm_root}/system/native_entry.xsh"
   guard entry.exists()? else { return Err(types.PmError.PackageContract(f"missing native view entry: {entry}")) }
   let run_dir = p"/run"
-  if ! run_dir.exists()? {
-    run_dir.mkdir()?
-  }
-  let root = fp"{run_dir}/laputa-view-{work.name()}"
-  let request = fp"{work}/native-view-request.json"
+  run_dir.mkdir(parents: true)?
+  let root = fs.temp_sibling(fp"{run_dir}/laputa-view")?
+  let request = fs.temp_sibling(fp"{work}/native-view-request.json")?
   var mounts = [
     {source: fp"{build_root}/usr".display(), target: "usr"},
     {source: "/tmp", target: "tmp"},
@@ -165,13 +168,20 @@ proc execute_run_native_view(
     mount_proc: p"/proc",
     fork: true,
   )?
-  return when status.ok
-  let detail = if log.exists()? {
-    let lines = log.read_text()?.trim().split("\n")
-    if lines.len() > 0 { lines[0] } else { "" }
+  let stderr_text = if log.exists()? {
+    let data = log.read_bytes()?
+    if data.len() > 0 {
+      let text = data.decode_lossy()
+      eprint (text)
+      text
+    } else {
+      ""
+    }
   } else {
     ""
   }
+  return when status.ok
+  let detail = pm_build.build_error_cause(stderr_text)
   let rendered = argv.join(" ")
   let message = if detail == "" { f"native view command failed: {rendered}" } else { f"native view command failed: {rendered}: {detail}" }
   Err(types.PmError.ExtensionFailed(message))
@@ -264,7 +274,7 @@ proc execute_stage_local(
   }) {
     ctx f"building package {node.package_id}" {
       if context.confinement == null {
-        if (e"LAPUTA_NATIVE_BUILD" ?? "") == "1" {
+        if context.native_build {
           let runner = fp"{work}/native-view-build.xsh"
           runner.write(confined_build_runner())
           execute_run_native_view(
@@ -379,7 +389,7 @@ proc execute_run_proof(
   execute_compose_root(context.plan.target, proof_root, proof_artifacts)
   archive.extract(payload, proof_root, .Tar, collision: .Replace, modes: .Exact)
   let target_arch = types.pm_target_arch(context.plan.target)
-  let native_view = (e"LAPUTA_NATIVE_BUILD" ?? "") == "1"
+  let native_view = context.native_build
   var tool_handle: FsRoot? = null
   let view_build_root = if let existing = build_root {
     existing
@@ -669,6 +679,7 @@ export proc build_plan_node(
     },
     published: {},
     confinement,
+    native_build: execute_native_build(),
   }
   let receipt = execute_node(context, node)?
   execute_require_receipt(plan_value, node, receipt)
@@ -709,6 +720,7 @@ export proc build_plan(
     executor: if execute_plan_builds(plan_value, store_root) { pm_build.executor_provenance()? } else { null },
     published: {},
     confinement,
+    native_build: execute_native_build(),
   }
   var done: Map[types.ArtifactReceipt] = {}
 
