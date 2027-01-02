@@ -33,6 +33,10 @@ laputa-generation rollback     # to go back; reboot and confirm again
 A changed package recipe or package file needs only the last `xsh` command. A changed XSH also needs the seed build, and
 rebuilds only the `xsh` package, because artifact keys do not include the runner that built them.
 
+A package that installs a static executable enters a root only from a recipe `static_outputs` in `pm/root.xsh` lists. The
+seed is an input of the `xsh` recipe, so a changed XSH changes that recipe's digest. The build stops with
+`unapproved static recipe` and the new digest; put it in the list and build again.
+
 `--native` runs the commands the Docker runners run (`system/build.xsh`, `seed/xsh_seed.xsh`), so there is one
 composition for the host and the guest. Instead of a container, `system/native.xsh` gives them a private view of the
 machine in new user, mount, network, process and IPC namespaces. A seed build sees the installed `/usr` for its Rust and

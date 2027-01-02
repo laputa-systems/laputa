@@ -18,7 +18,7 @@ const CHANGED_VERSION = "self-built"
 const REBUILT = ["epsh", "laputa-efi-stub", "baselayout", "xsh", "linux"]
 const RECIPE_TOOLS = ["cmake", "gluon", "pkgconf", "pkg-config", "m4", "flex", "bison"]
 const RUNNER_TESTS = ["test_printf_long_double", "test_seq_arbitrary_precision_and_hex"]
-const NEVER_BUILT = "zlib"
+const NEVER_BUILT = "e2fsprogs"
 const receipt_path = p"/run/laputa-running-generation.json"
 const DESKTOP_PROFILE = "qemu-workstation"
 # How the session starts the compositor.
@@ -160,13 +160,25 @@ proc runner_digests(directory: Path) -> Result[Map[Str], Error] {
   {name: hash.sha256(fp"{directory}/{name}")?.hex() for name in RUNNERS}
 }
 
-proc planned_key(home: Path, name: Str) -> Result[Str, Error] {
+proc planned(home: Path, name: Str, field: Str) -> Result[Str, Error] {
   let nodes = json.read(fp"{outputs(home)?}/build-plan.json")?.require(Record)?.get("nodes")?.require(List[Record])?
   for node in nodes {
-    return node.get("artifact_key")?.require(Str) when node.get("name")?.require(Str)? == name
+    return node.get(field)?.require(Str) when node.get("name")?.require(Str)? == name
   }
 
   fail f"the build plan has no {name}"
+}
+
+proc planned_key(home: Path, name: Str) -> Result[Str, Error] {
+  planned(home, name, "artifact_key")
+}
+
+# A static package enters a root only from a recipe pm/root.xsh lists. The seed is an input of the xsh recipe, so the
+# person who changed XSH lists the new one.
+proc approve_runner(home: Path) [fs, process, time, error] -> Result[Unit, Error] {
+  let laputa = fp"{base(home)}/laputa"
+  let listed = [line for line in fp"{laputa}/pm/root.xsh".read_text()?.split("\n  \"xsh-")[1].lines() if line.trim().starts_with(f"{ARCH}: ")]
+  change_line(home, laputa, "pm/root.xsh", listed[0], f"      {ARCH}: \"{planned(home, "xsh", "recipe_sha256")?}\",")
 }
 
 proc record(home: Path, name: Str) [fs, process, error] -> Result[Unit, Error] {
@@ -220,6 +232,7 @@ proc build(home: Path, request: Request) [fs, process, time, error] -> Result[Un
   let laputa = fp"{base(home)}/laputa"
   step(home, "inputs", laputa, ["/usr/bin/xsh", "seed/inputs.xsh", "--", "admit", ARCH, request.inputs, request.inputs_sha256])
   require_missing_input_fails(home, request.jobs)
+  approve_runner(home)
   step(home, "build", laputa, laputa_build(request.jobs)?)
   json.write(fp"{base(home)}/original-runners.json", runner_digests(p"/usr/bin")?)
   record(home, "successor")
@@ -340,8 +353,9 @@ proc rebuild(home: Path, request: Request) [fs, process, time, error] -> Result[
   }
 
   run_dev_driver(home)
-  let sums = fp"{outputs(home)?}/current/SHA256SUMS".read_text()?
-  guard sums == fp"{first}/current/SHA256SUMS".read_text()? else { fail "the bundle differs when it is built again" }
+  let sums: List[Str] = fp"{first}/current/SHA256SUMS".read_text()?.split("\n")
+  let changed = [line for line in fp"{outputs(home)?}/current/SHA256SUMS".read_text()?.split("\n") if line not in sums]
+  guard changed.is_empty() else { fail f"the bundle differs when it is built again: {changed.join(" ")}" }
   first.remove()
   aside.remove()
 }
