@@ -266,3 +266,226 @@ cli main symbols(stripped: Path, unstripped: Path, spec: Path = p"qualification/
   proof.ensure(unattributed <= table.max_unattributed_native_bytes, kind, f"{unattributed} unattributed native bytes exceed {table.max_unattributed_native_bytes}")
   print f"statically linked native symbols: {native} bytes"
 }
+
+type MaintenanceTool = {name: Str, version: Str}
+type MaintenancePackage = {
+  package: Str,
+  generator: Str,
+  tools: List[MaintenanceTool],
+  sources: List[Str],
+  command: Str,
+  outputs: List[Str],
+  support: List[Str],
+  manifest: Str?,
+}
+type MaintenanceSpec = {version: Int, packages: List[MaintenancePackage]}
+type MaintenanceEntry = {
+  package: Str,
+  generator: Str,
+  tools: List[MaintenanceTool],
+  sources: List[Str],
+  command: Str,
+  outputs: List[Str],
+}
+type LinuxInput = {path: Str, scope: Str, sha256: Str}
+type LinuxRecord = {
+  file: Str,
+  generator: Str,
+  architectures: List[Str],
+  tools: List[MaintenanceTool],
+  inputs: List[LinuxInput],
+  command: Str,
+  sha256: Str,
+}
+type LinuxKernel = {version: Str, source_sha256: Str}
+type LinuxManifest = {version: Int, kernel: LinuxKernel, tools: List[MaintenanceTool], command: Str, generated: List[LinuxRecord]}
+
+proc maintenance_generated_files(package_root: Path) [fs, error] -> Result[List[Str], Error] {
+  let generated = path.absolute(fp"{package_root}/files/generated")?
+  var files: List[Str] = []
+  if generated.exists()? {
+    for entry in fs.walk(generated, gitignore: false)? {
+      if entry.kind == "file" {
+        let relative = entry.path.strip_prefix(generated)?.display()
+        files += [f"files/generated/{relative}"]
+      }
+    }
+  }
+  Ok(files)
+}
+
+proc maintenance_linux_outputs(package_root: Path, manifest_name: Str, package_name: Str) [fs, error] -> Result[List[Str], Error] {
+  let manifest_path = fp"{package_root}/{manifest_name}"
+  guard manifest_path.exists()? else {
+    return Err(error.failure(f"missing maintenance manifest for {package_name}: {manifest_path.display()}"))
+  }
+  let manifest = json.read(manifest_path)?.require(LinuxManifest)?
+  guard manifest.generated.len() > 0 else {
+    return Err(error.failure(f"maintenance manifest for {package_name} has no generated records"))
+  }
+  var outputs: List[Str] = []
+  for record in manifest.generated {
+    guard record.file != "" and record.generator != "" and record.command != "" and record.sha256 != "" else {
+      return Err(error.failure(f"maintenance manifest record for {package_name} is incomplete"))
+    }
+    guard record.tools.len() > 0 and record.inputs.len() > 0 else {
+      return Err(error.failure(f"maintenance manifest record {record.file} lacks tools or inputs"))
+    }
+    outputs += [record.file]
+  }
+  Ok(outputs)
+}
+
+proc maintenance_entries(root: Path, spec: Path) [fs, error] -> Result[List[MaintenanceEntry], Error] {
+  let parsed = json.read(spec)?.require(MaintenanceSpec)?
+  guard parsed.version == 1 else {
+    return Err(error.failure(f"unsupported maintenance census version {parsed.version}"))
+  }
+  var seen_packages: List[Str] = []
+  var entries: List[MaintenanceEntry] = []
+  for record in parsed.packages {
+    guard record.package != "" and record.generator != "" and record.command != "" else {
+      return Err(error.failure("maintenance record is missing package, generator or command"))
+    }
+    guard record.package not in seen_packages else {
+      return Err(error.failure(f"duplicate maintenance record for {record.package}"))
+    }
+    seen_packages += [record.package]
+    guard record.tools.len() > 0 and record.sources.len() > 0 else {
+      return Err(error.failure(f"maintenance record for {record.package} lacks tools or sources"))
+    }
+    for tool in record.tools {
+      guard tool.name != "" and tool.version != "" else {
+        return Err(error.failure(f"maintenance record for {record.package} has an empty tool"))
+      }
+    }
+    for source in record.sources {
+      guard source != "" else {
+        return Err(error.failure(f"maintenance record for {record.package} has an empty source"))
+      }
+    }
+    let package_root = fp"{root}/{record.package}"
+    guard package_root.exists()? else {
+      return Err(error.failure(f"maintenance record names missing package {record.package}"))
+    }
+    var outputs = record.outputs
+    if let manifest_name = record.manifest {
+      guard manifest_name != "" else {
+        return Err(error.failure(f"maintenance record for {record.package} has an empty manifest path"))
+      }
+      outputs += maintenance_linux_outputs(package_root, manifest_name, record.package)?
+    }
+    guard outputs.len() > 0 else {
+      return Err(error.failure(f"maintenance record for {record.package} names no generated outputs"))
+    }
+    var unique_outputs: List[Str] = []
+    for output in outputs {
+      guard output != "" else {
+        return Err(error.failure(f"maintenance record for {record.package} has an empty output"))
+      }
+      guard output not in unique_outputs else {
+        return Err(error.failure(f"maintenance record for {record.package} repeats output {output}"))
+      }
+      unique_outputs += [output]
+      let output_path = fp"{package_root}/{output}"
+      guard output_path.exists()? else {
+        return Err(error.failure(f"maintenance output for {record.package} is missing: {output}"))
+      }
+    }
+    var unique_support: List[Str] = []
+    for support in record.support {
+      guard support != "" and support not in unique_support else {
+        return Err(error.failure(f"maintenance record for {record.package} has invalid support entry {support}"))
+      }
+      unique_support += [support]
+      let support_path = fp"{package_root}/{support}"
+      guard support_path.exists()? else {
+        return Err(error.failure(f"maintenance support file for {record.package} is missing: {support}"))
+      }
+    }
+    for file in maintenance_generated_files(package_root)? {
+      if file not in unique_outputs and file not in unique_support {
+        return Err(error.failure(f"generated file has no maintenance input: {record.package} {file}"))
+      }
+    }
+    entries += [{
+      package: record.package,
+      generator: record.generator,
+      tools: record.tools,
+      sources: record.sources,
+      command: record.command,
+      outputs: unique_outputs,
+    }]
+  }
+  for entry in fs.children(root)? {
+    if entry.kind == "dir" {
+      let generated = fp"{root}/{entry.name}/files/generated"
+      if generated.exists()? and entry.name not in seen_packages {
+        return Err(error.failure(f"package has generated files with no maintenance input: {entry.name}"))
+      }
+    }
+  }
+  Ok(entries)
+}
+
+pure maintenance_identities(spec: MaintenanceSpec) -> List[Str] {
+  var result: List[Str] = []
+  for record in spec.packages {
+    result += [f"{record.package} package"]
+    for tool in record.tools {
+      result += [f"{record.package} tool {tool.name} {tool.version}"]
+    }
+    for source in record.sources {
+      result += [f"{record.package} source {source}"]
+    }
+    for output in record.outputs {
+      result += [f"{record.package} output {output}"]
+    }
+  }
+  result
+}
+
+pure maintenance_additions(current: MaintenanceSpec, previous: MaintenanceSpec) -> List[Str] {
+  let before = maintenance_identities(previous)
+  let after = maintenance_identities(current)
+  var added: List[Str] = []
+  for item in after {
+    if item not in before {
+      added += [item]
+    }
+  }
+  added
+}
+
+cli main maintenance(root: Path = p"packages", spec: Path = p"qualification/native-census/maintenance.json") [fs, env, error] {
+  let entries = maintenance_entries(root, spec)?
+  for entry in entries {
+    print f"maintenance {entry.package}: {entry.generator}"
+    for tool in entry.tools {
+      print f"  tool {tool.name} {tool.version}"
+    }
+    for source in entry.sources {
+      print f"  source {source}"
+    }
+    for output in entry.outputs {
+      print f"  output {output}"
+    }
+    print f"  command {entry.command}"
+  }
+  print f"maintenance census verified: {entries.len()} packages, separate from build and bootstrap inputs"
+}
+
+cli main maintenance_ratchet(base: Str, spec: Path = p"qualification/native-census/maintenance.json") [fs, process, env, error] {
+  let entry = run.text git ls-tree "--name-only" $base "--" $spec
+  if entry.trim().is_empty() {
+    print "initial maintenance baseline"
+    return
+  }
+  let previous_text = run.text git show f"{base}:{spec}"
+  let previous = json.decode(previous_text)?.require(MaintenanceSpec)?
+  let current = json.read(spec)?.require(MaintenanceSpec)?
+  let added = maintenance_additions(current, previous)
+  let joined = added.join("\n")
+  proof.ensure(added.is_empty(), "native-census/maintenance", f"new maintenance inputs\n{joined}")
+  print f"maintenance ratchet verified: no additions relative to {base}"
+}

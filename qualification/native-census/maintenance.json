@@ -1,0 +1,220 @@
+{
+  "version": 1,
+  "packages": [
+    {
+      "package": "fontconfig",
+      "generator": "meson and ninja targets in packages/fontconfig/files/generated/README.md, with GNU gperf and Python",
+      "tools": [
+        {"name": "meson", "version": "unpinned"},
+        {"name": "ninja", "version": "unpinned"},
+        {"name": "python3", "version": "3.15.1"},
+        {"name": "gperf", "version": "3.3"},
+        {"name": "cc", "version": "unpinned"},
+        {"name": "pkg-config", "version": "unpinned"}
+      ],
+      "sources": [
+        "fontconfig 2.18.3 upstream archive",
+        "packages/fontconfig/files/generated/README.md"
+      ],
+      "command": "See packages/fontconfig/files/generated/README.md: meson setup ... build; ninja -C build fcalias.h ... src/fcobjshash.h; pack with the Python tar.xz script",
+      "outputs": [
+        "files/generated/fontconfig-2.18.3-generated.tar.xz"
+      ],
+      "support": [
+        "files/generated/README.md"
+      ]
+    },
+    {
+      "package": "linux",
+      "generator": "packages/linux/regenerate.xsh (records in packages/linux/regeneration.json)",
+      "tools": [
+        {"name": "llvm-toolchain", "version": "23.1.5"},
+        {"name": "xsh", "version": "in-tree"}
+      ],
+      "sources": [
+        "Linux 7.2.15 pinned source (packages/upstream_pins.xsh)",
+        "packages/linux/files/config/aarch64/base-aarch64.fragment",
+        "packages/linux/files/config/x86_64/base-x86_64.fragment",
+        "packages/linux/regeneration.json"
+      ],
+      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
+      "outputs": [],
+      "support": [],
+      "manifest": "regeneration.json"
+    },
+    {
+      "package": "mesa",
+      "generator": "Mesa 26.2.4 Python/Mako/glslang/bison/flex custom targets packed into one archive",
+      "tools": [
+        {"name": "python3", "version": "3.12"},
+        {"name": "mako", "version": "1.4.3"},
+        {"name": "pyyaml", "version": "6.0.3"},
+        {"name": "packaging", "version": "26.3"},
+        {"name": "meson", "version": "1.12.1"},
+        {"name": "ninja", "version": "unpinned"},
+        {"name": "glslang", "version": "15.2.0"},
+        {"name": "bison", "version": "3.8.2"},
+        {"name": "flex", "version": "2.6.4"},
+        {"name": "cc", "version": "unpinned"},
+        {"name": "c++", "version": "unpinned"},
+        {"name": "pkgconf", "version": "unpinned"}
+      ],
+      "sources": [
+        "mesa 26.2.4 upstream archive",
+        "packages/mesa/files/generated/README.md",
+        "packages/mesa/files/generated/OUTPUTS",
+        "packages/mesa/files/generated/EVALUATION.md"
+      ],
+      "command": "See packages/mesa/files/generated/README.md: meson setup build <mesa_options>; ninja -C build $(cat OUTPUTS); pack sorted tar.xz",
+      "outputs": [
+        "files/generated/mesa-26.2.4-generated.tar.xz"
+      ],
+      "support": [
+        "files/generated/EVALUATION.md",
+        "files/generated/OUTPUTS",
+        "files/generated/README.md"
+      ]
+    },
+    {
+      "package": "mesa-aurora",
+      "generator": "Aurora Mesa 27.0.0 custom targets with Python, host mesa_clc, vtn_bindgen2 and asahi_clc packed into two archives",
+      "tools": [
+        {"name": "python3", "version": "unpinned"},
+        {"name": "mako", "version": "unpinned"},
+        {"name": "pyyaml", "version": "unpinned"},
+        {"name": "packaging", "version": "unpinned"},
+        {"name": "meson", "version": "unpinned"},
+        {"name": "ninja", "version": "unpinned"},
+        {"name": "bison", "version": "unpinned"},
+        {"name": "flex", "version": "unpinned"},
+        {"name": "clang", "version": "unpinned"},
+        {"name": "llvm", "version": "unpinned"},
+        {"name": "libdrm-dev", "version": "unpinned"},
+        {"name": "mesa_clc", "version": "27.0.0"},
+        {"name": "vtn_bindgen2", "version": "27.0.0"},
+        {"name": "asahi_clc", "version": "27.0.0"}
+      ],
+      "sources": [
+        "Aurora Mesa 27.0.0 upstream archive",
+        "packages/mesa-aurora/files/*.patch",
+        "packages/mesa-aurora/files/generated/README.md",
+        "packages/mesa-aurora/files/generated/OUTPUTS"
+      ],
+      "command": "See packages/mesa-aurora/files/generated/README.md: configure mesa_options with host CLC generators, then ninja -C build $(cat OUTPUTS); split and pack sorted tar.xz archives",
+      "outputs": [
+        "files/generated/mesa-aurora-27.0.0-generated-1.tar.xz",
+        "files/generated/mesa-aurora-27.0.0-generated-2.tar.xz"
+      ],
+      "support": [
+        "files/generated/OUTPUTS",
+        "files/generated/README.md"
+      ]
+    },
+    {
+      "package": "mesa-venus",
+      "generator": "Mesa 26.2.4 Python/bison/flex custom targets packed into one archive",
+      "tools": [
+        {"name": "python3", "version": "unpinned"},
+        {"name": "mako", "version": "1.4.3"},
+        {"name": "pyyaml", "version": "6.0.3"},
+        {"name": "packaging", "version": "26.3"},
+        {"name": "meson", "version": "1.12.1"},
+        {"name": "ninja", "version": "unpinned"},
+        {"name": "glslang", "version": "unpinned"},
+        {"name": "bison", "version": "unpinned"},
+        {"name": "flex", "version": "unpinned"},
+        {"name": "pkgconf", "version": "unpinned"},
+        {"name": "gcc", "version": "unpinned"},
+        {"name": "g++", "version": "unpinned"},
+        {"name": "musl-dev", "version": "unpinned"},
+        {"name": "libdrm-dev", "version": "unpinned"},
+        {"name": "wayland-dev", "version": "unpinned"},
+        {"name": "wayland-protocols", "version": "unpinned"},
+        {"name": "linux-headers", "version": "unpinned"}
+      ],
+      "sources": [
+        "mesa 26.2.4 upstream archive",
+        "packages/mesa-venus/files/generated/README.md",
+        "packages/mesa-venus/files/generated/OUTPUTS"
+      ],
+      "command": "See packages/mesa-venus/files/generated/README.md: meson setup with mesa_options; ninja selected Python/bison/flex outputs; pack with packages/mesa/files/generated/README.md sorted tar.xz script",
+      "outputs": [
+        "files/generated/mesa-venus-26.2.4-generated.tar.xz"
+      ],
+      "support": [
+        "files/generated/OUTPUTS",
+        "files/generated/README.md"
+      ]
+    },
+    {
+      "package": "perf",
+      "generator": "perf bison/flex, XSH awk-compatible kernel generator scripts and perf shell generators",
+      "tools": [
+        {"name": "bison", "version": "3.8.2"},
+        {"name": "flex", "version": "2.6.4"},
+        {"name": "awk", "version": "unpinned"},
+        {"name": "sh", "version": "unpinned"},
+        {"name": "clang", "version": "23.1.5"}
+      ],
+      "sources": [
+        "Linux 7.2.15 tools/perf sources and tools/arch/x86 and arch/arm64/tools",
+        "packages/perf/PKGBUILD.xsh upstream_sources regeneration comment"
+      ],
+      "command": "See packages/perf/PKGBUILD.xsh lines 29-46: bison/flex parse-events, pmu, expr; kernel gen-insn-attr and gen-sysreg awk; perf arch_errno_names.sh and syscalltbl.sh",
+      "outputs": [
+        "files/generated/arch/arm64/include/generated/asm/sysreg-defs.h",
+        "files/generated/trace/beauty/generated/arch_errno_name_array.c",
+        "files/generated/trace/beauty/generated/syscalltbl.c",
+        "files/generated/util/expr-bison.c",
+        "files/generated/util/expr-bison.h",
+        "files/generated/util/expr-flex.c",
+        "files/generated/util/expr-flex.h",
+        "files/generated/util/intel-pt-decoder/inat-tables.c",
+        "files/generated/util/parse-events-bison.c",
+        "files/generated/util/parse-events-bison.h",
+        "files/generated/util/parse-events-flex.c",
+        "files/generated/util/parse-events-flex.h",
+        "files/generated/util/pmu-bison.c",
+        "files/generated/util/pmu-bison.h",
+        "files/generated/util/pmu-flex.c",
+        "files/generated/util/pmu-flex.h"
+      ],
+      "support": []
+    },
+    {
+      "package": "tmux",
+      "generator": "packages/tmux/files/generated/gen-tty-term-builtin.xsh (XSH generator)",
+      "tools": [
+        {"name": "xsh", "version": "in-tree"}
+      ],
+      "sources": [
+        "ncurses 6.6 misc/terminfo.src (sha256 355b4cbbed880b0381a04c46617b7656e362585d52e9cf84a67e2009b749ff11)",
+        "tmux 3.7c tty-term.c"
+      ],
+      "command": "xsh gen-tty-term-builtin.xsh -- ncurses-6.6/misc/terminfo.src tmux-3.7c/tty-term.c > tty-term-builtin.h",
+      "outputs": [
+        "files/generated/tty-term-builtin.h"
+      ],
+      "support": [
+        "files/generated/gen-tty-term-builtin.xsh"
+      ]
+    },
+    {
+      "package": "xkeyboard-config",
+      "generator": "xkeyboard-config Python rules generator (rules.generator)",
+      "tools": [
+        {"name": "python3", "version": "3.11+"}
+      ],
+      "sources": [
+        "xkeyboard-config 2.48 upstream archive",
+        "packages/xkeyboard-config/PKGBUILD.xsh upstream_sources rule comment"
+      ],
+      "command": "python3 -m rules.generator rules --ruleset base --version v2 --output files/generated/base rules/rules.in; python3 -m rules.generator rules --ruleset evdev --version v2 --output files/generated/evdev rules/rules.in",
+      "outputs": [
+        "files/generated/base",
+        "files/generated/evdev"
+      ],
+      "support": []
+    }
+  ]
+}

@@ -66,6 +66,35 @@ The SDKs still install discovery metadata for external consumers. Only the
 independent comparison against the previous SDK needs an external CMake
 reader. Neither recipe builds nor package proofs execute it.
 
+## Maintenance inputs
+
+Some recipes build from checked-in generator output; their generator tools are
+maintenance inputs, not build or bootstrap dependencies. They are recorded
+separately from the PM build graph in
+[`maintenance.json`](../qualification/native-census/maintenance.json). Each
+record names the package, generator, pinned tools, sources, generated outputs
+and the command that reproduces them. The Linux record references
+[`regeneration.json`](../packages/linux/regeneration.json), whose per-file
+records name the generator, pinned kernel/package inputs, tools, output digest
+and offline command described in [the Linux README](../packages/linux/README.md).
+
+```sh
+export XSH_MODULE_PATH="$PWD:$XSH_ROOT/core"
+xsh qualification/native-census/census.xsh -- maintenance
+xsh qualification/native-census/census.xsh -- maintenance-ratchet HEAD^1
+```
+
+`maintenance` prints the maintenance inputs separately from the build and
+bootstrap dependency graph and fails when a package has `files/generated`
+without a maintenance record, when a generated file has no record, or when a
+record omits its generator, tools, sources, command or outputs. It records the
+Mesa, fontconfig, perf, tmux and xkeyboard-config inputs with their existing
+host generators; those recipes are not ported. `maintenance-ratchet` rejects a
+new package, tool, source or output entry in `maintenance.json` relative to
+the given revision. Linux regeneration is exercised by
+`tests/pm/linux_regeneration.xsh`; the maintenance census checks by
+`tests/system/native_census_maintenance.xsh`.
+
 ## Run it
 
 Build and compose the profile's runtime roots with the existing commands, then
