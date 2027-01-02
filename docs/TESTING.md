@@ -1042,13 +1042,11 @@ is not an accepted representative benchmark with an output oracle.
 | Boot to usable system | `profile-ready` checks the profile proof readiness marker on the serial console | five-round elapsed median and spread against its anchor |
 | xinit service start | `xinit-service-start` checks a supervised service notification and ready state | five-round elapsed median and spread against its anchor |
 | PM install, remove, generation switch | `root-compose` checks the baselayout and xsh root inventory; PM and activation tests check other operations | five-round composition median and spread against its anchor; no latency benchmark for install, remove, and generation switch |
-| gluon configure/build | `gluon/tests/benchmarks/run.sh` exercises synthetic graphs and setup | CPU sampling and syscall counts; synthetic corpus, incomplete output checks and no accepted baseline |
+| gluon configure/build | `gluon/tests/laputa/run.sh` compares installed trees; the vendored copy carries no benchmark | none here; upstream Gluon owns its own benchmarks |
 | Memory footprint | `tree-memory` checks an offline baselayout plan and reads the container cgroup peak | whole container tree, including cache, against its anchor |
 
-`make verify` records elapsed seconds, not a regression gate. The gluon script
-uses three samples for setup, skips some command failures and has no established
-comparison anchor; its host checks precede the corpus rather than bracket the
-measurement. Neither establishes a reliable performance verdict. Instrumented
+`make verify` records elapsed seconds, not a regression gate, so it gives no
+reliable performance verdict. Instrumented
 runs should be separate from timings: `perf` samples CPU, `strace -c` counts
 syscalls with overhead, cgroup counters bound process-tree memory, and network
 and filesystem counters expose bytes and I/O. Guest work needs guest-side
@@ -1056,5 +1054,4 @@ instrumentation as well as QEMU host attribution. Timing needs matched inputs,
 cache and concurrency, interleaved baseline runs, and readiness checks before
 and after each measurement. No stale performance threshold was identified in
 these harnesses; missing budgets are gaps rather than passes. The highest risks
-are missing representative end-to-end comparisons and accepted anchors, followed
-by weak gluon oracles.
+are missing representative end-to-end comparisons and accepted anchors.

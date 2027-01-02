@@ -19,7 +19,7 @@ export const rel = "1"
 export const deps = ["musl", "libevent", "utf8proc"]
 
 ## Package recipe export.
-export const mkdeps_host = ["llvm-toolchain", "pkgconf"]
+export const mkdeps_host = ["llvm-toolchain"]
 
 ## Package recipe export.
 export const upstream_sources = [
@@ -172,8 +172,6 @@ compat/utf8proc.c
 
   let generated_sources = ["cmd-parse.c", "osdep-linux.c"]
   let tmux_sources = [fp"{source}" for source in [@core_sources, @generated_sources, @compat_sources]]
-  let pc = make.pkg_config_flags(pm_env.pkg_config_context()?, ["libevent_core", "libutf8proc"])?
-
   let cflags = [
     "-std=gnu99",
     "-include",
@@ -186,7 +184,7 @@ compat/utf8proc.c
     "-DTMUX_CONF=\"/etc/tmux.conf:~/.tmux.conf:~/.config/tmux/tmux.conf\"",
     "-DTMUX_LOCK_CMD=\"lock -np\"",
     "-DTMUX_TERM=\"tmux-256color\"",
-  ].extend(pc.cflags)
+  ]
 
   let arch = pm_util.target_arch()?
 
@@ -201,7 +199,7 @@ compat/utf8proc.c
     out_dir: p"build",
     out: p"tmux",
     libs: [],
-    ldflags: pc.libs.extend(["-lm"]),
+    ldflags: [f"-L{pm_env.target_root()}/usr/lib", "-levent_core", "-lutf8proc", "-lm"],
     deps: [],
   })
 

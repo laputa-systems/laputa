@@ -1,5 +1,6 @@
 /// CMake integration module: write_basic_package_version_file,
 /// configure_package_config_file, subproject.
+use crate::builtins::functions::resolved_file_path;
 use crate::objects::*;
 use crate::vm::*;
 
@@ -69,16 +70,10 @@ endif()
     let _ = std::fs::write(&build_path, &content);
 
     vm.build_data.install_data.push(InstallData {
-        sources: vec![build_path.to_string_lossy().to_string()],
+        sources: vec![InstallSource::generated(&build_path)],
         install_dir: install_dir.clone(),
-        install_mode: None,
-        rename: Vec::new(),
-        subdir: vm.current_subdir.clone(),
-        preserve_path: false,
-        strip_directory: false,
-        exclude_files: Vec::new(),
-        exclude_directories: Vec::new(),
-        follow_symlinks: None,
+        subproject: vm.subproject_name.clone(),
+        ..InstallData::default()
     });
 
     Ok(Object::None)
@@ -96,7 +91,7 @@ fn cmake_configure_package_config_file(
         .to_string();
     let input = match positional.first() {
         Some(Object::String(s)) => s.clone(),
-        Some(Object::File(f)) => f.path.clone(),
+        Some(Object::File(f)) => resolved_file_path(vm, f),
         _ => VM::get_arg_str(args, "input", 0)
             .ok_or("cmake.configure_package_config_file: 'input' is required")?
             .to_string(),
@@ -120,6 +115,7 @@ fn cmake_configure_package_config_file(
             .join(&input)
     };
 
+    vm.add_definition_file(&input_path);
     let template = std::fs::read_to_string(&input_path)
         .unwrap_or_else(|_| format!("# CMake config for {}\n", name));
 
@@ -138,16 +134,10 @@ fn cmake_configure_package_config_file(
     let _ = std::fs::write(&build_path, &content);
 
     vm.build_data.install_data.push(InstallData {
-        sources: vec![build_path.to_string_lossy().to_string()],
+        sources: vec![InstallSource::generated(&build_path)],
         install_dir,
-        install_mode: None,
-        rename: Vec::new(),
-        subdir: vm.current_subdir.clone(),
-        preserve_path: false,
-        strip_directory: false,
-        exclude_files: Vec::new(),
-        exclude_directories: Vec::new(),
-        follow_symlinks: None,
+        subproject: vm.subproject_name.clone(),
+        ..InstallData::default()
     });
 
     Ok(Object::None)
@@ -171,7 +161,7 @@ fn cmake_subproject(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Obje
         .map(|p| p.subproject_dir.clone())
         .unwrap_or_else(|| "subprojects".to_string());
 
-    let subproject_path = std::path::Path::new(&vm.source_root)
+    let subproject_path = std::path::Path::new(&vm.project_source_dir())
         .join(&subproject_dir)
         .join(&name);
 

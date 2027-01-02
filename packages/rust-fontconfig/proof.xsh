@@ -223,16 +223,9 @@ int main(void) {
 }
 """,
     )
-    let pkg_config = fp"{root}/usr/bin/pkgconf"
-    let loader = fp"{root}/usr/lib/ld-musl-{(system.uname()?).machine}.so.1"
-    let pc_dir = fp"{root}/usr/lib/pkgconfig".display()
-    var flags = ""
-    env ({LD_LIBRARY_PATH: fp"{root}/usr/lib".display(), PKG_CONFIG_LIBDIR: pc_dir, PKG_CONFIG_PATH: pc_dir, PKG_CONFIG_SYSROOT_DIR: root.display()}) {
-      flags = run.text $loader $pkg_config "--cflags" "--libs" "rust-fontconfig"
-    }
-    proof.ensure(f"{root}/usr/include/rust-fontconfig" in flags and f"{root}/usr/lib" in flags, "proof-rust-fontconfig", "pkg-config paths do not use the relocated root")
+    let args = proof.pkg_config_flags(root, "rust-fontconfig")?
+    proof.ensure(f"-I{root}/usr/include/rust-fontconfig" in args and f"-L{root}/usr/lib" in args, "proof-rust-fontconfig", "rust-fontconfig.pc does not name the installed headers and library")
     let binary = fp"{tmp}/proof"
-    let args = flags.trim().split(" ")
     run $cc fp"{tmp}/proof.c" "-Wall" "-Werror" @args "-o" $binary
     env ({LD_LIBRARY_PATH: fp"{root}/usr/lib".display(), FONTCONFIG_FILE: fp"{tmp}/fonts.conf".display(), HOME: tmp.display()}) {
       run $binary

@@ -6,16 +6,23 @@ use crate::lexer::{Token, TokenKind};
 pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
-    paren_depth: usize,
 }
 
 impl Parser {
-    pub fn new(tokens: Vec<Token>) -> Self {
-        Self {
-            tokens,
-            pos: 0,
-            paren_depth: 0,
-        }
+    pub fn new(mut tokens: Vec<Token>) -> Self {
+        let mut depth = 0usize;
+        tokens.retain(|token| {
+            match token.kind {
+                TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => depth += 1,
+                TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => {
+                    depth = depth.saturating_sub(1);
+                }
+                TokenKind::Newline => return depth == 0,
+                _ => {}
+            }
+            true
+        });
+        Self { tokens, pos: 0 }
     }
 
     pub fn parse(&mut self) -> Result<Program, String> {
@@ -227,18 +234,14 @@ impl Parser {
 
     fn parse_ternary(&mut self) -> Result<Expression, String> {
         let expr = self.parse_or()?;
-        self.skip_newlines_in_parens();
         if self.check(&TokenKind::Question) {
             let loc = SourceLocation {
                 line: self.tokens[self.pos].line,
                 col: self.tokens[self.pos].col,
             };
             self.advance();
-            self.skip_newlines_in_parens();
             let true_val = self.parse_or()?;
-            self.skip_newlines_in_parens();
             self.expect_keyword(TokenKind::Colon)?;
-            self.skip_newlines_in_parens();
             let false_val = self.parse_or()?;
             Ok(Expression::Ternary(
                 Box::new(expr),
@@ -259,7 +262,6 @@ impl Parser {
                 col: self.tokens[self.pos].col,
             };
             self.advance();
-            self.skip_newlines_in_parens();
             let right = self.parse_and()?;
             left = Expression::BinaryOp(BinaryOp::Or, Box::new(left), Box::new(right), loc);
         }
@@ -274,7 +276,6 @@ impl Parser {
                 col: self.tokens[self.pos].col,
             };
             self.advance();
-            self.skip_newlines_in_parens();
             let right = self.parse_comparison()?;
             left = Expression::BinaryOp(BinaryOp::And, Box::new(left), Box::new(right), loc);
         }
@@ -303,7 +304,6 @@ impl Parser {
                 col: self.tokens[self.pos].col,
             };
             self.advance();
-            self.skip_newlines_in_parens();
             let right = self.parse_addition()?;
             left = Expression::BinaryOp(op, Box::new(left), Box::new(right), loc);
         }
@@ -323,7 +323,6 @@ impl Parser {
                 col: self.tokens[self.pos].col,
             };
             self.advance();
-            self.skip_newlines_in_parens();
             let right = self.parse_multiplication()?;
             left = Expression::BinaryOp(op, Box::new(left), Box::new(right), loc);
         }
@@ -344,7 +343,6 @@ impl Parser {
                 col: self.tokens[self.pos].col,
             };
             self.advance();
-            self.skip_newlines_in_parens();
             let right = self.parse_unary()?;
             left = Expression::BinaryOp(op, Box::new(left), Box::new(right), loc);
         }
@@ -359,7 +357,6 @@ impl Parser {
                     col: self.tokens[self.pos].col,
                 };
                 self.advance();
-                self.skip_newlines_in_parens();
                 let expr = self.parse_unary()?;
                 Ok(Expression::UnaryOp(UnaryOp::Not, Box::new(expr), loc))
             }
@@ -369,7 +366,6 @@ impl Parser {
                     col: self.tokens[self.pos].col,
                 };
                 self.advance();
-                self.skip_newlines_in_parens();
                 let expr = self.parse_unary()?;
                 Ok(Expression::UnaryOp(UnaryOp::Negate, Box::new(expr), loc))
             }
@@ -455,37 +451,29 @@ impl Parser {
             TokenKind::LBracket => {
                 self.advance();
                 let mut elements = Vec::new();
-                self.skip_newlines();
                 if !self.check(&TokenKind::RBracket) {
                     elements.push(self.parse_expression()?);
-                    self.skip_newlines();
                     while self.check(&TokenKind::Comma) {
                         self.advance();
-                        self.skip_newlines();
                         if self.check(&TokenKind::RBracket) {
                             break; // trailing comma
                         }
                         elements.push(self.parse_expression()?);
-                        self.skip_newlines();
                     }
                 }
-                self.skip_newlines();
                 self.expect_kind(&TokenKind::RBracket)?;
                 Ok(Expression::Array(elements, loc))
             }
             TokenKind::LBrace => {
                 self.advance();
                 let mut entries = Vec::new();
-                self.skip_newlines();
                 if !self.check(&TokenKind::RBrace) {
                     let key = self.parse_expression()?;
                     self.expect_kind(&TokenKind::Colon)?;
                     let value = self.parse_expression()?;
                     entries.push((key, value));
-                    self.skip_newlines();
                     while self.check(&TokenKind::Comma) {
                         self.advance();
-                        self.skip_newlines();
                         if self.check(&TokenKind::RBrace) {
                             break;
                         }
@@ -493,20 +481,14 @@ impl Parser {
                         self.expect_kind(&TokenKind::Colon)?;
                         let value = self.parse_expression()?;
                         entries.push((key, value));
-                        self.skip_newlines();
                     }
                 }
-                self.skip_newlines();
                 self.expect_kind(&TokenKind::RBrace)?;
                 Ok(Expression::Dict(entries, loc))
             }
             TokenKind::LParen => {
                 self.advance();
-                self.paren_depth += 1;
-                self.skip_newlines();
                 let expr = self.parse_expression()?;
-                self.skip_newlines();
-                self.paren_depth -= 1;
                 self.expect_kind(&TokenKind::RParen)?;
                 Ok(expr)
             }
@@ -519,24 +501,17 @@ impl Parser {
 
     fn parse_argument_list(&mut self) -> Result<Vec<Argument>, String> {
         self.expect_kind(&TokenKind::LParen)?;
-        self.paren_depth += 1;
         let mut args = Vec::new();
-        self.skip_newlines();
         if !self.check(&TokenKind::RParen) {
             args.push(self.parse_argument()?);
-            self.skip_newlines();
             while self.check(&TokenKind::Comma) {
                 self.advance();
-                self.skip_newlines();
                 if self.check(&TokenKind::RParen) {
                     break;
                 }
                 args.push(self.parse_argument()?);
-                self.skip_newlines();
             }
         }
-        self.skip_newlines();
-        self.paren_depth -= 1;
         self.expect_kind(&TokenKind::RParen)?;
         Ok(args)
     }
@@ -548,7 +523,6 @@ impl Parser {
             if self.peek_ahead_kind(1) == Some(&TokenKind::Colon) {
                 self.advance(); // identifier
                 self.advance(); // colon
-                self.skip_newlines();
                 let value = self.parse_expression()?;
                 return Ok(Argument {
                     name: Some(name),
@@ -579,12 +553,6 @@ impl Parser {
     fn skip_newlines(&mut self) {
         while self.check(&TokenKind::Newline) {
             self.advance();
-        }
-    }
-
-    fn skip_newlines_in_parens(&mut self) {
-        if self.paren_depth > 0 {
-            self.skip_newlines();
         }
     }
 

@@ -3,14 +3,14 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.len() >= 2 && (args[1] == "-h" || args[1] == "--help") {
-        println!("usage: gluon-build [meson|ninja] [args...] | --version\n\nOptions:\n  -h, --help  Show help\n  --version   Print version\n");
+        println!("usage: gluon-build [meson|ninja] [args...] | version | --version\n\nOptions:\n  -h, --help  Show help\n  --version   Print version (also version)\n");
         print!("{}", meson::help::reference("gluon-build meson", meson::help::Page::Embedded));
         print!("{}", ninja::help::reference("gluon-build ninja", ninja::help::Page::Embedded));
         print!("\n{}", meson::help::FOOTER);
         return ExitCode::SUCCESS;
     }
-    if args.len() >= 2 && args[1] == "--version" {
-        println!("{}", meson::VERSION);
+    if args.len() >= 2 && (args[1] == "--version" || args[1] == "version") {
+        meson::help::print_version(meson::VERSION);
         return ExitCode::SUCCESS;
     }
     if args.len() >= 2 && args[1] == "ninja" {
@@ -23,10 +23,10 @@ fn main() -> ExitCode {
         return ExitCode::from(cli.run() as u8);
     }
     if args.len() == 1 {
-        println!("{}", meson::VERSION);
+        meson::help::print_version(meson::VERSION);
         return ExitCode::SUCCESS;
     }
-    eprintln!("usage: gluon-build [meson|ninja] [args...] | --version");
+    eprintln!("usage: gluon-build [meson|ninja] [args...] | version | --version");
     ExitCode::from(1)
 }
 

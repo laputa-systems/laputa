@@ -54,10 +54,12 @@ fn icestorm_project(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Obje
         feed: false,
         install: false,
         install_dir: Vec::new(),
+        install_mode: None,
         install_tag: Vec::new(),
+        subproject: vm.subproject_name.clone(),
         build_by_default: true,
         build_always_stale: false,
-        env: std::collections::HashMap::new(),
+        env: Vec::new(),
         subdir: vm.current_subdir.clone(),
     });
 
@@ -89,10 +91,12 @@ fn icestorm_project(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Obje
         feed: false,
         install: false,
         install_dir: Vec::new(),
+        install_mode: None,
         install_tag: Vec::new(),
+        subproject: vm.subproject_name.clone(),
         build_by_default: true,
         build_always_stale: false,
-        env: std::collections::HashMap::new(),
+        env: Vec::new(),
         subdir: vm.current_subdir.clone(),
     });
 
@@ -124,10 +128,12 @@ fn icestorm_project(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Obje
         feed: false,
         install: false,
         install_dir: Vec::new(),
+        install_mode: None,
         install_tag: Vec::new(),
+        subproject: vm.subproject_name.clone(),
         build_by_default: true,
         build_always_stale: false,
-        env: std::collections::HashMap::new(),
+        env: Vec::new(),
         subdir: vm.current_subdir.clone(),
     });
 
@@ -136,8 +142,9 @@ fn icestorm_project(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Obje
         name: format!("{}-upload", project_name),
         command: vec!["iceprog".to_string(), bin_file.clone()],
         depends: vec![Object::CustomTarget(ct.clone())],
-        env: std::collections::HashMap::new(),
+        env: Vec::new(),
         subdir: vm.current_subdir.clone(),
+        subproject: vm.subproject_name.clone(),
     });
 
     Ok(Object::CustomTarget(ct))

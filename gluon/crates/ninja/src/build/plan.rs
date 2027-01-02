@@ -45,58 +45,95 @@ pub fn resolve_targets(state: &State, opts: &Options) -> Vec<String> {
 /// edge indices; phony edges are kept (the runner skips dispatch for
 /// them) so accounting and dependency wiring stay consistent.
 pub fn build_plan(state: &State, targets: &[String]) -> Result<Vec<usize>, String> {
-    build_plan_with_producers(state, targets, &state.producers)
+    build_plan_with_producers(state, targets, &state.producers, |_| Ok(Vec::new()))
 }
 
-pub(super) fn build_plan_with_producers(
-    state: &State,
-    targets: &[String],
-    producers: &HashMap<String, usize>,
+/// `recorded` names the outputs of other edges that an edge's depfile reported.
+/// It is asked once for each edge, before that edge joins the order.
+pub(super) fn build_plan_with_producers<'a>(
+    state: &'a State,
+    targets: &'a [String],
+    producers: &'a HashMap<String, usize>,
+    recorded: impl FnMut(usize) -> Result<Vec<&'a str>, String>,
 ) -> Result<Vec<usize>, String> {
-    let mut order = Vec::new();
-    let mut seen = HashSet::new();
-    let mut on_stack = HashSet::new();
-    for t in targets {
-        visit(state, t, producers, &mut order, &mut seen, &mut on_stack)?;
+    let mut planner = Planner {
+        state,
+        producers,
+        recorded,
+        order: Vec::new(),
+        visits: vec![Visit::Pending; state.edges.len()],
+        stack: Vec::new(),
+    };
+    for target in targets {
+        planner.visit(target)?;
     }
-    Ok(order)
+    // Validations are additional top-level work selected by any edge in
+    // the transitive dependency graph, not inputs of that edge. Add them
+    // only after their requesting edge has left the recursion stack: a
+    // validation may itself depend on the artifact it validates.
+    let mut cursor = 0;
+    while cursor < planner.order.len() {
+        for validation in &state.edges[planner.order[cursor]].validations {
+            planner.visit(validation)?;
+        }
+        cursor += 1;
+    }
+    Ok(planner.order)
 }
 
-fn visit(
-    state: &State,
-    target: &str,
-    producers: &HashMap<String, usize>,
-    order: &mut Vec<usize>,
-    seen: &mut HashSet<usize>,
-    on_stack: &mut HashSet<usize>,
-) -> Result<(), String> {
-    let Some(&idx) = producers.get(target) else {
-        return Ok(()); // source file
-    };
-    if on_stack.contains(&idx) {
-        return Err(format!("dependency cycle through '{target}'"));
+#[derive(Clone, Copy, PartialEq)]
+enum Visit {
+    Pending,
+    OnStack,
+    Done,
+}
+
+struct Planner<'a, R> {
+    state: &'a State,
+    producers: &'a HashMap<String, usize>,
+    recorded: R,
+    order: Vec<usize>,
+    visits: Vec<Visit>,
+    /// The outputs being visited, each with the edge that makes it.
+    stack: Vec<(usize, &'a str)>,
+}
+
+impl<'a, R: FnMut(usize) -> Result<Vec<&'a str>, String>> Planner<'a, R> {
+    fn visit(&mut self, target: &'a str) -> Result<(), String> {
+        let Some(&idx) = self.producers.get(target) else {
+            return Ok(()); // source file
+        };
+        match self.visits[idx] {
+            Visit::Pending => {}
+            Visit::OnStack => return Err(self.cycle(idx, target)),
+            Visit::Done => return Ok(()),
+        }
+        self.visits[idx] = Visit::OnStack;
+        self.stack.push((idx, target));
+        let edge = &self.state.edges[idx];
+        let recorded = (self.recorded)(idx)?;
+        for input in edge.inputs.iter().chain(&edge.implicit_inputs) {
+            self.visit(input)?;
+        }
+        for input in recorded {
+            self.visit(input)?;
+        }
+        // The dyndep file (if any) must be produced before this edge runs,
+        // so include its producer in the plan as a real dependency.
+        for input in edge.order_only_inputs.iter().chain(&edge.dyndep) {
+            self.visit(input)?;
+        }
+        self.stack.pop();
+        self.visits[idx] = Visit::Done;
+        self.order.push(idx);
+        Ok(())
     }
-    if !seen.insert(idx) {
-        return Ok(());
+
+    fn cycle(&self, idx: usize, target: &str) -> String {
+        let between = self.stack.iter().skip_while(|(edge, _)| *edge != idx).skip(1).map(|(_, output)| *output);
+        let path: Vec<_> = std::iter::once(target).chain(between).chain([target]).collect();
+        format!("error: dependency cycle: {}", path.join(" -> "))
     }
-    on_stack.insert(idx);
-    let edge = &state.edges[idx];
-    for inp in edge
-        .inputs
-        .iter()
-        .chain(&edge.implicit_inputs)
-        .chain(&edge.order_only_inputs)
-    {
-        visit(state, inp, producers, order, seen, on_stack)?;
-    }
-    // The dyndep file (if any) must be produced before this edge runs,
-    // so include its producer in the plan as a real dependency.
-    if let Some(dd) = &edge.dyndep {
-        visit(state, dd, producers, order, seen, on_stack)?;
-    }
-    on_stack.remove(&idx);
-    order.push(idx);
-    Ok(())
 }
 
 #[cfg(test)]
@@ -113,8 +150,10 @@ mod tests {
             inputs: vec![input.to_string()],
             implicit_inputs: vec![],
             order_only_inputs: vec![],
+            validations: vec![],
             bindings: HashMap::new(),
             dyndep: None,
+            subninja: None,
         }
     }
 
@@ -154,8 +193,10 @@ mod tests {
                 inputs: vec!["a".to_string(), "b".to_string()],
                 implicit_inputs: vec![],
                 order_only_inputs: vec![],
+                validations: vec![],
                 bindings: HashMap::new(),
                 dyndep: None,
+                subninja: None,
             },
         ]);
         let order = build_plan(&state, &["top".to_string()]).unwrap();

@@ -130,7 +130,8 @@ export proc build(dest: Path) [fs, process, env, error] {
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: target_rustflags,
   }) {
     run $cargo "-Zhost-config" "-Ztarget-applies-to-host" build "--offline" "--locked" "--config" "source.crates-io.replace-with=\"vendored-sources\"" "--config" \
-      "source.vendored-sources.directory=\"vendor\"" "--release" "--target" $triple "--bin" "meson" "--bin" "ninja"
+      "source.vendored-sources.directory=\"vendor\"" "--config" "registries.mycrates.index=\"sparse+https://crates.17166969.xyz/current/registry/\"" "--config" \
+      "source.laputa-registry.registry=\"sparse+https://crates.17166969.xyz/current/registry/\"" "--config" "source.laputa-registry.replace-with=\"vendored-sources\"" "--release" "--target" $triple "--bin" "meson" "--bin" "ninja"
   }
 
   for tool in ["meson", "ninja"] {

@@ -101,6 +101,30 @@ pub struct State {
     pub producers: HashMap<String, usize>,
     pub defaults: Vec<String>,
     pub pools: HashMap<String, usize>,
+    pub subninjas: Vec<Subninja>,
+}
+
+impl State {
+    /// The final value of a file-scope variable as seen from `subninja`, or
+    /// from the top-level manifest.
+    pub fn binding(&self, mut subninja: Option<usize>, name: &str) -> Option<&String> {
+        while let Some(index) = subninja {
+            let file = &self.subninjas[index];
+            if let Some(value) = file.bindings.get(name) {
+                return Some(value);
+            }
+            subninja = file.parent;
+        }
+        self.bindings.get(name)
+    }
+}
+
+/// The variables a `subninja` file set itself. It reads the rest from the
+/// file that named it.
+#[derive(Debug, Default)]
+pub struct Subninja {
+    pub parent: Option<usize>,
+    pub bindings: HashMap<String, String>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -117,8 +141,11 @@ pub struct Edge {
     pub inputs: Vec<String>,
     pub implicit_inputs: Vec<String>,
     pub order_only_inputs: Vec<String>,
+    pub validations: Vec<String>,
     pub bindings: HashMap<String, String>,
     pub dyndep: Option<String>,
+    /// Index into [`State::subninjas`] of the file that declared this edge.
+    pub subninja: Option<usize>,
 }
 
 impl Edge {

@@ -1,3 +1,6 @@
+use crate::builtins::functions::{collect_input_parts, resolved_file_path, target_output_path};
+use crate::check_args::CheckArgs;
+use crate::compilers::Source;
 use crate::objects::*;
 use crate::vm::*;
 /// Methods on built-in types (str, list, dict, bool, int, etc.)
@@ -166,6 +169,10 @@ pub fn register(vm: &mut VM) {
     vm.method_registry.insert(
         ("build_tgt".to_string(), "path".to_string()),
         target_full_path,
+    );
+    vm.method_registry.insert(
+        ("build_tgt".to_string(), "outdir".to_string()),
+        target_outdir,
     );
     vm.method_registry
         .insert(("build_tgt".to_string(), "name".to_string()), target_name);
@@ -459,10 +466,6 @@ pub fn register(vm: &mut VM) {
     vm.method_registry.insert(
         ("both_libs".to_string(), "get_static_lib".to_string()),
         both_libs_static,
-    );
-    vm.method_registry.insert(
-        ("both_libs".to_string(), "name".to_string()),
-        both_libs_name,
     );
 
     // File methods
@@ -1183,18 +1186,6 @@ fn dep_get_variable(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Obje
                 if let Some(val) = d.variables.get(var) {
                     return Ok(Object::String(val.clone()));
                 }
-                // Try running pkg-config
-                if let Ok(output) = std::process::Command::new("pkg-config")
-                    .args(["--variable", var, &d.name])
-                    .output()
-                {
-                    if output.status.success() {
-                        let val = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                        if !val.is_empty() {
-                            return Ok(Object::String(val));
-                        }
-                    }
-                }
             }
             // Try configtool kwarg
             if let Some(var) = VM::get_arg_str(args, "configtool", usize::MAX) {
@@ -1252,16 +1243,6 @@ pub(crate) fn dep_get_pkgconfig_variable(
             // First check stored variables
             if let Some(val) = d.variables.get(&var) {
                 return Ok(Object::String(val.clone()));
-            }
-            // Try running pkg-config
-            if let Ok(output) = std::process::Command::new("pkg-config")
-                .args(["--variable", &var, &d.name])
-                .output()
-            {
-                if output.status.success() {
-                    let val = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                    return Ok(Object::String(val));
-                }
             }
         }
 
@@ -1331,54 +1312,116 @@ fn dep_type_name(_vm: &mut VM, obj: &Object, _args: &[CallArg]) -> Result<Object
 
 fn dep_partial_dependency(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
     if let Object::Dependency(d) = obj {
-        let compile_args = VM::get_arg_bool(args, "compile_args", false);
-        let link_args = VM::get_arg_bool(args, "link_args", false);
-        let links = VM::get_arg_bool(args, "links", false);
-        let includes = VM::get_arg_bool(args, "includes", false);
-        let sources = VM::get_arg_bool(args, "sources", false);
-
-        let mut pd = DependencyData::not_found(&d.name);
-        pd.found = d.found;
-        pd.version = d.version.clone();
-        if compile_args {
-            pd.compile_args = d.compile_args.clone();
-        }
-        if link_args || links {
-            pd.link_args = d.link_args.clone();
-        }
-        if includes {
-            pd.include_dirs = d.include_dirs.clone();
-        }
-        if sources {
-            pd.sources = d.sources.clone();
-        }
-        Ok(Object::Dependency(pd))
+        Ok(Object::Dependency(partial_dependency(d, &PartialDependency {
+            compile_args: VM::get_arg_bool(args, "compile_args", false),
+            link_args: VM::get_arg_bool(args, "link_args", false),
+            links: VM::get_arg_bool(args, "links", false),
+            includes: VM::get_arg_bool(args, "includes", false),
+            sources: VM::get_arg_bool(args, "sources", false),
+        })))
     } else {
         Err("Not a dependency".to_string())
     }
 }
 
-fn dep_include_type(_vm: &mut VM, _obj: &Object, _args: &[CallArg]) -> Result<Object, String> {
-    Ok(Object::String("preserve".to_string()))
+/// The parts that `partial_dependency()` keeps.
+struct PartialDependency {
+    compile_args: bool,
+    link_args: bool,
+    links: bool,
+    includes: bool,
+    sources: bool,
 }
 
-fn dep_as_system(_vm: &mut VM, obj: &Object, _args: &[CallArg]) -> Result<Object, String> {
-    Ok(obj.clone())
+/// `dependency` without the parts that aren't asked for. It keeps its name, kind and version
+/// requirements, so that a generated pkg-config file still lists it.
+fn partial_dependency(dependency: &DependencyData, keep: &PartialDependency) -> DependencyData {
+    let mut partial = dependency.clone();
+    if !keep.compile_args {
+        partial.compile_args.clear();
+        partial.pkgconfig_compile_args = None;
+    }
+    if !keep.link_args {
+        partial.link_args.clear();
+    }
+    if !keep.links {
+        partial.link_with.clear();
+        partial.link_whole.clear();
+    }
+    // The directories of an external dependency come from its compile arguments.
+    if !(if dependency.is_internal { keep.includes } else { keep.compile_args }) {
+        partial.include_dirs.clear();
+        partial.include_dir_system = None;
+        partial.pkgconfig_include_dirs = None;
+    }
+    if !keep.sources {
+        partial.sources.clear();
+    }
+    for nested in &mut partial.dependencies {
+        if let Object::Dependency(nested) = nested {
+            *nested = partial_dependency(nested, keep);
+        }
+    }
+    partial
+}
+
+fn dep_include_type(_vm: &mut VM, obj: &Object, _args: &[CallArg]) -> Result<Object, String> {
+    let Object::Dependency(dependency) = obj else { return Err("Not a dependency".to_string()); };
+    Ok(Object::String(dependency.include_type.name().to_string()))
+}
+
+fn dep_as_system(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
+    let Object::Dependency(dependency) = obj else { return Err("Not a dependency".to_string()); };
+    let include_type = match args {
+        [] => DependencyIncludeType::System,
+        [CallArg { name: None, value: Object::String(value) }] => DependencyIncludeType::parse(value)
+            .ok_or_else(|| format!("Dependency.as_system must be preserve, system, or non-system, not {value}"))?,
+        _ => return Err("Dependency.as_system takes at most one string argument".to_string()),
+    };
+    let mut view = dependency.clone();
+    view.include_type = include_type;
+    Ok(Object::Dependency(view))
 }
 
 fn dep_as_link_whole(_vm: &mut VM, obj: &Object, _args: &[CallArg]) -> Result<Object, String> {
-    Ok(obj.clone())
+    let Object::Dependency(dependency) = obj else {
+        return Err("Not a dependency".to_string());
+    };
+    if !dependency.is_internal {
+        return Err("as_link_whole method is only supported on declare_dependency() objects".to_string());
+    }
+    let mut whole = dependency.clone();
+    let mut libraries = Vec::new();
+    for library in std::mem::take(&mut whole.link_with) {
+        crate::builtins::functions::flatten_objects(&library, &mut libraries);
+    }
+    for library in &mut libraries {
+        if let Object::BothLibraries(preferred, _) = library {
+            *library = preferred.as_ref().clone();
+        }
+    }
+    if libraries.iter().any(|library| library.library("shared_library").is_some()) {
+        return Err("Cannot convert a dependency to link_whole when it contains a SharedLibrary".to_string());
+    }
+    whole.link_whole.extend(libraries);
+    Ok(Object::Dependency(whole))
 }
 
 // ---- Build target methods ----
 
 fn target_full_path(vm: &mut VM, obj: &Object, _args: &[CallArg]) -> Result<Object, String> {
     if let Object::BuildTarget(t) = obj {
-        Ok(Object::String(format!(
-            "{}/{}",
-            vm.build_root,
-            t.outputs.first().unwrap_or(&t.name)
-        )))
+        let output = t.outputs.first().unwrap_or(&t.name);
+        Ok(Object::String(target_output_path(&vm.build_root, &t.subdir, output)))
+    } else {
+        Err("Not a build target".to_string())
+    }
+}
+
+/// The target's directory, relative to the build directory.
+fn target_outdir(_vm: &mut VM, obj: &Object, _args: &[CallArg]) -> Result<Object, String> {
+    if let Object::BuildTarget(t) = obj {
+        Ok(Object::String(t.subdir.clone()))
     } else {
         Err("Not a build target".to_string())
     }
@@ -1397,29 +1440,79 @@ fn target_found(_vm: &mut VM, _obj: &Object, _args: &[CallArg]) -> Result<Object
 }
 
 fn target_extract_objects(
-    _vm: &mut VM,
-    _obj: &Object,
-    _args: &[CallArg],
+    vm: &mut VM,
+    obj: &Object,
+    args: &[CallArg],
 ) -> Result<Object, String> {
-    Ok(Object::Array(Vec::new()))
+    let Object::BuildTarget(reference) = obj else {
+        return Err("Not a build target".to_string());
+    };
+    let output = reference.outputs.first();
+    let target = vm.build_data.targets.iter()
+        .find(|target| target.id == reference.id && output == Some(&target.output_name))
+        .ok_or_else(|| format!("Unknown extracted object target: {}", reference.id))?;
+    // A string names a file from the directory of the target, not of this call.
+    let absolute = |source: &str| target_output_path(&vm.source_root, &target.subdir, source);
+    let mut wanted = Vec::new();
+    for argument in VM::get_positional_args(args) {
+        crate::builtins::functions::flatten_objects(argument, &mut wanted);
+    }
+    let mut sources = Vec::new();
+    for object in &wanted {
+        let mut named = Vec::new();
+        match object {
+            Object::String(source) => named.push(source.clone()),
+            Object::File(_) | Object::CustomTarget(_) | Object::CustomTargetIndex(..) | Object::GeneratedList(_) => {
+                crate::builtins::functions::collect_sources(vm, object, &mut named)?;
+            }
+            other => {
+                return Err(format!(
+                    "Object extraction arguments must be strings, Files or targets (got {}).",
+                    other.type_name()
+                ))
+            }
+        }
+        for name in named {
+            let known = target.sources.iter().find(|source| **source == name || absolute(source) == absolute(&name));
+            sources.push(known.ok_or_else(|| format!("Tried to extract unknown source {name}."))?.clone());
+        }
+    }
+    Ok(Object::ExtractedObjects(ExtractedObjects {
+        target: reference.clone(),
+        recursive: false,
+        sources: Some(sources),
+    }))
 }
 
 fn target_extract_all_objects(
     _vm: &mut VM,
-    _obj: &Object,
-    _args: &[CallArg],
+    obj: &Object,
+    args: &[CallArg],
 ) -> Result<Object, String> {
-    Ok(Object::Array(Vec::new()))
+    let Object::BuildTarget(target) = obj else {
+        return Err("Not a build target".to_string());
+    };
+    Ok(Object::ExtractedObjects(ExtractedObjects {
+        target: target.clone(),
+        recursive: VM::get_arg_bool(args, "recursive", false),
+        sources: None,
+    }))
 }
 
 fn target_private_dir_include(
-    _vm: &mut VM,
+    vm: &mut VM,
     obj: &Object,
     _args: &[CallArg],
 ) -> Result<Object, String> {
     if let Object::BuildTarget(t) = obj {
+        let output = t.outputs.first().ok_or("build target has no output")?;
+        // The backend puts the target's private objects and generated files
+        // in <subdir>/<output>.p under the backend's top build root.
+        let relative = std::path::Path::new(&t.subdir).join(format!("{output}.p"));
+        let path = std::path::Path::new(&vm.build_root).join(&relative);
         Ok(Object::IncludeDirs(IncludeDirsData {
-            dirs: vec![format!("{}@private", t.id)],
+            dirs: vec![path.to_string_lossy().into_owned()],
+            pkgconfig_dirs: Some(vec![relative.to_string_lossy().into_owned()]),
             is_system: false,
         }))
     } else {
@@ -1432,7 +1525,7 @@ fn target_private_dir_include(
 fn custom_target_full_path(vm: &mut VM, obj: &Object, _args: &[CallArg]) -> Result<Object, String> {
     if let Object::CustomTarget(t) = obj {
         let output = t.outputs.first().cloned().unwrap_or_default();
-        Ok(Object::String(format!("{}/{}", vm.build_root, output)))
+        Ok(Object::String(target_output_path(&vm.build_root, &t.subdir, &output)))
     } else {
         Err("Not a custom target".to_string())
     }
@@ -1459,18 +1552,10 @@ fn custom_target_found(_vm: &mut VM, _obj: &Object, _args: &[CallArg]) -> Result
 // ---- Custom target index methods ----
 
 fn custom_idx_full_path(vm: &mut VM, obj: &Object, _args: &[CallArg]) -> Result<Object, String> {
-    if let Object::CustomTargetIndex(ct_ref, idx) = obj {
-        if *idx < ct_ref.outputs.len() {
-            Ok(Object::String(format!(
-                "{}/{}",
-                vm.build_root, ct_ref.outputs[*idx]
-            )))
-        } else {
-            Ok(Object::String(format!(
-                "{}/{}_output_{}",
-                vm.build_root, ct_ref.name, idx
-            )))
-        }
+    if let Object::CustomTargetIndex(t, index) = obj {
+        let output = t.outputs.get(*index)
+            .ok_or_else(|| format!("Custom target {} has no output {index}", t.name))?;
+        Ok(Object::String(target_output_path(&vm.build_root, &t.subdir, output)))
     } else {
         Err("full_path() called on non-custom-target-index".to_string())
     }
@@ -1676,10 +1761,15 @@ fn env_set(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, Strin
             .first()
             .map(|v| v.to_string_value())
             .unwrap_or_default();
+        let sep = VM::get_arg_str(args, "separator", usize::MAX)
+            .unwrap_or(":")
+            .to_string();
         let value = positional
-            .get(1)
+            .iter()
+            .skip(1)
             .map(|v| v.to_string_value())
-            .unwrap_or_default();
+            .collect::<Vec<_>>()
+            .join(&sep);
         // Check if the variable was previously unset
         let values = env.values.borrow();
         let was_unset = values
@@ -1706,10 +1796,15 @@ fn env_prepend(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, S
             .first()
             .map(|v| v.to_string_value())
             .unwrap_or_default();
+        let sep = VM::get_arg_str(args, "separator", usize::MAX)
+            .unwrap_or(":")
+            .to_string();
         let value = positional
-            .get(1)
+            .iter()
+            .skip(1)
             .map(|v| v.to_string_value())
-            .unwrap_or_default();
+            .collect::<Vec<_>>()
+            .join(&sep);
         // Check if the variable was previously unset
         let values = env.values.borrow();
         let was_unset = values
@@ -1719,9 +1814,6 @@ fn env_prepend(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, S
         if was_unset {
             return Err(format!("You cannot prepend to unset variable '{}'", key));
         }
-        let sep = VM::get_arg_str(args, "separator", usize::MAX)
-            .unwrap_or(":")
-            .to_string();
         env.values
             .borrow_mut()
             .push((key, EnvOp::Prepend(value, sep)));
@@ -1738,10 +1830,15 @@ fn env_append(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, St
             .first()
             .map(|v| v.to_string_value())
             .unwrap_or_default();
+        let sep = VM::get_arg_str(args, "separator", usize::MAX)
+            .unwrap_or(":")
+            .to_string();
         let value = positional
-            .get(1)
+            .iter()
+            .skip(1)
             .map(|v| v.to_string_value())
-            .unwrap_or_default();
+            .collect::<Vec<_>>()
+            .join(&sep);
         // Check if the variable was previously unset
         let values = env.values.borrow();
         let was_unset = values
@@ -1751,9 +1848,6 @@ fn env_append(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, St
         if was_unset {
             return Err(format!("You cannot append to unset variable '{}'", key));
         }
-        let sep = VM::get_arg_str(args, "separator", usize::MAX)
-            .unwrap_or(":")
-            .to_string();
         env.values
             .borrow_mut()
             .push((key, EnvOp::Append(value, sep)));
@@ -1838,11 +1932,11 @@ fn meson_project_license_files(
 }
 
 fn meson_source_root(vm: &mut VM, _obj: &Object, _args: &[CallArg]) -> Result<Object, String> {
-    Ok(Object::String(vm.source_root.clone()))
+    Ok(Object::String(vm.project_source_dir()))
 }
 
 fn meson_build_root(vm: &mut VM, _obj: &Object, _args: &[CallArg]) -> Result<Object, String> {
-    Ok(Object::String(vm.build_root.clone()))
+    Ok(Object::String(vm.project_build_dir()))
 }
 
 fn meson_global_source_root(
@@ -1850,7 +1944,7 @@ fn meson_global_source_root(
     _obj: &Object,
     _args: &[CallArg],
 ) -> Result<Object, String> {
-    Ok(Object::String(vm.top_source_root.clone()))
+    Ok(Object::String(vm.source_root.clone()))
 }
 
 fn meson_global_build_root(
@@ -1858,7 +1952,7 @@ fn meson_global_build_root(
     _obj: &Object,
     _args: &[CallArg],
 ) -> Result<Object, String> {
-    Ok(Object::String(vm.top_build_root.clone()))
+    Ok(Object::String(vm.build_root.clone()))
 }
 
 fn meson_current_source_dir(
@@ -2040,7 +2134,7 @@ fn script_program_command(vm: &VM, program: &Object) -> Result<Vec<String>, Stri
             crate::builtins::functions::script_command_from_path(&program.path)
         }
         Object::File(file) => {
-            let path = crate::builtins::functions::resolved_file_path(vm, file);
+            let path = resolved_file_path(vm, file);
             crate::builtins::functions::script_command_from_path(&path)
         }
         Object::BuildTarget(target) => {
@@ -2072,7 +2166,7 @@ fn append_script_arguments(vm: &VM, value: &Object, out: &mut Vec<String>) -> Re
             if file.is_built {
                 out.push(script_target_argument(&file.subdir, &file.path));
             } else {
-                out.push(crate::builtins::functions::resolved_file_path(vm, file));
+                out.push(resolved_file_path(vm, file));
             }
         }
         Object::BuildTarget(target) => {
@@ -2125,7 +2219,9 @@ fn meson_add_install_script(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Res
     vm.build_data.install_scripts.push(InstallScriptData {
         command,
         skip_if_destdir: VM::get_arg_bool(args, "skip_if_destdir", false),
+        dry_run: VM::get_arg_bool(args, "dry_run", false),
         install_tag: VM::get_arg_str(args, "install_tag", usize::MAX).map(String::from),
+        subproject: vm.subproject_name.clone(),
     });
     Ok(Object::None)
 }
@@ -2347,7 +2443,7 @@ fn subproject_dependency(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<
 
         let required = match VM::get_arg_value(args, "required") {
             Some(Object::Bool(b)) => *b,
-            Some(Object::Feature(FeatureState::Disabled)) => false,
+            Some(Object::Feature(state)) => *state == FeatureState::Enabled,
             _ => true,
         };
 
@@ -2367,6 +2463,10 @@ fn subproject_dependency(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<
                 link_whole: Vec::new(),
                 sources: Vec::new(),
                 include_dirs: Vec::new(),
+                include_dir_system: None,
+                include_type: DependencyIncludeType::Preserve,
+                pkgconfig_compile_args: None,
+                pkgconfig_include_dirs: None,
                 dependencies: Vec::new(),
                 variables: std::collections::HashMap::new(),
                 version_reqs: Vec::new(),
@@ -2400,8 +2500,8 @@ fn run_result_returncode(_vm: &mut VM, obj: &Object, _args: &[CallArg]) -> Resul
 }
 
 fn run_result_compiled(_vm: &mut VM, obj: &Object, _args: &[CallArg]) -> Result<Object, String> {
-    if let Object::RunResult(_r) = obj {
-        Ok(Object::Bool(true))
+    if let Object::RunResult(r) = obj {
+        Ok(Object::Bool(r.compiled))
     } else {
         Err("Not a run result".to_string())
     }
@@ -2430,16 +2530,7 @@ fn generator_process(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Obje
         let positional = VM::get_positional_args(args);
         let mut sources = Vec::new();
         for arg in &positional {
-            match arg {
-                Object::String(s) => sources.push(s.clone()),
-                Object::File(f) => sources.push(f.path.clone()),
-                Object::Array(arr) => {
-                    for item in arr {
-                        sources.push(item.to_string_value());
-                    }
-                }
-                _ => {}
-            }
+            collect_input_parts(vm, arg, &mut sources)?;
         }
         let extra_args = VM::get_arg_string_array(args, "extra_args");
         let preserve_path_from =
@@ -2458,11 +2549,7 @@ fn generator_process(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Obje
 
         if let Some(ref base_dir) = preserve_path_from {
             for source in &sources {
-                let full_source = if vm.current_subdir.is_empty() {
-                    format!("{}/{}", vm.source_root, source)
-                } else {
-                    format!("{}/{}/{}", vm.source_root, vm.current_subdir, source)
-                };
+                let full_source = target_output_path(&vm.source_root, &vm.current_subdir, source);
                 let base = std::path::Path::new(base_dir);
                 let src = std::path::Path::new(&full_source);
                 if !src.starts_with(base) {
@@ -2477,7 +2564,7 @@ fn generator_process(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Obje
         };
         let exe_str = match &exe_obj {
             Object::ExternalProgram(p) => p.path.clone(),
-            Object::File(f) => f.path.clone(),
+            Object::File(f) => resolved_file_path(vm, f),
             other => other.to_string_value(),
         };
         let mut outputs: Vec<String> = Vec::new();
@@ -2505,9 +2592,16 @@ fn generator_process(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Obje
             if source_outputs.is_empty() {
                 continue;
             }
+            // Meson passes process(extra_args:) only where the generator's
+            // arguments name @EXTRA_ARGS@, and drops that placeholder otherwise.
             let mut command = vec![exe_str.clone()];
-            command.extend(g.arguments.iter().cloned());
-            command.extend(extra_args.iter().cloned());
+            for argument in &g.arguments {
+                if argument == "@EXTRA_ARGS@" {
+                    command.extend(extra_args.iter().cloned());
+                } else {
+                    command.push(argument.clone());
+                }
+            }
             crate::builtins::functions::wrap_script_command(&mut command);
             let id = format!("generator:{}@{}", source_outputs[0], vm.current_subdir);
             let ct = CustomTarget {
@@ -2518,15 +2612,21 @@ fn generator_process(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Obje
                 output: source_outputs.clone(),
                 depends: depends.clone(),
                 depend_files: Vec::new(),
-                depfile: g.depfile.clone(),
+                depfile: g.depfile.as_ref().map(|depfile| {
+                    depfile
+                        .replace("@PLAINNAME@", &plainname)
+                        .replace("@BASENAME@", &basename)
+                }),
                 capture: g.capture,
                 feed: false,
                 install: false,
                 install_dir: Vec::new(),
+                install_mode: None,
                 install_tag: Vec::new(),
+                subproject: vm.subproject_name.clone(),
                 build_by_default: true,
                 build_always_stale: false,
-                env: HashMap::new(),
+                env: Vec::new(),
                 subdir: vm.current_subdir.clone(),
             };
             vm.build_data.custom_targets.push(ct);
@@ -2540,6 +2640,7 @@ fn generator_process(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Obje
             preserve_path_from,
             depends,
             outputs,
+            subdir: vm.current_subdir.clone(),
         }))
     } else {
         Err("Not a generator".to_string())
@@ -2549,47 +2650,18 @@ fn generator_process(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Obje
 // ---- Both libraries methods ----
 
 fn both_libs_shared(_vm: &mut VM, obj: &Object, _args: &[CallArg]) -> Result<Object, String> {
-    if let Object::BothLibraries(shared, _) = obj {
-        Ok(*shared.clone())
-    } else {
-        Err("Not both_libraries".to_string())
-    }
+    obj.library("shared_library").cloned().map(Object::BuildTarget).ok_or_else(|| "Not both_libraries".to_string())
 }
 
 fn both_libs_static(_vm: &mut VM, obj: &Object, _args: &[CallArg]) -> Result<Object, String> {
-    if let Object::BothLibraries(_, static_lib) = obj {
-        Ok(*static_lib.clone())
-    } else {
-        Err("Not both_libraries".to_string())
-    }
-}
-
-fn both_libs_name(_vm: &mut VM, obj: &Object, _args: &[CallArg]) -> Result<Object, String> {
-    if let Object::BothLibraries(shared, _) = obj {
-        if let Object::BuildTarget(t) = shared.as_ref() {
-            Ok(Object::String(t.name.clone()))
-        } else {
-            Ok(Object::String(String::new()))
-        }
-    } else {
-        Err("Not both_libraries".to_string())
-    }
+    obj.library("static_library").cloned().map(Object::BuildTarget).ok_or_else(|| "Not both_libraries".to_string())
 }
 
 // ---- File methods ----
 
 fn file_full_path(vm: &mut VM, obj: &Object, _args: &[CallArg]) -> Result<Object, String> {
     if let Object::File(f) = obj {
-        if f.is_built {
-            Ok(Object::String(format!("{}/{}", vm.build_root, f.path)))
-        } else if f.subdir.is_empty() {
-            Ok(Object::String(format!("{}/{}", vm.source_root, f.path)))
-        } else {
-            Ok(Object::String(format!(
-                "{}/{}/{}",
-                vm.source_root, f.subdir, f.path
-            )))
-        }
+        Ok(Object::String(resolved_file_path(vm, f)))
     } else {
         Err("Not a file".to_string())
     }
@@ -2610,69 +2682,60 @@ fn module_found(_vm: &mut VM, obj: &Object, _args: &[CallArg]) -> Result<Object,
 }
 // ---- Compiler methods (registered separately) ----
 
-/// Resolve include_directories and dependencies kwargs to -I flags
-fn resolve_include_dirs(vm: &VM, args: &[CallArg]) -> Vec<String> {
+fn resolve_direct_include_dirs(vm: &VM, args: &[CallArg]) -> Result<Vec<String>, String> {
     let mut result = Vec::new();
     let inc_value = VM::get_arg_value(args, "include_directories");
 
-    let process_dirs = |data: &IncludeDirsData, result: &mut Vec<String>| {
-        for dir in &data.dirs {
-            // Add both source and build directory variants
-            let source_dir = if vm.current_subdir.is_empty() {
-                format!("{}/{}", vm.source_root, dir)
-            } else {
-                format!("{}/{}/{}", vm.source_root, vm.current_subdir, dir)
-            };
-            let build_dir = if vm.current_subdir.is_empty() {
-                format!("{}/{}", vm.build_root, dir)
-            } else {
-                format!("{}/{}/{}", vm.build_root, vm.current_subdir, dir)
-            };
-            result.push(format!("-I{}", source_dir));
-            result.push(format!("-I{}", build_dir));
+    let process_dir = |dir: &str, result: &mut Vec<String>| {
+        if std::path::Path::new(dir).is_absolute() {
+            result.push(format!("-I{dir}"));
+        } else {
+            // The declaration already includes its subdirectory. Direct
+            // compiler include arguments search source before build.
+            result.push(format!("-I{}/{dir}", vm.source_root));
+            result.push(format!("-I{}/{dir}", vm.build_root));
         }
     };
 
-    match inc_value {
-        Some(Object::Array(arr)) => {
-            for item in arr {
-                if let Object::IncludeDirs(data) = item {
-                    process_dirs(data, &mut result);
+    if let Some(value) = inc_value {
+        // Listify nested arrays in order, but reject rather than coerce or
+        // silently drop an invalid element.
+        let mut pending = vec![value];
+        while let Some(item) = pending.pop() {
+            match item {
+                Object::Array(items) => pending.extend(items.iter().rev()),
+                Object::IncludeDirs(data) => {
+                    for dir in &data.dirs {
+                        process_dir(dir, &mut result);
+                    }
                 }
+                Object::String(s) => {
+                    let dir = super::functions::raw_probe_include_dir(vm, s)?;
+                    process_dir(&dir, &mut result);
+                }
+                other => return Err(format!(
+                    "include_directories takes strings or include_directories objects, not {}",
+                    other.type_name()
+                )),
             }
         }
-        Some(Object::IncludeDirs(data)) => {
-            process_dirs(data, &mut result);
-        }
-        _ => {}
     }
 
-    // Also resolve include dirs from dependencies kwarg
-    let dep_value = VM::get_arg_value(args, "dependencies");
-    let process_dep = |dep: &Object, result: &mut Vec<String>| {
-        if let Object::Dependency(d) = dep {
-            for dir in &d.include_dirs {
-                if std::path::Path::new(dir).is_absolute() {
-                    result.push(format!("-I{}", dir));
-                } else {
-                    // Relative paths need to be resolved against the source root
-                    result.push(format!("-I{}/{}", vm.source_root, dir));
-                }
-            }
-        }
-    };
-    match dep_value {
-        Some(Object::Array(arr)) => {
-            for item in arr {
-                process_dep(item, &mut result);
-            }
-        }
-        Some(dep @ Object::Dependency(_)) => {
-            process_dep(dep, &mut result);
-        }
-        _ => {}
-    }
+    Ok(result)
+}
 
+fn dependency_include_args(vm: &VM, dependency: &DependencyData) -> Vec<String> {
+    let mut result = Vec::new();
+    for dir in &dependency.include_dirs {
+        if std::path::Path::new(dir).is_absolute() {
+            result.push(format!("-I{dir}"));
+        } else {
+            result.push(format!("-I{}/{dir}", vm.source_root));
+            if dependency.is_internal {
+                result.push(format!("-I{}/{dir}", vm.build_root));
+            }
+        }
+    }
     result
 }
 
@@ -2885,27 +2948,111 @@ fn compiler_cmd_array(_vm: &mut VM, obj: &Object, _args: &[CallArg]) -> Result<O
     }
 }
 
-fn compiler_has_header(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
-    if let Object::Compiler(c) = obj {
-        if let Some(result) = check_required_disabled(args, "compiler.has_header") {
-            return result;
+fn compiler_has_header(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
+    compiler_header_probe(vm, obj, args, false)
+}
+
+/// The selected C/C++ GNU-style compiler methods have separate existence and
+/// usability probes; internal detection retains the historical check_header.
+fn compiler_header_probe(
+    vm: &VM,
+    obj: &Object,
+    args: &[CallArg],
+    usable: bool,
+) -> Result<Object, String> {
+    let Object::Compiler(c) = obj else {
+        return Err("Not a compiler".to_string());
+    };
+    let c_like = matches!(c.language.as_str(), "c" | "cpp" | "c++")
+        && matches!(c.id.as_str(), "gcc" | "clang");
+    let method = if usable && c_like { "compiler.check_header" } else { "compiler.has_header" };
+    if c_like {
+        if let Some(other) = VM::get_arg_value(args, "required") {
+            if !matches!(other, Object::Bool(_) | Object::Feature(_)) {
+                return Err(format!(
+                    "{method} keyword argument 'required' was of type {} but should have been one of: bool, Feature",
+                    other.type_name()
+                ));
+            }
         }
-        let header = VM::get_positional_args(args)
-            .first()
-            .map(|v| v.to_string_value())
-            .unwrap_or_default();
-        let result = crate::compilers::check_header(c, &header);
-        check_required_result(
-            args,
-            result,
-            &format!(
-                "{} header '{}' not found",
-                c.language.to_uppercase(),
-                header
-            ),
-        )
+    }
+    if let Some(result) = check_required_disabled(args, method) {
+        return result;
+    }
+    let header = VM::get_positional_args(args)
+        .first()
+        .map(|v| v.to_string_value())
+        .unwrap_or_default();
+    let result = if c_like {
+        let args = check_args(vm, c, args)?;
+        if usable { crate::compilers::check_header(c, &header, &args) } else { crate::compilers::has_header(c, &header, &args) }
     } else {
-        Err("Not a compiler".to_string())
+        crate::compilers::check_header(c, &header, &CheckArgs::default())
+    };
+    let failure = if usable && c_like { "not usable" } else { "not found" };
+    let language = if c_like && matches!(c.language.as_str(), "cpp" | "c++") {
+        "C++".to_string()
+    } else {
+        c.language.to_uppercase()
+    };
+    check_required_result(args, result, &format!("{language} header '{header}' {failure}"))
+}
+
+/// A check's own dependencies and those that they were declared with.
+fn checked_dependencies<'a>(args: &'a [CallArg]) -> Vec<&'a DependencyData> {
+    let mut pending: Vec<&Object> = VM::get_arg_value(args, "dependencies").into_iter().collect();
+    let mut found = Vec::new();
+    let mut next = 0;
+    while next < pending.len() {
+        match pending[next] {
+            Object::Array(items) => pending.extend(items),
+            Object::Dependency(dependency) => {
+                found.push(dependency);
+                pending.extend(&dependency.dependencies);
+            }
+            _ => {}
+        }
+        next += 1;
+    }
+    found
+}
+
+/// The arguments of a check, in the order in which Meson puts them on the command line.
+fn check_args(vm: &VM, compiler: &CompilerData, args: &[CallArg]) -> Result<CheckArgs, String> {
+    let mut own = resolve_direct_include_dirs(vm, args)?;
+    if !VM::get_arg_bool(args, "no_builtin_args", false) {
+        own.extend(language_option_args(vm, compiler));
+    }
+    if VM::get_arg_bool(args, "werror", false) {
+        own.push("-Werror".to_string());
+    }
+    own.extend(strings_argument(args, "args"));
+    let dependencies = checked_dependencies(args);
+    let mut dependency_args = Vec::new();
+    for dependency in &dependencies {
+        let c_family = matches!(compiler.language.as_str(), "c" | "cpp" | "c++" | "objc" | "objcpp")
+            && matches!(compiler.id.as_str(), "gcc" | "clang");
+        if let Some(converted) = c_family.then(|| dependency.converted_pkgconfig_args()).flatten() {
+            dependency_args.push(converted);
+        } else {
+            dependency_args.push(dependency.compile_args.clone());
+            dependency_args.extend(dependency_include_args(vm, dependency).into_iter().map(|arg| vec![arg]));
+        }
+    }
+    Ok(CheckArgs {
+        prefix: strings_argument(args, "prefix").join("\n"),
+        args: own,
+        dependency_args,
+        link_args: dependencies.iter().flat_map(|dependency| dependency.link_args.iter().cloned()).collect(),
+    })
+}
+
+/// A keyword argument that takes a string or an array of strings.
+fn strings_argument(args: &[CallArg], name: &str) -> Vec<String> {
+    match VM::get_arg_value(args, name) {
+        Some(Object::Array(items)) => items.iter().map(Object::to_string_value).collect(),
+        Some(Object::String(value)) => vec![value.clone()],
+        _ => Vec::new(),
     }
 }
 
@@ -2927,22 +3074,7 @@ fn compiler_has_header_symbol(
             .get(1)
             .map(|v| v.to_string_value())
             .unwrap_or_default();
-        // Resolve include_directories and dependencies kwargs into -I flags
-        let inc_args = resolve_include_dirs(vm, args);
-        let augmented_args = if !inc_args.is_empty() {
-            let mut extra = crate::compilers::extra_args_from_callargs(args);
-            extra.extend(inc_args);
-            let mut new_args: Vec<CallArg> = args.to_vec();
-            new_args.retain(|a| a.name.as_deref() != Some("args"));
-            new_args.push(CallArg {
-                name: Some("args".to_string()),
-                value: Object::Array(extra.into_iter().map(Object::String).collect()),
-            });
-            new_args
-        } else {
-            args.to_vec()
-        };
-        let result = crate::compilers::check_header_symbol(c, &header, &symbol, &augmented_args);
+        let result = crate::compilers::check_header_symbol(c, &header, &symbol, &check_args(vm, c, args)?);
         check_required_result(
             args,
             result,
@@ -2958,50 +3090,33 @@ fn compiler_has_header_symbol(
     }
 }
 
-fn compiler_check_header(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
-    compiler_has_header(_vm, obj, args)
+fn compiler_check_header(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
+    compiler_header_probe(vm, obj, args, true)
 }
 
-fn args_with_language_std(vm: &VM, compiler: &CompilerData, args: &[CallArg]) -> Vec<CallArg> {
+/// What the options of a language, like `cpp_std`, add to every check.
+fn language_option_args(vm: &VM, compiler: &CompilerData) -> Vec<String> {
+    let is_cpp = matches!(compiler.language.as_str(), "cpp" | "c++");
+    let mut result = Vec::new();
+    if is_cpp {
+        if matches!(vm.options.get("cpp_eh"), Some(Object::String(value)) if value == "none") {
+            result.push("-fno-exceptions".to_string());
+        }
+        let rtti = !matches!(vm.options.get("cpp_rtti"), Some(Object::Bool(false)));
+        let debugstl = matches!(vm.options.get("cpp_debugstl"), Some(Object::Bool(true)));
+        result.extend(crate::options::cpp_rtti_debugstl_args(&compiler.id, &compiler.version, rtti, debugstl));
+    }
     let std = match compiler.language.as_str() {
         "c" => vm.build_data.c_std.as_str(),
-        "cpp" => vm.build_data.cpp_std.as_str(),
-        _ => return args.to_vec(),
+        _ if is_cpp => vm.build_data.cpp_std.as_str(),
+        _ => return result,
     };
-    let Ok(std) = crate::compilers::first_supported_std(compiler, std) else {
-        return args.to_vec();
-    };
-    let std = std.as_str();
-    if std.is_empty() || std == "none" {
-        return args.to_vec();
-    }
-    let std_arg = format!("-std={}", std);
-    let mut extended: Vec<Object> = Vec::new();
-    for arg in args {
-        if arg.name.as_deref() == Some("args") {
-            match &arg.value {
-                Object::Array(items) => extended.extend(items.iter().cloned()),
-                Object::String(value) => extended.push(Object::String(value.clone())),
-                _ => {}
-            }
-        }
-    }
-    if extended
-        .iter()
-        .any(|value| value.to_string_value().starts_with("-std="))
+    if let Ok(std) = crate::compilers::first_supported_std(compiler, std)
+        && !std.is_empty()
+        && std != "none"
     {
-        return args.to_vec();
+        result.push(format!("-std={std}"));
     }
-    extended.push(Object::String(std_arg));
-    let mut result: Vec<CallArg> = args
-        .iter()
-        .filter(|arg| arg.name.as_deref() != Some("args"))
-        .cloned()
-        .collect();
-    result.push(CallArg {
-        name: Some("args".to_string()),
-        value: Object::Array(extended),
-    });
     result
 }
 
@@ -3014,8 +3129,7 @@ fn compiler_has_function(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<
             .first()
             .map(|v| v.to_string_value())
             .unwrap_or_default();
-        let probe_args = args_with_language_std(vm, c, args);
-        let result = crate::compilers::check_function(c, &func, &probe_args);
+        let result = crate::compilers::check_function(c, &func, &check_args(vm, c, args)?);
         check_required_result(
             args,
             result,
@@ -3030,7 +3144,7 @@ fn compiler_has_function(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<
     }
 }
 
-fn compiler_has_member(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
+fn compiler_has_member(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
     if let Object::Compiler(c) = obj {
         if let Some(result) = check_required_disabled(args, "compiler.has_member") {
             return result;
@@ -3044,7 +3158,7 @@ fn compiler_has_member(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<O
             .get(1)
             .map(|v| v.to_string_value())
             .unwrap_or_default();
-        let result = crate::compilers::check_member(c, &typename, &member, args);
+        let result = crate::compilers::check_members(c, &typename, &[member.clone()], &check_args(vm, c, args)?);
         check_required_result(
             args,
             result,
@@ -3060,7 +3174,7 @@ fn compiler_has_member(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<O
     }
 }
 
-fn compiler_has_members(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
+fn compiler_has_members(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
     if let Object::Compiler(c) = obj {
         if let Some(result) = check_required_disabled(args, "compiler.has_members") {
             return result;
@@ -3082,29 +3196,18 @@ fn compiler_has_members(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<
                 _ => members.push(member_obj.to_string_value()),
             }
         }
-        for member in &members {
-            if !crate::compilers::check_member(c, &typename, member, args) {
-                let required = VM::get_arg_value(args, "required");
-                if matches!(
-                    required,
-                    Some(Object::Feature(FeatureState::Enabled)) | Some(Object::Bool(true))
-                ) {
-                    return Err(format!(
-                        "{} members of '{}' not found",
-                        c.language.to_uppercase(),
-                        typename
-                    ));
-                }
-                return Ok(Object::Bool(false));
-            }
-        }
-        Ok(Object::Bool(true))
+        let result = crate::compilers::check_members(c, &typename, &members, &check_args(vm, c, args)?);
+        check_required_result(
+            args,
+            result,
+            &format!("{} members of '{}' not found", c.language.to_uppercase(), typename),
+        )
     } else {
         Err("Not a compiler".to_string())
     }
 }
 
-fn compiler_has_type(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
+fn compiler_has_type(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
     if let Object::Compiler(c) = obj {
         if let Some(result) = check_required_disabled(args, "compiler.has_type") {
             return result;
@@ -3113,7 +3216,7 @@ fn compiler_has_type(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Obj
             .first()
             .map(|v| v.to_string_value())
             .unwrap_or_default();
-        let result = crate::compilers::check_type(c, &typename, args);
+        let result = crate::compilers::check_type(c, &typename, &check_args(vm, c, args)?);
         check_required_result(
             args,
             result,
@@ -3128,29 +3231,70 @@ fn compiler_has_type(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Obj
     }
 }
 
-fn compiler_sizeof(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
+fn compiler_sizeof(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
     if let Object::Compiler(c) = obj {
         let typename = VM::get_positional_args(args)
             .first()
             .map(|v| v.to_string_value())
             .unwrap_or_default();
-        Ok(Object::Int(crate::compilers::get_sizeof(
-            c, &typename, args,
-        )))
+        crate::compilers::get_sizeof(c, &typename, &check_args(vm, c, args)?).map(Object::Int)
     } else {
         Err("Not a compiler".to_string())
     }
 }
 
-fn compiler_alignment(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
+fn compiler_alignment(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
     if let Object::Compiler(c) = obj {
         let typename = VM::get_positional_args(args)
             .first()
             .map(|v| v.to_string_value())
             .unwrap_or_default();
-        Ok(Object::Int(crate::compilers::get_alignment(c, &typename)))
+        // Meson leaves out the language standard here.
+        let checked = CheckArgs { args: strings_argument(args, "args"), ..check_args(vm, c, args)? };
+        crate::compilers::get_alignment(c, &typename, &checked).map(Object::Int)
     } else {
         Err("Not a compiler".to_string())
+    }
+}
+
+/// The code that a compiler check gets.
+enum CheckedCode {
+    Text(String),
+    File(String),
+}
+
+impl CheckedCode {
+    fn new(vm: &VM, args: &[CallArg]) -> Self {
+        let code = match VM::get_positional_args(args).first().copied() {
+            // files() returns an array.
+            Some(Object::Array(items)) => items.first(),
+            other => other,
+        };
+        match code {
+            Some(Object::File(file)) => Self::File(resolved_file_path(vm, file)),
+            other => Self::Text(other.unwrap_or(&Object::None).to_string_value()),
+        }
+    }
+
+    fn source(&self) -> Source<'_> {
+        match self {
+            Self::Text(code) => Source::Code(code),
+            Self::File(path) => Source::File(path),
+        }
+    }
+
+    /// The compiler for a file in another language than the check's.
+    fn other_compiler<'a>(&self, vm: &'a VM, compiler: &CompilerData) -> Option<&'a CompilerData> {
+        let Self::File(path) = self else {
+            return None;
+        };
+        let language = match std::path::Path::new(path).extension()?.to_str()? {
+            "c" => "c",
+            "cpp" | "cc" | "cxx" | "c++" | "C" | "CPP" => "cpp",
+            _ => return None,
+        };
+        let own = if compiler.language == "c++" { "cpp" } else { compiler.language.as_str() };
+        if language == own { None } else { vm.build_data.compilers.get(language) }
     }
 }
 
@@ -3159,42 +3303,8 @@ fn compiler_compiles(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Obje
         if let Some(result) = check_required_disabled(args, "compiler.compiles") {
             return result;
         }
-        let positional = VM::get_positional_args(args);
-        let first = positional.first().unwrap_or(&&Object::None);
-        // Handle files() returning Array of File objects
-        let resolved_first = match first {
-            Object::Array(arr) => arr.first().unwrap_or(&Object::None),
-            other => other,
-        };
-        let code = match resolved_first {
-            Object::File(f) => {
-                // Read code from file - resolve relative to source dir
-                let path = if std::path::Path::new(&f.path).is_absolute() {
-                    f.path.clone()
-                } else if vm.current_subdir.is_empty() {
-                    format!("{}/{}", vm.source_root, f.path)
-                } else {
-                    format!("{}/{}/{}", vm.source_root, vm.current_subdir, f.path)
-                };
-                std::fs::read_to_string(&path).unwrap_or_default()
-            }
-            other => other.to_string_value(),
-        };
-        // Resolve include_directories to -I flags and add as extra args
-        let inc_args = resolve_include_dirs(vm, args);
-        let mut augmented_args: Vec<CallArg> = args.to_vec();
-        if !inc_args.is_empty() {
-            // Merge include dir flags into the "args" kwarg
-            let mut extra = crate::compilers::extra_args_from_callargs(args);
-            extra.extend(inc_args);
-            // Remove existing "args" kwarg and add merged one
-            augmented_args.retain(|a| a.name.as_deref() != Some("args"));
-            augmented_args.push(CallArg {
-                name: Some("args".to_string()),
-                value: Object::Array(extra.into_iter().map(Object::String).collect()),
-            });
-        }
-        let result = crate::compilers::try_compile(c, &code, &augmented_args);
+        let code = CheckedCode::new(vm, args);
+        let result = crate::compilers::try_compile(c, code.source(), &check_args(vm, c, args)?);
         let check_name = VM::get_arg_str(args, "name", usize::MAX).unwrap_or("code");
         check_required_result(args, result, &format!("Could not compile {}", check_name))
     } else {
@@ -3207,27 +3317,9 @@ fn compiler_links(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object,
         if let Some(result) = check_required_disabled(args, "compiler.links") {
             return result;
         }
-        let positional = VM::get_positional_args(args);
-        let first = positional.first().unwrap_or(&&Object::None);
-        // Handle files() returning Array of File objects
-        let resolved_first = match first {
-            Object::Array(arr) => arr.first().unwrap_or(&Object::None),
-            other => other,
-        };
-        let code = match resolved_first {
-            Object::File(f) => {
-                let path = if std::path::Path::new(&f.path).is_absolute() {
-                    f.path.clone()
-                } else if vm.current_subdir.is_empty() {
-                    format!("{}/{}", vm.source_root, f.path)
-                } else {
-                    format!("{}/{}/{}", vm.source_root, vm.current_subdir, f.path)
-                };
-                std::fs::read_to_string(&path).unwrap_or_default()
-            }
-            other => other.to_string_value(),
-        };
-        let result = crate::compilers::try_link(c, &code, args);
+        let code = CheckedCode::new(vm, args);
+        let other = code.other_compiler(vm, c);
+        let result = crate::compilers::try_link(c, other, code.source(), &check_args(vm, c, args)?);
         let check_name = VM::get_arg_str(args, "name", usize::MAX).unwrap_or("code");
         check_required_result(args, result, &format!("Could not link {}", check_name))
     } else {
@@ -3240,32 +3332,13 @@ fn compiler_runs(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, 
         let required = VM::get_arg_value(args, "required");
         if matches!(required, Some(Object::Feature(FeatureState::Disabled))) {
             return Ok(Object::RunResult(RunResultData {
+                compiled: true,
                 returncode: 0,
                 stdout: String::new(),
                 stderr: String::new(),
             }));
         }
-        let positional = VM::get_positional_args(args);
-        let first = positional.first().unwrap_or(&&Object::None);
-        // Handle files() returning Array of File objects
-        let resolved_first = match first {
-            Object::Array(arr) => arr.first().unwrap_or(&Object::None),
-            other => other,
-        };
-        let code = match resolved_first {
-            Object::File(f) => {
-                let path = if std::path::Path::new(&f.path).is_absolute() {
-                    f.path.clone()
-                } else if vm.current_subdir.is_empty() {
-                    format!("{}/{}", vm.source_root, f.path)
-                } else {
-                    format!("{}/{}/{}", vm.source_root, vm.current_subdir, f.path)
-                };
-                std::fs::read_to_string(&path).unwrap_or_default()
-            }
-            other => other.to_string_value(),
-        };
-        let result = crate::compilers::try_run(c, &code, args);
+        let result = crate::compilers::run(c, CheckedCode::new(vm, args).source(), &check_args(vm, c, args)?);
         let required = VM::get_arg_value(args, "required");
         if result.returncode != 0 {
             if matches!(
@@ -3291,7 +3364,7 @@ fn compiler_has_argument(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result
             .first()
             .map(|v| v.to_string_value())
             .unwrap_or_default();
-        let result = crate::compilers::has_argument(c, &arg);
+        let result = crate::compilers::has_arguments(c, &[arg.clone()]);
         check_required_result(
             args,
             result,
@@ -3312,7 +3385,7 @@ fn compiler_has_multi_arguments(
             return result;
         }
         let test_args = flatten_positional_strings(args);
-        let result = crate::compilers::has_multi_arguments(c, &test_args);
+        let result = crate::compilers::has_arguments(c, &test_args);
         check_required_result(args, result, "Compiler arguments not supported")
     } else {
         Err("Not a compiler".to_string())
@@ -3332,7 +3405,7 @@ fn compiler_has_link_argument(
             .first()
             .map(|v| v.to_string_value())
             .unwrap_or_default();
-        let result = crate::compilers::has_link_argument(c, &arg);
+        let result = crate::compilers::has_link_arguments(c, &[arg.clone()]);
         check_required_result(
             args,
             result,
@@ -3353,7 +3426,7 @@ fn compiler_has_multi_link_arguments(
             return result;
         }
         let test_args = flatten_positional_strings(args);
-        let result = crate::compilers::has_multi_link_arguments(c, &test_args);
+        let result = crate::compilers::has_link_arguments(c, &test_args);
         check_required_result(args, result, "Linker arguments not supported")
     } else {
         Err("Not a compiler".to_string())
@@ -3368,7 +3441,7 @@ fn compiler_first_supported_argument(
     if let Object::Compiler(c) = obj {
         let test_args = flatten_positional_strings(args);
         for arg in &test_args {
-            if crate::compilers::has_argument(c, arg) {
+            if crate::compilers::has_arguments(c, &[arg.clone()]) {
                 return Ok(Object::Array(vec![Object::String(arg.clone())]));
             }
         }
@@ -3386,7 +3459,7 @@ fn compiler_first_supported_link_argument(
     if let Object::Compiler(c) = obj {
         let test_args = flatten_positional_strings(args);
         for arg in &test_args {
-            if crate::compilers::has_link_argument(c, arg) {
+            if crate::compilers::has_link_arguments(c, &[arg.clone()]) {
                 return Ok(Object::Array(vec![Object::String(arg.clone())]));
             }
         }
@@ -3405,7 +3478,7 @@ fn compiler_get_supported_arguments(
         let test_args = flatten_positional_strings(args);
         let supported: Vec<Object> = test_args
             .into_iter()
-            .filter(|a| crate::compilers::has_argument(c, a))
+            .filter(|a| crate::compilers::has_arguments(c, &[a.clone()]))
             .map(Object::String)
             .collect();
         Ok(Object::Array(supported))
@@ -3423,7 +3496,7 @@ fn compiler_get_supported_link_arguments(
         let test_args = flatten_positional_strings(args);
         let supported: Vec<Object> = test_args
             .into_iter()
-            .filter(|a| crate::compilers::has_link_argument(c, a))
+            .filter(|a| crate::compilers::has_link_arguments(c, &[a.clone()]))
             .map(Object::String)
             .collect();
         Ok(Object::Array(supported))
@@ -3438,26 +3511,8 @@ fn compiler_get_define(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Ob
             .first()
             .map(|v| v.to_string_value())
             .unwrap_or_default();
-        // Resolve include_directories to -I flags and merge into args
-        let inc_args = resolve_include_dirs(vm, args);
-        let augmented_args = if !inc_args.is_empty() {
-            let mut extra = crate::compilers::extra_args_from_callargs(args);
-            extra.extend(inc_args);
-            let mut new_args: Vec<CallArg> = args.to_vec();
-            new_args.retain(|a| a.name.as_deref() != Some("args"));
-            new_args.push(CallArg {
-                name: Some("args".to_string()),
-                value: Object::Array(extra.into_iter().map(Object::String).collect()),
-            });
-            new_args
-        } else {
-            args.to_vec()
-        };
-        Ok(Object::String(crate::compilers::get_define(
-            c,
-            &name,
-            &augmented_args,
-        )))
+        let value = crate::compilers::get_define(c, &name, &check_args(vm, c, args)?)?;
+        Ok(Object::String(value.unwrap_or_default()))
     } else {
         Err("Not a compiler".to_string())
     }
@@ -3484,7 +3539,11 @@ fn compiler_find_library(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result
             return Ok(Object::Dependency(DependencyData::not_found(&name)));
         }
         let dirs = VM::get_arg_string_array(args, "dirs");
-        let result = crate::compilers::find_library(c, &name, &dirs);
+        let static_only = match VM::get_arg_value(args, "static") {
+            Some(Object::Bool(value)) => Some(*value),
+            _ => None,
+        };
+        let result = crate::compilers::find_library_with_mode(c, &name, &dirs, static_only);
         if result.is_none() {
             // Handle disabler: true kwarg
             if VM::get_arg_bool(args, "disabler", false) {
@@ -3513,7 +3572,7 @@ fn compiler_has_function_attribute(
             .first()
             .map(|v| v.to_string_value())
             .unwrap_or_default();
-        let result = crate::compilers::has_function_attribute(c, &attr);
+        let result = crate::compilers::has_function_attribute(c, &attr)?;
         check_required_result(
             args,
             result,
@@ -3530,17 +3589,12 @@ fn compiler_get_supported_function_attributes(
     args: &[CallArg],
 ) -> Result<Object, String> {
     if let Object::Compiler(c) = obj {
-        let positional = VM::get_positional_args(args);
-        let attrs = if let Some(Object::Array(arr)) = positional.first() {
-            arr.iter().map(|v| v.to_string_value()).collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
-        let supported: Vec<Object> = attrs
-            .into_iter()
-            .filter(|attr| crate::compilers::has_function_attribute(c, attr))
-            .map(Object::String)
-            .collect();
+        let mut supported = Vec::new();
+        for attr in flatten_positional_strings(args) {
+            if crate::compilers::has_function_attribute(c, &attr)? {
+                supported.push(Object::String(attr));
+            }
+        }
         Ok(Object::Array(supported))
     } else {
         Err("Not a compiler".to_string())
@@ -3566,13 +3620,13 @@ fn compiler_get_argument_syntax(
     }
 }
 
-fn compiler_compute_int(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
+fn compiler_compute_int(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
     if let Object::Compiler(c) = obj {
         let expr = VM::get_positional_args(args)
             .first()
             .map(|v| v.to_string_value())
             .unwrap_or_default();
-        Ok(Object::Int(crate::compilers::compute_int(c, &expr, args)))
+        crate::compilers::compute_int(c, &expr, &check_args(vm, c, args)?).map(Object::Int)
     } else {
         Err("Not a compiler".to_string())
     }
@@ -3678,7 +3732,7 @@ fn collect_preprocess_inputs(
         }
         Object::GeneratedList(data) => {
             for output in &data.outputs {
-                inputs.push(preprocess_built_path(vm, subdir, output));
+                inputs.push(preprocess_built_path(vm, &data.subdir, output));
             }
         }
         _ => {}
@@ -3806,22 +3860,25 @@ fn compiler_preprocess(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Ob
 
 fn compiler_symbols_have_underscore_prefix(
     _vm: &mut VM,
-    _obj: &Object,
+    obj: &Object,
     _args: &[CallArg],
 ) -> Result<Object, String> {
-    // On Linux, symbols don't have underscore prefix
-    Ok(Object::Bool(false))
+    if let Object::Compiler(c) = obj {
+        Ok(Object::Bool(crate::compilers::symbols_have_underscore_prefix(c)))
+    } else {
+        Err("Not a compiler".to_string())
+    }
 }
 
-fn compiler_has_define(_vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
+fn compiler_has_define(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, String> {
     if let Object::Compiler(c) = obj {
         let positional = VM::get_positional_args(args);
         let define = positional
             .first()
             .map(|v| v.to_string_value())
             .unwrap_or_default();
-        let result = crate::compilers::has_define(c, &define, args);
-        Ok(Object::Bool(result))
+        let value = crate::compilers::get_define(c, &define, &check_args(vm, c, args)?)?;
+        Ok(Object::Bool(value.is_some()))
     } else {
         Err("Not a compiler".to_string())
     }
@@ -3832,32 +3889,13 @@ fn compiler_run(vm: &mut VM, obj: &Object, args: &[CallArg]) -> Result<Object, S
         let required = VM::get_arg_value(args, "required");
         if matches!(required, Some(Object::Feature(FeatureState::Disabled))) {
             return Ok(Object::RunResult(RunResultData {
+                compiled: true,
                 returncode: 0,
                 stdout: String::new(),
                 stderr: String::new(),
             }));
         }
-        let positional = VM::get_positional_args(args);
-        let first = positional.first().unwrap_or(&&Object::None);
-        // Handle files() returning Array of File objects
-        let resolved_first = match first {
-            Object::Array(arr) => arr.first().unwrap_or(&Object::None),
-            other => other,
-        };
-        let code = match resolved_first {
-            Object::File(f) => {
-                let path = if std::path::Path::new(&f.path).is_absolute() {
-                    f.path.clone()
-                } else if vm.current_subdir.is_empty() {
-                    format!("{}/{}", vm.source_root, f.path)
-                } else {
-                    format!("{}/{}/{}", vm.source_root, vm.current_subdir, f.path)
-                };
-                std::fs::read_to_string(&path).unwrap_or_default()
-            }
-            other => other.to_string_value(),
-        };
-        let result = crate::compilers::try_run(c, &code, args);
+        let result = crate::compilers::run(c, CheckedCode::new(vm, args).source(), &check_args(vm, c, args)?);
         let required = VM::get_arg_value(args, "required");
         if result.returncode != 0 {
             if matches!(

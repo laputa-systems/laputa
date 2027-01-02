@@ -4,8 +4,17 @@ use std::path::Path;
 use std::process::Command;
 
 /// Download and extract a wrap dependency.
-pub fn download_wrap(wrap_file: &str, dest_dir: &str) -> Result<(), String> {
+///
+/// `wrap_mode` is the value of the `wrap_mode` builtin option. Under
+/// `nodownload` nothing is fetched from the network; archives already present
+/// in `packagefiles/` or `packagecache/` are still used (after hash checks).
+pub fn download_wrap(wrap_file: &str, dest_dir: &str, wrap_mode: &str) -> Result<(), String> {
     let config = parse_wrap_file(wrap_file)?;
+    let wrap_name = Path::new(wrap_file)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| wrap_file.to_string());
+    let network = wrap_mode != "nodownload";
 
     // Determine wrap type from section name ([wrap-file], [wrap-git], etc.)
     // or from explicit "type" key in [wrap] section
@@ -28,8 +37,15 @@ pub fn download_wrap(wrap_file: &str, dest_dir: &str) -> Result<(), String> {
     // Normalize: get the wrap section data regardless of section naming style
     let normalized = normalize_wrap_config(&config);
 
+    if !network && wrap_type != "file" {
+        return Err(format!(
+            "Automatic wrap-based subproject downloading is disabled (wrap_mode=nodownload): {}",
+            wrap_name
+        ));
+    }
+
     match wrap_type {
-        "file" => download_file_wrap(&normalized, dest_dir),
+        "file" => download_file_wrap(&normalized, dest_dir, &wrap_name, network),
         "git" => download_git_wrap(&normalized, dest_dir),
         "hg" => download_hg_wrap(&normalized, dest_dir),
         "svn" => download_svn_wrap(&normalized, dest_dir),
@@ -102,9 +118,120 @@ fn parse_wrap_file(path: &str) -> Result<HashMap<String, HashMap<String, String>
     Ok(sections)
 }
 
+/// SHA-256 of `path` as lowercase hex, or an error before extraction.
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let error = |e| format!("Cannot read {} to verify its hash: {}", path.display(), e);
+    let file = std::fs::File::open(path).map_err(error)?;
+    crate::file_hash::Algorithm::Sha256.digest(file).map_err(error)
+}
+
+/// Check `<what>_hash` (`source_hash` or `patch_hash`) against the bytes of
+/// `path`. Like upstream Meson, the key is mandatory when the archive comes
+/// from a `<what>_url` (download or cache) and optional for a local file that
+/// has no URL, but a hash that is declared is always enforced.
+fn verify_archive_hash(
+    what: &str,
+    wrap_name: &str,
+    wrap: &HashMap<String, String>,
+    path: &Path,
+    hash_required: bool,
+) -> Result<(), String> {
+    let key = format!("{}_hash", what);
+    let Some(expected) = wrap.get(&key) else {
+        if hash_required {
+            return Err(format!("Missing key '{}' in {}.wrap", key, wrap_name));
+        }
+        return Ok(());
+    };
+    let expected = expected.trim().to_ascii_lowercase();
+    let actual = sha256_file(path)?;
+    if actual != expected {
+        return Err(format!(
+            "Incorrect hash for {} in {}.wrap ({}): {} expected, {} actual",
+            what, wrap_name, key, expected, actual
+        ));
+    }
+    Ok(())
+}
+
+/// An archive that has been located and hash-checked but not yet extracted.
+struct Archive {
+    path: std::path::PathBuf,
+    /// A copy or download made by this call, deleted again on failure.
+    created: bool,
+}
+
+/// Locate the `what` archive (`source` or `patch`), fetching it when it is
+/// not on disk, and verify its hash. Returns `None` when it is absent and
+/// there is no URL to fetch it from. Nothing is extracted here, so a hash
+/// mismatch leaves no wrap-controlled bytes in the tree.
+fn fetch_archive(
+    what: &str,
+    wrap_name: &str,
+    wrap: &HashMap<String, String>,
+    parent: &Path,
+    filename: &str,
+    url: Option<&String>,
+    network: bool,
+) -> Result<Option<Archive>, String> {
+    let path = parent.join(filename);
+    let mut created = false;
+    if !path.exists() {
+        // packagefiles/ is the repository's own tree; packagecache/ is where
+        // Meson caches downloads. Both are verified like a fresh download.
+        let packagefiles_path = parent.join("packagefiles").join(filename);
+        let packagecache_path = parent.join("packagecache").join(filename);
+        let local = [packagefiles_path, packagecache_path]
+            .into_iter()
+            .find(|candidate| candidate.exists());
+        if let Some(local) = local {
+            std::fs::copy(&local, &path)
+                .map_err(|e| format!("Failed to copy local archive: {}", e))?;
+            created = true;
+        } else if let Some(url) = url {
+            if !network {
+                return Err(format!(
+                    "Automatic wrap-based subproject downloading is disabled (wrap_mode=nodownload): {}.wrap needs {} for {}",
+                    wrap_name, url, what
+                ));
+            }
+            eprintln!("Downloading {}...", filename);
+            let status = Command::new("curl")
+                .args(["-L", "-o"])
+                .arg(&path)
+                .arg(url)
+                .status()
+                .map_err(|e| format!("Failed to download: {}", e));
+            created = true;
+            match status {
+                Ok(status) if status.success() => {}
+                other => {
+                    let _ = std::fs::remove_file(&path);
+                    return Err(other.err().unwrap_or_else(|| "Download failed".to_string()));
+                }
+            }
+        } else {
+            return Ok(None);
+        }
+    }
+
+    // Upstream Meson (wrap.py `_get_file_internal`) requires the hash for
+    // anything tied to a `<what>_url` and only tolerates a missing one for a
+    // local file shipped in packagefiles/.
+    if let Err(message) = verify_archive_hash(what, wrap_name, wrap, &path, url.is_some()) {
+        if created {
+            let _ = std::fs::remove_file(&path);
+        }
+        return Err(message);
+    }
+    Ok(Some(Archive { path, created }))
+}
+
 fn download_file_wrap(
     config: &HashMap<String, HashMap<String, String>>,
     dest_dir: &str,
+    wrap_name: &str,
+    network: bool,
 ) -> Result<(), String> {
     let wrap = config.get("wrap").ok_or("No [wrap] section")?;
 
@@ -115,39 +242,42 @@ fn download_file_wrap(
     let directory = wrap.get("directory").map(|s| s.as_str()).unwrap_or("");
 
     let parent = Path::new(dest_dir).parent().unwrap_or(Path::new("."));
-    let archive_path = parent.join(filename);
 
-    // Check if the file already exists locally (e.g., in packagefiles/ or packagecache/)
-    if !archive_path.exists() {
-        // Check in packagefiles/ directory next to the wrap file
-        let packagefiles_path = parent.join("packagefiles").join(filename);
-        let packagecache_path = parent.join("packagecache").join(filename);
-        if packagefiles_path.exists() {
-            std::fs::copy(&packagefiles_path, &archive_path)
-                .map_err(|e| format!("Failed to copy local archive: {}", e))?;
-        } else if packagecache_path.exists() {
-            std::fs::copy(&packagecache_path, &archive_path)
-                .map_err(|e| format!("Failed to copy local archive: {}", e))?;
-        } else if let Some(url) = url {
-            // Download from URL
-            eprintln!("Downloading {}...", filename);
-            let status = Command::new("curl")
-                .args(["-L", "-o"])
-                .arg(&archive_path)
-                .arg(url)
-                .status()
-                .map_err(|e| format!("Failed to download: {}", e))?;
-
-            if !status.success() {
-                return Err("Download failed".to_string());
-            }
-        } else {
-            return Err(format!(
+    let source = fetch_archive("source", wrap_name, wrap, parent, filename, url, network)?
+        .ok_or_else(|| {
+            format!(
                 "No source_url in wrap file and local file not found: {}",
-                archive_path.display()
-            ));
+                parent.join(filename).display()
+            )
+        })?;
+    let archive_path = source.path.clone();
+
+    // Resolve and verify the patch archive as well, before anything is
+    // extracted, so a bad patch cannot leave a half-built subproject behind.
+    let patch_filename_explicit = wrap.get("patch_filename").map(|s| s.as_str());
+    let patch_url = wrap.get("patch_url");
+    let patch = if patch_url.is_some() || patch_filename_explicit.is_some() {
+        let patch_filename = patch_filename_explicit.unwrap_or("patch.tar.gz");
+        match fetch_archive(
+            "patch",
+            wrap_name,
+            wrap,
+            parent,
+            patch_filename,
+            patch_url,
+            network,
+        ) {
+            Ok(patch) => patch,
+            Err(message) => {
+                if source.created {
+                    let _ = std::fs::remove_file(&archive_path);
+                }
+                return Err(message);
+            }
         }
-    }
+    } else {
+        None
+    };
 
     // Extract
     let _extract_dir = if directory.is_empty() {
@@ -232,81 +362,53 @@ fn download_file_wrap(
         }
     }
 
-    // Apply patch if present
-    let patch_filename_explicit = wrap.get("patch_filename").map(|s| s.as_str());
-    if wrap.get("patch_url").is_some() || patch_filename_explicit.is_some() {
-        let patch_filename = patch_filename_explicit.unwrap_or("patch.tar.gz");
-        let mut patch_path = parent.join(patch_filename);
-
-        // Look for cached patch first
-        let pf_pc = parent.join("packagecache").join(patch_filename);
-        let pf_pf = parent.join("packagefiles").join(patch_filename);
-        let mut cleanup = false;
-        if !patch_path.exists() {
-            if pf_pf.exists() {
-                std::fs::copy(&pf_pf, &patch_path).ok();
-                cleanup = true;
-            } else if pf_pc.exists() {
-                std::fs::copy(&pf_pc, &patch_path).ok();
-                cleanup = true;
-            } else if let Some(patch_url) = wrap.get("patch_url") {
-                Command::new("curl")
-                    .args(["-L", "-o"])
-                    .arg(&patch_path)
-                    .arg(patch_url)
-                    .status()
-                    .map_err(|e| format!("Failed to download patch: {}", e))?;
-                cleanup = true;
-            } else {
-                patch_path = std::path::PathBuf::new();
-            }
+    // Apply the verified patch archive if present
+    if let Some(patch) = patch {
+        let patch_path = patch.path;
+        let pname = patch_path.to_string_lossy().to_lowercase();
+        let extract_dir_arg = if wrap.get("patch_directory").is_some()
+            || patch_filename_explicit.is_some()
+        {
+            // patches typically extract one level above
+            parent.to_path_buf()
+        } else {
+            std::path::PathBuf::from(dest_dir)
+        };
+        if pname.ends_with(".tar.xz") || pname.ends_with(".txz") {
+            Command::new("tar")
+                .arg("xJf")
+                .arg(&patch_path)
+                .arg("-C")
+                .arg(&extract_dir_arg)
+                .status()
+                .ok();
+        } else if pname.ends_with(".tar.bz2") {
+            Command::new("tar")
+                .arg("xjf")
+                .arg(&patch_path)
+                .arg("-C")
+                .arg(&extract_dir_arg)
+                .status()
+                .ok();
+        } else if pname.ends_with(".zip") {
+            Command::new("unzip")
+                .arg("-o")
+                .arg(&patch_path)
+                .arg("-d")
+                .arg(&extract_dir_arg)
+                .status()
+                .ok();
+        } else {
+            Command::new("tar")
+                .arg("xzf")
+                .arg(&patch_path)
+                .arg("-C")
+                .arg(&extract_dir_arg)
+                .status()
+                .ok();
         }
-
-        if patch_path.as_os_str().len() > 0 && patch_path.exists() {
-            let pname = patch_path.to_string_lossy().to_lowercase();
-            let extract_dir_arg =
-                if wrap.get("patch_directory").is_some() || patch_filename_explicit.is_some() {
-                    // patches typically extract one level above
-                    parent.to_path_buf()
-                } else {
-                    std::path::PathBuf::from(dest_dir)
-                };
-            if pname.ends_with(".tar.xz") || pname.ends_with(".txz") {
-                Command::new("tar")
-                    .arg("xJf")
-                    .arg(&patch_path)
-                    .arg("-C")
-                    .arg(&extract_dir_arg)
-                    .status()
-                    .ok();
-            } else if pname.ends_with(".tar.bz2") {
-                Command::new("tar")
-                    .arg("xjf")
-                    .arg(&patch_path)
-                    .arg("-C")
-                    .arg(&extract_dir_arg)
-                    .status()
-                    .ok();
-            } else if pname.ends_with(".zip") {
-                Command::new("unzip")
-                    .arg("-o")
-                    .arg(&patch_path)
-                    .arg("-d")
-                    .arg(&extract_dir_arg)
-                    .status()
-                    .ok();
-            } else {
-                Command::new("tar")
-                    .arg("xzf")
-                    .arg(&patch_path)
-                    .arg("-C")
-                    .arg(&extract_dir_arg)
-                    .status()
-                    .ok();
-            }
-            if cleanup {
-                let _ = std::fs::remove_file(&patch_path);
-            }
+        if patch.created {
+            let _ = std::fs::remove_file(&patch_path);
         }
     }
 

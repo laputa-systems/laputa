@@ -22,18 +22,16 @@ see [PM](PM.md#identity-store-and-snapshots).
   return inspectable `tasks`, `objects`, `deps`, and `output` data.
   `c_multi_program` supports grouped mixed C/C++ sources and chooses a C++ link
   step when a linked group needs it.
-- `discover_sources`, `pkg_config_flags`, and `install_header_tree` handle
-  source discovery, typed pkg-config flags, and header installation.
-  `pkg_config_flags` takes the tool and its search paths from
-  `pm_env.pkg_config_context()`.
+- `discover_sources` and `install_header_tree` handle source discovery and
+  header installation. A recipe names the headers and libraries it uses under
+  `pm_env.target_root()`; no recipe runs a pkg-config program.
 
 `plan_tasks` checks graph structure and cycles without reading files or executing
 tasks. Its inventory preserves dependency order and does not predict which tasks
 are current or will run.
 
 `MakeTask.argv` carries paths and strings as individual process arguments,
-never shell source. `PkgConfigFlags` keeps compiler and linker flags as string
-lists. The scheduler validates dependencies, compares input and output times at
+never shell source. The scheduler validates dependencies, compares input and output times at
 nanosecond precision, honors depfiles and command stamps, rewrites native-cross
 compiler commands, and runs independent tasks
 in parallel. A task runs when any declared dependency ran in the same graph,

@@ -1,3 +1,4 @@
+use super::interrupt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitStatus, Output};
@@ -35,6 +36,8 @@ pub(crate) fn invocation(command: &str) -> Invocation {
         Invocation::Shell
     }
 }
+
+pub(crate) const INTERRUPTED: u8 = 130;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ShellPolicy {
@@ -82,6 +85,16 @@ fn enter(cwd: &Option<PathBuf>, dir: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// The exit code Ninja reports for `status`. A command that dies of a signal
+/// that interrupts a build counts as interrupted, like one that exits 130.
+pub(crate) fn exit_code(status: ExitStatus) -> i32 {
+    match (status.code(), status.signal()) {
+        (Some(code), _) => code,
+        (None, Some(libc::SIGINT | libc::SIGTERM | libc::SIGHUP)) => i32::from(INTERRUPTED),
+        (None, signal) => 128 + signal.unwrap_or_default(),
+    }
+}
+
 fn failure(message: String) -> Output {
     Output { status: ExitStatus::from_raw(1 << 8), stdout: Vec::new(), stderr: format!("{message}\n").into_bytes() }
 }
@@ -91,7 +104,7 @@ fn failure(message: String) -> Output {
 pub(crate) fn output(command: &str, shell: ShellPolicy) -> Result<Output, String> {
     let steps = match invocation(command) {
         Invocation::Direct(steps) => steps,
-        Invocation::Shell => return shell_command(command, shell)?.output().map_err(|e| e.to_string()),
+        Invocation::Shell => return interrupt::output(&mut shell_command(command, shell)?).map_err(|e| e.to_string()),
     };
     let mut cwd: Option<PathBuf> = None;
     let mut collected = Output { status: ExitStatus::from_raw(0), stdout: Vec::new(), stderr: Vec::new() };
@@ -102,7 +115,7 @@ pub(crate) fn output(command: &str, shell: ShellPolicy) -> Result<Output, String
                 Err(message) => return Ok(failure(message)),
             },
             Step::Run(words) => {
-                let out = step_command(&words, &cwd).output().map_err(|e| format!("{}: {e}", words[0]))?;
+                let out = interrupt::output(&mut step_command(&words, &cwd)).map_err(|e| format!("{}: {e}", words[0]))?;
                 collected.stdout.extend_from_slice(&out.stdout);
                 collected.stderr.extend_from_slice(&out.stderr);
                 collected.status = out.status;

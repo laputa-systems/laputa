@@ -1,66 +1,10 @@
+use crate::check_args::CheckArgs;
+use crate::compilers::Source;
 use crate::objects::*;
 use crate::vm::*;
 /// Dependency detection: pkg-config, cmake, config-tool, system library.
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
-
-/// Resolve the pkg-config command, honoring meson.override_find_program('pkg-config', ...).
-fn pkgconfig_command(vm: &VM) -> String {
-    if let Some(Object::ExternalProgram(p)) = vm.build_data.find_program_overrides.get("pkg-config")
-    {
-        if p.found && !p.path.is_empty() {
-            return p.path.clone();
-        }
-    }
-    "pkg-config".to_string()
-}
-
-/// Run a pkg-config invocation, working around missing shebang interpreters (e.g. in
-/// hermetic build sandboxes where `/usr/bin/env` is absent).
-fn run_pkgconfig(cmd: &str, args: &[&str]) -> Option<std::process::Output> {
-    match Command::new(cmd).args(args).output() {
-        Ok(o) => Some(o),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            // Likely a script with a shebang we cannot resolve. Read the shebang
-            // and re-exec via the named interpreter found on PATH.
-            let mut buf = [0u8; 256];
-            use std::io::Read;
-            let mut f = std::fs::File::open(cmd).ok()?;
-            let n = f.read(&mut buf).ok()?;
-            let head = std::str::from_utf8(&buf[..n]).ok()?;
-            if !head.starts_with("#!") {
-                return None;
-            }
-            let line = head.lines().next()?.trim_start_matches("#!").trim();
-            // Examples:  /usr/bin/env python3   |   /usr/bin/python3   |   /bin/sh -e
-            let mut parts = line.split_whitespace();
-            let interp_path = parts.next()?;
-            let mut argv: Vec<String> = Vec::new();
-            // Strip /usr/bin/env wrapper - it's the most common reason this path fails.
-            if interp_path.ends_with("/env") {
-                if let Some(real) = parts.next() {
-                    argv.push(real.to_string());
-                }
-            } else {
-                let basename = std::path::Path::new(interp_path)
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or(interp_path);
-                argv.push(basename.to_string());
-            }
-            for extra in parts {
-                argv.push(extra.to_string());
-            }
-            let interp = argv.remove(0);
-            argv.push(cmd.to_string());
-            for a in args {
-                argv.push((*a).to_string());
-            }
-            Command::new(&interp).args(&argv).output().ok()
-        }
-        Err(_) => None,
-    }
-}
 
 /// Try to find a dependency using various methods.
 fn special_dependency(vm: &VM, name: &str, method: &str) -> Option<Object> {
@@ -81,6 +25,10 @@ fn special_dependency(vm: &VM, name: &str, method: &str) -> Option<Object> {
             link_whole: Vec::new(),
             sources: Vec::new(),
             include_dirs: Vec::new(),
+            include_dir_system: None,
+            include_type: DependencyIncludeType::Preserve,
+            pkgconfig_compile_args: None,
+            pkgconfig_include_dirs: None,
             dependencies: Vec::new(),
             variables: HashMap::new(),
             version_reqs: Vec::new(),
@@ -89,27 +37,20 @@ fn special_dependency(vm: &VM, name: &str, method: &str) -> Option<Object> {
             config_tool: None,
         })
     };
-    let prefix_arg = |header: &str| CallArg {
-        name: Some("prefix".to_string()),
-        value: Object::String(format!("#include <{}>", header)),
-    };
-    let args_arg = |args: &[&str]| CallArg {
-        name: Some("args".to_string()),
-        value: Object::Array(args.iter().map(|a| Object::String(a.to_string())).collect()),
-    };
+    let including = |header: &str| CheckArgs::with_prefix(format!("#include <{header}>"));
 
     match name {
         "dl" => {
             if wants_builtin {
                 if let Some(c) = &compiler {
-                    if crate::compilers::check_function(c, "dlopen", &[prefix_arg("dlfcn.h")]) {
+                    if crate::compilers::check_function(c, "dlopen", &including("dlfcn.h")) {
                         return Some(dependency(Vec::new(), Vec::new()));
                     }
                 }
             }
             if wants_system {
                 if let Some(c) = &compiler {
-                    if crate::compilers::check_header(c, "dlfcn.h") {
+                    if crate::compilers::check_header(c, "dlfcn.h", &CheckArgs::default()) {
                         if let Some(Object::Dependency(d)) =
                             crate::compilers::find_library(c, "dl", &[])
                         {
@@ -121,27 +62,28 @@ fn special_dependency(vm: &VM, name: &str, method: &str) -> Option<Object> {
             None
         }
         "threads" if wants_system => {
-            let link_args = match compiler.as_ref().map(|c| c.id.as_str()) {
+            // The flag is for compiling too: it defines _REENTRANT.
+            let args = match compiler.as_ref().map(|c| c.id.as_str()) {
                 Some("gcc") | Some("clang") if !cfg!(target_os = "macos") => {
                     vec!["-pthread".to_string()]
                 }
                 _ => Vec::new(),
             };
-            Some(dependency(Vec::new(), link_args))
+            Some(dependency(args.clone(), args))
         }
         "iconv" => {
             if wants_builtin {
                 if let Some(c) = &compiler {
                     let code =
                         "#include <iconv.h>\nint main(void) { iconv_open(\"\", \"\"); return 0; }";
-                    if crate::compilers::try_link(c, code, &[]) {
+                    if crate::compilers::try_link(c, None, Source::Code(code), &CheckArgs::default()) {
                         return Some(dependency(Vec::new(), Vec::new()));
                     }
                 }
             }
             if wants_system {
                 if let Some(c) = &compiler {
-                    if crate::compilers::check_header(c, "iconv.h") {
+                    if crate::compilers::check_header(c, "iconv.h", &CheckArgs::default()) {
                         if let Some(Object::Dependency(d)) =
                             crate::compilers::find_library(c, "iconv", &[])
                         {
@@ -156,14 +98,14 @@ fn special_dependency(vm: &VM, name: &str, method: &str) -> Option<Object> {
             if wants_builtin {
                 if let Some(c) = &compiler {
                     let code = "#include <libintl.h>\nint main(void) { gettext(\"Hello world\"); return 0; }";
-                    if crate::compilers::try_link(c, code, &[]) {
+                    if crate::compilers::try_link(c, None, Source::Code(code), &CheckArgs::default()) {
                         return Some(dependency(Vec::new(), Vec::new()));
                     }
                 }
             }
             if wants_system {
                 if let Some(c) = &compiler {
-                    if crate::compilers::check_header(c, "libintl.h") {
+                    if crate::compilers::check_header(c, "libintl.h", &CheckArgs::default()) {
                         if let Some(Object::Dependency(d)) =
                             crate::compilers::find_library(c, "intl", &[])
                         {
@@ -180,7 +122,7 @@ fn special_dependency(vm: &VM, name: &str, method: &str) -> Option<Object> {
                 "gcc" | "clang" => vec!["-fopenmp".to_string()],
                 _ => return None,
             };
-            let date = crate::compilers::get_define(c, "_OPENMP", &[args_arg(&["-fopenmp"])]);
+            let date = crate::compilers::get_define(c, "_OPENMP", &CheckArgs::with_args(flags.iter().cloned())).ok()??;
             let version = match date.trim() {
                 "202411" => "6.0",
                 "202111" => "5.2",
@@ -195,7 +137,7 @@ fn special_dependency(vm: &VM, name: &str, method: &str) -> Option<Object> {
                 "199810" => "1.0",
                 _ => return None,
             };
-            if !crate::compilers::check_header(c, "omp.h") {
+            if !crate::compilers::check_header(c, "omp.h", &CheckArgs::default()) {
                 return None;
             }
             let mut dep = dependency(flags.clone(), flags);
@@ -210,7 +152,7 @@ fn special_dependency(vm: &VM, name: &str, method: &str) -> Option<Object> {
                     if crate::compilers::check_function(
                         c,
                         "atomic_flag_clear",
-                        &[prefix_arg("stdatomic.h")],
+                        &including("stdatomic.h"),
                     ) {
                         return Some(dependency(Vec::new(), Vec::new()));
                     }
@@ -218,7 +160,7 @@ fn special_dependency(vm: &VM, name: &str, method: &str) -> Option<Object> {
             }
             if wants_system {
                 if let Some(c) = &compiler {
-                    if crate::compilers::check_header(c, "stdatomic.h") {
+                    if crate::compilers::check_header(c, "stdatomic.h", &CheckArgs::default()) {
                         if let Some(Object::Dependency(d)) =
                             crate::compilers::find_library(c, "atomic", &[])
                         {
@@ -233,14 +175,14 @@ fn special_dependency(vm: &VM, name: &str, method: &str) -> Option<Object> {
     }
 }
 
-pub fn find_dependency(vm: &mut VM, name: &str, args: &[CallArg]) -> Option<Object> {
+pub fn find_dependency(vm: &mut VM, name: &str, args: &[CallArg]) -> Result<Option<Object>, String> {
     let method = VM::get_arg_str(args, "method", usize::MAX).unwrap_or("auto");
     let version_req = VM::get_arg_str(args, "version", usize::MAX);
     let modules = VM::get_arg_string_array(args, "modules");
     let components = VM::get_arg_string_array(args, "components");
 
     if let Some(dep) = special_dependency(vm, name, method) {
-        return Some(dep);
+        return Ok(Some(dep));
     }
 
     if name == "appleframeworks" {
@@ -249,7 +191,7 @@ pub fn find_dependency(vm: &mut VM, name: &str, args: &[CallArg]) -> Option<Obje
             link_args.push("-framework".to_string());
             link_args.push(m.clone());
         }
-        return Some(Object::Dependency(DependencyData {
+        return Ok(Some(Object::Dependency(DependencyData {
             name: name.to_string(),
             found: true,
             version: String::new(),
@@ -257,6 +199,10 @@ pub fn find_dependency(vm: &mut VM, name: &str, args: &[CallArg]) -> Option<Obje
             link_args,
             sources: Vec::new(),
             include_dirs: Vec::new(),
+            include_dir_system: None,
+            include_type: DependencyIncludeType::Preserve,
+            pkgconfig_compile_args: None,
+            pkgconfig_include_dirs: None,
             dependencies: Vec::new(),
             variables: HashMap::new(),
             version_reqs: Vec::new(),
@@ -266,127 +212,76 @@ pub fn find_dependency(vm: &mut VM, name: &str, args: &[CallArg]) -> Option<Obje
                 link_with: Vec::new(),
                 link_whole: Vec::new(),
                 config_tool: None,
-            }));
+            })));
     }
 
     // Check for internal/declared dependencies first
     if let Some(dep) = vm.build_data.dependencies.get(name) {
-        return Some(dep.clone());
+        return Ok(Some(dep.clone()));
     }
 
     // Try subproject fallback
     if let Some(fallback) = VM::get_arg_value(args, "fallback") {
         if let Some(dep) = try_fallback(vm, name, fallback) {
-            return Some(dep);
+            return Ok(Some(dep));
         }
     }
 
     if name == "llvm" && matches!(method, "auto" | "config-tool") {
-        return find_llvm_config_tool(vm, args, version_req);
+        return Ok(find_llvm_config_tool(vm, args, version_req));
     }
 
-    match method {
-        "pkg-config" => find_pkgconfig(vm, name, version_req),
+    Ok(match method {
+        "pkg-config" => find_pkgconfig(vm, name, args)?,
         "cmake" => find_cmake(vm, name, version_req, &components),
         "config-tool" => find_config_tool(name, version_req),
         "system" => find_system_library(name),
         "auto" | _ => {
             // Try methods in order
-            find_pkgconfig(vm, name, version_req)
+            find_pkgconfig(vm, name, args)?
                 .or_else(|| find_cmake(vm, name, version_req, &components))
                 .or_else(|| find_config_tool(name, version_req))
                 .or_else(|| find_system_library(name))
         }
-    }
+    })
 }
 
-fn find_pkgconfig(vm: &VM, name: &str, version_req: Option<&str>) -> Option<Object> {
-    let pkg_name = name.to_string();
-
-    let pkgconfig_cmd = pkgconfig_command(vm);
-    let output = run_pkgconfig(&pkgconfig_cmd, &["--modversion", &pkg_name])?;
-
-    if !output.status.success() {
-        return None;
+pub(crate) fn find_pkgconfig(vm: &VM, name: &str, args: &[CallArg]) -> Result<Option<Object>, String> {
+    if vm.build_data.find_program_overrides.contains_key("pkg-config") {
+        return Err("the in-process pkg-config reader does not run an overridden pkg-config".to_string());
     }
-
-    let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
-
-    // Check version requirement
-    if let Some(req) = version_req {
-        if !crate::options::version_compare(&version, req) {
-            return None;
-        }
-    }
-
-    // Get compile flags
+    let versions = VM::get_arg_string_array(args, "version");
+    let static_link = match VM::get_arg_value(args, "static") {
+        Some(Object::Bool(value)) => *value,
+        _ => matches!(vm.options.get("prefer_static"), Some(Object::Bool(true))),
+    };
+    let extra = match vm.options.get("pkg_config_path") {
+        Some(Object::Array(paths)) => paths.iter().map(Object::to_string_value).collect(),
+        Some(Object::String(path)) if !path.is_empty() => vec![path.clone()],
+        _ => Vec::new(),
+    };
+    let Some(metadata) = crate::pkgconfig::resolve(name, &versions, static_link, &extra) else { return Ok(None); };
     let mut compile_args = Vec::new();
     let mut include_dirs = Vec::new();
-    if let Some(output) = run_pkgconfig(&pkgconfig_cmd, &["--cflags", &pkg_name]) {
-        if output.status.success() {
-            let flags = String::from_utf8_lossy(&output.stdout);
-            for flag in flags.split_whitespace() {
-                if flag.starts_with("-I") {
-                    include_dirs.push(flag[2..].to_string());
-                } else {
-                    compile_args.push(flag.to_string());
-                }
-            }
+    for flag in &metadata.cflags {
+        if let Some(path) = flag.strip_prefix("-I") {
+            include_dirs.push(path.to_string());
+        } else {
+            compile_args.push(flag.clone());
         }
     }
-
-    // Get link flags
-    let mut link_args = Vec::new();
-    if let Some(output) = run_pkgconfig(&pkgconfig_cmd, &["--libs", &pkg_name]) {
-        if output.status.success() {
-            let flags = String::from_utf8_lossy(&output.stdout);
-            for flag in flags.split_whitespace() {
-                link_args.push(flag.to_string());
-            }
-        }
-    }
-
-    // Get variables
-    let mut variables = HashMap::new();
-    if let Some(output) = run_pkgconfig(&pkgconfig_cmd, &["--print-variables", &pkg_name]) {
-        if output.status.success() {
-            let vars_text = String::from_utf8_lossy(&output.stdout);
-            for var in vars_text.lines() {
-                let var = var.trim();
-                if !var.is_empty() {
-                    if let Some(val_output) =
-                        run_pkgconfig(&pkgconfig_cmd, &["--variable", var, &pkg_name])
-                    {
-                        if val_output.status.success() {
-                            let val = String::from_utf8_lossy(&val_output.stdout)
-                                .trim()
-                                .to_string();
-                            variables.insert(var.to_string(), val);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    Some(Object::Dependency(DependencyData {
-        name: name.to_string(),
-        found: true,
-        version,
-        compile_args,
-        link_args,
-        sources: Vec::new(),
-        include_dirs,
-        dependencies: Vec::new(),
-        variables,
-        version_reqs: version_req.map(|req| vec![req.to_string()]).unwrap_or_default(),
-        is_internal: false,
-        kind: "pkgconfig".to_string(),
-
-            link_with: Vec::new(),
-            link_whole: Vec::new(),
-            config_tool: None,
-        }))
+    // Valgrind's static libraries cannot be linked into shared targets;
+    // its consumers only need headers and compiler arguments.
+    let link_args = if name == "valgrind" { Vec::new() } else { metadata.libs };
+    Ok(Some(Object::Dependency(DependencyData {
+        name: name.to_string(), found: true, version: metadata.version,
+        compile_args, link_args, sources: Vec::new(), include_dirs,
+        include_dir_system: None, include_type: DependencyIncludeType::Preserve,
+        pkgconfig_compile_args: Some(metadata.cflags), pkgconfig_include_dirs: None,
+        dependencies: Vec::new(), variables: metadata.variables, version_reqs: versions,
+        is_internal: false, kind: "pkgconfig".to_string(), link_with: Vec::new(),
+        link_whole: Vec::new(), config_tool: None,
+    })))
 }
 
 fn find_cmake(
@@ -395,7 +290,7 @@ fn find_cmake(
     version_req: Option<&str>,
     components: &[String],
 ) -> Option<Object> {
-    let probe_dir = std::path::Path::new(&vm.top_build_root)
+    let probe_dir = std::path::Path::new(&vm.build_root)
         .join("meson-private")
         .join(format!("cmake_{}", name));
     std::fs::create_dir_all(&probe_dir).ok()?;
@@ -472,6 +367,10 @@ fn find_cmake(
         link_args,
         sources: Vec::new(),
         include_dirs: Vec::new(),
+        include_dir_system: None,
+        include_type: DependencyIncludeType::Preserve,
+        pkgconfig_compile_args: None,
+        pkgconfig_include_dirs: None,
         dependencies: Vec::new(),
         variables: HashMap::new(),
         version_reqs: Vec::new(),
@@ -532,6 +431,10 @@ fn find_config_tool(name: &str, version_req: Option<&str>) -> Option<Object> {
         link_args,
         sources: Vec::new(),
         include_dirs: Vec::new(),
+        include_dir_system: None,
+        include_type: DependencyIncludeType::Preserve,
+        pkgconfig_compile_args: None,
+        pkgconfig_include_dirs: None,
         dependencies: Vec::new(),
         variables: HashMap::new(),
         version_reqs: Vec::new(),
@@ -668,6 +571,10 @@ fn find_llvm_config_tool(vm: &VM, args: &[CallArg], version_req: Option<&str>) -
         link_whole: Vec::new(),
         sources: Vec::new(),
         include_dirs: Vec::new(),
+        include_dir_system: None,
+        include_type: DependencyIncludeType::Preserve,
+        pkgconfig_compile_args: None,
+        pkgconfig_include_dirs: None,
         dependencies,
         variables: HashMap::new(),
         version_reqs: Vec::new(),
@@ -694,6 +601,10 @@ fn find_system_library(name: &str) -> Option<Object> {
             link_args: vec![format!("-l{}", name)],
             sources: Vec::new(),
             include_dirs: Vec::new(),
+            include_dir_system: None,
+            include_type: DependencyIncludeType::Preserve,
+            pkgconfig_compile_args: None,
+            pkgconfig_include_dirs: None,
             dependencies: Vec::new(),
             variables: HashMap::new(),
             version_reqs: Vec::new(),
