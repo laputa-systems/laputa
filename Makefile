@@ -392,24 +392,21 @@ profile-clean:
 # CENSUS_PROFILE=qemu-workstation-station counts the experimental native Wi-Fi station.
 CENSUS_PROFILE ?= qemu-workstation
 census-workstation: need-xsh
-	$(WORLD) build --arch $(ARCH) --jobs $(JOBS) --package linux-exec-trace
-	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build $(CENSUS_PROFILE)
-	$(HOST_XSH_ENV) $(XSH) qualification/execution-census/census.xsh -- --profile-name $(CENSUS_PROFILE) $(if $(PREVIOUS),--previous "$(PREVIOUS)")
+	$(HOST_XSH_ENV) $(XSH) ci/workstation.xsh -- census --arch $(ARCH) --jobs $(JOBS) --profile $(CENSUS_PROFILE) --previous "$(PREVIOUS)"
 
 # Join, leave and rejoin Wi-Fi networks in the Workstation guest (docs/TINYLAND.md).
 # The guest boots a kernel with simulated radios and gets an access point for them.
-wifi-workstation wifi-station: need-xsh
-	$(WORLD) build --arch $(ARCH) --jobs $(JOBS) --package linux-hwsim --package wpa_supplicant-ap
-	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build qemu-workstation
-	$(HOST_XSH_ENV) $(XSH) tests/integration/workstation_wifi.xsh $(if $(filter wifi-station,$@),-- --station)
+wifi-workstation: need-xsh
+	$(HOST_XSH_ENV) $(XSH) ci/workstation.xsh -- wifi --arch $(ARCH) --jobs $(JOBS)
+
+# The native station alone against the same access point.
+wifi-station: need-xsh
+	$(HOST_XSH_ENV) $(XSH) ci/workstation.xsh -- wifi-station --arch $(ARCH) --jobs $(JOBS)
 
 # The same for the experimental profile with the native station, which has no wpa_supplicant.
 # HOSTAPD=DIRECTORY holds the access point and its libraries, for the drill's disk only.
 wifi-workstation-station: need-xsh
-	@[ -n "$(HOSTAPD)" ] || { echo "make $@: HOSTAPD names the directory with hostapd (docs/TINYLAND.md#experimental-native-wi-fi-station)" >&2; exit 1; }
-	$(WORLD) build --arch $(ARCH) --jobs $(JOBS) --package linux-hwsim
-	$(LAPUTA_PROFILE_ENV) $(XSH_HOST) laputa.xsh -- build qemu-workstation-station
-	$(HOST_XSH_ENV) $(XSH) tests/integration/workstation_wifi.xsh -- --hostapd "$(HOSTAPD)"
+	$(HOST_XSH_ENV) $(XSH) ci/workstation.xsh -- wifi-native --arch $(ARCH) --jobs $(JOBS) --hostapd "$(HOSTAPD)"
 
 remote-workstation: need-xsh
 	$(HOST_XSH_ENV) $(XSH) tests/integration/workstation_remote.xsh -- "$(WORKSTATION_ROOT)" "$(TINYLAND_ROOT)" "$(TEST_FONT)"
