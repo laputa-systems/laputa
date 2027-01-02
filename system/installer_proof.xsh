@@ -11,6 +11,7 @@ use system.boot_next
 use system.build as system_build
 use system.build_store
 use system.image
+use system.installed_boot
 use system.profile as system_profile
 use system.qemu
 use system.types
@@ -153,6 +154,9 @@ export enum InstallerDisconnectPoint { Copy, EspWrite, GrowWrite, StateWrite }
 
 ## Power can be cut during reconstruction or the later root copy.
 export enum InstallerPowerCutPoint { RootCopy, Reconstruction }
+
+## What the target holds as an install starts: nothing, or what an earlier one left, which this one may erase only when told to.
+export enum InstallerTargetStart { Blank, Kept, Erased }
 
 ## Select the target sector from the installer's computed layout.
 export pure installer_target_fault_sector(layout: disk_layout.Layout, fault: InstallerTargetFault) -> Int {
@@ -329,6 +333,51 @@ export proc installer_proof_target_power_cut(request: InstallerProofRequest, poi
   }
   print "LAPUTA_INSTALLER_POWER_CUT_OK" $target $log
   target
+}
+
+## Require that the disk a power cut left starts nothing, that an unattended install refuses it and leaves it alone, and that one allowed to erase it completes.
+export proc installer_proof_power_cut_recovery(request: InstallerProofRequest, target: Path) [fs, process, env, net, time, error] {
+  let work = target.parent()
+  if request.arch == "x86_64" { require_unbootable(request, work, target) }
+
+  let interrupted = hash.sha256(target)?
+  let refused = fp"{work}/refused.log"
+  let again = {...request, target_image: target}
+  match installer_proof_install({...again, installer_log: refused, installer_qemu_log: fp"{work}/refused-qemu.log"}, target_start: .Kept) {
+    Err(InstallerProofError.Failed {kind: "qemu", ..}) => {}
+    Err(problem) => return Err(problem)
+    Ok(_) => fail "an unattended install erased a disk with contents"
+  }
+  installer_check_refused_target(refused)
+  guard hash.sha256(target)? == interrupted else { fail "the refused install changed the disk" }
+
+  let _ = installer_proof_install({...again, installer_log: fp"{work}/erased.log", installer_qemu_log: fp"{work}/erased-qemu.log"}, target_start: .Erased)?
+  print "LAPUTA_INSTALLER_POWER_CUT_RECOVERY_OK" $target
+}
+
+## Require that the installer stopped at the disk's contents, before it partitioned anything.
+export proc installer_check_refused_target(log: Path) [fs, error] {
+  let text = log.read_text()?.replace("\r", with: "")
+  guard "pass --erase to destroy the contents" in text else { fail "installer did not say why it refused the disk" }
+  guard installer_phase_reports(log)?.is_empty() else { fail "installer started on a disk it must refuse" }
+}
+
+proc require_unbootable(request: InstallerProofRequest, work: Path, target: Path) {
+  let config = vm.qemu_config(vm.host_target()?)?
+  let plan = {
+    config,
+    profile: request.profile,
+    kernel_boot: qemu.Firmware(vm.firmware(config)?),
+    kernel: request.outputs.kernel,
+    work,
+    root_words: [],
+    timeout_seconds: 120,
+    proof_disk: null,
+  }
+  let boot = installed_boot.start_boot(plan, "interrupted", target, .SnapshotRaw, [])?
+  defer vm.stop(boot.guest)
+  # Firmware with a built-in shell falls back to it, so match the disk's own failure rather than the end of the boot order.
+  let _ = installed_boot.await_marker(boot, "BdsDxe: failed to load Boot0001", ["laputa stub:", "Linux version", "LAPUTA_"])?
 }
 
 proc check_usb_sata_target(request: InstallerProofRequest) {
@@ -794,7 +843,8 @@ export proc installer_proof_build_and_install(request: InstallerProofRequest, to
 }
 
 ## Install an already-built installer medium to a blank disk, validate every phase and the installed receipt, and run e2fsck on the grown root.
-export proc installer_proof_install(request: InstallerProofRequest, topology: InstallerTopology = VirtioControl, medium: qemu.InstallerMedium = qemu.InstallerRaw, target_backend: qemu.InstallerTarget = qemu.InstallerTargetRaw, disconnect_point: InstallerDisconnectPoint = Copy, power_cut_point: InstallerPowerCutPoint = RootCopy) [fs, process, env, net, time, error] -> Result[InstallerProofResult, Error] {
+export proc installer_proof_install(request: InstallerProofRequest, topology: InstallerTopology = VirtioControl, medium: qemu.InstallerMedium = qemu.InstallerRaw, target_backend: qemu.InstallerTarget = qemu.InstallerTargetRaw, disconnect_point: InstallerDisconnectPoint = Copy, power_cut_point: InstallerPowerCutPoint = RootCopy, target_start: InstallerTargetStart = Blank) [fs, process, env, net, time, error] -> Result[InstallerProofResult, Error] {
+  guard target_start == .Blank or (topology == .VirtioControl and target_backend == qemu.InstallerTargetRaw) else { fail "an install onto a used disk supports only the plain target" }
   guard topology != .UsbSata or medium == qemu.InstallerRaw else { fail "USB SATA installer proof does not support a faulted medium" }
   guard topology != .UsbSata or target_backend == qemu.InstallerTargetRaw else { fail "USB SATA installer proof does not support a faulted target" }
   guard medium == qemu.InstallerRaw or target_backend == qemu.InstallerTargetRaw else { fail "medium and target faults cannot be combined" }
@@ -820,14 +870,16 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
   ensure_file(request.installer_iso, "installer-iso")
   ensure_file(request.installer_kernel, "installer-kernel")
   ensure_dir(request.work)
-  if topology == .VirtioControl and !(target_backend is .InstallerTargetNbd(_)) and target_backend != .InstallerTargetPowerCut { request.target_image.remove() }
+  if target_start == .Blank and topology == .VirtioControl and !(target_backend is .InstallerTargetNbd(_)) and target_backend != .InstallerTargetPowerCut { request.target_image.remove() }
   request.installer_log.remove()
   let target_esp_mib = host.installer_target_esp_mib()?
   let partition = image.root_partition(request.outputs.disk)?
   let image_mib = ceil_div(partition.length, 1MiB)
   ensure_dir(request.target_image.parent())
-  if topology == .UsbSata or target_backend is .InstallerTargetNbd(_) or target_backend == .InstallerTargetPowerCut { request.target_image.write_new("") } else { request.target_image.write("") }
-  request.target_image.truncate(disk_layout.ci_target_mib(target_esp_mib, image_mib, request.growth_mib) * 1MiB)
+  if target_start == .Blank {
+    if topology == .UsbSata or target_backend is .InstallerTargetNbd(_) or target_backend == .InstallerTargetPowerCut { request.target_image.write_new("") } else { request.target_image.write("") }
+    request.target_image.truncate(disk_layout.ci_target_mib(target_esp_mib, image_mib, request.growth_mib) * 1MiB)
+  }
 
   let nbd: ProcessHandle? = if let .InstallerTargetNbd(socket) = target_backend {
     let program = process.which("qemu-nbd")?
@@ -861,17 +913,13 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
       if let Err(problem) = installer_qmp_socket.remove() { eprint f"power-cut QMP socket cleanup failed: {problem.message}" }
     }
   }
-  let profile_word = if let selected = request.profile_choice {
-    f"LAPUTA_INSTALLER_PROFILE={installation_profile.installation_profile_name(selected)}"
-  } else {
-    ""
+  var choices: List[Str] = []
+  if let selected = request.profile_choice {
+    choices += [f"LAPUTA_INSTALLER_PROFILE={installation_profile.installation_profile_name(selected)}"]
   }
-  let firmware_words = if profile_word == "" { rejected_extra_word } else { f"{rejected_extra_word} {profile_word}" }
-  let kernel_cmdline = if profile_word == "" {
-    payload.payload_installer_kernel_cmdline(request.arch)
-  } else {
-    f"{payload.payload_installer_kernel_cmdline(request.arch)} {profile_word}"
-  }
+  if target_start == .Erased { choices += ["LAPUTA_INSTALLER_ERASE=1"] }
+  let firmware_words = [rejected_extra_word, @choices].join(" ")
+  let kernel_cmdline = [payload.payload_installer_kernel_cmdline(request.arch), @choices].join(" ")
   let installer_argv = if topology == .UsbSata {
     let firmware = vm.firmware(qemu_config)?
     qemu.qemu_usb_sata_installer_argv(qemu_config, firmware, firmware_words, request.installer_iso, request.target_image, qemu.SerialFile(request.installer_log), installer_qmp_socket)?

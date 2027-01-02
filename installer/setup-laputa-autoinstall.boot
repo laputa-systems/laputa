@@ -30,6 +30,7 @@ proc main() [fs, process, error] {
     if word.starts_with("LAPUTA_INSTALLER_PROFILE=") {
       argv += ["--profile", word.split("=", maxsplit: 1)[1]]
     }
+    if word == "LAPUTA_INSTALLER_ERASE=1" { argv += ["--erase"] }
   }
   match process.run(process.command_argv(p"/usr/bin/setup-laputa", argv, timeout: 600s)) {
     Ok(status) => report(if status.ok { "LAPUTA_INSTALLER_CI_OK" } else { "LAPUTA_INSTALLER_CI_FAILED" })

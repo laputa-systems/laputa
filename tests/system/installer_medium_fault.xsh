@@ -54,6 +54,18 @@ test test_power_cut_retains_only_incomplete_gpt_and_no_completion [fs, error] { 
   assert proof.installer_check_power_cut(log, target) is Err(_)
 }
 
+test test_a_refused_disk_needs_its_reason_and_no_phase [fs, error] { |ctx|
+  let log = fp"{test.temp_dir(ctx, name: "refused")?}/installer.log"
+  let refusal = "no blank disk found; pass --erase to destroy the contents of another one"
+  log.write(f"{refusal}\r\nLAPUTA_INSTALLER_CI_FAILED\r\n")
+  proof.installer_check_refused_target(log)
+  log.write("LAPUTA_INSTALLER_CI_FAILED\n")
+  assert proof.installer_check_refused_target(log) is Err(_)
+  let partition = phase.phase_line(.Partition, .Passed, 1, {bytes: 0, sha256: "", expected: ""})?
+  log.write(f"{refusal}\n{partition}\nLAPUTA_INSTALLER_CI_FAILED\n")
+  assert proof.installer_check_refused_target(log) is Err(_)
+}
+
 test test_power_cut_backend_uses_disposable_target_and_no_network [error] {
   let target = vm.qemu_target("Linux", "x86_64")?
   let config = vm.QemuConfig(p"qemu-system-x86_64", target)

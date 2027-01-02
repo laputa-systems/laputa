@@ -60,7 +60,9 @@ local repository:
   and
   `make installer-qemu-test ARCH=x86_64`, which installs Desktop.
 - Interrupted installs: the Desktop test with `LAPUTA_INSTALLER_TARGET_FAULT` set to
-  `disconnect`, `power-cut` or `power-cut-reconstruction`.
+  `disconnect`, `power-cut` or `power-cut-reconstruction`. After a power cut, the firmware must
+  find nothing to start on the disk, an unattended install must refuse it and leave it unchanged,
+  and one with `--erase` must complete.
 - Corrupted payload and recovery: the Desktop test with `LAPUTA_INSTALLER_MEDIUM_FAULT` set to
   `1` or `read-error`. Packed media reject corruption before partitioning, leaving the target
   untouched for a normal offline install afterwards.
