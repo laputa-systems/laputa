@@ -12,7 +12,7 @@ export const package_kind = "payload"
 export const ver = "1.102.0"
 
 ## Package release revision.
-export const rel = "2"
+export const rel = "3"
 
 ## The compiler and its linker run against these libraries.
 export const deps = ["musl", "llvm-toolchain", "gnu-stubs"]
@@ -155,4 +155,10 @@ export proc build(dest: Path) [fs, env, error] {
 
   # Laputa links through the LLVM package's lld; no build invokes rust-lld.
   fp"{prefix}/lib/rustlib/{arch}-unknown-linux-musl/bin/rust-lld".remove()
+
+  # No Laputa build compiles sanitizer-instrumented code.
+  let runtime_lib = fp"{prefix}/lib/rustlib/{arch}-unknown-linux-musl/lib"
+  for runtime in ["asan", "lsan", "msan", "tsan"] {
+    fp"{runtime_lib}/librustc-nightly_rt.{runtime}.a".remove()
+  }
 }
