@@ -45,7 +45,7 @@ MIRROR_SERVER_DEPS :=
 MIRROR_SERVER = cd $(MIRROR) && $(CARGO) run -j $(CARGO_JOBS) --locked --bin laputa-mirror --
 MIRROR_BIN_DEPS := mirror-bin
 MIRROR_BIN = $(CURDIR)/$(MIRROR)/target/debug/laputa-mirror
-TLS_FIXTURE_BIN = $(CURDIR)/$(MIRROR)/target/debug/trust-fixture-server
+TLS_FIXTURE_BIN = $(CURDIR)/$(TRUST_FIXTURE)/target/debug/trust-fixture-server
 endif
 
 XSH_RELEASE_DIR := $(XSH_ROOT_ABS)/target/release
@@ -89,8 +89,8 @@ REMOVE_DERIVED = rm -rf
 endif
 
 MIRROR := mirror
-# The mirror and the fixture HTTPS server of the trust tests build together.
-MIRROR_BINS := -p laputa-mirror --bin laputa-mirror -p trust-fixture-server --bin trust-fixture-server
+TRUST_FIXTURE := tests/pm/fixtures/trust-server
+MIRROR_BINS := -p laputa-mirror --bin laputa-mirror
 ifneq ($(origin DEPLOY_HOST),undefined)
 export DEPLOY_HOST
 endif
@@ -149,7 +149,7 @@ test-ci-root: host-xsh
 # digest of its Dockerfile.test) and the toolchain. The stamp of ci-host-tools and the
 # CI cache key use this digest, so neither an edit to another part of this Makefile nor
 # an XSH pin move that leaves the image alone rebuilds the mirror.
-CI_MIRROR_DIGEST = $$({ $(MAKE) -n --no-print-directory mirror-crates host-mirror; git ls-files -s -- $(MIRROR); } | $(SHA256) | cut -d ' ' -f 1)
+CI_MIRROR_DIGEST = $$({ $(MAKE) -n --no-print-directory mirror-crates host-mirror; git ls-files -s -- $(MIRROR) $(TRUST_FIXTURE); } | $(SHA256) | cut -d ' ' -f 1)
 
 # The cache key of the mirror, as a GitHub step output.
 ci-pins: need-host-xsh
@@ -187,6 +187,7 @@ test-pm: need-xsh $(MIRROR_BIN_DEPS)
 
 mirror-bin:
 	cd $(MIRROR) && $(CARGO) build -j $(CARGO_JOBS) --locked $(MIRROR_BINS)
+	cd $(TRUST_FIXTURE) && $(CARGO) build -j $(CARGO_JOBS) --locked -p trust-fixture-server
 
 # `xsht test` takes one filter per run.
 TRUST_DIRECT_PROOF = tests/system/trust_guest.xsh::trust_guest_power_cut_at_every_journal_fsync_recovers_forward
@@ -380,6 +381,10 @@ host-mirror:
 	    --mount type=bind,src=$(CURDIR)/$(MIRROR),dst=/work,readonly \
 	    --mount type=bind,src=$(MIRROR_CARGO_TARGET),dst=/target \
 	    $(XSH_TEST_IMAGE) cargo build --locked --offline --release -j $(CARGO_JOBS) --target $(HOST_TRIPLE) $(MIRROR_BINS)
+	$(HOST_CARGO_BUILD) --env RUSTUP_TOOLCHAIN=$(MIRROR_TOOLCHAIN) \
+	    --mount type=bind,src=$(CURDIR)/$(TRUST_FIXTURE),dst=/work,readonly \
+	    --mount type=bind,src=$(MIRROR_CARGO_TARGET),dst=/target \
+	    $(XSH_TEST_IMAGE) cargo build --locked --offline --release -j $(CARGO_JOBS) --target $(HOST_TRIPLE) -p trust-fixture-server
 	for bin in laputa-mirror trust-fixture-server; do \
 	    install -m 755 "$(MIRROR_CARGO_TARGET)/$(HOST_TRIPLE)/release/$$bin" "$(HOST_TOOLS_DIR)/$$bin.tmp" && \
 	    mv -f "$(HOST_TOOLS_DIR)/$$bin.tmp" "$(HOST_TOOLS_DIR)/$$bin" || exit 1; \
@@ -454,6 +459,7 @@ fetch-mirror: fetch-seed
 mirror-crates:
 	mkdir -p "$(CARGO_REGISTRY)" "$(CARGO_GIT)"
 	$(HOST_CARGO_FETCH) --env CARGO_NET_GIT_FETCH_WITH_CLI=false --mount type=bind,src=$(CURDIR)/$(MIRROR),dst=/work,readonly $(XSH_TEST_IMAGE) cargo fetch --locked
+	$(HOST_CARGO_FETCH) --env CARGO_NET_GIT_FETCH_WITH_CLI=false --mount type=bind,src=$(CURDIR)/$(TRUST_FIXTURE),dst=/work,readonly $(XSH_TEST_IMAGE) cargo fetch --locked
 
 # The networked seed inputs: the xsh-test image (XSH's Dockerfile.test) and the
 # published host-tools and package-tools images; for SEED_SOURCE=1 seed builds,

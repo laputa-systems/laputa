@@ -1,5 +1,5 @@
 [workspace]
-members = ["webauthn-minimal", "fixture-signing", "fixture-tls"]
+members = ["webauthn-minimal"]
 
 [package]
 name = "laputa-mirror"

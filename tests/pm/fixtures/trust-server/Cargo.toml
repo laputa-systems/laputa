@@ -1,0 +1,14 @@
+[workspace]
+members = ["fixture-signing", "fixture-tls", "pki"]
+resolver = "3"
+
+[patch.crates-io]
+graviola = { git = "https://github.com/laputa-systems/graviola", rev = "51f45d4c689c82ee990b4e6eb479c447f645ad6c" }
+rustls-graviola = { git = "https://github.com/laputa-systems/graviola", rev = "51f45d4c689c82ee990b4e6eb479c447f645ad6c" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

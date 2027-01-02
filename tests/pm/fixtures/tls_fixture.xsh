@@ -1,4 +1,4 @@
-##! The fixture HTTPS server the trust tests share: `mirror/fixture-tls`, built
+##! The fixture HTTPS server the trust tests share: `tests/pm/fixtures/trust-server/fixture-tls`, built
 ##! next to the mirror and named by LAPUTA_TLS_FIXTURE_BIN.
 
 ## One running server; stop it with `stop`.

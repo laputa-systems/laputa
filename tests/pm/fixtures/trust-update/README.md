@@ -32,12 +32,12 @@ trusted by production: production trusts only the provisioned key at
   of the cross-signed intermediate's DER SubjectPublicKeyInfo, which the
   release policies block.
 
-The fixture server is `mirror/fixture-tls`. `make test-pm` builds it beside the
+The fixture server is `tests/pm/fixtures/trust-server/fixture-tls`. `make test-pm` builds it beside the
 mirror and names it in `LAPUTA_TLS_FIXTURE_BIN`; tests start it through
 `tests/pm/fixtures/tls_fixture.xsh`.
 
 `generate-fixtures.sh` makes the signing keys and signs every release with
-the Graviola fixture signer in `mirror/fixture-signing`; it rotates all three
+the Graviola fixture signer in `tests/pm/fixtures/trust-server/fixture-signing`; it rotates all three
 keys and rewrites every release together. Rerun it to refresh release
 expiries (releases expire at most 90 days after generation);
 `TRUST_FIXTURE_NOW=<unix time>` reproduces the metadata of an earlier run.
@@ -46,7 +46,7 @@ Never commit a private *signing* seed.
 To rotate the test PKI, run:
 
 ```sh
-cargo test --manifest-path mirror/Cargo.toml --test trust_fixture_pki generate_trust_fixture_pki -- --ignored --exact
+cargo test --manifest-path tests/pm/fixtures/trust-server/Cargo.toml -p trust-fixture-pki --test trust_fixture_pki generate_trust_fixture_pki -- --ignored --exact
 sh tests/pm/fixtures/trust-update/generate-fixtures.sh
 ```
 
