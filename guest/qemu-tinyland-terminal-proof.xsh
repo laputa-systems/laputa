@@ -10,7 +10,8 @@ proc wait_for(marker: Path) {
 }
 
 proc terminal_proof() {
-  if "LAPUTA_QEMU_XTTY_PROOF=1" in p"/proc/cmdline".read_text()? {
+  let cmdline = p"/proc/cmdline".read_text()?
+  if "LAPUTA_QEMU_XTTY_PROOF=1" in cmdline or "LAPUTA_QEMU_TINYLAND_2D_PROOF=1" in cmdline {
     let auxv = p"/proc/self/auxv".read_bytes()?
     var size = 0
     for index in range(auxv.len() / 16) {

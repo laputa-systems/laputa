@@ -86,7 +86,7 @@ proc main() [fs, process, env, error] {
     LIBSEAT_BACKEND: "seatd",
     SEATD_SOCK: "/run/seatd.sock",
   }) {
-    let terminal = if "LAPUTA_QEMU_XTTY_PROOF=1" in p"/proc/cmdline".read_text()? {
+    let terminal = if "LAPUTA_QEMU_XTTY_PROOF=1" in p"/proc/cmdline".read_text()? or "LAPUTA_QEMU_TINYLAND_2D_PROOF=1" in p"/proc/cmdline".read_text()? {
       ["/usr/bin/xtty", "--still", "--"]
     } else {
       ["/usr/bin/ghostty-custom", "-e"]
