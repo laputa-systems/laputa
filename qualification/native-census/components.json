@@ -119,13 +119,13 @@
       "needed": ["libdrm.so.2", "librt.so"],
       "runpath": "",
       "components": [
-        {"name": "LLVM", "language": "C++", "version": "23.1.5", "origin": "llvm-static package linked into the Mesa gallium driver", "markers": ["LLVM version 23.1.5"]},
-        {"name": "LLVM libc++abi", "language": "C++", "version": "23.1.5", "origin": "llvm-static package", "markers": ["libc++abi: "]},
-        {"name": "LLVM libunwind", "language": "C++", "version": "23.1.5", "origin": "llvm-static package", "markers": ["libunwind: unsupported .eh_frame_hdr version"]}
+        {"name": "LLVM", "language": "C++", "version": "23.1.5", "origin": "historical Mesa build linked its separate LLVM library package into the gallium driver; current Mesa uses the prebuilt development archive", "markers": ["LLVM version 23.1.5"]},
+        {"name": "LLVM libc++abi", "language": "C++", "version": "23.1.5", "origin": "historical Mesa build used the LLVM toolchain runtime archives", "markers": ["libc++abi: "]},
+        {"name": "LLVM libunwind", "language": "C++", "version": "23.1.5", "origin": "historical Mesa build used the LLVM toolchain runtime archives", "markers": ["libunwind: unsupported .eh_frame_hdr version"]}
       ],
       "absent": [],
       "unknown": [
-        {"subject": "libgallium LLVM byte share", "evidence": "the shipped library is stripped, so the mesa gluon build's -Wl,-Map link map measured it: libgallium-link.map (49,181,662 bytes, sha256 81e64a716aea29803459c87dc6460e8c1efbcde61e3981282a2bb0b3ade90b8a) attributes 44,830,058 bytes in 82,172 live input sections to llvm-static archives, 56% of the 80,492,448-byte linked image and 64% of the 69,526,696-byte shipped file; llvm-toolchain libc++/unwind adds 416,944 bytes in 2,311 live input sections, and all live input sections total 80,655,466 bytes", "settle": "Rebuild Mesa through packages/mesa/PKGBUILD.xsh, which rewrites the libgallium link edge with -Wl,-Map=libgallium-link.map and prints the llvm-static, llvm23 and total live input-section bytes to the mesa build log", "settled": true},
+        {"subject": "libgallium LLVM byte share", "evidence": "the historical shipped library is stripped, so its mesa gluon build's -Wl,-Map link map measured it: libgallium-link.map (49,181,662 bytes, sha256 81e64a716aea29803459c87dc6460e8c1efbcde61e3981282a2bb0b3ade90b8a) attributes 44,830,058 bytes in 82,172 live input sections to the historical separate LLVM library archives, 56% of the 80,492,448-byte linked image and 64% of the 69,526,696-byte shipped file; llvm-toolchain libc++/unwind adds 416,944 bytes in 2,311 live input sections, and all live input sections total 80,655,466 bytes", "settle": "Rebuild Mesa through packages/mesa/PKGBUILD.xsh, which rewrites the libgallium link edge with -Wl,-Map=libgallium-link.map and prints the LLVM development archive, llvm23 and total live input-section bytes to the mesa build log", "settled": false},
         {"subject": "Mesa vendored C (xxhash, util, NIR)", "evidence": "XXH strings occur, but vendored sources are Mesa own and are not separate dependencies; the shipped libgallium exports 83 symbols through a version script, so no vendored object is a provider", "settle": "Mesa 26.2.4 subprojects and src/util tree", "settled": true}
       ]
     },
@@ -135,8 +135,8 @@
       "needed": ["librt.so", "libdrm.so.2", "libwayland-client.so.0"],
       "runpath": "",
       "components": [
-        {"name": "LLVM", "language": "C++", "version": "23.1.5", "origin": "llvm-static package linked into lavapipe", "markers": ["LLVM version 23.1.5", "llvmpipe (LLVM 23.1.5"]},
-        {"name": "LLVM libc++abi", "language": "C++", "version": "23.1.5", "origin": "llvm-static package", "markers": ["libc++abi: "]}
+        {"name": "LLVM", "language": "C++", "version": "23.1.5", "origin": "historical Mesa build linked its separate LLVM library package into lavapipe; current Mesa uses the prebuilt development archive", "markers": ["LLVM version 23.1.5", "llvmpipe (LLVM 23.1.5"]},
+        {"name": "LLVM libc++abi", "language": "C++", "version": "23.1.5", "origin": "historical Mesa build used the LLVM toolchain runtime archives", "markers": ["libc++abi: "]}
       ],
       "absent": [],
       "unknown": [

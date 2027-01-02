@@ -38,7 +38,7 @@ From the repository root, with the pinned host tools on `PATH`, run
 ```sh
 export XSH_MODULE_PATH="$PWD"
 xsh qualification/native-census/census.xsh -- dependencies
-xsh qualification/native-census/census.xsh -- dependencies --providers llvm-toolchain --providers llvm-static
+xsh qualification/native-census/census.xsh -- dependencies --providers llvm-toolchain
 xsh qualification/native-census/census.xsh -- ratchet HEAD^1
 ```
 
@@ -200,7 +200,7 @@ is native code a Rust replacement could plausibly remove.
 
 `play` declares `libva` for the FFmpeg runtime, which links it.
 `libxkbcommon` declares `xkeyboard-config` for its keyboard data. The earlier
-root plan had 20 build-only packages: `llvm-toolchain`, `llvm-static`, `cargo`,
+root plan had 20 build-only packages: `llvm-toolchain`, a separate LLVM library producer, `cargo`,
 `cmake`, `muon`, `samurai`, `pkgconf`, `tic`, `linux-headers`, `gnu-stubs`,
 `expat`, `vulkan-headers`, `wayland-dev`, `wayland-protocols`,
 `wayland-libs-server`, `wayland-libs-cursor`, and the four optional font packs.
@@ -355,21 +355,23 @@ only imported zlib function.
 ## Other binaries in the root
 
 **Mesa.** `libgallium-26.2.4.so` (69,526,696 bytes) and `libvulkan_lvp.so`
-(72,800,264) each embed LLVM 23.1.5 from `llvm-static` with its libc++abi, and
+(72,800,264) in this historical build each embed LLVM 23.1.5 from the former
+separate LLVM library build with the toolchain libc++abi, and
 libgallium also carries LLVM's libunwind. Both are stripped and need
 `librt.so` (musl's libc alias) and `libdrm.so.2`. `libvulkan_lvp.so`
 exports its LLVM symbols dynamically: 26,119 `llvm::` symbols carry 14,039,676
 of the library's 15,246,662 dynamic symbol bytes — 92% of that symbol table and
 19% of the 72,800,264-byte file, before section padding. `libgallium-26.2.4.so` exports only 83
-symbols through a version script and links `llvm-static` with
+symbols through a version script and linked those static LLVM archives with
 `-Wl,--gc-sections`; the string `LLVM version 23.1.5` is present but no
 `llvm::` symbol survives in the stripped library. The Mesa recipe builds the
 link with `-Wl,-Map=libgallium-link.map` and reports the live input-section
 totals to its build log: the 49,181,662-byte map attributes 44,830,058 bytes in
-82,172 sections to `llvm-static` archives and 416,944 bytes in 2,311 sections
+82,172 sections to those historical LLVM archives and 416,944 bytes in 2,311 sections
 to llvm-toolchain's libc++ and libunwind. That is 56% of the 80,492,448-byte
 linked image and 64% of the 69,526,696-byte stripped file, and it closes the
-byte-share attribution.
+byte-share attribution for that build. Mesa now consumes the prebuilt LLVM
+development archive; its rebuilt byte shares and census remain to be measured.
 
 **tinyland.** It needs only `libc.so` (musl) and has no `RUNPATH`; at `d4601fa`
 it also needed `libseat.so.1`. Its only static native code observed is the LLVM libunwind
