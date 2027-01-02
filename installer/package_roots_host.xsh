@@ -1,4 +1,4 @@
-##! Compose the installer and tools roots from the local mirror.
+##! Compose the installer and tools roots from the local repository.
 use seed.world
 
 error InstallerPackageHostError = Failed : InvalidData
@@ -19,7 +19,7 @@ proc compose(repo_url: Str, plan: Path, store: Path, output: Path, roots: List[S
   world.host_pm_compose(repo_url, input: plan, store:, runtime_roots: roots, output:)
 }
 
-## Import the installer's package closure for ARCH from the mirror at REPO_URL into PACKAGES, which must not exist yet, then compose ROOTS.
+## Import the installer's package closure for ARCH from the repository at REPO_URL into PACKAGES, which must not exist yet, then compose ROOTS.
 export proc prepare(
   root: Path,
   arch: Str,
@@ -34,7 +34,7 @@ export proc prepare(
 
   guard repo_url != "" else {
     return Err(
-      InstallerPackageHostError.Failed("the installer needs LAPUTA_REPO_URL, the local mirror (`make mirror`)"),
+      InstallerPackageHostError.Failed("the installer needs LAPUTA_REPO_URL, a package repository"),
     )
   }
 
@@ -60,7 +60,7 @@ export proc prepare(
     target: f"{arch}-linux-musl",
     output: plan,
   )
-  world.require_mirror_plan(plan, repo_url)
+  world.require_repo_plan(plan, repo_url)
   world.host_pm_build(repo_url, input: plan, store:, jobs:)
 
   compose(repo_url, plan, store, roots.installer, installer_roots())

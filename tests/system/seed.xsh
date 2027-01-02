@@ -554,20 +554,20 @@ test test_world_containers_confine_the_kernel_tasks_only_when_asked [error] {
   assert "--env XSH_LINUX_KBUILD_CONFINE=1 --workdir /src/laputa laputa-package-tools:aarch64-b" in confined.join(" ")
 }
 
-test test_host_mirror_refuses_a_toolchain_other_than_xsh_roots [fs, process, error] { |ctx|
+test test_host_trust_fixture_refuses_a_toolchain_other_than_xsh_roots [fs, process, error] { |ctx|
   test.skip("needs make") when process.which("make") is Err(_)
-  let mirror_toolchain = p"mirror/rust-toolchain.toml".read_text()?
+  let fixture_toolchain = p"tests/pm/fixtures/trust-server/rust-toolchain.toml".read_text()?
   for accepted in [false, true] {
-    let xsh_root = test.temp_dir(ctx, name: "mirror-toolchain")?
-    let toolchain = if accepted { mirror_toolchain } else { "[toolchain]\nchannel = \"nightly-1999-01-01\"\n" }
+    let xsh_root = test.temp_dir(ctx, name: "fixture-toolchain")?
+    let toolchain = if accepted { fixture_toolchain } else { "[toolchain]\nchannel = \"nightly-1999-01-01\"\n" }
     fp"{xsh_root}/rust-toolchain.toml".write(toolchain)
     let stdout = fp"{xsh_root}/stdout"
     let stderr = fp"{xsh_root}/stderr"
     let make = process.which("make")?
-    let argv = ["make", "--no-print-directory", "host-mirror", "HOST_OS=Linux", "HOST_DOCKER_RUN=false", f"XSH_ROOT={xsh_root}"]
+    let argv = ["make", "--no-print-directory", "host-trust-fixture", "HOST_OS=Linux", "HOST_DOCKER_RUN=false", f"XSH_ROOT={xsh_root}"]
     let status = process.run(process.command_argv(make, argv, stdout:, stderr:, timeout: 30s))?
     let errors = stderr.read_text()?
-    let refused = "is not XSH_ROOT's" in errors
+    let refused = "fixture toolchain does not match XSH_ROOT" in errors
     assert refused != accepted, errors
     assert ! status.ok, errors
   }

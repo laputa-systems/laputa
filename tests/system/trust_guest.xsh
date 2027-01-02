@@ -616,7 +616,7 @@ proc serve_release_c(ctx: TestContext, name: Str, drip = 0, delay_ms = 0) -> Res
 
 proc tls_fixture_or_skip() {
   if tls_fixture.binary()? == null {
-    test.skip("guest proof needs the fixture TLS server; run make host-mirror")
+    test.skip("guest proof needs the fixture TLS server; run make host-trust-fixture")
   }
 }
 

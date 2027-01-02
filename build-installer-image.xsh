@@ -265,7 +265,7 @@ proc build_host() {
   let iso = host.installer_env_path("LAPUTA_INSTALLER_ISO", fp"{work}/laputa-installer-{arch}.iso")?
   let kernel = host.installer_env_path("LAPUTA_INSTALLER_KERNEL", fp"{work}/laputa-installer-{arch}.vmlinuz")?
   let kernel_source_raw = host.installer_env_value("LAPUTA_INSTALLER_KERNEL_SOURCE", "")
-  let repo_url = host.installer_env_value("LAPUTA_REPO_URL", "http://127.0.0.1:3000")
+  let repo_url = host.installer_env_value("LAPUTA_REPO_URL", host.installer_default_repo_url())
   let selection = media_host.media_selection(host.installer_profile()?)
   let xsh = host.installer_env_path("XSH_HOST", process.which("xsh")?)?
   let target_esp_mb = f"{host.installer_target_esp_mib()?}"

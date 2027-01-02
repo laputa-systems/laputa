@@ -43,7 +43,7 @@ too. The XSH trust policy test also needs `docker pull debian:stable-slim`. Run 
 root, the three tests that make a directory read-only skip, because root
 writes through it. You don't need a Rust toolchain or a pre-built XSH. `make
 host-xsh` downloads the pinned XSH release's static binaries (no compiling) and
-`make mirror` builds the mirror in XSH's own build image.
+the trust fixture is built in XSH's own test image.
 
 The default `REPO_URL` is `file://$HOME/.local/share/laputa/mirror`, the
 persistent package repository directory outside the checkout. It survives
@@ -59,8 +59,7 @@ The x86_64 compiler wrapper defaults to `-march=x86-64-v3`
 need a CPU that supports that baseline.
 
 On macOS (Apple Silicon), build XSH's release binaries (`xsh` and `xsht`)
-with `cargo build --release` in `XSH_ROOT`. The mirror and `make mirror-test`
-run through `cargo`. Docker must run `linux/arm64` natively (for example
+with `cargo build --release` in `XSH_ROOT`. The trust fixture builds through `cargo`. Docker must run `linux/arm64` natively (for example
 OrbStack).
 
 VM host requirements belong to [QEMU](QEMU.md#host-requirements),
@@ -180,7 +179,7 @@ external IP endpoints through the container network. Loopback remains available.
 Profiles with `LAPUTA_REPO_URL` retain Docker networking because PM fetches the
 configured repository's index and artifacts inside the container. That path
 also exposes networking to recipes and remains outside the offline boundary.
-World fetch and mirror publication run on the host.
+World fetch and repository publication run on the host.
 
 The trusted bootstrap closure includes the Docker daemon and Linux kernel,
 the complete package-tools image, the mounted XSH seed, and the checkout.
@@ -271,7 +270,7 @@ Pins move with every merge, and the stored inputs only with `make fetch`.
 `make fetch-check` needs no network and takes a few seconds. It says whether
 the stored inputs are enough for this checkout, and names what is missing.
 
-PM has no default remote; these make targets use the loopback mirror.
+PM has no default remote; these make targets use the local file repository.
 
 - `make build` plans and builds in package-tools with `--network none`. The
   checkout, with the source cache, is mounted read-only. The artifact store
@@ -330,14 +329,14 @@ PM has no default remote; these make targets use the loopback mirror.
   `kbuild.plan_builtin_archives_with_analysis_workers`; worker inputs carry
   prepared items. Plan-only cache hits validate the summary without reading the
   full report.
-- Containers have no network, so only host processes reach the mirror.
+- Containers have no network, so only host processes reach the repository.
   Host planning, importing, publishing, and composition call typed PM operations
   in the same process under a scoped `XSH_PM_REPO` value.
   `make publish` builds the same selection (a no-op when nothing changed),
   then `pm repo publish` uploads that plan's verified artifacts from the
   host.
-- `make root` plans `PKGS` against the mirror on the host and requires every
-  node to be an exact mirror artifact. It imports their closure into a fresh
+- `make root` plans `PKGS` against the repository on the host and requires every
+  node to be an exact repository artifact. It imports their closure into a fresh
   store under `.out/world/<arch>/root/`. Then, in an offline container, it
   composes the root, runs musl's loader over every dynamic ELF inside it, and
   runs the root's own `xsh`. `inspection.json`, `files.txt` and
@@ -355,7 +354,7 @@ mounts (`/output`, the store at `/artifacts`, and the Kbuild cache) to the host
 user that started the build. So the world, the store, and profile outputs
 under `.out/` and `target/` belong to you after every run, failed or not.
 
-The cargo builds in `xsh-test` (`make seed`, the mirror) still
+The cargo builds in `xsh-test` (the seed and trust fixture) still
 leave root-owned target directories, so `make clean` and `make root` delete
 derived state from a container on Linux and no `sudo` is needed.
 
@@ -429,14 +428,13 @@ make profile-clean
 
 The profile CLI (`laputa.xsh`) builds its artifacts into the same store in
 native Docker and boots the result in QEMU on the host. It needs `make seed`
-but not the mirror. [QEMU proof](QEMU.md) covers its outputs, host
+but no package repository. [QEMU proof](QEMU.md) covers its outputs, host
 requirements, and the proof contract.
 
 ## Installer
 
 `make installer-image` and `make installer-qemu-test` take `ARCH` and import
-their package roots from the local mirror, so `make mirror` must be running
-and `make publish` done. See [installer](INSTALLER.md).
+their package roots from the file repository, so `make publish` must be done first. See [installer](INSTALLER.md).
 
 ## Verify the artifact store
 
@@ -507,20 +505,19 @@ The unrecovered `refs/stash` object is `92dc314a6198cf00e3aec1f05d72537e81a3a6da
 | Path | Holds | Removed by |
 |---|---|---|
 | `.cache/sources/sha256/` | fetched upstream sources, by digest | `make distclean` |
-| `.cache/cargo/` | XSH and mirror crates | `make distclean` |
+| `.cache/cargo/` | XSH and trust fixture crates | `make distclean` |
 | `.cache/asterinas/` | pinned Asterinas and XSH source caches | `make asterinas-clean` |
-| `.out/host/<arch>/` | host `xsh`/`xshi`/`xsht`, `laputa-mirror` and `trust-fixture-server` (Linux) | `make clean` |
-| `.out/xsh-target/`, `.out/mirror-target/` | incremental cargo targets for the seed and host tools | `make clean` |
+| `.out/host/<arch>/` | host `xsh`/`xshi`/`xsht`, `trust-fixture-server` (Linux) | `make clean` |
+| `.out/xsh-target/`, `.out/fixture-target/` | incremental cargo targets for the seed and host tools | `make clean` |
 | `.out/seed/<arch>/` | the XSH seed and its manifest | `make clean` |
 | `.out/artifacts/<arch>/` | the PM artifact store, which is the build cache | `make clean` |
 | `.out/world/<arch>/` | the last plan and the `make root` tree | `make clean` |
 | `.out/cache/linux-kbuild/` | the kernel recipe's Kbuild plan cache | `make clean` |
 | `.out/asterinas-firecracker/` | immutable Asterinas + Laputa bundles, writable run disks, and logs | `make asterinas-clean` |
-| `~/.local/share/laputa/mirror/` | local mirror data (`MIRROR_DATA`) | retained |
+| `~/.local/share/laputa/mirror/` | default file repository (`REPO_URL`) | retained |
 | `target/` | profile (`target/laputa/`) and installer outputs | `make clean` |
 
-`make clean` removes checkout build outputs and preserves mirror data,
-Asterinas run disks, installed mirror dependencies, and shared Docker state.
+`make clean` removes checkout build outputs and preserves repository data, Asterinas run disks, fetched inputs, and shared Docker state.
 `make distclean` also removes `.cache/`, the `laputa-*` build images, and the
 legacy Laputa Docker volumes. `make fetch` restores the fetched inputs.
 Both targets preserve the `xsh-test` images. Laputa tags its build image `xsh-test:<digest>`, the first 16 hex digits
@@ -537,22 +534,21 @@ below carry behavior not stated elsewhere in this guide.
 |---|---|
 | `make host-xsh` | the pinned XSH release's static musl `xsh`/`xshi`/`xsht` for the host arch in `.out/host/<arch>/`, downloaded and checked by `ci/xsh-release`; a current install is a stamp comparison. It also runs `make vmlib` |
 | `make vmlib` | `vmlib/vm.xsh`, `vmlib/c_build.xsh` and `vmlib/confined_task.xsh`, from the release `ci/vm-module.lock` pins; a current install is three digest comparisons, and every target that runs host XSH depends on it |
-| `make ci-host-tools` | what `make test-ci` runs for the host tools: `host-xsh`, then `xsh-test-pull`, `mirror-crates` and `host-mirror` only when the digest in `.out/host/<arch>/laputa-mirror.inputs` (the mirror's tracked files and build commands, which name the `xsh-test` image; needs `XSH_ROOT`) is missing or differs |
-| `make xsh-test-image` | build the `xsh-test` image from `XSH_ROOT`'s `Dockerfile.test` with Docker Buildx unless it exists (`make fetch` and `xsh-test-pull` provide it too; `host-mirror` needs it and names these targets when it is missing) |
+| `make ci-host-tools` | installs host XSH and builds the trust fixture in the pinned image when its input digest changes |
+| `make xsh-test-image` | build the `xsh-test` image from `XSH_ROOT`'s `Dockerfile.test` with Docker Buildx unless it exists (`make fetch` and `xsh-test-pull` provide it too; `host-trust-fixture` needs it and names these targets when it is missing) |
 | `make check` | `xsht check` over the tree, plus XSH scripts without a `.xsh` name, found by their `#!/bin/xsh` shebang |
 | `make lint` | `xsht lint` over the workspace configured in `xsht-config.ini` (report only; never `--fix`) |
 | `make fetch` | pinned sources into `.cache/sources/sha256/` (`pm sources fetch`), XSH's crates, the `xsh-test` image, and the published build images |
-| `make fetch-check` | contacts no host; names each seed input and pinned source that `make fetch` still has to get, and each lockfile that has to be stored before its crates have names, and fails when there is one. A stored source counts by its name, which is the SHA-256 it was checked against. The mirror's own crates are not covered |
-| `make fetch-mirror` | fetch the mirror's locked crates into the shared Cargo registry using the local `xsh-test` image |
-| `make mirror-crates` | the crate fetch of `make fetch-mirror` alone, without the seed inputs |
+| `make fetch-check` | contacts no host; names each seed input and pinned source that `make fetch` still has to get, and each lockfile that has to be stored before its crates have names, and fails when there is one. A stored source counts by its name, which is the SHA-256 it was checked against. The trust fixture crates are not covered |
+| `make fetch-trust-fixture` | fetch the fixture workspace crates using the test image |
+| `make trust-fixture-crates` | fetch only the fixture crates |
+| `make trust-fixture-test` | run the fixture workspace tests |
 | `make xsh-test-pull` | pull the `xsh-test` image that `XSH_ROOT`'s `dev/images.lock` publishes and tag it as the image `make xsh-test-image` would build; refuses a lock whose digest is not `Dockerfile.test`'s |
 | `make seed-smoke` | the seed in package-tools with `--network none`: offline plan plus a PM subset |
-| `make mirror-build` | host `cargo build` for `mirror/`; needs a host Rust toolchain |
 | `make update-checksums` | `pm repo update-checksums` for every recipe (networked) |
 | `make store-gc` | remove store artifacts that neither the last world plan nor a profile plan names (between builds only) |
 | `make verify` | the whole host proof from `make clean`, one step at a time, with logs and a timing table in `.out/verify/` |
 | `make clean`, `make distclean` | see [derived state](#derived-state) |
 
-Suites (including `test-pm-docker` and `test-pm-native`) are in [testing](TESTING.md), mirror targets in [mirror usage](../mirror/README.md)
-and [mirror deployment](MIRROR-DEPLOYMENT.md), and `asterinas-*` targets in
-[Asterinas](ASTERINAS.md).
+Suites (including `test-pm-docker` and `test-pm-native`) are in [testing](TESTING.md),
+and `asterinas-*` targets in [Asterinas](ASTERINAS.md).

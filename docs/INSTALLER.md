@@ -17,7 +17,7 @@ configuration is the profile overlay. aarch64 images carry `qemu-maintained`.
 ## One offline image for Server and Desktop
 
 Run `make installer-image ARCH=x86_64` with the
-installer packages available in the local mirror described below. This builds
+installer packages available in the local repository described below. This builds
 both generations and writes
 `target/laputa-installer-x86_64/laputa-installer-x86_64.iso`. The installer
 boots the Server kernel and opens an interactive console on this medium.
@@ -49,7 +49,7 @@ before growth. Single-profile media still carry a raw root filesystem.
 
 The image built on 2027-01-02 is 696,256,000 bytes (664 MiB). Both offline installs pass from it
 under KVM, and so do the five fault runs. To repeat the proof, with the installer packages in the
-local mirror:
+local repository:
 
 - Image and size:
   `make installer-image ARCH=x86_64`, then
@@ -66,9 +66,9 @@ local mirror:
   untouched for a normal offline install afterwards.
 
 The installer's own root (the environment that runs `setup-laputa`) comes from
-the local mirror, like `make root`'s, so build and publish its packages first
-(`make build`, `make mirror`, `make publish` for `baselayout xsh xinit
-laputa-fs laputa-net e2fsprogs xfsprogs`). The profile build needs no mirror.
+the local repository, like `make root`'s, so build and publish its packages first
+(`make build`, `make publish` for `baselayout xsh xinit
+laputa-fs laputa-net e2fsprogs xfsprogs`). The profile build needs no repository.
 
 ## Boot model
 
@@ -471,13 +471,13 @@ inside an 8-CPU slot:
 
 ## Entry points
 
-`ARCH` defaults to the host's and `MIRROR_URL` to the loopback mirror. The
+`ARCH` defaults to the host's and `REPO_URL` to `file://$HOME/.local/share/laputa/mirror`. The
 installer QEMU harnesses take the host target and QEMU executable from
 `vmlib.vm`'s `vm.host_target`/`vm.qemu_config`, build their command lines in
 `system/qemu.xsh`, and supervise the installer guest with `vm.start`,
 `vm.watch` and `vm.stop`; failures print the tails of the serial console and
 QEMU logs. The manual harness is aarch64-only, requires an aarch64 host, and
-receives `MIRROR_URL` as `LAPUTA_REPO_URL`. Variables are read in
+receives `REPO_URL` as `LAPUTA_REPO_URL`. Variables are read in
 `build-installer-common.xsh`, `build-installer-image.xsh`,
 `installer-qemu-test.xsh`, `installer-generation-test.xsh`, `installer-update-test.xsh`, `installer-disk-test.xsh`,
 and `installer-qemu-manual.xsh`.
@@ -628,9 +628,9 @@ and `installer-qemu-manual.xsh`.
   `LAPUTA_KERNEL_CMDLINE` or `LAPUTA_INSTALLER_KERNEL_CMDLINE`), and starts
   QEMU with stdio serial and no monitor, so `^C` interrupts QEMU. In the guest
   run `setup-laputa` (`setup-laputa --ci` for a CI-sized disk). The target sets
-  the XSH module path and passes `MIRROR_URL` and `INSTALLER_PROFILE` to the image
-  builder. The aarch64 installer packages must be published to the running
-  mirror.
+  the XSH module path and passes `REPO_URL` and `INSTALLER_PROFILE` to the image
+  builder. The aarch64 installer packages must be published to the
+  repository.
 
 ## Components
 
@@ -659,7 +659,7 @@ and `installer-qemu-manual.xsh`.
 - `xfsprogs` provides `mkfs.xfs`, which formats state, and `xfs_repair`.
 
 `installer/package_roots_host.xsh` plans the installer and image-tools roots
-against the mirror on the host, requires every node to be an exact mirror
+against the repository on the host, requires every node to be an exact repository
 artifact, imports them into a fresh store under the work tree's `packages/`,
 and composes both roots from that one plan. Composition is file extraction on
 the host; no container writes into the work tree. The installer root is

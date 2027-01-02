@@ -9,7 +9,7 @@
 # release that infra/asterinas/inputs.lock pins (ci/xsh-release), downloaded and
 # checked by `make host-xsh` into .out/host/<host arch>/: nothing compiles XSH
 # here. XSH_ROOT still supplies the module tree (core/, which includes the test
-# support modules no release ships) and the `xsh-test` image the mirror builds in.
+# support modules no release ships) and the `xsh-test` image the trust fixture builds in.
 
 # A linked git worktree's `../xsh` is not beside its checkout; the shared
 # checkout sits beside the main repository root. Fall back to that when the
@@ -30,21 +30,14 @@ HOST_TRIPLE := $(HOST_ARCH)-unknown-linux-musl
 HOST_DOCKER_PLATFORM := linux/$(if $(filter x86_64,$(HOST_ARCH)),amd64,arm64)
 HOST_TOOLS_DIR := $(CURDIR)/.out/host/$(HOST_ARCH)
 
-# Linux hosts run the mirror built by `make host-mirror` (its crates come from
-# `make fetch`); macOS developers run it through their cargo.
+# The trust fixture is built offline in the XSH test image on Linux.
 ifeq ($(HOST_OS),Linux)
-FETCH_HOST_MIRROR := fetch-mirror
-MIRROR_SERVER_DEPS := host-mirror
-MIRROR_SERVER = "$(HOST_TOOLS_DIR)/laputa-mirror"
-MIRROR_BIN_DEPS := host-mirror
-MIRROR_BIN = $(HOST_TOOLS_DIR)/laputa-mirror
+FETCH_HOST_FIXTURE := fetch-trust-fixture
+FIXTURE_BIN_DEPS := host-trust-fixture
 TLS_FIXTURE_BIN = $(HOST_TOOLS_DIR)/trust-fixture-server
 else
-FETCH_HOST_MIRROR :=
-MIRROR_SERVER_DEPS :=
-MIRROR_SERVER = cd $(MIRROR) && $(CARGO) run -j $(CARGO_JOBS) --locked --bin laputa-mirror --
-MIRROR_BIN_DEPS := mirror-bin
-MIRROR_BIN = $(CURDIR)/$(MIRROR)/target/debug/laputa-mirror
+FETCH_HOST_FIXTURE :=
+FIXTURE_BIN_DEPS := trust-fixture-bin
 TLS_FIXTURE_BIN = $(CURDIR)/$(TRUST_FIXTURE)/target/debug/trust-fixture-server
 endif
 
@@ -88,16 +81,10 @@ else
 REMOVE_DERIVED = rm -rf
 endif
 
-MIRROR := mirror
 TRUST_FIXTURE := tests/pm/fixtures/trust-server
-MIRROR_BINS := -p laputa-mirror --bin laputa-mirror
-ifneq ($(origin DEPLOY_HOST),undefined)
-export DEPLOY_HOST
-endif
-PNPM_ROOT ?= $(MIRROR)/target/pnpm
 
-.PHONY: check lint test test-root test-ci test-ci-root ci-pins ci-keys ci-host-tools test-components-integration test-pm mirror-bin test-system test-xinit test-linux test-bench verify store-gc clean distclean fetch fetch-check fetch-seed seed seed-smoke \
-	need-xsh need-host-xsh host-xsh vmlib host-mirror fetch-mirror mirror-crates xsh-test-pull xsh-test-image \
+.PHONY: check lint test test-root test-ci test-ci-root ci-pins ci-keys ci-host-tools test-components-integration test-pm trust-fixture-bin test-system test-xinit test-linux test-bench verify store-gc clean distclean fetch fetch-check fetch-seed seed seed-smoke \
+	need-xsh need-host-xsh host-xsh vmlib host-trust-fixture trust-fixture-test fetch-trust-fixture trust-fixture-crates xsh-test-pull xsh-test-image \
 	plan build publish root \
 	firecracker-fetch test-trust-guest-qemu test-firecracker-proof test-firecracker test-firecracker-restore test-firecracker-density \
 	test-firecracker-persistent bench-firecracker-persistent \
@@ -106,10 +93,9 @@ PNPM_ROOT ?= $(MIRROR)/target/pnpm
 	profile-plan profile-build profile-test profile-boot profile-clean census-workstation wifi-workstation terminal-workstation remote-workstation \
 	test-pm-native test-pm-docker xsh-native update-checksums \
 	installer-profile installer-image installer-census installer-qemu-test installer-disk-test \
-	installer-generation-test installer-update-test installer-qemu-manual \
-	mirror mirror-build mirror-test mirror-frontend mirror-demo mirror-build-x86_64-musl deploy-mirror deploy-mirror-fresh preflight-mirror mirror-clean
+	installer-generation-test installer-update-test installer-qemu-manual
 
-# xsht-config.ini owns the module path and the excluded fixture and mirror trees.
+# xsht-config.ini owns the module path and the excluded fixture trees.
 # xsht finds only *.xsh files; XSH programs installed under other names (boot
 # hooks, rootfs commands such as getent) are found by their shebang.
 XSH_SHEBANG_SCRIPTS = $(shell git grep -l -e '^\#!/bin/xsh' -- ':!*.xsh' ':!tests/pm/fixtures')
@@ -129,8 +115,8 @@ test-root: need-xsh
 
 # `make test` on a Linux host with only git, make, Docker, curl, tar, xz, rg and jaq, such
 # as a hosted CI runner: the XSH release infra/asterinas/inputs.lock pins (host tools,
-# no compiling), the XSH commit's source snapshot for the xsh-test image the mirror
-# builds in, and the mirror's crates. The snapshot is prepared by XSH, so the host tools
+# no compiling), the XSH commit's source snapshot for the xsh-test image the fixture
+# builds in, and the fixture's crates. The snapshot is prepared by XSH, so the host tools
 # come first: test-ci installs them, and ci-pins expects them already installed.
 CI_PREPARE = prepared="$$($(HOST_XSH_ENV) $(XSH) infra/asterinas/prepare-xsh.xsh)" && \
 	    snapshot="$$(printf '%s\n' "$$prepared" | sed -n 1p)" && test -d "$$snapshot"
@@ -138,55 +124,42 @@ CI_SNAPSHOT_MAKE = $(MAKE) --no-print-directory XSH_ROOT="$$snapshot"
 test-ci: host-xsh
 	@$(CI_PREPARE) && \
 	    $(CI_SNAPSHOT_MAKE) ci-host-tools && \
-	    $(CI_SNAPSHOT_MAKE) MIRROR_BIN_DEPS= test
+	    $(CI_SNAPSHOT_MAKE) FIXTURE_BIN_DEPS= test
 
 # What `make test-ci` had to skip, run as root after it.
 test-ci-root: host-xsh
 	@$(CI_PREPARE) && $(CI_SNAPSHOT_MAKE) test-root
 
-# What decides the mirror apart from its tracked files: the commands its build runs, as
-# make expands them for the snapshot (XSH_ROOT), which name the xsh-test image (the
-# digest of its Dockerfile.test) and the toolchain. The stamp of ci-host-tools and the
-# CI cache key use this digest, so neither an edit to another part of this Makefile nor
-# an XSH pin move that leaves the image alone rebuilds the mirror.
-CI_MIRROR_DIGEST = $$({ $(MAKE) -n --no-print-directory mirror-crates host-mirror; git ls-files -s -- $(MIRROR) $(TRUST_FIXTURE); } | $(SHA256) | cut -d ' ' -f 1)
+# The fixture cache key includes its tracked inputs and build commands.
+CI_FIXTURE_DIGEST = $$({ $(MAKE) -n --no-print-directory trust-fixture-crates host-trust-fixture; git ls-files -s -- $(TRUST_FIXTURE); } | $(SHA256) | cut -d ' ' -f 1)
 
-# The cache key of the mirror, as a GitHub step output.
 ci-pins: need-host-xsh
 	@$(CI_PREPARE) && $(CI_SNAPSHOT_MAKE) ci-keys
 
 ci-keys:
-	@echo "mirror=host-mirror-v4-$(HOST_OS)-$(HOST_ARCH)-$(CI_MIRROR_DIGEST)"
+	@echo "trust_fixture=trust-fixture-v1-$(HOST_OS)-$(HOST_ARCH)-$(CI_FIXTURE_DIGEST)"
 
-# The host tools of test-ci: the pinned XSH release, which `make host-xsh` downloads and
-# verifies in a couple of seconds, and the mirror, which compiles in the xsh-test image
-# (about two minutes) and is built only when its inputs changed. The mirror records the
-# digest of everything that determines it next to its binary in .out/host/<arch>/; a
-# matching stamp and a present binary skip the image pull and the build. CI persists
-# the mirror with a cache keyed by the same digest.
 ci-host-tools: host-xsh
 	@dir="$(HOST_TOOLS_DIR)"; \
-	    mirror_key="$(CI_MIRROR_DIGEST)"; \
-	    if [ "$$(cat "$$dir/laputa-mirror.inputs" 2>/dev/null)" = "$$mirror_key" ] && [ -x "$$dir/laputa-mirror" ] && [ -x "$$dir/trust-fixture-server" ]; then \
-	        echo "mirror current for $$mirror_key"; \
+	    key="$(CI_FIXTURE_DIGEST)"; \
+	    if [ "$$(cat "$$dir/trust-fixture-server.inputs" 2>/dev/null)" = "$$key" ] && [ -x "$$dir/trust-fixture-server" ]; then \
+	        echo "trust fixture current for $$key"; \
 	    else \
 	        $(MAKE) --no-print-directory xsh-test-pull || exit 1; \
-	        rm -f "$$dir/laputa-mirror.inputs"; \
-	        $(MAKE) --no-print-directory mirror-crates host-mirror || exit 1; \
-	        printf '%s' "$$mirror_key" > "$$dir/laputa-mirror.inputs"; \
+	        rm -f "$$dir/trust-fixture-server.inputs"; \
+	        $(MAKE) --no-print-directory trust-fixture-crates host-trust-fixture || exit 1; \
+	        printf '%s' "$$key" > "$$dir/trust-fixture-server.inputs"; \
 	    fi
 
 test-components-integration:
 	$(MAKE) test
 	$(MAKE) profile-test
 
-# The chunked-publication test serves a real mirror from LAPUTA_MIRROR_BIN, and the
-# trust tests serve their fixtures from LAPUTA_TLS_FIXTURE_BIN.
-test-pm: need-xsh $(MIRROR_BIN_DEPS)
-	LAPUTA_MIRROR_BIN="$(MIRROR_BIN)" LAPUTA_TLS_FIXTURE_BIN="$(TLS_FIXTURE_BIN)" $(HOST_XSH_ENV) $(XSHT) test tests/pm
+# The trust tests serve fixtures from LAPUTA_TLS_FIXTURE_BIN.
+test-pm: need-xsh $(FIXTURE_BIN_DEPS)
+	LAPUTA_TLS_FIXTURE_BIN="$(TLS_FIXTURE_BIN)" $(HOST_XSH_ENV) $(XSHT) test tests/pm
 
-mirror-bin:
-	cd $(MIRROR) && $(CARGO) build -j $(CARGO_JOBS) --locked $(MIRROR_BINS)
+trust-fixture-bin:
 	cd $(TRUST_FIXTURE) && $(CARGO) build -j $(CARGO_JOBS) --locked -p trust-fixture-server
 
 # `xsht test` takes one filter per run.
@@ -253,7 +226,7 @@ test-bench: need-xsh
 
 # The whole host proof from `make clean`: host tools, fetch, seed, the world,
 # publish, root, the installer image and its QEMU proof, the canonical
-# profile proof, check, the native suites, mirror-test, and a no-op rebuild,
+# profile proof, check, the native suites, and a no-op rebuild,
 # one step at a time. Logs and the timing table go to .out/verify/.
 VERIFY_HOST_TOOLS := $(if $(filter $(HOST_TOOLS_DIR),$(XSH_BIN_DIR)),host-xsh)
 verify: $(VERIFY_HOST_TOOLS)
@@ -267,7 +240,7 @@ STORE_GC_PLANS = $(wildcard .out/world/$(ARCH)/plan.json target/laputa/*/build-p
 store-gc: need-xsh
 	$(HOST_XSH_ENV) $(XSH) pm.xsh -- store gc --store .out/artifacts/$(ARCH) $(foreach plan,$(STORE_GC_PLANS),--keep $(plan))
 
-override CLEAN_BUILD_OUTPUTS := ./.out/host ./.out/xsh-target ./.out/mirror-target ./.out/seed ./.out/artifacts ./.out/world ./.out/cache ./.out/verify ./target
+override CLEAN_BUILD_OUTPUTS := ./.out/host ./.out/xsh-target ./.out/fixture-target ./.out/seed ./.out/artifacts ./.out/world ./.out/cache ./.out/verify ./target
 
 clean:
 	@for directory in ./.out $(CLEAN_BUILD_OUTPUTS); do \
@@ -275,7 +248,6 @@ clean:
 	    printf '%s\n' "make clean: $$directory must be a local build directory" >&2; exit 1; \
 	  fi; \
 	done
-	$(MAKE) mirror-clean
 	$(REMOVE_DERIVED) $(CLEAN_BUILD_OUTPUTS)
 
 distclean: clean
@@ -294,9 +266,9 @@ need-host-xsh:
 	        echo "no host XSH at $$tool: run \`make host-xsh\`, or build $(XSH_ROOT_ABS) with cargo build --release" >&2; exit 1; }; \
 	done
 
-# The cargo builds that remain are the mirror's and run in the `xsh-test` image of
+# The trust fixture cargo build runs in the `xsh-test` image of
 # XSH_ROOT's Dockerfile.test. They are networked only while the image or the
-# mirror's crates are missing. Each Dockerfile.test pins its own nightly and these
+# fixture's crates are missing. Each Dockerfile.test pins its own nightly and these
 # builds run offline, so the tag names the Dockerfile's digest
 # (seed/xsh_seed.xsh::xsh_seed_build_image derives the same tag).
 SHA256 := $(if $(filter Darwin,$(HOST_OS)),shasum -a 256,sha256sum)
@@ -305,7 +277,7 @@ XSH_SEED_SOURCE := $(CURDIR)/seed/xsh_seed.xsh
 xsh_seed_const = $(or $(shell sed -n 's/^const $(1) = "\(.*\)"$$/\1/p' "$(XSH_SEED_SOURCE)"),$(error $(XSH_SEED_SOURCE) defines no const $(1)))
 CARGO_REGISTRY := $(CURDIR)/.cache/cargo/registry
 CARGO_GIT := $(CURDIR)/.cache/cargo/git
-MIRROR_CARGO_TARGET := $(CURDIR)/.out/mirror-target
+FIXTURE_CARGO_TARGET := $(CURDIR)/.out/fixture-target
 HOST_RUSTFLAGS_VAR := CARGO_TARGET_$(if $(filter x86_64,$(HOST_ARCH)),X86_64,AARCH64)_UNKNOWN_LINUX_MUSL_RUSTFLAGS
 MUSL_RUSTFLAGS := $(call xsh_seed_const,xsh_seed_musl_rustflags)
 HOST_DOCKER_RUN = docker run --rm --pull never --platform $(HOST_DOCKER_PLATFORM)
@@ -362,33 +334,34 @@ xsh-test-pull:
 	    docker image inspect $(XSH_TEST_IMAGE) >/dev/null 2>&1 || \
 	        { docker pull --platform $(HOST_DOCKER_PLATFORM) "$$image" && docker tag "$$image" $(XSH_TEST_IMAGE); }
 
-# The mirror for a host without a Rust toolchain: the same `xsh-test` image
-# and flags build a static laputa-mirror into .out/host/<host arch>/, offline
-# from the crates `make fetch` stores. The toolchain file's channel is passed
-# as RUSTUP_TOOLCHAIN so offline rustup uses that installed nightly instead of
-# syncing the file's component list; mirror/rust-toolchain.toml must name the
-# nightly XSH's Dockerfile.test installs, which is XSH_ROOT's rust-toolchain.toml
-# channel; host-mirror refuses a mismatch.
-MIRROR_TOOLCHAIN := $(shell sed -n 's/^channel *= *"\(.*\)"/\1/p' $(MIRROR)/rust-toolchain.toml)
+# Build the fixture server offline in the pinned XSH test image.
+FIXTURE_TOOLCHAIN := $(shell sed -n 's/^channel *= *"\(.*\)"/\1/p' $(TRUST_FIXTURE)/rust-toolchain.toml)
 XSH_TOOLCHAIN := $(shell sed -n 's/^channel *= *"\(.*\)"/\1/p' "$(XSH_ROOT_ABS)/rust-toolchain.toml" 2>/dev/null)
-host-mirror:
-	@[ -n "$(MIRROR_TOOLCHAIN)" ] && [ "$(MIRROR_TOOLCHAIN)" = "$(XSH_TOOLCHAIN)" ] || \
-	    { echo "make host-mirror: $(MIRROR)/rust-toolchain.toml channel '$(MIRROR_TOOLCHAIN)' is not XSH_ROOT's '$(XSH_TOOLCHAIN)'" >&2; exit 1; }
+host-trust-fixture:
+	@[ -n "$(FIXTURE_TOOLCHAIN)" ] && [ "$(FIXTURE_TOOLCHAIN)" = "$(XSH_TOOLCHAIN)" ] || \
+	    { echo "make host-trust-fixture: fixture toolchain does not match XSH_ROOT" >&2; exit 1; }
 	@docker image inspect $(XSH_TEST_IMAGE) >/dev/null 2>&1 || \
-	    { echo "make host-mirror: image $(XSH_TEST_IMAGE) is missing; run make xsh-test-pull (the published image) or make xsh-test-image (a local build)" >&2; exit 1; }
-	mkdir -p "$(CARGO_GIT)" "$(MIRROR_CARGO_TARGET)" "$(HOST_TOOLS_DIR)"
-	$(HOST_CARGO_BUILD) --env RUSTUP_TOOLCHAIN=$(MIRROR_TOOLCHAIN) \
-	    --mount type=bind,src=$(CURDIR)/$(MIRROR),dst=/work,readonly \
-	    --mount type=bind,src=$(MIRROR_CARGO_TARGET),dst=/target \
-	    $(XSH_TEST_IMAGE) cargo build --locked --offline --release -j $(CARGO_JOBS) --target $(HOST_TRIPLE) $(MIRROR_BINS)
-	$(HOST_CARGO_BUILD) --env RUSTUP_TOOLCHAIN=$(MIRROR_TOOLCHAIN) \
+	    { echo "make host-trust-fixture: image $(XSH_TEST_IMAGE) missing; run make xsh-test-pull" >&2; exit 1; }
+	mkdir -p "$(CARGO_GIT)" "$(FIXTURE_CARGO_TARGET)" "$(HOST_TOOLS_DIR)"
+	$(HOST_CARGO_BUILD) --env RUSTUP_TOOLCHAIN=$(FIXTURE_TOOLCHAIN) \
 	    --mount type=bind,src=$(CURDIR)/$(TRUST_FIXTURE),dst=/work,readonly \
-	    --mount type=bind,src=$(MIRROR_CARGO_TARGET),dst=/target \
+	    --mount type=bind,src=$(FIXTURE_CARGO_TARGET),dst=/target \
 	    $(XSH_TEST_IMAGE) cargo build --locked --offline --release -j $(CARGO_JOBS) --target $(HOST_TRIPLE) -p trust-fixture-server
-	for bin in laputa-mirror trust-fixture-server; do \
-	    install -m 755 "$(MIRROR_CARGO_TARGET)/$(HOST_TRIPLE)/release/$$bin" "$(HOST_TOOLS_DIR)/$$bin.tmp" && \
-	    mv -f "$(HOST_TOOLS_DIR)/$$bin.tmp" "$(HOST_TOOLS_DIR)/$$bin" || exit 1; \
-	done
+	install -m 755 "$(FIXTURE_CARGO_TARGET)/$(HOST_TRIPLE)/release/trust-fixture-server" "$(HOST_TOOLS_DIR)/trust-fixture-server.tmp"
+	mv -f "$(HOST_TOOLS_DIR)/trust-fixture-server.tmp" "$(HOST_TOOLS_DIR)/trust-fixture-server"
+
+# Keep the fixture PKI tests that accompanied the server in the old workspace.
+ifeq ($(HOST_OS),Linux)
+trust-fixture-test:
+	mkdir -p "$(CARGO_GIT)" "$(FIXTURE_CARGO_TARGET)"
+	$(HOST_CARGO_BUILD) --env RUSTUP_TOOLCHAIN=$(FIXTURE_TOOLCHAIN) \
+	    --mount type=bind,src=$(CURDIR)/$(TRUST_FIXTURE),dst=/work,readonly \
+	    --mount type=bind,src=$(FIXTURE_CARGO_TARGET),dst=/target \
+	    $(XSH_TEST_IMAGE) cargo test --locked --offline -j $(CARGO_JOBS) --target $(HOST_TRIPLE)
+else
+trust-fixture-test:
+	cd $(TRUST_FIXTURE) && $(CARGO) test -j $(CARGO_JOBS) --locked
+endif
 
 # The seed under .out/seed/$(ARCH): by default the published XSH release XSH_COMMIT
 # pins, downloaded and verified artifact by artifact; SEED_SOURCE=1 instead compiles
@@ -433,32 +406,28 @@ root: need-xsh
 
 # Fetch every pinned upstream source the recipes use on ARCH (the LLVM seed
 # included), sha256-verified into the content-addressed
-# cache at $(SOURCE_CACHE)/sha256/<hash>, which `make mirror` serves, plus the
+# cache at $(SOURCE_CACHE)/sha256/<hash>, plus the
 # seed inputs. Builds read that cache or LAPUTA_MIRROR and never contact
 # upstream hosts.
 SOURCE_CACHE ?= $(CURDIR)/.cache/sources
-fetch: fetch-seed $(FETCH_HOST_MIRROR)
+fetch: fetch-seed $(FETCH_HOST_FIXTURE)
 	$(HOST_XSH_ENV) LAPUTA_SOURCE_CACHE="$(SOURCE_CACHE)" $(XSH) pm.xsh -- sources fetch --repo . --all --target $(ARCH)-linux-musl
 
 # Contacts no host: names every seed input and pinned source `make fetch` still
 # has to get before this checkout builds without a network, and fails when
-# there is one. The local mirror's own crates are not covered.
+# there is one. The trust fixture crates are not covered.
 fetch-check: need-host-xsh
 	@status=0; \
 	$(SEED) check $(SEED_ARGS) || status=1; \
 	$(HOST_XSH_ENV) LAPUTA_SOURCE_CACHE="$(SOURCE_CACHE)" $(XSH) pm.xsh -- sources fetch --check --repo . --all --target $(ARCH)-linux-musl || status=1; \
 	exit $$status
 
-# The mirror's crates for `make host-mirror`, in the image `fetch-seed` provides.
-fetch-mirror: fetch-seed
-	@$(MAKE) --no-print-directory mirror-crates
+# Fetch the fixture workspace crates using the test image.
+fetch-trust-fixture: fetch-seed
+	@$(MAKE) --no-print-directory trust-fixture-crates
 
-# Cargo fetches the mirror's git dependencies itself: the git in the xsh-test
-# image of the XSH commit infra/asterinas/inputs.lock pins has no HTTPS
-# transport.
-mirror-crates:
+trust-fixture-crates:
 	mkdir -p "$(CARGO_REGISTRY)" "$(CARGO_GIT)"
-	$(HOST_CARGO_FETCH) --env CARGO_NET_GIT_FETCH_WITH_CLI=false --mount type=bind,src=$(CURDIR)/$(MIRROR),dst=/work,readonly $(XSH_TEST_IMAGE) cargo fetch --locked
 	$(HOST_CARGO_FETCH) --env CARGO_NET_GIT_FETCH_WITH_CLI=false --mount type=bind,src=$(CURDIR)/$(TRUST_FIXTURE),dst=/work,readonly $(XSH_TEST_IMAGE) cargo fetch --locked
 
 # The networked seed inputs: the xsh-test image (XSH's Dockerfile.test) and the
@@ -610,85 +579,6 @@ installer-update-test: need-xsh
 installer-qemu-manual: need-xsh installer-profile
 	$(HOST_XSH_ENV) $(INSTALLER_ENV) $(XSH_HOST) installer-qemu-manual.xsh
 
-# The mirror is a host tool; cargo must run inside mirror/ so its
-# rust-toolchain.toml applies.
-mirror-build:
-	cd $(MIRROR) && $(CARGO) build -j $(CARGO_JOBS) --locked
-
-# Local-only mirror on http://127.0.0.1:$(MIRROR_PORT): packages under
-# MIRROR_DATA, persistent outside the checkout so published artifacts
-# survive .out cleaning and reuse across checkouts and hosts, the fetched
-# source cache served read-only at /sources/sha256/<hash>. No auth;
-# loopback only.
-MIRROR_PORT ?= 3000
-MIRROR_DATA ?= $(HOME)/.local/share/laputa/mirror
-mirror: $(MIRROR_SERVER_DEPS)
-	mkdir -p "$(MIRROR_DATA)" "$(SOURCE_CACHE)/sha256"
-	$(MIRROR_SERVER) --local "$(MIRROR_DATA)" --listen "127.0.0.1:$(MIRROR_PORT)" --sources "$(SOURCE_CACHE)"
-
-# Linux hosts test the mirror in `xsh-test` the way `host-mirror` builds it,
-# offline from the crates `make fetch` stores, so no host Rust is needed.
-ifeq ($(HOST_OS),Linux)
-mirror-test:
-	sh infra/mirror/test.sh
-	mkdir -p "$(CARGO_GIT)" "$(MIRROR_CARGO_TARGET)"
-	$(HOST_CARGO_BUILD) --env RUSTUP_TOOLCHAIN=$(MIRROR_TOOLCHAIN) \
-	    --mount type=bind,src=$(CURDIR)/$(MIRROR),dst=/work,readonly \
-	    --mount type=bind,src=$(MIRROR_CARGO_TARGET),dst=/target \
-	    $(XSH_TEST_IMAGE) cargo test --locked --offline -j $(CARGO_JOBS) --target $(HOST_TRIPLE)
-else
-mirror-test:
-	sh infra/mirror/test.sh
-	cd $(MIRROR) && $(CARGO) test -j $(CARGO_JOBS) --locked
-endif
-
-mirror-build-x86_64-musl:
-	mkdir -p $(MIRROR)/target/docker-output
-	cd $(MIRROR) && docker buildx build \
-	  --platform linux/amd64 \
-	  --output type=local,dest=target/docker-output \
-	  .
-
-# infra/mirror/pnpm.lock pins pnpm and its digest for each host.
-mirror-frontend: need-host-xsh
-	$(HOST_XSH_ENV) $(XSH) infra/mirror/fetch_pnpm.xsh -- infra/mirror/pnpm.lock "$(PNPM_ROOT)"
-	cd $(MIRROR) && "$(abspath $(PNPM_ROOT))/bin/pnpm" install --frozen-lockfile
-	cd $(MIRROR) && "$(abspath $(PNPM_ROOT))/bin/pnpm" run build
-
-# Interactive passkey walkthrough on http://localhost:3000; see mirror/examples/demo.rs.
-mirror-demo: mirror-frontend
-	cd $(MIRROR) && $(CARGO) run -j $(CARGO_JOBS) --example demo
-
-preflight-mirror:
-	./infra/mirror/deploy.sh --preflight
-
-# Run all read-only checks before building; the deploy script repeats preflight
-# before it reconciles Cloudflare and the host.
-deploy-mirror:
-	./infra/mirror/deploy.sh --preflight
-	$(MAKE) mirror-build-x86_64-musl mirror-frontend
-	./infra/mirror/deploy.sh
-
-# One-time reset path: after the replacement route is healthy, clear every R2
-# object, restart the mirror, and only then retire the old tunnel.
-deploy-mirror-fresh:
-	./infra/mirror/deploy.sh --preflight
-	$(MAKE) mirror-build-x86_64-musl mirror-frontend
-	./infra/mirror/deploy.sh --fresh-start
-
-mirror-clean:
-	@for directory in ./mirror ./mirror/target ./mirror/target/docker-output ./mirror/static ./mirror/static/js; do \
-	  if test -L "$$directory" || { test -e "$$directory" && ! test -d "$$directory"; }; then \
-	    printf '%s\n' "make mirror-clean: $$directory must be a local build directory" >&2; exit 1; \
-	  fi; \
-	done
-	@for artifact in ./mirror/static/js/auth.js ./mirror/static/js/settings.js; do \
-	  if test -L "$$artifact" || { test -e "$$artifact" && ! test -f "$$artifact"; }; then \
-	    printf '%s\n' "make mirror-clean: $$artifact must be a local build file" >&2; exit 1; \
-	  fi; \
-	done
-	rm -rf -- ./mirror/target/docker-output
-	rm -f -- ./mirror/static/js/auth.js ./mirror/static/js/settings.js
 
 BENCH_XSH_ROOT ?= $(XSH_ROOT_ABS)
 BENCH_BIN_DIR ?= $(BENCH_XSH_ROOT)/target/$(HOST_TRIPLE)/verification

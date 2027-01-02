@@ -11,7 +11,7 @@ proc arch_envs(arch: Str, profile: Str, root: Path, work: Path, iso: Path, kerne
     LAPUTA_INSTALLER_ROOT_MB: host.installer_env_value("LAPUTA_INSTALLER_ROOT_MB", ""),
     LAPUTA_INSTALLER_PROFILE: profile,
     LAPUTA_INSTALLER_FIRST_BOOT: host.installer_env_value("LAPUTA_INSTALLER_FIRST_BOOT", ""),
-    LAPUTA_REPO_URL: host.installer_env_value("LAPUTA_REPO_URL", "http://127.0.0.1:3000"),
+    LAPUTA_REPO_URL: host.installer_env_value("LAPUTA_REPO_URL", host.installer_default_repo_url()),
     LAPUTA_ROOT: root.display(),
     XSH_HOST: xsh.display(),
     XSH_MODULE_PATH: root.display(),

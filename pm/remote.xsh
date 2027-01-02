@@ -3,19 +3,11 @@ use repo_snapshot
 use types
 use util
 
-const IMMUTABLE_CHUNK_SIZE = 67108864
-
 ## The package repository PM reads indexes and artifacts from and publishes to:
-## XSH_PM_REPO, typically the local mirror (`http://127.0.0.1:3000`) or a
-## `file://` tree. Empty means offline; there is no default remote.
+## XSH_PM_REPO, a `file://` tree or an HTTP(S) read-only repository.
+## Empty means offline; there is no default remote.
 export proc repo_url() [env] -> Str {
   (e"XSH_PM_REPO" ?? "").trim()
-}
-
-pure remote_auth_headers(token: Str) -> List[NetHeader] {
-  return [] when token == ""
-
-  [{name: "Authorization", value: f"Bearer {token}"}]
 }
 
 ## Copies one repository object to `dest`; returns the failure text, or "" on success.
@@ -28,112 +20,24 @@ export proc try_fetch_repo_file(
   util.download_file(util.repo_url_for(repo, rel)?, dest, timeout)?
 }
 
-## Exported PM declaration `net_put_file`.
-export proc net_put_file(url: Str, source: Path, token: Str) [net, error] -> Result[Unit, Error] {
-  let response = net.upload({
-    method: "PUT",
-    url: url,
-    source: source,
-    headers: remote_auth_headers(token),
-    pool: "pm",
-    fail_status: true,
-  })?
-
-  if response.status < 200 or response.status >= 300 {
-    return Err(types.PmError.RemoteUpload(f"failed to upload {source.name}"))
-  }
-}
-
-## Exported PM declaration `upload_repo_file`.
-export proc upload_repo_file(repo: Str, rel: Path, source: Path, token: Str, _: Path) [fs, net, error] -> Result[Unit, Error] {
-  if util.is_file_url(repo) {
-    let dest = util.repo_file_path(repo, rel)?
-    dest.parent.mkdir()
-    source.copy(to: dest, overwrite: true)
-    return
-  }
-
-  net_put_file(util.repo_url_for(repo, rel)?, source, token)
-}
-
-proc upload_immutable_chunks(repo: Str, rel: Path, source: Path, token: Str, size: Int) -> Result[Int, Error] {
-  let upload_id = f"{hash.sha256(source)?.hex()}-{random.bytes(16)?.sha256().hex()}"
-  let headers = remote_auth_headers(token)
-  var offset = 0
-  var index = 0
-  while offset < size {
-    let length = if size - offset < IMMUTABLE_CHUNK_SIZE { size - offset } else { IMMUTABLE_CHUNK_SIZE }
-    let chunk = bytes.read_at(source, offset, length)?
-    let response = net.request({
-      method: "PUT",
-      url: util.repo_url_for(repo, fp"_uploads/{upload_id}/{index}")?,
-      body: chunk,
-      headers,
-      pool: "pm",
-      fail_status: false,
-    })?
-    if response.status < 200 or response.status >= 300 {
-      return Err(types.PmError.RemoteUpload(f"failed to upload immutable remote object {rel}: HTTP {response.status}"))
-    }
-    offset += length
-    index += 1
-  }
-  let response = net.request({
-    method: "POST",
-    url: util.repo_url_for(repo, fp"_uploads/{upload_id}/complete")?,
-    body: bytes.from_text(json.encode({rel: rel.display(), chunks: index})?),
-    headers: headers.push({name: "If-None-Match", value: "*"}),
-    pool: "pm",
-    fail_status: false,
-  })?
-  response.status
-}
-
 ## Publishes one immutable repository object. A file remote receives a temporary copy and no-replace rename;
 ## an existing object is accepted only when its exact bytes already match the requested source.
 export proc upload_immutable_repo_file(
   repo: Str,
   rel: Path,
   source: Path,
-  token: Str,
-  work: Path,
-) [fs, net, env, error] -> Result[Bool, Error] {
+) [fs, error] -> Result[Bool, Error] {
   guard util.is_file_url(repo) else {
-    let size = source.metadata()?.size
-    let status = if size <= IMMUTABLE_CHUNK_SIZE {
-      net.upload({
-        method: "PUT",
-        url: util.repo_url_for(repo, rel)?,
-        source,
-        headers: remote_auth_headers(token).push({name: "If-None-Match", value: "*"}),
-        pool: "pm",
-        fail_status: false,
-      })?.status
-    } else {
-      upload_immutable_chunks(repo, rel, source, token, size)?
-    }
-
-    return true when status >= 200 and status < 300
-
-    if status == 409 or status == 412 {
-      let existing = fp"{work}/immutable-existing/{rel.bytes().sha256().hex()}"
-      existing.parent.mkdir()
-      defer existing.remove()
-      let failure = try_fetch_repo_file(repo, rel, existing)?
-
-      if failure == "" and hash.sha256(existing)?.hex() == hash.sha256(source)?.hex() {
-        return false
-      }
-
-      return Err(types.PmError.PackageConflict(f"immutable remote object {rel} already exists with different bytes"))
-    }
-
-    return Err(types.PmError.RemoteUpload(f"failed to upload immutable remote object {rel}: HTTP {status}"))
+    return Err(types.PmError.RemoteRepo("publication requires a file:// repository"))
   }
 
   let dest = util.repo_file_path(repo, rel)?
 
   dest.parent.mkdir()
+  if dest.exists() {
+    return false when dest.metadata()?.size == source.metadata()?.size and hash.sha256(dest)? == hash.sha256(source)?
+    return Err(types.PmError.PackageConflict(f"immutable remote object {rel} already exists with different bytes"))
+  }
   let parent = fs.open_root(dest.parent)?
   let staging = parent.tempdir(prefix: ".publish-")?
   let staging_path = staging.host_path()?
@@ -144,7 +48,7 @@ export proc upload_immutable_repo_file(
     Ok(_) => true
     Err(problem) => {
       return Err(problem) unless dest.exists()
-      return false when dest.read_bytes()? == temporary.read_bytes()?
+      return false when dest.metadata()?.size == temporary.metadata()?.size and hash.sha256(dest)? == hash.sha256(temporary)?
       Err(types.PmError.PackageConflict(f"immutable remote object {rel} already exists with different bytes"))
     }
   }
@@ -357,36 +261,18 @@ export proc write_remote_index_cache(out: Path, index: List[types.RemotePackage]
 ## Exported PM declaration `write_remote_index_to_repo`.
 export proc write_remote_index_to_repo(
   repo: Str,
-  _: Path,
   out: Path,
   index: List[types.RemotePackage],
-  token: Str,
-  expected: Str,
-) [fs, net, error] -> Result[Bool, Error] {
+) [fs, error] -> Result[Unit, Error] {
+  guard util.is_file_url(repo) else {
+    return Err(types.PmError.RemoteRepo("publication requires a file:// repository"))
+  }
   write_remote_index_cache(out, index)
-
-  if util.is_file_url(repo) {
-    let dest = util.repo_file_path(repo, p"index.json")?
-    dest.parent.mkdir()
-    atomically replace dest as temporary {
-      util.remote_index_cache_path(out).copy(to: temporary, overwrite: true)
-    }
-    return true
+  let dest = util.repo_file_path(repo, p"index.json")?
+  dest.parent.mkdir()
+  atomically replace dest as temporary {
+    util.remote_index_cache_path(out).copy(to: temporary, overwrite: true)
   }
-
-  let response = net.upload({
-    method: "PUT",
-    url: util.repo_url_for(repo, p"index.json")?,
-    source: util.remote_index_cache_path(out),
-    headers: remote_auth_headers(token).push({name: "If-Match", value: f"\"{expected}\""}),
-    pool: "pm",
-    fail_status: false,
-  })?
-  return false when response.status == 412
-  if response.status < 200 or response.status >= 300 {
-    return Err(types.PmError.RemoteUpload(f"failed to upload index: HTTP {response.status}"))
-  }
-  true
 }
 
 ## Exported PM declaration `upsert_remote_package`.

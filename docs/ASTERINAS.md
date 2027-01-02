@@ -159,7 +159,7 @@ backends, including all ten recovery rounds and the clock `pause` case:
 `.out/host/x86_64/xsh infra/asterinas/qualify.xsh -- published-inputs --backend asterinas` confirms that both pins are
 published and match the lock and the gitlink. The Linux reference used the
 retained legacy-ACPI kernel, supplied through `LAPUTA_LINUX_KERNEL_PACKAGE`;
-the mirror's reduced-hardware-only ACPI kernel cannot qualify this QEMU
+the published reduced-hardware-only ACPI kernel cannot qualify this QEMU
 profile. Evidence is at `.work/tmp/pin-d27b665aa-maintained/`; the previous
 pin's runs are at `.work/tmp/pin-c505c5dc6-maintained/`. No cohort assertion,
 deadline or poweroff requirement changed. A worktree replay needs

@@ -12,6 +12,11 @@ export proc installer_env_value(name: Str, fallback: Str) [env] -> Str {
   value
 }
 
+## The persistent file repository used by installer entry points when no override is set.
+export proc installer_default_repo_url() [env] -> Str {
+  f"file://{installer_env_value("HOME", "")}/.local/share/laputa/mirror"
+}
+
 ## Read a path-valued environment setting with `installer_env_value` rules.
 export proc installer_env_path(name: Str, fallback: Path) [env, error] -> Result[Path, Error] {
   fp"{installer_env_value(name, fallback.display())}"

@@ -1,7 +1,7 @@
 # Laputa Agent Guide
 
 Laputa is a Linux distribution built and managed in XSH. This monorepo owns
-its package manager, recipes, init, installer, system tooling, and mirror.
+its package manager, recipes, init, installer, and system tooling.
 
 **The [north star](https://github.com/laputa-systems/stuff/blob/main/docs/north-star.md):**
 one typed XSH source tree builds, runs and repairs the system. XSH replaces glue, not products.
@@ -25,10 +25,9 @@ The root `Makefile` is the entry point; `ARCH` defaults to the host.
 
 - Bootstrap: `make host-xsh` (Linux; it also installs Buildlib's QEMU supervision and C build modules into `vmlib/`), `make fetch`, `make seed`.
 - Packages: `make plan`, `make build [PKGS=… | STOP=pre-linux]`.
-- Mirror and roots: `make mirror`, `make publish`, `make root PKGS="…"`.
+- Repositories and roots: `make publish`, `make root PKGS="…"`.
 - Check: `make check`; focused tests: `$XSHT test tests/pm/pm_plan.xsh`.
 - Suites: `make test-pm`, `make test-system`, `make test-xinit`, `make test-linux`, `make test-xinfra`, `make test-bench`.
-- Mirror checks: `make mirror-build`, `make mirror-test`.
 
 Host-tool setup, the full target reference, and cleanup are in
 [development](docs/DEVELOPMENT.md).
@@ -80,14 +79,12 @@ Host-tool setup, the full target reference, and cleanup are in
 | Persistent jobs, retries, cancellation, and scheduler recovery | [Timers](docs/TIMERS.md) |
 | Backup quiescence, retention, keys, and restore binding | [Backups](docs/BACKUP.md) |
 | Mirror host/Cloudflare operations and rollback | [Mirror deployment](docs/MIRROR-DEPLOYMENT.md) |
-| Mirror invocation, publishing, client settings | [Mirror usage](mirror/README.md) |
 | xinfra Alpine host configuration management (imported from laputa-systems/xsh-infra at e293bfd) | [xinfra](xinfra/AGENTS.md) |
 | ntpd-rs clock service (Graviola profile, in-tree) | [ntpd-rs](ntpd-rs/AGENTS.md) |
 | xinit command line | [xinit](xinit/README.md) |
 | Power-on to desktop, step by step | [Boot chain](docs/BOOT.md) |
 | PID 1, inittab, service fields and commands | [xinit contract](xinit/docs/INIT.md) |
 | Scanner, readiness, status, control plane | [xinit supervision](xinit/docs/SUPERVISION.md) |
-| WebAuthn API used by the mirror | [WebAuthn](mirror/webauthn-minimal/README.md) |
 | Mesa generator replacement and regeneration | [Mesa generated inputs](packages/mesa/files/generated/README.md) |
 
 Read both xinit docs before changing its inittab engine, scanner, readiness,

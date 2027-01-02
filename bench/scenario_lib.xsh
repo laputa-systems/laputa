@@ -114,6 +114,7 @@ proc digest(file: Path) [fs, error] -> Str {
 }
 
 proc fetch(url: Str, limit: Duration) -> Result[Bytes] {
+  return fp"{url.replace("file://", with: "")}".read_bytes()? when url.starts_with("file://")
   # net.request caps a response body at 10 MiB unless told otherwise; package
   # payloads are larger.
   let response = net.request({method: "GET", url, timeout: limit, max_body_bytes: 4294967296})?
@@ -121,7 +122,7 @@ proc fetch(url: Str, limit: Duration) -> Result[Bytes] {
   response.body
 }
 
-## Every planned artifact is indexed once and served with the store's bytes.
+## Every planned artifact is indexed once and matches the store's bytes.
 export proc publish_oracle(plan: Any, store: Path, url: Str) [fs, net, error] -> Result[Bool, Error] {
   let rows = json.decode(fetch(f"{url}/index.json", 10s)?.utf8()?)?.require(List[IndexRow])?
   let nodes = plan.require(Plan)?.nodes

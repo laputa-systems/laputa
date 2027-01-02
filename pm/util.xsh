@@ -262,7 +262,7 @@ export pure expand_source(source: Str, pkg: types.Package, arch: Str, build: Str
 }
 
 ## True for repositories PM may write without a token: `file://` trees and the
-## loopback-only local mirror (`http://127.0.0.1[:PORT]` or `http://localhost[:PORT]`).
+## loopback-only HTTP repository (`http://127.0.0.1[:PORT]` or `http://localhost[:PORT]`).
 export pure is_local_repo_url(url: Str) -> Bool {
   is_file_url(url) or rx"^http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/.*)?$".matches(url)
 }
