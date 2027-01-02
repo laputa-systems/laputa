@@ -12,7 +12,7 @@ export const package_kind = "payload"
 export const ver = "1.102.0"
 
 ## Package release revision.
-export const rel = "1"
+export const rel = "2"
 
 ## The compiler and its linker run against these libraries.
 export const deps = ["musl", "llvm-toolchain", "gnu-stubs"]
@@ -94,7 +94,6 @@ export let filetree_aarch64 = filetree_common.extend(
     {path: p"usr/lib/rust-nightly/lib/rustlib/aarch64-unknown-linux-musl/bin/gcc-ld/ld64.lld", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/aarch64-unknown-linux-musl/bin/gcc-ld/lld-link", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/aarch64-unknown-linux-musl/bin/gcc-ld/wasm-ld", kind: "binary"},
-    {path: p"usr/lib/rust-nightly/lib/rustlib/aarch64-unknown-linux-musl/bin/rust-lld", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/aarch64-unknown-linux-musl/bin/rust-objcopy", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/aarch64-unknown-linux-musl/bin/wasm-component-ld", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/aarch64-unknown-linux-musl/lib/libstd-2fb46731a289e6d5.so", kind: "binary"},
@@ -122,7 +121,6 @@ export let filetree_x86_64 = filetree_common.extend(
     {path: p"usr/lib/rust-nightly/lib/rustlib/x86_64-unknown-linux-musl/bin/gcc-ld/ld64.lld", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/x86_64-unknown-linux-musl/bin/gcc-ld/lld-link", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/x86_64-unknown-linux-musl/bin/gcc-ld/wasm-ld", kind: "binary"},
-    {path: p"usr/lib/rust-nightly/lib/rustlib/x86_64-unknown-linux-musl/bin/rust-lld", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/x86_64-unknown-linux-musl/bin/rust-objcopy", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/x86_64-unknown-linux-musl/bin/wasm-component-ld", kind: "binary"},
     {path: p"usr/lib/rust-nightly/lib/rustlib/x86_64-unknown-linux-musl/lib/libstd-d20800c0e0538567.so", kind: "binary"},
@@ -154,4 +152,7 @@ export proc build(dest: Path) [fs, env, error] {
   if ! fp"{prefix}/bin/rustc".exists() or ! fp"{prefix}/bin/cargo".exists() {
     fail "the nightly archives did not install bin/rustc and bin/cargo"
   }
+
+  # Laputa links through the LLVM package's lld; no build invokes rust-lld.
+  fp"{prefix}/lib/rustlib/{arch}-unknown-linux-musl/bin/rust-lld".remove()
 }
