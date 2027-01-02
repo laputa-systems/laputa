@@ -17,7 +17,7 @@ pure world_usage() -> Str {
                                               import NAMEs from the mirror, compose and inspect a root offline
 
 With neither --package nor --stop, plan and build select every package.
-stop lines: pre-cmake (every package whose build closure needs neither cmake nor linux)
+stop lines: pre-linux (every package whose build closure does not need linux)
 """
 }
 
@@ -73,8 +73,8 @@ export proc parse_world_args(argv: List[Str]) [error] -> Result[WorldArgs, Error
 ## The packages a named stop line excludes, with every package whose build closure needs one.
 export pure world_stop_line(name: Str) -> Result[List[Str], Error] {
   match name {
-    "pre-cmake" => ["cmake", "linux"]
-    else => Err(xsh_seed.SeedError.Usage(f"unknown stop line {name}; the stop lines are: pre-cmake"))
+    "pre-linux" => ["linux"]
+    else => Err(xsh_seed.SeedError.Usage(f"unknown stop line {name}; the stop lines are: pre-linux"))
   }
 }
 

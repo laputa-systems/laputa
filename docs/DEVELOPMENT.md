@@ -287,8 +287,8 @@ PM has no default remote; these make targets use the loopback mirror.
   start and finish. A failure stops the other builds and prints the failing
   package, its log path, and the log's tail. The build ends with its slowest
   packages.
-- `PKGS` (space-separated names) plans those packages' closures. `STOP=pre-cmake` runs
-  `repo plan --all --without cmake --without linux`, a fast first signal on a
+- `PKGS` (space-separated names) plans those packages' closures. `STOP=pre-linux` runs
+  `repo plan --all --without linux`, a fast first signal on a
   new seed or toolchain. With neither, the build covers every package. The
   plan is `.out/world/<arch>/plan.json`.
 - The kernel recipe keeps its Kbuild discovered-plan and archive-plan caches

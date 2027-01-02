@@ -7,7 +7,6 @@ bison
 buildlib
 ca-certificates
 chromium
-cmake
 crabc-dev
 crabc-runtime
 crabtables

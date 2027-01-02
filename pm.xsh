@@ -58,8 +58,8 @@ targets: aarch64-linux-musl, x86_64-linux-musl (default: the host's)
 const REPO_PLAN_HELP = """usage: pm repo plan [--repo PATH] (--all [--without PACKAGE...] | --root PACKAGE...) [--target TARGET] --output PLAN
 
 --without PACKAGE drops from --all every package whose build closure needs
-PACKAGE (and PACKAGE itself): `--all --without cmake --without linux` plans
-everything that builds before cmake and linux exist.
+PACKAGE (and PACKAGE itself): `--all --without linux` plans everything that
+builds before linux exists.
 
 targets: aarch64-linux-musl, x86_64-linux-musl (default: the host's)
 """

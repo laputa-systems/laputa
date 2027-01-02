@@ -26,13 +26,6 @@ export const static_outputs: Map[StaticProducer] = {
     },
     paths: ["usr/lib/chromium/chrome_sandbox"],
   },
-  "cmake-4.4.5-1": {
-    recipes: {
-      x86_64: "b7af9ee1d6f203510f04306a1a6760d909411afae42f3f7ed398195fbb8bd711",
-      aarch64: "1ae9aca1916ccc905ff2b058a5afd9b1d8ff8e3e04f78e631acd6829270e241d",
-    },
-    paths: ["usr/bin/cmake", "usr/bin/cpack", "usr/bin/ctest"],
-  },
   "crabc-runtime-221ebad38e2a808de811c482191f586adce45a1b-1": {
     recipes: {
       x86_64: "7f1e96d57e899f49306def1c3768b4c97001dc1f719564807a106528f41bbb0a",

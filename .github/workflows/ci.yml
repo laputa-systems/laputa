@@ -72,11 +72,6 @@ jobs:
         run: |
           sudo sysctl --quiet kernel.apparmor_restrict_unprivileged_userns=0
           make test-ci
-      - name: reject new CMake inputs
-        if: steps.paths.outputs.test == 'true'
-        env:
-          XSH_MODULE_PATH: ${{ github.workspace }}
-        run: .out/host/x86_64/xsh qualification/native-census/census.xsh -- ratchet HEAD^1
       - name: reject new maintenance inputs
         if: steps.paths.outputs.test == 'true'
         env:
