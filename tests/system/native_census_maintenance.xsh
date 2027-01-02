@@ -1,3 +1,5 @@
+use system.build_closure as build_closure
+
 type MaintenanceResult = {ok: Bool, stdout: Str, stderr: Str}
 
 proc run_maintenance_census(root: Path, spec: Path) [fs, process, env, error] -> MaintenanceResult {
@@ -60,4 +62,59 @@ test test_maintenance_census_rejects_incomplete_record {
     assert !result.ok
     assert "maintenance record is missing package, generator or command" in result.stderr
   }
+}
+
+test test_maintenance_ratchet_rejects_added_tool_and_accepts_version_bump {
+  let baseline = json.read(p"qualification/native-census/maintenance.json")?.require(build_closure.MaintenanceSpec)?
+  let manifest = json.read(p"packages/linux/regeneration.json")?.require(build_closure.MaintenanceManifest)?
+
+  let added_packages = collect {
+    for pkg in baseline.packages {
+      yield if pkg.package == "fontconfig" {
+        {...pkg, tools: pkg.tools + [{name: "new-tool", version: "1.0"}]}
+      } else {
+        pkg
+      }
+    }
+  }
+  let added_spec = {...baseline, packages: added_packages}
+  let added = build_closure.maintenance_additions(added_spec, baseline, null, null)
+  assert "fontconfig tool new-tool" in added
+  assert !build_closure.maintenance_ratchet_ok(added_spec, baseline, null, null)
+
+  let bumped_packages = collect {
+    for pkg in baseline.packages {
+      yield if pkg.package == "fontconfig" {
+        let bumped_tools = collect {
+          for tool in pkg.tools {
+            yield {...tool, version: "9.9.9"}
+          }
+        }
+        let bumped_sources = collect {
+          for source in pkg.sources {
+            yield source + " 9.9.9"
+          }
+        }
+        {...pkg, tools: bumped_tools, sources: bumped_sources}
+      } else {
+        pkg
+      }
+    }
+  }
+  let bumped_spec = {...baseline, packages: bumped_packages}
+  assert build_closure.maintenance_ratchet_ok(bumped_spec, baseline, null, null)
+
+  let expanded_records = collect {
+    for record in manifest.generated {
+      yield if record.file == "files/generated/timeconst.h" {
+        {...record, tools: record.tools + [{name: "new-tool", version: "1.0"}]}
+      } else {
+        record
+      }
+    }
+  }
+  let expanded_manifest = {...manifest, generated: expanded_records}
+  let manifest_added = build_closure.maintenance_additions(baseline, baseline, expanded_manifest, manifest)
+  assert "linux tool new-tool" in manifest_added
+  assert !build_closure.maintenance_ratchet_ok(baseline, baseline, expanded_manifest, manifest)
 }

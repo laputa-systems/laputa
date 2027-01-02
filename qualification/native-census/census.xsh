@@ -267,38 +267,14 @@ cli main symbols(stripped: Path, unstripped: Path, spec: Path = p"qualification/
   print f"statically linked native symbols: {native} bytes"
 }
 
-type MaintenanceTool = {name: Str, version: Str}
-type MaintenancePackage = {
-  package: Str,
-  generator: Str,
-  tools: List[MaintenanceTool],
-  sources: List[Str],
-  command: Str,
-  outputs: List[Str],
-  support: List[Str],
-  manifest: Str?,
-}
-type MaintenanceSpec = {version: Int, packages: List[MaintenancePackage]}
 type MaintenanceEntry = {
   package: Str,
   generator: Str,
-  tools: List[MaintenanceTool],
+  tools: List[build_closure.MaintenanceTool],
   sources: List[Str],
   command: Str,
   outputs: List[Str],
 }
-type LinuxInput = {path: Str, scope: Str, sha256: Str}
-type LinuxRecord = {
-  file: Str,
-  generator: Str,
-  architectures: List[Str],
-  tools: List[MaintenanceTool],
-  inputs: List[LinuxInput],
-  command: Str,
-  sha256: Str,
-}
-type LinuxKernel = {version: Str, source_sha256: Str}
-type LinuxManifest = {version: Int, kernel: LinuxKernel, tools: List[MaintenanceTool], command: Str, generated: List[LinuxRecord]}
 
 proc maintenance_generated_files(package_root: Path) [fs, error] -> Result[List[Str], Error] {
   let generated = path.absolute(fp"{package_root}/files/generated")?
@@ -319,7 +295,7 @@ proc maintenance_linux_outputs(package_root: Path, manifest_name: Str, package_n
   guard manifest_path.exists()? else {
     return Err(error.failure(f"missing maintenance manifest for {package_name}: {manifest_path.display()}"))
   }
-  let manifest = json.read(manifest_path)?.require(LinuxManifest)?
+  let manifest = json.read(manifest_path)?.require(build_closure.MaintenanceManifest)?
   guard manifest.generated.len() > 0 else {
     return Err(error.failure(f"maintenance manifest for {package_name} has no generated records"))
   }
@@ -336,8 +312,32 @@ proc maintenance_linux_outputs(package_root: Path, manifest_name: Str, package_n
   Ok(outputs)
 }
 
+proc maintenance_current_manifest(spec: build_closure.MaintenanceSpec, root: Path) [fs, error] -> Result[build_closure.MaintenanceManifest?, Error] {
+  if let path = build_closure.maintenance_manifest_rel(spec) {
+    let manifest_path = fp"{root}/{path}"
+    guard manifest_path.exists()? else {
+      return Err(error.failure(f"missing regeneration manifest {manifest_path.display()}"))
+    }
+    return Ok(json.read(manifest_path)?.require(build_closure.MaintenanceManifest)?)
+  }
+  Ok(null)
+}
+
+proc maintenance_previous_manifest(spec: build_closure.MaintenanceSpec, root: Path, base: Str) [fs, process, env, error] -> Result[build_closure.MaintenanceManifest?, Error] {
+  if let path = build_closure.maintenance_manifest_rel(spec) {
+    let full = f"{root}/{path}"
+    let listed = run.text git ls-tree "--name-only" $base "--" $full
+    if listed.trim().is_empty() {
+      return Ok(null)
+    }
+    let text = run.text git show f"{base}:{full}"
+    return Ok(json.decode(text)?.require(build_closure.MaintenanceManifest)?)
+  }
+  Ok(null)
+}
+
 proc maintenance_entries(root: Path, spec: Path) [fs, error] -> Result[List[MaintenanceEntry], Error] {
-  let parsed = json.read(spec)?.require(MaintenanceSpec)?
+  let parsed = json.read(spec)?.require(build_closure.MaintenanceSpec)?
   guard parsed.version == 1 else {
     return Err(error.failure(f"unsupported maintenance census version {parsed.version}"))
   }
@@ -428,35 +428,6 @@ proc maintenance_entries(root: Path, spec: Path) [fs, error] -> Result[List[Main
   Ok(entries)
 }
 
-pure maintenance_identities(spec: MaintenanceSpec) -> List[Str] {
-  var result: List[Str] = []
-  for record in spec.packages {
-    result += [f"{record.package} package"]
-    for tool in record.tools {
-      result += [f"{record.package} tool {tool.name} {tool.version}"]
-    }
-    for source in record.sources {
-      result += [f"{record.package} source {source}"]
-    }
-    for output in record.outputs {
-      result += [f"{record.package} output {output}"]
-    }
-  }
-  result
-}
-
-pure maintenance_additions(current: MaintenanceSpec, previous: MaintenanceSpec) -> List[Str] {
-  let before = maintenance_identities(previous)
-  let after = maintenance_identities(current)
-  var added: List[Str] = []
-  for item in after {
-    if item not in before {
-      added += [item]
-    }
-  }
-  added
-}
-
 cli main maintenance(root: Path = p"packages", spec: Path = p"qualification/native-census/maintenance.json") [fs, env, error] {
   let entries = maintenance_entries(root, spec)?
   for entry in entries {
@@ -475,16 +446,18 @@ cli main maintenance(root: Path = p"packages", spec: Path = p"qualification/nati
   print f"maintenance census verified: {entries.len()} packages, separate from build and bootstrap inputs"
 }
 
-cli main maintenance_ratchet(base: Str, spec: Path = p"qualification/native-census/maintenance.json") [fs, process, env, error] {
+cli main maintenance_ratchet(base: Str, spec: Path = p"qualification/native-census/maintenance.json", root: Path = p"packages") [fs, process, env, error] {
   let entry = run.text git ls-tree "--name-only" $base "--" $spec
   if entry.trim().is_empty() {
     print "initial maintenance baseline"
     return
   }
   let previous_text = run.text git show f"{base}:{spec}"
-  let previous = json.decode(previous_text)?.require(MaintenanceSpec)?
-  let current = json.read(spec)?.require(MaintenanceSpec)?
-  let added = maintenance_additions(current, previous)
+  let previous = json.decode(previous_text)?.require(build_closure.MaintenanceSpec)?
+  let current = json.read(spec)?.require(build_closure.MaintenanceSpec)?
+  let previous_manifest = maintenance_previous_manifest(previous, root, base)?
+  let current_manifest = maintenance_current_manifest(current, root)?
+  let added = build_closure.maintenance_additions(current, previous, current_manifest, previous_manifest)
   let joined = added.join("\n")
   proof.ensure(added.is_empty(), "native-census/maintenance", f"new maintenance inputs\n{joined}")
   print f"maintenance ratchet verified: no additions relative to {base}"

@@ -90,10 +90,21 @@ without a maintenance record, when a generated file has no record, or when a
 record omits its generator, tools, sources, command or outputs. It records the
 Mesa, fontconfig, perf, tmux and xkeyboard-config inputs with their existing
 host generators; those recipes are not ported. `maintenance-ratchet` rejects a
-new package, tool, source or output entry in `maintenance.json` relative to
-the given revision. Linux regeneration is exercised by
-`tests/pm/linux_regeneration.xsh`; the maintenance census checks by
-`tests/system/native_census_maintenance.xsh`.
+new package, tool name or output entry in `maintenance.json`, or a new
+generator, tool or output in the Linux regeneration manifest, relative to the
+given revision; versions and source strings are not compared, so pin bumps pass.
+It runs in CI beside the CMake ratchet.
+
+`tests/pm/linux_regeneration.xsh` checks manifest rejection cases and perlasm
+helper outputs compared with literals derived from the real Perl output, and
+`tests/system/native_census_maintenance.xsh` checks the maintenance census and
+ratchet. Full Linux regeneration verification is run by hand with the offline
+command in [the Linux README](../packages/linux/README.md); `verify` regenerates
+every recorded file for both architectures and compares bytes.
+
+The maintenance scan only looks in `packages/*/files/generated`, so generated
+files stored elsewhere are not discovered; `packages/e2fsprogs/files` and
+`packages/xfsprogs/files` hold such files and are tracked in LAP-274.
 
 ## Run it
 

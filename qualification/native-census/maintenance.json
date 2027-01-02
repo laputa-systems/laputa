@@ -29,7 +29,7 @@
       "generator": "packages/linux/regenerate.xsh (records in packages/linux/regeneration.json)",
       "tools": [
         {"name": "llvm-toolchain", "version": "23.1.5"},
-        {"name": "xsh", "version": "in-tree"}
+        {"name": "xsh", "version": "086ec50a9bb82feea909bd6fce8f08732afc6029"}
       ],
       "sources": [
         "Linux 7.2.15 pinned source (packages/upstream_pins.xsh)",
@@ -185,7 +185,7 @@
       "package": "tmux",
       "generator": "packages/tmux/files/generated/gen-tty-term-builtin.xsh (XSH generator)",
       "tools": [
-        {"name": "xsh", "version": "in-tree"}
+        {"name": "xsh", "version": "086ec50a9bb82feea909bd6fce8f08732afc6029"}
       ],
       "sources": [
         "ncurses 6.6 misc/terminfo.src (sha256 355b4cbbed880b0381a04c46617b7656e362585d52e9cf84a67e2009b749ff11)",
