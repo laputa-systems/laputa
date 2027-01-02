@@ -804,7 +804,7 @@ proc root_ownership(target: types.Target, verified: List[types.ArtifactReceipt])
     if let Ok(producer) = static_outputs.get(receipt.package_id) {
       let arch = types.pm_target_arch(target)
       if (producer.recipes.get(arch) ?? "") != receipt.recipe_sha256 {
-        return Err(types.PmError.PackageContract(f"unapproved static recipe for {receipt.package_id} on {arch}"))
+        return Err(types.PmError.PackageContract(f"unapproved static recipe for {receipt.package_id} on {arch}: {receipt.recipe_sha256}"))
       }
     }
     let metadata = root_artifact_metadata(receipt)?
