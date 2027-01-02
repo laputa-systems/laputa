@@ -558,6 +558,18 @@ test test_kiosk_cannot_reuse_a_stale_capture_after_an_interrupted_request [fs, p
   assert (fixture.outputs.root / "native-events").read_lines()?.len() == 19
 }
 
+test test_2d_terminal_requires_its_verified_capture [fs, process, net, time, error] { |ctx|
+  let fixture = supervisor_fixture(ctx)?
+  let value = {...fixture_profile(), name: "qemu-tinyland-2d"}
+  (fixture.outputs.root / "interrupted-capture").write("")
+  qemu.capture_path(fixture.outputs, "ghostty-text").write("stale")
+  match qemu.run_test(fixture.config, value, fixture.outputs) {
+    Ok(_) => test.fail("accepted a 2d proof without a verified terminal screenshot")
+    Err(problem) => assert "missing verified screenshot ghostty-text" in problem.message, problem.message
+  }
+  assert qemu.capture_path(fixture.outputs, "terminal-ready").exists()?
+}
+
 test test_play_waits_only_for_the_terminal_to_be_replaced [fs, process, net, time, error] { |ctx|
   let fixture = supervisor_fixture(ctx)?
   let root = fixture.outputs.root

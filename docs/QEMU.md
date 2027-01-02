@@ -83,6 +83,12 @@ checks. It retains the exact marker, multilingual rows, seven echoed
 cells, device denials and deadline. The historical capture name remains
 `ghostty-text`. Identical missing glyphs fail even when input succeeds.
 
+`qemu-tinyland-2d` is an opt-in XTTY-based 2D reference with the
+`tinyland-launcher` clients. It rejects known Mesa packages, library names and
+ICD files in the composed root. Its terminal guest proof and screenshot follow
+`qemu-xtty`; VM execution and image-client qualification are pending. See
+[graphics qualification](../qualification/graphics/README.md) for limits.
+
 ### Other ARM64 profiles
 
 For aarch64, `qemu-maintained` provides the services proof. The
