@@ -294,6 +294,10 @@ export proc host_pm_compose(repo_url: Str, input: Path, store: Path, runtime_roo
 }
 
 proc world_publish(container: WorldContainer, args: WorldArgs) {
+  let directory = world_dir(container.laputa_root, args.arch)
+  directory.mkdir()
+  let held = fs.lock(fp"{directory}/.publish.lock")?
+  defer fs.unlock(held)
   world_build(container, args)
   let plan = fp"{world_dir(container.laputa_root, args.arch)}/plan.json"
   host_pm_publish(args.repo, input: plan, store: world_store(container.laputa_root, args.arch))

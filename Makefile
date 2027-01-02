@@ -403,17 +403,14 @@ seed-smoke: need-xsh
 # neither (every package). The store is the build cache: an unchanged rebuild
 # reuses every artifact.
 #
-# Containers have no network, so only the host talks to the loopback mirror:
-# `publish` builds the same selection, then uploads that plan's artifacts
-# from the host (never a stale plan), and `root`
-# imports PKGS from the mirror into a fresh store on the host, then composes,
-# inspects, and runs that root in an offline container
-# (.out/world/$(ARCH)/root/). Both need `make mirror` running.
+# `publish` builds the same selection, then publishes its artifacts from the host.
+# `root` imports PKGS from the repository into a fresh store, then composes,
+# inspects and runs that root in an offline container (.out/world/$(ARCH)/root/).
 WORLD = $(HOST_XSH_ENV) $(XSH) seed/world_cli.xsh --
 PKGS ?=
 STOP ?=
 JOBS ?= 4
-MIRROR_URL ?= http://127.0.0.1:$(MIRROR_PORT)
+REPO_URL ?= file://$(HOME)/.local/share/laputa/mirror
 WORLD_SELECTION = $(foreach package,$(PKGS),--package $(package)) $(if $(STOP),--stop $(STOP))
 
 plan: need-xsh
@@ -423,11 +420,11 @@ build: need-xsh
 	$(WORLD) build --arch $(ARCH) --jobs $(JOBS) $(WORLD_SELECTION)
 
 publish: need-xsh
-	$(WORLD) publish --arch $(ARCH) --jobs $(JOBS) --repo $(MIRROR_URL) $(WORLD_SELECTION)
+	$(WORLD) publish --arch $(ARCH) --jobs $(JOBS) --repo "$(REPO_URL)" $(WORLD_SELECTION)
 
 root: need-xsh
 	$(REMOVE_DERIVED) .out/world/$(ARCH)/root
-	$(WORLD) root --arch $(ARCH) --jobs $(JOBS) --repo $(MIRROR_URL) $(WORLD_SELECTION)
+	$(WORLD) root --arch $(ARCH) --jobs $(JOBS) --repo "$(REPO_URL)" $(WORLD_SELECTION)
 
 # Fetch every pinned upstream source the recipes use on ARCH (the LLVM seed
 # included), sha256-verified into the content-addressed
@@ -572,12 +569,11 @@ update-checksums: need-xsh
 # x86_64 media offer both systems, and INSTALLER_CHOICE names the one a test
 # installs.
 # The installer's own root imports ARCH's installer roots from the local
-# mirror, so the image targets need `make mirror` running and `make publish`
-# done for those roots; the QEMU proof builds the image, installs it, checks
+# repository, so the image targets need `make publish` done for those roots; the QEMU proof builds the image, installs it, checks
 # the grown filesystem, and boots the installed disk (KVM on x86_64).
 INSTALLER_PROFILE ?= $(if $(filter aarch64,$(ARCH)),qemu-maintained,combined)
 INSTALLER_CHOICE ?= $(if $(filter combined,$(INSTALLER_PROFILE)),desktop)
-INSTALLER_ENV = LAPUTA_REPO_URL="$(MIRROR_URL)" LAPUTA_INSTALLER_PROFILE="$(INSTALLER_PROFILE)"
+INSTALLER_ENV = LAPUTA_REPO_URL="$(REPO_URL)" LAPUTA_INSTALLER_PROFILE="$(INSTALLER_PROFILE)"
 INSTALLER_QEMU_ARGS = $(if $(INSTALLER_CHOICE),-- --profile $(INSTALLER_CHOICE))
 
 installer-profile: need-xsh

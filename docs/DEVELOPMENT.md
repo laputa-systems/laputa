@@ -45,14 +45,14 @@ writes through it. You don't need a Rust toolchain or a pre-built XSH. `make
 host-xsh` downloads the pinned XSH release's static binaries (no compiling) and
 `make mirror` builds the mirror in XSH's own build image.
 
-The mirror's package data persists outside the checkout at
-`~/.local/share/laputa/mirror` (`MIRROR_DATA` overrides): publish artifacts
-there with `make publish` (served by `make mirror` on loopback), and other
-checkouts or hosts reuse them by pointing `XSH_PM_REPO` (host PM) or
-`LAPUTA_REPO_URL` (profile Docker builds) at a serving mirror or a synced
-`file://` tree. Plans then resolve exact remote artifacts instead of
-rebuilding; without the variable, builds stay offline. Moving an existing
-`.out/mirror` directory to the persistent path preserves its contents.
+The default `REPO_URL` is `file://$HOME/.local/share/laputa/mirror`, the
+persistent package repository directory outside the checkout. It survives
+`make clean` and can be shared by checkouts. `make publish` writes there and
+`make root` reads it without a server. Set `REPO_URL` to select another
+repository. Host PM uses `XSH_PM_REPO`; profile builds use `LAPUTA_REPO_URL`.
+Plans resolve exact remote artifacts when a repository is configured; without
+one builds stay offline. A file source mirror can be set separately with
+`LAPUTA_MIRROR`, or builds can read the local source cache directly.
 
 The x86_64 compiler wrapper defaults to `-march=x86-64-v3`
 (`packages/llvm-toolchain/PKGBUILD.xsh::default_march`). Native package proofs
@@ -255,11 +255,9 @@ cd laputa
 make host-xsh        # networked: the pinned XSH release's static xsh/xshi/xsht in .out/host/<arch>/
 make fetch           # the networked step: pinned sources, crates, and published build images
 make seed            # offline: the XSH seed in .out/seed/<arch>/
-make mirror &        # http://127.0.0.1:3000, data in ~/.local/share/laputa/mirror by default
 make build           # offline: every package, in Docker with --network none
-make publish         # the same plan's artifacts into the local mirror
-make root PKGS=baselayout   # import from the mirror, compose a root, check it runs
-kill %1              # stop the mirror
+make publish         # the same plan's artifacts into the local repository
+make root PKGS=baselayout   # import from the repository, compose a root, check it runs
 ```
 
 To check a fresh checkout without building the world, stop after the seed and
