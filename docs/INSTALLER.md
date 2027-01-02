@@ -343,7 +343,8 @@ Every installed loader carries two kernel words
 - **`panic=30`** reboots 30 seconds after a panic, which leaves the message readable.
 - **`softdog.soft_active_on_boot=1`** starts the kernel's software watchdog during boot. It
   resets the machine after 60 seconds unless userspace keeps it alive. It needs no device,
-  and the word does nothing on a kernel without the driver.
+  and the word does nothing on a kernel without the driver. On ARM64 the message it prints
+  just before the reset does not reach a PL011 console.
 
 Confirmed generations carry them too, because `confirm` renames the loader that was tested
 instead of writing another. A confirmed generation that always panics therefore restarts in a
@@ -392,7 +393,7 @@ freed clusters could reach the disk before the new directory entry does, leaving
 sync is a `syncfs` and an `fsync`, because on FAT only `fsync` flushes the drive's cache. A
 cut at any step therefore leaves the old loader or the new one, each complete, and
 the slot it names intact. The ESP must hold four bundles for a moment, so the CI target ESP grows
-from 16 to 48 MiB.
+from 16 to 64 MiB: an ARM64 bundle is about 14 MiB.
 
 ### Limits
 
@@ -494,15 +495,15 @@ and `installer-qemu-manual.xsh`.
 
   `qemu-maintained` and `qemu-developer` are installed with `tests/integration/fixtures/first-boot.document`,
   whose operator is the unprivileged user of the [installed Developer drill](SELF-HOSTING.md#build-xsh-on-an-installed-developer-disk).
-  On x86_64 every boot
-  is a firmware boot through OVMF (`edk2-x86_64-code.fd` and
-  `edk2-i386-vars.fd` from QEMU's `share/qemu`), and the profile's `disk.img`
+  Every boot
+  is a firmware boot through QEMU's own UEFI images (`edk2-*` in its `share/qemu`),
+  and the profile's `disk.img`
   boots the same way after the installed disk. It prints each QEMU command
   line (`installer qemu argv:`, `installed disk qemu argv:`, `profile disk qemu
   argv:`). The boots use overlays or `snapshot=on` drives, so the installed disk is
   left as installed. It ends with a `LAPUTA_INSTALLER_TIMING {json}` line:
-  `boot` (`firmware` or `kernel`), `build_ms`, `install_ms`, `ready_ms`,
-  `restarted_ms`, `rescue_ms`, `disk_ready_ms` (0 on a kernel boot), and `total_ms`. x86_64 runs under KVM.
+  `boot` (always `firmware`), `build_ms`, `install_ms`, `ready_ms`,
+  `restarted_ms`, `rescue_ms`, `disk_ready_ms`, and `total_ms`. x86_64 runs under KVM.
   The installer guest keeps `pc` under KVM and `-cpu max` through the
   installer shim in `system/qemu.xsh`; the installed disk and profile disk
   boot through the host target's `q35` with `-cpu host`. Logs:
@@ -729,7 +730,7 @@ fresh target root PARTUUID (the one bundled into the ESP loader) is written
 only after every check passed, so the disk is never mistaken for an installed
 target; the console reports it when that cannot be done.
 
-CI mode forces an 8M swap partition and a 48M ESP to keep the disk small. Normal mode
+CI mode forces an 8M swap partition and a 64M ESP to keep the disk small. Normal mode
 uses 2x detected memory for swap. Each root slot takes an eighth of the space after
 swap, but at least the payload image and 256 MiB and at most 16 GiB, and state takes
 the rest. The installer refuses a disk whose state partition would be smaller than

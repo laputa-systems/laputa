@@ -15,6 +15,7 @@ const block_bytes = 4096
 const init_opening = b"#!/bin/xsh --\nerror XinitError"
 const init_panic = "Requested init /init failed"
 const watchdog_reset = "softdog: Initiating system reboot"
+const watchdog_margin_ms = 60000
 
 ## What a guest reports about the generation it booted.
 export type RunningGeneration = {release: Str, root: Str, generation: Str}
@@ -188,6 +189,24 @@ proc await_reset(boot: installed_boot.InstalledBoot, occasion: Str) {
   }
 }
 
+# Wait for the watchdog to reset the machine, and return the milliseconds since power-on. On aarch64 the PL011 driver prints from a kernel thread, so the reset loses the watchdog's own message: there a reset counts that comes no sooner than its margin and without a panic.
+proc await_watchdog(request: InstalledGenerationRequest, boot: installed_boot.InstalledBoot, occasion: Str, failed: List[Str]) -> Result[Int, Error] {
+  if request.plan.config.target.arch != "aarch64" {
+    let fired = installed_boot.await_marker(boot, watchdog_reset, failed)?
+    await_reset(boot, occasion)
+    return Ok(fired)
+  }
+
+  await_reset(boot, occasion)
+  let elapsed = (time.monotonic()? - boot.started) / 1000000
+  let console = installed_boot.boot_console(boot)?
+  guard elapsed >= watchdog_margin_ms else { return Err(installed_boot.fail_boot(boot, f"the machine reset {elapsed} ms after power-on, before the watchdog could")) }
+  for marker in ["Kernel panic", @failed] {
+    guard marker not in console else { return Err(installed_boot.fail_boot(boot, f"the console has {marker}")) }
+  }
+  Ok(elapsed)
+}
+
 # Boot DISK, wait for early boot to say MARKER, and for the reboot into the generation it returned to.
 proc expect_return(request: InstalledGenerationRequest, label: Str, disk: Path, marker: Str) {
   let boot = installed_boot.start_boot(request.plan, label, disk, qemu.Qcow2Overlay, [])?
@@ -238,8 +257,7 @@ proc prove_hang(request: InstalledGenerationRequest, activated: Path, first: Run
   let disk = fork_machine(request, activated, "hang")?
   let boot = installed_boot.start_boot(request.plan, "hang", disk, qemu.Qcow2Overlay, [], qemu.UnansweringDisk)?
   defer vm.stop(boot.guest)
-  let fired = installed_boot.await_marker(boot, watchdog_reset, ["LAPUTA_STATE_MOUNTED", running_marker])?
-  await_reset(boot, "after the hang")
+  let fired = await_watchdog(request, boot, "after the hang", ["LAPUTA_STATE_MOUNTED", running_marker])?
   print f"hang: the watchdog reset the machine {fired} ms after power-on"
 
   let after = run_action(request, "hang-after", disk, "report", also: fell_back(first, "did not reach its early userspace"))?
@@ -252,10 +270,8 @@ proc prove_stall(request: InstalledGenerationRequest, activated: Path, first: Ru
   let disk = fork_machine(request, activated, "stall")?
   let boot = start_action(request, "stall", disk, "stall", [], request.bundle_disk)?
   defer vm.stop(boot.guest)
-  for marker in ["LAPUTA_GENERATION_STALLED", watchdog_reset] {
-    let _ = installed_boot.await_marker(boot, marker, failures(request))?
-  }
-  await_reset(boot, "after the stall")
+  let _ = installed_boot.await_marker(boot, "LAPUTA_GENERATION_STALLED", failures(request))?
+  let _ = await_watchdog(request, boot, "after the stall", failures(request))?
   require_running("the stalled candidate", running_generation(installed_boot.boot_console(boot)?)?, second)
   require_running("the boot after a stall", run_action(request, "stall-after", disk, "report", also: fell_back(first, "was not confirmed"))?, first)
   remove_machine(disk)

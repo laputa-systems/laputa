@@ -308,8 +308,8 @@ The Rust mirror server, its SQLite database, JWT and WebAuthn login, the Node fr
 9. A machine whose client is too old for the newest release reaches it through the intermediate release.
 10. The owner's machine updates and rolls back on real hardware.
 
-Activation supports x86_64 only. The format is the same for aarch64, and its updates wait for an
-aarch64 activation path.
+Activation supports x86_64 and aarch64, and the format is the same for both. The acceptance run
+above is for x86_64.
 
 ## Order of work
 

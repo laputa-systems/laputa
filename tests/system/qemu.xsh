@@ -83,6 +83,17 @@ test test_qcow2_overlay_root_and_extra_disk_are_attached_in_order [error] {
   assert "if=pflash,format=raw,unit=1,snapshot=on,file=/tmp/boot/vars.fd" in argv
 }
 
+test arm64_extra_disk_follows_the_root_in_guest_order [error] {
+  let outputs = build.outputs(p"target/laputa/qemu-fixture")
+  let maintained = {...fixture_profile(), development: false}
+  for os in ["Linux", "Darwin"] {
+    let config = fixture_qemu(os, "aarch64")?
+    let argv = qemu.qemu_command_argv(config, maintained, outputs, types.Test, extra_disk: .ExtraDisk("bundle", p"/work/bundle.qcow2"))
+    let order = [position(argv, f"virtio-blk-device,drive={name}") for name in ["state", "bundle", "root"]]
+    assert order[0] > 0 and order[0] < order[1] and order[1] < order[2]
+  }
+}
+
 test test_guest_boot_marker_names_the_mounted_root_and_checks_identity [error] {
   let marker = json.encode({format: "laputa-guest-boot-1", profile: "qemu-fixture", generation_sha256: "receipt", root_arg: "root=PARTUUID=11111111-2222-3333-4444-555555555555", root_device: "vda3"})?
   let console = f"LAPUTA_BOOT_MARKER {marker}\nLAPUTA_BOOT_PROBE_READY\n"

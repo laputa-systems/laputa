@@ -277,7 +277,7 @@ export pure qemu_command_argv(
     ["-drive", f"if=none,id=state,format=raw,file={outputs.root}/state.ext4", "-device", f"{target.block_device},drive=state"]
   }
 
-  let disks = if reverse_disk_order(target) { state_drive.extend(root_drive).extend(extra_drive) } else { root_drive.extend(extra_drive).extend(state_drive) }
+  let disks = if reverse_disk_order(target) { state_drive.extend(extra_drive).extend(root_drive) } else { root_drive.extend(extra_drive).extend(state_drive) }
   # QEMU on macOS runs the default 10 ms audio timer too late to keep up with the guest.
   let audio_args: List[Str] = match profile.qemu_audio {
     types.NoAudio => []

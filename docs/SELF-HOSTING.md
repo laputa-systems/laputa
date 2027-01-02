@@ -118,7 +118,7 @@ What the drill does not show:
 
 - **A complete bootstrap.** The inputs above are trusted by digest; the drill does not rebuild the toolchains or the kernel.
 - **Release trust.** Activation checks the bundle's own `SHA256SUMS`. Nothing signs a locally built successor.
-- **Other machines.** Only x86_64 under QEMU and OVMF ran. The aarch64 installer has no second slot loader.
+- **Other machines.** Only x86_64 under QEMU and OVMF ran.
 
 ## Build and test XSH in the Developer guest
 

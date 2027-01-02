@@ -43,9 +43,9 @@ export pure installer_manual_build_purpose() -> InstallerBuildPurpose {
   Manual
 }
 
-## The CI target's ESP size in MiB. It holds the running loader, the previous one, and the one being written.
+## The CI target's ESP size in MiB. It holds the running loader, the previous one, the next one and the copy that replaces the previous one.
 export proc installer_target_esp_mib() [env, error] -> Result[Int, Error] {
-  installer_env_value("LAPUTA_TARGET_ESP_MB", "48") as Int
+  installer_env_value("LAPUTA_TARGET_ESP_MB", "64") as Int
 }
 
 ## Select the QEMU proof image build environment.

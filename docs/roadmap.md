@@ -214,8 +214,7 @@ the rest is concurrent lane activity); threadripper `/` 206,408,332 ->
    `$HOME/.rustup/toolchains/nightly-2026-11-09-aarch64-apple-darwin/bin` to
    `PATH` for the host mirror; run `make host-xsh fetch seed mirror-build`,
    start `make mirror &`, then build and publish the targeted closure
-   `PKGS="baselayout ca-certificates xsh laputa-pm xinit oxish crabtables laputa-net laputa-net-ipv6 ntpd-rs laputa-syslog laputa-diagnostics laputa-timers laputa-backup rustic xinfra e2fsprogs xfsprogs linux laputa-fs"`
-   (`laputa-efi-stub` is x86_64-only and must be omitted), run
+   `PKGS="baselayout ca-certificates xsh laputa-pm xinit oxish crabtables laputa-net laputa-net-ipv6 ntpd-rs laputa-syslog laputa-diagnostics laputa-timers laputa-backup rustic xinfra e2fsprogs xfsprogs linux laputa-fs laputa-efi-stub"`, run
    `make installer-profile INSTALLER_PROFILE=qemu-maintained ARCH=aarch64`
    and `make installer-qemu-test INSTALLER_PROFILE=qemu-maintained ARCH=aarch64`,
    then stop the mirror.
