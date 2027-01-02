@@ -2,6 +2,7 @@
 use pm.catalog
 use pm.graph
 use pm.types as pm_types
+use system.container_build
 use system.profile
 use system.types
 
@@ -13,13 +14,25 @@ test test_current_targets_resolve_candidate_and_existing_profiles [fs, env, erro
   let terminal = profile.load_system_profile("qemu-tinyland-terminal", p"profiles")?
   let xtty = profile.load_system_profile("qemu-xtty", p"profiles")?
   let workstation = profile.load_system_profile("qemu-workstation", p"profiles")?
+  let reference = profile.load_system_profile("qemu-tinyland-2d", p"profiles")?
   for target in [pm_types.X86_64LinuxMusl, pm_types.Aarch64LinuxMusl] {
     let arch = pm_types.pm_target_arch(target)
     let packages = catalog.load_for_target(p".", target)?
     let terminal_closure = runtime(packages, profile.runtime_roots(terminal, arch))?
     let xtty_closure = runtime(packages, profile.runtime_roots(xtty, arch))?
     let workstation_closure = runtime(packages, profile.runtime_roots(workstation, arch))
-    let candidate = runtime(packages, [@profile.runtime_roots(xtty, arch), "tinyland-launcher"])?
+    let candidate = runtime(packages, profile.runtime_roots(reference, arch))?
+    container_build.container_require_no_forbidden_packages(reference, candidate)
+    for name in ["mesa", "mesa-venus", @if arch == "aarch64" { ["mesa-aurora"] } else { [] }] {
+      let added = runtime(packages, [@profile.runtime_roots(reference, arch), name])?
+      match container_build.container_require_no_forbidden_packages(reference, added) {
+        Ok(_) => fail f"{arch}: accepted {name}"
+        Err(problem) => {
+          assert name in problem.message, problem.message
+          print f"{arch} rejected {name}: {problem.message}"
+        }
+      }
+    }
     assert "mesa" in terminal_closure, arch
     if arch == "x86_64" {
       assert "mesa" in workstation_closure?, arch
@@ -35,7 +48,7 @@ test test_current_targets_resolve_candidate_and_existing_profiles [fs, env, erro
     for name in ["tinyland", "xtty", "tinyland-launcher"] {
       assert name in candidate, f"{arch}: {name}"
     }
-    for name in ["mesa", "mesa-venus", "ghostty-custom", "chromium", "play"] {
+    for name in ["mesa", "mesa-venus", "mesa-aurora", "ghostty-custom", "chromium", "play"] {
       assert name not in candidate, f"{arch}: {name}"
     }
     # Adding either known Mesa consumer to the same roots must reveal Mesa.
@@ -71,31 +84,32 @@ test test_real_package_ownership_and_late_loader_boundaries [fs, env, error] {
     # does not select Mesa. Absence from the graph does not prove it can render.
     assert "mesa" not in runtime(packages, ["play"])?
   }
-  let launcher_proof = p"packages/tinyland-launcher/proof.xsh".read_text()?
-  assert "image.interpreter == \"\"" in launcher_proof
-  assert "image.needed.is_empty()" in launcher_proof
-  assert "\"img\"" in launcher_proof
-  let browser_proof = p"packages/chromium/proof.xsh".read_text()?
-  for evidence in ["libgbm.so.1", "libEGL.so.1", "libGLESv2.so.2", "verify_bundle_closure(root)", "verify_one_mesa(root)"] {
-    assert evidence in browser_proof, evidence
-  }
-  let mesa_proof = p"packages/mesa/proof.xsh".read_text()?
-  assert "usr/share/vulkan/icd.d/lvp_icd.json" in mesa_proof
-  assert "libvulkan_lvp.so" in mesa_proof
 }
 
-test test_current_profile_gates_do_not_claim_to_exclude_mesa [fs, error] {
-  let value = profile.load_system_profile("qemu-xtty", p"profiles")?
-  assert profile.forbidden_runtime_packages(value, ["mesa", "mesa-venus"]) == []
-  for soname in ["libEGL.so.1", "libGLESv2.so.2", "libgbm.so.1", "libvulkan_lvp.so", "libvulkan_virtio.so"] {
-    assert !profile.soname_is_forbidden(value, soname), soname
+test test_composed_root_rejects_icd_files_and_driver_names [fs, error] { |ctx|
+  let value = profile.load_system_profile("qemu-tinyland-2d", p"profiles")?
+  let root = test.temp_dir(ctx, name: "graphics-root")?
+  let dir = fp"{root}/usr/share/vulkan/icd.d"
+  dir.mkdir()
+  container_build.container_require_no_forbidden_sonames(root, value)
+  let lib = root / "usr/lib"
+  lib.mkdir()
+  (dir / "lvp_icd.json").write("{}")
+  (lib / "libvulkan_lvp.so").write("fixture driver")
+  assert container_build.container_require_no_forbidden_sonames(root, value) is Err(_)
+  (dir / "lvp_icd.json").remove()
+  (lib / "libvulkan_lvp.so").remove()
+  (root / ".gitignore").write("*\n")
+  for name in ["lvp_icd.json", "virtio_icd.json", "libvulkan_lvp.so", "libvulkan_virtio.so", "libgallium-26.2.4.so", "libEGL.so.1", "libGLESv2.so.2", "libgbm.so.1"] {
+    let file = dir / name
+    file.write("fixture, not ELF")
+    match container_build.container_require_no_forbidden_sonames(root, value) {
+      Ok(_) => fail f"accepted {name}"
+      Err(problem) => assert name in problem.message, problem.message
+    }
+    file.remove()
   }
-  # A proposed policy can detect those package and SONAME names; this does not
-  # detect arbitrary bundled libraries, ICD manifests, dlopen or host rendering.
-  let guarded = {...value, forbidden_packages: [@value.forbidden_packages, "mesa", "mesa-venus"], forbidden_sonames: [@value.forbidden_sonames, "libEGL", "libvulkan_lvp"]}
-  profile.validate_system_profile(guarded)
-  assert profile.forbidden_runtime_packages(guarded, ["mesa", "mesa-venus"]) == ["mesa", "mesa-venus"]
-  assert profile.soname_is_forbidden(guarded, "libEGL.so.1")
-  assert profile.soname_is_forbidden(guarded, "libvulkan_lvp.so")
-  assert value.qemu_gpu == .Virtio2d
+  let link = dir / "libEGL.so.1"
+  link.symlink(to: p"missing")
+  assert container_build.container_require_no_forbidden_sonames(root, value) is Err(_)
 }

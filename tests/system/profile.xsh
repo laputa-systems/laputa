@@ -600,3 +600,24 @@ test test_xtty_keeps_the_terminal_proof_without_a_browser [fs, error] {
     assert (overlay / "usr/lib/laputa/tinyland-session.xsh").is_file()?
   }
 }
+
+
+test test_tinyland_2d_profile_and_overlay_keep_the_xtty_proof [fs, error] { |ctx|
+  let base = profile.load_system_profile("qemu-xtty", profiles_root())?
+  let value = profile.load_system_profile("qemu-tinyland-2d", profiles_root())?
+  assert value.package_roots == [@base.package_roots, "tinyland-launcher"]
+  assert value.qemu_gpu == .Virtio2d
+  assert value.proof == {...base.proof, cmdline_flag: "LAPUTA_QEMU_TINYLAND_2D_PROOF"}
+  for name in ["mesa", "mesa-venus", "mesa-aurora"] {
+    assert name in value.forbidden_packages, name
+  }
+  for name in ["libEGL.so.1", "libGLESv1_CM.so.1", "libGLESv2.so.2", "libgbm.so.1", "libgallium-26.2.4.so", "libvulkan_lvp.so", "libvulkan_virtio.so", "lvp_icd.json", "virtio_icd.json"] {
+    assert profile.soname_is_forbidden(value, name), name
+  }
+  let overlay = fp"{test.temp_dir(ctx, name: "tinyland-2d")?}/overlay"
+  profile.copy_overlay(profiles_root() / value.name, overlay)
+  assert (overlay / "usr/lib/laputa/tinyland-session.xsh").is_file()?
+  assert (overlay / "usr/lib/laputa/tinyland-launch.xsh").is_file()?
+  assert (overlay / "usr/lib/laputa/tinyland-proof-launch.xsh").executable()?
+  assert (overlay / "usr/lib/laputa/tinyland-interactive.xsh").executable()?
+}

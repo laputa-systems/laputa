@@ -205,8 +205,21 @@ export proc container_seed_overlay_trust_store(overlay: Path, seed_bundle: Path,
   fp"{overlay}/var/lib/laputa/trust/active".symlink(to: p"generations/1")
 }
 
-proc container_require_no_forbidden_sonames(root: Path, profile: types.SystemProfile) {
-  for entry in fs.walk(root, hidden: true) {
+## Reject forbidden package names in the saved generation plan.
+export proc container_require_no_forbidden_packages(profile: types.SystemProfile, packages: List[Str]) [error] {
+  let forbidden = system_profile.forbidden_runtime_packages(profile, packages)
+  if ! forbidden.is_empty() {
+    return Err(ContainerBuildError.Failed(f"{profile.name} generation includes forbidden packages: {forbidden.join(", ")}"))
+  }
+}
+
+## Reject forbidden file names and ELF metadata in the composed root.
+export proc container_require_no_forbidden_sonames(root: Path, profile: types.SystemProfile) [fs, error] {
+  for entry in fs.walk(root, gitignore: false, hidden: true) {
+    continue unless entry.kind == "file" or entry.kind == "symlink"
+    if system_profile.soname_is_forbidden(profile, entry.name) {
+      return Err(ContainerBuildError.Failed(f"generation contains forbidden file {entry.path}"))
+    }
     continue unless entry.kind == "file"
 
     if let Ok(info) = elf.inspect(entry.path) {
@@ -410,18 +423,7 @@ proc container_execute_profile(profile: types.SystemProfile, jobs: Int) {
     return Err(ContainerBuildError.Failed("saved generation plan differs from the current BuildPlan or overlay"))
   }
 
-  let forbidden = system_profile.forbidden_runtime_packages(
-    profile,
-    [
-      artifact.package_name
-      for artifact in saved_generation_plan.artifacts
-    ],
-  )
-  if ! forbidden.is_empty() {
-    return Err(
-      ContainerBuildError.Failed(f"{profile.name} generation includes forbidden packages: {forbidden.join(", ")}"),
-    )
-  }
+  container_require_no_forbidden_packages(profile, [artifact.package_name for artifact in saved_generation_plan.artifacts])
 
   container_pm_repo_build(build_plan, jobs)
   let root = fp"{work}/generation"
