@@ -16,6 +16,9 @@ archive:
 - asset: `chromium-desktop-156.0.8078.79-r3-linux-x86_64-musl.tar.xz` (135,335,152 bytes)
 - SHA-256: `042f303583493aba598a5be5fbff2cdbf9b0013f63a3a94a10a6a80acc7942dd`
 
+The producer repository was archived on 2027-01-01, so this release is the last one and
+gets no security updates. Manganese replaces it once it passes the browser proofs.
+
 It is chromium-build's workstation profile of Hydrogen: ALSA, the PDF viewer and
 DevTools are in, and libraries the desktop does not need are out. Its programs are
 stripped, its ad blocker starts from a prebuilt engine, and the address bar's pop-up
@@ -117,7 +120,7 @@ resident for 1.8 MiB. This build does not run without it (Chromium 156.0.8078.79
 - `--disable-breakpad` changes only reporting. The handler still starts.
 - Without the file, the browser ends at startup: `posix_spawn .../chrome_crashpad_handler: No such file or directory`.
 
-So it stays until a release of chromium-build has no Crashpad (its ticket CHB-37).
+So it stays until the package itself goes (LAP-202): the archived producer releases no build without Crashpad.
 
 ## Limits
 
