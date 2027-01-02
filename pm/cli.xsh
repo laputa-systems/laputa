@@ -137,13 +137,12 @@ export proc pm_cli_repo_publish(args: PmRepoPublishArgs) [fs, net, env, time, er
 
   if repo_url == "" {
     return Err(
-      types.PmError.RemoteRepo("pm repo publish needs XSH_PM_REPO, for example http://127.0.0.1:3000 for the local mirror"),
+      types.PmError.RemoteRepo("pm repo publish needs XSH_PM_REPO, for example file:///path/to/repository"),
     )
   }
 
   let work_handle = fs.tempdir()?
-  let token = (e"LAPUTA_TOKEN" ?? "").trim()
-  repo.publish(snapshot, repo_url, token, work_handle.host_path()?)
+  repo.publish(snapshot, repo_url, work_handle.host_path()?)
   print "repo" "publish" $value.plan_sha256 snapshot.packages.len() "artifacts"
 }
 
@@ -153,7 +152,7 @@ export proc pm_cli_repo_publish_snapshot(args: PmRepoPublishSnapshotArgs) [fs, n
 
   if repo_url == "" {
     return Err(
-      types.PmError.RemoteRepo("pm repo publish-snapshot needs XSH_PM_REPO, for example http://127.0.0.1:3000 for the local mirror"),
+      types.PmError.RemoteRepo("pm repo publish-snapshot needs XSH_PM_REPO, for example file:///path/to/repository"),
     )
   }
 
@@ -166,9 +165,8 @@ export proc pm_cli_repo_publish_snapshot(args: PmRepoPublishSnapshotArgs) [fs, n
   }
 
   let work_handle = fs.tempdir()?
-  let token = (e"LAPUTA_TOKEN" ?? "").trim()
   let keys = repo_snapshot.snapshot_load_keys(fp"{key_file}")?
-  repo.publish_snapshot(repo_url, token, work_handle.host_path()?, args.snapshot_dir, keys)
+  repo.publish_snapshot(repo_url, work_handle.host_path()?, args.snapshot_dir, keys)
   print "repo" "publish-snapshot" $args.snapshot_dir
 }
 

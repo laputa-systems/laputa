@@ -46,7 +46,7 @@ fn write_cert(dir: &Path, name: &str, cert: &Certificate) {
 #[test]
 #[ignore]
 fn generate_trust_fixture_pki() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/pm/fixtures/trust-update/tls");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../trust-update/tls");
     std::fs::create_dir_all(&dir).unwrap();
     let mut roots = Vec::new();
     for (file, name) in [("ca-a", "Test Root A"), ("ca-b", "Test Root B"), ("cross-r1", "Test Cross Root 1"), ("cross-r2", "Test Cross Root 2")] {

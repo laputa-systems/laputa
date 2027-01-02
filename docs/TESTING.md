@@ -33,7 +33,7 @@ the filesystem's order, so a recipe that puts a listing into its output has to s
 `xsht-config.ini` sets `module_path` to this checkout, so `xsht` resolves
 `system.*`, `seed.*`, and PM imports, including `use` imports inside profiles
 loaded through `module.load`. It excludes the fixture trees under
-`tests/*/fixtures/` and `mirror/`. `make check` also checks the XSH programs
+`tests/*/fixtures/`. `make check` also checks the XSH programs
 installed under other names (installer and profile boot hooks, baselayout's
 `getent`), which xsht's `*.xsh` scan does not find; it finds them by their
 `#!/bin/xsh` shebang.
@@ -73,25 +73,14 @@ archive `ci/vm-module.lock` pins. `sh ci/xsh-release pin COMMIT` moves the pin: 
 checks out the pinned commit's source (`infra/asterinas/prepare-xsh.xsh`, a shallow
 fetch of a few seconds) because two inputs exist only there: `core/`, whose
 `tests/support` modules the DHCP fixtures import and no release ships, and the
-`xsh-test` image that commit's `dev/images.lock` publishes, in which the mirror
-builds. It then runs `make test` with `XSH_ROOT` set to that checkout. The workflow first lifts
+`xsh-test` image that commit's `dev/images.lock` publishes, in which the trust fixture builds. It then runs `make test` with `XSH_ROOT` set to that checkout. The workflow first lifts
 Ubuntu's ban on unprivileged user namespaces, which some tests mount and route in, and
 afterwards runs `make test-ci-root` with sudo for the tests that only root can run. A
 file with a new test of that kind belongs in `ROOT_TESTS`.
 
-The mirror is the one product still compiled, by `make ci-host-tools`, and only
-when the digest recorded beside it in `.out/host/<arch>/laputa-mirror.inputs` differs:
-its tracked files and the commands its build runs as `make -n` expands them, which
-name the `xsh-test` image (the digest of `Dockerfile.test`) and the toolchain. So an
-edit elsewhere in the Makefile or an XSH pin move that leaves the image alone does not
-count. A current stamp skips the image pull and the cargo build. The workflow restores
-the mirror with `actions/cache` under the key `make ci-pins` prints from the same
-digest; a job must succeed for it to be saved, and each pull request saves its own
-until it merges. Measured on hosted runners (2026-12-19, pull request 66): a run with
-every cache cold takes about 4m45s (it was about 25 minutes), a warm run about 2m30s, a
-change to the mirror's inputs about 4m, and a move of the XSH pin to the previous
-release about 2m30s, because that image did not change. A change that only touches
-documents no suite reads takes about 6 seconds.
+`make ci-host-tools` (`seed/trust_fixture.xsh`) builds the trust fixture only when its
+tracked inputs or build commands change. The digest beside `.out/host/<arch>/trust-fixture-server`
+also keys the CI cache. A current stamp skips the image pull and build.
 
 `ci/changes.xsh` runs first and decides from the change whether any suite can
 notice it. `ci/skipped-paths.txt` lists the only paths that do not run the tests:
@@ -338,8 +327,8 @@ profile. The profile needs the infrastructure described in [QEMU](QEMU.md)
 and [Tinyland](TINYLAND.md). This distribution integration gate is separate
 from `make verify`.
 
-Use `cargo -j 4` for Rust checks. `make mirror-test` checks the mirror and its
-POSIX deployment scripts; on Linux it runs Cargo offline in `xsh-test`.
+Use `cargo -j 4` for Rust checks. `make trust-fixture-test` runs the retained
+fixture PKI tests; on Linux it runs Cargo offline in `xsh-test`.
 `make verify` is the full host proof from a clean build, with logs and a timing
 table under `.out/verify/`; reserve it for an explicit full verification run.
 
@@ -918,7 +907,7 @@ selection, and `make bench TIER=change WORKLOADS="pm-catalog make-graph"`
 runs the bounded change workloads. `TIER` is a ceiling: edit, change, scenario,
 full. `WORKLOADS` and `SKIP` take workload names; `AREAS` takes area names.
 Unknown names and empty selections fail. Exclusions are printed. Full requires
-`FULL=1` and an explicit manual request for the named workload; Full workloads include package build, mirror build, installer size, and profile proof. The default ceiling is change.
+`FULL=1` and an explicit manual request for the named workload; Full workloads include package build, installer size, and profile proof. The default ceiling is change.
 
 The driver needs verification XSH and XSHT binaries, the checkout fixtures,
 64 MiB free space and `perf-gate-ready`. Override `XSH_ROOT`, `BENCH_XSH_ROOT`,
@@ -933,15 +922,15 @@ inconclusive. The catalog workload checks the x86_64-musl recipe names against
 execution and reuse. Neither proves a real build.
 
 The scenario workloads `tree-memory`, `artifact-sizes`, `world-plan`,
-`warm-rebuild`, `root-compose`, and `mirror-publish` require Docker, Git,
+`warm-rebuild`, `root-compose`, and `repo-publish` require Docker, Git,
 Bash, jaq, sha256sum and the x86_64 seed. The artifact size, rebuild, compose,
-and mirror workloads also require package artifacts. Before they
+and repository workloads also require package artifacts. Before they
 run, admission verifies that the seed manifest is clean, its XSH commit
 contains `XSH_COMMIT` in `infra/asterinas/inputs.lock`, the four product
 hashes match, and its XSH commit is exactly the intended candidate: the
 `BENCH_XSH_ROOT` checkout's HEAD, or `BENCH_XSH_COMMIT` when that is set. An older
 seed that merely descends from the pin cannot stand in for a newer candidate. `artifact-sizes`, `warm-rebuild`, `root-compose`, and
-`mirror-publish` check selected package payload hashes
+`repo-publish` check selected package payload hashes
 as well. Missing or
 stale inputs fail; `BENCH_SEED` can point at another seed. The driver reports
 live process groups recorded by earlier benchmark runs and Docker containers
@@ -987,11 +976,9 @@ BENCH_SEED=/path/to/.out/seed/x86_64 BENCH_STORE=/path/to/.out/artifacts/x86_64 
   make bench XSH_ROOT=/path/to/xsh TIER=scenario WORKLOADS="world-plan warm-rebuild root-compose"
 ```
 
-`mirror-publish` publishes the baselayout and xsh plan to a fresh private
-loopback mirror for each round. It fetches the index, payloads, metadata and
-proofs and checks every plan artifact and payload against the store. It times
-the publish command, excluding server startup and verification. Set
-`BENCH_MIRROR` to the built mirror executable.
+`repo-publish` publishes the baselayout and xsh plan to a fresh file repository
+for each round, then checks the index and every artifact against the store. It
+times publication without verification.
 
 `profile-ready` starts the existing x86_64 tinyland profile with KVM and virgl
 using the profile proof’s QEMU argument builder and times QEMU startup to the
@@ -1012,8 +999,7 @@ their nanosecond metrics use the median and full range. For example:
 
 ```sh
 BENCH_SEED=/path/to/.out/seed/x86_64 BENCH_STORE=/path/to/.out/artifacts/x86_64 \
-  BENCH_MIRROR=/path/to/.out/host/x86_64/laputa-mirror \
-  make bench XSH_ROOT=/path/to/xsh TIER=scenario WORKLOADS=mirror-publish
+  make bench XSH_ROOT=/path/to/xsh TIER=scenario WORKLOADS=repo-publish
 BENCH_PROFILE_IMAGE=/path/to/target/laputa/qemu-tinyland-ghostty/current \
   make bench XSH_ROOT=/path/to/xsh TIER=scenario WORKLOADS=profile-ready
 make bench XSH_ROOT=/path/to/xsh TIER=scenario WORKLOADS=xinit-service-start
@@ -1051,7 +1037,7 @@ is not an accepted representative benchmark with an output oracle.
 | --- | --- | --- |
 | Package build throughput and rebuild cost | `warm-rebuild` checks reuse of the baselayout and xsh closure with no builds | five-round elapsed median and spread against its `bench/anchors.tsv` anchor; no throughput benchmark |
 | Plan time | `world-plan` checks the complete package inventory and stable plan digest | five-round elapsed median and spread against its anchor |
-| Mirror publish time | `mirror-publish` verifies the published plan artifacts through a private mirror | five-round elapsed median and spread against its anchor |
+| Mirror publish time | `repo-publish` verifies the published plan artifacts in a file repository | five-round elapsed median and spread against its anchor |
 | Image and package size | `artifact-sizes` checks seed and three package payloads and records image size | comparable bytes and identities against their anchors; installer ISO excluded |
 | Boot to usable system | `profile-ready` checks the profile proof readiness marker on the serial console | five-round elapsed median and spread against its anchor |
 | xinit service start | `xinit-service-start` checks a supervised service notification and ready state | five-round elapsed median and spread against its anchor |

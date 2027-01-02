@@ -11,8 +11,6 @@ enum ScenarioMode {
 
 enum ServiceGoal { ServiceReady, ServiceStopped, ServiceStarted }
 
-type Loopback = {family: Str, address: Str, port: Int}
-
 const SERVICE_MODULE = """##! Benchmark service.
 ## Supervised notifier.
 export let service = {
@@ -113,65 +111,14 @@ proc boot(round_dir: Path) -> Result[Int] {
   settle(outcome, try { scenario_lib.stop_group(guest.pid)? })
 }
 
-pure loopback(port: Int) -> Loopback {
-  {family: "inet", address: "127.0.0.1", port}
-}
-
-proc tcp_socket() -> Result[Int] {
-  let constants = linux.net_constants()
-  linux.socket(constants.AF_INET, constants.SOCK_STREAM)?
-}
-
-proc free_port() -> Result[Int] {
-  let fd = tcp_socket()?
-  defer unix.close_fd(fd)
-  linux.bind(fd, loopback(0))
-  linux.getsockname(fd)?.port
-}
-
-proc listening(port: Int) -> Result[Bool] {
-  let fd = tcp_socket()?
-  defer unix.close_fd(fd)
-  linux.set_socket_timeout(fd, linux.net_constants().SO_SNDTIMEO, 100)
-  linux.connect(fd, loopback(port)) is Ok(_)
-}
-
-proc await_mirror(port: Int, server: Int) {
-  for _ in range(500) {
-    return when listening(port)
-    fail "mirror exited" unless scenario_lib.running(server)
-    time.sleep(10ms)
-  }
-
-  fail "mirror did not listen"
-}
-
 proc publish(round_dir: Path) -> Result[Int] {
-  let mirror = e"BENCH_MIRROR"?
   let store = env.path("BENCH_STORE")?.resolve()?
   let plan = env.path("BENCH_PLAN")?.resolve()?
-  let port = free_port()?
-  let data = fp"{round_dir}/mirror"
+  let data = fp"{round_dir}/repo"
   data.mkdir()
-  let log = fp"{round_dir}/mirror.log"
+  let log = fp"{round_dir}/publish.log"
   log.write("")
-  let serve = process.command_argv(
-    mirror,
-    [mirror, "--local", data, "--listen", f"127.0.0.1:{port}"],
-    stdout: log,
-    stderr: log,
-    stdout_append: true,
-    stderr_append: true,
-    new_session: true,
-  )
-  let server = spawn serve?
-  let outcome = try { publish_timed(port, server.pid, plan, store, log)? }
-  settle(outcome, try { scenario_lib.stop_group(server.pid)? })
-}
-
-proc publish_timed(port: Int, server: Int, plan: Path, store: Path, log: Path) -> Result[Int] {
-  await_mirror(port, server)
-  let url = f"http://127.0.0.1:{port}"
+  let url = f"file://{data}"
   let xsh = e"BENCH_XSH"?
   let client = process.command_argv(
     xsh,

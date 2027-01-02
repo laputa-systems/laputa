@@ -10,7 +10,7 @@ WORK=$(mktemp -d "$REPOSITORY/.work/tmp/repo-snapshot.XXXXXX")
 trap 'rm -r "$WORK"' EXIT HUP INT TERM
 mkdir -p "$ROOT/keys"
 SIGNER_TARGET="$REPOSITORY/.work/tmp/repo-snapshot-fixture-signer-target"
-(cd "$REPOSITORY/mirror" && cargo build --locked --quiet -p repo-snapshot-fixture-signer --target-dir "$SIGNER_TARGET")
+(cd "$REPOSITORY/tests/pm/fixtures/trust-server" && cargo build --locked --quiet -p repo-snapshot-fixture-signer --target-dir "$SIGNER_TARGET")
 SIGNER="$SIGNER_TARGET/debug/repo-snapshot-fixture-signer"
 
 case $(uname -s) in

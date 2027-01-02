@@ -405,7 +405,7 @@ proc main(...argv: List[Str]) [fs, net, env, time, error] {
   wait until fp"{argv[4]}".exists() within 10s every 10ms
   let value = plan_json.read(fp"{argv[0]}")?
   let snapshot = execute_repo.snapshot(value, fp"{argv[1]}")?
-  execute_repo.publish(snapshot, argv[2], "", fp"{argv[3]}")
+  execute_repo.publish(snapshot, argv[2], fp"{argv[3]}")
 }
 
 main(@args)?
@@ -728,7 +728,7 @@ test test_execute_recomposes_generation_through_failed_publication_and_gc [fs, n
   let remote_url = f"file://{remote_root}"
   let publish_work = test.temp_dir(ctx, name: "execute-generation-lifecycle-publish")?
   let first_snapshot = execute_repo.snapshot(first_plan, object_store)?
-  execute_repo.publish(first_snapshot, remote_url, "", publish_work)
+  execute_repo.publish(first_snapshot, remote_url, publish_work)
   let index_path = fp"{remote_root}/index.json"
   let initial_index_text = index_path.read_text()?
   let initial_index = execute_remote.load_remote_index_from(index_path)?
@@ -765,8 +765,6 @@ proc main(...argv: List[Str]) [fs, net, env, process, error] -> Result[Unit] {
     argv[0],
     fp"{argv[1]}",
     fp"{argv[2]}",
-    "",
-    fp"{argv[3]}",
   )?
   print ${uploaded}
 }
@@ -864,7 +862,7 @@ main(@args)?
   )
   let second_tar = fp"{remote_root}/{second_tar_rel}"
 
-  match execute_repo.publish(second_snapshot, remote_url, "", publish_work) {
+  match execute_repo.publish(second_snapshot, remote_url, publish_work) {
     Ok(_) => test.fail("publication replaced the index despite an immutable metadata conflict")
     Err(problem) => assert "already exists with different bytes" in problem.message
   }

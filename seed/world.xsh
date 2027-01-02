@@ -14,7 +14,7 @@ pure world_usage() -> Str {
   publish --repo URL [--package NAME... | --stop LINE] [--jobs N]
                                               build, then publish that plan's artifacts from the host
   root    --repo URL --package NAME... [--jobs N]
-                                              import NAMEs from the mirror, compose and inspect a root offline
+                                              import NAMEs from the repository, compose and inspect a root offline
 
 With neither --package nor --stop, plan and build select every package.
 stop lines: pre-linux (every package whose build closure does not need linux)
@@ -60,7 +60,7 @@ export proc parse_world_args(argv: List[Str]) [error] -> Result[WorldArgs, Error
   }
 
   if parsed.command in ["publish", "root"] and parsed.repo == "" {
-    return Err(xsh_seed.SeedError.Usage(f"{parsed.command} needs --repo URL, the local mirror\n\n{world_usage()}"))
+    return Err(xsh_seed.SeedError.Usage(f"{parsed.command} needs --repo URL, the package repository\n\n{world_usage()}"))
   }
 
   if parsed.command == "root" and (parsed.packages.is_empty() or parsed.stop != "") {
@@ -265,14 +265,14 @@ proc world_build(container: WorldContainer, args: WorldArgs) {
   )
 }
 
-## Plan explicit package roots in this host process against the mirror.
+## Plan explicit package roots in this host process against the repository.
 export proc host_pm_plan(repo_url: Str, repo_root: Path, roots: List[Str], target: Str, output: Path) [fs, net, process, env, time, error] -> Result[Unit, Error] {
   env ({XSH_PM_REPO: repo_url}) {
     pm_cli.pm_cli_repo_plan({repo: repo_root.display(), all: false, roots, without: [], target, output})
   }
 }
 
-## Import or build a saved plan in this host process against the mirror.
+## Import or build a saved plan in this host process against the repository.
 export proc host_pm_build(repo_url: Str, input: Path, store: Path, jobs: Int) [fs, net, process, env, time, error] -> Result[Unit, Error] {
   env ({XSH_PM_REPO: repo_url}) {
     pm_cli.pm_cli_repo_build({input, store, jobs, logs: p""})
@@ -294,18 +294,22 @@ export proc host_pm_compose(repo_url: Str, input: Path, store: Path, runtime_roo
 }
 
 proc world_publish(container: WorldContainer, args: WorldArgs) {
+  let directory = world_dir(container.laputa_root, args.arch)
+  directory.mkdir()
+  let held = fs.lock(fp"{directory}/.publish.lock")?
+  defer fs.unlock(held)
   world_build(container, args)
   let plan = fp"{world_dir(container.laputa_root, args.arch)}/plan.json"
   host_pm_publish(args.repo, input: plan, store: world_store(container.laputa_root, args.arch))
 }
 
-## The `make root` tree: the mirror plan, the store imported from the mirror, and the composed receipt.
+## The `make root` tree: the repository plan, the store imported from the repository, and the composed receipt.
 export pure world_root_dir(laputa_root: Path, arch: Str) -> Path {
   fp"{world_dir(laputa_root, arch)}/root"
 }
 
-## Require every node of a host plan to be an exact mirror artifact.
-export proc require_mirror_plan(plan: Path, repo: Str) [fs, error] -> Result[Unit, Error] {
+## Require every node of a host plan to be an exact repository artifact.
+export proc require_repo_plan(plan: Path, repo: Str) [fs, error] -> Result[Unit, Error] {
   let value = pm_plan_json.read(plan)?
   let missing = [node.name for node in value.nodes if pm_types.plan_action_is_build(node.action)]
 
@@ -336,7 +340,7 @@ proc world_root(container: WorldContainer, args: WorldArgs) {
     target: pm_target(container.value),
     output: plan,
   )
-  require_mirror_plan(plan, args.repo)
+  require_repo_plan(plan, args.repo)
   host_pm_build(args.repo, input: plan, store:, jobs: args.jobs)
   world_run(
     container,

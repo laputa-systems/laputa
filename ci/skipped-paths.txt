@@ -8,8 +8,8 @@
 # scripts, and the pm, system, installer and seed modules they run. None opens a Laputa
 # document; the only markdown they name is a fixture they write themselves
 # (tests/system/asterinas_host.sh) or a package payload name (tests/pm/oxish_recipe.xsh).
-# Markdown inside packages/ and mirror/ stays a test input: recipes fingerprint their
-# directories and the mirror's tracked files key its build.
+# Markdown inside packages/ stays a test input: recipes fingerprint their
+# directories, and the trust fixture's tracked files key its build.
 work/tickets/*.json
 work/decisions/*.json
 README.md

@@ -33,7 +33,7 @@ Tier 1 architecture, performance or implementation decisions. For Laputa:
 | `infra/asterinas/`, `guest/asterinas/` | pinned Asterinas/Firecracker backend, Laputa guest proof, and serial shell |
 | `installer/`, `build-installer-*.xsh`, `installer-*.xsh` | aarch64 and x86_64 installer image and its QEMU harness (separate from the profile CLI) |
 | `xinit/` | `xinit.xsh`, Laputa's pure-XSH PID 1 and service manager, with tests and docs |
-| `mirror/` | Rust package mirror server, a host tool (not a Laputa package) |
+| `tests/pm/fixtures/trust-server/` | Test-only HTTPS fixture and signer workspace |
 | `seed/`, `Dockerfile.package-tools`, `bootstrap-llvm-seed.xsh` | local XSH seed build, the content-keyed host-tools and package-tools images, and the package world on the seed (`seed/world.xsh`) |
 | `tests/pm/`, `tests/system/`, `tests/integration/` | native XSH tests; `*/fixtures/` are staged inputs, not tests |
 | `docs/` | development, architecture, PM, VM workflows, testing, and deployment |
@@ -47,7 +47,7 @@ publication; [PM](PM.md) is its contract. `seed/` owns the local XSH seed, the
 two Docker images, and the package world behind `make plan/build/publish/root`.
 `system/` and `laputa.xsh` load typed `SystemProfile` definitions from `profiles/`;
 `system/qemu.xsh` picks the QEMU target for the host. The installer composes its
-roots from the local mirror; see [installer](INSTALLER.md).
+roots from the local repository; see [installer](INSTALLER.md).
 
 The boundary between PM and its consumers is narrow. The profile and the
 installer pass package roots and output locations into `pm repo plan`, `pm repo

@@ -1,4 +1,4 @@
-##! The Developer guest's second stage: clone Laputa, Buildlib and usr with the packaged git, build laputa-mirror with
+##! The Developer guest's second stage: clone Laputa, Buildlib and usr with the packaged git, build the trust fixture server with
 ##! the packaged cargo, and run each repository's own XSH test entry point with installed tools only. The guest proof
 ##! runs this file with the xsh it built, as: xsh tests/integration/developer_guest.xsh -- --tests NONE --script
 ##! tests/integration/developer_laputa.xsh. Every suite runs and reports its own status; one failing suite does not
@@ -135,7 +135,6 @@ proc usr_module(module: Str, overlay: Map[Str]) [fs, process, env, error] {
 proc stage() [fs, process, env, error] {
   let products = fp"{e"XSH_PRODUCTS" ?? ""}"
   guard products != fp"" else { fail "XSH_PRODUCTS is not set" }
-  let mirror = fp"{WORK}/target/{TRIPLE}/release/laputa-mirror"
   let tls_fixture = fp"{WORK}/target/{TRIPLE}/release/trust-fixture-server"
   let laputa = fp"{WORK}/laputa"
   let bin = fp"{laputa}/.out/host/x86_64"
@@ -144,7 +143,6 @@ proc stage() [fs, process, env, error] {
     XSH_HOST: f"{products}/xsh",
     XSH_MODULE_PATH: "/work/laputa:/work/xsh/core",
     PATH: f"{bin}:{e"PATH" ?? ""}:/usr/lib/xsh/core",
-    LAPUTA_MIRROR_BIN: f"{bin}/laputa-mirror",
     LAPUTA_TLS_FIXTURE_BIN: f"{bin}/trust-fixture-server",
   }
   fp"{WORK}/logs".mkdir()?
@@ -163,13 +161,11 @@ proc stage() [fs, process, env, error] {
     fp"{bin}/{tool}".symlink(to: fp"{products}/{tool}")?
   }
 
-  let built = execute("mirror", fp"{laputa}/mirror", [CARGO, "build", "--locked", "--release", "-j", "2", "--target", TRIPLE, "-p", "laputa-mirror", "--bin", "laputa-mirror", "-p", "trust-fixture-server", "--bin", "trust-fixture-server"], overlay)?
-  say("mirror build FAILED") when built.code != 0
-  fp"{bin}/laputa-mirror".remove()?
-  fp"{bin}/laputa-mirror".symlink(to: mirror)?
+  let built = execute("trust-fixture", fp"{laputa}/tests/pm/fixtures/trust-server", [CARGO, "build", "--locked", "--release", "-j", "2", "--target", TRIPLE, "-p", "trust-fixture-server"], overlay)?
+  say("trust fixture build FAILED") when built.code != 0
   fp"{bin}/trust-fixture-server".remove()?
   fp"{bin}/trust-fixture-server".symlink(to: tls_fixture)?
-  say(f"mirror built={mirror.exists()?}")
+  say(f"trust fixture built={tls_fixture.exists()?}")
   suite("laputa-test-pm", laputa, [f"{products}/xsht", "test", "tests/pm"], overlay)?
   suite("laputa-test-system", laputa, [f"{products}/xsht", "test", "tests/system"], overlay)?
   suite("laputa-test-integration", laputa, [f"{products}/xsht", "test", "tests/integration"], overlay)?

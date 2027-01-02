@@ -12,7 +12,7 @@ repairs, and that can build its own successor and safely switch to it. Read
 The current installer workflow uses locally built packages and runs in QEMU.
 Prepare the checkout's local packages with the
 [bootstrap instructions](docs/DEVELOPMENT.md#local-bootstrap). Then, on aarch64
-with the local mirror running, run:
+after publication, run:
 
 ```sh
 make installer-qemu-manual
@@ -49,9 +49,9 @@ headless Asterinas/Firecracker guest is also available on x86_64 Linux; see
 ## Packages and services
 
 `pm` works with explicit plans and immutable runtime generations. It has no
-default remote repository. Set `XSH_PM_REPO` to a mirror URL to plan against
-its package index; leave it empty for offline planning. Publishing to an
-authenticated mirror also needs `LAPUTA_TOKEN`. Run `pm --help` for commands;
+default remote repository. Set `XSH_PM_REPO` to a repository URL to plan against
+its package index; leave it empty for offline planning. Publication uses a
+local `file://` directory. Run `pm --help` for commands;
 the [PM contract](docs/PM.md#commands) covers their behavior.
 
 `xinit` manages services, for example:
@@ -66,7 +66,7 @@ xinit stop SERVICE
 The [xinit guide](xinit/docs/INIT.md) covers service configuration and output, and the
 [boot chain](docs/BOOT.md) follows a machine from power-on to its desktop.
 The [certificate-trust guide](docs/CERTIFICATE-TRUST.md) records root updates and TLS consumer coverage.
-The [mirror guide](mirror/README.md) covers running a package mirror.
+[Development](docs/DEVELOPMENT.md) describes the local file repository.
 
 `capsh -- SCRIPT ARGS...` runs an XSH script. Use
 `capsh --shell=/path/to/program -- ARGS...` to launch another executable.

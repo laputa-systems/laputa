@@ -210,15 +210,12 @@ the rest is concurrent lane activity); threadripper `/` 206,408,332 ->
    `81c9fca6fa236a65bd4b7c917a1fe1520b6df012b1a2f94c78dd8cb52efa1cab` in the
    threadripper checkout). Set
    `DOCKER_HOST=unix://$HOME/.local/share/ctrs/run/docker.sock`,
-   `XSH_BIN_DIR=$PWD/.out/host/aarch64`, and add
-   `$HOME/.rustup/toolchains/nightly-2026-11-09-aarch64-apple-darwin/bin` to
-   `PATH` for the host mirror; run `make host-xsh fetch seed mirror-build`,
-   start `make mirror &`, then build and publish the targeted closure
+   `XSH_BIN_DIR=$PWD/.out/host/aarch64`; run `make host-xsh fetch seed`, then build and publish the targeted closure
    `PKGS="baselayout ca-certificates xsh laputa-pm xinit oxish crabtables laputa-net laputa-net-ipv6 ntpd-rs laputa-syslog laputa-diagnostics laputa-timers laputa-backup rustic xinfra e2fsprogs xfsprogs linux laputa-fs"`
    (`laputa-efi-stub` is x86_64-only and must be omitted), run
    `make installer-profile INSTALLER_PROFILE=qemu-maintained ARCH=aarch64`
    and `make installer-qemu-test INSTALLER_PROFILE=qemu-maintained ARCH=aarch64`,
-   then stop the mirror.
+   using the local file repository.
 2. Send xnet's captain (`4cc64065-aa62-4035-827b-3a228dba2a48`) the rebuilt
    installed disk path, kernel, digests and the `/dev/vda` proof-disk order
    above; the installed disk keeps the CI hooks and
@@ -473,7 +470,7 @@ is the remaining oracles (the owner decides between packaging and the CI image) 
 
 **SH1 second slice, 2026-12-21: the Developer guest clones and tests Laputa, Buildlib and usr.** The profile adds a
 `make` 4.4.1 package and links the XSH core applets into `/usr/bin`. With installed tools only, the guest builds
-`laputa-mirror` with its own nightly and cargo (no Docker), runs Laputa's `make test-pm` (416 passed), `test-system`
+the test-only trust fixture with its own nightly and cargo (no Docker), runs Laputa's `make test-pm` (416 passed), `test-system`
 (465 passed, 4 failed), `test-xinit` (38 passed, 1 failed) and `test-linux` (54 passed), and Buildlib's XSH targets
 (85 passed, 0 failed). The gaps are `bash`, `unzip` and `python3` (LAP-147), tests that assume a non-root user
 (LAP-148). On 2026-12-22 the XSH pin, snapshot and target scripts that `make test-ci` ran with bash became XSH, and the guest runs `make ci-pins`; the remaining `bash` is the Asterinas backend's 17 scripts and the three tests that drive them, to be ported in four slices (LAP-147). usr's launcher now runs in the guest on the epsh pinned at the ish#112 merge. The measurements and gap list are in
@@ -1392,9 +1389,7 @@ before the scanner restarts and no service runs twice ([init](../xinit/docs/INIT
 rebuilt `make installer-qemu-test` image installs a target whose inittab starts
 `xinit scan boot`; the installer and target reached their CI markers, and over
 SSH `xinit status oxish` reported `oxish running` and `xsh --help` succeeded.
-That run published the world through `file://`. Since `e19f241f`, PM
-uploads objects above 64 MiB in chunks, and a full HTTP publish to a fresh
-`make mirror` succeeds. The image build also needs a seed that includes the locked
+The installer uses the file repository and a seed that includes the locked
 XSH commit (LAP-58).
 
 ### R2: Persistent VM networking and time

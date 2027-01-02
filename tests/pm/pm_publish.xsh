@@ -60,7 +60,7 @@ proc publish_repository_once(ctx: TestContext, repo_root: Path, remote_url: Str,
   let value = plan_publish_repository(repo_root)?
   let store_root = test.temp_dir(ctx, name: f"{name}-store")?
   stage_plan_artifacts(ctx, value, store_root)
-  repo.publish(repo.snapshot(value, store_root)?, remote_url, "", test.temp_dir(ctx, name: f"{name}-work")?)
+  repo.publish(repo.snapshot(value, store_root)?, remote_url, test.temp_dir(ctx, name: f"{name}-work")?)
   value
 }
 
@@ -240,7 +240,7 @@ test test_publish_file_snapshot_is_exact_deterministic_and_idempotent [fs, net, 
   let remote_root = test.temp_dir(ctx, name: "publish-file-remote")?
   let work = test.temp_dir(ctx, name: "publish-file-work")?
   let remote_url = f"file://{remote_root}"
-  repo.publish(snapshot, remote_url, "", work)
+  repo.publish(snapshot, remote_url, work)
 
   let index = remote.load_remote_index_from(fp"{remote_root}/index.json")?
   assert [entry.name for entry in index] == ["app", "host-tool", "runtime-lib", "target-sdk"]
@@ -267,7 +267,16 @@ test test_publish_file_snapshot_is_exact_deterministic_and_idempotent [fs, net, 
   assert metadata.proof_sha256 == app.proof_sha256
 
   let first_index = fp"{remote_root}/index.json".read_text()?
-  repo.publish(snapshot, remote_url, "", work)
+  # Existing immutable objects need no temporary copy: remove write permission
+  # on their parent directories, while leaving the index directory writable.
+  let object_paths = collect {
+    for item in index {
+      for rel in [item.tarball, item.metadata, item.proof] { yield fp"{remote_root}/{rel}" }
+    }
+  }
+  for object in object_paths { object.parent.chmod(0o555) }
+  defer { for object in object_paths { object.parent.chmod(0o755) } }
+  repo.publish(snapshot, remote_url, work)
   assert fp"{remote_root}/index.json".read_text()? == first_index
 }
 
@@ -310,7 +319,6 @@ export let filetree = []
   repo.publish(
     repo.snapshot(value, store_root)?,
     f"file://{remote_root}",
-    "",
     test.temp_dir(ctx, name: "publish-runtime-only-work")?,
   )
 
@@ -376,7 +384,6 @@ export let filetree = []
   repo.publish(
     repo.snapshot(local_plan, local_store)?,
     remote_url,
-    "",
     test.temp_dir(ctx, name: "publish-meta-import-work")?,
   )
 
@@ -567,7 +574,7 @@ test test_publish_conflict_and_failed_object_do_not_switch_file_index [fs, net, 
   blocked_metadata.write("different immutable metadata")
   json.write(fp"{remote_root}/index.json", [])
 
-  match repo.publish(snapshot, remote_url, "", work) {
+  match repo.publish(snapshot, remote_url, work) {
     Ok(_) => test.fail("conflicting immutable metadata unexpectedly published")
     Err(problem) => assert "already exists with different bytes" in problem.message
   }
@@ -579,12 +586,12 @@ test test_publish_conflict_and_failed_object_do_not_switch_file_index [fs, net, 
   let clean_remote = test.temp_dir(ctx, name: "publish-tuple-conflict-remote")?
   let clean_work = test.temp_dir(ctx, name: "publish-tuple-conflict-work")?
   let clean_url = f"file://{clean_remote}"
-  repo.publish(snapshot, clean_url, "", clean_work)
+  repo.publish(snapshot, clean_url, clean_work)
   let published = fp"{clean_remote}/index.json".read_text()?
   let raw = remote.load_remote_index_from(fp"{clean_remote}/index.json")?
   fp"{clean_remote}/index.json".write(json.encode([{...raw[0], sha256: "different tuple bytes"}])? + "\n")
 
-  repo.publish(snapshot, clean_url, "", clean_work)
+  repo.publish(snapshot, clean_url, clean_work)
   assert fp"{clean_remote}/index.json".read_text()? == published
 }
 
@@ -659,7 +666,6 @@ test test_publish_x86_64_plan_uses_its_target_arch [fs, net, env, time, error] {
   repo.publish(
     repo.snapshot(value, store_root)?,
     f"file://{remote_root}",
-    "",
     test.temp_dir(ctx, name: "publish-x86-work")?,
   )
 
@@ -845,91 +851,55 @@ test test_legacy_metadata_hash_is_fetched_into_retrieval_and_enforced_on_import 
   }
 }
 
-test test_publish_requires_token_only_for_network_remote [fs, net, env, time, error] { |ctx|
-  let value = publish_plan(ctx, "publish-token-repo")?
-  let store_root = test.temp_dir(ctx, name: "publish-token-store")?
+test test_publication_rejects_http_repositories [fs, net, env, time, error] { |ctx|
+  let value = publish_plan(ctx, "publish-http-repo")?
+  let store_root = test.temp_dir(ctx, name: "publish-http-store")?
   stage_plan_artifacts(ctx, value, store_root)
   let snapshot = repo.snapshot(value, store_root)?
-  let work = test.temp_dir(ctx, name: "publish-token-work")?
-
-  match repo.publish(snapshot, "https://example.invalid/repo", "", work) {
-    Ok(_) => test.fail("network publication without a token unexpectedly succeeded")
-    Err(problem) => assert "needs LAPUTA_TOKEN" in problem.message
+  let work = test.temp_dir(ctx, name: "publish-http-work")?
+  match repo.publish(snapshot, "https://example.invalid/repo", work) {
+    Ok(_) => test.fail("HTTP publication unexpectedly succeeded")
+    Err(problem) => assert "requires a file:// repository" in problem.message
   }
 }
 
-test test_local_mirror_publication_needs_no_token_and_sends_none [fs, net, env, time, error] { |ctx|
-  let value = publish_plan(ctx, "publish-local-mirror-repo")?
-  let store_root = test.temp_dir(ctx, name: "publish-local-mirror-store")?
-  stage_plan_artifacts(ctx, value, store_root)
-  let snapshot = repo.snapshot(value, store_root)?
-  let work = test.temp_dir(ctx, name: "publish-local-mirror-work")?
-  let local_mirror = "http://127.0.0.1:3000"
-  let response_headers: List[NetHeader] = []
-  let created = {
-    status: 201,
-    reason: "Created",
-    bytes: 0,
-    headers: response_headers,
-    url: local_mirror,
-    effective_url: local_mirror,
-    redirect_count: 0,
-  }
-  let missing_index: NetResponse = {
-    status: 404,
-    reason: "Not Found",
-    bytes: 0,
-    headers: [],
-    url: f"{local_mirror}/index.json",
-    effective_url: f"{local_mirror}/index.json",
-    redirect_count: 0,
-    truncated: false,
-    body: b"",
-  }
-  test.mock(
-    ctx,
-    "net.request",
-    {url: f"{local_mirror}/index.json"},
-    Ok(missing_index),
-  )
-  test.mock(ctx, "net.upload", {method: "PUT"}, Ok(created), snapshot.packages.len() * 3 + 1)
-
-  repo.publish(snapshot, local_mirror, "", work)
-
-  let uploads = test.calls(ctx, "net.upload")
-  assert uploads.len() == snapshot.packages.len() * 3 + 1
-
-  for upload in uploads {
-    let headers = upload.args.get("headers")?.require(List[NetHeader])?
-    assert [header.name for header in headers if header.name == "Authorization"] == []
-  }
+test test_concurrent_publishers_merge_distinct_indexes [fs, net, process, env, time, error] { |ctx|
+  let source = copied_publish_repository(ctx, "concurrent-source")?
+  let catalog_value = catalog.load_for_target(source, types.Aarch64LinuxMusl)?
+  let root = test.temp_dir(ctx, name: "concurrent-publish")?
+  let release = fp"{root}/release"
+  let script = fp"{root}/worker.xsh"
+  script.write("""use pm.plan_json
+use pm.repo
+proc main(...argv: List[Str]) [fs, net, env, time, error] {
+  let value = plan_json.read(fp"{argv[0]}")?
+  let snapshot = repo.snapshot(value, fp"{argv[1]}")?
+  fp"{argv[4]}".write("ready")
+  wait until fp"{argv[5]}".exists() within 20s every 10ms
+  repo.publish(snapshot, argv[2], fp"{argv[3]}")
 }
-
-test test_publish_retries_index_conflicts_with_a_bound [fs, net, env, time, error] { |ctx|
-  let value = publish_plan(ctx, "publish-conflict-retry-repo")?
-  let store_root = test.temp_dir(ctx, name: "publish-conflict-retry-store")?
-  stage_plan_artifacts(ctx, value, store_root)
-  let snapshot = repo.snapshot(value, store_root)?
-  let work = test.temp_dir(ctx, name: "publish-conflict-retry-work")?
-  let remote = "http://127.0.0.1:3000"
-  let index_url = f"{remote}/index.json"
-  let missing: NetResponse = {status: 404, reason: "Not Found", bytes: 0, headers: [], url: index_url, effective_url: index_url, redirect_count: 0, truncated: false, body: b""}
-  let response_headers: List[NetHeader] = []
-  let conflict = {status: 412, reason: "Precondition Failed", bytes: 0, headers: response_headers, url: index_url, effective_url: index_url, redirect_count: 0}
-  let created = {status: 201, reason: "Created", bytes: 0, headers: response_headers, url: remote, effective_url: remote, redirect_count: 0}
-  test.mock(ctx, "net.request", {url: index_url}, Ok(missing), 5)
-  test.mock(ctx, "net.upload", {url: index_url}, Ok(conflict), 5)
-  test.mock(ctx, "net.upload", {method: "PUT"}, Ok(created), snapshot.packages.len() * 3)
-  match repo.publish(snapshot, remote, "", work) {
-    Ok(_) => test.fail("publication succeeded despite repeated index conflicts")
-    Err(problem) => assert "five publication attempts" in problem.message
+main(@args)?
+""")
+  let xsh = fp"{e"XSH_HOST" ?? "xsh"}"
+  let children = collect {
+    for name in ["host-tool", "target-sdk"] {
+      let value = plan.resolve(catalog_value, publish_empty_remote(), policy.aarch64_docker(), [name], false)?
+      let store_root = fp"{root}/store-{name}"
+      store_root.mkdir()
+      stage_plan_artifacts(ctx, value, store_root)
+      let plan_path = fp"{root}/plan-{name}.json"
+      plan_json.write_plan(plan_path, value)
+      let ready = fp"{root}/ready-{name}"
+      let work = fp"{root}/work-{name}"
+      let url = f"file://{root}/repo"
+      let child = spawn run $xsh $script $plan_path $store_root $url $work $ready $release ?
+      yield child
+    }
   }
-  let reads = test.calls(ctx, "net.request")
-  assert reads.len() == 5
-  let writes = [call for call in test.calls(ctx, "net.upload") if call.args.get("url")?.require(Str)? == index_url]
-  assert writes.len() == 5
-  for write in writes {
-    let headers = write.args.get("headers")?.require(List[NetHeader])?
-    assert [header.value for header in headers if header.name == "If-Match"] == [f"\"{bytes.from_text("[]").sha256().hex()}\""]
-  }
+  wait until fp"{root}/ready-host-tool".exists() and fp"{root}/ready-target-sdk".exists() within 30s every 10ms
+  release.write("go")
+  let statuses = wait children?
+  assert statuses[0].ok and statuses[1].ok
+  let index = remote.load_remote_index_from(fp"{root}/repo/index.json")?
+  assert [row.name for row in index] == ["host-tool", "target-sdk"]
 }

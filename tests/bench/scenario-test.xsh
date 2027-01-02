@@ -105,6 +105,16 @@ test test_scenario_publish_oracle [fs, net, error] { |ctx|
   let plan = {nodes: nodes}
   let good = mirror(ctx, "good", rows, objects)?
   assert scenario_lib.publish_oracle(plan, store, good)?
+  let files = test.temp_dir(ctx, name: "scenario-file-repo")?
+  fp"{files}/index.json".write(json.encode(rows)?)
+  for {key: object, value: body} in objects {
+    let dest = fp"{files}/{object}"
+    dest.parent.mkdir()
+    dest.write(body)
+  }
+  assert scenario_lib.publish_oracle(plan, store, f"file://{files}")?
+  fp"{files}/proof/b".write(b"corrupt")
+  assert ! scenario_lib.publish_oracle(plan, store, f"file://{files}")?
 
   var bad_proof = objects
   bad_proof["proof/b"] = b"corrupt"

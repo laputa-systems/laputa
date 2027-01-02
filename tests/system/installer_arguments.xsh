@@ -78,3 +78,10 @@ test test_installed_programs_resolve_every_import_from_their_own_library [fs, pr
     }
   }
 }
+
+
+test installer_defaults_to_the_persistent_file_repository [env, error] {
+  env ({HOME: "/home/test"}) {
+    assert host.installer_default_repo_url() == "file:///home/test/.local/share/laputa/mirror"
+  }
+}

@@ -111,7 +111,7 @@ case $mode in
       if [[ -n $containers ]]; then echo "preflight: surviving benchmark container $containers"; failed=1; fi
     fi
     for name in "$@"; do
-      if [[ $name == tree-memory || $name == artifact-sizes || $name == world-plan || $name == package-build || $name == warm-rebuild || $name == root-compose || $name == mirror-publish ]]; then seed_check || failed=1; fi
+      if [[ $name == tree-memory || $name == artifact-sizes || $name == world-plan || $name == package-build || $name == warm-rebuild || $name == root-compose || $name == repo-publish ]]; then seed_check || failed=1; fi
       if [[ $name == artifact-sizes ]]; then
         resolve_packages
         for key in "${packages[@]}"; do
@@ -138,22 +138,20 @@ case $mode in
     set -e
     name=$1; run_dir=$2; shift 2
     if [[ $name == tree-memory || $name == artifact-sizes || $name == world-plan || $name == warm-rebuild || $name == root-compose ]]; then resolve_image; fi
-    if [[ $name == mirror-publish || $name == profile-ready || $name == xinit-service-start ]]; then
+    if [[ $name == repo-publish || $name == profile-ready || $name == xinit-service-start ]]; then
       journey=$(realpath "$run_dir")/$name-journey
       mkdir -p "$journey"
-      if [[ $name == mirror-publish ]]; then
+      if [[ $name == repo-publish ]]; then
         resolve_image
         seed_abs=$(realpath "$seed")
         store_abs=$(realpath "${BENCH_STORE:-.out/artifacts/x86_64}")
         mkdir -p "$journey/repo/.out/seed/x86_64" "$journey/modules" "$journey/output"
         for path in "$root"/*; do ln -s "/source/${path##*/}" "$journey/repo/${path##*/}"; done
         tar -xJf "$seed/core.tar.xz" -C "$journey/modules"
-        docker run --rm --user "$(id -u):$(id -g)" --network none --label laputa.bench=mirror-plan --mount "type=bind,src=$root,dst=/source,readonly" --mount "type=bind,src=$journey/repo,dst=/repo,readonly" --mount "type=bind,src=$seed_abs,dst=/repo/.out/seed/x86_64,readonly" --mount "type=bind,src=$seed_abs,dst=/seed,readonly" --mount "type=bind,src=$journey/modules,dst=/modules,readonly" --mount "type=bind,src=$journey/output,dst=/output" --workdir /repo --env XSH_PM_OFFLINE=1 --env XSH_MODULE_PATH=/repo:/modules/core "$image" /seed/xsh /repo/pm.xsh -- repo plan --repo /repo --root baselayout --target x86_64-linux-musl --output /output/closure.json
+        docker run --rm --user "$(id -u):$(id -g)" --network none --label laputa.bench=repo-plan --mount "type=bind,src=$root,dst=/source,readonly" --mount "type=bind,src=$journey/repo,dst=/repo,readonly" --mount "type=bind,src=$seed_abs,dst=/repo/.out/seed/x86_64,readonly" --mount "type=bind,src=$seed_abs,dst=/seed,readonly" --mount "type=bind,src=$journey/modules,dst=/modules,readonly" --mount "type=bind,src=$journey/output,dst=/output" --workdir /repo --env XSH_PM_OFFLINE=1 --env XSH_MODULE_PATH=/repo:/modules/core "$image" /seed/xsh /repo/pm.xsh -- repo plan --repo /repo --root baselayout --target x86_64-linux-musl --output /output/closure.json
         printf 'baselayout\nxsh\n' > "$journey/expected"
         plan_oracle "$journey/output/closure.json" "$journey/expected" >/dev/null
         export BENCH_PLAN="$journey/output/closure.json" BENCH_STORE="$store_abs"
-        export BENCH_MIRROR="${BENCH_MIRROR:-.out/host/x86_64/laputa-mirror}"
-        BENCH_MIRROR=$(realpath "$BENCH_MIRROR")
         export XSH_MODULE_PATH="$root:$xsh_root/core"
         mode=publish
       elif [[ $name == profile-ready ]]; then

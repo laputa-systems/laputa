@@ -122,8 +122,8 @@ closure contains no excluded package, and records that set as the plan's
 roots; `--all --without linux` is the `STOP=pre-linux`
 selection of `make build`. `repo plan` is the only resolution boundary. It is
 offline by default. Set `XSH_PM_PACKAGE_CONFIG` for the [static package
-catalog](#static-package-catalog) or `XSH_PM_REPO` for a legacy mirror such
-as `http://127.0.0.1:3000` or a `file://` tree. The plan records the target, typed dependency graph, remote retrieval
+catalog](#static-package-catalog) or `XSH_PM_REPO` for a legacy repository such
+as a static HTTP URL or a `file://` tree. The plan records the target, typed dependency graph, remote retrieval
 identity, build/proof inputs, `BUILD_EPOCH`, action reasons, and sorted
 artifact keys in an atomically written plan.
 
@@ -161,10 +161,7 @@ the completed plan nodes from verified receipts, uploads
 immutable payload, metadata, and proof objects, then updates the index last.
 Objects are named by key and the index row is the only mutable pointer (see
 "Publication" below). It publishes to `XSH_PM_REPO`, under the plan target's
-arch. `file://` trees and the loopback local mirror
-(`http://127.0.0.1[:PORT]`, `http://localhost[:PORT]`) need no token and are
-sent none; any other remote needs `LAPUTA_TOKEN` from the process environment.
-PM does not store credentials.
+arch. Publication requires a `file://` repository; HTTP(S) repositories are read-only.
 
 `root compose` selects only typed runtime and runtime-only edges from the saved
 plan and writes an immutable generation receipt. It never installs into a live
@@ -225,7 +222,7 @@ selected packages into `LAPUTA_SOURCE_CACHE` (default `.cache/sources`) as `sha2
 at a time with retries, verifies each digest before the entry appears, skips
 entries already present, and fails after reporting every dead URL and checksum
 mismatch. With `--check` it contacts no host and names what the cache lacks
-instead. The local mirror serves the same layout at `/sources/sha256/<hash>`.
+instead. A file source mirror can expose its inputs at `/sources/sha256/<hash>`.
 
 A build resolves a URL source from that cache, else from
 `${LAPUTA_MIRROR}/sources/sha256/<hash>` (verified, then added to the cache),
@@ -445,10 +442,9 @@ proofs/<arch>/<name>/<name>-<ver>-<rel>-<artifact12>-<proof12>.json
 `<artifact12>` and `<proof12>` are the first twelve hex digits of the artifact
 and proof keys; the index row carries both in full. Metadata and proof also
 name the proof key because a proof-only change re-proves the same payload.
-Objects are uploaded with `If-None-Match: *`; the mirror applies this condition
-atomically at storage admission for both direct and chunked uploads. An existing
-object is accepted only when its bytes match, so a retried publication
-completes. `<arch>` and the index row's `arch` come from the plan target.
+Objects are copied into a temporary sibling and installed with a no-replace
+rename. Existing objects are accepted only when their bytes match.
+`<arch>` and the index row's `arch` come from the plan target.
 
 `pm/repo.xsh::repo_merge_publication` treats the index row (one per arch and
 name) as the only mutable pointer:
@@ -466,10 +462,8 @@ new system bundle key. Rows published before content-addressed names point at
 legacy `<name>-<ver>-<rel>` objects; they stay readable, and republishing the
 artifact moves the row to content-addressed names.
 
-Network publishers read the working index and send its ETag in `If-Match` on
-the index write. The mirror requires this condition and returns HTTP 412 if
-the index changed; PM rereads and merges again, up to five attempts. File
-repository publishers hold `.index.lock` across the read, merge and write.
+File repository publishers hold `.index.lock` across the read, merge and write.
+Concurrent publishers cannot lose index updates.
 
 ### Static package catalog
 
@@ -705,14 +699,9 @@ evidence, not authenticated current time. Bootstrap requires a trustworthy RTC
 or operator-set time; verification does not adjust the clock or weaken TLS.
 Without trustworthy current time, expiry cannot prove freshness. Restoring both
 the clock and durable state from an older VM snapshot is outside this guarantee.
-`file://` trees and the loopback local mirror
-stay explicit local workflows and bypass verification: possession of the
-tree is the trust assumption there.
-
-The laputa mirror serves and accepts `snapshot.json` and `snapshot.sig` verbatim
-(see [mirror usage](../mirror/README.md)), so `repo publish-snapshot` and the
-signed fetch run against the loopback and production mirrors, not only
-`file://` trees.
+`file://` trees and loopback repositories are explicit local workflows and
+bypass verification unless keys are configured. Publication writes to a
+`file://` tree; static HTTP(S) servers can serve its signed snapshots.
 
 Parser and size limits: snapshot metadata is LF-terminated UTF-8 of exactly
 five lines at most 4 KiB; signatures are exactly 64 bytes; provisioned keys
@@ -745,8 +734,7 @@ changing accepted state.
 `xsh tests/integration/repo_snapshot_installed.xsh` builds a fixture-only
 Graviola signer to sign fresh snapshots and runs the same fetch inside the
 installed maintained image (the image's own `laputa-pm`, `guest/qemu-maintained-repo.xsh`
-selected by the `LAPUTA_REPO_DRILL` kernel token). A real `laputa-mirror` serves
-the repository on the host. The key set comes from a first-boot `repo-key` line
+selected by the `LAPUTA_REPO_DRILL` kernel token). The static HTTP fixture serves the repository on the host. The key set comes from a first-boot `repo-key` line
 and the accepted state lives on the maintained state disk, so five boots cover:
 accept generation 1, accept it again while a newer unsigned `index.json` is
 already published, accept generation 2, reject a tampered `indexes/<sha256>.json`,
@@ -765,9 +753,9 @@ must proceed unattended without a first-boot document.
 
 Laputa owns the target headers, startup objects and static libraries. A build
 environment can consume them without installing PM, running a Laputa tool or
-rebuilding the packages. The exporter reads an existing local mirror offline.
+rebuilding the packages. The exporter reads an existing local file repository offline.
 Supply the exact index SHA-256 from a trusted pin or verified PM snapshot.
-Hashing an unknown mirror does not authenticate it.
+Hashing an unknown repository does not authenticate it.
 
 ```sh
 make host-xsh
