@@ -30,15 +30,16 @@ HOST_TRIPLE := $(HOST_ARCH)-unknown-linux-musl
 HOST_DOCKER_PLATFORM := linux/$(if $(filter x86_64,$(HOST_ARCH)),amd64,arm64)
 HOST_TOOLS_DIR := $(CURDIR)/.out/host/$(HOST_ARCH)
 
-# The trust fixture is built offline in the XSH test image on Linux.
+# The trust fixture builds offline in the XSH test image on Linux, and with the local cargo elsewhere.
+FIXTURE_BIN_DEPS := host-trust-fixture
 ifeq ($(HOST_OS),Linux)
 FETCH_HOST_FIXTURE := fetch-trust-fixture
-FIXTURE_BIN_DEPS := host-trust-fixture
+FIXTURE_HOST_CARGO :=
 TLS_FIXTURE_BIN = $(HOST_TOOLS_DIR)/trust-fixture-server
 else
 FETCH_HOST_FIXTURE :=
-FIXTURE_BIN_DEPS := trust-fixture-bin
-TLS_FIXTURE_BIN = $(CURDIR)/$(TRUST_FIXTURE)/target/debug/trust-fixture-server
+FIXTURE_HOST_CARGO := --host-cargo
+TLS_FIXTURE_BIN = $(CURDIR)/tests/pm/fixtures/trust-server/target/debug/trust-fixture-server
 endif
 
 XSH_RELEASE_DIR := $(XSH_ROOT_ABS)/target/release
@@ -81,10 +82,8 @@ else
 REMOVE_DERIVED = rm -rf
 endif
 
-TRUST_FIXTURE := tests/pm/fixtures/trust-server
-
-.PHONY: check lint test test-root test-ci test-ci-root ci-pins ci-keys ci-host-tools test-components-integration test-pm trust-fixture-bin test-system test-xinit test-linux test-bench verify store-gc clean distclean fetch fetch-check fetch-seed seed seed-smoke \
-	need-xsh need-host-xsh host-xsh vmlib host-trust-fixture trust-fixture-test fetch-trust-fixture trust-fixture-crates xsh-test-pull xsh-test-image \
+.PHONY: check lint test test-root test-ci test-ci-root ci-pins ci-keys ci-host-tools test-components-integration test-pm test-system test-xinit test-linux test-bench verify store-gc clean clean-root distclean fetch fetch-check fetch-seed seed seed-smoke \
+	need-xsh need-host-xsh host-xsh vmlib host-trust-fixture trust-fixture-test fetch-trust-fixture xsh-test-pull xsh-test-image \
 	plan build publish root \
 	firecracker-fetch test-trust-guest-qemu test-firecracker-proof test-firecracker test-firecracker-restore test-firecracker-density \
 	test-firecracker-persistent bench-firecracker-persistent \
@@ -118,38 +117,23 @@ test-root: need-xsh
 # no compiling), the XSH commit's source snapshot for the xsh-test image the fixture
 # builds in, and the fixture's crates. The snapshot is prepared by XSH, so the host tools
 # come first: test-ci installs them, and ci-pins expects them already installed.
-CI_PREPARE = prepared="$$($(HOST_XSH_ENV) $(XSH) infra/asterinas/prepare-xsh.xsh)" && \
-	    snapshot="$$(printf '%s\n' "$$prepared" | sed -n 1p)" && test -d "$$snapshot"
-CI_SNAPSHOT_MAKE = $(MAKE) --no-print-directory XSH_ROOT="$$snapshot"
+WITH_SNAPSHOT = $(HOST_XSH_ENV) $(XSH) ci/with-snapshot.xsh --
 test-ci: host-xsh
-	@$(CI_PREPARE) && \
-	    $(CI_SNAPSHOT_MAKE) ci-host-tools && \
-	    $(CI_SNAPSHOT_MAKE) FIXTURE_BIN_DEPS= test
+	$(WITH_SNAPSHOT) FIXTURE_BIN_DEPS= ci-host-tools test
 
 # What `make test-ci` had to skip, run as root after it.
 test-ci-root: host-xsh
-	@$(CI_PREPARE) && $(CI_SNAPSHOT_MAKE) test-root
+	$(WITH_SNAPSHOT) test-root
 
-# The fixture cache key includes its tracked inputs and build commands.
-CI_FIXTURE_DIGEST = $$({ $(MAKE) -n --no-print-directory trust-fixture-crates host-trust-fixture; git ls-files -s -- $(TRUST_FIXTURE); } | $(SHA256) | cut -d ' ' -f 1)
-
+# The cache key of the trust fixture, as a GitHub step output.
 ci-pins: need-host-xsh
-	@$(CI_PREPARE) && $(CI_SNAPSHOT_MAKE) ci-keys
+	@$(WITH_SNAPSHOT) ci-keys
 
-ci-keys:
-	@echo "trust_fixture=trust-fixture-v1-$(HOST_OS)-$(HOST_ARCH)-$(CI_FIXTURE_DIGEST)"
+ci-keys: need-host-xsh
+	@$(FIXTURE) ci-key
 
 ci-host-tools: host-xsh
-	@dir="$(HOST_TOOLS_DIR)"; \
-	    key="$(CI_FIXTURE_DIGEST)"; \
-	    if [ "$$(cat "$$dir/trust-fixture-server.inputs" 2>/dev/null)" = "$$key" ] && [ -x "$$dir/trust-fixture-server" ]; then \
-	        echo "trust fixture current for $$key"; \
-	    else \
-	        $(MAKE) --no-print-directory xsh-test-pull || exit 1; \
-	        rm -f "$$dir/trust-fixture-server.inputs"; \
-	        $(MAKE) --no-print-directory trust-fixture-crates host-trust-fixture || exit 1; \
-	        printf '%s' "$$key" > "$$dir/trust-fixture-server.inputs"; \
-	    fi
+	$(FIXTURE) ensure
 
 test-components-integration:
 	$(MAKE) test
@@ -158,9 +142,6 @@ test-components-integration:
 # The trust tests serve fixtures from LAPUTA_TLS_FIXTURE_BIN.
 test-pm: need-xsh $(FIXTURE_BIN_DEPS)
 	LAPUTA_TLS_FIXTURE_BIN="$(TLS_FIXTURE_BIN)" $(HOST_XSH_ENV) $(XSHT) test tests/pm
-
-trust-fixture-bin:
-	cd $(TRUST_FIXTURE) && $(CARGO) build -j $(CARGO_JOBS) --locked -p trust-fixture-server
 
 # `xsht test` takes one filter per run.
 TRUST_DIRECT_PROOF = tests/system/trust_guest.xsh::trust_guest_power_cut_at_every_journal_fsync_recovers_forward
@@ -242,13 +223,10 @@ store-gc: need-xsh
 
 override CLEAN_BUILD_OUTPUTS := ./.out/host ./.out/xsh-target ./.out/fixture-target ./.out/seed ./.out/artifacts ./.out/world ./.out/cache ./.out/verify ./target
 
+# A build output that is a symlink or a file is not ours to delete through.
+CLEAN_REFUSED = $(shell find ./.out $(CLEAN_BUILD_OUTPUTS) -maxdepth 0 ! -type d 2>/dev/null)
 clean:
-	@for directory in ./.out $(CLEAN_BUILD_OUTPUTS); do \
-	  if test -L "$$directory" || { test -e "$$directory" && ! test -d "$$directory"; }; then \
-	    printf '%s\n' "make clean: $$directory must be a local build directory" >&2; exit 1; \
-	  fi; \
-	done
-	$(REMOVE_DERIVED) $(CLEAN_BUILD_OUTPUTS)
+	$(if $(CLEAN_REFUSED),$(error make clean: $(CLEAN_REFUSED) must be a local build directory))$(REMOVE_DERIVED) $(CLEAN_BUILD_OUTPUTS)
 
 distclean: clean
 	$(REMOVE_DERIVED) .cache
@@ -266,34 +244,12 @@ need-host-xsh:
 	        echo "no host XSH at $$tool: run \`make host-xsh\`, or build $(XSH_ROOT_ABS) with cargo build --release" >&2; exit 1; }; \
 	done
 
-# The trust fixture cargo build runs in the `xsh-test` image of
-# XSH_ROOT's Dockerfile.test. They are networked only while the image or the
-# fixture's crates are missing. Each Dockerfile.test pins its own nightly and these
-# builds run offline, so the tag names the Dockerfile's digest
+# The trust fixture builds in the `xsh-test` image of XSH_ROOT's Dockerfile.test, which pins
+# its own nightly, and the builds run offline, so the tag names the Dockerfile's digest
 # (seed/xsh_seed.xsh::xsh_seed_build_image derives the same tag).
 SHA256 := $(if $(filter Darwin,$(HOST_OS)),shasum -a 256,sha256sum)
 XSH_TEST_IMAGE := xsh-test:$(if $(wildcard $(XSH_ROOT_ABS)/Dockerfile.test),$(shell $(SHA256) "$(XSH_ROOT_ABS)/Dockerfile.test" | cut -c 1-16),missing-dockerfile)
-XSH_SEED_SOURCE := $(CURDIR)/seed/xsh_seed.xsh
-xsh_seed_const = $(or $(shell sed -n 's/^const $(1) = "\(.*\)"$$/\1/p' "$(XSH_SEED_SOURCE)"),$(error $(XSH_SEED_SOURCE) defines no const $(1)))
-CARGO_REGISTRY := $(CURDIR)/.cache/cargo/registry
-CARGO_GIT := $(CURDIR)/.cache/cargo/git
-FIXTURE_CARGO_TARGET := $(CURDIR)/.out/fixture-target
-HOST_RUSTFLAGS_VAR := CARGO_TARGET_$(if $(filter x86_64,$(HOST_ARCH)),X86_64,AARCH64)_UNKNOWN_LINUX_MUSL_RUSTFLAGS
-MUSL_RUSTFLAGS := $(call xsh_seed_const,xsh_seed_musl_rustflags)
-HOST_DOCKER_RUN = docker run --rm --pull never --platform $(HOST_DOCKER_PLATFORM)
-HOST_CARGO_FETCH = $(HOST_DOCKER_RUN) \
-	--mount type=bind,src=$(CARGO_REGISTRY),dst=/root/.cargo/registry \
-	--mount type=bind,src=$(CARGO_GIT),dst=/root/.cargo/git \
-	--workdir /work
-HOST_CARGO_BUILD = $(HOST_DOCKER_RUN) --network none \
-	--mount type=bind,src=$(CARGO_REGISTRY),dst=/root/.cargo/registry \
-	--mount type=bind,src=$(CARGO_GIT),dst=/root/.cargo/git \
-	--workdir /work \
-	--env CARGO_TARGET_DIR=/target \
-	--env CARGO_NET_OFFLINE=true \
-	--env CARGO_PROFILE_RELEASE_LTO=false \
-	--env CARGO_PROFILE_RELEASE_INCREMENTAL=true \
-	--env "$(HOST_RUSTFLAGS_VAR)=$(MUSL_RUSTFLAGS)"
+FIXTURE = $(HOST_XSH_ENV) $(XSH) seed/trust_fixture.xsh -- --jobs $(CARGO_JOBS) $(FIXTURE_HOST_CARGO) "$(XSH_ROOT_ABS)" $(HOST_ARCH)
 
 # Host tools: the published XSH release infra/asterinas/inputs.lock pins, as ci/xsh-release
 # downloads it and checks it against ci/xsh-release.sums. xsh, xshi and xsht for the
@@ -334,34 +290,11 @@ xsh-test-pull:
 	    docker image inspect $(XSH_TEST_IMAGE) >/dev/null 2>&1 || \
 	        { docker pull --platform $(HOST_DOCKER_PLATFORM) "$$image" && docker tag "$$image" $(XSH_TEST_IMAGE); }
 
-# Build the fixture server offline in the pinned XSH test image.
-FIXTURE_TOOLCHAIN := $(shell sed -n 's/^channel *= *"\(.*\)"/\1/p' $(TRUST_FIXTURE)/rust-toolchain.toml)
-XSH_TOOLCHAIN := $(shell sed -n 's/^channel *= *"\(.*\)"/\1/p' "$(XSH_ROOT_ABS)/rust-toolchain.toml" 2>/dev/null)
-host-trust-fixture:
-	@[ -n "$(FIXTURE_TOOLCHAIN)" ] && [ "$(FIXTURE_TOOLCHAIN)" = "$(XSH_TOOLCHAIN)" ] || \
-	    { echo "make host-trust-fixture: fixture toolchain does not match XSH_ROOT" >&2; exit 1; }
-	@docker image inspect $(XSH_TEST_IMAGE) >/dev/null 2>&1 || \
-	    { echo "make host-trust-fixture: image $(XSH_TEST_IMAGE) missing; run make xsh-test-pull" >&2; exit 1; }
-	mkdir -p "$(CARGO_GIT)" "$(FIXTURE_CARGO_TARGET)" "$(HOST_TOOLS_DIR)"
-	$(HOST_CARGO_BUILD) --env RUSTUP_TOOLCHAIN=$(FIXTURE_TOOLCHAIN) \
-	    --mount type=bind,src=$(CURDIR)/$(TRUST_FIXTURE),dst=/work,readonly \
-	    --mount type=bind,src=$(FIXTURE_CARGO_TARGET),dst=/target \
-	    $(XSH_TEST_IMAGE) cargo build --locked --offline --release -j $(CARGO_JOBS) --target $(HOST_TRIPLE) -p trust-fixture-server
-	install -m 755 "$(FIXTURE_CARGO_TARGET)/$(HOST_TRIPLE)/release/trust-fixture-server" "$(HOST_TOOLS_DIR)/trust-fixture-server.tmp"
-	mv -f "$(HOST_TOOLS_DIR)/trust-fixture-server.tmp" "$(HOST_TOOLS_DIR)/trust-fixture-server"
+host-trust-fixture: need-host-xsh
+	$(FIXTURE) build
 
-# Keep the fixture PKI tests that accompanied the server in the old workspace.
-ifeq ($(HOST_OS),Linux)
-trust-fixture-test:
-	mkdir -p "$(CARGO_GIT)" "$(FIXTURE_CARGO_TARGET)"
-	$(HOST_CARGO_BUILD) --env RUSTUP_TOOLCHAIN=$(FIXTURE_TOOLCHAIN) \
-	    --mount type=bind,src=$(CURDIR)/$(TRUST_FIXTURE),dst=/work,readonly \
-	    --mount type=bind,src=$(FIXTURE_CARGO_TARGET),dst=/target \
-	    $(XSH_TEST_IMAGE) cargo test --locked --offline -j $(CARGO_JOBS) --target $(HOST_TRIPLE)
-else
-trust-fixture-test:
-	cd $(TRUST_FIXTURE) && $(CARGO) test -j $(CARGO_JOBS) --locked
-endif
+trust-fixture-test: need-host-xsh
+	$(FIXTURE) test
 
 # The seed under .out/seed/$(ARCH): by default the published XSH release XSH_COMMIT
 # pins, downloaded and verified artifact by artifact; SEED_SOURCE=1 instead compiles
@@ -400,9 +333,11 @@ build: need-xsh
 publish: need-xsh
 	$(WORLD) publish --arch $(ARCH) --jobs $(JOBS) --repo "$(REPO_URL)" $(WORLD_SELECTION)
 
-root: need-xsh
-	$(REMOVE_DERIVED) .out/world/$(ARCH)/root
+root: need-xsh clean-root
 	$(WORLD) root --arch $(ARCH) --jobs $(JOBS) --repo "$(REPO_URL)" $(WORLD_SELECTION)
+
+clean-root:
+	$(REMOVE_DERIVED) .out/world/$(ARCH)/root
 
 # Fetch every pinned upstream source the recipes use on ARCH (the LLVM seed
 # included), sha256-verified into the content-addressed
@@ -424,11 +359,7 @@ fetch-check: need-host-xsh
 
 # Fetch the fixture workspace crates using the test image.
 fetch-trust-fixture: fetch-seed
-	@$(MAKE) --no-print-directory trust-fixture-crates
-
-trust-fixture-crates:
-	mkdir -p "$(CARGO_REGISTRY)" "$(CARGO_GIT)"
-	$(HOST_CARGO_FETCH) --env CARGO_NET_GIT_FETCH_WITH_CLI=false --mount type=bind,src=$(CURDIR)/$(TRUST_FIXTURE),dst=/work,readonly $(XSH_TEST_IMAGE) cargo fetch --locked
+	$(FIXTURE) fetch
 
 # The networked seed inputs: the xsh-test image (XSH's Dockerfile.test) and the
 # published host-tools and package-tools images; for SEED_SOURCE=1 seed builds,

@@ -561,13 +561,14 @@ test test_host_trust_fixture_refuses_a_toolchain_other_than_xsh_roots [fs, proce
     let xsh_root = test.temp_dir(ctx, name: "fixture-toolchain")?
     let toolchain = if accepted { fixture_toolchain } else { "[toolchain]\nchannel = \"nightly-1999-01-01\"\n" }
     fp"{xsh_root}/rust-toolchain.toml".write(toolchain)
+    fp"{xsh_root}/Dockerfile.test".write("FROM no-such-image\n")
     let stdout = fp"{xsh_root}/stdout"
     let stderr = fp"{xsh_root}/stderr"
     let make = process.which("make")?
-    let argv = ["make", "--no-print-directory", "host-trust-fixture", "HOST_OS=Linux", "HOST_DOCKER_RUN=false", f"XSH_ROOT={xsh_root}"]
+    let argv = ["make", "--no-print-directory", "host-trust-fixture", "HOST_OS=Linux", f"XSH_ROOT={xsh_root}"]
     let status = process.run(process.command_argv(make, argv, stdout:, stderr:, timeout: 30s))?
     let errors = stderr.read_text()?
-    let refused = "fixture toolchain does not match XSH_ROOT" in errors
+    let refused = "does not match XSH_ROOT" in errors
     assert refused != accepted, errors
     assert ! status.ok, errors
   }

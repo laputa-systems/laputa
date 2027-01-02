@@ -78,8 +78,8 @@ Ubuntu's ban on unprivileged user namespaces, which some tests mount and route i
 afterwards runs `make test-ci-root` with sudo for the tests that only root can run. A
 file with a new test of that kind belongs in `ROOT_TESTS`.
 
-`make ci-host-tools` builds the trust fixture only when its tracked inputs or
-build commands change. The digest beside `.out/host/<arch>/trust-fixture-server`
+`make ci-host-tools` (`seed/trust_fixture.xsh`) builds the trust fixture only when its
+tracked inputs or build commands change. The digest beside `.out/host/<arch>/trust-fixture-server`
 also keys the CI cache. A current stamp skips the image pull and build.
 
 `ci/changes.xsh` runs first and decides from the change whether any suite can

@@ -541,7 +541,6 @@ below carry behavior not stated elsewhere in this guide.
 | `make fetch` | pinned sources into `.cache/sources/sha256/` (`pm sources fetch`), XSH's crates, the `xsh-test` image, and the published build images |
 | `make fetch-check` | contacts no host; names each seed input and pinned source that `make fetch` still has to get, and each lockfile that has to be stored before its crates have names, and fails when there is one. A stored source counts by its name, which is the SHA-256 it was checked against. The trust fixture crates are not covered |
 | `make fetch-trust-fixture` | fetch the fixture workspace crates using the test image |
-| `make trust-fixture-crates` | fetch only the fixture crates |
 | `make trust-fixture-test` | run the fixture workspace tests |
 | `make xsh-test-pull` | pull the `xsh-test` image that `XSH_ROOT`'s `dev/images.lock` publishes and tag it as the image `make xsh-test-image` would build; refuses a lock whose digest is not `Dockerfile.test`'s |
 | `make seed-smoke` | the seed in package-tools with `--network none`: offline plan plus a PM subset |
