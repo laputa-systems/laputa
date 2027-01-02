@@ -8,7 +8,7 @@ export const package_kind = "payload"
 ## XTTY workspace version.
 export const ver = "0.1.0"
 ## Workstation package revision.
-export const rel = "4"
+export const rel = "5"
 ## The executable has no shared library dependencies.
 export const deps: List[Str] = []
 ## Unpacking uses the package manager alone.
@@ -19,12 +19,12 @@ export const runtime_only_deps = ["xkeyboard-config"]
 ## Native Crabc builds from the same qualification run (release-9e3b3d6c sysroots).
 export const upstream_sources = [
   {
-    source: p"https://github.com/laputa-systems/xtty/releases/download/release-25e73d1253f199e799e541c5b35470f39484c6c9/xtty-ARCH-linux-crabc.tar.xz => xtty",
+    source: p"https://github.com/laputa-systems/xtty/releases/download/release-7ede7d3b01d932a56801f36c82738c917cdb9f71/xtty-ARCH-linux-crabc.tar.xz => xtty",
     kind: "file",
     architectures: ["all"],
     checksums: [
-      {arch: "x86_64", sha256: "16449e16290611b6f2d10fc99015397fcb75f851f83477bd1ccbe7b4821b6aa7"},
-      {arch: "aarch64", sha256: "3b1ea4567130992ca34dd00fdc76c90be5c563474689e4def4f4d4289ed9eeb7"},
+      {arch: "x86_64", sha256: "c8e3936309a97f9788285fec879eb3dc71af357da45bd8953bfd807cae7033ae"},
+      {arch: "aarch64", sha256: "c55b8438ab8c57bda855637f8842b32a5e431ea9d5f124500ae24025338a1312"},
     ],
   },
 ]

@@ -1,4 +1,9 @@
 ##! Unit coverage for QEMU construction and QEMU proof marker handling.
+use profiles.qemu-tinyland-2d as tinyland_2d
+use profiles.qemu-tinyland-ghostty as tinyland_ghostty
+use profiles.qemu-tinyland-terminal as tinyland_terminal
+use profiles.qemu-workstation as workstation
+use profiles.qemu-xtty as xtty
 use system.build
 use system.profile
 use system.proof
@@ -507,6 +512,16 @@ proc supervisor_fixture(ctx: TestContext, name = "qemu-supervisor") -> Result[Su
     config: {qemu: fake_qemu, target: vm.qemu_target("Linux", "x86_64")?},
     outputs,
     qemu_pid: fp"{root}/qemu-pid",
+  }
+}
+
+test test_only_profiles_with_the_xtty_font_accept_missing_glyphs {
+  for value in [xtty.profile, tinyland_2d.profile, workstation.profile] {
+    assert qemu.accepts_missing_glyphs(value), value.name
+  }
+
+  for value in [tinyland_terminal.profile, tinyland_ghostty.profile] {
+    assert ! qemu.accepts_missing_glyphs(value), value.name
   }
 }
 

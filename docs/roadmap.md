@@ -228,9 +228,8 @@ the rest is concurrent lane activity); threadripper `/` 206,408,332 ->
 ### Desktop candidates, 2026-12-29
 
 Workstation uses XTTY for hardware trials. The owner accepted the known
-missing glyphs for this switch. Keep LAP-230 open and preserve the
-multilingual test, the personal font and the hold on separate fallback
-fonts. Use [qemu-xtty](QEMU.md#experimental-xtty-session) for isolated
+missing glyphs and the single font. XTTY profiles accept them in the
+multilingual rows; Ghostty profiles do not. Use [qemu-xtty](QEMU.md#experimental-xtty-session) for isolated
 testing on x86_64 and 4 KiB ARM64. The standalone Ghostty kiosk retains
 OpenGL. Keep the Chromium Workstation and browser proofs for PDF,
 DevTools and lifecycle checks.
