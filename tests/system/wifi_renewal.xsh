@@ -146,6 +146,13 @@ test test_idle_link_checks_association_only_at_slow_deadline [fs, process, net, 
   assert requests.len() == 1
   fixture.write(json.encode_lines([
     {op: "genl_family", name: "nl80211", id: 28},
+    {op: "netlink_request", type: 28, cmd: nl.CMD.get_scan, errno: 16},
+  ])?)
+  let busy = ctl.tick({...c, link: {...link, next_check: 0}}, time.monotonic()?)?
+  assert busy.ok and busy.controller.link != null, "a query that fails is not a lost link"
+  assert busy.controller.link.next_check < time.monotonic()? + 2000000000
+  fixture.write(json.encode_lines([
+    {op: "genl_family", name: "nl80211", id: 28},
     {op: "netlink_request", type: 28, cmd: nl.CMD.get_scan, replies: []},
   ])?)
   let active = c.link

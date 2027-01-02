@@ -626,7 +626,8 @@ physical adapter has run it, and nobody outside the project has reviewed its sec
 - **WPA2 with a password and WPA3 work.** WPA3 needs group 19, hash-to-element and protected
   management frames. The station repeats its commit when the access point asks for an
   anti-clogging token. WPA2 uses protected management frames when offered or required, including
-  PSK-SHA256, and keeps the legacy handshake for access points without them. A mixed WPA2/WPA3
+  PSK-SHA256, and keeps the legacy handshake for access points without them. An adapter without
+  BIP-CMAC-128 can't join an access point that offers them. A mixed WPA2/WPA3
   offer selects WPA3 without falling back to WPA2 on a failed join. Open networks aren't listed.
 - **Another access point of the same network takes over** when the one in use goes away. The
   station checks the association on link events and every ten seconds as a backstop. The address

@@ -1,4 +1,4 @@
-##! Single-owner experimental station. Only current() and scan() return public data.
+##! Single-owner experimental station. Only current() and the offers of scan() are public data.
 use lib.nl80211 as nl
 use system.wifi_name as names
 use system.wifi_rsn as rsn
@@ -9,6 +9,7 @@ use system.wifi_station as station
 const REMEMBERED_FAILURES = 64
 # Events are the primary signal; this bounds recovery from a lost notification.
 const ASSOCIATION_CHECK_NS = 10000000000
+const FAILED_CHECK_NS = 1000000000
 
 ## An exact protected offer with signal in dBm.
 export type Offer = {network: saved.Network, candidate: rsn.ProtectedCandidate, signal: Int}
@@ -32,11 +33,8 @@ export proc open(interface: Str, directory: Path) [process, net, error] -> Resul
   defer { if ! ready { nl.disconnect(client) } }
   let events = nl.connect()?
   defer { if ! ready { nl.disconnect(events) } }
-  let groups = nl.multicast_groups(events)?
-  for name in ["scan", "mlme"] {
-    guard let group = groups.get(name) else { fail "missing station events" }
-    nl.subscribe(events, group)
-  }
+  guard let group = nl.multicast_groups(events)?.get("mlme") else { fail "missing station events" }
+  nl.subscribe(events, group)
   let device = nl.find_interface(client, interface)?
   guard device != null else { fail "missing station interface" }
   ready = true
@@ -93,39 +91,32 @@ export pure offer(message: nl.Message) -> Offer? {
 }
 
 ## Only report networks the driver can authenticate. Keep the link alive during the scan.
-## A separate subscription lets renewal consume MLME events without stealing scan completion.
+## Each scan reads its completion from a subscription of its own. Renewal then can't take it, and no later scan can mistake it for its own.
 export proc scan(controller: Controller) [fs, process, env, net, time, error] -> Result[Scan, Error] {
   var c = controller
-  var messages: List[nl.Message] = []
-  if c.link == null {
-    guard let results = station.scan_results(c.client, c.events, c.interface) else { return Scan(c, null) }
-    messages = results
-  } else {
-    guard let events = nl.connect() else { return Scan(c, null) }
-    defer { nl.disconnect(events) }
-    guard let groups = nl.multicast_groups(events) else { return Scan(c, null) }
-    guard let group = groups.get("scan") else { return Scan(c, null) }
-    return Scan(c, null) when nl.subscribe(events, group) is Err(_)
-    let request = nl.ScanRequest(ssids: [], freqs: [], elements: b"", duration: null, mandatory: false, flags: nl.SCAN_FLAGS.flush, passive: false)
-    if nl.request(c.client, nl.CMD.trigger_scan, nl.scan_attrs(c.interface.index, request)?) is Err(_) { return Scan(c, null) }
-    let deadline = time.monotonic()? + 30000000000
-    var complete = false
-    while time.monotonic()? < deadline {
-      if c.link != null { c = tick(c, time.monotonic()? + 100000000)?.controller }
-      let pause = if c.link == null { 100ms } else { 0ms }
-      continue when unix.poll_fds([{fd: events.fd, events: ["readable"]}], pause)?.is_empty()
-      guard let event = nl.receive_event(events) else { return Scan(c, null) }
-      continue when event == null or nl.pick_uint(event.attrs, nl.ATTRS.ifindex) != c.interface.index
-      return Scan(c, null) when event.cmd == nl.CMD.scan_aborted
-      if event.cmd == nl.CMD.new_scan_results {
-        complete = true
-        break
-      }
+  guard let events = nl.connect() else { return Scan(c, null) }
+  defer { nl.disconnect(events) }
+  guard let groups = nl.multicast_groups(events) else { return Scan(c, null) }
+  guard let group = groups.get("scan") else { return Scan(c, null) }
+  return Scan(c, null) when nl.subscribe(events, group) is Err(_)
+  let request = nl.ScanRequest(ssids: [], freqs: [], elements: b"", duration: null, mandatory: false, flags: nl.SCAN_FLAGS.flush, passive: false)
+  if nl.request(c.client, nl.CMD.trigger_scan, nl.scan_attrs(c.interface.index, request)?) is Err(_) { return Scan(c, null) }
+  let deadline = time.monotonic()? + 30000000000
+  var complete = false
+  while time.monotonic()? < deadline {
+    if c.link != null { c = tick(c, time.monotonic()? + 100000000)?.controller }
+    let pause = if c.link == null { 100ms } else { 0ms }
+    continue when unix.poll_fds([{fd: events.fd, events: ["readable"]}], pause)?.is_empty()
+    guard let event = nl.receive_event(events) else { return Scan(c, null) }
+    continue when event == null or nl.pick_uint(event.attrs, nl.ATTRS.ifindex) != c.interface.index
+    return Scan(c, null) when event.cmd == nl.CMD.scan_aborted
+    if event.cmd == nl.CMD.new_scan_results {
+      complete = true
+      break
     }
-    return Scan(c, null) unless complete
-    guard let results = nl.request(c.client, nl.CMD.get_scan, [nl.attr_u32(nl.ATTRS.ifindex, c.interface.index)?], dump: true) else { return Scan(c, null) }
-    messages = results
   }
+  return Scan(c, null) unless complete
+  guard let messages = nl.request(c.client, nl.CMD.get_scan, [nl.attr_u32(nl.ATTRS.ifindex, c.interface.index)?], dump: true) else { return Scan(c, null) }
   let offers: List[Offer] = collect {
     for message in messages {
       let found = offer(message)
@@ -225,6 +216,11 @@ proc renew(c: Controller, session: Session, deadline: Int) -> Result[Session, Er
   }
 }
 
+proc lost(c: Controller, link: Link) -> Outcome {
+  nl.disconnect(owner(link.session))
+  Outcome({...c, link: null, avoid: [link.offer.candidate.network.bssid], retry: 0}, false)
+}
+
 ## Wait until an absolute monotonic deadline while idle. A started exchange has its own bound.
 ## A lost owner is retired before the next tick attempts one fresh selection.
 export proc tick(controller: Controller, deadline: Int) [fs, process, env, net, time, error] -> Result[Outcome, Error] {
@@ -234,17 +230,15 @@ export proc tick(controller: Controller, deadline: Int) [fs, process, env, net, 
   if link != null {
     var next_check = link.next_check
     if now >= next_check {
-      guard station.associated(c.client, c.interface, link.offer.candidate.network.bssid) else {
-        nl.disconnect(owner(link.session))
-        return Outcome({...c, link: null, avoid: [link.offer.candidate.network.bssid], retry: 0}, false)
+      # A query that fails says nothing about the link.
+      match station.associated(c.client, c.interface, link.offer.candidate.network.bssid) {
+        Ok(true) => next_check = now + ASSOCIATION_CHECK_NS
+        Ok(false) => return lost(c, link)
+        Err(_) => next_check = now + FAILED_CHECK_NS
       }
-      next_check = now + ASSOCIATION_CHECK_NS
     }
     let wake = if deadline < next_check { deadline } else { next_check }
-    guard let session = renew(c, link.session, wake) else {
-      nl.disconnect(owner(link.session))
-      return Outcome({...c, link: null, avoid: [link.offer.candidate.network.bssid], retry: 0}, false)
-    }
+    guard let session = renew(c, link.session, wake) else { return lost(c, link) }
     return Outcome({...c, link: Link(link.offer, session, next_check)}, true)
   }
   if now < c.retry {
