@@ -62,8 +62,8 @@ Everything a successor is built from is one of these. A missing one stops the bu
 | Sources of packages that are rebuilt | `pm.xsh sources fetch PACKAGE...` | The SHA-256 in the recipe |
 | `vmlib/` | The installed `buildlib` package | `ci/vm-module.lock` |
 
-The kernel, the toolchains and most packages are therefore reused, not rebuilt. This is a one-package feedback loop, not a
-source bootstrap of the whole system.
+The toolchains and most packages are therefore reused, not rebuilt. This is a one-package feedback loop, not a source
+bootstrap of the whole system. The drill below also rebuilds the kernel on the successor.
 
 ## Build and activate a successor on an installed disk
 
@@ -104,13 +104,26 @@ other lanes.
 | `seed` | A | The user clones Laputa and XSH, changes one line of XSH, and builds the seed |
 | `build` | A | The user admits the inputs. With one artifact taken away the build fails for its missing source. With it back, the build publishes B, and root activates it |
 | `successor` | B | The receipt, the three runners, the changed line and a lookup are B's. Root confirms it |
-| `rebuild` | B | B builds a C, a Rust and two XSH packages again. Their payloads and the whole bundle are identical, and B's runner is recorded as the builder. XSH's own number-formatting tests and development driver pass on B. Root rolls back |
+| `rebuild` | B | B has none of the kernel's build tools installed. It builds a C, a Rust and two XSH packages and the kernel again. Their payloads and the whole bundle are identical, and B's runner is recorded as the builder. XSH's own number-formatting tests and development driver pass on B. Root rolls back |
 | `rolled-back` | A | The original runners and version are back, and root confirms. The user changes one line of `getent` in `baselayout` and builds C, which root activates |
 | `broken` | C | The health check fails, so nothing confirms C |
 | `fallback` | A | The firmware started C once, so A runs again. Early boot drops C and says so, and A is healthy |
 
 The first boot writes a token to `/etc`, `/home` and `/var`. Every later boot must find it on the state partition. The
 checkouts must stay at their commits, unmodified.
+
+Qualified on 2027-01-02 on Linux x86_64 with KVM: Laputa `628de81b32b43553b1f4e51c3a1167229723a547`, XSH
+`086ec50a9bb82feea909bd6fce8f08732afc6029`, four vCPUs and a 5.5 GiB guest in a 12 GiB leaf, as uid 1001. The host was shared
+with other lanes. This is the first run whose system has no CMake, Gluon, pkgconf, m4, Flex, Bison or make installed, and
+whose only Rust toolchain is the trimmed `rust-nightly`.
+
+- All seven boots passed in one run of 75 minutes, 42 of them the seed build. The guest had at least 224 MiB available.
+- The declared inputs were 383 MB. Building B took 128 seconds and building C took 114.
+- Without `e2fsprogs` the build stopped at its missing source.
+- B rebuilt `epsh`, `laputa-efi-stub`, `baselayout`, `xsh` and `linux` in 979 seconds. Every payload and the whole bundle were
+  identical. `bison`, `flex` and `m4` came only from the kernel recipe's build root.
+- XSH's number-formatting tests and development driver passed on B.
+- C failed at `getent does not find user 1001`, and the next boot fell back to A.
 
 Qualified on 2026-12-23 on Linux x86_64 with KVM: Laputa `4a3b0cd748842bdec6652f736a71f945d7608048`, XSH
 `50bcdcc51ee65cb8fbb4c5edc61b4c97367a336a`, four vCPUs and a 5.5 GiB guest in a 7 GiB leaf, as uid 1001. The host was shared
@@ -125,7 +138,7 @@ with other lanes.
 
 What the drill does not show:
 
-- **A complete bootstrap.** The inputs above are trusted by digest; the drill does not rebuild the toolchains or the kernel.
+- **A complete bootstrap.** The inputs above are trusted by digest; the drill does not rebuild the toolchains.
 - **Release trust.** Activation checks the bundle's own `SHA256SUMS`. Nothing signs a locally built successor.
 - **Other machines.** Only x86_64 under QEMU and OVMF ran. The aarch64 installer has no second slot loader.
 

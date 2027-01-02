@@ -532,7 +532,7 @@ is bounded in [the font contract](FONT-STACK.md).
 | ID | Campaign | Owned files | Prerequisites | Acceptance command |
 |---|---|---|---|---|
 | LAP-267–270 | [CMake elimination](#campaign-cmake-elimination) | PM recipes and native census | Pinned sources | `make test-system`, package proofs and cold builds on x86-64 and ARM64 |
-| LAP-272–275 | [Closure order](#closure-order) | Profiles, PM build views, toolchain recipes and vendored generator output | LAP-264 image measurements | The checks in each ticket, and the Developer and Workstation size report |
+| LAP-274 | [Closure order](#closure-order) | Vendored generator output | None | The checks in the ticket |
 | LAP-271 | [Mesa-free operation](#mesa-free-operation-and-xgpu) | Experimental Tinyland profile | Graphics dependency census | Installed guest with no Mesa and matched pixel and performance results |
 | W1 (LAP-128, LAP-130) | Laputa Workstation | `installer/`, `system/efi.xsh`, `packages/baselayout/` | aarch64 installer proof (#105) | `make installer-qemu-test`, plus the state, upgrade, rollback and power-cut checks this lane adds |
 | W2, W4 | Laputa Workstation | Tinyland upstream | none | `make test` in Tinyland, then a guest with two applications |
@@ -918,24 +918,28 @@ one C toolchain and its headers. Every other tool needs an exit:
 
 | Tool | Leaves when |
 | --- | --- |
-| Gluon, m4, Flex, Bison | [LAP-272](../work/tickets/LAP-272.json): recipes already declare them |
 | GNU Make | The repositories' Makefile entry points are gone; no package uses it |
 | jaq, gzip, epsh | XSH covers their remaining callers |
 | rustc and Cargo | Forge and Freight qualify (LLVM boundary L2) |
 | Clang, LLD and musl | The C compiler decision under L3, XLD and Crabc |
 
 Measured at `b9e94903` from x86-64 package payloads, without the kernel: the
-Developer closure is about 1,513 MB unpacked. Rust is 790 MB, LLVM 480 MB and
-CMake 102 MB. Every other recipe tool together is about 8 MB. Removing small
-generators makes the system simpler but hardly smaller; only the toolchains
-move the image size. The Workstation includes this closure, so steps 1 and 2
-also serve the [Golden Path](#golden-path--laputa-installation--bring-up).
+Developer closure was about 1,513 MB unpacked. Steps 1 and 2 took 356 MB off
+it, 115 MB compressed, and the same off the Workstation, which includes it:
 
-1. [LAP-272](../work/tickets/LAP-272.json) takes recipe tools out of the
-   profile and the ambient `/usr` out of native builds. It needs no replacement
-   software, and it exposes undeclared inputs before later steps rely on the graph.
-2. [LAP-273](../work/tickets/LAP-273.json) builds with one Rust distribution
-   instead of two and drops its unused files.
+| Removed from both profiles | Unpacked | Compressed |
+| --- | --- | --- |
+| CMake | 98,065,028 | 30,513,535 |
+| Gluon, pkgconf, m4, Flex, Bison, make | 6,655,566 | 2,784,036 |
+| Unused files of `rust-nightly` | 250,942,950 | 81,648,800 |
+
+Rust is now 539 MB and LLVM 480 MB, so only the toolchains still move the image
+size. Builds no longer fetch the second Rust distribution either, 803 MB unpacked.
+
+1. Done: the profiles hold no recipe tools, and native builds no longer see the
+   ambient `/usr`. [The successor drill](SELF-HOSTING.md#build-and-activate-a-successor-on-an-installed-disk)
+   rebuilds the kernel on such a system.
+2. Done: one Rust distribution builds every package, without its unused files.
 3. [CMake](#campaign-cmake-elimination) and the LLVM and Mesa boundaries
    continue as planned. Extend the census to the producers of every imported
    binary: a build that never runs LLVM can still install LLVM's output.
@@ -944,8 +948,7 @@ also serve the [Golden Path](#golden-path--laputa-installation--bring-up).
 5. Rust without LLVM (L2), then the full bootstrap (L3). Inventory the C and C++
    that remains after the steps above before choosing a compiler for it.
 
-None of this goes ahead of LAP-264. Steps 1 and 2 may run beside it because they
-shrink its images; take their measurements with the installer lane.
+None of this goes ahead of LAP-264.
 
 **No new work:** Docker, Alpine, musl, Tailscale, ext4, desktop libraries and the
 container path already have owners. CPU microcode and device firmware stay as
