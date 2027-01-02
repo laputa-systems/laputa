@@ -60,6 +60,7 @@ proc fetch(it: Fake, pinned: Path) [process, env, error] -> Ended {
 }
 
 test mirror_frontend_never_runs_a_pnpm_that_the_lock_does_not_pin { |ctx|
+  test.skip("needs make") when process.which("make") is Err(_)
   let it = fake(ctx)?
   let xsh = process.which("xsh")?
   let xsht = process.which("xsht")?

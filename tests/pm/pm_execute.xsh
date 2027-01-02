@@ -31,6 +31,37 @@ proc copied_execute_repository(ctx: TestContext, name: Str) [fs, env, error] -> 
   root
 }
 
+test test_a_failed_build_prints_all_stderr_lines [fs, net, process, env, time, error] { |ctx|
+  for jobs in [1, 2] {
+    let repo_root = copied_execute_repository(ctx, f"execute-stderr-failure-{jobs}")?
+    let value = resolve_execute_plan_for_roots(repo_root, ["stderr-failure"])?
+    let store = execute_store(ctx, f"execute-stderr-failure-store-{jobs}")?
+    let saved_plan = test.temp_path(ctx, name: f"execute-stderr-failure-plan-{jobs}.json")
+    plan_json.write_plan(saved_plan, value)
+    let output = execute_plan_output(ctx, saved_plan, repo_root, store, jobs)?
+    let combined = output.stdout + "\n" + output.stderr
+    assert ! output.success, combined
+    assert "first stderr line" in combined, combined
+    assert "second stderr line" in combined, combined
+    assert "intentional stderr failure" in combined, combined
+  }
+}
+
+test test_a_recipe_cannot_resolve_an_undeclared_build_tool [fs, net, process, env, time, error] { |ctx|
+  let repo_root = copied_execute_repository(ctx, "execute-undeclared-tool")?
+  let plan = resolve_execute_plan_for_roots(repo_root, ["undeclared-tool"])?
+  let store = execute_store(ctx, "execute-undeclared-tool-store")?
+  let ambient = test.temp_dir(ctx, name: "execute-ambient-tools")?
+  fp"{ambient}/cmake".write("#!/bin/sh\n", mode: 0o755)?
+  env ({PATH: f"{ambient}:{e"PATH" ?? ""}"}) {
+    assert process.which("cmake")? == fp"{ambient}/cmake"
+    match execute.build_plan(plan, repo_root, store, "", 1) {
+      Ok(_) => test.fail("a recipe resolved an undeclared build tool")
+      Err(error) => assert "cmake" in error.message, error.message
+    }
+  }
+}
+
 proc resolve_execute_plan_for_roots(repo_root: Path, roots: List[Str]) -> Result[types.BuildPlan] {
   let value = catalog.load(repo_root)?
   plan.resolve(value, empty_remote_snapshot(), policy.aarch64_docker(), roots, false)?
@@ -86,16 +117,17 @@ proc execute_plan_output(
   plan_path: Path,
   repo_root: Path,
   store_root: Path,
+  jobs: Int = 2,
 ) [fs, process, env, error] {
   let source = r"""use pm.execute
 use pm.plan_json
 
 proc main(...args: List[Str]) [fs, net, process, env, time, error] {
-  let _ = execute.build_plan(plan_json.read(fp"{args[0]}")?, fp"{args[1]}", fp"{args[2]}", "", 2)?
+  let _ = execute.build_plan(plan_json.read(fp"{args[0]}")?, fp"{args[1]}", fp"{args[2]}", "", __JOBS__)?
 }
 
 main(@args)?
-"""
+""".replace("__JOBS__", with: f"{jobs}")
   let modules = path.absolute(p".")?
   test.run_xsh(ctx, source, [], [plan_path.display(), repo_root.display(), store_root.display()], {XSH_MODULE_PATH: modules})?
 }

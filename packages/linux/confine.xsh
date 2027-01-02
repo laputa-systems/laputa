@@ -103,11 +103,11 @@ proc confinement(tasks: List[make.MakeTask]) -> Result[make.Confinement?] {
   fail "confined kernel tasks need XSH_PM_BUILD_ROOT" when root == ""
   let runners = [fp"{entry}/vmlib/confined_task.xsh" for entry in (e"XSH_MODULE_PATH" ?? "").split(":") if fp"{entry}/vmlib/confined_task.xsh".exists()?]
   fail "confined kernel tasks need vmlib/confined_task.xsh on XSH_MODULE_PATH" when runners.is_empty()
-  let tools = [tool for tool in [fp"{root}/bin/xsh", fp"{root}/usr/bin", p"/bin/xsh", p"/usr/lib/llvm23", p"/lib"] if tool.exists()?]
+  let tools = [tool for tool in [fp"{root}/usr/bin/xsh", fp"{root}/usr/bin", p"/bin/xsh", p"/usr/lib/llvm23", p"/lib"] if tool.exists()?]
   let confined = [task for task in tasks if ! writes_to_source_root(task)]
   print f"xsh-kbuild-confined {confined.len()} of {tasks.len()} tasks"
   make.Confinement(
-    xsh: fp"{root}/bin/xsh",
+    xsh: fp"{root}/usr/bin/xsh",
     runner: runners[0],
     tasks: {[task.name]: task_access(task, root, tools)? for task in confined},
   )

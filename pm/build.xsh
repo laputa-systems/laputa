@@ -113,8 +113,8 @@ proc direct_xsh_source(xsh: Path, name: Str) -> Result[Path] {
 }
 
 proc seed_xsh_runners(root: Path, xsh: Path) {
-  let bin = fp"{root}/bin"
-  bin.mkdir()
+  let bin = fp"{root}/usr/bin"
+  bin.mkdir(parents: true)
 
   for name in ["xsh", "xsht"] {
     let source = direct_xsh_source(xsh, name)?
@@ -214,6 +214,77 @@ proc xsht_runner() -> Result[Path] {
   process.which("xsht")?
 }
 
+## Short cause from a failed build's stderr: prefer the XSH error line when one is present, otherwise the last non-empty line.
+export proc build_error_cause(text: Str) -> Str {
+  let lines = [line.trim() for line in text.split("\n") if line.trim() != ""]
+  var index = lines.len() - 1
+
+  while index >= 0 {
+    let line = lines[index]
+    return line when line.starts_with("err:") or line.starts_with("err[")
+    index -= 1
+  }
+
+  if lines.len() == 0 { return "" }
+  lines[lines.len() - 1]
+}
+
+type StderrProgress = {offset: UInt, partial: Bytes}
+
+proc drain_stderr_file(file: FsFile, offset: UInt, partial: Bytes) [fs, error] -> Result[StderrProgress, Error] {
+  let size = file.size()?
+  let end = size as UInt
+
+  if end <= offset {
+    return {offset, partial}
+  }
+
+  let chunk = file.read_at(offset, end - offset)?
+  let pending = bytes.concat([partial, chunk])
+  let lines = pending.split(b"\n")
+
+  for index in range(0, lines.len() - 1) {
+    let line = lines[index].decode_lossy()
+    eprint --flush $line
+  }
+
+  let next_partial = if pending.ends_with(b"\n") { b"" } else { lines[lines.len() - 1] }
+  {offset: offset + (chunk.len() as UInt), partial: next_partial}
+}
+
+## Runs COMMAND with stderr saved to STDERR_PATH, streaming complete stderr lines to this process as they arrive.
+export proc run_streaming_stderr(command: Command, stderr_path: Path) [fs, process, error] -> Result[Status, Error] {
+  stderr_path.parent().mkdir()
+  stderr_path.write("")
+  with file = fs.open_file(stderr_path, writable: false)? {
+    let handle = spawn command?
+    var offset: UInt = 0
+    var partial = b""
+
+    loop {
+      let next = drain_stderr_file(file, offset, partial)?
+      offset = next.offset
+      partial = next.partial
+
+      if let finished = process.wait_timeout([handle], 100ms)? {
+        let final = drain_stderr_file(file, offset, partial)?
+        offset = final.offset
+        partial = final.partial
+
+        let trailing = partial.decode_lossy()
+
+        if trailing != "" {
+          eprint --flush $trailing
+        }
+
+        return finished.status
+      }
+    }
+
+    fail "streamed command did not finish"
+  }
+}
+
 ## Builds one prepared recipe into a deterministic payload tarball in executor-owned work.
 export proc build_prepared_package(pkg_dir: Path, src: Path, dest: Path, tarball: Path) [fs, process, env, error] -> Result[Unit, Error] {
   let packages = local.load_package_dirs([pkg_dir])?
@@ -228,6 +299,7 @@ export proc build_prepared_package(pkg_dir: Path, src: Path, dest: Path, tarball
   }
 
   let makeflags = e"MAKEFLAGS" ?? f"-s -j{cpu.count()}"
+  let build_root = e"XSH_PM_BUILD_ROOT" ?? e"LAPUTA_ROOT" ?? "/"
 
   env ({
     DESTDIR: dest,
@@ -247,7 +319,7 @@ export proc build_prepared_package(pkg_dir: Path, src: Path, dest: Path, tarball
     XSH_PM_RECIPE_DIR: pkg_dir.display(),
     XSH_PM_QUIET: "1",
     MAKEFLAGS: makeflags,
-    SHELL: "/bin/xshi",
+    SHELL: fp"{build_root}/usr/bin/xshi",
   }) {
     let runner = fp"{pkg_dir}/run-package-build.xsh"
     let runner_text = """use pm.recipe
@@ -265,30 +337,41 @@ main(@args)?
 
     runner.write(runner_text)
     let trace_path = fp"{pkg_dir.parent}/run-package-build.trace"
+    let stderr_path = fp"{pkg_dir.parent}/run-package-build.stderr"
     let xsht = xsht_runner()?
-    let status = process.run(
-      process.command_argv(
+    let command = process.command_argv(
+      xsht,
+      [
         xsht,
-        [
-          xsht,
-          "trace",
-          "--trace-file",
-          trace_path,
-          runner,
-          "--",
-          pkg_dir,
-          src,
-          dest,
-        ],
-      ),
-    )?
+        "trace",
+        "--trace-file",
+        trace_path,
+        runner,
+        "--",
+        pkg_dir,
+        src,
+        dest,
+      ],
+      stderr: stderr_path,
+      stderr_append: true,
+    )
+    let status = run_streaming_stderr(command, stderr_path)?
+
+    let stderr_text = if stderr_path.exists() {
+      stderr_path.read_bytes()?.decode_lossy()
+    } else {
+      ""
+    }
 
     if ! status.ok {
-      if status.exited() {
-        return Err(types.PmError.ExtensionFailed(f"package build for {pkg.name} exited with status {status.exit_code()?}"))
+      let outcome = if status.exited() {
+        f"package build for {pkg.name} exited with status {status.exit_code()?}"
+      } else {
+        f"package build for {pkg.name} was signaled"
       }
-
-      return Err(types.PmError.ExtensionFailed(f"package build for {pkg.name} was signaled"))
+      let detail = build_error_cause(stderr_text)
+      let message = if detail == "" { outcome } else { f"{outcome}: {detail}" }
+      return Err(types.PmError.ExtensionFailed(message))
     }
   }
 

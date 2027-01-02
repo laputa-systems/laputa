@@ -3,7 +3,7 @@ use profiles.qemu-developer as developer
 use profiles.qemu-tinyland-browser as desktop
 use system.types
 
-# What the kiosk profiles forbid and the Developer closure is made of.
+# Toolchain packages the kiosk profiles forbid that the Developer closure may own.
 const build_tools = ["llvm-toolchain", "pkgconf", "cmake", "gluon", "m4", "flex", "bison"]
 
 # What the person at the desk types and neither composed profile needs.
@@ -30,7 +30,7 @@ export let profile: types.SystemProfile = {
   forbidden_packages: [
     "ghostty-custom",
     @[name for name in desktop.profile.forbidden_packages if name not in build_tools],
-    @[name for name in developer.profile.forbidden_packages if name not in desktop.profile.forbidden_packages],
+    @[name for name in developer.profile.forbidden_packages if name not in desktop.profile.forbidden_packages or name in build_tools],
   ],
   forbidden_sonames: [name for name in desktop.profile.forbidden_sonames if name != "libclang"],
   proof: {

@@ -31,7 +31,7 @@ test the_xnet_recipe_pins_every_source_for_both_architectures [fs, env, error] {
     assert pkg.name == "xnet"
     assert pkg.deps.is_empty() and pkg.mkdeps_host.is_empty()
     assert pkg.runtime_only_deps == ["xinit", "xsh", "crabtables", "laputa-net"]
-    assert pkg.proof_deps == ["xsh"]
+    assert pkg.proof_deps == ["xsh", "llvm-toolchain"]
 
     let urls = [pm_util.expand_source(source.source.display(), pkg, arch, arch) for source in pkg.upstream_sources]
     assert urls.len() == 5

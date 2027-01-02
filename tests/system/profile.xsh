@@ -1,6 +1,9 @@
 ##! Behavior coverage for loading and validating the qemu-tinyland-ghostty profile.
 use guest.qemu-workstation-proof as desk
+use pm.catalog
+use pm.graph
 use pm.recipe
+use pm.types as pm_types
 use system.profile
 use system.types
 
@@ -123,7 +126,7 @@ test test_workstation_profile_composes_the_desktop_and_the_developer_closure [fs
     assert [root for root in value.package_roots if root == name].len() == 1, name
   }
   assert ([name for name in value.package_roots if name not in composed] |> sort) == ["e", "fastermod", "fz", "gh", "tinyland-launcher", "tmux", "tzdata", "wpa_supplicant"]
-  for name in ["dbus", "pulseaudio", "pipewire", "xwayland", "gtk", "pango", "systemd"] {
+  for name in ["dbus", "pulseaudio", "pipewire", "xwayland", "gtk", "pango", "systemd", "cmake", "gluon", "pkgconf", "m4", "flex", "bison", "build-essential-native"] {
     assert name in value.forbidden_packages, name
   }
   for name in value.forbidden_packages {
@@ -485,22 +488,35 @@ test test_forbidden_soname_entries_match_versioned_sonames [fs, error] {
   }
 }
 
-test test_qemu_developer_profile_carries_the_xsh_build_closure_and_no_interpreters [fs, error] {
+test test_qemu_developer_profile_carries_the_xsh_build_closure_and_no_build_tools [fs, error] {
   let value = profile.load_system_profile("qemu-developer", profiles_root())?
   assert value.development
-  for name in ["build-essential-native", "rust-nightly", "git", "oxish-client", "epsh", "gzip", "jaq", "laputa-pager", "make", "buildlib", "laputa-net", "ca-certificates", "e2fsprogs", "xfsprogs", "laputa-efi-stub"] {
+  for name in ["linux-headers", "rust-nightly", "git", "oxish-client", "epsh", "gzip", "jaq", "laputa-pager", "buildlib", "laputa-net", "ca-certificates", "e2fsprogs", "xfsprogs", "laputa-efi-stub"] {
     assert name in value.package_roots, name
   }
 
-  for name in ["python", "uv", "nodejs", "lean", "zig"] {
+  for name in ["python", "uv", "nodejs", "lean", "zig", "cmake", "gluon", "pkgconf", "m4", "flex", "bison", "make", "build-essential-native"] {
     assert name in value.forbidden_packages, name
     assert ! (name in value.package_roots), name
   }
 
   assert profile.forbidden_runtime_packages(value, ["baselayout", "git", "rust-nightly"]) == []
   assert profile.forbidden_runtime_packages(value, ["baselayout", "python", "git"]) == ["python"]
+  assert profile.forbidden_runtime_packages(value, ["baselayout", "cmake", "gluon", "pkgconf", "m4", "flex", "bison", "build-essential-native"]) == ["cmake", "gluon", "pkgconf", "m4", "flex", "bison", "build-essential-native"]
   assert value.proof.cmdline_flag.starts_with("LAPUTA_DEVELOPER_")
   assert value.proof.success_marker == "LAPUTA_DEVELOPER_OK"
+}
+
+test test_developer_and_workstation_plans_exclude_recipe_build_tools [fs, env, error] {
+  let packages = catalog.load_for_target(p".", pm_types.X86_64LinuxMusl)?
+  for profile_name in ["qemu-developer", "qemu-workstation"] {
+    let value = profile.load_system_profile(profile_name, profiles_root())?
+    let closure = graph.runtime_closure(packages, profile.runtime_roots(value, "x86_64"))?
+    for name in ["cmake", "gluon", "pkgconf", "m4", "flex", "bison", "build-essential-native"] {
+      assert ! (name in closure), f"{profile_name} contains {name}"
+      assert profile.forbidden_runtime_packages(value, [name]) == [name], f"{profile_name} does not forbid {name}"
+    }
+  }
 }
 
 test test_runtime_roots_leave_the_efi_stub_out_where_it_is_not_built [fs, error] {

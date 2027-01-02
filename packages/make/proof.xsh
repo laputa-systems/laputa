@@ -15,11 +15,13 @@ proc main(rootfs = p"/rootfs") [fs, process, env, error] {
   let version = run.text $make "--version"
   proof.ensure(version.trim().split("\n")[0] == "GNU Make 4.4.1", "make-version", f"unexpected make --version: {version.trim()}")
   tempdir tmp at fp"{rootfs}/var/tmp/proof-make" {
+    let shell = fp"{tmp}/xshi"
+    shell.symlink(to: applet.current_exe()?)
     fp"{tmp}/Makefile".write("out.txt: in.txt\n\tcp in.txt out.txt\n")
     fp"{tmp}/in.txt".write("built\n")
-    run $make "-C" $tmp "SHELL=/bin/sh"
+    run $make "-C" $tmp f"SHELL={shell}"
     proof.ensure(fp"{tmp}/out.txt".read_text()? == "built\n", "make-build", "make did not build the target")
-    let again = run.text $make "-C" $tmp "SHELL=/bin/sh"
+    let again = run.text $make "-C" $tmp f"SHELL={shell}"
     proof.ensure("up to date" in again, "make-reuse", f"make rebuilt an up-to-date target: {again}")
   }
 

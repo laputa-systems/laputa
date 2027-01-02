@@ -35,10 +35,15 @@ rebuilds only the `xsh` package, because artifact keys do not include the runner
 
 `--native` runs the commands the Docker runners run (`system/build.xsh`, `seed/xsh_seed.xsh`), so there is one
 composition for the host and the guest. Instead of a container, `system/native.xsh` gives them a private view of the
-machine in new user, mount, network, process and IPC namespaces: the installed `/usr`, the checkout read-only, the store,
-the outputs, and nothing else. It needs no root and has no network. A seed build sees only XSH, the Cargo home and the
-Cargo target directory. On the same inputs the native runner and the package-tools container write the same bundle, byte
-for byte.
+machine in new user, mount, network, process and IPC namespaces. A seed build sees the installed `/usr` for its Rust and
+LLVM tools, the XSH checkout read-only, the Cargo home and the Cargo target directory. A profile build does not mount
+the installed `/usr`; it sees the verified seed runners and core applets at `/usr/bin` and `/usr/lib/xsh/core`, the
+installed LLVM tree, wrappers and musl loader as the explicit bootstrap tool source, the checkout read-only, the store,
+the outputs and the kbuild cache. Each native recipe build and package proof runs in a second private view whose `/usr`
+is only its composed build or proof toolchain root, plus the installed LLVM tree and musl loader when that root lacks
+them for a bootstrap compiler edge or the strip step. No view needs root or has a network. A failed native profile
+command prints its full output and leaves no partial log. On the same inputs the native runner and the package-tools
+container write the same bundle, byte for byte.
 
 ### Bootstrap inputs
 
@@ -46,7 +51,7 @@ Everything a successor is built from is one of these. A missing one stops the bu
 
 | Input | Where it comes from | What checks it |
 | --- | --- | --- |
-| The running system's `/usr` | The installed generation: `xsh`, Rust nightly, LLVM, `e2fsprogs`, the EFI stub, Git | Its receipt |
+| The running system's `/usr` | Only outside profile views: the seed build's Rust, LLVM and `xsh`, and the installed generation's `e2fsprogs`, EFI stub and Git for installed-drill steps | Its receipt |
 | Laputa and XSH sources | Git over HTTPS | The commit ids |
 | XSH's crates | `seed.xsh fetch --native`, the only step of the seed that uses the network | `Cargo.lock`, and a stamp of the lock and registry configuration |
 | The unchanged packages' artifacts | `seed/inputs.xsh export` on a system whose store has them, here a read-only disk | The declared SHA-256 of the manifest, and the manifest's SHA-256 and size of every file |
@@ -131,11 +136,12 @@ The `qemu-developer` profile boots a guest that clones XSH, builds it and runs `
 | `jaq` 3.2.0 | `laputa-systems/jaq` `release-477b0407d558e61531336f9ac5040d200cf5d728`, sha256 per architecture in `packages/jaq/PKGBUILD.xsh` |
 | `buildlib` 0.16.1 | the Buildlib release `ci/vm-module.lock` pins (`release-d55f8703b8b327e2645bd16494216dcbbafc92ac`), `buildlib-xsh.zip` sha256 `c1134ae3deabffb97014b67fa84ed4804e33079805035d45ecb79a0638cb7e54` |
 | `epsh` 0.0.9 | built from source at `joshuarli/ish` `d01404dc9c889286e36f0de80e2b2df1d5ec7d96` (the merge of [ish#116](https://github.com/joshuarli/ish/pull/116), which sets `PWD` at startup and accepts `-l`; [ish#113](https://github.com/joshuarli/ish/pull/113) fixed traps, background lists, `printf`, word and parameter handling and process groups to match a POSIX `sh`; ish#112 made `cd` accept `--` and ish#111 added the `ulimit` semantics), the source archive and the `Cargo.lock` crate set pinned by sha256 in `packages/epsh/PKGBUILD.xsh`; crates resolve from the stuff mirror and the build uses `rust-nightly` because the crate needs unstable library features. Linked as `/usr/bin/sh` by the profile overlay. 21 s to build |
-| `gzip` 1.15 | GNU release `https://ftp.gnu.org/gnu/gzip/gzip-1.15.tar.xz`, sha256 `9aa0cc78...ff48` (`packages/gzip/PKGBUILD.xsh`), built with the packaged `cc` and `sh`/`make` from the tarball's own `configure`, linked statically against musl; no interpreter. 1.15's `gunzip` and `zcat` are shell scripts, so only `/usr/bin/gzip` is installed (`gzip -d`, `gzip -dc`) |
-| `make` 4.4.1 | GNU release `https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz`, sha256 `dd16fb1d...58fb` (`packages/make/PKGBUILD.xsh`), built with the packaged `cc` and `sh`, linked statically against musl, no Guile or gettext; installs `/usr/bin/make`. It runs the repositories' own `Makefile` targets, which are the test entry points |
+| `gzip` 1.15 | GNU release `https://ftp.gnu.org/gnu/gzip/gzip-1.15.tar.xz`, sha256 `9aa0cc78...ff48` (`packages/gzip/PKGBUILD.xsh`), built with the packaged `cc` and the declared `epsh` and `make` build roots from the tarball's own `configure`, linked statically against musl; no interpreter. 1.15's `gunzip` and `zcat` are shell scripts, so only `/usr/bin/gzip` is installed (`gzip -d`, `gzip -dc`) |
 | `rust-nightly` 1.102.0 | the `nightly-2026-11-09` distribution XSH's `rust-toolchain.toml` pins: `cargo`, `rustc` and `rust-std` archives, sha256 per architecture in `packages/rust-nightly/PKGBUILD.xsh`, installed under `/usr/lib/rust-nightly` |
 
 XSH needs `feature(thread_local)` and library features (`drop_guard`, `trim_prefix_suffix`) that no stable release has. `rust-nightly` is the only Rust toolchain in the profile.
+
+The Developer profile does not install GNU make. It is a recipe build tool: `packages/gzip` declares `make` and `epsh`, and `packages/make` bootstraps from its own `build.sh` with the declared `epsh` shell instead of a preinstalled make.
 
 Build the generation and run the drill from the repository root. The driver boots the guest through Buildlib's `vm.xsh`, attaches a 24 GiB ext4 work disk that persists between runs (`--fresh` recreates it), and reads the `LAPUTA_DEVELOPER_*` markers from the console:
 
@@ -248,9 +254,9 @@ xsh tests/integration/developer_guest.xsh -- --memory 5500M --cpus 4 --jobs 1 --
   --script tests/integration/developer_laputa.xsh --script-minutes 90 --minutes 150
 ```
 
-`tests/integration/developer_laputa.xsh` is XSH like the rest of the fleet's automation; it clones Laputa, Buildlib and usr at their default branches with the packaged `git` (shallow fetch over HTTPS), copies the packaged `vm.xsh`, `c_build.xsh` and `confined_task.xsh` from `/usr/lib/buildlib` to `vmlib/` (their digests equal the `ci/vm-module.lock` pins), links the guest-built `xsh`, `xshi` and `xsht` into `.out/host/x86_64`, and builds `laputa-mirror` from `mirror/` with the guest's own `rust-nightly` and `cargo` against the crate mirror (1 minute 42 seconds, a 6.5 MB static binary, no Docker). The guest has `make` (above), and `/usr/lib/xsh/core/` applets (`sed`, `awk`, `grep`, `find`, `xz`, `curl`, `sha256sum`, `install`, `xargs`, `diff`, `patch`, `mktemp`, `timeout`, `cmp`, `od`, `ps`, `unshare`) are linked into `/usr/bin` by the profile overlay because some tests run with a hermetic `PATH`.
+`tests/integration/developer_laputa.xsh` is XSH like the rest of the fleet's automation; it clones Laputa, Buildlib and usr at their default branches with the packaged `git` (shallow fetch over HTTPS), copies the packaged `vm.xsh`, `c_build.xsh` and `confined_task.xsh` from `/usr/lib/buildlib` to `vmlib/` (their digests equal the `ci/vm-module.lock` pins), links the guest-built `xsh`, `xshi` and `xsht` into `.out/host/x86_64`, and builds `laputa-mirror` from `mirror/` with the guest's own `rust-nightly` and `cargo` against the crate mirror (1 minute 42 seconds, a 6.5 MB static binary, no Docker). At the measured commit the guest had `make`; the Developer profile now leaves it out, so the stage calls each `Makefile` target's `xsht` or `xsh` command directly. That rewritten stage has not been rerun in the guest; the results below are from the earlier `make` run. The `ci-pins` target's `ci-keys` half is the remaining exception: `CI_MIRROR_DIGEST` expands with `make -n`, so the stage runs only the `xsh infra/asterinas/prepare-xsh.xsh` preparation command and leaves the key calculation as a reported gap. `/usr/lib/xsh/core/` applets (`sed`, `awk`, `grep`, `find`, `xz`, `curl`, `sha256sum`, `install`, `xargs`, `diff`, `patch`, `mktemp`, `timeout`, `cmp`, `od`, `ps`, `unshare`) are linked into `/usr/bin` by the profile overlay because some tests run with a hermetic `PATH`.
 
-What `make test-ci` needs and the guest does without: the `xsh-test` Docker image (the guest builds XSH itself and can attach the test-only oracle disk above), `host-mirror` and `mirror-crates` (replaced by the in-guest `laputa-mirror` build, passed as `MIRROR_BIN_DEPS=` empty so `make` does not rebuild it through Docker), and `prepare-xsh`, which is XSH now: the guest runs `make ci-pins`, the part of `test-ci` that prepares the pinned XSH source snapshot, and it passes.
+What `make test-ci` needs and the guest does without: the `xsh-test` Docker image (the guest builds XSH itself and can attach the test-only oracle disk above), `host-mirror` and `mirror-crates` (replaced by the in-guest `laputa-mirror` build, passed as `MIRROR_BIN_DEPS=` empty so `make` does not rebuild it through Docker), and `prepare-xsh`, which is XSH now: the guest stage invokes `xsh infra/asterinas/prepare-xsh.xsh`, the part of `test-ci` that prepares the pinned XSH source snapshot. The rewritten direct-command stage has not been rerun in the guest, so the measured row below still records the earlier `make ci-pins` run. The `ci-keys` half of `make ci-pins` still expands `CI_MIRROR_DIGEST` through `make -n`, so it remains a gap.
 
 Measured on 2026-12-22 in a 5.5 GiB guest with four vCPUs, as root, with Laputa at `acda1c5e`, Buildlib at `67e64710` and usr at `0a985d32`. On an empty work disk the whole run took 23 minutes, 20 of them building XSH, and the host side peaked at 7.7 GB. A second run on the kept disk took under two minutes and gave the same results:
 

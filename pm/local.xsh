@@ -1,5 +1,6 @@
 ##! PM local operations and shared package-manager policy.
 use elf
+use policy as pm_policy
 use recipe
 use sources
 use types
@@ -71,7 +72,7 @@ export proc collect_etcsums(dest: Path, manifest: List[Path]) [fs, error] -> Res
 }
 
 ## Exported PM declaration `validate_and_strip_package`.
-export proc validate_and_strip_package(pkg: types.Package, dest: Path, manifest: List[Path]) [fs, process, error] {
+export proc validate_and_strip_package(pkg: types.Package, dest: Path, manifest: List[Path]) [fs, process, env, error] {
   var declared: Map[types.FileKind] = {}
   let binaries = collect {
     for entry in pkg.filetree {
@@ -182,7 +183,11 @@ export proc validate_and_strip_package(pkg: types.Package, dest: Path, manifest:
 
   return when pkg.nostrip or binaries.is_empty()
 
-  let strip = process.which("llvm-strip")?
+  let strip_root = e"XSH_PM_BOOTSTRAP_LLVM_ROOT" ?? pm_policy.bootstrap_llvm_root
+  let strip = fp"{strip_root}/bin/llvm-strip"
+  guard strip.exists()? else {
+    return Err(types.PmError.PackageContract(f"{pkg.name} strip tool is missing: {strip}"))
+  }
 
   for rel_path in binaries {
     run $strip "--strip-unneeded" fp"{dest}/{rel_path}"

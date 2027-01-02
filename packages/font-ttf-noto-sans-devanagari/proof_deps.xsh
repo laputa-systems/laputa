@@ -1,3 +1,4 @@
 ##! Font shaping proof dependencies.
 ## Shaper and rasterizer for the font proof.
-export const proof_deps = ["harfbuzz"]
+## Compiler for the native font probe.
+export const proof_deps = ["harfbuzz", "llvm-toolchain"]

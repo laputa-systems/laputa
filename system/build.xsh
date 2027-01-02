@@ -83,11 +83,7 @@ proc run_generation_plan(runner: ProfileRunner, profile: types.SystemProfile) {
 proc run_build(runner: ProfileRunner, profile: types.SystemProfile, jobs: Int, log: Path) {
   match runner {
     InDocker(value) => docker.docker_profile_build(value, profile, jobs, log)
-    Installed(value) => {
-      atomically replace log as temporary {
-        native.native_run(value, docker.docker_profile_build_argv(profile, jobs), temporary)
-      }
-    }
+    Installed(value) => native.native_run(value, docker.docker_profile_build_argv(profile, jobs), log)
   }
 }
 

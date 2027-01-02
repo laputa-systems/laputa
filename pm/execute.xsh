@@ -4,6 +4,7 @@ use fingerprint
 use local
 use plan as build_plan
 use plan_json
+use policy as pm_policy
 use proof as pm_proof
 use recipe
 use root as pm_root
@@ -20,6 +21,13 @@ type ExecuteContext = {
   executor: types.ExecutorProvenance?,
   published: Map[types.ArtifactReceipt],
   confinement: types.BuildConfinement?,
+  native_build: Bool,
+}
+
+type ExecuteMount = {source: Str, target: Str}
+
+proc execute_native_build() [env] -> Bool {
+  (e"LAPUTA_NATIVE_BUILD" ?? "") == "1"
 }
 
 pure confined_build_runner() -> Str {
@@ -119,6 +127,145 @@ proc execute_compose_root(target: types.Target, root: Path, artifacts: List[type
   }
 }
 
+# True when a package's llvm-toolchain edge was resolved as a bootstrap seed rather than a locally composed build input.
+pure execute_uses_bootstrap_llvm(node: types.PlanNode, pkg: types.Package) -> Bool {
+  return false unless "llvm-toolchain" in [@pkg.deps, @pkg.mkdeps_host, @pkg.mkdeps_target]
+
+  for dependency in node.dependencies {
+    if dependency.name == "llvm-toolchain" {
+      return false
+    }
+  }
+
+  true
+}
+
+proc execute_prepare_bootstrap_bin(work: Path) [fs, error] -> Result[Path, Error] {
+  let bin = fp"{work}/bootstrap-tools/bin"
+  bin.mkdir(parents: true)?
+
+  for name in pm_policy.bootstrap_llvm_wrappers {
+    let source = fp"/usr/bin/{name}"
+
+    if source.exists()? {
+      fs.install(source, fp"{bin}/{name}", 0o755, parents: true, overwrite: true)?
+    }
+  }
+
+  bin
+}
+
+proc execute_native_bootstrap_mounts(build_root: Path, arch: Str, needed: Bool) [fs, error] -> Result[List[ExecuteMount], Error] {
+  var mounts: List[ExecuteMount] = []
+  let llvm_target = fp"{pm_policy.bootstrap_llvm_root}".relative_to(p"/").display()
+
+  if needed {
+    if ! fp"{build_root}/{llvm_target}".exists()? {
+      let root = fp"{pm_policy.bootstrap_llvm_root}"
+
+      if root.exists()? {
+        mounts += [{source: root.display(), target: llvm_target}]
+      }
+    }
+
+    let ldso = f"ld-musl-{arch}.so.1"
+
+    if ! fp"{build_root}/usr/lib/{ldso}".exists()? {
+      let loader = fp"/usr/lib/{ldso}"
+
+      if loader.exists()? {
+        mounts += [{source: loader.display(), target: f"usr/lib/{ldso}"}]
+      }
+    }
+  }
+
+  mounts
+}
+
+proc execute_run_native_view(
+  context: ExecuteContext,
+  build_root: Path,
+  work: Path,
+  argv: List[Str],
+  environment: Map[Str],
+  extra_mounts: List[ExecuteMount] = [],
+) [fs, process, env, error] {
+  let pm_root = pm_build.pm_source_root()?
+  let entry = fp"{pm_root}/system/native_entry.xsh"
+  guard entry.exists()? else { return Err(types.PmError.PackageContract(f"missing native view entry: {entry}")) }
+  let run_dir = p"/run"
+  run_dir.mkdir(parents: true)?
+  let root = fs.temp_sibling(fp"{run_dir}/laputa-view")?
+  let request = fs.temp_sibling(fp"{work}/native-view-request.json")?
+  let kbuild_cache = p"/var/cache/laputa/linux-kbuild"
+  var mounts: List[ExecuteMount] = [
+    {source: fp"{build_root}/usr".display(), target: "usr"},
+    {source: "/tmp", target: "tmp"},
+    {source: "/proc", target: "proc"},
+    {source: "/dev", target: "dev"},
+  ]
+  if kbuild_cache.exists()? {
+    mounts += [{source: kbuild_cache.display(), target: "var/cache/laputa/linux-kbuild"}]
+  }
+  if context.repo_root.display() != pm_root.display() {
+    mounts += [{source: context.repo_root.display(), target: f"{context.repo_root.relative_to(p"/")}"}]
+  }
+  for mount in extra_mounts {
+    mounts += [mount]
+  }
+  json.write(
+    request,
+    {
+      root: root.display(),
+      checkout: pm_root.display(),
+      mounts: mounts,
+      cwd: pm_root.display(),
+      argv: argv,
+      environment: environment,
+    },
+  )
+  let log = fp"{work}/native-view.log"
+  let xsh = execute_xsh_runner()?
+  let wrapper = fp"{work}/native-view-wrapper.xsh"
+  wrapper.write(
+    r"""proc main(xsh: Path, entry: Path, request: Path, root: Path) [process, error] {
+  let command = process.command_argv(
+    xsh,
+    [xsh.display(), entry.display(), "--", request.display()],
+    root,
+    {XSH_MODULE_PATH: root.display()},
+  )
+  let status = linux.run_in_namespaces(
+    command,
+    unshare: ["user", "mnt", "net", "pid", "ipc"],
+    map_root_user: true,
+    propagation: "private",
+    mount_proc: p"/proc",
+    fork: true,
+  )?
+  exit status.shell_code()?
+}
+
+main(@args)?
+""",
+  )
+  let command = process.command_argv(
+    xsh,
+    [xsh.display(), wrapper.display(), "--", xsh.display(), entry.display(), request.display(), pm_root.display()],
+    pm_root,
+    {XSH_MODULE_PATH: pm_root.display()},
+    stderr: log,
+    stderr_append: true,
+  )
+  let status = pm_build.run_streaming_stderr(command, log)?
+  let stderr_text = log.read_bytes()?.decode_lossy()
+  return when status.ok
+  let detail = pm_build.build_error_cause(stderr_text)
+  let rendered = argv.join(" ")
+  let message = if detail == "" { f"native view command failed: {rendered}" } else { f"native view command failed: {rendered}: {detail}" }
+  Err(types.PmError.ExtensionFailed(message))
+}
+
 proc execute_run_confined_build(
   context: ExecuteContext,
   node: types.PlanNode,
@@ -192,6 +339,23 @@ proc execute_stage_local(
     sources.prepare_package_source_tree(isolated_pkg, source)
   }
 
+  let bootstrap_llvm = execute_uses_bootstrap_llvm(node, pkg)
+  let bootstrap_bin: Path? = if bootstrap_llvm { execute_prepare_bootstrap_bin(work)? } else { null }
+  var needs_strip = false
+  if ! pkg.nostrip {
+    for entry in pkg.filetree {
+      if entry.kind == types.Binary {
+        needs_strip = true
+      }
+    }
+  }
+  var recipe_path = f"{build_root}/bin:{build_root}/usr/bin:{build_root}/usr/lib/xsh/core"
+  var native_path = f"{build_root}/usr/bin:{build_root}/usr/lib/xsh/core"
+  if let bin = bootstrap_bin {
+    recipe_path = f"{recipe_path}:{bin.display()}"
+    native_path = f"{native_path}:{bin.display()}"
+  }
+
   # CC and CXX name the compiler PATH resolves first, the build root's. Build
   # tools that score every compiler they find instead of taking the first on
   # PATH would otherwise prefer a host GCC behind it, such as the
@@ -199,14 +363,42 @@ proc execute_stage_local(
   env ({
     LAPUTA_ROOT: build_root.display(),
     XSH_PM_BUILD_ROOT: build_root.display(),
-    PATH: f"{build_root}/bin:{build_root}/usr/bin:{e"PATH" ?? ""}",
+    PATH: recipe_path,
     CC: "cc",
     CXX: "c++",
+    XSH_PM_BOOTSTRAP_LLVM_ROOT: pm_policy.bootstrap_llvm_root,
     XSH_PM_TARGET_ARCH: target_arch,
   }) {
     ctx f"building package {node.package_id}" {
       if context.confinement == null {
-        pm_build.build_prepared_package(recipe_dir, source, dest, payload)
+        if context.native_build {
+          let runner = fp"{work}/native-view-build.xsh"
+          runner.write(confined_build_runner())
+          let bootstrap_mounts = execute_native_bootstrap_mounts(
+            build_root,
+            target_arch,
+            bootstrap_llvm or needs_strip,
+          )?
+          execute_run_native_view(
+            context,
+            build_root,
+            work,
+            ["/bin/xsh", runner.display(), recipe_dir.display(), source.display(), dest.display(), payload.display()],
+            {
+              XSH_MODULE_PATH: e"XSH_MODULE_PATH" ?? "",
+              LAPUTA_ROOT: build_root.display(),
+              XSH_PM_BUILD_ROOT: build_root.display(),
+              PATH: native_path,
+              CC: "cc",
+              CXX: "c++",
+              XSH_PM_BOOTSTRAP_LLVM_ROOT: pm_policy.bootstrap_llvm_root,
+              XSH_PM_TARGET_ARCH: target_arch,
+            },
+            bootstrap_mounts,
+          )?
+        } else {
+          pm_build.build_prepared_package(recipe_dir, source, dest, payload)
+        }
       } else {
         execute_run_confined_build(context, node, work, build_root, recipe_dir, source, dest, payload)
       }
@@ -242,6 +434,78 @@ proc execute_publish_proof_cache(store_root: Path, node: types.PlanNode, payload
   fs.fsync(cached.parent)
 }
 
+proc execute_run_native_proof_view(
+  context: ExecuteContext,
+  build_root: Path,
+  work: Path,
+  proof_root: Path,
+  pkg: types.Package,
+  target_arch: Str,
+  bootstrap_bin: Path? = null,
+  bootstrap_mounts: List[ExecuteMount] = [],
+) [fs, process, env, error] {
+  let runner = fp"{work}/native-view-proof.xsh"
+  runner.write(
+    r"""use pm.local as local
+use pm.proof as pm_proof
+
+proc main(pkg_dir: Path, root: Path) [fs, process, env, error] {
+  let packages = local.load_package_dirs([pkg_dir])?
+  pm_proof.run_artifact_proof(root, packages[0])
+}
+
+main(@args)?
+""",
+  )
+  var proof_path = "/bin:/usr/lib/xsh/core:/usr/bin"
+  if let bin = bootstrap_bin {
+    proof_path = f"{proof_path}:{bin.display()}"
+  }
+  execute_run_native_view(
+    context,
+    build_root,
+    work,
+    ["/bin/xsh", runner.display(), pkg.dir.display(), proof_root.display()],
+    {
+      XSH_MODULE_PATH: e"XSH_MODULE_PATH" ?? "",
+      PATH: proof_path,
+      XSH_PM_BOOTSTRAP_LLVM_ROOT: pm_policy.bootstrap_llvm_root,
+      XSH_PM_TARGET_ARCH: target_arch,
+    },
+    bootstrap_mounts,
+  )
+}
+
+proc execute_proof_toolchain_key(context: ExecuteContext) -> Result[Str?, Error] {
+  for node in context.plan.nodes {
+    if node.name == "llvm-toolchain" and store.artifact_available(context.store_root, node.artifact_key)? {
+      return node.artifact_key
+    }
+  }
+
+  null
+}
+
+proc execute_compose_proof_toolchain(
+  context: ExecuteContext,
+  node: types.PlanNode,
+  pkg: types.Package,
+  payload: Path,
+  tool_root: Path,
+) -> Result[Unit, Error] {
+  if pkg.name == "llvm-toolchain" {
+    let dependencies = execute_receipt_closure(context, store.receipt_dependency_keys(node))?
+    execute_compose_root(context.plan.target, tool_root, dependencies)
+    archive.extract(payload, tool_root, .Tar, collision: .Replace, modes: .Exact)
+  } else if let key = execute_proof_toolchain_key(context)? {
+    let dependencies = execute_receipt_closure(context, [key])?
+    execute_compose_root(context.plan.target, tool_root, dependencies)
+  } else {
+    tool_root.mkdir()
+  }
+  pm_build.seed_executor_substrate(tool_root)
+}
+
 proc execute_run_proof(
   context: ExecuteContext,
   node: types.PlanNode,
@@ -265,11 +529,40 @@ proc execute_run_proof(
   let proof_root = fp"{root_handle.host_path()?}/proof-root"
   execute_compose_root(context.plan.target, proof_root, proof_artifacts)
   archive.extract(payload, proof_root, .Tar, collision: .Replace, modes: .Exact)
-  env ({
-    XSH_PM_TARGET_ARCH: types.pm_target_arch(context.plan.target),
-  }) {
+  let target_arch = types.pm_target_arch(context.plan.target)
+  let native_view = context.native_build
+  let bootstrap_llvm = execute_uses_bootstrap_llvm(node, pkg)
+  var tool_handle: FsRoot? = null
+  var view_root = p""
+  if native_view {
+    let handle = fs.tempdir()?
+    tool_handle = handle
+    view_root = fp"{handle.host_path()?}/proof-toolchain"
+    execute_compose_proof_toolchain(context, node, pkg, payload, view_root)?
+  }
+  var bootstrap_bin: Path? = null
+  var bootstrap_mounts: List[ExecuteMount] = []
+  let llvm_target = fp"{pm_policy.bootstrap_llvm_root}".relative_to(p"/").display()
+  if native_view and bootstrap_llvm and ! fp"{view_root}/{llvm_target}".exists()? {
+    bootstrap_bin = execute_prepare_bootstrap_bin(root_handle.host_path()?)?
+    bootstrap_mounts = execute_native_bootstrap_mounts(view_root, target_arch, true)?
+  }
+  env ({XSH_PM_TARGET_ARCH: target_arch}) {
     ctx f"proving package {node.package_id}" {
-      pm_proof.run_artifact_proof(proof_root, pkg)
+      if native_view {
+        execute_run_native_proof_view(
+          context,
+          view_root,
+          root_handle.host_path()?,
+          proof_root,
+          pkg,
+          target_arch,
+          bootstrap_bin,
+          bootstrap_mounts,
+        )?
+      } else {
+        pm_proof.run_artifact_proof(proof_root, pkg)
+      }
     }
   }
   pm_proof.write_artifact_receipt(proof, node, payload_sha256)
@@ -485,9 +778,13 @@ proc execute_scheduled(
       continue
     }
 
-    print f"repo build FAILED {entry.node.name} after {seconds}s; log {entry.log}:"
-    let tail = execute_log_tail(entry.log, 40)?
-    print $tail
+    eprint --flush f"repo build FAILED {entry.node.name} after {seconds}s; log {entry.log}:"
+    if entry.log.exists() {
+      let text = entry.log.read_bytes()?.decode_lossy()
+      if text != "" {
+        eprint --flush $text
+      }
+    }
 
     if failure == "" {
       failure = f"build log {entry.log}:\n{execute_log_errors(entry.log)?}"
@@ -538,6 +835,7 @@ export proc build_plan_node(
     },
     published: {},
     confinement,
+    native_build: execute_native_build(),
   }
   let receipt = execute_node(context, node)?
   execute_require_receipt(plan_value, node, receipt)
@@ -578,6 +876,7 @@ export proc build_plan(
     executor: if execute_plan_builds(plan_value, store_root) { pm_build.executor_provenance()? } else { null },
     published: {},
     confinement,
+    native_build: execute_native_build(),
   }
   var done: Map[types.ArtifactReceipt] = {}
 
