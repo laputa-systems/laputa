@@ -23,13 +23,18 @@ or desktop qualification. Capture actual libraries, ICD manifests, process maps
 and artifact identities; distinguish guest userspace and kernel from QEMU,
 virglrenderer and host GPU drivers. LAP-51 and existing desktop gates remain.
 
-## VM proof pending
+## VM proof
 
-The guest proof retains XTTY's broker denial, input and terminal screenshot
-checks; it has not been booted here. On an installed headless guest, establish
+On 2027-01-02 `laputa test qemu-tinyland-2d` passed on x86_64 under KVM. The
+guest has 38 package artifacts and no Mesa. It presented Tinyland and XTTY at
+1280x800, denied the session direct device access, showed the typed
+characters and reported its success marker. XTTY's one embedded font shows
+missing glyphs for the multilingual rows, which the proof accepts.
+
+Still pending: on an installed headless guest, establish
 that no Mesa load path exists and exercise Tinyland, XTTY, view and see with
 pinned img fixtures and pixel comparisons. Test errors, exits, compositor and
 broker failure, device removal and recovery; record CPU, memory and frame-time
 distributions with a comparable control. Repeat on supported targets and page
 sizes. Play, browser, video, hardware and host renderer behavior remain
-unqualified. No VM was booted as part of this change.
+unqualified.

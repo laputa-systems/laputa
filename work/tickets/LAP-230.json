@@ -6,10 +6,10 @@
     "id": "LAP-230"
   },
   "title": "Resolve missing glyphs in the experimental XTTY session",
-  "priority": "P1",
+  "priority": "P4",
   "state": "open",
   "problem": "The personal terminal deliberately has no fallback. The 4 KiB and both 16 KiB ARM64 probes received LAPUTA! and rejected twelve identical Arabic boxes.",
-  "recommendation": "Workstation uses XTTY with this known gap. Keep the existing multilingual test and personal font. Reopen a separate fallback build only on explicit owner direction.",
+  "recommendation": "The owner chose on 2027-01-02 to live with the single font for now. XTTY profiles accept missing glyphs in nonblank rows; Ghostty profiles keep the strict check. Reopen a separate fallback build only on explicit owner direction.",
   "done_when": [
     "Preserve the personal oracle and pass the existing multilingual, input and denial checks on both architectures, including both 16 KiB Aurora kernels."
   ],
