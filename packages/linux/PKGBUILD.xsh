@@ -22,30 +22,16 @@ export const mkdeps_host = ["llvm-toolchain", "flex", "bison"]
 ## Exported declaration `nostrip`.
 export const nostrip = true
 
-# The config fragments and generated inputs track the kernel release; after
-# a version change, regenerate them on the host from an extracted tarball,
-# with the pinned LLVM (the llvm-toolchain tarball) as LLVM=<dir>/bin/ and
-# RUSTC, BINDGEN and PAHOLE pointed at missing tools so host Rust does not
-# leak into Kconfig. Each step uses an out-of-tree O= directory.
-# - files/config/<arch>/base-<arch>.fragment: copy the current fragment to
-#   O/.config, run `make ARCH=<x86_64|arm64> LLVM=... HOSTCC=gcc
-#   olddefconfig`, and keep O/.config.
-# - With that config, `make ... prepare` writes the rest:
-#   - files/generated/bounds.h and rq-offsets.h: O/include/generated/ (arm64;
-#     x86 compiles them during the build);
-#   - files/sysreg-defs.h: O/arch/arm64/include/generated/asm/sysreg-defs.h;
-#   - files/generated/cpufeaturemasks-x86.h:
-#     O/arch/x86/include/generated/asm/cpufeaturemasks.h;
-#   - files/generated/timeconst.h: O/include/generated/timeconst.h (depends
-#     only on CONFIG_HZ, which both arches set to 250).
-# - files/generated/inat-tables-x86.c: `awk -f
-#   arch/x86/tools/gen-insn-attr-x86.awk arch/x86/lib/x86-opcode-map.txt`.
-# - files/generated/consolemap_deftbl.c: host-built `conmakehash` over
-#   drivers/tty/vt/cp437.uni, same trigger. The other generated VT inputs
-#   (defkeymap.c, the ucs tables) are used from their shipped `*_shipped`
-#   twins, copied into place below.
-# - files/generated/sha256-core.S and sha512-core.S: `perl
-#   lib/crypto/arm64/sha2-armv8.pl void <out>` with the output name.
+# The config fragments track the kernel release. After a version change,
+# regenerate them on the host from an extracted tarball with the pinned LLVM
+# (the llvm-toolchain tarball) as LLVM=<dir>/bin/ and RUSTC, BINDGEN and PAHOLE
+# pointed at missing tools so host Rust does not leak into Kconfig: copy the
+# current fragment to O/.config, run `make ARCH=<x86_64|arm64> LLVM=...
+# HOSTCC=gcc olddefconfig`, and keep O/.config.
+# files/generated/* and files/sysreg-defs.h are recorded in regeneration.json
+# and reproduced offline by packages/linux/regenerate.xsh; see README.md.
+# The other generated VT inputs (defkeymap.c, the ucs tables) use their
+# shipped `*_shipped` twins, copied into place in PKGBUILD-build.xsh.
 ## Exported declaration `upstream_sources`.
 export let upstream_sources = [
   upstream_pins.linux_kernel_source,
