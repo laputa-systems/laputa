@@ -3,8 +3,6 @@
 ## One file or folder of a root filesystem: its path from the root, when its inode last changed, and its inode number.
 export type RootEntry = {path: Path, kind: Str, changed_ns: Int, inode: Int}
 
-const copy_program = p"/usr/bin/cp"
-const copies_per_command = 200
 const partial_name = ".partial"
 
 ## What ENTRIES hold that the image did not. The image writer gives every inode the same time, IMAGE_NS, and the lowest numbers. Whatever changes one later gives it the time of the change, and no program can set that back. A new folder stands for all it holds. A socket holds nothing.
@@ -90,16 +88,43 @@ export proc without_copy(root: Path, names: List[Path], store: Path, generation:
   }
 }
 
+const copies_per_command = 200
+
+# cp --parents creates intermediate directories, but some cp implementations leave them with the umask mode. Give those directories their source owners, modes and times.
+proc restore_parent_metadata(root: Path, folder: Path, names: List[Path]) [fs, error] -> Result[Unit, Error] {
+  var seen: Map[Bool] = {}
+  for name in names {
+    var parent = name.parent()
+    while parent != p"." and parent.display() != "" {
+      let key = parent.display()
+      if key not in seen {
+        seen[key] = true
+        let dest = folder / parent
+        if dest.exists(follow_symlinks: false)? {
+          let meta = fs.stat(root / parent)?
+          fs.set_owner(dest, uid: meta.uid, gid: meta.gid)?
+          dest.chmod(meta.mode.bit_and(0o7777))?
+          fs.set_times(dest, atime_ns: meta.atime_ns, mtime_ns: meta.mtime_ns)?
+        }
+      }
+      parent = parent.parent()
+    }
+  }
+  Ok()
+}
+
 ## Copy NAMES, paths below ROOT, to the same paths below FOLDER with their owners, modes and times, and write them out.
 export proc copy_into(root: Path, names: List[Path], folder: Path) [fs, process, error] -> Result[Unit, Error] {
   let target = path.absolute(folder)?
+  let copy = process.which("cp")?
   var rest = names
   while ! rest.is_empty() {
     let batch = rest |> take(copies_per_command) |> collect
     rest = rest |> drop(copies_per_command) |> collect
-    let copied = process.run(process.command_argv(copy_program, ["cp", "-a", "--parents", "--", @batch, target], root))?
-    guard copied.ok else { fail f"{copy_program} failed" }
+    let copied = process.run(process.command_argv(copy, ["cp", "-a", "--parents", "--", @batch, target], root))?
+    guard copied.ok else { fail f"{copy} failed" }
   }
+  restore_parent_metadata(root, target, names)?
 
   fs.sync_path(folder, mode: "filesystem")
 }

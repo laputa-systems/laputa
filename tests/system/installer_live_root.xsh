@@ -27,7 +27,7 @@ for name in ["run", "etc", "home", "root", "var", "mnt", "tmp"] { (root / name).
 linux.mount(b"", root, options: ["remount", "ro"])
 linux.mount(b"run", root / "run", fstype: "tmpfs")
 assert (root / "etc/shadow").write("rejected") is Err(_)
-live_root.live_root_prepare(root, p"/bin/cp")
+live_root.live_root_prepare(root)
 assert (root / "etc/shadow").read_text()? == "original"
 assert (root / "etc/shadow").metadata()?.mode.bit_and(0o7777) == 0o600
 assert (root / "etc/link").readlink()? == p"shadow"
@@ -39,7 +39,7 @@ assert (root / "etc/shadow").read_text()? == "original"
 assert !(root / "mnt/target").exists()?
 let incomplete = fp"{args[0]}/incomplete"
 for name in ["run", "etc", "home", "root", "var", "mnt"] { (incomplete / name).mkdir() }
-assert live_root.live_root_prepare(incomplete, p"/bin/cp") is Err(_)
+assert live_root.live_root_prepare(incomplete) is Err(_)
 (incomplete / "etc/new").write("lower")
 assert !(incomplete / "run/laputa-live/etc/new").exists()?
 """)
