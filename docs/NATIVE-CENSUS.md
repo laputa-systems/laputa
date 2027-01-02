@@ -66,6 +66,46 @@ The SDKs still install discovery metadata for external consumers. Only the
 independent comparison against the previous SDK needs an external CMake
 reader. Neither recipe builds nor package proofs execute it.
 
+## Maintenance inputs
+
+Some recipes build from checked-in generator output; their generator tools are
+maintenance inputs, not build or bootstrap dependencies. They are recorded
+separately from the PM build graph in
+[`maintenance.json`](../qualification/native-census/maintenance.json). Each
+record names the package, generator, pinned tools, sources, generated outputs
+and the command that reproduces them. The Linux record references
+[`regeneration.json`](../packages/linux/regeneration.json), whose per-file
+records name the generator, pinned kernel/package inputs, tools, output digest
+and offline command described in [the Linux README](../packages/linux/README.md).
+
+```sh
+export XSH_MODULE_PATH="$PWD:$XSH_ROOT/core"
+xsh qualification/native-census/census.xsh -- maintenance
+xsh qualification/native-census/census.xsh -- maintenance-ratchet HEAD^1
+```
+
+`maintenance` prints the maintenance inputs separately from the build and
+bootstrap dependency graph and fails when a package has `files/generated`
+without a maintenance record, when a generated file has no record, or when a
+record omits its generator, tools, sources, command or outputs. It records the
+Mesa, fontconfig, perf, tmux and xkeyboard-config inputs with their existing
+host generators; those recipes are not ported. `maintenance-ratchet` rejects a
+new package, tool name or output entry in `maintenance.json`, or a new
+generator, tool or output in the Linux regeneration manifest, relative to the
+given revision; versions and source strings are not compared, so pin bumps pass.
+It runs in CI beside the CMake ratchet.
+
+`tests/pm/linux_regeneration.xsh` checks manifest rejection cases,
+`tests/pm/perlasm.xsh` compares perlasm helper outputs with literals derived
+from the real Perl output, and `tests/system/native_census_maintenance.xsh` checks the maintenance census and
+ratchet. Full Linux regeneration verification is run by hand with the offline
+command in [the Linux README](../packages/linux/README.md); `verify` regenerates
+every recorded file for both architectures and compares bytes.
+
+The maintenance scan only looks in `packages/*/files/generated`, so generated
+files stored elsewhere are not discovered; `packages/e2fsprogs/files` and
+`packages/xfsprogs/files` hold such files and are tracked in LAP-274.
+
 ## Run it
 
 Build and compose the profile's runtime roots with the existing commands, then
@@ -494,7 +534,7 @@ replaces nothing.
 
 The `zlib-rs` package (`packages/zlib-rs`) builds `libz.so.1` from
 laputa-systems/zlib-rs at `7495b3eda94f4f37a6e0fa88c20aa678a6e30d91`
-(zlib-rs 0.6.8, the `libz-rs-sys` C API with the `gz` feature, stable Rust 1.99.0). Cargo
+(zlib-rs 0.6.8, the `libz-rs-sys` C API with the `gz` feature, rust-nightly 1.102.0). Cargo
 builds a static archive and the C toolchain links it under the fork's
 `zlib.map` version script, because Rust cannot version symbols itself. The
 package installs under `usr/lib/zlib-rs/`, shares no path with `packages/zlib`,
@@ -527,8 +567,8 @@ fixes.
   both, with no `RUNPATH`. The C library exports 95 versioned dynamic symbols
   and the candidate 93, with identical `ZLIB_*` versions on the shared 93 and no
   extra export. The two missing are `gzprintf` and `gzvprintf`: both are variadic
-  and zlib-rs defines variadic functions only behind its nightly-only
-  `gzprintf` feature, which the pinned stable toolchain cannot build. The
+  and zlib-rs defines variadic functions only behind its unstable
+  `gzprintf` feature, which the recipe does not enable. The
   static LLVM unwinder that Rust's `std` pulls in is linked with its symbols
   hidden.
 - ABI. `z_stream` and `gz_header` offsets and sizes, the integer type sizes,
@@ -655,9 +695,9 @@ the working copy at `/home/josh/repos/play` (commit `26e63f8`, no v0.43.2 tag
 there), because the package installs a prebuilt release; the installed
 `player` imports `compress2` and no other zlib symbol. The `build-essential-native`
 members (`ca-certificates`, `musl`, `zlib`, `llvm-toolchain`, `pkgconf`,
-`gluon`, `cmake`, `m4`, `flex`, `bison`, `linux-headers`) and the `cargo` and
-`xsh` packages that its plan also builds have no ELF with `libz.so.1` in
-`DT_NEEDED` or an undefined zlib symbol. `cmake`, `cargo`, `xsh`, `ffmpeg` and
+`gluon`, `cmake`, `m4`, `flex`, `bison`, `linux-headers`) and the `rust-nightly`
+and `xsh` packages that its plan also builds have no ELF with `libz.so.1` in
+`DT_NEEDED` or an undefined zlib symbol. `cmake`, `rust-nightly`'s cargo, `xsh`, `ffmpeg` and
 several `llvm-toolchain` binaries contain zlib strings, which this scan cannot
 attribute to a bundled copy; such a copy is outside this package.
 

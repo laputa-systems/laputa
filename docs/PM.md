@@ -236,11 +236,12 @@ recipe's source string and checksum, never where the bytes came from.
 pins and add those bytes to the cache. `repo outdated` also contacts its
 explicitly selected upstream release API.
 
-`packages/upstream_pins.xsh` owns shared upstream pins. `cargo` and the recipes that build Rust programs
-use its Rust distribution date and target standard-library checksums. `linux`,
+`packages/upstream_pins.xsh` owns shared upstream pins. `linux`,
 `linux-headers`, and `perf` use its kernel version and source record. `oxish`
 and `oxish-client` install the server and the client of its ssh-build release.
-Update those declarations once when changing a shared upstream release.
+Recipes that build Rust programs take the standard-library archive from
+`rust-nightly`. Update those declarations once when changing a shared upstream
+release.
 
 A `cargo-vendor` source names a Cargo.lock (a pinned URL or a recipe file) and
 a destination, `LOCK => vendor`. Its crates.io and owned registry `[[package]]`

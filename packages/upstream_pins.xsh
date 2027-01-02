@@ -11,21 +11,6 @@ export const llvm_prebuilt_dev_source = {
   ],
 }
 
-## The dated upstream path segment used by Rust distribution sources.
-export const rust_distribution_date = "2026-10-01"
-
-## Target checksums for Rust distribution standard-library archives.
-export const rust_std_checksums = [
-  {
-    arch: "aarch64",
-    sha256: "ea8fd309578a09c9e12401621a470e6d6b1047f25933207fb8a39d66647d4561",
-  },
-  {
-    arch: "x86_64",
-    sha256: "b106b0aa4565cc3525fd3161c69203a9e39044e6e6b4d618f261c3eeda14ad50",
-  },
-]
-
 ## The kernel release shared by the kernel, headers, and perf packages.
 export const linux_kernel_version = "7.2.15"
 

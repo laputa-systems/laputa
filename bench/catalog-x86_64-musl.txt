@@ -7,7 +7,6 @@ bison
 build-essential-native
 buildlib
 ca-certificates
-cargo
 chromium
 cmake
 crabc-dev

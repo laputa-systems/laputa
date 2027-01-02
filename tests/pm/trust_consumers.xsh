@@ -63,7 +63,7 @@ test uv_accepts_control_and_blocked_intermediate_but_rejects_omitted_root [fs, p
 
 proc cargo_or_skip() -> Result[Path, Error] {
   let root = packaged_root()?
-  return fp"{root}/usr/bin/cargo" when root != ""
+  return fp"{root}/usr/lib/rust-nightly/bin/cargo" when root != ""
 
   if let Ok(found) = process.which("cargo") {
     found

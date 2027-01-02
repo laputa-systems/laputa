@@ -2,7 +2,6 @@
 use pm.fingerprint
 use pm.recipe
 use pm.types
-use pm.util
 
 pure serialized_source(source: types.UpstreamSource) -> Record {
   {
@@ -17,80 +16,38 @@ proc serialized_sources(pkg: types.Package) -> Result[Str] {
   json.encode([serialized_source(source) for source in pkg.upstream_sources])?
 }
 
-pure expanded_sources(pkg: types.Package, arch: Str) -> List[Str] {
-  [util.expand_source(source.source.display(), pkg, arch, arch) for source in pkg.upstream_sources]
+test test_all_rust_recipes_use_the_nightly_standard_library [fs, env, error] {
+  let root = path.absolute(p".")?
+  assert ! fp"{root}/packages/cargo/PKGBUILD.xsh".exists()?
+  for target in [types.X86_64LinuxMusl, types.Aarch64LinuxMusl] {
+    let nightly = recipe.load_package_for_target(fp"{root}/packages/rust-nightly", target)?
+    let rust_std = nightly.upstream_sources[2]
+    for name in ["gluon", "rust-fontconfig", "rustic", "tinyland-launcher", "zlib-rs"] {
+      let pkg = recipe.load_package_for_target(fp"{root}/packages/{name}", target)?
+      assert "rust-nightly" in pkg.mkdeps_host, name
+      assert "cargo" not in pkg.mkdeps_host, name
+      let matching = [source for source in pkg.upstream_sources if source.source.display() == rust_std.source.display()]
+      assert matching.len() == 1, name
+      assert json.encode(serialized_source(matching[0]))? == json.encode(serialized_source(rust_std))?, name
+    }
+    for entry in fs.children(fp"{root}/packages")? {
+      continue unless entry.kind == "dir" and fp"{entry.path}/PKGBUILD.xsh".exists()?
+      let pkg = recipe.load_package_for_target(entry.path, target)?
+      assert "cargo" not in pkg.deps and "cargo" not in pkg.mkdeps_host and "cargo" not in pkg.mkdeps_target, entry.name
+    }
+  }
 }
 
-test test_rust_distribution_sources_keep_the_loaded_records_and_target_urls [fs, env, error] {
+test test_nightly_std_target_checksum_affects_only_that_target [fs, env, error] {
   let root = path.absolute(p".")?
-  let cargo_aarch64 = recipe.load_package_for_target(fp"{root}/packages/cargo", types.Aarch64LinuxMusl)?
-  let cargo_x86_64 = recipe.load_package_for_target(fp"{root}/packages/cargo", types.X86_64LinuxMusl)?
-
-  assert cargo_aarch64.ver == "1.99.0"
-  assert cargo_x86_64.ver == "1.99.0"
-  assert serialized_sources(cargo_aarch64)? == serialized_sources(cargo_x86_64)?
-  let expected_cargo_rust_std = {
-    source: "https://static.rust-lang.org/dist/2026-10-01/rust-std-VERSION-ARCH-unknown-linux-musl.tar.xz => rust-std",
-    kind: "auto",
-    architectures: ["all"],
-    checksums: [
-      {arch: "aarch64", sha256: "ea8fd309578a09c9e12401621a470e6d6b1047f25933207fb8a39d66647d4561"},
-      {arch: "x86_64", sha256: "b106b0aa4565cc3525fd3161c69203a9e39044e6e6b4d618f261c3eeda14ad50"},
-    ],
-  }
-  let expected_cargo_sources = [
-    {
-      source: "https://static.rust-lang.org/dist/2026-10-01/cargo-VERSION-ARCH-unknown-linux-musl.tar.xz => cargo",
-      kind: "auto",
-      architectures: ["all"],
-      checksums: [
-        {arch: "aarch64", sha256: "bef13b92330b96e493ad9e3d15d2bf1ceade4a62e2501a6c06e9614acc2d1463"},
-        {arch: "x86_64", sha256: "0f60a28de17fc24ac3a12e23a298cc3f9caf82c2fdd44e47232db6e2fcb421eb"},
-      ],
-    },
-    {
-      source: "https://static.rust-lang.org/dist/2026-10-01/rustc-VERSION-ARCH-unknown-linux-musl.tar.xz => rustc",
-      kind: "auto",
-      architectures: ["all"],
-      checksums: [
-        {arch: "aarch64", sha256: "678c660838d055a7beca6af6b06ce79e7596e15fb73bd854f6bde8aa6800b09f"},
-        {arch: "x86_64", sha256: "fa4fa63f0bf10fad6665f40004d8848b19cf15c98c72668e49afb05bb11bba5a"},
-      ],
-    },
-    expected_cargo_rust_std,
-  ]
-
-  assert serialized_sources(cargo_aarch64)? == json.encode(expected_cargo_sources)?
-  assert expanded_sources(cargo_aarch64, "aarch64") == [
-    "https://static.rust-lang.org/dist/2026-10-01/cargo-1.99.0-aarch64-unknown-linux-musl.tar.xz => cargo",
-    "https://static.rust-lang.org/dist/2026-10-01/rustc-1.99.0-aarch64-unknown-linux-musl.tar.xz => rustc",
-    "https://static.rust-lang.org/dist/2026-10-01/rust-std-1.99.0-aarch64-unknown-linux-musl.tar.xz => rust-std",
-  ]
-  assert expanded_sources(cargo_x86_64, "x86_64") == [
-    "https://static.rust-lang.org/dist/2026-10-01/cargo-1.99.0-x86_64-unknown-linux-musl.tar.xz => cargo",
-    "https://static.rust-lang.org/dist/2026-10-01/rustc-1.99.0-x86_64-unknown-linux-musl.tar.xz => rustc",
-    "https://static.rust-lang.org/dist/2026-10-01/rust-std-1.99.0-x86_64-unknown-linux-musl.tar.xz => rust-std",
-  ]
-
-  let rust_std = cargo_aarch64.upstream_sources[2]
-  let changed_rust_std = {
-    ...rust_std,
-    checksums: [
-      {...rust_std.checksums[0], sha256: "changed-aarch64"},
-      rust_std.checksums[1],
-    ],
-  }
-  let changed_cargo = {
-    ...cargo_aarch64,
-    upstream_sources: [cargo_aarch64.upstream_sources[0], cargo_aarch64.upstream_sources[1], changed_rust_std],
-  }
-  let arm_target = types.Aarch64LinuxMusl
-  let x86_target = types.X86_64LinuxMusl
-  let arm_key = fingerprint.package_build_input(root, cargo_aarch64, arm_target)?
-  let x86_key = fingerprint.package_build_input(root, cargo_aarch64, x86_target)?
-
-  assert fingerprint.package_build_input(root, changed_cargo, arm_target)? != arm_key
-  assert fingerprint.package_build_input(root, changed_cargo, x86_target)? == x86_key
+  let nightly = recipe.load_package_for_target(fp"{root}/packages/rust-nightly", types.Aarch64LinuxMusl)?
+  let rust_std = nightly.upstream_sources[2]
+  let changed_std = {...rust_std, checksums: [{...rust_std.checksums[0], sha256: "changed-aarch64"}, rust_std.checksums[1]]}
+  let changed = {...nightly, upstream_sources: [nightly.upstream_sources[0], nightly.upstream_sources[1], changed_std]}
+  let arm_key = fingerprint.package_build_input(root, nightly, types.Aarch64LinuxMusl)?
+  let x86_key = fingerprint.package_build_input(root, nightly, types.X86_64LinuxMusl)?
+  assert fingerprint.package_build_input(root, changed, types.Aarch64LinuxMusl)? != arm_key
+  assert fingerprint.package_build_input(root, changed, types.X86_64LinuxMusl)? == x86_key
 }
 
 test test_kernel_source_record_and_release_are_shared_by_all_recipes [fs, env, error] {
