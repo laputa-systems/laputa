@@ -132,7 +132,7 @@ test test_a_password_from_the_installer_reaches_the_seeded_desktop_and_locks_its
   let integration = p"profiles/qemu-workstation/usr/share/laputa/tinyland/desktop.conf".read_lines()?
   assert "unlock-check /usr/lib/laputa-doas/unlock.xsh" in integration
   let policy = [line for line in fp"{state}/etc/doas.conf".read_lines()? if ! line.starts_with("#")]
-  assert policy == ["permit :wheel", "permit nopass root", "permit nopass :wheel as root cmd /usr/lib/laputa/drives-root.xsh args", "permit nopass :wheel as root cmd /usr/lib/laputa/wifi-root.xsh args"]
+  assert policy == ["permit :wheel", "permit nopass root", "permit nopass :wheel as root cmd /usr/lib/laputa/drives-root.xsh args", "permit nopass :wheel as root cmd /usr/lib/laputa/wifi-root.xsh args", "permit nopass :wheel as root cmd /usr/lib/laputa/power-root.xsh args"]
 
   fp"{root}/etc/shadow".write("root:!:1::::::\n")
   let nobody = fp"{work}/nobody"

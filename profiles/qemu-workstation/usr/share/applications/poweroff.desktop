@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Turn off
+Exec=/usr/lib/laputa/power.xsh poweroff
+Terminal=true

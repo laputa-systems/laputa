@@ -246,7 +246,7 @@ export const BAR_HEIGHT = 28
 ## The complete Workstation launcher inventory in filename order.
 export const LAUNCHER_ENTRIES = [
   "browser.desktop", "eject-drive.desktop", "files.desktop", "mount-drive.desktop",
-  "plain-terminal.desktop", "terminal.desktop", "wifi.desktop",
+  "plain-terminal.desktop", "poweroff.desktop", "reboot.desktop", "terminal.desktop", "wifi.desktop",
 ]
 
 pure fills_height(output: Output, window: Window) -> Bool {

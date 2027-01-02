@@ -6,7 +6,7 @@ use pm.plan
 use pm.policy
 use pm.types
 
-const seed_independent = ["laputa-fs", "laputa-net", "laputa-pm", "oxish", "tailscale", "xinit"]
+const seed_independent = ["laputa-fs", "laputa-net", "laputa-pm", "oxish", "oxish-client", "oxish-keygen", "tailscale", "xinit"]
 
 proc repository_with_seeds(ctx: TestContext, name: Str) -> Result[Path] {
   let checkout = fs.cwd()?
@@ -104,7 +104,7 @@ test test_runtime_roots_compose_runtime_only_dependencies [fs, env, error] { |ct
   assert tailscale == ["ca-certificates", "iptables", "musl", "tailscale", "xinit", "xsh"]
 
   let login = generation_names(generation.plan(value, ["oxish"], overlay)?)
-  assert login == ["oxish", "xinit", "xsh"]
+  assert login == ["oxish", "oxish-keygen", "xinit", "xsh"]
 
   let network = generation_names(generation.plan(value, ["laputa-net"], overlay)?)
   assert network == ["laputa-net", "xinit", "xsh"]

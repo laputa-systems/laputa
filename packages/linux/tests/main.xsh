@@ -1,4 +1,5 @@
 use packages.linux.PKGBUILD-shared as linux_shared
+use packages.linux.confine
 use packages.linux.kbuild
 use vmlib.c_build as make
 
@@ -898,6 +899,15 @@ const FAKE_COMPILER = r"""for path in args[2..] {
 }
 Path(args[1]).write("object")
 """
+
+test test_kbuild_confines_x86_package_builds_by_default [error] {
+  assert confine.wanted("", "/build", "x86_64")?
+  assert ! confine.wanted("", "/build", "aarch64")?
+  assert ! confine.wanted("", "", "x86_64")?
+  assert ! confine.wanted("0", "/build", "x86_64")?
+  assert confine.wanted("1", "/build", "aarch64")?
+  assert confine.wanted("yes", "/build", "x86_64") is Err(_)
+}
 
 test test_kbuild_confined_tasks_read_only_what_they_declare [fs, process, env, error] { |ctx|
   if system.uname()?.sysname != "Linux" {

@@ -132,7 +132,7 @@ The `qemu-developer` profile boots a guest that clones XSH, builds it and runs `
 | Package | Pin |
 | --- | --- |
 | `git` 2.56.0 | `laputa-systems/git-build` `release-ce37e7876c0f365862c09b57805363e41acd6560`, sha256 per architecture in `packages/git/PKGBUILD.xsh` |
-| `oxish-client` 0.2.0 | `/usr/bin/ssh`, `oxish-scp` and `oxish-sftp` from the ssh-build release that `packages/upstream_pins.xsh` pins for it and the `oxish` server package |
+| `oxish-client` 0.2.0 | `/usr/bin/ssh`, `oxish-scp` and `oxish-sftp` from the ssh-build release that `packages/upstream_pins.xsh` pins for it and the `oxish` server package; `oxish-keygen` comes with it |
 | `jaq` 3.2.0 | `laputa-systems/jaq` `release-477b0407d558e61531336f9ac5040d200cf5d728`, sha256 per architecture in `packages/jaq/PKGBUILD.xsh` |
 | `buildlib` 0.16.1 | the Buildlib release `ci/vm-module.lock` pins (`release-d55f8703b8b327e2645bd16494216dcbbafc92ac`), `buildlib-xsh.zip` sha256 `c1134ae3deabffb97014b67fa84ed4804e33079805035d45ecb79a0638cb7e54` |
 | `epsh` 0.0.9 | built from source at `joshuarli/ish` `d01404dc9c889286e36f0de80e2b2df1d5ec7d96` (the merge of [ish#116](https://github.com/joshuarli/ish/pull/116), which sets `PWD` at startup and accepts `-l`; [ish#113](https://github.com/joshuarli/ish/pull/113) fixed traps, background lists, `printf`, word and parameter handling and process groups to match a POSIX `sh`; ish#112 made `cd` accept `--` and ish#111 added the `ulimit` semantics), the source archive and the `Cargo.lock` crate set pinned by sha256 in `packages/epsh/PKGBUILD.xsh`; crates resolve from the stuff mirror and the build uses `rust-nightly` because the crate needs unstable library features. Linked as `/usr/bin/sh` by the profile overlay. 21 s to build |
@@ -167,8 +167,8 @@ Qualified on 2026-12-21 on Linux x86_64 with KVM, XSH `50bcdcc51ee65cb8fbb4c5edc
 ### Git over SSH
 
 An unprivileged user in the Developer guest clones a repository, pushes to it and clones it again. git runs
-`/usr/bin/ssh` without configuration, and `ssh` finds its key and `known_hosts` in `~/.ssh`. The server is the pinned
-release's `oxish-server`, which the drill starts in the guest on loopback. An unknown and a changed host key are refused.
+`/usr/bin/ssh` without configuration, and `ssh` finds its key and `known_hosts` in `~/.ssh`. The installed `oxish-keygen`
+makes that key. The server is the pinned release's `oxish-server`, which the drill starts in the guest on loopback. An unknown and a changed host key are refused.
 
 ```sh
 xsh pm.xsh -- sources fetch oxish-client

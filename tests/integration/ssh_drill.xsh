@@ -43,7 +43,7 @@ export proc find_oxish_keygen(drill: guest_drill.Drill, given: Path, artifact_st
       let metadata = fp"{entry.path}/artifact.json"
       let payload = fp"{entry.path}/payload.tar.gz"
       continue when ! metadata.exists() or ! payload.exists()
-      continue when json.get(json.read(metadata)?, ["package_name"], null) != "oxish"
+      continue when json.get(json.read(metadata)?, ["package_name"], null) != "oxish-keygen"
       let tools = fp"{drill.root}/.work/tmp/ssh-recovery-tools"
       tools.mkdir()
       let extracted = run.capture --text tar xzf $payload -C $tools usr/bin/oxish-keygen
