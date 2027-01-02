@@ -205,8 +205,9 @@ root plan had 20 build-only packages: `llvm-toolchain`, a separate LLVM library 
 `expat`, `vulkan-headers`, `wayland-dev`, `wayland-protocols`,
 `wayland-libs-server`, `wayland-libs-cursor`, and the four optional font packs.
 The set tracks the build-system transition: at `d4601fa` the Meson and Ninja
-packages still build through `muon` and `samurai`, and later revisions replace
-both with `gluon`, so the count falls to 19 without changing the installed
+packages still build through `muon` and `samurai`, later revisions replace
+both with `gluon`, and removing the separate LLVM library producer brings the
+count to 18 without changing the installed
 root.
 
 ### DRM device discovery
@@ -354,24 +355,26 @@ only imported zlib function.
 
 ## Other binaries in the root
 
-**Mesa.** `libgallium-26.2.4.so` (69,526,696 bytes) and `libvulkan_lvp.so`
-(72,800,264) in this historical build each embed LLVM 23.1.5 from the former
-separate LLVM library build with the toolchain libc++abi, and
-libgallium also carries LLVM's libunwind. Both are stripped and need
-`librt.so` (musl's libc alias) and `libdrm.so.2`. `libvulkan_lvp.so`
-exports its LLVM symbols dynamically: 26,119 `llvm::` symbols carry 14,039,676
-of the library's 15,246,662 dynamic symbol bytes — 92% of that symbol table and
-19% of the 72,800,264-byte file, before section padding. `libgallium-26.2.4.so` exports only 83
-symbols through a version script and linked those static LLVM archives with
-`-Wl,--gc-sections`; the string `LLVM version 23.1.5` is present but no
+**Mesa.** `libgallium-26.2.4.so` (64,825,776 bytes) and `libvulkan_lvp.so`
+(67,300,968) in the current x86_64 build each embed LLVM 23.1.5 from the
+prebuilt development archive of `llvm-toolchain` with the toolchain libc++abi,
+and libgallium also carries LLVM's libunwind. Both are stripped and need
+`librt.so` (musl's libc alias) and `libdrm.so.2`; `libvulkan_lvp.so` also needs
+`libwayland-client.so.0`. `libvulkan_lvp.so` exports its LLVM symbols
+dynamically: 26,062 `llvm::` symbols carry 13,642,673 of the library's
+14,781,103 dynamic symbol bytes — 92% of that symbol table and 20% of the
+67,300,968-byte file, before section padding. `libgallium-26.2.4.so` exports
+only 83 symbols through a version script and links those static LLVM archives
+with `-Wl,--gc-sections`; the string `LLVM version 23.1.5` is present but no
 `llvm::` symbol survives in the stripped library. The Mesa recipe builds the
 link with `-Wl,-Map=libgallium-link.map` and reports the live input-section
-totals to its build log: the 49,181,662-byte map attributes 44,830,058 bytes in
-82,172 sections to those historical LLVM archives and 416,944 bytes in 2,311 sections
-to llvm-toolchain's libc++ and libunwind. That is 56% of the 80,492,448-byte
-linked image and 64% of the 69,526,696-byte stripped file, and it closes the
-byte-share attribution for that build. Mesa now consumes the prebuilt LLVM
-development archive; its rebuilt byte shares and census remain to be measured.
+totals to its build log: the 46,359,823-byte map attributes 40,548,973 bytes
+in 71,646 sections to the development archive's LLVM archives and 416,944
+bytes in 2,311 sections to llvm-toolchain's libc++ and libunwind. That is 53.5%
+of the 75,795,768-byte linked image and 62.6% of the 64,825,776-byte stripped
+file, closing the byte-share attribution. The earlier separate LLVM library
+build produced 69,526,696- and 72,798,344-byte libraries with 44,830,058 bytes
+in 82,172 LLVM input sections.
 
 **tinyland.** It needs only `libc.so` (musl) and has no `RUNPATH`; at `d4601fa`
 it also needed `libseat.so.1`. Its only static native code observed is the LLVM libunwind
