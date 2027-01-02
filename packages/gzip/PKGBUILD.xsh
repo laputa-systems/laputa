@@ -1,5 +1,5 @@
 ##! GNU gzip, built from the checksum-pinned upstream release with the packaged LLVM and linked statically against musl.
-##! The tarball ships its generated `configure`; the build needs only the declared shell, `make` and `cc`, no interpreter.
+##! The tarball ships its generated `configure`; the build needs only `sh`, `make` and `cc`, no interpreter.
 use pm.target as pm_target
 use pm.types
 
@@ -19,7 +19,7 @@ export const rel = "1"
 export const deps: List[Str] = []
 
 ## Host-side build dependencies.
-export let mkdeps_host = ["llvm-toolchain", "make", "epsh"]
+export let mkdeps_host = ["llvm-toolchain", "make"]
 
 ## Upstream release and ARM64 header ordering fix.
 export let upstream_sources = [
@@ -59,12 +59,11 @@ export proc build(dest: Path) [fs, process, env, error] {
   let triple = types.target_text(target)
   let cross = pm_target.build_target()? != target
   let host = if cross { [f"--host={triple}"] } else { [] }
-  let shell = process.which("epsh")?
-  let configure: List[Str] = [shell.display(), "./configure", "--prefix=/usr", "--disable-nls", @host]
+  let configure: List[Str] = ["/bin/sh", "./configure", "--prefix=/usr", "--disable-nls", @host]
 
-  env ({CC: f"{cc}", CFLAGS: "-O2", LDFLAGS: "-static", CONFIG_SHELL: shell.display()}) {
+  env ({CC: f"{cc}", CFLAGS: "-O2", LDFLAGS: "-static"}) {
     run @configure
-    run make "-j4" f"SHELL={shell}" "ACLOCAL=:" "AUTOCONF=:" "AUTOMAKE=:" "AUTOHEADER=:" "MAKEINFO=:"
+    run make "-j4" "ACLOCAL=:" "AUTOCONF=:" "AUTOMAKE=:" "AUTOHEADER=:" "MAKEINFO=:"
   }
 
   fs.install(p"gzip", fp"{dest}/usr/bin/gzip", 0o755, parents: true, overwrite: true)
