@@ -36,6 +36,27 @@ export proc pairwise_keys(pmk: Bytes, authenticator: Bytes, station: Bytes, anon
   PairwiseKeys(kck: output[..16], kek: output[16..32], tk: output[32..48])
 }
 
+## IEEE 802.11 SHA-256 KDF; the counter and output bit length are little endian.
+export proc kdf_sha256(key: Bytes, label: Bytes, context: Bytes, length: Int) [error] -> Result[Bytes, Error] {
+  guard length > 0 and length <= 8191 else { fail "invalid SHA-256 KDF output length" }
+  let bits = bytes.pack_le(length * 8, 2)?
+  var output = b""
+  for i in range((length + 31) / 32) {
+    let message = bytes.concat([bytes.pack_le(i + 1, 2)?, label, context, bits])
+    output = bytes.concat([output, crypto.hmac_sha256(key, message)?.base64().base64_decode()?])
+  }
+  output[..length]
+}
+
+## Pairwise keys for PSK-SHA256 and CCMP.
+export proc sha256_pairwise_keys(pmk: Bytes, authenticator: Bytes, station: Bytes, anonce: Bytes, snonce: Bytes) [error] -> Result[PairwiseKeys, Error] {
+  guard pmk.len() == 32 and authenticator.len() == 6 and station.len() == 6 else { fail "invalid WPA2 key input length" }
+  guard anonce.len() == 32 and snonce.len() == 32 else { fail "invalid WPA2 nonce length" }
+  let context = bytes.concat([sorted_pair(authenticator, station), sorted_pair(anonce, snonce)])
+  let material = kdf_sha256(pmk, b"Pairwise key expansion", context, 48)?
+  PairwiseKeys(kck: material[..16], kek: material[16..32], tk: material[32..48])
+}
+
 ## Verifies a received EAPOL-Key frame using its original bytes and a constant-time provider operation.
 export proc verify_mic(key: Bytes, incoming: frame.KeyFrame) [error] -> Result[Bool, Error] {
   guard key.len() == 16 and incoming.authenticated.len() >= 99 else { fail "invalid EAPOL MIC input" }
@@ -51,6 +72,22 @@ export proc sign_response(key: Bytes, unsigned: Bytes) [error] -> Result[Bytes, 
   guard parsed.mic == bytes.zero(16)? else { fail "EAPOL response already has a MIC" }
   let tag = crypto.hmac_sha1(key, unsigned)?
   bytes.concat([unsigned[..81], tag[..16], unsigned[97..]])
+}
+
+## Verifies a PSK-SHA256 MIC without rendering key material.
+export proc verify_cmac(key: Bytes, incoming: frame.KeyFrame) [error] -> Result[Bool, Error] {
+  guard key.len() == 16 and incoming.authenticated.len() >= 99 else { fail "invalid EAPOL MIC input" }
+  let unsigned = bytes.concat([incoming.authenticated[..81], bytes.zero(16)?, incoming.authenticated[97..]])
+  crypto.constant_time_equal(crypto.aes128_cmac(key, unsigned)?, incoming.mic)
+}
+
+## Signs a declared PSK-SHA256 EAPOL-Key response.
+export proc sign_cmac(key: Bytes, unsigned: Bytes) [error] -> Result[Bytes, Error] {
+  guard key.len() == 16 else { fail "invalid EAPOL MIC key length" }
+  let parsed = frame.parse_key(unsigned)
+  guard parsed != null and parsed.authenticated.len() == unsigned.len() else { fail "invalid EAPOL response" }
+  guard parsed.mic == bytes.zero(16)? else { fail "EAPOL response already has a MIC" }
+  bytes.concat([unsigned[..81], crypto.aes128_cmac(key, unsigned)?, unsigned[97..]])
 }
 
 ## Authenticates and unwraps a key-install message; pairwise messages must repeat the observed RSN element.

@@ -94,7 +94,7 @@ proc authenticate(state: State, incoming: frame.KeyFrame, pair: Bool) [error] ->
 ## Handles one AP-bound frame. A retried authenticated install advances the counter and replies without resetting installed keys.
 ## Null means that anyone in range could have sent the frame: drop it and keep the state. Only one which the access point authenticated may fail and end the link.
 export proc receive(index: Int, state: State, packet: rsn.ControlFrame, fresh: Bytes) [error] -> Result[Step?, Error] {
-  guard frame.rsn_suite(state.observed) == .Sae else { fail "unsupported SAE suite" }
+  guard frame.offer_suite(state.observed) == .OfferedSae else { fail "unsupported SAE suite" }
   let incoming = frame.parse_key(packet.payload)
   return null when incoming == null
   let active = state.installed

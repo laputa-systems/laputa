@@ -1,10 +1,10 @@
 use lib.nl80211 as nl
 use system.wifi_controller as ctl
-use system.wifi_saved as saved
-use system.wifi_station as station
 use system.wifi_pmf as pmf
 use system.wifi_rsn as rsn
 use system.wifi_sae as sae
+use system.wifi_saved as saved
+use system.wifi_station as station
 use system.wifi_wpa_frame as frame
 use system.wifi_wpa_handshake as handshake
 use system.wifi_wpa_keys as keys
@@ -43,7 +43,7 @@ proc attacked(ctx: TestContext, genuine: Bytes) -> Result[Sockets, Error] {
 }
 
 proc link_state(ptk: keys.PairwiseKeys) -> handshake.StationState {
-  handshake.StationState(pmk: b"1".repeat(32)?, authenticator: AP, station: LOCAL, rsn: handshake.STATION_RSN, snonce: null, last_snonce: b"2".repeat(32)?, confirmed: ptk, anonce: b"3".repeat(32)?, replay: bytes.pack_be(3, 8)?, installed_tk: ptk.tk, installed_gtk: b"4".repeat(16)?, authorized: true)
+  handshake.StationState(pmk: b"1".repeat(32)?, authenticator: AP, station: LOCAL, rsn: handshake.STATION_RSN, mode: .Legacy, snonce: null, last_snonce: b"2".repeat(32)?, confirmed: ptk, anonce: b"3".repeat(32)?, replay: bytes.pack_be(3, 8)?, installed_tk: ptk.tk, installed_gtk: b"4".repeat(16)?, installed_igtk: null, authorized: true)
 }
 
 test test_a_wpa2_link_survives_frames_from_anyone_in_range [fs, process, net, env, time, error] { |ctx|

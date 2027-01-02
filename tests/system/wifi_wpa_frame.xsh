@@ -34,6 +34,23 @@ test test_classifies_only_supported_ap_messages [error] {
   assert forged != null and wpa.message_kind(forged) == null
 }
 
+test test_wpa2_and_mixed_akm_offers_are_strict [error] {
+  let legacy = b"\x30\x14\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x02\x00\x00"
+  let required = bytes.concat([legacy[..20], b"\xc0\x00"])
+  let sha = bytes.concat([legacy[..19], b"\x06\xc0\x00"])
+  assert wpa.offer_suite(legacy) == wpa.OfferedPsk(.Legacy)
+  assert wpa.offer_suite(required) == wpa.OfferedPsk(.LegacyPmf)
+  assert wpa.offer_suite(sha) == wpa.OfferedPsk(.Sha256Pmf)
+  let two = b"\x30\x18\x01\x00\x00\x0f\xac\x04\x01\x00\x00\x0f\xac\x04\x02\x00\x00\x0f\xac\x02\x00\x0f\xac\x06\xc0\x00"
+  assert wpa.offer_suite(two) == wpa.OfferedPsk(.Sha256Pmf)
+  let mixed = bytes.concat([two[..23], b"\x08", two[24..]])
+  assert wpa.offer_suite(mixed) == .OfferedSae
+  assert wpa.offer_suite(bytes.concat([mixed[..24], b"\x40\x00"])) == null
+  assert wpa.offer_suite(bytes.concat([two[..23], b"\x02", two[24..]])) == null
+  assert wpa.offer_suite(bytes.concat([two[..23], b"\x07", two[24..]])) == null
+  assert wpa.offer_suite(two[..two.len() - 1]) == null
+}
+
 test test_unsigned_replay_counter_order {
   assert wpa.replay_after(b"\x80\x00\x00\x00\x00\x00\x00\x00", b"\x7f\xff\xff\xff\xff\xff\xff\xff")
   assert ! wpa.replay_after(b"\x00\x00\x00\x00\x00\x00\x00\x01", b"\x00\x00\x00\x00\x00\x00\x00\x01")

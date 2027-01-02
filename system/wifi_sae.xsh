@@ -15,7 +15,7 @@ const ATTR_AUTH_DATA = 156
 ## Selects a fresh SAE-only AP which requires PMF and advertises hash-to-element.
 export pure candidate(message: nl.Message, wanted: Bytes) -> rsn.ProtectedCandidate? {
   let offer = station.element(message, 48)
-  return null when offer == null or frame.rsn_suite(offer) != .Sae
+  return null when offer == null or frame.offer_suite(offer) != .OfferedSae
   let network = station.rsn_candidate(message, wanted, offer, expected_rsnxe: pmf.H2E)
   return null when network == null
   rsn.ProtectedCandidate(network:, rsn: offer)

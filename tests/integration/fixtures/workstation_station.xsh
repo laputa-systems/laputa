@@ -5,6 +5,7 @@ use drill-guest as guest
 use lib.nl80211 as nl
 use qemu-workstation-input as input
 use qemu-workstation-proof as desk
+use system.wifi_station as station
 use wifi-guest as drill
 
 const DATABASE = p"/var/lib/laputa-station/networks"
@@ -19,6 +20,8 @@ const LEASE = "192.0.2.100"
 const REPLACED = ["wpa_supplicant", "wpa_cli", "wpa_passphrase"]
 const REFUSED = "station unavailable or request refused"
 const WPA3 = "Laputa WPA3"
+const WPA2_PMF = "Laputa WPA2 PMF"
+const WPA_MIXED = "Laputa mixed"
 # The access point asks for a token in answer to every first commit.
 let WPA3_SECURITY = ["wpa=2", "wpa_key_mgmt=SAE", "rsn_pairwise=CCMP", "ieee80211w=2", "sae_pwe=1", "sae_groups=19", "sae_anti_clogging_threshold=0", f"sae_password={drill.PASSWORD}"]
 const FIRST = ["wlan1"]
@@ -133,6 +136,48 @@ proc simulator(command: Int, attrs: List[Bytes]) {
   nl.disconnect(client)
 }
 
+# A separate simulated monitor radio injects clear deauthentication frames. Keep
+# checking the original BSSID so an unnoticed disconnect/rejoin cannot pass.
+proc forged_deauthentication() {
+  let client = nl.connect()?
+  defer nl.disconnect(client)
+  guard let interface = nl.find_interface(client, "wlan0")? else { fail "no station interface" }
+  let results = nl.request(client, nl.CMD.get_scan, [nl.attr_u32(nl.ATTRS.ifindex, interface.index)?], dump: true)?
+  var peer = null
+  for message in results {
+    let bss = nl.pick(message.attrs, 47)
+    if bss != null {
+      let attrs = nl.parse_attrs(bss, 0)
+      if nl.pick_uint(attrs, 9) == 1 { peer = nl.pick(attrs, 1) }
+    }
+  }
+  guard peer != null and peer.len() == 6 else { fail "no associated access point" }
+  let selected_peer: Bytes = peer
+  guard let local = nl.parse_mac((LINK / "address").read_text()?.trim()) else { fail "no station address" }
+  let address = b"\x02\x00\x00\x00\x05\x00"
+  simulator(HWSIM_NEW_RADIO, [nl.attr(HWSIM_PERM_ADDR, address)?])
+  let names = [entry.name for entry in fs.children(p"/sys/class/net")? if nl.parse_mac(((entry.path / "address").read_text() ?? "").trim()) == address]
+  guard names.len() == 1 else { fail "no separate monitor radio" }
+  let name = names[0]
+  guard let monitor = nl.find_interface(client, name)? else { fail "no monitor interface" }
+  let _ = nl.request(client, nl.CMD.set_interface, [nl.attr_u32(nl.ATTRS.ifindex, monitor.index)?, nl.attr_u32(nl.ATTRS.iftype, 6)?])?
+  let up = process.run(process.command_argv(p"/usr/bin/ip", ["ip", "link", "set", name, "up"], stdout: p"/dev/null", stderr: p"/dev/null"))?
+  guard up.ok else { fail "monitor interface did not start" }
+  defer { let _ = process.run(process.command_argv(p"/usr/bin/ip", ["ip", "link", "set", name, "down"], stdout: p"/dev/null", stderr: p"/dev/null")) }
+  let _ = nl.request(client, nl.CMD.set_wiphy, [nl.attr_u32(nl.ATTRS.ifindex, monitor.index)?, nl.attr_u32(nl.ATTRS.freq, 2412)?, nl.attr_u32(nl.ATTRS.width, nl.WIDTHS.noht)?, nl.attr_u32(nl.ATTRS.center1, 2412)?])?
+  let c = linux.net_constants()
+  let fd = linux.socket(c.AF_PACKET, c.SOCK_RAW, 768)?
+  defer unix.close_fd(fd)
+  let socket_address = bytes.concat([bytes.pack_le(c.AF_PACKET, 2)?, b"\x00\x03", bytes.pack_le(monitor.index, 4)?, bytes.zero(12)?])
+  linux.bind(fd, socket_address)?
+  let packet = bytes.concat([b"\x00\x00\x08\x00\x00\x00\x00\x00", b"\xc0\x00\x00\x00", local, selected_peer, selected_peer, b"\x00\x00\x07\x00"])
+  for _ in range(10) {
+    guard linux.sendto(fd, packet)? == packet.len() else { fail "monitor did not transmit" }
+    time.sleep(100ms)
+    guest.expect("wpa2-pmf-forged-deauth", station.associated(client, interface, selected_peer)? and keeps_address()?, "the original protected association survived a clear deauthentication")
+  }
+}
+
 # The radio switch goes off and on, and then the adapter is unplugged and plugged in again: a new interface with the same hardware address.
 proc adapter_returns() {
   let switches = [entry.path / "soft" for entry in fs.children(LINK / "phy80211")? if entry.name.starts_with("rfkill")]
@@ -191,7 +236,15 @@ proc first(session: desk.Session) {
   roams("wpa3", WPA3, WPA3_SECURITY)
   forgets("forget", WPA3, drill.PASSWORD)
 
-  let security = [@drill.protected(drill.PASSWORD)?, "wpa_group_rekey=2", "logger_stdout=-1", "logger_stdout_level=0"]
+  let protected_wpa2 = ["wpa=2", "wpa_key_mgmt=WPA-PSK-SHA256", "rsn_pairwise=CCMP", "ieee80211w=2", f"wpa_passphrase={drill.PASSWORD}"]
+  joins(WPA2_PMF, protected_wpa2)
+  forged_deauthentication()
+  forgets("wpa2-pmf-forget", WPA2_PMF, drill.PASSWORD)
+  let mixed = ["wpa=2", "wpa_key_mgmt=WPA-PSK SAE", "rsn_pairwise=CCMP", "ieee80211w=1", "sae_pwe=1", "sae_groups=19", f"wpa_passphrase={drill.PASSWORD}", f"sae_password={drill.PASSWORD}"]
+  joins(WPA_MIXED, mixed)
+  forgets("mixed-forget", WPA_MIXED, drill.PASSWORD)
+
+  let security = [@drill.protected(drill.PASSWORD)?, "wpa_group_rekey=2", "logger_stdout=-1", "logger_stdout_level=2"]
   joins(drill.NAME, security)
   keeps_secrets()
   renewal_during_scans()

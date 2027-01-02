@@ -1,6 +1,7 @@
 use lib.nl80211 as nl
 use system.wifi_rsn as rsn
 use system.wifi_station as station
+use system.wifi_wpa_frame as frame
 use system.wifi_wpa_handshake as handshake
 
 const PEER = b"\x02\x00\x00\x00\x01\x00"
@@ -15,6 +16,13 @@ test test_controlled_association [error] {
   assert nl.pick_uint(attrs, 75) == 2
   assert nl.pick(attrs, 73) == b"\x04\xac\x0f\x00" and nl.pick(attrs, 74) == b"\x04\xac\x0f\x00"
   assert nl.pick(attrs, 76) == b"\x02\xac\x0f\x00"
+  assert nl.pick(attrs, 66) == null
+  for mode in [handshake.start(bytes.concat([bytes.zero(31)?, b"\x01"]), PEER, b"\x02\x00\x00\x00\x00\x00", bytes.concat([ELEMENT[..20], b"\xc0\x00"]))?.mode,
+    handshake.start(bytes.concat([bytes.zero(31)?, b"\x01"]), PEER, b"\x02\x00\x00\x00\x00\x00", bytes.concat([ELEMENT[..19], b"\x06\xc0\x00"]))?.mode] {
+    let protected = nl.parse_attrs(bytes.concat(rsn.association_attrs(3, candidate, mode)?), 0)
+    assert nl.pick_uint(protected, 66) == 1 and nl.pick(protected, 42) == handshake.station_rsn(mode)
+    assert nl.pick_uint(protected, 76) == (if mode == .Sha256Pmf { 1027078 } else { 1027074 })
+  }
 }
 
 proc control_event(extra: Bytes) -> Result[Bytes, Error] {
@@ -38,7 +46,7 @@ test test_control_port_binding_and_encryption [error] {
 
 test test_reply_then_keys_then_authorization [error] {
   let initial = handshake.start(bytes.concat([bytes.zero(31)?, b"\x01"]), PEER, b"\x02\x00\x00\x00\x00\x00", ELEMENT)?
-  let first = handshake.StationStep(next: initial, reply: b"message", reply_in_clear: true, pairwise: null, group: null, group_index: null, group_rsc: null, authorize: false)
+  let first = handshake.StationStep(next: initial, reply: b"message", reply_in_clear: true, pairwise: null, group: null, group_index: null, group_rsc: null, igtk: null, authorize: false)
   let proof = rsn.driver_requests(3, first)?
   assert proof.len() == 1 and proof[0].cmd == 129
   assert nl.pick(nl.parse_attrs(bytes.concat(proof[0].attrs), 0), 103) == b""
