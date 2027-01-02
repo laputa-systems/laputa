@@ -16,6 +16,13 @@ test test_xtty_uses_the_shared_guest_proof_and_rejects_outside_links [fs, error]
   }
 }
 
+test test_2d_profile_installs_its_guest_proof [fs, error] { |ctx|
+  let value = system_profile.load_system_profile("qemu-tinyland-2d", p"profiles")?
+  let overlay = container_build.container_prepare_overlay(p".", value, test.temp_dir(ctx, name: "2d-overlay")?)?
+  assert (overlay / "usr/lib/laputa/qemu-tinyland-2d-proof.xsh").executable()?
+  assert container_build.container_guest_proof_source(p".", value)? == p"guest/qemu-tinyland-terminal-proof.xsh".resolve()?
+}
+
 const FIXTURE_DIGEST = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 type KeyFixture = {plan: Path, manifest: Path, profile: types.SystemProfile, root: Path}

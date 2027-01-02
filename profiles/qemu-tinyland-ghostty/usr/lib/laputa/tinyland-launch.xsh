@@ -6,7 +6,8 @@ proc main() [fs, process, env, time, error] {
   let runtime = fp"/run/user/{account.uid}"
   let cmdline = p"/proc/cmdline".read_text()?
   let proof = "LAPUTA_QEMU_TINYLAND_GHOSTTY_PROOF=1" in cmdline or "LAPUTA_QEMU_TINYLAND_BROWSER_PROOF=1" in cmdline or
-    "LAPUTA_QEMU_TINYLAND_TERMINAL_PROOF=1" in cmdline or "LAPUTA_QEMU_XTTY_PROOF=1" in cmdline
+    "LAPUTA_QEMU_TINYLAND_TERMINAL_PROOF=1" in cmdline or "LAPUTA_QEMU_XTTY_PROOF=1" in cmdline or
+    "LAPUTA_QEMU_TINYLAND_2D_PROOF=1" in cmdline
   if proof {
     var elapsed = 0
     while ! p"/run/tinyland-proof-prepared".exists() {
