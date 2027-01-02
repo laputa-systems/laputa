@@ -15,6 +15,7 @@ use system.installed_activation
 use system.installed_disk
 use system.installed_loader
 use system.installed_state
+use system.update_pack
 use time_zone
 
 error InstallerError = Failed(kind: Str, message: Str)
@@ -87,7 +88,13 @@ proc checked_payload(directory: Path, selection: installation_profile.InstallerP
   let bare = directory / "esp/EFI/BOOT/BOOTAA64.EFI"
   if ! bare.exists()? {
     require_file(directory / payload.payload_efi_stub_path)?
-    require_file(directory / payload.payload_efi_kernel_path)?
+    if manifest.pack == null { require_file(directory / payload.payload_efi_kernel_path)? }
+  }
+  if manifest.pack != null {
+    guard ! bare.exists()? else { fail "a packed payload needs an EFI stub" }
+    let receipt = (directory / "generation.json").read_bytes()?
+    guard receipt.sha256().hex() == manifest.receipt_sha256 else { fail "packed generation receipt mismatch" }
+    let _ = installed_activation.receipt_state_format(receipt, "the generation on this medium")?
   }
   Ok(manifest)
 }
@@ -99,12 +106,14 @@ export proc installer_payload(root: Path, selected: installation_profile.Install
       return Err(InstallerError.Failed(kind: "payload", message: "single and combined payload layouts overlap"))
     }
     let manifest = checked_payload(root, selected)?
+    guard manifest.pack == null else { fail "packed installation needs combined media" }
     return Ok({directory: root, manifest: manifest, partuuid: payload.payload_image_partuuid()})
   }
   let server = root / "server"
   let desktop = root / "desktop"
   let server_manifest = checked_payload(server, installation_profile.Server)?
   let desktop_manifest = checked_payload(desktop, installation_profile.Desktop)?
+  guard (server_manifest.pack == null) == (desktop_manifest.pack == null) else { fail "mixed raw and packed media" }
   guard selected != null else {
     return Err(InstallerError.Failed(kind: "usage", message: "combined installer requires --profile server or desktop"))
   }
@@ -314,12 +323,14 @@ proc verify_installed_receipt(root: Path, manifest: payload.PayloadManifest) -> 
 # Retain the installed generation as the current one of a new activation record, which later activations fall back to.
 proc retain_generation(directory: Path, state: Path, root: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, generation: activation.GenerationReceipt) {
   let generations = installed_activation.create_generations_directory(state)?
-  let root_image = fp"{generations}/root.ext4"
-  root_image.write(b"")
-  payload.payload_copy_image(medium, root_image, manifest.image_bytes)
+  let root_image = if manifest.pack != null { medium } else { fp"{generations}/root.ext4" }
+  if manifest.pack == null {
+    root_image.write(b"")
+    payload.payload_copy_image(medium, root_image, manifest.image_bytes)
+    fs.fsync(root_image)
+  }
   let state_format = installed_activation.receipt_state_format((root / installed_activation.installed_receipt_path).read_bytes()?, "the installed generation")?
-  let admission = installed_activation.publish_generation(generations, generation, directory / payload.payload_efi_kernel_path, root_image, state_format)?
-  root_image.remove()
+  let admission = installed_activation.publish_generation(generations, generation, directory / payload.payload_efi_kernel_path, root_image, state_format, take_root: true)?
   # Updates start from this copy, so a difference has to stop the installation, not a later update.
   guard admission.disk_sha256 == manifest.image_sha256 else {
     return Err(InstallerError.Failed(kind: "image-mismatch", message: f"the kept image {admission.disk_sha256} is not {manifest.image_sha256}"))
@@ -330,7 +341,7 @@ proc retain_generation(directory: Path, state: Path, root: Path, parts: DiskPart
 }
 
 # Format the state partition as XFS, short of its end by the space a later LUKS2 conversion needs, and seed it from the installed root.
-proc write_state(directory: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, answers: Answers, generation: activation.GenerationReceipt?) {
+proc mount_empty_state(parts: DiskParts) -> Result[Path, Error] {
   let size = disk_layout.extent_bytes(parts.layout.state) - installed_state.state_reserved_tail_bytes
   let formatted = process.run(process.command_argv(
     p"/usr/bin/mkfs.xfs",
@@ -341,14 +352,19 @@ proc write_state(directory: Path, parts: DiskParts, manifest: payload.PayloadMan
     return Err(InstallerError.Failed(kind: "state-format", message: f"mkfs.xfs failed on {parts.state}"))
   }
 
-  let root = p"/mnt/target"
   let state = p"/mnt/state"
-  root.mkdir()
   state.mkdir()
+  linux.mount(parts.state.bytes(), state, fstype: "xfs")
+  state
+}
+
+proc write_state(directory: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, answers: Answers, generation: activation.GenerationReceipt?, state: Path) {
+  let root = p"/mnt/target"
+  root.mkdir()
   linux.mount(parts.root.bytes(), root, fstype: "ext4", options: ["ro"])
   defer linux.umount(root)
-  linux.mount(parts.state.bytes(), state, fstype: "xfs")
-  defer linux.umount(state)
+  if answers.zone != null and ! time_zone.is_zone(root, answers.zone)? { fail "chosen time zone is missing from the installed image" }
+  if answers.password != null and ! desktop_account.has_desktop(root)? { fail "the installed image has no desktop account" }
   if generation != null {
     retain_generation(directory, state, root, parts, manifest, medium, generation)
   }
@@ -356,8 +372,7 @@ proc write_state(directory: Path, parts: DiskParts, manifest: payload.PayloadMan
   installed_disk.write_out(state)
 }
 
-# Put the generation on the freshly partitioned disk: the image, the ESP, the grown filesystem, its receipt, and the state seeded from it. The ESP format runs beside the image write.
-proc write_generation(directory: Path, disk: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, answers: Answers) {
+proc prepare_partitions(disk: Path, parts: DiskParts) {
   let partition_started = time.monotonic()?
   wait_for(parts.esp)
   wait_for(parts.swap)
@@ -367,7 +382,11 @@ proc write_generation(directory: Path, disk: Path, parts: DiskParts, manifest: p
   installed_disk.flush_device(parts.swap)
   let partition_ms = elapsed_ms(partition_started)?
   phase.phase_emit(.Partition, .Passed, partition_ms, {bytes: fp"/sys/block/{disk.name}/size".read_text()?.trim() as Int * SECTOR_BYTES, sha256: "", expected: ""})
+}
 
+# Grow the root only after independent, flushed readback. The ESP format runs beside the image write.
+proc write_generation(directory: Path, disk: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, answers: Answers, mounted: Path?) {
+  phase.phase_write_line(phase.phase_root_copy_start)
   let esp_started = time.monotonic()?
   let esp_format = spawn process.command_argv(p"/usr/bin/mkfs.vfat", ["mkfs.vfat", "-n", "LAPUTA_ESP", parts.esp], p"/", {})?
 
@@ -406,8 +425,13 @@ proc write_generation(directory: Path, disk: Path, parts: DiskParts, manifest: p
   phase.phase_emit(.Receipt, .Passed, elapsed_ms(receipt_started)?, {bytes: 0, sha256: receipt, expected: manifest.receipt_sha256})
 
   let state_started = time.monotonic()?
-  write_state(directory, parts, manifest, medium, answers, generation)
-  installed_disk.flush_device(parts.state)
+  if mounted != null {
+    write_state(directory, parts, manifest, medium, answers, generation, mounted)
+  } else {
+    let state = mount_empty_state(parts)?
+    defer linux.umount(state)
+    write_state(directory, parts, manifest, medium, answers, generation, state)
+  }
   phase.phase_emit(.State, .Passed, elapsed_ms(state_started)?, {bytes: disk_layout.extent_bytes(parts.layout.state), sha256: "", expected: ""})
 }
 
@@ -421,33 +445,88 @@ proc discard_partition_table(disk: Path) {
   }
 }
 
-# Check the generation on the medium, partition the disk, deploy the generation, and wait for the medium hash that ran beside it. Once the partition table is written, any failure invalidates it. The medium hash child is always waited for, so no child outlives a failure.
-proc install_generation(directory: Path, disk: Path, ci: Bool, manifest: payload.PayloadManifest, medium: Path, answers: Answers) {
-  check_medium_state_format(medium, manifest)
-  let started = time.monotonic()?
-  let parts = wipe_and_partition(disk, ci, manifest.image_bytes)?
+# The packed Server image is the only base for Desktop. No previous generation or network is needed.
+proc packed_inputs(selected: InstallerPayload, medium: Path) -> Result[List[payload.Partition], Error] {
+  let source = payload.Partition(device: medium, directory: selected.directory, manifest: selected.manifest)
+  let root = fp"{PAYLOAD_DIR}"
+  let server = installer_payload(root, installation_profile.Server)?
+  let primary = installer_medium(p"/sys/block", root, server)?
+  let inputs = if selected.partuuid == server.partuuid { [source] } else {
+    [payload.Partition(device: primary, directory: server.directory, manifest: server.manifest), source]
+  }
+  var base: List[update_pack.FileDigest] = []
+  for part in inputs {
+    payload.verify_partition(part)
+    payload.check_partition_recipe(part, base)
+    base = payload.partition_outputs(part)?[..2]
+  }
+  guard installer_medium(p"/sys/block", root, server)? == primary and installer_medium(p"/sys/block", root, selected)? == medium else {
+    fail "installer medium changed after verifying the packs"
+  }
+  inputs
+}
+
+proc deploy_packs(inputs: List[payload.Partition], disk: Path, parts: DiskParts, answers: Answers, started: Int) {
+  let state = mount_empty_state(parts)?
+  defer linux.umount(state)
+  restore_and_write(inputs, disk, parts, answers, started, state)
+}
+
+# Close the temporary directory handle before its caller unmounts XFS.
+proc restore_and_write(inputs: List[payload.Partition], disk: Path, parts: DiskParts, answers: Answers, started: Int, state: Path) {
+  # Drain filesystem formatting before the proof observes reconstruction writes.
+  installed_disk.flush_device(parts.state)
+  phase.phase_write_line(phase.phase_reconstruction_start)
+  let scratch = fs.tempdir_in(state)?
+  let work = scratch.host_path()?
+  var base: update_pack.Release? = null
+  if inputs.len() == 2 {
+    base = payload.restore_partition(inputs[0], work / "server", null)?
+  }
+  let manifest = inputs[-1].manifest
+  let directory = work / "chosen"
+  let release = payload.restore_partition(inputs[-1], directory, base)?
+  if base != null { (work / "server").remove() }
+  phase.phase_emit(.Medium, .Passed, elapsed_ms(started)?, {bytes: manifest.image_bytes, sha256: manifest.image_sha256, expected: manifest.image_sha256})
+  write_generation(directory, disk, parts, manifest, release.root, answers, state)
+}
+
+proc deploy_raw(directory: Path, disk: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, answers: Answers) {
   let medium_hash = spawn process.command_argv(
     p"/bin/xsh",
     ["xsh", "/usr/lib/laputa-installer/verify-medium.xsh", "--", medium, f"{manifest.image_bytes}", manifest.image_sha256],
     p"/",
   )?
 
-  let written = try { write_generation(directory, disk, parts, manifest, medium, answers)? }
+  let written = try { write_generation(directory, disk, parts, manifest, medium, answers, null)? }
   let medium_status = wait medium_hash?
-
-  match written {
-    Ok(_) => {}
-    Err(problem) => {
-      discard_partition_table(disk)
-      return Err(problem)
-    }
-  }
-
+  written?
   guard medium_status.ok else {
-    discard_partition_table(disk)
     return Err(InstallerError.Failed(kind: "medium-mismatch", message: "the install medium does not match its manifest"))
   }
+}
 
+proc install_generation(selected: InstallerPayload, disk: Path, ci: Bool, medium: Path, answers: Answers) {
+  let manifest = selected.manifest
+  let started = time.monotonic()?
+  let packs: List[payload.Partition] = if manifest.pack != null { packed_inputs(selected, medium)? } else {
+    check_medium_state_format(medium, manifest)
+    []
+  }
+  let parts = wipe_and_partition(disk, ci, manifest.image_bytes)?
+  let written = try {
+    prepare_partitions(disk, parts)
+    if packs.is_empty() {
+      deploy_raw(selected.directory, disk, parts, manifest, medium, answers)
+    } else {
+      deploy_packs(packs, disk, parts, answers, started)
+    }
+    installed_disk.flush_device(parts.state)
+  }
+  if let Err(problem) = written {
+    discard_partition_table(disk)
+    return Err(problem)
+  }
   let finalized = try { linux.write_partition_table(disk, disk_layout.final_partition_table(parts.layout, parts.identities))? }
 
   match finalized {
@@ -505,13 +584,13 @@ proc install_to_disk(disk: Path, ci: Bool, auto: Bool, document: Str?, selected:
   require_file(p"/usr/bin/mkfs.xfs")
   let manifest = selected.manifest
   if ! auto { let _ = target_layout(disk, ci, manifest.image_bytes)? }
-  let desktop = desktop_answers(medium, auto)?
+  let desktop = if manifest.pack != null { ask_for_desktop(selected.directory, auto)? } else { desktop_answers(medium, auto)? }
   let answers = Answers(document:, password: desktop.password, zone: desktop.zone, boot_hooks: if ci { PROOF_BOOT_HOOKS } else { null })
   guard installer_medium(p"/sys/block", fp"{PAYLOAD_DIR}", selected)? == medium else {
     return Err(InstallerError.Failed(kind: "payload", message: "installer medium changed during setup"))
   }
   phase.phase_write_line(f"Installing Laputa {manifest.profile} to {disk}")
-  install_generation(selected.directory, disk, ci, manifest, medium, answers)
+  install_generation(selected, disk, ci, medium, answers)
   phase.phase_write_line("Laputa install complete. Remove installer media before booting the target disk.")
 }
 

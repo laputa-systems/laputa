@@ -768,7 +768,12 @@ proc root_materialize_artifact(output: FsRoot, receipt: types.ArtifactReceipt, e
 }
 
 proc root_read_receipt_in(output: FsRoot) -> Result[types.RootReceipt] {
-  let raw = json.decode(output.read_text(p"var/lib/laputa/root.json")?)?.require(Record)?
+  parse_root_receipt(output.read_text(p"var/lib/laputa/root.json")?)
+}
+
+## Validate the PM ownership record embedded in a composed root or filesystem image.
+export proc parse_root_receipt(text: Str) [error] -> Result[types.RootReceipt, Error] {
+  let raw = json.decode(text)?.require(Record)?
   if raw.get("format")?.require(Str)? != "laputa-root-2" {
     return Err(types.PmError.PackageContract("unsupported root receipt format; recompose the root"))
   }

@@ -64,15 +64,24 @@ test test_console_noise_and_unknown_phases_are_not_reports [error] {
 test test_payload_manifest_round_trips_and_checks_its_format [fs, error] { |ctx|
   let root = test.temp_dir(ctx, name: "installer-payload")?
   let manifest_path = fp"{root}/payload.json"
-  let manifest = {format: payload.payload_format, profile: "qemu-tinyland-ghostty", image_bytes: 4096, image_sha256: "aa", receipt_sha256: "bb"}
+  let manifest: payload.PayloadManifest = {format: payload.payload_format, profile: "qemu-tinyland-ghostty", image_bytes: 4096, image_sha256: "aa", receipt_sha256: "bb", pack: null}
   payload.payload_write(manifest_path, manifest)
   assert payload.payload_read(manifest_path)? == manifest
 
-  manifest_path.write("{\"format\": \"other\", \"profile\": \"p\", \"image_bytes\": 1, \"image_sha256\": \"a\", \"receipt_sha256\": \"b\"}")
-  match payload.payload_read(manifest_path) {
-    Ok(_) => fail "a manifest of another format must not load"
-    Err(_) => {}
+  assert payload.payload_format == "laputa-installer-payload-2"
+  for format in ["laputa-installer-payload-1", "other"] {
+    # Even a document of a different shape must report the unsupported format.
+    manifest_path.write(json.encode({format})?)
+    match payload.payload_read(manifest_path) {
+      Ok(_) => fail "a manifest of another format must not load"
+      Err(problem) => {
+        assert format in problem.message
+        assert payload.payload_format in problem.message
+      }
+    }
   }
+  manifest_path.write("{\"format\":\"laputa-installer-payload-1\",\"profile\":\"p\",\"image_bytes\":1,\"image_sha256\":\"a\",\"receipt_sha256\":\"b\"}")
+  assert payload.payload_read(manifest_path) is Err(_)
 }
 
 test test_media_partition_is_found_by_partuuid_across_disks [fs, error] { |ctx|

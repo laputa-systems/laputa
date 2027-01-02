@@ -90,9 +90,11 @@ test test_cli_recognizes_power_cut_and_refuses_combined_faults [fs, process, env
   let root = fs.cwd()?
   let executable = ctx.xsh_bin
   let script = fp"{root}/installer-qemu-test.xsh"
-  let result = run.capture --text LAPUTA_INSTALLER_PROFILE=qemu-workstation LAPUTA_INSTALLER_MEDIUM_FAULT=read-error LAPUTA_INSTALLER_TARGET_FAULT=power-cut $executable $script
-  assert !result.status.ok
-  assert "medium and target faults cannot be combined" in result.stderr
+  for fault in ["power-cut", "power-cut-reconstruction"] {
+    let result = run.capture --text LAPUTA_INSTALLER_PROFILE=qemu-workstation LAPUTA_INSTALLER_MEDIUM_FAULT=read-error LAPUTA_INSTALLER_TARGET_FAULT=$fault $executable $script
+    assert !result.status.ok
+    assert "medium and target faults cannot be combined" in result.stderr
+  }
   let invalid = run.capture --text LAPUTA_INSTALLER_PROFILE=qemu-workstation LAPUTA_INSTALLER_TARGET_FAULT=power-cuts $executable $script
   assert !invalid.status.ok
   assert "LAPUTA_INSTALLER_TARGET_FAULT must be" in invalid.stderr
@@ -232,6 +234,30 @@ test test_read_error_requires_partition_and_both_invalidated_headers [fs, error]
   assert proof.installer_check_medium_read_error(log, target) is Err(_)
   log.write(f"{partition}\nLAPUTA_INSTALLER_CI_OK\n")
   assert proof.installer_check_medium_read_error(log, target) is Err(_)
+}
+
+test test_packed_medium_rejection_requires_failure_and_untouched_target [fs, error] { |ctx|
+  let dir = test.temp_dir(ctx, name: "packed-medium-rejection")?
+  let target = fp"{dir}/target.img"
+  target.write(bytes.zero(8192)?)
+  let log = fp"{dir}/log"
+  let message = "does not match its manifest"
+  log.write(f"setup-laputa: the pack on /dev/vdb {message}\nLAPUTA_INSTALLER_CI_FAILED\n")
+  proof.installer_check_packed_medium_rejected(log, target, message)
+  assert proof.installer_check_packed_medium_rejected(log, target, "another message") is Err(_)
+  let _ = bytes.write_at(target, 0, b"x", create: false)?
+  assert proof.installer_check_packed_medium_rejected(log, target, message) is Err(_)
+  target.write(bytes.zero(8192)?)
+  for offset in [512, 8192 - 512] {
+    let _ = bytes.write_at(target, offset, b"EFI PART", create: false)?
+    assert proof.installer_check_packed_medium_rejected(log, target, message) is Err(_)
+    target.write(bytes.zero(8192)?)
+  }
+  let partition = phase.phase_line(.Partition, .Passed, 1, {bytes: 0, sha256: "", expected: ""})?
+  log.write(f"{partition}\nLAPUTA_INSTALLER_CI_FAILED\n")
+  assert proof.installer_check_packed_medium_rejected(log, target, message) is Err(_)
+  log.write(f"LAPUTA_INSTALLER_CI_OK\n")
+  assert proof.installer_check_packed_medium_rejected(log, target, message) is Err(_)
 }
 
 proc medium_fixture(dir: Path) -> Result[Path, Error] {
@@ -402,4 +428,20 @@ test test_disconnect_phase_requires_exact_failure_and_partition_write [fs, error
   assert proof.installer_check_disconnect_phase_log(log, .StateWrite, range) is Err(_)
   log.write(f"{esp_window}{good}\nKernel panic\nLAPUTA_INSTALLER_CI_FAILED\n")
   assert proof.installer_check_disconnect_phase_log(log, .EspWrite, range) is Err(_)
+}
+
+test test_reconstruction_cut_requires_writes_within_its_boundaries [error] {
+  let start = phase.phase_reconstruction_start
+  let end = phase.phase_root_copy_start
+  let base = qemu.QmpBlockStats(device: "target", node_name: "", rd_bytes: 0, wr_bytes: 100, rd_operations: 0, wr_operations: 3, failed_rd_operations: null, failed_wr_operations: 0)
+  let moved = {...base, wr_bytes: 101, wr_operations: 4}
+  assert proof.installer_reconstruction_progress(start, start, base, moved)
+  assert !proof.installer_reconstruction_progress("", start, base, moved)
+  assert !proof.installer_reconstruction_progress(start, end, base, moved)
+  assert !proof.installer_reconstruction_progress(start, f"{start} {end}", base, moved)
+  assert !proof.installer_reconstruction_progress(start, start, base, base)
+  assert !proof.installer_reconstruction_progress(start, start, base, {...moved, failed_wr_operations: null})
+  assert !proof.installer_reconstruction_progress(start, start, base, {...moved, device: "installer"})
+  let medium = phase.phase_line(.Medium, .Passed, 1, {bytes: 0, sha256: "", expected: ""})?
+  assert !proof.installer_reconstruction_progress(start, f"{start} {medium}", base, moved)
 }

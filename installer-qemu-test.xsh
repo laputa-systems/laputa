@@ -12,8 +12,6 @@ use system.types
 use system.workstation_proof
 use vmlib.vm
 
-error InstallerQemuTestError = Failed(kind: Str, message: Str)
-
 enum MediumFaultMode { Normal, Corrupt, ReadError }
 
 proc medium_fault_mode() [env, error] -> Result[MediumFaultMode, Error] {
@@ -25,7 +23,7 @@ proc medium_fault_mode() [env, error] -> Result[MediumFaultMode, Error] {
   }
 }
 
-enum TargetFaultMode { TargetNone, TargetSector(installer_proof.InstallerTargetFault), TargetDisconnect(installer_proof.InstallerDisconnectPoint), TargetPowerCut }
+enum TargetFaultMode { TargetNone, TargetSector(installer_proof.InstallerTargetFault), TargetDisconnect(installer_proof.InstallerDisconnectPoint), TargetPowerCut(installer_proof.InstallerPowerCutPoint) }
 
 proc target_fault_mode() [env, error] -> Result[TargetFaultMode, Error] {
   match host.installer_env_value("LAPUTA_INSTALLER_TARGET_FAULT", "") {
@@ -37,8 +35,9 @@ proc target_fault_mode() [env, error] -> Result[TargetFaultMode, Error] {
     "disconnect-esp" => .TargetDisconnect(.EspWrite)
     "disconnect-grow" => .TargetDisconnect(.GrowWrite)
     "disconnect-state" => .TargetDisconnect(.StateWrite)
-    "power-cut" => .TargetPowerCut
-    else => Err(error.failure("LAPUTA_INSTALLER_TARGET_FAULT must be esp, root, state, disconnect, disconnect-esp, disconnect-grow, disconnect-state, or power-cut"))
+    "power-cut" => .TargetPowerCut(.RootCopy)
+    "power-cut-reconstruction" => .TargetPowerCut(.Reconstruction)
+    else => Err(error.failure("LAPUTA_INSTALLER_TARGET_FAULT must be esp, root, state, disconnect, disconnect-esp, disconnect-grow, disconnect-state, power-cut, or power-cut-reconstruction"))
   }
 }
 
@@ -47,16 +46,13 @@ proc env_int(name: Str, fallback: Int) -> Result[Int] {
 }
 
 proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
-  guard argv.is_empty() else {
-    return Err(
-      InstallerQemuTestError.Failed(kind: "argv", message: "installer-qemu-test.xsh does not accept arguments"),
-    )
-  }
+  let media_profile = host.installer_profile()?
+  let target = host.installer_test_profile(media_profile, argv)?
+  let profile_name = target.profile_name
 
   let total_started = time.monotonic()?
   let root = host.installer_env_path("LAPUTA_ROOT", fs.cwd()?)?
   let arch = host.installer_env_value("LAPUTA_INSTALLER_ARCH", "aarch64") |> host.installer_arch(_)?
-  let profile_name = host.installer_profile()?
   let work = host.installer_env_path("LAPUTA_INSTALLER_WORK", fp"{root}/target/laputa-installer-{arch}-qemu")?
   let installer_iso = host.installer_env_path("LAPUTA_INSTALLER_ISO", fp"{work}/laputa-installer-{arch}.iso")?
   let installer_kernel = host.installer_env_path("LAPUTA_INSTALLER_KERNEL", fp"{work}/laputa-installer-{arch}.vmlinuz")?
@@ -74,7 +70,8 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
   let request = {
     root,
     arch,
-    profile_name,
+    media_profile,
+    profile_choice: target.choice,
     profile,
     outputs,
     work,
@@ -91,17 +88,17 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
   let target_fault = target_fault_mode()?
   guard mode == .Normal or target_fault == .TargetNone else { fail "medium and target faults cannot be combined" }
   if target_fault != .TargetNone {
-    installer_proof.installer_proof_build(root, arch, work, installer_iso, installer_kernel, profile_name, xsh, installer_proof.proof_first_boot(root, profile))
+    installer_proof.installer_proof_build(root, arch, work, installer_iso, installer_kernel, media_profile, xsh, installer_proof.proof_first_boot(root, profile))
     match target_fault {
       TargetSector(fault) => installer_proof.installer_proof_target_write_error(request, fault)
       TargetDisconnect(point) => installer_proof.installer_proof_target_disconnect(request, point)
-      TargetPowerCut => { let _ = installer_proof.installer_proof_target_power_cut(request)? }
+      TargetPowerCut(point) => { let _ = installer_proof.installer_proof_target_power_cut(request, point)? }
       TargetNone => {}
     }
     return
   }
   if mode != .Normal {
-    installer_proof.installer_proof_build(root, arch, work, installer_iso, installer_kernel, profile_name, xsh, installer_proof.proof_first_boot(root, profile))
+    installer_proof.installer_proof_build(root, arch, work, installer_iso, installer_kernel, media_profile, xsh, installer_proof.proof_first_boot(root, profile))
     match mode {
       Corrupt => installer_proof.installer_proof_medium_fault(request)
       ReadError => installer_proof.installer_proof_medium_read_error(request)
