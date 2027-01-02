@@ -15,9 +15,8 @@
 //! and their transitive dependencies are emitted — essential at CMake scale
 //! (tens of thousands of edges) when only one target's subtree is wanted.
 
-use crate::build::is_generator;
+use crate::build::{edge_binding, is_generator};
 use crate::graph::{Edge, State};
-use crate::manifest::expand;
 use std::collections::HashSet;
 
 pub(super) fn run(state: &State, args: &[String]) -> Result<u8, String> {
@@ -87,13 +86,14 @@ fn emit_edge(state: &State, edge: &Edge, out: &mut String) {
 
     // Path/command-like attributes go through edge-context expansion; flags and
     // enum-like attributes are taken raw.
-    let command = lookup(state, edge, rule, "command", true);
-    let depfile = lookup(state, edge, rule, "depfile", true);
-    let deps = lookup(state, edge, rule, "deps", false);
-    let rspfile = lookup(state, edge, rule, "rspfile", true);
-    let rspfile_content = lookup(state, edge, rule, "rspfile_content", true);
-    let pool = lookup(state, edge, rule, "pool", false);
-    let restat = lookup(state, edge, rule, cli_command_restat!(), false)
+    let expanded = |name| rule.and_then(|rule| edge_binding(state, edge, rule, name));
+    let command = expanded("command");
+    let depfile = expanded("depfile");
+    let deps = raw(edge, rule, "deps");
+    let rspfile = expanded("rspfile");
+    let rspfile_content = expanded("rspfile_content");
+    let pool = raw(edge, rule, "pool");
+    let restat = raw(edge, rule, cli_command_restat!())
         .map(|v| truthy(&v))
         .unwrap_or(false);
     let generator = is_generator(state, edge);
@@ -120,25 +120,9 @@ fn emit_edge(state: &State, edge: &Edge, out: &mut String) {
     out.push_str("    }");
 }
 
-/// Look up an attribute in edge bindings, then rule bindings. When `do_expand`
-/// is set, the value is run through edge-context expansion (`$in`/`$out`/vars).
-fn lookup(
-    state: &State,
-    edge: &Edge,
-    rule: Option<&crate::graph::Rule>,
-    name: &str,
-    do_expand: bool,
-) -> Option<String> {
-    let raw = edge
-        .bindings
-        .get(name)
-        .cloned()
-        .or_else(|| rule.and_then(|r| r.bindings.get(name).cloned()))?;
-    Some(if do_expand {
-        expand_in_edge(state, edge, &raw)
-    } else {
-        raw
-    })
+/// Look up an attribute in edge bindings, then rule bindings, unexpanded.
+fn raw(edge: &Edge, rule: Option<&crate::graph::Rule>, name: &str) -> Option<String> {
+    edge.bindings.get(name).or_else(|| rule?.bindings.get(name)).cloned()
 }
 
 fn truthy(v: &str) -> bool {
@@ -179,33 +163,4 @@ fn json_escape(s: &str) -> String {
         }
     }
     out
-}
-
-/// Edge-context expansion identical to the build runner's, duplicated here to
-/// keep tools/ self-contained (same approach as compdb_targets).
-fn expand_in_edge(state: &State, edge: &Edge, value: &str) -> String {
-    let rule = state.rules.get(&edge.rule);
-    let in_str = edge.inputs.join(" ");
-    // `$in_newline` is the newline-separated form of `$in`; CMake's linker rules
-    // list object files only in the response file via `rspfile_content =
-    // $in_newline ...`. Without this, rspfile_content is emitted empty and the
-    // lowered link fails with "ld: no object files specified".
-    let in_newline_str = edge.inputs.join("\n");
-    let out_str = edge.outputs.join(" ");
-    expand(value, &|name| match name {
-        "in" => Some(in_str.clone()),
-        "in_newline" => Some(in_newline_str.clone()),
-        "out" => Some(out_str.clone()),
-        _ => {
-            if let Some(v) = edge.bindings.get(name) {
-                return Some(v.clone());
-            }
-            if let Some(r) = rule
-                && let Some(v) = r.bindings.get(name)
-            {
-                return Some(expand(v, &|n2| state.bindings.get(n2).cloned()));
-            }
-            state.bindings.get(name).cloned()
-        }
-    })
 }

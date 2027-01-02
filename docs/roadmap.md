@@ -231,8 +231,9 @@ Workstation uses XTTY for hardware trials. The owner accepted the known
 missing glyphs and the single font. XTTY profiles accept them in the
 multilingual rows; Ghostty profiles do not. Use [qemu-xtty](QEMU.md#experimental-xtty-session) for isolated
 testing on x86_64 and 4 KiB ARM64. The standalone Ghostty kiosk retains
-OpenGL. Keep the Chromium Workstation and browser proofs for PDF,
-DevTools and lifecycle checks.
+OpenGL. The producer of the Chromium package is archived, so its pinned
+release is the last one. Keep that Workstation and its browser proofs for
+PDF, DevTools and lifecycle checks until Manganese passes the same ones.
 
 Compose the same desktop for both architectures in Laputa. Integrate
 native Manganese with Vanadium, Play, View and img as their contracts
@@ -318,8 +319,8 @@ the handoff. Keep each test independent of the production image.
   [census](EXECUTION-CENSUS.md) to mounted-volume removal and Player dispatch. Preserve
   opt-in automount. U6 covers these graphical clients and needs shared typed
   Wayland calls for XSH.
-  Test open, save, upload and cancellation through a narrow Chromium adapter. Keep the
-  chromium-build hold and Ghostty's owner-only submission rule. Test authenticated time
+  Test open, save, upload and cancellation through a narrow browser adapter. Keep
+  Ghostty's owner-only submission rule. Test authenticated time
   sync with a controlled guest fixture before changing any default network behavior.
 
 ### Handoff, 2026-12-27
@@ -672,7 +673,8 @@ canonical generation. It is not a separate distribution.
 - **Touchpad code is ours.** libinput is a test oracle on recorded traces, not a
   runtime dependency.
 - **Package the released browser.** [chromium-build](https://github.com/laputa-systems/chromium-build/releases)
-  publishes a musl desktop Chromium, the workstation profile of Hydrogen. It brings
+  published a musl desktop Chromium, the workstation profile of Hydrogen. It is
+  archived: the pinned release gets no updates, and Manganese replaces it. It brings
   no graphics stack: [Laputa's Mesa](BROWSER.md#pinned-release) is the only one.
   Never run the browser without its sandbox.
 - **Audio starts with ALSA's own sharing.** Add an owned audio service only when
@@ -826,7 +828,7 @@ tools that a person starts for development don't count.
 |---|---|---|---|
 | U1 | `mdevd`, `mdevd-coldplug` (done) | nothing | Lost events, coldplug races, removal, hostile names and links, and a device plugged into the running guest |
 | U2 | `amixer`, `aplay`, `alsactl` (done) | nothing | Volume keys, levels kept over a reboot, and the USB sound card scenario |
-| U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | a chromium-build release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
+| U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | removal of the Chromium package: its archived producer makes no release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
 | U4 | `seatd` (virtual x86-64) | [seat review and installed proof](reviews/workstation-seat.md) | Input and display revocation, handoff and broker recovery under the [seat contract](SEAT.md#who-may-ask) |
 | U5 | `doas` (virtual x86-64) | [privilege review and installed proof](reviews/workstation-doas.md) | Refusals, lockout, terminal handling and cancellation under the [service contract](DOAS.md) |
 | U6 | `tinyland-launcher`, `tinyland-bar`, `view`, `see` | typed Wayland client operations in XSH with shared-memory buffers, input and text; native image decoding through img | Graphical and behavioral parity, installed integration, startup time and memory against the pinned Rust programs, and retirement as specified below |
@@ -880,7 +882,7 @@ resource bounds. For all picker modes, verify selection and cancellation,
 including non-UTF-8 names: success returns absolute path bytes terminated by
 NUL, cancellation returns empty output, and callers discard errors or partial
 records and recheck paths when opening. Exercise open, save, upload and cancel
-through the Chromium adapter. Preserve opt-in automount.
+through the browser adapter. Preserve opt-in automount.
 
 Compare pixels, input and observable results with the pinned programs, and
 measure startup and memory under the same conditions. Run the existing remote
@@ -896,7 +898,7 @@ port. The native image and codec dependencies remain accounted for in the
 ### Other installed software
 
 Tracked here so that it isn't lost; none of it is started, and each needs its own case first: `ntpd-rs`, `gzip`, `jaq`,
-`make`, `tmux`, `gh`, `fz`, `pkgconf`, `m4`, `flex`, `bison`, `git`, `e2fsprogs` and `xfsprogs`. The storage
+`make`, `tmux`, `gh`, `fz`, `m4`, `flex`, `bison`, `git`, `e2fsprogs` and `xfsprogs`. The storage
 tools need the strictest correctness proof, and `git` is the largest.
 
 ## Closure order
@@ -921,7 +923,7 @@ one C toolchain and its headers. Every other tool needs an exit:
 
 | Tool | Leaves when |
 | --- | --- |
-| Gluon, pkgconf, m4, Flex, Bison | [LAP-272](../work/tickets/LAP-272.json): recipes already declare them |
+| Gluon, m4, Flex, Bison | [LAP-272](../work/tickets/LAP-272.json): recipes already declare them |
 | GNU Make | The repositories' Makefile entry points are gone; no package uses it |
 | jaq, gzip, epsh | XSH covers their remaining callers |
 | rustc and Cargo | Forge and Freight qualify (LLVM boundary L2) |
@@ -944,8 +946,7 @@ also serve the [Golden Path](#golden-path--laputa-installation--bring-up).
    binary: a build that never runs LLVM can still install LLVM's output.
 4. [LAP-274](../work/tickets/LAP-274.json) makes regeneration reproducible,
    Linux first. Do not port Mesa's generators before LAP-271 decides its future.
-5. [LAP-275](../work/tickets/LAP-275.json) moves pkg-config metadata into Gluon and PM.
-6. Rust without LLVM (L2), then the full bootstrap (L3). Inventory the C and C++
+5. Rust without LLVM (L2), then the full bootstrap (L3). Inventory the C and C++
    that remains after the steps above before choosing a compiler for it.
 
 None of this goes ahead of LAP-264. Steps 1 and 2 may run beside it because they
@@ -973,12 +974,11 @@ require neither a CMake executable nor a graph previously generated by one.
 - **M2** — [LAP-269](../work/tickets/LAP-269.json) covers FreeType, HarfBuzz, libevent,
   Vulkan-Loader and the launcher’s img codec builds. Use Gluon for compatible upstream
   Meson projects. Exercise the resulting libraries in Tinyland, Mesa, XTTY and Play.
-- **M3** — [LAP-270](../work/tickets/LAP-270.json) can proceed alongside M1 and M2.
-  Compare the LLVM producer’s development archive with the exact Mesa requirements,
-  including patches, backends and compression support. Build the necessary graph in
-  Buildlib at the pinned revision. Qualify host TableGen, generated headers, target
-  configuration and archive order against an isolated upstream build. Retire the
-  reference from production inputs.
+- **M3** — [LAP-270](../work/tickets/LAP-270.json) removes LLVM consumers in the order
+  given under [LLVM independence](#llvm-independence). The pinned prebuilt producer
+  stays as the transition. Port a part of LLVM's build to Buildlib only for a product
+  that still has a named consumer, and qualify host TableGen, generated headers, target
+  configuration and archive order against an isolated upstream build.
 - **M4** — The package, the bootstrap stop line and the census allowance are gone, and
   a test fails when a recipe needs CMake. Retire the upstream producer only after
   the fleet shows zero consumers and preserves recovery artifacts.
@@ -1001,7 +1001,19 @@ Measure these boundaries separately against the exact generation and producer pi
 | L2 · Rust | Forge builds the compiler, host tools, build scripts, procedural macros, standard library and target units with no LLVM backend installed. Verify the compiler, Crabc runtime, linker and utilities actually used. A fallback flag alone cannot prove this. |
 | L3 · Bootstrap | Rebuild and self-host the entire system with LLVM physically absent. Account for Clang, LLD, archive and object tools, compiler runtimes, native C/C++ and Zig inputs, kernel, EFI and the initial seed. |
 
-Begin L1 alongside the toolchain work. The [Mesa measurements](NATIVE-CENSUS.md)
+Remove consumers before rebuilding products. The package graph on 2027-01-02
+(`census.xsh -- dependencies llvm-toolchain`, see the [native census](NATIVE-CENSUS.md#build-dependencies))
+shows what each product is for:
+
+| Order | LLVM product | Consumers | How the dependency ends |
+| --- | --- | --- | --- |
+| 1 | Libraries and `llvm-config` (development archive) | `mesa` alone, for llvmpipe and lavapipe | Play on the host's Vulkan device or through a CPU path, then build Mesa without LLVM. [LAP-271](../work/tickets/LAP-271.json) owns the applications. |
+| 2 | `clang` and `lld` for target code | The remaining C recipes, the kernel, the EFI stub, musl and `gnu-stubs` | Each recipe leaves with its package, or moves to another qualified compiler. |
+| 3 | `llvm-ar`, `llvm-nm`, `llvm-objcopy`, `llvm-strip` and related tools | The package manager's strip step, the kernel build and C recipes | An owned object tool, when one covers the formats and flags in use. |
+| 4 | The code generator inside `rustc` | Every Rust package | Boundary L2 above: a compiler built without the LLVM backend. |
+
+Only the first row needs LLVM's libraries, so a port of LLVM's own CMake build would
+serve one recipe. Start L1 with it. The [Mesa measurements](NATIVE-CENSUS.md)
 cover whole libraries and partial code attribution. Measure the replacement in an
 installed generation before claiming savings. Inventory remaining native sources
 before choosing any new compiler.

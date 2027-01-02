@@ -13,9 +13,12 @@ test contract — see [docs/testing.md](docs/testing.md).
 
 ## Get it
 
-Published as GitHub prereleases: tags `release-<commit-sha>`, with
+Published as GitHub prereleases: tags `release-<commit-sha>`, cut automatically from
+each `main` commit whose `CI` and `lint` runs both passed, with
 `gluon-aarch64-apple-darwin.tar.xz`, `gluon-aarch64-unknown-linux-musl.tar.xz`, and
-`gluon-x86_64-unknown-linux-musl.tar.xz` plus `SHA256SUMS`. Verify with:
+`gluon-x86_64-unknown-linux-musl.tar.xz` plus `SHA256SUMS`. The Linux archives publish
+first; the Darwin archive and the completed `SHA256SUMS` follow on the same release when
+the macOS build finishes, so check that `SHA256SUMS` lists the archive you need. Verify with:
 
 ```sh
 tag=$(gh release list --repo laputa-systems/gluon --limit 1 --json tagName -q '.[0].tagName')

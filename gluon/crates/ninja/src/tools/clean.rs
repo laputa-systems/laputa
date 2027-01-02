@@ -15,7 +15,7 @@
 //! Files that don't exist on disk are silently skipped — that's the
 //! "already clean" path.
 
-use crate::build::{expand_in_edge_pub, is_generator};
+use crate::build::{edge_binding, is_generator};
 use crate::graph::State;
 use std::collections::HashSet;
 
@@ -105,16 +105,8 @@ pub(super) fn run(state: &State, args: &[String]) -> Result<u8, String> {
                 if key == "depfile" && (deps_mode == "gcc" || deps_mode == "msvc") {
                     continue;
                 }
-                let raw = edge
-                    .bindings
-                    .get(key)
-                    .or_else(|| rule.bindings.get(key))
-                    .cloned();
-                if let Some(raw) = raw {
-                    let path = expand_in_edge_pub(state, edge, &raw);
-                    if !path.is_empty() && try_remove(&path) {
-                        removed += 1;
-                    }
+                if edge_binding(state, edge, rule, key).is_some_and(|path| !path.is_empty() && try_remove(&path)) {
+                    removed += 1;
                 }
             }
         }

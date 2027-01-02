@@ -1,8 +1,11 @@
 /// All built-in global functions available in meson.build.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::Command;
 
+use crate::command_templates::{file_name, file_stem, substitute};
+use crate::mtest::plan::{EnvChanges, Protocol, TestSetup};
 use crate::objects::*;
 use crate::vm::*;
 
@@ -283,6 +286,18 @@ pub fn resolve_script_interp(cmd: String, mut args: Vec<String>) -> (String, Vec
     (real_interp, new_args)
 }
 
+fn supports_cpp_debugstl(vm: &VM) -> bool {
+    vm.build_data.compilers.get("cpp").is_some_and(|compiler| matches!(compiler.id.as_str(), "gcc" | "clang"))
+}
+
+fn normalize_cpp_debugstl(vm: &mut VM) -> Result<(), String> {
+    if supports_cpp_debugstl(vm) && vm.options.contains_key("cpp_debugstl") {
+        let enabled = crate::options::cpp_debugstl_value(vm.options.get("cpp_debugstl"))?;
+        vm.options.insert("cpp_debugstl".to_string(), Object::Bool(enabled));
+    }
+    Ok(())
+}
+
 fn builtin_project(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
     let positional = VM::get_positional_args(args);
     let name = positional
@@ -323,6 +338,7 @@ fn builtin_project(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
                         } else {
                             format!("{}/{}/{}", vm.source_root, f.subdir, f.path)
                         };
+                        vm.add_definition_file(&file_path);
                         match std::fs::read_to_string(&file_path) {
                             Ok(s) => s.trim().to_string(),
                             Err(e) => {
@@ -342,6 +358,7 @@ fn builtin_project(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
                     } else {
                         format!("{}/{}/{}", vm.source_root, f.subdir, f.path)
                     };
+                    vm.add_definition_file(&file_path);
                     match std::fs::read_to_string(&file_path) {
                         Ok(s) => s.trim().to_string(),
                         Err(e) => {
@@ -424,19 +441,10 @@ fn builtin_project(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
         crate::compilers::detect_compiler(vm, lang);
     }
 
-    // Load project options from meson_options.txt or meson.options FIRST.
-    // These use or_insert internally, so they set defaults without overriding CLI values.
-    let opts_file = format!("{}/meson.options", vm.source_root);
-    let opts_file2 = format!("{}/meson_options.txt", vm.source_root);
-    let opts_source = if Path::new(&opts_file).exists() {
-        std::fs::read_to_string(&opts_file).ok()
-    } else if Path::new(&opts_file2).exists() {
-        std::fs::read_to_string(&opts_file2).ok()
-    } else {
-        None
-    };
-    if let Some(ref src) = opts_source {
-        crate::options::parse_options_file(&src, &mut vm.options);
+    // Load project options FIRST. They set defaults without overriding CLI values.
+    let defs = load_project_options(vm)?;
+    for def in &defs {
+        vm.options.entry(def.name.clone()).or_insert_with(|| def.default_value.clone());
     }
 
     // Apply default_options AFTER loading option files.
@@ -458,26 +466,29 @@ fn builtin_project(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
             } else {
                 key
             };
-            let obj = if crate::options::builtin_option_key(&key).is_some() {
-                crate::options::parse_builtin_option_value(&key, val)
-            } else {
-                crate::options::parse_option_value(val)
-            };
+            let obj = crate::options::parse_named_option_value(&key, val);
             explicit_option_keys.insert(key.clone());
             if vm.caller_option_keys.contains(&key) || vm.cmdline_option_keys.contains(&key) {
                 // Command line and caller subproject() default_options take priority
                 vm.options.entry(key).or_insert(obj);
             } else {
                 // Override option file defaults and inherited parent values
+                vm.env_option_keys.remove(&key);
                 vm.options.insert(key, obj);
             }
         }
     }
 
-    // Apply type coercion and deprecated option value remapping
-    if let Some(ref src) = opts_source {
-        let defs = crate::options::parse_options_file_defs(src);
+    if !vm.is_subproject {
+        crate::compilers::link_with_env_compile_args(vm);
+        crate::compilers::update_external_args(vm);
+    }
 
+    // Validate the effective compiler option, after caller/CLI precedence.
+    normalize_cpp_debugstl(vm)?;
+
+    // Apply type coercion and deprecated option value remapping
+    {
         // Pass 0: Coerce option values based on declared types from the options file
         for def in &defs {
             if let Some(val) = vm.options.get(&def.name).cloned() {
@@ -602,6 +613,27 @@ fn builtin_project(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
         }
     }
 
+    // Reuse only validated same-type project options from the prior successful
+    // configuration. A value yielded from a parent follows that parent instead.
+    let project = &vm.subproject_name;
+    let mut configured = HashMap::new();
+    for def in &defs {
+        if vm.yielded_project_options.contains(&def.name) { continue; }
+        let key = format!("{project}:{}", def.name);
+        let fresh = vm.fresh_project_options.get(&key).map(String::as_str);
+        if let Some(previous) = vm.previous_project_options.get(project).and_then(|options| options.get(&def.name))
+            && let Some(retained) = previous.retained(def, &key, fresh)?
+        {
+            vm.options.insert(def.name.clone(), retained);
+        }
+        if let Some(value) = vm.options.get(&def.name)
+            && let Some(option) = crate::options::ConfiguredProjectOption::capture(def, value)
+        {
+            configured.insert(def.name.clone(), option);
+        }
+    }
+    vm.configured_project_options.insert(project.clone(), configured);
+
     // Record language standards for the backend -std flags.
     if let Some(Object::String(s)) = vm.options.get("c_std").cloned() {
         vm.build_data.c_std = s;
@@ -702,11 +734,11 @@ fn build_target_common(
 
     let mut sources = Vec::new();
     for arg in positional.iter().skip(1) {
-        collect_sources(arg, &vm.source_root, &mut sources);
+        collect_sources(vm, arg, &mut sources)?;
     }
     // Also collect from 'sources' kwarg
     if let Some(value) = VM::get_arg_value(args, "sources") {
-        collect_sources(&value, &vm.source_root, &mut sources);
+        collect_sources(vm, value, &mut sources)?;
     }
 
     let mut dependencies = Vec::new();
@@ -728,10 +760,16 @@ fn build_target_common(
         flatten_objects(&value, &mut link_whole);
     }
 
+    // The target and its dependencies can name the same file in two ways.
+    let resolved = |source: &str| match source.starts_with('<') {
+        true => source.to_string(),
+        false => target_output_path(&vm.source_root, &vm.current_subdir, source),
+    };
+    let mut known: HashSet<String> = sources.iter().map(|source| resolved(source)).collect();
     for dep in &dependencies {
         if let Object::Dependency(d) = dep {
             for source in &d.sources {
-                if !sources.contains(source) {
+                if known.insert(resolved(source)) {
                     sources.push(source.clone());
                 }
             }
@@ -746,14 +784,16 @@ fn build_target_common(
 
     let install = VM::get_arg_bool(args, "install", false);
     let install_dir = VM::get_arg_str(args, "install_dir", usize::MAX).map(String::from);
-    let install_mode = get_install_mode(args);
+    let install_mode = get_install_mode(args, install)?;
+    let install_tag = install_tag(args);
     let install_rpath = VM::get_arg_str(args, "install_rpath", usize::MAX)
         .unwrap_or("")
         .to_string();
     let build_rpath = VM::get_arg_str(args, "build_rpath", usize::MAX)
         .unwrap_or("")
         .to_string();
-    let include_dirs = target_include_dirs(vm, VM::get_arg_value(args, "include_directories"))?;
+    let TargetIncludeDirs { include_dirs, pkgconfig_include_dirs, include_dir_system } =
+        target_include_dirs(vm, VM::get_arg_value(args, "include_directories"))?;
     let include_dirs: Vec<String> = include_dirs
         .into_iter()
         .map(|dir| normalize_subdir_path(&dir))
@@ -801,7 +841,25 @@ fn build_target_common(
         }
         depends
     };
-    let override_options = VM::get_arg_string_array(args, "override_options");
+    let mut override_options = VM::get_arg_string_array(args, "override_options");
+    let has_cpp_sources = sources.iter().any(|source| crate::backend::source_compiles_as_cpp(source));
+    if has_cpp_sources && supports_cpp_debugstl(vm) {
+        let override_value = override_options.iter().rev()
+            .find_map(|option| option.strip_prefix("cpp_debugstl="))
+            .map(|value| Object::String(value.to_string()));
+        let dictionary_value = match VM::get_arg_value(args, "override_options") {
+            Some(Object::Dict(values)) => values.iter().rev().find_map(|(key, value)| (key == "cpp_debugstl").then_some(value)),
+            _ => None,
+        };
+        let debugstl = crate::options::cpp_debugstl_value(
+            dictionary_value.or(override_value.as_ref()).or_else(|| vm.options.get("cpp_debugstl")),
+        )?;
+        // Retain only the effective value of this one option, so a subproject's
+        // own setting is not later replaced by the root project's global map.
+        // All other target options keep their original ordering.
+        override_options.retain(|option| !option.starts_with("cpp_debugstl="));
+        override_options.push(format!("cpp_debugstl={debugstl}"));
+    }
     let per_kind = match target_type {
         TargetType::StaticLibrary => "static",
         TargetType::SharedLibrary | TargetType::SharedModule => "shared",
@@ -881,7 +939,15 @@ fn build_target_common(
         TargetType::Jar => "jar",
     };
 
-    let id = format!("{}@{}", name, vm.current_subdir);
+    // One directory can have a program and both kinds of library with one name.
+    // A module counts as a shared library, as in Meson.
+    let kind = if type_str == "shared_module" { "shared_library" } else { type_str };
+    // Its own suffix is part of a target's identity, as in Meson.
+    let suffix = name_suffix.as_ref().map(|suffix| format!(".{suffix}")).unwrap_or_default();
+    let id = format!("{name}{suffix}@{}@{kind}", vm.current_subdir);
+    if vm.build_data.targets.iter().any(|target| target.id == id) {
+        return Err(already_exists(&name));
+    }
     let subdir = vm.current_subdir.clone();
 
     // Compute output name
@@ -899,14 +965,29 @@ fn build_target_common(
         .into_iter()
         .filter(|source| seen_sources.insert(source.clone()))
         .collect();
+    let mut objects = Vec::new();
+    if let Some(value) = VM::get_arg_value(args, "objects") {
+        let mut items = Vec::new();
+        flatten_objects(&value, &mut items);
+        for item in items {
+            match item {
+                Object::ExtractedObjects(extracted) => objects.push(extracted),
+                _ => return Err("objects must contain extracted objects".to_string()),
+            }
+        }
+    }
     let target = BuildTarget {
         name: name.clone(),
         id: id.clone(),
         target_type,
         sources,
-        objects: Vec::new(),
+        objects,
         dependencies,
         include_dirs,
+        include_dir_system,
+        pkgconfig_include_dirs: pkgconfig_include_dirs.map(|dirs| {
+            dirs.into_iter().map(|dir| normalize_subdir_path(&dir)).collect()
+        }),
         link_with,
         link_whole,
         link_args,
@@ -919,6 +1000,7 @@ fn build_target_common(
         install,
         install_dir,
         install_mode,
+        install_tag,
         install_rpath,
         build_rpath,
         pic,
@@ -944,6 +1026,7 @@ fn build_target_common(
         soversion,
         darwin_versions,
         shared_library_only,
+        subproject: vm.subproject_name.clone(),
     };
 
     vm.build_data.targets.push(target);
@@ -955,6 +1038,10 @@ fn build_target_common(
         subdir,
         outputs: vec![output_name],
     }))
+}
+
+fn already_exists(name: &str) -> String {
+    format!("Tried to create target \"{name}\", but a target of that name already exists.")
 }
 
 fn parse_darwin_versions(value: Option<&Object>) -> Option<(String, String)> {
@@ -1053,16 +1140,49 @@ fn normalize_subdir_path(path: &str) -> String {
     parts.join("/")
 }
 
-fn target_include_dirs(vm: &VM, value: Option<&Object>) -> Result<Vec<String>, String> {
+struct TargetIncludeDirs {
+    include_dirs: Vec<String>,
+    pkgconfig_include_dirs: Option<Vec<String>>,
+    include_dir_system: Option<Vec<bool>>,
+}
+
+fn target_include_dirs(
+    vm: &VM,
+    value: Option<&Object>,
+) -> Result<TargetIncludeDirs, String> {
     let mut items = Vec::new();
     if let Some(value) = value {
         flatten_objects(value, &mut items);
     }
     let mut dirs = Vec::new();
+    let mut pkgconfig_dirs: Option<Vec<String>> = None;
+    let mut system_dirs: Option<Vec<bool>> = None;
     for item in items {
         match item {
-            Object::IncludeDirs(d) => dirs.extend(d.dirs.clone()),
-            Object::String(s) => dirs.push(join_subdir(&vm.current_subdir, &s)),
+            Object::IncludeDirs(d) => {
+                if let Some(paths) = &d.pkgconfig_dirs {
+                    pkgconfig_dirs
+                        .get_or_insert_with(|| dirs.clone())
+                        .extend(paths.iter().cloned());
+                } else if let Some(paths) = &mut pkgconfig_dirs {
+                    paths.extend(d.dirs.iter().cloned());
+                }
+                if d.is_system {
+                    system_dirs.get_or_insert_with(|| vec![false; dirs.len()]);
+                }
+                if let Some(flags) = &mut system_dirs {
+                    flags.resize(dirs.len() + d.dirs.len(), d.is_system);
+                }
+                dirs.extend(d.dirs.clone());
+            }
+            Object::String(s) => {
+                let dir = join_subdir(&vm.current_subdir, &s);
+                if let Some(paths) = &mut pkgconfig_dirs {
+                    paths.push(dir.clone());
+                }
+                if let Some(flags) = &mut system_dirs { flags.push(false); }
+                dirs.push(dir);
+            }
             other => {
                 return Err(format!(
                     "include_directories takes strings or include_directories objects, not {}",
@@ -1071,7 +1191,11 @@ fn target_include_dirs(vm: &VM, value: Option<&Object>) -> Result<Vec<String>, S
             }
         }
     }
-    Ok(dirs)
+    Ok(TargetIncludeDirs {
+        include_dirs: dirs,
+        pkgconfig_include_dirs: pkgconfig_dirs,
+        include_dir_system: system_dirs,
+    })
 }
 
 fn is_compilable_source(path: &str) -> bool {
@@ -1084,89 +1208,90 @@ fn is_compilable_source(path: &str) -> bool {
         || lower.ends_with(".mm")
 }
 
-fn collect_sources(obj: &Object, source_root: &str, sources: &mut Vec<String>) {
+/// Meson links a built source with an object suffix into its target.
+fn is_object_file(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    lower.ends_with(".o") || lower.ends_with(".obj")
+}
+
+/// Marks a source that the build produces, by path relative to the build root:
+/// compiled into the target, linked into it as an object, or only ordered before it.
+fn built_source(path: String) -> String {
+    if is_compilable_source(&path) {
+        format!("<genout:{}>", path)
+    } else if is_object_file(&path) {
+        format!("<object:{}>", path)
+    } else {
+        format!("<orderonly:{}>", path)
+    }
+}
+
+fn build_relative(subdir: &str, output: &str) -> String {
+    if subdir.is_empty() {
+        output.to_string()
+    } else {
+        format!("{}/{}", subdir, output)
+    }
+}
+
+/// The absolute path of a source file that the current meson.build names.
+fn named_source(vm: &VM, name: &str) -> Result<String, String> {
+    let path = target_output_path(&vm.source_root, &vm.current_subdir, name);
+    if Path::new(&path).starts_with(&vm.build_root) || Path::new(&path).is_file() {
+        return Ok(path);
+    }
+    Err(format!("File {} does not exist.", target_output_path("", &vm.current_subdir, name).trim_start_matches('/')))
+}
+
+pub(crate) fn collect_sources(vm: &VM, obj: &Object, sources: &mut Vec<String>) -> Result<(), String> {
     match obj {
-        Object::String(s) => sources.push(s.clone()),
+        Object::String(s) => {
+            named_source(vm, s)?;
+            sources.push(s.clone());
+        }
         Object::Array(arr) => {
             for item in arr {
-                collect_sources(item, source_root, sources);
+                collect_sources(vm, item, sources)?;
             }
         }
         Object::File(f) => {
             if f.is_built {
                 // built file (e.g. configure_file output): compile from build dir
-                let p = if f.subdir.is_empty() {
-                    f.path.clone()
-                } else {
-                    format!("{}/{}", f.subdir, f.path)
-                };
-                let lower = p.to_lowercase();
-                if lower.ends_with(".c")
-                    || lower.ends_with(".cc")
-                    || lower.ends_with(".cpp")
-                    || lower.ends_with(".cxx")
-                    || lower.ends_with(".m")
-                    || lower.ends_with(".mm")
-                {
-                    sources.push(format!("<genout:{}>", p));
-                } else {
-                    sources.push(format!("<orderonly:{}>", p));
-                }
+                sources.push(built_source(build_relative(&f.subdir, &f.path)));
             } else if Path::new(&f.path).is_absolute() {
                 sources.push(f.path.clone());
             } else if f.subdir.is_empty() {
-                sources.push(format!("{}/{}", source_root, f.path));
+                sources.push(format!("{}/{}", vm.source_root, f.path));
             } else {
-                sources.push(format!("{}/{}/{}", source_root, f.subdir, f.path));
+                sources.push(format!("{}/{}/{}", vm.source_root, f.subdir, f.path));
             }
         }
         Object::GeneratedList(data) => {
             for out in &data.outputs {
-                if is_compilable_source(out) {
-                    sources.push(format!("<genout:{}>", out));
-                } else {
-                    sources.push(format!("<orderonly:{}>", out));
-                }
+                sources.push(built_source(build_relative(&data.subdir, out)));
             }
             if data.outputs.is_empty() {
                 sources.push(format!("<generated:{}>", obj.to_display_string()));
             }
         }
         Object::CustomTarget(r) => {
-            let d = if r.subdir.is_empty() {
-                String::new()
-            } else {
-                format!("{}/", r.subdir)
-            };
             for o in &r.outputs {
-                if is_compilable_source(o) {
-                    sources.push(format!("<genout:{}{}>", d, o));
-                } else {
-                    sources.push(format!("<orderonly:{}{}>", d, o));
-                }
+                sources.push(built_source(build_relative(&r.subdir, o)));
             }
             if r.outputs.is_empty() {
                 sources.push(format!("<generated:{}>", obj.to_display_string()));
             }
         }
         Object::CustomTargetIndex(r, idx) => {
-            let d = if r.subdir.is_empty() {
-                String::new()
-            } else {
-                format!("{}/", r.subdir)
-            };
             if let Some(o) = r.outputs.get(*idx) {
-                if is_compilable_source(o) {
-                    sources.push(format!("<genout:{}{}>", d, o));
-                } else {
-                    sources.push(format!("<orderonly:{}{}>", d, o));
-                }
+                sources.push(built_source(build_relative(&r.subdir, o)));
             } else {
                 sources.push(format!("<generated:{}>", obj.to_display_string()));
             }
         }
         _ => {}
     }
+    Ok(())
 }
 
 fn builtin_executable(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
@@ -1204,10 +1329,16 @@ fn builtin_library(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
 fn builtin_both_libraries(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
     let shared = build_target_common(vm, args, TargetType::SharedLibrary, false)?;
     let static_lib = build_target_common(vm, args, TargetType::StaticLibrary, false)?;
-    Ok(Object::BothLibraries(
-        Box::new(shared),
-        Box::new(static_lib),
-    ))
+    let option = |name: &str| match vm.options.get(name) {
+        Some(Object::String(value)) => value.as_str(),
+        _ => "shared",
+    };
+    let preferred = match option("default_both_libraries") {
+        "auto" => option("default_library"),
+        kind => kind,
+    };
+    let (preferred, other) = if preferred == "static" { (static_lib, shared) } else { (shared, static_lib) };
+    Ok(Object::BothLibraries(Box::new(preferred), Box::new(other)))
 }
 
 fn builtin_shared_module(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
@@ -1237,7 +1368,28 @@ fn dependency_identity(args: &[CallArg]) -> String {
     identity.iter().map(|entry| format!("|{entry}")).collect()
 }
 
+fn dependency_lookup_view(mut object: Object, include_type: DependencyIncludeType) -> Object {
+    // A preserve (or omitted) lookup uses the cached object's first view.
+    // Explicit conversion is a copy, not a mutation of the cache.
+    if include_type != DependencyIncludeType::Preserve
+        && let Object::Dependency(dependency) = &mut object
+    {
+        dependency.include_type = include_type;
+    }
+    object
+}
+
 fn builtin_dependency(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
+    let include_type = match VM::get_arg_value(args, "include_type") {
+        None => DependencyIncludeType::Preserve,
+        Some(Object::String(value)) => DependencyIncludeType::parse(value)
+            .ok_or_else(|| format!("dependency include_type must be preserve, system, or non-system, not {value}"))?,
+        Some(_) => return Err("dependency include_type must be a string".to_string()),
+    };
+    resolve_dependency(vm, args, include_type).map(|object| dependency_lookup_view(object, include_type))
+}
+
+fn resolve_dependency(vm: &mut VM, args: &[CallArg], include_type: DependencyIncludeType) -> Result<Object, String> {
     let positional = VM::get_positional_args(args);
 
     // Check for disabler in positional args
@@ -1395,8 +1547,17 @@ fn builtin_dependency(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
             match dep {
                 Object::Dependency(d) if d.found => {
                     // If a version requirement is specified, check it
-                    if !version_req.is_empty() && !d.version.is_empty() {
-                        if !crate::options::version_compare(&d.version, version_req) {
+                    if !d.version.is_empty() {
+                        let requirements = VM::get_arg_string_array(args, "version");
+                        let matches = if d.kind == "pkgconfig" && !requirements.is_empty() {
+                            // A provider's advertised virtual version may differ
+                            // from its reported package version. Resolve the
+                            // constraint against the former, not d.version.
+                            crate::dependencies::find_pkgconfig(vm, n, args)?.is_some()
+                        } else {
+                            requirements.iter().all(|req| crate::options::version_compare(&d.version, req))
+                        };
+                        if !matches {
                             // Version doesn't match - return not-found
                             if !required {
                                 return Ok(Object::Dependency(DependencyData::not_found(&name)));
@@ -1417,7 +1578,7 @@ fn builtin_dependency(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
 
     // If disabled via feature, return not-found without trying
     if is_feature_disabled {
-        let obj = Object::Dependency(DependencyData::not_found(&name));
+        let obj = dependency_lookup_view(Object::Dependency(DependencyData::not_found(&name)), include_type);
         vm.build_data.dependencies.insert(cache_key, obj.clone());
         return Ok(obj);
     }
@@ -1461,7 +1622,7 @@ fn builtin_dependency(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
     } else {
         // Try system search - try each name in order
         for n in &names {
-            dep = crate::dependencies::find_dependency(vm, n, args);
+            dep = crate::dependencies::find_dependency(vm, n, args)?;
             let found = matches!(&dep, Some(Object::Dependency(d)) if d.found);
             if found {
                 break;
@@ -1580,10 +1741,10 @@ fn builtin_dependency(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
 
         // Step 1: Try implicit fallback by subproject directory name matching a dep name
         'implicit_dir: for n in &names {
-            let sp_dir = format!("{}/{}/{}", vm.top_source_root, vm.top_subproject_dir, n);
+            let sp_dir = format!("{}/{}/{}", vm.source_root, vm.top_subproject_dir, n);
             let sp_wrap = format!(
                 "{}/{}/{}.wrap",
-                vm.top_source_root, vm.top_subproject_dir, n
+                vm.source_root, vm.top_subproject_dir, n
             );
             if Path::new(&format!("{}/meson.build", sp_dir)).exists()
                 || Path::new(&sp_wrap).exists()
@@ -1638,7 +1799,7 @@ fn builtin_dependency(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
 
         // Step 2: Scan wrap files for [provide] sections
         if !matches!(&dep, Some(Object::Dependency(d)) if d.found) {
-            let sp_dir_path = format!("{}/{}", vm.top_source_root, vm.top_subproject_dir);
+            let sp_dir_path = format!("{}/{}", vm.source_root, vm.top_subproject_dir);
 
             // Collect wrap files to scan (top-level and nested from loaded subprojects)
             let mut wrap_files: Vec<std::path::PathBuf> = Vec::new();
@@ -1806,7 +1967,7 @@ fn builtin_dependency(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
         return Err(format!("Dependency '{}' not found", name));
     }
 
-    let obj = dep.unwrap_or_else(|| Object::Dependency(DependencyData::not_found(&name)));
+    let obj = dependency_lookup_view(dep.unwrap_or_else(|| Object::Dependency(DependencyData::not_found(&name))), include_type);
 
     // Only cache found deps; not-found from system search should not be cached
     // so that future calls with fallback can still try.
@@ -1849,7 +2010,8 @@ fn builtin_declare_dependency(vm: &mut VM, args: &[CallArg]) -> Result<Object, S
     if let Some(value) = VM::get_arg_value(args, "link_whole") {
         flatten_objects(&value, &mut link_whole);
     }
-    let include_dirs = target_include_dirs(vm, VM::get_arg_value(args, "include_directories"))?;
+    let TargetIncludeDirs { include_dirs, pkgconfig_include_dirs, include_dir_system } =
+        target_include_dirs(vm, VM::get_arg_value(args, "include_directories"))?;
 
     let version = VM::get_arg_str(args, "version", usize::MAX)
         .map(|s| s.to_string())
@@ -1867,12 +2029,14 @@ fn builtin_declare_dependency(vm: &mut VM, args: &[CallArg]) -> Result<Object, S
     }
 
     let mut sources = Vec::new();
-    if let Some(Object::Array(arr)) = VM::get_arg_value(args, "sources") {
-        for s in arr {
-            collect_sources(s, &vm.source_root, &mut sources);
+    if let Some(value) = VM::get_arg_value(args, "sources") {
+        collect_sources(vm, value, &mut sources)?;
+    }
+    // The target that uses the dependency can be in another directory.
+    for source in &mut sources {
+        if !source.starts_with('<') {
+            *source = target_output_path(&vm.source_root, &vm.current_subdir, source);
         }
-    } else if let Some(value) = VM::get_arg_value(args, "sources") {
-        collect_sources(&value, &vm.source_root, &mut sources);
     }
 
     let mut variables = HashMap::new();
@@ -1906,6 +2070,10 @@ fn builtin_declare_dependency(vm: &mut VM, args: &[CallArg]) -> Result<Object, S
         link_whole,
         sources,
         include_dirs,
+        include_dir_system,
+        include_type: DependencyIncludeType::Preserve,
+        pkgconfig_compile_args: None,
+        pkgconfig_include_dirs,
         dependencies,
         variables,
         version_reqs: Vec::new(),
@@ -1967,8 +2135,7 @@ fn builtin_find_program(vm: &mut VM, args: &[CallArg]) -> Result<Object, String>
     let is_feature_disabled = matches!(required_obj, Some(Object::Feature(FeatureState::Disabled)));
     let required = match required_obj {
         Some(Object::Bool(b)) => *b,
-        Some(Object::Feature(FeatureState::Disabled)) => false,
-        Some(Object::Feature(FeatureState::Enabled)) => true,
+        Some(Object::Feature(state)) => *state == FeatureState::Enabled,
         _ => true,
     };
 
@@ -2078,13 +2245,6 @@ fn builtin_find_program(vm: &mut VM, args: &[CallArg]) -> Result<Object, String>
         if Path::new(&src_path).exists() {
             candidates.push(src_path);
         }
-        // Also search source root directly (not just current subdir)
-        if !vm.current_subdir.is_empty() {
-            let root_path = format!("{}/{}", vm.source_root, name);
-            if Path::new(&root_path).exists() {
-                candidates.push(root_path);
-            }
-        }
         // Search on PATH manually
         if let Ok(path_env) = std::env::var("PATH") {
             for dir in path_env.split(':') {
@@ -2125,7 +2285,7 @@ fn builtin_find_program(vm: &mut VM, args: &[CallArg]) -> Result<Object, String>
 
     // Auto-load subproject from wrap files with [provide] program_names
     {
-        let subproject_dir_path = format!("{}/{}", vm.top_source_root, vm.top_subproject_dir);
+        let subproject_dir_path = format!("{}/{}", vm.source_root, vm.top_subproject_dir);
         if let Ok(entries) = std::fs::read_dir(&subproject_dir_path) {
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -2250,7 +2410,21 @@ fn builtin_custom_target(vm: &mut VM, args: &[CallArg]) -> Result<Object, String
 
     let mut input = Vec::new();
     if let Some(input_obj) = VM::get_arg_value(args, "input") {
-        collect_input_parts(vm, input_obj, &mut input);
+        let mut items = Vec::new();
+        flatten_objects(input_obj, &mut items);
+        for item in items {
+            if let Object::ExtractedObjects(objects) = item {
+                input.push(format!("<objects:{}>", vm.build_data.input_objects.len()));
+                vm.build_data.input_objects.push(objects);
+            } else {
+                collect_input_parts(vm, &item, &mut input)?;
+            }
+        }
+    }
+
+    let mut depend_files = Vec::new();
+    if let Some(files) = VM::get_arg_value(args, "depend_files") {
+        collect_input_parts(vm, files, &mut depend_files)?;
     }
 
     let mut output = Vec::new();
@@ -2267,24 +2441,33 @@ fn builtin_custom_target(vm: &mut VM, args: &[CallArg]) -> Result<Object, String
         }
         _ => {}
     }
+    // The names and the number of extracted objects aren't known yet, so no output can be named
+    // after them or after an input that follows them.
+    let is_objects = |input: &String| input.starts_with("<objects:");
+    let known_inputs = &input[..input.iter().position(is_objects).map_or(input.len(), |index| index + 1)];
+    let output = substitute(&output, known_inputs, &[]).map_err(|error| format!("custom_target '{name}': {error}"))?;
+    if output.iter().any(|output| output.contains("<objects:")) {
+        return Err(format!("custom_target '{name}': an output can't be named after extracted objects"));
+    }
+    // A target without a name has that of its first output.
+    let name = if name.is_empty() { output.first().cloned().unwrap_or_default() } else { name };
 
     let capture = VM::get_arg_bool(args, "capture", false);
     let feed = VM::get_arg_bool(args, "feed", false);
     let install = VM::get_arg_bool(args, "install", false);
-    let install_dir = VM::get_arg_string_array(args, "install_dir");
-    let install_tag = VM::get_arg_string_array(args, "install_tag");
+    let install_dir: Vec<String> = strings_or_false(args, "install_dir").into_iter().map(Option::unwrap_or_default).collect();
+    let install_mode = get_install_mode(args, install && install_dir.iter().any(|dir| !dir.is_empty()))?;
+    let install_tag = strings_or_false(args, "install_tag");
     let build_by_default = VM::get_arg_bool(args, "build_by_default", install);
     let build_always_stale = VM::get_arg_bool(args, "build_always_stale", false);
-    let depfile = VM::get_arg_str(args, "depfile", usize::MAX).map(String::from);
+    let depfile = VM::get_arg_str(args, "depfile", usize::MAX)
+        .map(|depfile| match input.first() {
+            Some(first) => depfile.replace("@BASENAME@", &file_stem(first)).replace("@PLAINNAME@", &file_name(first)),
+            None => depfile.to_string(),
+        });
     let mut ct_depends: Vec<Object> = Vec::new();
-    if let Some(dep_val) = VM::get_arg_value(args, "depends") {
-        match dep_val {
-            Object::Array(arr) => ct_depends.extend(arr.iter().cloned()),
-            Object::CustomTarget(_) | Object::CustomTargetIndex(_, _) | Object::File(_) => {
-                ct_depends.push(dep_val.clone());
-            }
-            _ => {}
-        }
+    if let Some(depends) = VM::get_arg_value(args, "depends") {
+        push_custom_target_depends(depends, &mut ct_depends);
     }
     for dep in command_deps {
         if !ct_depends
@@ -2294,16 +2477,12 @@ fn builtin_custom_target(vm: &mut VM, args: &[CallArg]) -> Result<Object, String
             ct_depends.push(dep);
         }
     }
-    let ct_env: HashMap<String, String> = match VM::get_arg_value(args, "env") {
-        Some(Object::Environment(e)) => e.to_map(),
-        Some(Object::Dict(d)) => d
-            .iter()
-            .map(|(k, v)| (k.clone(), v.to_string_value()))
-            .collect(),
-        _ => HashMap::new(),
-    };
+    let ct_env = env_argument(args)?;
 
     let id = format!("custom_target:{}@{}", name, vm.current_subdir);
+    if vm.build_data.custom_targets.iter().any(|target| target.id == id) {
+        return Err(already_exists(&name));
+    }
     let subdir = vm.current_subdir.clone();
 
     let ct = CustomTarget {
@@ -2313,20 +2492,22 @@ fn builtin_custom_target(vm: &mut VM, args: &[CallArg]) -> Result<Object, String
         input,
         output: output.clone(),
         depends: ct_depends,
-        depend_files: Vec::new(),
+        depend_files,
         depfile,
         capture,
         feed,
         install,
         install_dir,
+        install_mode,
         install_tag,
+        subproject: vm.subproject_name.clone(),
         build_by_default,
         build_always_stale,
         env: ct_env,
         subdir: subdir.clone(),
     };
 
-    vm.build_data.custom_targets.push(ct);
+    vm.build_data.record_custom_target(ct);
 
     Ok(Object::CustomTarget(CustomTargetRef {
         name,
@@ -2334,6 +2515,11 @@ fn builtin_custom_target(vm: &mut VM, args: &[CallArg]) -> Result<Object, String
         outputs: output,
         subdir,
     }))
+}
+
+/// What the `env` keyword argument changes in the environment of a command.
+fn env_argument(args: &[CallArg]) -> Result<EnvChanges, String> {
+    VM::get_arg_value(args, "env").map_or(Ok(Vec::new()), |env| env_changes(env, "set", ":"))
 }
 
 fn builtin_run_target(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
@@ -2350,26 +2536,103 @@ fn builtin_run_target(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
         .ok_or("run_target requires a name")?;
 
     let mut command = Vec::new();
-    if let Some(Object::Array(arr)) = VM::get_arg_value(args, "command") {
-        for item in arr {
-            command.push(item.to_string_value());
-        }
+    let mut depends = Vec::new();
+    let command_value = VM::get_arg_value(args, "command").ok_or("run_target requires 'command'")?;
+    collect_command_parts(vm, &resolve_command_first(vm, command_value)?, &mut command, &mut depends);
+    if command.is_empty() {
+        return Err("run_target: 'command' cannot be empty".to_string());
     }
-
-    vm.build_data.run_targets.push(RunTarget {
-        name: name.clone(),
-        command,
-        depends: Vec::new(),
-        env: HashMap::new(),
-        subdir: vm.current_subdir.clone(),
-    });
-
-    Ok(Object::None)
+    wrap_script_command(&mut command);
+    if let Some(value) = VM::get_arg_value(args, "depends") {
+        push_custom_target_depends(value, &mut depends);
+    }
+    let env = env_argument(args)?;
+    refuse_second_run_target(vm, &name)?;
+    Ok(record_run_target(vm, name, command, depends, env))
 }
 
-fn builtin_alias_target(_vm: &mut VM, _args: &[CallArg]) -> Result<Object, String> {
-    // Alias targets are a thin wrapper — just return None for now
-    Ok(Object::None)
+fn builtin_alias_target(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
+    let positional = VM::get_positional_args(args);
+    let Some((Object::String(name), targets)) = positional.split_first() else {
+        return Err("alias_target requires a name".to_string());
+    };
+    if targets.is_empty() {
+        return Err("alias_target requires a target".to_string());
+    }
+    let mut depends = Vec::new();
+    for target in targets {
+        push_custom_target_depends(target, &mut depends);
+    }
+    refuse_second_run_target(vm, name)?;
+    Ok(record_run_target(vm, name.clone(), Vec::new(), depends, Vec::new()))
+}
+
+fn refuse_second_run_target(vm: &VM, name: &str) -> Result<(), String> {
+    match vm.build_data.run_targets.iter().any(|target| target.name == name && target.subproject == vm.subproject_name) {
+        true => Err(already_exists(name)),
+        false => Ok(()),
+    }
+}
+
+/// Record a target that only runs by name, and return what other targets depend on.
+pub(crate) fn record_run_target(
+    vm: &mut VM,
+    name: String,
+    command: Vec<String>,
+    depends: Vec<Object>,
+    env: EnvChanges,
+) -> Object {
+    let target = RunTarget {
+        name: name.clone(),
+        command,
+        depends,
+        env,
+        subdir: vm.current_subdir.clone(),
+        subproject: vm.subproject_name.clone(),
+    };
+    let ninja_name = target.ninja_name();
+    vm.build_data.run_targets.push(target);
+    Object::CustomTarget(CustomTargetRef {
+        name,
+        id: format!("run_target:{ninja_name}"),
+        outputs: vec![ninja_name],
+        subdir: String::new(),
+    })
+}
+
+fn render_meson_defines(content: &str, values: &[(String, Object)]) -> Result<String, String> {
+    let mut rendered = String::new();
+    for line in content.split_inclusive('\n') {
+        if !line.trim_start().starts_with("#mesondefine") {
+            rendered.push_str(line);
+            continue;
+        }
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        if tokens.len() != 2 {
+            return Err(format!("#mesondefine does not contain exactly two tokens: {}", line.trim()));
+        }
+        let name = tokens[1];
+        match values.iter().find(|(key, _)| key == name).map(|(_, value)| value) {
+            None => rendered.push_str(&format!("/* #undef {name} */\n")),
+            Some(Object::Bool(true)) => rendered.push_str(&format!("#define {name}\n")),
+            Some(Object::Bool(false)) => rendered.push_str(&format!("#undef {name}\n")),
+            Some(Object::Int(value)) => rendered.push_str(&format!("#define {name} {value}\n")),
+            Some(Object::String(value)) => {
+                rendered.push_str(format!("#define {name} {value}").trim_end());
+                rendered.push('\n');
+            }
+            Some(_) => return Err(format!("#mesondefine argument \"{name}\" is of unknown type")),
+        }
+    }
+    Ok(rendered)
+}
+
+// A setup-time output whose bytes have not changed must not dirty its readers.
+fn write_configured_file(path: &str, contents: &[u8]) -> std::io::Result<()> {
+    if std::fs::read(path).is_ok_and(|existing| existing == contents) {
+        return Ok(());
+    }
+    std::fs::write(path, contents)
 }
 
 fn builtin_configure_file(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
@@ -2431,10 +2694,56 @@ fn builtin_configure_file(vm: &mut VM, args: &[CallArg]) -> Result<Object, Strin
             .map(|dir| !dir.is_empty())
             .unwrap_or(false)
     });
-    let install_tag = VM::get_arg_str(args, "install_tag", usize::MAX).map(String::from);
+    let install_tag = install_tag(args);
+    let install_mode = get_install_mode(args, install)?;
     let capture = VM::get_arg_bool(args, "capture", false);
     let depfile = VM::get_arg_str(args, "depfile", usize::MAX).map(String::from);
     let copy = VM::get_arg_bool(args, "copy", false);
+
+    let input_paths: Vec<String> = {
+        let value = VM::get_arg_value(args, "input");
+        let items: Vec<&Object> = match value {
+            Some(Object::Array(arr)) => arr.iter().collect(),
+            Some(item) => vec![item],
+            None => Vec::new(),
+        };
+        items
+            .into_iter()
+            .filter_map(|item| match item {
+                Object::String(s) => Some(if vm.current_subdir.is_empty() {
+                    format!("{}/{}", vm.source_root, s)
+                } else {
+                    format!("{}/{}/{}", vm.source_root, vm.current_subdir, s)
+                }),
+                Object::File(f) => Some(if f.is_built {
+                    if f.subdir.is_empty() {
+                        format!("{}/{}", vm.build_root, f.path)
+                    } else {
+                        format!("{}/{}/{}", vm.build_root, f.subdir, f.path)
+                    }
+                } else if f.subdir.is_empty() {
+                    format!("{}/{}", vm.source_root, f.path)
+                } else {
+                    format!("{}/{}/{}", vm.source_root, f.subdir, f.path)
+                }),
+                _ => None,
+            })
+            .collect()
+    };
+    for path in &input_paths {
+        vm.add_definition_file(path);
+    }
+    let output = if input_paths.is_empty() {
+        output
+    } else {
+        substitute_filename_templates(&output, &input_paths)?
+    };
+    let depfile = match depfile {
+        Some(depfile) if !input_paths.is_empty() => {
+            Some(substitute_filename_templates(&depfile, &input_paths)?)
+        }
+        depfile => depfile,
+    };
 
     let mut command = Vec::new();
     if let Some(Object::Array(arr)) = VM::get_arg_value(args, "command") {
@@ -2539,60 +2848,81 @@ fn builtin_configure_file(vm: &mut VM, args: &[CallArg]) -> Result<Object, Strin
             };
             let mut content = std::fs::read_to_string(&input_path)
                 .map_err(|e| format!("configure_file: cannot read {input_path}: {e}"))?;
-            // Substitute @VAR@ patterns from configuration data
-            if let Some(Object::ConfigurationData(ref cfg)) = configuration {
-                let values = cfg.values.borrow();
-                for (key, (val, _)) in values.iter() {
-                    let pattern = format!("@{}@", key);
-                    content = content.replace(&pattern, &val.to_string_value());
-                }
-            } else if let Some(Object::Dict(ref dict)) = configuration {
-                for (key, val) in dict {
-                    let pattern = format!("@{}@", key);
-                    content = content.replace(&pattern, &val.to_string_value());
-                }
+            let values: Vec<(String, Object)> = match &configuration {
+                Some(Object::ConfigurationData(cfg)) => cfg.values.borrow().iter()
+                    .map(|(key, (value, _))| (key.clone(), value.clone())).collect(),
+                Some(Object::Dict(dict)) => dict.clone(),
+                _ => Vec::new(),
+            };
+            if format == "meson" {
+                content = render_meson_defines(&content, &values)?;
             }
-            std::fs::write(&output_path, &content)
+            for (key, value) in &values {
+                let pattern = format!("@{}@", key);
+                content = content.replace(&pattern, &value.to_string_value());
+            }
+            write_configured_file(&output_path, content.as_bytes())
                 .map_err(|e| format!("configure_file: cannot write {output_path}: {e}"))?;
         } else {
-            // No input: emit #define/#undef per configuration value (Meson c-format)
-            let mut lines: Vec<String> = vec![
-                "/*".to_string(),
-                " * Autogenerated by the Meson build system.".to_string(),
-                " * Do not edit, your changes will be lost.".to_string(),
-                " */".to_string(),
-                String::new(),
-                "#pragma once".to_string(),
-                String::new(),
-            ];
-            let mut entries: Vec<(String, Object)> = Vec::new();
+            // No input: emit #define/#undef per configuration value in the
+            // C preprocessor (output_format: 'c') or NASM ('nasm') syntax.
+            let (mut lines, prefix): (Vec<String>, char) = match output_format.as_str() {
+                "nasm" => (
+                    vec![
+                        "; Autogenerated by the Meson build system.".to_string(),
+                        "; Do not edit, your changes will be lost.".to_string(),
+                        String::new(),
+                    ],
+                    '%',
+                ),
+                _ => (
+                    vec![
+                        "/*".to_string(),
+                        " * Autogenerated by the Meson build system.".to_string(),
+                        " * Do not edit, your changes will be lost.".to_string(),
+                        " */".to_string(),
+                        String::new(),
+                        "#pragma once".to_string(),
+                        String::new(),
+                    ],
+                    '#',
+                ),
+            };
+            let mut entries: Vec<(String, Object, Option<String>)> = Vec::new();
             match configuration {
                 Some(Object::ConfigurationData(ref cfg)) => {
-                    for (k, (v, _)) in cfg.values.borrow().iter() {
-                        entries.push((k.clone(), v.clone()));
+                    for (k, (v, description)) in cfg.values.borrow().iter() {
+                        entries.push((k.clone(), v.clone(), description.clone()));
                     }
                 }
                 Some(Object::Dict(ref dict)) => {
                     for (k, v) in dict {
-                        entries.push((k.clone(), v.clone()));
+                        entries.push((k.clone(), v.clone(), None));
                     }
                 }
                 _ => {}
             }
             entries.sort_by(|a, b| a.0.cmp(&b.0));
-            for (k, v) in entries {
-                match v {
-                    Object::Bool(true) => lines.push(format!("#define {k}")),
-                    Object::Bool(false) => lines.push(format!("#undef {k}")),
-                    Object::Int(n) => lines.push(format!("#define {k} {n}")),
-                    Object::String(s) => lines.push(format!("#define {k} {s}")),
-                    _ => lines.push(format!("#define {k} {}", v.to_string_value())),
+            for (k, v, description) in entries {
+                if let Some(description) = description.filter(|text| !text.is_empty()) {
+                    if prefix == '%' {
+                        lines.push(format!("; {}", description.lines().collect::<Vec<_>>().join("\n; ")));
+                    } else {
+                        lines.push(format!("/* {description} */"));
+                    }
                 }
-            }
-            if lines.len() > 6 {
+                match v {
+                    Object::Bool(true) => lines.push(format!("{prefix}define {k}")),
+                    Object::Bool(false) => lines.push(format!("{prefix}undef {k}")),
+                    Object::Int(n) => lines.push(format!("{prefix}define {k} {n}")),
+                    Object::String(s) => lines.push(format!("{prefix}define {k} {s}")),
+                    _ => lines.push(format!("{prefix}define {k} {}", v.to_string_value())),
+                }
                 lines.push(String::new());
             }
-            std::fs::write(&output_path, lines.join("\n"))
+            // Joining the final empty line preserves the trailing blank line.
+            lines.push(String::new());
+            write_configured_file(&output_path, lines.join("\n").as_bytes())
                 .map_err(|e| format!("configure_file: cannot write {output_path}: {e}"))?;
         }
     } else if !command.is_empty() {
@@ -2614,10 +2944,13 @@ fn builtin_configure_file(vm: &mut VM, args: &[CallArg]) -> Result<Object, Strin
             }
             s = s.replace("@OUTPUT@", &output_path);
             if let Some(ref inp) = input {
-                let basename = inp.rsplit('/').next().unwrap_or(inp);
+                let name = inp.rsplit('/').next().unwrap_or(inp);
+                let basename = Path::new(name)
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or(name);
                 s = s.replace("@BASENAME@", basename);
-                let plainname = basename.rsplit('.').next_back().unwrap_or(basename);
-                s = s.replace("@PLAINNAME@", plainname);
+                s = s.replace("@PLAINNAME@", name);
             }
             if let Some(ref dep) = depfile {
                 s = s.replace("@DEPFILE@", &format!("{}/{}", build_subdir, dep));
@@ -2635,6 +2968,7 @@ fn builtin_configure_file(vm: &mut VM, args: &[CallArg]) -> Result<Object, Strin
             resolved_command.push(s);
         }
         if !resolved_command.is_empty() {
+            vm.add_command_definition_files(&resolved_command, Path::new(&build_subdir));
             let (cmd, cmd_args) = crate::builtins::functions::resolve_script_interp(
                 resolved_command[0].clone(),
                 resolved_command[1..].to_vec(),
@@ -2655,8 +2989,19 @@ fn builtin_configure_file(vm: &mut VM, args: &[CallArg]) -> Result<Object, Strin
                 return Err(format!("configure_file: command {command_line} failed with {}: {}", result.status, stderr.trim()));
             }
             if capture {
-                std::fs::write(&output_path, &result.stdout)
+                write_configured_file(&output_path, &result.stdout)
                     .map_err(|e| format!("configure_file: cannot write {output_path}: {e}"))?;
+            }
+            if let Some(dep) = &depfile {
+                let path = format!("{build_subdir}/{dep}");
+                let content = std::fs::read(&path)
+                    .map_err(|e| format!("configure_file: cannot read depfile {path}: {e}"))?;
+                let reported = ninja::build::depfile::parse(&content)
+                    .map_err(|e| format!("configure_file: {path}: {e}"))?;
+                for input in reported.ins {
+                    let input = std::ffi::OsStr::from_bytes(&input);
+                    vm.add_definition_file(Path::new(&build_subdir).join(input));
+                }
             }
         }
     }
@@ -2671,10 +3016,13 @@ fn builtin_configure_file(vm: &mut VM, args: &[CallArg]) -> Result<Object, Strin
         encoding,
         install,
         install_dir,
+        install_mode,
         install_tag,
         capture,
         depfile,
         subdir: vm.current_subdir.clone(),
+        path: output_path,
+        subproject: vm.subproject_name.clone(),
     });
 
     Ok(Object::File(FileData {
@@ -2684,29 +3032,68 @@ fn builtin_configure_file(vm: &mut VM, args: &[CallArg]) -> Result<Object, Strin
     }))
 }
 
+fn substitute_filename_templates(template: &str, inputs: &[String]) -> Result<String, String> {
+    match substitute(&[template.to_string()], inputs, &[])?.as_slice() {
+        [name] => Ok(name.clone()),
+        _ => Err(format!("'{template}' stands for more than one file")),
+    }
+}
+
 fn builtin_vcs_tag(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
-    let input = VM::get_arg_str(args, "input", usize::MAX)
-        .unwrap_or("")
-        .to_string();
+    let mut input = Vec::new();
+    if let Some(value) = VM::get_arg_value(args, "input") {
+        collect_input_parts(vm, value, &mut input)?;
+    }
     let output = VM::get_arg_str(args, "output", usize::MAX)
         .ok_or("vcs_tag requires 'output'")?
         .to_string();
     let fallback = VM::get_arg_str(args, "fallback", usize::MAX)
-        .unwrap_or("")
-        .to_string();
+        .map(String::from)
+        .unwrap_or_else(|| vm.project.as_ref().map(|p| p.version.clone()).unwrap_or_default());
     let replace_string = VM::get_arg_str(args, "replace_string", usize::MAX)
         .unwrap_or("@VCS_TAG@")
         .to_string();
+    let source_dir = if vm.current_subdir.is_empty() {
+        vm.source_root.clone()
+    } else {
+        format!("{}/{}", vm.source_root, vm.current_subdir)
+    };
 
-    // Generate as a custom target that runs git describe
-    let command = vec![
-        "sh".to_string(),
-        "-c".to_string(),
-        format!(
-            "git -C {} describe --dirty --always 2>/dev/null || echo '{}'",
-            vm.source_root, fallback
-        ),
-    ];
+    let install = VM::get_arg_bool(args, "install", false);
+    let install_dir = VM::get_arg_str(args, "install_dir", usize::MAX).map(String::from);
+    if install && install_dir.is_none() {
+        return Err("vcs_tag: \"install_dir\" keyword argument must be set when \"install\" is true.".to_string());
+    }
+
+    // As Meson: an explicit command runs as given (its program resolved like
+    // find_program); otherwise a git checkout at or above the source directory
+    // supplies `git describe`, and without one the fallback is the tag.
+    let mut vcs_command = Vec::new();
+    let mut depends = Vec::new();
+    if let Some(value) = VM::get_arg_value(args, "command") {
+        // Without its program the command fails, and the fallback is the tag.
+        let value = resolve_command_first(vm, value).unwrap_or_else(|_| value.clone());
+        collect_command_parts(vm, &value, &mut vcs_command, &mut depends);
+        wrap_script_command(&mut vcs_command);
+    } else if Path::new(&source_dir).ancestors().any(|dir| dir.join(".git").exists()) {
+        if let Ok(git) = resolve_command_program(vm, "git") {
+            collect_command_parts(vm, &git, &mut vcs_command, &mut depends);
+            vcs_command.extend(["describe".into(), "--dirty=+".into(), "--always".into()]);
+        }
+    }
+
+    let mut command = crate::cli::meson_invocation();
+    command.extend([
+        "--internal".to_string(),
+        cli_command_vcstagger!().to_string(),
+        "@INPUT0@".to_string(),
+        "@OUTPUT0@".to_string(),
+        fallback,
+        source_dir,
+        replace_string,
+        "(.*)".to_string(),
+    ]);
+    command.extend(vcs_command);
 
     let id = format!("vcs_tag:{}@{}", output, vm.current_subdir);
     let subdir = vm.current_subdir.clone();
@@ -2715,27 +3102,23 @@ fn builtin_vcs_tag(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
         name: format!("vcs_tag_{}", output),
         id: id.clone(),
         command,
-        input: if input.is_empty() {
-            vec![]
-        } else {
-            vec![input]
-        },
+        input,
         output: vec![output.clone()],
-        depends: Vec::new(),
+        depends,
         depend_files: Vec::new(),
         depfile: None,
-        capture: true,
+        capture: false,
         feed: false,
-        install: false,
-        install_dir: Vec::new(),
-        install_tag: Vec::new(),
+        install,
+        install_dir: install_dir.into_iter().collect(),
+        install_mode: get_install_mode(args, install)?,
+        install_tag: strings_or_false(args, "install_tag"),
+        subproject: vm.subproject_name.clone(),
         build_by_default: true,
         build_always_stale: true,
-        env: HashMap::new(),
+        env: Vec::new(),
         subdir: subdir.clone(),
     });
-
-    let _ = replace_string; // Used during actual generation
 
     Ok(Object::CustomTarget(CustomTargetRef {
         name: format!("vcs_tag_{}", output),
@@ -2746,11 +3129,6 @@ fn builtin_vcs_tag(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
 }
 
 fn builtin_install_headers(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
-    let positional = VM::get_positional_args(args);
-    let mut sources = Vec::new();
-    for arg in &positional {
-        collect_install_sources(vm, arg, &mut sources);
-    }
     let install_dir = VM::get_arg_str(args, "install_dir", usize::MAX).map(String::from);
     let subdir = VM::get_arg_str(args, "subdir", usize::MAX).map(String::from);
     if install_dir.is_some() && subdir.is_some() {
@@ -2759,40 +3137,25 @@ fn builtin_install_headers(vm: &mut VM, args: &[CallArg]) -> Result<Object, Stri
                 .to_string(),
         );
     }
-    let mut full_dir = install_dir
+    let mut headers = install_declaration(vm, args)?;
+    // With `install_dir`, Meson does not keep the path.
+    headers.preserve_path &= install_dir.is_none();
+    headers.install_dir = install_dir
         .unwrap_or_else(|| crate::options::builtin_string(&vm.options, "includedir"));
     if let Some(subdir) = subdir {
-        full_dir = crate::options::join_install_path(&full_dir, &subdir);
+        headers.install_dir = crate::options::join_install_path(&headers.install_dir, &subdir);
     }
-    let preserve_path = VM::get_arg_bool(args, "preserve_path", false);
-
-    vm.build_data.install_headers.push(InstallData {
-        sources,
-        install_dir: full_dir,
-        install_mode: get_install_mode(args),
-        rename: Vec::new(),
-        subdir: vm.current_subdir.clone(),
-        preserve_path,
-        strip_directory: false,
-        exclude_files: Vec::new(),
-        exclude_directories: Vec::new(),
-        follow_symlinks: None,
-    });
+    headers.install_mode = get_install_mode(args, !headers.sources.is_empty())?;
+    vm.build_data.install_headers.push(headers);
     Ok(Object::None)
 }
 
 fn builtin_install_data(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
-    let positional = VM::get_positional_args(args);
-    let mut sources = Vec::new();
-    for arg in &positional {
-        collect_install_sources(vm, arg, &mut sources);
+    let mut data = install_declaration(vm, args)?;
+    if let Some(sources) = VM::get_arg_value(args, "sources") {
+        collect_install_sources(vm, sources, &mut data.sources)?;
     }
-    if let Some(Object::Array(arr)) = VM::get_arg_value(args, "sources") {
-        for s in arr {
-            collect_install_sources(vm, s, &mut sources);
-        }
-    }
-    let install_dir = VM::get_arg_str(args, "install_dir", usize::MAX)
+    data.install_dir = VM::get_arg_str(args, "install_dir", usize::MAX)
         .map(String::from)
         .unwrap_or_else(|| {
             let project_name = vm
@@ -2805,134 +3168,155 @@ fn builtin_install_data(vm: &mut VM, args: &[CallArg]) -> Result<Object, String>
                 &project_name,
             )
         });
-    let rename = VM::get_arg_string_array(args, "rename");
-    if !rename.is_empty() && rename.len() != sources.len() {
+    data.rename = VM::get_arg_string_array(args, "rename");
+    if !data.rename.is_empty() && data.rename.len() != data.sources.len() {
         return Err(
             "\"rename\" and \"sources\" argument lists must be the same length if \"rename\" is given."
                 .to_string(),
         );
     }
-    let preserve_path = VM::get_arg_bool(args, "preserve_path", false);
-
-    vm.build_data.install_data.push(InstallData {
-        sources,
-        install_dir,
-        install_mode: get_install_mode(args),
-        rename,
-        subdir: vm.current_subdir.clone(),
-        preserve_path,
-        strip_directory: false,
-        exclude_files: Vec::new(),
-        exclude_directories: Vec::new(),
-        follow_symlinks: None,
-    });
+    data.install_mode = get_install_mode(args, !data.sources.is_empty())?;
+    vm.build_data.install_data.push(data);
     Ok(Object::None)
 }
 
 fn builtin_install_subdir(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
-    let positional = VM::get_positional_args(args);
-    let dir = positional
-        .first()
-        .and_then(|v| {
-            if let Object::String(s) = v {
-                Some(s.clone())
-            } else {
-                None
-            }
-        })
-        .ok_or("install_subdir requires directory name")?;
-    let install_dir = VM::get_arg_str(args, "install_dir", usize::MAX)
+    let Some(Object::String(directory)) = VM::get_positional_args(args).first().copied() else {
+        return Err("install_subdir requires directory name".to_string());
+    };
+    let mut data = install_options(vm, args);
+    data.sources.push(InstallSource {
+        path: target_output_path(&vm.source_root, &vm.current_subdir, directory),
+        name: directory.clone(),
+    });
+    data.install_dir = VM::get_arg_str(args, "install_dir", usize::MAX)
         .ok_or("install_subdir requires install_dir")?
         .to_string();
-    let strip_directory = VM::get_arg_bool(args, "strip_directory", false);
-    let exclude_files = VM::get_arg_string_array(args, "exclude_files");
-    let exclude_directories = VM::get_arg_string_array(args, "exclude_directories");
-
-    vm.build_data.install_subdirs.push(InstallData {
-        sources: vec![dir],
-        install_dir,
-        install_mode: get_install_mode(args),
-        rename: Vec::new(),
-        subdir: vm.current_subdir.clone(),
-        preserve_path: false,
-        strip_directory,
-        exclude_files,
-        exclude_directories,
-        follow_symlinks: None,
-    });
+    data.strip_directory = VM::get_arg_bool(args, "strip_directory", false);
+    data.exclude_files = VM::get_arg_string_array(args, "exclude_files");
+    data.exclude_directories = VM::get_arg_string_array(args, "exclude_directories");
+    data.install_mode = get_install_mode(args, !data.sources.is_empty())?;
+    vm.build_data.install_subdirs.push(data);
     Ok(Object::None)
 }
 
 fn builtin_install_man(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
-    let positional = VM::get_positional_args(args);
-    let mut sources = Vec::new();
-    for arg in &positional {
-        collect_install_sources(vm, arg, &mut sources);
-    }
-    let install_dir = VM::get_arg_str(args, "install_dir", usize::MAX)
-        .map(String::from)
-        .unwrap_or_default();
-
-    vm.build_data.install_man.push(InstallData {
-        sources,
-        install_dir,
-        install_mode: get_install_mode(args),
-        rename: Vec::new(),
-        subdir: vm.current_subdir.clone(),
-        preserve_path: false,
-        strip_directory: false,
-        exclude_files: Vec::new(),
-        exclude_directories: Vec::new(),
-        follow_symlinks: None,
-    });
+    let mut data = install_declaration(vm, args)?;
+    data.install_dir =
+        VM::get_arg_str(args, "install_dir", usize::MAX).map(String::from).unwrap_or_default();
+    data.locale = VM::get_arg_str(args, "locale", usize::MAX).map(String::from);
+    data.install_mode = get_install_mode(args, !data.sources.is_empty())?;
+    vm.build_data.install_man.push(data);
     Ok(Object::None)
 }
 
-fn get_install_mode(args: &[CallArg]) -> Option<Vec<String>> {
+/// What every function that installs files takes.
+fn install_declaration(vm: &VM, args: &[CallArg]) -> Result<InstallData, String> {
+    let mut data = install_options(vm, args);
+    for arg in VM::get_positional_args(args) {
+        collect_install_sources(vm, arg, &mut data.sources)?;
+    }
+    Ok(data)
+}
+
+fn install_options(vm: &VM, args: &[CallArg]) -> InstallData {
+    InstallData {
+        install_tag: install_tag(args),
+        preserve_path: VM::get_arg_bool(args, "preserve_path", false),
+        follow_symlinks: match VM::get_arg_value(args, "follow_symlinks") {
+            Some(Object::Bool(follow)) => Some(*follow),
+            _ => None,
+        },
+        subproject: vm.subproject_name.clone(),
+        ..InstallData::default()
+    }
+}
+
+fn install_tag(args: &[CallArg]) -> Option<String> {
+    VM::get_arg_str(args, "install_tag", usize::MAX).map(String::from)
+}
+
+/// A string, `false`, or a list of these, with `None` for `false`.
+fn strings_or_false(args: &[CallArg], name: &str) -> Vec<Option<String>> {
+    let items = match VM::get_arg_value(args, name) {
+        Some(Object::Array(items)) => items.as_slice(),
+        Some(item) => std::slice::from_ref(item),
+        None => &[],
+    };
+    items
+        .iter()
+        .filter_map(|item| match item {
+            Object::String(value) => Some(Some(value.clone())),
+            Object::Bool(false) => Some(None),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(crate) fn get_install_mode(args: &[CallArg], installed: bool) -> Result<Option<Vec<String>>, String> {
+    // The install plan currently stores permissions only. Check the raw
+    // positions before conversion: an empty string is an explicit owner or
+    // group, whereas False leaves that setting unchanged.
+    if installed && let Some(Object::Array(items)) = VM::get_arg_value(args, "install_mode") {
+        if items.len() > 3 {
+            return Err("install_mode may have at most 3 elements".to_string());
+        }
+        for (slot, item) in items.iter().skip(1).enumerate() {
+            let component = if slot == 0 { "owner" } else { "group" };
+            match item {
+                Object::Bool(false) => {},
+                Object::String(_) | Object::Int(_) => return Err(format!(
+                    "install_mode {component} is not supported; use false to leave it unchanged"
+                )),
+                _ => return Err(format!(
+                    "install_mode {component} must be a string, number, or false"
+                )),
+            }
+        }
+    }
     let mode = match VM::get_arg_value(args, "install_mode") {
         Some(Object::Array(items)) => items
             .iter()
             .filter_map(|item| match item {
                 Object::String(value) => Some(value.clone()),
                 Object::Int(value) => Some(value.to_string()),
+                // Keeps its place, for a mode that sets only the owner.
+                Object::Bool(false) => Some(String::new()),
                 _ => None,
             })
             .collect(),
         Some(Object::String(value)) => vec![value.clone()],
         _ => Vec::new(),
     };
-    if mode.is_empty() { None } else { Some(mode) }
+    Ok(if mode.is_empty() { None } else { Some(mode) })
 }
 
-fn collect_install_sources(vm: &VM, obj: &Object, sources: &mut Vec<String>) {
+fn collect_install_sources(vm: &VM, obj: &Object, sources: &mut Vec<InstallSource>) -> Result<(), String> {
     match obj {
-        Object::String(value) => sources.push(value.clone()),
-        Object::File(file) => {
-            if file.is_built {
-                let path = if file.subdir.is_empty() {
-                    file.path.clone()
-                } else {
-                    format!("{}/{}", file.subdir, file.path)
-                };
-                sources.push(format!("{}/{}", vm.build_root, path));
-            } else {
-                sources.push(file.path.clone());
-            }
-        }
+        Object::String(name) => sources.push(InstallSource { path: named_source(vm, name)?, name: name.clone() }),
+        Object::File(file) => sources.push(InstallSource {
+            path: resolved_file_path(vm, file),
+            name: file.path.clone(),
+        }),
         Object::Array(items) => {
             for item in items {
-                collect_install_sources(vm, item, sources);
+                collect_install_sources(vm, item, sources)?;
             }
         }
         _ => {}
     }
+    Ok(())
 }
 
 fn builtin_install_emptydir(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
-    let positional = VM::get_positional_args(args);
-    for arg in &positional {
-        if let Object::String(s) = arg {
-            vm.build_data.install_empty_dirs.push(s.clone());
+    for arg in VM::get_positional_args(args) {
+        if let Object::String(path) = arg {
+            vm.build_data.install_empty_dirs.push(EmptyDirData {
+                path: path.clone(),
+                install_mode: get_install_mode(args, true)?,
+                install_tag: install_tag(args),
+                subproject: vm.subproject_name.clone(),
+            });
         }
     }
     Ok(Object::None)
@@ -2961,6 +3345,8 @@ fn builtin_install_symlink(vm: &mut VM, args: &[CallArg]) -> Result<Object, Stri
         name,
         target: pointing_to,
         install_dir,
+        install_tag: install_tag(args),
+        subproject: vm.subproject_name.clone(),
     });
     Ok(Object::None)
 }
@@ -2970,63 +3356,249 @@ fn builtin_test_or_bench(
     args: &[CallArg],
     is_benchmark: bool,
 ) -> Result<Object, String> {
-    let positional = VM::get_positional_args(args);
-    let name = positional
-        .first()
-        .and_then(|v| {
-            if let Object::String(s) = v {
-                Some(s.clone())
-            } else {
-                None
-            }
-        })
-        .ok_or("test/benchmark requires a name")?;
-    let exe = positional
-        .get(1)
-        .cloned()
-        .ok_or("test/benchmark requires an executable")?
-        .clone();
-
-    let test_args = VM::get_arg_string_array(args, "args");
-    let should_fail = VM::get_arg_bool(args, "should_fail", false);
-    let timeout = VM::get_arg_int(args, "timeout", if is_benchmark { 0 } else { 30 });
-    let workdir = VM::get_arg_str(args, "workdir", usize::MAX).map(String::from);
-    let protocol = VM::get_arg_str(args, "protocol", usize::MAX)
-        .unwrap_or("exitcode")
-        .to_string();
-    let priority = VM::get_arg_int(args, "priority", 0);
-    let suite = VM::get_arg_string_array(args, "suite");
-    let is_parallel = VM::get_arg_bool(args, "is_parallel", true);
-    let verbose = VM::get_arg_bool(args, "verbose", false);
-
-    let env = if let Some(Object::Environment(e)) = VM::get_arg_value(args, "env") {
-        e.to_map()
-    } else {
-        HashMap::new()
-    };
-
-    let test = TestDef {
-        name,
-        exe,
-        args: test_args,
-        env,
-        should_fail,
-        timeout,
-        workdir,
-        protocol,
-        priority,
-        suite,
-        depends: Vec::new(),
-        is_parallel,
-        verbose,
-    };
-
+    if args.iter().any(|arg| is_disabled(&arg.value)) {
+        return Ok(Object::Disabler);
+    }
+    let protocol = VM::get_arg_str(args, "protocol", usize::MAX).unwrap_or("exitcode");
+    let test = test_definition(vm, args, protocol, !is_benchmark)?;
     if is_benchmark {
         vm.build_data.benchmarks.push(test);
     } else {
         vm.build_data.tests.push(test);
     }
     Ok(Object::None)
+}
+
+fn is_disabled(value: &Object) -> bool {
+    match value {
+        Object::Disabler => true,
+        Object::Array(items) => items.iter().any(is_disabled),
+        _ => false,
+    }
+}
+
+/// Reads the arguments that `test()`, `benchmark()` and `rust.test()` share.
+pub(crate) fn test_definition(
+    vm: &VM,
+    args: &[CallArg],
+    protocol: &str,
+    parallel: bool,
+) -> Result<TestDef, String> {
+    // files() returns an array, which Meson flattens into the arguments.
+    let mut positional = Vec::new();
+    for arg in VM::get_positional_args(args) {
+        flatten_objects(arg, &mut positional);
+    }
+    let (name, exe) = match &positional[..] {
+        [Object::String(name), exe] => (name.replace(':', "_"), exe),
+        _ => return Err("test/benchmark requires a name and an executable".to_string()),
+    };
+    let workdir = VM::get_arg_str(args, "workdir", usize::MAX).map(String::from);
+    if workdir.as_ref().is_some_and(|dir| !dir.starts_with('/')) {
+        return Err("test keyword argument 'workdir' must be an absolute path".to_string());
+    }
+
+    let mut depends = Vec::new();
+    let command = match exe {
+        Object::ExternalProgram(program) if !program.found => {
+            return Err("Tried to use not-found external program as test exe".to_string());
+        }
+        Object::ExternalProgram(program) => program_command(&program.path),
+        Object::File(file) => program_command(&resolved_file_path(vm, file)),
+        Object::BuildTarget(_) | Object::CustomTarget(_) | Object::CustomTargetIndex(..) => {
+            depends.push(exe.clone());
+            target_outputs(exe).into_iter().take(1).map(|output| format!("{}/{output}", vm.build_root)).collect()
+        }
+        other => return Err(format!("test/benchmark can't run a value of type {}", other.type_name())),
+    };
+    if command.is_empty() {
+        return Err(format!("the program of test '{name}' has no output"));
+    }
+    let mut for_host = matches!(exe, Object::File(_)) || is_host_program(vm, exe);
+    let mut test_args = Vec::new();
+    if let Some(value) = VM::get_arg_value(args, "args") {
+        for_host |= is_host_program(vm, value);
+        push_test_arg(vm, value, workdir.as_deref(), &mut test_args, &mut depends)?;
+    }
+    if let Some(value) = VM::get_arg_value(args, "depends") {
+        push_test_depends(value, &mut depends)?;
+    }
+
+    let expected_fail = match (VM::get_arg_value(args, "should_fail"), VM::get_arg_value(args, "expected_fail")) {
+        (Some(_), Some(_)) => return Err("Tried to use both 'should_fail' and 'expected_fail'".to_string()),
+        (Some(Object::Bool(fail)), None) | (None, Some(Object::Bool(fail))) => *fail,
+        _ => false,
+    };
+    let project = test_project(vm);
+    let project_suite = project.replace([' ', ':'], "_");
+    let mut suite: Vec<String> = VM::get_arg_string_array(args, "suite")
+        .iter()
+        .map(|suite| if suite.is_empty() { project_suite.clone() } else { format!("{project_suite}:{suite}") })
+        .collect();
+    if suite.is_empty() {
+        suite.push(project_suite);
+    }
+    Ok(TestDef {
+        name,
+        project,
+        exe: exe.clone(),
+        for_host,
+        command,
+        args: test_args,
+        env: VM::get_arg_value(args, "env").map_or(Ok(Vec::new()), |env| env_changes(env, "set", ":"))?,
+        expected_fail,
+        expected_exitcode: match VM::get_arg_value(args, "expected_exitcode") {
+            Some(Object::Int(code)) => Some(*code),
+            _ => None,
+        },
+        timeout: VM::get_arg_int(args, "timeout", 30),
+        workdir,
+        protocol: Protocol::from_name(protocol).ok_or_else(|| format!("unknown test protocol '{protocol}'"))?,
+        priority: VM::get_arg_int(args, "priority", 0),
+        suite,
+        depends,
+        is_parallel: parallel && VM::get_arg_bool(args, "is_parallel", true),
+        verbose: VM::get_arg_bool(args, "verbose", false),
+    })
+}
+
+/// Whether a value is or holds a program that isn't for the build machine.
+fn is_host_program(vm: &VM, value: &Object) -> bool {
+    match value {
+        Object::Array(items) => items.iter().any(|item| is_host_program(vm, item)),
+        Object::BuildTarget(target) => {
+            vm.build_data.targets.iter().any(|full| full.id == target.id && !full.native)
+        }
+        Object::ExternalProgram(_) => true,
+        _ => false,
+    }
+}
+
+/// What tests and test setups call the current project.
+fn test_project(vm: &VM) -> String {
+    if vm.is_subproject {
+        vm.subproject_name.clone()
+    } else {
+        vm.project.as_ref().map(|project| project.name.clone()).unwrap_or_default()
+    }
+}
+
+/// The outputs of a target, relative to the build directory.
+pub(crate) fn target_outputs(target: &Object) -> Vec<String> {
+    let (subdir, outputs) = match target {
+        Object::BuildTarget(target) => (&target.subdir, &target.outputs[..]),
+        Object::CustomTarget(target) => (&target.subdir, &target.outputs[..]),
+        Object::CustomTargetIndex(target, index) => {
+            (&target.subdir, target.outputs.get(*index).map(std::slice::from_ref).unwrap_or_default())
+        }
+        _ => return Vec::new(),
+    };
+    outputs
+        .iter()
+        .map(|output| if subdir.is_empty() { output.clone() } else { format!("{subdir}/{output}") })
+        .collect()
+}
+
+/// A script that isn't executable runs through the interpreter it names.
+fn program_command(path: &str) -> Vec<String> {
+    if crate::tool_path::find(path.as_ref(), None).is_some() {
+        return vec![path.to_string()];
+    }
+    let (interpreter, args) = resolve_script_interp(path.to_string(), Vec::new());
+    std::iter::once(interpreter).chain(args).collect()
+}
+
+fn push_test_arg(
+    vm: &VM,
+    value: &Object,
+    workdir: Option<&str>,
+    test_args: &mut Vec<String>,
+    depends: &mut Vec<Object>,
+) -> Result<(), String> {
+    match value {
+        Object::Array(items) => {
+            for item in items {
+                push_test_arg(vm, item, workdir, test_args, depends)?;
+            }
+        }
+        Object::String(arg) => test_args.push(arg.clone()),
+        Object::File(file) => {
+            let path = resolved_file_path(vm, file);
+            let in_source = path.strip_prefix(&format!("{}/", vm.source_root)).filter(|_| !file.is_built);
+            test_args.push(match in_source {
+                Some(relative) => {
+                    let to_source = crate::backend::relative_directory(&vm.build_root, &vm.source_root);
+                    format!("{}/{to_source}/{relative}", vm.build_root)
+                }
+                None => path,
+            });
+        }
+        Object::ExternalProgram(program) => test_args.extend(program_command(&program.path)),
+        Object::BuildTarget(_) | Object::CustomTarget(_) | Object::CustomTargetIndex(..) => {
+            depends.push(value.clone());
+            let is_program = matches!(value, Object::BuildTarget(target) if target.target_type == "executable");
+            test_args.extend(target_outputs(value).into_iter().map(|output| match workdir {
+                Some(dir) => match crate::backend::relative_directory(dir, &vm.build_root).as_str() {
+                    "." => output,
+                    to_build => format!("{to_build}/{output}"),
+                },
+                // Without a directory the test would look for the program on PATH.
+                None if is_program && !output.contains('/') => format!("./{output}"),
+                None => output,
+            }));
+        }
+        other => return Err(format!("Bad object in test command: {}", other.type_name())),
+    }
+    Ok(())
+}
+
+fn push_test_depends(value: &Object, depends: &mut Vec<Object>) -> Result<(), String> {
+    match value {
+        Object::Array(items) => items.iter().try_for_each(|item| push_test_depends(item, depends))?,
+        Object::BuildTarget(_) | Object::CustomTarget(_) | Object::CustomTargetIndex(..) => depends.push(value.clone()),
+        Object::BothLibraries(preferred, _) => push_test_depends(preferred, depends)?,
+        Object::ExternalProgram(_) => {}
+        other => return Err(format!("{} not allowed as a dependency for test", other.type_name())),
+    }
+    Ok(())
+}
+
+/// Environment changes from an environment() object, `'NAME=value'`, a list
+/// of those, or a dictionary whose values may be lists.
+fn env_changes(value: &Object, method: &str, separator: &str) -> Result<EnvChanges, String> {
+    let change = |value: String| match method {
+        "set" => Ok(EnvOp::Set(value)),
+        "prepend" => Ok(EnvOp::Prepend(value, separator.to_string())),
+        "append" => Ok(EnvOp::Append(value, separator.to_string())),
+        other => Err(format!("unknown environment method '{other}'")),
+    };
+    match value {
+        Object::Environment(env) => Ok(env.values.borrow().clone()),
+        Object::String(assignment) => {
+            let (name, value) = assignment
+                .split_once('=')
+                .ok_or_else(|| format!("environment entry '{assignment}' is not NAME=value"))?;
+            Ok(vec![(name.to_string(), change(value.to_string())?)])
+        }
+        Object::Array(items) => {
+            let changes: Vec<EnvChanges> =
+                items.iter().map(|item| env_changes(item, method, separator)).collect::<Result<_, _>>()?;
+            Ok(changes.concat())
+        }
+        Object::Dict(entries) => entries
+            .iter()
+            .map(|(name, value)| {
+                let value = match value {
+                    Object::Array(items) => {
+                        items.iter().map(Object::to_string_value).collect::<Vec<_>>().join(separator)
+                    }
+                    value => value.to_string_value(),
+                };
+                Ok((name.clone(), change(value)?))
+            })
+            .collect(),
+        other => Err(format!("environment can't be made from a value of type {}", other.type_name())),
+    }
 }
 
 fn builtin_test(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
@@ -3079,8 +3651,10 @@ fn builtin_subdir(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
     let subdir_build = format!("{}/{}/meson.build", vm.source_root, new_subdir);
     let source = std::fs::read_to_string(&subdir_build)
         .map_err(|e| format!("Cannot read {}: {}", subdir_build, e))?;
+    vm.add_definition_file(&subdir_build);
 
     vm.current_subdir = new_subdir;
+    create_build_subdir(vm)?;
 
     // Parse and execute
     let mut lexer = crate::lexer::Lexer::new(&source);
@@ -3106,6 +3680,43 @@ fn builtin_subdir(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
     // Restore
     vm.current_subdir = old_subdir;
     Ok(Object::None)
+}
+
+/// Creates the current directory in the build tree, as Meson does when it enters one. An
+/// `include_directories()` entry adds its build directory to the compile commands only where that
+/// exists, so without this a first setup leaves out the directories of generated headers.
+fn create_build_subdir(vm: &VM) -> Result<(), String> {
+    let dir = Path::new(&vm.build_root).join(&vm.current_subdir);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))
+}
+
+/// The `wrap_mode` builtin option (`default` unless the user set it).
+fn wrap_mode_option(vm: &VM) -> String {
+    match vm.options.get("wrap_mode") {
+        Some(Object::String(mode)) => mode.clone(),
+        _ => "default".to_string(),
+    }
+}
+
+fn run_subproject_file(vm: &mut VM, build_file: &str) -> Result<(), String> {
+    let source = std::fs::read_to_string(build_file)
+        .map_err(|e| format!("Cannot read {}: {}", build_file, e))?;
+    vm.add_definition_file(build_file);
+    let mut lexer = crate::lexer::Lexer::new(&source);
+    let tokens = lexer.tokenize()?;
+    let mut parser = crate::parser::Parser::new(tokens);
+    let program = parser.parse()?;
+    let mut compiler_obj = crate::compiler::Compiler::new();
+    compiler_obj.compile(&program)?;
+    vm.execute(&compiler_obj.chunk).map(|_| ())
+}
+
+fn load_project_options(vm: &mut VM) -> Result<Vec<crate::options::OptionDef>, String> {
+    let Some(path) = crate::options::option_file_path(&vm.project_source_dir())? else {
+        return Ok(Vec::new());
+    };
+    vm.add_definition_file(&path);
+    crate::options::parse_option_file(&path)
 }
 
 fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
@@ -3145,7 +3756,7 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
 
     // Always resolve subprojects relative to the top-level source root
     let subproject_dir = vm.top_subproject_dir.clone();
-    let subproject_path = format!("{}/{}/{}", vm.top_source_root, subproject_dir, name);
+    let subproject_path = format!("{}/{}/{}", vm.source_root, subproject_dir, name);
     let build_file = format!("{}/meson.build", subproject_path);
 
     // Track the actual subproject path (may differ from default if found in nested location)
@@ -3154,7 +3765,7 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
 
     if !Path::new(&build_file).exists() {
         // Try to download via wrap
-        let wrap_file = format!("{}/{}/{}.wrap", vm.top_source_root, subproject_dir, name);
+        let wrap_file = format!("{}/{}/{}.wrap", vm.source_root, subproject_dir, name);
         if Path::new(&wrap_file).exists() {
             // First, see if the wrap declares a different directory that already
             // exists on disk (e.g. pre-extracted source) - avoids re-downloading.
@@ -3165,7 +3776,7 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
             });
             let mut already_present = false;
             if let Some(ref dir_name) = wrap_dir_name {
-                let alt_path = format!("{}/{}/{}", vm.top_source_root, subproject_dir, dir_name);
+                let alt_path = format!("{}/{}/{}", vm.source_root, subproject_dir, dir_name);
                 let alt_build = format!("{}/meson.build", alt_path);
                 if Path::new(&alt_build).exists() {
                     subproject_path = alt_path;
@@ -3174,12 +3785,13 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
                 }
             }
             if !already_present {
-                crate::wrap::download_wrap(&wrap_file, &subproject_path)?;
+                let wrap_mode = wrap_mode_option(vm);
+                crate::wrap::download_wrap(&wrap_file, &subproject_path, &wrap_mode)?;
                 // Check if wrap file specifies a different directory name
                 if !Path::new(&build_file).exists() {
                     if let Some(dir_name) = wrap_dir_name {
                         let alt_path =
-                            format!("{}/{}/{}", vm.top_source_root, subproject_dir, dir_name);
+                            format!("{}/{}/{}", vm.source_root, subproject_dir, dir_name);
                         let alt_build = format!("{}/meson.build", alt_path);
                         if Path::new(&alt_build).exists() {
                             subproject_path = alt_path;
@@ -3196,6 +3808,7 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
                 base: &str,
                 name: &str,
                 depth: u32,
+                wrap_mode: &str,
             ) -> Option<(String, String)> {
                 if depth > 5 {
                     return None;
@@ -3227,7 +3840,7 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
                                     format!("{}/subprojects/{}", p.display(), sp_dir_name);
                                 // Also pass the non-directory path for download
                                 let download_dest = format!("{}/subprojects/{}", p.display(), name);
-                                let _ = crate::wrap::download_wrap(&nested_wrap, &download_dest);
+                                let _ = crate::wrap::download_wrap(&nested_wrap, &download_dest, wrap_mode);
                                 let nb = format!("{}/meson.build", nested_sp);
                                 if Path::new(&nb).exists() {
                                     return Some((nested_sp, nb));
@@ -3237,7 +3850,7 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
                             let sub_sp = format!("{}/subprojects", p.display());
                             if Path::new(&sub_sp).is_dir() {
                                 if let Some(found) =
-                                    find_nested_subproject(&sub_sp, name, depth + 1)
+                                    find_nested_subproject(&sub_sp, name, depth + 1, wrap_mode)
                                 {
                                     return Some(found);
                                 }
@@ -3247,9 +3860,10 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
                 }
                 None
             }
-            let sp_base = format!("{}/{}", vm.top_source_root, subproject_dir);
+            let wrap_mode = wrap_mode_option(vm);
+            let sp_base = format!("{}/{}", vm.source_root, subproject_dir);
             if let Some((nested_path, nested_build_file)) =
-                find_nested_subproject(&sp_base, &name, 0)
+                find_nested_subproject(&sp_base, &name, 0, &wrap_mode)
             {
                 subproject_path = nested_path;
                 build_file = nested_build_file;
@@ -3273,18 +3887,26 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
     }
 
     // Save and set up subproject state
+    let old_build_data = vm.build_data.clone();
+    let old_configured_project_options = vm.configured_project_options.clone();
+    let old_yielded_project_options = std::mem::take(&mut vm.yielded_project_options);
     let old_subdir = vm.current_subdir.clone();
-    let old_source = vm.source_root.clone();
-    let old_build = vm.build_root.clone();
+    let old_project_subdir = vm.project_subdir.clone();
     let old_project = vm.project.clone();
     let old_vars = vm.variables.clone();
     let old_is_subproject = vm.is_subproject;
+    let old_subproject_name = std::mem::replace(&mut vm.subproject_name, name.clone());
     let old_options = vm.options.clone();
     let old_caller_option_keys = vm.caller_option_keys.clone();
 
-    vm.source_root = subproject_path;
-    vm.build_root = format!("{}/{}/{}", vm.top_build_root, subproject_dir, name);
-    vm.current_subdir = String::new();
+    // Every path of a subproject is relative to the top directories, like those of
+    // subdir(), so that nothing it names is looked up in its parent.
+    vm.project_subdir = subproject_path
+        .strip_prefix(&format!("{}/", vm.source_root))
+        .unwrap_or(&subproject_path)
+        .to_string();
+    vm.current_subdir = vm.project_subdir.clone();
+    create_build_subdir(vm)?;
     vm.variables = HashMap::new();
     vm.is_subproject = true;
 
@@ -3328,6 +3950,7 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
             "cpp_std",
             "cpp_eh",
             "cpp_rtti",
+            "cpp_debugstl",
         ];
         // Keep built-in options
         for key in &builtin_options {
@@ -3341,6 +3964,14 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
                 new_options.insert(k.clone(), v.clone());
             }
         }
+        // CFLAGS and c_args, and those of the other languages, hold for the whole build.
+        for language in ["c", "cpp", "objc", "objcpp", "rust"] {
+            for key in [format!("{language}_args"), format!("{language}_link_args")] {
+                if let Some(value) = vm.options.get(&key) {
+                    new_options.insert(key, value.clone());
+                }
+            }
+        }
         // Keep prefixed options destined for deeper subprojects
         let prefix_check = format!("{}:", name);
         for (k, v) in &vm.options {
@@ -3352,17 +3983,8 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
     }
 
     // Load subproject options
-    let opts_file = format!("{}/meson_options.txt", vm.source_root);
-    let opts_file2 = format!("{}/meson.options", vm.source_root);
-    let opts_source = if Path::new(&opts_file2).exists() {
-        std::fs::read_to_string(&opts_file2).ok()
-    } else if Path::new(&opts_file).exists() {
-        std::fs::read_to_string(&opts_file).ok()
-    } else {
-        None
-    };
-    if let Some(src) = opts_source {
-        let defs = crate::options::parse_options_file_defs(&src);
+    let defs = load_project_options(vm);
+    if let Ok(defs) = &defs {
         for def in defs {
             if def.yield_to_parent {
                 // Check if parent has the same option with compatible type
@@ -3380,7 +4002,10 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
                         _ => false,
                     };
                     if types_compatible {
-                        vm.options.entry(def.name).or_insert(parent_val.clone());
+                        if let std::collections::hash_map::Entry::Vacant(entry) = vm.options.entry(def.name.clone()) {
+                            entry.insert(parent_val.clone());
+                            vm.yielded_project_options.insert(def.name.clone());
+                        }
                         continue;
                     }
                     // Types don't match — fall through to use subproject's own default
@@ -3394,7 +4019,7 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
                 }
             }
             // Use subproject's own default for non-yielding options
-            vm.options.entry(def.name).or_insert(def.default_value);
+            vm.options.entry(def.name.clone()).or_insert_with(|| def.default_value.clone());
         }
     }
 
@@ -3424,6 +4049,7 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
         .unwrap_or_default();
 
     for (key, val) in parent_opts {
+        vm.yielded_project_options.remove(&key);
         vm.options.insert(key, val);
     }
 
@@ -3440,6 +4066,7 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
         })
         .collect();
     for (key, val) in prefixed_from_parent {
+        vm.yielded_project_options.remove(&key);
         vm.options.insert(key, val);
     }
 
@@ -3456,6 +4083,7 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
             let key = opt_str[..eq_pos].trim().to_string();
             let val = opt_str[eq_pos + 1..].trim();
             let obj = crate::options::parse_option_value(val);
+            vm.yielded_project_options.remove(&key);
             vm.options.insert(key, obj);
         }
     }
@@ -3469,6 +4097,7 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
                     Object::String(s) => s.clone(),
                     other => other.to_display_string(),
                 };
+                vm.yielded_project_options.remove(k);
                 vm.options
                     .insert(k.clone(), crate::options::parse_option_value(&val_str));
             }
@@ -3509,28 +4138,21 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
     // Re-register builtins in new scope
     crate::builtins::functions::register(vm);
 
-    let source = std::fs::read_to_string(&build_file)
-        .map_err(|e| format!("Cannot read {}: {}", build_file, e))?;
-    let mut lexer = crate::lexer::Lexer::new(&source);
-    let tokens = lexer.tokenize()?;
-    let mut parser = crate::parser::Parser::new(tokens);
-    let program = parser.parse()?;
-    let mut compiler_obj = crate::compiler::Compiler::new();
-    compiler_obj.compile(&program)?;
-    let exec_result = vm.execute(&compiler_obj.chunk);
+    let exec_result = defs.and_then(|_| run_subproject_file(vm, &build_file));
 
     let sp_project = vm.project.clone();
     let sp_vars = vm.variables.clone();
 
     // Restore state regardless of success/failure
     vm.current_subdir = old_subdir;
-    vm.source_root = old_source;
-    vm.build_root = old_build;
+    vm.project_subdir = old_project_subdir;
     vm.project = old_project;
     vm.variables = old_vars;
     vm.is_subproject = old_is_subproject;
+    vm.subproject_name = old_subproject_name;
     vm.options = old_options;
     vm.caller_option_keys = old_caller_option_keys;
+    vm.yielded_project_options = old_yielded_project_options;
 
     // Re-register builtins for the parent scope
     crate::builtins::functions::register(vm);
@@ -3540,6 +4162,11 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
         if required {
             return Err(format!("Subproject '{}' failed: {}", name, e));
         }
+        // Nothing a failed subproject declared is built, tested or installed.
+        let definition_files = std::mem::take(&mut vm.build_data.definition_files);
+        vm.build_data = BuildData { definition_files, ..old_build_data };
+        vm.configured_project_options = old_configured_project_options;
+        eprintln!("WARNING: Subproject '{}' is disabled: {}", name, e);
         let sp = Object::Subproject(SubprojectData {
             name: name.clone(),
             version: String::new(),
@@ -3562,12 +4189,10 @@ fn builtin_subproject(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
 
 fn builtin_environment(_vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
     let env = EnvData::new();
-    // Can be initialized with a dict
-    if let Some(Object::Dict(entries)) = VM::get_positional_args(args).first() {
-        let mut values = env.values.borrow_mut();
-        for (k, v) in entries {
-            values.push((k.clone(), EnvOp::Set(v.to_string_value())));
-        }
+    if let Some(initial) = VM::get_positional_args(args).first() {
+        let method = VM::get_arg_str(args, "method", usize::MAX).unwrap_or("set");
+        let separator = VM::get_arg_str(args, "separator", usize::MAX).unwrap_or(":");
+        *env.values.borrow_mut() = env_changes(initial, method, separator)?;
     }
     Ok(Object::Environment(env))
 }
@@ -3599,84 +4224,39 @@ fn builtin_run_command(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> 
 
     let mut cmd_parts = Vec::new();
     for arg in &positional {
-        match arg {
-            Object::String(s) => cmd_parts.push(s.clone()),
-            Object::ExternalProgram(p) => cmd_parts.push(p.path.clone()),
-            Object::File(f) => {
-                let path = if f.is_built {
-                    if f.subdir.is_empty() {
-                        format!("{}/{}", vm.build_root, f.path)
-                    } else {
-                        format!("{}/{}/{}", vm.build_root, f.subdir, f.path)
-                    }
-                } else {
-                    if f.subdir.is_empty() {
-                        format!("{}/{}", vm.source_root, f.path)
-                    } else {
-                        format!("{}/{}/{}", vm.source_root, f.subdir, f.path)
-                    }
-                };
-                cmd_parts.push(path);
-            }
-            Object::Array(arr) => {
-                for item in arr {
-                    match item {
-                        Object::String(s) => cmd_parts.push(s.clone()),
-                        Object::ExternalProgram(p) => cmd_parts.push(p.path.clone()),
-                        Object::File(f) => {
-                            let path = if f.is_built {
-                                if f.subdir.is_empty() {
-                                    format!("{}/{}", vm.build_root, f.path)
-                                } else {
-                                    format!("{}/{}/{}", vm.build_root, f.subdir, f.path)
-                                }
-                            } else if f.subdir.is_empty() {
-                                format!("{}/{}", vm.source_root, f.path)
-                            } else {
-                                format!("{}/{}/{}", vm.source_root, f.subdir, f.path)
-                            };
-                            cmd_parts.push(path);
-                        }
-                        other => cmd_parts.push(other.to_string_value()),
-                    }
-                }
-            }
-            _ => cmd_parts.push(arg.to_string_value()),
-        }
+        run_command_push_arg(vm, arg, &mut cmd_parts);
     }
 
     if cmd_parts.is_empty() {
         return Err("run_command() requires at least one argument".to_string());
     }
 
-    // Resolve command path: look in source directory if not absolute
-    if !cmd_parts[0].starts_with('/') && !cmd_parts[0].contains('/') {
-        let source_path = format!("{}/{}", vm.source_root, cmd_parts[0]);
-        if Path::new(&source_path).exists() {
-            cmd_parts[0] = source_path;
-        } else if !vm.current_subdir.is_empty() {
-            let subdir_path = format!("{}/{}/{}", vm.source_root, vm.current_subdir, cmd_parts[0]);
-            if Path::new(&subdir_path).exists() {
-                cmd_parts[0] = subdir_path;
-            }
-        }
+    // A program next to this meson.build comes before one on PATH.
+    let source_dir = Path::new(&vm.source_root).join(&vm.current_subdir);
+    let in_source = source_dir.join(&cmd_parts[0]);
+    if in_source.is_file() {
+        cmd_parts[0] = in_source.to_string_lossy().into_owned();
     }
+
+    vm.add_command_definition_files(&cmd_parts, &source_dir);
 
     // Python scripts need to be run with python3
     if cmd_parts[0].ends_with(".py") {
         cmd_parts.insert(0, "python3".to_string());
     }
 
-    let env_data = if let Some(Object::Environment(e)) = VM::get_arg_value(args, "env") {
-        e.to_map()
-    } else {
-        HashMap::new()
-    };
+    let mut env: crate::mtest::plan::Environment = std::env::vars_os().collect();
+    for (name, value) in crate::install::script_environment(&vm.source_root, &vm.build_root) {
+        env.insert(name.into(), value.into());
+    }
+    env.insert("MESON_SUBDIR".into(), vm.current_subdir.clone().into());
+    let env = crate::mtest::plan::changed(&env, &env_argument(args)?);
 
     let result = Command::new(&cmd_parts[0])
         .args(&cmd_parts[1..])
-        .envs(&env_data)
-        .current_dir(&vm.source_root)
+        .env_clear()
+        .envs(env)
+        .current_dir(&source_dir)
         .output();
 
     match result {
@@ -3700,6 +4280,7 @@ fn builtin_run_command(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> 
             }
 
             Ok(Object::RunResult(RunResultData {
+                compiled: true,
                 returncode,
                 stdout,
                 stderr,
@@ -3710,6 +4291,7 @@ fn builtin_run_command(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> 
                 return Err(format!("Failed to execute '{}': {}", cmd_parts[0], e));
             }
             Ok(Object::RunResult(RunResultData {
+                compiled: true,
                 returncode: -1,
                 stdout: String::new(),
                 stderr: e.to_string(),
@@ -3718,28 +4300,21 @@ fn builtin_run_command(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> 
     }
 }
 
-fn builtin_include_directories(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
-    let positional = VM::get_positional_args(args);
-    let is_system = VM::get_arg_bool(args, "is_system", false);
-
-    let mut dirs = Vec::new();
-    let mut items = Vec::new();
-    for arg in &positional {
-        flatten_objects(arg, &mut items);
+fn run_command_push_arg(vm: &VM, arg: &Object, cmd_parts: &mut Vec<String>) {
+    match arg {
+        Object::String(s) => cmd_parts.push(s.clone()),
+        Object::ExternalProgram(p) => cmd_parts.push(p.path.clone()),
+        Object::File(f) => cmd_parts.push(resolved_file_path(vm, f)),
+        Object::Array(arr) => {
+            for item in arr {
+                run_command_push_arg(vm, item, cmd_parts);
+            }
+        }
+        other => cmd_parts.push(other.to_string_value()),
     }
-    for arg in &items {
-        if let Object::String(s) = arg {
-            // Reject absolute paths that point inside the source tree
-            if s.starts_with('/') {
-                let source_root_prefix = format!("{}/", vm.source_root);
-                let top_source_root_prefix = format!("{}/", vm.top_source_root);
-                if s == &vm.source_root
-                    || s.starts_with(&source_root_prefix)
-                    || s == &vm.top_source_root
-                    || s.starts_with(&top_source_root_prefix)
-                {
-                    return Err(format!(
-                        "Tried to form an absolute path to a dir in the source tree.
+}
+
+const SOURCE_INCLUDE_ERROR: &str = "Tried to form an absolute path to a dir in the source tree.
 You should not do that but use relative paths instead, for
 directories that are part of your project.
 
@@ -3759,20 +4334,43 @@ different subdirectory.
 
 Note that this error message can also be triggered by
 external dependencies being installed within your source
-tree - it's not recommended to do this."
-                    ));
-                }
-            }
-            let full = if vm.current_subdir.is_empty() {
-                s.clone()
-            } else {
-                format!("{}/{}", vm.current_subdir, s)
-            };
-            dirs.push(full);
+tree - it's not recommended to do this.";
+
+fn declared_include_dir(vm: &VM, s: &str) -> Result<String, String> {
+    // Retain the declaration's existing refusal and subdirectory handling.
+    if Path::new(s).starts_with(&vm.source_root) {
+        return Err(SOURCE_INCLUDE_ERROR.to_string());
+    }
+    Ok(join_subdir(&vm.current_subdir, s))
+}
+
+pub(crate) fn raw_probe_include_dir(vm: &VM, s: &str) -> Result<String, String> {
+    let dir = declared_include_dir(vm, s)?;
+    if !Path::new(&vm.source_root).join(&dir).is_dir()
+        && !Path::new(&vm.build_root).join(&dir).is_dir()
+    {
+        return Err(format!("Include dir {s} does not exist."));
+    }
+    Ok(dir)
+}
+
+fn builtin_include_directories(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
+    // Meson flattens the positional arguments, so include_directories(['a', 'b'])
+    // names both directories.
+    let mut positional = Vec::new();
+    for arg in VM::get_positional_args(args) {
+        flatten_objects(arg, &mut positional);
+    }
+    let is_system = VM::get_arg_bool(args, "is_system", false);
+
+    let mut dirs = Vec::new();
+    for arg in &positional {
+        if let Object::String(s) = arg {
+            dirs.push(declared_include_dir(vm, s)?);
         }
     }
 
-    Ok(Object::IncludeDirs(IncludeDirsData { dirs, is_system }))
+    Ok(Object::IncludeDirs(IncludeDirsData { dirs, pkgconfig_dirs: None, is_system }))
 }
 
 fn builtin_import(_vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
@@ -3886,11 +4484,14 @@ fn builtin_files(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
 
 fn collect_files(vm: &VM, arg: &Object, files: &mut Vec<Object>) -> Result<(), String> {
     match arg {
-        Object::String(s) => files.push(Object::File(FileData {
-            path: s.clone(),
-            subdir: vm.current_subdir.clone(),
-            is_built: false,
-        })),
+        Object::String(s) => {
+            named_source(vm, s)?;
+            files.push(Object::File(FileData {
+                path: s.clone(),
+                subdir: vm.current_subdir.clone(),
+                is_built: false,
+            }));
+        }
         Object::File(_) => files.push(arg.clone()),
         Object::Array(items) => {
             for item in items {
@@ -3963,19 +4564,21 @@ fn builtin_get_option(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
         return Err(format!("Invalid option name '{}'", name));
     }
 
+    if name == "cpp_debugstl" {
+        if !supports_cpp_debugstl(vm) {
+            return Err("Tried to access unknown option 'cpp_debugstl'".to_string());
+        }
+        return crate::options::cpp_debugstl_value(vm.options.get(&name)).map(Object::Bool);
+    }
+
     if let Some(val) = vm.options.get(&name) {
         // Apply auto_features override for feature options with Auto value
         if let Object::Feature(FeatureState::Auto) = val {
-            if let Some(auto_feat) = vm.options.get("auto_features") {
-                match auto_feat {
-                    Object::Feature(FeatureState::Disabled) => {
-                        return Ok(Object::Feature(FeatureState::Disabled));
-                    }
-                    Object::Feature(FeatureState::Enabled) => {
-                        return Ok(Object::Feature(FeatureState::Enabled));
-                    }
-                    _ => {}
-                }
+            // A command-line value arrives as a string.
+            match vm.options.get("auto_features").map(|v| v.to_string_value()).as_deref() {
+                Some("disabled") => return Ok(Object::Feature(FeatureState::Disabled)),
+                Some("enabled") => return Ok(Object::Feature(FeatureState::Enabled)),
+                _ => {}
             }
         }
         return Ok(val.clone());
@@ -4144,12 +4747,12 @@ fn builtin_structured_sources(vm: &mut VM, args: &[CallArg]) -> Result<Object, S
         if let Object::Dict(entries) = arg {
             for (k, v) in entries {
                 let mut sources = Vec::new();
-                collect_sources(v, &vm.source_root, &mut sources);
+                collect_sources(vm, v, &mut sources)?;
                 groups.push((k.clone(), sources));
             }
         } else {
             let mut sources = Vec::new();
-            collect_sources(arg, &vm.source_root, &mut sources);
+            collect_sources(vm, arg, &mut sources)?;
             groups.push((String::new(), sources));
         }
     }
@@ -4246,13 +4849,15 @@ fn builtin_add_global_link_arguments(vm: &mut VM, args: &[CallArg]) -> Result<Ob
 }
 
 fn builtin_add_languages(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
-    let positional = VM::get_positional_args(args);
+    let mut positional = Vec::new();
+    for arg in VM::get_positional_args(args) {
+        flatten_objects(arg, &mut positional);
+    }
     let required_obj = VM::get_arg_value(args, "required");
     let is_feature_disabled = matches!(required_obj, Some(Object::Feature(FeatureState::Disabled)));
     let required = match required_obj {
         Some(Object::Bool(b)) => *b,
-        Some(Object::Feature(FeatureState::Disabled)) => false,
-        Some(Object::Feature(FeatureState::Enabled)) => true,
+        Some(Object::Feature(state)) => *state == FeatureState::Enabled,
         _ => true,
     };
     let _native = VM::get_arg_bool(args, "native", false);
@@ -4274,10 +4879,43 @@ fn builtin_add_languages(vm: &mut VM, args: &[CallArg]) -> Result<Object, String
             }
         }
     }
+    normalize_cpp_debugstl(vm)?;
     Ok(Object::Bool(all_found))
 }
 
-fn builtin_add_test_setup(_vm: &mut VM, _args: &[CallArg]) -> Result<Object, String> {
+fn builtin_add_test_setup(vm: &mut VM, args: &[CallArg]) -> Result<Object, String> {
+    let name = match VM::get_positional_args(args)[..] {
+        [Object::String(name)] => name,
+        _ => return Err("add_test_setup() requires exactly one name".to_string()),
+    };
+    let is_identifier = |part: &str| {
+        !part.is_empty()
+            && !part.starts_with(|c: char| c.is_ascii_digit())
+            && part.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
+    };
+    let name = match name.split_once(':') {
+        Some((project, setup)) if is_identifier(project) && is_identifier(setup) => name.clone(),
+        None if is_identifier(name) => format!("{}:{name}", test_project(vm)),
+        _ => return Err("Setup name may only contain alphanumeric characters.".to_string()),
+    };
+    let mut wrapper = Vec::new();
+    if let Some(value) = VM::get_arg_value(args, "exe_wrapper") {
+        push_test_arg(vm, value, None, &mut wrapper, &mut Vec::new())?;
+    }
+    if VM::get_arg_bool(args, "is_default", false) {
+        if let Some(default) = &vm.build_data.default_test_setup {
+            return Err(format!("'{default}' is already set as default. is_default can be set to true only once"));
+        }
+        vm.build_data.default_test_setup = Some(name.clone());
+    }
+    vm.build_data.test_setups.push(TestSetup {
+        name,
+        wrapper,
+        gdb: VM::get_arg_bool(args, "gdb", false),
+        timeout_multiplier: VM::get_arg_int(args, "timeout_multiplier", 1),
+        exclude_suites: VM::get_arg_string_array(args, "exclude_suites"),
+        env: VM::get_arg_value(args, "env").map_or(Ok(Vec::new()), |env| env_changes(env, "set", ":"))?,
+    });
     Ok(Object::None)
 }
 
@@ -4325,7 +4963,7 @@ fn builtin_add_project_dependencies(_vm: &mut VM, _args: &[CallArg]) -> Result<O
     Ok(Object::None)
 }
 
-fn flatten_objects(value: &Object, out: &mut Vec<Object>) {
+pub(crate) fn flatten_objects(value: &Object, out: &mut Vec<Object>) {
     match value {
         Object::Array(items) => {
             for item in items {
@@ -4364,10 +5002,6 @@ pub(crate) fn resolve_program_path(vm: &VM, name: &str) -> Option<String> {
     };
     if Path::new(&in_subdir).is_file() {
         return Some(in_subdir);
-    }
-    let in_root = format!("{}/{}", vm.source_root, name);
-    if Path::new(&in_root).is_file() {
-        return Some(in_root);
     }
     if let Ok(path_env) = std::env::var("PATH") {
         for dir in path_env.split(':') {
@@ -4459,7 +5093,7 @@ pub(crate) fn script_command_from_path(path: &str) -> Result<Vec<String>, String
     Ok(vec![path.to_string()])
 }
 
-fn target_output_path(root: &str, subdir: &str, output: &str) -> String {
+pub(crate) fn target_output_path(root: &str, subdir: &str, output: &str) -> String {
     if Path::new(output).is_absolute() {
         output.to_string()
     } else if subdir.is_empty() {
@@ -4488,7 +5122,10 @@ fn collect_command_parts(
                 subdir: String::new(),
                 is_built: false,
             }));
-            command.push(path);
+            command.push(match path.strip_prefix(&format!("{}/", vm.source_root)) {
+                Some(relative) if !command.is_empty() && !f.is_built => format!("@SOURCE_ROOT@/{}", relative),
+                _ => path,
+            });
         }
         Object::ExternalProgram(p) => {
             command.push(p.path.clone());
@@ -4501,14 +5138,11 @@ fn collect_command_parts(
             }
         }
         Object::BuildTarget(t) => {
-            let output = t.outputs.first().cloned().unwrap_or_else(|| t.name.clone());
-            deps.push(Object::File(FileData {
-                path: output.clone(),
-                subdir: t.subdir.clone(),
-                is_built: true,
-            }));
-            command.push(target_output_path(&vm.build_root, &t.subdir, &output));
+            let output = t.outputs.first().unwrap_or(&t.name);
+            deps.push(built_target_file(t));
+            command.push(target_output_path(&vm.build_root, &t.subdir, output));
         }
+        Object::BothLibraries(preferred, _) => collect_command_parts(vm, preferred, command, deps),
         Object::CustomTarget(r) => {
             if let Some(output) = r.outputs.first() {
                 deps.push(Object::File(FileData {
@@ -4533,11 +5167,41 @@ fn collect_command_parts(
     }
 }
 
-fn collect_input_parts(vm: &VM, obj: &Object, input: &mut Vec<String>) {
+fn push_custom_target_depends(value: &Object, depends: &mut Vec<Object>) {
+    match value {
+        Object::Array(items) => {
+            for item in items {
+                push_custom_target_depends(item, depends);
+            }
+        }
+        Object::BothLibraries(preferred, _) => push_custom_target_depends(preferred, depends),
+        Object::BuildTarget(target) => depends.push(built_target_file(target)),
+        Object::ExternalProgram(program) => {
+            if Path::new(&program.path).is_absolute() {
+                depends.push(Object::File(FileData {
+                    path: program.path.clone(),
+                    subdir: String::new(),
+                    is_built: false,
+                }));
+            }
+        }
+        other => depends.push(other.clone()),
+    }
+}
+
+fn built_target_file(target: &BuildTargetRef) -> Object {
+    Object::File(FileData {
+        path: target.outputs.first().unwrap_or(&target.name).clone(),
+        subdir: target.subdir.clone(),
+        is_built: true,
+    })
+}
+
+pub(crate) fn collect_input_parts(vm: &VM, obj: &Object, input: &mut Vec<String>) -> Result<(), String> {
     match obj {
         Object::Array(items) => {
             for item in items {
-                collect_input_parts(vm, item, input);
+                collect_input_parts(vm, item, input)?;
             }
         }
         Object::File(f) => input.push(resolved_file_path(vm, f)),
@@ -4551,8 +5215,20 @@ fn collect_input_parts(vm: &VM, obj: &Object, input: &mut Vec<String>) {
                 input.push(target_output_path(&vm.build_root, &r.subdir, output));
             }
         }
+        Object::String(name) => {
+            named_source(vm, name)?;
+            input.push(name.clone());
+        }
+        Object::BuildTarget(t) => {
+            input.push(target_output_path(&vm.build_root, &t.subdir, t.outputs.first().unwrap_or(&t.name)));
+        }
+        Object::BothLibraries(preferred, _) => collect_input_parts(vm, preferred, input)?,
+        Object::GeneratedList(list) => {
+            input.extend(list.outputs.iter().map(|output| target_output_path(&vm.build_root, &list.subdir, output)));
+        }
         other => input.push(other.to_string_value()),
     }
+    Ok(())
 }
 
 fn resolve_command_first(vm: &VM, obj: &Object) -> Result<Object, String> {

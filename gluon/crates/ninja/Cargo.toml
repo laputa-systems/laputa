@@ -8,6 +8,8 @@ license = "Apache-2.0"
 graph = { path = "../graph" }
 state = { path = "../state" }
 libc = "0.2.185"
+rustix = { package = "laputa-rustix", version = "=1.1.6", registry = "mycrates", features = ["process"] }
+signal-hook = { version = "0.4.6", default-features = false, features = ["iterator"] }
 
 [dev-dependencies]
 rustybench = { version = "0.5" }

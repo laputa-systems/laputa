@@ -22,7 +22,6 @@ export const mkdeps_host = [
   "llvm-toolchain",
   "linux-headers",
   "gluon",
-  "pkgconf",
   "libdrm",
   "wayland-dev",
   "wayland-libs-client",
@@ -421,13 +420,12 @@ export proc build(dest: Path) [fs, process, env, error] {
   let meson = process.which("meson")?
   let ninja = process.which("ninja")?
   let jobs_flag = f"-j{cpu.count()}"
-  let pc = pm_env.pkg_config_context()?
+  let pc = pm_env.pkg_config_context()
   let setup_args = pm_meson.setup_args(mesa_options)
   patch_build()
 
   env ({
     LD_LIBRARY_PATH: pc.ld_library_path,
-    PKG_CONFIG: pc.pkg_config,
     PKG_CONFIG_LIBDIR: pc.pkg_config_libdir,
     PKG_CONFIG_PATH: pc.pkg_config_path,
     PKG_CONFIG_SYSROOT_DIR: pc.pkg_config_sysroot,

@@ -6,8 +6,16 @@ description = "A Meson build system compatible implementation in Rust"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
+md-5 = { version = "0.10.6", default-features = false }
+sha1 = { version = "0.10.6", default-features = false }
+sha2 = { version = "0.10.9", default-features = false }
+ninja = { path = "../ninja" }
 deser-json = { version = "0.10.2", default-features = false }
 deser-value = { version = "0.10.2", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { package = "laputa-rustix", version = "=1.1.6", registry = "mycrates", features = ["fs", "process"] }
+signal-hook = { version = "0.4.6", default-features = false, features = ["iterator"] }
 
 [dev-dependencies]
 rustybench = { version = "0.5" }

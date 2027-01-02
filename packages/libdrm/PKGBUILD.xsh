@@ -17,7 +17,7 @@ export const rel = "2"
 export const deps = ["musl"]
 
 ## Exported declaration `mkdeps_host`.
-export const mkdeps_host = ["llvm-toolchain", "linux-headers", "gluon", "pkgconf"]
+export const mkdeps_host = ["llvm-toolchain", "linux-headers", "gluon"]
 
 ## Exported declaration `upstream_sources`.
 export const upstream_sources = [
@@ -227,12 +227,11 @@ export proc build(dest: Path) [fs, process, env, error] {
   let meson = process.which("meson")?
   let ninja = process.which("ninja")?
   let jobs_flag = f"-j{cpu.count()}"
-  let pc = pm_env.pkg_config_context()?
+  let pc = pm_env.pkg_config_context()
   patch_python_generator()
 
   env ({
     LD_LIBRARY_PATH: pc.ld_library_path,
-    PKG_CONFIG: pc.pkg_config,
     PKG_CONFIG_LIBDIR: pc.pkg_config_libdir,
     PKG_CONFIG_PATH: pc.pkg_config_path,
     PKG_CONFIG_SYSROOT_DIR: pc.pkg_config_sysroot,

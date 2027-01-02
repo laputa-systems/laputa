@@ -19,7 +19,7 @@ export const rel = "3"
 export const deps = ["musl", "libffi"]
 
 ## Package recipe export.
-export const mkdeps_host = ["llvm-toolchain", "gluon", "pkgconf", "expat", "libffi"]
+export const mkdeps_host = ["llvm-toolchain", "gluon", "expat", "libffi"]
 
 ## Package recipe export.
 export const upstream_sources = [
@@ -151,7 +151,7 @@ proc build_wayland(dest: Path) {
   let meson = process.which("meson")?
   let ninja = process.which("ninja")?
   let jobs_flag = f"-j{cpu.count()}"
-  let pc = pm_env.pkg_config_context()?
+  let pc = pm_env.pkg_config_context()
   let build_root = e"XSH_PM_BUILD_ROOT" ?? ""
 
   let native_scanner = if pm_util.build_arch()? != pm_util.target_arch()? and build_root != "" {
@@ -164,7 +164,6 @@ proc build_wayland(dest: Path) {
 
   env ({
     LD_LIBRARY_PATH: pc.ld_library_path,
-    PKG_CONFIG: pc.pkg_config,
     PKG_CONFIG_LIBDIR: pc.pkg_config_libdir,
     PKG_CONFIG_PATH: pc.pkg_config_path,
     PKG_CONFIG_SYSROOT_DIR: pc.pkg_config_sysroot,

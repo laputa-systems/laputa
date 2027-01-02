@@ -217,6 +217,7 @@ fn fs_is_absolute(_vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Objec
 
 fn fs_read(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Object, String> {
     let (full, path_str) = resolve_path_from_arg(vm, args)?;
+    vm.add_definition_file(&full);
     let encoding = VM::get_arg_str(args, "encoding", 1).unwrap_or("utf-8");
 
     let text = if encoding == "utf-16" {
@@ -269,41 +270,13 @@ fn fs_hash(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Object, Strin
         Some(Object::String(s)) => s.as_str(),
         _ => "sha256",
     };
-    let data = std::fs::read(&full)
+    let file = std::fs::File::open(&full)
         .map_err(|e| format!("fs.hash: cannot read '{}': {}", full.display(), e))?;
-
-    let cmd = match algorithm {
-        "md5" => "md5sum",
-        "sha1" => "sha1sum",
-        "sha256" => "sha256sum",
-        "sha512" => "sha512sum",
-        other => return Err(format!("fs.hash: unsupported algorithm '{}'", other)),
-    };
-
-    let child = std::process::Command::new(cmd)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn();
-
-    match child {
-        Ok(mut child) => {
-            use std::io::Write;
-            if let Some(ref mut stdin) = child.stdin {
-                let _ = stdin.write_all(&data);
-            }
-            let output = child
-                .wait_with_output()
-                .map_err(|e| format!("fs.hash: {}", e))?;
-            let hash = String::from_utf8_lossy(&output.stdout);
-            let hash = hash.split_whitespace().next().unwrap_or("").to_string();
-            Ok(Object::String(hash))
-        }
-        Err(_) => Ok(Object::String(format!(
-            "<{}:{}>",
-            algorithm,
-            full.display()
-        ))),
-    }
+    let algorithm = crate::file_hash::Algorithm::parse(algorithm)
+        .ok_or_else(|| format!("fs.hash: unsupported algorithm '{}'", algorithm))?;
+    algorithm.digest(file)
+        .map(Object::String)
+        .map_err(|e| format!("fs.hash: cannot read '{}': {}", full.display(), e))
 }
 
 fn fs_size(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Object, String> {
@@ -412,6 +385,9 @@ fn fs_copyfile(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Object, S
     };
     let install = VM::get_arg_bool(args, "install", false);
     let install_dir = VM::get_arg_str(args, "install_dir", 99).map(|s| s.to_string());
+    let install_mode = crate::builtins::functions::get_install_mode(
+        args, install && install_dir.as_ref().is_some_and(|dir| !dir.is_empty()),
+    )?;
 
     // Register as a custom target that copies the file
     let id = format!("copyfile_{}", dest_name.replace('/', "_"));
@@ -440,10 +416,12 @@ fn fs_copyfile(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Object, S
         feed: false,
         install,
         install_dir: install_dir.into_iter().collect(),
-        install_tag: Vec::new(),
+        install_mode,
+        install_tag: vec![VM::get_arg_str(args, "install_tag", usize::MAX).map(String::from)],
+        subproject: vm.subproject_name.clone(),
         build_by_default: true,
         build_always_stale: false,
-        env: std::collections::HashMap::new(),
+        env: Vec::new(),
         subdir: vm.current_subdir.clone(),
     });
 
@@ -481,7 +459,9 @@ fn fs_relative_to(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Object
     let base = std::path::Path::new(&base_str);
 
     // Try to strip the base prefix
-    if let Ok(rel) = path.strip_prefix(base) {
+    if path == base {
+        Ok(Object::String(".".to_string()))
+    } else if let Ok(rel) = path.strip_prefix(base) {
         Ok(Object::String(rel.to_string_lossy().to_string()))
     } else {
         // Compute relative path manually

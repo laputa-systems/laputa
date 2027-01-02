@@ -20,6 +20,7 @@ pub enum Object {
     Feature(FeatureState),
     /// Build target reference
     BuildTarget(BuildTargetRef),
+    ExtractedObjects(ExtractedObjects),
     /// Custom target reference
     CustomTarget(CustomTargetRef),
     /// Dependency object
@@ -52,7 +53,8 @@ pub enum Object {
     File(FileData),
     /// Module object (returned by import())
     Module(String),
-    /// Both libraries (shared + static)
+    /// The result of both_libraries(): the library that is used unless one is asked for, then the
+    /// other.
     BothLibraries(Box<Object>, Box<Object>),
     /// Generated list from generator.process()
     GeneratedList(GeneratedListData),
@@ -62,6 +64,21 @@ pub enum Object {
     SourceSet(SourceSetData),
     /// Result of source_set.apply()
     SourceSetResult(SourceSetResultData),
+}
+
+/// Objects compiled for a target and optionally its supplied extracted objects.
+///
+/// The producer reference identifies the target whose compilation settings and
+/// object paths are reused. Recursive extraction includes its `objects` inputs
+/// and, for static libraries, objects absorbed through `link_whole`.
+#[derive(Debug, Clone)]
+pub struct ExtractedObjects {
+    /// The target that compiled these objects.
+    pub target: BuildTargetRef,
+    /// Whether to include objects supplied to or absorbed by the target.
+    pub recursive: bool,
+    /// The sources whose objects these are, as the target lists them, or None for all.
+    pub sources: Option<Vec<String>>,
 }
 
 impl PartialEq for Object {
@@ -102,6 +119,7 @@ impl Object {
             Object::Disabler => "disabler",
             Object::Feature(_) => "feature",
             Object::BuildTarget(_) => "build_tgt",
+            Object::ExtractedObjects(_) => "extracted_objects",
             Object::CustomTarget(_) => "custom_tgt",
             Object::Dependency(_) => "dep",
             Object::ExternalProgram(_) => "external_program",
@@ -123,6 +141,15 @@ impl Object {
             Object::CustomTargetIndex(_, _) => "custom_idx",
             Object::SourceSet(_) => "source_set",
             Object::SourceSetResult(_) => "source_set_result",
+        }
+    }
+
+    /// The library of `kind`, such as "static_library", if this is a library of that kind or both.
+    pub fn library(&self, kind: &str) -> Option<&BuildTargetRef> {
+        match self {
+            Object::BuildTarget(target) => (target.target_type == kind).then_some(target),
+            Object::BothLibraries(preferred, other) => preferred.library(kind).or_else(|| other.library(kind)),
+            _ => None,
         }
     }
 
@@ -228,6 +255,33 @@ pub struct CustomTargetRef {
     pub subdir: String,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DependencyIncludeType {
+    #[default]
+    Preserve,
+    System,
+    NonSystem,
+}
+
+impl DependencyIncludeType {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "preserve" => Some(Self::Preserve),
+            "system" => Some(Self::System),
+            "non-system" => Some(Self::NonSystem),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Preserve => "preserve",
+            Self::System => "system",
+            Self::NonSystem => "non-system",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DependencyData {
     pub name: String,
@@ -239,6 +293,15 @@ pub struct DependencyData {
     pub link_whole: Vec<Object>,
     pub sources: Vec<String>,
     pub include_dirs: Vec<String>,
+    /// System annotations by include_dirs position; absent means ordinary.
+    pub include_dir_system: Option<Vec<bool>>,
+    /// A dependency view's requested include classification (not the provider's flags).
+    pub include_type: DependencyIncludeType,
+    /// Original ordered pkg-config compiler arguments. The older split fields
+    /// remain the metadata and ordinary-lookup representation.
+    pub pkgconfig_compile_args: Option<Vec<String>>,
+    /// Uninstalled pkg-config paths when they differ from compiler paths.
+    pub pkgconfig_include_dirs: Option<Vec<String>>,
     pub dependencies: Vec<Object>,
     pub variables: HashMap<String, String>,
     pub version_reqs: Vec<String>,
@@ -250,6 +313,49 @@ pub struct DependencyData {
 }
 
 impl DependencyData {
+    /// Only the declared dependency itself receives this override. Nested
+    /// dependencies retain their own views; preserve restores original flags.
+    pub fn declared_include_is_system(&self, index: usize) -> bool {
+        match (self.is_internal, self.include_type) {
+            (true, DependencyIncludeType::System) => true,
+            (true, DependencyIncludeType::NonSystem) => false,
+            _ => self.include_dir_system.as_ref().is_some_and(|flags| flags.get(index) == Some(&true)),
+        }
+    }
+
+    /// A C-family consumer which explicitly requests a conversion needs the
+    /// original provider order, not the legacy split of includes and other
+    /// compiler arguments. Use joined flags so a directory cannot be separated
+    /// from its option by the compiler-check argument grouping.
+    pub fn converted_pkgconfig_args(&self) -> Option<Vec<String>> {
+        let prefix = match self.include_type {
+            DependencyIncludeType::Preserve => return None,
+            DependencyIncludeType::System => "-isystem",
+            DependencyIncludeType::NonSystem => "-I",
+        };
+        let raw = self.pkgconfig_compile_args.as_ref()?;
+        let mut args = Vec::new();
+        let mut words = raw.iter();
+        while let Some(word) = words.next() {
+            if matches!(word.as_str(), "-I" | "-isystem") {
+                if let Some(path) = words.next() {
+                    args.push(format!("{prefix}{path}"));
+                } else {
+                    args.push(word.clone());
+                }
+            } else if let Some(path) = word.strip_prefix("-isystem").or_else(|| word.strip_prefix("-I")) {
+                if word == "-I-" {
+                    args.push(word.clone());
+                } else {
+                    args.push(format!("{prefix}{path}"));
+                }
+            } else {
+                args.push(word.clone());
+            }
+        }
+        Some(args)
+    }
+
     pub fn not_found(name: &str) -> Self {
         Self {
             name: name.to_string(),
@@ -261,6 +367,10 @@ impl DependencyData {
             link_whole: Vec::new(),
             sources: Vec::new(),
             include_dirs: Vec::new(),
+            include_dir_system: None,
+            include_type: DependencyIncludeType::Preserve,
+            pkgconfig_compile_args: None,
+            pkgconfig_include_dirs: None,
             dependencies: Vec::new(),
             variables: HashMap::new(),
             version_reqs: Vec::new(),
@@ -287,6 +397,12 @@ pub struct CompilerData {
     pub cmd: Vec<String>,
     pub linker_id: String,
     pub full_version: String,
+    pub defines: HashMap<String, String>,
+    pub cpp_stdlib: Option<String>,
+    /// CFLAGS and `c_args`, or those of another language
+    pub external_args: Vec<String>,
+    /// LDFLAGS and `c_link_args`, or those of another language
+    pub external_link_args: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -313,7 +429,7 @@ pub struct EnvData {
     pub values: Rc<RefCell<Vec<(String, EnvOp)>>>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum EnvOp {
     Set(String),
     Prepend(String, String), // value, separator
@@ -327,38 +443,6 @@ impl EnvData {
             values: Rc::new(RefCell::new(Vec::new())),
         }
     }
-
-    pub fn to_map(&self) -> HashMap<String, String> {
-        let mut map = HashMap::new();
-        let values = self.values.borrow();
-        for (k, op) in values.iter() {
-            match op {
-                EnvOp::Set(v) => {
-                    map.insert(k.clone(), v.clone());
-                }
-                EnvOp::Prepend(v, sep) => {
-                    let existing = map.get(k).cloned().unwrap_or_default();
-                    if existing.is_empty() {
-                        map.insert(k.clone(), v.clone());
-                    } else {
-                        map.insert(k.clone(), format!("{}{}{}", v, sep, existing));
-                    }
-                }
-                EnvOp::Append(v, sep) => {
-                    let existing = map.get(k).cloned().unwrap_or_default();
-                    if existing.is_empty() {
-                        map.insert(k.clone(), v.clone());
-                    } else {
-                        map.insert(k.clone(), format!("{}{}{}", existing, sep, v));
-                    }
-                }
-                EnvOp::Unset => {
-                    map.remove(k);
-                }
-            }
-        }
-        map
-    }
 }
 
 impl Default for EnvData {
@@ -370,6 +454,8 @@ impl Default for EnvData {
 #[derive(Debug, Clone)]
 pub struct IncludeDirsData {
     pub dirs: Vec<String>,
+    /// Producer-relative paths for private build directories only.
+    pub pkgconfig_dirs: Option<Vec<String>>,
     pub is_system: bool,
 }
 
@@ -389,11 +475,15 @@ pub struct GeneratedListData {
     pub extra_args: Vec<String>,
     pub preserve_path_from: Option<String>,
     pub depends: Vec<Object>,
+    /// Output names, relative to `subdir` in the build directory.
     pub outputs: Vec<String>,
+    /// Build subdirectory that holds the outputs: where `process()` was called.
+    pub subdir: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct RunResultData {
+    pub compiled: bool,
     pub returncode: i64,
     pub stdout: String,
     pub stderr: String,
@@ -411,38 +501,26 @@ pub struct MachineInfoData {
 
 impl MachineInfoData {
     pub fn detect() -> Self {
-        let system = if cfg!(target_os = "linux") {
-            "linux"
-        } else if cfg!(target_os = "macos") {
+        let system = if cfg!(target_os = "macos") {
             "darwin"
         } else {
-            "unknown"
+            "linux"
         };
 
-        let cpu_family = if cfg!(target_arch = "x86_64") {
-            "x86_64"
-        } else if cfg!(target_arch = "aarch64") {
+        let cpu_family = if cfg!(target_arch = "aarch64") {
             "aarch64"
         } else {
-            "unknown"
+            "x86_64"
         };
 
-        let endian = if cfg!(target_endian = "little") {
-            "little"
-        } else {
-            "big"
-        };
+        let endian = "little";
 
         Self {
             system: system.to_string(),
             cpu_family: cpu_family.to_string(),
             cpu: cpu_family.to_string(),
             endian: endian.to_string(),
-            kernel: if system == "linux" {
-                "linux".to_string()
-            } else {
-                system.to_string()
-            },
+            kernel: system.to_string(),
             subsystem: String::new(),
         }
     }

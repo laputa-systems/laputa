@@ -25,8 +25,8 @@ test test_reverse_edges_include_roles_and_cycles_but_exclude_unused_inputs {
   assert closure.inputs(edges, ["absent"]).is_empty()
 }
 
-test test_no_package_is_built_or_proved_with_cmake [fs, env, error] {
-  let consumers = closure.dependencies(["cmake"])?
+test test_no_package_is_built_or_proved_with_cmake_or_pkgconf [fs, env, error] {
+  let consumers = closure.dependencies(["cmake", "pkgconf"])?
   for target in consumers.keys() {
     assert [edge.consumer for edge in consumers[target]] == [], target
   }

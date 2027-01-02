@@ -9,6 +9,7 @@
 //! Phony output paths are not part of the result set per upstream rules,
 //! but their inputs are still recursed into.
 
+use crate::build::shell_path;
 use crate::graph::State;
 use std::collections::HashSet;
 
@@ -36,7 +37,7 @@ pub(super) fn run(state: &State, args: &[String]) -> Result<u8, String> {
         );
     }
     if !parsed.no_shell_escape {
-        results = results.into_iter().map(shell_quote).collect();
+        results = results.into_iter().map(|path| shell_path(&path).into_owned()).collect();
     }
     if !parsed.dependency_order {
         // Sort *after* quoting so quoted forms order naturally relative
@@ -115,29 +116,6 @@ fn gather(
             out.push(inp.clone());
         }
     }
-}
-
-/// POSIX-shell-escape `s` if it contains characters that would be
-/// re-interpreted by sh. Matches what ninja's `shell_escape` does.
-fn shell_quote(s: String) -> String {
-    let needs_quote = s.chars().any(|c| {
-        !(c.is_ascii_alphanumeric()
-            || matches!(c, '_' | '-' | '.' | '/' | ':' | '@' | '%' | '+' | '='))
-    });
-    if !needs_quote {
-        return s;
-    }
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('\'');
-    for c in s.chars() {
-        if c == '\'' {
-            out.push_str("'\\''");
-        } else {
-            out.push(c);
-        }
-    }
-    out.push('\'');
-    out
 }
 
 #[cfg(test)]

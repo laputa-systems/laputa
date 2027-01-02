@@ -60,6 +60,7 @@ struct DependenciesHelper<'a> {
     cflags: Vec<String>,
     version_reqs: HashMap<String, Vec<String>>,
     link_whole: Vec<String>,
+    uninstalled_incdirs: Vec<String>,
 }
 
 impl<'a> DependenciesHelper<'a> {
@@ -77,6 +78,7 @@ impl<'a> DependenciesHelper<'a> {
             cflags: Vec::new(),
             version_reqs: HashMap::new(),
             link_whole: Vec::new(),
+            uninstalled_incdirs: Vec::new(),
         }
     }
 
@@ -168,6 +170,33 @@ impl<'a> DependenciesHelper<'a> {
         processed
     }
 
+    fn note_uninstalled_dir(&mut self, directory: &str) {
+        // include_directories() has already resolved the declaration subdir;
+        // do not prefix the consuming target's subdir a second time.
+        let path = Path::new(directory).components()
+            .filter(|component| *component != std::path::Component::CurDir)
+            .collect::<PathBuf>().to_string_lossy().into_owned();
+        if !self.uninstalled_incdirs.contains(&path) {
+            self.uninstalled_incdirs.push(path);
+        }
+    }
+
+    fn note_target_uninstalled_dirs(&mut self, target: &BuildTarget) {
+        for directory in target.pkgconfig_include_dirs.as_ref().unwrap_or(&target.include_dirs) {
+            self.note_uninstalled_dir(directory);
+        }
+        // Target dependencies are flattened by the target constructor, but
+        // their include directories remain on the individual dependencies.
+        for dependency in &target.dependencies {
+            if let Object::Dependency(dep) = dependency && dep.found && dep.is_internal {
+                for directory in dep.pkgconfig_include_dirs.as_ref().unwrap_or(&dep.include_dirs) {
+                    self.note_uninstalled_dir(directory);
+                }
+            }
+        }
+        self.note_uninstalled_dir(&target.subdir);
+    }
+
     fn process_libs(
         &mut self,
         libs: &[Object],
@@ -185,6 +214,7 @@ impl<'a> DependenciesHelper<'a> {
                     }
                     if let Some(target) = self.find_target(&target_ref.id) {
                         processed.push(LibEntry::Target(target.id.clone()));
+                        self.note_target_uninstalled_dirs(target);
                         if target.target_type == TargetType::SharedLibrary
                             && target.shared_library_only
                         {
@@ -213,6 +243,9 @@ impl<'a> DependenciesHelper<'a> {
                             dep.dependencies.clone(),
                             public,
                         );
+                        for directory in dep.pkgconfig_include_dirs.as_ref().unwrap_or(&dep.include_dirs) {
+                            self.note_uninstalled_dir(directory);
+                        }
                     } else if dep.kind == "pkgconfig" && !dep.name.is_empty() {
                         self.add_version_reqs(&dep.name, &dep.version_reqs);
                         reqs.push(dep.name.clone());
@@ -606,39 +639,18 @@ fn libs_flags(deps: &DependenciesHelper, libs: &[LibEntry], mode: &FlagMode) -> 
     out
 }
 
-fn uninstalled_cflags(vm: &VM, deps: &DependenciesHelper) -> Vec<String> {
-    let build_root = vm.build_root.clone();
-    let source_root = vm.source_root.clone();
+fn uninstalled_cflags(deps: &DependenciesHelper) -> Vec<String> {
     let mut cflags = Vec::new();
-    let mut seen = HashSet::new();
-    for entry in &deps.pub_libs {
-        let LibEntry::Target(id) = entry else {
-            continue;
-        };
-        let Some(target) = deps.find_target(id) else {
-            continue;
-        };
-        let mut directories: Vec<String> = target.include_dirs.clone();
-        directories.push(String::new());
-        for directory in directories {
-            let relative = if directory.is_empty() {
-                target.subdir.clone()
-            } else if target.subdir.is_empty() {
+    for directory in &deps.uninstalled_incdirs {
+        for base in ["${prefix}", "${srcdir}"] {
+            let path = if Path::new(directory).is_absolute() {
                 directory.clone()
+            } else if directory.is_empty() {
+                base.to_string()
             } else {
-                format!("{}/{}", target.subdir, directory)
+                format!("{base}/{directory}")
             };
-            for base in [&build_root, &source_root] {
-                let path = if relative.is_empty() {
-                    base.clone()
-                } else {
-                    format!("{}/{}", base, relative)
-                };
-                let flag = format!("-I{}", escape(&path));
-                if seen.insert(flag.clone()) {
-                    cflags.push(flag);
-                }
-            }
+            cflags.push(format!("-I{}", escape(&path)));
         }
     }
     for flag in &deps.cflags {
@@ -863,7 +875,7 @@ fn pkgconfig_generate(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Ob
     };
     let uninstalled_libs = libs_flags(&deps, &deps.pub_libs, &uninstalled_mode);
     let uninstalled_libs_private = libs_flags(&deps, &deps.priv_libs, &uninstalled_mode);
-    let uninstalled_cflags = uninstalled_cflags(vm, &deps);
+    let uninstalled_cflags = uninstalled_cflags(&deps);
     let mut uninstalled_directories = Vec::new();
     for optname in DIRECTORY_OPTIONS {
         if !referenced.contains(*optname) {
@@ -910,16 +922,10 @@ fn pkgconfig_generate(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Ob
         .map_err(|e| format!("Cannot write {}: {}", uninstalled_path.display(), e))?;
 
     vm.build_data.install_data.push(InstallData {
-        sources: vec![build_path.to_string_lossy().to_string()],
+        sources: vec![InstallSource::generated(&build_path)],
         install_dir,
-        install_mode: None,
-        rename: Vec::new(),
-        subdir: vm.current_subdir.clone(),
-        preserve_path: false,
-        strip_directory: false,
-        exclude_files: Vec::new(),
-        exclude_directories: Vec::new(),
-        follow_symlinks: None,
+        subproject: vm.subproject_name.clone(),
+        ..InstallData::default()
     });
 
     Ok(Object::None)

@@ -3,6 +3,7 @@ use crate::objects::{FeatureState, Object};
 /// Options system: parsing meson_options.txt/meson.options, built-in options,
 /// cross/native files, and version comparison.
 use std::collections::HashMap;
+use std::path::Path;
 
 pub(crate) const BUILTIN_OPTION_KEYS: &[&str] = &[
     "prefix",
@@ -163,6 +164,63 @@ pub fn parse_builtin_option_value(key: &str, value: &str) -> Object {
     }
 }
 
+/// The value of an option on the command line or in `default_options:`
+pub fn parse_named_option_value(key: &str, value: &str) -> Object {
+    if is_language_args_option(key) {
+        parse_language_args(value)
+    } else if builtin_option_key(key).is_some() {
+        parse_builtin_option_value(key, value)
+    } else {
+        parse_option_value(value)
+    }
+}
+
+/// The value of an option in a machine file
+pub fn parse_machine_option_value(key: &str, value: &str) -> Object {
+    if is_language_args_option(key) { parse_language_args(value) } else { parse_option_value(value) }
+}
+
+/// Whether the option holds compiler or linker arguments, like `c_args` and `cpp_link_args`
+fn is_language_args_option(key: &str) -> bool {
+    let language = key.strip_suffix("_args").map(|name| name.strip_suffix("_link").unwrap_or(name));
+    matches!(language, Some("c" | "cpp" | "objc" | "objcpp" | "rust"))
+}
+
+/// Compiler or linker arguments: an array as in `meson.build`, or words as on a command line.
+fn parse_language_args(value: &str) -> Object {
+    let args = parse_string_array(value).unwrap_or_else(|| split_shell_args(value));
+    Object::Array(args.into_iter().map(Object::String).collect())
+}
+
+/// The strings of an array like `['-DA="x"', "-DB"]`, or None if the text is something else.
+fn parse_string_array(text: &str) -> Option<Vec<String>> {
+    let mut rest = text.trim().strip_prefix('[')?.trim_start();
+    let mut items = Vec::new();
+    while !rest.starts_with(']') {
+        let quote = rest.chars().next().filter(|quote| matches!(quote, '\'' | '"'))?;
+        let mut item = String::new();
+        let mut chars = rest[1..].char_indices();
+        let end = loop {
+            match chars.next()? {
+                (index, c) if c == quote => break index,
+                (_, '\\') => match chars.next()?.1 {
+                    c @ ('\\' | '\'' | '"') => item.push(c),
+                    c => item.extend(['\\', c]),
+                },
+                (_, c) => item.push(c),
+            }
+        };
+        items.push(item);
+        rest = rest[1 + end + 1..].trim_start();
+        match rest.strip_prefix(',') {
+            Some(after) => rest = after.trim_start(),
+            None if rest.starts_with(']') => {}
+            None => return None,
+        }
+    }
+    (rest == "]").then_some(items)
+}
+
 pub fn buildtype_dependents(buildtype: &str) -> Option<(&'static str, bool)> {
     match buildtype {
         "plain" => Some(("plain", false)),
@@ -312,165 +370,208 @@ pub fn parse_option_value(value: &str) -> Object {
     }
 }
 
-/// Evaluate a constant expression from the options file AST.
-fn eval_const_expr(expr: &ast::Expression) -> Option<Object> {
-    match expr {
-        ast::Expression::StringLiteral(s, _) => Some(Object::String(s.clone())),
-        ast::Expression::IntLiteral(n, _) => Some(Object::Int(*n)),
-        ast::Expression::BoolLiteral(b, _) => Some(Object::Bool(*b)),
-        ast::Expression::Identifier(s, _) => match s.as_str() {
-            "true" => Some(Object::Bool(true)),
-            "false" => Some(Object::Bool(false)),
-            _ => Some(Object::String(s.clone())),
-        },
+/// Evaluate an expression that Meson allows in an option file.
+fn reduce(expr: &ast::Expression) -> Result<Object, String> {
+    Ok(match expr {
+        ast::Expression::StringLiteral(s, _)
+        | ast::Expression::MultilineStringLiteral(s, _)
+        | ast::Expression::FStringLiteral(s, _) => Object::String(s.clone()),
+        ast::Expression::IntLiteral(n, _) => Object::Int(*n),
+        ast::Expression::BoolLiteral(b, _) => Object::Bool(*b),
         ast::Expression::Array(items, _) => {
-            let evaluated: Option<Vec<Object>> = items.iter().map(eval_const_expr).collect();
-            evaluated.map(Object::Array)
+            Object::Array(items.iter().map(reduce).collect::<Result<_, _>>()?)
         }
-        ast::Expression::UnaryOp(op, inner, _) => {
-            let val = eval_const_expr(inner)?;
-            match op {
-                ast::UnaryOp::Not => {
-                    if let Object::Bool(b) = val {
-                        Some(Object::Bool(!b))
-                    } else {
-                        None
-                    }
-                }
-                ast::UnaryOp::Negate => {
-                    if let Object::Int(n) = val {
-                        Some(Object::Int(-n))
-                    } else {
-                        None
-                    }
-                }
-            }
-        }
-        ast::Expression::BinaryOp(op, left, right, _) => {
-            let l = eval_const_expr(left)?;
-            let r = eval_const_expr(right)?;
-            match op {
-                ast::BinaryOp::Add => match (l, r) {
-                    (Object::String(a), Object::String(b)) => Some(Object::String(a + &b)),
-                    (Object::Int(a), Object::Int(b)) => Some(Object::Int(a + b)),
-                    _ => None,
-                },
-                ast::BinaryOp::Sub => match (l, r) {
-                    (Object::Int(a), Object::Int(b)) => Some(Object::Int(a - b)),
-                    _ => None,
-                },
-                ast::BinaryOp::Mul => match (l, r) {
-                    (Object::Int(a), Object::Int(b)) => Some(Object::Int(a * b)),
-                    _ => None,
-                },
-                _ => None,
-            }
-        }
-        ast::Expression::Dict(entries, _) => {
-            let mut map = Vec::new();
-            for (k, v) in entries {
-                let key = eval_const_expr(k)?;
-                let val = eval_const_expr(v)?;
-                map.push((obj_to_string(&key), val));
-            }
-            Some(Object::Dict(map))
-        }
-        _ => None,
-    }
-}
-
-fn obj_to_string(obj: &Object) -> String {
-    match obj {
-        Object::String(s) => s.clone(),
-        Object::Int(n) => n.to_string(),
-        Object::Bool(b) => b.to_string(),
-        _ => String::new(),
-    }
-}
-
-/// Parse a meson_options.txt / meson.options file.
-pub fn parse_options_file(source: &str, options: &mut HashMap<String, Object>) {
-    let mut lexer = crate::lexer::Lexer::new(source);
-    let tokens = match lexer.tokenize() {
-        Ok(t) => t,
-        Err(_) => return,
-    };
-    let mut parser = crate::parser::Parser::new(tokens);
-    let program = match parser.parse() {
-        Ok(p) => p,
-        Err(_) => return,
-    };
-    for stmt in &program.statements {
-        if let ast::Statement::Expression(ast::Expression::FunctionCall(func, args, _)) = stmt {
-            if let ast::Expression::Identifier(name, _) = func.as_ref() {
-                if name == "option" {
-                    parse_option_call(args, options);
-                }
-            }
-        }
-    }
-}
-
-fn parse_option_call(args: &[ast::Argument], options: &mut HashMap<String, Object>) {
-    let mut name = String::new();
-    let mut opt_type = String::new();
-    let mut value = None;
-    let mut choices = Vec::new();
-    for (i, arg) in args.iter().enumerate() {
-        match arg.name.as_deref() {
-            None if i == 0 => {
-                if let Some(obj) = eval_const_expr(&arg.value) {
-                    name = obj_to_string(&obj);
-                }
-            }
-            Some("type") => {
-                if let Some(obj) = eval_const_expr(&arg.value) {
-                    opt_type = obj_to_string(&obj);
-                }
-            }
-            Some("value") => {
-                value = eval_const_expr(&arg.value);
-            }
-            Some("choices") => {
-                if let Some(Object::Array(items)) = eval_const_expr(&arg.value) {
-                    choices = items.into_iter().map(|o| obj_to_string(&o)).collect();
-                }
-            }
-            _ => {}
-        }
-    }
-    if name.is_empty() {
-        return;
-    }
-    let value = value.map(|v| coerce_option_value(v, &opt_type));
-    let default_value = value.unwrap_or_else(|| match opt_type.as_str() {
-        "boolean" => Object::Bool(true),
-        "integer" => Object::Int(0),
-        "string" => Object::String(String::new()),
-        "combo" => choices
-            .first()
-            .map(|f| Object::String(f.clone()))
-            .unwrap_or(Object::String(String::new())),
-        "array" => {
-            if choices.is_empty() {
-                Object::Array(Vec::new())
-            } else {
-                Object::Array(choices.iter().map(|c| Object::String(c.clone())).collect())
-            }
-        }
-        "feature" => Object::Feature(FeatureState::Auto),
-        _ => Object::String(String::new()),
-    });
-    options.entry(name).or_insert(default_value);
+        ast::Expression::Dict(entries, _) => Object::Dict(
+            entries
+                .iter()
+                .map(|(key, value)| match key {
+                    ast::Expression::StringLiteral(key, _) => Ok((key.clone(), reduce(value)?)),
+                    _ => Err("Dictionary keys must be a string literal".to_string()),
+                })
+                .collect::<Result<_, _>>()?,
+        ),
+        ast::Expression::UnaryOp(ast::UnaryOp::Not, inner, _) => match reduce(inner)? {
+            Object::Bool(b) => Object::Bool(!b),
+            _ => return Err("Token after \"not\" is not a boolean".to_string()),
+        },
+        ast::Expression::UnaryOp(ast::UnaryOp::Negate, inner, _) => match reduce(inner)? {
+            Object::Int(n) => Object::Int(-n),
+            _ => return Err("Token after \"-\" is not a number".to_string()),
+        },
+        ast::Expression::BinaryOp(op, left, right, _) => match (op, reduce(left)?, reduce(right)?) {
+            (ast::BinaryOp::Add, Object::String(a), Object::String(b)) => Object::String(a + &b),
+            _ => return Err("Only string concatenation with the \"+\" operator is allowed".to_string()),
+        },
+        _ => return Err("Arguments may only be string, int, bool, or array of those.".to_string()),
+    })
 }
 
 /// Option definition with metadata (including yield)
 pub struct OptionDef {
     pub name: String,
     pub opt_type: String,
+    pub constraints: OptionConstraints,
     pub default_value: Object,
     pub yield_to_parent: bool,
     pub deprecated: Option<DeprecatedInfo>,
+}
+
+/// Definition constraints needed when a configured project option is reused.
+#[derive(Debug, Clone, Default)]
+pub struct OptionConstraints {
+    choices: Vec<String>,
+    min: Option<i64>,
+    max: Option<i64>,
+}
+
+impl OptionConstraints {
+    fn accepts(&self, kind: &str, value: &Object) -> bool {
+        match (kind, value) {
+            ("string", Object::String(_)) | ("boolean", Object::Bool(_)) | ("feature", Object::Feature(_)) => true,
+            ("combo", Object::String(s)) => self.choices.contains(s),
+            ("integer", Object::Int(n)) => self.min.is_none_or(|min| *n >= min) && self.max.is_none_or(|max| *n <= max),
+            ("array", Object::Array(items)) => items.iter().all(|item| matches!(item, Object::String(s) if self.choices.is_empty() || self.choices.contains(s))),
+            _ => false,
+        }
+    }
+}
+
+/// A typed, successful configured value, with the constraints that admitted it.
+#[derive(Debug, Clone)]
+pub(crate) struct ConfiguredProjectOption {
+    kind: String,
+    constraints: OptionConstraints,
+    value: Object,
+}
+
+/// Project namespaces are Meson's logical subproject names; the root is "".
+/// This is private configuration state, not command-line text or introspection.
+pub(crate) type ProjectOptionSnapshot = HashMap<String, HashMap<String, ConfiguredProjectOption>>;
+
+impl ConfiguredProjectOption {
+    pub(crate) fn capture(def: &OptionDef, value: &Object) -> Option<Self> {
+        // Existing initial-setup admission is unchanged. An invalid effective
+        // value is not certified as a reusable configured value.
+        def.constraints.accepts(&def.opt_type, value).then(|| Self {
+            kind: def.opt_type.clone(), constraints: def.constraints.clone(), value: value.clone(),
+        })
+    }
+
+    /// Reconfiguration first evaluates a fresh override against the existing
+    /// definition, then retains it only while the new definition admits it.
+    pub(crate) fn retained(&self, def: &OptionDef, qualified: &str, fresh: Option<&str>) -> Result<Option<Object>, String> {
+        if self.kind != def.opt_type {
+            // Type transitions have distinct reference behavior. Do not
+            // reinterpret a stored value as a different declared type.
+            return Ok(None);
+        }
+        let value = if let Some(raw) = fresh {
+            let parsed = match self.kind.as_str() {
+                "string" | "combo" => Object::String(raw.to_string()),
+                // The shared named parser handles scalar values. Strings and
+                // combo choices remain literal, and project-array literals use
+                // the existing option-file string-array parser below.
+                "boolean" | "integer" | "feature" => parse_named_option_value(&def.name, raw),
+                "array" => {
+                    let items = if raw.starts_with('[') { string_array(raw)? }
+                    else if raw.is_empty() { Vec::new() }
+                    else { raw.split(',').map(|s| s.trim().to_string()).collect() };
+                    Object::Array(items.into_iter().map(Object::String).collect())
+                }
+                _ => Object::None,
+            };
+            if !self.constraints.accepts(&self.kind, &parsed) {
+                return Err(format!("Value {raw:?} is not valid for the configured option {:?}", def.name));
+            }
+            parsed
+        } else {
+            self.value.clone()
+        };
+        if def.constraints.accepts(&def.opt_type, &value) {
+            Ok(Some(value))
+        } else {
+            eprintln!("WARNING: Old value(s) of {qualified} are no longer valid, resetting to default ({}).", def.default_value.to_display_string());
+            Ok(Some(def.default_value.clone()))
+        }
+    }
+}
+
+pub(crate) fn project_option_key(key: &str) -> (&str, &str) {
+    key.split_once(':').unwrap_or(("", key))
+}
+
+pub(crate) fn snapshot_contains(snapshot: &ProjectOptionSnapshot, key: &str) -> bool {
+    let (project, name) = project_option_key(key);
+    snapshot.get(project).is_some_and(|options| options.contains_key(name))
+}
+
+pub(crate) fn write_project_options(snapshot: &ProjectOptionSnapshot) -> deser_value::Value {
+    let mut projects = deser_value::Map::new();
+    // Stable ordering keeps comparable private receipts deterministic.
+    let mut names: Vec<_> = snapshot.keys().collect();
+    names.sort();
+    for project in names {
+        let mut values = deser_value::Map::new();
+        let mut keys: Vec<_> = snapshot[project].keys().collect();
+        keys.sort();
+        for key in keys {
+            let option = &snapshot[project][key];
+            let value = match &option.value {
+                Object::Bool(v) => deser_value::Value::from(*v),
+                Object::Int(v) => deser_value::Value::from(*v),
+                Object::String(s) => deser_value::Value::from(s.clone()),
+                Object::Feature(v) => deser_value::Value::from(match v {
+                    FeatureState::Auto => "auto", FeatureState::Enabled => "enabled", FeatureState::Disabled => "disabled",
+                }),
+                Object::Array(items) => deser_value::Value::from(items.iter().map(|item| match item {
+                    Object::String(s) => s.clone(), _ => unreachable!("configured array options contain only strings"),
+                }).collect::<Vec<_>>()),
+                _ => unreachable!("configured project options have a validated type"),
+            };
+            let mut record = deser_value::Map::new();
+            record.insert("type", option.kind.clone());
+            record.insert("value", value);
+            record.insert("choices", option.constraints.choices.clone());
+            if let Some(min) = option.constraints.min { record.insert("min", min); }
+            if let Some(max) = option.constraints.max { record.insert("max", max); }
+            values.insert(key.clone(), deser_value::Value::from(record));
+        }
+        projects.insert(project.clone(), deser_value::Value::from(values));
+    }
+    deser_value::Value::from(projects)
+}
+
+pub(crate) fn read_project_options(value: &deser_value::Value) -> Result<ProjectOptionSnapshot, String> {
+    let invalid = || "invalid configured project option snapshot".to_string();
+    let mut projects = ProjectOptionSnapshot::new();
+    for (project, values) in value.as_map().ok_or_else(invalid)?.iter() {
+        let mut options = HashMap::new();
+        for (name, record) in values.as_map().ok_or_else(invalid)?.iter() {
+            let fields = record.as_map().ok_or_else(invalid)?;
+            let kind = fields.get("type").and_then(|value| value.as_str()).ok_or_else(invalid)?.to_string();
+            let raw = fields.get("value").ok_or_else(invalid)?;
+            let value = match kind.as_str() {
+                "string" | "combo" => Object::String(raw.as_str().ok_or_else(invalid)?.to_string()),
+                "boolean" => Object::Bool(raw.as_bool().ok_or_else(invalid)?),
+                "integer" => Object::Int(raw.as_i64().ok_or_else(invalid)?),
+                "feature" => match raw.as_str() {
+                    Some("auto") => Object::Feature(FeatureState::Auto), Some("enabled") => Object::Feature(FeatureState::Enabled),
+                    Some("disabled") => Object::Feature(FeatureState::Disabled), _ => return Err(invalid()),
+                },
+                "array" => Object::Array(raw.as_seq().ok_or_else(invalid)?.iter().map(|item| item.as_str().map(|s| Object::String(s.to_string())).ok_or_else(invalid)).collect::<Result<_, _>>()?),
+                _ => return Err(invalid()),
+            };
+            let constraints = OptionConstraints {
+                choices: fields.get("choices").and_then(|value| value.as_seq()).ok_or_else(invalid)?.iter().map(|item| item.as_str().map(str::to_owned).ok_or_else(invalid)).collect::<Result<_, _>>()?,
+                min: fields.get("min").map(|v| v.as_i64().ok_or_else(invalid)).transpose()?,
+                max: fields.get("max").map(|v| v.as_i64().ok_or_else(invalid)).transpose()?,
+            };
+            if !constraints.accepts(&kind, &value) { return Err(invalid()); }
+            options.insert(name.as_str().ok_or_else(invalid)?.to_string(), ConfiguredProjectOption { kind, constraints, value });
+        }
+        projects.insert(project.as_str().ok_or_else(invalid)?.to_string(), options);
+    }
+    Ok(projects)
 }
 
 /// Information about deprecated option
@@ -485,152 +586,311 @@ pub enum DeprecatedInfo {
     DeprecatedValues(Vec<String>),
 }
 
-fn default_for_type(opt_type: &str, choices: &[String]) -> Object {
-    match opt_type {
-        "boolean" => Object::Bool(true),
-        "integer" => Object::Int(0),
-        "string" => Object::String(String::new()),
-        "combo" => choices
-            .first()
-            .map(|f| Object::String(f.clone()))
-            .unwrap_or(Object::String(String::new())),
-        "array" => {
-            if choices.is_empty() {
-                Object::Array(Vec::new())
+/// The option file of the project at `source_root`, if it has one.
+pub fn option_file_path(source_root: &str) -> Result<Option<String>, String> {
+    let current = format!("{source_root}/meson.options");
+    let legacy = format!("{source_root}/meson_options.txt");
+    match (Path::new(&current).exists(), Path::new(&legacy).exists()) {
+        (true, true) => {
+            let same = std::fs::canonicalize(&current).ok() == std::fs::canonicalize(&legacy).ok();
+            if same {
+                Ok(Some(current))
             } else {
-                Object::Array(choices.iter().map(|c| Object::String(c.clone())).collect())
+                Err(format!("{current} and meson_options.txt both exist, but are not the same file."))
             }
         }
-        "feature" => Object::Feature(FeatureState::Auto),
-        _ => Object::String(String::new()),
+        (true, false) => Ok(Some(current)),
+        (false, true) => Ok(Some(legacy)),
+        (false, false) => Ok(None),
     }
 }
 
-/// Parse a meson_options.txt / meson.options file and return structured defs.
-pub fn parse_options_file_defs(source: &str) -> Vec<OptionDef> {
-    let mut defs = Vec::new();
-    let mut lexer = crate::lexer::Lexer::new(source);
-    let tokens = match lexer.tokenize() {
-        Ok(t) => t,
-        Err(_) => return defs,
+/// Read an option file. An error starts with the file, line and column.
+pub fn parse_option_file(path: &str) -> Result<Vec<OptionDef>, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let source = String::from_utf8(bytes).map_err(|e| {
+        let valid = &e.as_bytes()[..e.utf8_error().valid_up_to()];
+        let line = valid.iter().filter(|&&byte| byte == b'\n').count() + 1;
+        let start = valid.iter().rposition(|&byte| byte == b'\n').map_or(0, |newline| newline + 1);
+        let column = String::from_utf8_lossy(&valid[start..]).chars().count() + 1;
+        format!("{path}:{line}:{column}: Option file is not valid UTF-8")
+    })?;
+    parse_option_definitions(&source).map_err(|e| format!("{path}:{e}"))
+}
+
+fn parse_option_definitions(source: &str) -> Result<Vec<OptionDef>, String> {
+    let tokens = crate::lexer::Lexer::new(source).tokenize()?;
+    let program = crate::parser::Parser::new(tokens).parse()?;
+    let mut definitions: Vec<OptionDef> = Vec::new();
+    for statement in &program.statements {
+        let loc = match statement {
+            ast::Statement::Expression(expression) => expression.loc(),
+            ast::Statement::Assignment(a) | ast::Statement::PlusAssignment(a) => &a.loc,
+            ast::Statement::If(s) => &s.loc,
+            ast::Statement::Foreach(s) => &s.loc,
+            ast::Statement::Testcase(s) => &s.loc,
+            ast::Statement::Break(loc) | ast::Statement::Continue(loc) => loc,
+        };
+        let definition = option_definition(statement).map_err(|e| format!("{}:{}: {e}", loc.line, loc.col))?;
+        // Meson warns about a repeated option and keeps the last one.
+        match definitions.iter_mut().find(|known| known.name == definition.name) {
+            Some(known) => *known = definition,
+            None => definitions.push(definition),
+        }
+    }
+    Ok(definitions)
+}
+
+/// Check one statement as Meson's `OptionInterpreter` does.
+fn option_definition(statement: &ast::Statement) -> Result<OptionDef, String> {
+    let ast::Statement::Expression(ast::Expression::FunctionCall(function, args, _)) = statement else {
+        return Err("Option file may only contain option definitions".to_string());
     };
-    let mut parser = crate::parser::Parser::new(tokens);
-    let program = match parser.parse() {
-        Ok(p) => p,
-        Err(_) => return defs,
+    if !matches!(function.as_ref(), ast::Expression::Identifier(name, _) if name == "option") {
+        return Err("Only calls to option() are allowed in option files.".to_string());
+    }
+    let mut positional = Vec::new();
+    let mut keywords = Keywords(Vec::new());
+    for arg in args {
+        let value = reduce(&arg.value)?;
+        match &arg.name {
+            Some(name) => {
+                keywords.0.retain(|(known, _)| known != name);
+                keywords.0.push((name.clone(), value));
+            }
+            None if keywords.0.is_empty() => positional.push(value),
+            None => return Err("All keyword arguments must be after positional arguments.".to_string()),
+        }
+    }
+    let name = match positional.as_slice() {
+        [Object::String(name)] => name.clone(),
+        [_] => return Err("option() needs a string as its name".to_string()),
+        _ => return Err(format!("option() takes exactly 1 argument, but got {}", positional.len())),
     };
-    for stmt in &program.statements {
-        if let ast::Statement::Expression(ast::Expression::FunctionCall(func, args, _)) = stmt {
-            if let ast::Expression::Identifier(name, _) = func.as_ref() {
-                if name == "option" {
-                    if let Some(def) = parse_option_call_def(args) {
-                        defs.push(def);
-                    }
-                }
-            }
-        }
+
+    let opt_type = keywords.string("type")?.ok_or("option() is missing the keyword argument 'type'")?;
+    if !matches!(opt_type.as_str(), "array" | "boolean" | "combo" | "feature" | "integer" | "string") {
+        return Err(format!(
+            "option() keyword argument 'type' must be one of array, boolean, combo, feature, integer, string, not {opt_type}"
+        ));
     }
-    defs
+    keywords.string("description")?;
+    let deprecated = match keywords.take("deprecated") {
+        None => None,
+        Some(Object::Bool(b)) => Some(DeprecatedInfo::Bool(b)),
+        Some(Object::String(s)) => Some(DeprecatedInfo::Renamed(s)),
+        Some(Object::Array(items)) => Some(DeprecatedInfo::DeprecatedValues(
+            items.into_iter().map(|item| string_value("deprecated", item)).collect::<Result<_, _>>()?,
+        )),
+        Some(Object::Dict(entries)) => Some(DeprecatedInfo::ValueMap(
+            entries
+                .into_iter()
+                .map(|(key, value)| Ok((key, string_value("deprecated", value)?)))
+                .collect::<Result<_, String>>()?,
+        )),
+        Some(_) => return Err("option() keyword argument 'deprecated' has the wrong type".to_string()),
+    };
+    let yield_to_parent = match keywords.take("yield") {
+        None => false,
+        Some(Object::Bool(b)) => b,
+        Some(_) => return Err("option() keyword argument 'yield' must be a boolean".to_string()),
+    };
+    if name.contains(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-') {
+        return Err("Option names can only contain letters, numbers or dashes.".to_string());
+    }
+    if is_reserved_option_name(&name) {
+        return Err(format!("Option name {name} is reserved."));
+    }
+    let mut constraints = OptionConstraints::default();
+    let default_value = option_default(&name, &opt_type, &mut keywords, &mut constraints)?;
+    if let Some((unknown, _)) = keywords.0.first() {
+        return Err(format!("{opt_type} option got unknown keyword argument '{unknown}'"));
+    }
+    Ok(OptionDef { name, opt_type, constraints, default_value, yield_to_parent, deprecated })
 }
 
-fn parse_option_call_def(args: &[ast::Argument]) -> Option<OptionDef> {
-    let mut name = String::new();
-    let mut opt_type = String::new();
-    let mut value = None;
-    let mut choices = Vec::new();
-    let mut yield_to_parent = false;
-    let mut deprecated = None;
+/// The keyword arguments of one `option()` call that are still unchecked.
+struct Keywords(Vec<(String, Object)>);
 
-    for (i, arg) in args.iter().enumerate() {
-        match arg.name.as_deref() {
-            None if i == 0 => {
-                if let Some(obj) = eval_const_expr(&arg.value) {
-                    name = obj_to_string(&obj);
-                }
+impl Keywords {
+    fn take(&mut self, name: &str) -> Option<Object> {
+        let index = self.0.iter().position(|(known, _)| known == name)?;
+        Some(self.0.remove(index).1)
+    }
+
+    fn string(&mut self, name: &str) -> Result<Option<String>, String> {
+        self.take(name).map(|value| string_value(name, value)).transpose()
+    }
+
+    fn strings(&mut self, name: &str) -> Result<Option<Vec<String>>, String> {
+        match self.take(name) {
+            None => Ok(None),
+            Some(Object::Array(items)) => {
+                items.into_iter().map(|item| string_value(name, item)).collect::<Result<_, _>>().map(Some)
             }
-            Some("type") => {
-                if let Some(obj) = eval_const_expr(&arg.value) {
-                    opt_type = obj_to_string(&obj);
-                }
-            }
-            Some("value") => {
-                value = eval_const_expr(&arg.value);
-            }
-            Some("choices") => {
-                if let Some(Object::Array(items)) = eval_const_expr(&arg.value) {
-                    choices = items.into_iter().map(|o| obj_to_string(&o)).collect();
-                }
-            }
-            Some("yield") => {
-                if let Some(Object::Bool(b)) = eval_const_expr(&arg.value) {
-                    yield_to_parent = b;
-                }
-            }
-            Some("deprecated") => match eval_const_expr(&arg.value) {
-                Some(Object::Bool(b)) => {
-                    deprecated = Some(DeprecatedInfo::Bool(b));
-                }
-                Some(Object::String(s)) => {
-                    deprecated = Some(DeprecatedInfo::Renamed(s));
-                }
-                Some(Object::Array(items)) => {
-                    let vals: Vec<String> = items.iter().map(|o| obj_to_string(o)).collect();
-                    deprecated = Some(DeprecatedInfo::DeprecatedValues(vals));
-                }
-                Some(Object::Dict(entries)) => {
-                    let map: std::collections::HashMap<String, String> = entries
-                        .into_iter()
-                        .map(|(k, v)| (k, obj_to_string(&v)))
-                        .collect();
-                    deprecated = Some(DeprecatedInfo::ValueMap(map));
-                }
-                _ => {}
-            },
-            _ => {}
+            Some(_) => Err(format!("keyword argument '{name}' must be an array of strings")),
         }
     }
-    if name.is_empty() {
-        return None;
+
+    fn integer(&mut self, name: &str) -> Result<Option<i64>, String> {
+        match self.take(name) {
+            None => Ok(None),
+            Some(Object::Int(n)) => Ok(Some(n)),
+            Some(Object::Bool(b)) => Ok(Some(i64::from(b))),
+            Some(_) => Err(format!("keyword argument '{name}' must be an integer")),
+        }
     }
-    let value = value.map(|v| coerce_option_value(v, &opt_type));
-    let default_value = value.unwrap_or_else(|| default_for_type(&opt_type, &choices));
-    Some(OptionDef {
-        name,
-        opt_type,
-        default_value,
-        yield_to_parent,
-        deprecated,
-    })
 }
 
-fn coerce_option_value(value: Object, opt_type: &str) -> Object {
+fn string_value(name: &str, value: Object) -> Result<String, String> {
+    match value {
+        Object::String(s) => Ok(s),
+        _ => Err(format!("keyword argument '{name}' must be a string")),
+    }
+}
+
+/// Take the arguments that belong to `opt_type` and return the default value.
+fn option_default(name: &str, opt_type: &str, keywords: &mut Keywords, constraints: &mut OptionConstraints) -> Result<Object, String> {
+    let one_of = |value: String, choices: &[String]| {
+        if choices.contains(&value) {
+            Ok(value)
+        } else {
+            Err(format!("Value '{value}' for option '{name}' is not one of the choices: {}", choices.join(", ")))
+        }
+    };
     match opt_type {
-        "boolean" => match &value {
-            Object::Bool(_) => value,
-            Object::String(s) => match s.as_str() {
-                "true" => Object::Bool(true),
-                "false" => Object::Bool(false),
-                _ => value,
-            },
-            _ => value,
+        "string" => Ok(Object::String(keywords.string("value")?.unwrap_or_default())),
+        "boolean" => match keywords.take("value") {
+            None => Ok(Object::Bool(true)),
+            Some(Object::Bool(b)) => Ok(Object::Bool(b)),
+            Some(Object::String(s)) if s == "true" || s == "false" => Ok(Object::Bool(s == "true")),
+            Some(_) => Err("boolean options must have boolean values".to_string()),
         },
-        "integer" => match &value {
-            Object::Int(_) => value,
-            Object::String(s) => s.parse::<i64>().map(Object::Int).unwrap_or(value),
-            _ => value,
+        "integer" => {
+            // Meson's default is True, which it stores as 1.
+            let value = match keywords.take("value") {
+                None => 1,
+                Some(Object::Int(n)) => n,
+                Some(Object::Bool(b)) => i64::from(b),
+                Some(Object::String(s)) => {
+                    s.trim().parse().map_err(|_| format!("Value '{s}' for option '{name}' is not an integer"))?
+                }
+                Some(_) => return Err("integer options must have integer values".to_string()),
+            };
+            constraints.min = keywords.integer("min")?;
+            if let Some(min) = constraints.min
+                && value < min
+            {
+                return Err(format!("Value {value} for option '{name}' is less than minimum value {min}."));
+            }
+            constraints.max = keywords.integer("max")?;
+            if let Some(max) = constraints.max
+                && value > max
+            {
+                return Err(format!("Value {value} for option '{name}' is more than maximum value {max}."));
+            }
+            Ok(Object::Int(value))
+        }
+        "combo" => {
+            let choices = keywords.strings("choices")?.filter(|choices| !choices.is_empty())
+                .ok_or("combo option needs the keyword argument 'choices' with at least one string")?;
+            let value = keywords.string("value")?.unwrap_or_else(|| choices[0].clone());
+            constraints.choices = choices;
+            one_of(value, &constraints.choices).map(Object::String)
+        }
+        "array" => {
+            let choices = keywords.strings("choices")?.unwrap_or_default();
+            constraints.choices = choices.clone();
+            let value = match keywords.take("value") {
+                None => choices.clone(),
+                Some(Object::String(s)) => string_array(&s)?,
+                Some(value) => {
+                    keywords.0.push(("value".to_string(), value));
+                    keywords.strings("value")?.unwrap_or_default()
+                }
+            };
+            let value = if choices.is_empty() {
+                value
+            } else {
+                value.into_iter().map(|item| one_of(item, &choices)).collect::<Result<_, _>>()?
+            };
+            Ok(Object::Array(value.into_iter().map(Object::String).collect()))
+        }
+        _ => match keywords.string("value")?.as_deref() {
+            None | Some("auto") => Ok(Object::Feature(FeatureState::Auto)),
+            Some("enabled") => Ok(Object::Feature(FeatureState::Enabled)),
+            Some("disabled") => Ok(Object::Feature(FeatureState::Disabled)),
+            Some(value) => Err(format!("feature option value must be one of auto, disabled, enabled, not {value}")),
         },
-        "feature" => match &value {
-            Object::Feature(_) => value,
-            Object::String(s) => match s.as_str() {
-                "enabled" => Object::Feature(FeatureState::Enabled),
-                "disabled" => Object::Feature(FeatureState::Disabled),
-                "auto" => Object::Feature(FeatureState::Auto),
-                _ => value,
-            },
-            _ => value,
-        },
-        _ => value,
     }
+}
+
+/// The deprecated spelling of an array default as one string, "['a', 'b']".
+fn string_array(value: &str) -> Result<Vec<String>, String> {
+    if !value.starts_with('[') {
+        return Err(format!("Value does not define an array: {value}"));
+    }
+    let invalid = || format!("Value is not an array of strings: {value}");
+    let tokens = crate::lexer::Lexer::new(value).tokenize().map_err(|_| invalid())?;
+    let program = crate::parser::Parser::new(tokens).parse().map_err(|_| invalid())?;
+    let [ast::Statement::Expression(array @ ast::Expression::Array(..))] = program.statements.as_slice() else {
+        return Err(invalid());
+    };
+    match reduce(array)? {
+        Object::Array(items) => items.into_iter().map(|item| string_value("value", item)).collect(),
+        _ => Err(invalid()),
+    }
+}
+
+/// Names Meson keeps for itself: builtin options and the prefixes of
+/// compiler, base and backend options.
+fn is_reserved_option_name(name: &str) -> bool {
+    let is_builtin = BUILTIN_OPTION_KEYS.contains(&name) && name != "namingscheme";
+    is_builtin
+        || name.split_once('_').is_some_and(|(prefix, _)| {
+            matches!(
+                prefix,
+                "b" | "backend" | "c" | "cpp" | "cs" | "cuda" | "cython" | "d" | "fortran" | "java"
+                    | "linearasm" | "masm" | "nasm" | "objc" | "objcpp" | "rust" | "swift" | "vala"
+            )
+        })
+}
+
+/// The C++ debug-STL compiler option accepts only boolean spellings.
+pub(crate) fn cpp_debugstl_value(value: Option<&Object>) -> Result<bool, String> {
+    match value {
+        None => Ok(false),
+        Some(Object::Bool(value)) => Ok(*value),
+        Some(Object::String(value)) if value.eq_ignore_ascii_case("true") => Ok(true),
+        Some(Object::String(value)) if value.eq_ignore_ascii_case("false") => Ok(false),
+        Some(value) => Err(format!("cpp_debugstl value {} is not boolean (true or false)", value.to_display_string())),
+    }
+}
+
+/// The supported GNU/Clang C++ option flags, in compiler-specific order.
+/// Clang 18 and newer also select libc++'s debug hardening mode. Do not
+/// enable the incompatible legacy libc++ debug ABI.
+pub(crate) fn cpp_rtti_debugstl_args(compiler_id: &str, version: &str, rtti: bool, debugstl: bool) -> Vec<String> {
+    let mut args = Vec::new();
+    let stl: &[&str] = match (debugstl, compiler_id) {
+        (true, "clang") if version_compare(version, ">=18") => &[
+            "-D_GLIBCXX_DEBUG=1",
+            "-U_LIBCPP_HARDENING_MODE",
+            "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG",
+        ],
+        (true, "gcc" | "clang") => &["-D_GLIBCXX_DEBUG=1"],
+        _ => &[],
+    };
+    if compiler_id == "clang" {
+        args.extend(stl.iter().map(|value| value.to_string()));
+    }
+    if !rtti {
+        args.push("-fno-rtti".to_string());
+    }
+    if compiler_id != "clang" {
+        args.extend(stl.iter().map(|value| value.to_string()));
+    }
+    args
 }
 
 /// Compare a version string against a constraint like ">=1.0", "<2.0", "==1.5"
@@ -783,6 +1043,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cpp_debugstl_is_a_strict_boolean_and_has_compiler_specific_order() {
+        assert_eq!(cpp_debugstl_value(None), Ok(false));
+        for value in ["true", "TRUE", "TrUe"] {
+            assert_eq!(cpp_debugstl_value(Some(&Object::String(value.into()))), Ok(true));
+        }
+        for value in ["false", "FALSE", "FaLsE"] {
+            assert_eq!(cpp_debugstl_value(Some(&Object::String(value.into()))), Ok(false));
+        }
+        for value in [Object::Int(1), Object::Int(0), Object::String("bogus".into())] {
+            assert!(cpp_debugstl_value(Some(&value)).is_err());
+        }
+        assert_eq!(cpp_rtti_debugstl_args("gcc", "14.2.0", false, true), ["-fno-rtti", "-D_GLIBCXX_DEBUG=1"]);
+        // Compiler-class policy checks; these are not Clang execution proof.
+        assert_eq!(cpp_rtti_debugstl_args("clang", "17.0.0", false, true), ["-D_GLIBCXX_DEBUG=1", "-fno-rtti"]);
+        assert_eq!(cpp_rtti_debugstl_args("clang", "18.1.0", false, true), [
+            "-D_GLIBCXX_DEBUG=1", "-U_LIBCPP_HARDENING_MODE",
+            "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG", "-fno-rtti",
+        ]);
+        assert_eq!(cpp_rtti_debugstl_args("clang", "18.1.0", false, false), ["-fno-rtti"]);
+        assert!(cpp_rtti_debugstl_args("msvc", "19.0", true, true).is_empty());
+    }
+
+    #[test]
     fn split_shell_args_follows_posix_quoting() {
         assert_eq!(
             split_shell_args(r#"-O2  -DA="b c" '-DD=$e' -DF=g\ h"#),
@@ -790,6 +1073,20 @@ mod tests {
         );
         assert_eq!(split_shell_args("  "), Vec::<String>::new());
         assert_eq!(split_shell_args("''"), vec![""]);
+    }
+
+    #[test]
+    fn language_args_are_words_or_an_array() {
+        let args = |value: &str| match parse_named_option_value("c_link_args", value) {
+            Object::Array(items) => items.iter().map(Object::to_string_value).collect::<Vec<_>>(),
+            other => panic!("not an array: {other:?}"),
+        };
+        assert_eq!(args("-DX=1 -DY='a b'"), ["-DX=1", "-DY=a b"]);
+        assert_eq!(args(r#"['-DF=f(1,2)', "-DG='x'", '-DH=\'y\'',]"#), ["-DF=f(1,2)", "-DG='x'", "-DH='y'"]);
+        assert_eq!(args("-DX=1,-DY"), ["-DX=1,-DY"]);
+        assert!(args("").is_empty());
+        assert!(args("[]").is_empty());
+        assert!(matches!(parse_named_option_value("other_args", "a b"), Object::String(_)));
     }
 
     #[test]

@@ -42,7 +42,7 @@ xsh qualification/native-census/census.xsh -- dependencies llvm-toolchain
 
 The graph records declarations. Cargo build scripts, generation tools and the
 producers of imported artifacts still need separate source and execution checks.
-`tests/system/build_closure.xsh` fails when a package needs CMake.
+`tests/system/build_closure.xsh` fails when a package needs CMake or pkgconf.
 
 The native recipe comparison runs all selected PM proofs with no network in
 the build container. On each native Linux host with Docker, fetch the pinned
