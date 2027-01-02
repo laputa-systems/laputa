@@ -19,22 +19,6 @@ test test_linux_timeconst_matches_upstream_for_kernel_hz_choices {
   assert timeconst.linux_timeconst(1001) is Err(_)
 }
 
-test test_linux_timeconst_rejects_unrecognized_upstream_generator {
-  tempdir root {
-    let generator = fp"{root}/kernel/time/timeconst.bc"
-    generator.parent().mkdir()?
-    generator.write("changed generator\n")?
-    let config = fp"{root}/config"
-    config.write("CONFIG_HZ=250\n")?
-    let output = fp"{root}/timeconst.h"
-    let runner = process.which("xsh")?
-    let result = run.capture --text $runner "packages/linux/timeconst-run.xsh" "--" $root $config $output
-    assert !result.status.ok
-    assert "upstream timeconst generator changed" in result.stderr
-    assert !output.exists()?
-  }
-}
-
 type TestPinInput = {path: Str, scope: Str, sha256: Str}
 type TestPinTool = {name: Str, version: Str}
 type TestGeneratedRecord = {
@@ -129,5 +113,46 @@ test test_linux_regeneration_verify_fails_on_changed_source_input {
     let result = run.capture --text $runner "packages/linux/regenerate.xsh" "--" "verify" $source_text $llvm_text
     assert !result.status.ok
     assert "kernel input changed for files/generated/bounds.h: kernel/bounds.c" in result.stderr
+  }
+}
+
+test test_linux_regeneration_verify_refuses_dirty_source {
+  tempdir scratch {
+    let source = scratch / "source"
+    source.mkdir()
+    (source / "Makefile").write("VERSION = 7\nPATCHLEVEL = 2\nSUBLEVEL = 15\nEXTRAVERSION =\n")?
+    (source / ".config").write("CONFIG_HZ=250\n")?
+    let llvm = scratch / "no-llvm"
+    let runner = process.which("xsh")?
+    let source_text = source.display()
+    let llvm_text = llvm.display()
+    let result = run.capture --text $runner "packages/linux/regenerate.xsh" "--" "verify" $source_text $llvm_text
+    assert !result.status.ok
+    assert "kernel source is not pristine for regeneration: .config exists" in result.stderr
+  }
+}
+
+test test_linux_generate_stops_when_ported_generator_changes {
+  tempdir scratch {
+    let source = scratch / "source"
+    source.mkdir()
+    (source / "Makefile").write("VERSION = 7\nPATCHLEVEL = 2\nSUBLEVEL = 15\nEXTRAVERSION =\n")?
+    (source / "kernel/time").mkdir()
+    (source / "kernel/time/timeconst.bc").write("changed bc\n")?
+    let manifest = scratch / "regeneration.json"
+    let original = json.read(p"packages/linux/regeneration.json")?.require(TestManifest)?
+    let timeconst_only = collect {
+      for record in original.generated {
+        yield record when record.file == "files/generated/timeconst.h"
+      }
+    }
+    manifest.write(json.encode({...original, generated: timeconst_only})?)?
+    let runner = process.which("xsh")?
+    let source_text = source.display()
+    let llvm_text = (scratch / "no-llvm").display()
+    let manifest_text = manifest.display()
+    let result = run.capture --text $runner "packages/linux/regenerate.xsh" "--" "generate" $source_text $llvm_text "--manifest" $manifest_text
+    assert !result.status.ok
+    assert "ported upstream generator changed for files/generated/timeconst.h: kernel/time/timeconst.bc" in result.stderr
   }
 }

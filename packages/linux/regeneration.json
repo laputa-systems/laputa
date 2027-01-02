@@ -1,169 +1,322 @@
 {
-  "version": 1,
-  "kernel": {
-    "version": "7.2.15",
-    "source_sha256": "d0f6b1d7324c937ccaeb5c4ca7084bfcf71db2edb3e2d3a31f0ad83a681809ab"
-  },
-  "tools": [
-    {"name": "llvm-toolchain", "version": "23.1.5"},
-    {"name": "xsh", "version": "in-tree"}
-  ],
   "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
   "generated": [
     {
+      "architectures": [
+        "aarch64"
+      ],
+      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
       "file": "files/generated/bounds.h",
       "generator": "packages/linux/regenerate.xsh offset header via kbuild.xsh and pinned clang (kernel/bounds.c)",
-      "architectures": ["aarch64"],
-      "tools": [
-        {"name": "llvm-toolchain", "version": "23.1.5"},
-        {"name": "xsh", "version": "in-tree"}
-      ],
       "inputs": [
-        {"path": "kernel/bounds.c", "scope": "kernel", "sha256": "284d6eb5d1660a1aa812426ab7a37aff9d80b9d20b2028460136161b1bb34540"},
-        {"path": "files/config/aarch64/base-aarch64.fragment", "scope": "package", "sha256": "68842f0209fa411a90c744f82272c0d9d8358e5f627fdb5e235817ae50c52e8e"}
+        {
+          "path": "kernel/bounds.c",
+          "scope": "kernel",
+          "sha256": "284d6eb5d1660a1aa812426ab7a37aff9d80b9d20b2028460136161b1bb34540"
+        },
+        {
+          "path": "files/config/aarch64/base-aarch64.fragment",
+          "scope": "package",
+          "sha256": "68842f0209fa411a90c744f82272c0d9d8358e5f627fdb5e235817ae50c52e8e"
+        }
       ],
-      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
-      "sha256": "c7daffc2aa5a964969421942bb000e65a2b9866d2a2a11529689c379005ef1f1"
+      "sha256": "c7daffc2aa5a964969421942bb000e65a2b9866d2a2a11529689c379005ef1f1",
+      "tools": [
+        {
+          "name": "llvm-toolchain",
+          "version": "23.1.5"
+        },
+        {
+          "name": "xsh",
+          "version": "086ec50a9bb82feea909bd6fce8f08732afc6029"
+        }
+      ]
     },
     {
+      "architectures": [
+        "all"
+      ],
+      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
       "file": "files/generated/consolemap_deftbl.c",
       "generator": "pinned clang conmakehash over drivers/tty/vt/conmakehash.c and cp437.uni",
-      "architectures": ["all"],
-      "tools": [
-        {"name": "llvm-toolchain", "version": "23.1.5"}
-      ],
       "inputs": [
-        {"path": "drivers/tty/vt/conmakehash.c", "scope": "kernel", "sha256": "26d3de3b332477600a63e2cd714631ef1598bb61db70a6d2cbd520584d713294"},
-        {"path": "drivers/tty/vt/cp437.uni", "scope": "kernel", "sha256": "3df139f1e9bf93d32d6f63111aa2c0a25a79c10d49534125e449140ebd3763f0"}
+        {
+          "path": "drivers/tty/vt/conmakehash.c",
+          "scope": "kernel",
+          "sha256": "26d3de3b332477600a63e2cd714631ef1598bb61db70a6d2cbd520584d713294"
+        },
+        {
+          "path": "drivers/tty/vt/cp437.uni",
+          "scope": "kernel",
+          "sha256": "3df139f1e9bf93d32d6f63111aa2c0a25a79c10d49534125e449140ebd3763f0"
+        }
       ],
-      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
-      "sha256": "b47fc5d2894fd88d12fd59bed0c5a01d7f436396040b4aed92accee04b62f2ac"
+      "sha256": "b47fc5d2894fd88d12fd59bed0c5a01d7f436396040b4aed92accee04b62f2ac",
+      "tools": [
+        {
+          "name": "llvm-toolchain",
+          "version": "23.1.5"
+        }
+      ]
     },
     {
+      "architectures": [
+        "x86_64"
+      ],
+      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
       "file": "files/generated/cpufeaturemasks-x86.h",
       "generator": "packages/linux/regenerate.xsh running arch/x86/tools/cpufeaturemasks.awk with XSH awk",
-      "architectures": ["x86_64"],
-      "tools": [
-        {"name": "xsh", "version": "in-tree"}
-      ],
       "inputs": [
-        {"path": "arch/x86/tools/cpufeaturemasks.awk", "scope": "kernel", "sha256": "19293f20284457563406b364c832ba644f38762c1fb9c49980cbee06e35bb354"},
-        {"path": "arch/x86/include/asm/cpufeatures.h", "scope": "kernel", "sha256": "587b0062ecfeaa17b05d9e463e72e6ceab9b73e48e2815c101301e5ae821de95"},
-        {"path": "files/config/x86_64/base-x86_64.fragment", "scope": "package", "sha256": "88736ee9ee3aa51420af3a32e06b1479cfe81b6e0582ec365c855f7269330f13"}
+        {
+          "path": "arch/x86/tools/cpufeaturemasks.awk",
+          "scope": "kernel",
+          "sha256": "19293f20284457563406b364c832ba644f38762c1fb9c49980cbee06e35bb354"
+        },
+        {
+          "path": "arch/x86/include/asm/cpufeatures.h",
+          "scope": "kernel",
+          "sha256": "587b0062ecfeaa17b05d9e463e72e6ceab9b73e48e2815c101301e5ae821de95"
+        },
+        {
+          "path": "files/config/x86_64/base-x86_64.fragment",
+          "scope": "package",
+          "sha256": "88736ee9ee3aa51420af3a32e06b1479cfe81b6e0582ec365c855f7269330f13"
+        }
       ],
-      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
-      "sha256": "7abeb73bfd7ad632543e19348adf7894b4340b237e1ceeb08432692d2492eaae"
+      "sha256": "7abeb73bfd7ad632543e19348adf7894b4340b237e1ceeb08432692d2492eaae",
+      "tools": [
+        {
+          "name": "xsh",
+          "version": "086ec50a9bb82feea909bd6fce8f08732afc6029"
+        }
+      ]
     },
     {
+      "architectures": [
+        "x86_64"
+      ],
+      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
       "file": "files/generated/inat-tables-x86.c",
       "generator": "packages/linux/regenerate.xsh running arch/x86/tools/gen-insn-attr-x86.awk with XSH awk",
-      "architectures": ["x86_64"],
-      "tools": [
-        {"name": "xsh", "version": "in-tree"}
-      ],
       "inputs": [
-        {"path": "arch/x86/tools/gen-insn-attr-x86.awk", "scope": "kernel", "sha256": "8da218d586b20ee9ddf6e62a5824ce7d3f9c2a3f49cad7dc47b4818fd2f8bef1"},
-        {"path": "arch/x86/lib/x86-opcode-map.txt", "scope": "kernel", "sha256": "0ccfb11ab61ea005511d8d2464fb4ed199913ff11be57fd16bbab78a8eec013f"}
+        {
+          "path": "arch/x86/tools/gen-insn-attr-x86.awk",
+          "scope": "kernel",
+          "sha256": "8da218d586b20ee9ddf6e62a5824ce7d3f9c2a3f49cad7dc47b4818fd2f8bef1"
+        },
+        {
+          "path": "arch/x86/lib/x86-opcode-map.txt",
+          "scope": "kernel",
+          "sha256": "0ccfb11ab61ea005511d8d2464fb4ed199913ff11be57fd16bbab78a8eec013f"
+        }
       ],
-      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
-      "sha256": "5bc098c57c3bfaa8d3fbd05f6d7703c5573417431a48160a194961e7cf334525"
+      "sha256": "5bc098c57c3bfaa8d3fbd05f6d7703c5573417431a48160a194961e7cf334525",
+      "tools": [
+        {
+          "name": "xsh",
+          "version": "086ec50a9bb82feea909bd6fce8f08732afc6029"
+        }
+      ]
     },
     {
+      "architectures": [
+        "aarch64"
+      ],
+      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
       "file": "files/generated/poly1305-core.S",
       "generator": "packages/linux/perlasm_poly1305_armv8.xsh with packages/linux/perlasm.xsh",
-      "architectures": ["aarch64"],
-      "tools": [
-        {"name": "xsh", "version": "in-tree"}
-      ],
       "inputs": [
-        {"path": "lib/crypto/arm64/poly1305-armv8.pl", "scope": "kernel", "sha256": "f5b6d625e1ef6ce9fdd54d1f65436e897a1e2cb53256ea640eb936afc7907040"}
+        {
+          "path": "lib/crypto/arm64/poly1305-armv8.pl",
+          "scope": "kernel",
+          "sha256": "f5b6d625e1ef6ce9fdd54d1f65436e897a1e2cb53256ea640eb936afc7907040"
+        }
       ],
-      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
-      "sha256": "547780d6b7f643aa2bdc3a879c1b190ab89c5928b4b4200fc29ef96e4fb1fb6b"
+      "sha256": "547780d6b7f643aa2bdc3a879c1b190ab89c5928b4b4200fc29ef96e4fb1fb6b",
+      "tools": [
+        {
+          "name": "xsh",
+          "version": "086ec50a9bb82feea909bd6fce8f08732afc6029"
+        }
+      ]
     },
     {
+      "architectures": [
+        "x86_64"
+      ],
+      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
       "file": "files/generated/poly1305-x86_64-cryptogams.S",
       "generator": "packages/linux/perlasm_poly1305_x86_64.xsh with packages/linux/perlasm.xsh",
-      "architectures": ["x86_64"],
-      "tools": [
-        {"name": "xsh", "version": "in-tree"}
-      ],
       "inputs": [
-        {"path": "lib/crypto/x86/poly1305-x86_64-cryptogams.pl", "scope": "kernel", "sha256": "202b25af8c12e8678cff0f8a734cf31e792e32f7a69401a944ad982f8329e662"}
+        {
+          "path": "lib/crypto/x86/poly1305-x86_64-cryptogams.pl",
+          "scope": "kernel",
+          "sha256": "202b25af8c12e8678cff0f8a734cf31e792e32f7a69401a944ad982f8329e662"
+        }
       ],
-      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
-      "sha256": "0dc1ce0604be3e3481a2d16aee46fb040ce0150d4da8e05f06fe8d6bed30d759"
+      "sha256": "0dc1ce0604be3e3481a2d16aee46fb040ce0150d4da8e05f06fe8d6bed30d759",
+      "tools": [
+        {
+          "name": "xsh",
+          "version": "086ec50a9bb82feea909bd6fce8f08732afc6029"
+        }
+      ]
     },
     {
+      "architectures": [
+        "aarch64",
+        "x86_64"
+      ],
+      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
       "file": "files/generated/rq-offsets.h",
       "generator": "packages/linux/regenerate.xsh offset header via kbuild.xsh and pinned clang (kernel/sched/rq-offsets.c)",
-      "architectures": ["aarch64", "x86_64"],
-      "tools": [
-        {"name": "llvm-toolchain", "version": "23.1.5"},
-        {"name": "xsh", "version": "in-tree"}
-      ],
       "inputs": [
-        {"path": "kernel/sched/rq-offsets.c", "scope": "kernel", "sha256": "722c3317170bbacf53a41c8c85d14f76f29a6b687386d65c28d6d0c0f7150e77"},
-        {"path": "files/config/aarch64/base-aarch64.fragment", "scope": "package", "sha256": "68842f0209fa411a90c744f82272c0d9d8358e5f627fdb5e235817ae50c52e8e"},
-        {"path": "files/config/x86_64/base-x86_64.fragment", "scope": "package", "sha256": "88736ee9ee3aa51420af3a32e06b1479cfe81b6e0582ec365c855f7269330f13"}
+        {
+          "path": "kernel/sched/rq-offsets.c",
+          "scope": "kernel",
+          "sha256": "722c3317170bbacf53a41c8c85d14f76f29a6b687386d65c28d6d0c0f7150e77"
+        },
+        {
+          "path": "files/config/aarch64/base-aarch64.fragment",
+          "scope": "package",
+          "sha256": "68842f0209fa411a90c744f82272c0d9d8358e5f627fdb5e235817ae50c52e8e"
+        },
+        {
+          "path": "files/config/x86_64/base-x86_64.fragment",
+          "scope": "package",
+          "sha256": "88736ee9ee3aa51420af3a32e06b1479cfe81b6e0582ec365c855f7269330f13"
+        }
       ],
-      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
-      "sha256": "bb73cf4428078cb0f2e09272bcefd3ccbfc5720a1708935f8999da702be89840"
+      "sha256": "bb73cf4428078cb0f2e09272bcefd3ccbfc5720a1708935f8999da702be89840",
+      "tools": [
+        {
+          "name": "llvm-toolchain",
+          "version": "23.1.5"
+        },
+        {
+          "name": "xsh",
+          "version": "086ec50a9bb82feea909bd6fce8f08732afc6029"
+        }
+      ]
     },
     {
+      "architectures": [
+        "aarch64"
+      ],
+      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
       "file": "files/generated/sha256-core.S",
       "generator": "packages/linux/perlasm_sha2_armv8.xsh with packages/linux/perlasm.xsh (bits=256)",
-      "architectures": ["aarch64"],
-      "tools": [
-        {"name": "xsh", "version": "in-tree"}
-      ],
       "inputs": [
-        {"path": "lib/crypto/arm64/sha2-armv8.pl", "scope": "kernel", "sha256": "5bdb5dcb78edfac87cc5c4e2009c065b045568fa9a0b563ba1a818f44329fd72"}
+        {
+          "path": "lib/crypto/arm64/sha2-armv8.pl",
+          "scope": "kernel",
+          "sha256": "5bdb5dcb78edfac87cc5c4e2009c065b045568fa9a0b563ba1a818f44329fd72"
+        }
       ],
-      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
-      "sha256": "1b7d66d6d221e3663be0da7d0516564e6d5d10c07e8c0612ee0ac87bcb9dc519"
+      "sha256": "1b7d66d6d221e3663be0da7d0516564e6d5d10c07e8c0612ee0ac87bcb9dc519",
+      "tools": [
+        {
+          "name": "xsh",
+          "version": "086ec50a9bb82feea909bd6fce8f08732afc6029"
+        }
+      ]
     },
     {
+      "architectures": [
+        "aarch64"
+      ],
+      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
       "file": "files/generated/sha512-core.S",
       "generator": "packages/linux/perlasm_sha2_armv8.xsh with packages/linux/perlasm.xsh (bits=512)",
-      "architectures": ["aarch64"],
-      "tools": [
-        {"name": "xsh", "version": "in-tree"}
-      ],
       "inputs": [
-        {"path": "lib/crypto/arm64/sha2-armv8.pl", "scope": "kernel", "sha256": "5bdb5dcb78edfac87cc5c4e2009c065b045568fa9a0b563ba1a818f44329fd72"}
+        {
+          "path": "lib/crypto/arm64/sha2-armv8.pl",
+          "scope": "kernel",
+          "sha256": "5bdb5dcb78edfac87cc5c4e2009c065b045568fa9a0b563ba1a818f44329fd72"
+        }
       ],
-      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
-      "sha256": "527009fbdd1faa79dee68028a3fd92440412c24e29ec95b32718f911216d27ec"
+      "sha256": "527009fbdd1faa79dee68028a3fd92440412c24e29ec95b32718f911216d27ec",
+      "tools": [
+        {
+          "name": "xsh",
+          "version": "086ec50a9bb82feea909bd6fce8f08732afc6029"
+        }
+      ]
     },
     {
+      "architectures": [
+        "aarch64",
+        "x86_64"
+      ],
+      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
       "file": "files/generated/timeconst.h",
       "generator": "packages/linux/timeconst.xsh (XSH port of kernel/time/timeconst.bc)",
-      "architectures": ["aarch64", "x86_64"],
-      "tools": [
-        {"name": "xsh", "version": "in-tree"}
-      ],
       "inputs": [
-        {"path": "kernel/time/timeconst.bc", "scope": "kernel", "sha256": "f27a270da894e3019711dda7e44730537db01e94f4838ad56a5cfe6a9ea88000"},
-        {"path": "files/config/aarch64/base-aarch64.fragment", "scope": "package", "sha256": "68842f0209fa411a90c744f82272c0d9d8358e5f627fdb5e235817ae50c52e8e"},
-        {"path": "files/config/x86_64/base-x86_64.fragment", "scope": "package", "sha256": "88736ee9ee3aa51420af3a32e06b1479cfe81b6e0582ec365c855f7269330f13"}
+        {
+          "path": "kernel/time/timeconst.bc",
+          "scope": "kernel",
+          "sha256": "f27a270da894e3019711dda7e44730537db01e94f4838ad56a5cfe6a9ea88000"
+        },
+        {
+          "path": "files/config/aarch64/base-aarch64.fragment",
+          "scope": "package",
+          "sha256": "68842f0209fa411a90c744f82272c0d9d8358e5f627fdb5e235817ae50c52e8e"
+        },
+        {
+          "path": "files/config/x86_64/base-x86_64.fragment",
+          "scope": "package",
+          "sha256": "88736ee9ee3aa51420af3a32e06b1479cfe81b6e0582ec365c855f7269330f13"
+        }
       ],
-      "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
-      "sha256": "664c2e5a8ed45eb327f0f1b1ee83249a24f98ee67f3bcb313a4d0bf99202ceed"
+      "sha256": "664c2e5a8ed45eb327f0f1b1ee83249a24f98ee67f3bcb313a4d0bf99202ceed",
+      "tools": [
+        {
+          "name": "xsh",
+          "version": "086ec50a9bb82feea909bd6fce8f08732afc6029"
+        }
+      ]
     },
     {
-      "file": "files/sysreg-defs.h",
-      "generator": "packages/linux/regenerate.xsh running arch/arm64/tools/gen-sysreg.awk with XSH awk",
-      "architectures": ["aarch64"],
-      "tools": [
-        {"name": "xsh", "version": "in-tree"}
-      ],
-      "inputs": [
-        {"path": "arch/arm64/tools/gen-sysreg.awk", "scope": "kernel", "sha256": "917a7c58c1dbfba2531f80668ed616b3c99d483eb8e8d358ae21740f23451506"},
-        {"path": "arch/arm64/tools/sysreg", "scope": "kernel", "sha256": "2a70a561fd7565eaa38640c0f577fc5d1f5b4cf4ddb7d6e33f7b38e3835fef3d"}
+      "architectures": [
+        "aarch64"
       ],
       "command": "XSH_MODULE_PATH=\"$PWD:$XSH_ROOT/core\" xsh packages/linux/regenerate.xsh -- verify \"$LINUX_SOURCE\" \"$LLVM_BIN\"",
-      "sha256": "30a702fcb9e77bbe2d2e699f8b8f1986f2e42b362115723faf508087505fd422"
+      "file": "files/sysreg-defs.h",
+      "generator": "packages/linux/regenerate.xsh running arch/arm64/tools/gen-sysreg.awk with XSH awk",
+      "inputs": [
+        {
+          "path": "arch/arm64/tools/gen-sysreg.awk",
+          "scope": "kernel",
+          "sha256": "917a7c58c1dbfba2531f80668ed616b3c99d483eb8e8d358ae21740f23451506"
+        },
+        {
+          "path": "arch/arm64/tools/sysreg",
+          "scope": "kernel",
+          "sha256": "2a70a561fd7565eaa38640c0f577fc5d1f5b4cf4ddb7d6e33f7b38e3835fef3d"
+        }
+      ],
+      "sha256": "30a702fcb9e77bbe2d2e699f8b8f1986f2e42b362115723faf508087505fd422",
+      "tools": [
+        {
+          "name": "xsh",
+          "version": "086ec50a9bb82feea909bd6fce8f08732afc6029"
+        }
+      ]
     }
-  ]
+  ],
+  "kernel": {
+    "source_sha256": "d0f6b1d7324c937ccaeb5c4ca7084bfcf71db2edb3e2d3a31f0ad83a681809ab",
+    "version": "7.2.15"
+  },
+  "tools": [
+    {
+      "name": "llvm-toolchain",
+      "version": "23.1.5"
+    },
+    {
+      "name": "xsh",
+      "version": "086ec50a9bb82feea909bd6fce8f08732afc6029"
+    }
+  ],
+  "version": 1
 }
