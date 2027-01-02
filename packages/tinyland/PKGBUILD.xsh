@@ -12,7 +12,7 @@ export const package_kind = "payload"
 export const ver = "0.1.0"
 
 ## Package recipe export.
-export const rel = "26"
+export const rel = "27"
 
 ## Runtime broker and C runtime.
 export const deps = ["crabc-runtime", "laputa-seat"]
@@ -42,7 +42,7 @@ export proc build(dest: Path) [fs, process, env, error] {
     "--config", "source.laputa-registry.registry=\"sparse+https://crates.17166969.xyz/current/registry/\"",
     "--config", "source.laputa-registry.replace-with=\"vendored-sources\"",
     "--config", "git-kbvm/.cargo-source.toml", "--config", "git-img/.cargo-source.toml",
-    "--package", "tinyland", "--bin", "tinyland",
+    "--package", "tinyland", "--bin", "tinyland", "--features", "crabc-idle",
   ])?
 
   fs.install(release / "tinyland", fp"{dest}/usr/bin/tinyland", 0o755, parents: true, overwrite: true)
