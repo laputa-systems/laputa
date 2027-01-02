@@ -92,7 +92,10 @@ proc main(...argv: List[Str]) [fs, process, env, net, time, error] {
     match target_fault {
       TargetSector(fault) => installer_proof.installer_proof_target_write_error(request, fault)
       TargetDisconnect(point) => installer_proof.installer_proof_target_disconnect(request, point)
-      TargetPowerCut(point) => { let _ = installer_proof.installer_proof_target_power_cut(request, point)? }
+      TargetPowerCut(point) => {
+        let interrupted = installer_proof.installer_proof_target_power_cut(request, point)?
+        installer_proof.installer_proof_power_cut_recovery(request, interrupted)
+      }
       TargetNone => {}
     }
     return
