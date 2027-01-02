@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           repository: laputa-systems/stuff
-          ref: f29e7c63bdba4c2e9414fc7a25b04f32545eeb45
+          ref: 89b8e098ea2f6cb072ab865e20eb539f7380bf89
           path: policy
           persist-credentials: false
       - uses: actions/checkout@v7.0.1
