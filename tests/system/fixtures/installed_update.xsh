@@ -35,7 +35,7 @@ proc signer(epoch: Int = 1) -> Result[publisher.Signer, Error] {
 # The release NAME, as the files a build makes. The first bytes of its root name the directory that the stand-in reads.
 proc make_release(name: Str, tools: Tools) -> Result[update_pack.Release, Error] {
   let root = fp"roots/{name}"
-  for file in [@shipped_files, efi.efi_stub_path] {
+  for file in [@shipped_files, f"{efi.efi_stub_directory}/stubx64.efi"] {
     fp"{root}/{file}".parent().mkdir()
     fp"{root}/{file}".write("")
   }
@@ -110,7 +110,7 @@ proc install_machine(release: Published) {
   p"variables".mkdir()
   p"esp/EFI/BOOT".mkdir()
   let cmdline = installed_loader.loader_cmdline(installed_loader.LoaderTarget(root_partuuid: "uuid-a", generation: generation.id))
-  fp"esp/EFI/BOOT/{installed_loader.live_loader_name}".write(efi.efi_bundle(p"stub.efi".read_bytes()?, release.files.kernel.read_bytes()?, cmdline)?)
+  fp"esp/EFI/BOOT/BOOTX64.EFI".write(efi.efi_bundle(p"stub.efi".read_bytes()?, release.files.kernel.read_bytes()?, cmdline)?)
 }
 
 # The settings of a machine that knows the store and, after it, the copy in `mirror`.

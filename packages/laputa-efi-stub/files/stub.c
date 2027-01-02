@@ -4,7 +4,7 @@
  * "laputa.cmdline-extra=". Other words are dropped, so an OEM string cannot
  * set root=, init=, or any other kernel parameter.
  *
- * Firmware fallback boot (EFI/BOOT/BOOTX64.EFI) passes no load options, so a
+ * Firmware fallback boot (EFI/BOOT/BOOTX64.EFI or BOOTAA64.EFI) passes no load options, so a
  * bare kernel sees only its built-in command line. The stub supplies the
  * line for the medium it was bundled for, and a virtual machine host can add
  * words without a QEMU -kernel/-append. The OEM strings are not
@@ -25,7 +25,7 @@ typedef void *EFI_HANDLE;
 #define EFI_NOT_FOUND (EFI_ERROR_BIT | 14)
 #define EFI_LOADER_DATA 2
 
-/* x86 COMMAND_LINE_SIZE, NUL included. The kernel joins its built-in
+/* COMMAND_LINE_SIZE of x86 and arm64, NUL included. An x86 kernel joins its built-in
  * CONFIG_CMDLINE, a space, and these load options into one buffer of that
  * size and silently truncates the tail, so the stub keeps its own line
  * within what is left after reserving room for the built-in line. The system

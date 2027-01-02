@@ -1,8 +1,6 @@
-##! The boot loader bundle of an installed x86_64 disk: which root slot and generation it names, and how one bundle replaces another.
+##! The boot loader bundle of an installed disk: which root slot and generation it names, and how one bundle replaces another.
 use system.efi
 
-## The live loader, which the firmware boots.
-export const live_loader_name = "BOOTX64.EFI"
 ## The loader that was live before the last replacement.
 export const previous_loader_name = "PREVIOUS.EFI"
 ## The loader the firmware starts once. It becomes the live loader when its generation is confirmed.
@@ -121,9 +119,9 @@ export proc write_next_loader(boot: Path, bundle: Bytes, stop_at: LoaderStep? = 
   reached(.NextWritten, stop_at)
 }
 
-## Make the next loader in BOOT the live one, and keep the loader it replaces as PREVIOUS.EFI. Power loss at any point leaves one complete live loader, the old one or the new one. STOP_AT halts at one step so a proof can cut the power there.
-export proc promote_next_loader(boot: Path, stop_at: LoaderStep? = null) [fs, time, error] -> Result[Unit, Error] {
-  let live = fp"{boot}/{live_loader_name}"
+## Make the next loader in BOOT the live one, the fallback loader of MACHINE, and keep the loader it replaces as PREVIOUS.EFI. Power loss at any point leaves one complete live loader, the old one or the new one. STOP_AT halts at one step so a proof can cut the power there.
+export proc promote_next_loader(boot: Path, machine: efi.EfiMachine, stop_at: LoaderStep? = null) [fs, time, error] -> Result[Unit, Error] {
+  let live = fp"{boot}/{efi.efi_fallback_name(machine)}"
   let next = fp"{boot}/{next_loader_name}"
   let copy = fp"{boot}/{previous_copy_name}"
   copy.remove(missing_ok: true)

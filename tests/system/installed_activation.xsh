@@ -1,6 +1,7 @@
 ##! The loader bundle an installed disk boots, and what early boot decides from the activation record.
 use system.activation
 use system.container_build
+use system.efi
 use system.installed_activation
 use system.installed_loader
 use tests.system.fixtures.efi_stub
@@ -31,14 +32,14 @@ proc installed_state(ctx: TestContext) -> Result[Path, Error] {
 }
 
 # Run one scenario of tests/system/fixtures/installed_lifecycle.xsh with file-backed devices in place of the disk.
-proc require_scenario(ctx: TestContext, scenario: Str) {
+proc require_scenario(ctx: TestContext, scenario: Str, stub: Bytes? = null) {
   let work = test.temp_dir(ctx, name: scenario)?
   let modules = fp"{work}/modules"
   let checkout = fs.cwd()?
   fs.install(p"tests/system/fixtures/installed_disk.xsh", fp"{modules}/system/installed_disk.xsh", 0o644, parents: true)
   let devices = fp"{work}/devices"
   devices.mkdir()
-  fp"{devices}/stub.efi".write(efi_stub.fixture_stub()?)
+  fp"{devices}/stub.efi".write(stub ?? efi_stub.fixture_stub()?)
   let script = checkout / "tests/system/fixtures/installed_lifecycle.xsh"
   let module_path = f"{modules}:{checkout}"
   let xsh = ctx.xsh_bin
@@ -47,6 +48,13 @@ proc require_scenario(ctx: TestContext, scenario: Str) {
 }
 
 test test_a_bundle_is_activated_confirmed_and_rolled_back [fs, process, env, error] { |ctx| require_scenario(ctx, "activates") }
+
+test test_an_arm64_disk_keeps_its_own_loader_name [fs, process, env, error] { |ctx|
+  let stub = efi_stub.fixture_stub(43620)?
+  for scenario in ["activates", "candidate-dies-early", "confirm-interrupted", "rollback-interrupted", "other-architecture"] { require_scenario(ctx, scenario, stub) }
+}
+
+test test_a_generation_of_another_architecture_changes_nothing [fs, process, env, error] { |ctx| require_scenario(ctx, "other-architecture") }
 
 test test_files_people_saved_stop_an_update [fs, process, env, error] { |ctx| require_scenario(ctx, "saved-files-stop") }
 
@@ -122,23 +130,26 @@ test test_every_loader_step_has_its_own_name [error] {
 }
 
 test test_replacing_the_loader_keeps_the_one_it_replaces [fs, time, error] { |ctx|
-  let boot = test.temp_dir(ctx, name: "esp-boot")?
-  let live = fp"{boot}/{installed_loader.live_loader_name}"
+  for machine in [efi.X64, efi.Aa64] { require_replacement(test.temp_dir(ctx, name: f"esp-{efi.efi_fallback_name(machine)}")?, machine) }
+}
+
+proc require_replacement(boot: Path, machine: efi.EfiMachine) {
+  let live = fp"{boot}/{efi.efi_fallback_name(machine)}"
   let previous = fp"{boot}/{installed_loader.previous_loader_name}"
   live.write("one")
   fp"{boot}/NEXT.EFI".write("half")
   fp"{boot}/PREVIOUS.NEW".write("half")
   installed_loader.write_next_loader(boot, b"two")
   assert live.read_text()? == "one", "writing the next loader touches the live one"
-  installed_loader.promote_next_loader(boot)
+  installed_loader.promote_next_loader(boot, machine)
   assert live.read_text()? == "two"
   assert previous.read_text()? == "one"
 
   installed_loader.write_next_loader(boot, b"three")
-  installed_loader.promote_next_loader(boot)
+  installed_loader.promote_next_loader(boot, machine)
   assert live.read_text()? == "three"
   assert previous.read_text()? == "two"
-  assert [entry.name for entry in fs.children(boot)?].to_set() == ["BOOTX64.EFI", "PREVIOUS.EFI"].to_set()
+  assert [entry.name for entry in fs.children(boot)?].to_set() == [live.name, "PREVIOUS.EFI"].to_set()
 }
 
 test test_generations_differ_when_either_half_differs [error] {

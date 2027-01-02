@@ -44,7 +44,7 @@ proc build_state(drill: guest_drill.Drill, work: Path, key: Str) [fs, process, e
 }
 
 proc build_esp(drill: guest_drill.Drill, work: Path) [fs, process, error] -> Result[Path] {
-  let loader = fp"{work}/bootx64.efi"
+  let loader = fp"{work}/loader.efi"
   let esp = fp"{work}/esp.img"
   let stub = fp"{drill.bundle}/stubx64.efi".read_bytes()?
   let kernel = fp"{drill.bundle}/vmlinuz".read_bytes()?

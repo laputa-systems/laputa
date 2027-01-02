@@ -6,7 +6,7 @@ proc fixture(root: Path, name: Str, profile: Str) {
   let dir = root / name
   (dir / "esp").mkdir(parents: true)
   payload.payload_write(dir / "payload.json", {format: payload.payload_format, profile: profile, image_bytes: 4, image_sha256: "image", receipt_sha256: "receipt"})
-  (dir / payload.payload_efi_stub_path).write("stub")
+  (dir / payload.payload_efi_directory / "stubx64.efi").write("stub")
   (dir / payload.payload_efi_kernel_path).write("kernel")
 }
 
@@ -59,6 +59,18 @@ test test_combined_selection_validates_both_payloads [fs, error] { |ctx|
   assert setup.installer_payload(root, profile.Server) is Err(_)
   fixture(root, "desktop", "qemu-maintained")
   assert setup.installer_payload(root, profile.Server) is Err(_)
+}
+
+test test_payload_needs_the_stub_of_one_architecture [fs, error] { |ctx|
+  let root = test.temp_dir(ctx, name: "stub-setup")?
+  fixture(root, ".", "qemu-maintained")
+  let esp = root / payload.payload_efi_directory
+  (esp / "stubaa64.efi").write("stub")
+  assert setup.installer_payload(root, null) is Err(_)
+  (esp / "stubx64.efi").remove()
+  assert setup.installer_payload(root, null)?.directory == root
+  (esp / "stubaa64.efi").remove()
+  assert setup.installer_payload(root, null) is Err(_)
 }
 
 test test_legacy_selection_preserves_single_payload [fs, error] { |ctx|

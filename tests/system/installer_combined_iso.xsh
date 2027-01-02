@@ -1,6 +1,7 @@
 use installer.installation_profile as installation
 use installer.media_host as builder
 use installer.payload
+use system.efi
 use system.image
 
 test test_combined_payload_staging_and_gpt [fs, error] { |ctx|
@@ -19,11 +20,11 @@ test test_combined_payload_staging_and_gpt [fs, error] { |ctx|
   server_stub.write("server stub")
   desktop_stub.write("desktop stub")
   receipt.write("receipt")
-  let server: builder.ProfileBundle = {profile: .Combined(installation.Server), disk: server_image, receipt, kernel: server_kernel, efi_stub: server_stub}
-  let desktop: builder.ProfileBundle = {profile: .Combined(installation.Desktop), disk: desktop_image, receipt, kernel: desktop_kernel, efi_stub: desktop_stub}
+  let server: builder.ProfileBundle = {profile: .Combined(installation.Server), disk: server_image, receipt, kernel: server_kernel, efi_stub: efi.EfiStub(machine: .X64, file: server_stub)}
+  let desktop: builder.ProfileBundle = {profile: .Combined(installation.Desktop), disk: desktop_image, receipt, kernel: desktop_kernel, efi_stub: efi.EfiStub(machine: .Aa64, file: desktop_stub)}
   let share = dir / "share"
-  builder.stage_installer_payload(share / "server", "x86_64", .StubKernel(server_stub, server_kernel), server, server_image)
-  builder.stage_installer_payload(share / "desktop", "x86_64", .StubKernel(desktop_stub, desktop_kernel), desktop, desktop_image)
+  builder.stage_installer_payload(share / "server", {stub: server.efi_stub.require(efi.EfiStub)?, kernel: server_kernel}, server, server_image)
+  builder.stage_installer_payload(share / "desktop", {stub: desktop.efi_stub.require(efi.EfiStub)?, kernel: desktop_kernel}, desktop, desktop_image)
   assert ! (share / "payload.json").exists()?
   let server_manifest = payload.payload_read(share / "server/payload.json")?
   let desktop_manifest = payload.payload_read(share / "desktop/payload.json")?
@@ -34,7 +35,7 @@ test test_combined_payload_staging_and_gpt [fs, error] { |ctx|
   assert (share / "server/esp/vmlinuz").read_text()? == "server kernel"
   assert (share / "desktop/esp/vmlinuz").read_text()? == "desktop kernel"
   assert (share / "server/esp/stubx64.efi").read_text()? == "server stub"
-  assert (share / "desktop/esp/stubx64.efi").read_text()? == "desktop stub"
+  assert (share / "desktop/esp/stubaa64.efi").read_text()? == "desktop stub"
   let iso = dir / "combined.iso"
   let linux_type = image.image_linux_partition_type_guid()?
   builder.build_installer_iso(iso, server_kernel, "x86_64", builder.combined_image_payloads(server_image, desktop_image, linux_type))
@@ -48,7 +49,7 @@ test test_combined_rejects_invalid_generation_receipt [fs, error] { |ctx|
   let dir = test.temp_dir(ctx, name: "invalid-combined-bundle")?
   let receipt = dir / "generation.json"
   receipt.write("{}")
-  let bundle: builder.ProfileBundle = {profile: .Combined(installation.Server), disk: dir / "disk", receipt, kernel: dir / "kernel", efi_stub: dir / "stub"}
+  let bundle: builder.ProfileBundle = {profile: .Combined(installation.Server), disk: dir / "disk", receipt, kernel: dir / "kernel", efi_stub: efi.EfiStub(machine: .X64, file: dir / "stub")}
   assert builder.validate_combined_bundle(bundle, "x86_64") is Err(_)
   let single = builder.Single("qemu-tinyland-ghostty")
   assert builder.bundle_name(single) == "qemu-tinyland-ghostty"

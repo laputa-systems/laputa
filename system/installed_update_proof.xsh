@@ -8,8 +8,8 @@ use pm.distribution
 use pm.signed_head
 use system.update_pack
 use system.updater
+use vmlib.vm
 
-const arch = "x86_64"
 const head_name = "stable"
 const month = 2592000
 const host_in_guest = "10.0.2.2"
@@ -28,6 +28,9 @@ export type InstalledUpdateRequest = {plan: installed_generation_proof.Installed
 
 ## The most memory that one update in the guest took, and how many bytes each kind of update downloaded.
 export type InstalledUpdateResult = {peak_bytes: Int, delta_bytes: Int, full_bytes: Int}
+
+# The guest runs under the host's own virtualization.
+proc guest_arch() -> Result[Str, Error] { vm.host_target()?.arch }
 
 type Store = {root: Path, signer: publisher.Signer}
 type Release = {files: update_pack.Release, row: release_head.ReleaseRow}
@@ -77,14 +80,14 @@ proc publish(store: Store, files: update_pack.Release, earlier: List[Release], f
 }
 
 proc announce(store: Store, releases: List[release_head.ReleaseRow], signer: publisher.Signer? = null) {
-  let request = publisher.HeadRequest(name: head_name, arch:, now: time.now() / 1000 - 60, valid_seconds: month)
+  let request = publisher.HeadRequest(name: head_name, arch: guest_arch()?, now: time.now() / 1000 - 60, valid_seconds: month)
   let _ = publisher.announce(store.root, request, releases, signer ?? store.signer)?
 }
 
 # A head for RELEASES that the publisher would not make: with SERIAL, and valid for VALID seconds from now.
 proc forged_head(signer: publisher.Signer, releases: List[release_head.ReleaseRow], serial: Int, valid: Int) -> Result[Bytes, Error] {
   let now = time.now() / 1000
-  let label = signed_head.HeadLabel(format: release_head.head_format, repository: distribution.repository, name: head_name, arch:, epoch: 1, serial:, issued_at: now - 60, expires_at: now + valid)
+  let label = signed_head.HeadLabel(format: release_head.head_format, repository: distribution.repository, name: head_name, arch: guest_arch()?, epoch: 1, serial:, issued_at: now - 60, expires_at: now + valid)
   signed_head.seal(signer.statement, release_head.payload(label, releases)?, signer.release_seed)
 }
 
@@ -170,7 +173,7 @@ proc survives_a_cut_first_boot(request: InstalledUpdateRequest, base: Path, firs
 # A copy of the store below it, as another address of it, whose head is HEAD.
 proc other_copy(store: Store, name: Str, head: Bytes) -> Result[Path, Error] {
   let copy = fp"{store.root}/{name}"
-  let target = distribution.head_path(copy, head_name, arch)
+  let target = distribution.head_path(copy, head_name, guest_arch()?)
   target.parent().mkdir()
   target.write(head)
   copy
@@ -185,7 +188,7 @@ proc flipped(data: Bytes, at: Int) -> Result[Bytes, Error] {
 # What must not change a machine, in the order in which it tries them. OLD is an earlier head of the store at ADDRESS.
 proc refusal_cases(store: Store, address: Str, old: Bytes, release: Release) -> Result[List[Refusal], Error] {
   let roots = store.signer.roots
-  let head = distribution.head_path(store.root, head_name, arch).read_bytes()?
+  let head = distribution.head_path(store.root, head_name, guest_arch()?).read_bytes()?
   let _ = other_copy(store, "changed", flipped(head, head.len() / 2)?)?
   let _ = other_copy(store, "old", old)?
   let _ = other_copy(store, "expired", forged_head(store.signer, [release.row], 1, -5)?)?
@@ -239,7 +242,7 @@ export proc prove_installed_update(request: InstalledUpdateRequest, base: Path) 
   raise_client(third_files, request.checkout)
   let third = publish(store, third_files, [second], publisher.ReleaseFacts(client: client + 1, needs_client: client + 1), staged)?
   announce(store, [second.row, first.row])
-  let old_head = distribution.head_path(store.root, head_name, arch).read_bytes()?
+  let old_head = distribution.head_path(store.root, head_name, guest_arch()?).read_bytes()?
 
   let server = request.checkout / "tests/system/fixtures/static_store.xsh"
   let _server = spawn process.command_argv(request.xsh, [request.xsh, server, "--", store.root], stderr: fp"{store.root}.err")?
@@ -276,7 +279,7 @@ export proc prove_installed_update(request: InstalledUpdateRequest, base: Path) 
 
   # A thief's head hides every update, until the root key names another release key.
   let robbed = installed_generation_proof.fork_machine(prepared.plan, base, "robbed")?
-  distribution.head_path(store.root, head_name, arch).write(forged_head(store.signer, [first.row], highest_serial, month)?)
+  distribution.head_path(store.root, head_name, guest_arch()?).write(forged_head(store.signer, [first.row], highest_serial, month)?)
   let _ = installed_generation_proof.run_action(prepared.plan, "robbed", robbed, "update", also: ["is the newest and is running"])?
   announce(store, [{...third.row, needs_client: client}, first.row], new_signer(root_seed, 2)?)
   let by_new_key = updates_to(prepared, robbed, "new-key", first, third)?

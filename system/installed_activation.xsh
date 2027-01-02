@@ -195,8 +195,9 @@ export pure boot_standing(record: activation.ActivationRecord, running: Str, loa
 }
 
 proc live_target(system: InstalledSystem) -> Result[installed_loader.LoaderTarget, Error] {
+  let live_name = efi.efi_fallback_name(installed_disk.running_stub()?.machine)
   let boot = installed_disk.open_esp(system.esp, ["ro"])?
-  let live = installed_loader.loader_contents(boot, installed_loader.live_loader_name)
+  let live = installed_loader.loader_contents(boot, live_name)
   installed_disk.close_esp(system.esp)
   live?.target
 }
@@ -257,7 +258,7 @@ proc generation_kernel(system: InstalledSystem, receipt: activation.GenerationRe
 }
 
 proc write_next(system: InstalledSystem, slot: Slot, receipt: activation.GenerationReceipt, stop_at: ActivationStop?) {
-  let stub = installed_disk.running_stub()?
+  let stub = installed_disk.running_stub()?.file.read_bytes()?
   let target = installed_loader.LoaderTarget(root_partuuid: slot.partuuid, generation: receipt.id)
   let boot = installed_disk.open_esp(system.esp, [])?
   let written = try {
@@ -272,9 +273,10 @@ proc write_next(system: InstalledSystem, slot: Slot, receipt: activation.Generat
 
 # Make RECEIPT's loader the live one, first recording RECEIPT as confirmed while it is pending. The firmware has already started the next loader, so it is promoted as it is. A cut after the record leaves the old loader live, and the old generation's early boot finishes the replacement.
 proc adopt(system: InstalledSystem, pending: Bool, receipt: activation.GenerationReceipt, stop_at: ActivationStop?) {
+  let machine = installed_disk.running_stub()?.machine
   let boot = installed_disk.open_esp(system.esp, [])?
   let adopted = try {
-    let finished = if let Ok(live) = installed_loader.loader_contents(boot, installed_loader.live_loader_name) { live.target.generation == receipt.id } else { false }
+    let finished = if let Ok(live) = installed_loader.loader_contents(boot, efi.efi_fallback_name(machine)) { live.target.generation == receipt.id } else { false }
     if ! finished {
       let next = installed_loader.loader_contents(boot, installed_loader.next_loader_name)?
       guard next.target.generation == receipt.id and next.kernel_sha256 == receipt.kernel else {
@@ -282,7 +284,7 @@ proc adopt(system: InstalledSystem, pending: Bool, receipt: activation.Generatio
       }
     }
     activation.activation_confirm_health(system.state_dir, receipt.id) when pending
-    if ! finished { installed_loader.promote_next_loader(boot, loader_stop(stop_at)) } else { Ok() }
+    if ! finished { installed_loader.promote_next_loader(boot, machine, loader_stop(stop_at)) } else { Ok() }
   }
   let closed = installed_disk.close_esp(system.esp)
   adopted?
@@ -290,12 +292,13 @@ proc adopt(system: InstalledSystem, pending: Bool, receipt: activation.Generatio
 }
 
 proc check_slot(slot: Slot, receipt: activation.GenerationReceipt) {
+  let stub_path = f"{efi.efi_stub_directory}/{efi.efi_stub_name(installed_disk.running_stub()?.machine)}"
   let root = installed_disk.open_slot(slot.device)?
   let checked = try {
     guard hash.sha256(fp"{root}/{installed_receipt_path}")?.hex() == receipt.root_digest else {
       return Err(refuse(f"{slot.device} does not hold the generation written to it"))
     }
-    for needed in [lifecycle_path, efi.efi_stub_path] {
+    for needed in [lifecycle_path, stub_path] {
       guard fp"{root}/{needed}".exists()? else {
         return Err(refuse(f"the generation has no {needed}, so it cannot run from an installed disk"))
       }

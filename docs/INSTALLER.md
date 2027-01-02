@@ -5,8 +5,7 @@ image can offer both Server and Desktop. Single-profile images are available
 for x86_64 and aarch64.
 
 **A new generation starts once.** Until it is confirmed, every reset returns to the
-generation that was confirmed last, even when the new kernel dies before userspace. On
-x86_64 a panic, and [most hangs](#reset-without-anyone-at-the-machine), reset the machine
+generation that was confirmed last, even when the new kernel dies before userspace. A panic, and [most hangs](#reset-without-anyone-at-the-machine), reset the machine
 by themselves.
 
 The generation is the profile build's own: the root filesystem inside
@@ -58,24 +57,26 @@ laputa-fs laputa-net e2fsprogs xfsprogs`). The profile build needs no mirror.
 The [boot chain](BOOT.md) follows an installed disk from firmware to its desktop. This section
 covers how the installer's media and disks boot.
 
-- Every x86_64 boot the proof runs is a firmware boot: OVMF loads
-  `EFI/BOOT/BOOTX64.EFI` from an ESP, with no `-kernel` or `-append`. The
+- Every boot the proof runs is a firmware boot: the UEFI firmware loads
+  `EFI/BOOT/BOOTX64.EFI` (x86_64) or `EFI/BOOT/BOOTAA64.EFI` (aarch64) from an
+  ESP, with no `-kernel` or `-append`. The
   ISO's hybrid GPT carries the installer ESP (`LAPUTA_INSTALLER_ESP`), and
   `write_disk` gives the profile's `disk.img` an ESP (`LAPUTA_ESP`) after
-  its root. On x86_64 the installer bundles the target's loader at install
-  time and writes it to the target's ESP; on aarch64 it copies the bare
-  kernel. aarch64 still boots its kernel directly with `-kernel`/`-append`.
+  its root. The installer bundles the target's loader at install
+  time and writes it to the target's ESP.
 - UEFI fallback boot passes no `LoadOptions`, so the loader on each ESP is a
-  bundle: the owned `laputa-efi-stub` package's `stubx64.efi` (about 3.5 KB of
+  bundle: the owned `laputa-efi-stub` package's `stubx64.efi` or `stubaa64.efi` (about 3.5 KB of
   C) with the profile's kernel and a command line appended as `.linux` and
   `.cmdline` PE sections (`system/efi.xsh`). The stub loads the `.linux`
   image from memory and starts it with `.cmdline` as its `LoadOptions`.
 - The kernel's built-in command line names `root=PARTLABEL=LAPUTA_ROOT`, the
   installed target's root, and sets `XSH_LINUX_REAL=1 XSH_UNIX_REAL=1`. On
-  x86_64 a loader's arguments append to it, and the last `root=` wins. The
+  x86_64 a loader's arguments append to it, and the last `root=` wins. On aarch64
+  they replace it, so `efi_bundle` puts the other built-in words before the
+  arguments of every aarch64 bundle (`system/efi.xsh`). The
   `disk.img` bundle carries the fixed image root identity
   `root=PARTUUID=<image_root_partuuid()>` (`system/image.xsh`), so it selects
-  its own root beside an installed disk. Each installed x86_64 disk gets a fresh
+  its own root beside an installed disk. Each installed disk gets a fresh
   random version-4 root `PARTUUID` from the target's
   `/proc/sys/kernel/random/uuid`, and its loader is bundled at install time with
   `root=PARTUUID=<that PARTUUID> LAPUTA_INSTALLED_GENERATION=<generation id>`
@@ -84,8 +85,7 @@ covers how the installer's media and disks boot.
   line (`payload_installer_kernel_cmdline` in `installer/payload.xsh`), whose
   `root=PARTUUID=` names the ISO's embedded installer root. The installer
   root's label is `LAPUTA_INSTALLER_ROOT`, so the built-in line alone never
-  boots the media. aarch64 has no EFI stub: its installed loader stays the bare
-  kernel and the built-in `PARTLABEL=LAPUTA_ROOT` line still selects the root.
+  boots the media.
 - The VM host adds kernel words through SMBIOS type 11 OEM strings. The stub
   appends the words of each string that starts with `laputa.cmdline-extra=`.
   `system/qemu.xsh` passes the profile proof flag and boot selection this
@@ -266,10 +266,10 @@ kernel together. `laputa-generation` runs on the installed system:
    compares it with the image, grows the filesystem, runs `e2fsck -fn` on it, and checks
    the receipt there. It refuses if the live loader doesn't name the running slot.
 3. It writes the candidate's loader as `NEXT.EFI`, records the generation as pending, and
-   has the firmware start that file at the next boot only (below). `BOOTX64.EFI` keeps
-   naming the confirmed generation.
+   has the firmware start that file at the next boot only (below). The fallback loader (`BOOTX64.EFI`, or
+   `BOOTAA64.EFI` on aarch64) keeps naming the confirmed generation.
 4. `confirm`, run on the candidate, makes it current, keeps the old generation as the
-   fallback, and replaces `BOOTX64.EFI` (below). The next boot after an unconfirmed
+   fallback, and replaces the fallback loader (below). The next boot after an unconfirmed
    candidate is the confirmed generation again.
 5. `rollback` abandons a candidate, or has the firmware start the retained fallback of
    a confirmed generation once, without a new bundle. Only confirmation changes the
@@ -337,7 +337,7 @@ What firmware does decides whether an activation is safe, never whether the mach
 
 ### Reset without anyone at the machine
 
-Every installed x86_64 loader carries two kernel words
+Every installed loader carries two kernel words
 (`system/installed_loader.xsh`):
 
 - **`panic=30`** reboots 30 seconds after a panic, which leaves the message readable.
@@ -379,7 +379,8 @@ these words existed starts the candidate without them.
 All files are in `EFI/BOOT` on the ESP, which is mounted only for the operation.
 `activate` and `rollback` write the new bundle to `NEXT.EFI`, sync it, and read it back.
 `confirm` checks that `NEXT.EFI` is the running generation's loader, records the
-confirmation, and then replaces the live loader:
+confirmation, and then replaces the live loader, which is `BOOTX64.EFI` here and
+`BOOTAA64.EFI` on aarch64:
 
 1. Copy `BOOTX64.EFI` to a temporary name, sync it, and rename it to `PREVIOUS.EFI`.
 2. Rename `NEXT.EFI` over `BOOTX64.EFI` and sync, holding the old file open.
@@ -407,9 +408,10 @@ from 16 to 48 MiB.
 - When the stored copy of the running generation is damaged, `activate` says so and goes on.
   A new generation that doesn't work still gives way to the old one, which is in its slot,
   but `confirm` then keeps no earlier generation for `rollback`.
-- Activation is x86_64 only. The aarch64 installed loader is a bare kernel whose
-  built-in line names `LAPUTA_ROOT`, so it can't select slot B. It gets the same
-  layout and state partition.
+- An aarch64 disk installed before its loader was a bundle starts a bare kernel, which
+  always mounts `LAPUTA_ROOT`. `activate` refuses there, because the live loader doesn't
+  name the running slot. Install it again.
+- `activate` refuses a bundle built for the other architecture.
 - `/etc` belongs to the state partition, so a new generation's changed defaults in
   `/etc` don't reach an installed system. VM images have the same limit. The
   [Workstation desktop](TINYLAND.md#workstation-desktop) keeps its defaults in `/usr/share`
@@ -419,7 +421,7 @@ from 16 to 48 MiB.
 
 ## Firmware boot decision
 
-UEFI fallback boot runs `EFI/BOOT/BOOTX64.EFI` with no `LoadOptions`. The
+UEFI fallback boot runs `EFI/BOOT/BOOTX64.EFI`, or `BOOTAA64.EFI` on aarch64, with no `LoadOptions`. The
 installer media and the installed disk boot the same kernel but need different
 roots, and the proofs need host-supplied kernel words. Three ways to give a
 fallback-booted kernel its command line were compared:
@@ -432,9 +434,7 @@ fallback-booted kernel its command line were compared:
 
 The installed disk uses a bundle whose `.cmdline` names that disk's fresh root
 `PARTUUID`, bundled at install time; it also lets SMBIOS extras reach the
-kernel and the profile proof gate on `/proc/cmdline`. On aarch64 there is no
-stub, so the installed loader remains the bare kernel and the built-in
-`PARTLABEL=LAPUTA_ROOT` line selects the root. systemd-stub was not considered:
+kernel and the profile proof gate on `/proc/cmdline`. systemd-stub was not considered:
 it is an external dependency many times the size of the stub.
 
 Measured on 2026-12-19 on the shared x86_64 host (24 CPUs, heavily loaded),
@@ -469,7 +469,7 @@ and `installer-qemu-manual.xsh`.
   other installer targets depend on it, and a warm profile build is a no-op.
 - `make installer-image` builds the selected ISO at
   `target/laputa-installer-ARCH/laputa-installer-ARCH.iso` and extracts the
-  matching kernel, which aarch64 boots directly.
+  matching kernel.
 - `make installer-qemu-test` boots the ISO with a blank virtio disk sized from
   the profile's root image plus 256 MiB of growth (`LAPUTA_INSTALLER_GROWTH_MB`)
   and waits for `LAPUTA_INSTALLER_CI_OK`. `LAPUTA_INSTALLED_MEMORY` overrides the profile's
@@ -529,7 +529,7 @@ and `installer-qemu-manual.xsh`.
   The ESP check does not cover the earlier format that runs during image copy.
   Select one fault per run. The modes `esp`, `root` and `state` inject a write
   error while the disk stays connected.
-- `make installer-generation-test SECOND_BUNDLE=DIR` (x86_64) proves activation on copies
+- `make installer-generation-test SECOND_BUNDLE=DIR` proves activation on copies
   of the disk the last `installer-qemu-test` left (`system/installed_generation_proof.xsh`).
   DIR is a published bundle (`target/laputa/PROFILE/current`) of the same profile whose
   kernel release and root both differ. In the guest it activates that generation, boots
@@ -562,7 +562,7 @@ and `installer-qemu-manual.xsh`.
 
   Killing QEMU loses the guest's page cache, not the host's: it does not
   model a drive that loses or reorders writes it has acknowledged.
-- `make installer-update-test` (x86_64) proves `laputa-update` on copies of the same installed disk
+- `make installer-update-test` proves `laputa-update` on copies of the same installed disk
   (`system/installed_update_proof.xsh`). It publishes the installed release and two more to a store,
   made from the same build with another byte of white space in the receipt, and serves the store on
   loopback with `tests/system/fixtures/static_store.xsh`:
@@ -653,14 +653,13 @@ tools root is `xsh laputa-fs`. Installer files are overlaid after composition.
 `build-installer-image.xsh` assembles the image from those roots and the
 profile bundle (`target/laputa/PROFILE/current`): sparse files via
 `Path.truncate`, the media's EFI fallback loader, the installer payload files
-(the manifest plus, on x86_64, the EFI stub and kernel to bundle at install
-time, or on aarch64 the bare installed loader), and an installer root sized
+(the manifest plus the EFI stub and kernel to bundle at install
+time), and an installer root sized
 from its contents (override with `LAPUTA_INSTALLER_ROOT_MB`;
 `installer/rootfs_size.xsh` accounts for per-group metadata) formatted through
 `laputa-fs`. It writes the hybrid ISO/GPT with XSH byte APIs: the ISO9660 view
 exposes the selected kernel. The GPT view has the installer ext4 root,
-`LAPUTA_PAYLOAD`, and, when the profile carries `laputa-efi-stub`, the installer
-ESP. `LAPUTA_PAYLOAD` holds the root filesystem extracted unchanged from the
+`LAPUTA_PAYLOAD`, and the installer ESP. `LAPUTA_PAYLOAD` holds the root filesystem extracted unchanged from the
 profile's `disk.img` root partition, with no archive step. The manifest in the installer root
 (`/usr/share/laputa-installer/payload.json`) records the profile, the image's
 size and SHA-256, and the SHA-256 of the profile's `generation.json`.
@@ -694,10 +693,9 @@ size and SHA-256, and the SHA-256 of the profile's `generation.json`.
 5. Formats the ESP in the background while it copies the payload image onto the
    root partition. It flushes the root device, drops its cache and hashes exactly
    the image bytes read back from the target against the manifest before growing
-   the filesystem or publishing the final GPT. It then writes the fallback EFI loader on the ESP: on x86_64 it
+   the filesystem or publishing the final GPT. It then writes the fallback EFI loader on the ESP: it
    bundles the payload's stub and kernel with `root=PARTUUID=<target PARTUUID>`
-   and the generation id as `EFI/BOOT/BOOTX64.EFI`; on aarch64 it copies the bare kernel as
-   `EFI/BOOT/BOOTAA64.EFI`.
+   and the generation id as `EFI/BOOT/BOOTX64.EFI`, or `BOOTAA64.EFI` on aarch64.
 6. Grows the written filesystem to its partition with `resize2fs` (a failure is
    an install failure), mounts it read-only, and checks that
    `/var/lib/laputa/generation.json` is the receipt the manifest names.

@@ -160,7 +160,7 @@ qemu-tinyland-ghostty --jobs 4`).
 
 Each bundle `builds/<system-key>/` contains `build-plan.json`,
 `generation.json`, `disk.img`, and `vmlinuz`, plus
-`stubx64.efi` when the profile carries `laputa-efi-stub`. Then `disk.img` also
+`stubx64.efi` or `stubaa64.efi` when the profile carries `laputa-efi-stub`. Then `disk.img` also
 has an ESP whose fallback loader is that stub bundled with the kernel
 ([firmware boot](INSTALLER.md#boot-model)). The composed root filesystem is
 the root partition inside `disk.img`; no separate `rootfs.ext4` is kept in the

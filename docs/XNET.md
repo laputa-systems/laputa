@@ -97,12 +97,11 @@ installs the owned client as `/usr/bin/ssh`. Git finds `ssh` in its own
 directory, so a clone or push to a peer's mesh address needs no
 `GIT_SSH_COMMAND` or wrapper.
 
-## Installed generation rollback (x86_64)
+## Installed generation rollback
 
-The installed x86_64 disk carries the first generation with the xnet package,
+The installed disk carries the first generation with the xnet package,
 and `/usr/bin/laputa-generation` activates, confirms and rolls back further
-published generations on slot B. Activation is x86_64 only: the aarch64
-installed loader is a bare kernel that cannot select root slot B.
+published generations on slot B.
 
 A second `qemu-maintained` bundle with a newer xnet pin is attached as an ext4
 disk holding `generation.json`, `vmlinuz`, `disk.img` and `SHA256SUMS`. The

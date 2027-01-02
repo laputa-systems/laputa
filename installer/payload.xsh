@@ -3,10 +3,10 @@
 ## The payload manifest's format name.
 export const payload_format = "laputa-installer-payload-1"
 
-## The x86_64 EFI stub shipped in the installer payload, relative to the payload directory.
-export const payload_efi_stub_path = "esp/stubx64.efi"
+## Where the installer payload carries the EFI stub, relative to the payload directory.
+export const payload_efi_directory = "esp"
 
-## The kernel shipped in the installer payload for the installed x86_64 loader, relative to the payload directory.
+## The kernel shipped in the installer payload for the installed loader, relative to the payload directory.
 export const payload_efi_kernel_path = "esp/vmlinuz"
 
 const copy_chunk_bytes = 4MiB

@@ -43,12 +43,40 @@ test test_bundle_appends_the_command_line_and_kernel_sections [error] {
   assert efi.efi_bundle_kernel(bundle[..kernel_section.raw_offset + 4]) is Err(_)
 }
 
+# The arm64 kernel drops its built-in line when the loader passes one (CONFIG_CMDLINE_FROM_BOOTLOADER), so the bundle has to carry those words, root= aside.
+test test_an_arm64_bundle_carries_the_words_the_kernel_drops [fs, error] {
+  let target = installed_loader.LoaderTarget(root_partuuid: "5555", generation: "first")
+  let bundle = efi.efi_bundle(efi_stub.fixture_stub(43620)?, b"kernel", installed_loader.loader_cmdline(target))?
+  assert efi.efi_image_machine(bundle)? == efi.Aa64
+  let line = efi.efi_bundle_cmdline(bundle)?
+  assert installed_loader.loader_target(line) == target
+  let words = line.split(" ")
+  assert [word for word in words if word.starts_with("root=")] == ["root=PARTUUID=5555"]
+  for word in ["init=/init", "XSH_LINUX_REAL=1", "XSH_UNIX_REAL=1"] { assert word in words, word }
+
+  let fragment = p"packages/linux/files/config/aarch64/base-aarch64.fragment".read_text()?
+  assert "CONFIG_CMDLINE_FROM_BOOTLOADER=y" in fragment
+  let builtin = [line for line in fragment.lines() if line.starts_with("CONFIG_CMDLINE=\"")]
+  for word in builtin[0].replace("CONFIG_CMDLINE=\"", with: "").replace("\"", with: "").split(" ") {
+    assert word.starts_with("root=") or word in words, word
+  }
+}
+
+test test_a_directory_holds_the_stub_of_one_architecture [fs, error] { |ctx|
+  let dir = test.temp_dir(ctx, name: "stubs")?
+  assert efi.efi_find_stub(dir)? == null
+  (dir / "stubaa64.efi").write("stub")
+  assert efi.efi_find_stub(dir)? == efi.EfiStub(machine: .Aa64, file: dir / "stubaa64.efi")
+  (dir / "stubx64.efi").write("stub")
+  assert efi.efi_find_stub(dir) is Err(_)
+}
+
 test test_bundle_rejects_images_it_cannot_extend [error] {
   let stub = efi_stub.fixture_stub()?
   let no_room = efi_stub.put(stub, 88 + 60, bytes.pack_le(400, 4)?)?
   let trailing = bytes.concat([stub, bytes.zero(512)?])
 
-  for image in [bytes.from_text("not a PE image"), efi_stub.put(stub, 64, b"NE")?, no_room, trailing] {
+  for image in [bytes.from_text("not a PE image"), efi_stub.fixture_stub(332)?, efi_stub.put(stub, 64, b"NE")?, no_room, trailing] {
     match efi.efi_bundle(image, bytes.from_text("kernel"), "") {
       Ok(_) => test.fail("an image the stub bundle cannot extend was accepted")
       Err(_) => {}

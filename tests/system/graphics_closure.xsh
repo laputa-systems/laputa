@@ -18,13 +18,13 @@ test test_current_targets_resolve_candidate_and_existing_profiles [fs, env, erro
   for target in [pm_types.X86_64LinuxMusl, pm_types.Aarch64LinuxMusl] {
     let arch = pm_types.pm_target_arch(target)
     let packages = catalog.load_for_target(p".", target)?
-    let terminal_closure = runtime(packages, profile.runtime_roots(terminal, arch))?
-    let xtty_closure = runtime(packages, profile.runtime_roots(xtty, arch))?
-    let workstation_closure = runtime(packages, profile.runtime_roots(workstation, arch))
-    let candidate = runtime(packages, profile.runtime_roots(reference, arch))?
+    let terminal_closure = runtime(packages, terminal.package_roots)?
+    let xtty_closure = runtime(packages, xtty.package_roots)?
+    let workstation_closure = runtime(packages, workstation.package_roots)
+    let candidate = runtime(packages, reference.package_roots)?
     container_build.container_require_no_forbidden_packages(reference, candidate)
     for name in ["mesa", "mesa-venus", "llvm-static", @if arch == "aarch64" { ["mesa-aurora"] } else { [] }] {
-      let added = runtime(packages, [@profile.runtime_roots(reference, arch), name])?
+      let added = runtime(packages, [@reference.package_roots, name])?
       match container_build.container_require_no_forbidden_packages(reference, added) {
         Ok(_) => fail f"{arch}: accepted {name}"
         Err(problem) => {
@@ -57,7 +57,7 @@ test test_current_targets_resolve_candidate_and_existing_profiles [fs, env, erro
     if arch == "x86_64" {
       assert "mesa" in runtime(packages, [@candidate, "chromium"])?, arch
     }
-    assert "laputa-efi-stub" in candidate == (arch == "x86_64")
+    assert "laputa-efi-stub" in candidate
     print f"{arch} candidate runtime: {candidate.join(", ")}"
   }
 }

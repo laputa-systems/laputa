@@ -84,12 +84,17 @@ proc checked_payload(directory: Path, selection: installation_profile.InstallerP
   if selection != null {
     installation_profile.installation_profile_require_candidate(selection, manifest.profile)?
   }
-  let bare = directory / "esp/EFI/BOOT/BOOTAA64.EFI"
-  if ! bare.exists()? {
-    require_file(directory / payload.payload_efi_stub_path)?
-    require_file(directory / payload.payload_efi_kernel_path)?
-  }
+  let _ = payload_stub(directory)?
+  require_file(directory / payload.payload_efi_kernel_path)?
   Ok(manifest)
+}
+
+proc payload_stub(directory: Path) -> Result[efi.EfiStub, Error] {
+  let stub = efi.efi_find_stub(directory / payload.payload_efi_directory)?
+  guard stub != null else {
+    return Err(InstallerError.Failed(kind: "missing-file", message: f"{directory / payload.payload_efi_directory} holds no EFI stub"))
+  }
+  stub
 }
 
 ## Validate the payloads and select the one to install.
@@ -257,39 +262,24 @@ proc elapsed_ms(since: Int) -> Result[Int, Error] {
   (time.monotonic()? - since) / 1000000
 }
 
-# The generation the payload installs, or null on aarch64, whose bare kernel can't name one.
-proc payload_generation(directory: Path, manifest: payload.PayloadManifest) -> Result[activation.GenerationReceipt?, Error] {
+# The generation the payload installs.
+proc payload_generation(directory: Path, manifest: payload.PayloadManifest) -> Result[activation.GenerationReceipt, Error] {
   let kernel = directory / payload.payload_efi_kernel_path
-  if kernel.exists()? {
-    Ok(installed_activation.installed_generation(manifest.receipt_sha256, hash.sha256(kernel)?.hex()))
-  } else {
-    Ok(null)
-  }
+  installed_activation.installed_generation(manifest.receipt_sha256, hash.sha256(kernel)?.hex())
 }
 
-proc install_kernel_to_esp(directory: Path, esp: Path, root_partuuid: Str, generation: activation.GenerationReceipt?) {
+proc install_kernel_to_esp(directory: Path, esp: Path, root_partuuid: Str, generation: activation.GenerationReceipt) {
   let mount_point = p"/mnt/esp"
   mount_point.mkdir()
   linux.mount(esp.bytes(), mount_point, fstype: "vfat")
   defer linux.umount(mount_point)
 
-  let boot_dir = fp"{mount_point}/EFI/BOOT"
-  let bare = directory / "esp/EFI/BOOT/BOOTAA64.EFI"
-  let stub = directory / payload.payload_efi_stub_path
-  guard bare.exists() or stub.exists() else {
-    return Err(InstallerError.Failed(kind: "installed-loader", message: f"payload has neither {bare} nor {stub}"))
-  }
-
-  if bare.exists() {
-    fs.install(bare, fp"{boot_dir}/BOOTAA64.EFI", 0o644, parents: true, overwrite: true)
-  } else {
-    let kernel = directory / payload.payload_efi_kernel_path
-    require_file(kernel)
-    guard generation != null else { return Err(InstallerError.Failed(kind: "installed-loader", message: "the payload names no generation")) }
-    boot_dir.mkdir()
-    let cmdline = installed_loader.loader_cmdline(installed_loader.LoaderTarget(root_partuuid:, generation: generation.id))
-    fp"{boot_dir}/{installed_loader.live_loader_name}".write(efi.efi_bundle(stub.read_bytes()?, kernel.read_bytes()?, cmdline)?)
-  }
+  let boot_dir = mount_point / efi.efi_boot_directory
+  let stub = payload_stub(directory)?
+  let kernel = directory / payload.payload_efi_kernel_path
+  boot_dir.mkdir()
+  let cmdline = installed_loader.loader_cmdline(installed_loader.LoaderTarget(root_partuuid:, generation: generation.id))
+  fp"{boot_dir}/{efi.efi_fallback_name(stub.machine)}".write(efi.efi_bundle(stub.file.read_bytes()?, kernel.read_bytes()?, cmdline)?)
 
   installed_disk.write_out(mount_point)
 }
@@ -330,7 +320,7 @@ proc retain_generation(directory: Path, state: Path, root: Path, parts: DiskPart
 }
 
 # Format the state partition as XFS, short of its end by the space a later LUKS2 conversion needs, and seed it from the installed root.
-proc write_state(directory: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, answers: Answers, generation: activation.GenerationReceipt?) {
+proc write_state(directory: Path, parts: DiskParts, manifest: payload.PayloadManifest, medium: Path, answers: Answers, generation: activation.GenerationReceipt) {
   let size = disk_layout.extent_bytes(parts.layout.state) - installed_state.state_reserved_tail_bytes
   let formatted = process.run(process.command_argv(
     p"/usr/bin/mkfs.xfs",
@@ -349,9 +339,7 @@ proc write_state(directory: Path, parts: DiskParts, manifest: payload.PayloadMan
   defer linux.umount(root)
   linux.mount(parts.state.bytes(), state, fstype: "xfs")
   defer linux.umount(state)
-  if generation != null {
-    retain_generation(directory, state, root, parts, manifest, medium, generation)
-  }
+  retain_generation(directory, state, root, parts, manifest, medium, generation)
   state_seed.seed_state(root, state, answers.document, answers.password, answers.zone, answers.boot_hooks)
   installed_disk.write_out(state)
 }

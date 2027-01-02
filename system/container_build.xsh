@@ -301,7 +301,7 @@ proc container_generation_plan(
   }
 
   let plan = pm_plan_json.read(build_plan)?
-  pm_generation.plan_profile(plan, system_profile.runtime_roots(profile, pm_types.pm_target_arch(plan.target)), overlay_profile)?
+  pm_generation.plan_profile(plan, profile.package_roots, overlay_profile)?
 }
 
 proc container_extract_kernel(build_plan: Path, profile: types.SystemProfile, output: Path) {
@@ -347,12 +347,11 @@ proc container_build_images(work: Path, root: Path) {
   let rootfs = container_work_rootfs(work)
   let disk = container_work_disk(work)
   image.image_write_rootfs(root, container_tool_mkfs_ext4(container_repo_root()), rootfs)
-  let stub = fp"{root}/{efi.efi_stub_path}"
 
-  if stub.exists() {
-    let loader = fp"{work}/bootx64.efi"
+  if let stub = efi.efi_find_stub(root / efi.efi_stub_directory)? {
+    let loader = fp"{work}/loader.efi"
     let esp = fp"{work}/esp.img"
-    loader.write(container_disk_loader(stub.read_bytes()?, container_work_kernel(work).read_bytes()?)?)
+    loader.write(container_disk_loader(stub.file.read_bytes()?, container_work_kernel(work).read_bytes()?)?)
     let tool_root = container_repo_root()
     efi.efi_write_esp({xsh: p"/bin/xsh", mkfs_vfat: container_tool_mkfs_vfat(tool_root), fat_put: container_tool_fat_put(tool_root)}, loader, esp)
     image.write_disk(rootfs, disk, esp:)
@@ -401,14 +400,13 @@ export proc container_system_key(
 # The bundle carries the generation's EFI stub, when it has one, so the installer image can bundle the same kernel for its own medium.
 proc container_publish_execution(work: Path, root: Path, profile: types.SystemProfile) {
   let key = container_system_key(container_work_build_plan(work), container_work_generation_manifest(work), profile, container_repo_root())?
-  let stub = fp"{root}/{efi.efi_stub_path}"
   let published = [
     {name: "build-plan.json", source: container_work_build_plan(work)},
     {name: "generation.json", source: container_work_generation_manifest(work)},
     {name: "vmlinuz", source: container_work_kernel(work)},
     {name: "disk.img", source: container_work_disk(work)},
   ]
-  let files = if stub.exists() { [@published, {name: "stubx64.efi", source: stub}] } else { published }
+  let files = if let stub = efi.efi_find_stub(root / efi.efi_stub_directory)? { [@published, {name: stub.file.name, source: stub.file}] } else { published }
   let sums = fp"{work}/{installed_activation.bundle_sums_name}"
   container_output.write_bundle_sums(sums, files)
   container_output.publish_bundle(container_output_root(), key, [@files, {name: installed_activation.bundle_sums_name, source: sums}])

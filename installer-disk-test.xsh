@@ -397,7 +397,7 @@ proc main(...argv: List[Str]) [fs, process, net, env, time, error] {
   let host_target = vm.host_target()?
   let arch = host.installer_env_value("LAPUTA_INSTALLER_ARCH", host_target.arch) |> host.installer_arch(_)?
   guard arch == "x86_64" else {
-    return Err(InstallerDiskTestError.Failed(kind: "arch", message: "the installed-disk proof requires x86_64 firmware boot"))
+    return Err(InstallerDiskTestError.Failed(kind: "arch", message: "the installed-disk proof covers only x86_64"))
   }
   guard arch == host_target.arch else {
     return Err(InstallerDiskTestError.Failed(kind: "arch", message: f"installer guest {arch} does not match host {host_target.arch}"))

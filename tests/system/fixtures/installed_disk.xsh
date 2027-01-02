@@ -1,5 +1,6 @@
 ##! A stand-in for `system.installed_disk` whose devices are ordinary files. An ESP is a directory, and so are the firmware's variables. A slot is a file whose first line names the directory under `roots`, beside it, that its filesystem holds. A file DEVICE.corrupt damages what is written to DEVICE, a file DEVICE.unflushed fails its flush, and a file DEVICE.unsound fails its filesystem check. The file `running` names the running slot. What the file `shipped` in the parent of a root lists came with its image, unless its contents say "changed".
 
+use system.efi
 use system.saved_files
 
 const image_ns = 1700000000000000000
@@ -93,6 +94,7 @@ export proc check_filesystem(device: Path) [fs, process, error] -> Result[Unit, 
 }
 
 ## The stub the test wrote into its working directory.
-export proc running_stub() [fs, error] -> Result[Bytes, Error] {
-  p"stub.efi".read_bytes()
+export proc running_stub() [fs, error] -> Result[efi.EfiStub, Error] {
+  let file = p"stub.efi"
+  efi.EfiStub(machine: efi.efi_image_machine(file.read_bytes()?)?, file:)
 }

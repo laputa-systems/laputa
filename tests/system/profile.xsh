@@ -114,10 +114,7 @@ test test_workstation_profile_composes_the_desktop_and_the_developer_closure [fs
   let developer = profile.load_system_profile("qemu-developer", profiles_root())?
   let value = profile.load_system_profile("qemu-workstation", profiles_root())?
   assert "ghostty-custom" in value.forbidden_packages
-  for arch in ["x86_64", "aarch64"] {
-    let roots = profile.runtime_roots(value, arch)
-    assert "xtty" in roots and "ghostty-custom" not in roots
-  }
+  assert "xtty" in value.package_roots and "ghostty-custom" not in value.package_roots
   let composed = [@[name for name in desktop.package_roots if name != "ghostty-custom"], "xtty", @developer.package_roots]
   for name in composed {
     assert [root for root in value.package_roots if root == name].len() == 1, name
@@ -503,16 +500,6 @@ test test_qemu_developer_profile_carries_the_xsh_build_closure_and_no_interprete
   assert value.proof.success_marker == "LAPUTA_DEVELOPER_OK"
 }
 
-test test_runtime_roots_leave_the_efi_stub_out_where_it_is_not_built [fs, error] {
-  let value = profile.load_system_profile("qemu-maintained", profiles_root())?
-  assert profile.runtime_roots(value, "x86_64") == value.package_roots
-  let portable = profile.runtime_roots(value, "aarch64")
-  assert "laputa-efi-stub" not in portable
-  assert "e2fsprogs" in portable
-  assert "xfsprogs" in portable
-  assert portable.len() == value.package_roots.len() - 1
-}
-
 test test_an_overlay_keeps_its_own_links_and_copies_what_links_to_another_profile [fs, error] {
   let handle = fs.tempdir()?
   let root = handle.host_path()?
@@ -582,15 +569,13 @@ test test_qemu_maintained_xtty_combines_desktop_and_ssh_roots [fs, error] {
 test test_xtty_keeps_the_terminal_proof_without_a_browser [fs, error] {
   let reference = profile.load_system_profile("qemu-tinyland-terminal", profiles_root())?
   let candidate = profile.load_system_profile("qemu-xtty", profiles_root())?
-  for arch in ["x86_64", "aarch64"] {
-    let roots = profile.runtime_roots(candidate, arch)
-    assert "xtty" in roots and "tinyland" in roots and "laputa-seat" in roots
-    assert "seatd-rs" not in roots
-    for package in ["ghostty-custom", "play", "chromium"] {
-      assert package not in roots and package in candidate.forbidden_packages
-    }
-    assert ("laputa-efi-stub" in roots) == (arch == "x86_64")
+  let roots = candidate.package_roots
+  assert "xtty" in roots and "tinyland" in roots and "laputa-seat" in roots
+  assert "seatd-rs" not in roots
+  for package in ["ghostty-custom", "play", "chromium"] {
+    assert package not in roots and package in candidate.forbidden_packages
   }
+  assert "laputa-efi-stub" in roots
   assert candidate.proof == {...reference.proof, cmdline_flag: "LAPUTA_QEMU_XTTY_PROOF"}
   assert candidate.qemu_gpu == .Virtio2d
   tempdir scratch {

@@ -4,11 +4,48 @@ use system.image
 ## EFI boot failures retained at the boot-media boundary.
 export error EfiError = Failed
 
-## The firmware fallback loader path on an x86-64 ESP.
-export const efi_fallback_path = "EFI/BOOT/BOOTX64.EFI"
+## A UEFI architecture that has a Laputa stub.
+export enum EfiMachine { X64, Aa64 }
 
-## Where the EFI stub package installs the x86-64 stub, relative to a generation root.
-export const efi_stub_path = "usr/lib/laputa-efi-stub/stubx64.efi"
+## A Laputa stub file and the architecture its name says it is for.
+export type EfiStub = {machine: EfiMachine, file: Path}
+
+## Where the EFI stub package installs its stub, relative to a generation root.
+export const efi_stub_directory = "usr/lib/laputa-efi-stub"
+
+## The directory of an ESP that holds its loaders.
+export const efi_boot_directory = "EFI/BOOT"
+
+## The loader that firmware of MACHINE starts when no boot entry names one.
+export pure efi_fallback_name(machine: EfiMachine) -> Str {
+  match machine {
+    X64 => "BOOTX64.EFI"
+    Aa64 => "BOOTAA64.EFI"
+  }
+}
+
+## The file name of MACHINE's stub in a generation, a profile bundle, and an installer payload.
+export pure efi_stub_name(machine: EfiMachine) -> Str {
+  match machine {
+    X64 => "stubx64.efi"
+    Aa64 => "stubaa64.efi"
+  }
+}
+
+## The stub in DIRECTORY, or null when there is none.
+export proc efi_find_stub(directory: Path) [fs, error] -> Result[EfiStub?, Error] {
+  let found = [EfiStub(machine:, file: directory / efi_stub_name(machine)) for machine in [X64, Aa64] if (directory / efi_stub_name(machine)).exists()?]
+  guard found.len() < 2 else { return Err(EfiError.Failed(f"{directory} holds the EFI stubs of two architectures")) }
+  if found.is_empty() { null } else { found[0] }
+}
+
+# An x86 kernel joins its built-in command line and the loader's. The arm64 kernel drops its built-in line when the loader passes one, so there the loader has to pass these words too.
+pure kernel_base_words(machine: EfiMachine) -> Str {
+  match machine {
+    X64 => ""
+    Aa64 => "rootwait rw console=tty0 console=ttyAMA0 loglevel=4 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1 "
+  }
+}
 
 ## The SMBIOS type 11 OEM-string prefix whose words the stub appends to the bundled command line.
 export const efi_cmdline_extra_prefix = "laputa.cmdline-extra="
@@ -54,6 +91,20 @@ proc section_header(name: Str, virtual_address: Int, size: Int, raw_offset: Int,
   )
 }
 
+## The architecture the PE header of IMAGE names.
+export proc efi_image_machine(image: Bytes) [error] -> Result[EfiMachine, Error] {
+  guard image.len() > 64 and image[..2] == b"MZ" else {
+    return Err(EfiError.Failed("EFI image is not a PE image"))
+  }
+
+  let machine = bytes.unpack_le(image, 2, offset: bytes.unpack_le(image, 4, offset: 60)? + 4)?
+  match machine {
+    34404 => Ok(X64)
+    43620 => Ok(Aa64)
+    else => Err(EfiError.Failed(f"no Laputa stub has the PE machine {machine}"))
+  }
+}
+
 ## Bundle KERNEL with CMDLINE behind STUB: append a `.cmdline` and a `.linux` section to the stub's PE32+ image, which the stub reads from its own loaded image.
 export proc efi_bundle(stub: Bytes, kernel: Bytes, cmdline: Str) [error] -> Result[Bytes, Error] {
   guard stub.len() > 64 and stub[..2] == b"MZ" else {
@@ -90,7 +141,8 @@ export proc efi_bundle(stub: Bytes, kernel: Bytes, cmdline: Str) [error] -> Resu
     return Err(EfiError.Failed("EFI stub has no room for two more section headers"))
   }
 
-  let command = bytes.concat([bytes.from_text(cmdline), bytes.zero(1)?])
+  let line = f"{kernel_base_words(efi_image_machine(stub)?)}{cmdline}"
+  let command = bytes.concat([bytes.from_text(line), bytes.zero(1)?])
   var headers = []
   var payloads = []
   var next_address = align_up(image_end, section_alignment)
@@ -134,7 +186,7 @@ proc bundle_section(bundle: Bytes, name: Bytes) -> Result[Bytes, Error] {
   Err(EfiError.Failed("EFI bundle has no command line or no kernel"))
 }
 
-## The command line `efi_bundle` put in BUNDLE.
+## The command line `efi_bundle` put in BUNDLE, with the words it added for an arm64 kernel.
 export proc efi_bundle_cmdline(bundle: Bytes) [error] -> Result[Str, Error] {
   let section = bundle_section(bundle, b".cmdline")?
   section[..section.len() - 1].utf8()
@@ -167,5 +219,6 @@ export proc efi_write_esp(tools: EfiFatTools, loader: Path, esp: Path) [fs, proc
   esp.write(b"")
   esp.truncate(efi_esp_bytes(loader.metadata()?.size))
   run_fat_tool(tools, tools.mkfs_vfat, ["-n", "LAPUTA_ESP", esp.display()])
-  run_fat_tool(tools, tools.fat_put, [esp.display(), loader.display(), efi_fallback_path])
+  let name = efi_fallback_name(efi_image_machine(loader.read_bytes()?)?)
+  run_fat_tool(tools, tools.fat_put, [esp.display(), loader.display(), f"{efi_boot_directory}/{name}"])
 }

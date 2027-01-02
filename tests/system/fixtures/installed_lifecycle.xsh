@@ -5,6 +5,7 @@ use system.container_output
 use system.efi
 use system.image
 use system.installed_activation
+use system.installed_disk
 use system.installed_loader
 
 const state = p"state/generations"
@@ -12,6 +13,10 @@ const esp = p"esp"
 const slot_bytes = 1MiB
 const shipped_files = ["root/.keep", "opt/.keep", "usr/local/bin/.keep", "usr/share/tool/settings"]
 const other_format = "laputa-maintained-state-2"
+
+proc machine() -> Result[efi.EfiMachine, Error] { installed_disk.running_stub()?.machine }
+
+proc live_loader_name() -> Result[Str, Error] { efi.efi_fallback_name(machine()?) }
 
 proc boot_directory() -> Path { fp"{esp}/EFI/BOOT" }
 
@@ -64,7 +69,7 @@ proc make_bundle(name: Str) {
   image.write_disk(rootfs, fp"{bundle}/disk.img")
 
   let root = fp"roots/{name}"
-  for needed in [@shipped_files, "var/lib/laputa/generation.json", "usr/lib/laputa-lifecycle/installed-state-boot.xsh", efi.efi_stub_path] {
+  for needed in [@shipped_files, "var/lib/laputa/generation.json", "usr/lib/laputa-lifecycle/installed-state-boot.xsh", f"{efi.efi_stub_directory}/{efi.efi_stub_name(machine()?)}"] {
     fp"{root}/{needed}".parent().mkdir()
     fp"{root}/{needed}".write("")
   }
@@ -98,7 +103,7 @@ proc install() {
   p"variables".mkdir()
   boot_directory().mkdir()
   let cmdline = installed_loader.loader_cmdline(installed_loader.LoaderTarget(root_partuuid: "uuid-a", generation: first.id))
-  fp"{boot_directory()}/{installed_loader.live_loader_name}".write(efi.efi_bundle(p"stub.efi".read_bytes()?, p"bundle-a/vmlinuz".read_bytes()?, cmdline)?)
+  fp"{boot_directory()}/{live_loader_name()?}".write(efi.efi_bundle(p"stub.efi".read_bytes()?, p"bundle-a/vmlinuz".read_bytes()?, cmdline)?)
 }
 
 proc require_loader(file: Str, name: Str) {
@@ -109,7 +114,7 @@ proc require_loader(file: Str, name: Str) {
 }
 
 proc require_live(name: Str) {
-  require_loader(installed_loader.live_loader_name, name)
+  require_loader(live_loader_name()?, name)
 }
 
 proc boot_next_variable() -> Path { p"variables/BootNext-8be4df61-93ca-11d2-aa0d-00e098032b8c" }
@@ -464,6 +469,14 @@ proc damaged_slot() {
   require_boots("b")
 }
 
+proc generation_of_another_architecture() {
+  let directory = fp"roots/b/{efi.efi_stub_directory}"
+  let other = if machine()? == efi.X64 { efi.Aa64 } else { efi.X64 }
+  fp"{directory}/{efi.efi_stub_name(machine()?)}".rename(to: fp"{directory}/{efi.efi_stub_name(other)}")
+  require_refused(activate("b"), efi.efi_stub_name(machine()?))
+  require_untouched()
+}
+
 proc confirm_b() {
   let _ = activate("b")?
   require_boots("b")
@@ -643,6 +656,7 @@ proc main(...argv: List[Str]) [fs, process, time, error] {
     "other-state-format" => other_state_format()
     "rollback-to-other-state-format" => rollback_to_other_state_format()
     "damaged-slot" => damaged_slot()
+    "other-architecture" => generation_of_another_architecture()
     "live-slot" => live_slot_is_not_overwritten()
     "candidate-dies-early" => candidate_dies_early()
     "fallback-without-images" => fallback_without_images()

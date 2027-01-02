@@ -4,15 +4,8 @@ use installer.payload
 use pm.generation
 use pm.types as pm_types
 use system.boot_next
+use system.efi
 use system.image as system_image
-
-pure efi_boot_filename(arch: Str) -> Result[Str] {
-  return "BOOTAA64.EFI" when arch == "aarch64"
-
-  return "BOOTX64.EFI" when arch == "x86_64"
-
-  Err(error.failure(f"unsupported installer EFI arch {arch}"))
-}
 
 pure ceil_div(value: Int, divisor: Int) -> Int {
   (value + divisor - 1) / divisor
@@ -383,7 +376,7 @@ export pure bundle_name(profile: BundleProfile) -> Str {
 }
 
 ## A profile's disk, generation receipt, kernel and optional EFI stub.
-export type ProfileBundle = {profile: BundleProfile, disk: Path, receipt: Path, kernel: Path, efi_stub: Path?}
+export type ProfileBundle = {profile: BundleProfile, disk: Path, receipt: Path, kernel: Path, efi_stub: efi.EfiStub?}
 
 ## Reject a candidate whose generation receipt or loader is incompatible with the media.
 export proc validate_combined_bundle(bundle: ProfileBundle, arch: Str) [fs, error] {
@@ -394,26 +387,19 @@ export proc validate_combined_bundle(bundle: ProfileBundle, arch: Str) [fs, erro
     fail f"profile bundle {name} has an incompatible generation receipt"
   }
   guard bundle.efi_stub != null else {
-    fail f"profile bundle {name} has no stubx64.efi"
+    fail f"profile bundle {name} has no EFI stub"
   }
 }
 
-## Loader inputs for the installed system.
-export enum InstalledLoader { BareKernel(Path), StubKernel(Path, Path) }
+## Loader inputs for the installed system, which the installer bundles with the root it writes.
+export type InstalledLoader = {stub: efi.EfiStub, kernel: Path}
 
 ## Stage the manifest and installed loader inputs for one raw generation image.
-export proc stage_installer_payload(share: Path, arch: Str, loader: InstalledLoader, bundle: ProfileBundle, rootfs: Path) [fs, error] {
-  fp"{share}/esp".mkdir()
-  match loader {
-    BareKernel(kernel) => {
-      fp"{share}/esp/EFI/BOOT".mkdir()
-      kernel.copy(to: fp"{share}/esp/EFI/BOOT/{efi_boot_filename(arch)?}", overwrite: true)
-    }
-    StubKernel(stub, kernel) => {
-      stub.copy(to: fp"{share}/{payload.payload_efi_stub_path}", overwrite: true)
-      kernel.copy(to: fp"{share}/{payload.payload_efi_kernel_path}", overwrite: true)
-    }
-  }
+export proc stage_installer_payload(share: Path, loader: InstalledLoader, bundle: ProfileBundle, rootfs: Path) [fs, error] {
+  let esp = share / payload.payload_efi_directory
+  esp.mkdir()
+  loader.stub.file.copy(to: esp / efi.efi_stub_name(loader.stub.machine), overwrite: true)
+  loader.kernel.copy(to: fp"{share}/{payload.payload_efi_kernel_path}", overwrite: true)
 
   payload.payload_write(
     fp"{share}/payload.json",

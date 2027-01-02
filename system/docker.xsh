@@ -271,7 +271,7 @@ export pure docker_command_argv(value: DockerConfig, inner_argv: List[Str]) -> L
 export pure docker_pm_plan_argv(profile: types.SystemProfile, arch: Str) -> List[Str] {
   var argv = ["/bin/xsh", "/src/laputa/pm.xsh", "--", "repo", "plan", "--repo", "/src/laputa"]
 
-  for package_name in system_profile.runtime_roots(profile, arch) {
+  for package_name in profile.package_roots {
     argv += ["--root", package_name]
   }
 

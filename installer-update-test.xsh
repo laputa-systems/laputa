@@ -14,9 +14,8 @@ proc main() [fs, process, env, net, time, error] {
   let started = time.monotonic()?
   let root = host.installer_env_path("LAPUTA_ROOT", fs.cwd()?)?
   let host_target = vm.host_target()?
-  guard host_target.arch == "x86_64" else { fail "installed generations need the x86_64 firmware loader" }
   let profile_name = host.installer_profile()?
-  let installer_work = host.installer_env_path("LAPUTA_INSTALLER_WORK", fp"{root}/target/laputa-installer-x86_64-qemu")?
+  let installer_work = host.installer_env_path("LAPUTA_INSTALLER_WORK", fp"{root}/target/laputa-installer-{host_target.arch}-qemu")?
   let installed = host.installer_env_path("LAPUTA_INSTALLER_TARGET_IMAGE", fp"{installer_work}/laputa-target.img")?
   guard installed.exists()? else { fail f"{installed} is missing; run make installer-qemu-test first" }
 

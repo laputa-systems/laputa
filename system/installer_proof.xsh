@@ -732,7 +732,7 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
     return Err(InstallerProofError.Failed(kind: "arch", message: f"installer guest {request.arch} does not match host {host_target.arch}"))
   }
   let qemu_config = vm.qemu_config(host_target)?
-  let kernel_boot = if request.arch == "x86_64" { qemu.Firmware(vm.firmware(qemu_config)?) } else { qemu.DirectKernel }
+  let kernel_boot = qemu.Firmware(vm.firmware(qemu_config)?)
   ensure_file(request.outputs.disk, "profile-disk")
   ensure_file(request.outputs.generation, "profile-receipt")
   ensure_file(request.installer_iso, "installer-iso")
@@ -908,13 +908,8 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
   let receipt_sha256 = hash.sha256(request.outputs.generation)?.hex()
   let reports = installer_phase_reports(request.installer_log)?
   check_phase_reports(reports, receipt_sha256)
-  match kernel_boot {
-    qemu.DirectKernel => {}
-    qemu.Firmware(_) => {
-      guard stub_dropped_word_line in request.installer_log.read_text()? else {
-        return Err(InstallerProofError.Failed(kind: "stub", message: f"the EFI stub did not report dropping {rejected_extra_word}"))
-      }
-    }
+  guard stub_dropped_word_line in request.installer_log.read_text()? else {
+    return Err(InstallerProofError.Failed(kind: "stub", message: f"the EFI stub did not report dropping {rejected_extra_word}"))
   }
   check_installed_filesystem(request.root, request.work, request.arch, request.target_image)
 

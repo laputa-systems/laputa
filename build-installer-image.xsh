@@ -160,7 +160,6 @@ proc profile_bundle(root: Path, profile: media_host.BundleProfile, lease: build_
   let disk = fp"{dir}/disk.img"
   let receipt = fp"{dir}/generation.json"
   let kernel = fp"{dir}/vmlinuz"
-  let stub = fp"{dir}/stubx64.efi"
 
   for artifact in [disk, receipt, kernel] {
     guard artifact.exists() and artifact.is_file() else {
@@ -168,30 +167,25 @@ proc profile_bundle(root: Path, profile: media_host.BundleProfile, lease: build_
     }
   }
 
-  let efi_stub = if stub.exists() and stub.is_file() { stub } else { null }
-  media_host.ProfileBundle(profile:, disk:, receipt:, kernel:, efi_stub:)
+  media_host.ProfileBundle(profile:, disk:, receipt:, kernel:, efi_stub: efi.efi_find_stub(dir)?)
 }
 
-# What the installer ships for the installed target's ESP, and the media's own ESP partition. On x86_64 the payload carries the stub and kernel separately, so the target's loader is bundled at install time with the target root's PARTUUID; the media bundles the stub with the line that selects the installer root. x86_64 media boot only through firmware, so a profile without the stub cannot make them. aarch64 has no stub yet: its installed loader is the bare kernel and its media have no ESP.
-type InstallerLoaders = {installed: media_host.InstalledLoader, media: List[media_host.IsoPayload]}
+# What the installer ships for the installed target's ESP, and the media's own ESP partition. The payload carries the stub and kernel separately, so the target's loader is bundled at install time with the target root's PARTUUID; the media bundles the stub with the line that selects the installer root. Media boot only through firmware, so a profile without the stub cannot make them.
+type InstallerLoaders = {installed: media_host.InstalledLoader, media: media_host.IsoPayload}
 
-proc build_loaders(work: Path, arch: Str, kernel: Path, stub: Path?, fat_tools: efi.EfiFatTools) -> Result[InstallerLoaders, Error] {
-  if arch == "aarch64" {
-    return InstallerLoaders(.BareKernel(kernel), [])
-  }
-
+proc build_loaders(work: Path, arch: Str, kernel: Path, stub: efi.EfiStub?, fat_tools: efi.EfiFatTools) -> Result[InstallerLoaders, Error] {
   guard stub != null else {
-    fail f"the profile bundle has no stubx64.efi: {arch} installer media boot through UEFI firmware, so the profile must carry laputa-efi-stub"
+    fail "the profile bundle has no EFI stub: installer media boot through UEFI firmware, so the profile must carry laputa-efi-stub"
   }
 
-  let stub_bytes = stub.read_bytes()?
+  let stub_bytes = stub.file.read_bytes()?
   let kernel_bytes = kernel.read_bytes()?
   let media_loader = fp"{work}/media-loader.efi"
   let media_esp = fp"{work}/media-esp.img"
   media_loader.write(efi.efi_bundle(stub_bytes, kernel_bytes, payload.payload_installer_kernel_cmdline(arch))?)
   efi.efi_write_esp(fat_tools, media_loader, media_esp)
   let esp = {source: media_esp, type_guid: system_image.image_esp_partition_type_guid()?, partuuid: installer_esp_partuuid, name: "LAPUTA_INSTALLER_ESP"}
-  InstallerLoaders(.StubKernel(stub, kernel), [esp])
+  InstallerLoaders(installed: media_host.InstalledLoader(stub:, kernel:), media: esp)
 }
 
 proc build_filesystems(
@@ -339,7 +333,7 @@ proc build_host() {
   let linux_type = system_image.image_linux_partition_type_guid()?
   let share = fp"{roots.installer}/usr/share/laputa-installer"
   let server_share = if combined { fp"{share}/server" } else { share }
-  media_host.stage_installer_payload(server_share, arch, loaders.installed, bundle, rootfs)
+  media_host.stage_installer_payload(server_share, loaders.installed, bundle, rootfs)
   var image_payloads: List[media_host.IsoPayload] = [
     {source: rootfs, type_guid: linux_type, partuuid: payload.payload_image_partuuid(), name: "LAPUTA_PAYLOAD"},
   ]
@@ -347,8 +341,8 @@ proc build_host() {
   defer desktop_rootfs.remove(missing_ok: true)
   if let candidate = desktop_bundle {
     let _ = system_image.extract_root_partition(candidate.disk, desktop_rootfs)?
-    guard let stub = candidate.efi_stub else { fail "desktop profile has no stubx64.efi" }
-    media_host.stage_installer_payload(fp"{share}/desktop", arch, .StubKernel(stub, candidate.kernel), candidate, desktop_rootfs)
+    guard let stub = candidate.efi_stub else { fail "desktop profile has no EFI stub" }
+    media_host.stage_installer_payload(fp"{share}/desktop", media_host.InstalledLoader(stub:, kernel: candidate.kernel), candidate, desktop_rootfs)
     image_payloads = media_host.combined_image_payloads(rootfs, desktop_rootfs, linux_type)
   }
   build_filesystems(root, work, xsh, target_esp_mb, installer_root_mb, if combined { "0" } else { installer_ci })
@@ -359,7 +353,7 @@ proc build_host() {
     [
       {source: fp"{work}/installer-root.ext4", type_guid: linux_type, partuuid: payload.payload_installer_root_partuuid(), name: "LAPUTA_INSTALLER_ROOT"},
       @image_payloads,
-      @loaders.media,
+      loaders.media,
     ],
   )
 

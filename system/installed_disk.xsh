@@ -115,6 +115,8 @@ export proc check_filesystem(device: Path) [process, error] -> Result[Unit, Erro
 }
 
 ## The EFI stub of the running generation.
-export proc running_stub() [fs, error] -> Result[Bytes, Error] {
-  fp"/{efi.efi_stub_path}".read_bytes()
+export proc running_stub() [fs, error] -> Result[efi.EfiStub, Error] {
+  let stub = efi.efi_find_stub(fp"/{efi.efi_stub_directory}")?
+  guard stub != null else { return Err(InstalledDiskError.Failed("the running generation has no EFI stub")) }
+  stub
 }

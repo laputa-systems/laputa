@@ -19,7 +19,7 @@ the two differ. The contracts stay in the documents linked from each step.
 
 ## 1. Firmware and loader
 
-UEFI starts `EFI/BOOT/BOOTX64.EFI` from the `LAPUTA_ESP` partition. For one boot after an
+UEFI starts `EFI/BOOT/BOOTX64.EFI` (`BOOTAA64.EFI` on aarch64) from the `LAPUTA_ESP` partition. For one boot after an
 activation, the firmware starts `NEXT.EFI` instead. Each file is `laputa-efi-stub` with a kernel
 and its command line bundled inside. The installed line comes from `loader_cmdline`:
 
@@ -45,7 +45,8 @@ The x86_64 kernel puts its built-in line before the loader's:
 CONFIG_CMDLINE="root=PARTLABEL=LAPUTA_ROOT rootwait rw console=ttyS0 loglevel=4 init=/init XSH_LINUX_REAL=1 XSH_UNIX_REAL=1"
 ```
 
-The last `root=` wins, so the loader chooses the slot. No initramfs image is loaded: the kernel
+The last `root=` wins, so the loader chooses the slot. The aarch64 kernel drops its built-in line
+when the loader passes one, so an aarch64 loader carries the other built-in words too. No initramfs image is loaded: the kernel
 mounts the root filesystem itself and runs `/init`. The kernel's software watchdog is
 already counting; step 5 takes it over.
 
@@ -270,7 +271,6 @@ fails. See [lifecycle signals](../xinit/docs/INIT.md#inittab).
 | Maintained (`qemu-maintained`) | Mounts its state disk with `rc.early.d/00-maintained-state.boot`. The scanner uses the console. Adds the units below. | None. SSH runs one XSH command per session as the operator account |
 | Developer (`qemu-developer`) | `net` and `dhcp-eth0` only. The scanner uses the console. | None by default |
 | Installer medium | Adds `xshi` respawned on the serial console, and hooks for the network and unattended installs. | Root, on the serial console |
-| Installed aarch64 disk | Firmware starts the kernel as `BOOTAA64.EFI` with no stub, so the built-in line's `LAPUTA_ROOT` is always the root. No generation words or slot B. | As its profile |
 | Asterinas | Its own kernel, inittabs and services; see [Asterinas](ASTERINAS.md). | See there |
 
 Maintained runs these units:
