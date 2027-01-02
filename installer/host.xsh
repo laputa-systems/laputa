@@ -1,4 +1,5 @@
 ##! Host-side helpers shared by the installer build, size report, and QEMU scripts.
+use installer.installation_profile
 
 ## Read an environment setting, treating an unset or blank value as absent so
 ## an empty `VAR=` from a Makefile or wrapper falls back to the default.
@@ -33,6 +34,46 @@ export proc installer_profile() [env, error] -> Result[Str, Error] {
   }
 
   profile
+}
+
+## The profile a host installer test installs, and the explicit choice made on combined media.
+export type InstallerTestProfile = {profile_name: Str, choice: installation_profile.InstallerProfile?}
+
+## Resolve a host test's argument list against the media profile. Single-profile media take no arguments; combined media require `--profile server` or `--profile desktop`.
+export proc installer_test_profile(media_profile: Str, argv: List[Str]) -> Result[InstallerTestProfile, Error] {
+  if media_profile != "combined" {
+    if !argv.is_empty() {
+      return Err(error.failure(f"{media_profile} media take no profile argument"))
+    }
+    return Ok(InstallerTestProfile(profile_name: media_profile, choice: null))
+  }
+  var choice: installation_profile.InstallerProfile? = null
+  var index = 0
+  while index < argv.len() {
+    let arg = argv[index]
+    if arg == "--profile" {
+      if choice != null { return Err(error.failure("--profile may only be passed once")) }
+      index += 1
+      if index >= argv.len() or argv[index] == "" or argv[index].starts_with("--") {
+        return Err(error.failure("--profile requires server or desktop"))
+      }
+      let value = argv[index]
+      let parsed = installation_profile.installation_profile_parse(value) ?? { |_|
+        return Err(error.failure(f"invalid profile {value}"))
+      }
+      choice = parsed
+    } else {
+      return Err(error.failure(f"unknown argument {arg}"))
+    }
+    index += 1
+  }
+  guard let selected = choice else {
+    return Err(error.failure("combined media require --profile server or desktop"))
+  }
+  Ok(InstallerTestProfile(
+    profile_name: installation_profile.installation_profile_candidate(selected),
+    choice: selected,
+  ))
 }
 
 ## Selects the caller-specific values in the installer image build environment.

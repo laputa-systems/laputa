@@ -1,6 +1,7 @@
 ##! Shared installer proof: build the CI media, install a blank disk, validate the media report, and check the built filesystem.
 use installer.disk_layout
 use installer.host
+use installer.installation_profile
 use installer.payload
 use installer.phase
 use seed.images
@@ -84,19 +85,19 @@ proc clean_build_state(work: Path) {
   }
 }
 
-## Build the CI installer ISO and kernel for PROFILE_NAME from the current profile bundle.
+## Build the CI installer ISO and kernel for MEDIA_PROFILE (a profile name or combined) from the current profile bundle.
 export proc installer_proof_build(
   root: Path,
   arch: Str,
   work: Path,
   installer_iso: Path,
   installer_kernel: Path,
-  profile_name: Str,
+  media_profile: Str,
   xsh: Path,
   first_boot: Path?,
 ) [fs, process, env, error] {
   let kernel_source = host.installer_env_value("LAPUTA_INSTALLER_KERNEL_SOURCE", "")
-  let outputs = system_build.outputs(fp"{root}/target/laputa/{profile_name}")
+  let outputs = system_build.outputs(fp"{root}/target/laputa/{media_profile}")
   let lease = build_store.lease_path(outputs.disk)?
   defer {
     if let held = lease {
@@ -113,7 +114,7 @@ export proc installer_proof_build(
     work:,
     installer_iso:,
     installer_kernel:,
-    profile: profile_name,
+    profile: media_profile,
     kernel_source: if kernel_source == "" { null } else { kernel_source },
     first_boot:,
   )
@@ -125,7 +126,8 @@ export proc installer_proof_build(
 export type InstallerProofRequest = {
   root: Path,
   arch: Str,
-  profile_name: Str,
+  media_profile: Str,
+  profile_choice: installation_profile.InstallerProfile?,
   profile: types.SystemProfile,
   outputs: system_build.ProfileOutputs,
   work: Path,
@@ -406,6 +408,18 @@ export proc installer_check_medium_fault(log: Path, target: Path) [fs, error] {
   guard written == medium[0].detail.sha256 else { fail "target did not receive the corrupt payload" }
 }
 
+## Require a packed medium rejected before partitioning and the target left untouched.
+export proc installer_check_packed_medium_rejected(log: Path, target: Path, expected: Str?) [fs, error] {
+  let text = log.read_text()?.replace("\r", with: "")
+  guard "LAPUTA_INSTALLER_CI_FAILED" in text and !("LAPUTA_INSTALLER_CI_OK" in text) else { fail "installer did not report failure" }
+  if let detail = expected { guard detail in text else { fail f"installer did not report {detail}" } }
+  let reports = [phase.phase_parse(line)? for line in text.lines() if phase.phase_is_report(line)]
+  guard [report for report in reports if report.ok or report.phase == .Partition].is_empty() else { fail "installer changed the target after rejecting the packed payload" }
+  let size = target.metadata()?.size
+  guard size >= 4096 and size % 512 == 0 else { fail "target has invalid size" }
+  guard bytes.read_at(target, 0, 4096)? == bytes.zero(4096)? and bytes.read_at(target, size - 512, 8)? != b"EFI PART" else { fail "target was modified after rejecting the packed payload" }
+}
+
 ## Install a corrupt copy in a fresh disposable directory and require the medium hash failure to invalidate the target.
 export proc installer_proof_medium_fault(request: InstallerProofRequest) [fs, process, env, net, time, error] {
   let work = fs.temp_sibling(fp"{request.work}/medium-fault")?
@@ -416,7 +430,11 @@ export proc installer_proof_medium_fault(request: InstallerProofRequest) [fs, pr
   let log = fp"{work}/installer.log"
   let result = installer_proof_install({...request, work, installer_iso: medium, target_image: target, installer_log: log, installer_qemu_log: fp"{work}/qemu.log"})
   guard result is Err(_) else { fail "installer accepted a corrupt medium" }
-  installer_check_medium_fault(log, target)
+  if request.media_profile == "combined" {
+    installer_check_packed_medium_rejected(log, target, "does not match its manifest")
+  } else {
+    installer_check_medium_fault(log, target)
+  }
   print "LAPUTA_INSTALLER_MEDIUM_FAULT_OK" $log $target
 }
 
@@ -484,7 +502,11 @@ export proc installer_proof_medium_read_error(request: InstallerProofRequest) [f
     Err(problem) => return Err(problem)
     Ok(_) => fail "installer did not encounter the injected read error"
   }
-  installer_check_medium_read_error(log, target)
+  if request.media_profile == "combined" {
+    installer_check_packed_medium_rejected(log, target, null)
+  } else {
+    installer_check_medium_read_error(log, target)
+  }
   print "LAPUTA_INSTALLER_MEDIUM_READ_ERROR_OK" $log $target
 }
 
@@ -702,7 +724,7 @@ export proc installer_proof_build_and_install(request: InstallerProofRequest, to
     request.work,
     request.installer_iso,
     request.installer_kernel,
-    request.profile_name,
+    request.media_profile,
     request.xsh,
     proof_first_boot(request.root, request.profile),
   )
@@ -779,15 +801,26 @@ export proc installer_proof_install(request: InstallerProofRequest, topology: In
       if let Err(problem) = installer_qmp_socket.remove() { eprint f"power-cut QMP socket cleanup failed: {problem.message}" }
     }
   }
+  let profile_word = if let selected = request.profile_choice {
+    f"LAPUTA_INSTALLER_PROFILE={installation_profile.installation_profile_name(selected)}"
+  } else {
+    ""
+  }
+  let firmware_words = if profile_word == "" { rejected_extra_word } else { f"{rejected_extra_word} {profile_word}" }
+  let kernel_cmdline = if profile_word == "" {
+    payload.payload_installer_kernel_cmdline(request.arch)
+  } else {
+    f"{payload.payload_installer_kernel_cmdline(request.arch)} {profile_word}"
+  }
   let installer_argv = if topology == .UsbSata {
     let firmware = vm.firmware(qemu_config)?
-    qemu.qemu_usb_sata_installer_argv(qemu_config, firmware, rejected_extra_word, request.installer_iso, request.target_image, qemu.SerialFile(request.installer_log), installer_qmp_socket)?
+    qemu.qemu_usb_sata_installer_argv(qemu_config, firmware, firmware_words, request.installer_iso, request.target_image, qemu.SerialFile(request.installer_log), installer_qmp_socket)?
   } else {
     qemu.qemu_installer_argv(
       qemu_config,
       kernel_boot,
-      payload.payload_installer_kernel_cmdline(request.arch),
-      rejected_extra_word,
+      kernel_cmdline,
+      firmware_words,
       qemu_memory(request.arch),
       request.installer_kernel,
       request.installer_iso,

@@ -234,6 +234,30 @@ test test_read_error_requires_partition_and_both_invalidated_headers [fs, error]
   assert proof.installer_check_medium_read_error(log, target) is Err(_)
 }
 
+test test_packed_medium_rejection_requires_failure_and_untouched_target [fs, error] { |ctx|
+  let dir = test.temp_dir(ctx, name: "packed-medium-rejection")?
+  let target = fp"{dir}/target.img"
+  target.write(bytes.zero(8192)?)
+  let log = fp"{dir}/log"
+  let message = "does not match its manifest"
+  log.write(f"setup-laputa: the pack on /dev/vdb {message}\nLAPUTA_INSTALLER_CI_FAILED\n")
+  proof.installer_check_packed_medium_rejected(log, target, message)
+  assert proof.installer_check_packed_medium_rejected(log, target, "another message") is Err(_)
+  let _ = bytes.write_at(target, 0, b"x", create: false)?
+  assert proof.installer_check_packed_medium_rejected(log, target, message) is Err(_)
+  target.write(bytes.zero(8192)?)
+  for offset in [512, 8192 - 512] {
+    let _ = bytes.write_at(target, offset, b"EFI PART", create: false)?
+    assert proof.installer_check_packed_medium_rejected(log, target, message) is Err(_)
+    target.write(bytes.zero(8192)?)
+  }
+  let partition = phase.phase_line(.Partition, .Passed, 1, {bytes: 0, sha256: "", expected: ""})?
+  log.write(f"{partition}\nLAPUTA_INSTALLER_CI_FAILED\n")
+  assert proof.installer_check_packed_medium_rejected(log, target, message) is Err(_)
+  log.write(f"LAPUTA_INSTALLER_CI_OK\n")
+  assert proof.installer_check_packed_medium_rejected(log, target, message) is Err(_)
+}
+
 proc medium_fixture(dir: Path) -> Result[Path, Error] {
   let source = fp"{dir}/source.img"
   source.write(bytes.zero(32768)?)
