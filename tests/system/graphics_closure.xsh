@@ -23,7 +23,7 @@ test test_current_targets_resolve_candidate_and_existing_profiles [fs, env, erro
     let workstation_closure = runtime(packages, profile.runtime_roots(workstation, arch))
     let candidate = runtime(packages, profile.runtime_roots(reference, arch))?
     container_build.container_require_no_forbidden_packages(reference, candidate)
-    for name in ["mesa", "mesa-venus", @if arch == "aarch64" { ["mesa-aurora"] } else { [] }] {
+    for name in ["mesa", "mesa-venus", "llvm-static", @if arch == "aarch64" { ["mesa-aurora"] } else { [] }] {
       let added = runtime(packages, [@profile.runtime_roots(reference, arch), name])?
       match container_build.container_require_no_forbidden_packages(reference, added) {
         Ok(_) => fail f"{arch}: accepted {name}"
@@ -38,7 +38,8 @@ test test_current_targets_resolve_candidate_and_existing_profiles [fs, env, erro
       assert "mesa" in workstation_closure?, arch
     } else {
       match workstation_closure {
-        Err(error) => assert "graph root chromium is unavailable" in error.message
+        Err(pm_types.PmError.MissingDependency {message}) => assert "chromium" in message, message
+        Err(problem) => fail problem.message
         Ok(_) => fail "aarch64 workstation unexpectedly resolved"
       }
       assert "chromium" not in catalog.package_names(packages)
@@ -106,6 +107,16 @@ test test_composed_root_rejects_icd_files_and_driver_names [fs, error] { |ctx|
     match container_build.container_require_no_forbidden_sonames(root, value) {
       Ok(_) => fail f"accepted {name}"
       Err(problem) => assert name in problem.message, problem.message
+    }
+    file.remove()
+  }
+  # Neither file name is forbidden, so only the ELF metadata can reject these.
+  for row in [{fixture: "elf-needs-absolute-libgallium.so", name: "libgallium-26.2.4.so"}, {fixture: "elf-soname-libgbm.so", name: "libgbm.so.1"}] {
+    let file = lib / "harmless.so"
+    fp"tests/system/fixtures/{row.fixture}".copy(to: file)
+    match container_build.container_require_no_forbidden_sonames(root, value) {
+      Ok(_) => fail f"accepted {row.fixture}"
+      Err(problem) => assert row.name in problem.message, problem.message
     }
     file.remove()
   }

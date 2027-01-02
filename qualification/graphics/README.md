@@ -4,7 +4,8 @@ The opt-in `qemu-tinyland-2d` profile adds tinyland-launcher to the
 qemu-xtty roots. Its package and composed-root gates reject known Mesa
 providers, graphics library names and the lavapipe and Venus ICD names.
 Neither the package graph nor a filename/ELF gate proves the absence of
-renamed, bundled, static or late-loaded code. Default profiles remain unchanged.
+renamed, bundled, static or late-loaded code. Package selection of the other
+profiles is unchanged; the stricter composed-root check applies to them too.
 
 ## Graphics consumers
 

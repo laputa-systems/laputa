@@ -228,7 +228,8 @@ export proc container_require_no_forbidden_sonames(root: Path, profile: types.Sy
       }
 
       for soname in info.needed {
-        if system_profile.soname_is_forbidden(profile, soname) {
+        # A NEEDED entry with a slash names a path.
+        if system_profile.soname_is_forbidden(profile, fp"{soname}".name) {
           return Err(ContainerBuildError.Failed(f"generation needs forbidden SONAME {soname}"))
         }
       }
