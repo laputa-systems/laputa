@@ -3,7 +3,7 @@
 use pm.proof
 use pm.util as pm_util
 
-const tools = ["oxish-keygen", "oxish-server", "oxish-session"]
+const tools = ["oxish-server", "oxish-session"]
 
 proc fingerprint(keygen: Path, key: Path) [fs, process, env, error] -> Result[Str] {
   let line = run.text $keygen "-l" "-f" $key

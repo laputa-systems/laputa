@@ -1,5 +1,6 @@
 ##! The owned SSH client, installed as `ssh` from the ssh-build release the `oxish` server package uses.
 ##! Laputa builds no SSH implementation; the archive is the only source.
+use packages.oxish-keygen.PKGBUILD as keygen
 use packages.upstream_pins
 
 ## Package name.
@@ -12,13 +13,16 @@ export const package_kind = "payload"
 export const ver = upstream_pins.oxish_version
 
 ## Package release revision.
-export const rel = "2"
+export const rel = "3"
 
 ## The archive executables are static-pie; they link no shared library.
 export const deps: List[Str] = []
 
 ## Host-side build dependencies: none, the build only installs files.
 export const mkdeps_host: List[Str] = []
+
+## The client identifies its user with a key that the generator makes.
+export const runtime_only_deps = ["oxish-keygen"]
 
 ## Preserve the released binaries without stripping; the archive provenance names their digests.
 export const nostrip = true
@@ -37,7 +41,7 @@ export const filetree = [
   {path: p"usr/share/oxish-client/provenance.json", kind: "file"},
 ]
 
-const executables = [
+const executables: List[keygen.Executable] = [
   {member: "oxish", installed: "ssh"},
   {member: "oxish-scp", installed: "oxish-scp"},
   {member: "oxish-sftp", installed: "oxish-sftp"},
@@ -45,17 +49,7 @@ const executables = [
 
 ## Install the clients and the notices of an unpacked release archive under `dest`. A missing member fails the build.
 export proc install_release(release: Path, dest: Path) [fs, error] {
-  for {member, installed} in executables {
-    let source = fp"{release}/bin/{member}"
-    guard source.exists() else { fail f"oxish release archive is missing bin/{member}" }
-    fs.install(source, fp"{dest}/usr/bin/{installed}", 0o755, parents: true, overwrite: true)
-  }
-
-  for document in upstream_pins.oxish_release_documents {
-    let source = fp"{release}/{document}"
-    guard source.exists() else { fail f"oxish release archive is missing {document}" }
-    fs.install(source, fp"{dest}/usr/share/oxish-client/{document}", 0o644, parents: true, overwrite: true)
-  }
+  keygen.install_executables(release, dest, name, executables)
 }
 
 ## Build and install the oxish-client package from the staged release archive.

@@ -473,7 +473,7 @@ proc find_oxish_keygen(options: Options, work: Path) -> Result[Path] {
       let metadata = fp"{entry.path}/artifact.json"
       let payload = fp"{entry.path}/payload.tar.gz"
       continue when !metadata.exists() or !payload.exists()
-      continue when (json.read(metadata)?.require(ArtifactRecord)?.package_name ?? "") != "oxish"
+      continue when (json.read(metadata)?.require(ArtifactRecord)?.package_name ?? "") != "oxish-keygen"
       let tools = fp"{work}/tools"
       tools.mkdir()
       archive.extract(payload, tools, .Tar, compression: .Gzip, members: [p"usr/bin/oxish-keygen"])
