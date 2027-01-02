@@ -28,7 +28,7 @@ export let linux_kernel_source = {
 }
 
 ## The shared compositor, daemon, and protocol workspace commit.
-export const tinyland_revision = "5547e386da69cd678e6b172a0bdc0ff1ef4db70d"
+export const tinyland_revision = "47dee1193f23ecb1e070cd8ee6677dd6a2493cad"
 
 ## Checksum-pinned workspace and dependency sources shared by its packages.
 export let tinyland_workspace_sources = [
@@ -36,13 +36,13 @@ export let tinyland_workspace_sources = [
     source: fp"https://github.com/laputa-systems/tinyland/archive/{tinyland_revision}.tar.gz",
     kind: "auto",
     architectures: ["all"],
-    checksums: [{arch: "all", sha256: "238d968d0365a676f06f366e6adb893af351de37e0e69c05e1e018d10196bf4d"}],
+    checksums: [{arch: "all", sha256: "6fdf8f5093aaf3f92db3455eee36494c65493e914f970f259ca3cf9c2fd55651"}],
   },
   {
     source: fp"https://raw.githubusercontent.com/laputa-systems/tinyland/{tinyland_revision}/Cargo.lock => vendor",
     kind: "cargo-vendor",
     architectures: ["all"],
-    checksums: [{arch: "all", sha256: "92583e0cf2a63fa1a06c5ac3e596f7f204064da559f4671c4360e26bc3b1b670"}],
+    checksums: [{arch: "all", sha256: "903072f68f659b67ef5cc7ea397bb6c2abe9aaf86c5e70617acf286451911dd7"}],
   },
   {
     source: p"https://github.com/laputa-systems/kbvm/archive/c21a0508a6505639ec0d46e6f21a60de2d83e2e4.tar.gz => git-kbvm",
@@ -51,10 +51,10 @@ export let tinyland_workspace_sources = [
     checksums: [{arch: "all", sha256: "f100ee351808d32f0227d4f29938d51f266a83faea6d37615dd4893856d327f3"}],
   },
   {
-    source: p"https://github.com/joshuarli/img/archive/79551f4732ac7bf64a965ad74f80dc9b52625bdb.tar.gz => git-img",
+    source: p"https://github.com/joshuarli/img/archive/094072b4da493520bebb6253e4225c8a455584d3.tar.gz => git-img",
     kind: "cargo-git-workspace",
     architectures: ["all"],
-    checksums: [{arch: "all", sha256: "a93f6f44648c3a49b00b04e2c9282f4f50d46fc36c948e7cbb946702b069cfa4"}],
+    checksums: [{arch: "all", sha256: "5b0ceb70aaa2d2728c872320b0f7a77f738beea0f5ec228d9e87742457de7599"}],
   },
 ]
 
