@@ -52,11 +52,11 @@ proc serve(controller: ctl.Controller, request: protocol.Request) -> Result[Repl
       guard let network = protocol.resolve(ssid, known) else { return Reply(c, b"refused") }
       .Forget(network)
     }
-    protocol.Join(ssid, password) => {
+    protocol.Join(requested, password) => {
       let scanned = ctl.scan(c)?
       c = scanned.controller
       guard scanned.offers != null else { return Reply(c, b"refused") }
-      guard let network = protocol.resolve(ssid, [item.network for item in scanned.offers]) else { return Reply(c, b"refused") }
+      guard let network = protocol.confirm(requested, [item.network for item in scanned.offers]) else { return Reply(c, b"refused") }
       .Join(network, password)
     }
   }

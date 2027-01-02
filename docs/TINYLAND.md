@@ -636,8 +636,10 @@ physical adapter has run it, and nobody outside the project has reviewed its sec
 - **The station comes back by itself** after the radio was switched off, or after the adapter
   was unplugged and plugged in again. An adapter with another hardware address joins too, but
   `dhcpc` keeps using the old address and gets no lease until its service restarts.
-- **Refusals carry no reason.** `wifi` says "station unavailable or request refused" for a wrong
-  password as well as for a station that doesn't run.
+- **The protection is shown before the password is requested.** A join carries the selected WPA2
+  or WPA3 protection to the station; if the offer changes, it refuses before starting a different
+  handshake. Other refusals carry no reason: `wifi` says "station unavailable or request refused"
+  for a wrong password as well as for a station that doesn't run.
 - The saved networks are in `/var/lib/laputa-station/networks`, which only root reads. For WPA3
   that is the password itself, because the handshake needs it. Networks saved by
   `wpa_supplicant` are not taken over.

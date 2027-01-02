@@ -55,15 +55,27 @@ proc renewal_during_scans() {
   guest.expect("renewal-while-scanning", after > before and keeps_address()?, f"{after - before} completed group key exchanges while issuing scans")
 }
 
-proc joins(name: Str, security: List[Str]) {
+# Keep stdin open and empty: the client must say which protection was selected
+# before it can receive the password, then terminate it without sending one.
+proc choice_before_password(name: Str, protection: Str) {
+  let command = process.command_argv(p"/usr/bin/su", ["su", "-p", "laputa", "-s", "/usr/bin/xsh", drill.WIFI, "join", name], p"/home/laputa", {HOME: "/home/laputa", PATH: "/usr/bin:/bin"})
+  let child = process.spawn_duplex(command, 60s)?
+  defer { child.cancel() }
+  let looking = child.read_stdout_line(1024, timeout: 5s)?
+  let shown = child.read_stdout_line(1024, timeout: 45s)?
+  guest.expect("protection-before-password", looking == b"Looking for networks..." and shown == bytes.from_text(f"Protection: {protection}"), "the chosen protection was shown before a password was supplied")
+}
+
+proc joins(name: Str, security: List[Str], protection = "WPA2") {
   drill.on_air(drill.hex(name), security)
   let seen = drill.wifi([])?
-  guest.expect("list", seen.code == 0 and rx"(strong|good|weak) +password ".matches(seen.said) and name in seen.said, seen.said)
+  guest.expect("list", seen.code == 0 and protection in seen.said and name in seen.said, seen.said)
   let before = DATABASE.read_bytes() ?? b""
+  choice_before_password(name, protection)
   let refused = drill.wifi(["join", name], f"{drill.WRONG}\n")?
   guest.expect("join-wrong-password", refused.code == 1 and REFUSED in refused.said and (DATABASE.read_bytes() ?? b"") == before and ! drill.reaches()?, refused.said)
   let joined = drill.join_watched(name, drill.PASSWORD)?
-  guest.expect("join", joined.code == 0 and f"Connected to {name}." in joined.said and "no address yet" not in joined.said, joined.said)
+  guest.expect("join", joined.code == 0 and f"Connected to {name}." in joined.said and "no address yet" not in joined.said and f"Protection: {protection}" in joined.said, joined.said)
   guest.expect("dhcp", drill.reached_within(5)? != null and keeps_address()?, f"the lease {LEASE}, and {drill.ACCESS_POINT} answers")
   let lines = drill.routes()?
   guest.expect("routes", "metric 600" in lines, lines)
@@ -152,7 +164,7 @@ proc forged_deauthentication() {
     }
   }
   guard peer != null and peer.len() == 6 else { fail "no associated access point" }
-  let selected_peer: Bytes = peer
+  let selected_peer = peer
   guard let local = nl.parse_mac((LINK / "address").read_text()?.trim()) else { fail "no station address" }
   let address = b"\x02\x00\x00\x00\x05\x00"
   simulator(HWSIM_NEW_RADIO, [nl.attr(HWSIM_PERM_ADDR, address)?])
@@ -169,7 +181,7 @@ proc forged_deauthentication() {
   let fd = linux.socket(c.AF_PACKET, c.SOCK_RAW, 768)?
   defer unix.close_fd(fd)
   let socket_address = bytes.concat([bytes.pack_le(c.AF_PACKET, 2)?, b"\x00\x03", bytes.pack_le(monitor.index, 4)?, bytes.zero(12)?])
-  linux.bind(fd, socket_address)?
+  linux.bind(fd, socket_address)
   let packet = bytes.concat([b"\x00\x00\x08\x00\x00\x00\x00\x00", b"\xc0\x00\x00\x00", local, selected_peer, selected_peer, b"\x00\x00\x07\x00"])
   for _ in range(10) {
     guard linux.sendto(fd, packet)? == packet.len() else { fail "monitor did not transmit" }
@@ -197,6 +209,22 @@ proc adapter_returns() {
   simulator(HWSIM_NEW_RADIO, [nl.attr(HWSIM_PERM_ADDR, address)?])
   let back = drill.reached_within(90)?
   guest.expect("adapter-replugged", gone and back != null and interface_index()? != old and keeps_address()?, f"connected {back ?? -1} ms after the adapter was there again")
+}
+
+# The network was chosen from a list that said WPA3. Only a WPA2 access point with its name and password is left,
+# and nothing is saved: the station must not start a handshake that would let the twin test guesses.
+proc wpa2_twin_for_wpa3() {
+  let before = DATABASE.read_bytes() ?? b""
+  drill.on_air(drill.hex(WPA3), drill.protected(drill.PASSWORD)?)
+  let request = bytes.from_text(json.encode({request: "join", ssid: drill.hex(WPA3), protection: "wpa3", password: drill.PASSWORD})?)
+  let result = run.capture --text /usr/bin/xsh /usr/lib/laputa/wifi-root.xsh < $request
+  let heard = p"/run/laputa-drill/wlan1.log".read_text() ?? ""
+  guest.expect("wpa3-refuses-wpa2-twin", ! result.status.ok and result.stdout == "" and result.stderr.trim() == f"wifi: {REFUSED}" and (DATABASE.read_bytes() ?? b"") == before and ! drill.reaches()? and ": associated" not in heard, result.stderr)
+  # The same request with the protection that is on the air joins, so the refusal above is about the protection.
+  let honest = bytes.from_text(json.encode({request: "join", ssid: drill.hex(WPA3), protection: "wpa2", password: drill.PASSWORD})?)
+  let joined = run.capture --text /usr/bin/xsh /usr/lib/laputa/wifi-root.xsh < $honest
+  guest.expect("wpa2-twin-by-choice", joined.status.ok and ": associated" in (p"/run/laputa-drill/wlan1.log".read_text() ?? ""), joined.stderr)
+  forgets("twin-forget", WPA3, drill.PASSWORD)
 }
 
 proc open_twin() {
@@ -232,16 +260,17 @@ proc first(session: desk.Session) {
   let nothing = drill.wifi(["list"])?
   guest.expect("nothing-in-range", nothing.code == 0 and "No network is in range" in nothing.said, nothing.said)
 
-  joins(WPA3, WPA3_SECURITY)
+  joins(WPA3, WPA3_SECURITY, "WPA3")
   roams("wpa3", WPA3, WPA3_SECURITY)
   forgets("forget", WPA3, drill.PASSWORD)
+  wpa2_twin_for_wpa3()
 
   let protected_wpa2 = ["wpa=2", "wpa_key_mgmt=WPA-PSK-SHA256", "rsn_pairwise=CCMP", "ieee80211w=2", f"wpa_passphrase={drill.PASSWORD}"]
   joins(WPA2_PMF, protected_wpa2)
   forged_deauthentication()
   forgets("wpa2-pmf-forget", WPA2_PMF, drill.PASSWORD)
   let mixed = ["wpa=2", "wpa_key_mgmt=WPA-PSK SAE", "rsn_pairwise=CCMP", "ieee80211w=1", "sae_pwe=1", "sae_groups=19", f"wpa_passphrase={drill.PASSWORD}", f"sae_password={drill.PASSWORD}"]
-  joins(WPA_MIXED, mixed)
+  joins(WPA_MIXED, mixed, "WPA3")
   forgets("mixed-forget", WPA_MIXED, drill.PASSWORD)
 
   let security = [@drill.protected(drill.PASSWORD)?, "wpa_group_rekey=2", "logger_stdout=-1", "logger_stdout_level=2"]

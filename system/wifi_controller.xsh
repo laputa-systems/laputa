@@ -105,7 +105,7 @@ export proc scan(controller: Controller) [fs, process, env, net, time, error] ->
     defer { nl.disconnect(events) }
     guard let groups = nl.multicast_groups(events) else { return Scan(c, null) }
     guard let group = groups.get("scan") else { return Scan(c, null) }
-    if nl.subscribe(events, group) is Err(_) { return Scan(c, null) }
+    return Scan(c, null) when nl.subscribe(events, group) is Err(_)
     let request = nl.ScanRequest(ssids: [], freqs: [], elements: b"", duration: null, mandatory: false, flags: nl.SCAN_FLAGS.flush, passive: false)
     if nl.request(c.client, nl.CMD.trigger_scan, nl.scan_attrs(c.interface.index, request)?) is Err(_) { return Scan(c, null) }
     let deadline = time.monotonic()? + 30000000000
@@ -185,7 +185,7 @@ proc stop(c: Controller) {
 export proc command(controller: Controller, request: saved.Request) [fs, process, env, net, time, error] -> Result[Outcome, Error] {
   var c = controller
   var offers: List[Offer] = []
-  if ! (request is saved.Forget(_)) {
+  if ! (request is .Forget(_)) {
     let scanned = scan(c)?
     c = scanned.controller
     guard scanned.offers != null else { return Outcome(c, false) }
