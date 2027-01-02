@@ -316,12 +316,12 @@ PM has no default remote; these make targets use the local file repository.
   Archive-plan cache format `linux-archive-plan-cache-v6` binds the C build module's epoch, the compiler
   path, prepared flags and source selections, EFI stub helper, and the report
   and summary.
-  With `XSH_LINUX_KBUILD_CONFINE=1`, which `make build PKGS=linux XSH_LINUX_KBUILD_CONFINE=1` puts in the
-  recipe's environment, every scheduled task of the x86_64 kernel
-  that writes below the top of the source tree runs confined by Landlock ABI 6 to its declared paths
-  (`packages/linux/confine.xsh`), and an undeclared read fails that task. It is off by default and does not
-  change the artifact key, so a stored kernel is not built again; the confined and ordinary packages are
-  byte-identical. A file that an
+  Every scheduled task of the x86_64 kernel that writes below the top of the source tree runs confined by
+  Landlock to its declared paths (`packages/linux/confine.xsh`), and an undeclared read fails that task. So the
+  host needs a Linux kernel with Landlock ABI 6, which is 6.12 or later; on an older one the build stops
+  with a message before its first task. `make build PKGS=linux XSH_LINUX_KBUILD_CONFINE=0` builds
+  without confinement on any host and gives the same bytes. The aarch64 kernel is not confined, because its
+  tasks' private headers are not declared yet. A file that an
   assembly source embeds must be an input in `kbuild.xsh`, because no depfile records it.
   X86 EFI stub plans require `XSH_PM_RECIPE_DIR` to name the staged recipe;
   the copy task binds the helper digest and checks stripped objects for absolute
