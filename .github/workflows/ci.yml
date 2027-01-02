@@ -77,6 +77,11 @@ jobs:
         env:
           XSH_MODULE_PATH: ${{ github.workspace }}
         run: .out/host/x86_64/xsh qualification/native-census/census.xsh -- ratchet HEAD^1
+      - name: reject new maintenance inputs
+        if: steps.paths.outputs.test == 'true'
+        env:
+          XSH_MODULE_PATH: ${{ github.workspace }}
+        run: .out/host/x86_64/xsh qualification/native-census/census.xsh -- maintenance-ratchet HEAD^1
       # Root of a user namespace reaches the checkout as a stranger, so its parents must let
       # one pass.
       - name: test as root
