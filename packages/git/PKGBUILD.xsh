@@ -8,7 +8,7 @@ export const name = "git"
 export const package_kind = "payload"
 
 ## The Git version named by the release archive, `git-VERSION-<triple>.tar.xz`.
-export const ver = "2.56.0"
+export const ver = "2.98.0"
 
 ## Package release revision.
 export const rel = "1"
@@ -25,9 +25,9 @@ export const runtime_only_deps = ["ca-certificates"]
 ## Preserve the released binaries without stripping.
 export const nostrip = true
 
-const release_tag = "release-ce37e7876c0f365862c09b57805363e41acd6560"
-const release_sha256_x86_64 = "6030e17c66f54c8a28076234dcb461c1ea939b6fa07c4a3f85cecebf22d4d66e"
-const release_sha256_aarch64 = "637d15cf3383ceabcf141755b91f1da1806157e5880d29bc13fa3665d51fae6a"
+const release_tag = "release-1b8bfcc292d62f7238572bd54a50c4ae178d6b14"
+const release_sha256_x86_64 = "116bded40bb65d8cec8ea7fd8480b44a2529155824e1b5205c7a306996359458"
+const release_sha256_aarch64 = "872d0065d241937cf7c0e27fe8111620d1d95f902d8a1d33d268dfb007ab9a93"
 
 ## The release archive has no top-level directory: `bin/`, `libexec/git-core/` and
 ## `share/git-core/templates/`. Git finds its helpers relative to `bin/git`.
