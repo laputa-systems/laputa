@@ -27,7 +27,7 @@ for name in ["run", "etc", "home", "root", "var", "mnt", "tmp"] { (root / name).
 linux.mount(b"", root, options: ["remount", "ro"])
 linux.mount(b"run", root / "run", fstype: "tmpfs")
 assert (root / "etc/shadow").write("rejected") is Err(_)
-live_root.live_root_prepare(root, p"/bin/cp")
+live_root.live_root_prepare(root, fp"{args[1]}")
 assert (root / "etc/shadow").read_text()? == "original"
 assert (root / "etc/shadow").metadata()?.mode.bit_and(0o7777) == 0o600
 assert (root / "etc/link").readlink()? == p"shadow"
@@ -39,12 +39,13 @@ assert (root / "etc/shadow").read_text()? == "original"
 assert !(root / "mnt/target").exists()?
 let incomplete = fp"{args[0]}/incomplete"
 for name in ["run", "etc", "home", "root", "var", "mnt"] { (incomplete / name).mkdir() }
-assert live_root.live_root_prepare(incomplete, p"/bin/cp") is Err(_)
+assert live_root.live_root_prepare(incomplete, fp"{args[1]}") is Err(_)
 (incomplete / "etc/new").write("lower")
 assert !(incomplete / "run/laputa-live/etc/new").exists()?
 """)
+  let copy = process.which("cp")?
   let status = linux.run_in_namespaces(
-    process.command_argv(ctx.xsh_bin, ["xsh", fixture, "--", work], fs.cwd()?, {XSH_MODULE_PATH: fs.cwd()?.display(), XSH_LINUX_REAL: "1"}),
+    process.command_argv(p"/usr/bin/env", ["env", "-u", "PATH", ctx.xsh_bin, fixture, "--", work, copy], fs.cwd()?, {XSH_MODULE_PATH: fs.cwd()?.display(), XSH_LINUX_REAL: "1"}),
     unshare: ["user", "mnt"], map_root_user: true, propagation: "private",
   )?
   assert status.ok, "read-only installer state failed"

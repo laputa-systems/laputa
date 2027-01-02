@@ -1,4 +1,5 @@
 ##! Packs rebuild a release exactly, and refuse damage and recipes beyond the limits.
+use installer.payload
 use system.ext4_files
 use system.update_pack
 
@@ -154,4 +155,64 @@ test test_a_recipe_beyond_the_limits_is_refused { |ctx|
     let problem = said(ctx, row.name, pack, base)?
     assert problem != "applied" and row.why in problem, f"{row.name}: {problem}"
   }
+}
+
+# Model a GPT partition as a regular file padded beyond the authenticated pack prefix.
+proc packed_fixture(directory: Path, pack: Path, release: update_pack.Release, profile: Str) [fs, error] -> Result[payload.Partition, Error] {
+  let share = directory / "share"
+  (share / "esp").mkdir()
+  (share / payload.payload_efi_stub_path).write("stub")
+  release.receipt.copy(to: share / "generation.json")
+  let sizes = update_pack.digests(release)?
+  let object = update_pack.FileDigest(size: pack.metadata()?.size, sha256: hash.sha256(pack)?.hex())
+  let device = directory / "partition"
+  pack.copy(to: device)
+  device.truncate((object.size + 511) / 512 * 512)
+  payload.Partition(device:, directory: share, manifest: {
+    format: payload.payload_format, profile, image_bytes: sizes[0].size,
+    image_sha256: sizes[0].sha256, receipt_sha256: sizes[2].sha256,
+    pack: {object, kernel: sizes[1]},
+  })
+}
+
+test test_padded_installer_packs_bind_both_releases_and_reject_damage { |ctx|
+  let packs = made(ctx)?
+  let work = test.temp_dir(ctx, name: "partitions")?
+  # The full pack must describe Server and the delta must be based on that Server.
+  let full = work / "server.pack"
+  let _ = update_pack.make(null, packs.base, full)?
+  let server = packed_fixture(work / "server", full, packs.base, "qemu-maintained")?
+  let desktop = packed_fixture(work / "desktop", packs.delta, packs.target, "qemu-workstation")?
+  assert server.device.metadata()?.size % 512 == 0
+  assert desktop.device.metadata()?.size % 512 == 0
+  payload.verify_partition(server)
+  payload.verify_partition(desktop)
+  let server_outputs = payload.partition_outputs(server)?
+  payload.check_partition_recipe(server, [])
+  payload.check_partition_recipe(desktop, server_outputs[..2])
+  let restored_server = payload.restore_partition(server, work / "restored-server", null)?
+  let restored_desktop = payload.restore_partition(desktop, work / "restored-desktop", restored_server)?
+  assert same(restored_server, packs.base)?
+  assert same(restored_desktop, packs.target)?
+
+  assert payload.check_partition_recipe(desktop, []) is Err(_)
+  assert payload.restore_partition(desktop, work / "wrong-base", packs.target) is Err(_)
+  let swapped = {...desktop, manifest: {...server.manifest, pack: desktop.manifest.pack}}
+  assert payload.check_partition_recipe(swapped, server_outputs[..2]) is Err(_)
+  assert payload.restore_partition(swapped, work / "swapped", restored_server) is Err(_)
+  let bad_receipt = {...desktop, manifest: {...desktop.manifest, receipt_sha256: server_outputs[0].sha256}}
+  assert payload.check_partition_recipe(bad_receipt, server_outputs[..2]) is Err(_)
+  assert payload.restore_partition(bad_receipt, work / "wrong-receipt-digest", restored_server) is Err(_)
+  let receipt = desktop.directory / "generation.json"
+  receipt.write("different receipt")
+  assert payload.check_partition_recipe(desktop, server_outputs[..2]) is Err(_)
+  assert payload.restore_partition(desktop, work / "wrong-receipt", restored_server) is Err(_)
+  let first = bytes.read_at(desktop.device, 0, 1)?
+  let _ = bytes.write_at(desktop.device, 0, bytes.from_ints([((first.byte_at(0) ?? 0) + 1) % 256])?)?
+  assert payload.verify_partition(desktop) is Err(_)
+  # Even if the object digest is adjusted, its damaged bytes must not reconstruct.
+  guard let packed = desktop.manifest.pack else { fail "missing pack" }
+  let damaged = {...desktop, manifest: {...desktop.manifest, pack: {...packed, object: {...packed.object, sha256: payload.payload_image_sha256(desktop.device, packed.object.size)?}}}}
+  payload.verify_partition(damaged)
+  assert payload.restore_partition(damaged, work / "damaged", restored_server) is Err(_)
 }

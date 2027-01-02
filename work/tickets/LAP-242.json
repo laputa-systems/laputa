@@ -7,7 +7,7 @@
   },
   "title": "Keep renewing Wi-Fi keys while the station scans or runs a command",
   "priority": "P2",
-  "state": "open",
+  "state": "closed",
   "campaign": "laputa-station",
   "problem": "The station serves commands and key renewal in one loop. A scan waits up to 30 s, and no key frame is answered meanwhile, so the access point can drop the link. An overflow of the event socket also ends the link.",
   "recommendation": "Serve the current link while a scan is pending. Treat an event overflow as a reason to check the association, not as a loss.",
@@ -23,5 +23,10 @@
       "repo": "laputa-systems/laputa",
       "id": "LAP-236"
     }
-  ]
+  ],
+  "resolution": "done",
+  "completion": {
+    "revision": "249395181dd9a995f44b56bfc81909edfa14c50a",
+    "verified": "tests/system/wifi_renewal.xsh renews the group key while a scan is pending, overflows the event socket on a healthy link and fails an association query; the link stays in each. The Wi-Fi drill passed on 2027-01-02."
+  }
 }

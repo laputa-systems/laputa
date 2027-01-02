@@ -107,10 +107,12 @@ fn java_native_headers_impl(vm: &mut VM, args: &[CallArg]) -> Result<Object, Str
         feed: false,
         install: false,
         install_dir: Vec::new(),
+        install_mode: None,
         install_tag: Vec::new(),
+        subproject: vm.subproject_name.clone(),
         build_by_default: true,
         build_always_stale: false,
-        env: std::collections::HashMap::new(),
+        env: Vec::new(),
         subdir: vm.current_subdir.clone(),
     });
 

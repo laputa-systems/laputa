@@ -299,7 +299,7 @@ export proc build_closure(
 
 ## Returns, in name order, every local package whose `build_closure` contains none of
 ## `excluded`: the packages a plan can produce before any excluded package exists.
-## The macOS bootstrap stops before `cmake` and `linux` with this selection.
+## The `pre-linux` stop line of `seed/world.xsh` uses this selection.
 export proc packages_buildable_without(
   catalog: types.PackageCatalog,
   excluded: List[Str],

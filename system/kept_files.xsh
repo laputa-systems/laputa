@@ -104,16 +104,16 @@ proc move_into(source: Path, target: Path) {
 }
 
 # Copy NAMES, paths below ROOT, to STORE unless it has them.
-proc put_aside(root: Path, names: List[Path], store: Path, origin: Str) {
+proc put_aside(root: Path, names: List[Path], store: Path, origin: Str, copy: Path) {
   let missing = saved_files.without_copy(root, names, store, origin)?
-  if ! missing.is_empty() { let _ = saved_files.copy_saved(root, missing, store, origin)? }
+  if ! missing.is_empty() { let _ = saved_files.copy_saved(root, missing, store, origin, copy)? }
 }
 
-proc copy_over(root: Path, plan: Takeover, kept: Path, store: Path, partial: Path) {
+proc copy_over(root: Path, plan: Takeover, kept: Path, store: Path, partial: Path, copy: Path) {
   partial.mkdir()
-  saved_files.copy_into(root, [@plan.files, @plan.newer], partial)
-  put_aside(root, plan.clashes, store, plan.generation)
-  put_aside(kept, plan.newer, store, replaced_name)
+  saved_files.copy_into(root, [@plan.files, @plan.newer], partial, copy)
+  put_aside(root, plan.clashes, store, plan.generation, copy)
+  put_aside(kept, plan.newer, store, replaced_name, copy)
   create_kept_folders(kept)
   move_into(partial, kept)
   for name in plan.newer { (partial / name).rename(to: kept / name, overwrite: true) }
@@ -124,12 +124,12 @@ proc copy_over(root: Path, plan: Takeover, kept: Path, store: Path, partial: Pat
 }
 
 ## Copy what PLAN names from the root filesystem mounted at ROOT to KEPT, with owners, modes and times. Of two versions the one that changed last gets the place, and the other goes to STORE. The files get their places once all are on disk, and only then count as copied. A failure leaves out all of them, and the next boot starts again.
-export proc take_over(root: Path, plan: Takeover, kept: Path, store: Path) [fs, process, error] -> Result[Unit, Error] {
+export proc take_over(root: Path, plan: Takeover, kept: Path, store: Path, copy: Path = p"/usr/bin/cp") [fs, process, error] -> Result[Unit, Error] {
   return Ok() unless plan.changed
   create_store(kept)
   let partial = kept / partial_name
   partial.remove(missing_ok: true)
-  let copied = copy_over(root, plan, kept, store, partial)
+  let copied = copy_over(root, plan, kept, store, partial, copy)
   partial.remove(missing_ok: true)
   copied
 }

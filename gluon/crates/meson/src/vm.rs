@@ -1,9 +1,11 @@
 use crate::compiler::{Chunk, Constant, OpCode};
 use crate::objects::Object;
+use crate::mtest::plan::{EnvChanges, Protocol, TestSetup};
 use crate::objects::{ConfigData, EnvData};
 use std::cell::RefCell;
 /// Stack-based virtual machine for executing Meson bytecode.
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::rc::Rc;
 
 /// Represents a callable argument (positional or keyword)
@@ -105,12 +107,14 @@ pub struct VM {
     pub iter_stack: Vec<IterState>,
     pub arg_names: Vec<Option<String>>,
     pub testcase_stack: Vec<TestcaseContext>,
-    /// Source directory for the current project
+    /// Top-level source directory
     pub source_root: String,
-    /// Build directory
+    /// Top-level build directory
     pub build_root: String,
-    /// Current subdir relative to source root
+    /// The directory of the meson.build being run, relative to `source_root`
     pub current_subdir: String,
+    /// The directory of the current project, relative to `source_root`; empty in the main project
+    pub project_subdir: String,
     /// Callback for subdir() processing
     pub subdir_handler: Option<Box<dyn FnMut(&mut VM, &str) -> Result<(), String>>>,
     /// Collected build targets, tests, install data, etc.
@@ -123,18 +127,25 @@ pub struct VM {
     pub summary: Vec<(String, Vec<(String, String)>)>,
     /// Whether we are currently inside a subproject
     pub is_subproject: bool,
-    /// Top-level source root (for resolving subprojects)
-    pub top_source_root: String,
-    /// Top-level build root
-    pub top_build_root: String,
+    /// The name given to subproject(), empty in the main project
+    pub subproject_name: String,
     /// Top-level subproject directory name
     pub top_subproject_dir: String,
     /// Option keys explicitly set by the caller of subproject() (to prevent subproject own defaults from overriding them)
     pub caller_option_keys: HashSet<String>,
-    /// Native file properties (from --native-file [properties] section)
+    /// Native file properties (from the `--native-file` `[properties]` section).
     pub native_properties: HashMap<String, Object>,
     /// Options set explicitly on the command line, which outrank project defaults.
     pub cmdline_option_keys: HashSet<String>,
+    /// Options whose values come from variables like CFLAGS
+    pub env_option_keys: HashSet<String>,
+    /// Successful prior project option values and the new configuration's values.
+    pub(crate) previous_project_options: crate::options::ProjectOptionSnapshot,
+    pub(crate) configured_project_options: crate::options::ProjectOptionSnapshot,
+    /// Actual fresh command-line overrides, not the saved command-line replay.
+    pub(crate) fresh_project_options: HashMap<String, String>,
+    /// Yielded values in the current child belong to its parent, not its snapshot.
+    pub(crate) yielded_project_options: HashSet<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -153,19 +164,28 @@ pub struct ProjectInfo {
 pub struct BuildData {
     pub targets: Vec<BuildTarget>,
     pub custom_targets: Vec<CustomTarget>,
+    /// The indexes in `custom_targets` of explicit custom_target declarations.
+    pub custom_target_definitions: HashSet<usize>,
+    /// The objects that the input `<objects:INDEX>` of a custom target stands for.
+    pub input_objects: Vec<crate::objects::ExtractedObjects>,
     pub preprocess_targets: Vec<PreprocessTarget>,
     pub tests: Vec<TestDef>,
     pub benchmarks: Vec<TestDef>,
+    pub test_setups: Vec<TestSetup>,
+    /// The `project:name` of the setup marked `is_default`.
+    pub default_test_setup: Option<String>,
     pub install_headers: Vec<InstallData>,
     pub install_data: Vec<InstallData>,
     pub install_man: Vec<InstallData>,
     pub install_subdirs: Vec<InstallData>,
     pub install_symlinks: Vec<SymlinkData>,
-    pub install_empty_dirs: Vec<String>,
+    pub install_empty_dirs: Vec<EmptyDirData>,
     pub install_scripts: Vec<InstallScriptData>,
     pub postconf_scripts: Vec<Vec<String>>,
     pub dist_scripts: Vec<Vec<String>>,
     pub configure_files: Vec<ConfigureFile>,
+    /// Files whose edit must regenerate the build, in the order setup read them.
+    pub definition_files: Vec<String>,
     pub dependencies: HashMap<String, Object>,
     pub subprojects: HashMap<String, Object>,
     pub generators: Vec<GeneratorDef>,
@@ -177,6 +197,7 @@ pub struct BuildData {
     pub c_std: String,
     pub cpp_std: String,
     pub compiler_ids: HashMap<String, String>,
+    pub compilers: HashMap<String, crate::objects::CompilerData>,
     pub project_args: HashMap<String, HashMap<String, Vec<String>>>,
     pub project_link_args: HashMap<String, HashMap<String, Vec<String>>>,
     pub global_args: HashMap<String, Vec<String>>,
@@ -185,11 +206,21 @@ pub struct BuildData {
     pub pkgconfig_metadata: HashMap<String, (String, String)>,
 }
 
+impl BuildData {
+    pub(crate) fn record_custom_target(&mut self, target: CustomTarget) {
+        self.custom_target_definitions.insert(self.custom_targets.len());
+        self.custom_targets.push(target);
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InstallScriptData {
     pub command: Vec<String>,
     pub skip_if_destdir: bool,
+    /// Run it for `meson install --dry-run` too.
+    pub dry_run: bool,
     pub install_tag: Option<String>,
+    pub subproject: String,
 }
 
 #[derive(Debug, Clone)]
@@ -198,9 +229,13 @@ pub struct BuildTarget {
     pub id: String,
     pub target_type: TargetType,
     pub sources: Vec<String>,
-    pub objects: Vec<String>,
+    pub objects: Vec<crate::objects::ExtractedObjects>,
     pub dependencies: Vec<Object>,
     pub include_dirs: Vec<String>,
+    /// System annotations by include_dirs position; absent means ordinary.
+    pub include_dir_system: Option<Vec<bool>>,
+    /// Uninstalled pkg-config paths when they differ from compiler paths.
+    pub pkgconfig_include_dirs: Option<Vec<String>>,
     pub link_with: Vec<Object>,
     pub link_whole: Vec<Object>,
     pub link_args: Vec<String>,
@@ -213,6 +248,7 @@ pub struct BuildTarget {
     pub install: bool,
     pub install_dir: Option<String>,
     pub install_mode: Option<Vec<String>>,
+    pub install_tag: Option<String>,
     pub install_rpath: String,
     pub build_rpath: String,
     pub pic: Option<bool>,
@@ -234,6 +270,7 @@ pub struct BuildTarget {
     pub soversion: Option<String>,
     pub darwin_versions: Option<(String, String)>,
     pub shared_library_only: bool,
+    pub subproject: String,
 }
 
 impl BuildTarget {
@@ -271,9 +308,11 @@ impl BuildTarget {
         }
     }
 
-    /// Install symlinks Meson creates for a versioned shared library.
-    /// Each entry is (alias name, relative target name).
-    pub fn install_aliases(&self) -> Vec<(String, String)> {
+    /// Versioned-library symlinks Meson creates, as (alias name, relative
+    /// target name) pairs: libfoo.so.0 -> libfoo.so.0.9.2 and
+    /// libfoo.so -> libfoo.so.0 on ELF, libfoo.dylib -> libfoo.0.dylib on
+    /// macOS. Used for both the build directory and `meson install`.
+    pub fn version_aliases(&self) -> Vec<(String, String)> {
         let mut aliases = Vec::new();
         let Some(soversion) = &self.soversion else {
             return aliases;
@@ -333,12 +372,17 @@ pub struct CustomTarget {
     pub capture: bool,
     pub feed: bool,
     pub install: bool,
+    /// One for all outputs, or one for each. `false`, for an output that is
+    /// not installed, is an empty string.
     pub install_dir: Vec<String>,
-    pub install_tag: Vec<String>,
+    pub install_mode: Option<Vec<String>>,
+    /// None, one for all outputs, or one for each.
+    pub install_tag: Vec<Option<String>>,
     pub build_by_default: bool,
     pub build_always_stale: bool,
-    pub env: HashMap<String, String>,
+    pub env: EnvChanges,
     pub subdir: String,
+    pub subproject: String,
 }
 
 #[derive(Debug, Clone)]
@@ -358,32 +402,67 @@ pub struct PreprocessTarget {
 #[derive(Debug, Clone)]
 pub struct TestDef {
     pub name: String,
+    /// The project's name, or the subproject's directory name.
+    pub project: String,
     pub exe: Object,
+    /// The test runs a program of the host machine, or gets one as argument.
+    pub for_host: bool,
+    pub command: Vec<String>,
     pub args: Vec<String>,
-    pub env: HashMap<String, String>,
-    pub should_fail: bool,
+    pub env: EnvChanges,
+    pub expected_fail: bool,
+    pub expected_exitcode: Option<i64>,
     pub timeout: i64,
     pub workdir: Option<String>,
-    pub protocol: String,
+    pub protocol: Protocol,
     pub priority: i64,
+    /// `project` or `project:suite`, never empty.
     pub suite: Vec<String>,
+    /// The targets that the test runs, passes as arguments or lists.
     pub depends: Vec<Object>,
     pub is_parallel: bool,
     pub verbose: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct InstallSource {
+    /// Absolute.
+    pub path: String,
+    /// As the project wrote it, which `preserve_path` keeps.
+    pub name: String,
+}
+
+impl InstallSource {
+    /// A file that setup wrote.
+    pub fn generated(path: &std::path::Path) -> Self {
+        let path = path.to_string_lossy().into_owned();
+        Self { name: path.clone(), path }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct InstallData {
-    pub sources: Vec<String>,
+    pub sources: Vec<InstallSource>,
     pub install_dir: String,
     pub install_mode: Option<Vec<String>>,
+    pub install_tag: Option<String>,
     pub rename: Vec<String>,
-    pub subdir: String,
+    /// Of man pages.
+    pub locale: Option<String>,
     pub preserve_path: bool,
     pub strip_directory: bool,
     pub exclude_files: Vec<String>,
     pub exclude_directories: Vec<String>,
     pub follow_symlinks: Option<bool>,
+    pub subproject: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct EmptyDirData {
+    pub path: String,
+    pub install_mode: Option<Vec<String>>,
+    pub install_tag: Option<String>,
+    pub subproject: String,
 }
 
 #[derive(Debug, Clone)]
@@ -391,6 +470,8 @@ pub struct SymlinkData {
     pub name: String,
     pub target: String,
     pub install_dir: String,
+    pub install_tag: Option<String>,
+    pub subproject: String,
 }
 
 #[derive(Debug, Clone)]
@@ -404,10 +485,14 @@ pub struct ConfigureFile {
     pub encoding: String,
     pub install: bool,
     pub install_dir: Option<String>,
+    pub install_mode: Option<Vec<String>>,
     pub install_tag: Option<String>,
     pub capture: bool,
     pub depfile: Option<String>,
     pub subdir: String,
+    /// The written file, which is absolute.
+    pub path: String,
+    pub subproject: String,
 }
 
 #[derive(Debug, Clone)]
@@ -422,10 +507,19 @@ pub struct GeneratorDef {
 #[derive(Debug, Clone)]
 pub struct RunTarget {
     pub name: String,
+    /// Empty for an alias of `depends`.
     pub command: Vec<String>,
     pub depends: Vec<Object>,
-    pub env: HashMap<String, String>,
+    pub env: EnvChanges,
     pub subdir: String,
+    pub subproject: String,
+}
+
+impl RunTarget {
+    /// The name to give to Ninja.
+    pub fn ninja_name(&self) -> String {
+        if self.subproject.is_empty() { self.name.clone() } else { format!("{}@@{}", self.subproject, self.name) }
+    }
 }
 
 /// Simple glob matching for testcase error patterns.
@@ -457,7 +551,20 @@ fn glob_match(pattern: &str, text: &str) -> bool {
     !(!pattern.ends_with('*') && pos != text.len())
 }
 
+fn directory(root: &str, subdir: &str) -> String {
+    if subdir.is_empty() { root.to_string() } else { format!("{root}/{subdir}") }
+}
+
 impl VM {
+    /// The source directory of the project being run, which may be a subproject.
+    pub fn project_source_dir(&self) -> String {
+        directory(&self.source_root, &self.project_subdir)
+    }
+
+    pub fn project_build_dir(&self) -> String {
+        directory(&self.build_root, &self.project_subdir)
+    }
+
     pub fn new() -> Self {
         Self {
             stack: Vec::new(),
@@ -471,18 +578,55 @@ impl VM {
             source_root: String::new(),
             build_root: String::new(),
             current_subdir: String::new(),
+            project_subdir: String::new(),
             subdir_handler: None,
             build_data: BuildData::default(),
             project: None,
             options: HashMap::new(),
             summary: Vec::new(),
             is_subproject: false,
-            top_source_root: String::new(),
-            top_build_root: String::new(),
+            subproject_name: String::new(),
             top_subproject_dir: "subprojects".to_string(),
             caller_option_keys: HashSet::new(),
             native_properties: HashMap::new(),
             cmdline_option_keys: HashSet::new(),
+            env_option_keys: HashSet::new(),
+            previous_project_options: Default::default(),
+            configured_project_options: Default::default(),
+            fresh_project_options: HashMap::new(),
+            yielded_project_options: HashSet::new(),
+        }
+    }
+
+    /// Regenerate the build when `path` changes, as Meson's `add_build_def_file`
+    /// does. Paths that name no source file, such as setup's own outputs, are
+    /// left out.
+    pub fn add_definition_file(&mut self, path: impl AsRef<Path>) {
+        let path = path.as_ref();
+        let Ok(resolved) = std::fs::canonicalize(path) else {
+            return;
+        };
+        let in_build_dir = std::fs::canonicalize(&self.build_root)
+            .is_ok_and(|build_root| resolved.starts_with(build_root));
+        if in_build_dir || !resolved.is_file() || resolved.starts_with("/dev") {
+            return;
+        }
+        let path = path.to_string_lossy().into_owned();
+        if !self.build_data.definition_files.contains(&path) {
+            self.build_data.definition_files.push(path);
+        }
+    }
+
+    /// Regenerate when the program or a file argument of a command that setup
+    /// ran in `dir` changes.
+    pub fn add_command_definition_files(&mut self, command: &[String], dir: &Path) {
+        if let Some((program, args)) = command.split_first() {
+            if let Some(program) = crate::builtins::functions::resolve_program_path(self, program) {
+                self.add_definition_file(program);
+            }
+            for arg in args {
+                self.add_definition_file(dir.join(arg));
+            }
         }
     }
 
@@ -861,6 +1005,12 @@ impl VM {
                     }
                     return Ok(StepResult::Next);
                 }
+                // Both libraries together answer as the preferred one, but for the two methods that
+                // choose one.
+                let obj = match obj {
+                    Object::BothLibraries(preferred, _) if method != "get_shared_lib" && method != "get_static_lib" => *preferred,
+                    other => other,
+                };
                 let type_name = obj.type_name();
                 // For modules, try the qualified method name first (e.g., "python.find_python")
                 let key = if let Object::Module(ref module_name) = obj {

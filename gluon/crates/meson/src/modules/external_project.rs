@@ -32,8 +32,8 @@ fn external_project_add_project(
     let configure_options = VM::get_arg_string_array(args, "configure_options");
     let _cross_configure_options = VM::get_arg_string_array(args, "cross_configure_options");
     let env = match VM::get_arg_value(args, "env") {
-        Some(Object::Environment(e)) => e.to_map(),
-        _ => std::collections::HashMap::new(),
+        Some(Object::Environment(e)) => e.values.borrow().clone(),
+        _ => Vec::new(),
     };
     let _verbose = VM::get_arg_bool(args, "verbose", false);
     let depends = match VM::get_arg_value(args, "depends") {
@@ -55,6 +55,7 @@ fn external_project_add_project(
         depends,
         env,
         subdir: vm.current_subdir.clone(),
+        subproject: vm.subproject_name.clone(),
     });
 
     // Return a subproject-like object so .dependency() etc. can be called

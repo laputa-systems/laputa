@@ -200,15 +200,14 @@ proc repo_merge_publication(
   {index: updated |> sort-by f"{.arch}\t{.name}", already_published: false}
 }
 
-proc repo_publish_immutable_object(repo_url: Str, rel: Path, source: Path, token: Str, work: Path) {
-  let _ = remote.upload_immutable_repo_file(repo_url, rel, source, token, work)?
+proc repo_publish_immutable_object(repo_url: Str, rel: Path, source: Path) {
+  let _ = remote.upload_immutable_repo_file(repo_url, rel, source)?
 }
 
 ## Publishes a verified repository snapshot: immutable package objects first and the remote index last.
 export proc publish(
   repo_snapshot: types.RepoSnapshot,
   remote_repo: Str,
-  token: Str,
   work: Path,
 ) [fs, net, env, time, error] -> Result[Unit, Error] {
   let arch = types.pm_target_arch(repo_snapshot.target)
@@ -221,24 +220,17 @@ export proc publish(
     return Err(types.PmError.RemoteRepo("repository publication needs a remote repository"))
   }
 
-  if ! util.is_local_repo_url(remote_repo) and token.trim() == "" {
-    return Err(
-      types.PmError.Auth("repository publication needs LAPUTA_TOKEN for network remotes other than the local mirror"),
-    )
+  guard util.is_file_url(remote_repo) else {
+    return Err(types.PmError.RemoteRepo("publication requires a file:// repository"))
   }
-
-  if util.is_file_url(remote_repo) {
-    let lock_path = util.repo_file_path(remote_repo, p".index.lock")?
-    lock_path.parent.mkdir()
-    let lock = fs.lock(lock_path)?
-    defer fs.unlock(lock)
-    repo_publish_locked(repo_snapshot, remote_repo, token, work, arch)
-    return
-  }
-  repo_publish_locked(repo_snapshot, remote_repo, token, work, arch)
+  let lock_path = util.repo_file_path(remote_repo, p".index.lock")?
+  lock_path.parent.mkdir()
+  let lock = fs.lock(lock_path)?
+  defer fs.unlock(lock)
+  repo_publish_locked(repo_snapshot, remote_repo, work, arch)
 }
 
-proc repo_publish_locked(repo_snapshot: types.RepoSnapshot, remote_repo: Str, token: Str, work: Path, arch: Str) {
+proc repo_publish_locked(repo_snapshot: types.RepoSnapshot, remote_repo: Str, work: Path, arch: Str) {
   work.mkdir()
   let stages: List[RepoPublishStage] = collect {
     for publication in repo_snapshot.packages {
@@ -261,25 +253,21 @@ proc repo_publish_locked(repo_snapshot: types.RepoSnapshot, remote_repo: Str, to
 
   for stage in stages {
     if ! stage.entry.metapackage {
-      repo_publish_immutable_object(remote_repo, fp"{stage.entry.tarball}", stage.publication.payload, token, work)
+      repo_publish_immutable_object(remote_repo, fp"{stage.entry.tarball}", stage.publication.payload)
     }
-    repo_publish_immutable_object(remote_repo, fp"{stage.entry.metadata}", stage.metadata, token, work)
-    repo_publish_immutable_object(remote_repo, fp"{stage.entry.proof}", stage.publication.proof, token, work)
+    repo_publish_immutable_object(remote_repo, fp"{stage.entry.metadata}", stage.metadata)
+    repo_publish_immutable_object(remote_repo, fp"{stage.entry.proof}", stage.publication.proof)
   }
 
-  for _ in [0, 1, 2, 3, 4] {
-    var index = remote.load_remote_index_from_repo(remote_repo, fp"{work}/index")?
-    let expected = if util.is_file_url(remote_repo) { "" } else { hash.sha256(util.remote_index_cache_path(fp"{work}/index"))?.hex() }
-    var changed = false
-    for stage in stages {
-      let merged = repo_merge_publication(index, stage.entry)?
-      index = merged.index
-      if ! merged.already_published { changed = true }
-    }
-    return unless changed
-    if remote.write_remote_index_to_repo(remote_repo, work, fp"{work}/index", index, token, expected) { return }
+  var index = remote.load_remote_index_from_repo(remote_repo, fp"{work}/index")?
+  var changed = false
+  for stage in stages {
+    let merged = repo_merge_publication(index, stage.entry)?
+    index = merged.index
+    if ! merged.already_published { changed = true }
   }
-  return Err(types.PmError.RemoteUpload("index changed during five publication attempts"))
+  return unless changed
+  remote.write_remote_index_to_repo(remote_repo, fp"{work}/index", index)
 }
 
 ## Publishes an offline-signed repository snapshot. The snapshot files are
@@ -290,7 +278,6 @@ proc repo_publish_locked(repo_snapshot: types.RepoSnapshot, remote_repo: Str, to
 ## before the signature so the signature is the linearization point.
 export proc publish_snapshot(
   remote_repo: Str,
-  token: Str,
   work: Path,
   snapshot_dir: Path,
   keys: List[Bytes],
@@ -299,11 +286,13 @@ export proc publish_snapshot(
     return Err(types.PmError.RemoteRepo("repository snapshot publication needs a remote repository"))
   }
 
-  if ! util.is_local_repo_url(remote_repo) and token.trim() == "" {
-    return Err(
-      types.PmError.Auth("repository snapshot publication needs LAPUTA_TOKEN for network remotes other than the local mirror"),
-    )
+  guard util.is_file_url(remote_repo) else {
+    return Err(types.PmError.RemoteRepo("publication requires a file:// repository"))
   }
+  let lock_path = util.repo_file_path(remote_repo, p".index.lock")?
+  lock_path.parent.mkdir()
+  let lock = fs.lock(lock_path)?
+  defer fs.unlock(lock)
 
   work.mkdir()
   let metadata_path = fp"{snapshot_dir}/snapshot.json"
@@ -350,22 +339,16 @@ export proc publish_snapshot(
     }
   }
 
-  repo_publish_immutable_object(remote_repo, util.remote_signed_index_rel(parsed.index_sha256), index_dest, token, work)
+  repo_publish_immutable_object(remote_repo, util.remote_signed_index_rel(parsed.index_sha256), index_dest)
 
-  if util.is_file_url(remote_repo) {
-    let metadata_dest = util.repo_file_path(remote_repo, util.remote_snapshot_rel())?
-    let signature_dest = util.repo_file_path(remote_repo, util.remote_snapshot_signature_rel())?
-    metadata_dest.parent.mkdir()
-    atomically replace metadata_dest as temporary {
-      metadata_path.copy(to: temporary, overwrite: true)
-    }
-    signature_dest.parent.mkdir()
-    atomically replace signature_dest as temporary {
-      signature_path.copy(to: temporary, overwrite: true)
-    }
-    return
+  let metadata_dest = util.repo_file_path(remote_repo, util.remote_snapshot_rel())?
+  let signature_dest = util.repo_file_path(remote_repo, util.remote_snapshot_signature_rel())?
+  metadata_dest.parent.mkdir()
+  atomically replace metadata_dest as temporary {
+    metadata_path.copy(to: temporary, overwrite: true)
   }
-
-  remote.upload_repo_file(remote_repo, util.remote_snapshot_rel(), metadata_path, token, work)
-  remote.upload_repo_file(remote_repo, util.remote_snapshot_signature_rel(), signature_path, token, work)
+  signature_dest.parent.mkdir()
+  atomically replace signature_dest as temporary {
+    signature_path.copy(to: temporary, overwrite: true)
+  }
 }

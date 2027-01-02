@@ -1,4 +1,5 @@
 /// GNOME/GLib helpers: compile_resources, generate_gir, compile_schemas, etc.
+use crate::builtins::functions::resolved_file_path;
 use crate::objects::*;
 use crate::vm::*;
 
@@ -47,7 +48,7 @@ fn gnome_compile_resources(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Resu
     };
     let input = match positional.get(1) {
         Some(Object::String(s)) => s.clone(),
-        Some(Object::File(f)) => f.path.clone(),
+        Some(Object::File(f)) => resolved_file_path(vm, f),
         _ => return Err("gnome.compile_resources: second arg must be gresource xml".to_string()),
     };
 
@@ -107,10 +108,12 @@ fn gnome_compile_resources(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Resu
         feed: false,
         install,
         install_dir: install_dir.into_iter().collect(),
-        install_tag: Vec::new(),
+        install_mode: None,
+        install_tag: vec![Some("runtime".to_string())],
+        subproject: vm.subproject_name.clone(),
         build_by_default: true,
         build_always_stale: false,
-        env: std::collections::HashMap::new(),
+        env: Vec::new(),
         subdir: vm.current_subdir.clone(),
     });
 
@@ -169,10 +172,12 @@ fn gnome_generate_gir(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Ob
         feed: false,
         install,
         install_dir: install_dir_gir.into_iter().collect(),
-        install_tag: Vec::new(),
+        install_mode: None,
+        install_tag: vec![Some("devel".to_string()), Some("typelib".to_string())],
+        subproject: vm.subproject_name.clone(),
         build_by_default: true,
         build_always_stale: false,
-        env: std::collections::HashMap::new(),
+        env: Vec::new(),
         subdir: vm.current_subdir.clone(),
     });
 
@@ -204,10 +209,12 @@ fn gnome_compile_schemas(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result
         feed: false,
         install: false,
         install_dir: Vec::new(),
+        install_mode: None,
         install_tag: Vec::new(),
+        subproject: vm.subproject_name.clone(),
         build_by_default,
         build_always_stale: false,
-        env: std::collections::HashMap::new(),
+        env: Vec::new(),
         subdir: vm.current_subdir.clone(),
     });
 
@@ -223,7 +230,7 @@ fn gnome_gdbus_codegen(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<O
 
     let sources = match positional.get(1) {
         Some(Object::String(s)) => vec![s.clone()],
-        Some(Object::File(f)) => vec![f.path.clone()],
+        Some(Object::File(f)) => vec![resolved_file_path(vm, f)],
         _ => VM::get_arg_string_array(args, "sources"),
     };
 
@@ -274,10 +281,12 @@ fn gnome_gdbus_codegen(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<O
         feed: false,
         install: false,
         install_dir: Vec::new(),
+        install_mode: None,
         install_tag: Vec::new(),
+        subproject: vm.subproject_name.clone(),
         build_by_default: true,
         build_always_stale: false,
-        env: std::collections::HashMap::new(),
+        env: Vec::new(),
         subdir: vm.current_subdir.clone(),
     });
 
@@ -329,10 +338,12 @@ fn gnome_mkenums(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Object,
         feed: false,
         install: install_header,
         install_dir: install_dir.into_iter().collect(),
-        install_tag: Vec::new(),
+        install_mode: None,
+        install_tag: vec![Some("devel".to_string())],
+        subproject: vm.subproject_name.clone(),
         build_by_default: true,
         build_always_stale: false,
-        env: std::collections::HashMap::new(),
+        env: Vec::new(),
         subdir: vm.current_subdir.clone(),
     });
 
@@ -380,10 +391,12 @@ fn gnome_mkenums_simple(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<
         feed: false,
         install: install_header,
         install_dir: install_dir.into_iter().collect(),
-        install_tag: Vec::new(),
+        install_mode: None,
+        install_tag: vec![Some("devel".to_string())],
+        subproject: vm.subproject_name.clone(),
         build_by_default: true,
         build_always_stale: false,
-        env: std::collections::HashMap::new(),
+        env: Vec::new(),
         subdir: vm.current_subdir.clone(),
     });
 
@@ -429,10 +442,12 @@ fn gnome_generate_vapi(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<O
         feed: false,
         install,
         install_dir: install_dir.into_iter().collect(),
-        install_tag: Vec::new(),
+        install_mode: None,
+        install_tag: vec![Some("devel".to_string())],
+        subproject: vm.subproject_name.clone(),
         build_by_default: true,
         build_always_stale: false,
-        env: std::collections::HashMap::new(),
+        env: Vec::new(),
         subdir: vm.current_subdir.clone(),
     });
 
@@ -484,10 +499,12 @@ fn gnome_yelp(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Object, St
         feed: false,
         install: true,
         install_dir: vec![format!("share/help/C/{}", project_id)],
-        install_tag: Vec::new(),
+        install_mode: None,
+        install_tag: vec![Some("doc".to_string())],
+        subproject: vm.subproject_name.clone(),
         build_by_default: true,
         build_always_stale: false,
-        env: std::collections::HashMap::new(),
+        env: Vec::new(),
         subdir: vm.current_subdir.clone(),
     });
 

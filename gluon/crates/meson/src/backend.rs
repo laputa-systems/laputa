@@ -1,9 +1,12 @@
+use crate::mtest::plan::{Machine, Test, TestPlan};
 use crate::objects::*;
 use crate::vm::*;
 /// Ninja backend: generates build.ninja from the interpreter's build data.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
+use std::io::{Read, Write as _};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use deser_json::{Indent, SerializerConfig};
 
@@ -13,6 +16,7 @@ const JSON_PRETTY: SerializerConfig =
 pub struct NinjaBackend {
     pub source_root: String,
     pub build_root: String,
+    build_to_source: String,
     pub meson_command: Vec<String>,
     pub install_aliases: bool,
     pub toolchain: Toolchain,
@@ -24,6 +28,18 @@ pub struct Toolchain {
     pub cpp: Vec<String>,
     pub archiver: Vec<String>,
     pub archiver_args: String,
+}
+
+/// The libraries that a target names to link to.
+fn linked_references(target: &BuildTarget) -> impl Iterator<Item = &BuildTargetRef> {
+    target.link_with.iter().chain(target.link_whole.iter()).filter_map(|object| match object {
+        Object::BuildTarget(reference) => Some(reference),
+        Object::BothLibraries(preferred, _) => match &**preferred {
+            Object::BuildTarget(reference) => Some(reference),
+            _ => None,
+        },
+        _ => None,
+    })
 }
 
 impl Default for Toolchain {
@@ -42,6 +58,7 @@ impl NinjaBackend {
         Self {
             source_root: source_root.to_string(),
             build_root: build_root.to_string(),
+            build_to_source: relative_directory(build_root, source_root),
             meson_command: vec!["meson".to_string()],
             install_aliases: false,
             toolchain: Toolchain::default(),
@@ -81,8 +98,9 @@ impl NinjaBackend {
         self.write_rules(&mut out, project, build_data)?;
 
         // Build edges for each target
+        let linked_files = self.linked_generated_files(build_data);
         for target in &build_data.targets {
-            self.write_target(&mut out, target, build_data)?;
+            self.write_target(&mut out, target, build_data, &linked_files)?;
         }
 
         for pp in &build_data.preprocess_targets {
@@ -91,21 +109,21 @@ impl NinjaBackend {
 
         // Custom targets
         for ct in &build_data.custom_targets {
-            self.write_custom_target(&mut out, ct)?;
+            self.write_custom_target(&mut out, ct, build_data)?;
         }
 
-        self.write_configure_file_regeneration(&mut out, build_data);
+        self.write_regeneration(&mut out, build_data);
 
         // Aliases
         self.write_aliases(&mut out, build_data)?;
 
-        // Test targets
-        self.write_test_targets(&mut out, build_data)?;
-
-        // Install target
+        // Install and test targets
         if self.install_aliases {
             self.write_install_target(&mut out, build_data)?;
+            self.write_test_targets(&mut out, build_data)?;
         }
+
+        self.write_implicit_outputs(&mut out, build_data)?;
 
         // Default targets
         self.write_defaults(&mut out, build_data)?;
@@ -119,13 +137,20 @@ impl NinjaBackend {
         project: &ProjectInfo,
         build_data: &BuildData,
     ) -> Result<(), String> {
+        // A successful add_languages() (including one in a subproject)
+        // registers its compiler in the build-wide roster. Keep the declared
+        // project languages too, for existing rule selection.
+        let has_language = |language: &str| {
+            project.languages.iter().any(|l| l == language)
+                || build_data.compilers.contains_key(language)
+        };
         // C compiler rule
-        if project.languages.iter().any(|l| l == "c" || l == "objc") {
+        if has_language("c") || has_language("objc") {
             writeln!(out, "rule c_COMPILER").unwrap();
             writeln!(
                 out,
                 "  command = {} $ARGS -MD -MQ $out -MF $DEPFILE -o $out -c $in",
-                shell_escape_command(&self.toolchain.c)
+                ninja_command(&self.toolchain.c)
             )
             .unwrap();
             writeln!(out, "  deps = gcc").unwrap();
@@ -138,7 +163,7 @@ impl NinjaBackend {
             .targets
             .iter()
             .any(|t| t.sources.iter().any(|s| s.ends_with(".m") || s.ends_with(".mm")));
-        if project.languages.iter().any(|l| l == "objc") || has_objc_sources {
+        if has_language("objc") || has_objc_sources {
             writeln!(out, "rule objc_COMPILER").unwrap();
             writeln!(
                 out,
@@ -163,16 +188,12 @@ impl NinjaBackend {
         }
 
         // C++ compiler rule
-        if project
-            .languages
-            .iter()
-            .any(|l| l == "cpp" || l == "c++" || l == "objcpp")
-        {
+        if has_language("cpp") || has_language("c++") || has_language("objcpp") {
             writeln!(out, "rule cpp_COMPILER").unwrap();
             writeln!(
                 out,
                 "  command = {} $ARGS -MD -MQ $out -MF $DEPFILE -o $out -c $in",
-                shell_escape_command(&self.toolchain.cpp)
+                ninja_command(&self.toolchain.cpp)
             )
             .unwrap();
             writeln!(out, "  deps = gcc").unwrap();
@@ -182,7 +203,7 @@ impl NinjaBackend {
         }
 
         // Rust compiler rule
-        if project.languages.iter().any(|l| l == "rust") {
+        if has_language("rust") {
             writeln!(out, "rule rust_COMPILER").unwrap();
             writeln!(
                 out,
@@ -196,7 +217,7 @@ impl NinjaBackend {
         }
 
         // Fortran compiler rule
-        if project.languages.iter().any(|l| l == "fortran") {
+        if has_language("fortran") {
             writeln!(out, "rule fortran_COMPILER").unwrap();
             writeln!(out, "  command = gfortran $ARGS -o $out -c $in").unwrap();
             writeln!(out, "  description = Compiling Fortran object $out").unwrap();
@@ -204,7 +225,7 @@ impl NinjaBackend {
         }
 
         // D compiler rule
-        if project.languages.iter().any(|l| l == "d") {
+        if has_language("d") {
             writeln!(out, "rule d_COMPILER").unwrap();
             writeln!(out, "  command = ldc2 $ARGS -of=$out -c $in").unwrap();
             writeln!(out, "  description = Compiling D object $out").unwrap();
@@ -212,7 +233,7 @@ impl NinjaBackend {
         }
 
         // Vala compiler rule
-        if project.languages.iter().any(|l| l == "vala") {
+        if has_language("vala") {
             writeln!(out, "rule vala_COMPILER").unwrap();
             writeln!(out, "  command = valac $ARGS -C $in").unwrap();
             writeln!(out, "  description = Compiling Vala source $out").unwrap();
@@ -230,7 +251,7 @@ impl NinjaBackend {
                 .preprocess_targets
                 .iter()
                 .find(|pp| pp.language == language)
-                .map(|pp| shell_escape_command(&pp.command))
+                .map(|pp| ninja_command(&pp.command))
                 .unwrap_or_default();
             let x_language = preprocess_language_flag(language);
             let display = if language == "cpp" { "C++" } else { "C" };
@@ -252,7 +273,7 @@ impl NinjaBackend {
         writeln!(
             out,
             "  command = {} $ARGS -o $out $in $LINK_ARGS",
-            shell_escape_command(&self.toolchain.c)
+            ninja_command(&self.toolchain.c)
         )
         .unwrap();
         writeln!(out, "  description = Linking target $out").unwrap();
@@ -262,7 +283,7 @@ impl NinjaBackend {
         writeln!(
             out,
             "  command = {} $ARGS -o $out $in $LINK_ARGS",
-            shell_escape_command(&self.toolchain.cpp)
+            ninja_command(&self.toolchain.cpp)
         )
         .unwrap();
         writeln!(out, "  description = Linking target $out").unwrap();
@@ -273,12 +294,24 @@ impl NinjaBackend {
         writeln!(
             out,
             "  command = {} --internal static-link $out -- {} {} $out $in",
-            shell_escape_command(&self.meson_command).replace('$', "$$"),
-            shell_escape_command(&self.toolchain.archiver),
+            ninja_command(&self.meson_command),
+            ninja_command(&self.toolchain.archiver),
             self.toolchain.archiver_args
         )
         .unwrap();
         writeln!(out, "  description = Linking static target $out").unwrap();
+        writeln!(out).unwrap();
+
+        // Symbols of a shared library
+        writeln!(out, "rule SHSYM").unwrap();
+        writeln!(
+            out,
+            "  command = {} --internal symbolextractor . $in $out",
+            ninja_command(&self.meson_command)
+        )
+        .unwrap();
+        writeln!(out, "  description = Generating symbol file $out").unwrap();
+        writeln!(out, "  restat = 1").unwrap();
         writeln!(out).unwrap();
 
         // Custom command
@@ -302,7 +335,7 @@ impl NinjaBackend {
         writeln!(
             out,
             "  command = {} setup --reconfigure {} {}",
-            shell_escape_command(&self.meson_command).replace('$', "$$"),
+            ninja_command(&self.meson_command),
             quote_argument(&self.build_root).replace('$', "$$"),
             quote_argument(&self.source_root).replace('$', "$$")
         )
@@ -319,6 +352,7 @@ impl NinjaBackend {
         out: &mut String,
         target: &BuildTarget,
         build_data: &BuildData,
+        linked_files: &HashMap<&str, Vec<&str>>,
     ) -> Result<(), String> {
         let target_dir = if target.subdir.is_empty() {
             String::new()
@@ -343,20 +377,27 @@ impl NinjaBackend {
                 if let Some(parent) = Path::new(inner).parent() {
                     let parent = parent.to_string_lossy();
                     if !parent.is_empty() && parent != "." {
-                        if Path::new(parent.as_ref()).is_absolute() {
-                            gen_include_dirs.push(parent.to_string());
-                        } else {
-                            gen_include_dirs.push(format!("{}/{}", self.build_root, parent));
-                        }
+                        gen_include_dirs.push(self.build_relative(&parent));
                     }
                 }
             }
         }
         gen_include_dirs.sort();
         gen_include_dirs.dedup();
+        for reference in linked_references(target) {
+            for file in linked_files.get(reference.id.as_str()).into_iter().flatten() {
+                if !gen_order.iter().any(|known| known == file) {
+                    gen_order.push(file.to_string());
+                }
+            }
+        }
 
         for source in &target.sources {
             if source.starts_with("<generated:") || source.starts_with("<orderonly:") {
+                continue;
+            }
+            if let Some(object) = built_object(source) {
+                object_files.push(object.to_string());
                 continue;
             }
             {
@@ -386,19 +427,25 @@ impl NinjaBackend {
             let file_lang = self.detect_file_language(obj_src, &lang);
             let file_compile_rule = format!("{}_COMPILER", file_lang);
 
-            let mut args = Vec::new();
+            let mut args = vec![format!("-I{}{}.p", target_dir, target.output_name)];
             if target.implicit_include_directories {
-                args.push(format!("-I{}", self.source_root));
-                if !target.subdir.is_empty() {
-                    args.push(format!("-I{}/{}", self.source_root, target.subdir));
-                }
-                args.push(format!("-I{}", self.build_root));
-                if !target.subdir.is_empty() {
-                    args.push(format!("-I{}/{}", self.build_root, target.subdir));
+                if target.subdir.is_empty() {
+                    args.push("-I.".to_string());
+                    args.push(format!("-I{}", self.build_to_source));
+                } else {
+                    args.push(format!("-I{}", target.subdir));
+                    args.push(format!("-I{}/{}", self.build_to_source, target.subdir));
                 }
             }
-            for inc in &target.include_dirs {
-                args.extend(self.include_arguments(inc));
+            let supports_system_includes = matches!(file_lang.as_str(), "c" | "cpp" | "objc" | "objcpp")
+                && build_data.compiler_ids.get(&file_lang).is_some_and(|id| matches!(id.as_str(), "gcc" | "clang"));
+            let mut system_dirs = Vec::new();
+            for (index, inc) in target.include_dirs.iter().enumerate() {
+                if supports_system_includes && target.include_dir_system.as_ref().is_some_and(|flags| flags.get(index) == Some(&true)) {
+                    system_dirs.push(inc.as_str());
+                } else {
+                    args.extend(self.include_arguments(inc));
+                }
             }
             if target.implicit_include_directories {
                 for dir in &gen_include_dirs {
@@ -420,11 +467,33 @@ impl NinjaBackend {
 
             for dep in &target.dependencies {
                 if let Object::Dependency(d) = dep {
+                    if let Some(converted) = supports_system_includes.then(|| d.converted_pkgconfig_args()).flatten() {
+                        args.extend(converted);
+                        continue;
+                    }
                     args.extend(d.compile_args.iter().cloned());
-                    for inc in &d.include_dirs {
-                        args.extend(self.include_arguments(inc));
+                    for (index, inc) in d.include_dirs.iter().enumerate() {
+                        if supports_system_includes && d.declared_include_is_system(index) {
+                            system_dirs.push(inc.as_str());
+                        } else {
+                            args.extend(self.include_arguments(inc));
+                        }
                     }
                 }
+            }
+            // GNU-like system directories are appended in reverse declaration
+            // order, including internal dependencies. Their source directory
+            // precedes the build directory. Repeated flags keep the last
+            // position within this sequence; ordinary paths stay independent.
+            let mut system_paths = Vec::new();
+            for inc in system_dirs.into_iter().rev() {
+                for path in self.include_paths(inc).into_iter().rev() {
+                    system_paths.retain(|previous| previous != &path);
+                    system_paths.push(path);
+                }
+            }
+            for path in system_paths {
+                args.extend(["-isystem".to_string(), path]);
             }
 
             match file_lang.as_str() {
@@ -443,7 +512,7 @@ impl NinjaBackend {
                 "build {}: {} {}",
                 obj_path,
                 file_compile_rule,
-                self.edge_path(&source_path)
+                self.build_relative(&source_path)
             )
             .unwrap();
             if !gen_order.is_empty() {
@@ -452,26 +521,36 @@ impl NinjaBackend {
             writeln!(out).unwrap();
             writeln!(out, "  DEPFILE = {}", depfile).unwrap();
             if !args.is_empty() {
-                writeln!(out, "  ARGS = {}", shell_escape_command(&args)).unwrap();
+                writeln!(out, "  ARGS = {}", ninja_command(&args)).unwrap();
             }
             writeln!(out).unwrap();
 
             object_files.push(obj_path);
         }
 
+        object_files.extend(self.extracted_objects(build_data, &target.objects)?);
         let output_path = format!("{}{}", target_dir, target.output_name);
 
         match target.target_type {
             TargetType::Executable => {
-                let link_rule = format!("{}_LINKER", self.link_language(build_data, target, &lang));
+                let link_language = self.link_language(build_data, target, &lang);
+                let link_rule = format!("{link_language}_LINKER");
                 let link_targets = self.collect_link_targets(build_data, target);
-                let link_args = self.link_arguments(target, build_data, &lang, &link_targets);
+                let custom_link_inputs = self.collect_custom_link_inputs(build_data, target);
+                let link_args = self.link_arguments(
+                    target,
+                    build_data,
+                    &link_language,
+                    &link_targets,
+                    &custom_link_inputs,
+                );
                 let mut implicit: Vec<String> = link_targets
                     .iter()
-                    .map(|lt| Self::link_target_path(lt))
+                    .map(|lt| Self::link_dependency_path(lt))
                     .collect();
+                implicit.extend(custom_link_inputs.iter().cloned());
                 implicit.extend(absolute_library_inputs(&link_args));
-                implicit.extend(target.link_depends.iter().cloned());
+                implicit.extend(target.link_depends.iter().map(|path| self.build_relative(path)));
 
                 write!(
                     out,
@@ -486,12 +565,12 @@ impl NinjaBackend {
                 }
                 writeln!(out).unwrap();
                 if !link_args.is_empty() {
-                    writeln!(out, "  LINK_ARGS = {}", link_args.join(" ")).unwrap();
+                    writeln!(out, "  LINK_ARGS = {}", ninja_command(&link_args)).unwrap();
                 }
                 writeln!(out).unwrap();
             }
             TargetType::StaticLibrary => {
-                object_files.extend(self.absorbed_whole_archive_objects(build_data, target));
+                object_files.extend(self.absorbed_whole_archive_objects(build_data, target)?);
                 write!(
                     out,
                     "build {}: STATIC_LINKER {}",
@@ -503,15 +582,24 @@ impl NinjaBackend {
                 writeln!(out).unwrap();
             }
             TargetType::SharedLibrary | TargetType::SharedModule => {
-                let link_rule = format!("{}_LINKER", self.link_language(build_data, target, &lang));
+                let link_language = self.link_language(build_data, target, &lang);
+                let link_rule = format!("{link_language}_LINKER");
                 let link_targets = self.collect_link_targets(build_data, target);
-                let link_args = self.link_arguments(target, build_data, &lang, &link_targets);
+                let custom_link_inputs = self.collect_custom_link_inputs(build_data, target);
+                let link_args = self.link_arguments(
+                    target,
+                    build_data,
+                    &link_language,
+                    &link_targets,
+                    &custom_link_inputs,
+                );
                 let mut implicit: Vec<String> = link_targets
                     .iter()
-                    .map(|lt| Self::link_target_path(lt))
+                    .map(|lt| Self::link_dependency_path(lt))
                     .collect();
+                implicit.extend(custom_link_inputs.iter().cloned());
                 implicit.extend(absolute_library_inputs(&link_args));
-                implicit.extend(target.link_depends.iter().cloned());
+                implicit.extend(target.link_depends.iter().map(|path| self.build_relative(path)));
 
                 write!(
                     out,
@@ -526,8 +614,10 @@ impl NinjaBackend {
                 }
                 writeln!(out).unwrap();
                 if !link_args.is_empty() {
-                    writeln!(out, "  LINK_ARGS = {}", link_args.join(" ")).unwrap();
+                    writeln!(out, "  LINK_ARGS = {}", ninja_command(&link_args)).unwrap();
                 }
+                writeln!(out).unwrap();
+                writeln!(out, "build {}: SHSYM {}", Self::link_dependency_path(target), output_path).unwrap();
                 writeln!(out).unwrap();
             }
             _ => {}
@@ -536,7 +626,25 @@ impl NinjaBackend {
         Ok(())
     }
 
-    fn write_custom_target(&self, out: &mut String, ct: &CustomTarget) -> Result<(), String> {
+    /// For each target, the generated files that a compile of anything that links to it has to
+    /// wait for, because a header of the library may include them: its own and those of the
+    /// libraries that it links to. Meson does this only for the outputs of a generator(), so with
+    /// it a clean build that needs the header of a custom_target() depends on the schedule.
+    ///
+    /// This can't close a cycle: a target only names what the build files define before it.
+    fn linked_generated_files<'a>(&self, build_data: &'a BuildData) -> HashMap<&'a str, Vec<&'a str>> {
+        let mut files: HashMap<&str, Vec<&str>> = HashMap::new();
+        for target in &build_data.targets {
+            let own = target.sources.iter().filter_map(|source| source.strip_prefix("<orderonly:")?.strip_suffix('>'));
+            let linked = linked_references(target).filter_map(|reference| files.get(reference.id.as_str())).flatten().copied();
+            let mut seen = HashSet::new();
+            let all = own.chain(linked).filter(|path| seen.insert(*path)).collect();
+            files.insert(&target.id, all);
+        }
+        files
+    }
+
+    fn write_custom_target(&self, out: &mut String, ct: &CustomTarget, build_data: &BuildData) -> Result<(), String> {
         let target_dir = if ct.subdir.is_empty() {
             String::new()
         } else {
@@ -548,83 +656,64 @@ impl NinjaBackend {
             .iter()
             .map(|o| format!("{}{}", target_dir, o))
             .collect();
+        self.write_custom_command(out, ct, &outputs, &format!("Generating {}", ct.name), build_data)?;
+        writeln!(out).unwrap();
+        Ok(())
+    }
 
-        let inputs: Vec<String> = ct
-            .input
-            .iter()
-            .map(|i| {
-                if Path::new(i).is_absolute() {
-                    i.clone()
-                } else if ct.subdir.is_empty() {
-                    format!("{}/{}", self.source_root, i)
-                } else {
-                    format!("{}/{}/{}", self.source_root, ct.subdir, i)
-                }
-            })
-            .collect();
-
-        let mut command_parts = Vec::new();
+    fn write_custom_command(
+        &self,
+        out: &mut String,
+        ct: &CustomTarget,
+        outputs: &[String],
+        description: &str,
+        build_data: &BuildData,
+    ) -> Result<(), String> {
+        let target_dir = if ct.subdir.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", ct.subdir)
+        };
+        let source_path = |i: &String| {
+            if Path::new(i).is_absolute() {
+                self.build_relative(i)
+            } else if ct.subdir.is_empty() {
+                format!("{}/{}", self.build_to_source, i)
+            } else {
+                format!("{}/{}/{}", self.build_to_source, ct.subdir, i)
+            }
+        };
+        let mut inputs: Vec<String> = Vec::with_capacity(ct.input.len());
+        for input in &ct.input {
+            match input.strip_prefix("<objects:").and_then(|index| index.strip_suffix('>')?.parse::<usize>().ok()) {
+                Some(index) => inputs.extend(self.extracted_objects(build_data, &build_data.input_objects[index..=index])?),
+                None => inputs.push(source_path(input)),
+            }
+        }
+        let private_dir = outputs.first().map(|output| format!("{output}.p")).unwrap_or_default();
+        let mut command_parts = Vec::with_capacity(ct.command.len());
         for part in &ct.command {
-            match part.as_str() {
-                "@INPUT@" => {
-                    command_parts.extend(inputs.iter().cloned());
-                    continue;
-                }
-                "@OUTPUT@" => {
-                    command_parts.extend(outputs.iter().cloned());
-                    continue;
-                }
-                _ => {}
+            let mut part = part
+                .replace("@SOURCE_ROOT@", &self.build_to_source)
+                .replace("@BUILD_ROOT@", ".")
+                .replace("@CURRENT_SOURCE_DIR@", &format!("{}/{}", self.build_to_source, ct.subdir));
+            if part.contains("@DEPFILE@") {
+                let depfile = ct.depfile.as_ref()
+                    .ok_or_else(|| format!("Custom target '{}' has @DEPFILE@ but no depfile keyword argument.", ct.name))?;
+                part = part.replace("@DEPFILE@", &format!("{target_dir}{depfile}"));
             }
-            let substituted = part
-                .replace("@INPUT@", &inputs.join(" "))
-                .replace("@OUTPUT@", &outputs.join(" "))
-                .replace("@SOURCE_ROOT@", &self.source_root)
-                .replace("@BUILD_ROOT@", &self.build_root)
-                .replace(
-                    "@CURRENT_SOURCE_DIR@",
-                    &if ct.subdir.is_empty() {
-                        self.source_root.clone()
-                    } else {
-                        format!("{}/{}", self.source_root, ct.subdir)
-                    },
-                )
-                .replace("@DEPFILE@", &format!("{}{}.d", target_dir, ct.name))
-                .replace(
-                    "@PLAINNAME@",
-                    &ct.input
-                        .first()
-                        .map(|i| {
-                            Path::new(i)
-                                .file_name()
-                                .unwrap_or_default()
-                                .to_string_lossy()
-                                .to_string()
-                        })
-                        .unwrap_or_default(),
-                )
-                .replace(
-                    "@BASENAME@",
-                    &ct.input
-                        .first()
-                        .map(|i| {
-                            Path::new(i)
-                                .file_stem()
-                                .unwrap_or_default()
-                                .to_string_lossy()
-                                .to_string()
-                        })
-                        .unwrap_or_default(),
-                );
-
-            let mut s = substituted;
-            for (i, input) in inputs.iter().enumerate() {
-                s = s.replace(&format!("@INPUT{}@", i), input);
+            if part.contains("@PRIVATE_DIR@") {
+                let path = Path::new(&self.build_root).join(&private_dir);
+                std::fs::create_dir_all(&path).map_err(|error| format!("cannot create {}: {error}", path.display()))?;
+                part = part.replace("@PRIVATE_DIR@", &private_dir);
             }
-            for (i, output) in outputs.iter().enumerate() {
-                s = s.replace(&format!("@OUTPUT{}@", i), output);
-            }
-            command_parts.push(s);
+            command_parts.push(part);
+        }
+        let mut command_parts = crate::command_templates::substitute(&command_parts, &inputs, outputs)
+            .map_err(|error| format!("custom target '{}': {error}", ct.name))?;
+        // Meson does this on every system, so projects can't rely on a backslash.
+        for part in command_parts.iter_mut().skip(1) {
+            *part = part.replace('\\', "/");
         }
 
         let rule = if ct.depfile.is_some() {
@@ -658,7 +747,7 @@ impl NinjaBackend {
                 }
                 Object::File(f) => {
                     if Path::new(&f.path).is_absolute() {
-                        order_only.push(f.path.clone());
+                        order_only.push(source_path(&f.path));
                     } else if f.is_built {
                         let d = if f.subdir.is_empty() {
                             String::new()
@@ -667,69 +756,91 @@ impl NinjaBackend {
                         };
                         order_only.push(format!("{}{}", d, f.path));
                     } else if f.subdir.is_empty() {
-                        order_only.push(format!("{}/{}", self.source_root, f.path));
+                        order_only.push(format!("{}/{}", self.build_to_source, f.path));
                     } else {
                         order_only
-                            .push(format!("{}/{}/{}", self.source_root, f.subdir, f.path));
+                            .push(format!("{}/{}/{}", self.build_to_source, f.subdir, f.path));
                     }
                 }
                 _ => {}
             }
         }
 
+        order_only.extend(ct.depend_files.iter().map(source_path));
+        if ct.build_always_stale {
+            order_only.push("PHONY".to_string());
+        }
+
         write!(
             out,
             "build {}: {} {}",
-            outputs.join(" "),
+            escape_build_paths(outputs),
             rule,
-            inputs
-                .iter()
-                .map(|i| self.edge_path(i))
-                .collect::<Vec<_>>()
-                .join(" ")
+            escape_build_paths(&inputs)
         )
         .unwrap();
         if !order_only.is_empty() {
-            write!(out, " | {}", order_only.join(" ")).unwrap();
+            write!(out, " | {}", escape_build_paths(&order_only)).unwrap();
         }
         writeln!(out).unwrap();
-        let mut env_keys: Vec<&String> = ct.env.keys().collect();
-        env_keys.sort();
-        let wrapped = !env_keys.is_empty() || ct.capture || ct.feed;
-        let mut argv: Vec<String> = Vec::new();
+        let wrapped = !ct.env.is_empty() || ct.capture || ct.feed;
+        let mut args: Vec<String> = Vec::new();
         if wrapped {
-            argv.extend(self.meson_command.iter().cloned());
-            argv.extend(["--internal".to_string(), "exe".to_string()]);
             if ct.capture {
                 let output = outputs
                     .first()
                     .ok_or_else(|| format!("custom target {} captures output but has none", ct.name))?;
-                argv.extend(["--capture".to_string(), output.clone()]);
+                args.extend(["--capture".to_string(), output.clone()]);
             }
             if ct.feed {
                 let input = inputs
                     .first()
                     .ok_or_else(|| format!("custom target {} feeds input but has none", ct.name))?;
-                argv.extend(["--feed".to_string(), input.clone()]);
+                args.extend(["--feed".to_string(), input.clone()]);
             }
-            for k in env_keys {
-                argv.extend(["--env".to_string(), format!("{}={}", k, ct.env[k])]);
-            }
-            argv.push("--".to_string());
+            args.extend(crate::internal::exe_env_args(&ct.env));
+            args.push("--".to_string());
         }
-        argv.extend(command_parts.iter().cloned());
-        let command_line = shell_escape_command(&argv).replace('$', "$$");
+        args.extend(command_parts.iter().cloned());
+        let mut argv = Vec::new();
+        if args.iter().any(|arg| arg.contains(['\n', '\r'])) {
+            if !wrapped {
+                args.insert(0, "--".to_string());
+            }
+            let path = self.write_exe_args(&args)?;
+            argv.extend(self.meson_command.iter().cloned());
+            argv.extend(["--internal".to_string(), "exe".to_string(), cli_long_args_file!().to_string(), path]);
+        } else {
+            if wrapped {
+                argv.extend(self.meson_command.iter().cloned());
+                argv.extend(["--internal".to_string(), "exe".to_string()]);
+            }
+            argv.extend(args);
+        }
+        if argv.iter().any(|arg| arg.contains(['\n', '\r'])) {
+            return Err("custom command executable path contains a newline".to_string());
+        }
+        let command_line = ninja_command(&argv);
         writeln!(out, "  COMMAND = {}", command_line).unwrap();
-        writeln!(out, "  DESC = Generating {}", ct.name).unwrap();
+        writeln!(out, "  DESC = {description}").unwrap();
         if let Some(ref depfile) = ct.depfile {
             writeln!(out, "  DEPFILE = {}{}", target_dir, depfile).unwrap();
         }
-        if ct.build_always_stale {
-            writeln!(out, "  restat = 0").unwrap();
-        }
-        writeln!(out).unwrap();
 
         Ok(())
+    }
+
+    /// Keep line breaks out of the manifest while preserving exact argv and
+    /// making a changed command change its Ninja command hash.
+    fn write_exe_args(&self, args: &[String]) -> Result<String, String> {
+        let content = deser_json::to_string(&deser_value::Value::from(args.to_vec()))
+            .map_err(|e| format!("cannot serialize custom command arguments: {e}"))?;
+        let digest = crate::file_hash::Algorithm::Sha256.digest(content.as_bytes())
+            .map_err(|e| format!("cannot hash custom command arguments: {e}"))?;
+        let relative = format!("meson-private/gluon-exe-{digest}.json");
+        let path = Path::new(&self.build_root).join(&relative);
+        publish_exe_args(&path, content.as_bytes(), |file, bytes| file.write_all(bytes))?;
+        Ok(relative)
     }
 
     fn write_preprocess_target(
@@ -744,12 +855,12 @@ impl NinjaBackend {
             format!("{}/{}.p", pp.subdir, pp.name)
         };
 
-        let mut args = vec![format!("-I{}/{}", self.build_root, private_dir)];
-        args.push(format!("-I{}", self.build_root));
-        args.push(format!("-I{}", self.source_root));
+        let mut args = vec![format!("-I{}", private_dir)];
+        args.push("-I.".to_string());
+        args.push(format!("-I{}", self.build_to_source));
         if !pp.subdir.is_empty() {
-            args.push(format!("-I{}/{}", self.build_root, pp.subdir));
-            args.push(format!("-I{}/{}", self.source_root, pp.subdir));
+            args.push(format!("-I{}", pp.subdir));
+            args.push(format!("-I{}/{}", self.build_to_source, pp.subdir));
         }
         for include in &pp.include_dirs {
             if include.is_empty() {
@@ -775,14 +886,14 @@ impl NinjaBackend {
         let order_only = self.order_only_paths(&pp.depends);
         let rule = format!("{}_PREPROCESSOR", pp.language);
         for (input, output) in pp.inputs.iter().zip(pp.outputs.iter()) {
-            write!(out, "build {}: {} {}", output, rule, self.edge_path(input)).unwrap();
+            write!(out, "build {}: {} {}", output, rule, self.build_relative(input)).unwrap();
             if !order_only.is_empty() {
-                write!(out, " | {}", order_only.join(" ")).unwrap();
+                write!(out, " | {}", escape_build_paths(&order_only)).unwrap();
             }
             writeln!(out).unwrap();
             writeln!(out, "  DEPFILE = {}.d", output).unwrap();
             if !args.is_empty() {
-                writeln!(out, "  ARGS = {}", shell_escape_command(&args)).unwrap();
+                writeln!(out, "  ARGS = {}", ninja_command(&args)).unwrap();
             }
             writeln!(out).unwrap();
         }
@@ -797,11 +908,16 @@ impl NinjaBackend {
             .unwrap_or(source)
     }
 
-    fn edge_path(&self, path: &str) -> String {
-        match path.strip_prefix(&format!("{}/", self.build_root)) {
-            Some(relative) => relative.to_string(),
-            None => path.to_string(),
+    fn build_relative(&self, path: &str) -> String {
+        for (root, base) in [(&self.build_root, ""), (&self.source_root, self.build_to_source.as_str())] {
+            if path == root {
+                return if base.is_empty() { "." } else { base }.to_string();
+            }
+            if let Some(rest) = path.strip_prefix(&format!("{}/", root)) {
+                return if base.is_empty() { rest.to_string() } else { format!("{}/{}", base, rest) };
+            }
         }
+        path.to_string()
     }
 
     fn order_only_paths(&self, depends: &[Object]) -> Vec<String> {
@@ -830,7 +946,7 @@ impl NinjaBackend {
                 }
                 Object::File(f) => {
                     if Path::new(&f.path).is_absolute() {
-                        order_only.push(f.path.clone());
+                        order_only.push(self.build_relative(&f.path));
                     } else if f.is_built {
                         let d = if f.subdir.is_empty() {
                             String::new()
@@ -839,9 +955,9 @@ impl NinjaBackend {
                         };
                         order_only.push(format!("{}{}", d, f.path));
                     } else if f.subdir.is_empty() {
-                        order_only.push(format!("{}/{}", self.source_root, f.path));
+                        order_only.push(format!("{}/{}", self.build_to_source, f.path));
                     } else {
-                        order_only.push(format!("{}/{}/{}", self.source_root, f.subdir, f.path));
+                        order_only.push(format!("{}/{}/{}", self.build_to_source, f.subdir, f.path));
                     }
                 }
                 _ => {}
@@ -850,74 +966,177 @@ impl NinjaBackend {
         order_only
     }
 
-    fn write_configure_file_regeneration(&self, out: &mut String, build_data: &BuildData) {
-        let mut inputs = Vec::new();
-        for cf in &build_data.configure_files {
-            if cf.command.is_empty() {
+    /// Regenerate `build.ninja` when a file that setup read changes.
+    fn write_regeneration(&self, out: &mut String, build_data: &BuildData) {
+        if build_data.definition_files.is_empty() {
+            return;
+        }
+        let files = build_data.definition_files.iter().map(|path| {
+            escape_build_path(&self.build_relative(path))
+        }).collect::<Vec<_>>().join(" ");
+        writeln!(out, "build build.ninja: REGENERATE_BUILD {files}").unwrap();
+        writeln!(out, "  pool = console").unwrap();
+        writeln!(out).unwrap();
+        // Without a rule for them, Ninja stops when one of these is deleted.
+        writeln!(out, "build {files}: phony").unwrap();
+        writeln!(out).unwrap();
+    }
+
+    /// The targets of `run_target()` and `alias_target()`, which only run by name.
+    fn write_aliases(&self, out: &mut String, build_data: &BuildData) -> Result<(), String> {
+        for target in &build_data.run_targets {
+            let name = target.ninja_name();
+            let listed_name = escape_build_path(&name);
+            if target.command.is_empty() {
+                writeln!(out, "build {listed_name}: phony {}", escape_build_paths(&self.order_only_paths(&target.depends))).unwrap();
+                writeln!(out).unwrap();
                 continue;
             }
-            if let Some(input) = &cf.input {
-                let path = if Path::new(input).is_absolute() {
-                    input.clone()
-                } else if cf.subdir.is_empty() {
-                    format!("{}/{}", self.source_root, input)
-                } else {
-                    format!("{}/{}/{}", self.source_root, cf.subdir, input)
+            let mut env: Vec<_> = crate::install::script_environment(&self.source_root, &self.build_root)
+                .into_iter()
+                .map(|(key, value)| format!("{key}={value}"))
+                .collect();
+            env.push(format!("MESON_SUBDIR={}", target.subdir));
+            let command = CustomTarget {
+                name: target.name.clone(),
+                id: String::new(),
+                command: std::iter::once("env".to_string()).chain(env).chain(target.command.iter().cloned()).collect(),
+                input: Vec::new(),
+                output: Vec::new(),
+                depends: target.depends.clone(),
+                depend_files: Vec::new(),
+                depfile: None,
+                capture: false,
+                feed: false,
+                install: false,
+                install_dir: Vec::new(),
+                install_mode: None,
+                install_tag: Vec::new(),
+                build_by_default: false,
+                build_always_stale: false,
+                env: target.env.clone(),
+                subdir: target.subdir.clone(),
+                subproject: target.subproject.clone(),
+            };
+            let output = format!("meson-internal__{name}");
+            writeln!(out, "build {listed_name}: phony {}", escape_build_path(&output)).unwrap();
+            writeln!(out).unwrap();
+            self.write_custom_command(out, &command, &[output], &format!("Running external command {}", target.name), build_data)?;
+            writeln!(out, "  pool = console").unwrap();
+            writeln!(out).unwrap();
+        }
+        Ok(())
+    }
+
+    /// The targets that build or run the tests, which share their code with
+    /// `meson test`.
+    fn write_test_targets(&self, out: &mut String, build_data: &BuildData) -> Result<(), String> {
+        for (name, tests) in
+            [("meson-test-prereq", &build_data.tests), ("meson-benchmark-prereq", &build_data.benchmarks)]
+        {
+            let mut inputs: Vec<String> = Vec::new();
+            for target in tests.iter().flat_map(|test| test_targets(test)) {
+                if !inputs.contains(&target) {
+                    inputs.push(target);
+                }
+            }
+            writeln!(out, "build {name}: phony {}", inputs.join(" ")).unwrap();
+            writeln!(out).unwrap();
+        }
+
+        let mut test = vec!["test", "--no-rebuild"];
+        if !option_bool(&build_data.options, "stdsplit", true) {
+            test.push(cli_long_no_stdsplit!());
+        }
+        if option_bool(&build_data.options, "errorlogs", true) {
+            test.push(cli_long_print_errorlogs!());
+        }
+        let benchmark = ["test", "--benchmark", "--logbase", "benchmarklog", "--num-processes=1", "--no-rebuild"];
+        for (name, description, args) in [
+            ("test", "Running all tests", &test[..]),
+            ("benchmark", "Running benchmark suite", &benchmark[..]),
+        ] {
+            let command: Vec<String> =
+                self.meson_command.iter().cloned().chain(args.iter().map(|arg| arg.to_string())).collect();
+            writeln!(out, "build {name}: phony meson-internal__{name}").unwrap();
+            writeln!(out).unwrap();
+            writeln!(out, "build meson-internal__{name}: CUSTOM_COMMAND all meson-{name}-prereq PHONY").unwrap();
+            writeln!(out, "  DESC = {description}").unwrap();
+            writeln!(out, "  COMMAND = {}", ninja_command(&command)).unwrap();
+            writeln!(out, "  pool = console").unwrap();
+            writeln!(out).unwrap();
+        }
+        Ok(())
+    }
+
+    /// The registered tests for `meson test`. `exe_wrapper` is the command
+    /// that runs programs of the host machine if this machine can't; an empty
+    /// one means that nothing can.
+    pub fn test_plan(&self, build_data: &BuildData, project: &str, exe_wrapper: Option<&[String]>) -> TestPlan {
+        let tests = |tests: &[TestDef]| {
+            let mut tests: Vec<&TestDef> = tests.iter().collect();
+            tests.sort_by_key(|test| std::cmp::Reverse(test.priority));
+            tests.into_iter().map(|test| self.planned_test(build_data, test, exe_wrapper)).collect()
+        };
+        TestPlan {
+            project: project.to_string(),
+            default_setup: build_data.default_test_setup.clone(),
+            setups: build_data.test_setups.clone(),
+            tests: tests(&build_data.tests),
+            benchmarks: tests(&build_data.benchmarks),
+        }
+    }
+
+    fn planned_test(&self, build_data: &BuildData, test: &TestDef, exe_wrapper: Option<&[String]>) -> Test {
+        let full = |target: &Object| match target {
+            Object::BuildTarget(target) => build_data.targets.iter().find(|full| full.id == target.id),
+            _ => None,
+        };
+        // Meson doesn't rely on the RPATH alone for the project's libraries.
+        let mut library_dirs: Vec<String> = Vec::new();
+        for target in test.depends.iter().filter_map(full) {
+            for library in shared_libraries(build_data, target) {
+                let dir = match library.subdir.as_str() {
+                    "" => self.build_root.clone(),
+                    subdir => format!("{}/{subdir}", self.build_root),
                 };
-                if !inputs.contains(&path) {
-                    inputs.push(path);
+                if !library_dirs.contains(&dir) {
+                    library_dirs.push(dir);
                 }
             }
         }
-        if !inputs.is_empty() {
-            let inputs = inputs.iter().map(|path| {
-                path.replace('$', "$$").replace(' ', "$ ").replace(':', "$:")
-            }).collect::<Vec<_>>().join(" ");
-            writeln!(out, "build build.ninja: REGENERATE_BUILD {}", inputs).unwrap();
-            writeln!(out).unwrap();
-        }
-    }
-
-    fn write_aliases(&self, out: &mut String, build_data: &BuildData) -> Result<(), String> {
-        // Build aliases for run targets
-        for rt in &build_data.run_targets {
-            let phony_name = format!("run_{}", rt.name);
-            writeln!(out, "build {}: phony", phony_name).unwrap();
-            writeln!(out).unwrap();
-        }
-        Ok(())
-    }
-
-    fn write_test_targets(&self, out: &mut String, build_data: &BuildData) -> Result<(), String> {
-        if !build_data.tests.is_empty() {
-            let test_deps: Vec<String> = build_data
-                .tests
-                .iter()
-                .filter_map(|t| {
-                    if let Object::BuildTarget(ref bt) = t.exe {
-                        let dir = if bt.subdir.is_empty() {
-                            String::new()
-                        } else {
-                            format!("{}/", bt.subdir)
-                        };
-                        Some(format!("{}{}", dir, bt.outputs.first().unwrap_or(&bt.name)))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-
-            if !test_deps.is_empty() {
-                writeln!(
-                    out,
-                    "build meson-test-prereq: phony {}",
-                    test_deps.join(" ")
-                )
-                .unwrap();
-                writeln!(out).unwrap();
+        let mut env = test.env.clone();
+        if !library_dirs.is_empty() {
+            let dirs = EnvOp::Prepend(library_dirs.join(":"), ":".to_string());
+            env.push(("LD_LIBRARY_PATH".to_string(), dirs.clone()));
+            if cfg!(target_os = "macos") {
+                env.push(("DYLD_LIBRARY_PATH".to_string(), dirs));
             }
         }
-        Ok(())
+        let exe_wrapper = exe_wrapper.filter(|_| test.for_host);
+        Test {
+            name: test.name.clone(),
+            project: test.project.clone(),
+            suites: test.suite.clone(),
+            command: test.command.clone(),
+            built: !crate::builtins::functions::target_outputs(&test.exe).is_empty(),
+            machine: match (exe_wrapper, &test.exe) {
+                (Some([]), Object::BuildTarget(_)) => Machine::Foreign,
+                (Some(_), Object::BuildTarget(_)) => Machine::Wrapped,
+                _ => Machine::Native,
+            },
+            exe_wrapper: exe_wrapper.unwrap_or_default().to_vec(),
+            args: test.args.clone(),
+            depends: test_targets(test),
+            env,
+            expected_fail: test.expected_fail,
+            expected_exitcode: test.expected_exitcode,
+            timeout: test.timeout,
+            workdir: test.workdir.clone(),
+            protocol: test.protocol,
+            parallel: test.is_parallel,
+            verbose: test.verbose,
+        }
     }
 
     fn write_install_target(&self, out: &mut String, _build_data: &BuildData) -> Result<(), String> {
@@ -930,12 +1149,50 @@ impl NinjaBackend {
         writeln!(
             out,
             "  COMMAND = {}",
-            shell_escape_command(&[self.meson_command.as_slice(), &["install".to_string(), "--no-rebuild".to_string()]].concat()).replace('$', "$$")
+            ninja_command(&[self.meson_command.as_slice(), &["install".to_string(), "--no-rebuild".to_string()]].concat())
         )
         .unwrap();
         writeln!(out, "  pool = console").unwrap();
         writeln!(out).unwrap();
         Ok(())
+    }
+
+    fn write_implicit_outputs(&self, out: &mut String, build_data: &BuildData) -> Result<(), String> {
+        let mut outs = Vec::new();
+        for target in &build_data.targets {
+            let dir = if target.subdir.is_empty() {
+                String::new()
+            } else {
+                format!("{}/", target.subdir)
+            };
+            for (alias, _) in target.version_aliases() {
+                outs.push(format!("{}{}", dir, alias));
+            }
+        }
+        if !outs.is_empty() {
+            writeln!(out, "build meson-implicit-outs: phony {}", outs.join(" ")).unwrap();
+            writeln!(out).unwrap();
+        }
+        Ok(())
+    }
+
+    /// Create the versioned-library symlinks Meson makes in the build
+    /// directory at setup time (e.g. libfoo.so.0 -> libfoo.so.0.9.2).
+    /// Like Meson, platforms without symlink support are skipped silently.
+    pub fn create_version_aliases(&self, build_data: &BuildData) {
+        for target in &build_data.targets {
+            let aliases = target.version_aliases();
+            if aliases.is_empty() {
+                continue;
+            }
+            let dir = Path::new(&self.build_root).join(&target.subdir);
+            for (alias, to) in aliases {
+                let link = dir.join(&alias);
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = std::fs::remove_file(&link);
+                let _ = std::os::unix::fs::symlink(&to, &link);
+            }
+        }
     }
 
     fn write_defaults(&self, out: &mut String, build_data: &BuildData) -> Result<(), String> {
@@ -963,7 +1220,7 @@ impl NinjaBackend {
             }
         }
 
-        writeln!(out, "build all: phony {}", defaults.join(" ")).unwrap();
+        writeln!(out, "build all: phony {}", escape_build_paths(&defaults)).unwrap();
         writeln!(out).unwrap();
         writeln!(out, "default all").unwrap();
 
@@ -972,11 +1229,7 @@ impl NinjaBackend {
 
     fn detect_file_language(&self, source: &str, fallback: &str) -> String {
         let lower = source.to_lowercase();
-        if lower.ends_with(".cc")
-            || lower.ends_with(".cpp")
-            || lower.ends_with(".cxx")
-            || lower.ends_with(".c++")
-        {
+        if cpp_compile_suffix(&lower) {
             "cpp".to_string()
         } else if lower.ends_with(".mm") {
             "objcpp".to_string()
@@ -1004,9 +1257,7 @@ impl NinjaBackend {
 
     fn detect_target_language(&self, target: &BuildTarget) -> String {
         // Check source file extensions
-        let has_cpp = target.sources.iter().any(|s| {
-            s.ends_with(".cpp") || s.ends_with(".cc") || s.ends_with(".cxx") || s.ends_with(".C")
-        });
+        let has_cpp = target.sources.iter().any(|source| is_cpp_source(source));
         let has_rust = target.sources.iter().any(|s| s.ends_with(".rs"));
         let has_fortran = target
             .sources
@@ -1029,6 +1280,16 @@ impl NinjaBackend {
             "c".to_string()
         }
     }
+    /// The file that the link of whatever uses `target` depends on. For a shared library that is
+    /// the list of its symbols, so a change that leaves its interface alone links nothing again.
+    fn link_dependency_path(target: &BuildTarget) -> String {
+        let path = Self::link_target_path(target);
+        match target.target_type {
+            TargetType::SharedLibrary | TargetType::SharedModule => format!("{path}.p/{}.symbols", target.output_name),
+            _ => path,
+        }
+    }
+
     fn link_target_path(target: &BuildTarget) -> String {
         let dir = if target.subdir.is_empty() {
             String::new()
@@ -1038,10 +1299,18 @@ impl NinjaBackend {
         format!("{}{}", dir, target.output_name)
     }
 
+    fn custom_target_output_path(subdir: &str, output: &str) -> String {
+        if subdir.is_empty() {
+            output.to_string()
+        } else {
+            format!("{}/{}", subdir, output)
+        }
+    }
+
     fn object_target_path(obj: &Object) -> Option<String> {
         match obj {
             Object::BuildTarget(r) => Some(Self::build_target_ref_path(r)),
-            Object::BothLibraries(shared, _) => match &**shared {
+            Object::BothLibraries(preferred, _) => match &**preferred {
                 Object::BuildTarget(r) => Some(Self::build_target_ref_path(r)),
                 _ => None,
             },
@@ -1066,6 +1335,9 @@ impl NinjaBackend {
         if source.starts_with("<generated:") || source.starts_with("<orderonly:") {
             return None;
         }
+        if let Some(object) = built_object(source) {
+            return Some(object.to_string());
+        }
         let lower = source.to_lowercase();
         if [".h", ".hpp", ".hh", ".hxx"].iter().any(|ext| lower.ends_with(ext)) {
             return None;
@@ -1085,31 +1357,48 @@ impl NinjaBackend {
         ))
     }
 
-    fn absorbed_whole_archive_objects(&self, build_data: &BuildData, target: &BuildTarget) -> Vec<String> {
+    fn extracted_target<'a>(build_data: &'a BuildData, item: &ExtractedObjects) -> Option<&'a BuildTarget> {
+        build_data.targets.iter().find(|target| {
+            target.id == item.target.id && item.target.outputs.first() == Some(&target.output_name)
+        })
+    }
+
+    fn extracted_objects(&self, build_data: &BuildData, extracted: &[ExtractedObjects]) -> Result<Vec<String>, String> {
+        let mut objects = Vec::new();
+        for item in extracted {
+            let target = Self::extracted_target(build_data, item)
+                .ok_or_else(|| format!("Unknown extracted object target: {}", item.target.id))?;
+            if item.recursive {
+                if target.target_type == TargetType::StaticLibrary {
+                    objects.extend(self.absorbed_whole_archive_objects(build_data, target)?);
+                }
+                objects.extend(self.extracted_objects(build_data, &target.objects)?);
+            }
+            let sources = item.sources.as_ref().unwrap_or(&target.sources);
+            objects.extend(sources.iter().filter_map(|source| self.target_object_path(target, source)));
+        }
+        Ok(objects)
+    }
+
+    fn absorbed_whole_archive_objects(&self, build_data: &BuildData, target: &BuildTarget) -> Result<Vec<String>, String> {
         let mut objects = Vec::new();
         for obj in &target.link_whole {
-            let reference = match obj {
-                Object::BuildTarget(r) => r,
-                Object::BothLibraries(_, static_lib) => match &**static_lib {
-                    Object::BuildTarget(r) => r,
-                    _ => continue,
-                },
-                _ => continue,
-            };
+            let Some(reference) = obj.library("static_library") else { continue };
             let Some(library) = build_data.targets.iter().find(|candidate| {
                 candidate.id == reference.id && candidate.target_type == TargetType::StaticLibrary
             }) else {
                 continue;
             };
+            objects.extend(self.absorbed_whole_archive_objects(build_data, library)?);
+            objects.extend(self.extracted_objects(build_data, &library.objects)?);
             objects.extend(
                 library
                     .sources
                     .iter()
                     .filter_map(|source| self.target_object_path(library, source)),
             );
-            objects.extend(self.absorbed_whole_archive_objects(build_data, library));
         }
-        objects
+        Ok(objects)
     }
 
     fn collect_link_targets<'a>(
@@ -1125,6 +1414,71 @@ impl NinjaBackend {
         result
     }
 
+    fn collect_custom_link_inputs(
+        &self,
+        build_data: &BuildData,
+        target: &BuildTarget,
+    ) -> Vec<String> {
+        let mut result = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for obj in &target.link_with {
+            self.collect_custom_link_object(build_data, obj, &mut result, &mut seen);
+        }
+        result
+    }
+
+    fn collect_custom_link_object(
+        &self,
+        build_data: &BuildData,
+        obj: &Object,
+        result: &mut Vec<String>,
+        seen: &mut std::collections::HashSet<String>,
+    ) {
+        match obj {
+            Object::BuildTarget(reference) => {
+                if let Some(full) = build_data.targets.iter().find(|candidate| candidate.id == reference.id) {
+                    if full.target_type == TargetType::StaticLibrary
+                        && seen.insert(format!("target:{}", full.id))
+                    {
+                        for nested in &full.link_with {
+                            self.collect_custom_link_object(build_data, nested, result, seen);
+                        }
+                    }
+                }
+            }
+            Object::BothLibraries(preferred, _) => {
+                self.collect_custom_link_object(build_data, preferred, result, seen);
+            }
+            Object::CustomTarget(reference) => {
+                if let Some(full) = build_data
+                    .custom_targets
+                    .iter()
+                    .find(|candidate| candidate.id == reference.id)
+                {
+                    for (index, output) in full.output.iter().enumerate() {
+                        if seen.insert(format!("custom:{}:{}", reference.id, index)) {
+                            result.push(Self::custom_target_output_path(&full.subdir, output));
+                        }
+                    }
+                }
+            }
+            Object::CustomTargetIndex(reference, index) => {
+                if let Some(full) = build_data
+                    .custom_targets
+                    .iter()
+                    .find(|candidate| candidate.id == reference.id)
+                {
+                    if let Some(output) = full.output.get(*index) {
+                        if seen.insert(format!("custom:{}:{}", reference.id, index)) {
+                            result.push(Self::custom_target_output_path(&full.subdir, output));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn collect_link_object<'a>(
         &self,
         build_data: &'a BuildData,
@@ -1134,7 +1488,7 @@ impl NinjaBackend {
     ) {
         let reference = match obj {
             Object::BuildTarget(r) => r,
-            Object::BothLibraries(shared, _) => match &**shared {
+            Object::BothLibraries(preferred, _) => match &**preferred {
                 Object::BuildTarget(r) => r,
                 _ => return,
             },
@@ -1164,7 +1518,8 @@ impl NinjaBackend {
             if linked.target_type == TargetType::StaticLibrary {
                 continue;
             }
-            let entry = format!("$ORIGIN/{}", relative_subdir(&target.subdir, &linked.subdir));
+            let origin = if cfg!(target_os = "macos") { "@loader_path" } else { "$ORIGIN" };
+            let entry = format!("{origin}/{}", relative_subdir(&target.subdir, &linked.subdir));
             if !paths.contains(&entry) {
                 paths.push(entry);
             }
@@ -1178,9 +1533,19 @@ impl NinjaBackend {
         if paths.is_empty() {
             return Vec::new();
         }
-        vec![quote_argument(
-            &format!("-Wl,-rpath,{}", paths.join(":")).replace('$', "$$"),
-        )]
+        let paths = paths.join(":");
+        if !cfg!(target_os = "macos") {
+            return vec![format!("-Wl,-rpath,{paths}")];
+        }
+        // The linker of macOS takes one path at a time, and warns about a second copy.
+        let mut args: Vec<String> = Vec::new();
+        for path in paths.split(':') {
+            let arg = format!("-Wl,-rpath,{path}");
+            if !args.contains(&arg) {
+                args.push(arg);
+            }
+        }
+        args
     }
 
     fn dependency_link_arguments<'a>(
@@ -1210,6 +1575,7 @@ impl NinjaBackend {
         build_data: &BuildData,
         language: &str,
         link_targets: &[&BuildTarget],
+        custom_link_inputs: &[String],
     ) -> Vec<String> {
         let options = &build_data.options;
         let language_key = if language == "c++" { "cpp" } else { language };
@@ -1320,6 +1686,7 @@ impl NinjaBackend {
         for linked in link_targets {
             link_args.push(Self::link_target_path(linked));
         }
+        link_args.extend(custom_link_inputs.iter().cloned());
 
         link_args.extend(target.link_args.iter().cloned());
 
@@ -1339,17 +1706,23 @@ impl NinjaBackend {
     }
 
     fn include_arguments(&self, include: &str) -> Vec<String> {
+        self.include_paths(include).into_iter().map(|path| format!("-I{path}")).collect()
+    }
+
+    fn include_paths(&self, include: &str) -> Vec<String> {
         if include.starts_with('/') {
-            return vec![format!("-I{}", include)];
+            return vec![self.build_relative(include)];
         }
         let include = normalize_relative_path(include);
-        let build_dir = format!("{}/{}", self.build_root, include);
-        let mut args = Vec::new();
-        if Path::new(&build_dir).is_dir() {
-            args.push(format!("-I{}", build_dir));
+        if include.is_empty() {
+            return vec![".".to_string(), self.build_to_source.clone()];
         }
-        args.push(format!("-I{}/{}", self.source_root, include));
-        args
+        let mut paths = Vec::new();
+        if Path::new(&self.build_root).join(&include).is_dir() {
+            paths.push(include.clone());
+        }
+        paths.push(format!("{}/{}", self.build_to_source, include));
+        paths
     }
 
     fn compiler_base_args(
@@ -1378,6 +1751,15 @@ impl NinjaBackend {
                 "auto" => args.push("-fdiagnostics-color=auto".to_string()),
                 "never" => args.push("-fdiagnostics-color=never".to_string()),
                 _ => args.push("-fdiagnostics-color=always".to_string()),
+            }
+            let ndebug = override_value("b_ndebug").unwrap_or_else(|| match options.get("b_ndebug") {
+                Some(Object::Bool(value)) => value.to_string(),
+                _ => option_string(options, "b_ndebug", "false"),
+            });
+            let disabled = ndebug == "true" || (ndebug == "if-release"
+                && matches!(option("buildtype", "debug").as_str(), "release" | "plain"));
+            if let Some(arg) = assertion_arg(language_key, disabled, build_data.compilers.get(language_key)) {
+                args.push(arg.to_string());
             }
             if matches!(language_key, "c" | "cpp") {
                 args.push("-D_FILE_OFFSET_BITS=64".to_string());
@@ -1439,7 +1821,16 @@ impl NinjaBackend {
                     Some(value) => value != "false",
                     None => option_bool(options, "cpp_rtti", true),
                 };
-                if !rtti {
+                if language_key == "cpp" {
+                    let compiler = build_data.compilers.get(language_key);
+                    let debugstl = compiler.is_some_and(|c| matches!(c.id.as_str(), "gcc" | "clang"))
+                        && match override_value("cpp_debugstl") {
+                            Some(value) => value == "true",
+                            None => option_bool(options, "cpp_debugstl", false),
+                        };
+                    let version = compiler.map(|c| c.version.as_str()).unwrap_or("");
+                    args.extend(crate::options::cpp_rtti_debugstl_args(compiler_id, version, rtti, debugstl));
+                } else if !rtti {
                     args.push("-fno-rtti".to_string());
                 }
             }
@@ -1535,17 +1926,61 @@ impl NinjaBackend {
         if own != "c" {
             return own.to_string();
         }
-        let links_cpp = self
-            .collect_link_targets(build_data, target)
-            .iter()
-            .any(|linked| self.detect_target_language(linked) == "cpp");
-        if links_cpp {
+        // Objects taken from another target bring the language that they were compiled from.
+        let uses_cpp = |target: &BuildTarget| {
+            self.detect_target_language(target) == "cpp"
+                || target.objects.iter().any(|item| {
+                    let Some(producer) = Self::extracted_target(build_data, item) else {
+                        return false;
+                    };
+                    item.sources.as_ref().unwrap_or(&producer.sources).iter().any(|source| {
+                        // Only the immediate producer's own compiled sources contribute
+                        // languages. Recursive extraction can also supply nested objects,
+                        // which do not participate in this choice.
+                        !source.starts_with("<genout:")
+                            && built_object(source).is_none()
+                            && self.target_object_path(producer, source).is_some()
+                            && self.detect_file_language(self.object_source_name(source), "c") == "cpp"
+                    })
+                })
+        };
+        if uses_cpp(target) || self.collect_link_targets(build_data, target).into_iter().any(uses_cpp) {
             "cpp".to_string()
         } else {
             own.to_string()
         }
     }
 
+}
+
+/// The suffixes selected for the backend's C++ compile rule, not link
+/// language inference. Call with the case-folded actual path.
+fn cpp_compile_suffix(lower: &str) -> bool {
+    [".cc", ".cpp", ".cxx", ".c++"].iter().any(|extension| lower.ends_with(extension))
+}
+
+/// The target's encoded sources may include generated compilable files and
+/// non-compiling placeholders. Match the actual compile-rule classifier.
+pub(crate) fn source_compiles_as_cpp(source: &str) -> bool {
+    let path = if let Some(path) = source.strip_prefix("<genout:").and_then(|path| path.strip_suffix('>')) {
+        path
+    } else if source.starts_with("<generated:") || source.starts_with("<orderonly:") || source.starts_with("<object:") {
+        return false;
+    } else {
+        source
+    };
+    cpp_compile_suffix(&path.to_lowercase())
+}
+
+/// `source` may be a generated one, `<genout:PATH>`.
+fn is_cpp_source(source: &str) -> bool {
+    let source = source.trim_end_matches('>');
+    [".cpp", ".cc", ".cxx", ".C"].iter().any(|suffix| source.ends_with(suffix))
+}
+
+/// The build-relative path of a built object that a target links as a source.
+fn built_object(source: &str) -> Option<&str> {
+    source.strip_prefix("<object:").and_then(|s| s.strip_suffix('>'))
 }
 
 fn preprocess_language_flag(language: &str) -> &'static str {
@@ -1579,6 +2014,15 @@ fn normalize_relative_path(path: &str) -> String {
     parts.join("/")
 }
 
+pub(crate) fn relative_directory(from: &str, to: &str) -> String {
+    let resolve = |path: &str| {
+        std::fs::canonicalize(path)
+            .map_or_else(|_| path.to_string(), |resolved| resolved.to_string_lossy().into_owned())
+    };
+    let relative = relative_subdir(&resolve(from), &resolve(to));
+    if relative.is_empty() { ".".to_string() } else { relative }
+}
+
 fn relative_subdir(from: &str, to: &str) -> String {
     let from_parts: Vec<&str> = from.split('/').filter(|s| !s.is_empty()).collect();
     let to_parts: Vec<&str> = to.split('/').filter(|s| !s.is_empty()).collect();
@@ -1607,7 +2051,41 @@ fn absolute_library_inputs(args: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn group_libraries(args: Vec<String>) -> Vec<String> {
+/// The Ninja targets that a test needs, one output for each.
+fn test_targets(test: &TestDef) -> Vec<String> {
+    test.depends
+        .iter()
+        .filter_map(|target| crate::builtins::functions::target_outputs(target).into_iter().next())
+        .collect()
+}
+
+/// Every shared library in the link dependencies of `target`, also those that
+/// only another library needs.
+fn shared_libraries<'a>(build_data: &'a BuildData, target: &'a BuildTarget) -> Vec<&'a BuildTarget> {
+    let mut found = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut pending = std::collections::VecDeque::from([target]);
+    while let Some(target) = pending.pop_front() {
+        if !seen.insert(target.id.as_str()) {
+            continue;
+        }
+        if target.target_type == TargetType::SharedLibrary {
+            found.push(target);
+        }
+        for linked in target.link_with.iter().chain(&target.link_whole) {
+            let linked = match linked {
+                Object::BothLibraries(preferred, _) => preferred,
+                linked => linked,
+            };
+            if let Object::BuildTarget(linked) = linked {
+                pending.extend(build_data.targets.iter().find(|full| full.id == linked.id));
+            }
+        }
+    }
+    found
+}
+
+pub(crate) fn group_libraries(args: Vec<String>) -> Vec<String> {
     if cfg!(target_os = "macos") {
         return args;
     }
@@ -1632,6 +2110,17 @@ fn group_libraries(args: Vec<String>) -> Vec<String> {
     grouped.insert(last + 1, "-Wl,--end-group".to_string());
     grouped.insert(first, "-Wl,--start-group".to_string());
     grouped
+}
+
+/// Escape a path for a build line, where a space or a colon would end it.
+fn escape_build_path(path: &str) -> String {
+    path.replace('$', "$$").replace(' ', "$ ").replace(':', "$:")
+}
+
+/// Escape raw path tokens only when emitting a Ninja build line. Command
+/// arguments use shell quoting instead, and must never contain these escapes.
+fn escape_build_paths(paths: &[String]) -> String {
+    paths.iter().map(|path| escape_build_path(path)).collect::<Vec<_>>().join(" ")
 }
 
 fn quote_argument(argument: &str) -> String {
@@ -1666,6 +2155,27 @@ fn quote_argument(argument: &str) -> String {
     }
 }
 
+fn assertion_arg(language: &str, disabled: bool, compiler: Option<&CompilerData>) -> Option<&'static str> {
+    if !matches!(language, "c" | "cpp") {
+        return None;
+    }
+    if disabled {
+        return Some("-DNDEBUG");
+    }
+    if language != "cpp" {
+        return None;
+    }
+    let compiler = compiler?;
+    if !matches!(compiler.id.as_str(), "gcc" | "clang") || ["_GLIBCXX_ASSERTIONS", "_LIBCPP_HARDENING_MODE", "_LIBCPP_ENABLE_ASSERTIONS"].iter().any(|name| compiler.defines.contains_key(*name)) {
+        return None;
+    }
+    match compiler.cpp_stdlib.as_deref() {
+        Some("stdc++") => Some("-D_GLIBCXX_ASSERTIONS=1"),
+        Some("c++") => Some("-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST"),
+        _ => None,
+    }
+}
+
 fn option_string(options: &HashMap<String, Object>, key: &str, default: &str) -> String {
     match options.get(key) {
         Some(Object::String(value)) => value.clone(),
@@ -1681,7 +2191,7 @@ fn option_bool(options: &HashMap<String, Object>, key: &str, default: bool) -> b
     }
 }
 
-fn option_string_array(options: &HashMap<String, Object>, key: &str) -> Vec<String> {
+pub(crate) fn option_string_array(options: &HashMap<String, Object>, key: &str) -> Vec<String> {
     match options.get(key) {
         Some(Object::Array(items)) => items
             .iter()
@@ -1695,12 +2205,130 @@ fn option_string_array(options: &HashMap<String, Object>, key: &str) -> Vec<Stri
     }
 }
 
-fn shell_escape_command(parts: &[String]) -> String {
+/// A generated argument file is immutable at its content-derived name.
+fn check_exe_args(path: &Path, content: &[u8]) -> Result<(), String> {
+    let differs = || format!("custom command argument file differs: {}", path.display());
+    let error = |e: std::io::Error| format!("cannot read {}: {e}", path.display());
+    if !std::fs::symlink_metadata(path).map_err(error)?.is_file() {
+        return Err(differs());
+    }
+    // Do not follow a final-component symlink or block on a FIFO if the
+    // path changes between the metadata check and open.
+    let mut file = std::fs::File::from(rustix::fs::open(
+        path, rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK,
+        rustix::fs::Mode::empty(),
+    ).map_err(|e| error(e.into()))?);
+    if !file.metadata().map_err(error)?.is_file() {
+        return Err(differs());
+    }
+    let mut existing = Vec::new();
+    file.read_to_end(&mut existing).map_err(error)?;
+    if existing != content {
+        return Err(differs());
+    }
+    Ok(())
+}
+
+/// Publish only complete bytes, without replacing another writer's file.
+/// A failed write can leave no digest-named partial file to poison reconfigure.
+fn publish_exe_args(
+    path: &Path,
+    content: &[u8],
+    write: impl FnOnce(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+) -> Result<(), String> {
+    use std::io::ErrorKind;
+    let error = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => return check_exe_args(path, content),
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(error(e)),
+    }
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let (temporary, mut file) = loop {
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let temporary = path.with_extension(format!("tmp-{}-{sequence}", std::process::id()));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary) {
+            Ok(file) => break (temporary, file),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(error(e)),
+        }
+    };
+    let written = write(&mut file, content);
+    drop(file);
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error(e));
+    }
+    let published = std::fs::hard_link(&temporary, path);
+    // Only remove the particular temporary filename that this call created.
+    let removed = std::fs::remove_file(&temporary).map_err(|e| {
+        format!("argument file {} is complete, but cannot remove temporary {}: {e}", path.display(), temporary.display())
+    });
+    match published {
+        Ok(()) => removed,
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            check_exe_args(path, content)?;
+            removed
+        }
+        Err(e) => Err(error(e)),
+    }
+}
+
+/// Quotes a command for the shell and escapes it for a Ninja manifest.
+fn ninja_command(parts: &[String]) -> String {
     parts
         .iter()
         .map(|part| quote_argument(part))
         .collect::<Vec<_>>()
         .join(" ")
+        .replace('$', "$$")
+}
+
+/// Project the metadata for an explicitly declared custom target.
+fn custom_target_introspection(
+    target: &CustomTarget,
+    source_root: &str,
+    build_root: &str,
+    install_plan: &crate::install::InstallPlan,
+) -> Result<deser_value::Value, String> {
+    let name = if target.name.is_empty() {
+        target.output.first().cloned().unwrap_or_default()
+    } else {
+        target.name.clone()
+    };
+    let id = if target.subdir.is_empty() {
+        format!("{name}@cus")
+    } else {
+        let hash = crate::file_hash::Algorithm::Sha256.digest(target.subdir.as_bytes())
+            .map_err(|error| format!("Cannot hash custom target subdirectory: {error}"))?;
+        format!("{}@@{name}@cus", &hash[..7])
+    };
+    let filenames = target.output.iter().map(|output| {
+        Path::new(build_root).join(&target.subdir).join(output).to_string_lossy().into_owned()
+    }).collect::<Vec<_>>();
+    let defined_in = Path::new(source_root).join(&target.subdir).join("meson.build")
+        .to_string_lossy().into_owned();
+    let mut record = deser_value::Map::new();
+    record.insert("name", name);
+    record.insert("id", id);
+    record.insert("type", "custom");
+    record.insert("defined_in", defined_in);
+    record.insert("filename", filenames.clone());
+    record.insert("build_by_default", target.build_by_default);
+    record.insert("installed", target.install);
+    if target.install {
+        // Preserve one slot per output. Selective installation may omit an
+        // output; a null reports the absent plan entry without discarding
+        // this target or unrelated introspection records.
+        let install_filenames = filenames.iter().map(|source| {
+            install_plan.files.iter().find(|file| file.kind == "target" && Path::new(&file.source) == Path::new(source))
+                .map_or_else(deser_value::Value::null, |file| {
+                    deser_value::Value::from(crate::install::installed_path(&install_plan.prefix, &file.destination))
+                })
+        }).collect::<Vec<_>>();
+        record.insert("install_filename", install_filenames);
+    }
+    Ok(deser_value::Value::from(record))
 }
 
 /// Write the introspection data files in the build directory
@@ -1728,7 +2356,7 @@ pub fn write_introspection(
     .map_err(|e| format!("Cannot write introspection: {}", e))?;
 
     // intro-targets.json
-    let targets: Vec<deser_value::Value> = build_data
+    let mut targets: Vec<deser_value::Value> = build_data
         .targets
         .iter()
         .map(|t| {
@@ -1744,6 +2372,31 @@ pub fn write_introspection(
             })
         })
         .collect();
+    // Synthetic targets such as vcs_tag have separate metadata/graph
+    // semantics. Do not invent their public identity.
+    for (index, target) in build_data.custom_targets.iter().enumerate() {
+        if build_data.custom_target_definitions.contains(&index) {
+            targets.push(custom_target_introspection(target, &install_plan.source_root, build_root, install_plan)?);
+        }
+    }
+    for target in &build_data.run_targets {
+        let name = &target.name;
+        let id = if target.subdir.is_empty() {
+            format!("{name}@run")
+        } else {
+            let hash = crate::file_hash::Algorithm::Sha256.digest(target.subdir.as_bytes())
+                .map_err(|error| format!("Cannot hash run target subdirectory: {error}"))?;
+            format!("{}@@{name}@run", &hash[..7])
+        };
+        let defined_in = Path::new(&install_plan.source_root).join(&target.subdir).join("meson.build").to_string_lossy().into_owned();
+        let filename = Path::new(build_root).join(&target.subdir).join(name).to_string_lossy().into_owned();
+        targets.push(deser_value::value!({
+            "name": name.clone(), "id": id,
+            "type": if target.command.is_empty() { "alias" } else { "run" },
+            "defined_in": defined_in, "filename": [filename],
+            "build_by_default": false, "installed": false,
+        }));
+    }
     std::fs::write(
         format!("{}/intro-targets.json", intro_dir),
         JSON_PRETTY.to_string(&deser_value::Value::from(targets)).unwrap(),
@@ -1760,7 +2413,7 @@ pub fn write_introspection(
                 "timeout": t.timeout,
                 "suite": t.suite.clone(),
                 "is_parallel": t.is_parallel,
-                "protocol": t.protocol.clone(),
+                "protocol": t.protocol.name(),
                 "priority": t.priority,
             })
         })
@@ -1816,4 +2469,116 @@ pub fn write_introspection(
         .map_err(|e| format!("Cannot write introspection: {}", e))?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod assertion_tests {
+    use super::*;
+
+    #[test]
+    fn argument_file_publication_recovers_from_a_partial_write() {
+        let dir = std::env::temp_dir().join(format!("gluon-args-publication-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("digest.json");
+        let bytes = b"complete argument file";
+        let error = publish_exe_args(&path, bytes, |file, content| {
+            file.write_all(&content[..7])?;
+            // The destination must not become visible during a partial write.
+            assert!(!path.exists());
+            Err(std::io::Error::other("injected partial write"))
+        }).unwrap_err();
+        assert!(error.contains("injected partial write"), "{error}");
+        assert!(!path.exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+
+        // Two concurrent fully-written candidates race to publish the same
+        // immutable name. Exactly one entry remains, both calls succeed.
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let publish = || publish_exe_args(&path, bytes, |file, content| {
+                file.write_all(content)?;
+                barrier.wait();
+                Ok(())
+            });
+            let left = scope.spawn(publish);
+            let right = scope.spawn(publish);
+            left.join().unwrap().unwrap();
+            right.join().unwrap().unwrap();
+        });
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        publish_exe_args(&path, bytes, |_, _| panic!("existing content must not be rewritten")).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), before);
+        assert!(publish_exe_args(&path, b"different", |_, _| panic!("must not overwrite")).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+        let target = dir.join("target");
+        std::fs::rename(&path, &target).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(publish_exe_args(&path, bytes, |_, _| panic!("must not follow symlink")).is_err());
+        assert!(std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read(&target).unwrap(), bytes);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cpp_option_admission_uses_the_compile_rule_for_encoded_sources() {
+        for source in ["main.cpp", "src/main.CPP", "<genout:sub/main.cc>", "main.c++"] {
+            assert!(source_compiles_as_cpp(source), "{source}");
+        }
+        for source in ["main.c", "main.mm", "<orderonly:main.cpp>", "<generated:main.cpp>", "<object:main.cpp>"] {
+            assert!(!source_compiles_as_cpp(source), "{source}");
+        }
+    }
+
+    #[test]
+    fn custom_target_introspection_keeps_missing_install_slots() {
+        let target = CustomTarget {
+            name: "selective".into(), id: "custom_target:selective@".into(),
+            command: vec![], input: vec![], output: vec!["a".into(), "b".into()],
+            depends: vec![], depend_files: vec![], depfile: None,
+            capture: false, feed: false, install: true,
+            install_dir: vec!["share/two".into()], install_mode: None, install_tag: vec![], subproject: String::new(),
+            build_by_default: true, build_always_stale: false,
+            env: Vec::new(), subdir: String::new(),
+        };
+        let plan = crate::install::InstallPlan {
+            source_root: "/source".into(), prefix: "/prefix".into(),
+            files: vec![crate::install::InstallFile {
+                source: "/build/b".into(), destination: "share/two/b".into(),
+                mode: None, kind: "target".into(), follow_symlinks: None,
+                install_rpath: None, build_rpaths: vec![],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let record = custom_target_introspection(&target, "/source", "/build", &plan).unwrap();
+        let slots = record["install_filename"].as_seq().unwrap();
+        assert_eq!(slots.len(), 2);
+        assert!(slots[0].is_null());
+        assert_eq!(slots[1].as_str(), Some("/prefix/share/two/b"));
+    }
+
+    #[test]
+    fn cpp_stdlib_assertions_respect_compiler_predefines() {
+        let mut compiler = CompilerData {
+            id: "clang".into(), language: "cpp".into(), version: "23".into(),
+            cmd: vec![], linker_id: String::new(), full_version: String::new(),
+            defines: HashMap::new(), cpp_stdlib: Some("stdc++".into()),
+            external_args: Vec::new(),
+            external_link_args: Vec::new(),
+        };
+        assert_eq!(assertion_arg("c", false, Some(&compiler)), None);
+        assert_eq!(assertion_arg("cpp", false, Some(&compiler)), Some("-D_GLIBCXX_ASSERTIONS=1"));
+        compiler.cpp_stdlib = Some("c++".into());
+        assert_eq!(assertion_arg("cpp", false, Some(&compiler)), Some("-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST"));
+        for name in ["_GLIBCXX_ASSERTIONS", "_LIBCPP_HARDENING_MODE", "_LIBCPP_ENABLE_ASSERTIONS"] {
+            compiler.defines.insert(name.into(), String::new());
+            assert_eq!(assertion_arg("cpp", false, Some(&compiler)), None);
+            assert_eq!(assertion_arg("cpp", true, Some(&compiler)), Some("-DNDEBUG"));
+            compiler.defines.remove(name);
+        }
+        assert_eq!(assertion_arg("c", true, Some(&compiler)), Some("-DNDEBUG"));
+    }
 }

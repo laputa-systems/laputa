@@ -7,7 +7,7 @@
   },
   "title": "Use the XSH station in the experimental Workstation",
   "priority": "P1",
-  "state": "open",
+  "state": "closed",
   "campaign": "laputa-station",
   "problem": "The station must work with roaming, addresses, name lookup, a cable and a locked session. Branch `feat/station-service` at 6bd8123c has it, and it passes on simulated radios.",
   "recommendation": "Land the branch once LAP-231 lets Laputa pin a newer XSH: the pinned one lacks the key-exchange calls.",
@@ -33,5 +33,10 @@
       "repo": "laputa-systems/laputa",
       "id": "LAP-237"
     }
-  ]
+  ],
+  "resolution": "done",
+  "completion": {
+    "revision": "140678e11471737bc97583b9a7ad559cc4f5b851",
+    "verified": "`make wifi-workstation-station` (virtual machine, mac80211_hwsim) passed on 2027-01-02 on an image with the pinned XSH: roaming, DHCP, DNS, cable and back, a radio switch and a locked session."
+  }
 }

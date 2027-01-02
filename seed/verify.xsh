@@ -23,7 +23,7 @@ pure steps(arch: Str) -> List[Step] {
     make_step("profile-test", ["profile-test"]),
     make_step("check", ["check"]),
     make_step("test", ["test"]),
-    make_step("mirror-test", ["mirror-test"]),
+    make_step("trust-fixture-test", ["trust-fixture-test"]),
     make_step("build-noop", ["build", f"ARCH={arch}"]),
   ]
 }
@@ -42,18 +42,6 @@ proc run_step(root: Path, logs: Path, step: Step) [fs, process, time, error] -> 
   timed
 }
 
-proc mirror_ready(curl: Path) [process, error] -> Result[Bool] {
-  let status = run.status $curl "-s" "-o" /dev/null "--fail" "http://127.0.0.1:3000/" > /dev/null 2> /dev/null
-  status.ok
-}
-
-proc stop_mirror(mirror: ProcessHandle?) [process, error] {
-  guard let handle = mirror else {
-    return
-  }
-  handle.cancel(signal: "TERM", kill_after: 5s)
-}
-
 proc write_report(logs: Path, arch: Str, timed: List[Timed]) [fs, error] {
   var lines = [f"# make verify ({arch})", "", "| Step | Seconds | Result |", "|---|---|---|"]
 
@@ -67,7 +55,6 @@ proc write_report(logs: Path, arch: Str, timed: List[Timed]) [fs, error] {
 proc main(arch: Str) [fs, process, env, time, error] {
   let root = fs.cwd()?
   let make = process.which("make")?
-  let curl = process.which("curl")?
 
   let started_ns = time.monotonic()?
   let cleaned = process.run(process.command_argv(make, ["make", "clean"], root))?
@@ -78,45 +65,17 @@ proc main(arch: Str) [fs, process, env, time, error] {
   var timed: List[Timed] = [{name: "clean", seconds: elapsed_ns / 1000000000, ok: true}]
   let logs = fp"{root}/.out/verify"
   logs.mkdir()
-  var mirror = null
 
   for step in steps(arch) {
-    if step.name == "publish" {
-      let handle = spawn process.command_argv(
-        make,
-        ["make", "mirror"],
-        root,
-        stdout: fp"{logs}/mirror.log",
-        stderr: fp"{logs}/mirror.log",
-      )?
-      mirror = handle
-      var waited = 0
-
-      while ! mirror_ready(curl) {
-        if waited >= 600 {
-          fail "the mirror did not start; see .out/verify/mirror.log"
-        }
-
-        time.sleep(1s)
-        waited += 1
-      }
-    }
-
     let result = run_step(root, logs, step)?
     timed += [result]
     write_report(logs, arch, timed)
 
     if ! result.ok {
-      stop_mirror(mirror)
-
       fail f"{step.name} failed; see .out/verify/{step.name}.log"
     }
 
-    if step.name == "installer-qemu-test" {
-      stop_mirror(mirror)
 
-      mirror = null
-    }
   }
 
   print (fp"{logs}/report.md".read_text()?)

@@ -1,8 +1,7 @@
 ##! PM environment paths and toolchain variables.
 ## The exported paths define the package build filesystem contract.
-## Environment values needed to invoke pkg-config under a package root.
+## Settings that let Meson read pkg-config files under a package root.
 export type PkgConfigContext = {
-  pkg_config: Path,
   pkg_config_path: Str,
   pkg_config_libdir: Str,
   pkg_config_sysroot: Str,
@@ -67,12 +66,11 @@ export proc target_root() [env] -> Path {
 }
 
 ## Exported PM declaration `pkg_config_context`.
-export proc pkg_config_context() [process, env, error] -> Result[PkgConfigContext, Error] {
-  let pkg_config = process.which("pkg-config")?
+export proc pkg_config_context() [env] -> PkgConfigContext {
   var pkg_config_path = f"{libdir}/pkgconfig:/usr/share/pkgconfig"
   var pkg_config_libdir = pkg_config_path
   var pkg_config_sysroot = ""
-  var ld_library_path = f"{pkg_config.parent.parent}/lib"
+  var ld_library_path = f"{e"XSH_PM_BUILD_ROOT" ?? ""}/usr/lib"
   let root = target_root()
 
   if ! root_is_empty(root) and ! root_is_system(root) {
@@ -82,5 +80,5 @@ export proc pkg_config_context() [process, env, error] -> Result[PkgConfigContex
     ld_library_path = f"{root}/usr/lib:{ld_library_path}"
   }
 
-  {pkg_config, pkg_config_path, pkg_config_libdir, pkg_config_sysroot, ld_library_path}
+  {pkg_config_path, pkg_config_libdir, pkg_config_sysroot, ld_library_path}
 }

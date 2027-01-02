@@ -3,7 +3,7 @@
 ##
 ## Generates the signing keys and signed releases under
 ## tests/pm/fixtures/trust-update/ with the Graviola fixture signer in
-## mirror/fixture-signing: disposable Ed25519 signing keys, signed releases B
+## tests/pm/fixtures/trust-server/fixture-signing: disposable Ed25519 signing keys, signed releases B
 ## (generation 2) and C (generation 3), a wrong-signer variant, a stale
 ## generation-1 re-statement, a rotated-key generation 4, and validity-interval
 ## variants. Private signing seeds are NOT committed: only public keys and
@@ -33,7 +33,7 @@ REL_D=$OUT/release-d
 TLS=$OUT/tls
 
 for file in ca-a.crt ca-b.crt inter.spki-sha256; do
-  [ -f "$TLS/$file" ] || { echo "missing tls/$file; run cargo test --manifest-path mirror/Cargo.toml --test trust_fixture_pki generate_trust_fixture_pki -- --ignored --exact first" >&2; exit 1; }
+  [ -f "$TLS/$file" ] || { echo "missing tls/$file; run cargo test --manifest-path tests/pm/fixtures/trust-server/Cargo.toml -p trust-fixture-pki --test trust_fixture_pki generate_trust_fixture_pki -- --ignored --exact first" >&2; exit 1; }
 done
 BLOCKED_X=$(cat "$TLS/inter.spki-sha256")
 case $BLOCKED_X in
@@ -42,7 +42,7 @@ esac
 [ ${#BLOCKED_X} -eq 64 ] || { echo "tls/inter.spki-sha256 is not a SHA-256 digest" >&2; exit 1; }
 
 SIGNER_TARGET="$REPOSITORY/.work/tmp/repo-snapshot-fixture-signer-target"
-(cd "$REPOSITORY/mirror" && cargo build --locked --quiet -p repo-snapshot-fixture-signer --target-dir "$SIGNER_TARGET")
+(cd "$REPOSITORY/tests/pm/fixtures/trust-server" && cargo build --locked --quiet -p repo-snapshot-fixture-signer --target-dir "$SIGNER_TARGET")
 SIGNER="$SIGNER_TARGET/debug/repo-snapshot-fixture-signer"
 
 case $(uname -s) in

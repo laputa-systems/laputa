@@ -120,25 +120,9 @@ proc census_binary(root: Path, spec: Binary, providers: Map[Str]) [fs, error] {
   print f"  closed {spec.unknown.len() - open.len()} of {spec.unknown.len()} attributions; {open.len()} open"
 }
 
-## Refuse to expand the checked-in allowance relative to the integration parent.
-cli main ratchet(base: Str) {
-  let path = p"qualification/native-census/cmake.json"
-  let current: Map[List[build_closure.Dependency]] = json.decode(path.read_text()?)?.require()?
-  let entry = run.text git ls-tree "--name-only" $base "--" $path
-  if entry.trim().is_empty() {
-    print "initial CMake baseline"
-    return
-  }
-  let contents = run.text git show f"{base}:{path}"
-  let previous: Map[List[build_closure.Dependency]] = json.decode(contents)?.require()?
-  let added = build_closure.additions(current, previous)
-  guard added.is_empty() else { fail f"new CMake dependency paths\n{added.join("\n")}" }
-}
-
 ## Trace the PM edges that can bring a selected provider into a build or image.
-cli main dependencies(providers: List[Str] = []) {
-  let names = if providers.is_empty() { ["cmake"] } else { providers }
-  print (json.encode(build_closure.dependencies(names)?)?)
+cli main dependencies(...providers: List[Str]) {
+  print (json.encode(build_closure.dependencies(providers)?)?)
 }
 
 cli main census(root: Path, spec: Path = p"qualification/native-census/components.json", plan: Path = p"") {

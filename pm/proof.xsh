@@ -60,6 +60,27 @@ proc package_dependency_map(root: Path) -> Result[Map[List[Str]]] {
   package_deps
 }
 
+## The flags that an installed pkg-config file gives a program built against ROOT, with every /usr path moved under ROOT. Requires entries are not followed: pass their flags separately.
+export proc pkg_config_flags(root: Path, name: Str) [fs, error] -> Result[List[Str], Error] {
+  var values: Map[Str] = {}
+  var flags: List[Str] = []
+  for line in fp"{root}/usr/lib/pkgconfig/{name}.pc".read_lines()? {
+    var text = line
+    for {key, value} in values {
+      text = text.replace(f"${{{key}}}", with: value)
+    }
+    if let [_, key, value] = rx"^([a-z_]+)=(.*)$".captures(text) {
+      values[key] = value.trim()
+    } else if let [_, value] = rx"^(?:Cflags|Libs):(.*)$".captures(text) {
+      for flag in value.words() {
+        flags += [flag.replace("-I/usr/", with: f"-I{root}/usr/").replace("-L/usr/", with: f"-L{root}/usr/")]
+      }
+    }
+  }
+  ensure(! flags.is_empty(), f"proof-{name}", f"{name}.pc names no flags")
+  Ok(flags)
+}
+
 ## Exported PM declaration `verify_package_elf_dependencies`.
 export proc verify_package_elf_dependencies(root: Path, name: Str) [fs, env, error] -> Result[Unit, Error] {
   let providers = elfdeps.collect_installed_path_owners(root)?

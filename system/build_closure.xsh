@@ -28,22 +28,6 @@ export pure inputs(edges: List[types.DependencyEdge], providers: List[Str]) -> L
   result |> sort-by f"{.provider}\t{.consumer}\t{.kind}"
 }
 
-## Compare complete edge identities so equal counts cannot hide a new consumer.
-export pure additions(
-  current: Map[List[Dependency]],
-  previous: Map[List[Dependency]],
-) -> List[Str] {
-  let result: List[Str] = collect {
-    for target in current.keys() |> sort {
-      let known = previous.get(target) ?? []
-      for edge in current.get(target) ?? [] {
-        yield f"{target} {edge.consumer} {edge.kind} {edge.provider}" unless edge in known
-      }
-    }
-  }
-  result
-}
-
 ## Resolve recipes with the native policy of each target, regardless of the host.
 export proc dependencies(providers: List[Str]) [fs, env, error] -> Result[Map[List[Dependency]], Error] {
   var result: Map[List[Dependency]] = {}

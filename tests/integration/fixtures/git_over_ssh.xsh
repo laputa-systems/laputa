@@ -1,4 +1,4 @@
-##! Clone and push with git over the installed `ssh`, against a server this program starts on loopback.
+##! Clone and push with git over the installed `ssh`, with keys from the installed `oxish-keygen`, against a server this program starts on loopback.
 ##! It runs in a guest beside the unpacked ssh-build release and uses only defaults: git finds `ssh`, and `ssh` finds its key and known_hosts below HOME.
 
 const PORT = 3078
@@ -10,19 +10,21 @@ proc main() {
   work.chmod(0o700)
   let bin = fp"{work}/bin"
   bin.mkdir()
-  for name in ["oxish-keygen", "oxish-server", "oxish-session"] {
+  for name in ["oxish-server", "oxish-session"] {
     fs.install(fp"{process.script_path()?.parent()}/oxish/bin/{name}", fp"{bin}/{name}", 0o755)
   }
   let client = process.which("ssh")?
   guard client == p"/usr/bin/ssh" else { fail f"ssh is {client}" }
+  let keygen = process.which("oxish-keygen")?
+  guard keygen == p"/usr/bin/oxish-keygen" else { fail f"oxish-keygen is {keygen}" }
 
   let user_home = fp"{work}/home"
   let settings = fp"{user_home}/.ssh"
   settings.mkdir()
   settings.chmod(0o700)
   let known_hosts = fp"{settings}/known_hosts"
-  let _ = run.text fp"{bin}/oxish-keygen" "-f" fp"{settings}/id_ed25519" "-C" drill
-  let _ = run.text fp"{bin}/oxish-keygen" "-f" fp"{work}/host" "-C" host
+  let _ = run.text $keygen "-f" fp"{settings}/id_ed25519" "-C" drill
+  let _ = run.text $keygen "-f" fp"{work}/host" "-C" host
   let host_key = fp"{work}/host.pub".read_text()?
   let user_key = fp"{settings}/id_ed25519.pub".read_text()?
   fp"{work}/authorized_keys".write(f"git-access=\"write\" {user_key}", mode: 0o600)

@@ -1,6 +1,6 @@
-##! Installed-guest proof of signed repository snapshots against a local mirror:
+##! Installed-guest proof of signed repository snapshots against a static HTTP repository:
 ##! accept, hold, advance, tamper rejection and rollback rejection across boots.
-##!   xsh tests/integration/repo_snapshot_installed.xsh [MIRROR_BINARY]
+##!   xsh tests/integration/repo_snapshot_installed.xsh
 use maintained_guest
 
 const supervised_flag = "--supervised"
@@ -23,34 +23,10 @@ proc wait_owned(child: ProcessHandle, argv: List[Str], limit: Duration) {
   }
 }
 
-proc free_port() -> Result[Int] {
-  let numbers = linux.net_constants()
-  let fd = linux.socket(numbers.AF_INET, numbers.SOCK_STREAM)?
-  defer unix.close_fd(fd)
-  linux.bind(fd, {family: "inet", address: "127.0.0.1", port: 0})
-  linux.getsockname(fd)?.port
-}
-
 proc random_seed() -> Result[Bytes] {
   let fd = unix.open_fd(p"/dev/urandom")?
   defer unix.close_fd(fd)
   unix.read_fd(fd, 32)?
-}
-
-proc http(work: Path, method: Str, url: Str, data: Path? = null, if_match = "") -> Result[Bytes] {
-  var argv = ["curl", "-sS", "--fail", "-X", method, url]
-  if if_match != "" {
-    argv += ["-H", f"If-Match: {if_match}"]
-  }
-  if data != null {
-    argv += ["--data-binary", f"@{data}"]
-  }
-  let body = fp"{work}/http.body"
-  let status = process.run(process.command_argv(argv[0], argv, stdout: body, stderr: fp"{work}/http.stderr"))?
-  if !status.ok {
-    fail f"curl {method} {url} failed"
-  }
-  body.read_bytes()?
 }
 
 pure index_rows(version: Str) -> Str {
@@ -94,36 +70,28 @@ proc sign(signer: Path, work: Path, seed: Bytes, metadata: Bytes) -> Result[Sign
   Signature(public: result[..32], signature: result.slice(32))
 }
 
-proc start_mirror(binary: Path, repository: Repository) -> Result[ProcessHandle] {
-  let argv = [f"{binary}", "--local", f"{repository.data}", "--listen", f"127.0.0.1:{repository.port}"]
-  let server = spawn process.command_argv(argv[0], argv, stdout: p"/dev/null", stderr: fp"{repository.work}/mirror.log")?
-  for _ in range(50) {
-    return server when http(repository.work, "GET", f"{repository.url}/health") is Ok(_)
-    time.sleep(200ms)
-  }
-  server.cancel(signal: "KILL")
-  fail "mirror did not start"
+proc start_store(data: Path, work: Path) -> Result[ProcessHandle] {
+  let root = maintained_guest.maintained_guest_root()?
+  let runner = e"XSH_HOST" ?? "xsh"
+  let script = fp"{root}/tests/system/fixtures/static_store.xsh"
+  let server = spawn process.command_argv(runner, [runner, f"{script}", "--", f"{data}"], stdout: fp"{work}/store.log", stderr: fp"{work}/store.log")?
+  let address = fp"{data}.url"
+  wait until address.exists() within 20s every 50ms
+  server
 }
 
-proc stop_mirror(server: ProcessHandle) {
+proc stop_store(server: ProcessHandle) {
   let _ = process.kill(server.pid, "TERM")
   guard maintained_guest.maintained_guest_wait_status(server, 30s)? != null else {
     server.cancel(signal: "KILL")
-    fail "mirror did not stop"
+    fail "static store did not stop"
   }
 }
 
 proc put_index(repository: Repository, version: Str) -> Result[Str] {
-  let body = fp"{repository.work}/index-{version}.json"
-  body.write(index_rows(version))
-  let url = f"{repository.url}/index.json"
-  let response = net.request({url: url, method: "GET", timeout: 10s})?
-  let tags = response.headers |> where .name.lower() == "etag"
-  if tags.is_empty() or tags[0].value == "" {
-    fail "mirror index response has no ETag"
-  }
-  let _ = http(repository.work, "PUT", url, body, tags[0].value)?
-  http(repository.work, "GET", url)?.sha256().hex()
+  let body = bytes.from_text(index_rows(version))
+  fp"{repository.data}/index.json".write_atomic(body)
+  body.sha256().hex()
 }
 
 proc snapshot_dir(repository: Repository, public: Bytes, generation: Int, digest: Str) -> Result[Path] {
@@ -145,7 +113,7 @@ proc publish(repository: Repository, public: Bytes, generation: Int, digest: Str
   let directory = snapshot_dir(repository, public, generation, digest)?
   let fixture = fp"{maintained_guest.maintained_guest_root()?}/tests/integration/fixtures/repo-snapshot-publish.xsh"
   let _ = maintained_guest.maintained_guest_run_xsh([
-    f"{fixture}", "--", repository.url, f"{directory}", f"{repository.key_file}", f"{repository.work}/publish-work",
+    f"{fixture}", "--", f"file://{repository.data}", f"{directory}", f"{repository.key_file}", f"{repository.work}/publish-work",
   ])?
   directory
 }
@@ -217,7 +185,7 @@ proc exercise(repository: Repository, public: Bytes) {
   boot(repository, "reject-rollback", 5)
 }
 
-proc drill(mirror_binary: Path) {
+proc drill() {
   let root = maintained_guest.maintained_guest_root()?
   let work = fp"{root}/.work/repo-snapshot-installed"
   work.remove()
@@ -226,20 +194,20 @@ proc drill(mirror_binary: Path) {
   let build = [
     "cargo", "build", "--locked", "-j", "1", "-p", "repo-snapshot-fixture-signer", "--target-dir", f"{target}",
   ]
-  let cargo = spawn process.command_argv(build[0], build, cwd: fp"{root}/mirror")?
+  let cargo = spawn process.command_argv(build[0], build, cwd: fp"{root}/tests/pm/fixtures/trust-server")?
   wait_owned(cargo, build, 900s)
   let data = fp"{work}/mirror-data"
   data.mkdir()
-  let port = free_port()?
   let signer = fp"{target}/debug/repo-snapshot-fixture-signer"
   let seed = random_seed()?
   let public = sign(signer, work, seed, b"")?.public
   let key_file = fp"{work}/repo-snapshot-keys"
   key_file.write(public)
+  let server = start_store(data, work)?
+  let port = fp"{data}.url".read_text()?.split(":")[2] as Int
   let repository = Repository(data:, port:, url: f"http://127.0.0.1:{port}", signer:, seed:, key_file:, work:)
-  let server = start_mirror(mirror_binary, repository)?
   let outcome = try { exercise(repository, public)? }
-  stop_mirror(server)
+  stop_store(server)
   outcome?
 }
 
@@ -283,12 +251,8 @@ proc supervise(argv: List[Str]) {
 
 proc run_drill(argv: List[Str]) {
   let outcome = try {
-    let binary = if argv.is_empty() {
-      fp"{maintained_guest.maintained_guest_root()?}/mirror/target/debug/laputa-mirror"
-    } else {
-      path.absolute(fp"{argv[0]}")?
-    }
-    drill(binary)?
+    guard argv.is_empty() else { fail "this drill takes no arguments" }
+    drill()?
   }
   if let Err(problem) = outcome {
     eprint $problem.message

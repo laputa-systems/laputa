@@ -130,6 +130,26 @@ pure withdrawal(event: ConsoleEvent) -> Result[Int, Error] {
   }
 }
 
+proc held_by(service: Service, holder: Str) {
+  for _ in range(250) {
+    return when fp"{service.socket}.holder".read_text()? == holder
+    time.sleep(20ms)
+  }
+  fail f"the holder is {fp"{service.socket}.holder".read_text()?}, not {holder}"
+}
+
+test test_root_can_read_who_has_the_seat [fs, net, process, env, time, error] { |ctx|
+  let service = start(ctx)?
+  held_by(service, "")
+  let client = join(service)?
+  ask(client, OPEN_SEAT)
+  held_by(service, p"/proc/self/stat".read_text()?.words()[0])
+  assert fs.stat(fp"{service.socket}.holder")?.mode % 512 == 0o600
+  unix.close_fd(client)
+  held_by(service, "")
+  stop(service)
+}
+
 test test_console_event_decoder_rejects_malformed_messages {
   assert decode_event(b"R\0\0\0\0\0\0\0\0")? == .Ready
   assert decode_event(b"L\0\0\0\0\0\0\0\0")? == .Released

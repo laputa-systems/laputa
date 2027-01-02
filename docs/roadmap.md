@@ -69,11 +69,14 @@ booted under QEMU 11.1.4, q35 TCG, Broadwell-v2, two CPUs, 4 GiB, EDK2,
 no NIC and xHCI USB storage with a disposable writable overlay. Attach a
 blank 32 GiB disk as `ide-hd,bus=ide.0` on ICH9 AHCI, then repeat as
 `virtio-blk-pci`. Compare `cat /proc/partitions` and `setup-laputa`.
-Only VirtIO appeared as a blank target. Both runs refused the installer
-`/dev/sda`. The x86 kernel fragment disables ATA. With read-only USB the
-kernel instead failed to mount the writable installer root (error -30).
-TCG lacked PCID, TSC deadline and INVPCID. This isolates storage discovery
-on older media and leaves physical performance and installation untested.
+Only VirtIO appeared as a blank target, because that media's kernel had no
+ATA driver. With read-only USB it failed to mount its writable root.
+
+Current media fixes both. `make installer-qemu-test` with
+`LAPUTA_INSTALLER_TOPOLOGY=usb-sata` installs each profile from read-only USB
+to AHCI SATA on that CPU model, then boots the disk alone to the profile's
+ready marker. See [installer proof](INSTALLER.md). TCG lacks PCID, TSC
+deadline and INVPCID, so physical performance and hardware stay untested.
 
 ### Xnet distribution, 2026-12-31
 
@@ -210,15 +213,12 @@ the rest is concurrent lane activity); threadripper `/` 206,408,332 ->
    `81c9fca6fa236a65bd4b7c917a1fe1520b6df012b1a2f94c78dd8cb52efa1cab` in the
    threadripper checkout). Set
    `DOCKER_HOST=unix://$HOME/.local/share/ctrs/run/docker.sock`,
-   `XSH_BIN_DIR=$PWD/.out/host/aarch64`, and add
-   `$HOME/.rustup/toolchains/nightly-2026-11-09-aarch64-apple-darwin/bin` to
-   `PATH` for the host mirror; run `make host-xsh fetch seed mirror-build`,
-   start `make mirror &`, then build and publish the targeted closure
+   `XSH_BIN_DIR=$PWD/.out/host/aarch64`; run `make host-xsh fetch seed`, then build and publish the targeted closure
    `PKGS="baselayout ca-certificates xsh laputa-pm xinit oxish crabtables laputa-net laputa-net-ipv6 ntpd-rs laputa-syslog laputa-diagnostics laputa-timers laputa-backup rustic xinfra e2fsprogs xfsprogs linux laputa-fs"`
    (`laputa-efi-stub` is x86_64-only and must be omitted), run
    `make installer-profile INSTALLER_PROFILE=qemu-maintained ARCH=aarch64`
    and `make installer-qemu-test INSTALLER_PROFILE=qemu-maintained ARCH=aarch64`,
-   then stop the mirror.
+   using the local file repository.
 2. Send xnet's captain (`4cc64065-aa62-4035-827b-3a228dba2a48`) the rebuilt
    installed disk path, kernel, digests and the `/dev/vda` proof-disk order
    above; the installed disk keeps the CI hooks and
@@ -231,8 +231,9 @@ Workstation uses XTTY for hardware trials. The owner accepted the known
 missing glyphs and the single font. XTTY profiles accept them in the
 multilingual rows; Ghostty profiles do not. Use [qemu-xtty](QEMU.md#experimental-xtty-session) for isolated
 testing on x86_64 and 4 KiB ARM64. The standalone Ghostty kiosk retains
-OpenGL. Keep the Chromium Workstation and browser proofs for PDF,
-DevTools and lifecycle checks.
+OpenGL. The producer of the Chromium package is archived, so its pinned
+release is the last one. Keep that Workstation and its browser proofs for
+PDF, DevTools and lifecycle checks until Manganese passes the same ones.
 
 Compose the same desktop for both architectures in Laputa. Integrate
 native Manganese with Vanadium, Play, View and img as their contracts
@@ -318,8 +319,8 @@ the handoff. Keep each test independent of the production image.
   [census](EXECUTION-CENSUS.md) to mounted-volume removal and Player dispatch. Preserve
   opt-in automount. U6 covers these graphical clients and needs shared typed
   Wayland calls for XSH.
-  Test open, save, upload and cancellation through a narrow Chromium adapter. Keep the
-  chromium-build hold and Ghostty's owner-only submission rule. Test authenticated time
+  Test open, save, upload and cancellation through a narrow browser adapter. Keep
+  Ghostty's owner-only submission rule. Test authenticated time
   sync with a controlled guest fixture before changing any default network behavior.
 
 ### Handoff, 2026-12-27
@@ -351,14 +352,11 @@ without KVM; the whole session check passed except `wifi-services-wait`, which f
 3. **A pointer theme for the browser (LAP-219).** Branch `feat/pointer-theme` at 68641c641a8984ed97599574e38b670d22cc1b84. Read. It packages
    Hackneyed, and waits for the first choice below. Then take master in and set `Next` in `work/tickets/` to the
    higher number. The browser showed every pointer shape in an image, and the session check gave the same results as before.
-4. **Commands of XSH as links on the Workstation.** Branch `claude/workstation-commands` at 5fb28225791b18bbbbd30f7895640072825a192a. Read. It adds
-   134 links and a test that names a new command without one. It conflicts with master in `tests/system/profile.xsh`
-   only, where both add a test. Compose an image before the merge: so far only a root with stand-in packages was made.
-5. **musl fixes.** Pull request 236, a draft at 8d8213b3fd3530aaad7134a9e39ab220c61e0942, held on purpose: LAP-96, 107, 113, 116 and 149. It changes the
+4. **musl fixes.** Pull request 236, a draft at 8d8213b3fd3530aaad7134a9e39ab220c61e0942, held on purpose: LAP-96, 107, 113, 116 and 149. It changes the
    keys of 69 of 110 packages on x86_64, among them the compiler, Rust, Chromium and the kernel. First plan a full rebuild, compare
    all six patches with musl's master again (two are our own, one had no answer from a maintainer), and run the
    package's build and proof on both architectures, where they have run on neither.
-6. **A logger for each service (LAP-174).** Branch `claude/lap-174-service-logger` at 07372815e0ffc959dc1170dec5616835aee3ee88, no pull request. Leave it: with 8
+5. **A logger for each service (LAP-174).** Branch `claude/lap-174-service-logger` at 07372815e0ffc959dc1170dec5616835aee3ee88, no pull request. Leave it: with 8
    services, one logger each takes 58.6 MB and one for all 3.4 MB, and in both designs a hanging logger blocks its
    services. If it is taken up again, use one process and answer the hanging logger first.
 
@@ -382,9 +380,7 @@ result. Who may run it remains open under decision:LAP-105/lane.
   using the tmux prefix. The Wayland patch was uncompiled at handoff. Ghostty's own submission rules still apply.
 - Authenticated clock sources — decision:LAP-228/time. The maintained profile supplies the reference configuration.
 - Invalid boot settings — decision:LAP-210/sysctl and decision:LAP-211/doas.
-- Shutdown through the launcher and the physical button — decision:LAP-226/launcher and decision:LAP-226/button.
-- Selection of the 134 proposed command links — decision:LAP-229/links. [PM](PM.md) scopes links to demonstrated need.
-- Packaging the SSH key generator — decision:LAP-227/keygen.
+- The physical power button — decision:LAP-226/button.
 
 Choices about windows, input and displays are in
 [Tinyland's roadmap](https://github.com/laputa-systems/tinyland/blob/main/docs/roadmap.md#status).
@@ -430,8 +426,7 @@ LAP-123 (the installer deploys the composed generation) and LAP-124 (UEFI boot)
 have landed. Two lanes follow, and they meet at the installer proof:
 
 - **VM harness:** Buildlib's `vm.xsh` supervises the profile and installer guests.
-  Next are the failure scenarios of LAP-126. The shared module owns
-  supervision, overlays, QMP and cleanup under the
+  The shared module owns supervision, overlays, QMP and cleanup under the
   [fleet contract](https://github.com/laputa-systems/stuff/blob/main/docs/vm-foundation.md).
   Laputa owns the machine shape, the base-disk key and promotion rule, and every
   installation, generation, graphical and lifecycle assertion.
@@ -474,7 +469,7 @@ is the remaining oracles (the owner decides between packaging and the CI image) 
 
 **SH1 second slice, 2026-12-21: the Developer guest clones and tests Laputa, Buildlib and usr.** The profile adds a
 `make` 4.4.1 package and links the XSH core applets into `/usr/bin`. With installed tools only, the guest builds
-`laputa-mirror` with its own nightly and cargo (no Docker), runs Laputa's `make test-pm` (416 passed), `test-system`
+the test-only trust fixture with its own nightly and cargo (no Docker), runs Laputa's `make test-pm` (416 passed), `test-system`
 (465 passed, 4 failed), `test-xinit` (38 passed, 1 failed) and `test-linux` (54 passed), and Buildlib's XSH targets
 (85 passed, 0 failed). The gaps are `bash`, `unzip` and `python3` (LAP-147), tests that assume a non-root user
 (LAP-148). On 2026-12-22 the XSH pin, snapshot and target scripts that `make test-ci` ran with bash became XSH, and the guest runs `make ci-pins`; the remaining `bash` is the Asterinas backend's 17 scripts and the three tests that drive them, to be ported in four slices (LAP-147). usr's launcher now runs in the guest on the epsh pinned at the ish#112 merge. The measurements and gap list are in
@@ -485,8 +480,8 @@ release `ef0be031`. The package manager builds the x86_64 kernel with its tasks 
 ([how](DEVELOPMENT.md#local-bootstrap)): 3,497 of 3,501 tasks ran confined, and four confined and four ordinary
 builds from the same Kbuild cache gave one byte-identical package. Three alternating pairs took 214, 189 and 210 s
 confined and 198, 187 and 214 s ordinary, on a host with a load of 38 to 95, so the added time (12 s between the
-medians) is not separable from noise. The canonical profile's QEMU proof passes with that kernel. Confinement stays off
-by default, because a build then needs a host with Landlock ABI 6 — decision:LAP-250/confinement.
+medians) is not separable from noise. The canonical profile's QEMU proof passes with that kernel. Confinement became
+the default on 2027-01-02.
 `xshi` is a link to `xsh` in the seed, the package and the build root (XSH-639), which takes the canonical disk image
 from 688,914,432 to 612,368,384 bytes. With the network off, the seed and the canonical image build from what
 `make fetch` stored; a machine whose last fetch is older than its pins cannot build, and `make fetch-check` says so.
@@ -673,7 +668,8 @@ canonical generation. It is not a separate distribution.
 - **Touchpad code is ours.** libinput is a test oracle on recorded traces, not a
   runtime dependency.
 - **Package the released browser.** [chromium-build](https://github.com/laputa-systems/chromium-build/releases)
-  publishes a musl desktop Chromium, the workstation profile of Hydrogen. It brings
+  published a musl desktop Chromium, the workstation profile of Hydrogen. It is
+  archived: the pinned release gets no updates, and Manganese replaces it. It brings
   no graphics stack: [Laputa's Mesa](BROWSER.md#pinned-release) is the only one.
   Never run the browser without its sandbox.
 - **Audio starts with ALSA's own sharing.** Add an owned audio service only when
@@ -827,7 +823,7 @@ tools that a person starts for development don't count.
 |---|---|---|---|
 | U1 | `mdevd`, `mdevd-coldplug` (done) | nothing | Lost events, coldplug races, removal, hostile names and links, and a device plugged into the running guest |
 | U2 | `amixer`, `aplay`, `alsactl` (done) | nothing | Volume keys, levels kept over a reboot, and the USB sound card scenario |
-| U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | a chromium-build release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
+| U3 | `less` and `epsh` in the desktop session (done); `chrome_crashpad_handler` | removal of the Chromium package: its archived producer makes no release without Crashpad (LAP-202) | [`make terminal-workstation`](TINYLAND.md#terminal-and-pager); the browser proof |
 | U4 | `seatd` (virtual x86-64) | [seat review and installed proof](reviews/workstation-seat.md) | Input and display revocation, handoff and broker recovery under the [seat contract](SEAT.md#who-may-ask) |
 | U5 | `doas` (virtual x86-64) | [privilege review and installed proof](reviews/workstation-doas.md) | Refusals, lockout, terminal handling and cancellation under the [service contract](DOAS.md) |
 | U6 | `tinyland-launcher`, `tinyland-bar`, `view`, `see` | typed Wayland client operations in XSH with shared-memory buffers, input and text; native image decoding through img | Graphical and behavioral parity, installed integration, startup time and memory against the pinned Rust programs, and retirement as specified below |
@@ -881,7 +877,7 @@ resource bounds. For all picker modes, verify selection and cancellation,
 including non-UTF-8 names: success returns absolute path bytes terminated by
 NUL, cancellation returns empty output, and callers discard errors or partial
 records and recheck paths when opening. Exercise open, save, upload and cancel
-through the Chromium adapter. Preserve opt-in automount.
+through the browser adapter. Preserve opt-in automount.
 
 Compare pixels, input and observable results with the pinned programs, and
 measure startup and memory under the same conditions. Run the existing remote
@@ -897,7 +893,7 @@ port. The native image and codec dependencies remain accounted for in the
 ### Other installed software
 
 Tracked here so that it isn't lost; none of it is started, and each needs its own case first: `ntpd-rs`, `gzip`, `jaq`,
-`make`, `tmux`, `gh`, `fz`, `pkgconf`, `m4`, `flex`, `bison`, `git`, `e2fsprogs` and `xfsprogs`. The storage
+`make`, `tmux`, `gh`, `fz`, `m4`, `flex`, `bison`, `git`, `e2fsprogs` and `xfsprogs`. The storage
 tools need the strictest correctness proof, and `git` is the largest.
 
 ## Closure order
@@ -922,7 +918,7 @@ one C toolchain and its headers. Every other tool needs an exit:
 
 | Tool | Leaves when |
 | --- | --- |
-| CMake, Gluon, pkgconf, m4, Flex, Bison | [LAP-272](../work/tickets/LAP-272.json): recipes already declare them |
+| Gluon, m4, Flex, Bison | [LAP-272](../work/tickets/LAP-272.json): recipes already declare them |
 | GNU Make | The repositories' Makefile entry points are gone; no package uses it |
 | jaq, gzip, epsh | XSH covers their remaining callers |
 | rustc and Cargo | Forge and Freight qualify (LLVM boundary L2) |
@@ -945,8 +941,7 @@ also serve the [Golden Path](#golden-path--laputa-installation--bring-up).
    binary: a build that never runs LLVM can still install LLVM's output.
 4. [LAP-274](../work/tickets/LAP-274.json) makes regeneration reproducible,
    Linux first. Do not port Mesa's generators before LAP-271 decides its future.
-5. [LAP-275](../work/tickets/LAP-275.json) moves pkg-config metadata into Gluon and PM.
-6. Rust without LLVM (L2), then the full bootstrap (L3). Inventory the C and C++
+5. Rust without LLVM (L2), then the full bootstrap (L3). Inventory the C and C++
    that remains after the steps above before choosing a compiler for it.
 
 None of this goes ahead of LAP-264. Steps 1 and 2 may run beside it because they
@@ -974,16 +969,14 @@ require neither a CMake executable nor a graph previously generated by one.
 - **M2** — [LAP-269](../work/tickets/LAP-269.json) covers FreeType, HarfBuzz, libevent,
   Vulkan-Loader and the launcher’s img codec builds. Use Gluon for compatible upstream
   Meson projects. Exercise the resulting libraries in Tinyland, Mesa, XTTY and Play.
-- **M3** — [LAP-270](../work/tickets/LAP-270.json) can proceed alongside M1 and M2.
-  Compare the LLVM producer’s development archive with the exact Mesa requirements,
-  including patches, backends and compression support. Build the necessary graph in
-  Buildlib at the pinned revision. Qualify host TableGen, generated headers, target
-  configuration and archive order against an isolated upstream build. Retire the
-  reference from production inputs.
-- **M4** — Remove CMake from bootstrap requirements and PM helpers, then delete the
-  package. [LAP-272](../work/tickets/LAP-272.json) removes it from the Developer
-  profile earlier, without waiting for M1 to M3. Retire the upstream producer
-  only after the fleet shows zero consumers and preserves recovery artifacts.
+- **M3** — [LAP-270](../work/tickets/LAP-270.json) removes LLVM consumers in the order
+  given under [LLVM independence](#llvm-independence). The pinned prebuilt producer
+  stays as the transition. Port a part of LLVM's build to Buildlib only for a product
+  that still has a named consumer, and qualify host TableGen, generated headers, target
+  configuration and archive order against an isolated upstream build.
+- **M4** — The package, the bootstrap stop line and the census allowance are gone, and
+  a test fails when a recipe needs CMake. Retire the upstream producer only after
+  the fleet shows zero consumers and preserves recovery artifacts.
 
 For each conversion, compare installed paths and modes, configured headers, features,
 symbol versions, SONAMEs, hardening and optimization. Run package and functional proofs,
@@ -1003,7 +996,19 @@ Measure these boundaries separately against the exact generation and producer pi
 | L2 · Rust | Forge builds the compiler, host tools, build scripts, procedural macros, standard library and target units with no LLVM backend installed. Verify the compiler, Crabc runtime, linker and utilities actually used. A fallback flag alone cannot prove this. |
 | L3 · Bootstrap | Rebuild and self-host the entire system with LLVM physically absent. Account for Clang, LLD, archive and object tools, compiler runtimes, native C/C++ and Zig inputs, kernel, EFI and the initial seed. |
 
-Begin L1 alongside the toolchain work. The [Mesa measurements](NATIVE-CENSUS.md)
+Remove consumers before rebuilding products. The package graph on 2027-01-02
+(`census.xsh -- dependencies llvm-toolchain`, see the [native census](NATIVE-CENSUS.md#build-dependencies))
+shows what each product is for:
+
+| Order | LLVM product | Consumers | How the dependency ends |
+| --- | --- | --- | --- |
+| 1 | Libraries and `llvm-config` (development archive) | `mesa` alone, for llvmpipe and lavapipe | Play on the host's Vulkan device or through a CPU path, then build Mesa without LLVM. [LAP-271](../work/tickets/LAP-271.json) owns the applications. |
+| 2 | `clang` and `lld` for target code | The remaining C recipes, the kernel, the EFI stub, musl and `gnu-stubs` | Each recipe leaves with its package, or moves to another qualified compiler. |
+| 3 | `llvm-ar`, `llvm-nm`, `llvm-objcopy`, `llvm-strip` and related tools | The package manager's strip step, the kernel build and C recipes | An owned object tool, when one covers the formats and flags in use. |
+| 4 | The code generator inside `rustc` | Every Rust package | Boundary L2 above: a compiler built without the LLVM backend. |
+
+Only the first row needs LLVM's libraries, so a port of LLVM's own CMake build would
+serve one recipe. Start L1 with it. The [Mesa measurements](NATIVE-CENSUS.md)
 cover whole libraries and partial code attribution. Measure the replacement in an
 installed generation before claiming savings. Inventory remaining native sources
 before choosing any new compiler.
@@ -1394,9 +1399,7 @@ before the scanner restarts and no service runs twice ([init](../xinit/docs/INIT
 rebuilt `make installer-qemu-test` image installs a target whose inittab starts
 `xinit scan boot`; the installer and target reached their CI markers, and over
 SSH `xinit status oxish` reported `oxish running` and `xsh --help` succeeded.
-That run published the world through `file://`. Since `e19f241f`, PM
-uploads objects above 64 MiB in chunks, and a full HTTP publish to a fresh
-`make mirror` succeeds. The image build also needs a seed that includes the locked
+The installer uses the file repository and a seed that includes the locked
 XSH commit (LAP-58).
 
 ### R2: Persistent VM networking and time
@@ -1845,8 +1848,8 @@ the same OxiSH, built in [ssh-build](https://github.com/laputa-systems/ssh-build
 own.** ssh-build is the SSH implementation, and Laputa consumes only its release
 archive, which `packages/upstream_pins.xsh` pins by checksum. The `oxish` package installs
 `oxish-server` (run as `oxish-server --mode login`, supervised by xinit as the
-`oxish` service), its `oxish-session` helper and `oxish-keygen`. The `oxish-client` package
-installs the client as `ssh`, with `oxish-sftp` and `oxish-scp`. First boot's `oxish-hostkey` oneshot makes the host key with
+`oxish` service) and its `oxish-session` helper. The `oxish-client` package
+installs the client as `ssh`, with `oxish-sftp` and `oxish-scp`. Both need the `oxish-keygen` package. First boot's `oxish-hostkey` oneshot makes the host key with
 `oxish-keygen`. Login mode serves public-key logins for accounts listed in
 `/etc/oxish/accounts`, which first boot derives from the operator and
 `authorized-key` fields of its one document, and gives each the account's own

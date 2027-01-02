@@ -490,24 +490,24 @@ test test_xsh_package_key_follows_the_seed_bytes [fs, env, error] { |ctx|
 
 test test_world_selection_maps_packages_stop_lines_and_everything [error] {
   assert world.world_selection_argv(["xsh", "m4"], "")? == ["--root", "xsh", "--root", "m4"]
-  assert world.world_selection_argv([], "pre-cmake")? == ["--all", "--without", "cmake", "--without", "linux"]
+  assert world.world_selection_argv([], "pre-linux")? == ["--all", "--without", "linux"]
   assert world.world_selection_argv([], "")? == ["--all"]
 
-  match world.world_selection_argv([], "pre-linux") {
+  match world.world_selection_argv([], "pre-rust") {
     Ok(_) => test.fail("an unknown stop line was accepted")
-    Err(problem) => assert "unknown stop line pre-linux" in problem.message
+    Err(problem) => assert "unknown stop line pre-rust" in problem.message
   }
 }
 
 test test_world_args_reject_ambiguous_or_incomplete_commands [error] {
-  let build = world.parse_world_args(["build", "--arch", "aarch64", "--stop", "pre-cmake", "--jobs", "2"])?
-  assert build.stop == "pre-cmake" and build.jobs == 2
+  let build = world.parse_world_args(["build", "--arch", "aarch64", "--stop", "pre-linux", "--jobs", "2"])?
+  assert build.stop == "pre-linux" and build.jobs == 2
 
   for argv in [
-    ["build", "--arch", "aarch64", "--package", "xsh", "--stop", "pre-cmake"],
+    ["build", "--arch", "aarch64", "--package", "xsh", "--stop", "pre-linux"],
     ["publish", "--arch", "aarch64"],
     ["root", "--arch", "aarch64", "--repo", "http://127.0.0.1:3000"],
-    ["build", "--stop", "pre-cmake"],
+    ["build", "--stop", "pre-linux"],
   ] {
     match world.parse_world_args(argv) {
       Ok(_) => test.fail(f"{argv.join(" ")} was accepted")
@@ -516,7 +516,7 @@ test test_world_args_reject_ambiguous_or_incomplete_commands [error] {
   }
 }
 
-pure offline_world_argv(confine_kernel: Bool) -> Result[List[Str], Error] {
+pure offline_world_argv(kernel_confinement: Str) -> Result[List[Str], Error] {
   world.world_container_argv(
     p"docker",
     p"/work/laputa",
@@ -527,12 +527,12 @@ pure offline_world_argv(confine_kernel: Bool) -> Result[List[Str], Error] {
     p"/work/laputa/.out/artifacts/aarch64",
     {uid: 1000, gid: 1000},
     ["/bin/xsh", "pm.xsh"],
-    confine_kernel:,
+    kernel_confinement:,
   )
 }
 
 test test_world_containers_are_offline_with_a_read_only_checkout [error] {
-  let argv = offline_world_argv(confine_kernel: false)?
+  let argv = offline_world_argv("")?
   assert [item for item in argv if item == "--network"].len() == 1
   assert "none" in argv
   assert "linux/arm64" in argv
@@ -547,27 +547,28 @@ test test_world_containers_are_offline_with_a_read_only_checkout [error] {
   assert "1000" in argv
 }
 
-test test_world_containers_confine_the_kernel_tasks_only_when_asked [error] {
-  let ordinary = offline_world_argv(confine_kernel: false)?
-  let confined = offline_world_argv(confine_kernel: true)?
-  assert "XSH_LINUX_KBUILD_CONFINE=1" not in ordinary
-  assert "--env XSH_LINUX_KBUILD_CONFINE=1 --workdir /src/laputa laputa-package-tools:aarch64-b" in confined.join(" ")
+test test_world_containers_carry_an_explicit_kernel_confinement_choice [error] {
+  let chosen_by_recipe = offline_world_argv("")?
+  let off = offline_world_argv("0")?
+  assert "XSH_LINUX_KBUILD_CONFINE" not in chosen_by_recipe.join(" ")
+  assert "--env XSH_LINUX_KBUILD_CONFINE=0 --workdir /src/laputa laputa-package-tools:aarch64-b" in off.join(" ")
 }
 
-test test_host_mirror_refuses_a_toolchain_other_than_xsh_roots [fs, process, error] { |ctx|
+test test_host_trust_fixture_refuses_a_toolchain_other_than_xsh_roots [fs, process, error] { |ctx|
   test.skip("needs make") when process.which("make") is Err(_)
-  let mirror_toolchain = p"mirror/rust-toolchain.toml".read_text()?
+  let fixture_toolchain = p"tests/pm/fixtures/trust-server/rust-toolchain.toml".read_text()?
   for accepted in [false, true] {
-    let xsh_root = test.temp_dir(ctx, name: "mirror-toolchain")?
-    let toolchain = if accepted { mirror_toolchain } else { "[toolchain]\nchannel = \"nightly-1999-01-01\"\n" }
+    let xsh_root = test.temp_dir(ctx, name: "fixture-toolchain")?
+    let toolchain = if accepted { fixture_toolchain } else { "[toolchain]\nchannel = \"nightly-1999-01-01\"\n" }
     fp"{xsh_root}/rust-toolchain.toml".write(toolchain)
+    fp"{xsh_root}/Dockerfile.test".write("FROM no-such-image\n")
     let stdout = fp"{xsh_root}/stdout"
     let stderr = fp"{xsh_root}/stderr"
     let make = process.which("make")?
-    let argv = ["make", "--no-print-directory", "host-mirror", "HOST_OS=Linux", "HOST_DOCKER_RUN=false", f"XSH_ROOT={xsh_root}"]
+    let argv = ["make", "--no-print-directory", "host-trust-fixture", "HOST_OS=Linux", f"XSH_ROOT={xsh_root}"]
     let status = process.run(process.command_argv(make, argv, stdout:, stderr:, timeout: 30s))?
     let errors = stderr.read_text()?
-    let refused = "is not XSH_ROOT's" in errors
+    let refused = "does not match XSH_ROOT" in errors
     assert refused != accepted, errors
     assert ! status.ok, errors
   }

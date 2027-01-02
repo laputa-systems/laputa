@@ -56,6 +56,13 @@ reverses.
 - **Releases.** The `dist` profile (`[profile.dist]` in `Cargo.toml`,
   inheriting `release` with one codegen unit and `strip`) is what CI and
   release workflows build (`.github/workflows/ci.yml`,
-  `.github/workflows/release.yml`). Releases are workflow-dispatch only,
-  tagged `release-<commit-sha>` with `--prerelease --verify-tag`, and ship
-  `gluon-<target>.tar.xz` archives plus `SHA256SUMS`.
+  `.github/workflows/release.yml`). Every `main` commit whose `CI` and `lint`
+  runs both passed is released automatically (Buildlib's `release-gate` decides), tagged
+  `release-<commit-sha>` at that exact commit even after `main` has moved, with
+  `--prerelease --verify-tag`, and ships `gluon-<target>.tar.xz` archives plus
+  `SHA256SUMS`. The Linux archives publish first; the Darwin archive and the completed
+  `SHA256SUMS` are added to the same release afterwards, failing if the Linux checksums
+  changed. A Darwin failure leaves the Linux release in place; rerun the failed jobs of that
+  run. `gh workflow run release.yml` on `main` is the exception path for the head of
+  `main` when its release did not start automatically; it needs the same passing runs and
+  every other run of that commit passing too.

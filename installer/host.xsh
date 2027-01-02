@@ -1,4 +1,6 @@
 ##! Host-side helpers shared by the installer build, size report, and QEMU scripts.
+use installer.installation_profile
+use installer.media_host
 
 ## Read an environment setting, treating an unset or blank value as absent so
 ## an empty `VAR=` from a Makefile or wrapper falls back to the default.
@@ -8,6 +10,11 @@ export proc installer_env_value(name: Str, fallback: Str) [env] -> Str {
   return fallback when value == ""
 
   value
+}
+
+## The persistent file repository used by installer entry points when no override is set.
+export proc installer_default_repo_url() [env] -> Str {
+  f"file://{installer_env_value("HOME", "")}/.local/share/laputa/mirror"
 }
 
 ## Read a path-valued environment setting with `installer_env_value` rules.
@@ -35,6 +42,49 @@ export proc installer_profile() [env, error] -> Result[Str, Error] {
   profile
 }
 
+## The profile a host installer test installs, and the explicit choice made on combined media.
+export type InstallerTestProfile = {profile_name: Str, choice: installation_profile.InstallerProfile?}
+
+## Resolve a host test's argument list against the media profile. Single-profile media take no arguments; combined media require `--profile server` or `--profile desktop`.
+export proc installer_test_profile(media_profile: Str, argv: List[Str]) -> Result[InstallerTestProfile, Error] {
+  match media_host.media_selection(media_profile) {
+    media_host.NamedProfile(name) => {
+      if !argv.is_empty() {
+        return Err(error.failure(f"{name} media take no profile argument"))
+      }
+      return Ok(InstallerTestProfile(profile_name: name, choice: null))
+    }
+    media_host.CombinedMedia => {}
+  }
+  var choice: installation_profile.InstallerProfile? = null
+  var index = 0
+  while index < argv.len() {
+    let arg = argv[index]
+    if arg == "--profile" {
+      if choice != null { return Err(error.failure("--profile may only be passed once")) }
+      index += 1
+      if index >= argv.len() or argv[index] == "" or argv[index].starts_with("--") {
+        return Err(error.failure("--profile requires server or desktop"))
+      }
+      let value = argv[index]
+      let parsed = installation_profile.installation_profile_parse(value) ?? { |_|
+        return Err(error.failure(f"invalid profile {value}"))
+      }
+      choice = parsed
+    } else {
+      return Err(error.failure(f"unknown argument {arg}"))
+    }
+    index += 1
+  }
+  guard let selected = choice else {
+    return Err(error.failure("combined media require --profile server or desktop"))
+  }
+  Ok(InstallerTestProfile(
+    profile_name: installation_profile.installation_profile_candidate(selected),
+    choice: selected,
+  ))
+}
+
 ## Selects the caller-specific values in the installer image build environment.
 export enum InstallerBuildPurpose { Manual, QemuProof }
 
@@ -51,6 +101,14 @@ export proc installer_target_esp_mib() [env, error] -> Result[Int, Error] {
 ## Select the QEMU proof image build environment.
 export pure installer_qemu_proof_build_purpose() -> InstallerBuildPurpose {
   QemuProof
+}
+
+## Combined media may be unattended only when the QEMU proof explicitly requested it.
+export pure installer_ci_setting(selection: media_host.MediaSelection, ci: Str, qemu_proof: Str) -> Str {
+  match selection {
+    media_host.NamedProfile(_) => ci
+    media_host.CombinedMedia => if qemu_proof == "1" and ci == "1" { "1" } else { "0" }
+  }
 }
 
 ## Build the environment passed to either installer image builder.
@@ -81,9 +139,9 @@ export pure installer_build_environment(
   }
 
   if kernel_source == null {
-    {...shared, LAPUTA_INSTALLER_CI: ci}
+    {...shared, LAPUTA_INSTALLER_CI: ci, LAPUTA_INSTALLER_QEMU_PROOF: ci}
   } else {
-    {...shared, LAPUTA_INSTALLER_CI: ci, LAPUTA_INSTALLER_KERNEL_SOURCE: kernel_source}
+    {...shared, LAPUTA_INSTALLER_CI: ci, LAPUTA_INSTALLER_QEMU_PROOF: ci, LAPUTA_INSTALLER_KERNEL_SOURCE: kernel_source}
   }
 }
 
@@ -119,7 +177,7 @@ export proc install_installer_programs(root: Path, rootfs: Path) [fs, error] {
     overwrite: true,
   )
 
-  for name in ["activation.xsh", "boot_next.xsh", "efi.xsh", "first_boot.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "kept_files.xsh", "saved_files.xsh"] {
+  for name in ["activation.xsh", "boot_next.xsh", "efi.xsh", "ext4_files.xsh", "first_boot.xsh", "image.xsh", "installed_activation.xsh", "installed_disk.xsh", "installed_loader.xsh", "installed_state.xsh", "kept_files.xsh", "saved_files.xsh", "update_pack.xsh"] {
     fs.install(fp"{root}/system/{name}", fp"{library}/system/{name}", 0o644, parents: true, overwrite: true)
   }
 }

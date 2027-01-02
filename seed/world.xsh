@@ -14,10 +14,10 @@ pure world_usage() -> Str {
   publish --repo URL [--package NAME... | --stop LINE] [--jobs N]
                                               build, then publish that plan's artifacts from the host
   root    --repo URL --package NAME... [--jobs N]
-                                              import NAMEs from the mirror, compose and inspect a root offline
+                                              import NAMEs from the repository, compose and inspect a root offline
 
 With neither --package nor --stop, plan and build select every package.
-stop lines: pre-cmake (every package whose build closure needs neither cmake nor linux)
+stop lines: pre-linux (every package whose build closure does not need linux)
 """
 }
 
@@ -60,7 +60,7 @@ export proc parse_world_args(argv: List[Str]) [error] -> Result[WorldArgs, Error
   }
 
   if parsed.command in ["publish", "root"] and parsed.repo == "" {
-    return Err(xsh_seed.SeedError.Usage(f"{parsed.command} needs --repo URL, the local mirror\n\n{world_usage()}"))
+    return Err(xsh_seed.SeedError.Usage(f"{parsed.command} needs --repo URL, the package repository\n\n{world_usage()}"))
   }
 
   if parsed.command == "root" and (parsed.packages.is_empty() or parsed.stop != "") {
@@ -73,8 +73,8 @@ export proc parse_world_args(argv: List[Str]) [error] -> Result[WorldArgs, Error
 ## The packages a named stop line excludes, with every package whose build closure needs one.
 export pure world_stop_line(name: Str) -> Result[List[Str], Error] {
   match name {
-    "pre-cmake" => ["cmake", "linux"]
-    else => Err(xsh_seed.SeedError.Usage(f"unknown stop line {name}; the stop lines are: pre-cmake"))
+    "pre-linux" => ["linux"]
+    else => Err(xsh_seed.SeedError.Usage(f"unknown stop line {name}; the stop lines are: pre-linux"))
   }
 }
 
@@ -141,7 +141,7 @@ export pure world_owned_argv(owner: WorldOwner, inner: List[Str]) -> List[Str] {
 }
 
 ## Construct one offline package-tools run: `output` at /output, `store` at /artifacts, owned by `owner` afterwards.
-## With `confine_kernel`, a kernel recipe it runs confines each build task to its declared paths.
+## `kernel_confinement` is the recipe's `XSH_LINUX_KBUILD_CONFINE`; when empty, the recipe decides.
 export pure world_container_argv(
   docker: Path,
   laputa_root: Path,
@@ -152,7 +152,7 @@ export pure world_container_argv(
   store: Path,
   owner: WorldOwner,
   inner: List[Str],
-  confine_kernel = false,
+  kernel_confinement = "",
 ) -> List[Str] {
   [
     docker.display(),
@@ -170,7 +170,7 @@ export pure world_container_argv(
     "--mount",
     f"type=bind,src={store},dst=/artifacts",
     @world_kbuild_cache_mount_argv(laputa_root),
-    @(if confine_kernel { ["--env", "XSH_LINUX_KBUILD_CONFINE=1"] } else { [] }),
+    @(if kernel_confinement != "" { ["--env", f"XSH_LINUX_KBUILD_CONFINE={kernel_confinement}"] } else { [] }),
     "--workdir",
     "/src/laputa",
     tag,
@@ -184,7 +184,7 @@ type WorldContainer = {
   seed: Path,
   value: xsh_seed.SeedArch,
   tag: Str,
-  confine_kernel: Bool,
+  kernel_confinement: Str,
   owner: WorldOwner,
 }
 
@@ -193,8 +193,8 @@ proc world_container(laputa_root: Path, value: xsh_seed.SeedArch) -> Result[Worl
   let seed = xsh_seed.xsh_seed_require(laputa_root, value.arch)?
   let tag = images.ensure_package_tools(docker, laputa_root, value)?
   let id = unix.id()?
-  let confine_kernel = (e"XSH_LINUX_KBUILD_CONFINE" ?? "") == "1"
-  {docker, laputa_root, seed, value, tag, confine_kernel, owner: {uid: id.uid, gid: id.gid}}
+  let kernel_confinement = e"XSH_LINUX_KBUILD_CONFINE" ?? ""
+  {docker, laputa_root, seed, value, tag, kernel_confinement, owner: {uid: id.uid, gid: id.gid}}
 }
 
 proc world_run(container: WorldContainer, output: Path, store: Path, inner: List[Str], label: Str) {
@@ -211,7 +211,7 @@ proc world_run(container: WorldContainer, output: Path, store: Path, inner: List
     store,
     container.owner,
     inner,
-    confine_kernel: container.confine_kernel,
+    kernel_confinement: container.kernel_confinement,
   )
   let status = process.run(process.command_argv(container.docker, argv, container.laputa_root))?
 
@@ -265,14 +265,14 @@ proc world_build(container: WorldContainer, args: WorldArgs) {
   )
 }
 
-## Plan explicit package roots in this host process against the mirror.
+## Plan explicit package roots in this host process against the repository.
 export proc host_pm_plan(repo_url: Str, repo_root: Path, roots: List[Str], target: Str, output: Path) [fs, net, process, env, time, error] -> Result[Unit, Error] {
   env ({XSH_PM_REPO: repo_url}) {
     pm_cli.pm_cli_repo_plan({repo: repo_root.display(), all: false, roots, without: [], target, output})
   }
 }
 
-## Import or build a saved plan in this host process against the mirror.
+## Import or build a saved plan in this host process against the repository.
 export proc host_pm_build(repo_url: Str, input: Path, store: Path, jobs: Int) [fs, net, process, env, time, error] -> Result[Unit, Error] {
   env ({XSH_PM_REPO: repo_url}) {
     pm_cli.pm_cli_repo_build({input, store, jobs, logs: p""})
@@ -294,18 +294,22 @@ export proc host_pm_compose(repo_url: Str, input: Path, store: Path, runtime_roo
 }
 
 proc world_publish(container: WorldContainer, args: WorldArgs) {
+  let directory = world_dir(container.laputa_root, args.arch)
+  directory.mkdir()
+  let held = fs.lock(fp"{directory}/.publish.lock")?
+  defer fs.unlock(held)
   world_build(container, args)
   let plan = fp"{world_dir(container.laputa_root, args.arch)}/plan.json"
   host_pm_publish(args.repo, input: plan, store: world_store(container.laputa_root, args.arch))
 }
 
-## The `make root` tree: the mirror plan, the store imported from the mirror, and the composed receipt.
+## The `make root` tree: the repository plan, the store imported from the repository, and the composed receipt.
 export pure world_root_dir(laputa_root: Path, arch: Str) -> Path {
   fp"{world_dir(laputa_root, arch)}/root"
 }
 
-## Require every node of a host plan to be an exact mirror artifact.
-export proc require_mirror_plan(plan: Path, repo: Str) [fs, error] -> Result[Unit, Error] {
+## Require every node of a host plan to be an exact repository artifact.
+export proc require_repo_plan(plan: Path, repo: Str) [fs, error] -> Result[Unit, Error] {
   let value = pm_plan_json.read(plan)?
   let missing = [node.name for node in value.nodes if pm_types.plan_action_is_build(node.action)]
 
@@ -336,7 +340,7 @@ proc world_root(container: WorldContainer, args: WorldArgs) {
     target: pm_target(container.value),
     output: plan,
   )
-  require_mirror_plan(plan, args.repo)
+  require_repo_plan(plan, args.repo)
   host_pm_build(args.repo, input: plan, store:, jobs: args.jobs)
   world_run(
     container,

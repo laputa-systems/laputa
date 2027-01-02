@@ -26,13 +26,6 @@ export const static_outputs: Map[StaticProducer] = {
     },
     paths: ["usr/lib/chromium/chrome_sandbox"],
   },
-  "cmake-4.4.5-1": {
-    recipes: {
-      x86_64: "b7af9ee1d6f203510f04306a1a6760d909411afae42f3f7ed398195fbb8bd711",
-      aarch64: "1ae9aca1916ccc905ff2b058a5afd9b1d8ff8e3e04f78e631acd6829270e241d",
-    },
-    paths: ["usr/bin/cmake", "usr/bin/cpack", "usr/bin/ctest"],
-  },
   "crabc-runtime-221ebad38e2a808de811c482191f586adce45a1b-1": {
     recipes: {
       x86_64: "7f1e96d57e899f49306def1c3768b4c97001dc1f719564807a106528f41bbb0a",
@@ -121,19 +114,26 @@ export const static_outputs: Map[StaticProducer] = {
     },
     paths: ["usr/lib/libc.so"],
   },
-  "oxish-0.2.0-3": {
+  "oxish-0.2.0-4": {
     recipes: {
-      x86_64: "99122741c700551407194109d1620bc949228b7dff05e090c60e06135648f80d",
-      aarch64: "c41492ea1a425ea4a0dcf8c7f5dc99f8094f8a708148ca2d49fe14b17ce5f793",
+      x86_64: "18494659ea00f9d8d7feb47282933652c86e81785822e0292c3f7172e6e3cf17",
+      aarch64: "fd97e3dc5f2263dd2c261183cfd77f200762c4fd37ee66adfe2bd0f72d892dd6",
     },
-    paths: ["usr/bin/oxish-keygen", "usr/bin/oxish-server", "usr/bin/oxish-session"],
+    paths: ["usr/bin/oxish-server", "usr/bin/oxish-session"],
   },
-  "oxish-client-0.2.0-2": {
+  "oxish-client-0.2.0-3": {
     recipes: {
-      x86_64: "1be5d6c3870a859371c5d29e544eb881a56519c42f961c85535fbe41292935bf",
-      aarch64: "ea6b8d0cf25dccfbe3b92ab783de739c4ff1f820ff096e429797a53cfb7d1671",
+      x86_64: "8cbed6085b2300c644b3056157fd3c7230cc2bb1d6f59c3c17dee477cabc5aa3",
+      aarch64: "ecc7760c465918f44703b77685cf2e6cb0be1377d1a540edec525b918916b4c9",
     },
     paths: ["usr/bin/ssh", "usr/bin/oxish-scp", "usr/bin/oxish-sftp"],
+  },
+  "oxish-keygen-0.2.0-1": {
+    recipes: {
+      x86_64: "1300a52bc9f43787dbb997ec223e2edbc0575dec38ceda9f1514bf1f34d12704",
+      aarch64: "6b3d74444fdd2a17a20dd18cf3bc079ed34bc278dbac2ca3540a2c042a8267bc",
+    },
+    paths: ["usr/bin/oxish-keygen"],
   },
   "tailscale-1.104.2-3": {
     recipes: {
@@ -142,10 +142,10 @@ export const static_outputs: Map[StaticProducer] = {
     },
     paths: ["usr/bin/tailscale", "usr/bin/tailscaled"],
   },
-  "tinyland-launcher-0.1.0-12": {
+  "tinyland-launcher-0.1.0-13": {
     recipes: {
-      x86_64: "2e7250db2d35429a7a4d68130c6a3a4d13d019b7b5dd64484b0e46b5dc5e3b87",
-      aarch64: "af0950c3d64af4d175eb0ea4e18c2d24200a0ded8e4885f1dbb2a04fd0f678f1",
+      x86_64: "95db5485a6ef436caee1854e67d41b668049086c1465edac8cc7df479fe5e2c6",
+      aarch64: "18bf1cad79301834ba6e68ca606e6bef26c9c467767df3ececc83a1ebbef3b24",
     },
     paths: ["usr/bin/see", "usr/bin/view", "usr/bin/tinyland-bar", "usr/bin/tinyland-launcher"],
   },
@@ -768,7 +768,12 @@ proc root_materialize_artifact(output: FsRoot, receipt: types.ArtifactReceipt, e
 }
 
 proc root_read_receipt_in(output: FsRoot) -> Result[types.RootReceipt] {
-  let raw = json.decode(output.read_text(p"var/lib/laputa/root.json")?)?.require(Record)?
+  parse_root_receipt(output.read_text(p"var/lib/laputa/root.json")?)
+}
+
+## Validate the PM ownership record embedded in a composed root or filesystem image.
+export proc parse_root_receipt(text: Str) [error] -> Result[types.RootReceipt, Error] {
+  let raw = json.decode(text)?.require(Record)?
   if raw.get("format")?.require(Str)? != "laputa-root-2" {
     return Err(types.PmError.PackageContract("unsupported root receipt format; recompose the root"))
   }

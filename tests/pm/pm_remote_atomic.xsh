@@ -7,7 +7,7 @@ test test_concurrent_immutable_file_publication [fs, process, env, time, net, er
 proc main(...argv: List[Str]) [fs, net, env, time, error] {
   fp"{argv[2]}".write("ready")
   wait until fp"{argv[3]}".exists() within 10s every 10ms
-  let _ = remote.upload_immutable_repo_file(argv[0], p"objects/key", fp"{argv[1]}", "", fp"{argv[4]}")?
+  let _ = remote.upload_immutable_repo_file(argv[0], p"objects/key", fp"{argv[1]}")?
 }
 main(@args)?
 """)
@@ -34,6 +34,6 @@ main(@args)?
   let winner = if statuses[0].ok { a } else { b }
   assert dest.read_bytes()? == winner.read_bytes()?
   assert other_stage.read_text()? == "other publisher staging"
-  assert remote.upload_immutable_repo_file(url, p"objects/key", winner, "", root)? == false
+  assert remote.upload_immutable_repo_file(url, p"objects/key", winner)? == false
   assert dest.read_bytes()? == winner.read_bytes()?
 }

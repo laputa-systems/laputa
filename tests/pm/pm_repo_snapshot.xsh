@@ -345,7 +345,7 @@ test test_publish_snapshot_binds_index_advances_and_freezes [fs, net, env, time,
   let both_keys = [key_bytes("signing-key")?, key_bytes("next-key")?]
   let work = test.temp_dir(ctx, name: "snapshot-publish-work")?
 
-  match repo.publish_snapshot(remote_url, "", work, stage_snapshot_dir(ctx, "snapshot-gen1-dir", "snapshot-gen1")?, both_keys) {
+  match repo.publish_snapshot(remote_url, work, stage_snapshot_dir(ctx, "snapshot-gen1-dir", "snapshot-gen1")?, both_keys) {
     Ok(_) => {},
     Err(problem) => test.fail(f"valid snapshot publication failed: {problem.message}"),
   }
@@ -354,17 +354,17 @@ test test_publish_snapshot_binds_index_advances_and_freezes [fs, net, env, time,
   assert fp"{remote_root}/snapshot.sig".read_bytes()? == snapshot_bytes("snapshot-gen1", "metadata.sig")?
   assert fp"{remote_root}/{signed_index_rel()?}".read_bytes()? == fixture("index.json").read_bytes()?
 
-  repo.publish_snapshot(remote_url, "", work, stage_snapshot_dir(ctx, "snapshot-gen1-replay-dir", "snapshot-gen1")?, both_keys)
+  repo.publish_snapshot(remote_url, work, stage_snapshot_dir(ctx, "snapshot-gen1-replay-dir", "snapshot-gen1")?, both_keys)
 
-  match repo.publish_snapshot(remote_url, "", work, stage_snapshot_dir(ctx, "snapshot-gen2-dir", "snapshot-gen2")?, [key_bytes("signing-key")?]) {
+  match repo.publish_snapshot(remote_url, work, stage_snapshot_dir(ctx, "snapshot-gen2-dir", "snapshot-gen2")?, [key_bytes("signing-key")?]) {
     Ok(_) => test.fail("snapshot signed by a superseded key advanced the repository"),
     Err(problem) => assert "signature is invalid" in problem.message
   }
 
-  repo.publish_snapshot(remote_url, "", work, stage_snapshot_dir(ctx, "snapshot-gen2-again-dir", "snapshot-gen2")?, both_keys)
+  repo.publish_snapshot(remote_url, work, stage_snapshot_dir(ctx, "snapshot-gen2-again-dir", "snapshot-gen2")?, both_keys)
   assert fp"{remote_root}/snapshot.json".read_bytes()? == snapshot_bytes("snapshot-gen2", "metadata")?
 
-  match repo.publish_snapshot(remote_url, "", work, stage_snapshot_dir(ctx, "snapshot-gen1-again-dir", "snapshot-gen1")?, both_keys) {
+  match repo.publish_snapshot(remote_url, work, stage_snapshot_dir(ctx, "snapshot-gen1-again-dir", "snapshot-gen1")?, both_keys) {
     Ok(_) => test.fail("a stale snapshot generation advanced the repository"),
     Err(problem) => assert "does not advance the published generation" in problem.message
   }
@@ -378,24 +378,24 @@ test test_publish_snapshot_rejects_unbound_and_incomplete_inputs [fs, net, env, 
 
   fp"{remote_root}/index.json".write("{\"tampered\": true}\n")
 
-  match repo.publish_snapshot(remote_url, "", work, stage_snapshot_dir(ctx, "snapshot-unbound-dir", "snapshot-gen1")?, both_keys) {
+  match repo.publish_snapshot(remote_url, work, stage_snapshot_dir(ctx, "snapshot-unbound-dir", "snapshot-gen1")?, both_keys) {
     Ok(_) => test.fail("a snapshot over a different index was published"),
     Err(problem) => assert "does not match the published index" in problem.message
   }
 
   let bare = test.temp_dir(ctx, name: "snapshot-bare")?
 
-  match repo.publish_snapshot(remote_url, "", work, bare, both_keys) {
+  match repo.publish_snapshot(remote_url, work, bare, both_keys) {
     Ok(_) => test.fail("a snapshot directory without files was published"),
     Err(problem) => assert "missing snapshot.json" in problem.message
   }
 
-  match repo.publish_snapshot("", "", work, stage_snapshot_dir(ctx, "snapshot-empty-repo-dir", "snapshot-gen1")?, both_keys) {
+  match repo.publish_snapshot("", work, stage_snapshot_dir(ctx, "snapshot-empty-repo-dir", "snapshot-gen1")?, both_keys) {
     Ok(_) => test.fail("a snapshot without a repository was published"),
     Err(problem) => assert "needs a remote repository" in problem.message
   }
 
-  match repo.publish_snapshot(remote_url, "", work, stage_snapshot_dir(ctx, "snapshot-nokey-dir", "snapshot-gen1")?, []) {
+  match repo.publish_snapshot(remote_url, work, stage_snapshot_dir(ctx, "snapshot-nokey-dir", "snapshot-gen1")?, []) {
     Ok(_) => test.fail("a snapshot without keys was published"),
     Err(problem) => assert "no repository snapshot verification key" in problem.message
   }
@@ -410,7 +410,7 @@ test test_publish_snapshot_refuses_to_replace_a_legacy_publication [fs, net, env
   fixture("snapshot-v1/metadata.sig").copy(to: fp"{root}/snapshot.sig")
   let before = fp"{root}/snapshot.json".read_bytes()?
   let signature = fp"{root}/snapshot.sig".read_bytes()?
-  match repo.publish_snapshot(f"file://{root}", "", test.temp_dir(ctx, name: "legacy-publish-work")?, stage_snapshot_dir(ctx, "legacy-publish-next", "snapshot-gen2")?, [key_bytes("next-key")?]) {
+  match repo.publish_snapshot(f"file://{root}", test.temp_dir(ctx, name: "legacy-publish-work")?, stage_snapshot_dir(ctx, "legacy-publish-next", "snapshot-gen2")?, [key_bytes("next-key")?]) {
     Ok(_) => test.fail("publication silently replaced legacy metadata without trusted reprovisioning"),
     Err(problem) => assert "header or field count" in problem.message
   }
@@ -679,7 +679,7 @@ test test_plan_over_local_repository_with_keys_requires_a_valid_snapshot [fs, pr
   let state = test.temp_dir(ctx, name: "snapshot-local-plan-state")?
   let xsh = runner()?
   let modules = path.absolute(p".")?
-  let mirror_url = f"file://{mirror}"
+  let source_repo_url = f"file://{mirror}"
 
   let unsigned_dir = test.temp_dir(ctx, name: "snapshot-local-plan-unsigned")?
   fixture("index.json").copy(to: fp"{unsigned_dir}/index.json")
@@ -694,7 +694,7 @@ test test_plan_over_local_repository_with_keys_requires_a_valid_snapshot [fs, pr
 
   let verified_output = test.temp_path(ctx, name: "snapshot-local-plan-verified.json")
   let verified_err = test.temp_path(ctx, name: "snapshot-local-plan-verified.err")
-  let verified = run.status XSH_HOST=$xsh XSH_MODULE_PATH=$modules XSH_PM_REPO=$mirror_url XSH_PM_REPO_KEY_FILE=$key_file XSH_PM_REPO_STATE_DIR=$state $xsh pm.xsh -- repo plan \
+  let verified = run.status XSH_HOST=$xsh XSH_MODULE_PATH=$modules XSH_PM_REPO=$source_repo_url XSH_PM_REPO_KEY_FILE=$key_file XSH_PM_REPO_STATE_DIR=$state $xsh pm.xsh -- repo plan \
     --repo $repository --root app --output $verified_output 2> $verified_err
 
   assert verified.ok == false
@@ -702,7 +702,7 @@ test test_plan_over_local_repository_with_keys_requires_a_valid_snapshot [fs, pr
 
   let keyless_output = test.temp_path(ctx, name: "snapshot-local-plan-keyless.json")
   let keyless_err = test.temp_path(ctx, name: "snapshot-local-plan-keyless.err")
-  let keyless = run.status XSH_HOST=$xsh XSH_MODULE_PATH=$modules XSH_PM_REPO=$mirror_url $xsh pm.xsh -- repo plan \
+  let keyless = run.status XSH_HOST=$xsh XSH_MODULE_PATH=$modules XSH_PM_REPO=$source_repo_url $xsh pm.xsh -- repo plan \
     --repo $repository --root app --output $keyless_output 2> $keyless_err
 
   assert keyless.ok, keyless_err.read_text()?
@@ -752,9 +752,9 @@ test test_snapshot_publication_retry_repairs_missing_commit_signature [fs, net, 
   let work = test.temp_dir(ctx, name: "retry-work")?
   let url = f"file://{root}"
   let keys = [key_bytes("signing-key")?]
-  repo.publish_snapshot(url, "", work, release, keys)
+  repo.publish_snapshot(url, work, release, keys)
   fp"{root}/snapshot.sig".remove()
-  repo.publish_snapshot(url, "", work, release, keys)
+  repo.publish_snapshot(url, work, release, keys)
   assert fp"{root}/snapshot.sig".exists()?
   assert fp"{root}/snapshot.sig".read_bytes()? == snapshot_bytes("snapshot-gen1", "metadata.sig")?
 }

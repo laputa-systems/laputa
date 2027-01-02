@@ -14,7 +14,7 @@ export const rel = "3"
 ## Runtime dependencies.
 export const deps = ["musl", "freetype", "expat"]
 ## Build dependencies.
-export const mkdeps_host = ["llvm-toolchain", "gluon", "pkgconf"]
+export const mkdeps_host = ["llvm-toolchain", "gluon"]
 ## Verified source inputs.
 export const upstream_sources = [
   {
@@ -116,9 +116,9 @@ export proc build(dest: Path) [fs, process, env, error] {
   let meson = process.which("meson")?
   let ninja = process.which("ninja")?
   let jobs = make.jobs()?
-  let pc = pm_env.pkg_config_context()?
+  let pc = pm_env.pkg_config_context()
   let source = p".".resolve()?
-  env ({LD_LIBRARY_PATH: pc.ld_library_path, PKG_CONFIG: pc.pkg_config, PKG_CONFIG_LIBDIR: pc.pkg_config_libdir, PKG_CONFIG_PATH: pc.pkg_config_path, PKG_CONFIG_SYSROOT_DIR: pc.pkg_config_sysroot}) {
+  env ({LD_LIBRARY_PATH: pc.ld_library_path, PKG_CONFIG_LIBDIR: pc.pkg_config_libdir, PKG_CONFIG_PATH: pc.pkg_config_path, PKG_CONFIG_SYSROOT_DIR: pc.pkg_config_sysroot}) {
     run $meson "setup" pm_env.meson_prefix_arg() pm_env.meson_libdir_arg() pm_env.meson_sysconfdir_arg() pm_env.meson_localstatedir_arg() \
       "-Ddefault_library=shared" "-Dxml-backend=expat" "-Dtools=disabled" "-Ddoc=disabled" \
       "-Dnls=disabled" "-Dtests=disabled" "-Dtests-external-fonts=disabled" "-Dcache-build=disabled" \

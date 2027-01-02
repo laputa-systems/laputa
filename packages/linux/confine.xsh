@@ -13,6 +13,7 @@ const private_headers: Map[List[Str]] = {
   block: ["fs/internal.h"],
   "block/partitions": ["block/blk-crypto-internal.h", "block/blk.h"],
   "drivers/acpi/x86": ["drivers/acpi/internal.h", "drivers/acpi/sleep.h"],
+  "drivers/ata": ["drivers/scsi/scsi_transport_api.h"],
   "drivers/base/firmware_loader": ["drivers/base/base.h"],
   "drivers/base/firmware_loader/builtin": ["drivers/base/firmware_loader/firmware.h"],
   "drivers/base/power": ["drivers/base/base.h"],
@@ -32,6 +33,7 @@ const private_headers: Map[List[Str]] = {
   "drivers/pci/pcie": ["drivers/pci/pci.h"],
   "drivers/pnp/pnpacpi": ["drivers/pnp/base.h"],
   "drivers/tty/serial/8250": ["drivers/tty/serial/serial_mctrl_gpio.h"],
+  "drivers/usb/storage": ["drivers/scsi/sd.h"],
   fs: ["mm/internal.h", "mm/vma.h"],
   "fs/efivarfs": ["fs/internal.h"],
   "fs/iomap": ["fs/internal.h"],
@@ -42,11 +44,13 @@ const private_headers: Map[List[Str]] = {
   "kernel/futex": ["kernel/locking/rtmutex_common.h"],
   "kernel/rcu": ["kernel/locking/rtmutex_common.h", "kernel/time/tick-internal.h", "kernel/time/tick-sched.h", "kernel/time/timekeeping.h"],
   "kernel/sched": ["io_uring/io-wq.h", "kernel/locking/mutex.h", "kernel/smpboot.h", "kernel/workqueue_internal.h"],
+  "kernel/trace": ["block/blk-crypto-internal.h", "block/blk.h"],
   lib: ["mm/internal.h", "mm/vma.h"],
   "lib/zstd/compress": ["lib/zstd/common"],
   "lib/zstd/decompress": ["lib/zstd/common"],
   mm: ["kernel/rcu/rcu.h"],
   "net/bridge/netfilter": ["net/bridge/br_private.h"],
+  "net/core": ["net/bridge/br_private.h"],
   "net/ethtool": ["net/core/dev.h"],
   "net/ipv4": ["net/core/devmem.h"],
   "net/ipv4/netfilter": ["net/netfilter/xt_repldata.h"],
@@ -97,10 +101,27 @@ pure with_own_scratch(task: make.MakeTask) -> make.MakeTask {
   {...task, env: {TMPDIR: task.outputs[0].parent.display()}}
 }
 
+## Whether kernel build tasks run confined. `choice` is `XSH_LINUX_KBUILD_CONFINE`: 1 confines, 0 does not, and without it the package manager's x86_64 builds do. `private_headers` covers no other architecture.
+export pure wanted(choice: Str, build_root: Str, arch: Str) -> Result[Bool, Error] {
+  fail f"XSH_LINUX_KBUILD_CONFINE is 0 or 1, not {choice}" unless choice in ["", "0", "1"]
+  return build_root != "" and arch == "x86_64" when choice == ""
+  choice == "1"
+}
+
+# Every task would fail on such a host, each with its own message.
+proc require_kernel_support(tool: Path) {
+  let nowhere: List[Path] = []
+  match linux.run_confined(process.command_argv(tool, [tool.display(), "--version"]), read: [p"/"], write: nowhere) {
+    Ok(_) => {}
+    Err(problem) => fail f"confined kernel tasks need a Linux kernel with Landlock ABI 6 (6.12 or later): {problem.message}. Set XSH_LINUX_KBUILD_CONFINE=0 to build without confinement"
+  }
+}
+
 proc confinement(tasks: List[make.MakeTask]) -> Result[make.Confinement?] {
-  return null when (e"XSH_LINUX_KBUILD_CONFINE" ?? "") != "1"
   let root = e"XSH_PM_BUILD_ROOT" ?? ""
+  return null unless wanted(e"XSH_LINUX_KBUILD_CONFINE" ?? "", root, e"XSH_PM_TARGET_ARCH" ?? "")?
   fail "confined kernel tasks need XSH_PM_BUILD_ROOT" when root == ""
+  require_kernel_support(fp"{root}/usr/bin/xsh")
   let runners = [fp"{entry}/vmlib/confined_task.xsh" for entry in (e"XSH_MODULE_PATH" ?? "").split(":") if fp"{entry}/vmlib/confined_task.xsh".exists()?]
   fail "confined kernel tasks need vmlib/confined_task.xsh on XSH_MODULE_PATH" when runners.is_empty()
   let tools = [tool for tool in [fp"{root}/usr/bin/xsh", fp"{root}/usr/bin", p"/bin/xsh", p"/usr/lib/llvm23", p"/lib"] if tool.exists()?]
@@ -113,7 +134,7 @@ proc confinement(tasks: List[make.MakeTask]) -> Result[make.Confinement?] {
   )
 }
 
-## Run kernel build tasks. When `XSH_LINUX_KBUILD_CONFINE` is 1, every task that writes below the top of the source tree runs confined: a compile reads its inputs, its include path and the listed private headers, but from the directory of an assembly source only headers and assembly. Any other task reads its inputs, and an archive of archives also the objects they name.
+## Run kernel build tasks. When `wanted` says so, every task that writes below the top of the source tree runs confined: a compile reads its inputs, its include path and the listed private headers, but from the directory of an assembly source only headers and assembly. Any other task reads its inputs, and an archive of archives also the objects they name.
 export proc run_tasks(tasks: List[make.MakeTask], jobs_count: Int) [fs, process, env, error] -> Result[Unit, Error] {
   let access = confinement(tasks)?
   make.run_tasks(if access == null { tasks } else { [with_own_scratch(task) for task in tasks] }, jobs_count, confinement: access)

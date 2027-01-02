@@ -29,6 +29,7 @@ const header_bytes = 16
 const level = 19
 const block_bytes = ext4_files.block_bytes
 const scan_bytes = 16MiB
+const sync_bytes = 32MiB
 
 # Smaller changed files share a frame. The base of a part of a larger file extends this far on both sides of it.
 const grouped_below = 1MiB
@@ -317,18 +318,50 @@ proc read_recipe(pack: Path, size: Int) -> Result[Opened, Error] {
   Opened(recipe: json.decode(text as Str)?.require_exact(Recipe)?, end: header_bytes + packed)
 }
 
-## Rebuild the release in PACK from BASE as three new files at OUTPUT, and return their digests. The caller has checked the digest of PACK and compares the returned digests with the signed ones. After a failure, partial files remain.
-export proc apply(pack: Path, base: Base?, output: Release) [fs, error] -> Result[List[FileDigest], Error] {
-  let size = pack.metadata()?.size
+## Check a partition's recipe and bind its base and outputs before modifying the target disk.
+export proc check_partition_recipe(pack: Path, size: Int, base: List[FileDigest], expected: List[FileDigest]) [fs, error] -> Result[Unit, Error] {
   let {recipe, end} = read_recipe(pack, size)?
   check_recipe(recipe, size - end)
+  guard recipe.base == base and recipe.output == expected else {
+    return Err(refuse("the pack does not describe the chosen generation and base"))
+  }
+}
+
+## Rebuild the release in PACK from BASE as three new files at OUTPUT, and return their digests. The caller has checked the digest of PACK and compares the returned digests with the signed ones. After a failure, partial files remain.
+export proc apply(pack: Path, base: Base?, output: Release) [fs, error] -> Result[List[FileDigest], Error] {
+  rebuild(pack, pack.metadata()?.size, base, output, null)
+}
+
+## Rebuild from the verified prefix of a sector-padded partition. A block device has no regular file size.
+## Bind all three outputs to the installer manifest before allocating files on the installed state partition.
+export proc apply_partition(pack: Path, size: Int, base: Base?, output: Release, expected: List[FileDigest]) [fs, error] -> Result[List[FileDigest], Error] {
+  rebuild(pack, size, base, output, expected)
+}
+
+proc rebuild(pack: Path, size: Int, base: Base?, output: Release, expected: List[FileDigest]?) -> Result[List[FileDigest], Error] {
+  let {recipe, end} = read_recipe(pack, size)?
+  check_recipe(recipe, size - end)
+  if expected != null and (recipe.output != expected or recipe.base.is_empty() != (base == null)) {
+    return Err(refuse("the pack does not describe the chosen generation and base"))
+  }
   let base_paths: List[Path] = if recipe.base.is_empty() { [] } else { base_files(base) }
   guard file_digests(base_paths)? == recipe.base else { return Err(refuse("the pack was made for another base")) }
 
   let paths = files(output)
   for {index, value: path} in paths |> enumerate { bytes.resize(path, recipe.output[index].size, create: true, exclusive: true) }
+  var pending = 0
   for copy in recipe.copies {
-    let _ = bytes.copy_file(base_paths[copy[0]], paths[copy[2]], source_offset: copy[1], dest_offset: copy[3], length: copy[4], create: false)?
+    var done = 0
+    while done < copy[4] {
+      let count = lower(copy[4] - done, sync_bytes - pending)
+      let _ = bytes.copy_file(base_paths[copy[0]], paths[copy[2]], source_offset: copy[1] + done, dest_offset: copy[3] + done, length: count, create: false)?
+      done += count
+      pending += count
+      if pending == sync_bytes {
+        for path in paths { fs.fsync(path) }
+        pending = 0
+      }
+    }
   }
   var offset = end
   for frame in recipe.frames {
@@ -337,7 +370,17 @@ export proc apply(pack: Path, base: Base?, output: Release) [fs, error] -> Resul
     guard data.len() == wanted else { return Err(refuse("the pack has a frame of another size than its recipe says")) }
     var used = 0
     for range in frame.output {
-      let _ = bytes.write_at(paths[range[0]], range[1] as UInt, data[used..used + range[2]])?
+      var done = 0
+      while done < range[2] {
+        let count = lower(range[2] - done, sync_bytes - pending)
+        let _ = bytes.write_at(paths[range[0]], (range[1] + done) as UInt, data[used + done..used + done + count])?
+        done += count
+        pending += count
+        if pending == sync_bytes {
+          for path in paths { fs.fsync(path) }
+          pending = 0
+        }
+      }
       used += range[2]
     }
     offset += frame.size

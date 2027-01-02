@@ -1,5 +1,6 @@
-##! The oxish and oxish-client recipes consume one pinned ssh-build release archive and split its executables into server and client.
+##! The oxish, oxish-client and oxish-keygen recipes split the executables of one pinned ssh-build release archive between them.
 use packages.oxish-client.PKGBUILD as client_recipe
+use packages.oxish-keygen.PKGBUILD as keygen_recipe
 use packages.oxish.PKGBUILD as oxish_recipe
 use pm.recipe
 use pm.types
@@ -28,10 +29,12 @@ proc stage_release(root: Path, omit: Str) -> Result[Path] {
   release
 }
 
-test the_server_and_client_recipes_pin_one_release_archive_per_architecture [fs, env, error] {
+test the_oxish_recipes_pin_one_release_archive_per_architecture [fs, env, error] {
   let root = path.absolute(p".")?
   assert client_recipe.upstream_sources == [oxish_recipe.upstream_sources[0]]
   assert client_recipe.ver == oxish_recipe.ver
+  assert keygen_recipe.upstream_sources == client_recipe.upstream_sources
+  assert keygen_recipe.ver == oxish_recipe.ver
 
   for arch in ["x86_64", "aarch64"] {
     let target = if arch == "x86_64" { types.X86_64LinuxMusl } else { types.Aarch64LinuxMusl }
@@ -61,7 +64,7 @@ test oxish_recipe_installs_the_release_executables_and_service_modules [fs, erro
   oxish_recipe.install_release(release, p"packages/oxish", dest)
 
   let installed_tools = [entry.name for entry in fs.children(fp"{dest}/usr/bin")?] |> sort
-  assert installed_tools == ["oxish-keygen", "oxish-server", "oxish-session"]
+  assert installed_tools == ["oxish-server", "oxish-session"]
 
   for tool in installed_tools {
     let installed = fp"{dest}/usr/bin/{tool}"
@@ -100,8 +103,20 @@ test oxish_client_recipe_installs_the_clients_as_ssh_scp_and_sftp_without_the_se
   }
 }
 
+test the_server_and_the_client_each_bring_the_generator_and_not_each_other [fs, env, error] {
+  let root = path.absolute(p".")?
+  for target in [types.X86_64LinuxMusl, types.Aarch64LinuxMusl] {
+    let server = recipe.load_package_for_target(fp"{root}/packages/oxish", target)?
+    let client = recipe.load_package_for_target(fp"{root}/packages/oxish-client", target)?
+    assert "oxish-keygen" in server.runtime_only_deps and "oxish-client" not in server.runtime_only_deps
+    assert "oxish-keygen" in client.runtime_only_deps and "oxish" not in client.runtime_only_deps
+  }
+  let owners = [entry.path for recipe_files in [oxish_recipe.filetree, client_recipe.filetree, keygen_recipe.filetree] for entry in recipe_files if entry.path == p"usr/bin/oxish-keygen"]
+  assert owners.len() == 1
+}
+
 test oxish_recipe_refuses_a_release_missing_an_executable_or_document [fs, error] { |ctx|
-  for omit in ["bin/oxish-server", "bin/oxish-session", "bin/oxish-keygen", "provenance.json"] {
+  for omit in ["bin/oxish-server", "bin/oxish-session", "provenance.json"] {
     let root = test.temp_dir(ctx, name: f"oxish missing {omit.replace("/", with: "-")}")?
     let release = stage_release(root, omit)?
     assert oxish_recipe.install_release(release, p"packages/oxish", fp"{root}/dest") is Err(_)

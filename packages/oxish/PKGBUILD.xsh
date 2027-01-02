@@ -1,6 +1,7 @@
-##! The OxiSH SSH server, session helper and key generator, installed from the checksum-pinned
-##! ssh-build release archive. The `oxish-client` package installs the clients of the same release.
+##! The OxiSH SSH server and session helper, installed from the checksum-pinned ssh-build release
+##! archive. `oxish-keygen` installs the key generator and `oxish-client` the clients of the same release.
 ##! Laputa builds no SSH implementation; the archive is the only source.
+use packages.oxish-keygen.PKGBUILD as keygen
 use packages.upstream_pins
 
 ## Package name.
@@ -13,7 +14,7 @@ export const package_kind = "payload"
 export const ver = upstream_pins.oxish_version
 
 ## Package release revision.
-export const rel = "3"
+export const rel = "4"
 
 ## The archive executables are static-pie; they link no shared library.
 export const deps: List[Str] = []
@@ -22,7 +23,7 @@ export const deps: List[Str] = []
 export const mkdeps_host: List[Str] = []
 
 ## The service modules are xinit services and the host-key oneshot runs under `xsh`.
-export const runtime_only_deps = ["xinit", "xsh"]
+export const runtime_only_deps = ["oxish-keygen", "xinit", "xsh"]
 
 ## Preserve the released binaries without stripping; the archive provenance names their digests.
 export const nostrip = true
@@ -61,10 +62,6 @@ export let upstream_sources = [
 ## Installed package file tree.
 export const filetree = [
   {
-    path: p"usr/bin/oxish-keygen",
-    kind: "binary",
-  },
-  {
     path: p"usr/bin/oxish-server",
     kind: "binary",
   },
@@ -98,31 +95,16 @@ export const filetree = [
   },
 ]
 
-const executables = ["oxish-keygen", "oxish-server", "oxish-session"]
+const executables: List[keygen.Executable] = [
+  {member: "oxish-server", installed: "oxish-server"},
+  {member: "oxish-session", installed: "oxish-session"},
+]
 
 ## Install an unpacked release archive (`release/bin/<executable>`, the licenses and
 ## `provenance.json`) and the two service modules from `files` under `dest`. A missing
 ## member fails the build, so a release that drops an executable never produces a package.
 export proc install_release(release: Path, files: Path, dest: Path) [fs, error] {
-  for tool in executables {
-    let source = fp"{release}/bin/{tool}"
-
-    guard source.exists() else {
-      fail f"oxish release archive is missing bin/{tool}"
-    }
-
-    fs.install(source, fp"{dest}/usr/bin/{tool}", 0o755, parents: true, overwrite: true)
-  }
-
-  for document in upstream_pins.oxish_release_documents {
-    let source = fp"{release}/{document}"
-
-    guard source.exists() else {
-      fail f"oxish release archive is missing {document}"
-    }
-
-    fs.install(source, fp"{dest}/usr/share/oxish/{document}", 0o644, parents: true, overwrite: true)
-  }
+  keygen.install_executables(release, dest, name, executables)
 
   fs.install(fp"{files}/service.xsh", fp"{dest}/usr/lib/xinit/services/oxish.xsh", 0o644, parents: true, overwrite: true)
   fs.install(

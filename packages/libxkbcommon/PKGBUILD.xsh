@@ -17,7 +17,7 @@ export const rel = "1"
 export const deps = ["musl", "xkeyboard-config"]
 
 ## Exported declaration `mkdeps_host`.
-export const mkdeps_host = ["llvm-toolchain", "gluon", "pkgconf", "xkeyboard-config"]
+export const mkdeps_host = ["llvm-toolchain", "gluon", "xkeyboard-config"]
 
 ## Exported declaration `upstream_sources`.
 export const upstream_sources = [
@@ -138,7 +138,7 @@ yacc = 'vendored parser'
   meson.write(text)
 }
 
-# pkgconf reports xkeyboard-config.pc's path variables under the build root's
+# Meson reports xkeyboard-config.pc's path variables under the build root's
 # sysroot, so the legacy root read from xkb_base would name the build root.
 # Without it, meson falls back to prefix/datadir/X11/xkb, the installed path.
 proc patch_legacy_root() {
@@ -168,18 +168,17 @@ endforeach
 export proc build(dest: Path) [fs, process, env, error] {
   let meson = process.which("meson")?
   let ninja = process.which("ninja")?
-  let pc = pm_env.pkg_config_context()?
+  let pc = pm_env.pkg_config_context()
   patch_vendored_parser()
   patch_legacy_root()
 
   env ({
     LD_LIBRARY_PATH: pc.ld_library_path,
-    PKG_CONFIG: pc.pkg_config,
     PKG_CONFIG_LIBDIR: pc.pkg_config_libdir,
     PKG_CONFIG_PATH: pc.pkg_config_path,
     PKG_CONFIG_SYSROOT_DIR: pc.pkg_config_sysroot,
   }) {
-    # The extension paths default to xkeyboard-config.pc's xkb_root, which pkgconf
+    # The extension paths default to xkeyboard-config.pc's xkb_root, which Meson
     # reports under the build root's sysroot; name the installed paths instead.
     run $meson "setup" pm_env.meson_prefix_arg() pm_env.meson_libdir_arg() pm_env.meson_sysconfdir_arg() "-Ddefault_library=shared" "-Dxkb-config-root=/usr/share/X11/xkb" "-Dxkb-config-versioned-extensions-path=/usr/share/xkeyboard-config-2.d" "-Dxkb-config-unversioned-extensions-path=/usr/share/xkeyboard-config.d" "-Denable-docs=false" "-Denable-tools=false" "-Denable-x11=false" "-Denable-wayland=false" "-Denable-xkbregistry=false" "-Denable-bash-completion=false" "build"
     run $ninja "-C" "build" "-j1" "libxkbcommon.so.0.13.2"

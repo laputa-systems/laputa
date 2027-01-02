@@ -14,7 +14,7 @@ const roots = [
 
 cli main ci(arch: Str) {
   let paths = [
-    ".github/workflows/ci.yml", "qualification/native-recipes", "pm/native_build.xsh", "packages/pkgconf",
+    ".github/workflows/ci.yml", "qualification/native-recipes", "pm/native_build.xsh",
     @[f"packages/{name}" for name in roots],
   ]
   let changed = run.text git diff --name-only --no-renames "HEAD^1" HEAD "--" @paths

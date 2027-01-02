@@ -15,7 +15,7 @@ export const package_kind = "payload"
 export const ver = "0.1.0"
 
 ## Package release revision.
-export const rel = "12"
+export const rel = "13"
 
 ## The executables are static; they link no shared library.
 export const deps: List[Str] = []
@@ -27,7 +27,7 @@ export const runtime_only_deps = ["font-ttf-dejavu-sans"]
 export const mkdeps_target = ["musl"]
 
 ## Host-side build dependencies.
-export const mkdeps_host = ["rust-nightly", "llvm-toolchain", "cmake", "gluon"]
+export const mkdeps_host = ["rust-nightly", "llvm-toolchain"]
 
 ## The compositor and its clients come from one commit.
 export let upstream_sources = upstream_pins.tinyland_workspace_sources.push(rust_nightly.upstream_sources[2])
@@ -127,9 +127,6 @@ export proc build(dest: Path) [fs, process, env, error] {
     PATH: f"{toolchain}/bin:{cc.parent}:{e"PATH" ?? ""}",
     CC: cc.display(),
     HOST_CC: cc.display(),
-    CMAKE_GENERATOR: "Ninja",
-    # img's CMake install populates Cargo's OUT_DIR before rustc links the codecs.
-    DESTDIR: "",
     CARGO_HOME: fp"{fs.cwd()?}/.cargo-home".display(),
     TINYLAND_REVISION: upstream_pins.tinyland_revision,
     CARGO_PROFILE_RELEASE_LTO: "true",

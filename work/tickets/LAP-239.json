@@ -7,7 +7,7 @@
   },
   "title": "Show that the station image needs no wpa_supplicant",
   "priority": "P1",
-  "state": "open",
+  "state": "closed",
   "campaign": "laputa-station",
   "problem": "The aim is a system without wpa_supplicant, wpa_cli and wpa_passphrase. On the branch the execution census finds none of them in 142 packages, 869 files and 57 executions.",
   "recommendation": "Repeat the census on the landed image. Keep the default profile unchanged until physical trials and a security review pass.",
@@ -23,5 +23,10 @@
       "repo": "laputa-systems/laputa",
       "id": "LAP-238"
     }
-  ]
+  ],
+  "resolution": "done",
+  "completion": {
+    "revision": "140678e11471737bc97583b9a7ad559cc4f5b851",
+    "verified": "The execution census of qemu-workstation-station passed on 2027-01-02: none of the three wpa_* tools in 130 packages, 877 files and 43 executions."
+  }
 }

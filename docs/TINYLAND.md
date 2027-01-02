@@ -377,16 +377,20 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   permit :wheel
   permit nopass :wheel as root cmd /usr/lib/laputa/drives-root.xsh args
   permit nopass :wheel as root cmd /usr/lib/laputa/wifi-root.xsh args
+  permit nopass :wheel as root cmd /usr/lib/laputa/power-root.xsh args
   ```
 
-  The last matching rule wins, so keep them in this order. The last two let `drives` and `wifi` work. A
-  system whose installer set a password before one of them existed needs its line added by
-  hand.
-- **`doas poweroff` turns the machine off and `doas reboot` restarts it.** Both ask PID 1, which
-  [stops the services and unmounts the filesystems](BOOT.md#shutdown) first. Nobody is asked about unsaved
-  work: every window closes at once. They need the password as every `doas` does, and without `doas` they
-  say so and change nothing. The launcher has no entry for them and the power button does nothing
-  ([LAP-226](../work/tickets/LAP-226.json)). A drill turns a copy of the built image off, restarts it and then cuts its power, and
+  The last matching rule wins, so keep them in this order. The last three let `drives`, `wifi` and the
+  launcher's power entries work. A system whose installer set a password before one of them existed needs its
+  line added by hand.
+- **"Turn off" and "Restart" are in the launcher.** Each opens a terminal and waits for a word, `off` or
+  `restart`; a mistaken Enter only closes it. Nobody is asked about unsaved work: every window closes at once.
+  They need no password, because `doas` runs their root step, `power-root.xsh`, for members of `wheel`. That
+  step serves only the user who has the screen and the keyboard, as the [seat service](SEAT.md#who-may-ask) says.
+- **`doas poweroff` and `doas reboot` do the same from a terminal.** They need the password as every `doas`
+  does, and without `doas` they say so and change nothing. All four ask PID 1, which
+  [stops the services and unmounts the filesystems](BOOT.md#shutdown) first. The power button does nothing
+  ([LAP-226](../work/tickets/LAP-226.json)). A drill turns a copy of the built image off from the launcher, restarts it with `doas` and then cuts its power, and
   asks each next boot whether the filesystem had to be repaired:
 
   ```sh
@@ -610,6 +614,53 @@ Run the full drill with
 ```sh
 make wifi-workstation
 ```
+
+### Experimental native Wi-Fi station
+
+`qemu-workstation-station` is the Workstation with the XSH station of `system/wifi_*.xsh`
+instead of `wpa_supplicant`. Nothing installs it unless you name it, and `qemu-workstation`
+keeps `wpa_supplicant`. Its overlay goes over the one of the Workstation, so the two images
+differ only in the Wi-Fi files and in the package. It is qualified on simulated radios only: no
+physical adapter has run it, and nobody outside the project has reviewed its security.
+
+- **WPA2 with a password and WPA3 work.** WPA3 needs group 19, hash-to-element and protected
+  management frames. The station repeats its commit when the access point asks for an
+  anti-clogging token. WPA2 uses protected management frames when offered or required, including
+  PSK-SHA256, and keeps the legacy handshake for access points without them. An adapter without
+  BIP-CMAC-128 can't join an access point that offers them. A mixed WPA2/WPA3
+  offer selects WPA3 without falling back to WPA2 on a failed join. Open networks aren't listed.
+- **Another access point of the same network takes over** when the one in use goes away. The
+  station checks the association on link events and every ten seconds as a backstop. The address
+  stays. The station doesn't leave a weak access point for a stronger one.
+- **Each saved network in range gets its turn** when one refuses, and then each of its access
+  points.
+- **The station comes back by itself** after the radio was switched off, or after the adapter
+  was unplugged and plugged in again. An adapter with another hardware address joins too, but
+  `dhcpc` keeps using the old address and gets no lease until its service restarts.
+- **The protection is shown before the password is requested.** A join carries the selected WPA2
+  or WPA3 protection to the station; if the offer changes, it refuses before starting a different
+  handshake. Other refusals carry no reason: `wifi` says "station unavailable or request refused"
+  for a wrong password as well as for a station that doesn't run.
+- The saved networks are in `/var/lib/laputa-station/networks`, which only root reads. For WPA3
+  that is the password itself, because the handshake needs it. Networks saved by
+  `wpa_supplicant` are not taken over.
+
+The image needs an XSH with the `crypto.sae_p256_*` functions, which the release in
+`ci/xsh-release.sums` may lack: build the seed from such a checkout with `make seed XSH_ROOT=...`.
+
+The proof runs the Wi-Fi proof above against two access points on two radios, and also moves
+between them in both directions, with WPA3 and with WPA2, and while the session is locked. The
+access point is `hostapd`, which no package has: `HOSTAPD` names a directory with the program
+and its libraries, built with `CONFIG_DRIVER_NL80211=y`, `CONFIG_LIBNL32=y`, `CONFIG_SAE=y` and the
+run path `/usr/lib/laputa-drill`. They reach the guest on the drill's disk and are not in the image:
+
+```sh
+make wifi-workstation-station HOSTAPD=/path/to/directory
+make census-workstation CENSUS_PROFILE=qemu-workstation-station
+```
+
+The census fails when `wpa_supplicant`, `wpa_cli` or `wpa_passphrase` is in the package graph, among
+the installed files or in the trace. Its guest has no adapter, so there the station only waits.
 
 ### Measure presentation
 

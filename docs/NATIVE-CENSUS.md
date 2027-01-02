@@ -37,19 +37,12 @@ From the repository root, with the pinned host tools on `PATH`, run
 
 ```sh
 export XSH_MODULE_PATH="$PWD"
-xsh qualification/native-census/census.xsh -- dependencies
-xsh qualification/native-census/census.xsh -- dependencies --providers llvm-toolchain
-xsh qualification/native-census/census.xsh -- ratchet HEAD^1
+xsh qualification/native-census/census.xsh -- dependencies llvm-toolchain
 ```
 
-The default provider is CMake. Compare the output with
-[`cmake.json`](../qualification/native-census/cmake.json). When retiring a
-dependency, regenerate that file with `dependencies` piped through `jaq .` and
-review the removed edges. Tests compare the allowance to the resolved graph.
-CI also rejects additions relative to the integration parent, including a new
-consumer in place of a removed one. The graph records declarations. Cargo build
-scripts, generation tools and the producers of imported artifacts still need
-separate source and execution checks.
+The graph records declarations. Cargo build scripts, generation tools and the
+producers of imported artifacts still need separate source and execution checks.
+`tests/system/build_closure.xsh` fails when a package needs CMake or pkgconf.
 
 The native recipe comparison runs all selected PM proofs with no network in
 the build container. On each native Linux host with Docker, fetch the pinned
@@ -93,7 +86,7 @@ host generators; those recipes are not ported. `maintenance-ratchet` rejects a
 new package, tool name or output entry in `maintenance.json`, or a new
 generator, tool or output in the Linux regeneration manifest, relative to the
 given revision; versions and source strings are not compared, so pin bumps pass.
-It runs in CI beside the CMake ratchet.
+It runs in CI.
 
 `tests/pm/linux_regeneration.xsh` checks manifest rejection cases,
 `tests/pm/perlasm.xsh` compares perlasm helper outputs with literals derived

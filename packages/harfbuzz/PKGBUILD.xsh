@@ -16,7 +16,7 @@ export const rel = "2"
 ## Runtime dependencies.
 export const deps = ["musl", "freetype"]
 ## Build dependencies.
-export const mkdeps_host = ["llvm-toolchain", "pkgconf"]
+export const mkdeps_host = ["llvm-toolchain"]
 ## Verified source archive.
 export const upstream_sources = [
   {
@@ -104,19 +104,18 @@ export proc build(dest: Path) [fs, process, env, error] {
   let triple = f"{pm_util.target_arch()?}-linux-musl"
   let cxx = process.which("c++")?
   let cc = process.which("cc")?
-  let pc = make.pkg_config_flags(pm_env.pkg_config_context()?, ["freetype2"])?
-  let {cflags: pc_cflags, libs: pc_libs, ..} = pc
+  let sysroot = pm_env.target_root()
   let compiled = make.compile_lo_tasks(
     cxx, triple,
     ["-Oz", "-DNDEBUG", "-DHB_MINI", "-std=gnu++11", "-flto=thin", "-fvisibility-inlines-hidden", "-fno-rtti", "-fno-exceptions", "-fno-threadsafe-statics"],
     ["-DHAVE_ATEXIT", "-DHAVE_MPROTECT", "-DHAVE_SYSCONF", "-DHAVE_GETPAGESIZE", "-DHAVE_MMAP", "-DHAVE_ISATTY", "-DHAVE_UNISTD_H", "-DHAVE_SYS_MMAN_H", "-DHAVE_STDBOOL_H", "-DHAVE_PTHREAD", "-DHAVE_FREETYPE=1", "-DHAVE_FT_GET_VAR_BLEND_COORDINATES", "-DHAVE_FT_SET_VAR_BLEND_COORDINATES", "-DHAVE_FT_DONE_MM_VAR", "-DHAVE_FT_GET_TRANSFORM"],
-    ["-Isrc", @pc_cflags], p".", source_files()?, p"obj",
+    ["-Isrc", f"-I{sysroot}/usr/include/freetype2"], p".", source_files()?, p"obj",
   )
   let output = p"obj/libharfbuzz.so.0.61500.0"
   let base_link = make.link_shared_task(cc, triple, compiled.objects, "libharfbuzz.so.0", [], output, compiled.deps)
   # Dependencies follow the objects, so --as-needed does not discard FreeType.
   let objects = compiled.objects
-  let link = {...base_link, argv: [cc, "-target", triple, "-shared", "-Wl,-soname,libharfbuzz.so.0", "-flto=thin", @objects, @pc_libs, "-lm", "-o", output]}
+  let link = {...base_link, argv: [cc, "-target", triple, "-shared", "-Wl,-soname,libharfbuzz.so.0", "-flto=thin", @objects, f"-L{sysroot}/usr/lib", "-lfreetype", "-lm", "-o", output]}
   make.run_tasks(compiled.tasks.push(link), make.jobs()?)
   fs.install(output, fp"{dest}/usr/lib/libharfbuzz.so.0.61500.0", 0o755, parents: true, overwrite: true)
   fp"{dest}/usr/lib/libharfbuzz.so.0".symlink(to: p"libharfbuzz.so.0.61500.0")

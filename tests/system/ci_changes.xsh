@@ -34,7 +34,7 @@ test test_the_tests_run_unless_every_path_is_a_skipped_document [fs, error] {
   assert changes.needs_tests(patterns, ["docs/PM.md", "Makefile"])
   assert changes.needs_tests(patterns, ["xinit/docs/demo-service.xsh"])
   assert changes.needs_tests(patterns, ["packages/linux/README.md"])
-  assert changes.needs_tests(patterns, ["mirror/README.md"])
+  assert changes.needs_tests(patterns, ["tests/pm/fixtures/trust-server/Cargo.toml"])
   assert changes.needs_tests(patterns, ["tests/pm/fixtures/trust-update/README.md"])
   assert changes.needs_tests(patterns, [".github/workflows/ci.yml"])
   assert changes.needs_tests(patterns, ["ci/changes.xsh"])

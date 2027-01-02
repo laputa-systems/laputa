@@ -50,6 +50,7 @@ const UNCONFINED: Map[Str, Str] = {
   "dhcp-wlan0": "not measured yet: it configures the network and writes the lease and resolver files",
   "dhcp6-eth0": "not measured yet: it configures the network and writes the lease and resolver files",
   doas: "starts commands under the target account and must be able to change credentials",
+  "laputa-station": "not measured yet: it controls the wireless device through netlink and writes the saved networks",
   "laputa-timers": "runs the maintenance jobs, which need the whole system",
   "ntpd-rs": "not measured yet: it needs a network, its configuration and the clock",
   oxish: "starts login sessions, which need the whole system",

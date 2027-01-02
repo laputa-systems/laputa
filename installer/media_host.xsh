@@ -4,6 +4,7 @@ use installer.payload
 use pm.generation
 use pm.types as pm_types
 use system.boot_next
+use system.ext4_files
 use system.image as system_image
 
 pure efi_boot_filename(arch: Str) -> Result[Str] {
@@ -401,8 +402,33 @@ export proc validate_combined_bundle(bundle: ProfileBundle, arch: Str) [fs, erro
 ## Loader inputs for the installed system.
 export enum InstalledLoader { BareKernel(Path), StubKernel(Path, Path) }
 
-## Stage the manifest and installed loader inputs for one raw generation image.
-export proc stage_installer_payload(share: Path, arch: Str, loader: InstalledLoader, bundle: ProfileBundle, rootfs: Path) [fs, error] {
+# Setup asks for a password and zone before writing the target. Keep those inputs readable on the live root.
+proc stage_setup_inputs(share: Path, image: Path, receipt: Path) {
+  let files = ext4_files.file_blocks(image)?
+  let expected = receipt.read_bytes()?
+  var found = false
+  for file in files {
+    if file.path == "/var/lib/laputa/generation.json" {
+      guard file.size == expected.len() and ext4_files.read_file(image, file, 0, file.size)? == expected else {
+        fail "the image and its published generation receipt differ"
+      }
+      (share / "generation.json").write(expected)
+      found = true
+    } else if file.path == "/etc/tinyland/desktop.conf" or file.path.starts_with("/usr/share/zoneinfo/") {
+      let path = file.path[1..]
+      guard [name for name in path.split("/") if name in ["", ".", ".."]].is_empty() and file.size <= 1MiB else {
+        fail f"invalid installer setup input {file.path}"
+      }
+      let output = share / path
+      output.parent().mkdir()
+      output.write(ext4_files.read_file(image, file, 0, file.size)?)
+    }
+  }
+  fail "the image lacks a generation receipt" unless found
+}
+
+## Stage the manifest and loader inputs. A combined medium keeps the kernel inside its release pack.
+export proc stage_installer_payload(share: Path, arch: Str, loader: InstalledLoader, bundle: ProfileBundle, rootfs: Path, pack: Path? = null) [fs, error] {
   fp"{share}/esp".mkdir()
   match loader {
     BareKernel(kernel) => {
@@ -411,10 +437,21 @@ export proc stage_installer_payload(share: Path, arch: Str, loader: InstalledLoa
     }
     StubKernel(stub, kernel) => {
       stub.copy(to: fp"{share}/{payload.payload_efi_stub_path}", overwrite: true)
-      kernel.copy(to: fp"{share}/{payload.payload_efi_kernel_path}", overwrite: true)
+      if pack == null {
+        kernel.copy(to: fp"{share}/{payload.payload_efi_kernel_path}", overwrite: true)
+      }
     }
   }
 
+  var packed: payload.Packed? = null
+  if pack != null {
+    guard arch == "x86_64" and loader is StubKernel(_, _) else { fail "packed installation needs an EFI stub" }
+    stage_setup_inputs(share, rootfs, bundle.receipt)
+    packed = payload.Packed(
+      object: {size: pack.metadata()?.size, sha256: hash.sha256(pack)?.hex()},
+      kernel: {size: bundle.kernel.metadata()?.size, sha256: hash.sha256(bundle.kernel)?.hex()},
+    )
+  }
   payload.payload_write(
     fp"{share}/payload.json",
     {
@@ -423,6 +460,7 @@ export proc stage_installer_payload(share: Path, arch: Str, loader: InstalledLoa
       image_bytes: rootfs.metadata()?.size,
       image_sha256: hash.sha256(rootfs)?.hex(),
       receipt_sha256: hash.sha256(bundle.receipt)?.hex(),
+      pack: packed,
     },
   )
 }

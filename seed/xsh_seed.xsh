@@ -430,7 +430,8 @@ proc xsh_seed_is_shell_link(shell: Path) -> Result[Bool] {
   (shell.is_symlink() ?? false) and shell.readlink()? == p"xsh"
 }
 
-proc xsh_seed_publish_binary(source: Path, dest: Path) {
+## Install a built binary as an executable, unless the same bytes are already there.
+export proc xsh_seed_publish_binary(source: Path, dest: Path) [fs, error] {
   guard source.exists() else {
     return Err(SeedError.Missing(f"cargo did not produce {source}"))
   }

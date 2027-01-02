@@ -28,7 +28,7 @@ test test_cargo_interrupt_stops_descendant_and_preserves_signal [fs, process, en
   let root = fp"{ctx.temp_root}/repo-snapshot-interrupt"
   let integration = fp"{root}/tests/integration"
   integration.mkdir()
-  fp"{root}/mirror".mkdir()
+  fp"{root}/tests/pm/fixtures/trust-server".mkdir()
   for name in ["repo_snapshot_installed.xsh", "maintained_guest.xsh"] {
     fp"{source}/{name}".copy(to: fp"{integration}/{name}")
   }

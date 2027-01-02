@@ -7,7 +7,6 @@ bison
 buildlib
 ca-certificates
 chromium
-cmake
 crabc-dev
 crabc-runtime
 crabtables
@@ -74,8 +73,8 @@ musl
 ntpd-rs
 oxish
 oxish-client
+oxish-keygen
 perf
-pkgconf
 play
 rust-fontconfig
 rust-nightly

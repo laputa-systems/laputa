@@ -1,4 +1,4 @@
-##! Power drill: on a copy of the built qemu-workstation image, `doas poweroff`, `doas reboot` and a power cut, each followed by a boot that asks the kernel whether the filesystem had to be repaired.
+##! Power drill: on a copy of the built qemu-workstation image, the launcher's entry that turns the machine off, `doas reboot` and a power cut, each followed by a boot that asks the kernel whether the filesystem had to be repaired.
 ##!   xsh tests/integration/workstation_power.xsh -- [--memory 4G] [--minutes 10]
 ##! Only the boot after the cut may find something to repair. --minutes bounds each of the four boots.
 use system.build

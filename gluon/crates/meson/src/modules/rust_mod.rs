@@ -1,4 +1,5 @@
 /// Rust helpers module: test, bindgen, proc_macro.
+use crate::builtins::functions::resolved_file_path;
 use crate::objects::*;
 use crate::vm::*;
 
@@ -16,52 +17,12 @@ pub fn register(vm: &mut VM) {
 }
 
 fn rust_test(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Object, String> {
-    let positional = VM::get_positional_args(args);
-
-    let name = match positional.first() {
-        Some(Object::String(s)) => s.clone(),
-        _ => return Err("rust.test: first argument must be a test name".to_string()),
-    };
-
-    let target = match positional.get(1) {
-        Some(obj @ Object::BuildTarget(_)) => obj.clone(),
-        _ => return Err("rust.test: second argument must be a build target".to_string()),
-    };
-
-    let args_list = VM::get_arg_string_array(args, "args");
-    let should_fail = VM::get_arg_bool(args, "should_fail", false);
-    let timeout = VM::get_arg_int(args, "timeout", 30);
-    let suite = VM::get_arg_string_array(args, "suite");
-    let protocol = VM::get_arg_str(args, "protocol", 99)
-        .unwrap_or("rust")
-        .to_string();
-    let is_parallel = VM::get_arg_bool(args, "is_parallel", true);
-    let dependencies = match VM::get_arg_value(args, "dependencies") {
-        Some(Object::Array(arr)) => arr.clone(),
-        _ => Vec::new(),
-    };
-
-    let env_map = match VM::get_arg_value(args, "env") {
-        Some(Object::Environment(e)) => e.to_map(),
-        _ => std::collections::HashMap::new(),
-    };
-
-    vm.build_data.tests.push(TestDef {
-        name,
-        exe: target.clone(),
-        args: args_list,
-        env: env_map,
-        should_fail,
-        timeout,
-        workdir: VM::get_arg_str(args, "workdir", 99).map(|s| s.to_string()),
-        protocol,
-        priority: VM::get_arg_int(args, "priority", 0),
-        suite,
-        depends: dependencies,
-        is_parallel,
-        verbose: VM::get_arg_bool(args, "verbose", false),
-    });
-
+    let protocol = VM::get_arg_str(args, "protocol", usize::MAX).unwrap_or("rust");
+    let test = crate::builtins::functions::test_definition(vm, args, protocol, true)?;
+    if !matches!(test.exe, Object::BuildTarget(_)) {
+        return Err("rust.test: second argument must be a build target".to_string());
+    }
+    vm.build_data.tests.push(test);
     Ok(Object::None)
 }
 
@@ -70,7 +31,7 @@ fn rust_bindgen(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Object, 
 
     let input = match positional.first() {
         Some(Object::String(s)) => s.clone(),
-        Some(Object::File(f)) => f.path.clone(),
+        Some(Object::File(f)) => resolved_file_path(vm, f),
         _ => VM::get_arg_str(args, "input", 0)
             .ok_or("rust.bindgen: 'input' is required")?
             .to_string(),
@@ -129,10 +90,12 @@ fn rust_bindgen(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Object, 
         feed: false,
         install: false,
         install_dir: Vec::new(),
+        install_mode: None,
         install_tag: Vec::new(),
+        subproject: vm.subproject_name.clone(),
         build_by_default: true,
         build_always_stale: false,
-        env: std::collections::HashMap::new(),
+        env: Vec::new(),
         subdir: vm.current_subdir.clone(),
     });
 
@@ -152,7 +115,7 @@ fn rust_proc_macro(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Objec
         .skip(1)
         .filter_map(|o| match o {
             Object::String(s) => Some(s.clone()),
-            Object::File(f) => Some(f.path.clone()),
+            Object::File(f) => Some(resolved_file_path(vm, f)),
             _ => None,
         })
         .collect();
@@ -176,6 +139,8 @@ fn rust_proc_macro(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Objec
         objects: Vec::new(),
         dependencies,
         include_dirs: Vec::new(),
+        include_dir_system: None,
+        pkgconfig_include_dirs: None,
         link_with: Vec::new(),
         link_whole: Vec::new(),
         link_args: Vec::new(),
@@ -188,6 +153,7 @@ fn rust_proc_macro(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Objec
         install: false,
         install_dir: None,
         install_mode: None,
+        install_tag: None,
         install_rpath: String::new(),
         build_rpath: String::new(),
         pic: Some(true),
@@ -213,6 +179,7 @@ fn rust_proc_macro(vm: &mut VM, _obj: &Object, args: &[CallArg]) -> Result<Objec
         soversion: None,
         darwin_versions: None,
         shared_library_only: false,
+        subproject: vm.subproject_name.clone(),
     };
 
     let target_ref = BuildTargetRef {
