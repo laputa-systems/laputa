@@ -615,7 +615,7 @@ xsh tests/integration/g2_lifecycle.xsh --xsh PATH/TO/xsh \
 ```
 
 Without `--oxish-keygen` the test extracts `usr/bin/oxish-keygen` from the
-`oxish` package artifact under `LAPUTA_ARTIFACT_STORE` (default
+`oxish-keygen` package artifact under `LAPUTA_ARTIFACT_STORE` (default
 `.out/artifacts/x86_64/v2/sha256`). The host needs KVM, `strace`, `unshare`,
 `mount`, `ssh-keygen`, and the bundle's `vmlinuz`, `disk.img`, and
 `generation.json`. The artifact store must hold `baselayout`, `musl`, `xsh`,

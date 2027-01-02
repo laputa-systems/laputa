@@ -102,5 +102,5 @@ belong in this repository.
 
 The SSH server, session helper, client and key generator are built in
 `laputa-systems/ssh-build`. `packages/upstream_pins.xsh` holds the one release pin: the
-`oxish` package installs the server and its xinit service modules, and `oxish-client`
-installs the client as `/usr/bin/ssh`. Do not add an SSH implementation here.
+`oxish` package installs the server and its xinit service modules, `oxish-client`
+installs the client as `/usr/bin/ssh`, and both need `oxish-keygen`. Do not add an SSH implementation here.

@@ -73,6 +73,7 @@ musl
 ntpd-rs
 oxish
 oxish-client
+oxish-keygen
 perf
 play
 rust-fontconfig

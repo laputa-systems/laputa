@@ -377,16 +377,20 @@ Not shown: aarch64, and a physical GPU, sound card or touchpad.
   permit :wheel
   permit nopass :wheel as root cmd /usr/lib/laputa/drives-root.xsh args
   permit nopass :wheel as root cmd /usr/lib/laputa/wifi-root.xsh args
+  permit nopass :wheel as root cmd /usr/lib/laputa/power-root.xsh args
   ```
 
-  The last matching rule wins, so keep them in this order. The last two let `drives` and `wifi` work. A
-  system whose installer set a password before one of them existed needs its line added by
-  hand.
-- **`doas poweroff` turns the machine off and `doas reboot` restarts it.** Both ask PID 1, which
-  [stops the services and unmounts the filesystems](BOOT.md#shutdown) first. Nobody is asked about unsaved
-  work: every window closes at once. They need the password as every `doas` does, and without `doas` they
-  say so and change nothing. The launcher has no entry for them and the power button does nothing
-  ([LAP-226](../work/tickets/LAP-226.json)). A drill turns a copy of the built image off, restarts it and then cuts its power, and
+  The last matching rule wins, so keep them in this order. The last three let `drives`, `wifi` and the
+  launcher's power entries work. A system whose installer set a password before one of them existed needs its
+  line added by hand.
+- **"Turn off" and "Restart" are in the launcher.** Each opens a terminal and waits for a word, `off` or
+  `restart`; a mistaken Enter only closes it. Nobody is asked about unsaved work: every window closes at once.
+  They need no password, because `doas` runs their root step, `power-root.xsh`, for members of `wheel`. That
+  step serves only the user who has the screen and the keyboard, as the [seat service](SEAT.md#who-may-ask) says.
+- **`doas poweroff` and `doas reboot` do the same from a terminal.** They need the password as every `doas`
+  does, and without `doas` they say so and change nothing. All four ask PID 1, which
+  [stops the services and unmounts the filesystems](BOOT.md#shutdown) first. The power button does nothing
+  ([LAP-226](../work/tickets/LAP-226.json)). A drill turns a copy of the built image off from the launcher, restarts it with `doas` and then cuts its power, and
   asks each next boot whether the filesystem had to be repaired:
 
   ```sh
