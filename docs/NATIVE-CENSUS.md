@@ -529,7 +529,7 @@ replaces nothing.
 
 The `zlib-rs` package (`packages/zlib-rs`) builds `libz.so.1` from
 laputa-systems/zlib-rs at `7495b3eda94f4f37a6e0fa88c20aa678a6e30d91`
-(zlib-rs 0.6.8, the `libz-rs-sys` C API with the `gz` feature, stable Rust 1.99.0). Cargo
+(zlib-rs 0.6.8, the `libz-rs-sys` C API with the `gz` feature, rust-nightly 1.102.0). Cargo
 builds a static archive and the C toolchain links it under the fork's
 `zlib.map` version script, because Rust cannot version symbols itself. The
 package installs under `usr/lib/zlib-rs/`, shares no path with `packages/zlib`,
@@ -562,8 +562,8 @@ fixes.
   both, with no `RUNPATH`. The C library exports 95 versioned dynamic symbols
   and the candidate 93, with identical `ZLIB_*` versions on the shared 93 and no
   extra export. The two missing are `gzprintf` and `gzvprintf`: both are variadic
-  and zlib-rs defines variadic functions only behind its nightly-only
-  `gzprintf` feature, which the pinned stable toolchain cannot build. The
+  and zlib-rs defines variadic functions only behind its unstable
+  `gzprintf` feature, which the recipe does not enable. The
   static LLVM unwinder that Rust's `std` pulls in is linked with its symbols
   hidden.
 - ABI. `z_stream` and `gz_header` offsets and sizes, the integer type sizes,
@@ -690,9 +690,9 @@ the working copy at `/home/josh/repos/play` (commit `26e63f8`, no v0.43.2 tag
 there), because the package installs a prebuilt release; the installed
 `player` imports `compress2` and no other zlib symbol. The `build-essential-native`
 members (`ca-certificates`, `musl`, `zlib`, `llvm-toolchain`, `pkgconf`,
-`gluon`, `cmake`, `m4`, `flex`, `bison`, `linux-headers`) and the `cargo` and
-`xsh` packages that its plan also builds have no ELF with `libz.so.1` in
-`DT_NEEDED` or an undefined zlib symbol. `cmake`, `cargo`, `xsh`, `ffmpeg` and
+`gluon`, `cmake`, `m4`, `flex`, `bison`, `linux-headers`) and the `rust-nightly`
+and `xsh` packages that its plan also builds have no ELF with `libz.so.1` in
+`DT_NEEDED` or an undefined zlib symbol. `cmake`, `rust-nightly`'s cargo, `xsh`, `ffmpeg` and
 several `llvm-toolchain` binaries contain zlib strings, which this scan cannot
 attribute to a bundled copy; such a copy is outside this package.
 

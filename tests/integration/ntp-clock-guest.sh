@@ -43,18 +43,18 @@ mkdir -p "$snapshot/.work/tmp"
 TMPDIR="$snapshot/.work/tmp" XSH_MODULE_PATH="$snapshot${XSH_ROOT:+:$XSH_ROOT/core}" XSH_HOST="$xsh" "$xsh" "$snapshot/seed/self_hosting_profile.xsh" -- \
   "$snapshot" "$snapshot/.out/artifacts/$arch" "$output" "$image" "$arch"
 if test "$(uname -s)" = Darwin; then
-  cargo_artifact=$(python3 - "$artifacts" <<'PYART'
+  rust_artifact=$(python3 - "$artifacts" <<'PYART'
 import json, pathlib, sys
-receipts = [p for p in pathlib.Path(sys.argv[1]).glob("v2/sha256/*/artifact.json") if json.loads(p.read_text())["package_name"] == "cargo"]
+receipts = [p for p in pathlib.Path(sys.argv[1]).glob("v2/sha256/*/artifact.json") if json.loads(p.read_text())["package_name"] == "rust-nightly"]
 if len(receipts) != 1:
-    raise SystemExit(f"expected one cargo artifact, found {len(receipts)}")
+    raise SystemExit(f"expected one rust-nightly artifact, found {len(receipts)}")
 print(receipts[0].parent / "payload.tar.gz")
 PYART
   )
   mkdir -p "$work/tools" "$work/cargo"
-  tar -xzf "$cargo_artifact" -C "$work/tools"
+  tar -xzf "$rust_artifact" -C "$work/tools"
   if test "$mode" = nts; then cp -R "$repo/.cache/cargo/." "$work/cargo/"; fi
-  docker run --rm --network none -v "$work:/work" -v "$seed/xsh:/bin/xsh:ro" -v "$seed/core:/usr/lib/xsh/core:ro" -e PATH=/work/tools/usr/bin:/usr/bin:/bin -e LD_LIBRARY_PATH=/work/tools/usr/lib "$image" \
+  docker run --rm --network none -v "$work:/work" -v "$seed/xsh:/bin/xsh:ro" -v "$seed/core:/usr/lib/xsh/core:ro" -e PATH=/work/tools/usr/lib/rust-nightly/bin:/usr/bin:/bin -e LD_LIBRARY_PATH=/work/tools/usr/lib/rust-nightly/lib:/work/tools/usr/lib "$image" \
     rustc --target "$arch-unknown-linux-musl" -C linker=cc -C target-feature=+crt-static \
     /work/repository/tests/integration/fixtures/ntp-clock-server.rs -o /work/repository/.work/input-root/inputs/ntp-clock-server
 else
@@ -83,7 +83,7 @@ if test "$mode" = chrony-behind || test "$mode" = chrony-ahead || test "$mode" =
 fi
 if test "$mode" = nts; then
   if test "$(uname -s)" = Darwin; then
-    docker run --rm -v "$work:/work" -v "$seed/xsh:/bin/xsh:ro" -v "$seed/core:/usr/lib/xsh/core:ro" -e PATH=/work/tools/usr/bin:/usr/bin:/bin -e LD_LIBRARY_PATH=/work/tools/usr/lib -e CARGO_HOME=/work/cargo -e CARGO_TARGET_DIR=/work/nts-target -w /work/repository -e RUSTFLAGS="-C linker=cc -C link-arg=-static-libgcc" "$image" \
+    docker run --rm -v "$work:/work" -v "$seed/xsh:/bin/xsh:ro" -v "$seed/core:/usr/lib/xsh/core:ro" -e PATH=/work/tools/usr/lib/rust-nightly/bin:/usr/bin:/bin -e LD_LIBRARY_PATH=/work/tools/usr/lib/rust-nightly/lib:/work/tools/usr/lib -e CARGO_HOME=/work/cargo -e CARGO_TARGET_DIR=/work/nts-target -w /work/repository -e RUSTFLAGS="-C linker=cc -C link-arg=-static-libgcc" "$image" \
       cargo build --locked -j 2 --manifest-path /work/repository/tests/integration/fixtures/nts-clock-server/Cargo.toml
     cp "$work/nts-target/debug/nts-clock-server" "$input/inputs/nts-clock-server"
   else

@@ -1,5 +1,5 @@
 ##! XSH module `zlib-rs` candidate package and build operations.
-use packages.upstream_pins
+use packages.rust-nightly.PKGBUILD as rust_nightly
 use pm.rust as pm_rust
 use pm.target as pm_target
 use pm.types
@@ -18,13 +18,13 @@ export const package_kind = "payload"
 export const ver = "0.6.8"
 
 ## Package recipe export.
-export const rel = "2"
+export const rel = "3"
 
 ## Package recipe export.
 export const deps = ["musl"]
 
 ## Package recipe export.
-export const mkdeps_host = ["cargo", "llvm-toolchain"]
+export const mkdeps_host = ["rust-nightly", "llvm-toolchain"]
 
 ## Package recipe export.
 export let mkdeps_target = []
@@ -59,14 +59,7 @@ export let upstream_sources = [
       },
     ],
   },
-  {
-    source: fp"https://static.rust-lang.org/dist/{upstream_pins.rust_distribution_date}/rust-std-1.99.0-ARCH-unknown-linux-musl.tar.xz => rust-std",
-    kind: "auto",
-    architectures: [
-      "all",
-    ],
-    checksums: upstream_pins.rust_std_checksums,
-  },
+  rust_nightly.upstream_sources[2],
 ]
 
 ## Package recipe export.
@@ -95,7 +88,6 @@ export const filetree = [
 
 ## Package recipe export.
 export proc build(dest: Path) [fs, process, env, error] {
-  let cargo = process.which("cargo")?
   let cc = process.which("cc")?
   let target = pm_target.recipe_target()?
   let build_root = fp"{e"XSH_PM_BUILD_ROOT" ?? ""}"
@@ -115,7 +107,9 @@ export proc build(dest: Path) [fs, process, env, error] {
   let triple = pm_target.rust_triple(target)?
   let host_cc = if fp"{build_root}/usr/bin/cc".exists() { fp"{build_root}/usr/bin/cc" } else { cc }
   let target_rustlib = fp"{root}/rust-std/rust-std-{triple}/lib/rustlib/{triple}"
-  let staged_rustlib = fp"{target_root}/usr/lib/rustlib/{triple}"
+  let toolchain = fp"{host_cc.parent.parent}/lib/rust-nightly"
+  let cargo = fp"{toolchain}/bin/cargo"
+  let staged_rustlib = fp"{toolchain}/lib/rustlib/{triple}"
 
   if ! fp"{staged_rustlib}/lib".exists() {
     guard target_rustlib.exists() else {
@@ -128,7 +122,7 @@ export proc build(dest: Path) [fs, process, env, error] {
   # Rust cannot version symbols, so cargo builds a static archive that the C
   # linker turns into libz.so.1 under the fork's zlib.map version script. The
   # cdylib profile already sets panic=abort, which the crate enforces.
-  let cargo_path = f"{host_cc.parent}:{e"PATH" ?? ""}"
+  let cargo_path = f"{toolchain}/bin:{host_cc.parent}:{e"PATH" ?? ""}"
   let command = process.command_argv(
     cargo,
     [cargo, "rustc", "--offline", "--locked", "--config", "source.crates-io.replace-with=\"vendored-sources\"", "--config", "source.vendored-sources.directory=\"vendor\"", "--config", "profile.release.lto=\"fat\"", "--config", "profile.release.opt-level=3", "--config", "profile.release.codegen-units=1", "--config", "profile.release.debug=false", "--release", "--target", triple, "--features", "gz", "--lib", "--crate-type", "staticlib"],

@@ -1,5 +1,6 @@
 ##! The Workstation's launcher and status bar, static clients built from the pinned Tinyland workspace.
 use packages.upstream_pins
+use packages.rust-nightly.PKGBUILD as rust_nightly
 use pm.rust as pm_rust
 use pm.target as pm_target
 use pm.types
@@ -14,7 +15,7 @@ export const package_kind = "payload"
 export const ver = "0.1.0"
 
 ## Package release revision.
-export const rel = "11"
+export const rel = "12"
 
 ## The executables are static; they link no shared library.
 export const deps: List[Str] = []
@@ -26,10 +27,10 @@ export const runtime_only_deps = ["font-ttf-dejavu-sans"]
 export const mkdeps_target = ["musl"]
 
 ## Host-side build dependencies.
-export const mkdeps_host = ["cargo", "llvm-toolchain", "cmake", "gluon"]
+export const mkdeps_host = ["rust-nightly", "llvm-toolchain", "cmake", "gluon"]
 
 ## The compositor and its clients come from one commit.
-export let upstream_sources = upstream_pins.tinyland_workspace_sources
+export let upstream_sources = upstream_pins.tinyland_workspace_sources.push(rust_nightly.upstream_sources[2])
 
 ## Installed package file tree.
 export const filetree = [
@@ -92,7 +93,6 @@ proc notices(crates: List[Str], vendor: Path) [fs, error] -> Result[Str, Error] 
 
 ## Build the launcher and the bar from the workspace with the locked, vendored crates, and gather the licenses of what it links.
 export proc build(dest: Path) [fs, process, env, error] {
-  let cargo = process.which("cargo")?
   let cc = process.which("cc")?
   let target = pm_target.recipe_target()?
   let triple = pm_target.rust_triple(target)?
@@ -105,7 +105,9 @@ export proc build(dest: Path) [fs, process, env, error] {
   }
 
   let target_rustlib = fp"rust-std/rust-std-{triple}/lib/rustlib/{triple}"
-  let staged_rustlib = fp"{target_root}/usr/lib/rustlib/{triple}"
+  let toolchain = fp"{cc.parent.parent}/lib/rust-nightly"
+  let cargo = fp"{toolchain}/bin/cargo"
+  let staged_rustlib = fp"{toolchain}/lib/rustlib/{triple}"
 
   if ! fp"{staged_rustlib}/lib".exists() {
     guard target_rustlib.exists() else {
@@ -116,11 +118,13 @@ export proc build(dest: Path) [fs, process, env, error] {
   }
 
   let rustflags = f"{pm_rust.static_musl_flags(target, cc, libdir)?} --remap-path-prefix={fs.cwd()?}=/build/tinyland"
+  # Host proc macros discard the static CRT and statically link the unwinder.
+  let host_rustflags = f"-C target-feature=-crt-static -C linker={cc} -L native={libdir} -C link-arg=-static-libgcc -C link-arg=-Wl,--as-needed"
 
   p".cargo/config.toml".remove()
 
   env ({
-    PATH: f"{cc.parent}:{e"PATH" ?? ""}",
+    PATH: f"{toolchain}/bin:{cc.parent}:{e"PATH" ?? ""}",
     CC: cc.display(),
     HOST_CC: cc.display(),
     CMAKE_GENERATOR: "Ninja",
@@ -132,12 +136,14 @@ export proc build(dest: Path) [fs, process, env, error] {
     CARGO_PROFILE_RELEASE_OPT_LEVEL: "s",
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1",
     CARGO_PROFILE_RELEASE_PANIC: "abort",
+    CARGO_HOST_LINKER: cc.display(),
+    CARGO_HOST_RUSTFLAGS: host_rustflags,
     CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: cc.display(),
     CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: rustflags,
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: cc.display(),
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: rustflags,
   }) {
-    run $cargo build @offline "--release" "--target" $triple "--package" "tinyland-launcher" "--bins"
+    run $cargo "-Zhost-config" "-Ztarget-applies-to-host" build @offline "--release" "--target" $triple "--package" "tinyland-launcher" "--bins"
     let tree = run.text $cargo tree @offline "--package" "tinyland-launcher" "--target" $triple "--edges" "normal,no-proc-macro" "--prefix" "none" "--no-dedupe" "--format" "{p} | {l}"
     let crates = [line for line in tree.trim().lines() |> unique-by . |> sort() if ! line.starts_with("tinyland-launcher ")]
     fp"{dest}/usr/share/licenses/tinyland-launcher".mkdir(parents: true)
