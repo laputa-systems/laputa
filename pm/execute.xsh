@@ -127,29 +127,9 @@ proc execute_compose_root(target: types.Target, root: Path, artifacts: List[type
   }
 }
 
-pure execute_declares_bootstrap_tool(pkg: types.Package, tool: Str) -> Bool {
-  for name in pkg.deps {
-    if name == tool {
-      return true
-    }
-  }
-  for name in pkg.mkdeps_host {
-    if name == tool {
-      return true
-    }
-  }
-  for name in pkg.mkdeps_target {
-    if name == tool {
-      return true
-    }
-  }
-
-  false
-}
-
 # True when a package's llvm-toolchain edge was resolved as a bootstrap seed rather than a locally composed build input.
 pure execute_uses_bootstrap_llvm(node: types.PlanNode, pkg: types.Package) -> Bool {
-  return false unless execute_declares_bootstrap_tool(pkg, "llvm-toolchain")
+  return false unless "llvm-toolchain" in [@pkg.deps, @pkg.mkdeps_host, @pkg.mkdeps_target]
 
   for dependency in node.dependencies {
     if dependency.name == "llvm-toolchain" {

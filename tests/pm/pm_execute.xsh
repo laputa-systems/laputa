@@ -51,9 +51,14 @@ test test_a_recipe_cannot_resolve_an_undeclared_build_tool [fs, net, process, en
   let repo_root = copied_execute_repository(ctx, "execute-undeclared-tool")?
   let plan = resolve_execute_plan_for_roots(repo_root, ["undeclared-tool"])?
   let store = execute_store(ctx, "execute-undeclared-tool-store")?
-  match execute.build_plan(plan, repo_root, store, "", 1) {
-    Ok(_) => test.fail("a recipe resolved an undeclared build tool")
-    Err(error) => assert "cmake" in error.message, error.message
+  let ambient = test.temp_dir(ctx, name: "execute-ambient-tools")?
+  fp"{ambient}/cmake".write("#!/bin/sh\n", mode: 0o755)?
+  env ({PATH: f"{ambient}:{e"PATH" ?? ""}"}) {
+    assert process.which("cmake")? == fp"{ambient}/cmake"
+    match execute.build_plan(plan, repo_root, store, "", 1) {
+      Ok(_) => test.fail("a recipe resolved an undeclared build tool")
+      Err(error) => assert "cmake" in error.message, error.message
+    }
   }
 }
 

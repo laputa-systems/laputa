@@ -89,7 +89,9 @@ test test_a_native_profile_view_fails_an_undeclared_tool_by_name [fs, process, e
   let _ = fs.copy_file(source_xsh, fp"{tool}/xsh")?
   let _ = fs.copy_file(fp"{current.parent}/xsht", fp"{tool}/xsht")?
   fp"{tool}/xshi".symlink(to: p"xsh")?
-  fp"{tool}/cc".write("", mode: 0o755)?
+  for name in ["cc", "cmake"] {
+    fp"{tool}/{name}".write("#!/bin/xsh\n", mode: 0o755)?
+  }
   fp"{bootstrap}/bin/llvm-strip".write(
     r"""#!/bin/xsh
 proc main(...args: List[Str]) [fs, error] {
@@ -147,6 +149,15 @@ proc main(repo: Path) [fs, net, process, env, time, error] {
 main(@args)?
 """,
   )
+  fp"{fixture}/capture.xsh".write(
+    r"""proc main() [process, error] {
+  let command = process.command_argv(p"/bin/xsh", ["xsh", "/fixture/run.xsh", "--", "/fixture"], p"/src/laputa", stderr: p"/fixture/stderr")
+  exit process.run(command)?.shell_code()?
+}
+
+main(@args)?
+""",
+  )
   let checkout = path.absolute(p".")?
   let work = fp"{root}/work"
   let output = fp"{root}/output"
@@ -158,13 +169,13 @@ main(@args)?
       {source: f"{bootstrap}", target: "usr/lib/llvm23"},
       {source: f"{fixture}", target: "fixture"},
     ],
-    argv: ["/bin/xsh", "/fixture/run.xsh", "--", "/fixture"],
+    argv: ["/bin/xsh", "/fixture/capture.xsh"],
     environment: {XSH_MODULE_PATH: "/src/laputa", XSH_HOST: "/bin/xsh", PATH: "/bin:/usr/lib/xsh/core:/usr/bin", LAPUTA_NATIVE_BUILD: "1"},
   )
   let status = native.native_enter(source_xsh, checkout, p"/", work, command, output, system_usr: false)?
-  let text = output.read_text()?
+  let text = output.read_text()? + fp"{fixture}/stderr".read_text()?
   assert status.ok, text
-  assert "cmake" in text, text
+  assert "native fixture error:" in text and "cmake" in text, text
   assert "native fixture proof ok" in text, text
   assert "first stderr line" in text, text
   assert "second stderr line" in text, text
@@ -213,7 +224,8 @@ test test_a_failed_native_profile_command_prints_its_output [fs, process, env, e
   fs.install(source_xsht, fp"{seed}/xsht", 0o755, overwrite: true)?
   fp"{seed}/xshi".symlink(to: p"xsh")?
   fp"{laputa}/.out/cache/linux-kbuild".mkdir(parents: true)?
-  fp"{laputa}/probe.xsh".write("""eprint "first native failure line"
+  fp"{laputa}/probe.xsh".write("""print "native failure stdout line"
+eprint "first native failure line"
 eprint "second native failure line"
 exit 7
 """)?
@@ -252,6 +264,8 @@ main(@args)?
   assert ran.success, ran.stderr
   assert "first native failure line" in ran.stderr, ran.stderr
   assert "second native failure line" in ran.stderr, ran.stderr
+  assert "native failure stdout line" in ran.stderr, ran.stderr
   assert "native_run failure:" in ran.stdout, ran.stdout
-  assert ! log.exists()?, "a failed native_run left a partial log"
+  let left = [entry.name for entry in fs.children(output_root)? if "build.log" in entry.name]
+  assert left == [], left.join(" ")
 }

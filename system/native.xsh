@@ -96,10 +96,7 @@ export proc native_enter(xsh: Path, laputa_root: Path, system: Path, work: Path,
   let argv = ["xsh", f"{laputa_root}/system/native_entry.xsh", "--", f"{file}"]
   let environment = {XSH_MODULE_PATH: f"{laputa_root}"}
   let entry = if let output = log {
-    if ! output.exists() {
-      output.write("")
-    }
-    process.command_argv(xsh, argv, laputa_root, environment, stdout: output, stderr: output, stdout_append: true, stderr_append: true)
+    process.command_argv(xsh, argv, laputa_root, environment, stdout: output)
   } else {
     process.command_argv(xsh, argv, laputa_root, environment)
   }
@@ -113,18 +110,7 @@ export proc native_enter(xsh: Path, laputa_root: Path, system: Path, work: Path,
   )
 }
 
-proc native_fail_output(path_value: Path) [fs, process, error] {
-  if path_value.exists()? {
-    let data = path_value.read_bytes()?
-    if data.len() > 0 {
-      let text = data.decode_lossy()
-      eprint --flush $text
-    }
-    path_value.remove(missing_ok: true)?
-  }
-}
-
-## Run one command of the profile build in its view. LOG is installed atomically on success; a failure prints the full log to stderr and leaves no partial file.
+## Run one command of the profile build in its view. LOG receives stdout and replaces the previous log only on success; a failure prints the captured output to stderr.
 export proc native_run(value: NativeConfig, inner_argv: List[Str], log: Path? = null) [fs, process, error] -> Result[Unit, Error] {
   var environment = docker.container_environment()
   environment["LAPUTA_NATIVE_BUILD"] = "1"
@@ -137,19 +123,16 @@ export proc native_run(value: NativeConfig, inner_argv: List[Str], log: Path? = 
   )
   if let output = log {
     output.parent().mkdir()
-    let temporary = fs.temp_sibling(output)?
-    let outcome = native_enter(value.xsh, value.laputa_root, value.system, value.output_root, command, temporary, system_usr: false)
-    if outcome is Err(_) {
-      native_fail_output(temporary)?
+    atomically replace output as temporary {
+      let status = native_enter(value.xsh, value.laputa_root, value.system, value.output_root, command, temporary, system_usr: false)?
+      if ! status.ok {
+        let captured = temporary.read_bytes()?.decode_lossy()
+        eprint --flush $captured
+        fail f"native build command failed: {inner_argv.join(" ")}"
+      }
+      fs.fsync(temporary)
     }
-    let status = outcome?
-    if status.ok {
-      fs.fsync(temporary)?
-      temporary.rename(to: output, overwrite: true)?
-      return
-    }
-    native_fail_output(temporary)?
-    fail f"native build command failed: {inner_argv.join(" ")}"
+    return
   }
   let status = native_enter(value.xsh, value.laputa_root, value.system, value.output_root, command, null, system_usr: false)?
   guard status.ok else { fail f"native build command failed: {inner_argv.join(" ")}" }

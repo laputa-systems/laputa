@@ -295,7 +295,7 @@ The Docker adapter (`system/docker.xsh`) and the native profile view share the
 bootstrap tool source in `pm/policy.xsh`: `bootstrap_llvm_root` names the
 seeded LLVM tree (`/usr/lib/llvm23`) and `bootstrap_llvm_wrappers` the wrappers
 under `/usr/bin`. A package whose `llvm-toolchain` edge is a bootstrap seed gets
-those installed wrappers first on its build `PATH` and the seeded compiler root
+those installed wrappers last on its build `PATH` and the seeded compiler root
 in `XSH_PM_BOOTSTRAP_LLVM_ROOT`, while the replacement `llvm-toolchain` package
 is built. The payload strip step resolves `<bootstrap_llvm_root>/bin/llvm-strip`
 directly rather than searching `PATH`, so every package with a binary output
@@ -853,7 +853,8 @@ and the composed work roots, without the installed `/usr`. Recipe processes
 get their tools from the package's composed build root; proof processes get
 them from the package's declared proof root and the plan's explicit proof
 toolchain root. Their `PATH` contains only those roots' `bin`, `usr/bin` and
-seed core applets, never the ambient `PATH`.
+seed core applets, then the bootstrap wrappers for a recipe whose
+`llvm-toolchain` is a seed. It never contains the ambient `PATH`.
 
 The `xsh` recipe exposes only the core applets declared in its `filetree`. Add
 command links only when Laputa needs them. The profile launchers need `/usr/bin/su`.
