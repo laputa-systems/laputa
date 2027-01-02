@@ -68,10 +68,10 @@ export const static_outputs: Map[StaticProducer] = {
     },
     paths: ["usr/bin/gh"],
   },
-  "git-2.56.0-1": {
+  "git-2.98.0-1": {
     recipes: {
-      x86_64: "58dbb704624aa085561dfa210b3cf548452cde7946d83211c5691620201bc68e",
-      aarch64: "f5c96a7bd75ba4738df925e4ec63f3fd338d02e92fa0bfe014e5d1e979147157",
+      x86_64: "f14d9f4be8b55a102708d0dd8556f0a96f25cb804a6ae22ac9791d83c740ce83",
+      aarch64: "20811eb4957d2d23b4dbe50fa6ca551400e22630ba9dd5180a36c1bf8fe48be5",
     },
     paths: [
       "usr/bin/git", "usr/bin/git-shell", "usr/bin/scalar",

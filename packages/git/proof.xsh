@@ -35,7 +35,7 @@ proc main(rootfs = p"/rootfs") [fs, process, env, error] {
   let git = fp"{rootfs}/usr/bin/git"
   let exec_path = fp"{rootfs}/usr/libexec/git-core"
   let version = run.text $git "--version"
-  proof.ensure(version.trim() == "git version 2.56.0", "git-version", f"unexpected git --version: {version.trim()}")
+  proof.ensure(version.trim() == "git version 2.98.0", "git-version", f"unexpected git --version: {version.trim()}")
   let reported = run.text $git "--exec-path"
   proof.ensure(reported.trim() == f"{exec_path}", "git-exec-path", f"git finds its helpers at {reported.trim()}, not {exec_path}")
 

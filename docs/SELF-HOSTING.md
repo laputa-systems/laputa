@@ -131,7 +131,7 @@ The `qemu-developer` profile boots a guest that clones XSH, builds it and runs `
 
 | Package | Pin |
 | --- | --- |
-| `git` 2.56.0 | `laputa-systems/git-build` `release-ce37e7876c0f365862c09b57805363e41acd6560`, sha256 per architecture in `packages/git/PKGBUILD.xsh` |
+| `git` 2.98.0 | `laputa-systems/git-build` `release-1b8bfcc292d62f7238572bd54a50c4ae178d6b14`, sha256 per architecture in `packages/git/PKGBUILD.xsh` |
 | `oxish-client` 0.2.0 | `/usr/bin/ssh`, `oxish-scp` and `oxish-sftp` from the ssh-build release that `packages/upstream_pins.xsh` pins for it and the `oxish` server package; `oxish-keygen` comes with it |
 | `jaq` 3.2.0 | `laputa-systems/jaq` `release-477b0407d558e61531336f9ac5040d200cf5d728`, sha256 per architecture in `packages/jaq/PKGBUILD.xsh` |
 | `buildlib` 0.16.1 | the Buildlib release `ci/vm-module.lock` pins (`release-d55f8703b8b327e2645bd16494216dcbbafc92ac`), `buildlib-xsh.zip` sha256 `c1134ae3deabffb97014b67fa84ed4804e33079805035d45ecb79a0638cb7e54` |
